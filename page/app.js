@@ -1092,11 +1092,6 @@ function renderLauncher() {
   main.scrollTop = keepScroll;
 }
 
-// Run pas encore SOLDÉ par le lanceur : il le note `running`, et l'attente publiée (s'il y en a une) date d'avant son
-// départ — c'est celle de l'étape précédente, pas la sienne. PURE (testée : server/test/page-pure.test.ts).
-function runUnsettled(r, w) {
-  return !!r && /^running$/i.test(r.outcome || '') && !(w && w.since > r.at);
-}
 // ── Runs du lanceur DANS LA LISTE (groupe 🤖) : une ligne par DEMANDE (runsByHd, plus bas) regroupant ses runs du jour (depuis minuit) et tout run en cours, avec le
 // détail d'une session manuelle (conversation, fichiers, coût, PR). Lecture seule. Source : /api/launcher?hours=24, relu
 // toutes les 30 s page visible (le serveur garde 15 s en cache) — aucune route nouvelle.
@@ -1121,8 +1116,8 @@ function launcherGroup(runs, waiting, open, since) {
     const w = latest.get(String(r.hd)) === r ? wait.get(String(r.hd)) || null : null;
     const o = [r.outcome, r.verdict].filter(Boolean).join(' · ');
     // Run que le lanceur note encore `running` sans process reconnu (fini à l'instant, résultat pas encore noté) : ni
-    // le code brut « running », ni la couleur de l'attente de l'étape d'AVANT (runUnsettled).
-    const pending = !r.running && runUnsettled(r, w);
+    // le code brut « running », ni la couleur de l'attente de l'étape d'AVANT (vue du serveur : run `unsettled`).
+    const pending = !r.running && !!r.view && r.view.run === 'unsettled';
     const look = r.running ? 'busy' : pending ? 'idle' : KO.test(o) || (w && w.stage === 'dev-failed') ? 'waiting' : w && w.stage === 'pr-awaiting-approval' ? 'ask'
       : OK.test(r.outcome || '') && r.verdict !== 'a-reprendre' ? 'done' : 'idle';
     const sessionId = (s && s.sessionId) || r.liveSessionId || r.sessionId || null;
@@ -1217,21 +1212,20 @@ function keepSelectedRun(items, held, sel) {
 // ── « À toi » : ce que la demande attend de l'UTILISATEUR, dit en clair sur sa ligne. Un diagnostic posé qui attend le
 // feu vert avait la pastille d'un run simplement réussi : rien ne le distinguait d'une demande où il n'y a rien à faire.
 // runTodo est PURE (testée : server/test/page-pure.test.ts) : élément d'une demande (un par HD) → { kind, text } ou
-// null. L'étape est celle de l'attente, sinon celle de la demande (`run.stage` : le serveur ne publie pas d'attente pour
-// « diagnostic posé »). goGiven : feu vert donné ici à l'instant, le run `go` n'est pas encore apparu (goHeldFor).
+// null. Les cartes de questions d'abord (la page seule les connaît), puis le « à toi » de la VUE du serveur
+// (run.view.todo, server/src/launcher-view.ts) : l'étape n'est plus relue ici, la pastille ne peut donc plus annoncer un
+// geste que le détail n'offre pas. goGiven : feu vert donné ici à l'instant, le run `go` n'est pas encore apparu (goHeldFor).
 function runTodo(it, goGiven) {
   const r = it && it.run; if (!r || r.running) return null;
   const cards = it.cards || [];
   if (cards.some(c => c.kind === 'validation')) return { kind:'go', text:T('▶ Feu vert à donner', '▶ Go-ahead to give') };
   if (cards.length) return { kind:'question', text: cards.length > 1 ? T('❓ ' + cards.length + ' cartes pour toi', '❓ ' + cards.length + ' cards for you') : T('❓ Question pour toi', '❓ Question for you') };
-  const w = it.wait || null, stage = w ? w.stage : r.stage;
-  if (runUnsettled(r, w)) return null;   // l'étape publiée est celle d'AVANT ce run : rien à faire tant qu'il n'est pas soldé
-  if (stage === 'pr-awaiting-approval') return w && w.refusalKind ? { kind:'refused', text:T('⚠ Livraison refusée', '⚠ Delivery refused') } : { kind:'pr', text:T('🚀 PR à valider', '🚀 PR to approve') };
-  // Feu vert : seulement si le détail PROPOSE l'ordre (runOrders) — une demande restée « diagnostic posé » après une
-  // étape `doc`, ou dont le go est déjà pris (run `go`), n'offre pas le bouton : la pastille annonçait un geste impossible.
-  if (stage === 'diagnosis-held') return goGiven || !runOrders(r.phase, orderStage(w, r.stage), it.pr).includes('go') ? null : { kind:'go', text:T('▶ Feu vert attendu', '▶ Go-ahead awaited') };
-  if (w && w.waitingOn === 'actor') return { kind:'other', text:'👉 ' + (STAGE_FR[stage] || stage) };
-  return null;
+  const t = r.view && r.view.todo;
+  if (!t) return null;
+  if (t.kind === 'pr') return { kind:'pr', text:T('🚀 PR à valider', '🚀 PR to approve') };
+  if (t.kind === 'refused') return { kind:'refused', text:T('⚠ Livraison refusée', '⚠ Delivery refused') };
+  if (t.kind === 'go') return goGiven ? null : { kind:'go', text:T('▶ Feu vert attendu', '▶ Go-ahead awaited') };
+  return { kind:'other', text:'👉 ' + (STAGE_FR[t.stage] || t.stage) };
 }
 const money = v => (Math.round(v * 100) / 100).toLocaleString(LOCALE) + ' $';
 // ── Passes des AUTOMATES du poste (module « automations ») : scripts planifiés déclarés dans la configuration du
@@ -1660,8 +1654,8 @@ function renderRunDetail(it, force) {
   // L'étape de la demande change sans changement de run (ordre pris, livraison démarrée) : le corps n'est pas reconstruit,
   // le bloc « Piloter » doit suivre quand même — sinon « Livrer la PR » reste offert alors que la livraison tourne.
   // Jamais sous les doigts : ni ordre en cours, ni saisie ; un formulaire ouvert ne cède qu'à la livraison.
-  { const stg = orderStage(it.wait || deliveringWait(it), it.run.stage), ob = $('orders');
-    const sig = stg + '|' + (stg === 'delivering' ? Math.floor(Date.now() / 60000) : '');
+  { const vw = viewOf(it), stg = vw.stage, ob = $('orders');
+    const sig = stg + '|' + vw.run + '|' + vw.held + '|' + vw.orders.join(',') + '|' + (stg === 'delivering' ? Math.floor(Date.now() / 60000) : '');
     if (ob && orderUi.key === it.key && orderUi.sig !== sig && !orderUi.busy && !ob.contains(document.activeElement) && (!orderUi.open || stg === 'delivering')) {
       const first = orderUi.sig === undefined; orderUi.sig = sig;
       if (!first) { if (stg === 'delivering') orderUi.open = null; renderOrders(it); }
@@ -1694,7 +1688,7 @@ function renderRunDetail(it, force) {
   head.append(hdBlock(r.hd));
   fillExchanges(String(r.hd));
   actionBar($('dacts'), it, actionsFor(it, actionCtx(it)));
-  head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId), runUnsettled(r, it.wait))));
+  head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId), viewOf(it).run === 'unsettled')));
 }
 // La DEMANDE derrière un run (en-tête du détail) : demandeur, date, type, statut, assigné, client, liens Teams et
 // de tickets, début de la description — lue par GET /api/launcher/hd (commande de lecture des tickets du lanceur), gardée
@@ -1825,33 +1819,10 @@ function runBanner(running, conv, unsettled) {
 // ── Piloter le lanceur depuis le détail d'un run : go + consigne, livrer la PR (confirmation), relire,
 // sauter la recette, reprendre, verdict du diagnostic. La page ne fait que TAPER la commande du lanceur
 // (POST /api/launcher/order ⇒ la commande du lanceur) : il refait ses gardes et dit son refus, que l'on affiche tel quel.
-// runOrders est PURE (testée : server/test/page-delivering.test.ts) : les gestes PROPOSÉS selon la phase du run et l'étape de
-// la demande — un filtre de lisibilité, pas une garde (le lanceur refuse ce qui n'a pas lieu d'être).
-function runOrders(phase, stage, pr) {
-  // Livraison demandée ou en cours : « Livrer la PR » est déjà pris — le reproposer faisait croire que le clic était perdu.
-  if (stage === 'delivering' || stage === 'deploying' || stage === 'in-production') return ['diagnostic', 'suite', 'relance', 'reveil'].includes(phase) ? ['verdict'] : [];
-  // Étape de livraison (merge, production, doc) sans attente en cours : la demande est livrée ou en train de l'être —
-  // un « go » n'a plus de sens (il proposait de relancer un dev sur un correctif déjà en production).
-  if (!stage && ['merge', 'production', 'doc'].includes(phase)) return [];
-  const dead = ['dev-abandoned', 'dev-failed', 'pr-closed'].includes(stage);
-  // Run `go` : le feu vert est DÉJÀ donné, le correctif est en file jusqu'au run dev. Le reproposer (une carte de
-  // validation qui le masquait, une fois répondue, le laissait reparaître) faisait croire qu'il restait à donner.
-  // Seul un dev mort (échec, abandon, PR fermée) rend un nouveau go sensé.
-  if (phase === 'go' && !dead) return [];
-  const prSide = !dead && (stage === 'pr-awaiting-approval' || !!pr || ['dev', 'relecture', 'recette', 'reprise', 'conflit'].includes(phase));
-  const o = prSide ? ['merge', 'review', 'recette-skip', 'rework'] : ['go'];
-  // Dev en échec : un nouveau go retombe souvent sur la même panne (reste d'une tentative, dépôt dans un état que le
-  // lanceur refuse) ⇒ « Reprendre en session » ouvre une session préremplie avec ce qu'il a dit.
-  if (stage === 'dev-failed') o.push('session');
-  if (['diagnostic', 'suite', 'relance', 'reveil'].includes(phase)) o.push('verdict');
-  return o;
-}
-// Étape lue pour proposer les ordres (PURE) : celle de l'attente ; à défaut celle de la DEMANDE quand le dev est mort.
-// Le serveur ne publie pas d'attente pour un dev abandonné ni pour une PR fermée : sans ce repli, leur run dev offrait
-// encore « Livrer », « Relire » et « Reprendre » une PR qui n'existe pas ou plus.
-function orderStage(wait, runStage) {
-  return wait ? wait.stage : ['dev-abandoned', 'dev-failed', 'pr-closed'].includes(runStage) ? runStage : null;
-}
+// Les gestes PROPOSÉS ne se déduisent plus ici : le serveur les calcule pour chaque run (run.view, table des étapes
+// de server/src/launcher-view.ts) — un filtre de lisibilité, pas une garde (le lanceur refuse ce qui n'a pas lieu d'être).
+// Vue absente (serveur plus ancien, le temps d'un déploiement) : aucun geste, plutôt qu'un geste deviné.
+const viewOf = it => (it && it.run && it.run.view) || { stage: null, known: true, run: it && it.run && it.run.running ? 'running' : 'settled', held: !!(it && it.run && it.run.running), orders: [], todo: null };
 // « Abandonner le sujet » (PURE) : proposé tant qu'aucun correctif n'est en route ni livré — l'étape est celle de la
 // DEMANDE (stages.json), pas du run affiché. Filtre de lisibilité : le lanceur refait ses gardes.
 function canAbandon(stage) {
@@ -1882,7 +1853,6 @@ function deliveryState(stage, pr) {
 const abandonedOf = hd =>((runData && runData.abandoned) || []).find(x => String(x.hd) === String(hd)) || null;
 // Livraison en cours (étape `delivering`) : ce que le bloc « Piloter » dit À LA PLACE des boutons de livraison. PURE.
 // since = moment où le lanceur a enregistré la demande ; mergeAt = début de son run de livraison, s'il a démarré.
-function deliveringWait(it) { const w = ((it.runs || []).find(x => x.wait) || {}).wait; return w && w.stage === 'delivering' ? w : null; }
 function deliveringNote(stage, since, mergeAt, now) {
   if (stage !== 'delivering') return null;
   const min = t => Math.max(0, Math.round((now - t) / 60000));
@@ -2095,20 +2065,8 @@ const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀
   abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'),
   adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
   resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session') };
-// Livraison refusée : la NATURE du refus, publiée par le
-// lanceur (stages.json → waiting.refusalKind), remplace « Livrer la PR » par la suite qui a un sens. Commits ajoutés après
-// les contrôles ⇒ les relire ici, puis livrer CE sha (merge --adopt-head) ; panne technique ⇒ relancer. Conflit,
-// doublon, autre refus : « Livrer la PR » serait refusé à l'identique ⇒ « Reprendre en session » (formulaire
-// Nouvelle session prérempli) ; offert aussi en repli après les deux premiers. Conflit : une fois la PR rebasée en
-// session, sa tête n'est plus celle contrôlée ⇒ « Conflit résolu » ouvre la même relecture que les commits ajoutés,
-// puis livre CE sha. PURE (testée : server/test/page-pure.test.ts).
-function deliveryOrders(list, refusalKind) {
-  if (!refusalKind || !list.includes('merge')) return list;
-  if (refusalKind === 'head-changed') return [...list.map(o => o === 'merge' ? 'adopt' : o), 'session'];
-  if (refusalKind === 'technical') return [...list.map(o => o === 'merge' ? 'retry' : o), 'session'];
-  if (refusalKind === 'conflict') return [...list.map(o => o === 'merge' ? 'session' : o), 'resolved'];
-  return list.map(o => o === 'merge' ? 'session' : o);
-}
+// Livraison refusée : la NATURE du refus, publiée par le lanceur (stages.json → waiting.refusalKind), remplace « Livrer
+// la PR » par la suite qui a un sens (adopt, retry, session, resolved) — choisie par le serveur avec les autres gestes.
 // Premier message de la session de reprise (PURE, testée : server/test/page-pure.test.ts) : la PR, ce que le lanceur a dit, et la règle —
 // rien n'est mergé sans le go de l'humain. Une session qui livrerait seule ferait sauter la relecture que le refus garde.
 const RESUME_WHAT = { conflict:'résous le conflit avec la branche principale', duplicate:'vérifie si elle double un travail déjà livré ou ouvert (à fermer) ou si elle le complète (à livrer)',
@@ -2147,20 +2105,19 @@ function renderOrders(it) {
   const r = it.run, hd = String(r.hd);
   if (orderUi.key !== it.key) orderUi = { key: it.key, open: null, text: '', busy: false, result: null, diff: null };
   box.replaceChildren();
-  // L'attente est portée par le DERNIER run de la demande : un run plus ancien choisi dans la frise la lit chez lui —
-  // pour la livraison seulement (ses boutons y seraient tout aussi trompeurs).
-  const wait = it.wait || deliveringWait(it);
-  const stage = orderStage(wait, r.stage), pr = it.pr;
+  // Les gestes sont ceux de la DEMANDE, quel que soit le run affiché : un run plus ancien choisi dans la frise porte
+  // donc aussi son attente et sa PR (le dernier run seul les tient) — ses formulaires en ont besoin.
+  if (it.picked && !it.wait) { const h = (it.runs || []).find(x => x.wait); if (h) it = { ...it, wait: h.wait, pr: it.pr || h.pr, prUrl: it.prUrl || h.prUrl }; }
+  const view = viewOf(it), wait = it.wait || null, stage = view.stage, pr = it.pr, since = wait ? wait.since : null;
   if (stage === 'delivering') {
-    const mr = (it.runs || []).map(x => x.run).filter(x => x.phase === 'merge' && (!wait.since || x.at >= wait.since - 60000)).sort((a, b) => b.at - a.at)[0];
-    const note = el('div', 'banner delivering', deliveringNote(stage, wait.since, mr ? mr.at : null, Date.now()));
+    const mr = (it.runs || []).map(x => x.run).filter(x => x.phase === 'merge' && (!since || x.at >= since - 60000)).sort((a, b) => b.at - a.at)[0];
+    const note = el('div', 'banner delivering', deliveringNote(stage, since, mr ? mr.at : null, Date.now()));
     if (mr && mr.dir !== r.dir) { const b = el('button', 'quick', T('Voir le run de livraison', 'See the delivery run')); b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (mr.dir === head) runPick.delete(it.key); else runPick.set(it.key, mr.dir); runFile = null; renderDetail(true); }; note.append(' ', b); }
     box.append(note);
   }
-  if (r.running) return;
-  // Run pas encore soldé : l'étape publiée est celle d'AVANT lui — « Livrer la PR » s'offrait sur une PR en cours de reprise.
-  // Borné à une heure après son départ : un run planté que le lanceur ne solderait jamais ne doit pas confisquer les ordres.
-  if (runUnsettled(r, it.wait) && Date.now() - r.at < 3600000) return;
+  // Run en cours, ou pas encore soldé par le lanceur (l'étape publiée est celle d'AVANT lui) : rien à piloter. Le serveur
+  // borne ce second cas à une heure — un run planté, jamais soldé, ne confisque pas les ordres.
+  if (r.running || view.held) return;
   // Sujet abandonné : la demande est close — on le dit, et plus aucun ordre n'est proposé.
   const gone = abandonedOf(hd);
   if (gone) {
@@ -2174,7 +2131,7 @@ function renderOrders(it) {
   if (cards.length) refreshCards(it, hd);
   const dec = cardsOn() ? null : decisionOf(hd);
   // Une décision en attente remplace le go nu : « Lancer » de la carte part avec ses choix et laisse la trace.
-  const list = deliveryOrders(runOrders(r.phase, stage, pr).filter(o => !((dec || cards.some(c => c.kind === 'validation') || goHeldFor(goHeld, hd, headDirOf(it))) && o === 'go')), wait ? wait.refusalKind : null);
+  const list = view.orders.filter(o => !((dec || cards.some(c => c.kind === 'validation') || goHeldFor(goHeld, hd, headDirOf(it))) && o === 'go'));
   if (canAbandon(r.stage)) list.push('abandon');
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
   if (!list.length && !dec && !cards.length && !noToken) return;

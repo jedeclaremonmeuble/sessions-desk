@@ -10,6 +10,7 @@ import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, read
 import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
+import { requestView } from './launcher-view.ts';
 
 type Obj = Record<string, unknown>;
 const FILE_EXT = ['.md', '.html', '.json', '.png', '.patch', '.diff', '.txt', '.sql', '.log'];
@@ -238,6 +239,7 @@ export class Launcher {
   #gen = 0;
   #titles = new Map<string, string>();
   #alertAt = 0;
+  #unknownStages = new Set<string>();
 
   constructor(d: Dashboard) {
     this.d = d;
@@ -350,6 +352,18 @@ export class Launcher {
       }
     }
     waiting.sort((a, b) => (b.since as number) - (a.since as number));
+    // La VUE de chaque run (launcher-view.ts) : l'étape qui fait foi, l'état du run, les gestes et le « à toi » — la
+    // page les affiche sans les recalculer. L'attente est celle de la DEMANDE, quel que soit le run affiché.
+    const waitByHd = new Map(waiting.map((w) => [psString(w.hd), w]));
+    for (const r of runs) {
+      const view = requestView({ stage: typeof r.stage === 'string' && r.stage ? r.stage : null, wait: waitByHd.get(psString(r.hd)) ?? null,
+        phase: psString(r.phase), running: !!r.running, outcome: r.outcome, at: r.at as number, now });
+      r.view = view;
+      if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
+        this.#unknownStages.add(view.stage);
+        process.stderr.write(`Lanceur : étape « ${view.stage} » inconnue de cette version (HD-${psString(r.hd)}) — affichée telle quelle, aucun geste proposé.\n`);
+      }
+    }
     // Décisions de la Tech en attente (tech_decision.py du lanceur) — Get-Launcher du .ps1, à l'identique : questions en
     // TEXTE JSON (la profondeur de sérialisation du .ps1 tronquerait leurs options).
     const decisions: Obj[] = [];

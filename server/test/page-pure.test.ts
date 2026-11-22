@@ -154,7 +154,7 @@ describe('teamsHeld', () => {
 });
 
 // ───── Runs du lanceur dans la liste ─────
-const runs = load(grab('runUnsettled') + grab('launcherGroup') + grab('runsByHd'), ['launcherGroup', 'runsByHd']);
+const runs = load(grab('launcherGroup') + grab('runsByHd'), ['launcherGroup', 'runsByHd']);
 const launcherGroup = runs.launcherGroup!, runsByHd = runs.runsByHd!;
 const SINCE = NOW - 10 * HOUR;
 // `running` est toujours un booléen dans ce que rend le serveur (launcher.ts) : le tri en dépend.
@@ -178,13 +178,14 @@ describe('launcherGroup', () => {
     expect(look({ outcome: 'skipped' })).toBe('idle');
   });
 
-  test('run noté `running` par le lanceur sans process reconnu : résultat attendu, pas l’attente de l’étape d’avant', () => {
+  test('run que le serveur dit pas encore soldé (vue `unsettled`) : résultat attendu, pas l’attente de l’étape d’avant', () => {
     const one = (r: Record<string, unknown>, waiting: unknown[] = []) => launcherGroup([run(r)], waiting, [], SINCE).items[0];
-    const before = [{ hd: '111111', stage: 'pr-awaiting-approval', since: NOW - 2 * HOUR }];
-    expect(one({ outcome: 'running' }, before)).toMatchObject({ look: 'idle', outcome: 'résultat attendu du lanceur' });
-    expect(one({ outcome: 'running', running: true }, before)).toMatchObject({ look: 'busy', outcome: 'en cours' });
-    // Attente publiée APRÈS le départ du run : c'est la sienne.
-    expect(one({ outcome: 'running' }, [{ hd: '111111', stage: 'pr-awaiting-approval', since: NOW }])).toMatchObject({ look: 'ask' });
+    const wait = [{ hd: '111111', stage: 'pr-awaiting-approval', since: NOW - 2 * HOUR }];
+    expect(one({ outcome: 'running', view: { run: 'unsettled' } }, wait)).toMatchObject({ look: 'idle', outcome: 'résultat attendu du lanceur' });
+    expect(one({ outcome: 'running', running: true, view: { run: 'running' } }, wait)).toMatchObject({ look: 'busy', outcome: 'en cours' });
+    // Soldé (l'attente publiée est la sienne), ou vue absente : la couleur de l'attente.
+    expect(one({ outcome: 'running', view: { run: 'settled' } }, wait)).toMatchObject({ look: 'ask' });
+    expect(one({ outcome: 'pr-open' }, wait)).toMatchObject({ look: 'ask' });
   });
 
   test('l’attente de la demande ne vaut que pour son dernier run', () => {
@@ -261,47 +262,41 @@ describe('runsByHd', () => {
 });
 
 // ───── « À toi » : ce qu'une demande du lanceur attend de l'utilisateur ─────
-const runTodo = load(grabConst('STAGE_FR') + grab('runOrders') + grab('orderStage') + grab('runUnsettled') + grab('runTodo'), ['runTodo']).runTodo!;
+const runTodo = load(grabConst('STAGE_FR') + grab('runTodo'), ['runTodo']).runTodo!;
 
+// L'étape n'est plus lue par la page : le serveur dit ce qui est « à toi » (run.view.todo — server/test/launcher-view.test.ts).
 describe('runTodo', () => {
-  const it = (r: Record<string, unknown> = {}, o: Record<string, unknown> = {}) => ({ run: { hd: '111111', phase: 'diagnostic', running: false, ...r }, wait: null, ...o });
+  const it = (todo: unknown, r: Record<string, unknown> = {}, o: Record<string, unknown> = {}) => ({ run: { hd: '111111', phase: 'diagnostic', running: false, view: { todo }, ...r }, wait: null, ...o });
 
-  test('diagnostic posé : feu vert attendu, sauf s’il est déjà donné', () => {
-    expect(runTodo(it({ stage: 'diagnosis-held' }), false)).toEqual({ kind: 'go', text: '▶ Feu vert attendu' });
-    expect(runTodo(it({ stage: 'diagnosis-held', phase: 'suite' }), false)).toMatchObject({ kind: 'go' });
-    expect(runTodo(it({ stage: 'diagnosis-held', phase: 'go' }), false)).toBeNull();   // run `go` : le correctif est en file
-    expect(runTodo(it({ stage: 'diagnosis-held' }), true)).toBeNull();                 // donné ici à l'instant
-    // Pas de pastille quand le détail n'offre pas l'ordre : étape de livraison ou de mémoire, PR déjà là.
-    for (const phase of ['doc', 'merge', 'production']) expect(runTodo(it({ stage: 'diagnosis-held', phase }), false)).toBeNull();
-    expect(runTodo(it({ stage: 'diagnosis-held' }, { pr: 42 }), false)).toBeNull();
+  test('le « à toi » de la vue, dit en clair', () => {
+    expect(runTodo(it({ kind: 'pr', stage: 'pr-awaiting-approval' }), false)).toEqual({ kind: 'pr', text: '🚀 PR à valider' });
+    expect(runTodo(it({ kind: 'refused', stage: 'pr-awaiting-approval' }), false)).toEqual({ kind: 'refused', text: '⚠ Livraison refusée' });
+    expect(runTodo(it({ kind: 'go', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'go', text: '▶ Feu vert attendu' });
+    expect(runTodo(it({ kind: 'other', stage: 'dev-failed' }), false)).toEqual({ kind: 'other', text: '👉 dev en échec' });
+    // Étape sans libellé : dite telle quelle.
+    expect(runTodo(it({ kind: 'other', stage: 'etape-nouvelle' }), false)).toEqual({ kind: 'other', text: '👉 etape-nouvelle' });
   });
 
-  test('PR à valider, livraison refusée, autre attente de l’utilisateur', () => {
-    expect(runTodo(it({ phase: 'relecture' }, { wait: { stage: 'pr-awaiting-approval' } }), false)).toEqual({ kind: 'pr', text: '🚀 PR à valider' });
-    expect(runTodo(it({ phase: 'merge' }, { wait: { stage: 'pr-awaiting-approval', refusalKind: 'conflict' } }), false)).toMatchObject({ kind: 'refused' });
-    expect(runTodo(it({ phase: 'dev' }, { wait: { stage: 'dev-failed', waitingOn: 'actor' } }), false)).toEqual({ kind: 'other', text: '👉 dev en échec' });
+  test('feu vert donné ici à l’instant : plus de pastille, le reste ne change pas', () => {
+    expect(runTodo(it({ kind: 'go', stage: 'diagnosis-held' }), true)).toBeNull();
+    expect(runTodo(it({ kind: 'pr', stage: 'pr-awaiting-approval' }), true)).toMatchObject({ kind: 'pr' });
   });
 
-  test('cartes : la validation est un feu vert, les autres des questions', () => {
-    expect(runTodo(it({}, { cards: [{ kind: 'question' }, { kind: 'validation' }] }), false)).toEqual({ kind: 'go', text: '▶ Feu vert à donner' });
-    expect(runTodo(it({}, { cards: [{ kind: 'question' }] }), false)).toEqual({ kind: 'question', text: '❓ Question pour toi' });
-    expect(runTodo(it({}, { cards: [{ kind: 'question' }, { kind: 'arbitrage' }] }), false)).toMatchObject({ kind: 'question', text: '❓ 2 cartes pour toi' });
+  test('cartes : la validation est un feu vert, les autres des questions — avant la vue', () => {
+    expect(runTodo(it(null, {}, { cards: [{ kind: 'question' }, { kind: 'validation' }] }), false)).toEqual({ kind: 'go', text: '▶ Feu vert à donner' });
+    expect(runTodo(it(null, {}, { cards: [{ kind: 'question' }] }), false)).toEqual({ kind: 'question', text: '❓ Question pour toi' });
+    expect(runTodo(it({ kind: 'pr', stage: 'pr-awaiting-approval' }, {}, { cards: [{ kind: 'question' }, { kind: 'arbitrage' }] }), false)).toMatchObject({ kind: 'question', text: '❓ 2 cartes pour toi' });
   });
 
-  test('rien à faire : run en cours, livraison ou déploiement en route, demande livrée ou écartée', () => {
-    expect(runTodo(it({ stage: 'diagnosis-held', running: true }), false)).toBeNull();
-    expect(runTodo(it({ phase: 'merge' }, { wait: { stage: 'delivering', waitingOn: 'runner' } }), false)).toBeNull();
-    expect(runTodo(it({ phase: 'production' }, { wait: { stage: 'deploying', waitingOn: 'pipeline' } }), false)).toBeNull();
-    for (const stage of [null, 'in-production', 'diagnosis-skipped', 'dev-abandoned', 'dev-running']) expect(runTodo(it({ stage }), false)).toBeNull();
+  test('rien à faire : run en cours, vue sans « à toi », vue absente', () => {
+    expect(runTodo(it({ kind: 'pr', stage: 'pr-awaiting-approval' }, { running: true }), false)).toBeNull();
+    expect(runTodo(it({ kind: 'pr', stage: 'pr-awaiting-approval' }, { running: true }, { cards: [{ kind: 'question' }] }), false)).toBeNull();
+    expect(runTodo(it(null), false)).toBeNull();
+    expect(runTodo({ run: { hd: '111111', phase: 'diagnostic', running: false, stage: 'pr-awaiting-approval' }, wait: { stage: 'pr-awaiting-approval' } }, false)).toBeNull();
     expect(runTodo(null, false)).toBeNull();
-    // Run pas encore soldé par le lanceur : l'attente publiée avant son départ est celle de l'étape d'avant.
-    expect(runTodo(it({ phase: 'reprise', outcome: 'running', at: 200 }, { wait: { stage: 'pr-awaiting-approval', since: 100 } }), false)).toBeNull();
-    expect(runTodo(it({ phase: 'reprise', outcome: 'running', at: 200 }, { wait: { stage: 'pr-awaiting-approval', since: 300 } }), false)).toMatchObject({ kind: 'pr' });
-    expect(runTodo(it({ phase: 'reprise', outcome: 'running', at: 200 }, { cards: [{ kind: 'question' }] }), false)).toMatchObject({ kind: 'question' });
   });
 });
 
-// ───── En-tête d'une demande ─────
 const hdParts = load(grabConst('HD_STATUS_FR') + grabConst('HD_KIND_FR') + grabConst('HD_PRIO_FR') + grab('hdParts'), ['hdParts']).hdParts!;
 
 describe('hdParts', () => {
@@ -329,30 +324,9 @@ describe('hdParts', () => {
 });
 
 // ───── Livraison refusée ─────
-const delivery = load(grabConst('RESUME_WHAT') + grab('deliveryOrders') + grab('resumePrompt') + grab('diffHeadline'),
-  ['deliveryOrders', 'resumePrompt', 'diffHeadline']);
-const deliveryOrders = delivery.deliveryOrders!, resumePrompt = delivery.resumePrompt!, diffHeadline = delivery.diffHeadline!;
+const delivery = load(grabConst('RESUME_WHAT') + grab('resumePrompt') + grab('diffHeadline'), ['resumePrompt', 'diffHeadline']);
+const resumePrompt = delivery.resumePrompt!, diffHeadline = delivery.diffHeadline!;
 
-describe('deliveryOrders', () => {
-  const list = ['merge', 'review', 'rework'];
-  test('pas de refus, ou pas de livraison proposée : rien ne change', () => {
-    expect(deliveryOrders(list, null)).toBe(list);
-    const noMerge = ['review'];
-    expect(deliveryOrders(noMerge, 'conflict')).toBe(noMerge);
-  });
-  test('commits ajoutés : relire puis livrer, ou reprendre en session', () => {
-    expect(deliveryOrders(list, 'head-changed')).toEqual(['adopt', 'review', 'rework', 'session']);
-  });
-  test('panne technique : relancer, ou reprendre en session', () => {
-    expect(deliveryOrders(list, 'technical')).toEqual(['retry', 'review', 'rework', 'session']);
-  });
-  test('conflit : reprendre en session, puis relire la PR rebasée et la livrer', () => {
-    expect(deliveryOrders(list, 'conflict')).toEqual(['session', 'review', 'rework', 'resolved']);
-  });
-  test('doublon, autre refus : reprendre en session seulement', () => {
-    for (const k of ['duplicate', 'autre']) expect(deliveryOrders(list, k)).toEqual(['session', 'review', 'rework']);
-  });
-});
 
 describe('resumePrompt', () => {
   test('la PR, la demande, la raison nettoyée, la tâche et la règle du go', () => {
