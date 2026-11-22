@@ -4457,6 +4457,14 @@ function move(delta) {
   const i = flat.indexOf(selected);
   select(flat[Math.max(0, Math.min(flat.length - 1, i < 0 ? (delta > 0 ? 0 : flat.length - 1) : i + delta))], true);
 }
+// Vrai si l'élément reçoit la frappe : zone de texte, champ de saisie, liste, contenu éditable. Les raccourcis à une
+// lettre ne doivent jamais s'y déclencher (cases à cocher, boutons et radios ne comptent pas).
+function typingField(el) {
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName.toUpperCase();
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) return true;
+  return tag === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image'].includes((el.type || 'text').toLowerCase());
+}
 document.addEventListener('keydown', e => {
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#newform')) {   // dans le formulaire : Ctrl+Entrée / Échap seulement
     if (e.key === 'Escape') { e.preventDefault(); closeNew(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); launchNew(); }
@@ -4484,6 +4492,7 @@ document.addEventListener('keydown', e => {
   }
   if (document.activeElement && document.activeElement.id === 'dlgother') return;   // réponse libre : gérée par son champ
   const inSearch = document.activeElement === $('q');
+  if (!inSearch && typingField(document.activeElement)) { if (e.key === 'Escape') document.activeElement.blur(); return; }   // toute autre saisie : aucun raccourci
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (selected) select(null); else setPane(false); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); return; }

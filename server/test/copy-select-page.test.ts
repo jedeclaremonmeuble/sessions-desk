@@ -70,6 +70,25 @@ describe('lineEdit', () => {
   });
 });
 
+describe('typingField', () => {
+  const typingField = extract('typingField', 'el');
+  test('zone de texte, champ de saisie, liste et contenu éditable reçoivent la frappe : pas de raccourci', () => {
+    expect(typingField({ tagName: 'TEXTAREA' })).toBe(true);
+    expect(typingField({ tagName: 'INPUT', type: 'text' })).toBe(true);
+    expect(typingField({ tagName: 'input', type: 'search' })).toBe(true);
+    expect(typingField({ tagName: 'INPUT' })).toBe(true);
+    expect(typingField({ tagName: 'SELECT' })).toBe(true);
+    expect(typingField({ tagName: 'DIV', isContentEditable: true })).toBe(true);
+  });
+  test('case à cocher, bouton, corps de page : les raccourcis restent actifs', () => {
+    expect(typingField({ tagName: 'INPUT', type: 'checkbox' })).toBe(false);
+    expect(typingField({ tagName: 'INPUT', type: 'radio' })).toBe(false);
+    expect(typingField({ tagName: 'BUTTON' })).toBe(false);
+    expect(typingField({ tagName: 'BODY' })).toBe(false);
+    expect(typingField(null)).toBe(false);
+  });
+});
+
 describe('lineKeyOp', () => {
   const k = (key: string, o: Record<string, boolean> = {}) => lineKeyOp({ key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...o });
   test('raccourcis du terminal', () => {
