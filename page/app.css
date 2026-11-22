@@ -407,6 +407,8 @@ pre.diff .add { color:var(--busy); } pre.diff .del { color:var(--waiting); } pre
 /* Run affiché : fond teinté et gras, le trait gauche garde la couleur du run (avant, le cadre bleu la masquait) */
 #body > .runs-hd .quick.on { border-color:var(--line); border-left-color:var(--c); color:var(--ink); font-weight:600; background:color-mix(in srgb, var(--shell) 12%, var(--card)); }
 /* Détail d'un run : résultat constaté (report.json / verdict.json), demande de bout en bout, note HTML rendue */
+/* Où en est la livraison de la demande (en production ou pas encore) : en tête du détail d'un run */
+.dstate { margin:8px 0 6px; padding:8px 14px; background:color-mix(in srgb, var(--c) 12%, transparent); border-left:4px solid var(--c); border-radius:8px; color:var(--c); font-weight:600; font-size:15px; }
 .rcard { margin:12px 0 4px; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:8px; }
 .rcard .rtitle { font-weight:600; color:var(--c); } .rcard .rline { color:var(--mute); font-size:12px; margin-top:3px; overflow-wrap:anywhere; }
 /* Étapes d'un run (journal steps.json d'une livraison, étapes de la recette) : statut, titre, durée, détail */
