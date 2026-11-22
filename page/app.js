@@ -338,7 +338,7 @@ function allItems() {
 // ── Tags de l'étiqueteur ──
 // Puces par axe sous la ligne ; clic = filtre « axe:valeur » ajouté à la recherche (« tag:valeur » cherche tous les axes).
 const TAG_AXES = ['domaine', 'outil', 'fonction', 'origine', 'hd'];
-const ORIGINE_FR = { 'lanceur-diag':T('lanceur · diagnostic', 'launcher · diagnosis'), 'lanceur-dev':T('lanceur · dev', 'launcher · dev'), 'lanceur-relecture':T('lanceur · relecture', 'launcher · code review'), 'lanceur-recette':T('lanceur · recette', 'launcher · testing'), 'lanceur-reprise':T('lanceur · reprise', 'launcher · rework'), automate:T('automate', 'automation'), interactive:T('interactive', 'interactive') };
+const ORIGINE_FR = { 'lanceur-diag':T('lanceur · diagnostic', 'launcher · diagnosis'), 'lanceur-dev':T('lanceur · dev', 'launcher · dev'), 'lanceur-relecture':T('lanceur · relecture', 'launcher · code review'), 'lanceur-recette':T('lanceur · recette', 'launcher · testing'), 'lanceur-reprise':T('lanceur · reprise', 'launcher · rework'),  'lanceur-conflit':T('lanceur · conflit', 'launcher · conflict'), automate:T('automate', 'automation'), interactive:T('interactive', 'interactive') };
 const tagSlug = v => norm(v).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const tagToken = t => t.axis + ':' + tagSlug(t.v);
 const isTagToken = s => /^(domaine|outil|fonction|origine|hd|tag):/i.test(s);
@@ -982,7 +982,7 @@ function renderChats() {
 let launchMode = false, launchData = null, launchHours = 48, launchTimer = null, launchView = null, launchViewText = null, launchFilter = '';
 const STAGE_FR = { 'pr-awaiting-approval':T('PR en attente de validation', 'PR awaiting approval'), 'delivering':T('livraison en cours', 'delivery in progress'), 'deploying':T('en déploiement', 'deploying'), 'dev-failed':T('dev en échec', 'dev failed'), 'diagnosis-held':T('diagnostic posé', 'diagnosis posted'),
   'in-production':T('en production', 'in production'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped'), 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR fermée', 'PR closed') };
-const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), merge:'merge' };
+const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge' };
 function openLauncher() { if (launcherOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
   clearInterval(launchTimer); launchTimer = setInterval(loadLauncher, 10000); renderList(); renderDetail(true); loadLauncher(); }
 function closeLauncher() { launchMode = false; setPane(false); clearInterval(launchTimer); renderDetail(true); }
@@ -1389,7 +1389,7 @@ async function openPassConversation(it) {
 }
 // Enchaînement des phases d'une demande, du premier au dernier run ; au-delà de 5, seules les 5 dernières.
 const phaseChain = phases => (phases.length > 5 ? ['…'].concat(phases.slice(-5)) : phases).map(p => RUN_FR[p] || p).join(' → ');
-const RUN_FR = { diagnostic:'diagnostic', suite:T('suite', 'follow-up'), dev:'dev', relecture:T('relecture', 'review'), recette:T('recette', 'testing'), reprise:T('reprise', 'rework'), relance:T('relance', 'restart'), reveil:T('réveil', 'wake-up'), go:'go', merge:'merge', production:'production', doc:'doc' };
+const RUN_FR = { diagnostic:'diagnostic', suite:T('suite', 'follow-up'), dev:'dev', relecture:T('relecture', 'review'), recette:T('recette', 'testing'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), relance:T('relance', 'restart'), reveil:T('réveil', 'wake-up'), go:'go', merge:'merge', production:'production', doc:'doc' };
 // ── Run EN COURS : ce qu'il fait maintenant (`r.live`, lu par le serveur dans le transcript du run). runLiveLine est
 // PURE (testée) : l'outil en cours et depuis quand, sinon le dernier texte de Claude ; `stale` quand le transcript n'a
 // plus bougé depuis RUN_STALE_MS (une commande longue fait battre le transcript toutes les 30 s : le silence est anormal).
@@ -1745,7 +1745,7 @@ function runOrders(phase, stage, pr) {
   // validation qui le masquait, une fois répondue, le laissait reparaître) faisait croire qu'il restait à donner.
   // Seul un dev mort (échec, abandon, PR fermée) rend un nouveau go sensé.
   if (phase === 'go' && !dead) return [];
-  const prSide = !dead && (stage === 'pr-awaiting-approval' || !!pr || ['dev', 'relecture', 'recette', 'reprise'].includes(phase));
+  const prSide = !dead && (stage === 'pr-awaiting-approval' || !!pr || ['dev', 'relecture', 'recette', 'reprise', 'conflit'].includes(phase));
   const o = prSide ? ['merge', 'review', 'recette-skip', 'rework'] : ['go'];
   if (['diagnostic', 'suite', 'relance', 'reveil'].includes(phase)) o.push('verdict');
   return o;

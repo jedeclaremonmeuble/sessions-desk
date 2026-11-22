@@ -19,7 +19,7 @@ const fns = new Function("const hhmm = t => 'HH:MM';" + ['runOrders', 'deliverin
 
 describe('étape delivering', () => {
   test('runOrders : plus aucun geste de livraison, quel que soit le run affiché', () => {
-    for (const phase of ['dev', 'relecture', 'recette', 'reprise', 'merge']) expect(fns.runOrders(phase, 'delivering', 42)).toEqual([]);
+    for (const phase of ['dev', 'relecture', 'recette', 'reprise', 'conflit', 'merge']) expect(fns.runOrders(phase, 'delivering', 42)).toEqual([]);
     expect(fns.runOrders('diagnostic', 'delivering', 42)).toEqual(['verdict']);
     // Avant la demande de livraison, rien ne change.
     expect(fns.runOrders('relecture', 'pr-awaiting-approval', 42)).toEqual(['merge', 'review', 'recette-skip', 'rework']);

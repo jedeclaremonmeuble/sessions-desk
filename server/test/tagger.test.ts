@@ -47,6 +47,9 @@ describe('lecture et décision', () => {
   test('nature d\'une session lancée par un script', () => {
     expect(launchKind('Session de DÉVELOPPEMENT automatique, SANS personne devant, lancée par\n`scripts/AutoDiagnostic/auto_dev.py`')).toBe('dev');
     expect(launchKind('Session de RELECTURE automatique, SANS personne')).toBe('relecture');
+    expect(launchKind('Session de RÉSOLUTION DE CONFLIT automatique, SANS personne devant, lancée par\n`scripts/AutoDiagnostic/auto_conflict.py`')).toBe('conflit');
+    expect(launchKind('Session SANS personne devant, lancée par scripts/AutoDiagnostic/auto_conflict.py.')).toBe('conflit');
+    expect(launchKind('Session de REPRISE automatique, SANS personne')).toBe('reprise');
     expect(launchKind('Session SANS personne devant, lancée par scripts/AutoDiagnostic/auto_triage.py. Applique')).toBe('diag');
     expect(launchKind('Session SANS personne devant, lancée par scripts/DatadogStatus/datadog_status.py.')).toBe('automate:datadog-status');
     expect(launchKind('Corrige le bug HD-444444')).toBeNull();

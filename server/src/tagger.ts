@@ -160,9 +160,9 @@ export function featureSlug(wt: string): string | null {
 export function launchKind(body: string): string | null {
   const head = body.slice(0, 600);
   const by = /lanc[ée]e?\s+par\s+`?scripts[\\/]([A-Za-z]+)[\\/]([A-Za-z_]+)\.py/i.exec(head);
-  const phase = /Session de (D[ÉE]VELOPPEMENT|RELECTURE|RECETTE|REPRISE)\b/i.exec(head)?.[1]?.toUpperCase();
-  if (phase) return phase.startsWith('D') ? 'dev' : phase === 'RELECTURE' ? 'relecture' : phase === 'RECETTE' ? 'recette' : 'reprise';
-  if (by && by[1]!.toLowerCase() === 'autodiagnostic') return by[2]!.toLowerCase() === 'auto_dev' ? 'dev' : by[2]!.toLowerCase() === 'auto_rework' ? 'reprise' : 'diag';
+  const phase = /Session de (D[ÉE]VELOPPEMENT|RELECTURE|RECETTE|REPRISE|R[ÉE]SOLUTION DE CONFLIT)\b/i.exec(head)?.[1]?.toUpperCase();
+  if (phase) return phase.startsWith('D') ? 'dev' : phase === 'RELECTURE' ? 'relecture' : phase === 'RECETTE' ? 'recette' : phase === 'REPRISE' ? 'reprise' : 'conflit';
+  if (by && by[1]!.toLowerCase() === 'autodiagnostic') { const s = by[2]!.toLowerCase(); return s === 'auto_dev' ? 'dev' : s === 'auto_rework' ? 'reprise' : s === 'auto_conflict' ? 'conflit' : 'diag'; }
   if (by) return 'automate:' + by[2]!.toLowerCase().replace(/_/g, '-');
   return null;
 }
