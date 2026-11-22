@@ -9,7 +9,7 @@ import { launchMs, readClaudeUsage, readUsageRaw, roundHalfEven } from './usage.
 import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, readText, setContent, splitPathParent } from './util.ts';
 import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
-import { runLive } from './run-live.ts';
+import { runLive, runUsage } from './run-live.ts';
 
 type Obj = Record<string, unknown>;
 const FILE_EXT = ['.md', '.html', '.json', '.png', '.patch', '.diff', '.txt', '.sql', '.log'];
@@ -299,10 +299,12 @@ export class Launcher {
           if (existsSync(tr)) { try { for (const l of (readHead(tr, 256 * 1024) ?? '').split('\n').slice(0, 3)) { const mm = l.match(/"session_id":"([0-9a-f-]{36})"/i); if (mm) { sid = mm[1]!; break; } } } catch { /* illisible */ } }
         }
         const os = lv ? openByPid.get(lv.pid) : undefined;
+        // Contexte et modèle : la session ouverte du run si on la retrouve, sinon son transcript (run terminé surtout).
+        const use = os?.tokens && os?.model ? null : names.includes('transcript.jsonl') ? runUsage(join(d.full, 'transcript.jsonl')) : null;
         let stage: unknown = null;
         if (stages && stages[hd]) { try { stage = (JSON.parse(String(stages[hd])) as Obj).stage ?? null; } catch { stage = null; } }
         runs.push({ hd, title: titles.get(hd) ?? null, phase, at, dir: d.full.slice(this.runs.length + 1),
-          running: !!lv, pid: lv?.pid ?? null, liveSessionId: os?.sessionId ?? null, tokens: os?.tokens ?? null, model: os?.model ?? null, reply: os ? os.reply ?? null : null,
+          running: !!lv, pid: lv?.pid ?? null, liveSessionId: os?.sessionId ?? null, tokens: os?.tokens ?? use?.tokens ?? null, model: os?.model ?? use?.model ?? null, reply: os ? os.reply ?? null : null,
           outcome: info?.outcome ?? null, verdict: info?.verdict ?? null, detail: info?.detail ?? null, minutes: info?.minutes ?? null, costUsd: info?.costUsd ?? null, turns: info?.turns ?? null,
           sessionId: sid, files, stage,
           // Run en cours : ce qu'il fait maintenant, lu dans son transcript (pas d'écran à lire pour un claude -p).

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
-import { LiveState, runLive, toolLabel } from '../src/run-live.ts';
+import { LiveState, runLive, runUsage, toolLabel } from '../src/run-live.ts';
 
 const sid = '11111111-2222-3333-4444-555555555555';
 const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 10, 0, s)).toISOString();
@@ -83,6 +83,32 @@ describe('runLive (fichier)', () => {
     expect(v.now).toMatchObject({ label: 'Tests' });
   });
   test('fichier absent : null', () => { expect(runLive(join(dir, 'absent.jsonl'))).toBeNull(); });
+});
+
+describe('runUsage (contexte et modèle d’un run)', () => {
+  const call = (input: number, read: number, written: number, s: number, parent: string | null = null, model = 'claude-opus-5-5') =>
+    JSON.stringify({ type: 'assistant', parent_tool_use_id: parent, session_id: sid, timestamp: at(s),
+      message: { model, content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: input, cache_creation_input_tokens: written, cache_read_input_tokens: read, output_tokens: 50 } } });
+  test('dernier appel de la conversation principale : entrée + cache lu + cache écrit ; un sous-agent ne compte pas', () => {
+    const f = join(dir, 'usage.jsonl');
+    writeFileSync(f, [call(10, 3000, 200, 1), call(2, 107929, 639, 2), call(5, 800, 0, 3, 'ag', 'claude-haiku-5-5'), res('ag', 4)].join('\n') + '\n');
+    expect(runUsage(f)).toEqual({ tokens: 108570, model: 'claude-opus-5-5' });
+  });
+  test('relu quand le fichier grossit ; une fin sans appel au modèle garde le dernier connu', () => {
+    const f = join(dir, 'usage-inc.jsonl');
+    writeFileSync(f, call(10, 3000, 200, 1) + '\n');
+    expect(runUsage(f)!.tokens).toBe(3210);
+    appendFileSync(f, res('a', 2) + '\n');
+    expect(runUsage(f)!.tokens).toBe(3210);
+    appendFileSync(f, call(1, 5000, 0, 3) + '\n');
+    expect(runUsage(f)!.tokens).toBe(5001);
+  });
+  test('transcript sans appel au modèle : rien ; fichier absent : null', () => {
+    const f = join(dir, 'usage-vide.jsonl');
+    writeFileSync(f, JSON.stringify({ type: 'system', subtype: 'init', session_id: sid }) + '\n');
+    expect(runUsage(f)).toEqual({ tokens: null, model: null });
+    expect(runUsage(join(dir, 'absent.jsonl'))).toBeNull();
+  });
 });
 
 // ── page : runLiveLine

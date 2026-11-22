@@ -4,8 +4,8 @@
 // nombre d'outils appelés et l'heure du dernier mouvement. Lecture INCRÉMENTALE : seuls les octets ajoutés depuis la
 // passe précédente sont relus (un run de dev dépasse vite plusieurs Mo, l'état est demandé toutes les 2 s).
 // Le même parseur lit un transcript de session Claude Code (.jsonl du dossier projects) : mêmes `assistant`/`user`.
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import { netTrim } from './util.ts';
+import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
+import { netTrim, readTail } from './util.ts';
 
 type J = Record<string, unknown>;
 const isObj = (v: unknown): v is J => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -93,6 +93,34 @@ export function todosOf(list: unknown[]): LiveTodos {
     else if (t.status === 'in_progress' && !current) current = str(t.activeForm) ?? str(t.content);
   }
   return { done, total: list.length, current: current ? oneLine(current, 140) : null };
+}
+
+/** Taille du contexte et modèle d'un run, lus dans son transcript : le dernier appel au modèle de la conversation
+ *  principale (entrée + cache lu + cache écrit, comme pour une session — `Dashboard.meta`). Un run terminé n'a plus de
+ *  session ouverte à qui le demander. Seule la fin du fichier est lue, et relue seulement quand sa taille change. */
+export interface RunUsage { tokens: number | null; model: string | null }
+const usageCache = new Map<string, { size: number; value: RunUsage }>();
+export function usageOf(lines: string[]): RunUsage {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    if (!l.includes('"type":"assistant"') || !l.includes('"usage"')) continue;
+    let e: unknown; try { e = JSON.parse(l); } catch { continue; }
+    if (!isObj(e) || e.type !== 'assistant' || str(e.parent_tool_use_id) || !isObj(e.message) || !isObj(e.message.usage)) continue;
+    const u = e.message.usage; let t = 0;
+    for (const k of ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']) t += Number(u[k]) || 0;
+    if (t) return { tokens: t, model: str(e.message.model) };
+  }
+  return { tokens: null, model: null };
+}
+export function runUsage(file: string): RunUsage | null {
+  let size: number; try { size = statSync(file).size; } catch { usageCache.delete(file); return null; }
+  const c = usageCache.get(file);
+  if (c && c.size === size) return c.value;
+  const value = usageOf(readTail(file, 512 * 1024));
+  // Fin de fichier sans appel au modèle (long résultat d'outil en cours d'écriture) : on garde ce qu'on savait.
+  const kept = value.tokens == null && c ? c.value : value;
+  usageCache.set(file, { size, value: kept });
+  return kept;
 }
 
 /** Au premier passage, on ne relit que la fin d'un gros transcript : un outil en cours est forcément récent. */
