@@ -66,8 +66,8 @@ describe('livraison refusée : « Livrer la PR » cède à la suite qui a un sen
   test('doublon : reprendre en session seulement', () => {
     expect(refused('duplicate')).toEqual(['session', 'review', 'recette-skip', 'rework']);
   });
-  test('refus de nature inconnue : reprendre en session d’abord, relancer reste offert', () => {
-    expect(refused('autre')).toEqual(['session', 'review', 'recette-skip', 'rework', 'retry']);
+  test('autre refus, ou de nature inconnue : reprendre en session d’abord, puis relire la PR corrigée et la livrer ; relancer reste offert', () => {
+    for (const k of ['other', 'autre']) expect(refused(k)).toEqual(['session', 'review', 'recette-skip', 'rework', 'resolved', 'retry']);
   });
   test('le refus vaut pour la demande : un run plus ancien de la frise ne repropose pas « Livrer »', () => {
     expect(refused('conflict', 'dev')).not.toContain('merge');

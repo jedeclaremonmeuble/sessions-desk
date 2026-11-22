@@ -3647,6 +3647,16 @@ const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀
   resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session') };
 // Livraison refusée : la NATURE du refus, publiée par le lanceur (stages.json → waiting.refusalKind), remplace « Livrer
 // la PR » par la suite qui a un sens (adopt, retry, session, resolved) — choisie par le serveur avec les autres gestes.
+// « resolved » se dit selon le refus (PURE, testée : server/test/page-pure.test.ts) : conflit résolu, ou PR corrigée
+// après un contrôle en échec.
+function resolvedLabel(refusalKind) {
+  return refusalKind === 'conflict' ? T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship') : T('🔎 PR corrigée : relire, puis livrer', '🔎 PR fixed: review, then ship');
+}
+// Une PR INCHANGÉE ne se relivre que si le refus ne tenait pas à son contenu (commits ajoutés puis retirés, panne) :
+// après un conflit, un doublon ou un contrôle en échec, la même tête donnerait le même refus. PURE (testée, idem).
+function redeliverable(refusalKind) {
+  return !refusalKind || refusalKind === 'head-changed' || refusalKind === 'technical';
+}
 // Premier message de la session de reprise (PURE, testée : server/test/page-pure.test.ts) : la PR, ce que le lanceur a dit, et la règle —
 // rien n'est mergé sans le go de l'humain. Une session qui livrerait seule ferait sauter la relecture que le refus garde.
 const RESUME_WHAT = { conflict:'résous le conflit avec la branche principale', duplicate:'vérifie si elle double un travail déjà livré ou ouvert (à fermer) ou si elle le complète (à livrer)',
@@ -3683,6 +3693,7 @@ function diffHeadline(d, refusalKind) {
   if (!d || d.error) return '⛔ ' + ((d && d.error) || T('diff illisible', 'unreadable diff'));
   if (d.merged || d.state === 'closed') return T('La PR n’est plus ouverte (' + (d.merged ? 'mergée' : 'fermée') + ') : rien à livrer.', 'The PR is no longer open (' + (d.merged ? 'merged' : 'closed') + '): nothing to ship.');
   if (!d.changed && refusalKind === 'conflict') return T('La PR porte toujours le commit refusé pour conflit : résous-le d’abord (« Reprendre en session »), puis reviens relire.', 'The PR still carries the commit refused for a conflict: resolve it first ("Resume in a session"), then come back to review.');
+  if (!d.changed && !redeliverable(refusalKind)) return T('Aucun commit n’est arrivé sur la PR depuis le refus : rien à relire. Corrige-la d’abord (« Reprendre en session ») puis reviens relire, ou relance la livraison si le refus ne tenait pas à elle.', 'No commit was added to the PR since the refusal: nothing to review. Fix it first ("Resume in a session") then come back to review, or restart the delivery if the refusal was not about the PR.');
   if (!d.changed) return T('La PR porte de nouveau le commit contrôlé par le lanceur : rien à relire, la livraison simple suffit.', 'The PR carries the commit checked by the launcher again: nothing to review, a plain delivery is enough.');
   const n = (d.commits || []).length, files = (d.files || []).length;
   const what = n + ' commit' + (n > 1 ? 's' : '') + ' · ' + files + T(' fichier', ' file') + (files > 1 ? 's' : '');
@@ -3749,7 +3760,8 @@ function renderOrders(it) {
       continue;
     }
     // Le diagnostic ne conclut pas à un correctif de code : le feu vert reste possible (il peut se tromper), dit comme tel.
-    const label = o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual') ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway') : ORDER_FR[o];
+    const label = o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual') ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway')
+      : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : ORDER_FR[o];
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : null, label); b.disabled = orderUi.busy;
     b.onclick = () => o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
@@ -3862,7 +3874,7 @@ function adoptForm(it, hd, pr) {
     const ok = el('button', 'primary', T('✅ J’ai relu, livrer', '✅ Reviewed, ship')); ok.disabled = orderUi.busy;
     ok.onclick = () => sendOrder(it, { order: 'merge', confirm: true, adoptHead: d.prHead });
     a.append(ok);
-  } else if (!d.error && !d.changed && !d.merged && d.state !== 'closed' && kind !== 'conflict') {
+  } else if (!d.error && !d.changed && !d.merged && d.state !== 'closed' && redeliverable(kind)) {
     const ok = el('button', 'primary', T('🚀 Livrer', '🚀 Ship')); ok.disabled = orderUi.busy; ok.onclick = () => sendOrder(it, { order: 'merge', confirm: true }); a.append(ok);
   }
   const again = el('button', null, T('↻ Relire le diff', '↻ Review the diff again')); again.onclick = () => { orderUi.open = null; toggleAdopt(it); };

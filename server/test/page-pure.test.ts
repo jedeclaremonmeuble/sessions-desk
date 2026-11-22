@@ -351,8 +351,8 @@ describe('hdParts', () => {
 });
 
 // ───── Livraison refusée ─────
-const delivery = load(grabConst('RESUME_WHAT') + grab('resumePrompt') + grab('diffHeadline'), ['resumePrompt', 'diffHeadline']);
-const resumePrompt = delivery.resumePrompt!, diffHeadline = delivery.diffHeadline!;
+const delivery = load(grabConst('RESUME_WHAT') + grab('resumePrompt') + grab('resolvedLabel') + grab('redeliverable') + grab('diffHeadline'), ['resumePrompt', 'diffHeadline', 'resolvedLabel', 'redeliverable']);
+const resumePrompt = delivery.resumePrompt!, diffHeadline = delivery.diffHeadline!, resolvedLabel = delivery.resolvedLabel!, redeliverable = delivery.redeliverable!;
 
 
 describe('resumePrompt', () => {
@@ -423,6 +423,20 @@ describe('diffHeadline', () => {
     expect(diffHeadline({ changed: false }, 'conflict')).toBe('La PR porte toujours le commit refusé pour conflit : résous-le d’abord (« Reprendre en session »), puis reviens relire.');
     expect(diffHeadline({ changed: true, rewritten: true, commits: [{}], files: [{}] }, 'conflict'))
       .toBe('⚠️ La PR a été réécrite (rebase ou force-push) depuis les contrôles : c’est TOUTE la PR qui est à relire — 1 commit · 1 fichier.');
+  });
+  test('refus d’un contrôle : PR inchangée = même refus, pas de livraison simple ; PR corrigée = commits à relire', () => {
+    expect(diffHeadline({ changed: false }, 'other')).toMatch(/^Aucun commit n’est arrivé sur la PR depuis le refus/);
+    expect(diffHeadline({ changed: false }, 'duplicate')).toMatch(/^Aucun commit n’est arrivé/);
+    expect(diffHeadline({ changed: false }, 'head-changed')).toMatch(/^La PR porte de nouveau le commit contrôlé/);
+    expect(diffHeadline({ changed: true, commits: [{}], files: [{}, {}] }, 'other')).toBe('Arrivé sur la PR après les contrôles du lanceur, lu par personne : 1 commit · 2 fichiers.');
+  });
+  test('la livraison simple d’une PR inchangée ne vaut que si le refus ne tenait pas à son contenu', () => {
+    expect([null, 'head-changed', 'technical'].map((k) => redeliverable(k))).toEqual([true, true, true]);
+    expect(['conflict', 'duplicate', 'other'].map((k) => redeliverable(k))).toEqual([false, false, false]);
+  });
+  test('« relire, puis livrer » se dit selon le refus', () => {
+    expect(resolvedLabel('conflict')).toBe('🔎 Conflit résolu : relire, puis livrer');
+    expect(resolvedLabel('other')).toBe('🔎 PR corrigée : relire, puis livrer');
   });
   test('commits ajoutés, ou PR réécrite : singulier et pluriel', () => {
     expect(diffHeadline({ changed: true, commits: [{}], files: [{}] })).toBe('Arrivé sur la PR après les contrôles du lanceur, lu par personne : 1 commit · 1 fichier.');
