@@ -108,6 +108,40 @@ describe('concurrence et verrou de la console', () => {
   });
 });
 
+describe('procs', () => {
+  // Les process `node` : celui du test en fait partie, sa ligne de commande et son parent sont connus.
+  type Proc = { pid: number; started: number | null; commandLine?: string | null; parent?: number };
+  test('avec commandLine : ligne de commande, parent et date de démarrage de chaque process', async () => {
+    const c = client();
+    const me = (await c.call('procs', { name: 'node', commandLine: true }) as Proc[]).find((p) => p.pid === process.pid)!;
+    expect(me).toBeDefined();
+    expect(me.commandLine).toContain('node');
+    for (const a of process.execArgv) expect(me.commandLine).toContain(a);
+    expect(me.parent).toBe(process.ppid);
+    expect(Math.abs(me.started! - (Date.now() - process.uptime() * 1000))).toBeLessThan(5000);
+  });
+
+  test('avec commandLine : mêmes process et mêmes dates que sans', async () => {
+    const c = client();
+    const plain = await c.call('procs', { name: 'node' }) as Proc[];
+    const full = new Map((await c.call('procs', { name: 'node', commandLine: true }) as Proc[]).map((p) => [p.pid, p]));
+    const both = plain.filter((p) => full.has(p.pid));
+    expect(both.length).toBeGreaterThan(0);
+    for (const p of both) expect(full.get(p.pid)!.started).toBe(p.started);
+  });
+
+  test('avec commandLine : lecture directe, sans la seconde que coûte une requête WMI', async () => {
+    const c = client(); await c.call('ping', {});
+    const took: number[] = [];
+    for (let i = 0; i < 3; i++) { const t0 = performance.now(); await c.call('procs', { name: 'node', commandLine: true }); took.push(performance.now() - t0); }
+    expect(Math.min(...took)).toBeLessThan(300);
+  });
+
+  test('nom de process invalide : refus', async () => {
+    await expect(client().call('procs', { name: 'a b', commandLine: true })).rejects.toThrow('nom de process invalide');
+  });
+});
+
 describe('pilote figé ou mort', () => {
   test('délai dépassé : la requête échoue, le pilote est tué avec ses requêtes en cours, le suivant répond', async () => {
     const c = client({ 'test.sleep': 400 });

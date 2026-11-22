@@ -23,7 +23,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Lignes de commande des process (vue Lanceur), comme Get-CimInstance Win32_Process. -->
+    <!-- Lignes de commande des process (vue Lanceur) : repli WMI de Procs.cs, quand la lecture directe est refusée. -->
     <PackageReference Include="System.Management" Version="10.0.13" />
   </ItemGroup>
 
