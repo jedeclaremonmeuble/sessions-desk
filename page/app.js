@@ -4078,14 +4078,49 @@ function dialogEsc() {
   const b = $('dialog') && $('dialog').querySelector('button[data-key="Esc"]'); if (!b) return false;
   if (!b.disabled) b.click(); return true;
 }
-let keying = false, lastDialogSig = null;
+let keying = false, lastDialogSig = null, keyQueue = [], settleRun = 0;
+// TOUCHE DE DÉPLACEMENT : une seule touche du pavé, qui ne valide ni ne ferme rien. Cliquée pendant un envoi, elle est
+// mise en attente au lieu d'être perdue. Entrée et Échap n'en sont pas : tapées d'avance, elles répondraient au dialogue
+// SUIVANT (une demande de permission, par exemple) sans qu'on l'ait vu.
+function navKey(keys) {
+  return keys.length === 1 && ['Up', 'Down', 'Left', 'Right', 'Tab', 'Space', 'Backspace'].includes(keys[0].k);
+}
+// Touches en attente → le prochain envoi : celles de tête qui revérifient le même texte à l'écran, en un seul appel
+// (20 touches au plus, la limite du serveur). `n` : le nombre d'entrées de la file prises.
+function nextKeyBatch(queue) {
+  const keys = []; let n = 0;
+  while (n < queue.length && queue[n].expect === queue[0].expect && keys.length + queue[n].keys.length <= 20) keys.push(...queue[n++].keys);
+  return { keys, expect: queue[0].expect, what: n > 1 ? T(n + ' touches', n + ' keys') : queue[0].what, n };
+}
+// Pendant un envoi : seules les touches de déplacement restent cliquables.
+function lockDialog() { document.querySelectorAll('#dialog button').forEach(b => { if (!navKey([{ k: b.dataset.key }])) b.disabled = true; }); }
+// APRÈS UNE TOUCHE : l'écran est relu tout de suite, puis à intervalles courts jusqu'à ce qu'il ait changé — le
+// terminal répond le plus souvent en moins de 100 ms, inutile d'en attendre 350. Une dernière relecture 300 ms après le
+// changement prend un affichage fait en deux temps. Un envoi plus récent arrête celui-ci.
+async function settleScreen(before) {
+  const run = ++settleRun, t0 = Date.now(), pause = ms => new Promise(ok => setTimeout(ok, Math.max(0, ms)));
+  for (const at of [0, 80, 160, 320, 640, 1200]) {
+    await pause(at - (Date.now() - t0));
+    if (run !== settleRun) return;
+    await refreshScreen();
+    if (lastScreen !== before) break;
+  }
+  await pause(300);
+  if (run === settleRun) refreshScreen();
+}
 async function sendKeys(it, keys, expect, what) {
-  if (keying) return; keying = true; document.querySelectorAll('#dialog button').forEach(b => b.disabled = true);
+  if (keying) { if (navKey(keys) && keyQueue.length < 20) keyQueue.push({ it, keys, expect, what }); return; }
+  keying = true; lockDialog();
+  const before = lastScreen; let ok = false;
   try {
     const r = await (await fetch(sx(it, '/api/keys?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ keys, expect }) })).json();
+    ok = !r.error;
     say(r.error ? T('non envoyé : ', 'not sent: ') + r.error : T((what || 'touche envoyée') + ' — « ' + label(it) + ' »', (what || 'key sent') + ' — "' + label(it) + '"'));
   } catch { say(T('échec de la demande', 'request failed')); }
-  keying = false; lastDialogSig = null; setTimeout(refreshScreen, 350); setTimeout(refreshScreen, 1200);
+  keying = false; lastDialogSig = null; settleScreen(before);
+  // Touches cliquées entre-temps : envoyées à la suite, sauf refus (le dialogue a changé) ou session quittée.
+  const q = ok && selected === it.key ? keyQueue.filter(k => k.it.key === it.key) : []; keyQueue = [];
+  if (q.length) { const b = nextKeyBatch(q); keyQueue = q.slice(b.n); await sendKeys(it, b.keys, b.expect, b.what); }
 }
 // Session INACTIVE : deux blocages se lèvent aussi d'ici. Un DIALOGUE ouvert hors attente (plus d'invite à l'écran,
 // pied « Enter to select · Esc to cancel » présent) ; une INVITE OCCUPÉE — un texte y est resté (brouillon tapé dans
@@ -4449,18 +4484,34 @@ function refreshConv() {
   if (it && w && !w.hidden && (isLive(it) || (it.kind === 'run' && it.run.running) || (it.kind === 'pass' && it.running)) && conv && conv.key === it.key && conv.id === it.sessionId && conv.end != null) loadConv(it, 'more');
 }
 
+// Plusieurs lectures peuvent se croiser (après une touche, dialogue ouvert, tour de 2 s) : une réponse plus ancienne que
+// celle déjà affichée est ignorée.
+let screenSeq = 0, screenShown = 0;
 async function refreshScreen() {
   const it = selected && byKey(selected); const pre = $('screen');
   if (!isLive(it) || !pre) return;
+  const seq = ++screenSeq;
   try {
     const r = await (await fetch(sx(it, '/api/screen?pid=' + it.pid), { cache:'no-store' })).json();
-    if (selected !== it.key) return;
+    if (selected !== it.key || seq < screenShown) return;
+    screenShown = seq;
     const text = r.text == null ? T('(écran illisible : la session n\'est pas dans une console accessible)', '(screen unreadable: the session is not in an accessible console)') : r.text;
     if (text !== lastScreen && !String(getSelection())) { lastScreen = text; pre.textContent = screenText(text); pre.scrollTop = pre.scrollHeight; }
     renderDialog(it, r.text || '', r.draft, r.parked || null);
+    if (keying) lockDialog();
     renderSuggest(it, r.suggestion || null);
   } catch {}
 }
+// DIALOGUE OUVERT dans le détail (dialogue, menu, invite occupée — pas les questions mises de côté, qui ne sont plus à
+// l'écran) : l'écran est relu toutes les 500 ms au lieu de 2 s, pour suivre ce qui s'y passe. Jamais deux lectures à la
+// fois : une lecture lente (autre poste) espace d'elle-même les suivantes.
+function dialogLive(sig) { return !!sig && !sig.startsWith('parked:'); }
+let dialogPoll = false;
+setInterval(async () => {
+  const box = $('dialog');
+  if (dialogPoll || !box || !box.firstChild || !dialogLive(lastDialogSig) || document.visibilityState === 'hidden' || link.down) return;
+  dialogPoll = true; try { await refreshScreen(); } finally { dialogPoll = false; }
+}, 500);
 
 async function loadClosed() { try { closedData = await (await fetch('/api/closed', { cache:'no-store' })).json(); if (data) { renderList(); renderDetail(); } } catch {} }
 // ───── Lien avec le serveur : coupure, reconnexion, redémarrage ─────

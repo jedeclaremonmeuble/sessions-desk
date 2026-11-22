@@ -120,6 +120,25 @@ public static class ConScreen {
             return s.Length == 0 ? null : s;
         } finally { CloseHandle(h); }
     }
+    // PAUSE ENTRE DEUX FRAPPES — Ink lit une rafale comme un collage : il faut un écart entre deux écritures dans la même
+    // console (200 ms après une touche, 500 ms après un texte). L'écart est attendu AVANT l'écriture suivante, pas après
+    // la dernière : l'appel répond dès sa dernière touche tapée, et l'écart reste garanti d'un appel au suivant, puisque
+    // l'heure de la prochaine écriture permise est retenue par console. Lu et écrit sous Gate.
+    static readonly System.Collections.Generic.Dictionary<uint, long> NextWrite = new System.Collections.Generic.Dictionary<uint, long>();
+    static void Gap(uint pid) {
+        long at; if (!NextWrite.TryGetValue(pid, out at)) return;
+        long wait = at - Environment.TickCount64;
+        if (wait > 0) System.Threading.Thread.Sleep((int)wait);
+    }
+    static void Wrote(uint pid, int gapMs) {
+        long now = Environment.TickCount64;
+        if (NextWrite.Count > 64) {                       // consoles fermées depuis : leur écart est passé
+            var old = new System.Collections.Generic.List<uint>();
+            foreach (var e in NextWrite) if (e.Value <= now) old.Add(e.Key);
+            foreach (var k in old) NextWrite.Remove(k);
+        }
+        NextWrite[pid] = now + gapMs;
+    }
     // Tape une ligne puis Entrée. 0 envoyé · 2 console inaccessible · 5 invite non vide (brouillon, menu, dialogue).
     public static int Send(uint pid, string line) { lock (Gate) return SendCore(pid, line); }
     static int SendCore(uint pid, string line) {
@@ -127,13 +146,16 @@ public static class ConScreen {
         if (!Attach(pid)) return 2;
         try {
             if (!PromptIsEmpty()) return 5;
+            Gap(pid);
             if (!Type(line)) return 2;
-            System.Threading.Thread.Sleep(500);      // Entrée à part : sinon lue comme un collage
-            return Type("\r") ? 0 : 2;
+            Wrote(pid, 500); Gap(pid);               // Entrée à part : sinon lue comme un collage
+            if (!Type("\r")) return 2;
+            Wrote(pid, 200);
+            return 0;
         } finally { FreeConsole(); }
     }
     // Touches pour répondre à un dialogue. Élément « \u0001Nom » = touche nommée, sinon texte tapé tel quel.
-    // Pause entre éléments : Ink lit une rafale comme un collage, et un chiffre suivi d'Entrée serait fusionné.
+    // Pause entre éléments (Gap) : Ink lit une rafale comme un collage, et un chiffre suivi d'Entrée serait fusionné.
     static INPUT_RECORD Key(ushort vk, ushort sc, char ch, uint ctrl, bool down) {
         return new INPUT_RECORD { EventType = 1, bKeyDown = down ? 1 : 0, wRepeatCount = 1, wVirtualKeyCode = vk, wVirtualScanCode = sc, UnicodeChar = ch, dwControlKeyState = ctrl };
     }
@@ -158,14 +180,16 @@ public static class ConScreen {
                         case "Backspace": vk = 0x08; sc = 0x0E; ch = '\b'; break;
                         default: return 3;
                     }
+                    Gap(pid);
                     IntPtr h = CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
                     if (h == new IntPtr(-1)) return 2;
                     try { uint n; if (!WriteConsoleInputW(h, new[] { Key(vk, sc, ch, ctrl, true), Key(vk, sc, ch, ctrl, false) }, 2, out n)) return 2; }
                     finally { CloseHandle(h); }
-                    System.Threading.Thread.Sleep(200);
+                    Wrote(pid, 200);
                 } else {
+                    Gap(pid);
                     if (!Type(it)) return 2;
-                    System.Threading.Thread.Sleep(500);
+                    Wrote(pid, 500);
                 }
             }
             return 0;
