@@ -2288,7 +2288,11 @@ async function sendOrder(it, o) {
   if (orderUi.key !== key) return;
   orderUi.busy = false; orderUi.result = res; if (res.ok) { orderUi.open = null; orderUi.text = ''; }
   say(res.text.split('\n')[0]);
-  renderOrders(it); setTimeout(loadRuns, 3000);
+  renderOrders(it);
+  // L'ordre accepté a déjà changé l'étape de la demande (la commande l'écrit avant de répondre) : relue tout de suite,
+  // puis une fois encore pour ce que le lanceur fait dans la foulée.
+  if (res.ok) loadRuns();
+  setTimeout(loadRuns, 3000);
 }
 
 // ── Après un redémarrage de Windows : sessions qui étaient ouvertes, à rouvrir d'un coup ──

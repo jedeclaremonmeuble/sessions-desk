@@ -717,8 +717,10 @@ export class Server {
         case '/api/launcher/order': {                    // ordre au lanceur (détail d'un run) : Invoke-LauncherOrder
           const j = await payload();
           if (!isObjBody(j)) { status = 400; body = '{}'; break; }
-          this.launcher.invalidate();
+          // Le cache est vidé APRÈS l'ordre : c'est la commande qui écrit la nouvelle étape (livraison demandée…), et une
+          // vue servie pendant qu'elle tourne remettrait l'ancienne en cache.
           body = JSON.stringify(await runLauncherOrder(j, process.env, this.cfg.modules.launcher));
+          this.launcher.invalidate();
           break;
         }
         case '/api/launcher/answer': {                   // réponse à une carte de questions de l'orchestrateur (cards.ts)

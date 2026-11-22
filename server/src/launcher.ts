@@ -215,6 +215,8 @@ export class Launcher {
   readonly #runRe: RegExp;
   readonly #busyRe: RegExp;
   #cache: { at: number; hours: number; value: Obj | null } = { at: 0, hours: 0, value: null };
+  /** Compte les `invalidate()` : une vue commencée avant ne doit pas remplir le cache après. */
+  #gen = 0;
   #titles = new Map<string, string>();
   #alertAt = 0;
 
@@ -230,8 +232,10 @@ export class Launcher {
     this.#runRe = new RegExp('\\\\' + base + '(\\\\runs\\\\HD-\\d+\\\\\\d{8}-\\d{6}[^\\\\"\\s]*)', 'i');
     this.#busyRe = new RegExp(base + '\\\\runs', 'i');
   }
-  /** Après un ordre : la vue suivante relit l'état du lanceur au lieu du cache de 15 s. */
-  invalidate(): void { this.#cache = { at: 0, hours: 0, value: null }; }
+  /** Après un ordre : la vue suivante relit l'état du lanceur au lieu du cache de 15 s. Une vue en cours de lecture
+   *  (elle attend la liste des process) a lu l'état d'AVANT l'ordre : elle répond, mais ne remplit plus le cache —
+   *  sinon la page gardait « PR à valider » et « Livrer la PR » jusqu'à 15 s après une livraison demandée. */
+  invalidate(): void { this.#gen++; this.#cache = { at: 0, hours: 0, value: null }; }
   get alertFile(): string { return this.d.sf(`sessions-dashboard-launch-alerts${this.d.cfg.suffix}.json`); }
 
   /** Get-LaunchTitle : titre de la PR (pr.md / pr-body.md), à défaut 1re phrase de result.md. */
@@ -257,7 +261,7 @@ export class Launcher {
   async view(hours: number): Promise<Obj> {
     if (!isDir(this.runs)) return { present: false };
     if (this.#cache.value && this.#cache.hours === hours && nowMs() - this.#cache.at < 15000) return this.#cache.value;
-    const now = nowMs();
+    const now = nowMs(), gen = this.#gen;
     const st = readJson(join(this.root, 'state.json')) as Obj | undefined;
     const stagesRoot = readJson(join(this.root, 'stages.json')) as Obj | undefined;
     const stages = (stagesRoot?.sent ?? null) as Obj | null;
@@ -347,7 +351,7 @@ export class Launcher {
       cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
       cost: roundHalfEven(runs.reduce((t, r) => t + (Number(r.costUsd ?? 0) || 0), 0), 2),
       triage: st?.triage ?? null, devMode: st?.devMode ?? null, recetteMode: st?.recetteMode ?? null, reworkMode: st?.reworkMode ?? null };
-    this.#cache = { at: nowMs(), hours, value: v };
+    if (gen === this.#gen) this.#cache = { at: nowMs(), hours, value: v };
     return v;
   }
 
