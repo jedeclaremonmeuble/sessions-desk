@@ -411,8 +411,8 @@ pre.diff .add { color:var(--busy); } pre.diff .del { color:var(--waiting); } pre
 /* Détail d'un run : résultat constaté (report.json / verdict.json), demande de bout en bout, note HTML rendue */
 /* Où en est la livraison de la demande (en production ou pas encore) : en tête du détail d'un run */
 .dstate { margin:8px 0 6px; padding:8px 14px; background:color-mix(in srgb, var(--c) 12%, transparent); border-left:4px solid var(--c); border-radius:8px; color:var(--c); font-weight:600; font-size:15px; }
-/* Ses couleurs à lui : vert = en production, orange = en route, rouge = échec, gris = rien à livrer */
-.dstate.prod { --c:var(--busy); } .dstate.onway { --c:var(--ask); } .dstate.failed { --c:var(--waiting); } .dstate.none { --c:var(--idle); }
+/* Ses couleurs à lui : vert = en production, orange = en route, bleu = ordre pris qui attend le lanceur, rouge = échec, gris = rien à livrer */
+.dstate.prod { --c:var(--busy); } .dstate.onway { --c:var(--ask); } .dstate.ordered { --c:var(--shell); font-size:17px; } .dstate.failed { --c:var(--waiting); } .dstate.none { --c:var(--idle); }
 .rcard { margin:12px 0 4px; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:8px; }
 .rcard .rtitle { font-weight:600; color:var(--c); } .rcard .rline { color:var(--mute); font-size:12px; margin-top:3px; overflow-wrap:anywhere; }
 /* Étapes d'un run (journal steps.json d'une livraison, étapes de la recette) : statut, titre, durée, détail */

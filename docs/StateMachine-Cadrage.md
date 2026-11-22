@@ -25,7 +25,7 @@ dans `page/app.js`, 19 dans `server/src/launcher.ts`. Douze endroits lisent l'é
 | Gestes proposés | `runOrders`, `orderStage`, `deliveryOrders`, `renderOrders` | phase du run, étape, PR, refus |
 | « Abandonner le sujet » | `canAbandon` | étape de la demande (pas celle de l'attente) |
 | Bandeau de livraison | `deliveryState` | étape, PR |
-| Note « livraison en cours » | `deliveringWait`, `deliveringNote` | attente du dernier run |
+| Note « livraison en cours » | `requestWait`, `deliveringNote` | attente du dernier run |
 | Bandeau du run | `runBanner` | run en cours |
 | Libellé d'étape | `STAGE_FR` | étape |
 | Demandes en attente | `Launcher.view` (filtre `waiting`) | étape, `waitingOn` |

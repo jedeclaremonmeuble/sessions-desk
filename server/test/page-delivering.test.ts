@@ -20,13 +20,17 @@ describe('étape delivering', () => {
     for (const stage of ['diagnosing', 'dev-queued', 'dev-running', 'pr-review', 'pr-awaiting-approval', 'delivering', 'deploying', 'in-production', 'reverting']) expect(canAbandon(stage)).toBe(false);
   });
   test('deliveryState : en production ou pas encore, dit en clair', () => {
-    const deliveryState = new Function(grab('deliveryState') + '\nreturn deliveryState;')() as (stage: string | null, pr: unknown) => { look: string; text: string } | null;
+    const deliveryState = new Function("const hhmm = t => 'HH:MM';" + grab('deliveryState') + '\nreturn deliveryState;')() as (stage: string | null, pr: unknown, pend?: { at: number | null } | null) => { look: string; text: string } | null;
     expect(deliveryState(null, 42)).toBeNull();
     expect(deliveryState('in-production', 42)).toMatchObject({ look: 'prod', text: expect.stringMatching(/^🚀 En production/) });
     // PR prête, recette ou relecture en cours : les boutons de livraison sont offerts, donc on dit que rien n'est livré.
     for (const stage of ['pr-awaiting-approval', 'pr-review']) expect(deliveryState(stage, 42)).toEqual({ look: 'onway', text: '⏳ Pas encore en production — PR #42 ouverte, pas encore livrée' });
     expect(deliveryState('dev-failed', 42)!.look).toBe('onway');
     expect(deliveryState('delivering', 42)).toMatchObject({ look: 'onway', text: expect.stringMatching(/^⏳ Pas encore en production — livraison/) });
+    // Demandée, pas encore prise par le lanceur : l'ordre pris passe en tête, « pas encore en production » après.
+    expect(deliveryState('delivering', 42, { at: 1 })).toEqual({ look: 'ordered', text: '✅ Livraison demandée à HH:MM — ordre pris, en attente du lanceur (prochaine passe) · PR #42 pas encore en production' });
+    expect(deliveryState('delivering', null, { at: null })!.text).toBe('✅ Livraison demandée — ordre pris, en attente du lanceur (prochaine passe) · PR pas encore en production');
+    expect(deliveryState('pr-awaiting-approval', 42, { at: 1 })!.look).toBe('onway');
     expect(deliveryState('deploying', null)).toMatchObject({ look: 'onway', text: '⏳ Pas encore en production — PR mergée, déploiement en cours' });
     expect(deliveryState('deploy-failed', 42)!.look).toBe('failed');
     expect(deliveryState('pr-closed', 42)).toEqual({ look: 'none', text: '⛔ Rien en production — PR #42 fermée sans merge' });
