@@ -64,6 +64,46 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.
 
+## Where a launcher request's state comes from
+
+Only with the `launcher` module on. **sessions-desk does not own this state machine**: the launcher, an outside
+program, moves a request from stage to stage and writes the result to its own files. The server reads them, the page
+displays. An order given from the page is a command typed to the launcher, which runs its own guards.
+
+What is read, per request (`Launcher.view` in `launcher.ts`):
+
+| Source | Fields | Gives |
+|---|---|---|
+| `stages.json` → `sent[<request>]` (a JSON string) | `stage`, `waitingOn`, `detail`, `prNumber`, `prUrl`, `since`, `deliverRefusedKind`, `prHead` | The request's stage, and the line of `waiting` when the launcher waits for something |
+| `state.json` → any object with a `runDir` | `outcome` / `status`, `verdict`, `minutes`, `costUsd`, `sessionId` | What the launcher recorded about each run |
+| `runs/HD-<n>/<timestamp>[-<phase>]/` | folder name, files, `transcript.jsonl` | The runs, their phase, what a running one is doing |
+| `claude` processes (driver op `procs`) | command line, start time | Whether a run is running; a process whose command line cannot be read counts for a run the launcher records as `running` (`declaredRunning`) |
+
+**One table decides what is shown** — `STAGE_SPEC` in `launcher-view.ts`. `requestView` resolves once the stage that
+counts and the state of the run (`running`; `unsettled`: recorded as running by the launcher, no process, no result
+published yet; `settled`), and everything else follows. Each run of `/api/launcher` carries the result in `view`:
+
+| Field | Meaning |
+|---|---|
+| `stage`, `known` | The stage as the launcher writes it; `known: false` for a stage this version has no line for |
+| `run`, `held` | The state of the run; `held`: nothing to control from its detail (running, or unsettled for less than an hour) |
+| `orders` | The orders offered in the control block |
+| `abandon` | "Drop the subject" is offered |
+| `todo` | What the request expects from the user (the "your turn" pill), question cards aside |
+| `look` | The colour of the row |
+| `band` | The delivery band: its colour and which case it states |
+
+The view is the **request's**: an older run picked in the run strip gets the same orders and the same band as the
+latest one. Only `look` differs: "waits for the user" colours the latest run only.
+
+**Unknown stage**: shown as written, no order, no "drop the subject", a neutral band; the server logs it once.
+
+**What stays in the page**: every label, in both languages (`STAGE_FR`, `ORDER_FR`, the words of the band); the
+question cards and the go-ahead filters that depend on them or on what was just clicked (`goHeldFor`); the open form;
+the "delivery running for N min" note, which the page dates itself. The page does not test a stage name to decide
+what to show — `server/test/launcher-stage-literals.test.ts` counts the stage names written outside the table and
+lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`) still read the stage on their own.
+
 ## The HTTP server (`http.ts`)
 
 - **Two paths.** The *front* answers at once from snapshots: the page files, `/api/ping`, `/api/state` and
@@ -144,6 +184,9 @@ a safe first look.
 - **Route** — the route sets above, a handler on the right path (front or queue), a test in `security.test.ts` for
   access, both languages for every message.
 - **Page text** — always `T('texte français', 'English text')`.
+- **Launcher stage** — its name in `STAGES` and its line in `STAGE_SPEC` (`launcher-view.ts`; the compiler refuses
+  one without the other), its cases in `server/test/launcher-view.test.ts`, its label in `STAGE_FR` (`page/app.js`).
+  No rule on its name anywhere else.
 
 ## Tests (`server/test/`)
 
