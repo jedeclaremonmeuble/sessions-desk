@@ -71,6 +71,12 @@ describe('historique (pur)', () => {
     expect(s).toMatchObject({ total: 1, settled: 0, pending: 1 });
     expect(s.items.find((i) => i.q === 'Q2')).toMatchObject({ withdrawn: true, changes: 1 });
   });
+  test('le ticket nommé (--hd) reste à la question : décision suivante sans --hd, retrait', () => {
+    const s = foldValidations([e('Q1', 1, 'valide', { scope: { hd: ' HD-111111 ' } }), e('Q2', 2, 'refuse'),
+      { v: 1, evt: 'w', kind: 'withdraw', at: 3, sessionId: SID, q: 'Q1', recordedBy: 'session' }]);
+    expect(s.items.map((i) => [i.q, i.hd])).toEqual([['Q1', 'HD-111111'], ['Q2', null]]);
+    expect(foldValidations([e('Q1', 1, 'valide', { scope: { hd: 'HD-111111' } }), e('Q1', 2, 'refuse')]).items[0]!.hd).toBe('HD-111111');
+  });
 });
 
 describe('consignes d’injection', () => {

@@ -1692,14 +1692,42 @@ function hdExchangeRows(list) {
     };
   });
 }
+// Validations MÉTIER qui nomment cette demande (`--hd` à l'enregistrement), toutes sessions confondues, de la plus
+// ancienne à la plus récente — PURE (testée : server/test/page-pure.test.ts). « HD-123 » et « 123 » désignent la même.
+function hdValidations(all, hd) {
+  const out = [];
+  for (const [sessionId, v] of Object.entries(all || {}))
+    for (const i of (v && Array.isArray(v.items) ? v.items : [])) {
+      const m = String(i.hd || '').match(/\d+/);
+      if (m && m[0] === String(hd)) out.push({ ...i, sessionId });
+    }
+  return out.sort((a, b) => a.at - b.at);
+}
 let hdxOpen = (() => { try { return localStorage.getItem('sd-hdx-open') === '1'; } catch { return false; } })();
 let hdxSig = null;
 function fillExchanges(hd) {
   const box = $('hdx'); if (!box) return;
   const c = hdInfo[hd], h = c && c.value, list = h && Array.isArray(h.exchanges) ? h.exchanges : null;
-  const sig = hd + '|' + (list ? list.length + ':' + (list.length ? list[list.length - 1].id + ':' + list[list.length - 1].text.length : '') : h && h.error ? 'err' : 'wait');
+  const vals = hdValidations(data && data.teams && data.teams.validations, hd);
+  const sig = hd + '|' + (list ? list.length + ':' + (list.length ? list[list.length - 1].id + ':' + list[list.length - 1].text.length : '') : h && h.error ? 'err' : 'wait')
+    + '|' + vals.map(i => i.sessionId + i.q + i.state + i.at + (i.withdrawn ? 'w' : '') + (i.exported || '')).join(',');
   if (sig === hdxSig) return;
   hdxSig = sig; box.replaceChildren();
+  if (vals.length) {
+    const vb = el('div', 'twaits vals');
+    const live = vals.filter(i => !i.withdrawn).length;
+    vb.append(el('div', 'vh', T('Validations métier de HD-' + hd + ' (' + live + ') · une validation n’est pas un go', 'Business validations of HD-' + hd + ' (' + live + ') · a validation is not a go')));
+    for (const i of vals) {
+      const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.decision === 'refuse' || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre'), validationLine(i, data.now));
+      l.append(el('div', 'tx', i.question));
+      if (i.reserve) l.append(el('div', 'tx', T('Réserve : ', 'Reservation: ') + i.reserve));
+      if (i.quote) l.append(el('div', 'tx q', T('« ' + i.quote + ' »', '"' + i.quote + '"')));
+      const s = data.sessions.find(x => x.sessionId === i.sessionId);
+      l.append(el('div', 'tx', T('Session : ', 'Session: ') + (s ? label(s) : i.sessionId.slice(0, 8))));
+      vb.append(l);
+    }
+    box.append(vb);
+  }
   if (!list || !list.length) return;
   const d = el('details', 'hdx'); d.open = hdxOpen;
   d.ontoggle = () => { hdxOpen = d.open; try { localStorage.setItem('sd-hdx-open', hdxOpen ? '1' : '0'); } catch {} };
