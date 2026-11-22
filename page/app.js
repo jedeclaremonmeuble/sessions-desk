@@ -1851,20 +1851,22 @@ function canAbandon(stage) {
 // et pourquoi. Sans elle, une PR prête (boutons de livraison offerts) et une demande livrée (plus aucun bouton) ne se
 // distinguaient que par l'absence de boutons. L'étape est celle de la DEMANDE (stages.json) : la même quel que soit le
 // run affiché. PURE (testée : server/test/page-delivering.test.ts) : { look, text } ou null (étape inconnue).
+// look est PROPRE au bandeau (prod, onway, failed, none) : avec les couleurs d'état de la page, « en production » sortait
+// en violet (terminé) et « livraison en cours » en vert (au travail) — le vert se lisait « c'est livré ».
 function deliveryState(stage, pr) {
   if (!stage) return null;
   const n = pr ? ' #' + pr : '', not = T('⏳ Pas encore en production — ', '⏳ Not in production yet — ');
-  if (stage === 'in-production') return { look:'done', text:T('🚀 En production — livrée et déployée, plus rien à faire ici', '🚀 In production — shipped and deployed, nothing left to do here') };
-  if (stage === 'deploying') return { look:'busy', text:not + T('PR' + n + ' mergée, déploiement en cours', 'PR' + n + ' merged, deploying') };
-  if (stage === 'delivering') return { look:'busy', text:not + T('livraison de la PR' + n + ' en cours', 'PR' + n + ' delivery in progress') };
-  if (stage === 'deploy-failed') return { look:'waiting', text:T('⚠️ Pas en production — PR' + n + ' mergée, mais le déploiement a échoué', '⚠️ Not in production — PR' + n + ' merged, but the deployment failed') };
-  if (stage === 'deploy-unknown') return { look:'waiting', text:T('⚠️ PR' + n + ' mergée, mais pas vue en production', '⚠️ PR' + n + ' merged, but not seen in production') };
-  if (stage === 'rollback-requested' || stage === 'reverting') return { look:'waiting', text:T('↩️ Retour arrière en cours — le correctif sort de la production', '↩️ Rollback in progress — the fix is leaving production') };
+  if (stage === 'in-production') return { look:'prod', text:T('🚀 En production — livrée et déployée, plus rien à faire ici', '🚀 In production — shipped and deployed, nothing left to do here') };
+  if (stage === 'deploying') return { look:'onway', text:not + T('PR' + n + ' mergée, déploiement en cours', 'PR' + n + ' merged, deploying') };
+  if (stage === 'delivering') return { look:'onway', text:not + T('livraison de la PR' + n + ' en cours', 'PR' + n + ' delivery in progress') };
+  if (stage === 'deploy-failed') return { look:'failed', text:T('⚠️ Pas en production — PR' + n + ' mergée, mais le déploiement a échoué', '⚠️ Not in production — PR' + n + ' merged, but the deployment failed') };
+  if (stage === 'deploy-unknown') return { look:'failed', text:T('⚠️ PR' + n + ' mergée, mais pas vue en production', '⚠️ PR' + n + ' merged, but not seen in production') };
+  if (stage === 'rollback-requested' || stage === 'reverting') return { look:'failed', text:T('↩️ Retour arrière en cours — le correctif sort de la production', '↩️ Rollback in progress — the fix is leaving production') };
   if (stage === 'dev-abandoned' || stage === 'pr-closed' || stage === 'diagnosis-skipped')
-    return { look:'idle', text:T('⛔ Rien en production — ', '⛔ Nothing in production — ') + { 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR' + n + ' fermée sans merge', 'PR' + n + ' closed without merging'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped') }[stage] };
+    return { look:'none', text:T('⛔ Rien en production — ', '⛔ Nothing in production — ') + { 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR' + n + ' fermée sans merge', 'PR' + n + ' closed without merging'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped') }[stage] };
   if (pr || stage === 'pr-review' || stage === 'pr-awaiting-approval')
-    return { look:'ask', text:not + T('PR' + n + ' ouverte, pas encore livrée', 'PR' + n + ' open, not shipped yet') };
-  return { look:'idle', text:not + T('aucun correctif prêt', 'no fix ready') };
+    return { look:'onway', text:not + T('PR' + n + ' ouverte, pas encore livrée', 'PR' + n + ' open, not shipped yet') };
+  return { look:'none', text:not + T('aucun correctif prêt', 'no fix ready') };
 }
 const abandonedOf = hd =>((runData && runData.abandoned) || []).find(x => String(x.hd) === String(hd)) || null;
 // Livraison en cours (étape `delivering`) : ce que le bloc « Piloter » dit À LA PLACE des boutons de livraison. PURE.
