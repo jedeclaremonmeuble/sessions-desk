@@ -22,8 +22,9 @@ Read `docs/ARCHITECTURE.md`: module map, where a session's status comes from, th
 protocol, tests, and the traps below in more detail.
 
 - **Ports.** 8765 is the main server of a real machine (write allowed), 8766 its relay, 8767/8768 the read-only
-  instance. Tests use 8831–8834 (`parity/harness.ts`), the demo 8851. Anything else you start: another free port,
-  with `--no-background` and a throw-away profile (`buildFixture()`).
+  instance. Tests take a free block of four ports from 8831 up, in steps of 10 (`parity/harness.ts`; several runs
+  can share a machine, each in its own worktree), the demo 8851. Anything else you start: another free port, with
+  `--no-background` and a throw-away profile (`buildFixture()`).
 - **Tests run one file at a time** (`fileParallelism: false`): the driver attaches to one console at a time. Do not
   turn parallelism on. `npm run typecheck` and `npm test` in `server/` before every pull request.
 - **Page tests cut functions out of `page/app.js`** by regular expression. Keep tested page functions pure and keep
