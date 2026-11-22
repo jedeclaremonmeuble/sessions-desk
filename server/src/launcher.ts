@@ -32,6 +32,25 @@ function addRunInfo(index: Map<string, Obj>, o: unknown): void {
   for (const [k, v] of Object.entries(r)) if (k !== 'mcpServers' && typeof v !== 'string') addRunInfo(index, v);
 }
 
+/** Runs EN COURS que leur ligne de commande ne montre pas. Un lanceur qui tourne dans une autre session Windows (tâche
+ *  planifiée) lance des `claude` dont la ligne de commande est illisible d'ici : le run restait « pas en cours », avec
+ *  le statut brut `running` du lanceur à côté de l'attente de l'étape PRÉCÉDENTE (« PR à valider »).
+ *  Un run que le lanceur déclare `running` est tenu pour vivant si un `claude` illisible a démarré depuis sa création
+ *  (une minute de marge) — un process par run, du plus récent au plus ancien : un vieux run resté `running` après un
+ *  plantage ne profite pas du process d'un run plus récent. PURE.
+ *  `runs` : du plus récent au plus ancien. `blind` : dates de démarrage des `claude` illisibles (null = inconnue). */
+export function declaredRunning<R extends { at: number; outcome?: unknown; running?: unknown }>(runs: R[], blind: (number | null)[]): R[] {
+  const free = blind.slice().sort((a, b) => (b ?? Infinity) - (a ?? Infinity));
+  const out: R[] = [];
+  for (const r of runs) {
+    if (r.running || !/^running$/i.test(psString(r.outcome))) continue;
+    const i = free.findIndex((s) => s == null || s >= r.at - 60000);
+    if (i < 0) continue;
+    free.splice(i, 1); out.push(r);
+  }
+  return out;
+}
+
 function listDirs(dir: string): { name: string; full: string; mtime: number }[] {
   let names: string[]; try { names = ntfsSort(readdirSync(dir)); } catch { return []; }
   const out = [];
@@ -264,7 +283,9 @@ export class Launcher {
     const index = new Map<string, Obj>(); const titles = new Map<string, unknown>();
     if (st && st.requests && typeof st.requests === 'object') for (const [k, v] of Object.entries(st.requests as Obj)) { titles.set(k, (v as Obj | null)?.title ?? null); addRunInfo(index, v); }
     const live = new Map<string, { pid: number; started: number | null }>();
+    const blind: (number | null)[] = [];
     for (const p of await this.#claudeProcs()) {
+      if (!p.commandLine) { blind.push(p.started ?? null); continue; }
       const m = psString(p.commandLine).match(this.#runRe);
       if (m) live.set(join(this.root, m[1]!.replace(/^\\+/, '')).toLowerCase(), { pid: p.pid, started: p.started });
     }
@@ -310,6 +331,8 @@ export class Launcher {
       }
     }
     runs.sort((a, b) => (b.at as number) - (a.at as number));
+    // Process illisible (autre session Windows) : pas de pid — on ne sait pas lequel est celui du run.
+    for (const r of declaredRunning(runs as (Obj & { at: number })[], blind)) { r.running = true; r.live = runLive(join(this.runs, psString(r.dir), 'transcript.jsonl')); }
     const waiting: Obj[] = [];
     if (stages) for (const [name, raw] of Object.entries(stages)) {
       let g: Obj; try { g = JSON.parse(String(raw)) as Obj; } catch { continue; }
