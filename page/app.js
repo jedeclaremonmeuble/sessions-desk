@@ -338,7 +338,7 @@ function allItems() {
 // ── Tags de l'étiqueteur ──
 // Puces par axe sous la ligne ; clic = filtre « axe:valeur » ajouté à la recherche (« tag:valeur » cherche tous les axes).
 const TAG_AXES = ['domaine', 'outil', 'fonction', 'origine', 'hd'];
-const ORIGINE_FR = { 'lanceur-diag':T('lanceur · diagnostic', 'launcher · diagnosis'), 'lanceur-dev':T('lanceur · dev', 'launcher · dev'), 'lanceur-relecture':T('lanceur · relecture', 'launcher · code review'), 'lanceur-recette':T('lanceur · recette', 'launcher · testing'), 'lanceur-reprise':T('lanceur · reprise', 'launcher · rework'), automate:T('automate', 'automation'), interactive:T('interactive', 'interactive') };
+const ORIGINE_FR = { 'lanceur-diag':T('lanceur · diagnostic', 'launcher · diagnosis'), 'lanceur-dev':T('lanceur · dev', 'launcher · dev'), 'lanceur-relecture':T('lanceur · relecture', 'launcher · code review'), 'lanceur-recette':T('lanceur · recette', 'launcher · testing'), 'lanceur-reprise':T('lanceur · reprise', 'launcher · rework'),  'lanceur-conflit':T('lanceur · conflit', 'launcher · conflict'), automate:T('automate', 'automation'), interactive:T('interactive', 'interactive') };
 const tagSlug = v => norm(v).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const tagToken = t => t.axis + ':' + tagSlug(t.v);
 const isTagToken = s => /^(domaine|outil|fonction|origine|hd|tag):/i.test(s);
@@ -982,7 +982,7 @@ function renderChats() {
 let launchMode = false, launchData = null, launchHours = 48, launchTimer = null, launchView = null, launchViewText = null, launchFilter = '';
 const STAGE_FR = { 'pr-awaiting-approval':T('PR en attente de validation', 'PR awaiting approval'), 'delivering':T('livraison en cours', 'delivery in progress'), 'deploying':T('en déploiement', 'deploying'), 'dev-failed':T('dev en échec', 'dev failed'), 'diagnosis-held':T('diagnostic posé', 'diagnosis posted'),
   'in-production':T('en production', 'in production'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped'), 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR fermée', 'PR closed') };
-const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), merge:'merge' };
+const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge' };
 function openLauncher() { if (launcherOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
   clearInterval(launchTimer); launchTimer = setInterval(loadLauncher, 10000); renderList(); renderDetail(true); loadLauncher(); }
 function closeLauncher() { launchMode = false; setPane(false); clearInterval(launchTimer); renderDetail(true); }
@@ -1389,7 +1389,7 @@ async function openPassConversation(it) {
 }
 // Enchaînement des phases d'une demande, du premier au dernier run ; au-delà de 5, seules les 5 dernières.
 const phaseChain = phases => (phases.length > 5 ? ['…'].concat(phases.slice(-5)) : phases).map(p => RUN_FR[p] || p).join(' → ');
-const RUN_FR = { diagnostic:'diagnostic', suite:T('suite', 'follow-up'), dev:'dev', relecture:T('relecture', 'review'), recette:T('recette', 'testing'), reprise:T('reprise', 'rework'), relance:T('relance', 'restart'), reveil:T('réveil', 'wake-up'), go:'go', merge:'merge', production:'production', doc:'doc' };
+const RUN_FR = { diagnostic:'diagnostic', suite:T('suite', 'follow-up'), dev:'dev', relecture:T('relecture', 'review'), recette:T('recette', 'testing'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), relance:T('relance', 'restart'), reveil:T('réveil', 'wake-up'), go:'go', merge:'merge', production:'production', doc:'doc' };
 // ── Run EN COURS : ce qu'il fait maintenant (`r.live`, lu par le serveur dans le transcript du run). runLiveLine est
 // PURE (testée) : l'outil en cours et depuis quand, sinon le dernier texte de Claude ; `stale` quand le transcript n'a
 // plus bougé depuis RUN_STALE_MS (une commande longue fait battre le transcript toutes les 30 s : le silence est anormal).
@@ -1794,7 +1794,7 @@ function runOrders(phase, stage, pr) {
   // validation qui le masquait, une fois répondue, le laissait reparaître) faisait croire qu'il restait à donner.
   // Seul un dev mort (échec, abandon, PR fermée) rend un nouveau go sensé.
   if (phase === 'go' && !dead) return [];
-  const prSide = !dead && (stage === 'pr-awaiting-approval' || !!pr || ['dev', 'relecture', 'recette', 'reprise'].includes(phase));
+  const prSide = !dead && (stage === 'pr-awaiting-approval' || !!pr || ['dev', 'relecture', 'recette', 'reprise', 'conflit'].includes(phase));
   const o = prSide ? ['merge', 'review', 'recette-skip', 'rework'] : ['go'];
   if (['diagnostic', 'suite', 'relance', 'reveil'].includes(phase)) o.push('verdict');
   return o;
@@ -2019,16 +2019,20 @@ async function sendCard(it, card) {
 }
 const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
   abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'),
-  adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session') };
+  adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
+  resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session') };
 // Livraison refusée : la NATURE du refus, publiée par le
 // lanceur (stages.json → waiting.refusalKind), remplace « Livrer la PR » par la suite qui a un sens. Commits ajoutés après
 // les contrôles ⇒ les relire ici, puis livrer CE sha (merge --adopt-head) ; panne technique ⇒ relancer. Conflit,
 // doublon, autre refus : « Livrer la PR » serait refusé à l'identique ⇒ « Reprendre en session » (formulaire
-// Nouvelle session prérempli) ; offert aussi en repli après les deux premiers. PURE (testée : server/test/page-pure.test.ts).
+// Nouvelle session prérempli) ; offert aussi en repli après les deux premiers. Conflit : une fois la PR rebasée en
+// session, sa tête n'est plus celle contrôlée ⇒ « Conflit résolu » ouvre la même relecture que les commits ajoutés,
+// puis livre CE sha. PURE (testée : server/test/page-pure.test.ts).
 function deliveryOrders(list, refusalKind) {
   if (!refusalKind || !list.includes('merge')) return list;
   if (refusalKind === 'head-changed') return [...list.map(o => o === 'merge' ? 'adopt' : o), 'session'];
   if (refusalKind === 'technical') return [...list.map(o => o === 'merge' ? 'retry' : o), 'session'];
+  if (refusalKind === 'conflict') return [...list.map(o => o === 'merge' ? 'session' : o), 'resolved'];
   return list.map(o => o === 'merge' ? 'session' : o);
 }
 // Premier message de la session de reprise (PURE, testée : server/test/page-pure.test.ts) : la PR, ce que le lanceur a dit, et la règle —
@@ -2042,10 +2046,12 @@ function resumePrompt(hd, pr, kind, reason) {
     'Ne merge rien sans mon go : montre-moi d’abord ce que tu as changé et le résultat des contrôles.'].join('\n\n');
 }
 // Ce que dit l'en-tête du bloc de relecture (PURE, testée : server/test/page-pure.test.ts) : commits ajoutés, ou PR réécrite (rebase,
-// force-push) dont il faut tout relire, ou rien à relire (la PR porte de nouveau la tête contrôlée).
-function diffHeadline(d) {
+// force-push) dont il faut tout relire, ou rien à relire (la PR porte de nouveau la tête contrôlée). Refus pour conflit et
+// PR inchangée : le conflit n'est pas encore résolu, une livraison échouerait pareil.
+function diffHeadline(d, refusalKind) {
   if (!d || d.error) return '⛔ ' + ((d && d.error) || T('diff illisible', 'unreadable diff'));
   if (d.merged || d.state === 'closed') return T('La PR n’est plus ouverte (' + (d.merged ? 'mergée' : 'fermée') + ') : rien à livrer.', 'The PR is no longer open (' + (d.merged ? 'merged' : 'closed') + '): nothing to ship.');
+  if (!d.changed && refusalKind === 'conflict') return T('La PR porte toujours le commit refusé pour conflit : résous-le d’abord (« Reprendre en session »), puis reviens relire.', 'The PR still carries the commit refused for a conflict: resolve it first ("Resume in a session"), then come back to review.');
   if (!d.changed) return T('La PR porte de nouveau le commit contrôlé par le lanceur : rien à relire, la livraison simple suffit.', 'The PR carries the commit checked by the launcher again: nothing to review, a plain delivery is enough.');
   const n = (d.commits || []).length, files = (d.files || []).length;
   const what = n + ' commit' + (n > 1 ? 's' : '') + ' · ' + files + T(' fichier', ' file') + (files > 1 ? 's' : '');
@@ -2097,10 +2103,10 @@ function renderOrders(it) {
       for (const v of ['ok', 'partiel', 'faux']) { const b = el('button', orderUi.open === 'verdict:' + v ? 'primary' : null, T(v, { ok:'ok', partiel:'partial', faux:'wrong' }[v])); b.disabled = orderUi.busy; b.onclick = () => { orderUi.open = orderUi.open === 'verdict:' + v ? null : 'verdict:' + v; renderOrders(it); }; row.append(b); }
       continue;
     }
-    const b = el('button', orderUi.open === o ? 'primary' : null, ORDER_FR[o]); b.disabled = orderUi.busy;
+    const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : null, ORDER_FR[o]); b.disabled = orderUi.busy;
     b.onclick = () => o === 'session' ? openNew(null, { title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] })
-      : o === 'adopt' ? toggleAdopt(it)
+      : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
       : (o === 'go' || o === 'merge' || o === 'retry' || o === 'abandon') ? (orderUi.open = orderUi.open === o ? null : o, renderOrders(it)) : sendOrder(it, { order: o });
     row.append(b);
   }
@@ -2159,9 +2165,9 @@ async function toggleAdopt(it) {
   orderUi.diff = d; renderOrders(it);
 }
 function adoptForm(it, hd, pr) {
-  const f = el('div', 'orderform confirm adopt'), d = orderUi.diff || {};
+  const f = el('div', 'orderform confirm adopt'), d = orderUi.diff || {}, kind = it.wait && it.wait.refusalKind;
   if (d.loading) { f.append(el('div', 'meta', T('Lecture du diff auprès du lanceur…', 'Reading the diff from the launcher…'))); return f; }
-  f.append(el('div', null, diffHeadline(d)));
+  f.append(el('div', null, diffHeadline(d, kind)));
   if (!d.error && d.changed) {
     const ul = el('ul', 'commits');
     for (const c of d.commits || []) {
@@ -2186,7 +2192,7 @@ function adoptForm(it, hd, pr) {
     const ok = el('button', 'primary', T('✅ J’ai relu, livrer', '✅ Reviewed, ship')); ok.disabled = orderUi.busy;
     ok.onclick = () => sendOrder(it, { order: 'merge', confirm: true, adoptHead: d.prHead });
     a.append(ok);
-  } else if (!d.error && !d.changed && !d.merged && d.state !== 'closed') {
+  } else if (!d.error && !d.changed && !d.merged && d.state !== 'closed' && kind !== 'conflict') {
     const ok = el('button', 'primary', T('🚀 Livrer', '🚀 Ship')); ok.disabled = orderUi.busy; ok.onclick = () => sendOrder(it, { order: 'merge', confirm: true }); a.append(ok);
   }
   const again = el('button', null, T('↻ Relire le diff', '↻ Review the diff again')); again.onclick = () => { orderUi.open = null; toggleAdopt(it); };
