@@ -43,7 +43,20 @@ describe('étape delivering', () => {
     for (const stage of [null, 'diagnosis-held', 'diagnosis-skipped', 'diagnosis-failed', 'dev-abandoned', 'dev-failed', 'pr-closed']) expect(canAbandon(stage)).toBe(true);
     for (const stage of ['diagnosing', 'dev-queued', 'dev-running', 'pr-review', 'pr-awaiting-approval', 'delivering', 'deploying', 'in-production', 'reverting']) expect(canAbandon(stage)).toBe(false);
   });
-  test('goHeldFor : pas de go tant que le dernier run est celui de la carte répondue', () => {
+  test('deliveryState : en production ou pas encore, dit en clair', () => {
+    const deliveryState = new Function(grab('deliveryState') + '\nreturn deliveryState;')() as (stage: string | null, pr: unknown) => { look: string; text: string } | null;
+    expect(deliveryState(null, 42)).toBeNull();
+    expect(deliveryState('in-production', 42)).toMatchObject({ look: 'done', text: expect.stringMatching(/^🚀 En production/) });
+    // PR prête, recette ou relecture en cours : les boutons de livraison sont offerts, donc on dit que rien n'est livré.
+    for (const stage of ['pr-awaiting-approval', 'pr-review']) expect(deliveryState(stage, 42)).toEqual({ look: 'ask', text: '⏳ Pas encore en production — PR #42 ouverte, pas encore livrée' });
+    expect(deliveryState('dev-failed', 42)!.look).toBe('ask');
+    expect(deliveryState('delivering', 42)).toMatchObject({ look: 'busy', text: expect.stringMatching(/^⏳ Pas encore en production — livraison/) });
+    expect(deliveryState('deploying', null)).toMatchObject({ look: 'busy', text: '⏳ Pas encore en production — PR mergée, déploiement en cours' });
+    expect(deliveryState('deploy-failed', 42)!.look).toBe('waiting');
+    expect(deliveryState('pr-closed', 42)).toEqual({ look: 'idle', text: '⛔ Rien en production — PR #42 fermée sans merge' });
+    expect(deliveryState('diagnosis-held', null)).toEqual({ look: 'idle', text: '⏳ Pas encore en production — aucun correctif prêt' });
+  });
+  test('goHeldFor :pas de go tant que le dernier run est celui de la carte répondue', () => {
     const goHeldFor = new Function(grab('goHeldFor') + '\nreturn goHeldFor;')() as (h: Map<string, string>, hd: unknown, d: string | null) => boolean;
     const held = new Map([['111111', 'run-diag']]);
     expect(goHeldFor(held, 111111, 'run-diag')).toBe(true);
