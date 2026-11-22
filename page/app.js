@@ -1593,6 +1593,60 @@ async function openRunFile(it, name, quiet) {
   runFile = key; runFileText = name.endsWith('.png') ? null : '…'; if (!quiet) renderDetail(true);
   if (!name.endsWith('.png')) { try { runFileText = await (await fetch('/api/launcher/file?path=' + encodeURIComponent(it.run.dir + '\\' + name), { cache:'no-store' })).text(); } catch { runFileText = T('(illisible)', '(unreadable)'); } if (runFile === key) renderDetail(true); }
 }
+// Livraison DEMANDÉE que le lanceur n'a pas encore prise : il n'y a pas de run tant qu'il n'a pas fait sa passe, donc
+// rien dans la frise — « Livrer la PR » semblait sans effet. PURE (testée) : { at } (moment de la demande, ou null si
+// le lanceur ne le dit pas), sinon null dès que le run de livraison existe ou hors étape `delivering`.
+function pendingDelivery(runs, wait) {
+  if (!wait || wait.stage !== 'delivering') return null;
+  const since = wait.since || null;
+  const taken = (runs || []).some(x => x.run && x.run.phase === 'merge' && (!since || x.run.at >= since - 60000));
+  return taken ? null : { at: since };
+}
+// Frise des runs de la demande, dans l'ordre chronologique (de gauche à droite, comme on la raconte) : un clic
+// affiche ce run (fichiers, conversation). Chaque pastille dit son verdict en clair ; le code brut est en infobulle.
+// En bout de frise, la livraison demandée et pas encore prise (pendingDelivery). Posée sous les échanges de la demande
+// et refaite seule quand elle change : le corps du détail n'est reconstruit qu'au changement de run.
+let stripSig = null;
+function renderRunStrip(it) {
+  const at = $('hdx'), r = it.run; if (!at || !it.runs) return;
+  const pend = pendingDelivery(it.runs, it.wait || deliveringWait(it));
+  const sig = JSON.stringify([r.dir, pend, it.costTotal, it.runs.map(x => [x.run.dir, x.run.running, x.run.outcome, x.run.verdict, x.run.minutes, x.run.costUsd])]);
+  if (sig === stripSig) return;
+  stripSig = sig;
+  at.parentNode.querySelectorAll('.rs-part').forEach(n => n.remove());
+  if (it.runs.length < 2 && !pend) return;
+  const parts = [el('h2', 'rs-part', T('Runs de HD-' + r.hd, 'Runs of HD-' + r.hd) + ' (' + it.runs.length + ' run' + (it.runs.length > 1 ? 's' : '') + (it.costTotal != null ? ' · ' + money(it.costTotal) : '') + ')')];
+  const sp = runSpan(it.runs, Date.now());
+  if (sp) {
+    const line = el('div', 'rspan rs-part', dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' au total', ' in all')) + T(', dont ', ': ')
+      + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting')
+      + T(' — cliquer sur un run pour l’afficher ci-dessous', ' — click a run to show it below'));
+    line.title = T('Travail : la somme des durées des runs. Attente : le temps entre deux runs (feu vert, file du lanceur, déploiement).',
+      'Work: the runs’ durations added up. Waiting: the time between two runs (go-ahead, launcher queue, deployment).');
+    parts.push(line);
+  }
+  const fr = el('div', 'lf runs-hd rs-part');
+  const headDir = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir;     // le run que reprend la ligne
+  [...it.runs].sort((a, b) => a.run.at - b.run.at).forEach((x, i) => {
+    const xr = x.run, rv = runVerdict(xr);
+    if (i) fr.append(el('span', 'rarr', '→'));
+    const b = el('button', 'quick ' + (rv.look || x.look) + (xr.dir === r.dir ? ' on' : ''),
+      [hhmm(xr.at), RUN_FR[xr.phase] || xr.phase, rv.icon + ' ' + rv.text,
+       xr.minutes != null ? Math.round(xr.minutes) + ' min' : null, xr.costUsd != null ? money(xr.costUsd) : null].filter(Boolean).join(' · '));
+    b.title = (xr.dir === r.dir ? T('Run affiché ci-dessous', 'Run shown below') : T('Cliquer pour afficher ce run', 'Click to show this run'))
+      + (xr.running ? '' : T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'));
+    b.onclick = () => { if (xr.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, xr.dir); runFile = null; renderDetail(true); };
+    fr.append(b);
+  });
+  if (pend) {
+    fr.append(el('span', 'rarr', '→'));
+    const p = el('span', 'quick pend', [pend.at ? hhmm(pend.at) : null, T('livraison', 'delivery'), T('⏳ demandée', '⏳ requested')].filter(Boolean).join(' · '));
+    p.title = T('Livraison demandée : le lanceur la prend à sa prochaine passe, son run apparaîtra ici.', 'Delivery requested: the launcher takes it on its next pass, its run will show here.');
+    fr.append(p);
+  }
+  parts.push(fr);
+  at.after(...parts);
+}
 // Détail d'un run : en-tête (statut, modèle, coût, tours, PR), fichiers du run, conversation (suivie en direct pendant le run).
 function renderRunDetail(it, force) {
   const main = $('main'), r = it.run;
@@ -1614,34 +1668,7 @@ function renderRunDetail(it, force) {
     // doit pas être effacée par le rafraîchissement de l'en-tête, toutes les 2 s.
     const ob = el('div', 'orders'); ob.id = 'orders'; body.append(ob); renderOrders(it);
     const hx = el('div'); hx.id = 'hdx'; body.append(hx); hdxSig = null;
-    // Frise des runs de la demande, dans l'ordre chronologique (de gauche à droite, comme on la raconte) : un clic
-    // affiche ce run (fichiers, conversation). Chaque pastille dit son verdict en clair ; le code brut est en infobulle.
-    if (it.runs && it.runs.length > 1) {
-      body.append(el('h2', null, T('Runs de HD-' + r.hd, 'Runs of HD-' + r.hd) + ' (' + it.runs.length + ' runs' + (it.costTotal != null ? ' · ' + money(it.costTotal) : '') + ')'));
-      const sp = runSpan(it.runs, Date.now());
-      if (sp) {
-        const line = el('div', 'rspan', dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' au total', ' in all')) + T(', dont ', ': ')
-          + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting')
-          + T(' — cliquer sur un run pour l’afficher ci-dessous', ' — click a run to show it below'));
-        line.title = T('Travail : la somme des durées des runs. Attente : le temps entre deux runs (feu vert, file du lanceur, déploiement).',
-          'Work: the runs’ durations added up. Waiting: the time between two runs (go-ahead, launcher queue, deployment).');
-        body.append(line);
-      }
-      const fr = el('div', 'lf runs-hd');
-      const headDir = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir;     // le run que reprend la ligne
-      [...it.runs].sort((a, b) => a.run.at - b.run.at).forEach((x, i) => {
-        const xr = x.run, rv = runVerdict(xr);
-        if (i) fr.append(el('span', 'rarr', '→'));
-        const b = el('button', 'quick ' + (rv.look || x.look) + (xr.dir === r.dir ? ' on' : ''),
-          [hhmm(xr.at), RUN_FR[xr.phase] || xr.phase, rv.icon + ' ' + rv.text,
-           xr.minutes != null ? Math.round(xr.minutes) + ' min' : null, xr.costUsd != null ? money(xr.costUsd) : null].filter(Boolean).join(' · '));
-        b.title = (xr.dir === r.dir ? T('Run affiché ci-dessous', 'Run shown below') : T('Cliquer pour afficher ce run', 'Click to show this run'))
-          + (xr.running ? '' : T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'));
-        b.onclick = () => { if (xr.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, xr.dir); runFile = null; renderDetail(true); };
-        fr.append(b);
-      });
-      body.append(fr);
-    }
+    stripSig = null; renderRunStrip(it);
     if (r.files && r.files.length) {
       body.append(el('h2', null, T('Fichiers du run', 'Run files')));
       const fl = el('div', 'lf');
@@ -1666,6 +1693,7 @@ function renderRunDetail(it, force) {
       const first = orderUi.sig === undefined; orderUi.sig = sig;
       if (!first) { if (stg === 'delivering') orderUi.open = null; renderOrders(it); }
     } }
+  renderRunStrip(it);
   const head = $('head'); head.replaceChildren(); head.className = it.look;
   head.append(el('div', 'dtitle', it.title));
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'), (r.running ? T('travaille · depuis ' + ago(Date.now() - r.at), 'working · for ' + ago(Date.now() - r.at)) : (it.outcome || T('terminé', 'done')) + T(' · il y a ' + ago(Date.now() - it.since), ' · ' + ago(Date.now() - it.since) + ' ago')));

@@ -536,6 +536,22 @@ describe('hdExchangeRows', () => {
   });
 });
 
+// ───── Livraison demandée, pas encore prise par le lanceur (pastille en bout de frise) ─────
+const pendingDelivery = load(grab('pendingDelivery'), ['pendingDelivery']).pendingDelivery!;
+
+describe('pendingDelivery', () => {
+  const runs = [{ run: { phase: 'reprise', at: NOW - 30 * MIN } }, { run: { phase: 'merge', at: NOW - 2 * HOUR } }];
+  test('livraison demandée sans run de livraison depuis : pastille à l’heure de la demande', () => {
+    expect(pendingDelivery(runs, { stage: 'delivering', since: NOW })).toEqual({ at: NOW });
+    expect(pendingDelivery([], { stage: 'delivering' })).toEqual({ at: null });
+  });
+  test('le run de livraison a démarré, ou autre étape : plus de pastille', () => {
+    expect(pendingDelivery([...runs, { run: { phase: 'merge', at: NOW + 20_000 } }], { stage: 'delivering', since: NOW })).toBeNull();
+    expect(pendingDelivery(runs, { stage: 'pr-awaiting-approval', since: NOW })).toBeNull();
+    expect(pendingDelivery(runs, null)).toBeNull();
+  });
+});
+
 // ───── Verdict d'un run en clair (frise des runs d'une demande) ─────
 const runVerdict = load(grab('runVerdict'), ['runVerdict']).runVerdict!;
 
