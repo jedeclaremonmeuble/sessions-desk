@@ -251,6 +251,40 @@ describe('runsByHd', () => {
   });
 });
 
+// ───── « À toi » : ce qu'une demande du lanceur attend de l'utilisateur ─────
+const runTodo = load(grabConst('STAGE_FR') + grab('runTodo'), ['runTodo']).runTodo!;
+
+describe('runTodo', () => {
+  const it = (r: Record<string, unknown> = {}, o: Record<string, unknown> = {}) => ({ run: { hd: '111111', phase: 'diagnostic', running: false, ...r }, wait: null, ...o });
+
+  test('diagnostic posé : feu vert attendu, sauf s’il est déjà donné', () => {
+    expect(runTodo(it({ stage: 'diagnosis-held' }), false)).toEqual({ kind: 'go', text: '▶ Feu vert attendu' });
+    expect(runTodo(it({ stage: 'diagnosis-held', phase: 'suite' }), false)).toMatchObject({ kind: 'go' });
+    expect(runTodo(it({ stage: 'diagnosis-held', phase: 'go' }), false)).toBeNull();   // run `go` : le correctif est en file
+    expect(runTodo(it({ stage: 'diagnosis-held' }), true)).toBeNull();                 // donné ici à l'instant
+  });
+
+  test('PR à valider, livraison refusée, autre attente de l’utilisateur', () => {
+    expect(runTodo(it({ phase: 'relecture' }, { wait: { stage: 'pr-awaiting-approval' } }), false)).toEqual({ kind: 'pr', text: '🚀 PR à valider' });
+    expect(runTodo(it({ phase: 'merge' }, { wait: { stage: 'pr-awaiting-approval', refusalKind: 'conflict' } }), false)).toMatchObject({ kind: 'refused' });
+    expect(runTodo(it({ phase: 'dev' }, { wait: { stage: 'dev-failed', waitingOn: 'actor' } }), false)).toEqual({ kind: 'other', text: '👉 dev en échec' });
+  });
+
+  test('cartes : la validation est un feu vert, les autres des questions', () => {
+    expect(runTodo(it({}, { cards: [{ kind: 'question' }, { kind: 'validation' }] }), false)).toEqual({ kind: 'go', text: '▶ Feu vert à donner' });
+    expect(runTodo(it({}, { cards: [{ kind: 'question' }] }), false)).toEqual({ kind: 'question', text: '❓ Question pour toi' });
+    expect(runTodo(it({}, { cards: [{ kind: 'question' }, { kind: 'arbitrage' }] }), false)).toMatchObject({ kind: 'question', text: '❓ 2 cartes pour toi' });
+  });
+
+  test('rien à faire : run en cours, livraison ou déploiement en route, demande livrée ou écartée', () => {
+    expect(runTodo(it({ stage: 'diagnosis-held', running: true }), false)).toBeNull();
+    expect(runTodo(it({ phase: 'merge' }, { wait: { stage: 'delivering', waitingOn: 'runner' } }), false)).toBeNull();
+    expect(runTodo(it({ phase: 'production' }, { wait: { stage: 'deploying', waitingOn: 'pipeline' } }), false)).toBeNull();
+    for (const stage of [null, 'in-production', 'diagnosis-skipped', 'dev-abandoned', 'dev-running']) expect(runTodo(it({ stage }), false)).toBeNull();
+    expect(runTodo(null, false)).toBeNull();
+  });
+});
+
 // ───── En-tête d'une demande ─────
 const hdParts = load(grabConst('HD_STATUS_FR') + grabConst('HD_KIND_FR') + grabConst('HD_PRIO_FR') + grab('hdParts'), ['hdParts']).hdParts!;
 
