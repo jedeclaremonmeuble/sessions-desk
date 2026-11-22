@@ -1622,7 +1622,7 @@ function renderRunDetail(it, force) {
   // L'étape de la demande change sans changement de run (ordre pris, livraison démarrée) : le corps n'est pas reconstruit,
   // le bloc « Piloter » doit suivre quand même — sinon « Livrer la PR » reste offert alors que la livraison tourne.
   // Jamais sous les doigts : ni ordre en cours, ni saisie ; un formulaire ouvert ne cède qu'à la livraison.
-  { const w = it.wait || deliveringWait(it), stg = w ? w.stage : null, ob = $('orders');
+  { const stg = orderStage(it.wait || deliveringWait(it), it.run.stage), ob = $('orders');
     const sig = stg + '|' + (stg === 'delivering' ? Math.floor(Date.now() / 60000) : '');
     if (ob && orderUi.key === it.key && orderUi.sig !== sig && !orderUi.busy && !ob.contains(document.activeElement) && (!orderUi.open || stg === 'delivering')) {
       const first = orderUi.sig === undefined; orderUi.sig = sig;
@@ -1798,6 +1798,12 @@ function runOrders(phase, stage, pr) {
   const o = prSide ? ['merge', 'review', 'recette-skip', 'rework'] : ['go'];
   if (['diagnostic', 'suite', 'relance', 'reveil'].includes(phase)) o.push('verdict');
   return o;
+}
+// Étape lue pour proposer les ordres (PURE) : celle de l'attente ; à défaut celle de la DEMANDE quand le dev est mort.
+// Le serveur ne publie pas d'attente pour un dev abandonné ni pour une PR fermée : sans ce repli, leur run dev offrait
+// encore « Livrer », « Relire » et « Reprendre » une PR qui n'existe pas ou plus.
+function orderStage(wait, runStage) {
+  return wait ? wait.stage : ['dev-abandoned', 'dev-failed', 'pr-closed'].includes(runStage) ? runStage : null;
 }
 // « Abandonner le sujet » (PURE) : proposé tant qu'aucun correctif n'est en route ni livré — l'étape est celle de la
 // DEMANDE (stages.json), pas du run affiché. Filtre de lisibilité : le lanceur refait ses gardes.
@@ -2067,7 +2073,7 @@ function renderOrders(it) {
   // L'attente est portée par le DERNIER run de la demande : un run plus ancien choisi dans la frise la lit chez lui —
   // pour la livraison seulement (ses boutons y seraient tout aussi trompeurs).
   const wait = it.wait || deliveringWait(it);
-  const stage = wait ? wait.stage : null, pr = it.pr;
+  const stage = orderStage(wait, r.stage), pr = it.pr;
   if (stage === 'delivering') {
     const mr = (it.runs || []).map(x => x.run).filter(x => x.phase === 'merge' && (!wait.since || x.at >= wait.since - 60000)).sort((a, b) => b.at - a.at)[0];
     const note = el('div', 'banner delivering', deliveringNote(stage, wait.since, mr ? mr.at : null, Date.now()));

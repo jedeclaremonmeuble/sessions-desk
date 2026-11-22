@@ -30,6 +30,14 @@ describe('étape delivering', () => {
     expect(fns.runOrders('go', 'dev-abandoned', null)).toEqual(['go']);
     expect(fns.runOrders('diagnostic', null, null)).toEqual(['go', 'verdict']);
   });
+  test('orderStage : sans attente publiée, un dev mort se lit dans l’étape de la demande', () => {
+    const orderStage = new Function(grab('orderStage') + '\nreturn orderStage;')() as (wait: Wait | null, runStage: string | null) => string | null;
+    expect(orderStage({ stage: 'pr-awaiting-approval' }, 'dev-abandoned')).toBe('pr-awaiting-approval');
+    for (const stage of ['dev-abandoned', 'dev-failed', 'pr-closed']) expect(orderStage(null, stage)).toBe(stage);
+    for (const stage of [null, 'in-production', 'diagnosis-held']) expect(orderStage(null, stage)).toBeNull();
+    // Le run dev d'une demande abandonnée, ou dont la PR est fermée : plus aucun geste de PR, un nouveau go seulement.
+    for (const stage of ['dev-abandoned', 'pr-closed']) expect(fns.runOrders('dev', orderStage(null, stage), 42)).toEqual(['go']);
+  });
   test('canAbandon : proposé tant qu’aucun correctif n’est en route ni livré', () => {
     const canAbandon = new Function(grab('canAbandon') + '\nreturn canAbandon;')() as (stage: string | null) => boolean;
     for (const stage of [null, 'diagnosis-held', 'diagnosis-skipped', 'diagnosis-failed', 'dev-abandoned', 'dev-failed', 'pr-closed']) expect(canAbandon(stage)).toBe(true);
