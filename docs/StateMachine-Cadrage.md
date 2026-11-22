@@ -2,7 +2,7 @@
 
 - **Sans ticket.** Origine : un détail de run qui proposait « Livrer la PR » pendant que l'agent de développement
   tournait encore, et la question « faut-il XState, ou un équivalent, pour gérer la machine à états ? ».
-- Date : 22/11/2026. **Les lots 1 et 2 sont codés** (`server/src/launcher-view.ts`) ; le lot 3 ne l'est pas.
+- Date : 22/11/2026. **Les trois lots sont faits** (`server/src/launcher-view.ts`, `docs/ARCHITECTURE.md`).
 - Voisins : `docs/ARCHITECTURE.md` (sections « The page » et « Tests »), `server/src/launcher.ts`,
   `page/app.js` (section « launcher and its runs »), `server/test/page-delivering.test.ts`.
 
@@ -159,6 +159,11 @@ Ce qui n'a pas été fait comme prévu :
 - `docs/ARCHITECTURE.md` : une section « Where a launcher request's state comes from » (étapes, champs lus,
   étape inconnue, ce qui reste à la page) et une ligne dans « Adding a… » pour une nouvelle étape.
 - Un test qui échoue si un nom d'étape en chaîne littérale reparaît dans `page/app.js` hors des libellés.
+
+**Fait.** Le test (`server/test/launcher-stage-literals.test.ts`) compte les noms d'étape hors de la table et liste
+les exceptions avec leur raison : dans la page, la note « livraison en cours » qu'elle date elle-même et le choix du
+texte de reprise d'un dev en échec ; dans le serveur, les alertes du lanceur, qui lisent encore l'étape de leur
+côté — un lecteur de plus, hors du périmètre de ce cadrage.
 
 ## 5. Risques, et ce qu'on ne fera pas
 
