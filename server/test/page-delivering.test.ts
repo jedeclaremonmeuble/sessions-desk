@@ -14,23 +14,26 @@ type Fns = { deliveringNote: (stage: string | null, since: number | null, mergeA
 const fns = new Function("const hhmm = t => 'HH:MM';" + grab('deliveringNote') + '\nreturn { deliveringNote };')() as Fns;
 
 describe('étape delivering', () => {
-  test('canAbandon : proposé tant qu’aucun correctif n’est en route ni livré', () => {
-    const canAbandon = new Function(grab('canAbandon') + '\nreturn canAbandon;')() as (stage: string | null) => boolean;
-    for (const stage of [null, 'diagnosis-held', 'diagnosis-skipped', 'diagnosis-failed', 'dev-abandoned', 'dev-failed', 'pr-closed']) expect(canAbandon(stage)).toBe(true);
-    for (const stage of ['diagnosing', 'dev-queued', 'dev-running', 'pr-review', 'pr-awaiting-approval', 'delivering', 'deploying', 'in-production', 'reverting']) expect(canAbandon(stage)).toBe(false);
-  });
-  test('deliveryState : en production ou pas encore, dit en clair', () => {
-    const deliveryState = new Function(grab('deliveryState') + '\nreturn deliveryState;')() as (stage: string | null, pr: unknown) => { look: string; text: string } | null;
-    expect(deliveryState(null, 42)).toBeNull();
-    expect(deliveryState('in-production', 42)).toMatchObject({ look: 'prod', text: expect.stringMatching(/^🚀 En production/) });
+  test('deliveryState : le cas dit par le serveur, mis en mots', () => {
+    type Band = { look: string; kind: string };
+    const deliveryState = new Function(grab('deliveryState') + '\nreturn deliveryState;')() as (band: Band | null, stage: string | null, pr: unknown) => { look: string; text: string } | null;
+    const say = (look: string, kind: string, pr: unknown = 42) => deliveryState({ look, kind }, 'etape', pr);
+    // Demande sans étape, ou vue absente : pas de bandeau.
+    expect(deliveryState(null, null, 42)).toBeNull();
+    expect(say('prod', 'in-production')).toEqual({ look: 'prod', text: '🚀 En production — livrée et déployée, plus rien à faire ici' });
     // PR prête, recette ou relecture en cours : les boutons de livraison sont offerts, donc on dit que rien n'est livré.
-    for (const stage of ['pr-awaiting-approval', 'pr-review']) expect(deliveryState(stage, 42)).toEqual({ look: 'onway', text: '⏳ Pas encore en production — PR #42 ouverte, pas encore livrée' });
-    expect(deliveryState('dev-failed', 42)!.look).toBe('onway');
-    expect(deliveryState('delivering', 42)).toMatchObject({ look: 'onway', text: expect.stringMatching(/^⏳ Pas encore en production — livraison/) });
-    expect(deliveryState('deploying', null)).toMatchObject({ look: 'onway', text: '⏳ Pas encore en production — PR mergée, déploiement en cours' });
-    expect(deliveryState('deploy-failed', 42)!.look).toBe('failed');
-    expect(deliveryState('pr-closed', 42)).toEqual({ look: 'none', text: '⛔ Rien en production — PR #42 fermée sans merge' });
-    expect(deliveryState('diagnosis-held', null)).toEqual({ look: 'none', text: '⏳ Pas encore en production — aucun correctif prêt' });
+    expect(say('onway', 'pr-open')).toEqual({ look: 'onway', text: '⏳ Pas encore en production — PR #42 ouverte, pas encore livrée' });
+    expect(say('onway', 'delivering')).toEqual({ look: 'onway', text: '⏳ Pas encore en production — livraison de la PR #42 en cours' });
+    expect(say('onway', 'deploying', null)).toEqual({ look: 'onway', text: '⏳ Pas encore en production — PR mergée, déploiement en cours' });
+    expect(say('failed', 'deploy-failed')).toEqual({ look: 'failed', text: '⚠️ Pas en production — PR #42 mergée, mais le déploiement a échoué' });
+    expect(say('failed', 'deploy-unknown')!.text).toBe('⚠️ PR #42 mergée, mais pas vue en production');
+    expect(say('failed', 'rollback')!.text).toMatch(/^↩️ Retour arrière en cours/);
+    expect(say('none', 'pr-closed')).toEqual({ look: 'none', text: '⛔ Rien en production — PR #42 fermée sans merge' });
+    expect(say('none', 'dev-abandoned')!.text).toBe('⛔ Rien en production — dev abandonné');
+    expect(say('none', 'diagnosis-skipped')!.text).toBe('⛔ Rien en production — diagnostic écarté');
+    expect(say('none', 'no-fix', null)).toEqual({ look: 'none', text: '⏳ Pas encore en production — aucun correctif prêt' });
+    // Étape inconnue de cette version : dite telle quelle, rien n'est affirmé de la livraison.
+    expect(deliveryState({ look: 'none', kind: 'unknown' }, 'etape-nouvelle', 42)).toEqual({ look: 'none', text: '❔ Étape « etape-nouvelle » inconnue de cette version de la page' });
   });
   test('goHeldFor :pas de go tant que le dernier run est celui de la carte répondue', () => {
     const goHeldFor = new Function(grab('goHeldFor') + '\nreturn goHeldFor;')() as (h: Map<string, string>, hd: unknown, d: string | null) => boolean;

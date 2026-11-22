@@ -1,7 +1,7 @@
 // La vue d'une demande du lanceur (launcher-view.ts) : UNE étape et UN état de run, dont découlent les gestes proposés
-// et le « à toi ». Ces cas étaient ceux de runOrders, orderStage, deliveryOrders et runTodo dans la page.
+// et le « à toi », la couleur de la ligne, le bandeau de livraison et « abandonner ». Ces cas étaient ceux de la page.
 import { describe, expect, test } from 'vitest';
-import { STAGES, UNSETTLED_HOLD_MS, requestView, runState, type ViewInput, type ViewWait } from '../src/launcher-view.ts';
+import { STAGES, UNSETTLED_HOLD_MS, publishesWait, requestView, runState, type ViewInput, type ViewWait } from '../src/launcher-view.ts';
 
 const NOW = Date.UTC(2026, 10, 22, 17, 0, 0), MIN = 60000, AT = NOW - 10 * MIN;
 const PR = ['merge', 'review', 'recette-skip', 'rework'];
@@ -11,8 +11,9 @@ const orders = (phase: string, stage: string | null, wait: ViewWait | null = nul
 const todo = (o: Partial<ViewInput>) => view(o).todo?.kind ?? null;
 
 describe('gestes proposés selon l’étape et la phase du run', () => {
-  test('livraison demandée, en cours ou faite : plus aucun geste de livraison, quel que soit le run affiché', () => {
-    for (const stage of ['delivering', 'deploying', 'in-production']) {
+  test('livraison demandée, en cours, faite ou défaite (PR mergée) : plus aucun geste de livraison ni feu vert, quel que soit le run affiché', () => {
+    for (const stage of ['delivering', 'deploying', 'in-production', 'deploy-failed', 'deploy-unknown', 'rollback-requested', 'reverting']) {
+      expect(orders('dev', stage, { stage, waitingOn: 'actor', prNumber: 42 })).toEqual([]);
       for (const phase of ['dev', 'relecture', 'recette', 'reprise', 'conflit', 'merge', 'go']) expect(orders(phase, stage)).toEqual([]);
       expect(orders('diagnostic', stage)).toEqual(['verdict']);
     }
@@ -118,6 +119,85 @@ describe('« à toi » : ce que la demande attend de l’utilisateur', () => {
   });
 });
 
+describe('couleur de la ligne', () => {
+  const look = (o: Partial<ViewInput>) => view({ phase: 'dev', latest: true, ...o }).look;
+  test('en cours, en échec, à valider, livré, à reprendre', () => {
+    expect(look({ running: true, outcome: 'failed' })).toBe('busy');
+    expect(look({ outcome: 'timeout' })).toBe('waiting');
+    expect(look({ outcome: 'posted', verdict: 'refus' })).toBe('waiting');
+    expect(look({ outcome: 'posted', wait: { stage: 'dev-failed' } })).toBe('waiting');
+    expect(look({ outcome: 'pr-open', wait: { stage: 'pr-awaiting-approval' } })).toBe('ask');
+    expect(look({ outcome: 'merged' })).toBe('done');
+    expect(look({ outcome: 'merged', verdict: 'a-reprendre' })).toBe('idle');
+    expect(look({ outcome: 'skipped' })).toBe('idle');
+  });
+  test('« attend l’utilisateur » ne colore que le dernier run de la demande', () => {
+    const wait = { stage: 'pr-awaiting-approval', prNumber: 42 };
+    expect(look({ outcome: 'posted', wait, latest: false })).toBe('done');
+    expect(look({ outcome: 'posted', wait: { stage: 'dev-failed' }, latest: false })).toBe('done');
+    // Un échec du run lui-même reste rouge, dernier ou non.
+    expect(look({ outcome: 'failed', wait, latest: false })).toBe('waiting');
+  });
+  test('run pas encore soldé : ni son code brut, ni la couleur de l’attente de l’étape d’avant', () => {
+    const before = { stage: 'pr-awaiting-approval', since: AT - MIN };
+    expect(look({ outcome: 'running', wait: before })).toBe('idle');
+    // Attente publiée APRÈS le départ du run : c'est la sienne.
+    expect(look({ outcome: 'running', wait: { ...before, since: AT + MIN } })).toBe('ask');
+  });
+});
+
+describe('bandeau de livraison', () => {
+  const band = (stage: string | null, prNumber: number | null = null) => view({ stage, wait: stage && prNumber ? { stage, prNumber } : null }).band;
+  test('en production, en route, en échec, rien', () => {
+    expect(band(null)).toBeNull();
+    expect(band('in-production')).toEqual({ look: 'prod', kind: 'in-production' });
+    expect(band('deploying')).toEqual({ look: 'onway', kind: 'deploying' });
+    expect(band('delivering')).toEqual({ look: 'onway', kind: 'delivering' });
+    expect(band('deploy-failed')).toEqual({ look: 'failed', kind: 'deploy-failed' });
+    expect(band('deploy-unknown')).toEqual({ look: 'failed', kind: 'deploy-unknown' });
+    for (const stage of ['rollback-requested', 'reverting']) expect(band(stage)).toEqual({ look: 'failed', kind: 'rollback' });
+    for (const stage of ['dev-abandoned', 'pr-closed', 'diagnosis-skipped']) expect(band(stage, 42)).toEqual({ look: 'none', kind: stage });
+  });
+  test('PR ouverte : dite pour une PR en relecture ou en attente, et dès que l’attente en porte une', () => {
+    for (const stage of ['pr-awaiting-approval', 'pr-review']) expect(band(stage)).toEqual({ look: 'onway', kind: 'pr-open' });
+    expect(band('dev-failed', 42)).toEqual({ look: 'onway', kind: 'pr-open' });
+    expect(band('dev-failed')).toEqual({ look: 'none', kind: 'no-fix' });
+    expect(band('diagnosis-held')).toEqual({ look: 'none', kind: 'no-fix' });
+  });
+  test('étape inconnue : bandeau neutre, rien n’est affirmé de la livraison', () => {
+    expect(band('etape-nouvelle', 42)).toEqual({ look: 'none', kind: 'unknown' });
+  });
+  test('le même quel que soit le run affiché', () => {
+    const wait = { stage: 'pr-awaiting-approval', prNumber: 42 };
+    expect(view({ phase: 'diagnostic', wait, latest: false, running: true }).band).toEqual(view({ phase: 'relecture', wait, latest: true }).band);
+  });
+});
+
+describe('« abandonner le sujet » : tant qu’aucun correctif n’est en route ni livré', () => {
+  const abandon = (stage: string | null, o: Partial<ViewInput> = {}) => view({ stage, ...o }).abandon;
+  test('selon l’étape', () => {
+    for (const stage of [null, 'diagnosis-held', 'diagnosis-skipped', 'diagnosis-failed', 'dev-abandoned', 'dev-failed', 'pr-closed']) expect(abandon(stage), String(stage)).toBe(true);
+    for (const stage of ['diagnosing', 'dev-queued', 'dev-running', 'pr-review', 'pr-awaiting-approval', 'delivering', 'deploying', 'deploy-failed', 'deploy-unknown',
+      'in-production', 'rollback-requested', 'reverting']) expect(abandon(stage), stage).toBe(false);
+  });
+  test('pas sur une étape inconnue, ni depuis un run en cours ou pas encore soldé', () => {
+    expect(abandon('etape-nouvelle')).toBe(false);
+    expect(abandon('diagnosis-held', { running: true })).toBe(false);
+    expect(abandon('diagnosis-held', { outcome: 'running' })).toBe(false);
+  });
+});
+
+describe('attente publiée pour une demande', () => {
+  test('toujours, jamais, ou seulement si le lanceur dit qui est attendu', () => {
+    for (const stage of ['pr-awaiting-approval', 'deploying', 'dev-failed']) expect(publishesWait(stage, null)).toBe(true);
+    for (const stage of ['diagnosis-held', 'in-production', 'diagnosis-skipped', 'dev-abandoned', 'pr-closed']) expect(publishesWait(stage, 'actor')).toBe(false);
+    for (const stage of ['delivering', 'pr-review', 'dev-running', 'etape-nouvelle', '']) {
+      expect(publishesWait(stage, 'runner'), stage).toBe(true);
+      expect(publishesWait(stage, null), stage).toBe(false);
+    }
+  });
+});
+
 describe('cohérence, sur toutes les combinaisons étape × phase × état du run × refus × PR', () => {
   test('pastille et gestes ne se contredisent jamais', () => {
     let n = 0;
@@ -137,9 +217,15 @@ describe('cohérence, sur toutes les combinaisons étape × phase × état du ru
           if (v.todo?.kind === 'refused') expect(v.orders, ctx).not.toContain('merge');
           // Jamais un feu vert et une livraison à la fois ; jamais de livraison une fois la livraison prise ou le dev mort.
           expect(v.orders.includes('go') && v.orders.includes('merge'), ctx).toBe(false);
-          if (['delivering', 'deploying', 'in-production', 'dev-failed', 'dev-abandoned', 'pr-closed', 'etape-nouvelle'].includes(String(stage)))
+          if (['delivering', 'deploying', 'in-production', 'deploy-failed', 'deploy-unknown', 'rollback-requested', 'reverting', 'dev-failed', 'dev-abandoned', 'pr-closed', 'etape-nouvelle'].includes(String(stage)))
             expect(v.orders.some((o) => ['merge', 'adopt', 'retry', 'resolved'].includes(o)), ctx).toBe(false);
           expect(new Set(v.orders).size, ctx).toBe(v.orders.length);
+          // Un run retenu n'offre pas l'abandon ; la couleur suit l'état du run.
+          if (v.held) expect(v.abandon, ctx).toBe(false);
+          expect(v.look === 'busy', ctx).toBe(v.run === 'running');
+          // Le bandeau dit « en production » pour cette seule étape, et jamais rien sans étape.
+          expect(v.band?.look === 'prod', ctx).toBe(stage === 'in-production');
+          expect(v.band === null, ctx).toBe(stage === null);
         }
     expect(n).toBe((STAGES.length + 2) * PHASES.length * 3 * 5 * 2 * 3);
   });
