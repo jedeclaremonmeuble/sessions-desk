@@ -483,3 +483,21 @@ describe('runVerdict', () => {
     expect(runVerdict({})).toEqual({ icon: '•', text: '—', look: null });
   });
 });
+
+// ───── Validations métier d'une demande ─────
+const hdValidations = load(grab('hdValidations'), ['hdValidations']).hdValidations!;
+
+describe('hdValidations', () => {
+  test('toutes sessions confondues, « HD-n » ou « n », de la plus ancienne à la plus récente ; les autres tickets écartés', () => {
+    const all = {
+      s1: { items: [{ q: 'Q1', hd: 'HD-111111', at: 30 }, { q: 'Q2', hd: null, at: 10 }] },
+      s2: { items: [{ q: 'Q1', hd: '111111', at: 20 }, { q: 'Q3', hd: 'HD-222222', at: 5 }] },
+    };
+    expect(hdValidations(all, '111111').map((i: { sessionId: string; q: string }) => i.sessionId + ':' + i.q)).toEqual(['s2:Q1', 's1:Q1']);
+    expect(hdValidations(all, '1111')).toEqual([]);
+  });
+  test('rien de lisible ⇒ aucune', () => {
+    expect(hdValidations(null, '1')).toEqual([]);
+    expect(hdValidations({ s: null, t: { items: 'x' } }, '1')).toEqual([]);
+  });
+});

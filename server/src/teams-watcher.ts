@@ -1089,6 +1089,7 @@ export type ValState = 'attendue' | 'non-qualifiee' | 'sans-reponse' | 'tranchee
 export interface ValItem {
   q: string; question: string; decision: ValDecision | null; reserve: string | null; validator: string | null; channel: ValChannel | null; at: number; quote: string; withdrawn: boolean; changes: number;
   state: ValState; to: string | null; expectedAt: number | null; chatId: string | null;
+  /** ticket que la décision nomme (`--hd`), tel qu'écrit ; null sans `--hd`. */ hd?: string | null;
   /** dernière décision et sa recopie sur le ticket ('ok', 'skip:<raison>', 'echec', 'attente'). */ evt: string | null; exported?: string;
 }
 export interface ValSummary { total: number; settled: number; refused: number; pending: number; expected: number; unqualified: number; unanswered: number; items: ValItem[] }
@@ -1187,12 +1188,13 @@ export function foldValidations(events: ValEvent[], waits: Wait[] = [], now = Da
     if (e.kind === 'expect') {
       const w = linkedWait(e, waits);
       if (cur && cur.decision) { if (!cur.to) Object.assign(cur, { to: e.to ?? null, expectedAt: e.at }); continue; }   // déjà tranchée : la déclaration tardive ne la rouvre pas
-      by.set(e.q, { q: e.q, question: e.question ?? '', decision: null, reserve: null, validator: null, channel: null, at: e.at, quote: '', withdrawn: false, changes: cur ? cur.changes + 1 : 0, state: 'attendue', to: e.to ?? null, expectedAt: e.at, chatId: w?.chatId || e.chat || null, evt: null });
+      by.set(e.q, { q: e.q, question: e.question ?? '', decision: null, reserve: null, validator: null, channel: null, at: e.at, quote: '', withdrawn: false, changes: cur ? cur.changes + 1 : 0, state: 'attendue', to: e.to ?? null, expectedAt: e.at, chatId: w?.chatId || e.chat || null, evt: null, hd: cur?.hd ?? null });
       continue;
     }
     by.set(e.q, {
       q: e.q, question: e.question ?? cur?.question ?? '', decision: e.decision ?? null, reserve: e.reserve ?? null, validator: e.validator ?? null, channel: e.channel ?? null, at: e.at, quote: clip(e.quote ?? '', 300), withdrawn: false, changes: cur && (cur.decision || cur.withdrawn) ? cur.changes + 1 : cur?.changes ?? 0,
       state: e.decision === 'a-preciser' ? 'a-preciser' : 'tranchee', to: cur?.to ?? null, expectedAt: cur?.expectedAt ?? null, chatId: e.evidence?.chatId ?? cur?.chatId ?? null, evt: e.evt,
+      hd: (e.scope?.hd ?? '').trim() || cur?.hd || null,
     });
   }
   // Questions déclarées sans décision : l'attente de leur fil dit si la réponse est venue, a été oubliée, ou n'est jamais venue.
