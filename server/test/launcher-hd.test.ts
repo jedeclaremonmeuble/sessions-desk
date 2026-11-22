@@ -4,13 +4,18 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { hdSummary, lookupHd } from '../src/launcher.ts';
+import { hdExchanges, hdSummary, lookupHd } from '../src/launcher.ts';
 
 const TICKET = {
   id: 111111, title: 'Afficher le fuseau horaire', description: 'Le problème :\n\n  client en Chine', status: 'New', priority: 'Medium',
   createdAt: '2026-11-19T12:52:00.815874', assignee: 'abc', requesterAgentId: 'a-1',
   mentionable: [{ agentId: 'a-2', label: 'TECHNIQUE Assistant' }, { agentId: 'a-1', label: 'MARTIN Camille' }],
-  linkedClientIds: ['c-1'], interactions: [{ id: 1, text: 'jamais renvoyé' }], autoNoteRefusal: 'x',
+  linkedClientIds: ['c-1'], autoNoteRefusal: 'x',
+  interactions: [
+    { id: 2, type: 'InternalNote', date: '2026-11-19T14:00:00', author: 'sam', isRequester: false, isDraft: false, isTeamsReply: false, attachments: [], text: 'Vu,\n\n\n\nje regarde  ' },
+    { id: 1, type: 'PublicResponse', date: '2026-11-19T13:00:00', author: 'cmartin', isRequester: true, isDraft: false, isTeamsReply: true, attachments: [{}], text: 'Précision' },
+    { id: 3, type: 'InternalNote', date: '2026-11-19T15:00:00', author: 'sam', isDraft: true, text: 'brouillon' },
+  ],
   internalRequest: { kind: 'Idee', domain: null, severity: null, teamsWebUrl: 'https://teams.microsoft.com/l/message/1' },
 };
 
@@ -20,6 +25,10 @@ describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
       hd: 111111, title: 'Afficher le fuseau horaire', requester: 'MARTIN Camille', createdAt: '2026-11-19T12:52:00.815874',
       status: 'New', priority: 'Medium', assignee: 'abc', kind: 'Idee', domain: null, severity: null, clients: 1,
       teamsUrl: 'https://teams.microsoft.com/l/message/1', description: 'Le problème : client en Chine',
+      exchanges: [
+        { id: 1, type: 'PublicResponse', date: '2026-11-19T13:00:00', author: 'MARTIN Camille', requester: true, teams: true, files: 1, text: 'Précision' },
+        { id: 2, type: 'InternalNote', date: '2026-11-19T14:00:00', author: 'sam', requester: false, teams: false, files: 0, text: 'Vu,\n\nje regarde' },
+      ],
     });
   });
   test('description coupée à 400 caractères, lien Teams hors teams.microsoft.com écarté, demandeur inconnu = null', () => {
@@ -30,6 +39,18 @@ describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
   });
   test('réponse inexploitable ⇒ null', () => {
     for (const j of [null, [], 'x', {}, { id: 0 }, { id: 'abc' }]) expect(hdSummary(j)).toBeNull();
+  });
+});
+
+describe('hdExchanges : le fil de la demande', () => {
+  test('brouillons et échanges vides écartés ; texte long coupé ; seuls les plus récents gardés', () => {
+    expect(hdExchanges([{ id: 1, text: '  ' }, { id: 2, text: '', attachments: [{}] }, null, 'x'], null).map((r) => r.id)).toEqual([2]);
+    expect(String(hdExchanges([{ id: 1, text: 'y'.repeat(5000) }], null)[0]!.text)).toHaveLength(4000);
+    const many = Array.from({ length: 100 }, (_, k) => ({ id: k, date: `2026-11-19T10:${String(k % 60).padStart(2, '0')}:00`, text: 't' }));
+    const kept = hdExchanges(many, null);
+    expect(kept).toHaveLength(80);
+    expect(kept[kept.length - 1]!.date).toBe('2026-11-19T10:59:00');
+    expect(hdExchanges(undefined, null)).toEqual([]);
   });
 });
 
@@ -47,7 +68,7 @@ describe('lookupHd : contre un faux lecteur de tickets', () => {
 
   test('lit la demande et en rend le résumé', async () => {
     const v = await lookupHd('123', env);
-    expect(v.hd).toBe(123); expect(v.requester).toBe('MARTIN Camille'); expect(v).not.toHaveProperty('interactions');
+    expect(v.hd).toBe(123); expect(v.requester).toBe('MARTIN Camille'); expect(v).not.toHaveProperty('interactions'); expect(v.exchanges).toHaveLength(2);
   });
   test('échec de la lecture ⇒ erreur lisible ; numéro invalide ⇒ rien lancé', async () => {
     expect((await lookupHd('404', env)).error).toMatch(/demande illisible/);

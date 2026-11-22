@@ -1563,6 +1563,7 @@ function renderRunDetail(it, force) {
     // Bloc « Piloter » dans le CORPS (reconstruit au changement de run seulement) : la consigne en cours de frappe ne
     // doit pas être effacée par le rafraîchissement de l'en-tête, toutes les 2 s.
     const ob = el('div', 'orders'); ob.id = 'orders'; body.append(ob); renderOrders(it);
+    const hx = el('div'); hx.id = 'hdx'; body.append(hx); hdxSig = null;
     // Frise des runs de la demande (du plus récent au plus ancien) : un clic affiche ce run (fichiers, conversation).
     if (it.runs && it.runs.length > 1) {
       body.append(el('h2', null, T('Runs de HD-' + r.hd, 'Runs of HD-' + r.hd) + ' (' + it.runs.length + (it.costTotal != null ? ' · ' + money(it.costTotal) : '') + ')'));
@@ -1630,6 +1631,7 @@ function renderRunDetail(it, force) {
     } }
   if (it.wait && it.wait.detail) head.append(el('div', 'meta', T('Demande : ', 'Request: ') + it.wait.detail));
   head.append(hdBlock(r.hd));
+  fillExchanges(String(r.hd));
   actionBar($('dacts'), it, actionsFor(it, actionCtx(it)));
   head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId))));
 }
@@ -1672,6 +1674,43 @@ function hdBlock(hd) {
   box.append(line);
   if (h.description) { const d = el('div', 'hdd', h.description); d.title = T('Début de la description de la demande', 'Start of the request description'); box.append(d); }
   return box;
+}
+// Les ÉCHANGES de la demande (notes internes, réponses, messages Teams), du plus ancien au plus récent : tout le fil
+// sans ouvrir le ticket. Dans le CORPS (#hdx), redessiné seulement quand le fil change — l'en-tête, redessiné toutes
+// les 2 s, perdrait la lecture et la sélection. Replié ou déplié : on garde le dernier choix. hdExchangeRows est PURE
+// (testée : server/test/page-pure.test.ts).
+const HD_TYPE_FR = { InternalNote:T('note interne', 'internal note'), PublicResponse:T('réponse', 'reply') };
+function hdExchangeRows(list) {
+  return (Array.isArray(list) ? list : []).map(x => {
+    const when = x.date ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(x.date) ? x.date : x.date + 'Z') : null;
+    return {
+      head: [when && !isNaN(when) ? when.toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : null,
+        (x.author || T('inconnu', 'unknown')) + (x.requester ? T(' (demandeur)', ' (requester)') : ''),
+        x.teams ? 'Teams' : (x.type ? HD_TYPE_FR[x.type] || x.type : null),
+        x.files ? x.files + (x.files > 1 ? T(' pièces jointes', ' attachments') : T(' pièce jointe', ' attachment')) : null].filter(Boolean).join(' · '),
+      text: x.text || '', mine: !!x.requester,
+    };
+  });
+}
+let hdxOpen = (() => { try { return localStorage.getItem('sd-hdx-open') === '1'; } catch { return false; } })();
+let hdxSig = null;
+function fillExchanges(hd) {
+  const box = $('hdx'); if (!box) return;
+  const c = hdInfo[hd], h = c && c.value, list = h && Array.isArray(h.exchanges) ? h.exchanges : null;
+  const sig = hd + '|' + (list ? list.length + ':' + (list.length ? list[list.length - 1].id + ':' + list[list.length - 1].text.length : '') : h && h.error ? 'err' : 'wait');
+  if (sig === hdxSig) return;
+  hdxSig = sig; box.replaceChildren();
+  if (!list || !list.length) return;
+  const d = el('details', 'hdx'); d.open = hdxOpen;
+  d.ontoggle = () => { hdxOpen = d.open; try { localStorage.setItem('sd-hdx-open', hdxOpen ? '1' : '0'); } catch {} };
+  d.append(el('summary', null, T('💬 Échanges de HD-' + hd + ' (' + list.length + ')', '💬 HD-' + hd + ' exchanges (' + list.length + ')')));
+  for (const r of hdExchangeRows(list)) {
+    const m = el('div', 'hdxm' + (r.mine ? ' mine' : ''));
+    m.append(el('div', 'hdxh', r.head));
+    if (r.text) m.append(el('div', 'hdxt', r.text));
+    d.append(m);
+  }
+  box.append(d);
 }
 // Bandeau du détail d'un run : il ne parle de conversation (ni de « Reprendre ») que si le run en a une — une étape
 // scriptée (go, merge, production, doc) n'a pas de session Claude.

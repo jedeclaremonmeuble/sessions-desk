@@ -518,3 +518,10 @@ button.danger { color:var(--waiting); } button.danger:hover { border-color:var(-
 .cfgout { font-size:12px; max-height:22vh; overflow:auto; }
 .cfgout .bad { color:var(--waiting); } .cfgout .ok { color:var(--busy); } .cfgout .warn { color:var(--ask); }
 .cfgbtns { display:flex; gap:8px; justify-content:flex-end; }
+/* Échanges de la demande (fillExchanges) : le fil du ticket, du plus ancien au plus récent. */
+details.hdx { margin:8px 0; padding:6px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; font-size:13px; }
+details.hdx > summary { cursor:pointer; font-weight:600; }
+.hdxm { margin:8px 0 0; padding:6px 10px; border-left:3px solid var(--line); overflow-wrap:anywhere; }
+.hdxm.mine { border-left-color:var(--shell); }
+.hdxm .hdxh { color:var(--mute); font-size:12px; margin-bottom:2px; }
+.hdxm .hdxt { white-space:pre-wrap; }

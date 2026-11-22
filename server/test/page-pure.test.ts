@@ -438,3 +438,24 @@ describe('mdBlocks', () => {
     expect(mdBlocks('\n  \n')).toEqual([]);
   });
 });
+
+// ───── Échanges d'une demande ─────
+const hdExchangeRows = load(grabConst('HD_TYPE_FR') + grab('hdExchangeRows'), ['hdExchangeRows']).hdExchangeRows!;
+
+describe('hdExchangeRows', () => {
+  test('une ligne par échange : date, auteur, nature, pièces jointes ; le demandeur est marqué', () => {
+    const rows = hdExchangeRows([
+      { id: 1, type: 'PublicResponse', date: '2026-11-20T09:05:00', author: 'Alex Martin', requester: true, teams: false, files: 0, text: 'Bonjour' },
+      { id: 2, type: 'InternalNote', date: '2026-11-20T10:15:00+01:00', author: 'sam', requester: false, teams: false, files: 2, text: 'Vu' },
+      { id: 3, type: 'InternalNote', date: null, author: null, requester: false, teams: true, files: 1, text: '' },
+    ]);
+    expect(rows[0].head).toMatch(/^20\/11 \d\d:05 · Alex Martin \(demandeur\) · réponse$/);
+    expect(rows[0]).toMatchObject({ text: 'Bonjour', mine: true });
+    expect(rows[1].head).toMatch(/^20\/11 \d\d:15 · sam · note interne · 2 pièces jointes$/);
+    expect(rows[2]).toEqual({ head: 'inconnu · Teams · 1 pièce jointe', text: '', mine: false });
+  });
+  test('nature inconnue gardée telle quelle ; rien ⇒ aucune ligne', () => {
+    expect(hdExchangeRows([{ type: 'Call', author: 'a', text: 't' }])[0].head).toBe('a · Call');
+    expect(hdExchangeRows(null)).toEqual([]);
+  });
+});

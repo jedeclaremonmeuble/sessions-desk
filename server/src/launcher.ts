@@ -147,7 +147,25 @@ export function lookupDeliveryDiff(hd: string, env: NodeJS.ProcessEnv = process.
 
 // ── La DEMANDE derrière un run (en-tête du détail) : demandeur, date, type, statut… lus par la commande de lecture des tickets du
 // lanceur (jeton d'exploitation, LECTURE SEULE), configurée dans modules.launcher.ticketApi. Get-LauncherHd du .ps1.
-// hdSummary est PURE : elle ne garde de la réponse que ce que l'en-tête affiche (pas les interactions, ni les gardes).
+// hdSummary est PURE : elle ne garde de la réponse que ce que le détail affiche (en-tête et échanges, pas les gardes).
+/** Texte gardé par échange (la commande coupe déjà à HD_TEXT_MAX) et nombre d'échanges gardés (les plus récents). */
+export const HD_TEXT_MAX = 4000, HD_EXCHANGES_MAX = 80;
+/** Les échanges publiés d'une demande, du plus ancien au plus récent — PURE. Un brouillon n'en est pas un. */
+export function hdExchanges(list: unknown, requester: string | null): Obj[] {
+  if (!Array.isArray(list)) return [];
+  const rows = (list as unknown[]).filter((i): i is Obj => !!i && typeof i === 'object' && !Array.isArray(i) && (i as Obj).isDraft !== true)
+    .map((i) => {
+      const text = psString(i.text).replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      const files = Array.isArray(i.attachments) ? i.attachments.length : 0;
+      const date = typeof i.date === 'string' && i.date.trim() ? i.date.trim() : null;
+      const author = i.isRequester === true && requester ? requester : (typeof i.author === 'string' && i.author.trim() ? i.author.trim() : null);
+      return { id: typeof i.id === 'number' ? i.id : null, type: typeof i.type === 'string' ? i.type : null, date, author,
+        requester: i.isRequester === true, teams: i.isTeamsReply === true, files, text: text.length > HD_TEXT_MAX ? text.slice(0, HD_TEXT_MAX - 1) + '…' : text };
+    })
+    .filter((r) => r.text || r.files);
+  rows.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || (a.id ?? 0) - (b.id ?? 0));
+  return rows.slice(-HD_EXCHANGES_MAX);
+}
 export function hdSummary(j: unknown): Obj | null {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
   const t = j as Obj, ir = (t.internalRequest && typeof t.internalRequest === 'object' ? t.internalRequest : {}) as Obj;
@@ -163,6 +181,7 @@ export function hdSummary(j: unknown): Obj | null {
     clients: Array.isArray(t.linkedClientIds) ? t.linkedClientIds.length : 0,
     teamsUrl: teams && teams.startsWith('https://teams.microsoft.com/') ? teams : null,
     description: desc ? (desc.length > 400 ? desc.slice(0, 399) + '…' : desc) : null,
+    exchanges: hdExchanges(t.interactions, s(who?.label)),
   };
 }
 const hdCache = new Map<string, { at: number; value: Obj }>();
@@ -175,7 +194,7 @@ export function lookupHd(hd: string, env: NodeJS.ProcessEnv = process.env, mod: 
   if (!api) return Promise.resolve({ error: T('lecture des demandes non configurée (modules.launcher.ticketApi)', 'ticket reading not configured (modules.launcher.ticketApi)') });
   if (!existsSync(api)) return Promise.resolve({ error: T(`lecture des demandes introuvable (${api})`, `ticket reader not found (${api})`) });
   return new Promise((done) => {
-    execFile(env.SD_LAUNCHER_PYTHON || mod?.python || 'python', ['-X', 'utf8', api, 'ticket', hd, '--max-chars', '600'], { cwd: dirname(api), windowsHide: true, encoding: 'utf8', timeout: 20000, maxBuffer: 8 << 20, env: { ...env, PYTHONIOENCODING: 'utf-8' } },
+    execFile(env.SD_LAUNCHER_PYTHON || mod?.python || 'python', ['-X', 'utf8', api, 'ticket', hd, '--max-chars', String(HD_TEXT_MAX)], { cwd: dirname(api), windowsHide: true, encoding: 'utf8', timeout: 20000, maxBuffer: 8 << 20, env: { ...env, PYTHONIOENCODING: 'utf-8' } },
       (err, stdout) => {
         let v: Obj | null = null;
         if (!err) { try { v = hdSummary(JSON.parse(String(stdout))); } catch { v = null; } }
