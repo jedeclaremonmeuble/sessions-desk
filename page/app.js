@@ -1098,11 +1098,10 @@ function renderLauncher() {
 // launcherGroup est PURE (testée : server/test/page-pure.test.ts) : runs → éléments de liste ; la session headless
 // d'un run en cours (même pid, ou même sessionId) est ABSORBÉE par lui — elle ne figure plus seule dans la liste.
 // Étapes scriptées (go, merge, production, doc : pas de claude -p) : ligne sans conversation.
-// Couleur (look) : en cours = busy · échec = waiting · PR qui attend la validation de l'utilisateur = ask · réussi = done.
-// « Attend l'utilisateur » ne colore que le DERNIER run de la demande : les plus anciens ont fini leur part.
+// Couleur (look) : en cours = busy · échec = waiting · PR qui attend la validation de l'utilisateur = ask · réussi = done —
+// choisie par le serveur (run.view.look) ; vue absente : en cours ou neutre.
 function launcherGroup(runs, waiting, open, since) {
   const SCRIPTED = ['go', 'merge', 'production', 'doc'];
-  const KO = /fail|abandon|error|erreur|refus|denied|timeout|crash/i, OK = /^(posted|ready|pr-open|merged|ok|success|done|in-production)$/i;
   const wait = new Map((waiting || []).map(w => [String(w.hd), w]));
   const live = new Map();
   for (const s of open || []) if (s.headless) { if (s.pid) live.set('pid:' + s.pid, s); if (s.sessionId) live.set('sid:' + s.sessionId, s); }
@@ -1118,8 +1117,7 @@ function launcherGroup(runs, waiting, open, since) {
     // Run que le lanceur note encore `running` sans process reconnu (fini à l'instant, résultat pas encore noté) : ni
     // le code brut « running », ni la couleur de l'attente de l'étape d'AVANT (vue du serveur : run `unsettled`).
     const pending = !r.running && !!r.view && r.view.run === 'unsettled';
-    const look = r.running ? 'busy' : pending ? 'idle' : KO.test(o) || (w && w.stage === 'dev-failed') ? 'waiting' : w && w.stage === 'pr-awaiting-approval' ? 'ask'
-      : OK.test(r.outcome || '') && r.verdict !== 'a-reprendre' ? 'done' : 'idle';
+    const look = r.running ? 'busy' : (r.view && r.view.look) || 'idle';
     const sessionId = (s && s.sessionId) || r.liveSessionId || r.sessionId || null;
     items.push({ kind:'run', key:'run:' + r.dir, run:r, wait:w, look, sessionId, scripted: SCRIPTED.includes(r.phase) && !sessionId,
       title: 'HD-' + r.hd + ' · ' + r.phase + (r.title ? ' — ' + r.title : ''), outcome: r.running ? T('en cours', 'running') : pending ? T('résultat attendu du lanceur', 'awaiting the launcher’s result') : o,
@@ -1696,7 +1694,7 @@ function renderRunDetail(it, force) {
   if (it.todo && !it.picked) head.append(el('span', 'todo ' + it.todo.kind, it.todo.text));
   if (it.model) head.append(modelBadge(it.model));
   if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte : ', '  ·  context: ') + it.tokens.toLocaleString(LOCALE) + ' tokens'));
-  { const ds = abandonedOf(r.hd) ? null : deliveryState((it.wait && it.wait.stage) || r.stage, it.pr); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
+  { const withPr = it.pr ? it : (it.runs || []).find(x => x.pr), ds = abandonedOf(r.hd) ? null : deliveryState(viewOf(it).band, viewOf(it).stage, withPr ? withPr.pr : null); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   const meta = el('div', 'meta', [T('🤖 lanceur · ', '🤖 launcher · ') + (RUN_FR[r.phase] || r.phase), T('lancé le ', 'started ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
     r.minutes != null ? Math.round(r.minutes) + ' min' : null, r.turns ? r.turns + T(' tours', ' turns') : null, r.costUsd != null ? (Math.round(r.costUsd * 100) / 100).toLocaleString(LOCALE) + ' $' : null,
     it.pid ? 'pid ' + it.pid : null, it.sessionId].filter(Boolean).join(' · '));
@@ -1850,33 +1848,32 @@ function runBanner(running, conv, unsettled) {
 // Les gestes PROPOSÉS ne se déduisent plus ici : le serveur les calcule pour chaque run (run.view, table des étapes
 // de server/src/launcher-view.ts) — un filtre de lisibilité, pas une garde (le lanceur refuse ce qui n'a pas lieu d'être).
 // Vue absente (serveur plus ancien, le temps d'un déploiement) : aucun geste, plutôt qu'un geste deviné.
-const viewOf = it => (it && it.run && it.run.view) || { stage: null, known: true, run: it && it.run && it.run.running ? 'running' : 'settled', held: !!(it && it.run && it.run.running), orders: [], todo: null };
-// « Abandonner le sujet » (PURE) : proposé tant qu'aucun correctif n'est en route ni livré — l'étape est celle de la
-// DEMANDE (stages.json), pas du run affiché. Filtre de lisibilité : le lanceur refait ses gardes.
-function canAbandon(stage) {
-  return !['diagnosing', 'dev-queued', 'dev-running', 'pr-review', 'pr-awaiting-approval', 'delivering', 'deploying', 'deploy-failed', 'deploy-unknown',
-    'in-production', 'rollback-requested', 'reverting'].includes(stage);
-}
+const viewOf = it => (it && it.run && it.run.view) || { stage: null, known: true, run: it && it.run && it.run.running ? 'running' : 'settled', held: !!(it && it.run && it.run.running), orders: [], abandon: false, todo: null, look: null, band: null };
 // ── Où en est la LIVRAISON de la demande, dit en une ligne en tête du détail : « en production » ou « pas encore »,
 // et pourquoi. Sans elle, une PR prête (boutons de livraison offerts) et une demande livrée (plus aucun bouton) ne se
-// distinguaient que par l'absence de boutons. L'étape est celle de la DEMANDE (stages.json) : la même quel que soit le
-// run affiché. PURE (testée : server/test/page-delivering.test.ts) : { look, text } ou null (étape inconnue).
+// distinguaient que par l'absence de boutons. Le serveur dit QUOI (run.view.band : sa couleur et son cas, les mêmes
+// quel que soit le run affiché) ; ici, les mots. PURE (testée : server/test/page-delivering.test.ts) : { look, text },
+// ou null (demande sans étape, vue absente).
 // look est PROPRE au bandeau (prod, onway, failed, none) : avec les couleurs d'état de la page, « en production » sortait
 // en violet (terminé) et « livraison en cours » en vert (au travail) — le vert se lisait « c'est livré ».
-function deliveryState(stage, pr) {
-  if (!stage) return null;
-  const n = pr ? ' #' + pr : '', not = T('⏳ Pas encore en production — ', '⏳ Not in production yet — ');
-  if (stage === 'in-production') return { look:'prod', text:T('🚀 En production — livrée et déployée, plus rien à faire ici', '🚀 In production — shipped and deployed, nothing left to do here') };
-  if (stage === 'deploying') return { look:'onway', text:not + T('PR' + n + ' mergée, déploiement en cours', 'PR' + n + ' merged, deploying') };
-  if (stage === 'delivering') return { look:'onway', text:not + T('livraison de la PR' + n + ' en cours', 'PR' + n + ' delivery in progress') };
-  if (stage === 'deploy-failed') return { look:'failed', text:T('⚠️ Pas en production — PR' + n + ' mergée, mais le déploiement a échoué', '⚠️ Not in production — PR' + n + ' merged, but the deployment failed') };
-  if (stage === 'deploy-unknown') return { look:'failed', text:T('⚠️ PR' + n + ' mergée, mais pas vue en production', '⚠️ PR' + n + ' merged, but not seen in production') };
-  if (stage === 'rollback-requested' || stage === 'reverting') return { look:'failed', text:T('↩️ Retour arrière en cours — le correctif sort de la production', '↩️ Rollback in progress — the fix is leaving production') };
-  if (stage === 'dev-abandoned' || stage === 'pr-closed' || stage === 'diagnosis-skipped')
-    return { look:'none', text:T('⛔ Rien en production — ', '⛔ Nothing in production — ') + { 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR' + n + ' fermée sans merge', 'PR' + n + ' closed without merging'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped') }[stage] };
-  if (pr || stage === 'pr-review' || stage === 'pr-awaiting-approval')
-    return { look:'onway', text:not + T('PR' + n + ' ouverte, pas encore livrée', 'PR' + n + ' open, not shipped yet') };
-  return { look:'none', text:not + T('aucun correctif prêt', 'no fix ready') };
+function deliveryState(band, stage, pr) {
+  if (!band) return null;
+  const n = pr ? ' #' + pr : '', not = T('⏳ Pas encore en production — ', '⏳ Not in production yet — '), none = T('⛔ Rien en production — ', '⛔ Nothing in production — ');
+  const text = {
+    'in-production': T('🚀 En production — livrée et déployée, plus rien à faire ici', '🚀 In production — shipped and deployed, nothing left to do here'),
+    'deploying': not + T('PR' + n + ' mergée, déploiement en cours', 'PR' + n + ' merged, deploying'),
+    'delivering': not + T('livraison de la PR' + n + ' en cours', 'PR' + n + ' delivery in progress'),
+    'deploy-failed': T('⚠️ Pas en production — PR' + n + ' mergée, mais le déploiement a échoué', '⚠️ Not in production — PR' + n + ' merged, but the deployment failed'),
+    'deploy-unknown': T('⚠️ PR' + n + ' mergée, mais pas vue en production', '⚠️ PR' + n + ' merged, but not seen in production'),
+    'rollback': T('↩️ Retour arrière en cours — le correctif sort de la production', '↩️ Rollback in progress — the fix is leaving production'),
+    'dev-abandoned': none + T('dev abandonné', 'dev abandoned'),
+    'pr-closed': none + T('PR' + n + ' fermée sans merge', 'PR' + n + ' closed without merging'),
+    'diagnosis-skipped': none + T('diagnostic écarté', 'diagnosis skipped'),
+    'pr-open': not + T('PR' + n + ' ouverte, pas encore livrée', 'PR' + n + ' open, not shipped yet'),
+    'no-fix': not + T('aucun correctif prêt', 'no fix ready'),
+  }[band.kind];
+  // Étape que cette version ne connaît pas : on la dit telle quelle, sans rien affirmer de la livraison.
+  return { look: band.look, text: text || T('❔ Étape « ' + stage + ' » inconnue de cette version de la page', '❔ Stage "' + stage + '" unknown to this version of the page') };
 }
 const abandonedOf = hd =>((runData && runData.abandoned) || []).find(x => String(x.hd) === String(hd)) || null;
 // Livraison en cours (étape `delivering`) : ce que le bloc « Piloter » dit À LA PLACE des boutons de livraison. PURE.
@@ -2143,9 +2140,10 @@ function renderOrders(it) {
     if (mr && mr.dir !== r.dir) { const b = el('button', 'quick', T('Voir le run de livraison', 'See the delivery run')); b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (mr.dir === head) runPick.delete(it.key); else runPick.set(it.key, mr.dir); runFile = null; renderDetail(true); }; note.append(' ', b); }
     box.append(note);
   }
-  // Run en cours, ou pas encore soldé par le lanceur (l'étape publiée est celle d'AVANT lui) : rien à piloter. Le serveur
-  // borne ce second cas à une heure — un run planté, jamais soldé, ne confisque pas les ordres.
-  if (r.running || view.held) return;
+  // Run en cours : rien à piloter. Pas encore soldé par le lanceur (l'étape publiée est celle d'AVANT lui) : aucun geste
+  // — la vue n'en porte pas, le serveur bornant ce cas à une heure pour qu'un run planté ne confisque pas les ordres —,
+  // mais ses cartes de questions restent : la pastille de la ligne les annonce.
+  if (r.running) return;
   // Sujet abandonné : la demande est close — on le dit, et plus aucun ordre n'est proposé.
   const gone = abandonedOf(hd);
   if (gone) {
@@ -2157,10 +2155,10 @@ function renderOrders(it) {
   // Cartes de questions (jeton rangé) : elles portent AUSSI la décision ✅ — l'ancien formulaire ne sert plus que sans elles.
   const cards = cardsFor(hd);
   if (cards.length) refreshCards(it, hd);
-  const dec = cardsOn() ? null : decisionOf(hd);
+  const dec = cardsOn() || view.held ? null : decisionOf(hd);
   // Une décision en attente remplace le go nu : « Lancer » de la carte part avec ses choix et laisse la trace.
   const list = view.orders.filter(o => !((dec || cards.some(c => c.kind === 'validation') || goHeldFor(goHeld, hd, headDirOf(it))) && o === 'go'));
-  if (canAbandon(r.stage)) list.push('abandon');
+  if (view.abandon) list.push('abandon');
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
   if (!list.length && !dec && !cards.length && !noToken) return;
   box.append(el('h2', null, T('Piloter HD-' + hd, 'Control HD-' + hd)));

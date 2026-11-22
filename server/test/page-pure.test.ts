@@ -166,30 +166,23 @@ describe('launcherGroup', () => {
     expect(items).toHaveLength(2);
   });
 
-  test('couleur : en cours, en échec, à valider, livré, à reprendre', () => {
-    const look = (r: Record<string, unknown>, waiting: unknown[] = []) => launcherGroup([run(r)], waiting, [], SINCE).items[0].look;
-    expect(look({ running: true, outcome: 'failed' })).toBe('busy');
-    expect(look({ outcome: 'timeout' })).toBe('waiting');
-    expect(look({ outcome: 'posted', verdict: 'refus' })).toBe('waiting');
-    expect(look({ outcome: 'posted' }, [{ hd: 111111, stage: 'dev-failed' }])).toBe('waiting');
-    expect(look({ outcome: 'pr-open' }, [{ hd: '111111', stage: 'pr-awaiting-approval' }])).toBe('ask');
-    expect(look({ outcome: 'merged' })).toBe('done');
-    expect(look({ outcome: 'merged', verdict: 'a-reprendre' })).toBe('idle');
-    expect(look({ outcome: 'skipped' })).toBe('idle');
+  test('couleur : celle que dit le serveur (vue), en cours d’abord ; vue absente : neutre', () => {
+    const look = (r: Record<string, unknown>) => launcherGroup([run(r)], [], [], SINCE).items[0].look;
+    for (const l of ['waiting', 'ask', 'done', 'idle']) expect(look({ outcome: 'posted', view: { look: l } })).toBe(l);
+    expect(look({ running: true, outcome: 'failed', view: { look: 'waiting' } })).toBe('busy');
+    expect(look({ running: true })).toBe('busy');
+    expect(look({ outcome: 'failed' })).toBe('idle');
   });
 
-  test('run que le serveur dit pas encore soldé (vue `unsettled`) : résultat attendu, pas l’attente de l’étape d’avant', () => {
-    const one = (r: Record<string, unknown>, waiting: unknown[] = []) => launcherGroup([run(r)], waiting, [], SINCE).items[0];
-    const wait = [{ hd: '111111', stage: 'pr-awaiting-approval', since: NOW - 2 * HOUR }];
-    expect(one({ outcome: 'running', view: { run: 'unsettled' } }, wait)).toMatchObject({ look: 'idle', outcome: 'résultat attendu du lanceur' });
-    expect(one({ outcome: 'running', running: true, view: { run: 'running' } }, wait)).toMatchObject({ look: 'busy', outcome: 'en cours' });
-    // Soldé (l'attente publiée est la sienne), ou vue absente : la couleur de l'attente.
-    expect(one({ outcome: 'running', view: { run: 'settled' } }, wait)).toMatchObject({ look: 'ask' });
-    expect(one({ outcome: 'pr-open' }, wait)).toMatchObject({ look: 'ask' });
+  test('run que le serveur dit pas encore soldé (vue `unsettled`) : résultat attendu, pas son code brut', () => {
+    const one = (r: Record<string, unknown>) => launcherGroup([run(r)], [], [], SINCE).items[0];
+    expect(one({ outcome: 'running', view: { run: 'unsettled', look: 'idle' } })).toMatchObject({ look: 'idle', outcome: 'résultat attendu du lanceur' });
+    expect(one({ outcome: 'running', running: true, view: { run: 'running', look: 'busy' } })).toMatchObject({ look: 'busy', outcome: 'en cours' });
+    expect(one({ outcome: 'running', view: { run: 'settled', look: 'ask' } })).toMatchObject({ look: 'ask', outcome: 'running' });
   });
 
   test('l’attente de la demande ne vaut que pour son dernier run', () => {
-    const old = run({ at: NOW - 3 * HOUR, outcome: 'posted' }), last = run({ at: NOW - HOUR, outcome: 'pr-open' });
+    const old = run({ at: NOW - 3 * HOUR, outcome: 'posted' }), last = run({ at: NOW - HOUR, outcome: 'pr-open', view: { look: 'ask' } });
     const { items } = launcherGroup([old, last], [{ hd: '111111', stage: 'pr-awaiting-approval', prNumber: 42, prUrl: 'https://example.com/pr/42' }], [], SINCE);
     const byRun = new Map(items.map((i: { run: unknown }) => [i.run, i]));
     expect(byRun.get(last)).toMatchObject({ look: 'ask', pr: 42, prUrl: 'https://example.com/pr/42' });

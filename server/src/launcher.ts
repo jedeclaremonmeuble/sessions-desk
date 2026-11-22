@@ -10,7 +10,7 @@ import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, read
 import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
-import { requestView } from './launcher-view.ts';
+import { publishesWait, requestView } from './launcher-view.ts';
 
 type Obj = Record<string, unknown>;
 const FILE_EXT = ['.md', '.html', '.json', '.png', '.patch', '.diff', '.txt', '.sql', '.log'];
@@ -345,19 +345,23 @@ export class Launcher {
     if (stages) for (const [name, raw] of Object.entries(stages)) {
       let g: Obj; try { g = JSON.parse(String(raw)) as Obj; } catch { continue; }
       const stg = psString(g.stage);
-      if (['pr-awaiting-approval', 'deploying', 'dev-failed'].includes(stg) || (g.waitingOn && !['diagnosis-held', 'in-production', 'diagnosis-skipped', 'dev-abandoned', 'pr-closed'].includes(stg))) {
+      if (publishesWait(stg, g.waitingOn)) {
         waiting.push({ hd: name, title: titles.get(name) ?? this.title(join(this.runs, `HD-${name}`)), stage: g.stage ?? null, waitingOn: g.waitingOn ?? null, detail: g.detail ?? null,
           prNumber: g.prNumber ?? null, prUrl: g.prUrl ?? null, since: launchMs(g.since),
           refusalKind: g.deliverRefusedKind ?? null, prHead: g.prHead ?? null });
       }
     }
     waiting.sort((a, b) => (b.since as number) - (a.since as number));
-    // La VUE de chaque run (launcher-view.ts) : l'étape qui fait foi, l'état du run, les gestes et le « à toi » — la
-    // page les affiche sans les recalculer. L'attente est celle de la DEMANDE, quel que soit le run affiché.
+    // La VUE de chaque run (launcher-view.ts) : l'étape qui fait foi, l'état du run, les gestes, le « à toi », la
+    // couleur de la ligne et le bandeau de livraison — la page les affiche sans les recalculer. L'attente est celle
+    // de la DEMANDE, quel que soit le run affiché ; `latest` : son dernier run (les runs sont triés du plus récent au
+    // plus ancien).
     const waitByHd = new Map(waiting.map((w) => [psString(w.hd), w]));
+    const seenHd = new Set<string>();
     for (const r of runs) {
-      const view = requestView({ stage: typeof r.stage === 'string' && r.stage ? r.stage : null, wait: waitByHd.get(psString(r.hd)) ?? null,
-        phase: psString(r.phase), running: !!r.running, outcome: r.outcome, at: r.at as number, now });
+      const hd = psString(r.hd), latest = !seenHd.has(hd); seenHd.add(hd);
+      const view = requestView({ stage: typeof r.stage === 'string' && r.stage ? r.stage : null, wait: waitByHd.get(hd) ?? null,
+        phase: psString(r.phase), running: !!r.running, outcome: r.outcome, verdict: r.verdict, at: r.at as number, latest, now });
       r.view = view;
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
         this.#unknownStages.add(view.stage);
