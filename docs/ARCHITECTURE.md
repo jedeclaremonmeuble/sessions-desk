@@ -217,6 +217,12 @@ restarts, reload after a hot page swap) · copy on select.
 The page polls `/api/state` every 2 s; the state carries the server's boot id and a fingerprint of the page files,
 so the page reloads itself after a restart or a hot page swap by `Deploy.ps1`.
 
+The terminal screen of the open session (`/api/screen`) is read on the same 2 s tick, every 500 ms while a dialog or
+menu is open in the detail, and right after a key is sent, at short intervals until the screen changes
+(`settleScreen`). Keys clicked while a send is in flight are queued and sent as one call if they only move the cursor
+(`navKey`); Enter and Esc are never queued, so that they cannot answer a dialog nobody has seen yet. The pause between
+two keystrokes lives in the driver (`Gap` in `ConScreen.cs`), taken before a write, not after the last one.
+
 ## History you will meet in the code
 
 The Node server is a port of an earlier PowerShell server (`legacy/sessions-dashboard.ps1`), which is **not in this

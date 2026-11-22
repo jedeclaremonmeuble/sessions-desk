@@ -71,6 +71,32 @@ describe('invite vide', () => {
     expect(t.keys().length).toBe(before);
   });
 
+  test('sendKeys : la pause est prise AVANT la touche suivante, pas après la dernière — l\'appel répond aussitôt', async () => {
+    await sleep(600);                          // l'écart dû aux envois précédents est passé
+    const before = t.keys().length; let t0 = Date.now();
+    expect(await c.call('sendKeys', { pid: t.pid, items: ['Down'] })).toBe(SendCode.Sent);
+    expect(Date.now() - t0).toBeLessThan(150);
+    // L'appel suivant attend le reste des 200 ms : deux appels dos à dos gardent l'écart entre leurs touches.
+    expect(await c.call('sendKeys', { pid: t.pid, items: ['Down'] })).toBe(SendCode.Sent);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(180);
+    // Après un texte l'écart est de 500 ms, et send le respecte comme sendKeys.
+    t0 = Date.now();
+    expect(await c.call('sendKeys', { pid: t.pid, items: ['x'] })).toBe(SendCode.Sent);
+    expect(await c.call('sendKeys', { pid: t.pid, items: ['Backspace'] })).toBe(SendCode.Sent);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(180 + 450);
+    await sleep(200);
+    expect(t.keys().slice(before).map((e) => e.vk)).toEqual([0x28, 0x28, 0, 0x08]);
+  });
+
+  test('sendKeys : l\'écart ne vaut que pour la même console', async () => {
+    const o = await open('empty');
+    await sleep(600);
+    const t0 = Date.now();
+    expect(await c.call('sendKeys', { pid: t.pid, items: ['Up'] })).toBe(SendCode.Sent);
+    expect(await c.call('sendKeys', { pid: o.pid, items: ['Up'] })).toBe(SendCode.Sent);
+    expect(Date.now() - t0).toBeLessThan(150);
+  });
+
   test('focus (sans activer) : 3 — une console conhost n\'est pas un onglet Windows Terminal ; titre d\'origine remis', async () => {
     expect(await c.call('focus', { pid: t.pid, noActivate: true })).toBe(FocusCode.TabNotFound);
     expect(await c.call('title', { pid: t.pid })).toBe(t.title);
