@@ -8,42 +8,63 @@ export const STAGES = ['diagnosing', 'diagnosis-held', 'diagnosis-skipped', 'dia
   'rollback-requested', 'reverting'] as const;
 export type Stage = typeof STAGES[number];
 
-/** Gestes proposés dans le bloc « Piloter » (la page ajoute « abandonner » et ses propres filtres sur le feu vert). */
+/** Gestes proposés dans le bloc « Piloter » (la page y ajoute ses propres filtres sur le feu vert). */
 export type Order = 'go' | 'merge' | 'review' | 'recette-skip' | 'rework' | 'session' | 'verdict' | 'adopt' | 'retry' | 'resolved';
 /** Où en est le run affiché : process vivant ; noté `running` par le lanceur sans résultat publié ; soldé. */
 export type RunState = 'running' | 'unsettled' | 'settled';
 /** Ce que la demande attend de l'utilisateur (pastille « à toi »), hors cartes de questions (ajoutées par la page). */
 export type Todo = { kind: 'pr' | 'refused' | 'go' | 'other'; stage: string };
+/** Couleur de la ligne d'un run : en cours · échec · attend l'utilisateur · réussi · neutre. */
+export type Look = 'busy' | 'waiting' | 'ask' | 'done' | 'idle';
+/** Bandeau « où en est la livraison » : sa couleur (propre au bandeau) et ce qu'il dit — la page a les libellés. */
+export type BandKind = 'in-production' | 'deploying' | 'delivering' | 'deploy-failed' | 'deploy-unknown' | 'rollback' | 'dev-abandoned' | 'pr-closed' | 'diagnosis-skipped' | 'pr-open' | 'no-fix' | 'unknown';
+export type Band = { look: 'prod' | 'onway' | 'failed' | 'none'; kind: BandKind };
 
 /** Famille de gestes d'une étape :
  *  - `phase`    : pas de règle propre — la phase du run décide (run de PR ⇒ gestes de PR, sinon feu vert) ;
  *  - `pr`       : une PR attend la décision de l'utilisateur ;
- *  - `delivery` : livraison demandée, en cours ou faite — plus aucun geste de livraison ;
+ *  - `delivery` : livraison demandée, en cours, faite ou défaite (PR mergée) — plus aucun geste de livraison ;
  *  - `dead`     : le dev est mort (échec, abandon, PR fermée) — seul un nouveau feu vert a un sens. */
 type Family = 'phase' | 'pr' | 'delivery' | 'dead';
-type Spec = { orders: Family; todo?: 'pr' | 'go'; session?: true };
+type Spec = {
+  orders: Family;
+  /** Le lanceur publie-t-il une attente pour cette étape : toujours, jamais, ou seulement s'il dit QUI est attendu. */
+  waits: 'always' | 'never' | 'named';
+  /** « Abandonner le sujet » : proposé tant qu'aucun correctif n'est en route ni livré. */
+  abandon: boolean;
+  /** Bandeau de livraison ; `fix` : « PR ouverte » si l'attente en porte une, sinon « aucun correctif prêt ». */
+  band: BandKind | 'fix';
+  todo?: 'pr' | 'go';
+  /** Couleur que l'étape donne au DERNIER run de la demande, quand son résultat n'est pas un échec. */
+  look?: 'waiting' | 'ask';
+  session?: true;
+};
 
 const STAGE_SPEC = {
-  'diagnosing': { orders: 'phase' },
-  'diagnosis-held': { orders: 'phase', todo: 'go' },
-  'diagnosis-skipped': { orders: 'phase' },
-  'diagnosis-failed': { orders: 'phase' },
-  'dev-queued': { orders: 'phase' },
-  'dev-running': { orders: 'phase' },
+  'diagnosing': { orders: 'phase', waits: 'named', abandon: false, band: 'fix' },
+  'diagnosis-held': { orders: 'phase', waits: 'never', abandon: true, band: 'fix', todo: 'go' },
+  'diagnosis-skipped': { orders: 'phase', waits: 'never', abandon: true, band: 'diagnosis-skipped' },
+  'diagnosis-failed': { orders: 'phase', waits: 'named', abandon: true, band: 'fix' },
+  'dev-queued': { orders: 'phase', waits: 'named', abandon: false, band: 'fix' },
+  'dev-running': { orders: 'phase', waits: 'named', abandon: false, band: 'fix' },
   // Dev en échec : un nouveau go retombe souvent sur la même panne ⇒ « Reprendre en session » à côté.
-  'dev-failed': { orders: 'dead', session: true },
-  'dev-abandoned': { orders: 'dead' },
-  'pr-review': { orders: 'phase' },
-  'pr-awaiting-approval': { orders: 'pr', todo: 'pr' },
-  'pr-closed': { orders: 'dead' },
-  'delivering': { orders: 'delivery' },
-  'deploying': { orders: 'delivery' },
-  'deploy-failed': { orders: 'phase' },
-  'deploy-unknown': { orders: 'phase' },
-  'in-production': { orders: 'delivery' },
-  'rollback-requested': { orders: 'phase' },
-  'reverting': { orders: 'phase' },
+  'dev-failed': { orders: 'dead', waits: 'always', abandon: true, band: 'fix', look: 'waiting', session: true },
+  'dev-abandoned': { orders: 'dead', waits: 'never', abandon: true, band: 'dev-abandoned' },
+  'pr-review': { orders: 'phase', waits: 'named', abandon: false, band: 'pr-open' },
+  'pr-awaiting-approval': { orders: 'pr', waits: 'always', abandon: false, band: 'pr-open', todo: 'pr', look: 'ask' },
+  'pr-closed': { orders: 'dead', waits: 'never', abandon: true, band: 'pr-closed' },
+  'delivering': { orders: 'delivery', waits: 'named', abandon: false, band: 'delivering' },
+  'deploying': { orders: 'delivery', waits: 'always', abandon: false, band: 'deploying' },
+  // PR mergée : la livrer, la relire ou la reprendre n'a plus de sens, un nouveau feu vert non plus.
+  'deploy-failed': { orders: 'delivery', waits: 'named', abandon: false, band: 'deploy-failed' },
+  'deploy-unknown': { orders: 'delivery', waits: 'named', abandon: false, band: 'deploy-unknown' },
+  'in-production': { orders: 'delivery', waits: 'never', abandon: false, band: 'in-production' },
+  'rollback-requested': { orders: 'delivery', waits: 'named', abandon: false, band: 'rollback' },
+  'reverting': { orders: 'delivery', waits: 'named', abandon: false, band: 'rollback' },
 } as const satisfies Record<Stage, Spec>;
+
+const BAND_LOOK: Record<BandKind, Band['look']> = { 'in-production': 'prod', 'deploying': 'onway', 'delivering': 'onway', 'pr-open': 'onway',
+  'deploy-failed': 'failed', 'deploy-unknown': 'failed', 'rollback': 'failed', 'dev-abandoned': 'none', 'pr-closed': 'none', 'diagnosis-skipped': 'none', 'no-fix': 'none', 'unknown': 'none' };
 
 const PR_ORDERS: Order[] = ['merge', 'review', 'recette-skip', 'rework'];
 /** Runs qui travaillent sur une PR. */
@@ -54,8 +75,19 @@ const VERDICT_PHASES = ['diagnostic', 'suite', 'relance', 'reveil'];
 const SHIPPING_PHASES = ['merge', 'production', 'doc'];
 /** Un run noté `running` sans process ne retient les gestes qu'une heure : planté, il ne sera jamais soldé. */
 export const UNSETTLED_HOLD_MS = 3600000;
+/** Résultat d'un run (code du lanceur, verdict de relecture) : échec, ou réussite. */
+const KO = /fail|abandon|error|erreur|refus|denied|timeout|crash/i, OK = /^(posted|ready|pr-open|merged|ok|success|done|in-production)$/i;
 
 export const isStage = (s: unknown): s is Stage => typeof s === 'string' && (STAGES as readonly string[]).includes(s);
+const specOf = (stage: string | null): Spec | null => (stage && isStage(stage) ? STAGE_SPEC[stage] : null);
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/** Le lanceur attend-il quelque chose pour cette demande (ligne de `waiting` de /api/launcher) ? Étape inconnue :
+ *  seulement s'il dit qui est attendu. */
+export function publishesWait(stage: string, waitingOn: unknown): boolean {
+  const waits = specOf(stage)?.waits ?? 'named';
+  return waits === 'always' || (waits === 'named' && !!waitingOn);
+}
 
 /** Attente publiée pour la demande (une ligne de `waiting` de /api/launcher), si le lanceur en publie une. */
 export type ViewWait = { stage?: unknown; waitingOn?: unknown; refusalKind?: unknown; prNumber?: unknown; since?: unknown };
@@ -63,8 +95,8 @@ export type ViewInput = {
   /** Étape de la demande (stages.json) ; null : demande inconnue du fichier d'étapes. */
   stage: string | null;
   wait: ViewWait | null;
-  /** Le run affiché. */
-  phase: string; running: boolean; outcome: unknown; at: number;
+  /** Le run affiché. `latest` : c'est le dernier run de la demande — « attend l'utilisateur » ne colore que lui. */
+  phase: string; running: boolean; outcome: unknown; verdict?: unknown; at: number; latest?: boolean;
   now: number;
 };
 export type RequestView = {
@@ -76,7 +108,12 @@ export type RequestView = {
   /** true : run en cours, ou pas encore soldé depuis moins d'une heure — rien à piloter depuis son détail. */
   held: boolean;
   orders: Order[];
+  /** « Abandonner le sujet » est proposé. */
+  abandon: boolean;
   todo: Todo | null;
+  look: Look;
+  /** null : demande sans étape — pas de bandeau. */
+  band: Band | null;
 };
 
 /** Run pas encore SOLDÉ : le lanceur le note `running`, et l'attente publiée (s'il y en a une) date d'avant son
@@ -84,14 +121,14 @@ export type RequestView = {
 export function runState(running: boolean, outcome: unknown, at: number, wait: ViewWait | null): RunState {
   if (running) return 'running';
   const since = wait ? Number(wait.since) : NaN;
-  return /^running$/i.test(typeof outcome === 'string' ? outcome : '') && !(since > at) ? 'unsettled' : 'settled';
+  return /^running$/i.test(str(outcome)) && !(since > at) ? 'unsettled' : 'settled';
 }
 
 /** Gestes selon l'étape et la phase du run, sans tenir compte de l'état du run. */
 function stageOrders(stage: string | null, known: boolean, phase: string, pr: boolean): Order[] {
   // Étape inconnue : mieux vaut ne rien proposer qu'un geste faux.
   if (stage && !known) return [];
-  const spec: Spec | null = stage ? STAGE_SPEC[stage as Stage] : null;
+  const spec = specOf(stage);
   const verdict: Order[] = VERDICT_PHASES.includes(phase) ? ['verdict'] : [];
   // Livraison demandée ou en cours : « Livrer la PR » est déjà pris — le reproposer faisait croire que le clic était perdu.
   if (spec?.orders === 'delivery') return verdict;
@@ -120,24 +157,40 @@ function refusedOrders(list: Order[], refusalKind: unknown): Order[] {
   return swap('session');
 }
 
+/** Couleur de la ligne : le run lui-même d'abord (en cours, pas soldé, en échec), puis ce que l'étape attend de
+ *  l'utilisateur — sur le DERNIER run seulement, les plus anciens ont fini leur part —, puis sa réussite. */
+function runLook(i: ViewInput, run: RunState, spec: Spec | null): Look {
+  if (run === 'running') return 'busy';
+  // Ni le code brut « running », ni la couleur de l'attente de l'étape d'AVANT.
+  if (run === 'unsettled') return 'idle';
+  const outcome = str(i.outcome), verdict = str(i.verdict);
+  if (KO.test([outcome, verdict].filter(Boolean).join(' · '))) return 'waiting';
+  if (i.latest && spec?.look) return spec.look;
+  return OK.test(outcome) && verdict !== 'a-reprendre' ? 'done' : 'idle';
+}
+
 /** La vue d'un run d'une demande : UNE étape et UN état de run, dont tout le reste découle. */
 export function requestView(i: ViewInput): RequestView {
   const w = i.wait;
   const stage = (w && typeof w.stage === 'string' && w.stage ? w.stage : i.stage) || null;
   const known = !stage || isStage(stage);
+  const spec = specOf(stage);
+  const pr = !!(w && w.prNumber);
   const run = runState(i.running, i.outcome, i.at, w);
   // Run en cours, ou pas encore soldé : l'étape publiée est celle d'AVANT lui — aucun geste, rien « à toi ».
   const held = run === 'running' || (run === 'unsettled' && i.now - i.at < UNSETTLED_HOLD_MS);
-  const base = stageOrders(stage, known, i.phase, !!(w && w.prNumber));
+  const base = stageOrders(stage, known, i.phase, pr);
   const orders = held ? [] : refusedOrders(base, w ? w.refusalKind : null);
   let todo: Todo | null = null;
   if (run === 'settled' && stage) {
-    const spec: Spec | null = known ? STAGE_SPEC[stage as Stage] : null;
     if (spec?.todo === 'pr') todo = { kind: w && w.refusalKind ? 'refused' : 'pr', stage };
     // Feu vert : seulement si le détail PROPOSE l'ordre — une demande restée « diagnostic posé » après une étape
     // `doc`, ou dont le go est déjà pris (run `go`), n'offre pas le bouton : la pastille annonçait un geste impossible.
     else if (spec?.todo === 'go') todo = base.includes('go') ? { kind: 'go', stage } : null;
     else if (w && w.waitingOn === 'actor') todo = { kind: 'other', stage };
   }
-  return { stage, known, run, held, orders, todo };
+  // Demande sans étape : rien n'est en route, l'abandon reste offert ; étape inconnue : aucun geste.
+  const abandon = !held && (stage ? !!spec?.abandon : true);
+  const kind: BandKind | null = !stage ? null : !spec ? 'unknown' : spec.band === 'fix' ? (pr ? 'pr-open' : 'no-fix') : spec.band;
+  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null };
 }

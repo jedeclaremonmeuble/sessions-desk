@@ -2,7 +2,7 @@
 
 - **Sans ticket.** Origine : un détail de run qui proposait « Livrer la PR » pendant que l'agent de développement
   tournait encore, et la question « faut-il XState, ou un équivalent, pour gérer la machine à états ? ».
-- Date : 22/11/2026. **Le lot 1 est codé** (`server/src/launcher-view.ts`) ; les lots 2 et 3 ne le sont pas.
+- Date : 22/11/2026. **Les lots 1 et 2 sont codés** (`server/src/launcher-view.ts`) ; le lot 3 ne l'est pas.
 - Voisins : `docs/ARCHITECTURE.md` (sections « The page » et « Tests »), `server/src/launcher.ts`,
   `page/app.js` (section « launcher and its runs »), `server/test/page-delivering.test.ts`.
 
@@ -136,6 +136,23 @@ quand l'attente porte un numéro de PR ; et un run pas encore soldé masque auss
   sur le feu vert.
 - Recette : même matrice, étendue ; un test par état vérifie que couleur, pastille, gestes et bandeaux sont
   cohérents entre eux.
+
+**Fait, avec deux écarts au plan.** Comparé à `main` sur 219 856 combinaisons : aucun écart sur la couleur, la
+pastille ni les attentes publiées. Les écarts sont voulus :
+
+| Cas | Avant | Maintenant |
+|---|---|---|
+| Déploiement raté ou pas vu, retour arrière (PR déjà mergée) | « Livrer », « Relire », « Reprendre », ou feu vert | aucun geste (le verdict d'un diagnostic reste) |
+| Étape inconnue | bandeau « aucun correctif prêt » ou « PR ouverte », « abandonner » offert | bandeau neutre qui dit l'étape telle quelle, pas d'abandon |
+| Run pas encore soldé qui a des cartes de questions | pastille « question pour toi », mais cartes masquées dans le détail | les cartes s'affichent, sans les gestes |
+
+Ce qui n'a pas été fait comme prévu :
+
+- **Les cartes de questions restent dans la page.** Les faire entrer dans la vue ne retirait pas le filtre sur le feu
+  vert : il dépend aussi d'états que le serveur ne connaît pas (feu vert donné à l'instant, ancienne décision en
+  attente). Le gain ne valait pas le déplacement.
+- **`runBanner` reste dans la page** : il ne lit plus l'étape, seulement l'état du run donné par la vue, et choisit
+  un texte selon qu'une conversation existe — ce que la page seule sait.
 
 ### Lot 3 — le contrat écrit
 
