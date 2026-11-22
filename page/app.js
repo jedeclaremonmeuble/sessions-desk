@@ -1218,7 +1218,9 @@ function runTodo(it, goGiven) {
   if (cards.length) return { kind:'question', text: cards.length > 1 ? T('❓ ' + cards.length + ' cartes pour toi', '❓ ' + cards.length + ' cards for you') : T('❓ Question pour toi', '❓ Question for you') };
   const w = it.wait || null, stage = w ? w.stage : r.stage;
   if (stage === 'pr-awaiting-approval') return w && w.refusalKind ? { kind:'refused', text:T('⚠ Livraison refusée', '⚠ Delivery refused') } : { kind:'pr', text:T('🚀 PR à valider', '🚀 PR to approve') };
-  if (stage === 'diagnosis-held') return r.phase === 'go' || goGiven ? null : { kind:'go', text:T('▶ Feu vert attendu', '▶ Go-ahead awaited') };
+  // Feu vert : seulement si le détail PROPOSE l'ordre (runOrders) — une demande restée « diagnostic posé » après une
+  // étape `doc`, ou dont le go est déjà pris (run `go`), n'offre pas le bouton : la pastille annonçait un geste impossible.
+  if (stage === 'diagnosis-held') return goGiven || !runOrders(r.phase, orderStage(w, r.stage), it.pr).includes('go') ? null : { kind:'go', text:T('▶ Feu vert attendu', '▶ Go-ahead awaited') };
   if (w && w.waitingOn === 'actor') return { kind:'other', text:'👉 ' + (STAGE_FR[stage] || stage) };
   return null;
 }
