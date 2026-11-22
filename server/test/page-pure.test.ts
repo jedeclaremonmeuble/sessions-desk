@@ -460,6 +460,30 @@ describe('hdExchangeRows', () => {
   });
 });
 
+// ───── Verdict d'un run en clair (frise des runs d'une demande) ─────
+const runVerdict = load(grab('runVerdict'), ['runVerdict']).runVerdict!;
+
+describe('runVerdict', () => {
+  test('en cours : sablier, quel que soit le résultat déjà écrit', () => {
+    expect(runVerdict({ running: true, outcome: 'ready', verdict: 'ok' })).toEqual({ icon: '⏳', text: 'en cours', look: 'busy' });
+  });
+  test('le verdict prime sur « ready », pour le mot comme pour la couleur : non concluant en orange, OK en violet', () => {
+    expect(runVerdict({ outcome: 'ready', verdict: 'inconclusive' })).toEqual({ icon: '❔', text: 'non concluant', look: 'ask' });
+    expect(runVerdict({ outcome: 'ready', verdict: 'ok' })).toEqual({ icon: '✅', text: 'OK', look: 'done' });
+    expect(runVerdict({ outcome: 'posted', verdict: 'a-reprendre' })).toEqual({ icon: '🔁', text: 'à reprendre', look: 'ask' });
+    expect(runVerdict({ outcome: 'ready', verdict: 'KO' })).toEqual({ icon: '❌', text: 'KO', look: 'waiting' });
+  });
+  test('un résultat en échec l’emporte et garde son code', () => {
+    expect(runVerdict({ outcome: 'timeout', verdict: 'ok' })).toEqual({ icon: '❌', text: 'échec (timeout)', look: 'waiting' });
+  });
+  test('sans verdict : terminé si le résultat est bon, sinon le code brut', () => {
+    expect(runVerdict({ outcome: 'pr-open' })).toEqual({ icon: '✅', text: 'terminé', look: 'done' });
+    expect(runVerdict({ outcome: 'skipped' })).toEqual({ icon: '•', text: 'skipped', look: null });
+    expect(runVerdict({ outcome: 'ready', verdict: 'bizarre' })).toEqual({ icon: '•', text: 'ready · bizarre', look: null });
+    expect(runVerdict({})).toEqual({ icon: '•', text: '—', look: null });
+  });
+});
+
 // ───── Validations métier d'une demande ─────
 const hdValidations = load(grab('hdValidations'), ['hdValidations']).hdValidations!;
 
