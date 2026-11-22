@@ -146,6 +146,10 @@ pastille ni les attentes publiées. Les écarts sont voulus :
 | Étape inconnue | bandeau « aucun correctif prêt » ou « PR ouverte », « abandonner » offert | bandeau neutre qui dit l'étape telle quelle, pas d'abandon |
 | Run pas encore soldé qui a des cartes de questions | pastille « question pour toi », mais cartes masquées dans le détail | les cartes s'affichent, sans les gestes |
 
+Le premier écart avait été décidé sans connaître toutes les règles du lanceur pour ces étapes. Il a été confirmé
+par le mainteneur le 22/11/2026, après la mise en production : une fois la PR mergée, la livrer, la relire ou la
+reprendre n'a plus d'objet.
+
 Ce qui n'a pas été fait comme prévu :
 
 - **Les cartes de questions restent dans la page.** Les faire entrer dans la vue ne retirait pas le filtre sur le feu
