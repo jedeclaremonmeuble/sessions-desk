@@ -296,8 +296,11 @@ describe('deliveryOrders', () => {
   test('panne technique : relancer, ou reprendre en session', () => {
     expect(deliveryOrders(list, 'technical')).toEqual(['retry', 'review', 'rework', 'session']);
   });
-  test('conflit, doublon, autre refus : reprendre en session seulement', () => {
-    for (const k of ['conflict', 'duplicate', 'autre']) expect(deliveryOrders(list, k)).toEqual(['session', 'review', 'rework']);
+  test('conflit : reprendre en session, puis relire la PR rebasée et la livrer', () => {
+    expect(deliveryOrders(list, 'conflict')).toEqual(['session', 'review', 'rework', 'resolved']);
+  });
+  test('doublon, autre refus : reprendre en session seulement', () => {
+    for (const k of ['duplicate', 'autre']) expect(deliveryOrders(list, k)).toEqual(['session', 'review', 'rework']);
   });
 });
 
@@ -328,6 +331,11 @@ describe('diffHeadline', () => {
   });
   test('rien de nouveau depuis les contrôles', () => {
     expect(diffHeadline({ changed: false })).toMatch(/^La PR porte de nouveau le commit contrôlé/);
+  });
+  test('refus pour conflit : PR inchangée = conflit pas encore résolu ; PR rebasée = toute la PR à relire', () => {
+    expect(diffHeadline({ changed: false }, 'conflict')).toBe('La PR porte toujours le commit refusé pour conflit : résous-le d’abord (« Reprendre en session »), puis reviens relire.');
+    expect(diffHeadline({ changed: true, rewritten: true, commits: [{}], files: [{}] }, 'conflict'))
+      .toBe('⚠️ La PR a été réécrite (rebase ou force-push) depuis les contrôles : c’est TOUTE la PR qui est à relire — 1 commit · 1 fichier.');
   });
   test('commits ajoutés, ou PR réécrite : singulier et pluriel', () => {
     expect(diffHeadline({ changed: true, commits: [{}], files: [{}] })).toBe('Arrivé sur la PR après les contrôles du lanceur, lu par personne : 1 commit · 1 fichier.');
