@@ -1496,6 +1496,18 @@ function runSpan(runs, now) {
   const total = Math.max(0, Math.round((end - first.at) / 60000)), work = Math.min(total, Math.round(rs.reduce((s, r) => s + (r.minutes || 0), 0)));
   return { from: first.phase, fromAt: first.at, to: last.phase, toAt: last.at, totalMin: total, workMin: work, waitMin: total - work, running: rs.some(r => r.running) };
 }
+// Verdict d'un run en clair pour la frise : une icône et un mot au lieu du code du lanceur (« ready · inconclusive »).
+// Le code brut reste dans l'infobulle ; look colore la pastille d'après le verdict (null : couleur du run). PURE (testée).
+function runVerdict(run) {
+  if (!run || run.running) return { icon:'⏳', text:T('en cours', 'running'), look:'busy' };
+  const o = String(run.outcome || ''), v = String(run.verdict || '').toLowerCase();
+  if (/fail|abandon|error|erreur|refus|denied|timeout|crash/i.test(o)) return { icon:'❌', text:T('échec', 'failed') + ' (' + o + ')', look:'waiting' };
+  const V = { ok:['✅', 'OK', 'done'], ko:['❌', T('KO', 'failed'), 'waiting'], faux:['❌', T('faux', 'wrong'), 'waiting'], partiel:['◐', T('partiel', 'partial'), 'ask'],
+    inconclusive:['❔', T('non concluant', 'inconclusive'), 'ask'], 'a-reprendre':['🔁', T('à reprendre', 'needs rework'), 'ask'] };
+  if (V[v]) return { icon:V[v][0], text:V[v][1], look:V[v][2] };
+  if (!v && /^(posted|ready|pr-open|merged|ok|success|done|in-production)$/i.test(o)) return { icon:'✅', text:T('terminé', 'done'), look:'done' };
+  return { icon:'•', text:[o, v].filter(Boolean).join(' · ') || '—', look:null };
+}
 const dur = m => m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0');
 const hhmm = t => new Date(t).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' });
 // report.json / verdict.json d'un run TERMINÉ, lus une fois (ils ne changent plus) ; la page les relit par
@@ -1564,23 +1576,32 @@ function renderRunDetail(it, force) {
     // doit pas être effacée par le rafraîchissement de l'en-tête, toutes les 2 s.
     const ob = el('div', 'orders'); ob.id = 'orders'; body.append(ob); renderOrders(it);
     const hx = el('div'); hx.id = 'hdx'; body.append(hx); hdxSig = null;
-    // Frise des runs de la demande (du plus récent au plus ancien) : un clic affiche ce run (fichiers, conversation).
+    // Frise des runs de la demande, dans l'ordre chronologique (de gauche à droite, comme on la raconte) : un clic
+    // affiche ce run (fichiers, conversation). Chaque pastille dit son verdict en clair ; le code brut est en infobulle.
     if (it.runs && it.runs.length > 1) {
-      body.append(el('h2', null, T('Runs de HD-' + r.hd, 'Runs of HD-' + r.hd) + ' (' + it.runs.length + (it.costTotal != null ? ' · ' + money(it.costTotal) : '') + ')'));
+      body.append(el('h2', null, T('Runs de HD-' + r.hd, 'Runs of HD-' + r.hd) + ' (' + it.runs.length + ' runs' + (it.costTotal != null ? ' · ' + money(it.costTotal) : '') + ')'));
       const sp = runSpan(it.runs, Date.now());
-      if (sp) body.append(el('div', 'rspan', [(RUN_FR[sp.from] || sp.from) + ' ' + hhmm(sp.fromAt) + ' → ' + (RUN_FR[sp.to] || sp.to) + ' ' + hhmm(sp.toAt),
-        dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' de bout en bout', ' end to end')), dur(sp.workMin) + T(' de travail du lanceur', ' of launcher work'), dur(sp.waitMin) + T(' d’attente (feu vert, file, déploiement)', ' of waiting (go-ahead, queue, deployment)'),
-        it.costTotal != null ? money(it.costTotal) : null].filter(Boolean).join(' · ')));
+      if (sp) {
+        const line = el('div', 'rspan', dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' au total', ' in all')) + T(', dont ', ': ')
+          + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting')
+          + T(' — cliquer sur un run pour l’afficher ci-dessous', ' — click a run to show it below'));
+        line.title = T('Travail : la somme des durées des runs. Attente : le temps entre deux runs (feu vert, file du lanceur, déploiement).',
+          'Work: the runs’ durations added up. Waiting: the time between two runs (go-ahead, launcher queue, deployment).');
+        body.append(line);
+      }
       const fr = el('div', 'lf runs-hd');
-      for (const x of it.runs) {
-        const xr = x.run, o = xr.running ? T('en cours', 'running') : x.outcome || '—';
-        const b = el('button', 'quick ' + x.look + (xr.dir === r.dir ? ' on' : ''),
-          [new Date(xr.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }), RUN_FR[xr.phase] || xr.phase, o,
+      const headDir = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir;     // le run que reprend la ligne
+      [...it.runs].sort((a, b) => a.run.at - b.run.at).forEach((x, i) => {
+        const xr = x.run, rv = runVerdict(xr);
+        if (i) fr.append(el('span', 'rarr', '→'));
+        const b = el('button', 'quick ' + (rv.look || x.look) + (xr.dir === r.dir ? ' on' : ''),
+          [hhmm(xr.at), RUN_FR[xr.phase] || xr.phase, rv.icon + ' ' + rv.text,
            xr.minutes != null ? Math.round(xr.minutes) + ' min' : null, xr.costUsd != null ? money(xr.costUsd) : null].filter(Boolean).join(' · '));
-        const headDir = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir;     // le run que reprend la ligne
+        b.title = (xr.dir === r.dir ? T('Run affiché ci-dessous', 'Run shown below') : T('Cliquer pour afficher ce run', 'Click to show this run'))
+          + (xr.running ? '' : T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'));
         b.onclick = () => { if (xr.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, xr.dir); runFile = null; renderDetail(true); };
         fr.append(b);
-      }
+      });
       body.append(fr);
     }
     if (r.files && r.files.length) {
