@@ -7,7 +7,7 @@
 // .ps1 cherche (Get-Process -Name claude) pour dire qu'une session est vivante. Jamais une vraie session.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -18,9 +18,78 @@ export type Kind = 'ps' | 'node';
  *  son propre dossier (legacy/parity-env.json) ; sans lui, n'importe quel nom convient. */
 const LAUNCH_DIR = ((): string => { try { return String(JSON.parse(readFileSync(join(REPO, 'legacy', 'parity-env.json'), 'utf8')).launchDir); } catch { return 'orchestrateur'; } })();
 export const KINDS: Kind[] = (process.env.SD_PARITY_SERVERS ?? (HAS_LEGACY ? 'ps,node' : 'node')).split(',').map((s) => s.trim()).filter(Boolean) as Kind[];
-/** Ports des serveurs de test (port, et port+1 pour le relais) : PS sur BASE, Node sur BASE+2. Jamais 8765-8768. */
-export const PORT_BASE = Number(process.env.SD_PARITY_PORT ?? 8831);
-export const portOf = (k: Kind): number => (k === 'ps' ? PORT_BASE : PORT_BASE + 2);
+/** Ports des serveurs de test, un bloc de 4 : PS sur BASE (BASE+1 son relais), Node sur BASE+2 (BASE+3). Jamais 8765-8768.
+ *  Plusieurs runs tournent parfois en même temps sur un poste (une session par worktree) : sur des ports fixes, le
+ *  second serveur ne démarrait pas et le run parlait, sans le savoir, au serveur de l'autre. buildFixture réserve donc
+ *  le premier bloc libre à partir de 8831, par pas de 10, en sautant la démo (8851) ; un verrou dans TEMP le garde le
+ *  temps du run. SD_PARITY_PORT impose la base : erreur claire si elle est prise. */
+let portBase = 0;
+export const portOf = (k: Kind): number => {
+  if (!portBase) throw new Error('ports de test pas encore réservés : buildFixture() d’abord');
+  return k === 'ps' ? portBase : portBase + 2;
+};
+const PORT_BASES = Array.from({ length: 17 }, (_, i) => 8831 + 10 * i).filter((b) => b !== 8851);
+
+/** Le port est-il libre sur l'hôte donné ? Une adresse absente du poste (pas d'IPv6) compte comme libre. */
+function portFree(port: number, host: string): Promise<boolean> {
+  return new Promise((ok) => {
+    const s = createServer();
+    s.once('error', (e: NodeJS.ErrnoException) => ok(e.code === 'EADDRNOTAVAIL' || e.code === 'EAFNOSUPPORT'));
+    s.listen(port, host, () => s.close(() => ok(true)));
+  });
+}
+const portsFree = async (from: number, n: number): Promise<boolean> => {
+  for (let p = from; p < from + n; p++) for (const h of ['127.0.0.1', '::1']) if (!(await portFree(p, h))) return false;
+  return true;
+};
+/** Qui écoute sur ce port (pid et ligne de commande), pour un message d'erreur qui dit quoi arrêter. */
+export function portOwner(port: number): string {
+  try {
+    const line = execFileSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8', windowsHide: true }).split(/\r?\n/)
+      .find((l) => /LISTENING/.test(l) && new RegExp(`:${port}\\s`).test(l));
+    const pid = line?.trim().split(/\s+/).pop();
+    if (!pid) return 'occupant inconnu';
+    let cmd = '';
+    try { cmd = execFileSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`],
+      { encoding: 'utf8', windowsHide: true }).trim(); } catch { /* ligne de commande illisible : le pid suffit */ }
+    return `pid ${pid}${cmd ? ` : ${cmd.slice(0, 200)}` : ''}`;
+  } catch { return 'occupant inconnu'; }
+}
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
+
+/** Verrou d'un bloc de ports pour ce run : un fichier dans TEMP qui porte le pid ; celui d'un run mort est repris. */
+function lockBlock(base: number): (() => void) | null {
+  const f = join(tmpdir(), `sd-parity-ports-${base}.lock`);
+  for (let i = 0; i < 2; i++) {
+    try {
+      writeFileSync(f, String(process.pid), { flag: 'wx' });
+      const release = (): void => { try { if (readFileSync(f, 'utf8') === String(process.pid)) rmSync(f, { force: true }); } catch { /* déjà parti */ } };
+      process.once('exit', release);
+      return release;
+    } catch {
+      const owner = Number(((): string => { try { return readFileSync(f, 'utf8'); } catch { return ''; } })());
+      if (owner && alive(owner)) return null;
+      rmSync(f, { force: true });          // verrou d'un run arrêté sans ménage
+    }
+  }
+  return null;
+}
+
+/** Réserve le bloc de 4 ports du run (voir portOf) ; rend la fonction qui le libère. */
+export async function reservePorts(): Promise<() => void> {
+  const forced = process.env.SD_PARITY_PORT ? Number(process.env.SD_PARITY_PORT) : null;
+  for (const base of forced ? [forced] : PORT_BASES) {
+    const release = lockBlock(base);
+    if (!release) { if (forced) throw new Error(`SD_PARITY_PORT=${forced} : bloc réservé par un autre run de tests encore vivant`); continue; }
+    if (await portsFree(base, 4)) { portBase = base; return release; }
+    release();
+    if (forced) {
+      const busy = []; for (let p = forced; p < forced + 4; p++) if (!(await portsFree(p, 1))) busy.push(`${p} (${portOwner(p)})`);
+      throw new Error(`SD_PARITY_PORT=${forced} : port occupé — ${busy.join(', ')}`);
+    }
+  }
+  throw new Error(`aucun bloc de 4 ports libre pour les tests (${PORT_BASES[0]}–${PORT_BASES[PORT_BASES.length - 1]! + 3})`);
+}
 
 const GUIDS = {
   A: 'aaaaaaaa-0000-4000-8000-000000000001', B: 'bbbbbbbb-0000-4000-8000-000000000002', C: 'cccccccc-0000-4000-8000-000000000003',
@@ -50,6 +119,10 @@ export const DIALOG = ' Bash command\n\n   git push --force-with-lease\n\n Do yo
 export const WORKING = '✻ Pondering… (12s · esc to interrupt)';
 
 export async function buildFixture(): Promise<Fixture> {
+  const releasePorts = await reservePorts();        // avant tout : le profil nomme un fichier d'après le port
+  try { return await fixtureOn(releasePorts); } catch (e) { releasePorts(); throw e; }
+}
+async function fixtureOn(releasePorts: () => void): Promise<Fixture> {
   const t0 = Date.now();
   // Nom LONG du dossier temporaire : sur le runner CI, TEMP est un nom court 8.3 (C:\Users\RUNNER~1\…). Le .ps1 compose
   // alors des chemins faux ($d.FullName, nom long, coupé à la longueur de $launchRuns, nom court) et la regex des
@@ -216,7 +289,7 @@ export async function buildFixture(): Promise<Fixture> {
     tickets: { pattern: 'HD-\\d{6}' }, quota: { file: `%LOCALAPPDATA%\\${LAUNCH_DIR}\\claude-usage.json` } } }));
 
   return { root, home, claude, lad, work, launchRoot, tailscaleExe, semiDir, ids, consoles, pids, runDirs, t0,
-    cleanup(): void { for (const c of Object.values(consoles)) c?.close(); try { rmSync(root, { recursive: true, force: true }); } catch { /* fichier ouvert */ } } };
+    cleanup(): void { for (const c of Object.values(consoles)) c?.close(); try { rmSync(root, { recursive: true, force: true }); } catch { /* fichier ouvert */ } releasePorts(); } };
 }
 
 /** État de la page remis à l'identique (favoris, masquées, vu, PR, notifications, relances, redémarrage simulé) et
@@ -256,6 +329,9 @@ export interface Srv { kind: Kind; port: number; base: string; proc: ChildProces
 
 export async function startServer(kind: Kind, fx: Fixture): Promise<Srv> {
   const port = portOf(kind);
+  // Port (ou relais) déjà pris : le serveur lancé s'arrêterait, et le ping ci-dessous répondrait pour un AUTRE serveur —
+  // tout le run testerait alors le profil d'un autre. On le dit tout de suite, avec l'occupant.
+  for (const p of [port, port + 1]) if (!(await portsFree(p, 1))) throw new Error(`${kind} : port ${p} déjà occupé (${portOwner(p)}) — un autre run de tests ? SD_PARITY_PORT change la base`);
   const env = { ...process.env, USERPROFILE: fx.home, LOCALAPPDATA: fx.lad };
   const proc = kind === 'ps'
     ? spawn('pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', LEGACY_PS1, '-Port', String(port), '-NoBackground', '-NotifyAfterSeconds', '0', '-NotifyDoneAfterMinutes', '0', '-TailscaleExe', fx.tailscaleExe],
@@ -269,7 +345,8 @@ export async function startServer(kind: Kind, fx: Fixture): Promise<Srv> {
   for (let i = 0; i < 120; i++) {
     if (proc.exitCode !== null) throw new Error(`${kind} : arrêté au démarrage (code ${proc.exitCode}) : ${s.stderr}`);
     const r = await call(s, '/api/ping').catch(() => null);
-    if (r?.code === 200) return s;
+    // La réponse doit venir de CE serveur : s'il est déjà arrêté, quelqu'un d'autre a pris le port entre-temps.
+    if (r?.code === 200) { await sleep(100); if (proc.exitCode === null) return s; throw new Error(`${kind} : arrêté au démarrage (code ${proc.exitCode}), le port ${port} répond pour un autre (${portOwner(port)}) : ${s.stderr}`); }
     await sleep(250);
   }
   throw new Error(`${kind} : pas de réponse au ping en 30 s : ${s.stderr}`);

@@ -105,7 +105,7 @@ Claude Code update breaks the list, look here first.
 | 8766 | Its relay for `tailscale serve` (always main port + 1) |
 | 8767 | Default when `--port` is omitted: read-only, no notification, state files suffixed `-8767` |
 | 8768 | Relay of 8767 |
-| 8831–8834 | Integration tests, `parity/harness.ts` (`SD_PARITY_PORT` changes the base) |
+| 8831–8834, then 8841, 8861… | Integration tests, `parity/harness.ts`: each run reserves the first free block of four (a lock file in TEMP), so runs from several worktrees can share a machine; `SD_PARITY_PORT` forces the base |
 | 8851 | `npm run demo` |
 
 Never start anything on 8765–8768 from a test or an experiment: those ports are a real machine's sessions.
