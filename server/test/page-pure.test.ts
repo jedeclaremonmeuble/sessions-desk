@@ -252,7 +252,7 @@ describe('runsByHd', () => {
 });
 
 // ───── « À toi » : ce qu'une demande du lanceur attend de l'utilisateur ─────
-const runTodo = load(grabConst('STAGE_FR') + grab('runTodo'), ['runTodo']).runTodo!;
+const runTodo = load(grabConst('STAGE_FR') + grab('runOrders') + grab('orderStage') + grab('runTodo'), ['runTodo']).runTodo!;
 
 describe('runTodo', () => {
   const it = (r: Record<string, unknown> = {}, o: Record<string, unknown> = {}) => ({ run: { hd: '111111', phase: 'diagnostic', running: false, ...r }, wait: null, ...o });
@@ -262,6 +262,9 @@ describe('runTodo', () => {
     expect(runTodo(it({ stage: 'diagnosis-held', phase: 'suite' }), false)).toMatchObject({ kind: 'go' });
     expect(runTodo(it({ stage: 'diagnosis-held', phase: 'go' }), false)).toBeNull();   // run `go` : le correctif est en file
     expect(runTodo(it({ stage: 'diagnosis-held' }), true)).toBeNull();                 // donné ici à l'instant
+    // Pas de pastille quand le détail n'offre pas l'ordre : étape de livraison ou de mémoire, PR déjà là.
+    for (const phase of ['doc', 'merge', 'production']) expect(runTodo(it({ stage: 'diagnosis-held', phase }), false)).toBeNull();
+    expect(runTodo(it({ stage: 'diagnosis-held' }, { pr: 42 }), false)).toBeNull();
   });
 
   test('PR à valider, livraison refusée, autre attente de l’utilisateur', () => {
