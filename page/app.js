@@ -1594,6 +1594,9 @@ function pendingDelivery(runs, wait) {
   const taken = (runs || []).some(x => x.run && x.run.phase === 'merge' && (!since || x.run.at >= since - 60000));
   return taken ? null : { at: since };
 }
+// L'attente de la DEMANDE : celle du run affiché, sinon celle du run qui la porte (un run plus ancien choisi dans la
+// frise n'en a pas — le dernier run seul la tient).
+const requestWait = it => it.wait || ((it.runs || []).find(x => x.wait) || {}).wait || null;
 // Frise des runs de la demande, dans l'ordre chronologique (de gauche à droite, comme on la raconte) : un clic
 // affiche ce run (fichiers, conversation). Chaque pastille dit son verdict en clair ; le code brut est en infobulle.
 // En bout de frise, la livraison demandée et pas encore prise (pendingDelivery). Posée sous les échanges de la demande
@@ -1601,7 +1604,7 @@ function pendingDelivery(runs, wait) {
 let stripSig = null;
 function renderRunStrip(it) {
   const at = $('hdx'), r = it.run; if (!at || !it.runs) return;
-  const pend = pendingDelivery(it.runs, it.wait || deliveringWait(it));
+  const pend = pendingDelivery(it.runs, requestWait(it));
   const sig = JSON.stringify([r.dir, pend, it.costTotal, it.runs.map(x => [x.run.dir, x.run.running, x.run.outcome, x.run.verdict, x.run.minutes, x.run.costUsd])]);
   if (sig === stripSig) return;
   stripSig = sig;
@@ -1694,7 +1697,7 @@ function renderRunDetail(it, force) {
   if (it.todo && !it.picked) head.append(el('span', 'todo ' + it.todo.kind, it.todo.text));
   if (it.model) head.append(modelBadge(it.model));
   if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte : ', '  ·  context: ') + it.tokens.toLocaleString(LOCALE) + ' tokens'));
-  { const withPr = it.pr ? it : (it.runs || []).find(x => x.pr), ds = abandonedOf(r.hd) ? null : deliveryState(viewOf(it).band, viewOf(it).stage, withPr ? withPr.pr : null); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
+  { const withPr = it.pr ? it : (it.runs || []).find(x => x.pr), ds = abandonedOf(r.hd) ? null : deliveryState(viewOf(it).band, viewOf(it).stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, requestWait(it))); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   const meta = el('div', 'meta', [T('🤖 lanceur · ', '🤖 launcher · ') + (RUN_FR[r.phase] || r.phase), T('lancé le ', 'started ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
     r.minutes != null ? Math.round(r.minutes) + ' min' : null, r.turns ? r.turns + T(' tours', ' turns') : null, r.costUsd != null ? (Math.round(r.costUsd * 100) / 100).toLocaleString(LOCALE) + ' $' : null,
     it.pid ? 'pid ' + it.pid : null, it.sessionId].filter(Boolean).join(' · '));
@@ -1856,8 +1859,12 @@ const viewOf = it => (it && it.run && it.run.view) || { stage: null, known: true
 // ou null (demande sans étape, vue absente).
 // look est PROPRE au bandeau (prod, onway, failed, none) : avec les couleurs d'état de la page, « en production » sortait
 // en violet (terminé) et « livraison en cours » en vert (au travail) — le vert se lisait « c'est livré ».
-function deliveryState(band, stage, pr) {
+// pend = pendingDelivery() : livraison demandée que le lanceur n'a pas encore prise. Le bandeau dit alors D'ABORD que
+// l'ordre est pris et attend (look `ordered`) — « pas encore en production » en tête se lisait « l'ordre n'est pas parti ».
+function deliveryState(band, stage, pr, pend) {
   if (!band) return null;
+  if (band.kind === 'delivering' && pend) return { look:'ordered', text:T('✅ Livraison demandée' + (pend.at ? ' à ' + hhmm(pend.at) : '') + ' — ordre pris, en attente du lanceur (prochaine passe) · PR' + (pr ? ' #' + pr : '') + ' pas encore en production',
+    '✅ Delivery requested' + (pend.at ? ' at ' + hhmm(pend.at) : '') + ' — order taken, waiting for the launcher (next pass) · PR' + (pr ? ' #' + pr : '') + ' not in production yet') };
   const n = pr ? ' #' + pr : '', not = T('⏳ Pas encore en production — ', '⏳ Not in production yet — '), none = T('⛔ Rien en production — ', '⛔ Nothing in production — ');
   const text = {
     'in-production': T('🚀 En production — livrée et déployée, plus rien à faire ici', '🚀 In production — shipped and deployed, nothing left to do here'),

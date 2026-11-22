@@ -16,7 +16,7 @@ const fns = new Function("const hhmm = t => 'HH:MM';" + grab('deliveringNote') +
 describe('étape delivering', () => {
   test('deliveryState : le cas dit par le serveur, mis en mots', () => {
     type Band = { look: string; kind: string };
-    const deliveryState = new Function(grab('deliveryState') + '\nreturn deliveryState;')() as (band: Band | null, stage: string | null, pr: unknown) => { look: string; text: string } | null;
+    const deliveryState = new Function("const hhmm = t => 'HH:MM';" + grab('deliveryState') + '\nreturn deliveryState;')() as (band: Band | null, stage: string | null, pr: unknown, pend?: { at: number | null } | null) => { look: string; text: string } | null;
     const say = (look: string, kind: string, pr: unknown = 42) => deliveryState({ look, kind }, 'etape', pr);
     // Demande sans étape, ou vue absente : pas de bandeau.
     expect(deliveryState(null, null, 42)).toBeNull();
@@ -24,6 +24,11 @@ describe('étape delivering', () => {
     // PR prête, recette ou relecture en cours : les boutons de livraison sont offerts, donc on dit que rien n'est livré.
     expect(say('onway', 'pr-open')).toEqual({ look: 'onway', text: '⏳ Pas encore en production — PR #42 ouverte, pas encore livrée' });
     expect(say('onway', 'delivering')).toEqual({ look: 'onway', text: '⏳ Pas encore en production — livraison de la PR #42 en cours' });
+    // Demandée, pas encore prise par le lanceur : l'ordre pris passe en tête, « pas encore en production » après.
+    const delivering = { look: 'onway', kind: 'delivering' };
+    expect(deliveryState(delivering, 'delivering', 42, { at: 1 })).toEqual({ look: 'ordered', text: '✅ Livraison demandée à HH:MM — ordre pris, en attente du lanceur (prochaine passe) · PR #42 pas encore en production' });
+    expect(deliveryState(delivering, 'delivering', null, { at: null })!.text).toBe('✅ Livraison demandée — ordre pris, en attente du lanceur (prochaine passe) · PR pas encore en production');
+    expect(deliveryState({ look: 'onway', kind: 'pr-open' }, 'pr-review', 42, { at: 1 })!.look).toBe('onway');
     expect(say('onway', 'deploying', null)).toEqual({ look: 'onway', text: '⏳ Pas encore en production — PR mergée, déploiement en cours' });
     expect(say('failed', 'deploy-failed')).toEqual({ look: 'failed', text: '⚠️ Pas en production — PR #42 mergée, mais le déploiement a échoué' });
     expect(say('failed', 'deploy-unknown')!.text).toBe('⚠️ PR #42 mergée, mais pas vue en production');
