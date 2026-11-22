@@ -35,7 +35,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Git | `gitpr.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
-| Modules | `launcher.ts`, `cards.ts`, `run-live.ts`, `teams-watcher.ts`, `teams-kick.ts`, `usage.ts`, `usage-probe.ts`, `usage-parse.ts`, `automations.ts` | Optional modules, off unless `config.json` names them |
+| Modules | `launcher.ts`, `launcher-view.ts` (what a launcher request shows and offers, from its stage: the page displays `run.view` and no longer reads the stage for orders or the "your turn" pill), `cards.ts`, `run-live.ts`, `teams-watcher.ts`, `teams-kick.ts`, `usage.ts`, `usage-probe.ts`, `usage-parse.ts`, `automations.ts` | Optional modules, off unless `config.json` names them |
 | Standalone programs | `tagger.ts`, `teams-watcher.ts` | Also run as scheduled tasks (`node server/src/tagger.ts`), outside the server process |
 | Shared | `util.ts`, `i18n.ts`, `stall.ts` | Helpers, server-side French/English, performance trace |
 
