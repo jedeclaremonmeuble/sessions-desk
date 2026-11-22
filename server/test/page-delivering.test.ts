@@ -26,7 +26,9 @@ describe('étape delivering', () => {
   });
   test('runOrders : pas de second feu vert sur un run go, sauf dev mort', () => {
     expect(fns.runOrders('go', null, null)).toEqual([]);
-    expect(fns.runOrders('go', 'dev-failed', null)).toEqual(['go']);
+    // Dev en échec : le go seul retombe souvent sur la même panne ⇒ la reprise en session est offerte à côté.
+    expect(fns.runOrders('go', 'dev-failed', null)).toEqual(['go', 'session']);
+    expect(fns.runOrders('dev', 'dev-failed', 42)).toEqual(['go', 'session']);
     expect(fns.runOrders('go', 'dev-abandoned', null)).toEqual(['go']);
     expect(fns.runOrders('diagnostic', null, null)).toEqual(['go', 'verdict']);
   });

@@ -1829,6 +1829,9 @@ function runOrders(phase, stage, pr) {
   if (phase === 'go' && !dead) return [];
   const prSide = !dead && (stage === 'pr-awaiting-approval' || !!pr || ['dev', 'relecture', 'recette', 'reprise', 'conflit'].includes(phase));
   const o = prSide ? ['merge', 'review', 'recette-skip', 'rework'] : ['go'];
+  // Dev en échec : un nouveau go retombe souvent sur la même panne (reste d'une tentative, dépôt dans un état que le
+  // lanceur refuse) ⇒ « Reprendre en session » ouvre une session préremplie avec ce qu'il a dit.
+  if (stage === 'dev-failed') o.push('session');
   if (['diagnostic', 'suite', 'relance', 'reveil'].includes(phase)) o.push('verdict');
   return o;
 }
@@ -2103,6 +2106,15 @@ function resumePrompt(hd, pr, kind, reason) {
     'Reprends-la : pars de la branche de la PR à jour dans un worktree neuf, ' + (RESUME_WHAT[kind] || 'comprends ce qui bloque') + ', rebase sur la branche principale juste avant, rejoue build et tests.',
     'Ne merge rien sans mon go : montre-moi d’abord ce que tu as changé et le résultat des contrôles.'].join('\n\n');
 }
+// Premier message de la session qui reprend un DEV EN ÉCHEC (PURE, testée : server/test/page-pure.test.ts) : ce que le lanceur a dit,
+// le dossier de son run (brief, diff d'une tentative précédente), et la règle — comprendre d'abord, ne rien supprimer,
+// ouvrir ni merger sans le go de l'humain.
+function devResumePrompt(hd, runDir, reason) {
+  const why = String(reason || '').replace(/\s+/g, ' ').trim();
+  return ['Le développement automatique de la demande HD-' + hd + ' a échoué chez le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
+    'Comprends d’abord ce qui bloque' + (runDir ? ' : lis le dossier « ' + runDir + ' » des runs du lanceur (brief, diff d’une tentative précédente s’il y en a un)' : '') + '. Si c’est le reste d’une tentative précédente (dossier de worktree ou branche non nettoyés), dis-moi ce que tu comptes supprimer avant de le faire.',
+    'N’ouvre aucune PR et ne merge rien sans mon go : montre-moi d’abord ce que tu as trouvé et ce que tu proposes.'].join('\n\n');
+}
 // Ce que dit l'en-tête du bloc de relecture (PURE, testée : server/test/page-pure.test.ts) : commits ajoutés, ou PR réécrite (rebase,
 // force-push) dont il faut tout relire, ou rien à relire (la PR porte de nouveau la tête contrôlée). Refus pour conflit et
 // PR inchangée : le conflit n'est pas encore résolu, une livraison échouerait pareil.
@@ -2162,7 +2174,9 @@ function renderOrders(it) {
       continue;
     }
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : null, ORDER_FR[o]); b.disabled = orderUi.busy;
-    b.onclick = () => o === 'session' ? openNew(null, { title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
+    b.onclick = () => o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
+        prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
+      : o === 'session' ? openNew(null, { title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] })
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
       : (o === 'go' || o === 'merge' || o === 'retry' || o === 'abandon') ? (orderUi.open = orderUi.open === o ? null : o, renderOrders(it)) : sendOrder(it, { order: o });
@@ -3501,7 +3515,7 @@ function renderNew() {
   if (fork) main.append(el('div', 'banner', T('La nouvelle session repart de TOUTE la conversation de « ' + (fork.title || fork.sessionId) + ' » (claude --resume ' + fork.sessionId.slice(0, 8) + '… --fork-session) : elle a son propre identifiant, la session d’origine continue de son côté sans rien voir de la suite. Le contexte hérité compte dans la fenêtre de la nouvelle session.', 'The new session starts from the WHOLE conversation of "' + (fork.title || fork.sessionId) + '" (claude --resume ' + fork.sessionId.slice(0, 8) + '… --fork-session): it has its own id, the original session goes on by itself without seeing what follows. The inherited context counts in the context window of the new session.')));
   const f = el('div'); f.id = 'newform';
   const cwd = el('select'); cwd.id = 'nf-cwd'; cwd.append(el('option', null, T('chargement des dossiers…', 'loading folders…'))); cwd.disabled = true;
-  if (newPrefill && !draft) main.append(el('div', 'banner', T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt de la PR, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the PR repository, then "Launch". Nothing is launched or merged from here.')));
+  if (newPrefill && !draft) main.append(el('div', 'banner', T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched or merged from here.')));
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true;
   if (newPrefill) { pr.value = newPrefill.prompt; pr.rows = 8; }
   if (draft && draft.attachments.length && Date.now() - draft.updatedAt > 25 * 864e5) say(T('brouillon de plus de 25 jours : ses pièces jointes sont purgées du poste au bout de 30', 'draft older than 25 days: its attachments are purged from the machine after 30'));

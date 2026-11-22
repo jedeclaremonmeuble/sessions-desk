@@ -357,6 +357,24 @@ describe('resumePrompt', () => {
   });
 });
 
+describe('devResumePrompt', () => {
+  const devResumePrompt = load(grab('devResumePrompt'), ['devResumePrompt']).devResumePrompt!;
+  test('la demande, ce que le lanceur a dit, le dossier du run et la règle du go', () => {
+    const parts = devResumePrompt('111111', 'HD-111111\\20261118-090000-dev', 'RuntimeError:   le dossier\n existe déjà').split('\n\n');
+    expect(parts).toHaveLength(3);
+    expect(parts[0]).toBe('Le développement automatique de la demande HD-111111 a échoué chez le lanceur : « RuntimeError: le dossier existe déjà ».');
+    expect(parts[1]).toContain('lis le dossier « HD-111111\\20261118-090000-dev » des runs du lanceur');
+    expect(parts[1]).toContain('dis-moi ce que tu comptes supprimer avant de le faire');
+    expect(parts[2]).toBe('N’ouvre aucune PR et ne merge rien sans mon go : montre-moi d’abord ce que tu as trouvé et ce que tu proposes.');
+  });
+  test('sans raison ni dossier, raison trop longue', () => {
+    const p = devResumePrompt('111111', null, '').split('\n\n');
+    expect(p[0]).toBe('Le développement automatique de la demande HD-111111 a échoué chez le lanceur.');
+    expect(p[1]).toMatch(/^Comprends d’abord ce qui bloque\. /);
+    expect(devResumePrompt('111111', null, 'x'.repeat(800)).split('\n\n')[0]).toContain('« ' + 'x'.repeat(500) + ' »');
+  });
+});
+
 describe('diffHeadline', () => {
   test('diff illisible', () => {
     expect(diffHeadline(null)).toBe('⛔ diff illisible');
