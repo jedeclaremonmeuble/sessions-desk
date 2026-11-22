@@ -3984,11 +3984,22 @@ function parseKeyMenu(text) {
   const body = L.slice(start, foot).map(l => l.trimEnd()); while (body.length && !body[0].trim()) body.shift(); while (body.length && !body[body.length - 1].trim()) body.pop();
   return { body: body.join('\n'), foot: L[foot].trim() };
 }
+// DIALOGUE SANS PIED À L'ÉCRAN : la session ATTEND, mais l'écran ne montre ni options numérotées ni pied reconnu. Un
+// dialogue plus haut que la fenêtre du terminal (/status et sa liste de diagnostics) a son pied coupé ; un libellé de
+// pied peut aussi changer avec Claude Code. La session ne doit pas rester sans issue depuis la page : on rend la fin de
+// l'écran depuis le dernier trait, avec le même pavé de touches. `foot` vide : rien à revérifier à l'écran, et le
+// serveur n'accepte alors une touche que d'une session en attente.
+function parseBlindMenu(text) {
+  const L = text.split('\n'); let start = Math.max(0, L.length - 60);
+  for (let i = L.length - 1; i >= start; i--) if (/^\s*[▔─━═]{8,}\s*$/.test(L[i])) { start = i + 1; break; }
+  const body = L.slice(start).map(l => l.trimEnd()); while (body.length && !body[0].trim()) body.shift(); while (body.length && !body[body.length - 1].trim()) body.pop();
+  return { body: body.join('\n'), foot: '', blind: true };
+}
 const MENU_KEYS = () => [['Up', '↑', T('Monter', 'Up')], ['Down', '↓', T('Descendre', 'Down')], ['Left', '←', T('Onglet ou choix précédent', 'Previous tab or choice')], ['Right', '→', T('Onglet ou choix suivant', 'Next tab or choice')],
   ['Enter', T('Entrée', 'Enter'), T('Valider la ligne', 'Confirm the line')], ['Tab', 'Tab', T('Champ suivant', 'Next field')], ['Space', T('Espace', 'Space'), T('Cocher / décocher', 'Check / uncheck')],
   ['Backspace', '⌫', T('Effacer un caractère', 'Erase one character')], ['Esc', T('Échap', 'Esc'), T('Revenir en arrière, ou fermer le menu', 'Go back, or close the menu')]];
 function renderKeyMenu(it, box, m) {
-  box.append(el('h2', null, T('Menu ouvert dans le terminal — pilote-le ici', 'Menu open in the terminal — drive it here')));
+  box.append(el('h2', null, m.blind ? T('Dialogue ouvert dans le terminal — son pied n’est pas à l’écran', 'Dialog open in the terminal — its footer is not on screen') : T('Menu ouvert dans le terminal — pilote-le ici', 'Menu open in the terminal — drive it here')));
   const c = el('div', 'dlg');
   if (m.body) c.append(el('pre', 'menu', m.body));
   const kr = el('div', 'row keys pad');
@@ -4000,7 +4011,8 @@ function renderKeyMenu(it, box, m) {
   const fire = () => { const v = inp.value; if (!v.trim()) return; inp.value = ''; inp.blur(); sendKeys(it, [{ t: v }], m.foot, T('texte tapé', 'text typed')); };
   go.onclick = fire; inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); fire(); } else if (e.key === 'Escape') inp.blur(); };
   row.append(inp, go); c.append(row);
-  c.append(el('div', 'hint', T('Dans le terminal : ', 'In the terminal: ') + m.foot + '. ' + T('Chaque touche est tapée dans le terminal de la session ; ce pied de menu est revérifié à l’écran juste avant. Le texte est tapé tel quel, sans Entrée. Tant que le menu est ouvert, la session ne reçoit aucun message : Échap le referme.', 'Each key is typed into the session terminal; this menu footer is checked again on the screen just before. The text is typed as is, without Enter. While the menu is open the session receives no message: Esc closes it.')));
+  if (m.blind) c.append(el('div', 'hint', T('La session attend une réponse, mais la page ne reconnaît pas ce dialogue : il est sans doute plus haut que la fenêtre du terminal, qui en coupe le bas. Échap le referme le plus souvent. Chaque touche est tapée dans le terminal de la session, sans vérification de l’écran ; le texte est tapé tel quel, sans Entrée. Tant que le dialogue est ouvert, la session ne reçoit aucun message.', 'The session waits for an answer, but the page does not recognise this dialog: it is probably taller than the terminal window, which cuts off its bottom. Esc usually closes it. Each key is typed into the session terminal, without checking the screen; the text is typed as is, without Enter. While the dialog is open the session receives no message.')));
+  else c.append(el('div', 'hint', T('Dans le terminal : ', 'In the terminal: ') + m.foot + '. ' + T('Chaque touche est tapée dans le terminal de la session ; ce pied de menu est revérifié à l’écran juste avant. Le texte est tapé tel quel, sans Entrée. Tant que le menu est ouvert, la session ne reçoit aucun message : Échap le referme.', 'Each key is typed into the session terminal; this menu footer is checked again on the screen just before. The text is typed as is, without Enter. While the menu is open the session receives no message: Esc closes it.')));
   box.append(c);
 }
 function renderStuckPrompt(it, box, draft) {
@@ -4072,7 +4084,8 @@ function renderDialog(it, text, draft, parked) {
   if (!d && free && draft == null) { const x = parseDialog(text); if (x && x.foot) d = x; }
   const stuck = !d && free && draft ? draft : null;
   if (stuck) { renderStuckPrompt(it, box, stuck); return; }
-  const menu = !d && (it.status === 'waiting' || (free && draft == null)) ? parseKeyMenu(text) : null;
+  let menu = !d && (it.status === 'waiting' || (free && draft == null)) ? parseKeyMenu(text) : null;
+  if (!d && !menu && it.status === 'waiting' && text.trim()) menu = parseBlindMenu(text);
   const pk = !d && !menu && parked && parked.questions && parked.questions.length && parkedHidden() !== parked.id ? parked : null;
   const sig = d ? JSON.stringify(d) : menu ? 'menu:' + JSON.stringify(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
   if (sig === lastDialogSig && box.dataset.pid === String(it.pid)) return;
