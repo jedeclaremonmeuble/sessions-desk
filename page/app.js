@@ -1183,7 +1183,12 @@ const runGroup = () => {
   const g = launcherGroup(runs, waiting, open, midnight());
   // Une carte qui attend garde sa demande dans la liste, même si son dernier run date d'avant minuit.
   const old = cardRuns(runs, cards, midnight()), g2 = old.length ? launcherGroup(old, waiting, open, 0) : { items: [] };
-  const k = keepSelectedRun(withCards(runsByHd(g.items.concat(g2.items)), cards), heldRun, selected);
+  // « À toi » : la ligne prend la couleur « attend ta décision » (un échec garde la sienne) ; rien sur un sujet abandonné.
+  const marked = withCards(runsByHd(g.items.concat(g2.items)), cards).map(it => {
+    const todo = abandonedOf(it.run.hd) ? null : runTodo(it, goHeldFor(goHeld, it.run.hd, headDirOf(it)));
+    return todo ? { ...it, todo, look: it.look === 'waiting' ? it.look : 'ask' } : it;
+  });
+  const k = keepSelectedRun(marked, heldRun, selected);
   heldRun = k.held;
   return { items: k.items, absorbed: g.absorbed };
 };
@@ -1197,9 +1202,25 @@ function keepSelectedRun(items, held, sel) {
   const cur = items.find(i => i.key === sel);
   if (cur) return { items, held: cur };
   if (!held || held.key !== sel) return { items, held: null };
-  const { cards, ...rest } = held;
+  const { cards, todo, ...rest } = held;
   const kept = { ...rest, look: rest.run && rest.run.running ? rest.look : 'idle' };
   return { items: items.concat(kept), held: kept };
+}
+// ── « À toi » : ce que la demande attend de l'UTILISATEUR, dit en clair sur sa ligne. Un diagnostic posé qui attend le
+// feu vert avait la pastille d'un run simplement réussi : rien ne le distinguait d'une demande où il n'y a rien à faire.
+// runTodo est PURE (testée : server/test/page-pure.test.ts) : élément d'une demande (un par HD) → { kind, text } ou
+// null. L'étape est celle de l'attente, sinon celle de la demande (`run.stage` : le serveur ne publie pas d'attente pour
+// « diagnostic posé »). goGiven : feu vert donné ici à l'instant, le run `go` n'est pas encore apparu (goHeldFor).
+function runTodo(it, goGiven) {
+  const r = it && it.run; if (!r || r.running) return null;
+  const cards = it.cards || [];
+  if (cards.some(c => c.kind === 'validation')) return { kind:'go', text:T('▶ Feu vert à donner', '▶ Go-ahead to give') };
+  if (cards.length) return { kind:'question', text: cards.length > 1 ? T('❓ ' + cards.length + ' cartes pour toi', '❓ ' + cards.length + ' cards for you') : T('❓ Question pour toi', '❓ Question for you') };
+  const w = it.wait || null, stage = w ? w.stage : r.stage;
+  if (stage === 'pr-awaiting-approval') return w && w.refusalKind ? { kind:'refused', text:T('⚠ Livraison refusée', '⚠ Delivery refused') } : { kind:'pr', text:T('🚀 PR à valider', '🚀 PR to approve') };
+  if (stage === 'diagnosis-held') return r.phase === 'go' || goGiven ? null : { kind:'go', text:T('▶ Feu vert attendu', '▶ Go-ahead awaited') };
+  if (w && w.waitingOn === 'actor') return { kind:'other', text:'👉 ' + (STAGE_FR[stage] || stage) };
+  return null;
 }
 const money = v => (Math.round(v * 100) / 100).toLocaleString(LOCALE) + ' $';
 // ── Passes des AUTOMATES du poste (module « automations ») : scripts planifiés déclarés dans la configuration du
@@ -1405,6 +1426,11 @@ function runLiveLine(live, now) {
   const moved = live.lastAt != null ? T('dernier mouvement il y a ' + ago(now - live.lastAt), 'last activity ' + ago(now - live.lastAt) + ' ago') + (stale ? T(' — bloqué ?', ' — stuck?') : '') : null;
   return { text, todos, tools, moved, stale };
 }
+// Pastille « à toi » (runTodo) en tête de la 2e ligne d'une demande : l'ellipse de la liste ne la mange pas.
+function todoPill(sub, it) {
+  if (it.todo) sub.prepend(el('span', 'todo ' + it.todo.kind, it.todo.text));
+  return sub;
+}
 function runSub(it) {
   const r = it.run, multi = it.runCount > 1;
   const tail = multi ? [phaseChain(it.phases), it.runCount + ' runs' + (it.costTotal != null ? ' · ' + money(it.costTotal) : '')] : [];
@@ -1412,7 +1438,8 @@ function runSub(it) {
   // Immobile : l'alerte passe EN TÊTE — en fin de ligne, l'ellipse de la liste la mangerait.
   if (lv) return (lv.stale ? ['⚠️ ' + lv.moved] : []).concat([lv.text], tail).join(' · ');
   if (r.running) return [T('travaille' + (r.at ? ' depuis ' + ago(Date.now() - r.at) : ''), 'working' + (r.at ? ' for ' + ago(Date.now() - r.at) : ''))].concat(tail, it.reply ? [lastLine(it.reply)] : []).join(' · ');
-  return [it.wait && STAGE_FR[it.wait.stage] ? STAGE_FR[it.wait.stage] : null, it.outcome || null, it.scripted ? T('étape scriptée', 'scripted step') : null]
+  // « À toi » affiché en pastille devant la ligne (todoPill) : l'étape ne le redit pas.
+  return [!it.todo && it.wait && STAGE_FR[it.wait.stage] ? STAGE_FR[it.wait.stage] : null, it.outcome || null, it.scripted ? T('étape scriptée', 'scripted step') : null]
     .concat(multi ? tail : [r.minutes != null ? Math.round(r.minutes) + ' min' : null, r.costUsd != null ? money(r.costUsd) : null]).filter(Boolean).join(' · ') || '—';
 }
 // ── Résultat d'un run : ce que le lanceur a CONSTATÉ, lu dans ses propres fichiers — report.json (production : verdict,
@@ -1633,6 +1660,7 @@ function renderRunDetail(it, force) {
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'), (r.running ? T('travaille · depuis ' + ago(Date.now() - r.at), 'working · for ' + ago(Date.now() - r.at)) : (it.outcome || T('terminé', 'done')) + T(' · il y a ' + ago(Date.now() - it.since), ' · ' + ago(Date.now() - it.since) + ' ago')));
   if (it.wait && STAGE_FR[it.wait.stage]) chip.append(el('span', 'tag cl', STAGE_FR[it.wait.stage]));
   head.append(chip);
+  if (it.todo && !it.picked) head.append(el('span', 'todo ' + it.todo.kind, it.todo.text));
   if (it.model) head.append(modelBadge(it.model));
   if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte : ', '  ·  context: ') + it.tokens.toLocaleString(LOCALE) + ' tokens'));
   const meta = el('div', 'meta', [T('🤖 lanceur · ', '🤖 launcher · ') + (RUN_FR[r.phase] || r.phase), T('lancé le ', 'started ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
@@ -1768,6 +1796,8 @@ function fillExchanges(hd) {
 function autoTitle(base, rows) {
   const runs = rows.filter(it => it.kind === 'run'), nAuto = rows.length - runs.length;
   const parts = runs.length ? [runs.filter(it => it.run.running).length + T(' en cours', ' running'), runs.length + T(' HD aujourd’hui', ' HD today')] : [];
+  const mine = runs.filter(it => it.todo).length;
+  if (mine) parts.unshift('👉 ' + mine + T(' à toi', ' for you'));
   if (nAuto) parts.push(nAuto + (nAuto > 1 ? T(' automates', ' automations') : T(' automate', ' automation')));
   return parts.length ? base + ' — ' + parts.join(' · ') : base;
 }
@@ -2422,19 +2452,21 @@ function renderList() {
         const row = el('div', 'row-s ' + (it.look || it.state) + (it.key === selected ? ' sel' : ''));
         const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); tt.append(label(it));
         row.append(el('span', 'dot'), tt, el('span', 'age', T('vue il y a ' + ago(Date.now() - r.at), 'viewed ' + ago(Date.now() - r.at) + ' ago')));
-        row.append(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : LABEL[it.state]) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')));
+        row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : LABEL[it.state]) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')), it));
         row.title = label(it); row.onclick = () => select(it.key); row.ondblclick = () => primary(it);
         list.append(row);
       }
     }
   }
   for (const g of groupList()) {
-    // 🤖 et automates : en cours d'abord (runs, passes et autres claude -p), puis du plus récent au plus ancien.
+    // 🤖 et automates : « à toi » (runTodo) tout en haut, puis en cours (runs, passes et autres claude -p), puis du plus
+    // récent au plus ancien.
     const live = it => it.kind === 'run' ? it.run.running : it.kind === 'pass' ? it.running : isLive(it);
+    const mine = it => it.todo ? 1 : 0;
     const byTime = g.key === 'auto' || !!g.auto;
     const rows = items.filter(it => g.states.includes(it.state)).sort(sortMode === 'created'
-      ? (byTime ? (a, b) => (live(b) - live(a)) || createdOf(b) - createdOf(a) : (a, b) => (b.fav - a.fav) || createdOf(b) - createdOf(a))
-      : byTime ? (a, b) => (live(b) - live(a)) || (b.at || b.since) - (a.at || a.since)
+      ? (byTime ? (a, b) => (mine(b) - mine(a)) || (live(b) - live(a)) || createdOf(b) - createdOf(a) : (a, b) => (b.fav - a.fav) || createdOf(b) - createdOf(a))
+      : byTime ? (a, b) => (mine(b) - mine(a)) || (live(b) - live(a)) || (b.at || b.since) - (a.at || a.since)
       : (a, b) => (b.fav - a.fav) || (g.asc ? (TODO.indexOf(a.state) - TODO.indexOf(b.state) || a.since - b.since) : b.since - a.since));
     if (!rows.length && (g.key !== 'todo' || expandAll) && !(g.auto && !expandAll)) continue;   // « À traiter » et les automates restent visibles même vides
     const isCollapsed = !expandAll && collapsed.has(g.key);
@@ -2444,7 +2476,7 @@ function renderList() {
     const gTitle = g.key === 'auto' ? autoTitle(g.title, rows) : g.auto ? g.title + (autoGroupTitle(g.auto) ? ' — ' + autoGroupTitle(g.auto) : '') : g.title;
     head.append(el('span', 'car', isCollapsed ? '▸' : '▾'), el('span', null, gTitle + (g.key === 'closed' && closedData.days ? T(' · ' + closedData.days + ' j', ' · ' + closedData.days + ' d') : '')), el('span', 'n', rows.length));
     if (g.auto) head.title = T('Passes du jour qui ont agi ou échoué, et la passe en cours. Les passes sans effet sont comptées ici sans ligne. Replié : seulement en cours et en échec.', "Today's passes that acted or failed, and the running pass. Passes with no effect are counted here without a row. Collapsed: only running and failed.") + (g.auto.last ? T('\nDernière passe : ', '\nLast pass: ') + g.auto.last.summary : '');
-    if (g.key === 'auto') head.title = T('Runs du lanceur depuis minuit et tout run en cours, plus les autres claude -p. Replié : seulement en cours, en échec et PR qui attend ta validation. L’historique long est dans la vue 🤖 ( l ).', 'Launcher runs since midnight and any running run, plus the other claude -p. Collapsed: only running, failed and PRs waiting for your approval. The long history is in the 🤖 view ( l ).');
+    if (g.key === 'auto') head.title = T('Runs du lanceur depuis minuit et tout run en cours, plus les autres claude -p. « 👉 à toi » : les demandes qui attendent ton feu vert, ta validation ou ta réponse. Replié : seulement en cours, en échec et à toi. L’historique long est dans la vue 🤖 ( l ).', 'Launcher runs since midnight and any running run, plus the other claude -p. "👉 for you": the requests waiting for your go-ahead, your approval or your answer. Collapsed: only running, failed and for you. The long history is in the 🤖 view ( l ).');
     if (g.key === 'todo' && rows.some(it => it.state === 'done' || it.state === 'ask')) {
       const all = el('a', null, T('tout marquer vu', 'mark all seen')); all.href = '#'; all.style.textTransform = 'none'; all.style.letterSpacing = '0'; all.style.fontWeight = '400';
       all.onclick = async e => { e.preventDefault(); e.stopPropagation(); try { await post('/api/ack?all=1'); say(T('sessions terminées marquées comme vues', 'finished sessions marked as seen')); tick(); } catch {} };
@@ -2476,7 +2508,7 @@ function renderList() {
       const merged = (closable(it) ? T('✓ peut se fermer · ', '✓ can be closed · ') : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
       const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : LABEL[it.state] + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
       if (isLive(it) && it.state === 'busy') sub.replaceChildren(merged, spinVerb(it), it.lastPrompt ? ' · ' + it.lastPrompt : '');
-      r.append(sub);
+      r.append(todoPill(sub, it));
       const chips = tagChips(it, 'tags'); if (chips) r.append(chips);
       const inb = teamsInboundOf(it);
       if (inb) { const x = el('span', 'tw inb', T('📥 demande Teams de ' + (inb.chatLabel || inb.from), '📥 Teams request from ' + (inb.chatLabel || inb.from))); x.title = T('Session ouverte automatiquement pour un message reçu en direct sur Teams : elle propose une réponse, rien ne part sans toi', 'Session opened automatically for a direct message received on Teams: it suggests a reply, nothing is sent without you'); r.append(x); }
