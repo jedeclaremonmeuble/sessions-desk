@@ -10,6 +10,10 @@ const m = /\nfunction parseKeyMenu\(text\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('parseKeyMenu introuvable dans la page');
 const parseKeyMenu = new Function(`${m[0]}; return parseKeyMenu;`)() as (text: string) => { body: string; foot: string } | null;
 
+const b = /\nfunction parseBlindMenu\(text\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!b) throw new Error('parseBlindMenu introuvable dans la page');
+const parseBlindMenu = new Function(`${b[0]}; return parseBlindMenu;`)() as (text: string) => { body: string; foot: string; blind: boolean };
+
 const BAR = '─'.repeat(60), TOP = '▔'.repeat(60);
 const BEFORE = ['❯ bonjour', '', '● OK', '', '✻ Brewed for 6s · done 8:16'];
 const MCP = [...BEFORE, TOP, '  MCP servers', '  3 servers', '', '    Local MCPs (C:\\Users\\someone\\.claude.json)', '  ❯ ✔ notes                                       12 tools',
@@ -45,5 +49,24 @@ describe('parseKeyMenu', () => {
   });
   test('pied trop haut dans l\'écran (texte de conversation qui le cite) : ignoré', () => {
     expect(parseKeyMenu(['  ↑/↓ to navigate · Enter to view · Esc to close', ...Array.from({ length: 20 }, () => 'ligne'), BAR, '❯ ', BAR].join('\n'))).toBeNull();
+  });
+});
+
+// /status dans une fenêtre de 29 lignes : la liste des diagnostics pousse le pied hors de l'écran (relevé en 2.1.330).
+const STATUS = ['✻ Cogitated for 11s · done 18:45', BAR, '  Settings  Status   Config   Usage   Stats', '', '  Version:           2.1.330', '  Session name:      Essai',
+  '  cwd:               C:\\Projets\\essai', '', '  Model:             sonnet', '', '  System diagnostics',
+  ...Array.from({ length: 18 }, (_, i) => `  ⚠ /skill-${i + 1} frontmatter: did not parse as YAML (YAML Parse error: Unexpected token)`)].join('\n');
+
+describe('parseBlindMenu', () => {
+  test('/status au pied coupé : pas un menu reconnu, mais la fin de l\'écran depuis le dernier trait', () => {
+    expect(parseKeyMenu(STATUS)).toBeNull();
+    const r = parseBlindMenu(STATUS);
+    expect(r.blind).toBe(true); expect(r.foot).toBe('');   // rien à revérifier à l'écran
+    expect(r.body.split('\n')[0]).toBe('  Settings  Status   Config   Usage   Stats');
+    expect(r.body).not.toContain('Cogitated'); expect(r.body.split('\n').at(-1)).toContain('/skill-18');
+  });
+  test('écran sans trait : les 60 dernières lignes au plus, sans lignes vides autour', () => {
+    const r = parseBlindMenu(['', ...Array.from({ length: 80 }, (_, i) => 'ligne ' + (i + 1)), '', ''].join('\n'));
+    expect(r.body.split('\n')).toHaveLength(58); expect(r.body.split('\n')[0]).toBe('ligne 23'); expect(r.body.split('\n').at(-1)).toBe('ligne 80');
   });
 });
