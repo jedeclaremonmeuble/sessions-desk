@@ -27,6 +27,7 @@ read their screen and conversation, and lets you answer them — from one browse
   ones: the server drives the `/model` menu of the terminal and picks "this session only".
 - **Terminal menus** — a menu left open in the terminal (`/mcp`, `/permissions`, `/config`…) is shown in the page
   with a key pad (arrows, Enter, Tab, Space, Backspace, Esc) and a text field, so it can be driven from a phone.
+  While a dialog or menu is shown, the keyboard's Esc key goes to it instead of leaving the session's detail.
 - **Start, fork, reopen, close** — new session in a folder or in a fresh git worktree, a fork of an existing
   session, reopen a closed one, close the ones whose work is merged. A folder Claude Code has not trusted yet is
   flagged in the form and refused: the session would otherwise sit, unseen, on the "Do you trust the files in this

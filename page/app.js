@@ -4021,7 +4021,7 @@ function renderKeyMenu(it, box, m) {
   const c = el('div', 'dlg');
   if (m.body) c.append(el('pre', 'menu', m.body));
   const kr = el('div', 'row keys pad');
-  for (const [k, t, h] of MENU_KEYS()) { const b = el('button', k === 'Esc' ? 'esc' : null, t); b.title = h; b.onclick = () => sendKeys(it, [{ k }], m.foot, t); kr.append(b); }
+  for (const [k, t, h] of MENU_KEYS()) { const b = el('button', k === 'Esc' ? 'esc' : null, t); b.title = h + (k === 'Esc' ? T('  ( touche Échap )', '  ( Esc key )') : ''); b.dataset.key = k; b.onclick = () => sendKeys(it, [{ k }], m.foot, t); kr.append(b); }
   c.append(kr);
   const row = el('div', 'row'); const inp = el('input'); inp.type = 'text'; inp.maxLength = 400; inp.autocapitalize = 'off'; inp.autocomplete = 'off'; inp.spellcheck = false;
   inp.placeholder = T('Texte à taper dans le menu (recherche, règle…) — Entrée pour le taper', 'Text to type into the menu (search, rule…) — Enter to type it');
@@ -4081,6 +4081,12 @@ function renderParked(box, p) {
   row.append(hide); c.append(row);
   c.append(el('div', 'hint', T('« Chat about this » a fermé le dialogue dans le terminal : la session attend maintenant ton message, plus un choix. Clique une option pour la recopier dans ta réponse, ou écris librement.', '"Chat about this" closed the dialog in the terminal: the session now waits for your message, not a choice. Click an option to copy it into your reply, or write freely.')));
   box.append(c);
+}
+// Touche Échap du clavier : un dialogue ou un menu ouvert dans le terminal la reçoit (bouton « Échap » du pavé) avant
+// que la page ne s'en serve pour quitter le détail — sinon on quitte la session sans avoir pu refermer son dialogue.
+function dialogEsc() {
+  const b = $('dialog') && $('dialog').querySelector('button[data-key="Esc"]'); if (!b) return false;
+  if (!b.disabled) b.click(); return true;
 }
 let keying = false, lastDialogSig = null;
 async function sendKeys(it, keys, expect, what) {
@@ -4151,7 +4157,7 @@ function renderDialog(it, text, draft, parked) {
   const kr = el('div', 'row keys');
   for (const [k, t, h] of [['Up', '↑', T('Monter', 'Up')], ['Down', '↓', T('Descendre', 'Down')], ['Space', T('Espace', 'Space'), T('Cocher / décocher (choix multiple)', 'Check / uncheck (multiple choice)')], ['Enter', T('Entrée', 'Enter'), T('Valider', 'Confirm')], ['Left', '←', T('Question précédente', 'Previous question')], ['Right', '→', T('Question suivante / Submit', 'Next question / Submit')], ['Tab', 'Tab', T('Champ suivant', 'Next field')], ['Esc', T('Échap', 'Esc'), T('Annuler le dialogue', 'Cancel the dialog')]]) {
     // Hors attente, le serveur n'accepte une touche qu'avec un texte à retrouver à l'écran : la première option.
-    const b = el('button', null, t); b.title = h; b.onclick = () => sendKeys(it, [{ k }], it.status === 'waiting' ? null : d.opts[0].expect, t); kr.append(b);
+    const b = el('button', null, t); b.title = h + (k === 'Esc' ? T('  ( touche Échap )', '  ( Esc key )') : ''); b.dataset.key = k; b.onclick = () => sendKeys(it, [{ k }], it.status === 'waiting' ? null : d.opts[0].expect, t); kr.append(b);
   }
   c.append(kr);
   c.append(el('div', 'hint', (d.foot ? T('Dans le terminal : ', 'In the terminal: ') + d.foot + '. ' : '') + T('Chaque clic est tapé dans le terminal de la session ; l’option visée est revérifiée à l’écran juste avant. Touches 1 à 9 : choisir une option.', 'Each click is typed into the session terminal; the target option is checked again on the screen just before. Keys 1 to 9: pick an option.')));
@@ -4595,7 +4601,7 @@ document.addEventListener('keydown', e => {
   const inSearch = document.activeElement === $('q');
   if (!inSearch && typingField(document.activeElement)) { if (e.key === 'Escape') document.activeElement.blur(); return; }   // toute autre saisie : aucun raccourci
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (selected) select(null); else setPane(false); return; }
+  if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (dialogEsc()) e.preventDefault(); else if (selected) select(null); else setPane(false); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); return; }
   if (e.key === 'Enter') { let it = selected && flat.includes(selected) && byKey(selected); if (!it && inSearch && flat.length) { select(flat[0], true); it = byKey(flat[0]); } if (it) primary(it); return; }
   if (inSearch) return;
