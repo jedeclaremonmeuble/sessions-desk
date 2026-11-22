@@ -154,7 +154,7 @@ describe('teamsHeld', () => {
 });
 
 // ───── Runs du lanceur dans la liste ─────
-const runs = load(grab('launcherGroup') + grab('runsByHd'), ['launcherGroup', 'runsByHd']);
+const runs = load(grab('runUnsettled') + grab('launcherGroup') + grab('runsByHd'), ['launcherGroup', 'runsByHd']);
 const launcherGroup = runs.launcherGroup!, runsByHd = runs.runsByHd!;
 const SINCE = NOW - 10 * HOUR;
 // `running` est toujours un booléen dans ce que rend le serveur (launcher.ts) : le tri en dépend.
@@ -176,6 +176,15 @@ describe('launcherGroup', () => {
     expect(look({ outcome: 'merged' })).toBe('done');
     expect(look({ outcome: 'merged', verdict: 'a-reprendre' })).toBe('idle');
     expect(look({ outcome: 'skipped' })).toBe('idle');
+  });
+
+  test('run noté `running` par le lanceur sans process reconnu : résultat attendu, pas l’attente de l’étape d’avant', () => {
+    const one = (r: Record<string, unknown>, waiting: unknown[] = []) => launcherGroup([run(r)], waiting, [], SINCE).items[0];
+    const before = [{ hd: '111111', stage: 'pr-awaiting-approval', since: NOW - 2 * HOUR }];
+    expect(one({ outcome: 'running' }, before)).toMatchObject({ look: 'idle', outcome: 'résultat attendu du lanceur' });
+    expect(one({ outcome: 'running', running: true }, before)).toMatchObject({ look: 'busy', outcome: 'en cours' });
+    // Attente publiée APRÈS le départ du run : c'est la sienne.
+    expect(one({ outcome: 'running' }, [{ hd: '111111', stage: 'pr-awaiting-approval', since: NOW }])).toMatchObject({ look: 'ask' });
   });
 
   test('l’attente de la demande ne vaut que pour son dernier run', () => {
@@ -252,7 +261,7 @@ describe('runsByHd', () => {
 });
 
 // ───── « À toi » : ce qu'une demande du lanceur attend de l'utilisateur ─────
-const runTodo = load(grabConst('STAGE_FR') + grab('runOrders') + grab('orderStage') + grab('runTodo'), ['runTodo']).runTodo!;
+const runTodo = load(grabConst('STAGE_FR') + grab('runOrders') + grab('orderStage') + grab('runUnsettled') + grab('runTodo'), ['runTodo']).runTodo!;
 
 describe('runTodo', () => {
   const it = (r: Record<string, unknown> = {}, o: Record<string, unknown> = {}) => ({ run: { hd: '111111', phase: 'diagnostic', running: false, ...r }, wait: null, ...o });
@@ -285,6 +294,10 @@ describe('runTodo', () => {
     expect(runTodo(it({ phase: 'production' }, { wait: { stage: 'deploying', waitingOn: 'pipeline' } }), false)).toBeNull();
     for (const stage of [null, 'in-production', 'diagnosis-skipped', 'dev-abandoned', 'dev-running']) expect(runTodo(it({ stage }), false)).toBeNull();
     expect(runTodo(null, false)).toBeNull();
+    // Run pas encore soldé par le lanceur : l'attente publiée avant son départ est celle de l'étape d'avant.
+    expect(runTodo(it({ phase: 'reprise', outcome: 'running', at: 200 }, { wait: { stage: 'pr-awaiting-approval', since: 100 } }), false)).toBeNull();
+    expect(runTodo(it({ phase: 'reprise', outcome: 'running', at: 200 }, { wait: { stage: 'pr-awaiting-approval', since: 300 } }), false)).toMatchObject({ kind: 'pr' });
+    expect(runTodo(it({ phase: 'reprise', outcome: 'running', at: 200 }, { cards: [{ kind: 'question' }] }), false)).toMatchObject({ kind: 'question' });
   });
 });
 

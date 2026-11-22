@@ -1092,6 +1092,11 @@ function renderLauncher() {
   main.scrollTop = keepScroll;
 }
 
+// Run pas encore SOLDÉ par le lanceur : il le note `running`, et l'attente publiée (s'il y en a une) date d'avant son
+// départ — c'est celle de l'étape précédente, pas la sienne. PURE (testée : server/test/page-pure.test.ts).
+function runUnsettled(r, w) {
+  return !!r && /^running$/i.test(r.outcome || '') && !(w && w.since > r.at);
+}
 // ── Runs du lanceur DANS LA LISTE (groupe 🤖) : une ligne par DEMANDE (runsByHd, plus bas) regroupant ses runs du jour (depuis minuit) et tout run en cours, avec le
 // détail d'une session manuelle (conversation, fichiers, coût, PR). Lecture seule. Source : /api/launcher?hours=24, relu
 // toutes les 30 s page visible (le serveur garde 15 s en cache) — aucune route nouvelle.
@@ -1115,11 +1120,14 @@ function launcherGroup(runs, waiting, open, since) {
     if (s) absorbed.add(s.sessionId);
     const w = latest.get(String(r.hd)) === r ? wait.get(String(r.hd)) || null : null;
     const o = [r.outcome, r.verdict].filter(Boolean).join(' · ');
-    const look = r.running ? 'busy' : KO.test(o) || (w && w.stage === 'dev-failed') ? 'waiting' : w && w.stage === 'pr-awaiting-approval' ? 'ask'
+    // Run que le lanceur note encore `running` sans process reconnu (fini à l'instant, résultat pas encore noté) : ni
+    // le code brut « running », ni la couleur de l'attente de l'étape d'AVANT (runUnsettled).
+    const pending = !r.running && runUnsettled(r, w);
+    const look = r.running ? 'busy' : pending ? 'idle' : KO.test(o) || (w && w.stage === 'dev-failed') ? 'waiting' : w && w.stage === 'pr-awaiting-approval' ? 'ask'
       : OK.test(r.outcome || '') && r.verdict !== 'a-reprendre' ? 'done' : 'idle';
     const sessionId = (s && s.sessionId) || r.liveSessionId || r.sessionId || null;
     items.push({ kind:'run', key:'run:' + r.dir, run:r, wait:w, look, sessionId, scripted: SCRIPTED.includes(r.phase) && !sessionId,
-      title: 'HD-' + r.hd + ' · ' + r.phase + (r.title ? ' — ' + r.title : ''), outcome: r.running ? T('en cours', 'running') : o,
+      title: 'HD-' + r.hd + ' · ' + r.phase + (r.title ? ' — ' + r.title : ''), outcome: r.running ? T('en cours', 'running') : pending ? T('résultat attendu du lanceur', 'awaiting the launcher’s result') : o,
       at: r.at, since: r.running || r.minutes == null ? r.at : r.at + Math.round(r.minutes * 60000),
       model: (s && s.model) || r.model || null, tokens: (s && s.tokens) || r.tokens || null, reply: (s && s.reply) || r.reply || null,
       pid: r.pid || null, cwd: s ? s.cwd : null,
@@ -1217,6 +1225,7 @@ function runTodo(it, goGiven) {
   if (cards.some(c => c.kind === 'validation')) return { kind:'go', text:T('▶ Feu vert à donner', '▶ Go-ahead to give') };
   if (cards.length) return { kind:'question', text: cards.length > 1 ? T('❓ ' + cards.length + ' cartes pour toi', '❓ ' + cards.length + ' cards for you') : T('❓ Question pour toi', '❓ Question for you') };
   const w = it.wait || null, stage = w ? w.stage : r.stage;
+  if (runUnsettled(r, w)) return null;   // l'étape publiée est celle d'AVANT ce run : rien à faire tant qu'il n'est pas soldé
   if (stage === 'pr-awaiting-approval') return w && w.refusalKind ? { kind:'refused', text:T('⚠ Livraison refusée', '⚠ Delivery refused') } : { kind:'pr', text:T('🚀 PR à valider', '🚀 PR to approve') };
   // Feu vert : seulement si le détail PROPOSE l'ordre (runOrders) — une demande restée « diagnostic posé » après une
   // étape `doc`, ou dont le go est déjà pris (run `go`), n'offre pas le bouton : la pastille annonçait un geste impossible.
@@ -1685,7 +1694,7 @@ function renderRunDetail(it, force) {
   head.append(hdBlock(r.hd));
   fillExchanges(String(r.hd));
   actionBar($('dacts'), it, actionsFor(it, actionCtx(it)));
-  head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId))));
+  head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId), runUnsettled(r, it.wait))));
 }
 // La DEMANDE derrière un run (en-tête du détail) : demandeur, date, type, statut, assigné, client, liens Teams et
 // de tickets, début de la description — lue par GET /api/launcher/hd (commande de lecture des tickets du lanceur), gardée
@@ -1804,7 +1813,9 @@ function autoTitle(base, rows) {
   if (nAuto) parts.push(nAuto + (nAuto > 1 ? T(' automates', ' automations') : T(' automate', ' automation')));
   return parts.length ? base + ' — ' + parts.join(' · ') : base;
 }
-function runBanner(running, conv) {
+function runBanner(running, conv, unsettled) {
+  // Run que le lanceur note encore `running` sans process reconnu : ni « terminé », ni ordres (renderOrders).
+  if (!running && unsettled) return T('Le lanceur note encore ce run « en cours » et n’a pas publié son résultat : les ordres reviennent dès qu’il l’a fait.', 'The launcher still records this run as running and has not published its result: orders come back as soon as it has.');
   if (running) return conv ? T('Run du lanceur en cours (claude -p, sans terminal) : on ne lui écrit pas — les ordres se donnent une fois le run terminé. La conversation défile en direct.', 'Launcher run in progress (claude -p, no terminal): you do not write to it — orders are given once the run is over. The conversation scrolls live.')
     : T('Étape scriptée du lanceur en cours : pas de session Claude ni de conversation ; les ordres se donnent une fois l’étape terminée.', 'Scripted launcher step in progress: no Claude session and no conversation; orders are given once the step is over.');
   return conv ? T('Run du lanceur terminé. « Reprendre » rouvre sa conversation dans un onglet, sans rien changer pour le lanceur ; « Piloter » lui donne un ordre.', 'Launcher run over. "Resume" reopens its conversation in a tab, without changing anything for the launcher; "Control" gives it an order.')
@@ -2147,6 +2158,9 @@ function renderOrders(it) {
     box.append(note);
   }
   if (r.running) return;
+  // Run pas encore soldé : l'étape publiée est celle d'AVANT lui — « Livrer la PR » s'offrait sur une PR en cours de reprise.
+  // Borné à une heure après son départ : un run planté que le lanceur ne solderait jamais ne doit pas confisquer les ordres.
+  if (runUnsettled(r, it.wait) && Date.now() - r.at < 3600000) return;
   // Sujet abandonné : la demande est close — on le dit, et plus aucun ordre n'est proposé.
   const gone = abandonedOf(hd);
   if (gone) {
