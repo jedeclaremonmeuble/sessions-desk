@@ -403,6 +403,8 @@ pre.diff .add { color:var(--busy); } pre.diff .del { color:var(--waiting); } pre
 .orderres { white-space:pre-wrap; margin:8px 0; padding:8px 12px; border-radius:6px; border:1px solid var(--line); } .orderres.ko { border-color:var(--ask, var(--mute)); }
 .ro .orders { display:none !important; }
 #body > .runs-hd .quick { border-left:3px solid var(--c); text-align:left; }   /* frise des runs d'une demande : couleur du run */
+/* Livraison demandée, pas encore prise par le lanceur : pastille en pointillés, sans clic (aucun run à afficher) */
+#body > .runs-hd .quick.pend { --c:var(--mute); border:1px dashed var(--line); border-left:3px dashed var(--c); border-radius:6px; color:var(--mute); cursor:default; }
 #body > .runs-hd { align-items:center; } #body > .runs-hd .rarr { color:var(--mute); font-size:11px; }
 /* Run affiché : fond teinté et gras, le trait gauche garde la couleur du run (avant, le cadre bleu la masquait) */
 #body > .runs-hd .quick.on { border-color:var(--line); border-left-color:var(--c); color:var(--ink); font-weight:600; background:color-mix(in srgb, var(--shell) 12%, var(--card)); }
