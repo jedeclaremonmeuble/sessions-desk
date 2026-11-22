@@ -234,7 +234,13 @@ export class Launcher {
   readonly cards: CardsFeed;
   readonly #runRe: RegExp;
   readonly #busyRe: RegExp;
-  #cache: { at: number; hours: number; value: Obj | null } = { at: 0, hours: 0, value: null };
+  /** Vue gardée 15 s, PAR FENÊTRE (heures) : la page en demande deux en alternance — 24 h pour la liste, 48 h ou 7 jours
+   *  pour l'écran du lanceur — et une seule entrée faisait relire tout le dossier à chaque demande, dans la file qui
+   *  sert chaque action. Quatre fenêtres au plus. */
+  #cache = new Map<number, { at: number; value: Obj }>();
+  /** Identifiant de session d'un run, lu au début de son transcript quand l'état du lanceur ne le donne pas. Il ne
+   *  change pas : lu une fois par run. Pas encore écrit : relu seulement quand le transcript a changé de taille. */
+  #sids = new Map<string, { size: number; sid: string | null }>();
   /** Compte les `invalidate()` : une vue commencée avant ne doit pas remplir le cache après. */
   #gen = 0;
   #titles = new Map<string, string>();
@@ -256,7 +262,7 @@ export class Launcher {
   /** Après un ordre : la vue suivante relit l'état du lanceur au lieu du cache de 15 s. Une vue en cours de lecture
    *  (elle attend la liste des process) a lu l'état d'AVANT l'ordre : elle répond, mais ne remplit plus le cache —
    *  sinon la page gardait « PR à valider » et « Livrer la PR » jusqu'à 15 s après une livraison demandée. */
-  invalidate(): void { this.#gen++; this.#cache = { at: 0, hours: 0, value: null }; }
+  invalidate(): void { this.#gen++; this.#cache.clear(); }
   get alertFile(): string { return this.d.sf(`sessions-dashboard-launch-alerts${this.d.cfg.suffix}.json`); }
 
   /** Get-LaunchTitle : titre de la PR (pr.md / pr-body.md), à défaut 1re phrase de result.md. */
@@ -281,7 +287,8 @@ export class Launcher {
   /** Get-Launcher */
   async view(hours: number): Promise<Obj> {
     if (!isDir(this.runs)) return { present: false };
-    if (this.#cache.value && this.#cache.hours === hours && nowMs() - this.#cache.at < 15000) return this.#cache.value;
+    const hit = this.#cache.get(hours);
+    if (hit && nowMs() - hit.at < 15000) return hit.value;
     const now = nowMs(), gen = this.#gen;
     const st = readJson(join(this.root, 'state.json')) as Obj | undefined;
     const stagesRoot = readJson(join(this.root, 'stages.json')) as Obj | undefined;
@@ -316,14 +323,18 @@ export class Launcher {
         const key = d.full.toLowerCase(); const lv = live.get(key);
         if (at < cut && !lv && d.name !== kept) continue;
         let names: string[] = []; try { names = readdirSync(d.full); } catch { /* disparu */ }
-        const files = names.map((n) => { try { const st2 = statSync(join(d.full, n)); return st2.isFile() ? { name: n, size: st2.size } : null; } catch { return null; } })
+        let trSize = -1;                          // taille du transcript, relevée au passage
+        const files = names.map((n) => { try { const st2 = statSync(join(d.full, n)); if (n === 'transcript.jsonl' && st2.isFile()) trSize = st2.size; return st2.isFile() ? { name: n, size: st2.size } : null; } catch { return null; } })
           .filter((x): x is { name: string; size: number } => !!x && FILE_EXT.includes(extOf(x.name)) && !HIDDEN_FILES.includes(x.name.toLowerCase()) && x.size < 4 * 1024 * 1024)
           .sort((a, b) => rank(a.name) - rank(b.name) || collator.compare(a.name, b.name));
         const info = index.get(key);
         let sid = (info?.sessionId ?? null) as string | null;
-        if (!sid) {
-          const tr = join(d.full, 'transcript.jsonl');
-          if (existsSync(tr)) { try { for (const l of (readHead(tr, 256 * 1024) ?? '').split('\n').slice(0, 3)) { const mm = l.match(/"session_id":"([0-9a-f-]{36})"/i); if (mm) { sid = mm[1]!; break; } } } catch { /* illisible */ } }
+        const known = sid ? undefined : this.#sids.get(key);
+        if (known && (known.sid || known.size === trSize)) sid = known.sid;
+        else if (!sid && trSize >= 0) {
+          try { for (const l of (readHead(join(d.full, 'transcript.jsonl'), 256 * 1024) ?? '').split('\n').slice(0, 3)) { const mm = l.match(/"session_id":"([0-9a-f-]{36})"/i); if (mm) { sid = mm[1]!; break; } } } catch { /* illisible */ }
+          if (this.#sids.size > 5000) this.#sids.clear();
+          this.#sids.set(key, { size: trSize, sid });
         }
         const os = lv ? openByPid.get(lv.pid) : undefined;
         // Contexte et modèle : la session ouverte du run si on la retrouve, sinon son transcript (run terminé surtout).
@@ -394,7 +405,10 @@ export class Launcher {
       cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
       cost: roundHalfEven(runs.reduce((t, r) => t + (Number(r.costUsd ?? 0) || 0), 0), 2),
       triage: st?.triage ?? null, devMode: st?.devMode ?? null, recetteMode: st?.recetteMode ?? null, reworkMode: st?.reworkMode ?? null };
-    if (gen === this.#gen) this.#cache = { at: nowMs(), hours, value: v };
+    if (gen === this.#gen) {
+      this.#cache.delete(hours); this.#cache.set(hours, { at: nowMs(), value: v });
+      if (this.#cache.size > 4) this.#cache.delete(this.#cache.keys().next().value!);
+    }
     return v;
   }
 
