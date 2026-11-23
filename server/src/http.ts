@@ -190,6 +190,7 @@ export class Server {
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
       launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model), close: (pid) => this.actions.close(pid, false),
       copyTags: (from, to) => { for (const t of d.sessionTags(from) ?? []) d.setTag(to, t.axis, t.v, true); },
+      commands: (cwd) => this.actions.commands.list(cwd).map((c) => c.name),
       levels: () => this.cfg.ui.context, newId: () => randomUUID(), notify: (j) => this.#handoffNotify(j),
     });
     this.usageProbe = this.cfg.modules.quota?.probe && this.cfg.primary && !this.cfg.noBackground ? new UsageProbe(this.cfg) : null;

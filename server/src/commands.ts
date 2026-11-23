@@ -12,7 +12,7 @@
 //     ce qui change aussi le réglage par défaut des prochaines sessions (`persist`), ce qui s'exécute tout de
 //     suite même pendant un tour (`immediate` ; le reste attend la fin du tour, en file).
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { T } from './i18n.ts';
 import { isDir, isFile, readJson, stripBom } from './util.ts';
 
@@ -91,7 +91,7 @@ const short = (s: string | undefined): string => { const t = (s ?? '').replace(/
 const ls = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
 const slug = (s: string): string => s.trim().toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '');
 
-/** Skills (`skills/<nom>/SKILL.md`) et commandes (`commands/*.md`, un niveau de sous-dossier) d'un dossier `.claude`
+/** Skills (`skills/<nom>/SKILL.md`, et ceux qu'un plugin déclare) et commandes (`commands/*.md`, un niveau de sous-dossier) d'un dossier `.claude`
  *  ou d'un plugin. `prefix` : nom du plugin (« hookify » ⇒ /hookify:list). */
 export function scanDir(root: string, source: SlashCommand['source'], prefix = ''): SlashCommand[] {
   const out: SlashCommand[] = [];
@@ -100,7 +100,18 @@ export function scanDir(root: string, source: SlashCommand['source'], prefix = '
     const name = '/' + (prefix ? prefix + ':' : '') + n;
     if (NAME.test(name)) out.push({ name, desc: short(h.description), args: short(h['argument-hint']).slice(0, 80), source, dialog: '', risky: false, persist: false, immediate: false, forms: [] });
   };
-  for (const d of ls(join(root, 'skills'))) { const f = join(root, 'skills', d, 'SKILL.md'); if (isFile(f)) { const h = head(f); add(h.name || d, h); } }
+  const skill = (dir: string): boolean => { const f = join(dir, 'SKILL.md'); if (!isFile(f)) return false; const h = head(f); add(h.name || basename(dir), h); return true; };
+  for (const d of ls(join(root, 'skills'))) skill(join(root, 'skills', d));
+  // Un plugin peut ranger ses skills ailleurs et les déclarer (`skills` de `.claude-plugin/plugin.json`) : chaque
+  // chemin est un skill, ou un dossier de skills. Rien n'est lu hors du dossier du plugin.
+  if (source === 'plugin') {
+    const decl = (readJson(join(root, '.claude-plugin', 'plugin.json')) as { skills?: unknown } | null)?.skills;
+    for (const p of (Array.isArray(decl) ? decl : [decl]).filter((x): x is string => typeof x === 'string')) {
+      const dir = resolve(root, p), rel = relative(root, dir);
+      if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
+      if (!skill(dir)) for (const d of ls(dir)) skill(join(dir, d));
+    }
+  }
   const cmds = join(root, 'commands');
   for (const e of ls(cmds)) {
     const p = join(cmds, e);

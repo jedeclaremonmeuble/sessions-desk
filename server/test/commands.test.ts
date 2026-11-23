@@ -69,6 +69,17 @@ describe('liste d\'une session', () => {
     expect(n).not.toContain('/autre:nope');
     expect(names(new Commands(claude, root), join(root, 'ailleurs'))).not.toContain('/recette');   // skill de projet : absent hors du projet
   });
+  test('skills qu’un plugin déclare dans plugin.json : un skill, ou un dossier de skills ; rien hors du plugin', () => {
+    const on = join(root, 'plugins', 'outil');
+    put(join(on, 'skills', 'atelier', 'passation', 'SKILL.md'), '---\nname: passation\ndescription: Passer la main\n---\n');
+    put(join(on, 'lot', 'tri', 'SKILL.md'), ''); put(join(root, 'plugins', 'dehors', 'SKILL.md'), '---\nname: dehors\n---\n');
+    put(join(on, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'outil', skills: ['./skills/atelier/passation', './lot', '../dehors', 7] }));
+    put(join(claude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'outil@place': true } }));
+    put(join(claude, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'outil@place': [{ installPath: on }] } }));
+    const n = names(new Commands(claude, root));
+    expect(n).toEqual(expect.arrayContaining(['/outil:passation', '/outil:tri']));
+    expect(n).not.toContain('/outil:dehors');
+  });
   test('un nom déjà pris n\'est pas repris : l\'intégrée l\'emporte', () => {
     put(join(claude, 'commands', 'mcp.md'), '---\ndescription: la mienne\n---\n');
     const mcp = new Commands(claude, root).list(cwd).filter((c) => c.name === '/mcp');

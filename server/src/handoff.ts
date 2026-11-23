@@ -4,8 +4,9 @@
 // chères). Les outils publiés pour Claude Code font tous la même chose : mesurer le remplissage, faire écrire une note
 // de passation, repartir d'une session vierge qui la relit — mais le redémarrage y reste manuel. Ici le serveur le fait :
 //
-//   1. « writing »  : la session (au repos, invite vide) reçoit la consigne d'écrire sa note dans
-//                     state/handoffs/<sessionId>-<ms>.md — hors de tout dépôt ;
+//   1. « writing »  : la session (au repos, invite vide) reçoit la commande du skill « handoff » (handoffSkill), avec
+//                     en argument le fichier où écrire sa note : state/handoffs/<sessionId>-<ms>.md — hors de tout
+//                     dépôt. Ce que la note contient est l'affaire du skill : aucune consigne maison à tenir ici ;
 //   2.                la note est là (200 octets au moins) et la session est revenue au repos APRÈS l'envoi ⇒ un onglet
 //                     neuf s'ouvre dans le même dossier, identifiant choisi d'avance, premier message « lis la note et
 //                     reprends », nommé du titre de la session d'origine (`--name`), sur son modèle (`--model`) ;
@@ -62,11 +63,23 @@ export const WRITE_MS = 20 * 60_000, START_MS = 120_000, AUTO_IDLE_MS = 30_000, 
 /** En dessous, le fichier n'est pas une note de passation (vide, en cours d'écriture). */
 export const MIN_NOTE_BYTES = 200;
 
-/** Consigne envoyée à la session qui passe la main : UNE ligne (l'envoi tape une ligne), le chemin en entier. */
-export function handoffPrompt(file: string, tokens: number | null): string {
+/** Le skill qui écrit la note : « handoff » du plugin mattpocock-skills (github.com/mattpocock/skills, licence MIT),
+ *  maintenu ailleurs et mis à jour avec le plugin. */
+export const HANDOFF_INSTALL = 'claude plugin install mattpocock-skills@claude-plugins-official';
+/** La commande à taper, parmi celles de la session (commands.ts) : « /handoff » (skill de l'utilisateur ou du projet),
+ *  sinon celle d'un plugin (« /mattpocock-skills:handoff »). null : le skill n'est pas installé. Pure. */
+export function handoffSkill(names: readonly string[]): string | null {
+  return names.find((n) => n === '/handoff') ?? names.find((n) => /^\/[^:]+:handoff$/.test(n)) ?? null;
+}
+export const noSkill = (): string => T(`skill « handoff » absent de cette session — à installer : ${HANDOFF_INSTALL}`, `"handoff" skill missing from this session — install it: ${HANDOFF_INSTALL}`);
+
+/** Ligne envoyée à la session qui passe la main : la commande du skill et son argument — ce que fera la session
+ *  suivante, et le fichier où écrire (seul, le skill choisit un nom dans le dossier temporaire : le serveur ne
+ *  saurait pas quelle note attendre). UNE ligne (l'envoi tape une ligne), le chemin en entier. */
+export function handoffPrompt(cmd: string, file: string, tokens: number | null): string {
   const k = tokens ? Math.round(tokens / 1000) + 'k' : '?';
-  return T(`Passation de session : ton contexte atteint ${k} tokens, une session neuve va reprendre ce travail. Écris maintenant, avec l'outil Write, une note de passation en Markdown dans le fichier ${file} — elle sera sa seule mémoire : 1) l'objectif et la demande d'origine ; 2) ce qui est fait, ce qui est en cours, ce qui reste ; 3) les décisions prises et pourquoi, les consignes et validations de l'utilisateur ; 4) dossier, worktree, branche, PR, tickets, fichiers clés ; 5) commandes utiles et pièges rencontrés ; 6) la prochaine étape exacte, et si tu attendais une réponse de l'utilisateur, laquelle. Ne fais rien d'autre (ni commit, ni envoi, ni modification de code) et réponds seulement « passation écrite ».`,
-    `Session handoff: your context has reached ${k} tokens, a fresh session will take over this work. Now write, with the Write tool, a Markdown handoff note to the file ${file} — it will be its only memory: 1) the goal and the original request; 2) what is done, in progress, left; 3) decisions made and why, the user's instructions and approvals; 4) folder, worktree, branch, PR, tickets, key files; 5) useful commands and pitfalls met; 6) the exact next step, and if you were waiting for an answer from the user, which one. Do nothing else (no commit, no message sent, no code change) and only answer "handoff written".`);
+  return cmd + ' ' + T(`Une session neuve reprend ce même travail là où il en est (contexte à ${k} tokens). Enregistre le document dans le fichier ${file}, à la place du dossier temporaire, et ne fais rien d'autre (ni commit, ni envoi, ni modification de code).`,
+    `A fresh session takes over this same work where it stands (context at ${k} tokens). Save the document to the file ${file}, instead of the temporary directory, and do nothing else (no commit, no message sent, no code change).`);
 }
 /** Premier message de la session neuve. */
 export function resumePrompt(file: string, from: string): string {
@@ -149,6 +162,8 @@ export interface HandoffDeps {
   /** `name` : nom de la session neuve (`--name`), null pour laisser Claude Code la titrer ; `model` : son modèle
    *  (`--model`), null pour celui par défaut. */
   launch(cwd: string, prompt: string, sid: string, name: string | null, model: string | null): Promise<string | null>;
+  /** Les commandes « / » d'une session lancée dans `cwd` (Commands.list) : le skill de passation y est cherché. */
+  commands(cwd: string): string[];
   /** /exit, jamais forcé (Actions.close). */
   close(pid: number): Promise<Record<string, unknown>>;
   copyTags(from: string, to: string): void;
@@ -192,7 +207,8 @@ export class Handoffs {
     const dir = this.deps.sf('handoffs'); try { mkdirSync(dir, { recursive: true }); } catch { /* l'écriture le dira */ }
     const file = join(dir, `${sess.sessionId}-${at}.md`);
     const tokens = Number(sess.tokens) || null;
-    const err = await this.deps.send(Number(sess.pid), handoffPrompt(file, tokens));
+    const cmd = handoffSkill(this.deps.commands(psString(sess.cwd)));
+    const err = cmd ? await this.deps.send(Number(sess.pid), handoffPrompt(cmd, file, tokens)) : noSkill();
     const j: Job = { from: sess.sessionId, to: this.deps.newId(), fromPid: Number(sess.pid), title: sess.title, cwd: psString(sess.cwd), file, tokens, model: freshModel(psString(sess.model), tokens), auto, stage: 'writing', at, stageAt: at, note: null };
     if (err) { if (auto) { this.jobs.push(j); this.#set(j, 'failed', err); } return err; }   // ratée en auto : notée, jamais retentée seule
     this.jobs.push(j); this.#save();
