@@ -39,7 +39,8 @@ Every file starts with a comment that states its role; read it before changing t
 | Standalone programs | `tagger.ts`, `teams-watcher.ts` | Also run as scheduled tasks (`node server/src/tagger.ts`), outside the server process |
 | Shared | `util.ts`, `i18n.ts`, `stall.ts` | Helpers, server-side French/English, performance trace |
 
-`server/scripts/`: `demo.ts` (demo profile), `check-config.ts`, `guard.mjs` (CI guard), `focus-session.ps1`,
+`server/scripts/`: `demo.ts` (demo profile), `check-config.ts`, `build-driver.ts` (`npm run build:driver`: installs the
+.NET SDK the driver targets with winget when it is missing, then builds), `guard.mjs` (CI guard), `focus-session.ps1`,
 `restart-idle-sessions.ps1`. `server/watchdog/`: install, deploy and auto-update scripts (PowerShell), with their own
 tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
 

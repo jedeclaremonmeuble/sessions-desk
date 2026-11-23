@@ -45,7 +45,8 @@ reply tracking, ticket references, an account usage banner, and the passes of yo
 - Windows 11 with [Windows Terminal](https://aka.ms/terminal). Sessions must run in Windows Terminal tabs.
 - Claude Code, installed and signed in.
 - [Node.js](https://nodejs.org/) 22.18 or later (the server runs TypeScript sources directly).
-- [.NET 10 SDK](https://dotnet.microsoft.com/download), to build the small Windows driver once.
+- The [.NET 10 SDK](https://dotnet.microsoft.com/download), to build the small Windows driver once. You do not need to
+  install it yourself: `npm run build:driver` installs it with `winget` when it is missing.
 - Optional: `git` and the GitHub CLI `gh` (branch and pull-request state), Tailscale (phone access).
 
 macOS and Linux are not supported: reading a session's screen and typing into it rely on the Windows console API
@@ -53,13 +54,27 @@ and on Windows Terminal.
 
 ## Install
 
+On a fresh machine, install Node.js and Git first, then open a new terminal so that they are on the `PATH`:
+
+```powershell
+winget install --id OpenJS.NodeJS.LTS -e
+winget install --id Git.Git -e
+```
+
+Then:
+
 ```powershell
 git clone <this repository>
 cd sessions-desk/server
 npm ci
-npm run build:driver          # builds the Windows driver into .build/driver
+npm run build:driver          # installs the .NET 10 SDK if missing, then builds the driver into .build/driver
 node src/main.ts --port 8765  # then open http://localhost:8765/
 ```
+
+`npm run build:driver` reads the .NET version the driver targets from its project file. When no SDK of that version
+is installed (an older one is not enough: the build would fail with `NETSDK1045`), it installs it with `winget`
+(Windows may ask for administrator approval), then builds. The new SDK sits next to the older ones. With
+`npm run build:driver -- --no-install` it installs nothing and stops with what to do instead.
 
 The server listens on the loopback interface only. Without `--port 8765` it starts on 8767 in read-only mode,
 which is handy for a first look: it lists and reads sessions but refuses every action.
