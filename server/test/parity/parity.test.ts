@@ -117,7 +117,7 @@ describe.runIf(KINDS.includes('ps') && KINDS.includes('node'))('PS = Node (même
     ['GET', '/api/launcher/file?path=..%5Cstate.json', null], ['GET', '/api/launcher/file?path=C%3A%5CWindows%5Cwin.ini', null],
     ['GET', '/api/state', null, {}, '127.0.0.1'], ['GET', '/api/state', null, {}, 'autre.example.ts.net'],
     ['GET', '/api/launcher?hours=abc', null], ['GET', '/api/test-busy?ms=10', null], ['GET', '/api/test-busy?ms=x', null],
-    ['POST', '/api/focus?pid=1', 'self'], ['POST', '/api/send', 'self'], ['POST', '/api/keys?pid=abc', 'self'], ['POST', '/api/close', 'self'],
+    ['POST', '/api/focus?pid=1', 'self'], ['POST', '/api/send', 'self'], ['POST', '/api/keys?pid=abc', 'self'], ['POST', '/api/interrupt?pid=abc', 'self'], ['POST', '/api/interrupt?pid=1', 'self', remoteH], ['POST', '/api/close', 'self'],
     ['POST', '/api/hide', 'self'], ['POST', '/api/reopen-many', 'self'], ['POST', '/api/new', 'self'], ['POST', '/api/git-refresh?pid=1', 'self'],
     ['POST', '/api/launcher/order', 'self'], ['POST', '/api/launcher/order', null], ['POST', '/api/launcher/order', 'http://evil.example'], ['GET', '/api/launcher/order', 'self'],
     ['POST', '/api/launcher/order', 'self', remoteH],
@@ -412,10 +412,27 @@ describe.each(KINDS)('serveur %s', (kind) => {
     });
   });
 
+  describe('interrompre (Échap)', () => {
+    test('tour en cours à l\'écran : une seule Échap, journalisée', async () => {
+      const f = fx.consoles.F!; const before = f.keys().length;
+      expect((await post(s, `/api/interrupt?pid=${fx.pids.F}`)).json().error).toBeNull();
+      await sleep(300); expect(f.keys().slice(before).map((x) => x.vk)).toEqual([0x1b]);
+      expect(sentLog().at(-1)).toMatchObject({ pid: fx.pids.F, keys: ['#Esc'], interrupt: true, code: 0 });
+    });
+    test('rien n\'est tapé sans le tour à l\'écran : busy périmé, inactive, dialogue ouvert, session inconnue', async () => {
+      const keys = () => [fx.consoles.A!, fx.consoles.D!, fx.consoles.E!].map((c) => c.keys().length), before = keys();
+      expect((await post(s, `/api/interrupt?pid=${fx.pids.E}`)).json().error).toBe('la session ne travaille pas : rien à interrompre');
+      expect((await post(s, `/api/interrupt?pid=${fx.pids.A}`)).json().error).toBe('la session ne travaille pas : rien à interrompre');
+      expect((await post(s, `/api/interrupt?pid=${fx.pids.D}`)).json().error).toBe('la session attend une réponse : réponds au dialogue ou ferme-le par Échap');
+      expect((await post(s, '/api/interrupt?pid=1')).code).toBe(400);
+      await sleep(200); expect(keys()).toEqual(before);
+    });
+  });
+
   describe('automates, fermeture, relance', () => {
     test('automate (claude -p) : onglet, réponse, touches, fermeture, relance ⇒ 409, rien de tapé', async () => {
       const g = fx.consoles.G!;
-      for (const p of ['focus', 'send', 'keys', 'close', 'relaunch']) {
+      for (const p of ['focus', 'send', 'keys', 'interrupt', 'close', 'relaunch']) {
         const r = await post(s, `/api/${p}?pid=${fx.pids.G}`, { text: 'x', keys: [{ t: 'x' }] });
         expect(r.code, p).toBe(409); expect(r.json().error).toMatch(/^automate/);
       }

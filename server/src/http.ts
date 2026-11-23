@@ -64,8 +64,8 @@ const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/ap
 const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
-const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal']);
-const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/model', '/api/close', '/api/relaunch', '/api/handoff']);
+const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal']);
+const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link']);
@@ -670,6 +670,7 @@ export class Server {
           if (knownPid) { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify({ error: await this.actions.keys(target, pget(j, 'keys'), psString(pget(j, 'expect'))) }); }
           else { status = 400; body = '{}'; }
           break;
+        case '/api/interrupt': if (knownPid) body = JSON.stringify({ error: await this.actions.interrupt(target) }); else { status = 400; body = '{}'; } break;   // Échap : arrête le tour en cours
         case '/api/close': if (knownPid) body = JSON.stringify(await this.actions.close(target, q.get('force') === '1')); else { status = 400; body = '{}'; } break;
         case '/api/relaunch': if (knownPid) body = JSON.stringify({ error: await this.actions.relaunch(target) }); else { status = 400; body = '{}'; } break;
         case '/api/handoff':                              // passation de contexte à une session neuve (handoff.ts)

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { run } from './gitpr.ts';
 import { draftHolds, promptDraft } from './prompt.ts';
 import { isRelance } from './quiet.ts';
-import { checkTag, type Dashboard, type Session } from './state.ts';
+import { checkTag, Dashboard, type Session } from './state.ts';
 import type { Scheduled } from './scheduled.ts';
 import { addContent, GUID, ieq, isDir, netTrim, nowMs, psArray, psIntZero, psString, sleep } from './util.ts';
 import { T } from './i18n.ts';
@@ -174,6 +174,24 @@ export class Actions {
     addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, keys: items.map((x) => x.replaceAll('\u0001', '#')), expect }));
     if (code === 0) { this.d.setSeen([sess.sessionId]); return null; }
     return code === 3 ? T('touche inconnue', 'unknown key') : T('console de la session inaccessible', 'session console unreachable');
+  }
+
+  /** INTERROMPRE LE TOUR EN COURS : la touche Échap, comme dans le terminal. Seulement quand l'écran montre la ligne
+   *  d'activité de Claude Code (« esc to interrupt » en pied, Dashboard.screenIdle) : un statut busy périmé, une session
+   *  inactive ou un dialogue ouvert (où Échap annulerait autre chose) sont refusés. Une seule Échap : la seconde, une
+   *  fois le tour arrêté, viderait l'invite. */
+  async interrupt(pid: number): Promise<string | null> {
+    const sess = await this.session(pid);
+    if (!sess) return T('session introuvable', 'session not found');
+    if (ieq(sess.status, 'waiting')) return T('la session attend une réponse : réponds au dialogue ou ferme-le par Échap', 'the session is waiting for an answer: answer the dialog or close it with Esc');
+    let scr: unknown = null;
+    try { scr = await this.d.driver.call('read', { pid }); } catch { /* idem */ }
+    if (typeof scr !== 'string') return T('console de la session inaccessible', 'session console unreachable');
+    if (Dashboard.screenIdle(scr)) return T('la session ne travaille pas : rien à interrompre', 'the session is not working: nothing to interrupt');
+    let code = 2;
+    try { code = await this.d.driver.call('sendKeys', { pid, items: ['Esc'] }); } catch { /* idem */ }
+    addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, keys: ['#Esc'], interrupt: true }));
+    return code === 0 ? null : T('console de la session inaccessible', 'session console unreachable');
   }
 
   /** Délais du changement de modèle : attente du menu, pause après une touche (tests : 0). */

@@ -27,6 +27,14 @@ describe('actionsFor : session ouverte', () => {
     expect(r.disabled).toBe(true);
     expect(r.why).toBe('possible seulement quand la session est inactive');
   });
+  test('au travail : « Interrompre » en vue, jamais principal ; absent au repos ; lecture seule : grisé', () => {
+    const l = actionsFor(open('busy'));
+    expect(ids(l).slice(0, 2)).toEqual(['focus', 'interrupt']);
+    expect(get(l, 'interrupt')).toMatchObject({ label: '⏹ Interrompre', primary: false, disabled: false });
+    expect(ids(actionsFor(open('idle')))).not.toContain('interrupt');
+    expect(ids(actionsFor(open('waiting')))).not.toContain('interrupt');
+    expect(get(actionsFor(open('busy'), { remote: true, canWrite: false }), 'interrupt')).toMatchObject({ disabled: true, why: 'lecture seule à distance' });
+  });
   test('onglet introuvable et session inactive : la relance devient LA principale (une seule)', () => {
     const l = actionsFor(open('idle'), { noTab: true });
     expect(main(l)).toEqual(['relaunch']);

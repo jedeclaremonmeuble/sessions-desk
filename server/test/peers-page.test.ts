@@ -80,7 +80,7 @@ describe('gestes', () => {
     expect(js).toMatch(/\nconst idleList = \(\) => allItems\(\)\.filter\(it => it\.kind === 'open' &&/);
     expect(js).toMatch(/\nconst closable = it => \{\n  const g = it\.git; if \(it\.kind !== 'open' \|\|/);
     expect(js).toMatch(/\nfunction restartPlan\(items\) \{[\s\S]{0,120}?if \(it\.kind !== 'open' \|\|/);
-    for (const f of ['openTab', 'relaunch', 'closeSession']) expect(js, f).toMatch(new RegExp(`\\nasync function ${f}\\(it\\) \\{\\n  if \\(!it \\|\\| it\\.kind !== 'open'\\) return;`));
+    for (const f of ['openTab', 'interrupt', 'relaunch', 'closeSession']) expect(js, f).toMatch(new RegExp(`\\nasync function ${f}\\(it\\) \\{\\n  if \\(!it \\|\\| it\\.kind !== 'open'\\) return;`));
     expect(js).toMatch(/if \(!it \|\| it\.kind !== 'open' \|\| sending\) return;\n  if \(link\.down\)[^\n]*\n  sending = true; say\(T\('« ' \+ label\(it\) \+ ' » : passage sur /);   // modèle de la session
   });
   test('aucun appel par pid ne part hors du relais pour une session lisible d’ailleurs', () => {
