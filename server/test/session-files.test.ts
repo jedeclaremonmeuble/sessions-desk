@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { fileHeaders, fileNameOk, MAX_FILE, parseHints, readSessionFile, resolveFile, scratchpads, secretPath } from '../src/files.ts';
+import { fileHeaders, fileNameOk, MAX_FILE, parseHints, readSessionFile, resolveFile, revealArgs, revealFile, scratchpads, secretPath } from '../src/files.ts';
 import { PAGE_DIR } from './helpers.ts';
 
 const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
@@ -103,5 +103,19 @@ describe('serveur : lecture et en-têtes', () => {
     expect(fileHeaders('text/plain; charset=utf-8', 'a b.js', false)).toMatchObject({ 'Content-Security-Policy': 'sandbox', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': "inline; filename*=UTF-8''a%20b.js" });
     expect(fileHeaders('text/plain; charset=utf-8', 'a.js', true)['Content-Disposition']).toMatch(/^attachment;/);
     expect(fileHeaders('application/octet-stream', 'a.bin', false)['Content-Disposition']).toMatch(/^attachment;/);
+  });
+});
+
+describe('serveur : ouvrir dans l\'explorateur', () => {
+  test('fichier sélectionné, chemin entre guillemets dans l\'argument (passé tel quel)', () => {
+    expect(revealArgs('C:\\a b\\x.txt')).toEqual(['/select,"C:\\a b\\x.txt"']);
+  });
+  test('lancé sans attendre ; refusé hors Windows ou avec un guillemet ; un échec de lancement est un message', () => {
+    const calls: [string, string[]][] = [];
+    expect(revealFile('C:\\a\\x.txt', (c, a) => { calls.push([c, a]); }, 'win32')).toBeNull();
+    expect(calls).toEqual([['explorer.exe', ['/select,"C:\\a\\x.txt"']]]);
+    expect(revealFile('/tmp/x.txt', () => { throw new Error('jamais'); }, 'linux')).toMatch(/Windows/);
+    expect(revealFile('C:\\a"b.txt', () => { throw new Error('jamais'); }, 'win32')).toMatch(/invalide/);
+    expect(revealFile('C:\\a\\x.txt', () => { throw new Error('ENOENT'); }, 'win32')).toMatch(/ENOENT/);
   });
 });

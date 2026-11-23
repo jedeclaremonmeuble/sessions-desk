@@ -125,6 +125,8 @@ describe.runIf(KINDS.includes('ps') && KINDS.includes('node'))('PS = Node (même
     ['GET', '/api/launcher/delivery-diff?hd=abc', null], ['GET', '/api/launcher/delivery-diff?hd=0', null, remoteH], ['POST', '/api/launcher/delivery-diff?hd=1', 'self'],
     ['GET', '/api/files?id=abc&names=a.js', null], ['GET', '/api/files?id=abc', null, remoteH], ['GET', '/api/files?id=abc', null, ownerH], ['POST', '/api/files?id=abc', 'self'],
     ['GET', '/api/file?id=abc&name=a.js', null], ['GET', '/api/file?id=abc&name=a.js', null, remoteH], ['GET', '/api/file?id=00000000-0000-4000-8000-000000000000&name=C%3A%5CWindows%5Cwin.ini', null],
+    ['GET', '/api/reveal?id=abc&name=a.js', null], ['POST', '/api/reveal?id=abc&name=a.js', null], ['POST', '/api/reveal?id=abc&name=a.js', 'self'],
+    ['POST', '/api/reveal?id=00000000-0000-4000-8000-000000000000&name=C%3A%5CWindows%5Cwin.ini', 'self'], ['POST', '/api/reveal?id=abc&name=a.js', TS_ORIGIN, ownerH],
   ];
   test('matrice d\'accès : mêmes codes et mêmes corps', async () => {
     const diffs: string[] = [];
@@ -307,6 +309,9 @@ describe.each(KINDS)('serveur %s', (kind) => {
     });
     test('conversation : identifiant invalide ⇒ 400, inconnu ⇒ 404 ; rendu filtré', async () => {
       expect((await call(s, '/api/transcript?id=..%5C..%5Csettings')).code).toBe(400);
+      // Explorateur sur un fichier cité : jamais hors des dossiers de la session (aucun explorateur lancé ici).
+      for (const n of ['absent.js', 'C%3A%5CWindows%5Cwin.ini', '..%5C..%5Cx.txt'])
+        expect((await call(s, `/api/reveal?id=${fx.ids.A}&name=${n}`, { method: 'POST', origin: s.base, body: '' })).code, n).toBe(404);
       expect((await call(s, '/api/transcript?id=00000000-0000-4000-8000-000000000000')).code).toBe(404);
       const j = (await call(s, `/api/transcript?id=${fx.ids.A}`)).json();
       expect(j.items.map((i: any) => i.r)).toEqual(['user', 'assistant', 'tool', 'assistant', 'assistant', 'assistant', 'assistant']);
@@ -589,6 +594,7 @@ describe.each(KINDS)('serveur %s', (kind) => {
       expect((await remote('POST', '/api/hook', null)).code).toBe(403);
       expect((await remote('GET', '/api/stop', null)).code).toBe(403);
       expect((await remote('POST', '/api/stop', TS_ORIGIN)).code).toBe(403);
+      expect((await remote('POST', `/api/reveal?id=${fx.ids.A}&name=a.js`, TS_ORIGIN)).code).toBe(403);   // l'explorateur : sur le poste seulement
       expect((await call(s, '/api/ping')).code).toBe(200);
     });
     test('autre membre du tailnet, ou sans identité : rien, ni lecture ni écriture', async () => {
