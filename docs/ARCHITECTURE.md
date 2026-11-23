@@ -34,7 +34,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Background loop | `watch.ts` | Every 2 s, page open or not: notifications, "seen" from the foreground tab, git and PR refresh, module alerts |
 | Actions | `actions.ts`, `commands.ts`, `prompt.ts`, `queued.ts`, `parked.ts`, `drafts.ts` | Send, keys, focus, close, relaunch, new session; the `/` menu and its guard; what sits in a session's prompt |
 | Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note (the `handoff` skill, found in the session's command list from `commands.ts`; refused when it is not installed), a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
-| Reading | `transcript.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, full-text index, image preview, files a message names (open or download, from the session's folder and scratchpads only), attachments, "nothing new" turns, the "waits for the user?" judge |
+| Reading | `transcript.ts`, `indicators.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, a session's indicators (time worked, subagents), full-text index, image preview, files a message names (open or download, from the session's folder and scratchpads only), attachments, "nothing new" turns, the "waits for the user?" judge |
 | Git | `gitpr.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
@@ -71,6 +71,11 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    sentence is an offer ("Je peux … si tu veux") waits for the user whatever the model says (`endsWithOffer`, and
    `offers()` in the page, same rule).
 7. **Dialogs and menus** — read from the screen by the driver (`read`, `suggestion`) and parsed in the page.
+8. **Indicators** (`indicators.ts`, `/api/indicators?id=`) — not in the state: the page asks for them for the session
+   open in the detail (every 5 s while it works, 30 s otherwise). Time worked is the sum of the `turn_duration` lines
+   of the transcript (one per finished turn), counted from the byte already read. Subagents are the files
+   `<transcript without .jsonl>/subagents/agent-<id>.jsonl` and their `.meta.json` (type, description, finished), read
+   again only when they change.
 
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.
@@ -125,7 +130,7 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
 ## The HTTP server (`http.ts`)
 
 - **Two paths.** The *front* answers at once from snapshots: the page files, `/api/ping`, `/api/state` and
-  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/transcript`, `/api/image`, `/api/upload`,
+  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/transcript`, `/api/indicators`, `/api/image`, `/api/upload`,
   `/api/hook`. **Everything else goes through a queue handled one request at a time**, between two state computations,
   never during one. A slow handler there delays every action: keep it short or detach it.
 - **Route sets at the top of the file** decide access. When you add a route, decide for each set:

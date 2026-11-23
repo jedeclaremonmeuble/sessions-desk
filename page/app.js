@@ -646,6 +646,76 @@ function valsBlock(key, items, head) {
 }
 const validationsOf = it => (data && data.teams && data.teams.validations && it.sessionId && data.teams.validations[it.sessionId]) || null;
 
+// ── Indicateurs d'une session : temps de travail et sous-agents (/api/indicators, serveur : indicators.ts) ──
+// Ce que le terminal de Claude Code est seul à montrer (« Worked for 5m 12s », « Done (8 tool uses · 91k tokens · 1m 4s) »).
+// Lu à l'ouverture du détail, puis toutes les 5 s au travail, 30 s sinon, et à chaque changement de statut.
+// Durée d'un travail : « 34 s », « 5 min 12 », « 1 h 04 ». Pure (testée : server/test/indicators.test.ts).
+function indicDur(ms) {
+  const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  if (s < 60) return s + ' s';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + ' min' + (s % 60 ? ' ' + String(s % 60).padStart(2, '0') : '');
+  return Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0');
+}
+// État d'un sous-agent : 'done' (fin notée par Claude Code), 'running' (session ouverte et activité depuis moins de
+// 30 min), sinon 'stopped' (interrompu avec sa session, ou fin jamais notée). Pure (testée).
+function agentState(a, now, live) {
+  if (a.finished) return 'done';
+  return live && a.lastAt && now - a.lastAt < 30 * 60000 ? 'running' : 'stopped';
+}
+// La ligne d'un sous-agent. Pure (testée).
+function agentLine(a, now, live) {
+  const st = agentState(a, now, live), ms = a.startedAt && a.lastAt ? (st === 'running' ? Math.max(now, a.lastAt) : a.lastAt) - a.startedAt : null;
+  const tok = a.tokens ? (a.tokens >= 1000 ? Math.round(a.tokens / 1000) + 'k' : a.tokens) + ' tokens' : null;
+  return [(st === 'running' ? '⏳ ' : st === 'done' ? '✓ ' : '◌ ') + (a.type || T('sous-agent', 'subagent')),
+    st === 'running' ? T('en cours', 'running') : st === 'stopped' ? T('fin non notée', 'no end recorded') : null,
+    ms != null ? indicDur(ms) : null,
+    a.tools ? a.tools + (a.tools > 1 ? T(' outils', ' tool uses') : T(' outil', ' tool use')) : null, tok,
+    a.model ? String(a.model).replace(/^claude-/, '') : null, a.background ? T('arrière-plan', 'background') : null].filter(Boolean).join(' · ');
+}
+// Le résumé, toujours visible. Pure (testée).
+function indicSummary(ind, now, live) {
+  const ag = Array.isArray(ind.agents) ? ind.agents : [], n = ag.length + (ind.agentsHidden || 0), run = ag.filter(a => agentState(a, now, live) === 'running').length;
+  const parts = [];
+  if (ind.turns) parts.push('⏱ ' + indicDur(ind.workedMs) + T(' de travail', ' worked') + ' · ' + ind.turns + (ind.turns > 1 ? T(' tours', ' turns') : T(' tour', ' turn'))
+    + (ind.turns > 1 ? T(' (le plus long ' + indicDur(ind.longestMs) + ')', ' (longest ' + indicDur(ind.longestMs) + ')') : ''));
+  if (n) parts.push('🤖 ' + n + (n > 1 ? T(' sous-agents', ' subagents') : T(' sous-agent', ' subagent')) + (run ? T(', ' + run + ' en cours', ', ' + run + ' running') : ''));
+  return parts.join(' · ');
+}
+let indic = { key: null, at: 0, since: null, data: null, busy: false };
+function indicLoad(it) {
+  if (!it.sessionId) return;
+  const key = (it.machine || '') + '|' + it.sessionId, now = Date.now();
+  if (indic.key !== key) indic = { key, at: 0, since: null, data: null, busy: false };
+  if (indic.busy || (indic.since === it.since && now - indic.at < (it.state === 'busy' ? 5000 : 30000))) return;
+  const mine = indic; mine.busy = true; mine.since = it.since;
+  fetch(sx(it, '/api/indicators?id=' + encodeURIComponent(it.sessionId)), { cache:'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+    mine.at = Date.now(); mine.busy = false;
+    if (d && !d.error) { mine.data = d; if (indic === mine) indicDraw(it); }
+  }).catch(() => { mine.at = Date.now(); mine.busy = false; });
+}
+// Remplit le bloc #indic de l'en-tête (créé par renderDetail) ; caché tant qu'il n'y a ni tour terminé ni sous-agent.
+function indicDraw(it) {
+  const box = $('indic'); if (!box) return;
+  const ind = indic.key === (it.machine || '') + '|' + it.sessionId ? indic.data : null, now = (data && data.now) || Date.now(), live = it.kind !== 'closed';
+  const sum = ind ? indicSummary(ind, now, live) : '';
+  box.hidden = !sum; box.replaceChildren(); if (!sum) return;
+  const sm = el('summary', 'vh', sum);
+  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size.');
+  box.classList.toggle('none', !ind.agents.length);
+  box.open = !!ind.agents.length && localStorage.getItem('cc.indic') === '1';
+  box.ontoggle = () => { if (ind.agents.length) localStorage.setItem('cc.indic', box.open ? '1' : '0'); };
+  box.append(sm);
+  if (ind.agentsHidden) box.append(el('div', 'tx', T(ind.agentsHidden + ' plus anciens non listés', ind.agentsHidden + ' older ones not listed')));
+  for (const a of ind.agents) {
+    const st = agentState(a, now, live), l = el('div', 'tw ag ' + st, agentLine(a, now, live));
+    if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
+    if (a.startedAt) l.title = T('Lancé le ', 'Started ') + new Date(a.startedAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+    if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
+    box.append(l);
+  }
+}
+
 // Réponses Teams attendues (teams-watcher.ts) : une ligne par
 // attente. Pure et autonome (testée : server/test/page-pure.test.ts).
 function teamsWaitLine(w, now, remindersOn) {
@@ -4876,6 +4946,7 @@ function renderDetail(force) {
     head.append(box);
   }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
+  if (it.sessionId) { const ib = el('details', 'twaits indic'); ib.id = 'indic'; ib.hidden = true; head.append(ib); indicDraw(it); indicLoad(it); }
   if (it.kind === 'open') head.append(gitBlock(it));
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
