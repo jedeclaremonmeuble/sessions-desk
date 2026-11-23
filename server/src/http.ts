@@ -581,7 +581,7 @@ export class Server {
           if (knownPid) body = JSON.stringify({ code: await this.actions.focus(target) }); else { status = 400; body = '{}'; }
           break;
         case '/api/send':
-          if (knownPid) { const j = await payload(); body = JSON.stringify(await this.actions.sendFromPage(target, psString(pget(j, 'text')), psTruthy(pget(j, 'suggestion')), psTruthy(pget(j, 'force')))); }
+          if (knownPid) { const j = await payload(); body = JSON.stringify(await this.actions.sendFromPage(target, psString(pget(j, 'text')), psTruthy(pget(j, 'suggestion')), psTruthy(pget(j, 'force')), psTruthy(pget(j, 'guessed')))); }
           else { status = 400; body = '{}'; }
           break;
         case '/api/model':                                // modèle pour CETTE session seulement (menu /model, touche « s »)

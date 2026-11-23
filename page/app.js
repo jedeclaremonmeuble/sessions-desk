@@ -291,6 +291,16 @@ function quotaSection() {
 // fin du tour, asks-judge.ts). L'heuristique se trompe rarement quand elle dit oui ; le modèle rattrape les formes qu'elle
 // ne connaît pas (« when you give the go », « je peux regarder… », un essai à faire).
 const asksOf = it => asks(it.reply) || !!(it.askVerdict && it.askVerdict.v);
+// PROPOSITION MONTRÉE pour une session : celle de Claude Code si l'écran en porte une (`screen`), sinon la PROPOSITION DE
+// REPLI du petit modèle (askVerdict.reply : la réponse la plus probable, seulement quand la session t'attend). Claude
+// Code n'en génère pas quand son terminal n'a pas le focus à la fin du tour — le cas courant quand on travaille d'ici.
+// `guessed` change la marque (💭 au lieu de 💡) et l'envoi : texte tapé, rien à revérifier à l'écran. Pure.
+function suggestionOf(it, screen) {
+  if (screen) return { text: screen, guessed: false };
+  const v = it && it.askVerdict;
+  return v && v.v && v.reply ? { text: v.reply, guessed: true } : null;
+}
+const GUESS_TIP = () => T('Réponse probable, devinée par le petit modèle à partir de la fin du message : Claude Code n’a rien proposé (terminal sans focus à la fin du tour, quota, cache froid…)', 'Likely reply, guessed by the small model from the end of the message: Claude Code suggested nothing (terminal unfocused at the end of the turn, quota, cold cache…)');
 const stateOf = it => it.kind === 'closed' ? 'closed' : it.kind === 'pass' ? 'auto:' + it.auto.id : it.kind === 'run' && it.cards && it.cards.length && !it.run.running ? 'ask' : it.kind === 'run' || it.headless ? 'auto' : it.status === 'idle' ? (it.done ? (asksOf(it) ? 'ask' : 'done') : 'idle')
   : it.status === 'shell' ? (asksOf(it) ? 'ask' : 'shell') : (LABEL[it.status] ? it.status : 'idle');
 function prTags(it) {
@@ -2773,7 +2783,15 @@ function renderList() {
         bx.ondblclick = e => e.stopPropagation();
         line.append(bx); r.append(line);
       }
-      const sg =canWrite && isLive(it) && (it.status === 'idle' || it.status === 'shell') && it.suggestion;
+      const sp = canWrite && isLive(it) && (it.status === 'idle' || it.status === 'shell') ? suggestionOf(it, it.suggestion) : null;
+      if (sp && sp.guessed) {                            // proposition de repli : ▶ l'envoie comme un texte tapé
+        const line = el('span', 'sug guess'), go = el('button', 'sgo', '▶');
+        go.title = T('Envoyer cette réponse', 'Send this reply');
+        go.onclick = e => { e.stopPropagation(); launchSuggestion(it, sp.text, true); };
+        go.ondblclick = e => e.stopPropagation();
+        line.append(go, el('span', 'stx', '💭 ' + sp.text)); line.title = GUESS_TIP() + '\n' + sp.text; r.append(line);
+      }
+      const sg = sp && !sp.guessed && sp.text;
       if (sg) {                                          // proposition de Claude Code : ▶ la lance sans ouvrir la session
         const line = el('span', 'sug'), cut = sg.endsWith('…');
         const go = el('button', 'sgo', '▶');
@@ -2815,10 +2833,11 @@ function refreshHoverCard() {
   const reply = it && it.reply ? String(it.reply).trim() : '';
   if (!row || !reply || !CAN_HOVER.matches || NARROW.matches || hoverKey === selected) { const c = $('hovercard'); if (c) c.hidden = true; return; }
   const c = hoverCardEl(); c.className = it.look || it.state || '';
-  const sig = hoverKey + '\n' + reply + '\n' + (it.suggestion || '');
+  const hp = suggestionOf(it, it.suggestion), hs = hp ? (hp.guessed ? '💭 ' : '💡 ') + hp.text : '';
+  const sig = hoverKey + '\n' + reply + '\n' + hs;
   if (c.dataset.sig !== sig) {                     // même contenu : on ne touche pas au DOM (pas de saut de défilement)
     c.dataset.sig = sig; c.replaceChildren(el('div', 'hh', T('Dernier message de Claude', "Claude's last message")), mdBody('hb', reply));
-    if (it.suggestion) c.append(el('div', 'hs', '💡 ' + it.suggestion));
+    if (hs) c.append(el('div', 'hs', hs));
   }
   c.hidden = false;
   const a = $('list').getBoundingClientRect(), r = row.getBoundingClientRect();
@@ -3383,16 +3402,27 @@ async function sendReply(force = false) {
 // session, le serveur revérifiant juste avant qu'elle est ENCORE exactement à l'écran. Coupée à l'écran (« … »), elle
 // n'est pas tapée mais acceptée dans le terminal (Tab, Entrée) : le serveur n'en connaît pas la fin. « Modifier » (ou Tab dans la
 // zone de réponse vide, ou la touche p) la recopie dans la zone de réponse pour l'ajuster avant d'envoyer.
+// PROPOSITION DE REPLI (suggestionOf) : même boîte, marquée 💭 ; « Envoyer » la tape comme une réponse ordinaire.
 let suggestion = null, suggestKey = null;
 function renderSuggest(it, s) {
   const box = $('suggest'); if (!box) return;
-  s = canWrite && (it.status === 'idle' || it.status === 'shell') && s ? s : null;
-  if (suggestKey === it.key && box.dataset.sig === (s || '')) return;
+  const p = canWrite && (it.status === 'idle' || it.status === 'shell') ? suggestionOf(byKey(it.key) || it, s) : null;
+  s = p ? p.text : null;
+  const sig = p ? (p.guessed ? '💭' : '') + s : '';
+  if (suggestKey === it.key && box.dataset.sig === sig) return;
   const changed = suggestKey !== it.key || suggestion !== s;
-  suggestKey = it.key; suggestion = s; box.dataset.sig = s || '';
+  suggestKey = it.key; suggestion = s; box.dataset.sig = sig;
   box.replaceChildren(); box.hidden = !s;
   if (changed) renderDetail();                           // placeholder de la zone de réponse
   if (!s) return;
+  if (p.guessed) {
+    const go = el('button', 'primary', T('▶ Envoyer', '▶ Send')); go.title = T('Tape cette réponse dans la session et l’envoie', 'Types this reply into the session and sends it');
+    go.onclick = () => launchSuggestion(it, s, true);
+    const ed = el('button', null, T('✎ Modifier', '✎ Edit')); ed.title = T('Recopie la proposition dans la zone de réponse  ( p )', 'Copies the suggestion into the reply box  ( p )'); ed.onclick = () => fillSuggestion();
+    const lab = el('span', 'slabel', T('💭 Réponse probable', '💭 Likely reply')); lab.title = GUESS_TIP();
+    box.append(lab, el('span', 'stext', s), go, ed);
+    return;
+  }
   const cut = s.endsWith('…');
   const go = el('button', 'primary', T('▶ Lancer', '▶ Launch'));
   go.title = cut ? T('Accepte la proposition dans le terminal (Tab puis Entrée) : c’est son texte complet qui part, pas la version coupée', 'Accepts the suggestion in the terminal (Tab then Enter): its full text is sent, not the cut-off version') : T('Tape cette proposition dans la session et l’envoie (revérifiée à l’écran juste avant)', 'Types this suggestion into the session and sends it (checked again on screen just before)');
@@ -3405,11 +3435,11 @@ function fillSuggestion() {
   const inp = $('sendtext'); if (!inp || inp.disabled || !suggestion) return false;
   inp.value = suggestion.endsWith('…') ? suggestion.slice(0, -1).trimEnd() : suggestion; growArea(inp); inp.focus(); return true;
 }
-async function launchSuggestion(it, text) {
+async function launchSuggestion(it, text, guessed) {
   if (!text || sending) return;
   sending = true; say(T('lancement de la proposition dans « ' + label(it) + ' »…', 'launching the suggestion in "' + label(it) + '"…'));
   try {
-    const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text, suggestion: true }) })).json();
+    const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(guessed ? { text, guessed: true } : { text, suggestion: true }) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error); else say(T('proposition lancée dans « ' + label(it) + ' »', 'suggestion launched in "' + label(it) + '"'));
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; tick();
