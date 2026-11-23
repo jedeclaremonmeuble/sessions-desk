@@ -379,6 +379,10 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
 .md code { font:12px "Cascadia Mono", Consolas, ui-monospace, monospace; background:var(--bg); border:1px solid var(--line); border-radius:4px; padding:0 4px; }
 .md pre.mdcode { padding:8px 10px; background:var(--bg); border:1px solid var(--line); border-radius:6px; overflow:auto; max-height:50vh; white-space:pre; }
 .md pre.mdcode code { border:0; padding:0; background:none; }
+.md .mdcodew { position:relative; }
+.md .mdcodew pre.mdcode { margin:0; padding-right:34px; }
+.md .mdcopy { position:absolute; top:5px; right:5px; display:flex; align-items:center; justify-content:center; width:24px; height:24px; padding:0; border:1px solid var(--line); border-radius:5px; background:var(--card); color:var(--mute); cursor:pointer; opacity:.55; font-size:13px; }
+.md .mdcodew:hover .mdcopy, .md .mdcopy:focus-visible { opacity:1; } .md .mdcopy:hover { color:var(--ink); } .md .mdcopy.ok { color:var(--done); opacity:1; }
 .md .mdh { font-weight:700; margin-top:8px; } .md .mdh1 { font-size:1.25em; } .md .mdh2 { font-size:1.15em; } .md .mdh3 { font-size:1.05em; }
 .md .mdli { display:flex; gap:6px; } .md .mdmark { color:var(--mute); flex:none; min-width:.8em; }
 .md blockquote { margin-left:0; padding-left:10px; border-left:3px solid var(--line); color:var(--mute); }

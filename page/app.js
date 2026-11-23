@@ -5230,11 +5230,34 @@ function mdInlineNodes(parent, toks) {
   }
   return parent;
 }
+const MD_COPY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M11 3.5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+// Copie d'un bloc de code entier : le texte du bloc tel quel, sans les lignes vides du bout (la dernière ligne d'une
+// commande collée dans un terminal ne doit pas partir toute seule). L'icône passe à ✓ un instant.
+function codeBlockToCopy(text) {
+  return String(text == null ? '' : text).replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
+}
+async function copyCodeBlock(btn, text) {
+  const t = codeBlockToCopy(text);
+  try {
+    await navigator.clipboard.writeText(t);
+    const n = t.split('\n').length;
+    say(T('bloc copié : ' + plural(n, 'ligne', 'lignes'), 'block copied: ' + plural(n, 'line', 'lines')));
+    btn.classList.add('ok'); btn.textContent = '✓';
+    setTimeout(() => { btn.classList.remove('ok'); btn.innerHTML = MD_COPY_ICON; }, 1200);
+  } catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); }
+}
 function mdBlockNode(b) {
   switch (b.k) {
     case 'h': return mdInlineNodes(el('div', 'mdh mdh' + b.lv), b.in);
     case 'hr': return el('hr');
-    case 'code': { const pre = el('pre', 'mdcode'); pre.append(el('code', null, b.t)); return pre; }
+    case 'code': {                                         // bloc de code ou de commandes : icône de copie en haut à droite
+      const w = el('div', 'mdcodew'), pre = el('pre', 'mdcode'), btn = el('button', 'mdcopy');
+      pre.append(el('code', null, b.t));
+      btn.type = 'button'; btn.title = T('copier le bloc', 'copy the block'); btn.setAttribute('aria-label', btn.title);
+      btn.innerHTML = MD_COPY_ICON;
+      btn.onclick = e => { e.stopPropagation(); void copyCodeBlock(btn, b.t); };
+      w.append(pre, btn); return w;
+    }
     case 'quote': { const q = el('blockquote'); for (const x of b.c) q.append(mdBlockNode(x)); return q; }
     case 'list': {
       const w = el('div', 'mdlist');
