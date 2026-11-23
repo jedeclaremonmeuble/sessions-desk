@@ -599,6 +599,24 @@ describe('hdValidations', () => {
   });
 });
 
+const valsFoldSig = load(grab('valsFoldSig'), ['valsFoldSig']).valsFoldSig!;
+
+describe('valsFoldSig', () => {
+  const a = { sessionId: 's1', q: 'Q1', state: 'tranchee', decision: 'valide', at: 10 };
+  test('mêmes décisions ⇒ même signature : le bloc replié le reste', () => {
+    expect(valsFoldSig([a])).toBe(valsFoldSig([{ ...a, quote: 'autre citation' }]));
+  });
+  test('décision nouvelle, modifiée ou retirée ⇒ signature différente : le bloc se rouvre', () => {
+    const s = valsFoldSig([a]);
+    expect(valsFoldSig([a, { ...a, q: 'Q2' }])).not.toBe(s);
+    expect(valsFoldSig([{ ...a, decision: 'refuse', at: 20 }])).not.toBe(s);
+    expect(valsFoldSig([{ ...a, withdrawn: true }])).not.toBe(s);
+  });
+  test('rien de lisible ⇒ signature vide', () => {
+    expect(valsFoldSig(null)).toBe('');
+  });
+});
+
 // ───── Réglages d'affichage (bouton Aa) ─────
 const disp = load(grabConst('DISPLAY_STEPS') + grabConst('DISPLAY_DEFAULT') + grab('displayPrefs'), ['displayPrefs', 'DISPLAY_DEFAULT']);
 const displayPrefs = disp.displayPrefs!;

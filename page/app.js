@@ -625,6 +625,25 @@ function validationLine(i, now) {
     + (!i.exported || i.withdrawn ? '' : i.exported === 'ok' ? T(' · 📌 recopiée sur le ticket', ' · 📌 copied to the ticket') : i.exported === 'echec' ? T(' · ⚠️ recopie en échec', ' · ⚠️ copy to the ticket failed')
       : i.exported === 'attente' ? T(' · recopie à réessayer', ' · copy to retry') : T(' · non recopiée (' + i.exported.slice(5) + ')', ' · not copied (' + i.exported.slice(5) + ')'));
 }
+// Bloc des validations repliable. Replié, il le reste tant que ses décisions ne changent pas : une décision
+// nouvelle, modifiée ou retirée change sa signature et le rouvre. Pure (testée : server/test/page-pure.test.ts).
+function valsFoldSig(items) {
+  return (Array.isArray(items) ? items : []).map(i => [i.sessionId || '', i.q, i.state, i.decision, i.at, i.withdrawn ? 'w' : ''].join(':')).join('|');
+}
+const VALS_FOLD_KEY = 'sd.valsFolded';
+let valsFolded = (() => { try { const o = JSON.parse(localStorage.getItem(VALS_FOLD_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } })();
+function valsBlock(key, items, head) {
+  const sig = valsFoldSig(items), d = el('details', 'twaits vals');
+  d.open = valsFolded[key] !== sig;
+  d.append(el('summary', 'vh', head));
+  d.ontoggle = () => {
+    if (d.open === (valsFolded[key] !== sig)) return;
+    if (d.open) delete valsFolded[key]; else { delete valsFolded[key]; valsFolded[key] = sig; }
+    const keys = Object.keys(valsFolded); for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete valsFolded[k];
+    try { localStorage.setItem(VALS_FOLD_KEY, JSON.stringify(valsFolded)); } catch {}
+  };
+  return d;
+}
 const validationsOf = it => (data && data.teams && data.teams.validations && it.sessionId && data.teams.validations[it.sessionId]) || null;
 
 // Réponses Teams attendues (teams-watcher.ts) : une ligne par
@@ -2632,9 +2651,8 @@ function fillExchanges(hd) {
   if (sig === hdxSig) return;
   hdxSig = sig; box.replaceChildren();
   if (vals.length) {
-    const vb = el('div', 'twaits vals');
     const live = vals.filter(i => !i.withdrawn).length;
-    vb.append(el('div', 'vh', T('Validations métier de HD-' + hd + ' (' + live + ') · une validation n’est pas un go', 'Business validations of HD-' + hd + ' (' + live + ') · a validation is not a go')));
+    const vb = valsBlock('hd:' + hd, vals, T('Validations métier de HD-' + hd + ' (' + live + ') · une validation n’est pas un go', 'Business validations of HD-' + hd + ' (' + live + ') · a validation is not a go'));
     for (const i of vals) {
       const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.decision === 'refuse' || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre'), validationLine(i, data.now));
       l.append(el('div', 'tx', i.question));
@@ -4829,8 +4847,7 @@ function renderDetail(force) {
   }
   const dvals = validationsOf(it);
   if (dvals && dvals.items.length) {
-    const box = el('div', 'twaits vals');
-    box.append(el('div', 'vh', T('Validations métier — ' + (validationBadge(dvals) || 'aucune en cours') + ' · une validation n’est pas un go', 'Business validations — ' + (validationBadge(dvals) || 'none pending') + ' · a validation is not a go')));
+    const box = valsBlock('s:' + it.sessionId, dvals.items, T('Validations métier — ' + (validationBadge(dvals) || 'aucune en cours') + ' · une validation n’est pas un go', 'Business validations — ' + (validationBadge(dvals) || 'none pending') + ' · a validation is not a go'));
     for (const i of dvals.items) {
       const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.decision === 'refuse' || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre'), validationLine(i, data.now));
       l.append(el('div', 'tx', i.question));
