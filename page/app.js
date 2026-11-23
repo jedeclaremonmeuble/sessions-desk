@@ -50,6 +50,7 @@ function applyStaticText() {
   set('bcbtn', 'title', 'Écrire le même message à plusieurs sessions', 'Send the same message to several sessions');
   set('newbtn', 'title', 'Lancer une nouvelle session  ( + )', 'Start a new session  ( + )');
   set('cfgbtn', 'title', 'Configuration du poste (config.json)', 'Configuration of this machine (config.json)');
+  set('dispbtn', 'title', 'Affichage : taille du texte, thème, densité (ce navigateur)', 'Display: text size, theme, density (this browser)');
   set('cfgcheck', '', 'Vérifier', 'Check'); set('cfgsave', '', 'Enregistrer', 'Save'); set('cfgclose', '', 'Fermer', 'Close');
   set('cfgtitle', '', 'Configuration du poste', 'Configuration of this machine');
   set('mfind', 'title', 'Afficher les passages trouvés dans les conversations', 'Show the matches found in conversations');
@@ -61,6 +62,71 @@ applyStaticText();
 // Bascule de langue toujours visible, en tête de la colonne des sessions : 🌐 + la langue VERS laquelle on bascule.
 { const b = document.getElementById('langtop');
   if (b) { b.textContent = LANG === 'fr' ? '🌐 EN' : '🌐 FR'; b.title = LANG === 'fr' ? 'Afficher la page en anglais (English)' : 'Show the page in French (Français)'; b.onclick = () => setLanguage(LANG === 'fr' ? 'en' : 'fr'); } }
+
+// AFFICHAGE (bouton Aa) : réglages propres à CE navigateur, gardés dans localStorage comme le tri ou la langue.
+// Taille globale = zoom de la page ; texte secondaire = --subk (toute taille de 12,5px ou moins dans app.css) ;
+// thème = data-theme (absent : celui du système) ; densité = data-density (absent : normale).
+const DISPLAY_KEY = 'sd.display';
+const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'] };
+const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal' };
+// Ramène ce qui est lu (texte JSON, objet, rien, n'importe quoi) à un réglage valide : toute valeur inconnue prend
+// sa valeur par défaut, une clé de trop est ignorée.
+function displayPrefs(raw) {
+  let o = raw;
+  if (typeof raw === 'string') { try { o = JSON.parse(raw); } catch { o = null; } }
+  const p = { ...DISPLAY_DEFAULT };
+  if (o && typeof o === 'object') for (const k of Object.keys(DISPLAY_DEFAULT)) if (DISPLAY_STEPS[k].includes(o[k])) p[k] = o[k];
+  return p;
+}
+let display = displayPrefs((() => { try { return localStorage.getItem(DISPLAY_KEY); } catch { return null; } })());
+function applyDisplay() {
+  const r = document.documentElement;
+  r.style.zoom = display.size === 1 ? '' : String(display.size);
+  if (display.size === 1) r.style.removeProperty('--zoom'); else r.style.setProperty('--zoom', String(display.size));   // app.css divise les vh par --zoom
+  if (display.sub === 1) r.style.removeProperty('--subk'); else r.style.setProperty('--subk', String(display.sub));
+  if (display.theme === 'auto') delete r.dataset.theme; else r.dataset.theme = display.theme;
+  if (display.density === 'normal') delete r.dataset.density; else r.dataset.density = display.density;
+}
+applyDisplay();
+// Pixels d'écran (clientX, getBoundingClientRect) → pixels CSS : sous zoom, un « 100px » posé par la page en couvre 125 à 1,25.
+const zpx = v => v / display.size;
+function setDisplay(next) {
+  display = displayPrefs(next);
+  try { if (JSON.stringify(display) === JSON.stringify(DISPLAY_DEFAULT)) localStorage.removeItem(DISPLAY_KEY); else localStorage.setItem(DISPLAY_KEY, JSON.stringify(display)); } catch {}
+  applyDisplay(); renderDisplayPanel();
+}
+function renderDisplayPanel() {
+  const box = document.getElementById('disp'); if (!box) return;
+  const pct = v => Math.round(v * 100) + ' %';
+  const rows = [
+    ['size', T('Taille du texte', 'Text size'), T('Toute la page, proportions gardées', 'The whole page, proportions kept'), pct],
+    ['sub', T('Texte secondaire', 'Secondary text'), T('Le petit texte gris : descriptions des options, notes, âges, sous-titres', 'The small grey text: option descriptions, notes, ages, subtitles'), pct],
+    ['theme', T('Thème', 'Theme'), T('« système » suit le réglage clair/sombre de l’ordinateur', '"system" follows the computer’s light/dark setting'), v => ({ auto:T('système', 'system'), light:T('clair', 'light'), dark:T('sombre', 'dark') })[v]],
+    ['density', T('Densité', 'Density'), T('Espacement des lignes, cartes et boutons', 'Spacing of rows, cards and buttons'), v => ({ compact:T('compacte', 'compact'), normal:T('normale', 'normal'), roomy:T('aérée', 'roomy') })[v]] ];
+  const head = el('div', 'dh', T('Affichage', 'Display')); head.append(el('span', null, T('ce navigateur seulement', 'this browser only')));
+  box.replaceChildren(head);
+  for (const [k, label, help, fmt] of rows) {
+    const r = el('div', 'dr'); r.title = help;
+    const seg = el('div', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', label);
+    for (const v of DISPLAY_STEPS[k]) {
+      const b = el('button', display[k] === v ? 'on' : null, fmt(v)); b.type = 'button'; b.setAttribute('aria-pressed', String(display[k] === v));
+      b.onclick = () => setDisplay({ ...display, [k]: v }); seg.append(b);
+    }
+    r.append(el('span', 'dl', label), seg); box.append(r);
+  }
+  const reset = el('button', 'dreset', T('Réglages par défaut', 'Defaults')); reset.type = 'button'; reset.onclick = () => setDisplay(DISPLAY_DEFAULT);
+  box.append(reset);
+}
+{ const btn = document.getElementById('dispbtn'), box = document.getElementById('disp');
+  const show = on => { box.hidden = !on; btn.setAttribute('aria-expanded', String(on)); if (on) renderDisplayPanel(); };
+  if (btn && box) {
+    btn.onclick = e => { e.stopPropagation(); show(box.hidden); };
+    // composedPath, pas closest : un clic dans le panneau le redessine, et sa cible n'y est plus quand ce gestionnaire passe.
+    document.addEventListener('click', e => { if (!box.hidden && !e.composedPath().some(n => n === box || n === btn)) show(false); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
+    // Un autre onglet a changé les réglages : les reprendre ici aussi.
+    addEventListener('storage', e => { if (e.key === DISPLAY_KEY) { display = displayPrefs(e.newValue); applyDisplay(); if (!box.hidden) renderDisplayPanel(); } });
+  } }
 
 const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), closed:T('fermée', 'closed') };
 const GROUPS = [
@@ -417,7 +483,7 @@ async function openTagEdit(it, anchor) {
     return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([v]) => v);
   })();
   const pop = el('div', 'tagpop'); const r = anchor.getBoundingClientRect();
-  pop.style.left = '8px'; pop.style.top = (r.bottom + 6) + 'px';
+  pop.style.left = '8px'; pop.style.top = zpx(r.bottom + 6) + 'px';
   const ax = el('select'); for (const a of TAG_EDITABLE) { const o = el('option', null, a); o.value = a; ax.append(o); }
   const inp = el('input'); inp.type = 'text'; inp.autocomplete = 'off'; inp.spellcheck = false; inp.setAttribute('list', 'tagopts');
   const dl = el('datalist'); dl.id = 'tagopts';
@@ -2841,8 +2907,8 @@ function refreshHoverCard() {
   }
   c.hidden = false;
   const a = $('list').getBoundingClientRect(), r = row.getBoundingClientRect();
-  c.style.left = Math.round(a.right + 8) + 'px';
-  c.style.top = Math.round(Math.max(8, Math.min(r.top, innerHeight - c.offsetHeight - 8))) + 'px';
+  c.style.left = Math.round(zpx(a.right + 8)) + 'px';
+  c.style.top = Math.round(zpx(Math.max(8, Math.min(r.top, innerHeight - c.getBoundingClientRect().height - 8)))) + 'px';
   const hb = c.querySelector('.hb'); hb.scrollTop = hb.scrollHeight;   // message long : c'est sa fin qui dit où on en est
 }
 function hoverRow(key) {
@@ -3885,10 +3951,10 @@ async function launchNew() {
 function promptResizer(split) {
   const w = +localStorage.getItem('cc.promptw'); if (w) split.style.setProperty('--promptw', w + 'px');
   const rz = el('div', 'vrz'); rz.title = T('Glisser pour élargir ou réduire les derniers prompts — double-clic : largeur par défaut', 'Drag to widen or narrow the recent prompts — double-click: default width');
-  const clamp = x => Math.round(Math.max(220, Math.min(x, split.getBoundingClientRect().width - 320)));
+  const clamp = x => Math.round(Math.max(220, Math.min(x, zpx(split.getBoundingClientRect().width) - 320)));
   rz.onpointerdown = e => {
     e.preventDefault(); rz.setPointerCapture(e.pointerId); rz.classList.add('drag'); document.body.style.userSelect = 'none';
-    const move = ev => split.style.setProperty('--promptw', clamp(split.getBoundingClientRect().right - ev.clientX) + 'px');
+    const move = ev => split.style.setProperty('--promptw', clamp(zpx(split.getBoundingClientRect().right - ev.clientX)) + 'px');
     const up = () => {
       rz.classList.remove('drag'); document.body.style.userSelect = ''; rz.removeEventListener('pointermove', move); rz.removeEventListener('pointerup', up);
       const v = parseInt(split.style.getPropertyValue('--promptw')); if (v) localStorage.setItem('cc.promptw', String(v));
@@ -4928,12 +4994,12 @@ $('sortbtn').onclick = () => { sortMode = sortMode === 'created' ? 'activity' : 
 // Largeur de la barre latérale : glisser son bord droit, double-clic pour revenir à 360 px ; retenue d'une visite à l'autre.
 (() => {
   const app = $('app'), rz = $('resizer');
-  const clamp = w => Math.round(Math.max(220, Math.min(w, Math.max(220, innerWidth - 320))));
+  const clamp = w => Math.round(Math.max(220, Math.min(w, Math.max(220, zpx(innerWidth) - 320))));
   const apply = w => { if (w) app.style.setProperty('--sidew', clamp(w) + 'px'); else app.style.removeProperty('--sidew'); };
   apply(+localStorage.getItem('cc.sidew') || 0);
   rz.addEventListener('pointerdown', e => {
     e.preventDefault(); rz.setPointerCapture(e.pointerId); rz.classList.add('drag'); document.body.classList.add('resizing');
-    const move = ev => apply(ev.clientX);
+    const move = ev => apply(zpx(ev.clientX));
     const up = () => {
       rz.removeEventListener('pointermove', move); rz.removeEventListener('pointerup', up); rz.removeEventListener('pointercancel', up);
       rz.classList.remove('drag'); document.body.classList.remove('resizing');

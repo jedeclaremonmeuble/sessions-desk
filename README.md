@@ -36,6 +36,8 @@ read their screen and conversation, and lets you answer them — from one browse
 - **Find** — full-text search across conversations, favourites, hide, tags.
 - **Attach files** — drag and drop, paste or pick a file; the session receives its path.
 - **From your phone** — read and answer over your own Tailscale network.
+- **Display** — the `Aa` button sets the text size, the size of the small grey text, the theme (system, light,
+  dark) and the density. Kept in each browser, like the sort order; nothing is written on the machine.
 
 Optional modules, all off by default: an external orchestrator that launches headless sessions, Microsoft Teams
 reply tracking, ticket references, an account usage banner, and the passes of your own scheduled scripts. See
