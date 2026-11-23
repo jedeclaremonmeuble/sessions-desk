@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AutoLaunch } from './auto-launch.ts';
 import { claudeArgsOk, loadSettings, type Modules, type Settings, type TagVocab, type UiConfig } from './modules.ts';
+import type { Starter } from './commands.ts';
 
 export interface Config {
   port: number;
@@ -45,6 +46,8 @@ export interface Config {
   autoLaunch: AutoLaunch;
   /** Dossiers toujours proposés (et acceptés) par « Nouvelle session » — `newSession.folders` de config.json. */
   newFolders: string[];
+  /** Amorces du formulaire « Nouvelle session » — `newSession.starters` de config.json. null : celle par défaut. */
+  newStarters: Starter[] | null;
   /** Autres postes dont les sessions s'ajoutent à la liste (peers.ts) ; vide : aucun. */
   peers: string[];
   /** config.json illisible : le message (affiché par la page). */
@@ -86,7 +89,7 @@ export function restartKeys(s: Settings): Record<string, string> {
 export function applySettings(cfg: Config, s: Settings): void {
   if (s.error) { cfg.configError = s.error; cfg.configErrorKept = true; return; }
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
-  cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.autoLaunch = s.autoLaunch;
+  cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch;
   cfg.modules = { ...cfg.modules, tickets: s.modules.tickets };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
   if (!cfg.pinned.notifyAfterSeconds) cfg.notifyAfterSeconds = s.delays.notifyAfterSeconds ?? DEFAULT_DELAYS.notifyAfterSeconds;
@@ -161,6 +164,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     tagVocab: settings.tagVocab,
     autoLaunch: settings.autoLaunch,
     newFolders: settings.newFolders,
+    newStarters: settings.newStarters,
     peers: settings.peers,
     configError: settings.error,
     configWarnings: settings.warnings,

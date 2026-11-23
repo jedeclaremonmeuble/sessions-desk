@@ -39,6 +39,7 @@ group('validate', () => {
     expect(lines({ ui: { models: [{ match: 'opus', cost: 0 }] } })).toEqual(['ui.models[0].cost : plus de 0 (0)']);
     expect(lines({ ui: { language: 'de' } })).toEqual(['ui.language : valeur refusée "de" (admis : "", "en", "fr")']);
     expect(lines({ ui: { shortcuts: Array.from({ length: 9 }, () => ({ label: 'x', command: '/compact' })) } })).toEqual(['ui.shortcuts : 8 éléments au plus (9)']);
+    expect(lines({ newSession: { starters: [{ label: 'Revue', command: '/code-review' }, { label: 'x', command: '/revue tout' }] } })[0]).toMatch(/^newSession\.starters\[1\]\.command : forme refusée/);
     expect(lines({ claudeArgs: '--model opus; calc' })[0]).toMatch(/^claudeArgs : forme refusée/);
   });
   it('signale une clé obligatoire absente et une expression régulière invalide', () => {

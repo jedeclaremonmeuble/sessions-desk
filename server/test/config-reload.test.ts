@@ -22,7 +22,7 @@ describe('reloadConfig', () => {
   test('affichage, délais, options de claude, motif des tickets, dossiers : appliqués sans redémarrage', () => {
     const { cfg, write } = boot({ ui: { quota: { warn: 75, alert: 90 } }, delays: { closedDays: 14 }, claudeArgs: '' });
     write({ ui: { quota: { warn: 50, alert: 80 }, models: [{ match: 'opus', cost: 1 }] }, delays: { closedDays: 3, notifyAfterSeconds: 60 }, claudeArgs: '--model sonnet',
-      modules: { tickets: { pattern: 'ABC-\\d{4}' } }, newSession: { folders: ['C:\\code\\repo'] } });
+      modules: { tickets: { pattern: 'ABC-\\d{4}' } }, newSession: { folders: ['C:\\code\\repo'], starters: [{ label: 'Revue', command: '/code-review' }] } });
     const line = reloadConfig(cfg);
     expect(line).toBe('config.json relu');
     expect(cfg.ui.quota).toEqual({ warn: 50, alert: 80 });
@@ -33,6 +33,7 @@ describe('reloadConfig', () => {
     expect(cfg.claudeArgs).toBe('--model sonnet');
     expect(cfg.modules.tickets).toEqual({ pattern: 'ABC-\\d{4}' });
     expect(cfg.newFolders).toEqual(['C:\\code\\repo']);
+    expect(cfg.newStarters).toEqual([{ label: 'Revue', command: '/code-review', hint: '' }]);
     expect(cfg.configRestart).toEqual([]);
   });
   test('une option de la ligne de commande garde la main', () => {

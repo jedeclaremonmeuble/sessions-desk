@@ -22,7 +22,7 @@
 //     "claudeArgs": "--model opus",
 //     "delays": { "notifyAfterSeconds": 15, "notifyDoneAfterMinutes": 3, "closedDays": 14 },
 //     "tailscaleExe": "C:\\Program Files\\Tailscale\\tailscale.exe",
-//     "newSession": { "folders": ["C:\\code\\mon-depot", "~\\outils"] }
+//     "newSession": { "folders": ["C:\\code\\mon-depot", "~\\outils"], "starters": [{ "label": "Revue", "command": "/code-review" }] }
 //   }
 //
 // - ui.quota : { "warn": 75, "alert": 90 } — seuils (en %) du quota hebdomadaire : orange, puis rouge + alerte.
@@ -37,6 +37,9 @@
 //   s'ajoutent à la liste de celui-ci (peers.ts). Absente : rien ne change.
 // - newSession.folders : dossiers TOUJOURS proposés par le formulaire « Nouvelle session », même sans session récente
 //   (sinon seuls ceux où une session a tourné le sont). Seuls ces dossiers-là s'ajoutent à ce que le serveur accepte.
+// - newSession.starters : boutons du même formulaire qui posent une commande (un skill) en tête du premier message —
+//   [{ "label": "📐 Cadrage", "command": "/grill-with-docs", "hint": "" }], 8 au plus ; un bouton n'est montré que si sa
+//   commande existe sur le poste. Absente : l'amorce par défaut (commands.ts). Liste vide : aucun bouton.
 //
 // - ui.models : coût relatif de chaque modèle, pour que la page dise d'un coup d'œil qu'une session coûte plus cher.
 //   `match` = morceau de l'identifiant du modèle (« fable », « claude-opus-5-5 » ; la première entrée qui correspond
@@ -65,7 +68,7 @@
 import { readFileSync } from 'node:fs';
 import { parsePeers } from './peers.ts';
 import { isAbsolute, join } from 'node:path';
-import { parseShortcuts, type Shortcut } from './commands.ts';
+import { parseShortcuts, parseStarters, type Shortcut, type Starter } from './commands.ts';
 import { describe, validate } from './schema.ts';
 import { parseAutoLaunch, type AutoLaunch } from './auto-launch.ts';
 import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './handoff.ts';
@@ -269,6 +272,8 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   autoLaunch: AutoLaunch;
   /** Dossiers déclarés du formulaire « Nouvelle session » (parseNewSessionFolders). */
   newFolders: string[];
+  /** Amorces du formulaire « Nouvelle session ». null : celle par défaut (commands.ts) ; [] : aucune. */
+  newStarters: Starter[] | null;
   /** Autres postes du même propriétaire dont les sessions s'affichent ici (peers.ts). */
   peers: string[];
   /** Fichier présent mais illisible (JSON invalide) : le message, avec la position. null : lu, ou absent. */
@@ -276,14 +281,14 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   /** Lu, mais pas conforme au schéma (config.schema.json) : une ligne par réglage ignoré ou refusé. */
   warnings: string[] }
 export function loadSettings(file: string, env: PathEnv): Settings {
-  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), newFolders: [], peers: [], error, warnings: [] });
+  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), newFolders: [], newStarters: null, peers: [], error, warnings: [] });
   let text: string;
   try { text = readFileSync(file, 'utf8'); } catch { return none(null); }   // absent : rien d'allumé, ce n'est pas une erreur
   let raw: unknown;
   // Illisible : tout reste éteint, mais on le DIT (un seul fichier porte tous les modules : une virgule de trop les éteint tous).
   try { raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { return none(`${file} : ${(e as Error).message}`); }
   const ts = parseTailscale(raw, env);
-  return { modules: parseModules(raw, env), ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), newFolders: parseNewSessionFolders(raw, env), peers: parsePeers(raw), error: null, warnings: configWarnings(raw), ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+  return { modules: parseModules(raw, env), ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), newFolders: parseNewSessionFolders(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), error: null, warnings: configWarnings(raw), ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
 }
 /** Écarts au schéma, 20 au plus (au-delà : « … et N autres »). Le schéma illisible ne doit jamais empêcher de lire la config. */
 export function configWarnings(raw: unknown): string[] {
