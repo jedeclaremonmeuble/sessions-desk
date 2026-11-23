@@ -395,6 +395,11 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
 .cm.user { border-left:4px solid var(--shell); } .cm.assistant { border-left:4px solid var(--done); }
 /* Provenance : consigne d'un automate (tirets, gris), collage (gris), agents du lanceur (une couleur par étape). */
 .cm.user.auto { border-left:4px dashed var(--idle); background:none; } .cm.user.paste { border-left-color:var(--closed); }
+.cm.user.relay { border-left-color:var(--ask); } .cm.relay > .who { color:var(--ask); font-weight:600; }
+.cm.relay .rctx { font-size:calc(12px * var(--subk, 1)); color:var(--mute); margin:2px 0 6px; }
+.cm.relay .rmsg { margin:6px 0; padding:4px 10px; border-left:2px solid var(--line); } .cm.relay .rmsg.mark { border-left-color:var(--ask); }
+.cm.relay .rfrom { font-size:calc(12px * var(--subk, 1)); font-weight:600; margin-bottom:2px; } .cm.relay .rfiles { font-size:calc(12px * var(--subk, 1)); color:var(--mute); margin-top:2px; }
+.cm.relay .rrest { margin-top:4px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); } .cm.relay .rrest summary { cursor:pointer; }
 .cm.user.auto .tx { max-height:9.5em; overflow:auto; color:var(--mute); }
 .cm.agent .who { font-weight:600; } .cm.ag-diag { border-left-color:var(--done); } .cm.ag-diag .who { color:var(--done); }
 .cm.ag-dev { border-left-color:var(--busy); } .cm.ag-dev .who { color:var(--busy); } .cm.ag-review { border-left-color:var(--ask); } .cm.ag-review .who { color:var(--ask); }
