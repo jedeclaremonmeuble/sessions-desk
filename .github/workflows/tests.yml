@@ -46,3 +46,29 @@ jobs:
         run: echo "$PR_TITLE" | node server/scripts/guard.mjs --text
       - name: Secrets (gitleaks, working tree)
         run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 detect --source /repo --no-git --redact --no-banner
+
+  green:
+    # A green main moves deploy/green to this commit. Machines with Auto-Update.ps1 follow that branch with a plain
+    # git fetch (no GitHub API, no rate limit), so they can check every few minutes and never deploy a red main.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [tests, garde]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    # One at a time; a newer pending run replaces an older one.
+    concurrency:
+      group: deploy-green
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move deploy/green forward (never backward)
+        run: |
+          if git fetch -q origin +refs/heads/deploy/green:refs/remotes/origin/deploy/green 2>/dev/null \
+             && ! git merge-base --is-ancestor origin/deploy/green "$GITHUB_SHA"; then
+            echo "deploy/green is already past $GITHUB_SHA: nothing to do"
+            exit 0
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/deploy/green"

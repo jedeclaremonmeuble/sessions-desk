@@ -378,12 +378,26 @@ deployment fails; the failed copy is kept in `node-<port>.failed`.
 ### Keeping machines up to date
 
 A machine runs a copy of one commit and does not follow `main` by itself. `server/watchdog/Auto-Update.ps1 -Install`
-registers an hourly scheduled task that does it: when `main` has moved and **all its checks are green**, it
-fast-forwards the clone and runs `Deploy.ps1` (with `-ServerOnly` on a machine where only the server was installed).
+registers a scheduled task that does it: when `main` has moved and **all its checks are green**, it fast-forwards the
+clone to that commit and runs `Deploy.ps1` (with `-ServerOnly` on a machine where only the server was installed).
 It does nothing, and says why, when the clone is not on `main`, has local changes or commits, or when the running
-version was deployed by hand from another branch. `-DryRun` tells what a pass would do, `-Uninstall` removes the
-task. The last decision is in `%LOCALAPPDATA%\sessions-desk\auto-update.txt`; updates are logged with the
-deployments.
+version was deployed by hand from another branch. It never goes back to an older version. `-DryRun` tells what a pass
+would do, `-Uninstall` removes the task. The last decision is in `%LOCALAPPDATA%\sessions-desk\auto-update.txt`;
+updates are logged with the deployments.
+
+How it knows that a commit is green:
+
+- **`deploy/green` branch.** The `green` job of the `tests` workflow moves this branch forward to each commit of `main`
+  whose checks all passed, never backward. A pass reads it with a plain `git fetch`: no GitHub API, no rate limit, so
+  the task runs **every 5 minutes** by default, and a merge reaches the machines a few minutes after its checks turn
+  green. If the clone is already past `deploy/green` (someone ran `git pull`), the pass waits for that commit to turn
+  green instead of deploying it unchecked.
+- **Without that branch** (a fork without the job), the pass reads the checks of `main` through the public GitHub
+  API, which allows 60 calls per hour per IP address without a token, shared by every machine on the same network.
+  The task then runs every hour by default, 15 minutes at least.
+
+`-EveryMinutes` sets another interval (2 at least). The interval is chosen when the task is registered: on a machine
+installed before `deploy/green` existed, run `-Install` again to switch to 5 minutes.
 
 Turn it on only for a repository where you alone can push to `main`: the machine will run whatever lands there,
 unreviewed. A fork is the natural place for that.

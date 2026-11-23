@@ -195,16 +195,22 @@ function Get-ChecksVerdict($Runs) {
 }
 
 <# Que fait une passe ? Action 'none' (à jour), 'update', 'wait' (réessayer à la passe suivante) ou 'refuse' (le poste
-   n'est pas dans un état où l'on met à jour seul), avec sa raison. $Deployed : commit en service ($null : inconnu) ;
-   $DeployedOnMain : ce commit est-il un ancêtre de $Remote ? #>
-function Get-UpdateDecision([string]$Branch, [bool]$Dirty, [int]$Ahead, [string]$Remote, [string]$Deployed, [bool]$DeployedOnMain, [string]$Checks) {
+   n'est pas dans un état où l'on met à jour seul), avec sa raison. $Remote : le commit visé (deploy/green, ou main sans
+   elle) ; $Deployed : commit en service ($null : inconnu) ; $DeployedOnMain : ce commit est-il un ancêtre de main ?
+   $DeployedAheadOfTarget : le commit en service descend du commit visé (posé à la main depuis un main plus récent que la
+   dernière version verte) — on ne revient jamais en arrière. $CloneAheadOfTarget : le clone est déjà plus loin que le
+   commit visé (git pull) — Deploy.ps1 déploierait ce commit pas encore vérifié : on attend que la version verte le
+   rattrape. #>
+function Get-UpdateDecision([string]$Branch, [bool]$Dirty, [int]$Ahead, [string]$Remote, [string]$Deployed, [bool]$DeployedOnMain, [string]$Checks, [bool]$DeployedAheadOfTarget = $false, [bool]$CloneAheadOfTarget = $false) {
     $r = { param($a, $w) [pscustomobject]@{ Action = $a; Why = $w } }
-    if ($Deployed -and $Deployed -eq $Remote) { return & $r 'none' 'déjà sur main' }
+    if ($Deployed -and $Deployed -eq $Remote) { return & $r 'none' 'déjà sur la dernière version' }
     if ($Branch -ne 'main') { return & $r 'refuse' "clone sur la branche « $Branch », pas main" }
     if ($Dirty) { return & $r 'refuse' 'modifications non commitées dans le clone' }
     if ($Ahead -gt 0) { return & $r 'refuse' "$Ahead commit(s) local(aux) absents de main" }
     if ($Deployed -and -not $DeployedOnMain) { return & $r 'refuse' "la version en service ($($Deployed.Substring(0, 10))) ne vient pas de main : posée à la main, jamais écrasée" }
     $to = $Remote.Substring(0, [math]::Min(10, $Remote.Length))
+    if ($Deployed -and $DeployedAheadOfTarget) { return & $r 'none' "la version en service ($($Deployed.Substring(0, 10))) est plus récente que la dernière version verte ($to)" }
+    if ($CloneAheadOfTarget) { return & $r 'wait' "clone plus loin que la dernière version verte ($to) : attente de ses contrôles" }
     switch ($Checks) {
         'ok' { return & $r 'update' "main est passé à $to, contrôles verts" }
         'pending' { return & $r 'wait' "contrôles de $to encore en cours" }

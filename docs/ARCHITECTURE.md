@@ -265,5 +265,7 @@ behaviour. Do not "fix" such a quirk without checking the tests and the page. Th
   title; the description and commits are the author's responsibility.
 - Deployment to a machine is `server/watchdog/Deploy.ps1` from a clean, pushed clone (README, "Running it at
   logon"). **A machine with `Auto-Update.ps1` installed deploys `main` by itself once its checks are green**: a merge is
-  a release to that machine.
+  a release to that machine, a few minutes later. The `green` job of the `tests` workflow moves `deploy/green` to each
+  green commit of `main`; machines follow that branch by `git fetch` every 5 minutes (README, "Keeping machines up to
+  date"). Do not push to `deploy/green` by hand: what it points to is deployed.
 - After a change to `server/watchdog/`, run its PowerShell tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).

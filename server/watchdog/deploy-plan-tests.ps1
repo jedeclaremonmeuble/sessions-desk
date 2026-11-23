@@ -193,6 +193,11 @@ Check 'mise à jour : commits locaux ⇒ refuse' ((& $dec @{ Ahead = 2 }) -eq 'r
 Check 'mise à jour : version en service hors de main ⇒ refuse (posée à la main)' ((& $dec @{ DeployedOnMain = $false }) -eq 'refuse')
 Check 'mise à jour : commit en service inconnu, contrôles verts ⇒ update' ((& $dec @{ Deployed = '' }) -eq 'update')
 Check 'mise à jour : la raison nomme le commit visé' ((Get-UpdateDecision -Branch main -Dirty $false -Ahead 0 -Remote $B -Deployed $A -DeployedOnMain $true -Checks ok).Why -match 'bbbbbbbbbb')
+Check 'mise à jour : version en service plus récente que la version verte ⇒ none (jamais en arrière)' ((& $dec @{ DeployedAheadOfTarget = $true }) -eq 'none')
+Check 'mise à jour : plus récente mais hors de main ⇒ refuse d''abord' ((& $dec @{ DeployedAheadOfTarget = $true; DeployedOnMain = $false }) -eq 'refuse')
+Check 'mise à jour : clone plus loin que la version verte (git pull) ⇒ wait' ((& $dec @{ CloneAheadOfTarget = $true }) -eq 'wait')
+Check 'mise à jour : clone modifié et plus loin ⇒ refuse (le refus passe avant l''attente)' ((& $dec @{ CloneAheadOfTarget = $true; Dirty = $true }) -eq 'refuse')
+Check 'mise à jour : commit en service inconnu, clone à la cible ⇒ update' ((& $dec @{ Deployed = ''; DeployedAheadOfTarget = $true }) -eq 'update')
 
 # ── tailscale serve après l'installation : décision ──
 $tsStatus = '{"BackendState":"Running","Self":{"DNSName":"Poste.example.ts.net."}}'
