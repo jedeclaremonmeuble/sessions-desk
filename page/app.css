@@ -586,6 +586,7 @@ body.ro .crow .cb button { display:none; }
 .slashmenu .snote { padding:3px 8px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .slashmenu .quick { margin:3px 8px; font-size:calc(12px * var(--subk, 1)); padding:3px 10px; font-family:ui-monospace, Consolas, monospace; }
 /* Suggestions de la recherche : par-dessus la liste, sous le champ (top posé par qBox). */
 .slashmenu.qmenu { position:absolute; left:0; right:0; z-index:40; max-height:320px; box-shadow:0 6px 18px rgba(0,0,0,.18); }
+.nf-starters { display:flex; gap:8px; flex-wrap:wrap; }
 .shortcuts { display:inline-flex; gap:8px; flex-wrap:wrap; } .shortcuts:empty { display:none; }
 @media (max-width:820px) { .slashmenu .sa, .slashmenu .st { display:none; } }
 .sendbox select.quick { flex:0 0 auto; min-width:0; font:inherit; font-size:calc(12px * var(--subk, 1)); padding:3px 6px; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; cursor:pointer; }

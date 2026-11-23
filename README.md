@@ -43,9 +43,10 @@ read their screen and conversation, and lets you answer them — from one browse
   with a key pad (arrows, Enter, Tab, Space, Backspace, Esc) and a text field, so it can be driven from a phone.
   While a dialog or menu is shown, the keyboard's Esc key goes to it instead of leaving the session's detail.
 - **Start, fork, reopen, close** — new session in a folder or in a fresh git worktree, a fork of an existing
-  session, reopen a closed one, close the ones whose work is merged. When the `grill-with-docs` skill is installed
-  (same plugin as `handoff`, see [Context handoff](#context-handoff)), the form offers **Scoping**: it starts the
-  first message with the skill's command, and the session opens on an interview that writes its decisions down. A folder Claude
+  session, reopen a closed one, close the ones whose work is merged. The form offers **starters**: buttons that start the
+  first message with a skill's command, each shown only when its skill is installed (`newSession.starters`). The
+  default one, **Scoping**, uses `grill-with-docs` (same plugin as `handoff`, see
+  [Context handoff](#context-handoff)): the session opens on an interview that writes its decisions down. A folder Claude
   Code has not trusted yet is flagged in the form and refused: the session would otherwise sit, unseen, on the "Do you trust the files in this
   folder?" question (see [Folder trust](#folder-trust)).
 - **Context size** — a gauge per session, orange then red past absolute token thresholds, and a one-click handoff
@@ -263,6 +264,7 @@ previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
 | `ui.shortcuts` | Buttons under the reply box that send a ready-made slash command in one click: `[{ "label": "Reconnect MCP", "command": "/mcp reconnect all", "confirm": "" }]`, 8 at most. Absent: two defaults (reconnect MCP servers, compact). Empty list: no button |
 | `delays` | `{ "notifyAfterSeconds": 15, "notifyDoneAfterMinutes": 3, "closedDays": 14 }` — the command-line options of the same role win |
 | `newSession.folders` | Folders always offered by the new-session form, even with no recent session there: `["~\\code\\my-repo"]`, 50 at most. Without it the form only offers folders where a session ran recently — and only offered folders can be launched in. A folder must also be trusted in Claude Code (see [Folder trust](#folder-trust)) |
+| `newSession.starters` | Buttons of the new-session form that start the first message with a command, usually a skill: `[{ "label": "📐 Scoping", "command": "/grill-with-docs", "hint": "an interview that writes its decisions down" }]`, 8 at most. `command` is a command name without arguments: `/name` (also found when a plugin provides it as `/plugin:name`) or an exact `/plugin:name`. A button is shown only when its command exists on the machine; `hint` completes its tooltip. Clicking another starter replaces the previous one. Absent: one default (Scoping). Empty list: no button |
 | `autoLaunch` | Prompt suggestions launched without a click: `{ "suggestions": ["^clean up the worktree"], "afterSeconds": 20 }`. When an idle session has shown a Claude Code suggestion (the 💡 line) matching one of these regular expressions (case ignored) for `afterSeconds` (default 20), the main server launches it as the page's Launch button does: checked again on screen just before, once per turn whatever the outcome, one session every 2 s. A launch is listed in the notifications; a refusal also raises a toast. Absent: nothing is launched |
 | `tailscaleExe` | Path to `tailscale.exe` (`""` turns remote access off); default: the standard install folder |
 | `peers` | Your other machines whose sessions join this list: `["laptop"]` — see [Several machines](#several-machines) |

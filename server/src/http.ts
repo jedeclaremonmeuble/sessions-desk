@@ -15,7 +15,7 @@ import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
-import { defaultShortcuts } from './commands.ts';
+import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { Automations } from './automations.ts';
 import { reloadConfig, type Config } from './config.ts';
 import { checkConfig, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
@@ -731,9 +731,9 @@ export class Server {
           if (s1) { startGitRefresh(this.d, [s1.gitDir]).catch(() => undefined); body = '{"ok":true}'; } else { status = 400; body = '{}'; }
           break;
         }
-        case '/api/commands': {                           // menu « / » de la zone de réponse : commandes de la session (ou du poste, sans pid) + raccourcis
+        case '/api/commands': {                           // menu « / » de la zone de réponse : commandes de la session (ou du poste, sans pid) + raccourcis + amorces de « Nouvelle session »
           const s = knownPid ? (await this.d.openSessions()).find((x) => Number(x.pid) === target) : undefined;
-          body = JSON.stringify({ commands: this.actions.commands.list(psString(s?.cwd)), shortcuts: this.cfg.ui.shortcuts ?? defaultShortcuts() });
+          body = JSON.stringify({ commands: this.actions.commands.list(psString(s?.cwd)), shortcuts: this.cfg.ui.shortcuts ?? defaultShortcuts(), starters: this.cfg.newStarters ?? defaultStarters() });
           break;
         }
         case '/api/folders': body = JSON.stringify({ folders: await this.d.newFolders() }); break;

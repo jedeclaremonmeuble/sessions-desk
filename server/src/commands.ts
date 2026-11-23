@@ -209,3 +209,26 @@ export function parseShortcuts(v: unknown): Shortcut[] | null {
   }
   return out;
 }
+
+// ── Amorces du formulaire « Nouvelle session » ──
+/** Bouton qui pose une commande (un skill, le plus souvent) en tête du premier message. `command` : « /nom » (aussi
+ *  trouvé sous « /plugin:nom ») ou « /plugin:nom » exact. La page ne montre le bouton que si la commande existe sur
+ *  le poste. `hint` : précision de l'infobulle. */
+export interface Starter { label: string; command: string; hint: string }
+export const defaultStarters = (): Starter[] => [
+  { label: T('📐 Cadrage', '📐 Scoping'), command: '/grill-with-docs',
+    hint: T('la session mène un entretien pour préciser le sujet et écrit les décisions (ADR, glossaire) au fil de l’eau', 'the session runs an interview to sharpen the subject and writes the decisions (ADRs, glossary) as it goes') },
+];
+/** `newSession.starters` de config.json : 8 boutons au plus, chacun un nom de commande « /… » sans espace, de 80
+ *  caractères au plus. Clé absente ⇒ null (l'amorce par défaut) ; liste vide ⇒ aucun bouton. */
+export function parseStarters(v: unknown): Starter[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: Starter[] = [];
+  for (const e of v.slice(0, 8)) {
+    if (!e || typeof e !== 'object') continue;
+    const o = e as Record<string, unknown>; const txt = (x: unknown, n: number): string => (typeof x === 'string' ? x.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, n) : '');
+    const command = txt(o.command, 80), label = txt(o.label, 40);
+    if (label && /^\/[^\s/]+$/.test(command) && !out.some((s) => s.command === command)) out.push({ label, command, hint: txt(o.hint, 300) });
+  }
+  return out;
+}

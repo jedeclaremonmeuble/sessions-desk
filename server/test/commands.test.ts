@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
-import { commandOf, Commands, frontmatter, hasArgs, parseShortcuts, projectClaudeDirs, scanDir } from '../src/commands.ts';
-import { parseUi } from '../src/modules.ts';
+import { commandOf, Commands, defaultStarters, frontmatter, hasArgs, parseShortcuts, parseStarters, projectClaudeDirs, scanDir } from '../src/commands.ts';
+import { loadSettings, parseUi } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
 let root: string, claude: string, cwd: string;
@@ -167,5 +167,24 @@ describe('raccourcis (ui.shortcuts)', () => {
     expect(parseShortcuts([{ label: 'Reconnecter', command: '/mcp reconnect all' }, { label: '', command: '/compact' }, { label: 'Texte', command: 'bonjour' }, 'x']))
       .toEqual([{ label: 'Reconnecter', command: '/mcp reconnect all', confirm: '' }]);
     expect(parseShortcuts(Array.from({ length: 12 }, (_, i) => ({ label: 'B' + i, command: '/compact' })))).toHaveLength(8);
+  });
+});
+
+describe('amorces de « Nouvelle session » (newSession.starters)', () => {
+  const env = () => ({ home: root, localAppData: root, temp: root });
+  test('absentes : null, celle par défaut ; liste vide : aucun bouton', () => {
+    expect(parseStarters(undefined)).toBeNull(); expect(parseStarters([])).toEqual([]);
+    expect(loadSettings(join(root, 'absent.json'), env()).newStarters).toBeNull();
+    expect(defaultStarters().map((s) => s.command)).toEqual(['/grill-with-docs']);
+  });
+  test('un nom de commande sans argument ; entrée sans libellé, en double ou mal formée ignorée ; 8 au plus', () => {
+    expect(parseStarters([{ label: 'Revue', command: '/code-review', hint: 'relit le diff' }, { label: 'Plugin', command: '/outil:revue' }, { label: '', command: '/x' },
+      { label: 'Arguments', command: '/revue tout' }, { label: 'Texte', command: 'bonjour' }, { label: 'Double', command: '/code-review' }, 'x']))
+      .toEqual([{ label: 'Revue', command: '/code-review', hint: 'relit le diff' }, { label: 'Plugin', command: '/outil:revue', hint: '' }]);
+    expect(parseStarters(Array.from({ length: 12 }, (_, i) => ({ label: 'B' + i, command: '/c' + i })))).toHaveLength(8);
+  });
+  test('config.json → réglages', () => {
+    const f = join(root, 'amorces.json'); put(f, JSON.stringify({ newSession: { starters: [{ label: 'Revue', command: '/code-review' }] } }));
+    expect(loadSettings(f, env()).newStarters).toEqual([{ label: 'Revue', command: '/code-review', hint: '' }]);
   });
 });

@@ -688,13 +688,23 @@ describe('icône d\'onglet à pastille (faviconBadged)', () => {
   });
 });
 
-// ───── Cadrage au lancement d'une session ─────
-describe('cadrage au lancement (skill grill-with-docs)', () => {
-  const { grillCommand, withCommand } = load(grab('grillCommand') + grab('withCommand'), ['grillCommand', 'withCommand']);
-  test('commande : /grill-with-docs, sinon celle d’un plugin ; absente : null', () => {
-    expect(grillCommand!(['/mcp', '/outil:grill-with-docs', '/grill-with-docs'])).toBe('/grill-with-docs');
-    expect(grillCommand!(['/mcp', '/outil:grill-with-docs'])).toBe('/outil:grill-with-docs');
-    expect(grillCommand!(['/mcp', '/outil:grill', '/grill-with-docs-v2'])).toBeNull();
+// ───── Amorces du formulaire « Nouvelle session » ─────
+describe('amorces au lancement (newSession.starters)', () => {
+  const { starterCommand, withCommand } = load(grab('starterCommand') + grab('withCommand'), ['starterCommand', 'withCommand']);
+  test('commande : le nom tel quel, sinon celui d’un plugin ; absente : null', () => {
+    expect(starterCommand!(['/mcp', '/outil:grill-with-docs', '/grill-with-docs'], '/grill-with-docs')).toBe('/grill-with-docs');
+    expect(starterCommand!(['/mcp', '/outil:grill-with-docs'], '/grill-with-docs')).toBe('/outil:grill-with-docs');
+    expect(starterCommand!(['/mcp', '/outil:grill', '/grill-with-docs-v2'], '/grill-with-docs')).toBeNull();
+  });
+  test('commande donnée avec son plugin : celle-là seulement', () => {
+    expect(starterCommand!(['/outil:revue', '/autre:revue'], '/autre:revue')).toBe('/autre:revue');
+    expect(starterCommand!(['/revue', '/outil:revue'], '/autre:revue')).toBeNull();
+  });
+  test('une autre amorce déjà en tête est remplacée, le sujet gardé', () => {
+    expect(withCommand!('/grill-with-docs refonte', '/revue', ['/grill-with-docs', '/revue'])).toBe('/revue refonte');
+    expect(withCommand!('/grill-with-docs', '/revue', ['/grill-with-docs', '/revue'])).toBe('/revue ');
+    expect(withCommand!('/revue refonte', '/revue', ['/grill-with-docs', '/revue'])).toBe('/revue refonte');
+    expect(withCommand!('/compact puis', '/revue', ['/grill-with-docs', '/revue'])).toBe('/revue /compact puis');
   });
   test('posée en tête du premier message, une seule fois', () => {
     expect(withCommand!('', '/grill-with-docs')).toBe('/grill-with-docs ');

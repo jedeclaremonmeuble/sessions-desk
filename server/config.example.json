@@ -74,6 +74,13 @@
   "newSession": {
     "folders": [
       "~\\code\\my-repo"
+    ],
+    "starters": [
+      {
+        "label": "📐 Scoping",
+        "command": "/grill-with-docs",
+        "hint": "an interview that writes its decisions down"
+      }
     ]
   },
   "autoLaunch": {
