@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, test } from 'vitest';
+import { afterAll, describe, expect, test, vi } from 'vitest';
 import type { Dashboard } from '../src/state.ts';
 import { Launcher } from '../src/launcher.ts';
 
@@ -69,5 +69,30 @@ describe('vue du lanceur : cache et ordre', () => {
     expect(await sid()).toBe('11111111-1111-4111-8111-111111111111');
     writeFileSync(tr, '{"type":"queue"}\n{"type":"system","session_id":"22222222-2222-4222-8222-222222222222"}\n{"type":"x"}\n', 'utf8');
     expect(await sid()).toBe('11111111-1111-4111-8111-111111111111');
+  });
+  test('fichiers d’un run : gardés tant que le dossier et le transcript ne bougent pas, relus sinon et après dix minutes', async () => {
+    const stamp = new Date(Date.now() - 60000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    const run = join(root, 'runs', 'HD-222222', stamp + '-dev'); mkdirSync(run, { recursive: true });
+    const files = async (): Promise<string> => {
+      launcher.invalidate();
+      const r = ((await launcher.view(24)).runs as { hd: string; files: { name: string; size: number }[] }[]).find((x) => x.hd === '222222')!;
+      return r.files.map((x) => `${x.name}:${x.size}`).join(' ');
+    };
+    writeFileSync(join(run, 'transcript.jsonl'), 'a\n', 'utf8'); writeFileSync(join(run, 'result.md'), 'un', 'utf8');
+    expect(await files()).toBe('result.md:2');
+    // Fichier réécrit sur place, rien d'autre ne bouge : la liste gardée répond (limite connue, bornée à dix minutes).
+    writeFileSync(join(run, 'result.md'), 'quatre', 'utf8');
+    expect(await files()).toBe('result.md:2');
+    // Le transcript grandit (le run écrit) : tout est relu.
+    writeFileSync(join(run, 'transcript.jsonl'), 'a\nb\n', 'utf8');
+    expect(await files()).toBe('result.md:6');
+    // Un fichier de plus : la date du dossier change, la liste est relue.
+    writeFileSync(join(run, 'pr.md'), 'titre', 'utf8');
+    expect(await files()).toContain('pr.md:5');
+    // Dix minutes plus tard, une réécriture sur place est vue.
+    writeFileSync(join(run, 'result.md'), 'x', 'utf8');
+    expect(await files()).toContain('result.md:6');
+    vi.useFakeTimers({ now: Date.now() + 10 * 60000 + 1000, toFake: ['Date'] });
+    try { expect(await files()).toContain('result.md:1'); } finally { vi.useRealTimers(); }
   });
 });
