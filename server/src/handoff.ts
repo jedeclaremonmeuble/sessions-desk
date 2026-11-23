@@ -8,7 +8,8 @@
 //                     state/handoffs/<sessionId>-<ms>.md — hors de tout dépôt ;
 //   2.                la note est là (200 octets au moins) et la session est revenue au repos APRÈS l'envoi ⇒ un onglet
 //                     neuf s'ouvre dans le même dossier, identifiant choisi d'avance, premier message « lis la note et
-//                     reprends », nommé du titre de la session d'origine (`--name`) ; ses tags sont recopiés ;
+//                     reprends », nommé du titre de la session d'origine (`--name`), sur son modèle (`--model`) ;
+//                     ses tags sont recopiés ;
 //   3. « starting » : la session neuve apparaît dans la liste ⇒ l'ancienne est fermée (/exit, jamais forcée : un
 //                     brouillon ou une tâche programmée la laisse ouverte, et c'est dit) ;
 //   4. « done » / « failed » : gardé 7 jours, pour que la page relie l'ancienne et la neuve.
@@ -48,6 +49,9 @@ export function contextLevel(tokens: unknown, lv: ContextLevels): ContextLevel {
 export type Stage = 'writing' | 'starting' | 'closing' | 'done' | 'failed';
 export interface Job {
   from: string; to: string; fromPid: number; title: string | null; cwd: string; file: string; tokens: number | null;
+  /** Modèle de la session neuve (`--model`, voir freshModel) ; null : celui par défaut. Absent des passations notées
+   *  avant son ajout. */
+  model?: string | null;
   auto: boolean; stage: Stage; at: number; stageAt: number;
   /** Échec, ou fin avec réserve (ancienne session laissée ouverte). */
   note: string | null;
@@ -77,6 +81,18 @@ export function sessionName(title: string | null | undefined): string | null {
   const t = String(title ?? '').replace(/[\u0000-\u001f\u007f"]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!t) return null;
   return t.length > 100 ? t.slice(0, 99).trimEnd() + '…' : t;
+}
+
+/** Au-delà, la conversation tournait forcément sur la fenêtre de 1M tokens. */
+export const WINDOW_200K = 200_000;
+/** Modèle de la session neuve (`claude --model`) : celui de la session qui passe la main, lu dans son transcript
+ *  (« claude-fable-5-2 »), sinon la session neuve prendrait le modèle par défaut et non celui choisi au lancement ou
+ *  par /model. Le transcript ne dit pas la fenêtre : un contexte au-delà de 200k tokens prouve la fenêtre de 1M, que
+ *  « [1m] » garde. Identifiant douteux ou absent : null (modèle par défaut). Pure. */
+export function freshModel(model: string | null | undefined, tokens: number | null | undefined): string | null {
+  const m = String(model ?? '').trim();
+  if (!/^claude-[A-Za-z0-9.\-]{1,50}(\[1m\])?$/.test(m)) return null;
+  return m.endsWith('[1m]') || !(Number(tokens) > WINDOW_200K) ? m : m + '[1m]';
 }
 
 /** Passation en cours (ni finie, ni ratée) ? */
@@ -130,8 +146,9 @@ export interface HandoffDeps {
   /** Tape une ligne dans la session (Actions.send) : l'erreur, ou null. */
   send(pid: number, text: string): Promise<string | null>;
   /** Ouvre la session neuve (Actions.startFresh) : l'erreur, ou null. */
-  /** `name` : nom de la session neuve (`--name`), null pour laisser Claude Code la titrer. */
-  launch(cwd: string, prompt: string, sid: string, name: string | null): Promise<string | null>;
+  /** `name` : nom de la session neuve (`--name`), null pour laisser Claude Code la titrer ; `model` : son modèle
+   *  (`--model`), null pour celui par défaut. */
+  launch(cwd: string, prompt: string, sid: string, name: string | null, model: string | null): Promise<string | null>;
   /** /exit, jamais forcé (Actions.close). */
   close(pid: number): Promise<Record<string, unknown>>;
   copyTags(from: string, to: string): void;
@@ -176,7 +193,7 @@ export class Handoffs {
     const file = join(dir, `${sess.sessionId}-${at}.md`);
     const tokens = Number(sess.tokens) || null;
     const err = await this.deps.send(Number(sess.pid), handoffPrompt(file, tokens));
-    const j: Job = { from: sess.sessionId, to: this.deps.newId(), fromPid: Number(sess.pid), title: sess.title, cwd: psString(sess.cwd), file, tokens, auto, stage: 'writing', at, stageAt: at, note: null };
+    const j: Job = { from: sess.sessionId, to: this.deps.newId(), fromPid: Number(sess.pid), title: sess.title, cwd: psString(sess.cwd), file, tokens, model: freshModel(psString(sess.model), tokens), auto, stage: 'writing', at, stageAt: at, note: null };
     if (err) { if (auto) { this.jobs.push(j); this.#set(j, 'failed', err); } return err; }   // ratée en auto : notée, jamais retentée seule
     this.jobs.push(j); this.#save();
     return null;
@@ -190,7 +207,7 @@ export class Handoffs {
       if (step.kind === 'fail') this.#set(j, 'failed', step.note);
       else if (step.kind === 'launch') {
         try { this.deps.copyTags(j.from, j.to); } catch { /* tags seulement */ }
-        const err = await this.deps.launch(j.cwd, resumePrompt(j.file, j.from), j.to, sessionName(j.title));
+        const err = await this.deps.launch(j.cwd, resumePrompt(j.file, j.from), j.to, sessionName(j.title), j.model ?? null);
         if (err) this.#set(j, 'failed', err); else this.#set(j, 'starting');
       } else if (step.kind === 'close' && !this.#closing) {
         // /exit attend la sortie (jusqu'à 10 s) : hors de la boucle, qui sert aussi les requêtes.

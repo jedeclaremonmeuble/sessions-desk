@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, Handoffs, handoffPrompt, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
+import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, freshModel, Handoffs, handoffPrompt, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
 import { pickTitle, type Session } from '../src/state.ts';
 
 const NOW = 1_800_000_000_000;
@@ -40,6 +40,14 @@ describe('seuils du contexte', () => {
     expect(sessionName(null)).toBeNull(); expect(sessionName(' \n ')).toBeNull();
     const long = sessionName('x'.repeat(150))!;
     expect(long).toHaveLength(100); expect(long.endsWith('…')).toBe(true);
+  });
+  test('modèle de la session neuve : celui de la session d’origine, fenêtre 1M gardée au-delà de 200k tokens', () => {
+    expect(freshModel('claude-fable-5-2', 150_000)).toBe('claude-fable-5-2');
+    expect(freshModel('claude-fable-5-2', 320_000)).toBe('claude-fable-5-2[1m]');
+    expect(freshModel('claude-opus-5-5[1m]', 50_000)).toBe('claude-opus-5-5[1m]');
+    expect(freshModel('claude-opus-5-5[1m]', 320_000)).toBe('claude-opus-5-5[1m]');
+    expect(freshModel(null, 320_000)).toBeNull(); expect(freshModel('', null)).toBeNull();
+    expect(freshModel('claude-opus; calc', 1)).toBeNull(); expect(freshModel('opus', 1)).toBeNull();
   });
   test('titre affiché : le nom posé (--name, /rename) l’emporte sur le titre généré réécrit après lui', () => {
     let custom: string | null = null, shown: string | null = null;
@@ -111,7 +119,7 @@ describe('Handoffs : déroulé complet', () => {
     const h = new Handoffs({
       sf: (n) => join(dir, sub, n),
       send: async (pid, text) => { calls.push(['send', pid, text]); return sendErr; },
-      launch: async (cwd, prompt, sid, name) => { calls.push(['launch', cwd, prompt, sid, name]); return null; },
+      launch: async (cwd, prompt, sid, name, model) => { calls.push(['launch', cwd, prompt, sid, name, model]); return null; },
       close: async (pid) => { calls.push(['close', pid]); return { error: null }; },
       copyTags: (from, to) => { calls.push(['tags', from, to]); },
       levels: () => DEFAULT_CONTEXT, newId: () => B, notify: (j) => { calls.push(['notify', j.stage]); },
@@ -123,7 +131,7 @@ describe('Handoffs : déroulé complet', () => {
   test('consigne envoyée, note écrite, session neuve, ancienne fermée ; la case « auto » suit la neuve', async () => {
     const { h, calls } = make('a');
     h.setAuto(A, true);
-    expect(await h.start(sess())).toBeNull();
+    expect(await h.start(sess({ model: 'claude-fable-5-2' }))).toBeNull();
     const j = h.jobs[0]!;
     expect(calls[0]![0]).toBe('send'); expect(String(calls[0]![2])).toContain(j.file);
     expect(j.file.startsWith(join(dir, 'a', 'handoffs'))).toBe(true);
@@ -132,7 +140,7 @@ describe('Handoffs : déroulé complet', () => {
     writeFileSync(j.file, '# Passation\n' + 'x'.repeat(300));
     await h.tick([sess({ statusSince: Date.now() + 1 })]);
     expect(j.stage).toBe('starting');
-    expect(calls.filter((c) => c[0] === 'launch')).toEqual([['launch', 'C:\\code\\depot', resumePrompt(j.file, A), B, 'Chantier A']]);
+    expect(calls.filter((c) => c[0] === 'launch')).toEqual([['launch', 'C:\\code\\depot', resumePrompt(j.file, A), B, 'Chantier A', 'claude-fable-5-2[1m]']]);
     expect(calls.some((c) => c[0] === 'tags' && c[1] === A && c[2] === B)).toBe(true);
     await h.tick([sess({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
     await settle();
