@@ -8,15 +8,22 @@
   mettre à jour à la main un par un ne tient pas : cette passe le fait, prudemment.
 
   Une passe :
-    1. `git fetch origin main`. Si le commit en service est déjà `origin/main` : rien, aucun appel réseau de plus ;
+    1. `git fetch` de `main` et de `deploy/green`. La cible est `deploy/green` : la CI (job « green » du workflow
+       tests) l'avance jusqu'au dernier commit de `main` dont tous les contrôles sont verts. Sans cette branche (dépôt
+       sans le job), la cible est `main`. Si le commit en service est déjà la cible : rien ;
     2. refuse — sans rien toucher — si le clone n'est pas sur `main`, s'il a des modifications ou des commits locaux,
        ou si ce qui est en service n'est PAS un ancêtre de `main` (une version posée à la main depuis une autre
-       branche n'est jamais écrasée) ;
-    3. lit les contrôles du commit sur GitHub (API publique, sans jeton) : tant qu'ils ne sont pas TOUS terminés et
-       verts, la passe attend la suivante. Un `main` rouge n'est jamais déployé ;
-    4. avance le clone (`git merge --ff-only`) et lance Deploy.ps1 — qui garde ses propres garde-fous : un seul
-       déploiement à la fois, page remplacée à chaud si elle seule a changé, arrêt propre du serveur sinon, retour à
-       la copie précédente si la nouvelle ne démarre pas.
+       branche n'est jamais écrasée). Ne revient jamais en arrière : une version en service plus récente que la cible
+       reste. Attend si le clone est déjà plus loin que la cible (git pull d'un `main` pas encore vérifié) ;
+    3. sans `deploy/green` seulement : lit les contrôles du commit sur GitHub (API publique, sans jeton) — tant
+       qu'ils ne sont pas TOUS terminés et verts, la passe attend la suivante. Un `main` rouge n'est jamais déployé ;
+    4. avance le clone jusqu'à la cible (`git merge --ff-only`) et lance Deploy.ps1 — qui garde ses propres
+       garde-fous : un seul déploiement à la fois, page remplacée à chaud si elle seule a changé, arrêt propre du
+       serveur sinon, retour à la copie précédente si la nouvelle ne démarre pas.
+
+  Fréquence (-EveryMinutes, à -Install) : par défaut 5 min si `deploy/green` existe (un git fetch par passe, aucun
+  quota), 60 sinon (l'API GitHub sans jeton : 60 appels par heure et par adresse IP, partagés par les postes d'un
+  même réseau). Minimum 2, et 15 sans `deploy/green`.
 
   Sur un poste où Deploy.ps1 n'a jamais posé l'étiqueteur ni le surveillant Teams (serveur installé seul), la passe
   ne les pose pas non plus : Deploy.ps1 -ServerOnly.
@@ -28,11 +35,11 @@
   %TEMP%\sessions-desk-node-watchdog.log, à côté des déploiements.
 
 .EXAMPLE
-  pwsh -NoProfile -File server/watchdog/Auto-Update.ps1 -Install            # toutes les heures
+  pwsh -NoProfile -File server/watchdog/Auto-Update.ps1 -Install            # 5 min avec deploy/green, 60 sans
   pwsh -NoProfile -File server/watchdog/Auto-Update.ps1 -DryRun             # dit ce qu'une passe ferait
   pwsh -NoProfile -File server/watchdog/Auto-Update.ps1 -Uninstall
 #>
-param([switch]$Install, [switch]$Uninstall, [int]$EveryMinutes = 60, [switch]$DryRun)
+param([switch]$Install, [switch]$Uninstall, [int]$EveryMinutes = 0, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Deploy-Plan.ps1')
 
@@ -40,6 +47,15 @@ $taskName = 'sessions-desk - mise à jour automatique'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $runDir = Join-Path $env:LOCALAPPDATA 'sessions-desk\node-8765'
 $stateFile = Join-Path $env:LOCALAPPDATA 'sessions-desk\auto-update.txt'
+# Branche que la CI avance jusqu'au dernier commit de main dont tous les contrôles sont verts (job « green » de
+# .github/workflows/tests.yml). Présente : elle est la cible, lue par simple git fetch, sans l'API GitHub ni son quota
+# — la passe peut tourner toutes les quelques minutes. Absente : main, contrôles lus par l'API (60 appels par heure et
+# par adresse IP sans jeton), une passe par heure par défaut.
+$greenRef = 'deploy/green'
+function Update-GreenRef {
+    git -C $repo fetch -q origin "+refs/heads/$($greenRef):refs/remotes/origin/$greenRef" 2>$null
+    return -not $LASTEXITCODE
+}
 
 if ($Uninstall) {
     if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false; Write-Host "tâche retirée : $taskName" }
@@ -47,7 +63,10 @@ if ($Uninstall) {
     return
 }
 if ($Install) {
-    if ($EveryMinutes -lt 15) { throw '-EveryMinutes : 15 au moins (API GitHub sans jeton : 60 appels par heure).' }
+    $hasGreen = Update-GreenRef
+    if (-not $EveryMinutes) { $EveryMinutes = if ($hasGreen) { 5 } else { 60 } }
+    if ($EveryMinutes -lt 2) { throw '-EveryMinutes : 2 au moins.' }
+    if (-not $hasGreen -and $EveryMinutes -lt 15) { throw "-EveryMinutes : 15 au moins tant que la branche $greenRef n'existe pas (API GitHub sans jeton : 60 appels par heure)." }
     . (Join-Path $PSScriptRoot 'Resolve-StablePwsh.ps1')
     $pwsh = Resolve-StablePwsh -Path (Get-Process -Id $PID).Path
     # conhost --headless : aucune fenêtre ne s'ouvre à chaque passe.
@@ -75,17 +94,27 @@ $top = git -C $repo rev-parse --show-toplevel 2>$null
 if ($LASTEXITCODE -or -not $top) { throw "Auto-Update.ps1 se lance depuis un clone du dépôt, pas depuis $PSScriptRoot." }
 git -C $repo fetch -q origin main
 if ($LASTEXITCODE) { Save-Decision 'wait' 'git fetch en échec (réseau ?)'; return }
-$remote = (git -C $repo rev-parse origin/main).Trim()
+$main = (git -C $repo rev-parse origin/main).Trim()
+$hasGreen = Update-GreenRef
+# La cible : la dernière version verte (deploy/green), ou main sans elle.
+$remote = if ($hasGreen) { (git -C $repo rev-parse "origin/$greenRef").Trim() } else { $main }
 $deployed = Get-DeployedCommit $runDir
 $branch = (git -C $repo rev-parse --abbrev-ref HEAD).Trim()
 $dirty = [bool](git -C $repo status --porcelain)
 $ahead = [int](git -C $repo rev-list --count origin/main..HEAD)
-$onMain = $true
-if ($deployed -and $deployed -ne $remote) { git -C $repo merge-base --is-ancestor $deployed $remote 2>$null; $onMain = -not $LASTEXITCODE }
+$head = (git -C $repo rev-parse HEAD).Trim()
+function Test-Ancestor([string]$Old, [string]$New) { git -C $repo merge-base --is-ancestor $Old $New 2>$null; return -not $LASTEXITCODE }
+$onMain = $true; $deployedAhead = $false
+if ($deployed -and $deployed -ne $remote) {
+    $onMain = ($deployed -eq $main) -or (Test-Ancestor $deployed $main)
+    $deployedAhead = Test-Ancestor $remote $deployed
+}
+$cloneAhead = ($head -ne $remote) -and (Test-Ancestor $remote $head)
 
-# Contrôles lus seulement s'il y a quelque chose à déployer.
-$checks = 'unknown'
-if ($deployed -ne $remote) {
+# Contrôles : deploy/green n'avance que sur des contrôles tous verts. Sans elle, lus par l'API, seulement s'il y a
+# quelque chose à déployer.
+$checks = if ($hasGreen) { 'ok' } else { 'unknown' }
+if (-not $hasGreen -and $deployed -ne $remote) {
     $url = "$(git -C $repo remote get-url origin)"
     if ($url -match 'github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$') {
         try {
@@ -96,13 +125,15 @@ if ($deployed -ne $remote) {
     }
 }
 
-$d = Get-UpdateDecision -Branch $branch -Dirty $dirty -Ahead $ahead -Remote $remote -Deployed $deployed -DeployedOnMain $onMain -Checks $checks
+$d = Get-UpdateDecision -Branch $branch -Dirty $dirty -Ahead $ahead -Remote $remote -Deployed $deployed -DeployedOnMain $onMain -Checks $checks -DeployedAheadOfTarget $deployedAhead -CloneAheadOfTarget $cloneAhead
 if ($d.Action -ne 'update') { Save-Decision $d.Action $d.Why; return }
 if ($DryRun) { Write-Host "update : $($d.Why) (à blanc : rien n'est fait)"; return }
 
 $short = $remote.Substring(0, 10)
 try {
-    git -C $repo merge -q --ff-only origin/main
+    # Le clone avance jusqu'à la cible, pas plus loin : Deploy.ps1 déploie le commit du clone.
+    git -C $repo merge -q --ff-only $remote
+    if (-not $LASTEXITCODE -and (git -C $repo rev-parse HEAD).Trim() -ne $remote) { throw "le clone n'est pas sur $short après git merge" }
     if ($LASTEXITCODE) { throw 'git merge --ff-only en échec' }
     # Deploy.ps1 du commit qu'on vient de prendre, dans un process neuf. Sans les compagnons s'ils n'ont jamais été posés ici.
     $companions = Test-Path (Join-Path $env:USERPROFILE '.claude\scripts\DEPLOYED.txt')
