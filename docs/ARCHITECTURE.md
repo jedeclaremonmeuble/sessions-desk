@@ -35,7 +35,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Git | `gitpr.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
-| Modules | `launcher.ts`, `launcher-view.ts` (what a launcher request shows and offers, from its stage: the page displays `run.view` — orders, "your turn" pill, row colour, delivery band, "drop the subject" — and no longer reads the stage for them; the `waiting` list is filtered by the same table), `cards.ts`, `run-live.ts`, `teams-watcher.ts`, `teams-kick.ts`, `usage.ts`, `usage-probe.ts`, `usage-parse.ts`, `automations.ts` | Optional modules, off unless `config.json` names them |
+| Modules | `launcher.ts`, `launcher-versions.ts` (the versions the launcher publishes), `launcher-view.ts` (what a launcher request shows and offers, from its stage: the page displays `run.view` — orders, "your turn" pill, row colour, delivery band, "drop the subject" — and no longer reads the stage for them; the `waiting` list is filtered by the same table), `cards.ts`, `run-live.ts`, `teams-watcher.ts`, `teams-kick.ts`, `usage.ts`, `usage-probe.ts`, `usage-parse.ts`, `automations.ts` | Optional modules, off unless `config.json` names them |
 | Standalone programs | `tagger.ts`, `teams-watcher.ts` | Also run as scheduled tasks (`node server/src/tagger.ts`), outside the server process |
 | Shared | `util.ts`, `i18n.ts`, `stall.ts` | Helpers, server-side French/English, performance trace |
 
@@ -83,6 +83,12 @@ What is read, per request (`Launcher.view` in `launcher.ts`):
 | `state.json` → any object with a `runDir` | `outcome` / `status`, `verdict`, `minutes`, `costUsd`, `sessionId` | What the launcher recorded about each run |
 | `runs/HD-<n>/<timestamp>[-<phase>]/` | folder name, files, `transcript.jsonl` | The runs, their phase, what a running one is doing |
 | `claude` processes (driver op `procs`) | command line, start time | Whether a run is running; a process whose command line cannot be read counts for a run the launcher records as `running` (`declaredRunning`) |
+
+Beside the requests, the launcher may publish `versions.json`: its own version (a number and a commit) and the
+version of each component it follows in production, each with the number of commits of the main branch it does not
+carry yet (`pending`, `null` when unknown) and the date of the oldest one. `readVersions` (`launcher-versions.ts`)
+bounds it and converts its times to milliseconds; `versionsView` (`page/app.js`) draws two tiles and turns one orange
+when a commit has been pending for more than 30 minutes. Without the file, the tiles are not shown.
 
 **One table decides what is shown** — `STAGE_SPEC` in `launcher-view.ts`. `requestView` resolves once the stage that
 counts and the state of the run (`running`; `unsettled`: recorded as running by the launcher, no process, no result
