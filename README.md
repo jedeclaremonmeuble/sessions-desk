@@ -45,6 +45,8 @@ read their screen and conversation, and lets you answer them — from one browse
 - **Terminal menus** — a menu left open in the terminal (`/mcp`, `/permissions`, `/config`…) is shown in the page
   with a key pad (arrows, Enter, Tab, Space, Backspace, Esc) and a text field, so it can be driven from a phone.
   While a dialog or menu is shown, the keyboard's Esc key goes to it instead of leaving the session's detail.
+- **Interrupt** — while a session works, **⏹ Interrupt** in its action bar stops the turn, like Esc in the terminal.
+  The server types Esc only if the screen still shows the turn running (`esc to interrupt`), never into a dialog.
 - **Start, fork, reopen, close** — new session in a folder or in a fresh git worktree, a fork of an existing
   session, reopen a closed one, close the ones whose work is merged. The form offers **starters**: buttons that start the
   first message with a skill's command, each shown only when its skill is installed (`newSession.starters`). The

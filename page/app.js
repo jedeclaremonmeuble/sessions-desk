@@ -3861,6 +3861,14 @@ async function relaunch(it) {
   catch { relaunching = null; say(T('échec de la demande', 'request failed')); }
   tick();
 }
+// Interrompre : sans confirmation, rien ne se perd (le serveur ne tape Échap que si l'écran montre le tour en cours).
+async function interrupt(it) {
+  if (!it || it.kind !== 'open') return;
+  try { const r = await post('/api/interrupt?pid=' + it.pid);
+    say(r.error ? T('non interrompue : ', 'not interrupted: ') + r.error : T('tour interrompu — « ' + label(it) + ' » attend ton message', 'turn interrupted — "' + label(it) + '" waits for your message')); }
+  catch { say(T('échec de la demande', 'request failed')); }
+  tick(); refreshScreen();
+}
 // Entre la fermeture et la réapparition dans le nouvel onglet, la session n'est dans aucune liste pendant quelques
 // secondes : la sélection est gardée, pour que son détail revienne tout seul au lieu de la chercher dans la liste.
 let relaunching = null;
@@ -4322,7 +4330,7 @@ const primary = it => { touchRecent(it.key); if (it.kind === 'pass' || it.kind =
 // ── BOUTONS D'ACTION SELON L'ÉTAT. actionsFor est PURE (testée) : ce que la session ou le run permet MAINTENANT.
 // Règles : une action qui n'a pas de sens dans cet état est ABSENTE ; une action qui en aura plus tard est GRISÉE avec sa
 // raison en infobulle ; il y a UNE seule action principale. ctx : { noTab, canWrite, remote }.
-const WRITE_ACTIONS = new Set(['focus', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto']);
+const WRITE_ACTIONS = new Set(['focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
@@ -4343,6 +4351,8 @@ function actionsFor(it, ctx) {
   } else if (it.kind === 'open') {
     const idle = it.status === 'idle';
     if (!c.remote) add('focus', T('Afficher l\'onglet', 'Show the tab'), T('Met l’onglet de la session au premier plan  ( Entrée )', 'Brings the session tab to the front  ( Enter )'));
+    // Au travail seulement : Échap dans son terminal arrête le tour, la session reste ouverte et attend un message.
+    if (it.status === 'busy') add('interrupt', T('⏹ Interrompre', '⏹ Interrupt'), T('Arrête le tour en cours, comme Échap dans le terminal ; la session reste ouverte et attend ton message', 'Stops the current turn, like Esc in the terminal; the session stays open and waits for your message'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
     fav();
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
@@ -4371,7 +4381,7 @@ function actionsFor(it, ctx) {
 // l'objet qu'elle a vu à sa création peut être périmé.
 const ACTION_RUN = {
   focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), session: it => select(it.resumed, true), launcher: () => openLauncher(),
-  copy: it => copyCmd(it), fav: it => toggleFav(it), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
+  interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it),
 };
@@ -4406,7 +4416,7 @@ function actionBar(holder, it, list) {
   }
   holder.replaceChildren(box);
 }
-const ACTIONS_IN_VIEW = new Set(['focus', 'close', 'reopen', 'resume']);
+const ACTIONS_IN_VIEW = new Set(['focus', 'interrupt', 'close', 'reopen', 'resume']);
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
