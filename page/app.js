@@ -768,7 +768,7 @@ function gitBlock(it) {
   if (g.behind) line.append(el('span', 'tag pending', plural(g.behind, T('commit distant à récupérer', 'remote commit to pull'), T('commits distants à récupérer', 'remote commits to pull'))));
   if (g.base && g.baseBehind) { const t = el('span', 'tag draft', T(g.baseBehind + ' de retard sur ' + g.base.replace('origin/', ''), g.baseBehind + ' behind ' + g.base.replace('origin/', ''))); t.title = T(g.baseAhead + ' commit(s) de la branche absents de ' + g.base, g.baseAhead + ' branch commit(s) not in ' + g.base); line.append(t); }
   box.append(line);
-  const l2 = el('div', 'gl');
+  const l2 = el('div', 'gl gl2');
   if (g.last) l2.append(T('dernier commit ' + g.last.h + ' « ' + g.last.s + ' » · il y a ' + ago(data.now - g.last.at) + ' · ', 'last commit ' + g.last.h + ' "' + g.last.s + '" · ' + ago(data.now - g.last.at) + ' ago · '));
   l2.append(T('lu il y a ' + ago(data.now - g.at) + ' · ', 'read ' + ago(data.now - g.at) + ' ago · '), refresh);
   box.append(l2);
@@ -3828,17 +3828,33 @@ function actionBar(holder, it, list) {
   if (holder.dataset.sig === sig) return;
   holder.dataset.sig = sig;
   const key = it.key, box = el('div', 'actions');
-  for (const a of list) {
+  const button = a => {
     const b = el('button', a.primary ? 'primary' : null, a.label);
     b.dataset.act = a.id;
     b.title = a.disabled && a.why ? a.why : a.title;
     b.disabled = a.disabled;
     if (a.id === 'fav' && a.on) b.style.color = 'var(--fav)';
-    b.onclick = () => { const cur = byKey(key) || it; const f = ACTION_RUN[a.id]; if (f) f(cur.kind === 'run' && it.kind === 'run' ? pickRun(cur) : cur); };
-    box.append(b);
+    b.onclick = () => { closeActionMenus(); const cur = byKey(key) || it; const f = ACTION_RUN[a.id]; if (f) f(cur.kind === 'run' && it.kind === 'run' ? pickRun(cur) : cur); };
+    return b;
+  };
+  // En vue : l'action principale et les gestes de tous les jours (onglet, fermer, rouvrir, reprendre) ; le reste
+  // dans le menu « ⋯ », sauf s'il n'y en a qu'une (un menu pour un seul bouton ne fait rien gagner).
+  const inMenu = list.filter(a => !a.primary && !ACTIONS_IN_VIEW.has(a.id)), shown = inMenu.length > 1 ? list.filter(a => !inMenu.includes(a)) : list;
+  for (const a of shown) box.append(button(a));
+  if (shown !== list) {
+    const wrap = el('span', 'amenu'), tg = el('button', 'amtg', '⋯'), pop = el('div', 'ampop');
+    tg.title = T('Autres actions : ', 'More actions: ') + inMenu.map(a => a.label.replace(/^\W+\s*/u, '')).join(' · ');
+    tg.setAttribute('aria-haspopup', 'true'); tg.setAttribute('aria-expanded', 'false'); pop.hidden = true;
+    tg.onclick = e => { e.stopPropagation(); const open = pop.hidden; closeActionMenus(); pop.hidden = !open; tg.setAttribute('aria-expanded', String(open)); };
+    for (const a of inMenu) pop.append(button(a));
+    wrap.append(tg, pop); box.append(wrap);
   }
   holder.replaceChildren(box);
 }
+const ACTIONS_IN_VIEW = new Set(['focus', 'close', 'reopen', 'resume']);
+function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
+document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
 const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE });
 
 // ── Recherche dans les conversations ──
@@ -4269,7 +4285,9 @@ function renderDetail(force) {
     // Bandeau collant (nom de la session + état « au travail ») : enfant direct de main, qui défile — dans #head,
     // il ne collerait que tant que l'en-tête est à l'écran.
     const stick = el('div'); stick.id = 'dstick';
-    const head = el('div'); head.id = 'head'; const acts = el('div'); acts.id = 'dacts'; const body = el('div'); body.id = 'body'; main.append(stick, head, acts, body);
+    // Les actions sont sur la ligne du titre : #dsinfo (nom, état) est refait à chaque tour, #dacts survit (actionBar).
+    const info = el('div'); info.id = 'dsinfo'; const acts = el('div'); acts.id = 'dacts'; stick.append(info, acts);
+    const head = el('div'); head.id = 'head'; const body = el('div'); body.id = 'body'; main.append(stick, head, body);
     // Ouverte depuis la recherche dans les conversations : on garde sous les yeux les passages trouvés.
     const fh = findRes && findQ && $('q').value.trim() === findQ && findRes.hits.find(h => h.sessionId === it.sessionId);
     if (fh) {
@@ -4325,10 +4343,11 @@ function renderDetail(force) {
     if (compose) main.append(compose);   // après #body, enfant direct de main : il colle en bas tant que main défile
     applyConvView(it);
   }
-  const stick = $('dstick'); stick.replaceChildren(); stick.className = it.state + ($('main').scrollTop > 0 ? ' stuck' : '');
+  const stick = $('dstick'); stick.className = it.state + ($('main').scrollTop > 0 ? ' stuck' : '');
+  const sinfo = $('dsinfo'); sinfo.replaceChildren();
   const head = $('head'); head.replaceChildren(); head.className = it.state;
-  { const dt = el('div', 'dtitle', label(it)), d = driftTag(it); dt.title = label(it); if (d) dt.append(d); stick.append(dt); }
-  const sline = el('div', 'sline'); stick.append(sline);
+  { const dt = el('div', 'dtitle', label(it)), d = driftTag(it); dt.title = label(it); if (d) dt.append(d); sinfo.append(dt); }
+  const sline = el('div', 'sline'); sinfo.append(sline);
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'));
   if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : ''));
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
@@ -4338,9 +4357,16 @@ function renderDetail(force) {
   if (it.model) sline.append(modelBadge(it.model, false, T('Modèle du dernier message de la session (suit un /model en cours de route)', 'Model of the last message of the session (follows a /model on the way)')));
   if (it.tokens) { const tk = el('span', 'tok', T('  ·  contexte : ', '  ·  context: ') + it.tokens.toLocaleString(LOCALE) + ' tokens'); tk.title = T('Taille du dernier appel au modèle : entrée + cache lu + cache écrit', 'Size of the last model call: input + cache read + cache written'); sline.append(tk); }
   const meta = el('div', 'meta', [it.machine ? '🖧 ' + it.machine : null, it.name, short(it.cwd), it.pid ? 'pid ' + it.pid : null, it.sessionId, it.version ? 'v' + it.version : null, it.startedAt ? T('lancée il y a ' + ago(data.now - it.startedAt), 'started ' + ago(data.now - it.startedAt) + ' ago') : null].filter(Boolean).join(' · '));
-  const a = prLink(it); if (a) { meta.append(' · ', a); prTags(it).forEach(t => meta.append(t)); }
-  head.append(meta);
-  const dtags = tagChips(it, 'dtags'); if (dtags) head.append(dtags);
+  meta.classList.add('dmeta');
+  // Une ligne : tags, PR, et « détails » qui déplie le chemin, le pid, l'identifiant, la version et le dernier commit
+  // (repli retenu pour toutes les sessions : cc.headmore).
+  const hrow = el('div', 'hrow'), dtags = tagChips(it, 'dtags'); if (dtags) hrow.append(dtags);
+  const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); hrow.append(pr); }
+  const more = localStorage.getItem('cc.headmore') === '1'; head.classList.toggle('more', more);
+  const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : T('▸ détails', '▸ details')); dt.href = '#';
+  dt.title = more ? T('Replier le chemin, le pid, l’identifiant et le dernier commit', 'Fold the path, pid, id and last commit') : T('Chemin, pid, identifiant de session, version, dernier commit', 'Path, pid, session id, version, last commit');
+  dt.onclick = e => { e.preventDefault(); localStorage.setItem('cc.headmore', more ? '0' : '1'); renderDetail(); };
+  hrow.append(dt); head.append(hrow, meta);
   const dsch = it.kind === 'open' ? schedOf(it) : [];
   if (dsch.length) {
     const box = el('div', 'twaits sched');
