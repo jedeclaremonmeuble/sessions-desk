@@ -247,3 +247,52 @@ describe('placeTiles : ne toucher que les tuiles qui changent', () => {
     expect(f.children).toEqual(['a']);
   });
 });
+
+// ── Répondre depuis la tuile, et brouillons qui suivent entre fenêtres.
+const mosaicCanReply = extract('mosaicCanReply', 'it, write');
+const mosaicReplyText = extract('mosaicReplyText', 'value');
+const draftEntries = extract('draftEntries', 'store');
+
+describe('mosaicCanReply : quand la tuile offre « Répondre »', () => {
+  test('tour fini, session à son invite (inactive ou commande en arrière-plan) : oui', () => {
+    expect(mosaicCanReply({ kind: 'open', status: 'idle' }, true)).toBe(true);
+    expect(mosaicCanReply({ kind: 'open', status: 'shell' }, true)).toBe(true);
+    expect(mosaicCanReply({ kind: 'peer', status: 'idle', machine: 'poste-b' }, true)).toBe(true);
+  });
+  test('dialogue ouvert, session au travail : non (le dialogue se répond par ses options)', () => {
+    expect(mosaicCanReply({ kind: 'open', status: 'waiting' }, true)).toBe(false);
+    expect(mosaicCanReply({ kind: 'open', status: 'busy' }, true)).toBe(false);
+  });
+  test('lecture seule, automate sans terminal, demande du lanceur, rien : non', () => {
+    expect(mosaicCanReply({ kind: 'open', status: 'idle' }, false)).toBe(false);
+    expect(mosaicCanReply({ kind: 'open', status: 'idle', headless: true }, true)).toBe(false);
+    expect(mosaicCanReply({ kind: 'run', status: 'idle' }, true)).toBe(false);
+    expect(mosaicCanReply(null, true)).toBe(false);
+  });
+});
+
+describe('mosaicReplyText : ce qui part de la zone de réponse', () => {
+  test('texte ordinaire : envoyé sans ses espaces de bord, lignes gardées', () => {
+    expect(mosaicReplyText('  oui, vas-y\nen deux temps  ')).toEqual({ text: 'oui, vas-y\nen deux temps' });
+  });
+  test('vide ou blanc : rien', () => {
+    expect(mosaicReplyText('   \n ')).toEqual({ refuse: 'empty' });
+    expect(mosaicReplyText(null)).toEqual({ refuse: 'empty' });
+  });
+  test('commande « / » : refusée ici (elle se lance du détail) ; un « / » plus loin dans le texte passe', () => {
+    expect(mosaicReplyText('/clear')).toEqual({ refuse: 'slash' });
+    expect(mosaicReplyText('  /compact maintenant')).toEqual({ refuse: 'slash' });
+    expect(mosaicReplyText('regarde src/app.ts')).toEqual({ text: 'regarde src/app.ts' });
+  });
+});
+
+describe('draftEntries : les brouillons à redire à une fenêtre qui s’ouvre', () => {
+  const store = (o: Record<string, string>) => ({ get length() { return Object.keys(o).length; }, key: (i: number) => Object.keys(o)[i] ?? null, getItem: (k: string) => o[k] ?? null });
+  test('seulement les brouillons non vides, par clé de session', () => {
+    expect(draftEntries(store({ 'cc.draft.b': 'deux', 'cc.sel': 'x', 'cc.draft.a': 'un', 'cc.draft.c': '   ', 'sd.nav': '[]' }))).toEqual([['a', 'un'], ['b', 'deux']]);
+  });
+  test('aucun brouillon, stockage refusé : liste vide', () => {
+    expect(draftEntries(store({}))).toEqual([]);
+    expect(draftEntries({ get length(): number { throw new Error('refusé'); } })).toEqual([]);
+  });
+});

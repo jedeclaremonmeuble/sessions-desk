@@ -1143,13 +1143,22 @@ function mosaicTile(t) {
     const body = t.text ? mdBody('mbody', t.text) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
     node.append(head, body);
     if (t.state === 'waiting') node.append(mosaicDialogBox(it, mosaicDlg.get(t.key)));
+    if (mosaicCanReply(it, canWrite)) {
+      const sug = suggestionOf(it, it.suggestion || null);
+      if (sug) node.append(mosaicSuggestBox(it, sug));
+      const open = mosaicReplying.has(it.key), b = el('button', open ? 'on' : null, T('Répondre', 'Reply'));
+      b.title = open ? T('Refermer la zone de réponse (le brouillon est gardé)', 'Close the reply box (the draft is kept)') : T('Écrire une réponse à cette session, ici', 'Write a reply to this session, here');
+      b.onclick = e => { e.stopPropagation(); open ? mosaicReplying.delete(it.key) : mosaicReplying.add(it.key); mosaicNodes.delete(it.key); renderMosaic(); if (!open) { const ta = mosaicArea(it.key); if (ta) ta.focus(); } };
+      bs.append(b);
+      if (open) node.append(mosaicReplyBox(it));
+    }
     if (canWrite && it.done) { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; mosaicSeen(it); }; bs.append(b); }
     node.title = T('Clic : ouvrir la session', 'Click: open the session');
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });   // la FIN de la réponse : c'est là qu'est la question
   }
   head.append(title, sub); if (bs.firstChild) head.append(bs);
   node.onclick = e => {
-    if (e.target.closest('a, button:not(.off)') || String(getSelection())) return;   // un lien, un bouton actif, une sélection en cours : pas une ouverture (une option grisée, si : elle mène au détail)
+    if (e.target.closest('a, button:not(.off), .mreply, .msug') || String(getSelection())) return;   // un lien, un bouton actif, une sélection en cours : pas une ouverture (une option grisée, si : elle mène au détail)
     mosaicSend(t.kind === 'chat' ? { view:'chats' } : { sel: t.key });
   };
   return node;
@@ -1207,9 +1216,11 @@ if (winChan) winChan.onmessage = e => {
   else if (m.t === 'offer') { if (winAsk && winAsk.id === m.id) winAsk.offers.push({ win: String(m.win), focusAt: Number(m.focusAt) || 0 }); }
   else if (m.t === 'go') { if (m.win === WIN_ID && !mosaicMode && m.target) { if (m.target.view === 'chats') openChats(); else if (typeof m.target.sel === 'string') select(m.target.sel, true); } }
   else if (m.t === 'sel') { if (m.key) winOpen.set(String(m.win), { key: String(m.key), at: Date.now() }); else winOpen.delete(String(m.win)); if (mosaicMode && data) renderMosaic(); }
-  else if (m.t === 'hello') { winSaid = null; winAnnounce(); }
+  else if (m.t === 'hello') { winSaid = null; winAnnounce(); for (const [k, v] of draftEntries(sessionStorage)) winChan.postMessage({ t:'draft', key: k, text: v }); }
+  else if (m.t === 'draft') { if (typeof m.key === 'string' && typeof m.text === 'string' && m.text.length <= 20000) draftHeard(m.key, m.text); }
 };
 addEventListener('pagehide', () => { if (winChan) winChan.postMessage({ t:'sel', win: WIN_ID, key: null }); });
+if (winChan) winChan.postMessage({ t:'hello' });   // une fenêtre qui s'ouvre demande aux autres ce qu'elles montrent et leurs brouillons
 // La mosaïque dans sa propre fenêtre (à poser sur un autre écran) ; celle-ci revient à la page habituelle.
 function mosaicPopup() {
   const w = window.open(location.pathname + '?view=mosaic', MOSAIC_WIN, 'popup,width=1280,height=900');
@@ -1300,6 +1311,75 @@ function mosaicDialogBox(it, entry) {
   else box.append(el('div', 'hint', canWrite ? T('Choix multiple (cases à cocher) : clic pour y répondre dans le détail.', 'Multiple choice (checkboxes): click to answer it in the detail.') : T('Lecture seule : réponds depuis le poste.', 'Read-only: answer from the machine.')));
   return box;
 }
+// ── Répondre DEPUIS LA TUILE : « Répondre » déplie une zone de texte (Entrée envoie, Maj+Entrée va à la ligne, Échap
+// referme), et la proposition de prompt se lance d'un clic. Même route que le détail (/api/send) : ses gardes sont
+// celles du serveur. Une commande « / » ne part pas d'ici : son menu et ses avertissements sont dans le détail.
+// Le BROUILLON est celui du détail (même clé de stockage) et SUIT ENTRE FENÊTRES par le canal : tapé dans la mosaïque,
+// il est dans le détail ouvert sur l'autre écran, et l'inverse ; une fenêtre qui s'ouvre reçoit ceux des autres.
+// mosaicCanReply et mosaicReplyText sont PURES (testées par server/test/mosaic-page.test.ts).
+// Une réponse libre a un sens quand la session attend à son invite : tour fini (à relire, attend ta décision). Pas sur un
+// dialogue ouvert (il se répond par ses options), ni sans droit d'écriture (`write`).
+function mosaicCanReply(it, write) {
+  return !!write && !!it && (it.kind === 'open' || it.kind === 'peer') && !it.headless && (it.status === 'idle' || it.status === 'shell');
+}
+// Texte de la zone → ce qui part : { text } ; ou { refuse: 'empty' | 'slash' }.
+function mosaicReplyText(value) {
+  const text = String(value || '').trim();
+  if (!text) return { refuse: 'empty' };
+  if (text.startsWith('/')) return { refuse: 'slash' };
+  return { text };
+}
+const mosaicReplying = new Set();   // clés des sessions dont la zone de réponse est dépliée
+let mosaicReplyBusy = false;
+const mosaicArea = key => [...$('main').querySelectorAll('.mrtext')].find(t => t.dataset.key === key) || null;
+// Dire un brouillon aux autres fenêtres ; en entendre un : le garder, et le montrer là où cette session a une zone
+// de réponse ouverte — sauf dans le champ où l'on est en train de taper.
+function draftTell(key, text) { if (winChan) winChan.postMessage({ t:'draft', key, text: String(text || '') }); }
+function draftHeard(key, text) {
+  draftSave(sessionStorage, key, text);
+  for (const t of [$('sendtext'), mosaicMode ? mosaicArea(key) : null]) if (t && t.dataset.key === key && t !== document.activeElement && t.value !== text) { t.value = text; growArea(t); }
+}
+async function mosaicReply(it) {
+  const ta = mosaicArea(it.key); if (!ta || mosaicReplyBusy) return;
+  const r = mosaicReplyText(ta.value);
+  if (r.refuse === 'empty') return;
+  if (r.refuse === 'slash') { mosaicNote(T('Une commande « / » se lance depuis le détail de la session (son menu et ses avertissements y sont).', 'A "/" command is launched from the detail of the session (its menu and its warnings are there).')); return; }
+  if (link.down) { mosaicNote(T('Serveur injoignable — le message reste dans la zone.', 'Server unreachable — the message stays in the box.')); return; }
+  mosaicReplyBusy = true; ta.disabled = true;
+  try {
+    const a = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: r.text }) })).json();
+    if (a.error) { mosaicNote(T('Non envoyé : ', 'Not sent: ') + a.error); ta.disabled = false; }
+    else { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); mosaicNote(T('Envoyé à « ', 'Sent to "') + label(it) + T(' ».', '".')); }
+  } catch { mosaicNote(T('Échec de la demande.', 'Request failed.')); ta.disabled = false; }
+  mosaicReplyBusy = false; if (mosaicMode && data) renderMosaic(); tick();
+}
+function mosaicReplyBox(it) {
+  const box = el('div', 'mreply'), ta = promptArea('', 2), row = el('div', 'row');
+  ta.removeAttribute('id'); ta.classList.add('mrtext'); ta.dataset.key = it.key; ta.maxLength = 20000; ta.value = draftLoad(sessionStorage, it.key);
+  ta.placeholder = T('Ta réponse… — Entrée pour envoyer · Maj+Entrée : à la ligne · Échap : refermer', 'Your reply… — Enter to send · Shift+Enter: new line · Esc: close');
+  ta.addEventListener('input', () => { draftSave(sessionStorage, it.key, ta.value); draftTell(it.key, ta.value); });
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); mosaicReply(it); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); }
+  });
+  const go = el('button', 'primary', T('Envoyer', 'Send')); go.onclick = e => { e.stopPropagation(); mosaicReply(it); };
+  row.append(go); box.append(ta, row);
+  requestAnimationFrame(() => growArea(ta));
+  return box;
+}
+function mosaicSuggestBox(it, sug) {
+  const box = el('div', 'msug'), go = el('button', 'primary', sug.guessed ? T('▶ Envoyer', '▶ Send') : T('▶ Lancer', '▶ Launch'));
+  const lab = el('span', 'slabel', sug.guessed ? T('💭 Réponse probable', '💭 Likely reply') : T('💡 Proposition de Claude Code', '💡 Claude Code suggestion')); if (sug.guessed) lab.title = GUESS_TIP();
+  go.title = sug.guessed ? T('Tape cette réponse dans la session et l’envoie', 'Types this reply into the session and sends it') : T('Lance cette proposition dans la session ; le serveur revérifie qu’elle est encore à l’écran', 'Launches this suggestion in the session; the server checks again that it is still on screen');
+  go.onclick = async e => { e.stopPropagation(); go.disabled = true; await launchSuggestion(it, sug.text, sug.guessed); if (notice) mosaicNote(notice); };
+  const ed = el('button', null, T('✎ Modifier', '✎ Edit')); ed.title = T('Recopie la proposition dans la zone de réponse', 'Copies the suggestion into the reply box');
+  ed.onclick = e => {
+    e.stopPropagation(); const text = sug.text.endsWith('…') ? sug.text.slice(0, -1).trimEnd() : sug.text;
+    draftSave(sessionStorage, it.key, text); draftTell(it.key, text); mosaicReplying.add(it.key); mosaicNodes.delete(it.key); renderMosaic(); const ta = mosaicArea(it.key); if (ta) ta.focus();
+  };
+  box.append(lab, el('span', 'stext', sug.text), go, ed);
+  return box;
+}
 function renderMosaic(force) {
   const main = $('main');
   void mosaicChats(); void mosaicScreens();
@@ -1317,9 +1397,10 @@ function renderMosaic(force) {
   if (!chatsOff()) parts.push(plural(n('chat'), 'conversation', 'conversations'));
   main.querySelector('.mmeta').textContent = parts.join(' · ') + T(' · ' + busy + ' au travail', ' · ' + busy + ' working') + T('. Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu » ou ouverture.', '. Click a tile: open it. Nothing is marked read without "Seen" or opening.');
   const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
+  const act = document.activeElement, typing = act && act.classList && act.classList.contains('mrtext') ? { key: act.dataset.key, a: act.selectionStart, b: act.selectionEnd } : null;
   for (const t of tiles) {
-    const dl = mosaicDlg.get(t.key);
-    const sig = [t.kind, t.state, t.pill, t.text, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? dl.dlg.sig : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? runSub(t.it) + (t.it.cards || []).length : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
+    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status : '';
+    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? dl.dlg.sig : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? runSub(t.it) + (t.it.cards || []).length : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
     c.node.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since));
@@ -1329,6 +1410,8 @@ function renderMosaic(force) {
   for (const k of [...mosaicNodes.keys()]) if (!tiles.some(t => t.key === k)) mosaicNodes.delete(k);
   if (!next.length) next.push(el('div', 'mempty', T('Rien ne t’attend.', 'Nothing is waiting for you.')));
   placeTiles(box, next);
+  if (typing) { const ta = mosaicArea(typing.key); if (ta && ta !== document.activeElement) { ta.focus(); try { ta.setSelectionRange(typing.a, typing.b); } catch {} } }
+  for (const k of [...mosaicReplying]) if (!tiles.some(t => t.key === k)) mosaicReplying.delete(k);   // session repartie : sa zone se referme
 }
 // Mettre les tuiles de `next` dans `box`, dans cet ordre, SANS retirer du document celles qui y sont déjà à leur place :
 // retirer puis remettre un nœud remet son défilement à zéro (la tuile reviendrait au début de sa réponse) et perd une
@@ -3482,6 +3565,12 @@ function draftLoad(store, key) {
   try { return store.getItem('cc.draft.' + key) || ''; } catch { return ''; }
 }
 function keepDraft() { const t = $('sendtext'); if (t && t.dataset.key) draftSave(sessionStorage, t.dataset.key, t.value); }
+// Brouillons gardés dans un stockage → [[clé de session, texte]…]. PURE (testée) : sert à les redire à une fenêtre qui s'ouvre.
+function draftEntries(store) {
+  const out = [];
+  try { for (let i = 0; i < store.length; i++) { const k = store.key(i); if (k && k.startsWith('cc.draft.')) { const v = store.getItem(k); if (v && v.trim()) out.push([k.slice(9), v]); } } } catch { /* stockage refusé */ }
+  return out.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
 addEventListener('pagehide', keepDraft);
 function growArea(t) { if (!t) return; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 300) + 'px'; }
 function promptArea(id, rows = 4) {
@@ -3772,7 +3861,7 @@ async function sendReply(force = false) {
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text, force: true } : { text }) })).json();
     if (r.unknownCommand && !force && unknownAsk(r.unknownCommand)) { sending = false; return sendReply(true); }
-    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { draftSave(sessionStorage, it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"')); }
+    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"')); }
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; tick();
 }
@@ -4363,7 +4452,7 @@ function renderDetail(force) {
       compose = el('div'); compose.id = 'compose'; compose.classList.toggle('more', localStorage.getItem('cc.composemore') === '1');
       const sg = el('div', 'suggest'); sg.id = 'suggest'; sg.hidden = true; compose.append(sg);
       const box = el('div', 'sendbox'); const inp = promptArea('sendtext', 1);
-      inp.dataset.key = it.key; inp.value = draftLoad(sessionStorage, it.key); inp.addEventListener('input', keepDraft);
+      inp.dataset.key = it.key; inp.value = draftLoad(sessionStorage, it.key); inp.addEventListener('input', () => { keepDraft(); draftTell(it.key, inp.value); });
       const btn = el('button', 'primary', T('Envoyer', 'Send')); btn.id = 'sendbtn'; btn.onclick = () => sendReply();
       // Autre poste : ni changement de modèle ni pièce jointe (le fichier serait posé ici, pas là-bas).
       if (it.kind === 'open') box.append(attachBar('reply:' + it.key));
