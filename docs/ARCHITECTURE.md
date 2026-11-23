@@ -40,7 +40,8 @@ Every file starts with a comment that states its role; read it before changing t
 | Shared | `util.ts`, `i18n.ts`, `stall.ts` | Helpers, server-side French/English, performance trace |
 
 `server/scripts/`: `demo.ts` (demo profile), `check-config.ts`, `init-config.ts` (`npm run init-config`: puts
-`config.json` in place, minimal or copied with `--from`), `build-driver.ts` (`npm run build:driver`: installs the
+`config.json` in place, minimal or copied with `--from`), `install-hook.ts` (`npm run install-hook`: adds the "turn
+done" `Stop` hook to `~/.claude/settings.json`), `build-driver.ts` (`npm run build:driver`: installs the
 .NET SDK the driver targets with winget when it is missing, then builds), `guard.mjs` (CI guard), `focus-session.ps1`,
 `restart-idle-sessions.ps1`. `server/watchdog/`: install, deploy and auto-update scripts (PowerShell), with their own
 tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
