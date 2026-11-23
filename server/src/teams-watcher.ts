@@ -616,6 +616,8 @@ export interface ConvLink {
   upTo: number;
   /** Session à OUVRIR à la première remise (« nouvelle session »). */
   fresh?: boolean;
+  /** Session à ouvrir : dossier et modèle choisis au moment de confier (absents : inbound.cwd, inbound.model). */
+  cwd?: string; model?: string;
   /** Remises faites ; dernière erreur de remise (session occupée, fermée…). */
   n?: number; lastError?: string | null; reopenedAt?: number;
   /** Messages de référence choisis par l'utilisateur (un ou plusieurs) : la première remise part d'eux, avec ce qui les entoure. */
@@ -874,7 +876,7 @@ export async function sendChatReply(dir: string, cfg: Pick<WatcherConfig, 'conve
 const linksFile = (dir: string) => join(dir, '_links.json');
 /** Confie un fil à une session (bouton « Confier » de la page, ou la session elle-même). `fresh` : session à ouvrir à la
  *  première remise. `fromNow` : la session connaît déjà le fil, seuls les messages à venir lui seront remis. */
-export function linkConversation(dir: string, chatId: string, sessionId: string, now: number, o: { fresh?: boolean; fromNow?: boolean; anchors?: string[]; note?: string; once?: boolean } = {}): string | null {
+export function linkConversation(dir: string, chatId: string, sessionId: string, now: number, o: { fresh?: boolean; fromNow?: boolean; anchors?: string[]; note?: string; once?: boolean; cwd?: string; model?: string } = {}): string | null {
   const c = readJson<ConvState>(join(dir, '_conversations.json'))?.chats[chatId];
   if (!c) return T('conversation introuvable (elle doit figurer dans la vue par conversation)', 'conversation not found (it must be in the conversations view)');
   if (!safeSid(sessionId)) return T('identifiant de session invalide', 'invalid session id');
@@ -883,7 +885,11 @@ export function linkConversation(dir: string, chatId: string, sessionId: string,
   if (note.length > 1500) return T('consigne trop longue (1 500 caractères au plus)', 'instruction too long (1,500 characters at most)');
   const anchors = [...new Set(o.anchors ?? [])];
   if (anchors.length > 20 || anchors.some((a) => !/^\d{6,24}$/.test(a))) return T('message de référence invalide', 'invalid reference message');
-  st.chats[chatId] = { sessionId, at: now, upTo: o.fromNow ? c.lastAt : 0, n: o.fromNow ? 1 : 0, ...(o.fresh ? { fresh: true } : {}), ...(anchors.length ? { anchors } : {}), ...(note ? { note } : {}), ...(o.once ? { once: true } : {}) };
+  // Dossier et modèle : pour une session à ouvrir seulement. Le serveur revérifie le dossier à l'ouverture (/api/new).
+  const cwd = o.fresh ? (o.cwd ?? '').trim() : '', model = o.fresh ? (o.model ?? '').trim() : '';
+  if (cwd.length > 400) return T('dossier invalide', 'invalid folder');
+  if (model && !/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{0,60}$/.test(model)) return T('modèle invalide', 'invalid model');
+  st.chats[chatId] = { sessionId, at: now, upTo: o.fromNow ? c.lastAt : 0, n: o.fromNow ? 1 : 0, ...(o.fresh ? { fresh: true } : {}), ...(cwd ? { cwd } : {}), ...(model ? { model } : {}), ...(anchors.length ? { anchors } : {}), ...(note ? { note } : {}), ...(o.once ? { once: true } : {}) };
   writeAtomic(linksFile(dir), JSON.stringify(st));
   writeSummary(dir, now);
   return null;
@@ -971,7 +977,8 @@ export interface LinkDeps {
   /** null = serveur injoignable. */
   sessions: () => Promise<OpenSession[] | null>;
   send: (pid: string | number, text: string) => Promise<string | null>;
-  open: (sessionId: string, prompt: string) => Promise<string | null>;
+  /** `where` : dossier et modèle de la session à ouvrir. */
+  open: (sessionId: string, prompt: string, where: { cwd: string; model: string }) => Promise<string | null>;
   reopen: (sessionId: string) => Promise<string | null>;
 }
 export interface LinkResult { delivered: number; deferred: number; errors: string[]; /** Fils remis à une session par cette passe (à marquer lus). */ read: string[] }
@@ -1001,9 +1008,11 @@ export async function runLinks(dir: string, cfg: Pick<WatcherConfig, 'inbound'>,
     const evidence = () => saveEvidence(validationsDir(dir), link.sessionId, 'inbound', chatId, burst.filter((m) => m.who === 'other').map((m) => ({ id: m.id, at: m.at, from: m.from ?? 'quelqu\'un', text: m.text, files: [] })));
     try {
       if (link.fresh) {
-        if (!cfg.inbound.cwd) { fail('nouvelle session impossible : inbound.cwd est à renseigner dans modules.teams (config.json)'); continue; }
+        // Dossier et modèle choisis en confiant le fil ; à défaut ceux des demandes entrantes.
+        const where = { cwd: link.cwd || cfg.inbound.cwd, model: link.model || cfg.inbound.model };
+        if (!where.cwd) { fail('nouvelle session impossible : choisir un dossier en confiant le fil, ou renseigner inbound.cwd dans modules.teams (config.json)'); continue; }
         evidence();
-        const err = await deps.open(link.sessionId, linkPrompt(chatId, c.label, c.type, burst, opts.selfCmd, ask));
+        const err = await deps.open(link.sessionId, linkPrompt(chatId, c.label, c.type, burst, opts.selfCmd, ask), where);
         if (err) fail(`ouverture impossible : ${err}`); else ok();
         continue;
       }
@@ -1592,9 +1601,9 @@ async function reopen(cfg: WatcherConfig, sessionId: string): Promise<string | n
   return ((await r.json()) as { error?: string | null }).error ?? null;
 }
 
-async function newSession(cfg: WatcherConfig, sessionId: string, prompt: string): Promise<string | null> {
+async function newSession(cfg: WatcherConfig, sessionId: string, prompt: string, where: { cwd: string; model: string } = { cwd: cfg.inbound.cwd, model: cfg.inbound.model }): Promise<string | null> {
   const r = await fetch(`${cfg.serverUrl}/api/new`, { method: 'POST', headers: { origin: cfg.serverUrl, 'content-type': 'application/json' },
-    body: JSON.stringify({ cwd: cfg.inbound.cwd, prompt, model: cfg.inbound.model, branch: '', sessionId }), signal: AbortSignal.timeout(30_000) });
+    body: JSON.stringify({ cwd: where.cwd, prompt, model: where.model, branch: '', sessionId }), signal: AbortSignal.timeout(30_000) });
   if (!r.ok) return `HTTP ${r.status}`;
   return ((await r.json()) as { error?: string | null }).error ?? null;
 }
@@ -1966,7 +1975,7 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
     const c = await runConversations(dir, cfg, me.id, (path) => graph(token, path), { dryRun: opts.dryRun, now, always: linked });
     res.conversations = c.listed; res.errors.push(...c.errors);
     if (linked.size) {
-      const l = await runLinks(dir, cfg, all, { sessions: getSessions, send: (pid, text) => send(cfg, pid, text), open: (sid, prompt) => newSession(cfg, sid, prompt), reopen: (sid) => reopen(cfg, sid) }, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd });
+      const l = await runLinks(dir, cfg, all, { sessions: getSessions, send: (pid, text) => send(cfg, pid, text), open: (sid, prompt, where) => newSession(cfg, sid, prompt, where), reopen: (sid) => reopen(cfg, sid) }, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd });
       if (l.delivered || l.deferred) res.links = { delivered: l.delivered, deferred: l.deferred };
       res.errors.push(...l.errors);
       for (const id of l.read) toRead.add(id);

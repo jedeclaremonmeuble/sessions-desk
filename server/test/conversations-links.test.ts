@@ -101,13 +101,13 @@ describe('lien, vue et passe', () => {
   const put = (chats: Record<string, ConvChat>) => writeFileSync(join(dir, '_conversations.json'), JSON.stringify({ v: 1, since: T0 - DAY, at: NOW, chats } satisfies ConvState));
   const links = () => JSON.parse(readFileSync(join(dir, '_links.json'), 'utf8')) as LinkState;
   const cfg = { inbound: { ...defaultInbound, cwd: 'C:\\travail' } };
-  interface World { deps: LinkDeps; sent: { pid: string | number; text: string }[]; opened: { sid: string; prompt: string }[]; reopened: string[]; sessions: { sessionId: string; pid: number; status: string; headless?: boolean }[] | null }
+  interface World { deps: LinkDeps; sent: { pid: string | number; text: string }[]; opened: { sid: string; prompt: string; where: { cwd: string; model: string } }[]; reopened: string[]; sessions: { sessionId: string; pid: number; status: string; headless?: boolean }[] | null }
   function world(sessions: World['sessions'] = [{ sessionId: SID, pid: 42, status: 'idle' }]): World {
     const w: World = { sent: [], opened: [], reopened: [], sessions, deps: undefined as unknown as LinkDeps };
     w.deps = {
       sessions: async () => w.sessions,
       send: async (pid, text) => { w.sent.push({ pid, text }); return null; },
-      open: async (sid, prompt) => { w.opened.push({ sid, prompt }); return null; },
+      open: async (sid, prompt, where) => { w.opened.push({ sid, prompt, where }); return null; },
       reopen: async (sid) => { w.reopened.push(sid); return null; },
     };
     return w;
@@ -188,6 +188,30 @@ describe('lien, vue et passe', () => {
     await runLinks(dir, { inbound: defaultInbound }, [], none.deps, { dryRun: false, now: NOW });
     expect(none.opened).toEqual([]);
     expect(links().chats.c1!.lastError).toMatch(/inbound\.cwd/);
+  });
+
+  test('nouvelle session : dossier et modèle choisis en confiant, sinon ceux des demandes entrantes', async () => {
+    put({ c1: chatOf([msg('1', T0)]) });
+    expect(linkConversation(dir, 'c1', SID, NOW, { fresh: true, model: 'pas un modèle' })).toBe('modèle invalide');
+    expect(linkConversation(dir, 'c1', SID, NOW, { fresh: true, cwd: 'C:\\autre', model: 'claude-haiku-5-5' })).toBeNull();
+    expect(links().chats.c1).toMatchObject({ cwd: 'C:\\autre', model: 'claude-haiku-5-5' });
+    const w = world([]);
+    await pass(w, NOW);
+    expect(w.opened[0]!.where).toEqual({ cwd: 'C:\\autre', model: 'claude-haiku-5-5' });
+    // Rien de choisi : dossier et modèle de inbound.
+    linkConversation(dir, 'c1', SID, NOW, { fresh: true });
+    const d = world([]);
+    await runLinks(dir, { inbound: { ...defaultInbound, cwd: 'C:\\travail', model: 'm-defaut' } }, [], d.deps, { dryRun: false, now: NOW });
+    expect(d.opened[0]!.where).toEqual({ cwd: 'C:\\travail', model: 'm-defaut' });
+    // Un dossier choisi suffit, sans inbound.cwd.
+    linkConversation(dir, 'c1', SID, NOW, { fresh: true, cwd: 'C:\\autre' });
+    const n = world([]);
+    await runLinks(dir, { inbound: defaultInbound }, [], n.deps, { dryRun: false, now: NOW });
+    expect(n.opened[0]!.where).toEqual({ cwd: 'C:\\autre', model: '' });
+    // Session existante : ni dossier ni modèle gardés.
+    linkConversation(dir, 'c1', SID, NOW, { cwd: 'C:\\autre', model: 'claude-haiku-5-5' });
+    expect(links().chats.c1!.cwd).toBeUndefined();
+    expect(links().chats.c1!.model).toBeUndefined();
   });
 
   test('« follow » par la session : seuls les messages à venir ; attente ouverte dans le fil : l’injection s’en charge ; fil pas relu : attendu', async () => {

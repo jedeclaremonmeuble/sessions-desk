@@ -1610,10 +1610,26 @@ const chatTyping = () => !!(document.activeElement && document.activeElement.clo
 let chatPicking = null, chatPickValue = 'new', chatPickNote = '', chatPickFollow = true;
 const chatPickAnchors = new Map();   // id du message → { who, at }
 function chatPickClose() { chatPicking = null; chatPickAnchors.clear(); chatPickNote = ''; }
+// Nouvelle session : dossier et modèle choisis en confiant (le dernier choix est retenu). Vides : ceux des demandes
+// entrantes (inbound.cwd, inbound.model). Dossiers proposés : ceux de « Nouvelle session » (/api/folders) ; ceux que
+// Claude Code n'a pas approuvés sont grisés — la session y resterait bloquée sur la question d'approbation.
+let chatPickCwd = localStorage.getItem('cc.chatcwd') || '', chatPickModel = localStorage.getItem('cc.chatmodel') || '', chatFolders = null;
+function chatFillFolders(sel) {
+  sel.replaceChildren();
+  const o0 = el('option', null, T('📁 Dossier par défaut', '📁 Default folder')); o0.value = ''; sel.append(o0);
+  for (const d of chatFolders || []) { const o = el('option', null, '📁 ' + (d.declared ? '★ ' : '') + (short(d.path) || d.path) + (d.untrusted ? '   ·   ⚠ ' + T('non approuvé dans Claude Code', 'not trusted in Claude Code') : '')); o.value = d.path; o.title = d.path + (d.untrusted ? '\n' + untrustedHint() : ''); o.disabled = !!d.untrusted; sel.append(o); }
+  const known = [...sel.options].some(o => o.value === chatPickCwd && !o.disabled);
+  if (chatFolders && !known) chatPickCwd = '';            // dossier retenu qui n'est plus proposé
+  sel.value = known ? chatPickCwd : '';
+}
+async function loadChatFolders() {
+  try { const r = await (await fetch('/api/folders', { cache:'no-store' })).json(); chatFolders = r.folders || []; } catch { return; }
+  const s = $('main').querySelector('.cpick select.cwd'); if (s) chatFillFolders(s);
+}
 // « Confier » (anchor absent) ouvre ou referme le choix pour ce fil ; « → session » retient ou enlève un message, sans
 // toucher à la session choisie ni à la consigne déjà tapée.
 function chatPick(chatId, anchor) {
-  if (chatPicking !== chatId) { chatPickClose(); chatPicking = chatId; chatPickValue = 'new'; chatPickFollow = true; if (anchor) chatPickAnchors.set(anchor.id, anchor); }
+  if (chatPicking !== chatId) { chatPickClose(); chatPicking = chatId; chatPickValue = 'new'; chatPickFollow = true; if (anchor) chatPickAnchors.set(anchor.id, anchor); loadChatFolders(); }
   else if (!anchor) chatPickClose();
   else if (chatPickAnchors.has(anchor.id)) chatPickAnchors.delete(anchor.id);
   else chatPickAnchors.set(anchor.id, anchor);
@@ -1628,7 +1644,9 @@ function chatTargets(items) {
 }
 async function chatLink(chatId, action, sessionId) {
   if (!canWrite) return;
-  const extra = action === 'attach' ? { anchors: [...chatPickAnchors.keys()], note: chatPickNote, once: !chatPickFollow } : {};
+  const fresh = action === 'attach' && sessionId === 'new';
+  const extra = action === 'attach' ? { anchors: [...chatPickAnchors.keys()], note: chatPickNote, once: !chatPickFollow, ...(fresh ? { cwd: chatPickCwd, model: chatPickModel } : {}) } : {};
+  if (fresh) { localStorage.setItem('cc.chatcwd', chatPickCwd); localStorage.setItem('cc.chatmodel', chatPickModel); }
   try {
     const r = await (await fetch('/api/teams-link', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, action, sessionId, ...extra }) })).json();
     if (r.error) say(T('refusé : ', 'refused: ') + r.error); else say(action === 'detach' ? T('fil détaché', 'thread detached') : sessionId === 'new' ? T('fil confié : une nouvelle session s’ouvre', 'thread handed over: a new session is opening') : T('fil confié : la session le reçoit dans un instant', 'thread handed over: the session gets it in a moment'));
@@ -1731,13 +1749,23 @@ function renderChats() {
         const f = el('div', 'cpick'), sel = el('select');
         const o0 = el('option', null, T('➕ Nouvelle session', '➕ New session')); o0.value = 'new'; sel.append(o0);
         for (const it of chatTargets(allItems())) { const o = el('option', null, label(it) + ' — ' + LABEL[it.state]); o.value = it.sessionId; sel.append(o); }
-        sel.value = [...sel.options].some(o => o.value === chatPickValue) ? chatPickValue : 'new'; sel.onchange = () => { chatPickValue = sel.value; };
+        sel.value = [...sel.options].some(o => o.value === chatPickValue) ? chatPickValue : 'new';
+        // Nouvelle session seulement : son dossier et son modèle.
+        const cw = el('select', 'cwd'); cw.title = T('Dossier où s’ouvre la nouvelle session. « Par défaut » : celui des demandes entrantes (inbound.cwd dans modules.teams de config.json).', 'Folder the new session opens in. "Default": the one of inbound requests (inbound.cwd in modules.teams of config.json).');
+        chatFillFolders(cw); cw.onchange = () => { chatPickCwd = cw.value; };
+        const mo = el('select', 'mod'); mo.title = T('Modèle de la nouvelle session. « Par défaut » : celui des demandes entrantes (inbound.model), sinon celui de ta config.', 'Model of the new session. "Default": the one of inbound requests (inbound.model), else the one in your config.');
+        { const o = el('option', null, T('Modèle par défaut', 'Default model')); o.value = ''; mo.append(o); }
+        for (const e of (ui().models || []).filter(e => e.offer !== false)) { const o = el('option', null, e.label + (e.cost !== 1 ? ' ' + costFactor(e.cost) : '')); o.value = e.match; mo.append(o); }
+        if (![...mo.options].some(o => o.value === chatPickModel)) chatPickModel = '';
+        mo.value = chatPickModel; mo.onchange = () => { chatPickModel = mo.value; };
+        cw.hidden = mo.hidden = sel.value !== 'new';
+        sel.onchange = () => { chatPickValue = sel.value; cw.hidden = mo.hidden = sel.value !== 'new'; };
         const note = el('input'); note.type = 'text'; note.maxLength = 1500; note.placeholder = T('Ce que tu en attends (facultatif) — ta consigne à la session', 'What you expect (optional) — your instruction to the session'); note.value = chatPickNote; note.oninput = () => { chatPickNote = note.value; };
         const fl = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = chatPickFollow; cb.onchange = () => { chatPickFollow = cb.checked; }; fl.append(cb, T('lui remettre aussi la suite du fil', 'also hand it the rest of the thread')); fl.title = T('Coché : la session reçoit tous les prochains messages du fil, jusqu’au « Détacher ». Décoché : une seule remise.', 'Checked: the session gets every next message of the thread, until "Detach". Unchecked: a single handover.');
         const ok = el('button', null, T('Confier', 'Hand over')); ok.title = T('Entrée', 'Enter'); ok.onclick = () => chatLink(r.chatId, 'attach', sel.value);
         const no = el('button', null, T('Annuler', 'Cancel')); no.title = T('Échap', 'Esc'); no.onclick = () => { chatPickClose(); renderChats(); };
         const picks = [...chatPickAnchors.values()], one = picks[0];
-        f.append(picks.length > 1 ? el('span', 'from', T('À partir des ' + picks.length + ' messages retenus → ', 'From the ' + picks.length + ' picked messages → ')) : one ? el('span', 'from', T('À partir du message de ' + one.who + ' (il y a ' + ago(data.now - one.at) + ') → ', 'From the message of ' + one.who + ' (' + ago(data.now - one.at) + ' ago) → ')) : T('Confier ce fil à ', 'Hand this thread to '), sel, note, fl, ok, no,
+        f.append(picks.length > 1 ? el('span', 'from', T('À partir des ' + picks.length + ' messages retenus → ', 'From the ' + picks.length + ' picked messages → ')) : one ? el('span', 'from', T('À partir du message de ' + one.who + ' (il y a ' + ago(data.now - one.at) + ') → ', 'From the message of ' + one.who + ' (' + ago(data.now - one.at) + ' ago) → ')) : T('Confier ce fil à ', 'Hand this thread to '), sel, cw, mo, note, fl, ok, no,
           el('span', 'tx', picks.length ? T('elle reçoit ' + (picks.length > 1 ? 'ces messages' : 'ce message') + ', ce qui l’entoure et ta consigne · « + ajouter » sur d’autres messages (ou « Fil » pour les plus anciens) pour compléter', 'it gets ' + (picks.length > 1 ? 'these messages' : 'this message') + ', what surrounds them and your instruction · "+ add" on other messages (or "Thread" for older ones) to complete') : T('elle reçoit les messages à traiter et ta consigne · ou « → session » sur les messages à retenir', 'it gets the messages to handle and your instruction · or "→ session" on the messages to pick')));
         row.append(f);
       }
@@ -4743,6 +4771,9 @@ function renderDetail(force) {
   if (it.kind === 'open' && schedOf(it).length) { const t = el('span', 'tag sched', '⏰ ' + schedOf(it).map(j => j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?').join(', ')); t.title = schedList(it); chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
+  // Dossier de la session, toujours visible : son nom seul (la ligne est étroite) ; le chemin complet est dans
+  // l'infobulle et dans « détails ».
+  if (it.cwd) { const f = el('span', 'hcwd', '📁 ' + (it.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || it.cwd)); f.title = T('Dossier de la session : ', 'Folder of the session: ') + it.cwd; sline.append(f); }
   if (it.model) sline.append(modelBadge(it.model, false, T('Modèle du dernier message de la session (suit un /model en cours de route)', 'Model of the last message of the session (follows a /model on the way)')));
   if (it.tokens) sline.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
   const meta = el('div', 'meta', [it.machine ? '🖧 ' + it.machine : null, it.name, short(it.cwd), it.pid ? 'pid ' + it.pid : null, it.sessionId, it.version ? 'v' + it.version : null, it.startedAt ? T('lancée il y a ' + ago(data.now - it.startedAt), 'started ' + ago(data.now - it.startedAt) + ' ago') : null].filter(Boolean).join(' · '));
