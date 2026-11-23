@@ -75,6 +75,14 @@ describe('actionsFor : autres cas', () => {
     expect(main(done)).toEqual(['resume']);
     expect(ids(actionsFor({ kind: 'run', key: 'hd:1', run: { running: false, sessionId: null } }))).toEqual(['launcher']);
   });
+  test('run du lanceur rouvert dans un onglet : « Voir la session » en principal, plus de « Reprendre »', () => {
+    const sid = '11111111-2222-3333-4444-555555555555';
+    const l = actionsFor({ kind: 'run', key: 'hd:1', resumed: sid, run: { running: false, sessionId: sid } });
+    expect(ids(l)).toEqual(['session', 'launcher']);
+    expect(main(l)).toEqual(['session']);
+    // Lire n'écrit rien : jouable à distance en lecture seule.
+    expect(get(actionsFor({ kind: 'run', key: 'hd:1', resumed: sid, run: { running: false, sessionId: sid } }, { canWrite: false }), 'session').disabled).toBe(false);
+  });
   test('run du lanceur dont le dossier de lancement a disparu : « Reprendre » grisé avec sa raison, plus de principale', () => {
     const sid = '11111111-2222-3333-4444-555555555555';
     const gone = actionsFor({ kind: 'run', key: 'hd:1', run: { running: false, sessionId: sid, cwdGone: true } });

@@ -499,7 +499,9 @@ function allItems() {
   if (!data) return [];
   const rg = runGroup();          // runs du lanceur : la session headless d'un run en cours est absorbée par lui
   const ag = autoGroup();         // passes des automates : idem pour la passe en cours
-  const open = data.sessions.filter(s => !rg.absorbed.has(s.sessionId) && !ag.absorbed.has(s.sessionId)).map(s => ({ ...s, kind:'open', key:s.sessionId, since:s.statusSince }));
+  // Conversation d'un run rouverte dans un onglet : sans titre à elle, la session porte celui du run.
+  const runTitle = new Map(rg.items.flatMap(it => it.runs || [it]).filter(it => it.resumed).map(it => [it.resumed, it.title]));
+  const open = data.sessions.filter(s => !rg.absorbed.has(s.sessionId) && !ag.absorbed.has(s.sessionId)).map(s => ({ ...s, title: s.title || runTitle.get(s.sessionId) || s.title, kind:'open', key:s.sessionId, since:s.statusSince }));
   const ids = new Set(data.sessions.map(s => s.sessionId));
   const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean));     // un run « ↻ repris » n'est pas aussi une fermée
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
@@ -2025,6 +2027,8 @@ function renderLauncher() {
 // launcherGroup est PURE (testée : server/test/page-pure.test.ts) : runs → éléments de liste ; la session headless
 // d'un run en cours (même pid, ou même sessionId) est ABSORBÉE par lui — elle ne figure plus seule dans la liste.
 // Étapes scriptées (go, merge, production, doc : pas de claude -p) : ligne sans conversation.
+// Run TERMINÉ dont la conversation a été rouverte dans un onglet (« Reprendre ») : une session interactive porte son
+// identifiant. Elle n'est PAS absorbée (c'est là qu'on répond) ; le run la désigne (`resumed`), pour y mener.
 // Couleur (look) : en cours = busy · échec = waiting · PR qui attend la validation de l'utilisateur = ask · réussi = done —
 // choisie par le serveur (run.view.look) ; vue absente : en cours ou neutre.
 function launcherGroup(runs, waiting, open, since) {
@@ -2032,6 +2036,8 @@ function launcherGroup(runs, waiting, open, since) {
   const wait = new Map((waiting || []).map(w => [String(w.hd), w]));
   const live = new Map();
   for (const s of open || []) if (s.headless) { if (s.pid) live.set('pid:' + s.pid, s); if (s.sessionId) live.set('sid:' + s.sessionId, s); }
+  const tabs = new Set();
+  for (const s of open || []) if (!s.headless && s.sessionId) tabs.add(s.sessionId);
   const latest = new Map();
   for (const r of runs || []) if (!latest.has(String(r.hd)) || latest.get(String(r.hd)).at < r.at) latest.set(String(r.hd), r);
   const items = [], absorbed = new Set();
@@ -2046,7 +2052,7 @@ function launcherGroup(runs, waiting, open, since) {
     const pending = !r.running && !!r.view && r.view.run === 'unsettled';
     const look = r.running ? 'busy' : (r.view && r.view.look) || 'idle';
     const sessionId = (s && s.sessionId) || r.liveSessionId || r.sessionId || null;
-    items.push({ kind:'run', key:'run:' + r.dir, run:r, wait:w, look, sessionId, scripted: SCRIPTED.includes(r.phase) && !sessionId,
+    items.push({ kind:'run', key:'run:' + r.dir, run:r, wait:w, look, sessionId, resumed: !r.running && r.sessionId && tabs.has(r.sessionId) ? r.sessionId : null, scripted: SCRIPTED.includes(r.phase) && !sessionId,
       title: 'HD-' + r.hd + ' · ' + r.phase + (r.title ? ' — ' + r.title : ''), outcome: r.running ? T('en cours', 'running') : pending ? T('résultat attendu du lanceur', 'awaiting the launcher’s result') : o,
       at: r.at, since: r.running || r.minutes == null ? r.at : r.at + Math.round(r.minutes * 60000),
       model: (s && s.model) || r.model || null, tokens: (s && s.tokens) || r.tokens || null, reply: (s && s.reply) || r.reply || null,
@@ -2652,7 +2658,7 @@ function renderRunDetail(it, force) {
   head.append(hdBlock(r.hd));
   fillExchanges(String(r.hd));
   actionBar($('dacts'), it, actionsFor(it, actionCtx(it)));
-  head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId), viewOf(it).run === 'unsettled', !!r.cwdGone)));
+  head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId), viewOf(it).run === 'unsettled', !!r.cwdGone, !!it.resumed)));
   if (runRefusal && runRefusal.sid === (r.sessionId || it.sessionId) && !r.running && Date.now() - runRefusal.at < 60000) head.append(el('pre', 'orderres ko', T('⛔ Conversation non rouverte : ', '⛔ Conversation not reopened: ') + runRefusal.text));
 }
 // La DEMANDE derrière un run (en-tête du détail) : demandeur, date, type, statut, assigné, client, liens Teams et
@@ -2771,11 +2777,12 @@ function autoTitle(base, rows) {
   if (nAuto) parts.push(nAuto + (nAuto > 1 ? T(' automates', ' automations') : T(' automate', ' automation')));
   return parts.length ? base + ' — ' + parts.join(' · ') : base;
 }
-function runBanner(running, conv, unsettled, gone) {
+function runBanner(running, conv, unsettled, gone, resumed) {
   // Run que le lanceur note encore `running` sans process reconnu : ni « terminé », ni ordres (renderOrders).
   if (!running && unsettled) return T('Le lanceur note encore ce run « en cours » et n’a pas publié son résultat : les ordres reviennent dès qu’il l’a fait.', 'The launcher still records this run as running and has not published its result: orders come back as soon as it has.');
   if (running) return conv ? T('Run du lanceur en cours (claude -p, sans terminal) : on ne lui écrit pas — les ordres se donnent une fois le run terminé. La conversation défile en direct.', 'Launcher run in progress (claude -p, no terminal): you do not write to it — orders are given once the run is over. The conversation scrolls live.')
     : T('Étape scriptée du lanceur en cours : pas de session Claude ni de conversation ; les ordres se donnent une fois l’étape terminée.', 'Scripted launcher step in progress: no Claude session and no conversation; orders are given once the step is over.');
+  if (conv && resumed) return T('Run du lanceur terminé, sa conversation est rouverte dans un onglet : elle continue dans la session ouverte (« Voir la session »), et défile ici en direct. Le lanceur ne la suit pas : une nouvelle réponse du demandeur lancera un run neuf ; « Piloter » lui donne un ordre.', 'Launcher run over, its conversation is reopened in a tab: it goes on in the open session ("View the session"), and scrolls here live. The launcher does not follow it: a new answer from the requester will start a fresh run; "Control" gives it an order.');
   if (conv && gone) return T('Run du lanceur terminé. Son dossier de lancement n’existe plus : sa conversation se lit ici, mais ne se rouvre plus dans un onglet ; « Piloter » donne un ordre au lanceur.', 'Launcher run over. Its launch folder no longer exists: its conversation can be read here, but can no longer be reopened in a tab; "Control" gives the launcher an order.');
   return conv ? T('Run du lanceur terminé. « Reprendre » rouvre sa conversation dans un onglet, sans rien changer pour le lanceur ; « Piloter » lui donne un ordre.', 'Launcher run over. "Resume" reopens its conversation in a tab, without changing anything for the launcher; "Control" gives it an order.')
     : T('Étape scriptée du lanceur terminée : pas de session Claude ni de conversation à reprendre ; « Piloter » donne un ordre au lanceur.', 'Scripted launcher step over: no Claude session and no conversation to resume; "Control" gives the launcher an order.');
@@ -4311,7 +4318,7 @@ async function reopen(it) {
 }
 const resumeCmd = it => (it.cwd ? 'cd "' + it.cwd + '"; ' : '') + 'claude --dangerously-skip-permissions --resume ' + it.sessionId;
 async function copyCmd(it) { try { await navigator.clipboard.writeText(resumeCmd(it)); say(T('commande de reprise copiée', 'resume command copied')); } catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); } }
-const primary = it => { touchRecent(it.key); if (it.kind === 'pass' || it.kind === 'peer') return undefined; return it.kind === 'run' ? (!it.run.running && it.run.sessionId && !it.run.cwdGone ? openRunConversation(it.run) : undefined) : it.kind === 'open' ? openTab(it) : reopen(it); };
+const primary = it => { touchRecent(it.key); if (it.kind === 'pass' || it.kind === 'peer') return undefined; return it.kind === 'run' ? (!it.run.running && it.resumed ? select(it.resumed, true) : !it.run.running && it.run.sessionId && !it.run.cwdGone ? openRunConversation(it.run) : undefined) : it.kind === 'open' ? openTab(it) : reopen(it); };
 // ── BOUTONS D'ACTION SELON L'ÉTAT. actionsFor est PURE (testée) : ce que la session ou le run permet MAINTENANT.
 // Règles : une action qui n'a pas de sens dans cet état est ABSENTE ; une action qui en aura plus tard est GRISÉE avec sa
 // raison en infobulle ; il y a UNE seule action principale. ctx : { noTab, canWrite, remote }.
@@ -4325,6 +4332,7 @@ function actionsFor(it, ctx) {
     const r = it.run || {}, sid = r.sessionId || it.sessionId;
     // Dossier de lancement disparu (worktree supprimé) : `claude --resume` serait refusé — grisé, avec sa raison.
     if (!r.running && sid && r.cwdGone) add('resume', T('↻ Reprendre dans un onglet', '↻ Resume in a tab'), '', { disabled: true, why: T('Le dossier de lancement de ce run n’existe plus (worktree supprimé) : sa conversation ne peut plus être rouverte dans un onglet. Elle reste lisible ici.', 'The launch folder of this run no longer exists (worktree removed): its conversation can no longer be reopened in a tab. It can still be read here.') });
+    else if (!r.running && it.resumed) { add('session', T('Voir la session', 'View the session'), T('La conversation de ce run est rouverte dans un onglet : elle continue dans cette session, c’est là qu’on lui répond  ( Entrée )', 'The conversation of this run is reopened in a tab: it goes on in that session, that is where you reply  ( Enter )')); main = 'session'; }
     else if (!r.running && sid) { add('resume', T('↻ Reprendre dans un onglet', '↻ Resume in a tab'), 'claude --resume ' + sid + T(' — pour l’inspecter ou la questionner ; le lanceur ne la reprend pas', ' — to inspect or question it; the launcher does not resume it')); main = 'resume'; }
     add('launcher', T('Vue 🤖 Lanceur', '🤖 Launcher view'));
   } else if (it.kind === 'peer') {
@@ -4362,7 +4370,7 @@ function actionsFor(it, ctx) {
 // Ce que fait chaque action. Le gestionnaire relit l'élément par sa clé au clic : la barre survit aux rafraîchissements,
 // l'objet qu'elle a vu à sa création peut être périmé.
 const ACTION_RUN = {
-  focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), launcher: () => openLauncher(),
+  focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), session: it => select(it.resumed, true), launcher: () => openLauncher(),
   copy: it => copyCmd(it), fav: it => toggleFav(it), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it),
@@ -5844,7 +5852,7 @@ function drawConv(toBottom, keepTop) {
 }
 function refreshConv() {
   const it = pickRun(selected && byKey(selected)), w = $('conv');
-  if (it && w && !w.hidden && (isLive(it) || (it.kind === 'run' && it.run.running) || (it.kind === 'pass' && it.running)) && conv && conv.key === it.key && conv.id === it.sessionId && conv.end != null) loadConv(it, 'more');
+  if (it && w && !w.hidden && (isLive(it) || (it.kind === 'run' && (it.run.running || it.resumed)) || (it.kind === 'pass' && it.running)) && conv && conv.key === it.key && conv.id === it.sessionId && conv.end != null) loadConv(it, 'more');
 }
 
 // Plusieurs lectures peuvent se croiser (après une touche, dialogue ouvert, tour de 2 s) : une réponse plus ancienne que
