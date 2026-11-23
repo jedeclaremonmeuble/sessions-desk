@@ -204,6 +204,13 @@ describe('launcherGroup', () => {
     expect(items[0].sessionId).toBe('s-9');
   });
 
+  test('tags du run (étiqueteur), à défaut ceux de sa session ouverte', () => {
+    const t = [{ axis: 'domaine', v: 'Facturation', src: 'hd' }];
+    expect(launcherGroup([run({ tags: t })], [], [], SINCE).items[0].tags).toEqual(t);
+    expect(launcherGroup([run({ running: true, liveSessionId: 's-9' })], [], [{ headless: true, sessionId: 's-9', tags: t }], SINCE).items[0].tags).toEqual(t);
+    expect(launcherGroup([run({})], [], [], SINCE).items[0].tags).toBeNull();
+  });
+
   test('titre, résultat, fin du run et run scripté', () => {
     const [it] = launcherGroup([run({ phase: 'merge', title: 'Corriger l’export', outcome: 'merged', verdict: 'ok', minutes: 2, at: NOW - HOUR })], [], [], SINCE).items;
     expect(it).toMatchObject({ kind: 'run', title: 'HD-111111 · merge — Corriger l’export', outcome: 'merged · ok', since: NOW - HOUR + 2 * MIN, scripted: true });
@@ -233,6 +240,17 @@ describe('runsByHd', () => {
     expect(out.map((o: { key: string }) => o.key)).toEqual(['hd:1', 'hd:2']);
     expect(out[0]).toMatchObject({ runCount: 3, phases: ['diagnostic', 'relecture', 'dev'], at: NOW - HOUR });
     expect(out[0].runs.map((i: { at: number }) => i.at)).toEqual([NOW - HOUR, NOW - 2 * HOUR, NOW - 3 * HOUR]);
+  });
+
+  test('tags de la demande : ceux de tous ses runs, sans doublon, le run repris d’abord ; absents sans aucun', () => {
+    const dom = { axis: 'domaine', v: 'Facturation', src: 'hd' };
+    const out = runsByHd([
+      item('1', NOW - 2 * HOUR, { tags: [{ axis: 'origine', v: 'lanceur-diag', src: 'prompt' }, dom] }, { phase: 'diagnostic' }),
+      item('1', NOW - HOUR, { tags: [{ axis: 'origine', v: 'lanceur-dev', src: 'prompt' }, dom, { axis: 'fonction', v: 'export-csv', src: 'ia' }] }, { phase: 'dev' }),
+      item('2', NOW - 30 * MIN)]);
+    const by = (k: string) => out.find((o: { key: string }) => o.key === k);
+    expect(by('hd:1').tags.map((t: { axis: string; v: string }) => t.axis + ':' + t.v)).toEqual(['origine:lanceur-dev', 'domaine:Facturation', 'fonction:export-csv', 'origine:lanceur-diag']);
+    expect(by('hd:2').tags).toBeNull();
   });
 
   test('coût total arrondi au centime, absent sans aucun coût', () => {

@@ -16,7 +16,7 @@ describe('vue du lanceur : cache et ordre', () => {
   // La liste des process est la seule attente de la vue : le test la tient ouverte le temps de passer un ordre.
   let gate: Promise<void> | null = null; let reads = 0;   // reads : une lecture complète de la vue = un appel au pilote
   const d = { cfg: { modules: { launcher: { root, cli: '', python: '' }, quota: null }, temp: root, suffix: '' },
-    driver: { call: async () => { reads++; await gate; return []; } }, openSessions: async () => [] } as unknown as Dashboard;
+    driver: { call: async () => { reads++; await gate; return []; } }, openSessions: async () => [], sessionTags: () => null } as unknown as Dashboard;
   const launcher = new Launcher(d);
   const seen = async (): Promise<unknown> => ((await launcher.view(24)).waiting as { stage: unknown }[])[0]?.stage;
   afterAll(() => rmSync(root, { recursive: true, force: true }));
