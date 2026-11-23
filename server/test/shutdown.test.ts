@@ -5,7 +5,9 @@ import { buildFixture, call, sleep, startServer, type Fixture, type Srv } from '
 
 let fx: Fixture; let s: Srv;
 beforeAll(async () => { fx = await buildFixture(); s = await startServer('node', fx); }, 60000);
-afterAll(async () => { await s?.stop(); });
+// cleanup : les 7 consoles de test de la fixture (--ttl 900) et son profil. Sans lui, elles survivaient 15 min au run,
+// avec le dossier du dépôt pour dossier courant (un worktree ne pouvait plus être supprimé).
+afterAll(async () => { await s?.stop(); fx?.cleanup(); });
 
 const exited = async (ms: number): Promise<number | null> => {
   for (let i = 0; i < ms / 50 && s.proc.exitCode === null; i++) await sleep(50);
