@@ -13,6 +13,7 @@ import { createServer, type IncomingMessage, type Server as HttpServer, type Ser
 import { createServer as createTcpServer, connect, type Server as TcpServer, type Socket } from 'node:net';
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { defaultShortcuts } from './commands.ts';
 import { Automations } from './automations.ts';
@@ -28,6 +29,7 @@ import type { Dashboard } from './state.ts';
 import { readTranscript } from './transcript.ts';
 import { upload } from './upload.ts';
 import { readImage } from './image.ts';
+import { fileHeaders, MAX_NAMES, parseHints, readSessionFile, resolveFile, scratchpads, type FileRoots } from './files.ts';
 import { addContent, exists, GUID, ieq, nowMs, psArray, psIntZero, psString, psTruthy, readJson, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
 import { Handoffs, type Job } from './handoff.ts';
@@ -49,7 +51,7 @@ const PAGE: Record<string, [string, string]> = {
   '/app.css': ['app.css', 'text/css; charset=utf-8'],
 };
 const JSON_TYPE = 'application/json; charset=utf-8';
-const REMOTE_OK = new Set(['/', '/app.js', '/app.css', '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/transcript', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/launcher/cards', '/api/image']);
+const REMOTE_OK = new Set(['/', '/app.js', '/app.css', '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/transcript', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
 const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
@@ -402,6 +404,8 @@ export class Server {
           } catch { try { res.end(); } catch { /* fermé */ } }
           return;
         }
+        case '/api/files': this.#files(url, res); return;
+        case '/api/file': this.#file(url, res); return;
         case '/api/screen': {
           const pid = tryParseUInt(url.searchParams.get('pid'));
           if (pid === null || !exists(join(this.d.sessionsDir, `${pid}.json`))) { json(res, 400, '{}'); return; }
@@ -455,6 +459,10 @@ export class Server {
     req.resume();
     const r = await this.peers.forward(peer.name, peer.op, post ? 'POST' : 'GET', url.searchParams.toString(), raw, header(req, 'x-sd-lang'));
     if (peer.op === 'image') res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (peer.op === 'file') {   // mêmes garde-fous que servi d'ici : jamais exécuté sur cette origine
+      const name = (url.searchParams.get('name') ?? '').split(/[\\/]/).pop() ?? '';
+      for (const [k, v] of Object.entries(fileHeaders(r.type, r.status === 200 ? name : '', url.searchParams.get('dl') === '1'))) if (k !== 'Content-Type') res.setHeader(k, v);
+    }
     reply(res, r.status, r.type, r.body);
   }
   /** Ce que le serveur ajoute à l'état calculé : son démarrage, la page servie, sa version, le relais, et les autres postes. */
@@ -491,6 +499,34 @@ export class Server {
     const f = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
     if (!f || !exists(f)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
     json(res, 200, readTranscript(f, url.searchParams.get('before'), url.searchParams.get('after')));
+  }
+
+  /** Dossiers où chercher un fichier cité par la session `id` (files.ts) ; null si l'identifiant est invalide. */
+  #fileRoots(url: URL): FileRoots | null {
+    const id = (url.searchParams.get('id') ?? '').trim().toLowerCase();
+    if (!GUID.test(id)) return null;
+    // Session inconnue du cache : lue seulement si son transcript existe (un identifiant inventé n'entre pas au cache).
+    const tempDir = process.env.TEMP || tmpdir(), m = this.d.metaCache.has(id) || this.d.findTranscript(id) ? this.d.meta(id) : null;
+    const dirs = [m?.wt, m?.cwd].filter((d): d is string => !!d);
+    return { dirs: [...new Set([...dirs, ...scratchpads(tempDir, id, parseHints(url.searchParams.get('hints')))])], tempDir };
+  }
+  /** `/api/files?id=…&names=a%0Ab&hints=6d193f22` : ceux des noms (un par ligne) qui désignent un fichier de la session. */
+  #files(url: URL, res: ServerResponse): void {
+    const roots = this.#fileRoots(url);
+    if (!roots) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
+    const found: Record<string, string> = {};
+    for (const n of [...new Set((url.searchParams.get('names') ?? '').split('\n'))].slice(0, MAX_NAMES)) { const p = resolveFile(n, roots); if (p) found[n] = p; }
+    json(res, 200, { found });
+  }
+  /** `/api/file?id=…&name=…[&hints=…][&dl=1]` : le fichier lui-même, à lire dans un onglet ou à télécharger. */
+  #file(url: URL, res: ServerResponse): void {
+    const roots = this.#fileRoots(url);
+    const r = roots ? readSessionFile(resolveFile(url.searchParams.get('name'), roots)) : readSessionFile(null);
+    try {
+      res.statusCode = r.status;
+      for (const [k, v] of Object.entries(fileHeaders(r.type, r.name, url.searchParams.get('dl') === '1'))) res.setHeader(k, v);
+      res.end(r.body);
+    } catch { try { res.end(); } catch { /* fermé */ } }
   }
 
   async #hook(req: IncomingMessage, res: ServerResponse): Promise<void> {

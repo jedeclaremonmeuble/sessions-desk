@@ -32,7 +32,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Background loop | `watch.ts` | Every 2 s, page open or not: notifications, "seen" from the foreground tab, git and PR refresh, module alerts |
 | Actions | `actions.ts`, `commands.ts`, `prompt.ts`, `queued.ts`, `parked.ts`, `drafts.ts` | Send, keys, focus, close, relaunch, new session; the `/` menu and its guard; what sits in a session's prompt |
 | Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note, a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
-| Reading | `transcript.ts`, `search.ts`, `image.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, full-text index, image preview, attachments, "nothing new" turns, the "waits for the user?" judge |
+| Reading | `transcript.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, full-text index, image preview, files a message names (open or download, from the session's folder and scratchpads only), attachments, "nothing new" turns, the "waits for the user?" judge |
 | Git | `gitpr.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
@@ -240,6 +240,12 @@ session's key, and a window that opens asks the others for theirs (`hello`).
 
 The state carries only the end of a session's last reply (900 characters). "Whole message" on a tile reads
 `/api/transcript` once and keeps the last text that ends like the part shown (`mosaicWhole`).
+
+A file name in a `code` span of a message (`fileRef`) becomes a link once `/api/files` says the session has it: in
+its working folder, its scratchpad, or the scratchpad of a session the message names by the first 8 characters of its
+id (`sessionHints`). The page asks in one grouped request after drawing and swaps the link in place (`resolveFiles`),
+without redrawing. `/api/file` serves it as plain text, a checked image or a PDF, under `Content-Security-Policy:
+sandbox`; never a secrets file, nothing under `.git`, nothing outside those folders once links are resolved.
 
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the

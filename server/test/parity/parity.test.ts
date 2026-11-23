@@ -123,6 +123,8 @@ describe.runIf(KINDS.includes('ps') && KINDS.includes('node'))('PS = Node (même
     ['POST', '/api/launcher/order', 'self', remoteH],
     ['GET', '/api/launcher/hd?hd=abc', null], ['GET', '/api/launcher/hd?hd=0', null, remoteH], ['POST', '/api/launcher/hd?hd=1', 'self'],
     ['GET', '/api/launcher/delivery-diff?hd=abc', null], ['GET', '/api/launcher/delivery-diff?hd=0', null, remoteH], ['POST', '/api/launcher/delivery-diff?hd=1', 'self'],
+    ['GET', '/api/files?id=abc&names=a.js', null], ['GET', '/api/files?id=abc', null, remoteH], ['GET', '/api/files?id=abc', null, ownerH], ['POST', '/api/files?id=abc', 'self'],
+    ['GET', '/api/file?id=abc&name=a.js', null], ['GET', '/api/file?id=abc&name=a.js', null, remoteH], ['GET', '/api/file?id=00000000-0000-4000-8000-000000000000&name=C%3A%5CWindows%5Cwin.ini', null],
   ];
   test('matrice d\'accès : mêmes codes et mêmes corps', async () => {
     const diffs: string[] = [];

@@ -1,0 +1,107 @@
+// Fichiers cités par une session : reconnaissance des noms par la page (fileRef, sessionHints, extraites de app.js et
+// exécutées seules) et résolution côté serveur (files.ts : dossiers de la session, scratchpads, garde-fous).
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { fileHeaders, fileNameOk, MAX_FILE, parseHints, readSessionFile, resolveFile, scratchpads, secretPath } from '../src/files.ts';
+import { PAGE_DIR } from './helpers.ts';
+
+const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
+const fileRef = new Function(`${cut('fileRef')}; return fileRef;`)() as (s: unknown) => boolean;
+const sessionHints = new Function(`${cut('sessionHints')}; return sessionHints;`)() as (s: unknown) => string[];
+
+const SID = '6d193f22-7f51-4a6e-83d9-5af5500202b1', OWN = '0a1b2c3d-0000-4000-8000-000000000001';
+const dir = mkdtempSync(join(tmpdir(), 'sd-fichiers-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const put = (p: string, body: Buffer | string = 'x'): string => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, body); return p; };
+
+describe('page : un `code` qui peut être un fichier', () => {
+  test('nom, chemin relatif ou absolu, avec une extension', () => {
+    for (const s of ['simulate_snippet_2311.js', 'plan_steps_2311.js', 'server/src/http.ts', 'docs\\ARCHITECTURE.md', 'C:\\Users\\a\\My Docs\\note.txt', '.github/workflows/tests.yml', 'rapport-é.csv'])
+      expect(fileRef(s), s).toBe(true);
+  });
+  test('pas un fichier : commande, appel, URL, version, flag, phrase', () => {
+    for (const s of ['validate', 'npm run test', 'foo.bar()', 'https://example.com/a.js', 'v1.2', '1.2.3', '--fix.js', 'a = b.c', 'x.', '\\\\serveur\\x.txt', 'a b.txt', 'e.g.', '6d193f22-…\\scratchpad\\', '', null])
+      expect(fileRef(s), String(s)).toBe(false);
+  });
+  test('sessions citées par le début de leur identifiant', () => {
+    expect(sessionHints('dossier de la session `6d193f22-…\\scratchpad\\`')).toEqual(['6d193f22']);
+    expect(sessionHints(`session ${SID} puis ${SID} et 0a1b2c3d`)).toEqual(['6d193f22', '0a1b2c3d']);
+    expect(sessionHints('hash 6d193f22aa, mot ABCDEF12, x6d193f22')).toEqual([]);
+  });
+});
+
+describe('serveur : noms admis', () => {
+  test('relatif sans « .. », absolu local', () => {
+    for (const n of ['a.js', 'src/a.ts', 'C:\\x\\a.txt', 'c:/x/a.txt']) expect(fileNameOk(n, 'win32'), n).toBe(true);
+    for (const n of ['..\\a.js', 'src/../../a.js', '\\\\srv\\x.txt', '//srv/x.txt', 'C:\\x.txt:flux', 'a:b.txt', '\\a.txt', 'a\n.txt', ' a.js', 'dir/', '', 'a…/b.js', null])
+      expect(fileNameOk(n, 'win32'), String(n)).toBe(false);
+  });
+  test('secrets et dépôt git : jamais', () => {
+    for (const p of ['C:\\p\\.env', 'C:\\p\\.env.local', 'C:\\p\\id_rsa', 'C:\\p\\cert.pem', 'C:\\p\\a.pfx', 'C:\\p\\.git\\config', 'C:\\p\\credentials.json', 'C:\\p\\.npmrc'])
+      expect(secretPath(p), p).toBe(true);
+    for (const p of ['C:\\p\\env.md', 'C:\\p\\keys.ts', 'C:\\p\\a.gitignore']) expect(secretPath(p), p).toBe(false);
+  });
+  test('indices : 8 chiffres hexadécimaux, 4 au plus', () => {
+    expect(parseHints('6d193f22,zz,6D193F22,12345678,abcdef01,11111111,22222222')).toEqual(['6d193f22', '12345678', 'abcdef01', '11111111']);
+    expect(parseHints(null)).toEqual([]);
+  });
+});
+
+describe('serveur : résolution dans les dossiers de la session', () => {
+  const temp = join(dir, 'temp'), cwd = join(dir, 'projet'), other = join(dir, 'ailleurs');
+  const own = join(temp, 'claude', 'h1', OWN, 'scratchpad'), cited = join(temp, 'claude', 'h2', SID, 'scratchpad');
+  put(join(cwd, 'server', 'src', 'http.ts')); put(join(cwd, '.env')); put(join(cwd, 'commun.txt'), 'cwd');
+  put(join(own, 'commun.txt'), 'own'); put(join(own, 'mien.js'));
+  put(join(cited, 'simulate_snippet_2311.js'), 'console.log(1)');
+  put(join(other, 'secret.txt'));
+  const rootsFor = (hints: string[]) => ({ dirs: [cwd, ...scratchpads(temp, OWN, hints)], tempDir: temp });
+
+  test('scratchpads : celui de la session d\'abord, puis ceux des sessions citées', () => {
+    expect(scratchpads(temp, OWN, ['6d193f22'])).toEqual([own, cited]);
+    expect(scratchpads(temp, OWN, [])).toEqual([own]);
+    expect(scratchpads(join(dir, 'pas-de-temp'), OWN, [])).toEqual([]);
+  });
+  test('nom relatif : dossier de travail, scratchpad, scratchpad d\'une session citée', () => {
+    expect(resolveFile('server/src/http.ts', rootsFor([]))).toMatch(/http\.ts$/);
+    expect(resolveFile('mien.js', rootsFor([]))).toMatch(/mien\.js$/);
+    expect(resolveFile('simulate_snippet_2311.js', rootsFor([]))).toBeNull();
+    expect(resolveFile('simulate_snippet_2311.js', rootsFor(['6d193f22']))).toMatch(/simulate_snippet_2311\.js$/);
+    expect(readFileSync(resolveFile('commun.txt', rootsFor([]))!, 'utf8')).toBe('cwd');   // l'ordre des dossiers compte
+  });
+  test('chemin absolu : dans un dossier de la session ou un scratchpad, rien d\'autre', () => {
+    expect(resolveFile(join(cited, 'simulate_snippet_2311.js'), rootsFor([]))).not.toBeNull();
+    expect(resolveFile(join(other, 'secret.txt'), rootsFor([]))).toBeNull();
+    expect(resolveFile(join(temp, 'claude', 'h2', SID, 'hors-scratchpad.txt'), rootsFor([]))).toBeNull();
+  });
+  test('refusés : secret, dossier, absent, remontée', () => {
+    expect(resolveFile('.env', rootsFor([]))).toBeNull();
+    expect(resolveFile('server', rootsFor([]))).toBeNull();
+    expect(resolveFile('absent.js', rootsFor([]))).toBeNull();
+    expect(resolveFile('../ailleurs/secret.txt', rootsFor([]))).toBeNull();
+  });
+  test('un lien qui sort du dossier de la session : refusé', () => {
+    const link = join(cwd, 'sortie');
+    try { symlinkSync(other, link, 'junction'); } catch { return; }   // pas de droit de lien : rien à vérifier
+    expect(resolveFile('sortie/secret.txt', rootsFor([]))).toBeNull();
+  });
+});
+
+describe('serveur : lecture et en-têtes', () => {
+  test('texte brut, image vérifiée, binaire inconnu', () => {
+    const t = readSessionFile(put(join(dir, 'lu', 'page.html'), '<script>alert(1)</script>'));
+    expect(t.status).toBe(200); expect(t.type).toBe('text/plain; charset=utf-8'); expect(t.name).toBe('page.html');
+    expect(readSessionFile(put(join(dir, 'lu', 'x.dat'), Buffer.from([1, 0, 2]))).type).toBe('application/octet-stream');
+    expect(readSessionFile(put(join(dir, 'lu', 'c.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).type).toBe('image/png');
+    expect(readSessionFile(put(join(dir, 'lu', 'd.pdf'), '%PDF-1.7')).type).toBe('application/pdf');
+    expect(readSessionFile(put(join(dir, 'lu', 'gros.txt'), Buffer.alloc(MAX_FILE + 1, 0x61))).status).toBe(413);
+    expect(readSessionFile(null).status).toBe(404);
+  });
+  test('jamais exécuté sur l\'origine ; binaire = téléchargement', () => {
+    expect(fileHeaders('text/plain; charset=utf-8', 'a b.js', false)).toMatchObject({ 'Content-Security-Policy': 'sandbox', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': "inline; filename*=UTF-8''a%20b.js" });
+    expect(fileHeaders('text/plain; charset=utf-8', 'a.js', true)['Content-Disposition']).toMatch(/^attachment;/);
+    expect(fileHeaders('application/octet-stream', 'a.bin', false)['Content-Disposition']).toMatch(/^attachment;/);
+  });
+});

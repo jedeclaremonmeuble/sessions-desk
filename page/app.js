@@ -1203,7 +1203,7 @@ function mosaicTile(t) {
     if (it.machine) title.append(' ', el('span', 'tag', '🖧 ' + it.machine));
     sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
     const fu = mosaicFull.get(t.key);
-    const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
+    const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text, it) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
     node.append(head, body);
     const more = el('button', 'mmore', fu ? T('▴ Réduire', '▴ Collapse') : T('▾ Tout le message', '▾ Whole message'));
     more.title = fu ? T('Revenir à la fin du message', 'Back to the end of the message') : T('Afficher le message en entier dans la tuile', 'Show the whole message in the tile');
@@ -4615,7 +4615,7 @@ function renderDetail(force) {
       if (inp.value) requestAnimationFrame(() => growArea(inp));   // brouillon repris : la zone reprend sa hauteur (une fois dans la page)
     }
     const pr = el('div', 'prompts'); pr.id = 'prompts';
-    if (it.headless && it.reply) { body.append(el('h2', null, T('Dernier message', 'Last message')), mdBody('reply', it.reply)); }
+    if (it.headless && it.reply) { body.append(el('h2', null, T('Dernier message', 'Last message')), mdBody('reply', it.reply, it)); }
     if (term) {
       const split = el('div', 'split'), ct = el('div', 'cterm'), cp = el('div', 'cprompts');
       const pre = el('pre', null, '…'); pre.id = 'screen';
@@ -5237,8 +5237,8 @@ function mdBlocks(text) {
 function mdInlineNodes(parent, toks) {
   for (const t of toks) {
     if (t.k === 't') parent.append(t.t);
-    else if (t.k === 'code') parent.append(el('code', null, t.t));
-    else if (t.k === 'a') { const a = el('a'); a.href = t.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = t.href; parent.append(mdInlineNodes(a, t.c)); }
+    else if (t.k === 'code') parent.append(mdFiles && fileRef(t.t) ? fileCode(t.t) : el('code', null, t.t));
+    else if (t.k === 'a') { const a = el('a'); a.href = t.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = t.href; const f = mdFiles; mdFiles = null; try { parent.append(mdInlineNodes(a, t.c)); } finally { mdFiles = f; } }
     else parent.append(mdInlineNodes(el(t.k === 'b' ? 'strong' : t.k === 'i' ? 'em' : 'del'), t.c));
   }
   return parent;
@@ -5299,7 +5299,8 @@ function mdRender(m) {
   return root;
 }
 // Dernier message hors conversation (carte de survol, automate sans terminal) : même rendu markdown, dans un cadre.
-function mdBody(cls, text) { const w = el('div', cls); w.append(mdRender({ t:text })); return w; }
+// it : la session dont c'est le message ; ses fichiers cités deviennent des liens (voir « Fichiers cités »).
+function mdBody(cls, text, it) { const w = el('div', cls); w.append(withFiles(it, text, () => mdRender({ t:text }))); return w; }
 // ── Images citées par chemin ──
 // Claude écrit « Captures : `C:\…\capture.png` » : la vignette s'affiche sous le message, un clic l'agrandit. Le
 // fichier est lu par /api/image (images d'un disque local seulement, contenu vérifié). PURE (testée) : texte ->
@@ -5340,6 +5341,81 @@ function openImage(p) {
   o.onclick = e => { if (e.target !== a && !bar.contains(e.target) || e.target === x) close(); };
   document.addEventListener('keydown', onKey, true);
   document.body.append(o);
+}
+// ── Fichiers cités ──
+// Claude écrit « les scripts sont dans le scratchpad : `simulate.js` » ou « voir `server/src/http.ts` » : quand le nom
+// désigne un fichier de la session (son dossier, son scratchpad, celui d'une session citée par le début de son
+// identifiant), le `code` devient un lien : clic = le lire dans un onglet, ⬇ = le télécharger. Le serveur dit lesquels
+// existent (/api/files, une demande groupée après le dessin) ; le lien est posé à la place du `code`, sans redessiner.
+// PURE (testée) : le texte d'un `code` peut-il être un nom de fichier ? Une extension, pas d'URL, pas d'espace hors
+// d'un chemin absolu, aucun caractère de code (parenthèse, =, virgule…).
+function fileRef(s) {
+  s = String(s == null ? '' : s).trim();
+  if (s.length < 3 || s.length > 300 || /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /[\u0000-\u001f"<>|?*…()\[\]{}=,;$%@!`'^]/.test(s)) return false;
+  if (/^[\\/]{2}/.test(s) || /\s/.test(s) && !/^[A-Za-z]:[\\/]/.test(s) || /^-/.test(s)) return false;
+  return /(?:^|[\\/])[^\\/]*[^\s\\/.]\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(s);
+}
+// PURE (testée) : débuts d'identifiants de session cités par un message (« session 6d193f22-… »), 4 au plus.
+function sessionHints(text) {
+  const out = [];
+  for (const m of String(text == null ? '' : text).matchAll(/(?<![0-9A-Za-z])([0-9a-f]{8})(?![0-9A-Za-z])/g)) if (!out.includes(m[1]) && out.length < 4) out.push(m[1]);
+  return out;
+}
+let mdFiles = null;                                   // pendant un rendu : { id, machine, hints } de la session
+const fileHits = new Map(), fileMeta = new Map();     // clé -> chemin trouvé ('' : rien) ; clé -> { f, name }
+const fileMiss = new Map();                           // clé -> heure du « rien » : redemandé après une minute (fichier écrit depuis)
+const fileWait = new Map(), filePending = new Set();  // groupe -> { f, names } à demander ; clés demandées
+let fileTimer = null;
+function withFiles(it, text, draw) {
+  if (!it || !it.sessionId) return draw();
+  const prev = mdFiles; mdFiles = { id: it.sessionId, machine: it.machine || null, hints: sessionHints(text).join(',') };
+  try { return draw(); } finally { mdFiles = prev; }
+}
+const fileGroup = f => f.id + '|' + (f.machine || '') + '|' + f.hints, fileKey = (f, name) => fileGroup(f) + '|' + name;
+const fileUrl = (f, name, dl) => sx(f.machine ? { machine: f.machine } : null, '/api/file?id=' + encodeURIComponent(f.id) + '&name=' + encodeURIComponent(name) + (f.hints ? '&hints=' + f.hints : '') + (dl ? '&dl=1' : ''));
+function fileCode(name) {
+  const f = mdFiles, k = fileKey(f, name);
+  if (fileHits.get(k) === '' && Date.now() - (fileMiss.get(k) || 0) > 60000) fileHits.delete(k);
+  const hit = fileHits.get(k);
+  if (hit) return fileLink(f, name, hit);
+  const c = el('code', null, name);
+  if (hit === undefined) {
+    c.dataset.fkey = k; fileMeta.set(k, { f, name });
+    if (!filePending.has(k)) {
+      const g = fileGroup(f);
+      if (!fileWait.has(g)) fileWait.set(g, { f, names: new Set() });
+      fileWait.get(g).names.add(name);
+      if (!fileTimer) fileTimer = setTimeout(resolveFiles, 0);
+    }
+  }
+  return c;
+}
+function fileLink(f, name, path) {
+  const w = el('span', 'mdfile'), a = el('a'), d = el('a', 'mdfdl', '⬇'), stop = e => e.stopPropagation();   // tuile de la mosaïque : le clic n'ouvre pas la session
+  a.href = fileUrl(f, name); a.target = '_blank'; a.rel = 'noopener'; a.title = path + T(' — clic : ouvrir dans un onglet', ' — click: open in a tab'); a.append(el('code', null, name)); a.onclick = stop;
+  d.href = fileUrl(f, name, true); d.title = T('Télécharger ', 'Download ') + path; d.setAttribute('download', name.split(/[\\/]/).pop()); d.onclick = stop;
+  w.append(a, d); return w;
+}
+async function resolveFiles() {
+  fileTimer = null;
+  const groups = [...fileWait.values()]; fileWait.clear();
+  await Promise.all(groups.map(async ({ f, names }) => {
+    const list = [...names].slice(0, 40), keys = list.map(n => fileKey(f, n));
+    if (names.size > list.length) { const rest = [...names].slice(40); fileWait.set(fileGroup(f), { f, names: new Set(rest) }); if (!fileTimer) fileTimer = setTimeout(resolveFiles, 0); }
+    keys.forEach(k => filePending.add(k));
+    let found = {};
+    try {
+      const r = await fetch(sx(f.machine ? { machine: f.machine } : null, '/api/files?id=' + encodeURIComponent(f.id) + '&names=' + encodeURIComponent(list.join('\n')) + (f.hints ? '&hints=' + f.hints : '')), { cache:'no-store' });
+      if (r.ok) found = (await r.json()).found || {};
+    } catch { /* serveur absent : les noms restent du texte */ }
+    list.forEach((n, i) => { fileHits.set(keys[i], found[n] || ''); if (!found[n]) fileMiss.set(keys[i], Date.now()); });
+    keys.forEach(k => filePending.delete(k));
+  }));
+  for (const c of document.querySelectorAll('code[data-fkey]')) {
+    const k = c.dataset.fkey, hit = fileHits.get(k), meta = fileMeta.get(k);
+    if (hit === undefined || !meta) continue;
+    if (hit) c.replaceWith(fileLink(meta.f, meta.name, hit)); else delete c.dataset.fkey;
+  }
 }
 // ── Provenance des messages ──
 // Tout ce qui porte le rôle « user » n'est pas tapé par la personne, et « assistant » n'est pas toujours la session
@@ -5430,7 +5506,7 @@ function convItem(m) {
   }
   const d = el('div', 'cm ' + m.r + (og.cls ? ' ' + og.cls : ''));
   if (og.relay) { relayDraw(d, og, when, m.t); return d; }
-  d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? mdRender(m) : el('div', 'tx', og.text != null ? og.text : m.t));
+  d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? withFiles(conv && { sessionId: conv.id, machine: conv.machine }, m.t, () => mdRender(m)) : el('div', 'tx', og.text != null ? og.text : m.t));
   const imgs = convImages(og.text != null ? og.text : m.t); if (imgs) d.append(imgs);
   return d;
 }
