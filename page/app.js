@@ -1146,8 +1146,9 @@ async function mosaicSeen(it) {
 // « … ») et la tuile plafonne sa hauteur : « Tout le message » déplie la tuile et, si la réponse est coupée, la relit
 // dans la conversation (/api/transcript, déjà ouverte à distance et relayée entre postes). Rien n'est lu sans ce clic.
 // Une tuile dépliée le reste tant que la session est dans la mosaïque ; une nouvelle réponse est relue.
+// Une tuile Teams se déplie de même, sans lecture : la ligne de la conversation porte déjà le message (4 000 caractères).
 // mosaicCut et mosaicWhole sont PURES (testées par server/test/mosaic-page.test.ts).
-const mosaicFull = new Map();   // clé de la session → { of: fin affichée quand on a lu, text: message entier ou null, busy, err }
+const mosaicFull = new Map();   // clé de la tuile (session ou conversation Teams) → { of: fin affichée quand on a lu, text: message entier ou null, busy, err }
 function mosaicCut(text) {
   return text.length > 900 && text.startsWith('… ');
 }
@@ -1162,7 +1163,7 @@ function mosaicWhole(items, text) {
   return null;
 }
 async function mosaicReadFull(t) {
-  const st = { of: t.text, text: null, busy: mosaicCut(t.text), err: false }; mosaicFull.set(t.key, st);
+  const st = { of: t.text, text: null, busy: t.kind === 'session' && mosaicCut(t.text), err: false }; mosaicFull.set(t.key, st);
   if (!st.busy) return;
   try {
     const res = await fetch(sx(t.it, '/api/transcript?id=' + encodeURIComponent(t.it.sessionId)), { cache:'no-store' }), r = await res.json();
@@ -1178,7 +1179,13 @@ function mosaicTile(t) {
     const r = t.row;
     title.append((CHAT_ICON[r.type] || '💬') + ' ' + (r.label || T('(chat sans nom)', '(unnamed chat)')));
     sub.append(el('span', 'todo', T('💬 À toi de répondre', '💬 Your turn to reply')), ' ', el('span', 'mwhen'));
-    node.append(head, el('div', 'mbody plain', (r.lastFrom ? r.lastFrom + T(' : ', ': ') : '') + (t.text || '—')));
+    const fu = mosaicFull.get(t.key), body = el('div', 'mbody plain', (r.lastFrom ? r.lastFrom + T(' : ', ': ') : '') + (t.text || '—'));
+    const more = el('button', 'mmore', fu ? T('▴ Réduire', '▴ Collapse') : T('▾ Tout le message', '▾ Whole message'));
+    more.title = fu ? T('Revenir au début du message', 'Back to the start of the message') : T('Afficher le message en entier dans la tuile', 'Show the whole message in the tile');
+    more.onclick = e => { e.stopPropagation(); if (fu) mosaicFull.delete(t.key); else void mosaicReadFull(t); renderMosaic(); };
+    if (fu) node.classList.add('full');
+    node.append(head, body, more);
+    requestAnimationFrame(() => { more.hidden = !(fu || body.scrollHeight > body.clientHeight + 1); });   // rien de caché : pas de bouton
     node.title = T('Clic : ouvrir les conversations Teams', 'Click: open the Teams conversations');
   } else if (t.kind === 'run') {
     const it = t.it;
@@ -1465,9 +1472,9 @@ function renderMosaic(force) {
   const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
   const act = document.activeElement, typing = act && act.classList && act.classList.contains('mrtext') ? { key: act.dataset.key, a: act.selectionStart, b: act.selectionEnd } : null;
   for (const t of tiles) {
-    let fu = t.kind === 'session' ? mosaicFull.get(t.key) : null;
+    let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
-    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : '';
+    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
     const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? dl.dlg.sig : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? runSub(t.it) + (t.it.cards || []).length : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }

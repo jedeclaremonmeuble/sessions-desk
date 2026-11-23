@@ -20,7 +20,8 @@ read their screen and conversation, and lets you answer them — from one browse
 - **Mosaic** — everything that waits for you as tiles on a full window (`⊞`, key `g`, address `?view=mosaic`):
   sessions blocked on a question, waiting for a decision or done and unread, with the end of their last reply
   ("Whole message" unfolds the tile and shows the reply from its start);
-  launcher requests that are your turn and Teams conversations to reply to when those modules are on. Made for a
+  launcher requests that are your turn and Teams conversations to reply to (their last message unfolds the same
+  way) when those modules are on. Made for a
   window on a second screen ("↗ In a window", or Shift+click on `⊞`): a click on a tile then opens the session
   in the usual page of the other window, and the mosaic outlines the tile shown there. A session blocked on a
   dialog (a permission request, one question, or several questions in a row) is answered from its tile; a
