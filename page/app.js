@@ -3422,7 +3422,30 @@ function renderList() {
   const unread = data.notifs.filter(nf => nf.at > Number(localStorage.getItem('cc.notifSeen') || 0)).length; $('belln').textContent = unread ? unread : '';
   const todo = allItems().filter(it => TODO.includes(it.state)).length;
   document.title = (todo ? '(' + todo + ') ' : '') + T('Sessions Claude Code', 'Claude Code sessions');
+  showFaviconBadge(todo > 0);
   refreshHoverCard();
+}
+
+// Icône d'onglet : celle de favicon.svg, avec une pastille rouge quand des sessions t'attendent (le « (n) » du titre,
+// visible même quand l'onglet est trop étroit pour son titre). favicon.svg est lu une fois ; l'icône à pastille est
+// posée en data:, sans autre requête. Pure : testée.
+function faviconBadged(svg) {
+  if (typeof svg !== 'string' || !/<\/svg>\s*$/.test(svg)) return null;
+  return svg.replace(/<\/svg>\s*$/, '  <circle cx="50" cy="14" r="12" fill="#ff3b30" stroke="#1f1e1c" stroke-width="4"/>\n</svg>\n');
+}
+let favSvg = null, favBadge = null;   // texte de favicon.svg une fois lu ; pastille affichée (null : à poser)
+function showFaviconBadge(on) {
+  if (on === favBadge) return;
+  favBadge = on;
+  const links = [...document.querySelectorAll('link[rel=icon]')];
+  if (!on) { for (const l of links) l.href = l.dataset.href ?? l.href; return; }
+  const put = svg => {
+    const b = faviconBadged(svg); if (!b || !favBadge) return;
+    // Toutes les icônes d'onglet : le navigateur choisit l'une d'elles, la PNG comprise ; chacune rend sa propre adresse sans pastille.
+    for (const l of links) { l.dataset.href ??= l.getAttribute('href'); l.href = 'data:image/svg+xml,' + encodeURIComponent(b); }
+  };
+  if (favSvg) put(favSvg);
+  else fetch('/favicon.svg').then(r => r.ok ? r.text() : Promise.reject(new Error(String(r.status)))).then(t => { favSvg = t; put(t); }).catch(() => { favBadge = null; });   // hors ligne : réessayé au rendu suivant
 }
 
 // Survol d'une ligne de la liste : le dernier message de Claude (et sa proposition 💡), sans ouvrir la session.
