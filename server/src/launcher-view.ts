@@ -1,6 +1,7 @@
 // Ce qu'on montre et ce qu'on propose d'une DEMANDE du lanceur, à partir de son étape. Une seule source : le serveur
 // calcule la vue, la page l'affiche. sessions-desk ne possède pas la machine à états —
 // les étapes sont écrites par le lanceur (stages.json) ; ici on ne fait que les LIRE. Module pur, sans E/S.
+import { T } from './i18n.ts';
 
 /** Étapes d'une demande connues de la page. Une étape ajoutée ici sans sa ligne dans STAGE_SPEC ne compile pas. */
 export const STAGES = ['diagnosing', 'diagnosis-held', 'diagnosis-skipped', 'diagnosis-failed', 'dev-queued', 'dev-running', 'dev-failed', 'dev-abandoned',
@@ -204,4 +205,29 @@ export function requestView(i: ViewInput): RequestView {
   const abandon = !held && (stage ? !!spec?.abandon : true);
   const kind: BandKind | null = !stage ? null : !spec ? 'unknown' : spec.band === 'fix' ? (pr ? 'pr-open' : 'no-fix') : spec.band;
   return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null };
+}
+
+/** Ordre de livraison DÉPOSÉ et pas encore pris par le lanceur. Sa commande `merge` écrit un fichier
+ *  (`go/merge-<demande>.json`) que la passe suivante reprend puis efface, accepté ou refusé ; l'étape `delivering`
+ *  n'est écrite qu'à ce moment, une à deux minutes après le clic. `at` : moment de l'ordre (ms). */
+export type DroppedDelivery = { hd: string; at: number };
+type Wait = Record<string, unknown>;
+/** Les attentes publiées, plus les livraisons demandées que le lanceur n'a pas encore prises : la demande se lit
+ *  `delivering` depuis l'ordre (bandeau « livraison demandée », plus de « Livrer la PR », pastille « livraison en
+ *  cours ») au lieu de garder « PR à valider » jusqu'à la passe suivante. Une étape déjà de la famille « livraison »
+ *  reste telle quelle ; le fichier repris, l'étape du lanceur refait seule foi. `dropped: true` marque l'attente
+ *  ainsi déduite. PURE. */
+export function withDroppedDeliveries(waiting: Wait[], dropped: DroppedDelivery[]): Wait[] {
+  if (!dropped.length) return waiting;
+  const out = waiting.slice();
+  for (const o of dropped) {
+    const i = out.findIndex((w) => str(w.hd) === o.hd);
+    const w = i >= 0 ? out[i]! : null;
+    if (w && specOf(str(w.stage))?.orders === 'delivery') continue;
+    const asked: Wait = { ...(w ?? { hd: o.hd, title: null, prNumber: null, prUrl: null, prHead: null }),
+      stage: 'delivering' satisfies Stage, waitingOn: 'runner', detail: T('livraison demandée — ordre déposé, pas encore pris par le lanceur', 'delivery requested — order filed, not yet taken by the launcher'),
+      since: o.at, refusalKind: null, dropped: true };
+    if (i >= 0) out[i] = asked; else out.push(asked);
+  }
+  return out.sort((a, b) => (Number(b.since) || 0) - (Number(a.since) || 0));
 }

@@ -38,6 +38,20 @@ describe('vue du lanceur : cache et ordre', () => {
     expect(await before).toBe('pr-awaiting-approval');
     expect(await seen()).toBe('delivering');
   });
+  test('livraison déposée (fichier d’ordre du lanceur) : « livraison demandée » dès l’ordre, l’étape du lanceur une fois le fichier repris', async () => {
+    stage('pr-awaiting-approval');
+    const order = join(root, 'go', 'merge-111111.json');
+    mkdirSync(join(root, 'go'), { recursive: true });
+    writeFileSync(order, JSON.stringify({ id: 111111, action: 'merge', at: '2026-01-01T11:00:00Z' }), 'utf8');
+    writeFileSync(join(root, 'go', 'review-111111.json'), '{}', 'utf8');   // un autre ordre : pas une livraison
+    launcher.invalidate();
+    const w = ((await launcher.view(24)).waiting as { stage: unknown; since: unknown; dropped?: unknown }[])[0];
+    expect(w).toMatchObject({ stage: 'delivering', since: Date.UTC(2026, 0, 1, 11), dropped: true });
+    // La passe du lanceur reprend le fichier (refusé ici : l'étape n'a pas bougé) — c'est de nouveau la sienne.
+    rmSync(order); launcher.invalidate();
+    expect(await seen()).toBe('pr-awaiting-approval');
+    rmSync(join(root, 'go'), { recursive: true });
+  });
   test('une entrée par fenêtre : deux fenêtres demandées en alternance ne se chassent pas', async () => {
     launcher.invalidate(); reads = 0;
     for (const h of [24, 48, 24, 48, 24, 48]) await launcher.view(h);
