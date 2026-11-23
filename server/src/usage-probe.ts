@@ -16,7 +16,8 @@
 //   locaux, des skills, des serveurs MCP).
 //
 // Le compte mesuré est celui du profil courant (`oauthAccount` de `.claude.json` : identifiant, email, offre — pas de
-// secret). Un autre compte (bascule par /login) garde sa dernière mesure, affichée avec son âge.
+// secret). Un autre compte (bascule par /login) garde sa dernière mesure, affichée avec son âge. Une bascule relance la
+// sonde aussitôt, sans attendre les 15 min : le nouveau compte est mesuré dans la minute.
 // Le relevé est écrit au format que lit déjà `readClaudeUsage` (usage.ts) : la page ne change pas.
 import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -121,9 +122,14 @@ export class UsageProbe {
   }
   get halted(): boolean { return this.#halted; }
 
-  /** Appelée à chaque tour de la boucle du serveur : lance une sonde quand c'est l'heure (sans l'attendre). */
-  maybeRun(now: number): void {
-    if (this.#halted || this.#running || now < this.#next) return;
+  /**
+   * Appelée à chaque tour de la boucle du serveur : lance une sonde quand c'est l'heure (sans l'attendre), ou tout de
+   * suite si le compte connecté (`account`) n'est plus celui de la dernière sonde (bascule par /login).
+   */
+  maybeRun(now: number, account: string | null = null): void {
+    if (this.#halted || this.#running) return;
+    const switched = !!account && !!this.last?.uuid && account !== this.last.uuid;
+    if (!switched && now < this.#next) return;
     this.#next = now + PROBE_EVERY_MS;
     void this.runOnce(now).catch(() => undefined);
   }

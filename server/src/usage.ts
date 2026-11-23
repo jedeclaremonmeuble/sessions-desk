@@ -66,20 +66,36 @@ export function readClaudeUsage(cfg: Config): unknown[] {
  * Plusieurs comptes partagent le même profil (bascule par /login) : c'est celui-là que consomment les sessions.
  * Relu seulement quand le fichier change ; null si illisible ou déconnecté.
  */
-let acctCache: { file: string; stamp: number; value: string | null } = { file: '', stamp: -1, value: null };
-export function activeAccountUuid(cfg: Config): string | null {
+let acctCache: { file: string; stamp: number; value: { uuid: string; email: string } | null } = { file: '', stamp: -1, value: null };
+export function activeAccount(cfg: Config): { uuid: string; email: string } | null {
   const inDir = join(cfg.claude, '.claude.json');
   const f = mtimeMs(inDir) ? inDir : join(dirname(cfg.claude), '.claude.json');
   const stamp = mtimeMs(f);
   if (f === acctCache.file && stamp === acctCache.stamp) return acctCache.value;
-  let value: string | null = null;
-  try { const j = JSON.parse(stripBom(readText(f) ?? '')) as { oauthAccount?: { accountUuid?: unknown } }; value = psString(j.oauthAccount?.accountUuid) || null; } catch { /* illisible : inconnu */ }
+  let value: { uuid: string; email: string } | null = null;
+  try {
+    const j = JSON.parse(stripBom(readText(f) ?? '')) as { oauthAccount?: { accountUuid?: unknown; emailAddress?: unknown } };
+    const uuid = psString(j.oauthAccount?.accountUuid);
+    value = uuid ? { uuid, email: psString(j.oauthAccount?.emailAddress) } : null;
+  } catch { /* illisible : inconnu */ }
   acctCache = { file: f, stamp, value };
   return value;
 }
-/** Marque `active` le relevé du compte connecté (pure). Compte connecté inconnu ⇒ aucun n'est marqué. */
-export const markActiveAccount = (quota: unknown[], uuid: string | null): unknown[] =>
-  quota.map((q) => ({ ...(q as Record<string, unknown>), active: !!uuid && (q as { uuid?: unknown }).uuid === uuid }));
+export const activeAccountUuid = (cfg: Config): string | null => activeAccount(cfg)?.uuid ?? null;
+/**
+ * Marque `active` le relevé du compte connecté (pure). Compte connecté inconnu ⇒ aucun n'est marqué.
+ * Compte connecté connu SANS relevé (bascule par /login, avant la prochaine mesure) : une ligne « en attente » à son nom
+ * (status `pending`, aucun chiffre) — sinon la page prendrait le relevé d'un autre compte pour celui des sessions.
+ */
+export function markActiveAccount(quota: unknown[], acct: { uuid: string; email?: string } | string | null): unknown[] {
+  const a = typeof acct === 'string' ? { uuid: acct, email: '' } : acct;
+  const out: Record<string, unknown>[] = quota.map((q) => ({ ...(q as Record<string, unknown>), active: !!a && (q as { uuid?: unknown }).uuid === a.uuid }));
+  if (a && !out.some((q) => q.active)) {
+    out.push({ uuid: a.uuid, alias: a.email || a.uuid.slice(0, 8), plan: null, status: 'pending', weeklyPct: null, weeklyResetsAt: null, weeklyProjectedPct: null, weeklyFullAt: null,
+      fiveHourPct: null, fiveHourResetsAt: null, measuredAt: null, limits: [], active: true });
+  }
+  return out;
+}
 
 /** Fichier du relevé : celui du module « quota », '' s'il est éteint. */
 export const usageFile = (cfg: Config): string => cfg.modules.quota?.file ?? '';
