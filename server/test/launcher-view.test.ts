@@ -37,10 +37,11 @@ describe('gestes proposés selon l’étape et la phase du run', () => {
     // Dev en échec : le go seul retombe souvent sur la même panne ⇒ la reprise en session est offerte à côté.
     expect(orders('go', 'dev-failed')).toEqual(['go', 'session']);
     expect(orders('dev', 'dev-failed', { stage: 'dev-failed', prNumber: 42 })).toEqual(['go', 'session']);
-    expect(orders('go', 'dev-abandoned')).toEqual(['go']);
+    expect(orders('go', 'dev-abandoned')).toEqual(['go', 'session']);
   });
   test('dev abandonné, PR fermée : plus aucun geste de PR, un nouveau go seulement', () => {
-    for (const stage of ['dev-abandoned', 'pr-closed']) expect(orders('dev', stage, { stage, prNumber: 42 })).toEqual(['go']);
+    expect(orders('dev', 'dev-abandoned', { stage: 'dev-abandoned', prNumber: 42 })).toEqual(['go', 'session']);
+    expect(orders('dev', 'pr-closed', { stage: 'pr-closed', prNumber: 42 })).toEqual(['go']);
   });
   test('étape inconnue : dite telle quelle, aucun geste', () => {
     const v = view({ phase: 'dev', stage: 'etape-nouvelle', wait: { stage: 'etape-nouvelle', waitingOn: 'actor', prNumber: 42 } });

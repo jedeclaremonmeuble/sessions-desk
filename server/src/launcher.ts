@@ -78,6 +78,17 @@ function firstLine(path: string): string | null {
   return null;
 }
 
+/** Dossier de lancement d'un run, lu au début de son transcript (ligne « init » de `claude -p`, parmi les trois
+ *  premières) ; null s'il n'y est pas. PURE. */
+export function runCwd(head: string): string | null {
+  for (const l of head.split('\n').slice(0, 3)) {
+    const m = l.match(/"cwd":("(?:[^"\\]|\\.)*")/);
+    if (!m) continue;
+    try { const v = JSON.parse(m[1]!) as unknown; if (typeof v === 'string' && v) return v; } catch { /* ligne coupée */ }
+  }
+  return null;
+}
+
 export interface LaunchAlert { key: string; title: string; text: string; hd?: string }
 /** Ce qu'attend l'utilisateur, par étape (titre des notifications « t'attend ») — $launchWaitFr du .ps1. */
 const WAIT_FR: Record<string, string> = { 'pr-awaiting-approval': 'PR à valider', 'diagnosis-held': 'diagnostic posé, go attendu', 'diagnosis-failed': 'diagnostic en échec',
@@ -246,6 +257,9 @@ export class Launcher {
   /** Identifiant de session d'un run, lu au début de son transcript quand l'état du lanceur ne le donne pas. Il ne
    *  change pas : lu une fois par run. Pas encore écrit : relu seulement quand le transcript a changé de taille. */
   #sids = new Map<string, { size: number; sid: string | null }>();
+  /** Dossier de lancement d'un run, lu de la même façon : il ne change pas non plus. Sa PRÉSENCE, elle, est revue à
+   *  chaque vue (un `stat` par run terminé) : le worktree d'un dev peut être supprimé une fois le sujet clos. */
+  #cwds = new Map<string, { size: number; cwd: string | null }>();
   /** Fichiers d'un run qui ne tourne pas, gardés tant que son dossier (date de modification) et son transcript (taille)
    *  n'ont pas bougé : un seul `stat` par run au lieu d'une lecture du dossier et d'un `stat` par fichier. Un fichier
    *  réécrit SUR PLACE sans que le transcript grandisse ne change ni l'un ni l'autre : la liste est donc relue au bout de
@@ -349,6 +363,19 @@ export class Launcher {
           if (this.#sids.size > 5000) this.#sids.clear();
           this.#sids.set(key, { size: trSize, sid });
         }
+        // Run terminé dont le dossier de lancement a disparu : `claude --resume` n'a plus où s'ouvrir — la page grise
+        // « Reprendre dans un onglet » au lieu de laisser le clic se faire refuser. Dossier inconnu : on ne dit rien.
+        let cwdGone = false;
+        if (sid && !lv && trSize >= 0) {
+          let c = this.#cwds.get(key);
+          if (!c || (!c.cwd && c.size !== trSize)) {
+            let cwd: string | null = null;
+            try { cwd = runCwd(readHead(trFile, 16 * 1024) ?? ''); } catch { /* illisible */ }
+            if (this.#cwds.size > 5000) this.#cwds.clear();
+            this.#cwds.set(key, c = { size: trSize, cwd });
+          }
+          cwdGone = !!c.cwd && !isDir(c.cwd);
+        }
         const os = lv ? openByPid.get(lv.pid) : undefined;
         // Contexte et modèle : la session ouverte du run si on la retrouve, sinon son transcript (run terminé surtout).
         const hasTr = kf ? kf.hasTr : names.includes('transcript.jsonl');
@@ -363,7 +390,7 @@ export class Launcher {
           running: !!lv, pid: lv?.pid ?? null, liveSessionId: os?.sessionId ?? null, tokens: os?.tokens ?? use?.tokens ?? null, model: os?.model ?? use?.model ?? null, reply: os ? os.reply ?? null : null,
           outcome: info?.outcome ?? null, verdict: info?.verdict ?? null, detail: info?.detail ?? null, minutes: info?.minutes ?? null, costUsd: info?.costUsd ?? null, turns: info?.turns ?? null,
           // Tags de l'étiqueteur, comme pour une session : la liste les affiche et la recherche les filtre.
-          sessionId: sid, tags: sid ? this.d.sessionTags(sid) : null, files, stage,
+          sessionId: sid, cwdGone, tags: sid ? this.d.sessionTags(sid) : null, files, stage,
           // Run en cours : ce qu'il fait maintenant, lu dans son transcript (pas d'écran à lire pour un claude -p).
           live: lv ? runLive(join(d.full, 'transcript.jsonl')) : null });
       }

@@ -34,7 +34,9 @@ describe('noms d’étape du lanceur en chaîne littérale', () => {
       // La note « livraison en cours depuis N min » est datée par la page, minute par minute : elle sait quand la
       // redessiner (détail du run, bloc « Piloter ») et quand un ordre de livraison est déjà pris (frise des runs).
       'delivering': 6,
-      // « Reprendre en session » : le texte de la session préremplie diffère pour un dev en échec et une livraison refusée.
+      // « Reprendre en session » : le texte de la session préremplie diffère pour un dev en échec, un dev abandonné et
+      // une livraison refusée.
+      'dev-abandoned': 1,
       'dev-failed': 1,
       // Pas une étape : le code de fin d'une livraison dans steps.json (étapes d'un run scripté) porte le même nom.
       'in-production': 3,

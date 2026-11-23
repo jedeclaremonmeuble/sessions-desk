@@ -1648,8 +1648,12 @@ async function viewLaunchFile(dir, name) {
 async function openRunConversation(r) {
   if (!r.sessionId) return say(T('identifiant de session inconnu pour ce run', 'unknown session id for this run'));
   if (!confirm(T('Rouvrir la conversation du run ' + (PHASE_FR[r.phase] || r.phase) + ' de HD-' + r.hd + ' dans un nouvel onglet (claude --resume) ?\n\nPour l’inspecter ou la questionner. Le lanceur ne la reprend pas : ce que tu y fais ne change pas son run.', 'Reopen the conversation of the ' + (PHASE_FR[r.phase] || r.phase) + ' run of HD-' + r.hd + ' in a new tab (claude --resume)?\n\nTo inspect or question it. The launcher does not resume it: what you do there does not change its run.'))) return;
-  try { const x = await post('/api/reopen?id=' + r.sessionId); say(x.error ? T('refusé : ', 'refused: ') + x.error : T('onglet ouvert — la session apparaît dans quelques secondes', 'tab opened — the session appears in a few seconds')); } catch { say(T('échec de la demande', 'request failed')); }
+  // Le refus reste sous les boutons du run (runRefusal) : la ligne d'état, en haut de page, ne le garde que 5 s.
+  let err = null;
+  try { const x = await post('/api/reopen?id=' + r.sessionId); err = x.error || null; say(err ? T('refusé : ', 'refused: ') + err : T('onglet ouvert — la session apparaît dans quelques secondes', 'tab opened — the session appears in a few seconds')); } catch { err = T('échec de la demande', 'request failed'); say(err); }
+  runRefusal = err ? { sid: r.sessionId, text: err, at: Date.now() } : null; renderDetail(true);
 }
+let runRefusal = null;   // dernier refus de « Reprendre dans un onglet » : { sid, text, at }, affiché une minute dans le détail de ce run
 let versOpen = false;   // détail des versions de production déplié
 function renderLauncher() {
   const main = $('main'); const L = launchData; detailKey = '__launch__';
@@ -2387,7 +2391,8 @@ function renderRunDetail(it, force) {
   head.append(hdBlock(r.hd));
   fillExchanges(String(r.hd));
   actionBar($('dacts'), it, actionsFor(it, actionCtx(it)));
-  head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId), viewOf(it).run === 'unsettled')));
+  head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId), viewOf(it).run === 'unsettled', !!r.cwdGone)));
+  if (runRefusal && runRefusal.sid === (r.sessionId || it.sessionId) && !r.running && Date.now() - runRefusal.at < 60000) head.append(el('pre', 'orderres ko', T('⛔ Conversation non rouverte : ', '⛔ Conversation not reopened: ') + runRefusal.text));
 }
 // La DEMANDE derrière un run (en-tête du détail) : demandeur, date, type, statut, assigné, client, liens Teams et
 // de tickets, début de la description — lue par GET /api/launcher/hd (commande de lecture des tickets du lanceur), gardée
@@ -2506,11 +2511,12 @@ function autoTitle(base, rows) {
   if (nAuto) parts.push(nAuto + (nAuto > 1 ? T(' automates', ' automations') : T(' automate', ' automation')));
   return parts.length ? base + ' — ' + parts.join(' · ') : base;
 }
-function runBanner(running, conv, unsettled) {
+function runBanner(running, conv, unsettled, gone) {
   // Run que le lanceur note encore `running` sans process reconnu : ni « terminé », ni ordres (renderOrders).
   if (!running && unsettled) return T('Le lanceur note encore ce run « en cours » et n’a pas publié son résultat : les ordres reviennent dès qu’il l’a fait.', 'The launcher still records this run as running and has not published its result: orders come back as soon as it has.');
   if (running) return conv ? T('Run du lanceur en cours (claude -p, sans terminal) : on ne lui écrit pas — les ordres se donnent une fois le run terminé. La conversation défile en direct.', 'Launcher run in progress (claude -p, no terminal): you do not write to it — orders are given once the run is over. The conversation scrolls live.')
     : T('Étape scriptée du lanceur en cours : pas de session Claude ni de conversation ; les ordres se donnent une fois l’étape terminée.', 'Scripted launcher step in progress: no Claude session and no conversation; orders are given once the step is over.');
+  if (conv && gone) return T('Run du lanceur terminé. Son dossier de lancement n’existe plus : sa conversation se lit ici, mais ne se rouvre plus dans un onglet ; « Piloter » donne un ordre au lanceur.', 'Launcher run over. Its launch folder no longer exists: its conversation can be read here, but can no longer be reopened in a tab; "Control" gives the launcher an order.');
   return conv ? T('Run du lanceur terminé. « Reprendre » rouvre sa conversation dans un onglet, sans rien changer pour le lanceur ; « Piloter » lui donne un ordre.', 'Launcher run over. "Resume" reopens its conversation in a tab, without changing anything for the launcher; "Control" gives it an order.')
     : T('Étape scriptée du lanceur terminée : pas de session Claude ni de conversation à reprendre ; « Piloter » donne un ordre au lanceur.', 'Scripted launcher step over: no Claude session and no conversation to resume; "Control" gives the launcher an order.');
 }
@@ -2788,6 +2794,16 @@ function devResumePrompt(hd, runDir, reason) {
     'Comprends d’abord ce qui bloque' + (runDir ? ' : lis le dossier « ' + runDir + ' » des runs du lanceur (brief, diff d’une tentative précédente s’il y en a un)' : '') + '. Si c’est le reste d’une tentative précédente (dossier de worktree ou branche non nettoyés), dis-moi ce que tu comptes supprimer avant de le faire.',
     'N’ouvre aucune PR et ne merge rien sans mon go : montre-moi d’abord ce que tu as trouvé et ce que tu proposes.'].join('\n\n');
 }
+// Premier message de la session qui prend la suite d'un DEV ABANDONNÉ (PURE, testée : server/test/page-pure.test.ts) : ce que le
+// lanceur a dit, le dossier de son run, et une dernière ligne à compléter — la consigne (« c'est réglé à la main, préviens
+// le demandeur »). Laissée vide, la session fait le point et propose la suite.
+function devAbandonedPrompt(hd, runDir, reason) {
+  const why = String(reason || '').replace(/\s+/g, ' ').trim();
+  return ['Le développement automatique de la demande HD-' + hd + ' a été abandonné par le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
+    'Lis d’abord la demande' + (runDir ? ' et le dossier « ' + runDir + ' » des runs du lanceur (brief, résultat du dev)' : '') + ' pour savoir où il s’est arrêté et pourquoi.',
+    'Hors de ma consigne, n’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.',
+    'Ma consigne pour la suite (si rien ne suit, dis-moi où en est la demande et propose la suite) : '].join('\n\n');
+}
 // Ce que dit l'en-tête du bloc de relecture (PURE, testée : server/test/page-pure.test.ts) : commits ajoutés, ou PR réécrite (rebase,
 // force-push) dont il faut tout relire, ou rien à relire (la PR porte de nouveau la tête contrôlée). Refus pour conflit et
 // PR inchangée : le conflit n'est pas encore résolu, une livraison échouerait pareil.
@@ -2852,6 +2868,8 @@ function renderOrders(it) {
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : null, ORDER_FR[o]); b.disabled = orderUi.busy;
     b.onclick = () => o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
+      : o === 'session' && stage === 'dev-abandoned' ? openNew(null, { title: 'Suite du dev abandonné de HD-' + hd,
+        prompt: devAbandonedPrompt(hd, r.dir, r.detail), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] })
       : o === 'session' ? openNew(null, { title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] })
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
@@ -3919,7 +3937,7 @@ async function reopen(it) {
 }
 const resumeCmd = it => (it.cwd ? 'cd "' + it.cwd + '"; ' : '') + 'claude --dangerously-skip-permissions --resume ' + it.sessionId;
 async function copyCmd(it) { try { await navigator.clipboard.writeText(resumeCmd(it)); say(T('commande de reprise copiée', 'resume command copied')); } catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); } }
-const primary = it => { touchRecent(it.key); if (it.kind === 'pass' || it.kind === 'peer') return undefined; return it.kind === 'run' ? (!it.run.running && it.run.sessionId ? openRunConversation(it.run) : undefined) : it.kind === 'open' ? openTab(it) : reopen(it); };
+const primary = it => { touchRecent(it.key); if (it.kind === 'pass' || it.kind === 'peer') return undefined; return it.kind === 'run' ? (!it.run.running && it.run.sessionId && !it.run.cwdGone ? openRunConversation(it.run) : undefined) : it.kind === 'open' ? openTab(it) : reopen(it); };
 // ── BOUTONS D'ACTION SELON L'ÉTAT. actionsFor est PURE (testée) : ce que la session ou le run permet MAINTENANT.
 // Règles : une action qui n'a pas de sens dans cet état est ABSENTE ; une action qui en aura plus tard est GRISÉE avec sa
 // raison en infobulle ; il y a UNE seule action principale. ctx : { noTab, canWrite, remote }.
@@ -3931,7 +3949,9 @@ function actionsFor(it, ctx) {
   let main = null;
   if (it.kind === 'run') {
     const r = it.run || {}, sid = r.sessionId || it.sessionId;
-    if (!r.running && sid) { add('resume', T('↻ Reprendre dans un onglet', '↻ Resume in a tab'), 'claude --resume ' + sid + T(' — pour l’inspecter ou la questionner ; le lanceur ne la reprend pas', ' — to inspect or question it; the launcher does not resume it')); main = 'resume'; }
+    // Dossier de lancement disparu (worktree supprimé) : `claude --resume` serait refusé — grisé, avec sa raison.
+    if (!r.running && sid && r.cwdGone) add('resume', T('↻ Reprendre dans un onglet', '↻ Resume in a tab'), '', { disabled: true, why: T('Le dossier de lancement de ce run n’existe plus (worktree supprimé) : sa conversation ne peut plus être rouverte dans un onglet. Elle reste lisible ici.', 'The launch folder of this run no longer exists (worktree removed): its conversation can no longer be reopened in a tab. It can still be read here.') });
+    else if (!r.running && sid) { add('resume', T('↻ Reprendre dans un onglet', '↻ Resume in a tab'), 'claude --resume ' + sid + T(' — pour l’inspecter ou la questionner ; le lanceur ne la reprend pas', ' — to inspect or question it; the launcher does not resume it')); main = 'resume'; }
     add('launcher', T('Vue 🤖 Lanceur', '🤖 Launcher view'));
   } else if (it.kind === 'peer') {
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');   // session d'un autre poste : ni onglet, ni fermeture, ni relance d'ici

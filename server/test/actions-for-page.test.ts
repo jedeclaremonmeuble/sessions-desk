@@ -67,6 +67,16 @@ describe('actionsFor : autres cas', () => {
     expect(main(done)).toEqual(['resume']);
     expect(ids(actionsFor({ kind: 'run', key: 'hd:1', run: { running: false, sessionId: null } }))).toEqual(['launcher']);
   });
+  test('run du lanceur dont le dossier de lancement a disparu : « Reprendre » grisé avec sa raison, plus de principale', () => {
+    const sid = '11111111-2222-3333-4444-555555555555';
+    const gone = actionsFor({ kind: 'run', key: 'hd:1', run: { running: false, sessionId: sid, cwdGone: true } });
+    expect(ids(gone)).toEqual(['resume', 'launcher']);
+    expect(get(gone, 'resume').disabled).toBe(true);
+    expect(get(gone, 'resume').why).toContain('dossier de lancement de ce run n’existe plus');
+    expect(main(gone)).toEqual([]);
+    // Run en cours : rien à reprendre, que son dossier soit là ou non.
+    expect(ids(actionsFor({ kind: 'run', key: 'hd:1', run: { running: true, sessionId: sid, cwdGone: true } }))).toEqual(['launcher']);
+  });
   test('jamais plus d’une principale, jamais une principale grisée', () => {
     for (const st of ['idle', 'busy', 'waiting', 'shell'])
       for (const ctx of [{}, { noTab: true }, { remote: true }, { canWrite: false }]) {

@@ -84,7 +84,7 @@ What is read, per request (`Launcher.view` in `launcher.ts`):
 |---|---|---|
 | `stages.json` → `sent[<request>]` (a JSON string) | `stage`, `waitingOn`, `detail`, `prNumber`, `prUrl`, `since`, `deliverRefusedKind`, `prHead` | The request's stage, and the line of `waiting` when the launcher waits for something |
 | `state.json` → any object with a `runDir` | `outcome` / `status`, `verdict`, `minutes`, `costUsd`, `sessionId` | What the launcher recorded about each run |
-| `runs/HD-<n>/<timestamp>[-<phase>]/` | folder name, files, `transcript.jsonl` | The runs, their phase, what a running one is doing |
+| `runs/HD-<n>/<timestamp>[-<phase>]/` | folder name, files, `transcript.jsonl` | The runs, their phase, what a running one is doing; the launch folder of a finished run (`cwd` of the first lines), checked at each view: `cwdGone` greys "Resume in a tab" once the folder is removed |
 | `claude` processes (driver op `procs`) | command line, start time | Whether a run is running; a process whose command line cannot be read counts for a run the launcher records as `running` (`declaredRunning`) |
 
 Beside the requests, the launcher may publish `versions.json`: its own version (a number and a commit) and the

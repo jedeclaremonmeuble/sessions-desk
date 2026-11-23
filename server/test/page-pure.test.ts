@@ -355,6 +355,24 @@ describe('resumePrompt', () => {
   });
 });
 
+describe('devAbandonedPrompt', () => {
+  const devAbandonedPrompt = load(grab('devAbandonedPrompt'), ['devAbandonedPrompt']).devAbandonedPrompt!;
+  test('la demande, ce que le lanceur a dit, le dossier du run, la règle du go et la consigne à compléter', () => {
+    const parts = devAbandonedPrompt('111111', 'HD-111111\\20261118-090000-dev', 'contrôles   en\n échec').split('\n\n');
+    expect(parts).toHaveLength(4);
+    expect(parts[0]).toBe('Le développement automatique de la demande HD-111111 a été abandonné par le lanceur : « contrôles en échec ».');
+    expect(parts[1]).toContain('le dossier « HD-111111\\20261118-090000-dev » des runs du lanceur');
+    expect(parts[2]).toBe('Hors de ma consigne, n’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.');
+    expect(parts[3]).toMatch(/^Ma consigne pour la suite \(.*\) : $/);
+  });
+  test('sans raison ni dossier, raison trop longue', () => {
+    const p = devAbandonedPrompt('111111', null, '').split('\n\n');
+    expect(p[0]).toBe('Le développement automatique de la demande HD-111111 a été abandonné par le lanceur.');
+    expect(p[1]).toBe('Lis d’abord la demande pour savoir où il s’est arrêté et pourquoi.');
+    expect(devAbandonedPrompt('111111', null, 'x'.repeat(800)).split('\n\n')[0]).toContain('« ' + 'x'.repeat(500) + ' »');
+  });
+});
+
 describe('devResumePrompt', () => {
   const devResumePrompt = load(grab('devResumePrompt'), ['devResumePrompt']).devResumePrompt!;
   test('la demande, ce que le lanceur a dit, le dossier du run et la règle du go', () => {

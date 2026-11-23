@@ -56,7 +56,9 @@ const STAGE_SPEC = {
   'dev-failed': { orders: 'dead', waits: 'always', abandon: true, band: 'fix', look: 'waiting', session: true },
   // Dev abandonné par le lanceur (contrôles en échec) : son run est noté « ready » — sans couleur ni « à toi »,
   // la ligne avait l'air d'un dev réussi. Pas d'attente publiée : la demande resterait dans la liste des attentes.
-  'dev-abandoned': { orders: 'dead', waits: 'never', abandon: true, band: 'dev-abandoned', todo: 'other', look: 'waiting' },
+  // Ni relancer un dev ni abandonner le sujet ne couvre « c'est réglé autrement, voici la suite » ⇒ « Reprendre en
+  // session », pour y donner sa consigne.
+  'dev-abandoned': { orders: 'dead', waits: 'never', abandon: true, band: 'dev-abandoned', todo: 'other', look: 'waiting', session: true },
   'pr-review': { orders: 'phase', waits: 'named', abandon: false, band: 'pr-open' },
   'pr-awaiting-approval': { orders: 'pr', waits: 'always', abandon: false, band: 'pr-open', todo: 'pr', look: 'ask' },
   'pr-closed': { orders: 'dead', waits: 'never', abandon: true, band: 'pr-closed' },
