@@ -238,6 +238,9 @@ session it shows (`sel`). A window that gets no answer within 150 ms acts alone.
 channel (`draft`): typed in a mosaic tile or in the detail, a draft is stored by every open window under the
 session's key, and a window that opens asks the others for theirs (`hello`).
 
+The state carries only the end of a session's last reply (900 characters). "Whole message" on a tile reads
+`/api/transcript` once and keeps the last text that ends like the part shown (`mosaicWhole`).
+
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
 dialog is still the one shown (`mosaicSameDialog`); the server then checks the option's text again (`expect`).

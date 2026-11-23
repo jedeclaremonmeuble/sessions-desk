@@ -1142,6 +1142,35 @@ async function mosaicChats() {
 async function mosaicSeen(it) {
   try { await post(sx(it, '/api/ack?id=' + it.sessionId)); tick(); } catch { say(T('échec de la demande', 'request failed')); }
 }
+// ── Message EN ENTIER dans une tuile. L'état ne porte que la FIN de la dernière réponse (900 caractères, précédés de
+// « … ») et la tuile plafonne sa hauteur : « Tout le message » déplie la tuile et, si la réponse est coupée, la relit
+// dans la conversation (/api/transcript, déjà ouverte à distance et relayée entre postes). Rien n'est lu sans ce clic.
+// Une tuile dépliée le reste tant que la session est dans la mosaïque ; une nouvelle réponse est relue.
+// mosaicCut et mosaicWhole sont PURES (testées par server/test/mosaic-page.test.ts).
+const mosaicFull = new Map();   // clé de la session → { of: fin affichée quand on a lu, text: message entier ou null, busy, err }
+function mosaicCut(text) {
+  return text.length > 900 && text.startsWith('… ');
+}
+// Le message entier = le dernier texte de la session qui FINIT comme la fin affichée ; null si aucun (conversation
+// plus récente que l'état, message de plus de 30 000 caractères, que /api/transcript coupe).
+function mosaicWhole(items, text) {
+  const tail = text.replace(/^… /, '');
+  for (let i = (items || []).length - 1; i >= 0; i--) {
+    const m = items[i], full = m && m.r === 'assistant' ? String(m.t || '').trim() : '';
+    if (full && full.endsWith(tail)) return full;
+  }
+  return null;
+}
+async function mosaicReadFull(t) {
+  const st = { of: t.text, text: null, busy: mosaicCut(t.text), err: false }; mosaicFull.set(t.key, st);
+  if (!st.busy) return;
+  try {
+    const res = await fetch(sx(t.it, '/api/transcript?id=' + encodeURIComponent(t.it.sessionId)), { cache:'no-store' }), r = await res.json();
+    st.text = res.ok ? mosaicWhole(r.items, t.text) : null;
+  } catch {}
+  st.busy = false; st.err = st.text == null;
+  if (mosaicFull.get(t.key) === st && mosaicMode) renderMosaic();
+}
 function mosaicTile(t) {
   const node = el('div', 'mtile ' + t.state + ' k-' + t.kind), head = el('div', 'mth'), title = el('div', 'mtt'), sub = el('div', 'mts'), bs = el('div', 'mtb');
   title.append(el('span', 'dot'), ' ');
@@ -1166,8 +1195,16 @@ function mosaicTile(t) {
     title.append(label(it));
     if (it.machine) title.append(' ', el('span', 'tag', '🖧 ' + it.machine));
     sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
-    const body = t.text ? mdBody('mbody', t.text) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
+    const fu = mosaicFull.get(t.key);
+    const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
     node.append(head, body);
+    const more = el('button', 'mmore', fu ? T('▴ Réduire', '▴ Collapse') : T('▾ Tout le message', '▾ Whole message'));
+    more.title = fu ? T('Revenir à la fin du message', 'Back to the end of the message') : T('Afficher le message en entier dans la tuile', 'Show the whole message in the tile');
+    more.onclick = e => { e.stopPropagation(); if (fu) mosaicFull.delete(t.key); else void mosaicReadFull(t); renderMosaic(); };
+    if (fu) node.classList.add('full');
+    if (fu && fu.busy) node.append(el('div', 'mnote ok', T('Lecture du message entier…', 'Reading the whole message…')));
+    if (fu && fu.err) node.append(el('div', 'mnote', T('Début du message introuvable dans la conversation — clic sur la tuile pour la lire dans le détail.', 'Start of the message not found in the conversation — click the tile to read it in the detail.')));
+    if (t.text) node.append(more);
     if (t.state === 'waiting') node.append(mosaicDialogBox(it, mosaicDlg.get(t.key)));
     if (mosaicCanReply(it, canWrite)) {
       const sug = suggestionOf(it, it.suggestion || null);
@@ -1180,7 +1217,10 @@ function mosaicTile(t) {
     }
     if (canWrite && it.done) { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; mosaicSeen(it); }; bs.append(b); }
     node.title = T('Clic : ouvrir la session', 'Click: open the session');
-    requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });   // la FIN de la réponse : c'est là qu'est la question
+    requestAnimationFrame(() => {
+      body.scrollTop = body.scrollHeight;   // la FIN de la réponse : c'est là qu'est la question
+      more.hidden = !(fu || mosaicCut(t.text) || body.scrollHeight > body.clientHeight + 1);   // rien de caché : pas de bouton
+    });
   }
   head.append(title, sub); if (bs.firstChild) head.append(bs);
   node.onclick = e => {
@@ -1425,7 +1465,9 @@ function renderMosaic(force) {
   const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
   const act = document.activeElement, typing = act && act.classList && act.classList.contains('mrtext') ? { key: act.dataset.key, a: act.selectionStart, b: act.selectionEnd } : null;
   for (const t of tiles) {
-    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status : '';
+    let fu = t.kind === 'session' ? mosaicFull.get(t.key) : null;
+    if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
+    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : '';
     const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? dl.dlg.sig : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? runSub(t.it) + (t.it.cards || []).length : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
@@ -1434,6 +1476,7 @@ function renderMosaic(force) {
     next.push(c.node);
   }
   for (const k of [...mosaicNodes.keys()]) if (!tiles.some(t => t.key === k)) mosaicNodes.delete(k);
+  for (const k of [...mosaicFull.keys()]) if (!tiles.some(t => t.key === k)) mosaicFull.delete(k);
   if (!next.length) next.push(el('div', 'mempty', T('Rien ne t’attend.', 'Nothing is waiting for you.')));
   placeTiles(box, next);
   if (typing) { const ta = mosaicArea(typing.key); if (ta && ta !== document.activeElement) { ta.focus(); try { ta.setSelectionRange(typing.a, typing.b); } catch {} } }
