@@ -44,7 +44,7 @@ const WORKING = (verb: string, s: number): string => `✻ ${verb}… (${s}s · �
 const DIALOG = ' Bash command\n\n   git push -u origin fix/search-latency\n   Push the branch to open the pull request\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don\'t ask again for git push commands\n   3. No, and tell Claude what to do differently';
 
 interface Demo { id: string; cwd: string; title: string; status: 'idle' | 'busy' | 'waiting'; ageMin: number; model: string;
-  screen: { mode: 'empty' | 'suggestion'; text?: string; suggestion?: string }; talk: [string, string][]; pr?: number; prompts: string[];
+  screen: { mode: 'empty' | 'suggestion'; text?: string; suggestion?: string }; talk: [string, string][]; pr?: number; merged?: boolean; prompts: string[];
   /** Contexte du dernier appel (tokens) : montre la jauge à l'orange ou au rouge. */
   ctx?: number;
   /** Sous-agents lancés par la session : début il y a `startMin` minutes, `minutes` de travail (le dernier appel d'un agent en cours est d'à l'instant). */
@@ -72,8 +72,8 @@ const demos: Demo[] = [
     prompts: ['write the release notes for 2.3 from the merged PRs since 2.2'] },
   { id: id(5), cwd: api, title: 'Upgrade to Node 22', status: 'idle', ageMin: 26, model: 'claude-sonnet-5-5', ctx: 332_000,
     screen: { mode: 'empty' },
-    talk: [['upgrade the API to Node 22 and fix whatever breaks', 'Upgraded to Node 22. Two changes were needed: the `url.parse` calls now use `new URL()`, and the test runner config moved to `node:test`. All 412 tests pass.']],
-    prompts: ['upgrade the API to Node 22 and fix whatever breaks'] },
+    talk: [['upgrade the API to Node 22 and fix whatever breaks', 'Upgraded to Node 22. Two changes were needed: the `url.parse` calls now use `new URL()`, and the test runner config moved to `node:test`. All 412 tests pass.\n\nPull request **#131** is merged.']],
+    pr: 131, merged: true, prompts: ['upgrade the API to Node 22 and fix whatever breaks'] },
 ];
 
 const consoles: TestConsole[] = [];
@@ -102,7 +102,7 @@ for (const d of demos) {
   if (d.pr) {
     const url = `https://github.com/acme/shop/pull/${d.pr}`;
     lines.push({ type: 'pr-link', prNumber: d.pr, prUrl: url });
-    prState[url] = { state: 'OPEN', draft: false, checks: 'ok' };
+    prState[url] = d.merged ? { state: 'MERGED', draft: false, checks: null } : { state: 'OPEN', draft: false, checks: 'ok' };
   }
   // Indicateurs : un tour terminé par échange (le tour d'une session au travail ne l'est pas), et des sous-agents.
   d.talk.slice(0, d.status === 'busy' ? -1 : undefined).forEach((_, i) => lines.push({ parentUuid: 'p', isSidechain: false, type: 'system', subtype: 'turn_duration', durationMs: 312_000 + i * 95_000 + d.ageMin * 1000, timestamp: at(d.ageMin) }));
@@ -141,7 +141,22 @@ writeFileSync(join(root, 'usage.json'), JSON.stringify({ 'demo-account': { alias
   measuredAt: new Date(t0 - 5 * 60_000).toISOString(), limitsJson: JSON.stringify([
     { kind: 'weekly_all', percent: 41, resets_at: reset, is_active: true, severity: 'normal' },
     { kind: 'weekly_scoped', percent: 63, resets_at: reset, scope: { model: { display_name: 'Opus' } }, is_active: true, severity: 'normal' }]) } }));
-writeFileSync(join(root, 'config.json'), JSON.stringify({ modules: { quota: { file: join(root, 'usage.json') } } }));
+// Écran Déploiements : un relevé au format du module (deployments.ts), et l'historique que le serveur aurait tenu.
+const sec = (minAgo: number): number => Math.round((t0 - minAgo * 60000) / 1000);
+const commit = (sha: string, title: string, pr: number, minAgo: number, components: string[]): Record<string, unknown> => ({ sha, title: `${title} (#${pr})`, pr, at: sec(minAgo), components });
+const waiting = [commit('7c1d2e3f4a', 'chore: upgrade to Node 22', 131, 12, ['api', 'worker']), commit('5b6a7c8d9e', 'fix: cart total rounding', 130, 25, ['api'])];
+writeFileSync(join(root, 'deployments.json'), JSON.stringify({ at: sec(1), label: 'Acme shop', repo: 'https://github.com/acme/shop', error: null,
+  main: { sha: '7c1d2e3f4a', committedAt: sec(12) },
+  components: [
+    { name: 'api', sha: '1f2e3d4c5b', rolledOut: true, pending: 2, pendingSince: sec(25) },
+    { name: 'worker', sha: '5b6a7c8d9e', rolledOut: true, pending: 1, pendingSince: sec(12) },
+    { name: 'frontend', sha: '7c1d2e3f4a', rolledOut: true, pending: 0, pendingSince: null }],
+  pending: waiting }));
+writeFileSync(join(claude, 'state', `sessions-dashboard-deployments-${PORT}.json`), JSON.stringify({ at: t0 - 6 * 60000, rolling: [],
+  pending: waiting.map((c) => ({ ...c, at: (c.at as number) * 1000 })),
+  recent: [['1f2e3d4c5b', 'feat: saved carts', 127, 95], ['9a8b7c6d5e', 'fix: search pagination', 126, 260], ['3e4f5a6b7c', 'docs: API changelog', 124, 1500]]
+    .map(([sha, title, pr, min]) => ({ sha, title: `${title} (#${pr})`, pr, at: t0 - (min as number) * 60000 - 20 * 60000, components: [], deployedAt: t0 - (min as number) * 60000 })) }));
+writeFileSync(join(root, 'config.json'), JSON.stringify({ modules: { quota: { file: join(root, 'usage.json') }, deployments: { file: join(root, 'deployments.json') } } }));
 
 const env = { ...process.env, USERPROFILE: home, LOCALAPPDATA: lad };
 const server = spawn(process.execPath, [join(REPO, 'server', 'src', 'main.ts'), '--port', String(PORT), '--no-background', '--allow-write',

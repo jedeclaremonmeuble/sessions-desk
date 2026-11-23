@@ -38,7 +38,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Git | `gitpr.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
-| Modules | `launcher.ts`, `launcher-versions.ts` (the versions the launcher publishes), `launcher-view.ts` (what a launcher request shows and offers, from its stage: the page displays `run.view` — orders, "your turn" pill, row colour, delivery band, "drop the subject" — and no longer reads the stage for them; the `waiting` list is filtered by the same table), `cards.ts`, `run-live.ts`, `teams-watcher.ts`, `teams-kick.ts`, `usage.ts`, `usage-probe.ts`, `usage-parse.ts`, `automations.ts` | Optional modules, off unless `config.json` names them |
+| Modules | `launcher.ts`, `launcher-versions.ts` (the versions the launcher publishes), `launcher-view.ts` (what a launcher request shows and offers, from its stage: the page displays `run.view` — orders, "your turn" pill, row colour, delivery band, "drop the subject" — and no longer reads the stage for them; the `waiting` list is filtered by the same table), `cards.ts`, `run-live.ts`, `teams-watcher.ts`, `teams-kick.ts`, `usage.ts`, `usage-probe.ts`, `usage-parse.ts`, `automations.ts`, `deployments.ts` (the deployment state of an application, from a file a collector writes; the server keeps what reached production from one reading to the next, `advance`) | Optional modules, off unless `config.json` names them |
 | Standalone programs | `tagger.ts`, `teams-watcher.ts` | Also run as scheduled tasks (`node server/src/tagger.ts`), outside the server process |
 | Shared | `util.ts`, `i18n.ts`, `stall.ts` | Helpers, server-side French/English, performance trace |
 
@@ -141,7 +141,7 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
     POSTs from the owner's own remote origin.
   - `REMOTE_NEVER` — never through the relay, even for the owner (stop, hook, config edit…).
   - `HEADLESS_REFUSED` — actions that make no sense on a `claude -p` run with no terminal.
-  - `LAUNCHER_ROUTES`, `TEAMS_ROUTES`, `AUTOMATION_ROUTES` — 404 when the module is off.
+  - `LAUNCHER_ROUTES`, `TEAMS_ROUTES`, `AUTOMATION_ROUTES`, `DEPLOYMENT_ROUTES` — 404 when the module is off.
   - `PEER_GET` / `PEER_POST` in `peers.ts` — the closed list relayed to other machines.
 - Every action checks the `Origin`; `Sec-Fetch-Site: cross-site|same-site` is refused. `server/test/security.test.ts`
   covers the access matrix: extend it with the route.
@@ -180,7 +180,7 @@ a safe first look.
 ## Files written outside the repository
 
 - `~/.claude/state/` — server state: `sessions-dashboard-seen.json`, `-favs.json`, `-hidden.json`, `-notifs.jsonl`,
-  `-status*.jsonl`, `-stale.jsonl`, `sessions-new-drafts.json`, `sessions-ask-verdicts.json`, and
+  `-status*.jsonl`, `-stale.jsonl`, `-deployments.json`, `sessions-new-drafts.json`, `sessions-ask-verdicts.json`, and
   `session-tags/` (written by the tagger). Suffixed `-<port>` off 8765.
 - `~/.claude/sessions-desk/config.json` — the machine's settings (read, watched, edited from the page with backups).
 - `%TEMP%\sessions-desk-node-<port>.perf.log`, `%TEMP%\sessions-desk-node-watchdog.log` — performance and deploy logs.

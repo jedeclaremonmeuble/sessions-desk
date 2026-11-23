@@ -244,7 +244,7 @@ absent, without turning off the rest; the page lists those settings above the se
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `newSession`,
 `autoLaunch`, `modules.tickets` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
-`modules.teams`, `modules.quota`, `modules.automations`, `tailscaleExe` or `peers` waits for the next start, and the
+`modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `tailscaleExe` or `peers` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
 watcher read the file again at each pass.
@@ -253,6 +253,7 @@ The ⚙ button of the page opens the file in an editor, **from this machine only
 for the owner). The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `peers`, `newSession.folders`, `autoLaunch`, `modules.launcher`, `modules.automations`, `modules.quota.file`,
+`modules.deployments`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -307,6 +308,7 @@ screen or a conversation, reply, answer a dialog, mark as seen. Sessions of anot
 | `tickets` | The "current subject" of a session, from ticket references in your prompts | `pattern`: a regular expression |
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
 | `automations` | Your scheduled scripts (cleanups, reports…): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`) |
+| `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, and a notification when it reaches production | `file`: the JSON reading a collector of yours keeps up to date (format below) |
 
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
 own folder layout and is unlikely to fit yours unchanged.
@@ -323,6 +325,25 @@ The `automations` module reads one key per history line, written by your script:
 health of the pass itself and drives notifications (every `error`, a second `warn` in a row); `quiet` passes get no
 row, only a count in the group header; `files` are the only files of `runDir` the page may open, and `runDir` must be
 under `runs`. A running `claude -p` whose command line cites a folder under `runs` is shown as the running pass.
+
+The `deployments` module queries neither a repository nor a host: it reads a file your own collector (a scheduled
+script, an orchestrator) rewrites every few minutes. Times are epoch seconds or ISO dates:
+
+```json
+{ "at": 1795454755, "label": "MyApp", "repo": "https://github.com/me/app", "error": null,
+  "main": { "sha": "49fc299b3f", "committedAt": 1795453394 },
+  "components": [ { "name": "api", "sha": "49fc299b3f", "rolledOut": true, "pending": 0, "pendingSince": null } ],
+  "pending": [ { "sha": "0a1b2c3d4e", "title": "fix: rounding (#123)", "pr": 123, "at": 1795453000, "components": ["api"] } ] }
+```
+
+`components` say what runs in production: the commit carried, whether its rollout is over, how many commits of the
+main branch it does not carry yet and the date of the oldest one (`pending`: `null` when unknown). `pending` lists
+those commits (200 at most), each with the components still waiting for it and its pull request (`pr`, or the
+`(#123)` that ends its title); `repo` is the repository those numbers belong to (`ui.prUrl` when absent). The server
+keeps the history itself: a commit that leaves `pending` is « rolling out » until every component has finished, then
+« deployed », dated by the reading that showed it (kept 14 days). A reading with an
+`error`, or with a component whose `pending` is `null`, moves nothing: a failed or partial reading never declares a
+commit deployed. Without the `pending` key, the components are shown, with no waiting list, history or session tag.
 
 ### Account usage
 
@@ -435,7 +456,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `h` screen /
 conversation · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
-`c` copy the command that resumes it · `b` back · `t` board · `g` mosaic · `l` launcher view.
+`c` copy the command that resumes it · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view.
 
 ## Phone access
 
