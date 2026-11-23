@@ -268,6 +268,8 @@ body.mosaic #mtitle { font-weight:600; }
 .mcard { font-weight:600; margin-bottom:2px; } .mnote { font-size:12px; color:var(--waiting); font-weight:600; }
 .mtile.open { outline:2px solid var(--shell); outline-offset:1px; } .mnotice { min-height:16px; font-size:12px; color:var(--shell); }
 .mpop { font-size:12px; font-weight:400; vertical-align:middle; }
+.mdlg { padding:8px 10px; cursor:default; font-size:13px; } .mdlg .q { max-height:20vh; overflow:auto; margin-bottom:8px; } .mdlg button.opt { padding:5px 10px; } .mdlg .row { margin-top:8px; }
+.mnote.ok { color:var(--busy); }
 .mempty { grid-column:1 / -1; color:var(--mute); font-size:16px; padding:48px 0; text-align:center; }
 @media (max-width: 820px) { .mgrid { grid-template-columns:minmax(0, 1fr); } .mbody { max-height:50vh; } }
 /* Accès distant (tailscale serve) : lecture seule — les commandes sont masquées, le serveur les refuse de toute façon. */

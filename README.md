@@ -21,7 +21,9 @@ read their screen and conversation, and lets you answer them — from one browse
   sessions blocked on a question, waiting for a decision or done and unread, with the end of their last reply;
   launcher requests that are your turn and Teams conversations to reply to when those modules are on. Made for a
   window on a second screen ("↗ In a window", or Shift+click on `⊞`): a click on a tile then opens the session
-  in the usual page of the other window, and the mosaic outlines the tile shown there. Showing a tile marks
+  in the usual page of the other window, and the mosaic outlines the tile shown there. A session blocked on a
+  simple dialog (one question, one choice — a permission request, for instance) is answered from its tile: the
+  screen is read again at the click, and nothing is sent if the dialog is no longer the one shown. Showing a tile marks
   nothing as read: "Seen" on the tile or opening the session does.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
