@@ -1,0 +1,78 @@
+// Page : fonction PURE de la vue « Mosaïque » (mosaicTiles), extraite de app.js et exécutée seule.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, test } from 'vitest';
+import { PAGE_DIR } from './helpers.ts';
+
+const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+function extract(name: string, sig: string): (...a: unknown[]) => any {
+  const m = new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js);
+  if (!m) throw new Error(`${name} introuvable dans la page`);
+  return new Function(`${m[0]}; return ${name};`)() as (...a: unknown[]) => any;
+}
+const mosaicTiles = extract('mosaicTiles', 'items, chats, now');
+const routeParse = extract('routeParse', 'search');
+const routeUrl = extract('routeUrl', 'r');
+
+const NOW = 100_000;
+const ses = (key: string, state: string, since: number, o: Record<string, unknown> = {}) => ({ kind: 'open', key, sessionId: key, state, since, reply: 'réponse de ' + key, ...o });
+const run = (key: string, todo: { kind: string; text: string } | null, o: Record<string, unknown> = {}) => ({ kind: 'run', key, state: 'auto', run: { hd: 'HD-111111', at: 500 }, ...(todo ? { todo } : {}), ...o });
+const chat = (chatId: string, ball: string | null, lastAt: number, o: Record<string, unknown> = {}) => ({ chatId, ball, lastAt, excerpt: 'message de ' + chatId, ...o });
+const keys = (t: any[]) => t.map((x) => x.key);
+
+describe('mosaicTiles', () => {
+  test('sessions : seulement celles qui attendent l’utilisateur (bloquée, décision, à relire)', () => {
+    const t = mosaicTiles([ses('w', 'waiting', 30), ses('a', 'ask', 20), ses('d', 'done', 10), ses('b', 'busy', 1), ses('i', 'idle', 2), ses('s', 'shell', 3), ses('t', 'teams', 4)], [], NOW);
+    expect(t.map((x: any) => [x.kind, x.key, x.state])).toEqual([['session', 'd', 'done'], ['session', 'a', 'ask'], ['session', 'w', 'waiting']]);
+    expect(t[0].text).toBe('réponse de d');
+  });
+  test('ni fermées, ni automates sans terminal, ni passes ; les sessions d’un autre poste entrent', () => {
+    const t = mosaicTiles([
+      { kind: 'closed', key: 'c', state: 'closed', since: 1 }, ses('h', 'auto', 2, { headless: true }), { kind: 'pass', key: 'p', state: 'auto:x', since: 3 },
+      ses('loin', 'ask', 4, { kind: 'peer', machine: 'poste-b' }),
+    ], [], NOW);
+    expect(keys(t)).toEqual(['loin']);
+  });
+  test('lanceur : une tuile par demande « à toi », aucune sans ; livraison refusée en rouge', () => {
+    const t = mosaicTiles([
+      run('run:1', { kind: 'go', text: '▶ Feu vert attendu' }, { since: 50 }), run('run:2', null, { since: 40 }),
+      run('run:3', { kind: 'refused', text: '⚠ Livraison refusée' }, { since: 60 }), run('run:4', { kind: 'question', text: '❓ Question pour toi' }, { state: 'ask' }),
+    ], [], NOW);
+    expect(t.map((x: any) => [x.kind, x.key, x.state, x.pill])).toEqual([
+      ['run', 'run:1', 'ask', '▶ Feu vert attendu'], ['run', 'run:3', 'waiting', '⚠ Livraison refusée'], ['run', 'run:4', 'ask', '❓ Question pour toi'],
+    ]);
+    expect(t[2].since).toBe(500);   // sans date d'état : celle du run
+  });
+  test('une demande du lanceur avec carte (état « ask ») n’est pas comptée aussi comme session', () => {
+    const t = mosaicTiles([run('run:1', { kind: 'question', text: '❓' }, { state: 'ask', since: 5 })], [], NOW);
+    expect(t.map((x: any) => x.kind)).toEqual(['run']);
+  });
+  test('Teams : seulement « à toi de répondre » ; « à voir » et « à jour » restent sur leur écran', () => {
+    const t = mosaicTiles([], [chat('rep', 'reply', 900), chat('vu', null, 800, { unseen: true }), chat('ses', 'session', 700), chat('jour', null, 600)], NOW);
+    expect(t.map((x: any) => [x.kind, x.key, x.text])).toEqual([['chat', 'chat:rep', 'message de rep']]);
+  });
+  test('module coupé (aucune ligne, ou liste absente) : pas de tuile, pas d’erreur', () => {
+    expect(mosaicTiles([ses('a', 'ask', 1)], null, NOW).length).toBe(1);
+    expect(mosaicTiles(null, undefined, NOW)).toEqual([]);
+  });
+  test('ordre stable : sessions, lanceur, Teams ; dans chaque sorte la plus ancienne attente d’abord', () => {
+    const items = [run('run:1', { kind: 'go', text: 'go' }, { since: 1 }), ses('b', 'done', 20), ses('a', 'waiting', 30), ses('c', 'ask', 10)];
+    const chats = [chat('y', 'reply', 5), chat('x', 'reply', 2)];
+    expect(keys(mosaicTiles(items, chats, NOW))).toEqual(['c', 'b', 'a', 'run:1', 'chat:x', 'chat:y']);
+    // Une tuile qui arrive (attente plus récente) se place après celles de sa sorte, sans les déplacer.
+    expect(keys(mosaicTiles(items.concat([ses('n', 'waiting', 40)]), chats, NOW))).toEqual(['c', 'b', 'a', 'n', 'run:1', 'chat:x', 'chat:y']);
+    // Même date : départagées par la clé, pas par l'ordre d'arrivée.
+    expect(keys(mosaicTiles([ses('z', 'ask', 7), ses('y', 'ask', 7)], [], NOW))).toEqual(['y', 'z']);
+  });
+  test('une session masquée n’apparaît pas ; une réponse absente donne un texte vide', () => {
+    const t = mosaicTiles([ses('m', 'done', 1, { hidden: true }), ses('v', 'done', 2, { reply: null })], [], NOW);
+    expect(t.map((x: any) => [x.key, x.text])).toEqual([['v', '']]);
+  });
+});
+
+describe('adresse de la mosaïque', () => {
+  test('?view=mosaic : aller-retour sans perte', () => {
+    expect(routeUrl({ view: 'mosaic', q: '' })).toBe('?view=mosaic');
+    expect(routeParse('?view=mosaic')).toEqual({ view: 'mosaic' });
+  });
+});

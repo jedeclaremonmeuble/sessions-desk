@@ -46,6 +46,7 @@ function applyStaticText() {
   set('bell', 'title', 'Notifications récentes', 'Recent notifications');
   set('chatsbtn', 'title', "Conversations Teams : tous tes chats actifs, ceux où c'est à toi de répondre, ceux à voir  ( m )", 'Teams conversations: all your active chats, the ones waiting for your reply, the ones to look at  ( m )');
   set('launchbtn', 'title', 'Lanceur (diagnostic auto) : runs en cours, tickets qui attendent, runs récents  ( l )', 'Launcher (automatic diagnosis): running runs, waiting tickets, recent runs  ( l )');
+  set('mosbtn', 'title', 'Mosaïque : tout ce qui t’attend, en tuiles — à poser sur un autre écran  ( g )', 'Mosaic: everything waiting for you, as tiles — put it on another screen  ( g )');
   set('boardbtn', 'title', 'Tableau par projet : à cadrer → en cours → en recette → à merger → livré  ( t )', 'Board by project: to scope → in progress → in review → to merge → shipped  ( t )');
   set('bcbtn', 'title', 'Écrire le même message à plusieurs sessions', 'Send the same message to several sessions');
   set('newbtn', 'title', 'Lancer une nouvelle session  ( + )', 'Start a new session  ( + )');
@@ -248,7 +249,7 @@ function renderQuota() {
       mc.title = T('Quota hebdomadaire propre au modèle ' + m.name, 'Weekly quota of the ' + m.name + ' model');
       mc.append(mt, el('span', 'qx'), quotaBar(m)); d.append(mc);
     }
-    d.onclick = () => { findMode = newMode = bcMode = boardMode = chatsMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
+    d.onclick = () => { findMode = newMode = bcMode = boardMode = chatsMode = mosaicMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
     box.append(d);
   }
   if (sm) {
@@ -859,8 +860,8 @@ function stageOf(it) {
   if (it.pr || it.wt || (it.git && it.git.worktree)) return 'cours';
   return 'cadrer';
 }
-let boardMode = false;
-function openBoard() { findMode = false; newMode = false; bcMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
+let boardMode = false, mosaicMode = false;   // mosaicMode : vue « Mosaïque », plus bas
+function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeBoard() { boardMode = false; setPane(false); renderDetail(true); }
 function boardCards() {
   const week = data.now - 7 * 86400000;
@@ -909,6 +910,107 @@ function renderBoard(force) {
   main.append(board);
 }
 
+// ── Mosaïque (⊞, ?view=mosaic) : tout ce qui ATTEND l'utilisateur, en tuiles, sur toute la fenêtre (la colonne de liste
+// est masquée) — faite pour une fenêtre posée sur un autre écran. Sessions « À traiter », demandes du lanceur « à toi »,
+// conversations Teams « à toi de répondre » (ces deux-là seulement si leur module est actif). Une tuile est un résumé
+// tiré de l'état déjà reçu : aucune lecture d'écran. Afficher une tuile ne marque rien lu : « Vu », ou l'ouverture du
+// détail. Cadrage : docs/Mosaique-Cadrage.md (lot 1).
+// mosaicTiles est PURE (testée par server/test/mosaic-page.test.ts) : éléments de la liste + lignes des conversations →
+// tuiles ordonnées. Ordre STABLE : sessions, puis lanceur, puis Teams ; dans chaque sorte, la plus ancienne attente en
+// premier — une tuile qui arrive ne déplace pas celles de sa sorte déjà affichées.
+function mosaicTiles(items, chats, now) {
+  const todo = ['waiting', 'ask', 'done'], rank = { session: 0, run: 1, chat: 2 }, out = [];
+  for (const it of items || []) {
+    if (!it || it.hidden) continue;
+    if (it.kind === 'run') { if (it.todo) out.push({ kind:'run', key: it.key, state: it.todo.kind === 'refused' ? 'waiting' : 'ask', since: it.since || (it.run && it.run.at) || now, pill: it.todo.text, text: '', it }); }
+    else if ((it.kind === 'open' || it.kind === 'peer') && todo.includes(it.state)) out.push({ kind:'session', key: it.key, state: it.state, since: it.since || now, pill: '', text: String(it.reply || '').trim(), it });
+  }
+  for (const r of chats || []) if (r && r.ball === 'reply') out.push({ kind:'chat', key:'chat:' + r.chatId, state:'ask', since: r.lastAt || now, pill: '', text: String(r.excerpt || '').trim(), row: r });
+  return out.sort((a, b) => rank[a.kind] - rank[b.kind] || a.since - b.since || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
+const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
+function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); }
+function closeMosaic() { mosaicMode = false; setPane(false); renderDetail(true); }
+// Quitter le détail d'une session : retour à la mosaïque si c'est une tuile qui l'avait ouvert, sinon à la vue d'ensemble.
+function leaveDetail() { if (mosaicBack) openMosaic(); else select(null); }
+// Conversations Teams : relues quand le veilleur a refait sa liste (data.teams.conversations.at), sans ouvrir l'écran 💬.
+// Un échec se retente au bout de 30 s, pas à chaque tour de 2 s.
+async function mosaicChats() {
+  const c = data && data.teams && data.teams.conversations;
+  if (!c || mosaicChatsAt === c.at || Date.now() - mosaicChatsTry < 30000) return;
+  mosaicChatsTry = Date.now();
+  try { const r = await fetch('/api/teams-conversations', { cache:'no-store' }); if (!r.ok) return; chatsData = await r.json(); mosaicChatsAt = c.at; mosaicChatsTry = 0; if (mosaicMode) renderMosaic(); } catch {}
+}
+async function mosaicSeen(it) {
+  try { await post(sx(it, '/api/ack?id=' + it.sessionId)); tick(); } catch { say(T('échec de la demande', 'request failed')); }
+}
+function mosaicTile(t) {
+  const node = el('div', 'mtile ' + t.state + ' k-' + t.kind), head = el('div', 'mth'), title = el('div', 'mtt'), sub = el('div', 'mts'), bs = el('div', 'mtb');
+  title.append(el('span', 'dot'), ' ');
+  if (t.kind === 'chat') {
+    const r = t.row;
+    title.append((CHAT_ICON[r.type] || '💬') + ' ' + (r.label || T('(chat sans nom)', '(unnamed chat)')));
+    sub.append(el('span', 'todo', T('💬 À toi de répondre', '💬 Your turn to reply')), ' ', el('span', 'mwhen'));
+    node.append(head, el('div', 'mbody plain', (r.lastFrom ? r.lastFrom + T(' : ', ': ') : '') + (t.text || '—')));
+    node.title = T('Clic : ouvrir les conversations Teams', 'Click: open the Teams conversations');
+  } else if (t.kind === 'run') {
+    const it = t.it;
+    title.append('🤖 ' + label(it));
+    sub.append(el('span', 'todo ' + it.todo.kind, t.pill), ' ', el('span', 'mwhen'));
+    const body = el('div', 'mbody plain');
+    for (const c of it.cards || []) body.append(el('div', 'mcard', cardForm(c).title));
+    body.append(el('div', null, runSub(it)));
+    node.append(head, body);
+    node.title = T('Clic : ouvrir la demande du lanceur', 'Click: open the launcher request');
+  } else {
+    const it = t.it;
+    if (it.fav) title.append(el('span', 'star', '★ '));
+    title.append(label(it));
+    if (it.machine) title.append(' ', el('span', 'tag', '🖧 ' + it.machine));
+    sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
+    const body = t.text ? mdBody('mbody', t.text) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
+    node.append(head, body);
+    if (t.state === 'waiting') node.append(el('div', 'mnote', T('Un dialogue est ouvert dans le terminal — clic pour y répondre.', 'A dialog is open in the terminal — click to answer it.')));
+    if (canWrite && it.done) { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; mosaicSeen(it); }; bs.append(b); }
+    node.title = T('Clic : ouvrir la session', 'Click: open the session');
+    requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });   // la FIN de la réponse : c'est là qu'est la question
+  }
+  head.append(title, sub); if (bs.firstChild) head.append(bs);
+  node.onclick = e => {
+    if (e.target.closest('a, button') || String(getSelection())) return;   // un lien, un bouton, une sélection en cours : pas une ouverture
+    if (t.kind === 'chat') openChats(); else { select(t.key, true); mosaicBack = true; }
+  };
+  return node;
+}
+function renderMosaic(force) {
+  const main = $('main');
+  void mosaicChats();
+  const chats = chatsOff() ? [] : chatsData && chatsData.rows;
+  const tiles = mosaicTiles(allItems(), chats, data.now), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
+  if (force || detailKey !== '__mosaic__') {
+    detailKey = '__mosaic__'; mosaicNodes.clear(); main.replaceChildren();
+    main.append(el('div', 'dtitle', T('Mosaïque — ce qui t’attend', 'Mosaic — what is waiting for you')), el('div', 'meta mmeta'), el('div', 'mgrid'));
+  }
+  const n = k => tiles.filter(t => t.kind === k).length;
+  const parts = [plural(n('session'), 'session', 'sessions')];
+  if (!launcherOff()) parts.push(T(plural(n('run'), 'demande', 'demandes') + ' du lanceur', plural(n('run'), 'launcher request', 'launcher requests')));
+  if (!chatsOff()) parts.push(plural(n('chat'), 'conversation', 'conversations'));
+  main.querySelector('.mmeta').textContent = parts.join(' · ') + T(' · ' + busy + ' au travail', ' · ' + busy + ' working') + T('. Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu » ou ouverture.', '. Click a tile: open it. Nothing is marked read without "Seen" or opening.');
+  const box = main.querySelector('.mgrid'), next = [];
+  for (const t of tiles) {
+    const sig = [t.kind, t.state, t.pill, t.text, t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? runSub(t.it) + (t.it.cards || []).length : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
+    let c = mosaicNodes.get(t.key);
+    if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
+    c.node.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since));
+    next.push(c.node);
+  }
+  for (const k of [...mosaicNodes.keys()]) if (!tiles.some(t => t.key === k)) mosaicNodes.delete(k);
+  if (!next.length) next.push(el('div', 'mempty', T('Rien ne t’attend.', 'Nothing is waiting for you.')));
+  // Ne toucher au document que si la suite des tuiles a changé : une tuile en place garde son défilement et sa sélection.
+  if (next.length !== box.children.length || next.some((x, i) => box.children[i] !== x)) box.replaceChildren(...next);
+}
+
 // ── Conversations Teams (💬, module « teams », teams-watcher.ts) : la vue TRANSVERSE, une ligne par chat et non par
 // session. Le veilleur liste tous les chats actifs (qu'une session y soit abonnée ou non) ; la page les range en « à toi
 // de répondre » (dernier mot au collègue, aucune session ne l'a reçu), « à voir » (il s'y est passé quelque chose depuis
@@ -922,7 +1024,7 @@ function chatsBadge() {
   const n = c.reply + c.unseen; $('chatsn').textContent = n ? String(n) : '';
   if (chatsMode && chatsData && chatsData.at !== c.at) loadChats();   // le veilleur vient de refaire sa liste
 }
-function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
+function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
   clearInterval(chatsTimer); chatsTimer = setInterval(loadChats, 30000); renderList(); renderDetail(true); loadChats(); }
 function closeChats() { chatsMode = false; setPane(false); clearInterval(chatsTimer); renderDetail(true); }
 async function loadChats(force) {
@@ -1119,7 +1221,7 @@ let launchMode = false, launchData = null, launchHours = 48, launchTimer = null,
 const STAGE_FR = { 'pr-awaiting-approval':T('PR en attente de validation', 'PR awaiting approval'), 'delivering':T('livraison en cours', 'delivery in progress'), 'deploying':T('en déploiement', 'deploying'), 'dev-failed':T('dev en échec', 'dev failed'), 'diagnosis-held':T('diagnostic posé', 'diagnosis posted'),
   'in-production':T('en production', 'in production'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped'), 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR fermée', 'PR closed') };
 const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge' };
-function openLauncher() { if (launcherOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
+function openLauncher() { if (launcherOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
   clearInterval(launchTimer); launchTimer = setInterval(loadLauncher, 10000); renderList(); renderDetail(true); loadLauncher(); }
 function closeLauncher() { launchMode = false; setPane(false); clearInterval(launchTimer); renderDetail(true); }
 async function loadLauncher() {
@@ -2826,7 +2928,7 @@ function routeUrl(r) {
 }
 function routeParse(search) {
   const p = new URLSearchParams(search), v = p.get('view');
-  if (v && ['board', 'launcher', 'chats', 'new', 'bc', 'find'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
+  if (v && ['board', 'launcher', 'chats', 'new', 'bc', 'find', 'mosaic'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
   return p.get('sel') ? { sel: p.get('sel') } : {};
 }
 // Que faire de l'historique pour aller à url, l'entrée courante étant st (history.state) et stack l'adresse de chaque
@@ -2843,7 +2945,7 @@ function navStep(st, stack, url, replace) {
 let navStack = (() => { try { return JSON.parse(sessionStorage.getItem('sd.nav') || '[]'); } catch { return []; } })();
 let navApplying = false, navReplace = false, navBacking = false, pendingRoute = null;
 function routeNow() {
-  const v = launchMode ? 'launcher' : chatsMode ? 'chats' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
+  const v = mosaicMode ? 'mosaic' : launchMode ? 'launcher' : chatsMode ? 'chats' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
   return v ? { view: v, q: v === 'find' ? findQ : '' } : { sel: selected || '' };
 }
 function syncRoute() {
@@ -2859,7 +2961,7 @@ function applyRoute(r) {
   navApplying = true;
   try {
     if (r.view === 'launcher') openLauncher(); else if (r.view === 'chats') openChats(); else if (r.view === 'board') openBoard();
-    else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc();
+    else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic();
     else if (r.view === 'find') { $('q').value = r.q; renderList(); if (r.q) runFind(r.q); }
     else select(r.sel || null);
   } finally { navApplying = false; }
@@ -2877,7 +2979,7 @@ addEventListener('popstate', e => {
 function select(key, scroll) {
   clearTimeout(recentTimer);
   if (key) recentTimer = setTimeout(() => { if (selected === key) { touchRecent(key); renderList(); } }, 1500);
-  selected = key; lastScreen = null; newMode = false; findMode = false; bcMode = false; boardMode = false; launchMode = false; chatsMode = false;
+  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false;
   setPane(!!key);
   key ? sessionStorage.setItem('cc.sel', key) : sessionStorage.removeItem('cc.sel');
   renderList(); renderDetail(true);
@@ -3446,7 +3548,7 @@ function scheduleFind() {
 }
 async function runFind(q) {
   const seq = ++findSeq;
-  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; launchMode = false; chatsMode = false; findRes = null; findQ = q; renderDetail(true); }
+  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; findRes = null; findQ = q; renderDetail(true); }
   try {
     const r = await (await fetch('/api/find?q=' + encodeURIComponent(q), { cache:'no-store' })).json();
     if (seq !== findSeq) return;                   // une frappe plus récente a relancé la recherche
@@ -3506,7 +3608,7 @@ function renderFind() {
 // newPrefill : formulaire prérempli par une autre vue ({ title, prompt, tags }) — « Reprendre en session » d'une livraison
 // refusée. Rien n'est lancé : on relit, on modifie, on choisit le dossier, puis « Lancer ».
 let newMode = false, launching = false, newFork = null, newPrefill = null;
-function openNew(fork = null, prefill = null) { newFork = fork; newPrefill = prefill; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
+function openNew(fork = null, prefill = null) { newFork = fork; newPrefill = prefill; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
 // ── Brouillons : le formulaire enregistré sans être lancé (serveur : drafts.ts, gardé sur le poste) ──
 // Rouvert, il préremplit tout ; « Lancer » refait les contrôles du lancement et supprime le brouillon s'il réussit.
@@ -3555,7 +3657,7 @@ async function deleteDraft() {
 let bcMode = false, bcSending = false;
 const bcPick = new Set();
 const bcEligible = () => allItems().filter(it => it.kind === 'open' && !it.headless && (it.status === 'idle' || it.status === 'shell'));
-function openBc() { findMode = false; newMode = false; boardMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; setPane(true); renderList(); renderDetail(true); }
+function openBc() { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeBc() { bcMode = false; setPane(false); renderDetail(true); }
 function renderBc() {
   detailKey = '__bc__'; const main = $('main'); main.replaceChildren();
@@ -3833,13 +3935,15 @@ function renderDetail(force) {
   spinPhase();
   keepDraft();   // avant tout re-rendu : la zone de réponse peut être recréée (ou quittée)
   syncRoute();
-  $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode);
+  $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode);
+  document.body.classList.toggle('mosaic', mosaicMode);
   $('launchbtn').classList.toggle('on', launchMode); $('chatsbtn').classList.toggle('on', chatsMode);
   document.body.classList.toggle('finding', findMode);
-  const mt = launchMode ? T('Lanceur', 'Launcher') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
+  const mt = mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
   if (chatsMode) { if (detailKey !== '__chats__' || force) renderChats(); return; }   // rafraîchie par son minuteur (30 s) et à chaque nouvelle liste
+  if (mosaicMode) { renderMosaic(force); return; }
   if (boardMode) { renderBoard(force); return; }
   if (newMode) { if (detailKey !== '__new__' || force) renderNew(); return; }
   if (bcMode) { if (detailKey !== '__bc__' || force) renderBc(); return; }
@@ -4781,7 +4885,7 @@ document.addEventListener('keydown', e => {
   const inSearch = document.activeElement === $('q');
   if (!inSearch && typingField(document.activeElement)) { if (e.key === 'Escape') document.activeElement.blur(); return; }   // toute autre saisie : aucun raccourci
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (dialogEsc()) e.preventDefault(); else if (selected) select(null); else setPane(false); return; }
+  if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (dialogEsc()) e.preventDefault(); else if (selected) leaveDetail(); else if (mosaicMode) closeMosaic(); else setPane(false); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); return; }
   if (e.key === 'Enter') { let it = selected && flat.includes(selected) && byKey(selected); if (!it && inSearch && flat.length) { select(flat[0], true); it = byKey(flat[0]); } if (it) primary(it); return; }
   if (inSearch) return;
@@ -4799,6 +4903,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === '+') { e.preventDefault(); newMode ? closeNew() : openNew(); }
   else if (e.key === 'd') { const it = selected && byKey(selected); if (it && !it.headless && it.kind !== 'peer') { e.preventDefault(); openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }); } }
   else if (e.key === 't') { boardMode ? closeBoard() : openBoard(); }
+  else if (e.key === 'g') { mosaicMode ? closeMosaic() : openMosaic(); }
   else if (e.key === 'l') { launchMode ? closeLauncher() : openLauncher(); }
   else if (e.key === 'm') { chatsMode ? closeChats() : openChats(); }
 });
@@ -4823,13 +4928,14 @@ document.addEventListener('mouseup', e => {
 $('q').addEventListener('input', () => { renderList(); scheduleFind(); });
 qAttach();
 $('bell').onclick = () => { localStorage.setItem('cc.notifSeen', String(Date.now())); select(null); setPane(true); $('main').scrollTop = 0; };
-$('mback').onclick = () => { if (selected) select(null); else if (launchMode) closeLauncher(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
+$('mback').onclick = () => { if (selected) leaveDetail(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
 $('mfind').onclick = () => setPane(true);
 $('newbtn').onclick = () => newMode ? closeNew() : openNew();
 $('cfgbtn').hidden = REMOTE; $('cfgbtn').onclick = () => { void openCfg(); };
 $('cfgcheck').onclick = () => { void cfgSend('check'); }; $('cfgsave').onclick = () => { void cfgSend('save'); }; $('cfgclose').onclick = () => $('cfgdlg').close();
 $('bcbtn').onclick = () => bcMode ? closeBc() : openBc();
 $('boardbtn').onclick = () => boardMode ? closeBoard() : openBoard();
+$('mosbtn').onclick = () => mosaicMode ? closeMosaic() : openMosaic();
 $('launchbtn').onclick = () => launchMode ? closeLauncher() : openLauncher();
 $('chatsbtn').onclick = () => chatsMode ? closeChats() : openChats();
 $('favonly').onclick = () => { favOnly = !favOnly; localStorage.setItem('cc.favonly', favOnly ? '1' : '0'); renderList(); };
