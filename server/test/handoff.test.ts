@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, freshModel, Handoffs, handoffPrompt, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
+import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, freshModel, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
 import { pickTitle, type Session } from '../src/state.ts';
 
 const NOW = 1_800_000_000_000;
@@ -28,7 +28,11 @@ describe('seuils du contexte', () => {
     expect(contextLevel(300_000, DEFAULT_CONTEXT)).toBe('alert');
   });
   test('consigne et premier message : une ligne, le chemin de la note en entier', () => {
-    const p = handoffPrompt('C:\\state\\handoffs\\a.md', 336_406);
+    expect(handoffSkill(['/mcp', '/mattpocock-skills:handoff', '/handoff'])).toBe('/handoff');
+    expect(handoffSkill(['/mcp', '/mattpocock-skills:handoff'])).toBe('/mattpocock-skills:handoff');
+    expect(handoffSkill(['/mcp', '/design:design-handoff', '/handoff-auto'])).toBeNull();
+    const p = handoffPrompt('/handoff', 'C:\\state\\handoffs\\a.md', 336_406);
+    expect(p.startsWith('/handoff ')).toBe(true);
     expect(p).not.toMatch(/[\r\n]/); expect(p).toContain('C:\\state\\handoffs\\a.md'); expect(p).toContain('336k');
     expect(p.length).toBeLessThan(4000);
     const r = resumePrompt('C:\\state\\handoffs\\a.md', A);
@@ -114,13 +118,14 @@ describe('nextStep', () => {
 describe('Handoffs : déroulé complet', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sd-handoff-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
-  const make = (sub: string, sendErr: string | null = null) => {
+  const make = (sub: string, sendErr: string | null = null, commands = ['/mcp', '/mattpocock-skills:handoff']) => {
     const calls: [string, ...unknown[]][] = [];
     const h = new Handoffs({
       sf: (n) => join(dir, sub, n),
       send: async (pid, text) => { calls.push(['send', pid, text]); return sendErr; },
       launch: async (cwd, prompt, sid, name, model) => { calls.push(['launch', cwd, prompt, sid, name, model]); return null; },
       close: async (pid) => { calls.push(['close', pid]); return { error: null }; },
+      commands: (cwd) => { calls.push(['commands', cwd]); return commands; },
       copyTags: (from, to) => { calls.push(['tags', from, to]); },
       levels: () => DEFAULT_CONTEXT, newId: () => B, notify: (j) => { calls.push(['notify', j.stage]); },
     });
@@ -133,7 +138,9 @@ describe('Handoffs : déroulé complet', () => {
     h.setAuto(A, true);
     expect(await h.start(sess({ model: 'claude-fable-5-2' }))).toBeNull();
     const j = h.jobs[0]!;
-    expect(calls[0]![0]).toBe('send'); expect(String(calls[0]![2])).toContain(j.file);
+    expect(calls[0]).toEqual(['commands', 'C:\\code\\depot']);
+    expect(calls[1]![0]).toBe('send'); expect(String(calls[1]![2])).toContain(j.file);
+    expect(String(calls[1]![2]).startsWith('/mattpocock-skills:handoff ')).toBe(true);
     expect(j.file.startsWith(join(dir, 'a', 'handoffs'))).toBe(true);
     await h.tick([sess({ status: 'busy', statusSince: Date.now() })]);
     expect(j.stage).toBe('writing');
@@ -167,5 +174,17 @@ describe('Handoffs : déroulé complet', () => {
     const { h, calls } = make('c');
     expect(await h.start(sess({ status: 'busy' }))).toMatch(/pas inactive/);
     expect(calls).toEqual([]); expect(h.jobs).toEqual([]);
+  });
+
+  test('skill absent : rien de tapé, la commande d’installation est donnée ; en automatique, notée et jamais retentée', async () => {
+    const { h, calls } = make('d', null, ['/mcp']);
+    expect(await h.start(sess())).toContain(HANDOFF_INSTALL);
+    expect(calls.some((c) => c[0] === 'send')).toBe(false); expect(h.jobs).toEqual([]);
+    h.setAuto(A, true);
+    const idle = sess({ statusSince: Date.now() - 60_000 });
+    await h.tick([idle]); await h.tick([idle]);
+    expect(h.jobs.map((j) => [j.stage, j.auto])).toEqual([['failed', true]]);
+    expect(h.jobs[0]!.note).toContain(HANDOFF_INSTALL);
+    expect(calls.some((c) => c[0] === 'send')).toBe(false);
   });
 });

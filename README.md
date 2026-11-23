@@ -180,10 +180,11 @@ quality drops with the absolute size anyway.
 Past the red threshold, the session header offers **Hand over to a fresh session** (also in the action bar at any
 time). The main server then:
 
-1. types into the session (idle, empty prompt) an instruction to write a handoff note — goal, state, decisions and
-   the user's instructions, folders and branches, pitfalls, exact next step — to
-   `~/.claude/state/handoffs/<session id>-<time>.md`, outside any repository (without
-   `--dangerously-skip-permissions`, Claude Code may ask leave to write there: answer from the page);
+1. types into the session (idle, empty prompt) the command of the `handoff` skill, with the file to write as its
+   argument: `~/.claude/state/handoffs/<session id>-<time>.md`, outside any repository (without
+   `--dangerously-skip-permissions`, Claude Code may ask leave to write there: answer from the page). What the note
+   holds is the skill's business: it sums the conversation up for a fresh agent and points to what already exists
+   (plans, ADRs, issues, commits, diffs) by path or URL instead of copying it;
 2. once the note is there (200 bytes at least) and the session is idle again, opens a new tab in the same folder
    with a session id fixed in advance and a first message telling it to read the note and carry on, on the model
    the old session last used (`--model`, with the 1M window kept when its context was past 200k tokens) rather than
@@ -200,8 +201,12 @@ the handoff by itself once the session is past the red threshold and has been id
 and no question waiting for you (when the "waits for the user?" judge is on, its verdict is awaited). A failed
 automatic handoff is not retried by itself. The setting moves to the fresh session.
 
-Community skills for Claude Code do the first half of this (write a handoff note, reload it at the next start); the
-restart itself is left to you. Here it is done by the server, which already drives the terminals.
+The note is written by the `handoff` skill of [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), not by
+a prompt kept here. Install it once — `claude plugin install mattpocock-skills@claude-plugins-official`, updated
+with the plugin — or put any skill named `handoff` in `~/.claude/skills` or the project's `.claude/skills`. Without
+it the handoff is refused, and the message gives the install command. A session already open when the skill is
+installed needs `/reload-plugins` first. By hand, the skill stops at the note; the restart is done here by the
+server, which already drives the terminals.
 
 ## Configuration
 

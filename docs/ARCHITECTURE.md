@@ -33,7 +33,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Session state | `state.ts` (`Dashboard`) | The session list: reads `~/.claude`, computes the status of each session, favourites, hidden, seen |
 | Background loop | `watch.ts` | Every 2 s, page open or not: notifications, "seen" from the foreground tab, git and PR refresh, module alerts |
 | Actions | `actions.ts`, `commands.ts`, `prompt.ts`, `queued.ts`, `parked.ts`, `drafts.ts` | Send, keys, focus, close, relaunch, new session; the `/` menu and its guard; what sits in a session's prompt |
-| Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note, a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
+| Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note (the `handoff` skill, found in the session's command list from `commands.ts`; refused when it is not installed), a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
 | Reading | `transcript.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, full-text index, image preview, files a message names (open or download, from the session's folder and scratchpads only), attachments, "nothing new" turns, the "waits for the user?" judge |
 | Git | `gitpr.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
