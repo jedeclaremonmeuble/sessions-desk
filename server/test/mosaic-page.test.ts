@@ -14,6 +14,8 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 const mosaicTiles = extract('mosaicTiles', 'items, chats, now');
 const mosaicPick = extract('mosaicPick', 'offers');
 const winOpenKeys = extract('winOpenKeys', 'entries, now');
+const mosaicCut = extract('mosaicCut', 'text');
+const mosaicWhole = extract('mosaicWhole', 'items, text');
 const routeParse = extract('routeParse', 'search');
 const routeUrl = extract('routeUrl', 'r');
 
@@ -294,5 +296,28 @@ describe('draftEntries : les brouillons à redire à une fenêtre qui s’ouvre'
   test('aucun brouillon, stockage refusé : liste vide', () => {
     expect(draftEntries(store({}))).toEqual([]);
     expect(draftEntries({ get length(): number { throw new Error('refusé'); } })).toEqual([]);
+  });
+});
+
+// ── Message en entier : l'état ne porte que la fin de la réponse, la tuile retrouve le message dans la conversation.
+describe('mosaicCut, mosaicWhole', () => {
+  const long = 'Début du message. ' + 'x'.repeat(1000) + ' Fin : tu valides ?';
+  const shown = '… ' + long.slice(long.length - 900);
+  const a = (t: string) => ({ at: '', r: 'assistant', t });
+  test('coupée : « … » puis 900 caractères ; une réponse courte ne l’est pas, même si elle commence par « … »', () => {
+    expect(mosaicCut(shown)).toBe(true);
+    expect(mosaicCut('… et donc ?')).toBe(false);
+    expect(mosaicCut(long)).toBe(false);
+  });
+  test('le message entier est le dernier texte de la session qui finit comme la fin affichée', () => {
+    const items = [a('plus ancien'), { at: '', r: 'user', t: long }, a('\n' + long + '\n'), { at: '', r: 'tool', t: 'Bash', n: 'Bash' }, { at: '', r: 'result', t: long }];
+    expect(mosaicWhole(items, shown)).toBe(long);
+    expect(mosaicWhole([a('court')], 'court')).toBe('court');
+  });
+  test('conversation en avance sur l’état, message coupé par la route, liste absente', () => {
+    expect(mosaicWhole([a(long), a('une autre réponse, plus récente')], shown)).toBe(long);
+    expect(mosaicWhole([a('une autre réponse')], shown)).toBeNull();
+    expect(mosaicWhole([a(long.slice(0, 500) + ' […] (518 caractères de plus)')], shown)).toBeNull();
+    expect(mosaicWhole(null, shown)).toBeNull();
   });
 });
