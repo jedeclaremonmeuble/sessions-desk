@@ -5087,14 +5087,21 @@ function relayMsg(t) {
   }
   head = head.trim().replace(/\s*(?:Ses messages|Les derniers messages)\s*:$/, '');
   let x, title = head, ctx = '', sender = '', own = null;
+  // Libellé d'un email côté veille : « destinataires (email « objet ») », « email « objet » » ou un nom seul.
+  const mailLbl = s => { const m = /^(?:(.+?) \()?email(?: « ([\s\S]*) »)?(?:\))?$/u.exec(s || ''); return m ? { to: m[1] || '', subj: m[2] || '' } : { to: s || '', subj: '' }; };
   if ((x = /^💬 Réponse Teams de (.+?)(?: \(chat « (.+?) »\))? à ton message du (\S+ \S+) « ([\s\S]*) » — chatId \S+?\.?$/u.exec(head)))
     { title = '💬 Teams · ' + x[1] + (x[2] && x[2] !== x[1] ? ' — « ' + x[2] + ' »' : ''); ctx = T('en réponse à ton message du ', 'replying to your message of ') + x[3] + ' : « ' + x[4] + ' »'; }
-  else if ((x = /^📧 Réponse email de (.+?)(?: \((.+?)\))? à ton email du (\S+ \S+) « ([\s\S]*) » — conversationId /u.exec(head)))
-    { title = '📧 Email · ' + x[1] + (x[2] ? ' — ' + x[2] : ''); ctx = T('en réponse à ton email du ', 'replying to your email of ') + x[3] + ' : « ' + x[4] + ' »'; }
+  else if ((x = /^📧 Réponse email de (.+?)(?: \((.+?)\))? à ton email du (\S+ \S+) « ([\s\S]*) » — conversationId /u.exec(head))) {
+    const l = mailLbl(x[2]);
+    title = '📧 Email · ' + x[1] + (l.subj ? ' — « ' + l.subj + ' »' : '');
+    ctx = T('en réponse à ton email du ', 'replying to your email of ') + x[3] + (l.to && l.to !== x[1] ? T(' (à ', ' (to ') + l.to + ')' : '') + ' : « ' + x[4] + ' »';
+  }
   else if ((x = /^🔔 Relance (Teams|email) (\d+\/\d+) — ([\s\S]*?), à ton (?:message|email) « ([\s\S]*) » \((?:chatId|conversationId) \S+\)\.?$/u.exec(head)))
-  { // qui on relance : « Nom » (Teams) ou Nom (email « sujet ») ; rien quand c'est la personne qui a demandé la relance
-    const to = /^pas de réponse de (?:« (.+?) »|(.+?)(?: \(email « [\s\S]*? »\))?) depuis /u.exec(x[3]);
-    title = '🔔 ' + T('Relance ', 'Reminder ') + x[1] + ' ' + x[2] + (to ? ' · ' + (to[1] || to[2]) : ''); ctx = x[3];
+  { // qui on relance : « Nom » (Teams) ou le libellé de l'email ; rien quand c'est la personne qui a demandé la relance
+    const to = /^pas de réponse de (?:« (.+?) »|([\s\S]+?)) depuis (\S+ \S+)$/u.exec(x[3]), l = x[1] === 'email' && to && to[2] ? mailLbl(to[2]) : null;
+    const name = to ? to[1] || (l ? l.to : to[2]) : '';   // « ton interlocuteur », « ton destinataire » : la veille n'avait pas de nom
+    title = '🔔 ' + T('Relance ', 'Reminder ') + x[1] + ' ' + x[2] + (name && !/^ton (?:interlocuteur|destinataire)$/.test(name) ? ' · ' + name : ''); ctx = x[3];
+    if (l) ctx = (l.subj ? T('objet « ', 'subject « ') + l.subj + ' » · ' : '') + T('pas de réponse depuis ', 'no reply since ') + to[3];
     own = { at: '', from: T('Ton message', 'Your message'), text: x[4], files: '', mark: false, own: true };
   }
   else if ((x = /^📥 Suite de (.+?) sur sa demande Teams :?$/u.exec(head))) { title = '📥 Teams · ' + x[1]; ctx = T('suite de sa demande', 'follow-up to their request'); sender = x[1]; }
