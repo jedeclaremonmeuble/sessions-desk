@@ -100,7 +100,7 @@ export function publishesWait(stage: string, waitingOn: unknown): boolean {
 }
 
 /** Attente publiée pour la demande (une ligne de `waiting` de /api/launcher), si le lanceur en publie une. */
-export type ViewWait = { stage?: unknown; waitingOn?: unknown; refusalKind?: unknown; prNumber?: unknown; since?: unknown };
+export type ViewWait = { stage?: unknown; waitingOn?: unknown; refusalKind?: unknown; prNumber?: unknown; since?: unknown; dropped?: unknown };
 export type ViewInput = {
   /** Étape de la demande (stages.json) ; null : demande inconnue du fichier d'étapes. */
   stage: string | null;
@@ -192,7 +192,8 @@ export function requestView(i: ViewInput): RequestView {
   // Run en cours, ou pas encore soldé : l'étape publiée est celle d'AVANT lui — aucun geste, rien « à toi ».
   const held = run === 'running' || (run === 'unsettled' && i.now - i.at < UNSETTLED_HOLD_MS);
   const base = stageOrders(stage, known, i.phase, pr, !!w && w.waitingOn === 'actor');
-  const orders = held ? [] : refusedOrders(base, w ? w.refusalKind : null);
+  // Ordre déposé, pas encore pris : le lanceur a la main — le reproposer faisait croire que le clic était perdu.
+  const orders = held ? [] : w && w.dropped ? base.filter((o) => o === 'verdict') : refusedOrders(base, w ? w.refusalKind : null);
   let todo: Todo | null = null;
   if (run === 'settled' && stage) {
     if (spec?.todo === 'pr') todo = { kind: w && w.refusalKind ? 'refused' : 'pr', stage };
@@ -207,26 +208,44 @@ export function requestView(i: ViewInput): RequestView {
   return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null };
 }
 
-/** Ordre de livraison DÉPOSÉ et pas encore pris par le lanceur. Sa commande `merge` écrit un fichier
- *  (`go/merge-<demande>.json`) que la passe suivante reprend puis efface, accepté ou refusé ; l'étape `delivering`
- *  n'est écrite qu'à ce moment, une à deux minutes après le clic. `at` : moment de l'ordre (ms). */
-export type DroppedDelivery = { hd: string; at: number };
+/** Ordre DÉPOSÉ auprès du lanceur et pas encore pris. Ses commandes `merge`, `review`, `recette skip`, `recette` et
+ *  `rework` écrivent un fichier (`go/<action>-<demande>.json`) que la passe suivante reprend puis efface, accepté ou
+ *  refusé ; la nouvelle étape n'est écrite qu'à ce moment, une à deux minutes après le clic. `at` : moment de l'ordre (ms). */
+export type DroppedOrder = { hd: string; action: DroppedAction; at: number };
+/** Actions dont le fichier d'ordre est lu, et ce que la demande devient en l'attendant : la livraison part en
+ *  `delivering` ; relecture, recette (faite ou sautée) et reprise rendent la main au lanceur sur la PR (`pr-review`,
+ *  ce qu'il écrira lui-même en les prenant). Dans l'ordre où l'on retient l'une plutôt que l'autre. */
+export const DROPPED_ACTIONS = ['merge', 'review', 'recette-skip', 'recette', 'rework'] as const;
+export type DroppedAction = typeof DROPPED_ACTIONS[number];
+const DROPPED: Record<DroppedAction, { stage: Stage; from: Family[]; fr: string; en: string }> = {
+  'merge': { stage: 'delivering', from: ['phase', 'working', 'pr', 'dead'], fr: 'livraison demandée', en: 'delivery requested' },
+  'review': { stage: 'pr-review', from: ['pr'], fr: 'relecture demandée', en: 'review requested' },
+  'recette-skip': { stage: 'pr-review', from: ['pr'], fr: 'recette sautée, relecture libérée', en: 'testing skipped, review released' },
+  'recette': { stage: 'pr-review', from: ['pr'], fr: 'recette demandée', en: 'testing requested' },
+  'rework': { stage: 'pr-review', from: ['pr'], fr: 'reprise demandée', en: 'rework requested' },
+};
 type Wait = Record<string, unknown>;
-/** Les attentes publiées, plus les livraisons demandées que le lanceur n'a pas encore prises : la demande se lit
- *  `delivering` depuis l'ordre (bandeau « livraison demandée », plus de « Livrer la PR », pastille « livraison en
- *  cours ») au lieu de garder « PR à valider » jusqu'à la passe suivante. Une étape déjà de la famille « livraison »
- *  reste telle quelle ; le fichier repris, l'étape du lanceur refait seule foi. `dropped: true` marque l'attente
- *  ainsi déduite. PURE. */
-export function withDroppedDeliveries(waiting: Wait[], dropped: DroppedDelivery[]): Wait[] {
+/** Les attentes publiées, plus les ordres déposés que le lanceur n'a pas encore pris : la demande se lit depuis l'ordre
+ *  dans l'étape qu'il lui donnera (bandeau, pastille, plus les gestes déjà donnés) au lieu de garder « PR à valider »
+ *  jusqu'à la passe suivante. Seulement depuis une étape qui ATTEND cet ordre : une livraison depuis tout ce qui n'est
+ *  pas déjà une livraison, les autres depuis une PR qui attend l'utilisateur ; sinon l'étape du lanceur reste. Deux
+ *  ordres pour une demande : le premier de DROPPED_ACTIONS. Le fichier repris, l'étape du lanceur refait seule foi.
+ *  `dropped` : l'action de l'attente ainsi déduite (requestView n'y propose aucun geste). PURE. */
+export function withDroppedOrders(waiting: Wait[], dropped: DroppedOrder[]): Wait[] {
   if (!dropped.length) return waiting;
   const out = waiting.slice();
-  for (const o of dropped) {
+  const rank = (o: DroppedOrder): number => DROPPED_ACTIONS.indexOf(o.action);
+  const done = new Set<string>();
+  for (const o of dropped.slice().sort((a, b) => rank(a) - rank(b))) {
+    if (done.has(o.hd)) continue;
     const i = out.findIndex((w) => str(w.hd) === o.hd);
     const w = i >= 0 ? out[i]! : null;
-    if (w && specOf(str(w.stage))?.orders === 'delivery') continue;
+    const d = DROPPED[o.action], from = specOf(str(w?.stage))?.orders ?? 'phase';
+    if (!d.from.includes(from)) continue;
+    done.add(o.hd);
     const asked: Wait = { ...(w ?? { hd: o.hd, title: null, prNumber: null, prUrl: null, prHead: null }),
-      stage: 'delivering' satisfies Stage, waitingOn: 'runner', detail: T('livraison demandée — ordre déposé, pas encore pris par le lanceur', 'delivery requested — order filed, not yet taken by the launcher'),
-      since: o.at, refusalKind: null, dropped: true };
+      stage: d.stage, waitingOn: 'runner', detail: T(`${d.fr} — ordre déposé, pas encore pris par le lanceur`, `${d.en} — order filed, not yet taken by the launcher`),
+      since: o.at, refusalKind: null, dropped: o.action };
     if (i >= 0) out[i] = asked; else out.push(asked);
   }
   return out.sort((a, b) => (Number(b.since) || 0) - (Number(a.since) || 0));
