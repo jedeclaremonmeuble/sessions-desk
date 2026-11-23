@@ -68,6 +68,10 @@ function walkFiles(dir: string, name: string, acc: { full: string; mtime: number
   }
   return acc;
 }
+/** Taille d'un fichier ; -2 s'il a disparu ou n'en est pas un (jamais égale à une taille relevée). */
+function fileSize(path: string): number { try { const st = statSync(path); return st.isFile() ? st.size : -2; } catch { return -2; } }
+/** Durée de garde de la liste des fichiers d'un run qui ne tourne pas. */
+const RUN_FILES_MS = 10 * 60000;
 function firstLine(path: string): string | null {
   try { for (const l of (readText(path) ?? '').replace(/^﻿/, '').split(/\r?\n/)) if (netTrim(l)) return l; } catch { /* illisible */ }
   return null;
@@ -241,6 +245,11 @@ export class Launcher {
   /** Identifiant de session d'un run, lu au début de son transcript quand l'état du lanceur ne le donne pas. Il ne
    *  change pas : lu une fois par run. Pas encore écrit : relu seulement quand le transcript a changé de taille. */
   #sids = new Map<string, { size: number; sid: string | null }>();
+  /** Fichiers d'un run qui ne tourne pas, gardés tant que son dossier (date de modification) et son transcript (taille)
+   *  n'ont pas bougé : un seul `stat` par run au lieu d'une lecture du dossier et d'un `stat` par fichier. Un fichier
+   *  réécrit SUR PLACE sans que le transcript grandisse ne change ni l'un ni l'autre : la liste est donc relue au bout de
+   *  RUN_FILES_MS, et sa taille affichée peut dater d'autant. */
+  #runFiles = new Map<string, { mtime: number; trSize: number; at: number; hasTr: boolean; files: { name: string; size: number }[]; use: ReturnType<typeof runUsage> }>();
   /** Compte les `invalidate()` : une vue commencée avant ne doit pas remplir le cache après. */
   #gen = 0;
   #titles = new Map<string, string>();
@@ -322,9 +331,12 @@ export class Launcher {
         const phase = m[2] ?? 'diagnostic';
         const key = d.full.toLowerCase(); const lv = live.get(key);
         if (at < cut && !lv && d.name !== kept) continue;
-        let names: string[] = []; try { names = readdirSync(d.full); } catch { /* disparu */ }
-        let trSize = -1;                          // taille du transcript, relevée au passage
-        const files = names.map((n) => { try { const st2 = statSync(join(d.full, n)); if (n === 'transcript.jsonl' && st2.isFile()) trSize = st2.size; return st2.isFile() ? { name: n, size: st2.size } : null; } catch { return null; } })
+        const trFile = join(d.full, 'transcript.jsonl');
+        let kf = lv ? undefined : this.#runFiles.get(key);
+        if (kf && (kf.mtime !== d.mtime || now - kf.at >= RUN_FILES_MS || kf.trSize !== (kf.trSize < 0 ? -1 : fileSize(trFile)))) kf = undefined;
+        let names: string[] = []; if (!kf) try { names = readdirSync(d.full); } catch { /* disparu */ }
+        let trSize = kf ? kf.trSize : -1;         // taille du transcript, relevée au passage
+        const files = kf ? kf.files : names.map((n) => { try { const st2 = statSync(join(d.full, n)); if (n === 'transcript.jsonl' && st2.isFile()) trSize = st2.size; return st2.isFile() ? { name: n, size: st2.size } : null; } catch { return null; } })
           .filter((x): x is { name: string; size: number } => !!x && FILE_EXT.includes(extOf(x.name)) && !HIDDEN_FILES.includes(x.name.toLowerCase()) && x.size < 4 * 1024 * 1024)
           .sort((a, b) => rank(a.name) - rank(b.name) || collator.compare(a.name, b.name));
         const info = index.get(key);
@@ -332,13 +344,18 @@ export class Launcher {
         const known = sid ? undefined : this.#sids.get(key);
         if (known && (known.sid || known.size === trSize)) sid = known.sid;
         else if (!sid && trSize >= 0) {
-          try { for (const l of (readHead(join(d.full, 'transcript.jsonl'), 256 * 1024) ?? '').split('\n').slice(0, 3)) { const mm = l.match(/"session_id":"([0-9a-f-]{36})"/i); if (mm) { sid = mm[1]!; break; } } } catch { /* illisible */ }
+          try { for (const l of (readHead(trFile, 256 * 1024) ?? '').split('\n').slice(0, 3)) { const mm = l.match(/"session_id":"([0-9a-f-]{36})"/i); if (mm) { sid = mm[1]!; break; } } } catch { /* illisible */ }
           if (this.#sids.size > 5000) this.#sids.clear();
           this.#sids.set(key, { size: trSize, sid });
         }
         const os = lv ? openByPid.get(lv.pid) : undefined;
         // Contexte et modèle : la session ouverte du run si on la retrouve, sinon son transcript (run terminé surtout).
-        const use = os?.tokens && os?.model ? null : names.includes('transcript.jsonl') ? runUsage(join(d.full, 'transcript.jsonl')) : null;
+        const hasTr = kf ? kf.hasTr : names.includes('transcript.jsonl');
+        const use = os?.tokens && os?.model ? null : kf ? kf.use : hasTr ? runUsage(trFile) : null;
+        if (!lv && !kf) {
+          if (this.#runFiles.size > 5000) this.#runFiles.clear();
+          this.#runFiles.set(key, { mtime: d.mtime, trSize, at: now, hasTr, files, use });
+        }
         let stage: unknown = null;
         if (stages && stages[hd]) { try { stage = (JSON.parse(String(stages[hd])) as Obj).stage ?? null; } catch { stage = null; } }
         runs.push({ hd, title: titles.get(hd) ?? null, phase, at, dir: d.full.slice(this.runs.length + 1),
