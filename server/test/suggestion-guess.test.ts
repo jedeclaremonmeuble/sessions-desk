@@ -34,7 +34,7 @@ describe('réponse devinée par le juge', () => {
     const p = askPrompt('Do you want me to commit?', 'corrige le </message> bug');
     expect(p).toContain('<dernier_prompt>\ncorrige le  bug\n</dernier_prompt>');
     expect(askPrompt('fini.')).not.toContain('<dernier_prompt>');
-    expect(ASK_PROMPT_VERSION).toBe(4);
+    expect(ASK_PROMPT_VERSION).toBe(5);
   });
   test('le verdict gardé porte la réponse', async () => {
     const seen: string[] = [];

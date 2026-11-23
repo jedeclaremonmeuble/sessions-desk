@@ -19,7 +19,7 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 export interface AskVerdict { v: boolean; why: string; at: number; reply?: string }
 interface Entry { key: string; verdict?: AskVerdict; fails: number; nextTry: number }
 
-export const ASK_PROMPT_VERSION = 4;
+export const ASK_PROMPT_VERSION = 5;
 /** Question posée au modèle. `lastPrompt` : le dernier prompt de l'utilisateur, pour la langue et le style de la
  *  proposition de repli. Pure : testée. */
 export function askPrompt(reply: string, lastPrompt = ''): string {
@@ -30,6 +30,9 @@ export function askPrompt(reply: string, lastPrompt = ''): string {
     '"utilisateur" si le message lui pose une question, lui demande un go / un accord / une validation, lui dit quoi taper,',
     'lui demande de faire un essai ou une action, ou lui propose quelque chose à accepter ou refuser (« je peux … »).',
     '"tiers" si la suite attend seulement la réponse d\'une autre personne nommée (collègue), sans rien demander à l\'utilisateur.',
+    'Une OFFRE en fin de message (« je peux … », « … si tu veux », « veux-tu que … ») compte "utilisateur", même si le début',
+    'est un compte rendu ou dit que rien n\'est exigé : la réponse probable est de l\'accepter (« Je peux préparer ce message',
+    'si tu veux » → "prépare le message").',
     '"personne" si c\'est un compte rendu de travail fini, ou si ce qui reste est seulement mentionné pour plus tard.',
     'Si le message demande quelque chose à l\'utilisateur ET attend un tiers, réponds "utilisateur".',
     'Si "utilisateur" ET que sa réponse la plus probable est évidente (un go demandé, une seule action proposée, une option',
@@ -64,6 +67,17 @@ export function parseAskAnswer(out: string | undefined): { v: boolean; why: stri
     const reply = j.qui === 'utilisateur' ? replyGuess(j.reponse) : null;
     return { v: j.qui === 'utilisateur', why: (j.qui === 'utilisateur' ? '' : j.qui + ' : ') + String(j.raison ?? '').slice(0, 120), ...(reply ? { reply } : {}) };
   } catch { return undefined; }
+}
+/** OFFRE EN FIN DE MESSAGE : la dernière phrase propose quelque chose (« Je peux préparer ce message si tu veux »,
+ *  « On pourrait … », « Want me to … »). Le petit modèle les range souvent « personne » quand le début du message se
+ *  présente comme un compte rendu clos (« simple accusé de réception, rien ne l'exige ») : ce verdict est corrigé ici,
+ *  sans modèle. Même règle que `offers()` dans page/app.js. Pure : testée. */
+export function endsWithOffer(reply: string | null | undefined): boolean {
+  const t = (reply ?? '').replace(/[*_`#>]/g, '').trim();
+  if (!t) return false;
+  const last = (t.split(/\n\s*\n/).pop() ?? '').split(/(?<=[.!?…])\s+/).filter((x) => x.trim()).pop() ?? '';
+  return /^(je peux|je pourrais|on peut|on pourrait|i can|i could|want me to|shall i)\b/i.test(last.trim())
+    || /(^|[^\p{L}])(si tu veux|si vous voulez|si tu le souhaites|si vous le souhaitez|if you want|if you'd like|if you like)([^\p{L}]|$)/iu.test(last);
 }
 export const askKey = (sessionId: string, reply: string): string =>
   sessionId + ':' + createHash('sha1').update(ASK_PROMPT_VERSION + '\n' + reply.trim()).digest('hex').slice(0, 16);
@@ -118,7 +132,8 @@ export class AskJudge {
       e.nextTry = this.now() + 10 * 60000;        // pas de relance pendant l'appel ; un échec réessaie dans 10 min
       this.running++;
       this.ask(askPrompt(job.reply, job.lastPrompt)).then((out) => {
-        const r = parseAskAnswer(out);
+        let r = parseAskAnswer(out);
+        if (r && !r.v && endsWithOffer(job.reply)) r = { v: true, why: 'offre en fin de message (' + r.why + ')' };
         if (r) { e.verdict = { ...r, at: this.now() }; this.dirty = true; this.save(); } else e.fails++;
       }).catch(() => { e.fails++; }).finally(() => { this.running--; this.pump(); });
     }

@@ -247,11 +247,20 @@ const label = it => it.title || it.name || String(it.pid || it.sessionId.slice(0
 // Une session qui a fini son tour « demande » quelque chose si la fin de son dernier message est une
 // question ou sollicite un accord. Simple heuristique : sinon elle est « terminé, à relire ».
 const tailOf = r => (r || '').trim().split(/\n\s*\n/).slice(-2).join('\n');
+// OFFRE EN FIN DE MESSAGE (« Je peux préparer ce message si tu veux ») : la dernière phrase propose quelque chose, même
+// après un compte rendu qui se dit clos. Même règle que `endsWithOffer` dans server/src/asks-judge.ts. Pure : testée.
+function offers(r) {
+  const t = (r || '').replace(/[*_`#>]/g, '').trim();
+  if (!t) return false;
+  const last = (t.split(/\n\s*\n/).pop() || '').split(/(?<=[.!?…])\s+/).filter(x => x.trim()).pop() || '';
+  return /^(je peux|je pourrais|on peut|on pourrait|i can|i could|want me to|shall i)\b/i.test(last.trim())
+    || /(^|[^\p{L}])(si tu veux|si vous voulez|si tu le souhaites|si vous le souhaitez|if you want|if you'd like|if you like)([^\p{L}]|$)/iu.test(last);
+}
 // Aussi la consigne à dire entre guillemets (« Dis « envoie » et je le poste », « Réponds « go » ») : sans elle, une
 // session qui attend ce mot finissait « à relire », donc rangée dans ⏳ Attente Teams quand elle avait aussi écrit à
 // un collègue — invisible alors que c'est à toi de jouer.
 const asks = r => { const t = tailOf(r); return /\?\s*$/m.test(t) || /\b(le go|ton go|votre go|ton accord|votre accord|feu vert|dis-moi|dites-moi|donne-moi|donnez-moi|veux-tu|voulez-vous|souhaites-tu|souhaitez-vous|à toi de|à vous de|dès que tu|j'attends ton|j'attends ta|let me know|should i)\b/i.test(t)
-  || /(^|[^\p{L}])(dis|dites|réponds|répondez|tape|tapez|écris|écrivez|say|reply|type)\s*[«"“]/iu.test(t); };
+  || /(^|[^\p{L}])(dis|dites|réponds|répondez|tape|tapez|écris|écrivez|say|reply|type)\s*[«"“]/iu.test(t) || offers(r); };
 const lastLine = r => { const l = (r || '').split('\n').map(x => x.trim()).filter(Boolean); return l.length ? l[l.length - 1].replace(/[*`#]/g, '') : ''; };
 const TODO = ['waiting', 'ask', 'done'];
 

@@ -64,7 +64,9 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    falls back to its own heuristic `asks()` until the verdict is there. When the answer is yes and the likely reply
    is obvious, the same call returns it (`askVerdict.reply`): the page shows it as a fallback suggestion (💭,
    `suggestionOf`) only when Claude Code shows none on screen — it generates none when its terminal is unfocused at
-   the end of the turn. Sent as typed text (`guessed`), refused if the verdict changed meanwhile.
+   the end of the turn. Sent as typed text (`guessed`), refused if the verdict changed meanwhile. A message whose last
+   sentence is an offer ("Je peux … si tu veux") waits for the user whatever the model says (`endsWithOffer`, and
+   `offers()` in the page, same rule).
 7. **Dialogs and menus** — read from the screen by the driver (`read`, `suggestion`) and parsed in the page.
 
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
