@@ -31,6 +31,9 @@ read their screen and conversation, and lets you answer them — from one browse
   screen is read again at the click, and nothing is sent if the dialog is no longer the one shown. Showing a tile marks
   nothing as read: "Seen" on the tile or opening the session does.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
+- **Indicators** — in the header of a session: the time it worked (sum of its finished turns, their number, the
+  longest one) and the subagents it started, each with its type, duration, tool uses, context size and model, and
+  whether it is still running. What Claude Code only shows in its terminal.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,
   send the same message to several sessions.
