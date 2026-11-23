@@ -283,6 +283,9 @@ describe('runTodo', () => {
     expect(runTodo(it({ kind: 'pr', stage: 'pr-awaiting-approval' }), false)).toEqual({ kind: 'pr', text: '🚀 PR à valider' });
     expect(runTodo(it({ kind: 'refused', stage: 'pr-awaiting-approval' }), false)).toEqual({ kind: 'refused', text: '⚠ Livraison refusée' });
     expect(runTodo(it({ kind: 'go', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'go', text: '▶ Feu vert attendu' });
+    expect(runTodo(it({ kind: 'close', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'close', text: '✔ Rien à corriger — à clore' });
+    expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'manual', text: '🔧 Geste manuel à faire' });
+    expect(runTodo(it({ kind: 'close', stage: 'diagnosis-held' }), true)).toBeNull();
     expect(runTodo(it({ kind: 'other', stage: 'dev-failed' }), false)).toEqual({ kind: 'other', text: '👉 dev en échec' });
     // Étape sans libellé : dite telle quelle.
     expect(runTodo(it({ kind: 'other', stage: 'etape-nouvelle' }), false)).toEqual({ kind: 'other', text: '👉 etape-nouvelle' });
