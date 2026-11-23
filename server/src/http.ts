@@ -29,7 +29,7 @@ import type { Dashboard } from './state.ts';
 import { readTranscript } from './transcript.ts';
 import { upload } from './upload.ts';
 import { readImage } from './image.ts';
-import { fileHeaders, MAX_NAMES, parseHints, readSessionFile, resolveFile, scratchpads, type FileRoots } from './files.ts';
+import { fileHeaders, MAX_NAMES, parseHints, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
 import { addContent, exists, GUID, ieq, nowMs, psArray, psIntZero, psString, psTruthy, readJson, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
 import { Handoffs, type Job } from './handoff.ts';
@@ -58,10 +58,10 @@ const PAGE: Record<string, [string, string]> = {
 };
 const JSON_TYPE = 'application/json; charset=utf-8';
 const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/transcript', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
-const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save']);
+const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
-const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto']);
+const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/model', '/api/close', '/api/relaunch', '/api/handoff']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -508,17 +508,17 @@ export class Server {
   }
 
   /** Dossiers où chercher un fichier cité par la session `id` (files.ts) ; null si l'identifiant est invalide. */
-  #fileRoots(url: URL): FileRoots | null {
-    const id = (url.searchParams.get('id') ?? '').trim().toLowerCase();
+  #fileRoots(q: URLSearchParams): FileRoots | null {
+    const id = (q.get('id') ?? '').trim().toLowerCase();
     if (!GUID.test(id)) return null;
     // Session inconnue du cache : lue seulement si son transcript existe (un identifiant inventé n'entre pas au cache).
     const tempDir = process.env.TEMP || tmpdir(), m = this.d.metaCache.has(id) || this.d.findTranscript(id) ? this.d.meta(id) : null;
     const dirs = [m?.wt, m?.cwd].filter((d): d is string => !!d);
-    return { dirs: [...new Set([...dirs, ...scratchpads(tempDir, id, parseHints(url.searchParams.get('hints')))])], tempDir };
+    return { dirs: [...new Set([...dirs, ...scratchpads(tempDir, id, parseHints(q.get('hints')))])], tempDir };
   }
   /** `/api/files?id=…&names=a%0Ab&hints=6d193f22` : ceux des noms (un par ligne) qui désignent un fichier de la session. */
   #files(url: URL, res: ServerResponse): void {
-    const roots = this.#fileRoots(url);
+    const roots = this.#fileRoots(url.searchParams);
     if (!roots) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
     const found: Record<string, string> = {};
     for (const n of [...new Set((url.searchParams.get('names') ?? '').split('\n'))].slice(0, MAX_NAMES)) { const p = resolveFile(n, roots); if (p) found[n] = p; }
@@ -526,7 +526,7 @@ export class Server {
   }
   /** `/api/file?id=…&name=…[&hints=…][&dl=1]` : le fichier lui-même, à lire dans un onglet ou à télécharger. */
   #file(url: URL, res: ServerResponse): void {
-    const roots = this.#fileRoots(url);
+    const roots = this.#fileRoots(url.searchParams);
     const r = roots ? readSessionFile(resolveFile(url.searchParams.get('name'), roots)) : readSessionFile(null);
     try {
       res.statusCode = r.status;
@@ -661,6 +661,12 @@ export class Server {
         case '/api/handoff-auto': {                      // case « passation auto » d'une session
           const id = q.get('id') ?? '';
           if (!GUID.test(id)) { status = 400; body = '{}'; } else { this.handoffs.setAuto(id, q.get('on') === '1'); body = '{"ok":true}'; }
+          break;
+        }
+        case '/api/reveal': {                             // fichier cité : l'explorateur s'ouvre dessus, sur CE poste (files.ts)
+          const roots = this.#fileRoots(q), p = roots ? resolveFile(q.get('name'), roots) : null;
+          if (!p) { status = 404; body = JSON.stringify({ error: T('fichier introuvable dans les dossiers de la session', 'file not found in the session\'s folders') }); }
+          else body = JSON.stringify({ error: revealFile(p) });
           break;
         }
         case '/api/fav': this.d.setFav(q.get('id') ?? '', q.get('on') === '1'); body = '{"ok":true}'; break;

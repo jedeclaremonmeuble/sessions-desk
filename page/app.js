@@ -5449,7 +5449,20 @@ function fileLink(f, name, path) {
   const w = el('span', 'mdfile'), a = el('a'), d = el('a', 'mdfdl', '⬇'), stop = e => e.stopPropagation();   // tuile de la mosaïque : le clic n'ouvre pas la session
   a.href = fileUrl(f, name); a.target = '_blank'; a.rel = 'noopener'; a.title = path + T(' — clic : ouvrir dans un onglet', ' — click: open in a tab'); a.append(el('code', null, name)); a.onclick = stop;
   d.href = fileUrl(f, name, true); d.title = T('Télécharger ', 'Download ') + path; d.setAttribute('download', name.split(/[\\/]/).pop()); d.onclick = stop;
-  w.append(a, d); return w;
+  w.append(a, d);
+  // 📂 : l'explorateur s'ouvre sur le fichier, sur CE poste — ni à distance, ni pour le fichier d'un autre poste.
+  if (!REMOTE && canWrite && !f.machine) {
+    const x = el('a', 'mdfdl', '📂'); x.href = '#'; x.title = T('Ouvrir dans l’explorateur : ', 'Show in Explorer: ') + path;
+    x.onclick = e => { e.preventDefault(); e.stopPropagation(); void revealFile(f, name); };
+    w.append(x);
+  }
+  return w;
+}
+async function revealFile(f, name) {
+  try {
+    const r = await post('/api/reveal?id=' + encodeURIComponent(f.id) + '&name=' + encodeURIComponent(name) + (f.hints ? '&hints=' + f.hints : ''));
+    say(r.error || T('explorateur ouvert sur ' + name, 'Explorer opened on ' + name));
+  } catch { say(T('échec de la demande', 'request failed')); }
 }
 async function resolveFiles() {
   fileTimer = null;

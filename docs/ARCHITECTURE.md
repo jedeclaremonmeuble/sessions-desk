@@ -248,6 +248,8 @@ its working folder, its scratchpad, or the scratchpad of a session the message n
 id (`sessionHints`). The page asks in one grouped request after drawing and swaps the link in place (`resolveFiles`),
 without redrawing. `/api/file` serves it as plain text, a checked image or a PDF, under `Content-Security-Policy:
 sandbox`; never a secrets file, nothing under `.git`, nothing outside those folders once links are resolved.
+On the machine itself (not remotely, not for another machine's file), 📂 posts `/api/reveal`, an action in
+`REMOTE_NEVER`: the same resolution, then `explorer.exe /select,"<path>"`, not waited for.
 
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the

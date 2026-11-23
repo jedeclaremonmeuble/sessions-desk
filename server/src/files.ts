@@ -1,4 +1,4 @@
-// FICHIERS CITÉS PAR UNE SESSION (/api/files, /api/file). Claude écrit « les scripts sont dans le scratchpad :
+// FICHIERS CITÉS PAR UNE SESSION (/api/files, /api/file ; /api/reveal ouvre l'explorateur dessus, depuis le poste). Claude écrit « les scripts sont dans le scratchpad :
 // `simulate_snippet.js` » ou « voir `server/src/http.ts` » : la page en fait un lien qui ouvre ou télécharge le
 // fichier, au lieu d'un nom à retrouver à la main dans l'explorateur.
 // Un nom n'est cherché QUE dans les dossiers de la session : son dossier de travail (cwd), son scratchpad
@@ -8,6 +8,7 @@
 // résolution des liens (jonction, lien symbolique), jamais un fichier de secrets (.env, clé, certificat…) ni rien
 // sous .git, 20 Mo au plus. Le fichier est servi en texte brut ou en image vérifiée, sous une politique « sandbox » :
 // un .html ou un .svg ne s'exécute jamais sur l'origine du serveur.
+import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { T } from './i18n.ts';
@@ -106,6 +107,24 @@ export function readSessionFile(p: string | null): FileReply {
     return { status: 200, type, body: b, name: basename(p) };
   } catch { return fail(500, T('fichier illisible', 'unreadable file')); }
   finally { try { closeSync(fd); } catch { /* déjà fermé */ } }
+}
+
+/** Ligne de commande de l'explorateur, fichier sélectionné. Passée telle quelle (windowsVerbatimArguments) : explorer
+ *  ne comprend pas « "/select,C:\a b\x" » tout entier entre guillemets. Le chemin est résolu (resolveFile), il ne
+ *  contient donc pas de « " ». */
+export function revealArgs(p: string): string[] { return [`/select,"${p}"`]; }
+
+type Run = (cmd: string, args: string[]) => void;
+const runExplorer: Run = (cmd, args) => {
+  const c = spawn(cmd, args, { windowsVerbatimArguments: true, detached: true, stdio: 'ignore', windowsHide: false });
+  c.on('error', () => { /* explorateur absent : rien à faire de plus */ }); c.unref();
+};
+/** Ouvre l'explorateur Windows sur le fichier (déjà résolu). Rend un message d'erreur, ou null. Ne l'attend pas :
+ *  explorer.exe rend la main tout de suite et son code de sortie ne dit rien. */
+export function revealFile(p: string, run: Run = runExplorer, platform: string = process.platform): string | null {
+  if (platform !== 'win32') return T('explorateur Windows seulement', 'Windows Explorer only');
+  if (p.includes('"')) return T('chemin invalide', 'invalid path');
+  try { run('explorer.exe', revealArgs(p)); return null; } catch (e) { return T(`explorateur non lancé : ${(e as Error).message}`, `explorer not started: ${(e as Error).message}`); }
 }
 
 /** En-têtes d'un fichier servi : jamais exécuté sur l'origine du serveur ; un binaire inconnu est toujours un
