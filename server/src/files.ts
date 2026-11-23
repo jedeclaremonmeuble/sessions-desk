@@ -1,0 +1,118 @@
+// FICHIERS CITÉS PAR UNE SESSION (/api/files, /api/file). Claude écrit « les scripts sont dans le scratchpad :
+// `simulate_snippet.js` » ou « voir `server/src/http.ts` » : la page en fait un lien qui ouvre ou télécharge le
+// fichier, au lieu d'un nom à retrouver à la main dans l'explorateur.
+// Un nom n'est cherché QUE dans les dossiers de la session : son dossier de travail (cwd), son scratchpad
+// (<temp>/claude/<projet>/<session>/scratchpad), et le scratchpad des sessions que le message cite par le début de
+// leur identifiant (« dossier de la session 6d193f22-… »). Un chemin absolu n'est servi que s'il est dans l'un de ces
+// dossiers ou dans un scratchpad. Garde-fous : jamais un partage réseau ni un flux NTFS, jamais hors du dossier après
+// résolution des liens (jonction, lien symbolique), jamais un fichier de secrets (.env, clé, certificat…) ni rien
+// sous .git, 20 Mo au plus. Le fichier est servi en texte brut ou en image vérifiée, sous une politique « sandbox » :
+// un .html ou un .svg ne s'exécute jamais sur l'origine du serveur.
+import { closeSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
+import { basename, isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { T } from './i18n.ts';
+import { sniffImage } from './image.ts';
+
+export const MAX_FILE = 20 * 1024 * 1024;
+/** Noms demandés par /api/files en une fois. */
+export const MAX_NAMES = 40;
+const HINT = /^[0-9a-f]{8}$/;
+const SID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Fichier qu'on ne sert jamais, même cité : secrets et dépôt git. */
+export function secretPath(p: string): boolean {
+  const b = basename(p).toLowerCase();
+  if (/^\.env(\..*)?$/.test(b) || /^(id_rsa|id_dsa|id_ecdsa|id_ed25519)(\.pub)?$/.test(b) || /^\.?(credentials|secrets?)(\.[a-z0-9]+)?$/.test(b)) return true;
+  if (/\.(pem|key|pfx|p12|kdbx|ppk|jks|keystore|asc|gpg)$/.test(b) || /^\.(npmrc|netrc|git-credentials|pgpass)$/.test(b)) return true;
+  return p.split(/[\\/]/).some((s) => s.toLowerCase() === '.git');
+}
+
+/** Nom acceptable : relatif sans « .. », ou absolu sur un disque local ; ni caractère interdit, ni partage réseau
+ *  (l'ouvrir enverrait l'identité Windows du poste à ce serveur), ni flux NTFS. */
+export function fileNameOk(n: unknown, platform: string = process.platform): n is string {
+  if (typeof n !== 'string' || n.length < 1 || n.length > 1024 || n.trim() !== n) return false;
+  if (/[\u0000-\u001f"<>|?*…]/.test(n) || /^[\\/]{2}/.test(n)) return false;
+  const abs = platform === 'win32' ? /^[A-Za-z]:[\\/]/.test(n) : isAbsolute(n);
+  if (n.slice(abs && platform === 'win32' ? 2 : 0).includes(':')) return false;
+  if (!abs && (/^[\\/]/.test(n) || n.split(/[\\/]/).some((s) => s === '..'))) return false;
+  return !n.endsWith('/') && !n.endsWith('\\');
+}
+
+/** Débuts d'identifiants de session cités par le message (8 chiffres hexadécimaux), 4 au plus. */
+export function parseHints(raw: string | null | undefined): string[] {
+  return [...new Set(String(raw ?? '').toLowerCase().split(',').map((s) => s.trim()).filter((s) => HINT.test(s)))].slice(0, 4);
+}
+
+/** Scratchpads des sessions dont l'identifiant est `id` ou commence par l'un des `hints`, sous <temp>/claude. */
+export function scratchpads(tempDir: string, id: string | null, hints: string[]): string[] {
+  const root = join(tempDir, 'claude'), out: string[] = [];
+  const want = (s: string): boolean => SID.test(s) && (s === id || hints.some((h) => s.startsWith(h)));
+  let projects: string[] = [];
+  try { projects = readdirSync(root); } catch { return out; }
+  for (const p of projects) {
+    let ss: string[] = [];
+    try { ss = readdirSync(join(root, p)); } catch { continue; }
+    for (const s of ss) if (want(s)) { const d = join(root, p, s, 'scratchpad'); if (isDir(d)) (s === id ? out.unshift(d) : out.push(d)); }
+  }
+  return out;
+}
+function isDir(p: string): boolean { try { return statSync(p).isDirectory(); } catch { return false; } }
+const same = (a: string, b: string): boolean => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+/** `p` est-il dans `dir` (ou `dir` lui-même) ? Sur les chemins réels : une jonction ne fait pas sortir du dossier. */
+function inside(dir: string, p: string): boolean {
+  const r = relative(dir, p);
+  return r === '' ? same(dir, p) : !r.startsWith('..') && !isAbsolute(r);
+}
+const real = (p: string): string | null => { try { return realpathSync.native(p); } catch { return null; } };
+
+export interface FileRoots { dirs: string[]; tempDir: string }
+
+/** Chemin réel du fichier que `name` désigne dans les dossiers de la session ; null s'il n'y en a pas. */
+export function resolveFile(name: unknown, roots: FileRoots): string | null {
+  if (!fileNameOk(name)) return null;
+  const dirs = roots.dirs.map(real).filter((d): d is string => d !== null);
+  const candidates = isAbsolute(name) ? [normalize(name)] : dirs.map((d) => join(d, name));
+  const scratch = real(join(roots.tempDir, 'claude'));
+  for (const c of candidates) {
+    const r = real(c);
+    if (!r || secretPath(r) || secretPath(c)) continue;
+    try { if (!statSync(r).isFile()) continue; } catch { continue; }
+    if (dirs.some((d) => inside(d, r))) return r;
+    // Chemin absolu dans un scratchpad d'une autre session : <temp>/claude/<projet>/<session>/scratchpad/…
+    if (scratch && inside(scratch, r)) { const parts = relative(scratch, r).split(sep); if (parts.length >= 4 && parts[2] === 'scratchpad') return r; }
+  }
+  return null;
+}
+
+/** Types servis tels quels ; tout le reste est du texte brut (lisible dans l'onglet) ou un téléchargement. */
+const KNOWN: Record<string, string> = { '.pdf': 'application/pdf' };
+export type FileReply = { status: number; type: string; body: Buffer; name: string };
+
+/** Lit le fichier résolu. Les erreurs sont des réponses, jamais des exceptions. */
+export function readSessionFile(p: string | null): FileReply {
+  const fail = (status: number, text: string): FileReply => ({ status, type: 'text/plain; charset=utf-8', body: Buffer.from(text), name: '' });
+  if (!p) return fail(404, T('fichier introuvable dans les dossiers de la session', 'file not found in the session\'s folders'));
+  let fd: number;
+  try { fd = openSync(p, 'r'); } catch { return fail(404, T('fichier introuvable', 'file not found')); }
+  try {
+    const st = fstatSync(fd);
+    if (st.size > MAX_FILE) return fail(413, T('fichier trop gros (20 Mo au plus)', 'file too large (20 MB max)'));
+    const body = Buffer.alloc(st.size);
+    let n = 0; while (n < st.size) { const r = readSync(fd, body, n, st.size - n, n); if (r <= 0) break; n += r; }
+    const b = n === st.size ? body : body.subarray(0, n), ext = /\.[^.\\/]+$/.exec(p)?.[0].toLowerCase() ?? '';
+    const img = sniffImage(b);
+    const type = img ?? (KNOWN[ext] && b.subarray(0, 5).toString('latin1') === '%PDF-' ? KNOWN[ext]!
+      : b.subarray(0, 8192).includes(0) ? 'application/octet-stream' : 'text/plain; charset=utf-8');
+    return { status: 200, type, body: b, name: basename(p) };
+  } catch { return fail(500, T('fichier illisible', 'unreadable file')); }
+  finally { try { closeSync(fd); } catch { /* déjà fermé */ } }
+}
+
+/** En-têtes d'un fichier servi : jamais exécuté sur l'origine du serveur ; un binaire inconnu est toujours un
+ *  téléchargement. */
+export function fileHeaders(type: string, name: string, download: boolean): Record<string, string> {
+  const attach = download || type === 'application/octet-stream';
+  const h: Record<string, string> = { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox', 'Cache-Control': 'no-store' };
+  if (name) h['Content-Disposition'] = `${attach ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(name)}`;
+  return h;
+}

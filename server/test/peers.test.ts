@@ -39,7 +39,7 @@ describe('routes relayées', () => {
     for (const p of ['/api/peer/portable', '/api/peer/portable/', '/api/peer//screen', '/api/peer/portable/screen/x', '/api/peer/portable/launcher/order', '/api/screen', '/peer/portable/screen']) expect(peerRoute(p), p).toBeNull();
   });
   test('liste fermée : lire et répondre — ni fermer, ni relancer, ni lancer, ni arrêter', () => {
-    expect([...PEER_GET].sort()).toEqual(['commands', 'image', 'screen', 'transcript']);
+    expect([...PEER_GET].sort()).toEqual(['commands', 'file', 'files', 'image', 'screen', 'transcript']);
     expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'send']);
     for (const op of ['close', 'relaunch', 'new', 'stop', 'focus', 'model', 'upload', 'hook', 'state', 'peer']) { expect(PEER_GET.has(op), op).toBe(false); expect(PEER_POST.has(op), op).toBe(false); }
   });
