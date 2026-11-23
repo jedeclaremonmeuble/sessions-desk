@@ -154,4 +154,14 @@ describe('passation : session neuve dans le dossier d’une session ouverte', ()
     expect(await a.startFresh(sain, 'reprends', SID, '  ')).toBe('nom de session invalide');
     expect(calls).toHaveLength(1);
   });
+  test('modèle de la session (passation) : --model repris ; modèle invalide refusé, aucun onglet', async () => {
+    const { a, calls } = make();
+    expect(await a.startFresh(sain, 'reprends', SID, null, 'claude-fable-5-2[1m]')).toBeNull();
+    const m = /-EncodedCommand (\S+)$/.exec(calls[0]![1].args)!;
+    const script = Buffer.from(m[1]!, 'base64').toString('utf16le');
+    expect(script.endsWith(`; claude  --session-id ${SID} --model claude-fable-5-2[1m] $p`)).toBe(true);
+    expect(await a.startFresh(sain, 'reprends', SID, null, 'opus; calc')).toBe('modèle invalide');
+    expect(await a.startFresh(sain, 'reprends', SID, null, '-x')).toBe('modèle invalide');
+    expect(calls).toHaveLength(1);
+  });
 });

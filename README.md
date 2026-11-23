@@ -185,8 +185,9 @@ time). The main server then:
    `~/.claude/state/handoffs/<session id>-<time>.md`, outside any repository (without
    `--dangerously-skip-permissions`, Claude Code may ask leave to write there: answer from the page);
 2. once the note is there (200 bytes at least) and the session is idle again, opens a new tab in the same folder
-   with a session id fixed in advance and a first message telling it to read the note and carry on; the tags of the
-   old session are copied;
+   with a session id fixed in advance and a first message telling it to read the note and carry on, on the model
+   the old session last used (`--model`, with the 1M window kept when its context was past 200k tokens) rather than
+   the default one; the tags of the old session are copied;
 3. once the new session is listed, closes the old one with `/exit` — never forced: a draft in its prompt leaves it
    open, and the page says so. Its conversation stays reopenable from "Closed".
 
