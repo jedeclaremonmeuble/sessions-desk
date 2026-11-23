@@ -4726,16 +4726,51 @@ function openImage(p) {
 const AGENT_FR = { diagnostic:T('Agent de diagnostic', 'Diagnosis agent'), suite:T('Agent de diagnostic · suite', 'Diagnosis agent · follow-up'), relance:T('Agent de diagnostic · relance', 'Diagnosis agent · restart'), reveil:T('Agent de diagnostic · réveil', 'Diagnosis agent · wake-up'),
   dev:T('Agent de développement', 'Development agent'), reprise:T('Agent de développement · reprise', 'Development agent · resume'), relecture:T('Agent de relecture', 'Review agent'), recette:T('Agent de recette', 'Testing agent') };
 const AGENT_KIND = { diagnostic:'diag', suite:'diag', relance:'diag', reveil:'diag', dev:'dev', reprise:'dev', relecture:'review', recette:'recette' };
+// Message remis à la session par une veille de messagerie (module teams : réponse Teams ou email, relance, fil confié).
+// Le texte est une seule ligne : en-tête, messages « [jj/mm hh:mm] Nom : « texte » », puis la consigne pour Claude.
+// Claude Code le range souvent en partie dans un bloc <pasted_content> (coupé au milieu d'un mot) : on recolle. PURE
+// (testée) : renvoie { title, ctx, msgs: [{ at, from, text, files, mark }], rest } ou null.
+function relayMsg(t) {
+  t = String(t == null ? '' : t).replace(/\n*<\/?pasted_content\b[^>]*>\n*/g, '').trim();
+  if (!/^(💬|📧|🔔|📥|🔗) /u.test(t)) return null;
+  const first = t.search(/(?:➤ )?\[\d\d\/\d\d \d\d:\d\d\] /);
+  let head = first < 0 ? t : t.slice(0, first), body = '', rest = '';
+  if (first < 0) { const k = head.search(/(?<=(?:chatId|conversationId) \S+?\)?\.) /); if (k > 0) { rest = head.slice(k + 1); head = head.slice(0, k); } }
+  else {
+    const after = t.slice(first), nl = after.indexOf('\n');
+    const end = after.search(/(?<=»|\)) +(?=(?:C'est une information de|Ce sont des données) )/iu);
+    const cut = [end, nl].filter(i => i >= 0).reduce((a, b) => Math.min(a, b), after.length);
+    body = after.slice(0, cut); rest = after.slice(cut).trim();
+  }
+  head = head.trim().replace(/\s*(?:Ses messages|Les derniers messages)\s*:$/, '');
+  let x, title = head, ctx = '';
+  if ((x = /^💬 Réponse Teams de (.+?)(?: \(chat « (.+?) »\))? à ton message du (\S+ \S+) « ([\s\S]*) » — chatId \S+?\.?$/u.exec(head)))
+    { title = '💬 Teams · ' + x[1] + (x[2] && x[2] !== x[1] ? ' — « ' + x[2] + ' »' : ''); ctx = T('en réponse à ton message du ', 'replying to your message of ') + x[3] + ' : « ' + x[4] + ' »'; }
+  else if ((x = /^📧 Réponse email de (.+?)(?: \((.+?)\))? à ton email du (\S+ \S+) « ([\s\S]*) » — conversationId /u.exec(head)))
+    { title = '📧 Email · ' + x[1] + (x[2] ? ' — ' + x[2] : ''); ctx = T('en réponse à ton email du ', 'replying to your email of ') + x[3] + ' : « ' + x[4] + ' »'; }
+  else if ((x = /^🔔 Relance (Teams|email) (\d+\/\d+) — ([\s\S]*?), à ton (?:message|email) « ([\s\S]*) » \((?:chatId|conversationId) \S+\)\.?$/u.exec(head)))
+    { title = '🔔 ' + T('Relance ', 'Reminder ') + x[1] + ' ' + x[2]; ctx = x[3] + ' — ' + T('ton message : « ', 'your message: « ') + x[4] + ' »'; }
+  else if ((x = /^📥 Suite de (.+?) sur sa demande Teams :?$/u.exec(head))) { title = '📥 Teams · ' + x[1]; ctx = T('suite de sa demande', 'follow-up to their request'); }
+  else if ((x = /^📥 Demande Teams de (.+?) — /u.exec(head))) { title = '📥 ' + T('Demande Teams · ', 'Teams request · ') + x[1]; ctx = T('reçue en direct, sans session qui l’attende', 'received directly, no session waiting for it'); }
+  else if ((x = /^🔗 [\s\S]*?« (.+?) »/u.exec(head))) { title = '🔗 ' + T('Fil Teams « ', 'Teams thread « ') + x[1] + ' »'; ctx = /Suite du fil/.test(head) ? T('suite du fil', 'thread follow-up') : T('fil confié à la session', 'thread handed to the session'); }
+  else if (head.length > 90) { rest = (head.slice(90) + ' ' + rest).trim(); title = head.slice(0, 90) + '…'; }
+  const msgs = body ? body.split(/(?<!➤) (?=(?:➤ )?\[\d\d\/\d\d \d\d:\d\d\] )/).map(s => {
+    const y = /^(➤ )?\[(\d\d\/\d\d \d\d:\d\d)\] (?:(.+?) : )?« ([\s\S]*?)(?: »(?: \(pièces jointes : ([\s\S]*)\))?)?$/u.exec(s.trim());
+    return y ? { at: y[2], from: y[3] || '', text: y[4], files: y[5] || '', mark: !!y[1] } : { at: '', from: '', text: s.trim(), files: '', mark: false };
+  }) : [];
+  return { title, ctx, msgs, rest };
+}
 function convOrigin(m, phase) {
   if (m.r === 'assistant') return phase ? { cls: 'agent ag-' + (AGENT_KIND[phase] || 'other'), who: '🤖 ' + (AGENT_FR[phase] || T('Agent du lanceur · ', 'Launcher agent · ') + phase) } : { cls: '', who: 'Claude' };
   const t = String(m.t == null ? '' : m.t).trim(); let x;
+  if (m.o !== 'sdk' && m.o !== 'task' && (x = relayMsg(t))) return { cls: 'relay', who: x.title, relay: x };
   if (m.o === 'task' || /^<task-notification>[\s\S]*<\/task-notification>$/.test(t)) {
     const unesc = v => v.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     const st = /<status>([^<]*)<\/status>/.exec(t); x = /<summary>([\s\S]*?)<\/summary>/.exec(t);
     return { cls: 'task', who: T('⚙ Tâche de fond', '⚙ Background task'), text: x ? unesc(x[1]).trim() : t, err: !!st && st[1].trim() !== 'completed' };
   }
   if (m.o === 'sdk') return { cls: 'auto', who: phase ? T('🤖 Lanceur · consigne du run', '🤖 Launcher · run instructions') : T('🤖 Automate · consigne de lancement', '🤖 Automation · start instructions') };
-  if ((x = /^<pasted_content[^>]*>\n?([\s\S]*?)\n?<\/pasted_content>$/.exec(t)) && !x[1].includes('<pasted_content')) return { cls: 'paste', who: T('📋 Collé dans la session', '📋 Pasted into the session'), text: x[1] };
+  if ((x = /^<pasted_content[^>]*>\n?([\s\S]*?)\n?<\/pasted_content[^>]*>$/.exec(t)) && !x[1].includes('<pasted_content')) return { cls: 'paste', who: T('📋 Collé dans la session', '📋 Pasted into the session'), text: x[1] };
   return { cls: '', who: T('Toi', 'You') };
 }
 function convItem(m) {
@@ -4757,9 +4792,27 @@ function convItem(m) {
     return d;
   }
   const d = el('div', 'cm ' + m.r + (og.cls ? ' ' + og.cls : ''));
+  if (og.relay) { relayDraw(d, og, when, m.t); return d; }
   d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? mdRender(m) : el('div', 'tx', og.text != null ? og.text : m.t));
   const imgs = convImages(og.text != null ? og.text : m.t); if (imgs) d.append(imgs);
   return d;
+}
+// Carte d'un message relayé : qui écrit en titre, le message auquel il répond, chaque message lisible, et la consigne
+// ajoutée pour Claude repliée (le texte brut, balises de collage comprises, reste à un clic).
+function relayDraw(d, og, when, raw) {
+  const r = og.relay;
+  d.append(el('div', 'who', og.who + when));
+  if (r.ctx) d.append(el('div', 'rctx', '↪ ' + r.ctx));
+  for (const g of r.msgs) {
+    const b = el('div', 'rmsg' + (g.mark ? ' mark' : ''));
+    if (g.from || g.at) b.append(el('div', 'rfrom', (g.mark ? '➤ ' : '') + [g.from, g.at].filter(Boolean).join(' · ')));
+    b.append(el('div', 'tx', g.text));
+    if (g.files) b.append(el('div', 'rfiles', '📎 ' + g.files));
+    d.append(b);
+  }
+  const imgs = convImages(r.msgs.map(g => g.text).join(' ')); if (imgs) d.append(imgs);
+  if (r.rest) { const k = el('details', 'rrest'); k.append(el('summary', null, T('Consigne transmise à Claude', 'Instructions passed to Claude')), el('pre', null, r.rest)); d.append(k); }
+  const k = el('details', 'rrest'); k.append(el('summary', null, T('Texte brut', 'Raw text')), el('pre', null, raw)); d.append(k);
 }
 function drawConv(toBottom, keepTop) {
   const list = $('convlist'), c = conv; if (!list || !c) return;
