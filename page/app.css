@@ -116,7 +116,10 @@ textarea.parea { resize:vertical; line-height:1.4; min-height:calc(4 * 1.4em + 1
 .reply { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c, var(--line)); border-radius:8px; padding:12px 16px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:38vh; overflow:auto; }
 .tag { display:inline-block; font-size:calc(11px * var(--subk, 1)); padding:0 7px; border-radius:999px; border:1px solid currentColor; margin-left:6px; white-space:nowrap; }
 .tag.merged { color:var(--done); } .tag.open { color:var(--busy); } .tag.draft, .tag.closedpr { color:var(--mute); } .tag.ko { color:var(--waiting); } .tag.pending { color:var(--ask); }
-main { --mp-t:22px; --mp-x:28px; overflow-y:auto; padding:var(--mp-t) var(--mp-x) 40px; min-width:0; }
+main { --mp-t:22px; --mp-x:28px; --mp-b:40px; overflow-y:auto; padding:var(--mp-t) var(--mp-x) var(--mp-b); min-width:0; }
+/* Hauteur des panneaux qui défilent (écran, conversation, prompts) : l'écran moins le bandeau collant, les onglets
+   et la zone de réponse collée en bas — une fois l'en-tête passé, l'historique occupe toute la fenêtre. */
+main { --paneh:max(320px, calc(100vh - 250px)); }
 /* Détail d'une session : le nom et l'état (« ✻ Pondering… ») restent en haut quand on fait défiler. Le bandeau
    déborde sur la marge de main pour que rien ne passe au-dessus ni sur les côtés. */
 #dstick { position:sticky; top:calc(-1 * var(--mp-t)); z-index:5; margin:calc(-1 * var(--mp-t)) calc(-1 * var(--mp-x)) 0;
@@ -135,7 +138,7 @@ main { --mp-t:22px; --mp-x:28px; overflow-y:auto; padding:var(--mp-t) var(--mp-x
 button { font:inherit; padding:6px 14px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); cursor:pointer; }
 button:hover { border-color:var(--mute); } button.primary { background:var(--ink); color:var(--bg); border-color:var(--ink); }
 kbd { font:11px ui-monospace, Consolas, monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 5px; background:var(--card); }
-pre#screen { margin:0; padding:12px 14px; background:#161616; color:#d9d6cf; border-radius:8px; overflow:auto; max-height:62vh;
+pre#screen { margin:0; padding:12px 14px; background:#161616; color:#d9d6cf; border-radius:8px; overflow:auto; max-height:var(--paneh);
              font:12px/1.25 "Cascadia Mono", Consolas, ui-monospace, monospace; white-space:pre; }
 .prompts { display:flex; flex-direction:column; gap:6px; }
 /* Dialogue en attente (question à choix, permission) : répondre depuis la page. */
@@ -157,7 +160,7 @@ main { container-type:inline-size; }
 .vrz { flex:0 0 8px; align-self:stretch; cursor:col-resize; position:relative; touch-action:none; }
 .vrz::after { content:''; position:absolute; left:3px; top:34px; bottom:0; width:2px; border-radius:1px; background:transparent; }
 .vrz:hover::after, .vrz.drag::after { background:var(--mute); }
-.split .prompts { max-height:62vh; overflow-y:auto; padding-right:4px; }
+.split .prompts { max-height:var(--paneh); overflow-y:auto; padding-right:4px; }
 @container (max-width: 980px) { .split > .vrz { display:none; } .split > .cterm, .split > .cprompts { margin:0; } .split { flex-direction:column; align-items:stretch; } .split > .cprompts { flex-basis:auto; } .split .prompts { max-height:none; } }
 .prompt { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px 12px; overflow-wrap:anywhere; }
 .prompt .when { color:var(--mute); font-size:calc(11px * var(--subk, 1)); margin-bottom:2px; }
@@ -326,9 +329,24 @@ body.dropping #main { background:color-mix(in srgb, var(--shell) 6%, transparent
 /* Conversation complète (transcript) : alternative à l'écran du terminal, qui ne garde que son tampon. */
 h2.viewtabs { display:flex; gap:4px; } .viewtabs .vtab { font:inherit; text-transform:inherit; letter-spacing:inherit; padding:2px 10px; color:var(--mute); }
 .viewtabs .vtab.on { color:var(--ink); border-color:var(--ink); }
+.viewtabs .ptoggle { margin-left:auto; font:inherit; text-transform:none; letter-spacing:0; padding:2px 10px; color:var(--mute); }
+.viewtabs .ptoggle.shown { color:var(--ink); }
+.split.noprompts > .cprompts, .split.noprompts > .vrz { display:none; } .split.noprompts > .cterm { margin-right:0; }
+/* Zone de réponse collée en bas du détail (#compose, enfant direct de main) : elle déborde sur la marge de main,
+   comme #dstick en haut, pour que rien ne défile dessous. Une ligne qui grandit avec le texte ; l'aide passe au
+   survol du champ ; raccourcis et modèle dépliés par « ⋯ » (cc.composemore). */
+#compose { position:sticky; bottom:calc(-1 * var(--mp-b)); z-index:5; margin:14px calc(-1 * var(--mp-x)) calc(-1 * var(--mp-b));
+  padding:8px var(--mp-x) max(12px, env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); }
+/* Peu de contenu : main en colonne, la zone de réponse descend quand même tout en bas. */
+main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compose) > * { flex-shrink:0; } #compose { margin-top:auto; }
+#compose .suggest { margin:0 0 6px; } #compose .sendbox { gap:6px; }
+#compose textarea.parea { flex:1 1 320px; width:auto; min-height:calc(1.4em + 18px); }
+#compose .attach { flex:0 0 auto; } #compose .attach .ahint, #compose .hint { display:none; }
+#compose .cextra { display:none; flex-basis:100%; gap:8px; flex-wrap:wrap; align-items:center; } #compose.more .cextra { display:flex; }
+#compose.more .moretg { border-color:var(--ink); } .ro #compose { display:none !important; }
 .convbar { display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); } .convbar .meta { margin:0; }
 .convbar button.quick { padding:2px 9px; font-size:calc(12px * var(--subk, 1)); }
-.convlist { max-height:62vh; overflow:auto; display:flex; flex-direction:column; gap:6px; padding:10px; background:var(--side); border:1px solid var(--line); border-radius:8px; }
+.convlist { max-height:var(--paneh); overflow:auto; display:flex; flex-direction:column; gap:6px; padding:10px; background:var(--side); border:1px solid var(--line); border-radius:8px; }
 .convlist .older { align-self:center; } .convlist .convtop { text-align:center; margin:0 0 4px; }
 .cm { overflow-wrap:anywhere; } .cm .who { font-size:calc(11px * var(--subk, 1)); color:var(--mute); margin-bottom:2px; } .cm .tx { white-space:pre-wrap; }
 .cm.user, .cm.assistant { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
@@ -377,7 +395,8 @@ h2.viewtabs { display:flex; gap:4px; } .viewtabs .vtab { font:inherit; text-tran
   #mback { flex:none; padding:8px 12px; font-weight:600; }
   #mtitle { min-width:0; flex:1; font-weight:600; color:var(--ink); } #mtitle .t { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
   #mtitle .dot { flex:none; }
-  main { --mp-t:14px; --mp-x:14px; flex:1; min-height:0; padding:var(--mp-t) var(--mp-x) calc(32px + env(safe-area-inset-bottom)); }
+  main { --mp-t:14px; --mp-x:14px; --mp-b:calc(32px + env(safe-area-inset-bottom)); flex:1; min-height:0; padding:var(--mp-t) var(--mp-x) var(--mp-b); }
+  #compose textarea.parea { flex-basis:100%; } #compose .attach { order:2; }
   body:not(.mdetail) #mbar, body:not(.mdetail) main { display:none; }
   body.mdetail aside { display:none; }
   body.finding:not(.mdetail) #mfind { display:block; margin:4px 12px 6px; padding:9px 12px; text-align:left; color:var(--shell); border-color:var(--shell); }
