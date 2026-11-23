@@ -2,6 +2,9 @@
         --idle:#8a8780; --busy:#2f7d4f; --waiting:#c0271c; --ask:#b45309; --fav:#b7791f; --done:#7c3aed; --shell:#2563a8; --closed:#b3afa6; }
 @media (prefers-color-scheme: dark) { :root { --bg:#191817; --side:#141413; --card:#232220; --ink:#ecebe7; --mute:#99958c; --line:#34322e; --sel:#2e2c29;
         --idle:#8f8b83; --busy:#5cc487; --waiting:#f47067; --ask:#f0a04b; --fav:#e3b341; --done:#b794f6; --shell:#6ea8e6; --closed:#5d5a54; } }
+/* Barres de défilement, champs et listes natifs au thème (sinon blancs en sombre) ; sélection de texte assortie. */
+:root { color-scheme:light dark; }
+::selection { background:color-mix(in srgb, var(--shell) 40%, transparent); }
 * { box-sizing:border-box; }
 html, body { height:100%; }
 body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, "Segoe UI", sans-serif; }
@@ -320,9 +323,12 @@ h2.viewtabs { display:flex; gap:4px; } .viewtabs .vtab { font:inherit; text-tran
 .md .mdli { display:flex; gap:6px; } .md .mdmark { color:var(--mute); flex:none; min-width:.8em; }
 .md blockquote { margin-left:0; padding-left:10px; border-left:3px solid var(--line); color:var(--mute); }
 .md hr { border:0; border-top:1px solid var(--line); }
+/* Lignes de texte limitées à ~100 caractères sur grand écran ; tableaux et blocs de code gardent toute la largeur. */
+.md p, .md .mdli, .md .mdh, .md blockquote { max-width:100ch; }
+.md tr:nth-child(2n+3) td { background:color-mix(in srgb, var(--line) 40%, transparent); } .md tr:hover td { background:var(--sel); }
 .md .mdtable { overflow-x:auto; } .md table { border-collapse:collapse; font-size:13px; }
 .md th, .md td { border:1px solid var(--line); padding:3px 8px; text-align:left; vertical-align:top; white-space:normal; overflow-wrap:break-word; } /* annule le nowrap global des td : une cellule longue revient à la ligne au lieu d'élargir le tableau */
-.md td code { overflow-wrap:anywhere; } .md th { background:var(--bg); }
+.md td code { overflow-wrap:anywhere; } .md th { background:var(--sel); }
 .md a { color:inherit; text-decoration:underline; text-underline-offset:2px; }
 .cimgs { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
 .cimg { margin:0; max-width:260px; } .cimg img { display:block; height:110px; width:auto; max-width:260px; object-fit:contain; background:var(--bg); border:1px solid var(--line); border-radius:6px; cursor:zoom-in; }
