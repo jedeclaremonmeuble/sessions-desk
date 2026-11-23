@@ -652,3 +652,20 @@ describe('handoffOf', () => {
     expect(ctx.handoffOf!(A, {})).toEqual({ out: null, in: null, auto: false });
   });
 });
+
+// ───── Pastille de l'icône d'onglet ─────
+describe('icône d\'onglet à pastille (faviconBadged)', () => {
+  const { faviconBadged } = load(grab('faviconBadged'), ['faviconBadged']);
+  const svg = readFileSync(fileURLToPath(new URL('../../page/favicon.svg', import.meta.url)), 'utf8');
+  test('favicon.svg servi : la pastille est ajoutée en dernier, le reste intact', () => {
+    const b = faviconBadged!(svg) as string;
+    expect(b.startsWith(svg.replace(/<\/svg>\s*$/, ''))).toBe(true);
+    expect(b).toMatch(/<circle [^>]*fill="#ff3b30"[^>]*\/>\n<\/svg>\n$/);
+    expect(b.match(/<\/svg>/g)).toHaveLength(1);
+  });
+  test('pas un SVG complet (page d\'erreur, réponse vide) : rien', () => {
+    expect(faviconBadged!('')).toBeNull();
+    expect(faviconBadged!('{"error":"x"}')).toBeNull();
+    expect(faviconBadged!(null)).toBeNull();
+  });
+});
