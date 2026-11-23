@@ -40,7 +40,7 @@ function applyStaticText() {
   document.querySelector('.sidehead h1').textContent = T('Sessions Claude Code', 'Claude Code sessions');
   set('resizer', 'title', 'Glisser pour redimensionner · double-clic : largeur par défaut', 'Drag to resize · double-click: default width');
   set('q', 'placeholder', 'Rechercher…  ( / )', 'Search…  ( / )');
-  set('q', 'title', 'Titre, prompt, numéro de PR, dossier, identifiant', 'Title, prompt, PR number, folder, id');
+  set('q', 'title', 'Titre, prompt, numéro de PR, dossier, identifiant — et des filtres : tag:, domaine:, outil:, fonction:, etat:… proposés en tapant', 'Title, prompt, PR number, folder, id — and filters: tag:, domaine:, outil:, fonction:, state:… suggested as you type');
   set('favonly', 'title', "N'afficher que les favoris", 'Show favourites only');
   set('sortbtn', 'title', 'Ordre dans chaque groupe : dernière activité ou date de création', 'Order within each group: last activity or creation date');
   set('bell', 'title', 'Notifications récentes', 'Recent notifications');
@@ -349,6 +349,7 @@ const tagHay = it => (it.tags || []).map(t => tagToken(t) + ' tag:' + tagSlug(t.
 // il ne filtre que la liste et ne part jamais au serveur (voir scheduleFind).
 const STATE_TOKEN = /^(etat|state):([a-z]+)$/;
 const isStateToken = s => STATE_TOKEN.test(norm(s));
+const isBareFilter = s => /^(domaine|outil|fonction|origine|hd|tag|etat|state|poste|machine):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
 const stateToken = st => T('etat:', 'state:') + st;
 const tagMatch = (it, t) => isStateToken(t) ? it.state === norm(t).match(STATE_TOKEN)[2] : isTagToken(t) ? (' ' + tagHay(it) + ' ').includes(' ' + norm(t) + ' ') : undefined;
 function tagChips(it, cls) {
@@ -527,6 +528,114 @@ function filterTag(t) {
   const q = $('q'), tok = tagToken(t), cur = q.value.trim().split(/\s+/).filter(Boolean);
   q.value = (cur.includes(tok) ? cur.filter(x => x !== tok) : cur.concat(tok)).join(' ');   // 2e clic : retire le filtre
   renderList(); scheduleFind();
+}
+// ── Suggestions de la recherche ──
+// Le début d'un filtre (« do », « ta »…) propose les filtres « axe: » ; l'axe choisi, ses valeurs présentes dans la
+// liste, les plus fréquentes d'abord, avec le nombre de sessions qu'elles gardent parmi celles que les AUTRES mots de
+// la recherche retiennent. Seul le dernier mot se complète (curseur en fin de zone).
+// Calcul PUR (testé). `items` : allItems() ; `L` : { axes:[{ name, desc }], alias:{ autre nom → axe }, origine,
+// state : libellés d'affichage, match(it, mot) : le prédicat de la liste }. Rend null (rien à proposer) ou
+// { start, token, mode:'axis'|'value', items:[{ insert, label, hint, n }] } — `insert` remplace value.slice(start).
+function searchSuggest(value, items, L) {
+  const v = String(value || ''), start = v.search(/\S*$/), token = norm(v.slice(start)), others = norm(v.slice(0, start)).split(/\s+/).filter(Boolean);
+  const pool = items.filter(it => !it.hidden && others.every(t => L.match(it, t)));
+  const TAGS = ['domaine', 'outil', 'fonction', 'origine', 'hd'];
+  // Valeurs d'un axe : slug → { insert, label, hint, n } (n : sessions distinctes du pool qui la portent).
+  const valuesOf = (axis, word) => {
+    const out = new Map();
+    const add = (slug, label, hint, seen) => {
+      if (!slug || /\s/.test(slug) || others.includes(word + ':' + slug) || seen.has(slug)) return;
+      seen.add(slug); const x = out.get(slug) || { insert: word + ':' + slug, label, hint, n: 0 }; x.n++; out.set(slug, x);
+    };
+    for (const it of pool) {
+      const seen = new Set();
+      if (axis === 'etat') { if (it.state) add(it.state, L.state[it.state] || it.state, '', seen); continue; }
+      if (axis === 'poste') { if (it.machine) add(norm(it.machine), it.machine, '', seen); continue; }
+      for (const t of it.tags || []) {
+        if (!TAGS.includes(t.axis) || (axis !== 'tag' && t.axis !== axis)) continue;
+        add(tagSlug(t.v), t.axis === 'origine' ? L.origine[t.v] || t.v : t.v, axis === 'tag' ? t.axis : '', seen);
+      }
+    }
+    return [...out.values()];
+  };
+  const m = /^([a-z]+):(.*)$/.exec(token);
+  if (!m) {
+    if (!token && v.trim()) return null;           // espace après un mot : on ne propose rien tant qu'il n'y a pas un début
+    const list = L.axes.filter(a => a.name.startsWith(token) && valuesOf(L.alias[a.name] || a.name, a.name).length)
+      .map(a => ({ insert: a.name + ':', label: a.name + ':', hint: a.desc, n: 0 }));
+    return list.length ? { start, token, mode: 'axis', items: list } : null;
+  }
+  const axis = L.alias[m[1]] || m[1];
+  if (!L.axes.some(a => (L.alias[a.name] || a.name) === axis)) return null;
+  const q = m[2], list = valuesOf(axis, m[1]).filter(x => !q || x.insert.slice(m[1].length + 1).includes(q) || norm(x.label).includes(q));
+  const head = x => x.insert.slice(m[1].length + 1).startsWith(q) || norm(x.label).startsWith(q) ? 0 : 1;
+  list.sort((a, b) => head(a) - head(b) || b.n - a.n || a.label.localeCompare(b.label));
+  return list.length ? { start, token, mode: 'value', items: list } : null;
+}
+// Axes proposés, dans l'ordre affiché ; « etat »/« state » et « poste »/« machine » : deux mots pour le même filtre.
+const SEARCH_AXES = () => [
+  { name: 'domaine', desc: T('domaine métier', 'business domain') }, { name: 'outil', desc: T('outil, technologie', 'tool, technology') },
+  { name: 'fonction', desc: T('fonctionnalité', 'feature') }, { name: 'origine', desc: T('lanceur, automate, interactive', 'launcher, automation, interactive') },
+  { name: 'hd', desc: T('numéro de ticket', 'ticket number') }, { name: 'tag', desc: T('tous les axes de tags', 'all tag axes') },
+  { name: T('etat', 'state'), desc: T('état de la session', 'session state') }, { name: 'poste', desc: T('machine qui porte la session', 'machine running the session') }];
+const SEARCH_ALIAS = { state: 'etat', machine: 'poste' };
+// Ligne surlignée (-1 : aucune — un début de mot n'est pas forcément un filtre, Entrée garde alors son sens : ouvrir la
+// 1re session ; les valeurs d'un axe, elles, partent surlignées) ; mode du dernier rendu ; texte fermé par Échap.
+let qSel = -1, qMode = null, qShut = null;
+function qBox() {
+  let b = document.querySelector('.qmenu');
+  if (!b) { b = el('div', 'slashmenu qmenu'); b.hidden = true; $('q').after(b); }
+  b.style.top = ($('q').offsetTop + $('q').offsetHeight + 4) + 'px';
+  return b;
+}
+function qRender() {
+  const inp = $('q'), box = qBox();
+  const atEnd = inp.selectionStart === inp.value.length && inp.selectionEnd === inp.value.length;
+  const st = document.activeElement === inp && atEnd && qShut !== inp.value ? searchSuggest(inp.value, allItems(),
+    { axes: SEARCH_AXES(), alias: SEARCH_ALIAS, origine: ORIGINE_FR, state: LABEL, match: (it, t) => tagMatch(it, t) ?? it.hay.includes(t) }) : null;
+  box.replaceChildren();
+  if (!st) { box.hidden = true; qSel = -1; qMode = null; return null; }
+  if (st.mode !== qMode) { qMode = st.mode; qSel = st.mode === 'value' ? 0 : -1; }
+  const items = st.items.slice(0, 40); qSel = Math.min(qSel, items.length - 1);
+  items.forEach((x, i) => {
+    const r = el('div', 'srow' + (i === qSel ? ' sel' : ''));
+    r.append(el('span', 'sn', x.label));
+    if (st.mode === 'value' && tagSlug(x.label) !== x.insert.slice(x.insert.indexOf(':') + 1)) r.append(el('span', 'sa', x.insert));   // ce qui sera tapé, s'il diffère du libellé
+    r.append(el('span', 'sd', x.hint || ''));
+    if (x.n) r.append(el('span', 'st', String(x.n)));
+    r.onmousedown = e => { e.preventDefault(); qComplete(st, x); };
+    box.append(r);
+  });
+  if (st.items.length > items.length) box.append(el('div', 'snote', T('… ' + (st.items.length - items.length) + ' de plus : précise', '… ' + (st.items.length - items.length) + ' more: type more')));
+  box.append(el('div', 'snote', T('↑ ↓ choisir · Tab ou Entrée compléter · Échap fermer', '↑ ↓ choose · Tab or Enter complete · Esc close')));
+  box.hidden = false;
+  const cur = box.querySelector('.srow.sel'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+  return { st, items };
+}
+// Un axe complété laisse le curseur après « : » (le menu passe à ses valeurs) ; une valeur, après une espace.
+function qComplete(st, x) {
+  const inp = $('q');
+  inp.value = inp.value.slice(0, st.start) + x.insert + (st.mode === 'value' ? ' ' : '');
+  inp.setSelectionRange(inp.value.length, inp.value.length); inp.focus();
+  qSel = -1; qMode = null;
+  renderList(); scheduleFind(); qRender();
+}
+function qAttach() {
+  const inp = $('q');
+  inp.addEventListener('input', () => { if (qShut !== inp.value) qShut = null; qRender(); });
+  inp.addEventListener('focus', () => qRender());
+  inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) qBox().hidden = true; }, 150));
+  inp.addEventListener('keyup', e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) qRender(); });
+  inp.addEventListener('click', () => qRender());
+  inp.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || qBox().hidden) return;
+    const open = qRender(); if (!open) return;
+    const stop = () => { e.preventDefault(); e.stopPropagation(); }, n = open.items.length;
+    if (e.key === 'Escape') { stop(); qShut = inp.value; qRender(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { stop(); qSel = qSel < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (qSel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; qRender(); }
+    else if (e.key === 'Tab' && !e.shiftKey) { stop(); qComplete(open.st, open.items[Math.max(qSel, 0)]); }
+    else if (e.key === 'Enter' && qSel >= 0) { stop(); qComplete(open.st, open.items[qSel]); }
+  });
 }
 const byKey = key => allItems().find(it => it.key === key);
 
@@ -2471,7 +2580,7 @@ function morphChildren(cur, next) {
 }
 function renderList() {
   spinPhase();
-  const tokens = norm($('q').value).split(/\s+/).filter(Boolean);
+  const tokens = norm($('q').value).split(/\s+/).filter(t => t && !isBareFilter(t));   // « tag: » en cours de frappe : pas encore un filtre
   // Les fermées masquées ne réapparaissent que dans une recherche (étiquetées « masquée »).
   const items = allItems().filter(it => (!favOnly || it.fav) && (!it.hidden || tokens.some(t => !isStateToken(t))) && tokens.every(t => tagMatch(it, t) ?? it.hay.includes(t)));
   $('favonly').className = favOnly ? 'on' : '';
@@ -3330,7 +3439,7 @@ let findMode = false, findQ = '', findRes = null, findTimer = null, findSeq = 0;
 function scheduleFind() {
   // Des filtres de tags seuls (« domaine:telephonie ») ne filtrent que la liste ; avec des mots (« domaine:telephonie sms »),
   // ils partent aussi au serveur, qui ne cherche les mots que dans les conversations portant ces tags.
-  clearTimeout(findTimer); const full = $('q').value.trim().split(/\s+/).filter(t => t && !isStateToken(t)).join(' '), words = full.split(/\s+/).filter(t => !isTagToken(t)).join(' ');
+  clearTimeout(findTimer); const full = $('q').value.trim().split(/\s+/).filter(t => t && !isStateToken(t) && !isBareFilter(t)).join(' '), words = full.split(/\s+/).filter(t => !isTagToken(t)).join(' ');
   const q = words.length < 3 ? '' : full;
   if (q.length < 3) { const was = findMode; findMode = false; findRes = null; findQ = ''; if (was) renderDetail(true); return; }
   findTimer = setTimeout(() => runFind(q), 350);
@@ -3952,7 +4061,7 @@ function renderOverview() {
   }
   body.append(el('h2', null, T('Raccourcis clavier', 'Keyboard shortcuts')));
   const keys = el('div', 'keys');
-  for (const [k, d] of [['/', T('rechercher (titre, prompt, numéro de PR, dossier, identifiant)', 'search (title, prompt, PR number, folder, id)')], ['↑ ↓', T('parcourir les sessions', 'move through the sessions')], [T('Entrée', 'Enter'), T('afficher l\'onglet de la session (ou rouvrir une session fermée)', 'show the session tab (or reopen a closed session)')],
+  for (const [k, d] of [['/', T('rechercher (titre, prompt, numéro de PR, dossier, identifiant) — le début d’un filtre (« ta », « do », « et »…) propose les filtres tag:, domaine:, etat:…, puis leurs valeurs ; Tab complète', 'search (title, prompt, PR number, folder, id) — the start of a filter ("ta", "do", "st"…) suggests the filters tag:, domaine:, state:…, then their values; Tab completes')], ['↑ ↓', T('parcourir les sessions', 'move through the sessions')], [T('Entrée', 'Enter'), T('afficher l\'onglet de la session (ou rouvrir une session fermée)', 'show the session tab (or reopen a closed session)')],
                         ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
                         [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
     const kk = el('span'); k.split(' ').forEach((x, i) => { if (i) kk.append(' '); kk.append(el('kbd', null, x)); }); keys.append(kk, el('span', null, d));
@@ -4712,6 +4821,7 @@ document.addEventListener('mouseup', e => {
   }, 0);
 });
 $('q').addEventListener('input', () => { renderList(); scheduleFind(); });
+qAttach();
 $('bell').onclick = () => { localStorage.setItem('cc.notifSeen', String(Date.now())); select(null); setPane(true); $('main').scrollTop = 0; };
 $('mback').onclick = () => { if (selected) select(null); else if (launchMode) closeLauncher(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
 $('mfind').onclick = () => setPane(true);
