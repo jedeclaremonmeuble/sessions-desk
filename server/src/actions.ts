@@ -98,15 +98,18 @@ export class Actions {
    *  allowBusy : MESSAGE EN FILE — une session au travail garde son invite vide et active ; Claude Code met en file
    *  ce qu'on y tape. Réponse à une session seulement (ni message groupé, ni proposition).
    *  auto : proposition lancée par le serveur (auto-launch.ts) — journalisée comme telle, et la réponse ne passe pas
-   *  « vue » : personne ne l'a lue. */
-  async send(pid: number, text: string, suggested = false, allowBusy = false, auto = false): Promise<string | null> {
+   *  « vue » : personne ne l'a lue.
+   *  guessed : PROPOSITION DE REPLI du juge (asks-judge.ts), tapée comme un texte — rien n'est à l'écran. Elle ne part
+   *  que si elle est encore celle du verdict courant : un tour fini entre-temps l'a périmée. */
+  async send(pid: number, text: string, suggested = false, allowBusy = false, auto = false, guessed = false): Promise<string | null> {
     const line = submitLine(text);
     if (!line) return T('message vide', 'empty message');
     if (line.length > 4000) return T('message trop long (4 000 caractères au plus)', 'message too long (4,000 characters max)');
     const sess = await this.session(pid);
     if (!sess) return T('session introuvable', 'session not found');
-    const queued = allowBusy && !suggested && ieq(sess.status, 'busy');
+    const queued = allowBusy && !suggested && !guessed && ieq(sess.status, 'busy');
     if (!ieq(sess.status, 'idle') && !ieq(sess.status, 'shell') && !queued) return T(`la session n'est pas inactive (statut ${psString(sess.status)})`, `the session is not idle (status ${psString(sess.status)})`);
+    if (guessed && submitLine((sess as { askVerdict?: { reply?: string } | null }).askVerdict?.reply ?? '') !== line) return T("la proposition n'est plus d'actualité", 'the suggestion is out of date');
     if (suggested) {
       let cur: string | null = null;
       try { cur = await this.d.driver.call('suggestion', { pid }); } catch { /* idem */ }
@@ -116,7 +119,7 @@ export class Actions {
     const cut = suggested && line.endsWith('…');
     let code = 2;
     try { code = cut ? await this.d.driver.call('sendKeys', { pid, items: ['\u0001Tab', '\u0001Enter'] }) : await this.d.driver.call('send', { pid, line }); } catch { /* inaccessible */ }
-    addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, text: line, suggested, queued, ...(auto ? { auto: true } : {}), ...(cut ? { cut: true } : {}), ...(commandOf(line) ? { command: commandOf(line) } : {}) }));
+    addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, text: line, suggested, queued, ...(auto ? { auto: true } : {}), ...(guessed ? { guessed: true } : {}), ...(cut ? { cut: true } : {}), ...(commandOf(line) ? { command: commandOf(line) } : {}) }));
     // Une relance du veilleur n'est pas toi : elle ne marque pas « vue » une réponse que tu n'as pas encore lue.
     if (code === 0) {
       // « Envoyé » se vérifie : si le texte est encore dans l'invite, il n'est pas parti (Entrée lue comme un collage,
@@ -473,13 +476,13 @@ export class Actions {
 
   /** Envoi tapé dans la page : la garde des commandes « / » d'abord (commands.ts), puis l'envoi ordinaire.
    *  Les envois internes (relances, fermeture) passent par `send` sans garde. */
-  async sendFromPage(pid: number, text: string, suggested: boolean, force: boolean): Promise<{ error: string | null; unknownCommand?: string }> {
+  async sendFromPage(pid: number, text: string, suggested: boolean, force: boolean, guessed = false): Promise<{ error: string | null; unknownCommand?: string }> {
     if (!suggested) {
       const s = await this.session(pid);
       const bad = s ? this.commands.check(submitLine(text), psString(s.cwd), force, false) : null;
       if (bad) return bad;
     }
-    return { error: await this.send(pid, text, suggested, true) };
+    return { error: await this.send(pid, text, suggested, true, false, guessed && !suggested) };
   }
 
   /** Invoke-New : nouvelle session (dossier proposé, premier message, modèle, worktree neuf facultatif,

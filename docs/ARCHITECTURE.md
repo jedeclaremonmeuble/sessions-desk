@@ -60,7 +60,10 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    the "seen" mark.
 6. **Waits for the user?** — `asks-judge.ts` asks a small model (Haiku by default, `SD_ASK_MODEL`) whether the last
    message asks something of the user. Writable server only, at most 2 calls at a time, cached on disk; the page
-   falls back to its own heuristic `asks()` until the verdict is there.
+   falls back to its own heuristic `asks()` until the verdict is there. When the answer is yes and the likely reply
+   is obvious, the same call returns it (`askVerdict.reply`): the page shows it as a fallback suggestion (💭,
+   `suggestionOf`) only when Claude Code shows none on screen — it generates none when its terminal is unfocused at
+   the end of the turn. Sent as typed text (`guessed`), refused if the verdict changed meanwhile.
 7. **Dialogs and menus** — read from the screen by the driver (`read`, `suggestion`) and parsed in the page.
 
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a

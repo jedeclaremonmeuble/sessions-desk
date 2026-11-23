@@ -7,16 +7,23 @@
 // Un appel par (session, fin de message) : verdict mis en cache en mémoire et sur disque, la page garde `asks()` tant
 // qu'il n'est pas là (ou si le modèle échoue : quota épuisé, réseau). Appels asynchrones, au plus 2 à la fois — le
 // serveur ne se bloque jamais dessus. Serveur en écriture seulement, hors --no-background (tests).
+//
+// PROPOSITION DE REPLI : quand la session attend l'utilisateur, le même appel rend aussi la réponse la plus probable
+// (`reponse`). La page la montre seulement si Claude Code n'a pas affiché sa propre proposition de prompt — il n'en
+// génère pas quand son terminal n'a pas le focus à la fin du tour, ce qui est le cas quand on travaille depuis la page
+// (cadrage de la proposition de repli, dans docs/).
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 
-export interface AskVerdict { v: boolean; why: string; at: number }
+export interface AskVerdict { v: boolean; why: string; at: number; reply?: string }
 interface Entry { key: string; verdict?: AskVerdict; fails: number; nextTry: number }
 
-export const ASK_PROMPT_VERSION = 3;
-/** Question posée au modèle. Pure : testée. */
-export function askPrompt(reply: string): string {
+export const ASK_PROMPT_VERSION = 4;
+/** Question posée au modèle. `lastPrompt` : le dernier prompt de l'utilisateur, pour la langue et le style de la
+ *  proposition de repli. Pure : testée. */
+export function askPrompt(reply: string, lastPrompt = ''): string {
+  const last = lastPrompt.trim().slice(0, 300).replace(/<\/?(message|dernier_prompt)>/gi, '');
   return [
     'Tu tries des sessions de travail. Entre les balises <message>, la FIN du dernier message qu\'un assistant de code a écrit à son utilisateur.',
     'Question : QUI doit agir maintenant pour que le travail avance ? Ne juge que le texte entre les balises.',
@@ -25,21 +32,37 @@ export function askPrompt(reply: string): string {
     '"tiers" si la suite attend seulement la réponse d\'une autre personne nommée (collègue), sans rien demander à l\'utilisateur.',
     '"personne" si c\'est un compte rendu de travail fini, ou si ce qui reste est seulement mentionné pour plus tard.',
     'Si le message demande quelque chose à l\'utilisateur ET attend un tiers, réponds "utilisateur".',
-    'Réponds UNIQUEMENT par une ligne JSON, la raison d\'abord : {"raison": "<10 mots au plus>", "qui": "utilisateur"|"tiers"|"personne"}',
+    'Si "utilisateur" ET que sa réponse la plus probable est évidente (un go demandé, une seule action proposée, une option',
+    'recommandée), ajoute "reponse" : ce qu\'il taperait, 1 à 12 mots, une seule phrase, sans question ni politesse, dans la',
+    'langue et le style de son dernier prompt (« go », « oui », « go option 2 », « commit et ouvre la PR »). Si le choix',
+    'n\'est pas évident (plusieurs options sans préférence, information que lui seul connaît) : "reponse": "".',
+    'Réponds UNIQUEMENT par une ligne JSON, la raison d\'abord : {"raison": "<10 mots au plus>", "qui": "utilisateur"|"tiers"|"personne", "reponse": "<texte ou vide>"}',
     '',
+    ...(last ? ['<dernier_prompt>', last, '</dernier_prompt>'] : []),
     '<message>',
-    reply.slice(-1200).replace(/<\/?message>/gi, ''),
+    reply.slice(-1200).replace(/<\/?(message|dernier_prompt)>/gi, ''),
     '</message>',
   ].join('\n');
 }
+/** Forme d'une proposition de repli, mêmes bornes que celles de Claude Code : 12 mots au plus, moins de 100 caractères,
+ *  une phrase, pas une question. Pas de commande « / » non plus : une commande ne se devine pas. Rend le texte
+ *  nettoyé, ou null. Pure : testée. */
+export function replyGuess(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim().replace(/^[«"“\s]+|[»"”\s]+$/g, '');
+  if (!s || s.length >= 100 || /[\r\n]/.test(s) || s.startsWith('/') || /[?？]$/.test(s)) return null;
+  if (s.split(/\s+/).length > 12 || /[.!?]\s+\p{Lu}/u.test(s)) return null;
+  return s;
+}
 /** Lit la réponse du modèle. Pure : testée. undefined = illisible. */
-export function parseAskAnswer(out: string | undefined): { v: boolean; why: string } | undefined {
+export function parseAskAnswer(out: string | undefined): { v: boolean; why: string; reply?: string } | undefined {
   if (!out) return undefined;
   const m = /\{[\s\S]*?\}/.exec(out); if (!m) return undefined;
   try {
-    const j = JSON.parse(m[0]) as { qui?: unknown; raison?: unknown };
+    const j = JSON.parse(m[0]) as { qui?: unknown; raison?: unknown; reponse?: unknown };
     if (j.qui !== 'utilisateur' && j.qui !== 'tiers' && j.qui !== 'personne') return undefined;
-    return { v: j.qui === 'utilisateur', why: (j.qui === 'utilisateur' ? '' : j.qui + ' : ') + String(j.raison ?? '').slice(0, 120) };
+    const reply = j.qui === 'utilisateur' ? replyGuess(j.reponse) : null;
+    return { v: j.qui === 'utilisateur', why: (j.qui === 'utilisateur' ? '' : j.qui + ' : ') + String(j.raison ?? '').slice(0, 120), ...(reply ? { reply } : {}) };
   } catch { return undefined; }
 }
 export const askKey = (sessionId: string, reply: string): string =>
@@ -64,7 +87,7 @@ export function claudeAskAsync(exe: string, model: string): (prompt: string) => 
 export class AskJudge {
   private entries = new Map<string, Entry>();
   private running = 0;
-  private queue: { key: string; reply: string }[] = [];
+  private queue: { key: string; reply: string; lastPrompt: string }[] = [];
   private dirty = false;
   private file: string;
   private ask: (prompt: string) => Promise<string | undefined>;
@@ -77,14 +100,15 @@ export class AskJudge {
     } catch { /* pas encore de fichier */ }
   }
   private now(): number { return this.opts.now ? this.opts.now() : Date.now(); }
-  /** Verdict connu pour cette fin de message, sinon null — et la question part en arrière-plan. */
-  verdict(sessionId: string, reply: string | null): AskVerdict | null {
+  /** Verdict connu pour cette fin de message, sinon null — et la question part en arrière-plan. `lastPrompt` ne
+   *  fait pas partie de la clé : il ne sert qu'au style de la proposition de repli. */
+  verdict(sessionId: string, reply: string | null, lastPrompt = ''): AskVerdict | null {
     if (!reply || !reply.trim()) return null;
     const key = askKey(sessionId, reply);
     let e = this.entries.get(key);
     if (e?.verdict) return e.verdict;
     if (!e) { e = { key, fails: 0, nextTry: 0 }; this.entries.set(key, e); }
-    if (e.fails < 3 && e.nextTry <= this.now() && !this.queue.some((q) => q.key === key)) { this.queue.push({ key, reply }); this.pump(); }
+    if (e.fails < 3 && e.nextTry <= this.now() && !this.queue.some((q) => q.key === key)) { this.queue.push({ key, reply, lastPrompt }); this.pump(); }
     return null;
   }
   private pump(): void {
@@ -93,7 +117,7 @@ export class AskJudge {
       const job = this.queue.shift()!; const e = this.entries.get(job.key); if (!e) continue;
       e.nextTry = this.now() + 10 * 60000;        // pas de relance pendant l'appel ; un échec réessaie dans 10 min
       this.running++;
-      this.ask(askPrompt(job.reply)).then((out) => {
+      this.ask(askPrompt(job.reply, job.lastPrompt)).then((out) => {
         const r = parseAskAnswer(out);
         if (r) { e.verdict = { ...r, at: this.now() }; this.dirty = true; this.save(); } else e.fails++;
       }).catch(() => { e.fails++; }).finally(() => { this.running--; this.pump(); });

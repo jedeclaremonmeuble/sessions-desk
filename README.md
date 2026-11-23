@@ -18,7 +18,8 @@ read their screen and conversation, and lets you answer them — from one browse
 - **One list for all sessions** — status (working, waiting for an answer, done and unread), title, folder, git
   branch, pull request, model, token count. Notifications when a session finishes or waits.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
-- **Answer** — type a reply, press a key, accept the suggested prompt, queue a message while the session works,
+- **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
+  guessed by the small model when Claude Code shows none), queue a message while the session works,
   send the same message to several sessions.
 - **Slash commands** — type `/` in the reply box for the menu of the session’s commands (built-in, your skills and
   commands, the project’s, enabled plugins), with a warning for those that open a menu, cannot be undone or change
