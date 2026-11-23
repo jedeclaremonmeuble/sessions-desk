@@ -121,6 +121,22 @@ describe('sonde', () => {
     expect((await new UsageProbe(cfg, reply({ result: 'Usage is billed to your API key' }), NOW).runOnce(NOW)).status).toBe('no-subscription');
   });
 
+  test('bascule de compte (/login) ⇒ nouvelle sonde aussitôt, sans attendre les 15 min', async () => {
+    const cfg = setup();
+    let runs = 0;
+    const p = new UsageProbe(cfg, async () => { runs++; return { ok: true, stdout: JSON.stringify({ num_turns: 0, total_cost_usd: 0, result: SCREEN }) }; }, NOW);
+    await p.runOnce(NOW); expect(runs).toBe(1);
+    const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 5)); };
+    p.maybeRun(NOW + 10_000, 'acct-1'); await settle(); expect(runs).toBe(1);   // même compte : on attend l'heure
+    writeFileSync(join(root, 'home', '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'acct-2', emailAddress: 'new@example.com' } }));
+    p.maybeRun(NOW + 10_000, 'acct-2');
+    for (let i = 0; i < 50 && p.last?.uuid !== 'acct-2'; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(runs).toBe(2); expect(p.last).toEqual({ status: 'ok', uuid: 'acct-2' });
+    const j = JSON.parse(readFileSync(probeFile(cfg), 'utf8')) as Record<string, unknown>;
+    expect(Object.keys(j).sort()).toEqual(['acct-1', 'acct-2']);   // l'ancien compte garde sa mesure
+    p.maybeRun(NOW + 20_000, 'acct-2'); await settle(); expect(runs).toBe(2);   // une seule sonde par bascule
+  });
+
   test('compte inconnu (déconnecté) ⇒ rien n’est lancé', async () => {
     const cfg = setup(null);
     let called = false;

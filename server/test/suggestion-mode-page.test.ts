@@ -26,6 +26,10 @@ describe('suggestionMode', () => {
     const q = [account({ active: true, limits: [limit(92, 'warning')] })];
     expect(suggestionMode(q, null, NOW)?.text).toContain('ne propose plus');
   });
+  test('compte connecté pas encore mesuré (juste après /login) : l’ancien compte épuisé ne déclenche rien', () => {
+    const q = [account({ limits: [limit(100, 'exceeded')] }), { status: 'pending', active: true, limits: [] }];
+    expect(suggestionMode(q, null, NOW)).toBeNull();
+  });
   test('compte connecté inconnu : on retombe sur tous les comptes', () => {
     const q = [account({ limits: [limit(13)] }), account({ limits: [limit(100, 'exceeded')] })];
     expect(suggestionMode(q, null, NOW)).toMatchObject({ level: 'waiting' });

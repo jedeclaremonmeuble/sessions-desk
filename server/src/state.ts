@@ -13,7 +13,7 @@ import { modulesView } from './modules.ts';
 import { lastNewsAt } from './quiet.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
 import { pendingSchedules, ScheduleScan } from './scheduled.ts';
-import { activeAccountUuid, markActiveAccount, readClaudeUsage, promptSuggestionSetting } from './usage.ts';
+import { activeAccount, markActiveAccount, readClaudeUsage, promptSuggestionSetting, usageFile } from './usage.ts';
 import { isProbeCwd } from './usage-probe.ts';
 import { AskJudge, claudeAskAsync } from './asks-judge.ts';
 import { T } from './i18n.ts';
@@ -669,7 +669,7 @@ export class Dashboard {
     try { this.saveOpenSeen(sess); } catch { /* idem */ }
     try { this.writeStatusChanges(sess); } catch { /* idem */ }
     let quota: unknown[] = [];
-    try { quota = markActiveAccount(readClaudeUsage(this.cfg), activeAccountUuid(this.cfg)); } catch { /* idem */ }
+    try { if (usageFile(this.cfg)) quota = markActiveAccount(readClaudeUsage(this.cfg), activeAccount(this.cfg)); } catch { /* idem */ }   // module éteint : pas de ligne « en attente »
     return { now: nowMs(), sessions: sess, reboot: this.rebootInfo(sess), restarts: restarts.slice(-40), favs: [...this.favs], hidden: [...this.hidden], drafts: this.drafts.list(), notifs: this.notifs.slice(-60), launches: this.launches.view((p) => this.trusted(p)), quota, promptSuggestion: promptSuggestionSetting(this.cfg), teams: this.cfg.modules.teams ? this.teamsWaits() : null, modules: modulesView(this.cfg.modules), ui: this.cfg.ui, configError: this.cfg.configError, configWarnings: this.cfg.configWarnings, configErrorKept: this.cfg.configErrorKept, configRestart: this.cfg.configRestart };
   }
 

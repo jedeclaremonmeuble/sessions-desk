@@ -360,9 +360,10 @@ function quotaBar(v) {
 // (data.promptSuggestion.forced, lue dans ~/.claude/settings.json) ; quota épuisé : plus rien dans tous les cas.
 // Sans cette ligne, la ligne 💡 disparaît de la liste sans explication. Pure : (data.quota, data.promptSuggestion, now).
 // Seul le compte CONNECTÉ compte : c'est son quota que voient les sessions — un autre compte à 100 % ne coupe rien.
-// Compte connecté inconnu (aucun relevé marqué active) : on retombe sur tous les comptes.
+// Compte connecté inconnu (aucun relevé marqué active) : on retombe sur tous les comptes. Compte connecté connu mais
+// pas encore mesuré (ligne « pending » du serveur, juste après un /login) : rien — ce n'est pas l'ancien compte qui compte.
 function suggestionMode(quota, setting, now) {
-  const ok = (quota || []).filter(q => q.status === 'ok'), mine = ok.some(q => q.active) ? ok.filter(q => q.active) : ok;
+  const ok = (quota || []).filter(q => q.status === 'ok'), mine = (quota || []).some(q => q.active) ? ok.filter(q => q.active) : ok;
   const lims = mine.flatMap(q => (q.limits || []).map(l => ({ ...l, reset: l.resetsAt || q.weeklyResetsAt || null })))
     .filter(l => l.active && (!l.reset || l.reset > now));
   const full = lims.filter(l => l.pct != null && l.pct >= 100), warn = lims.filter(l => l.severity && l.severity !== 'normal');
@@ -380,16 +381,18 @@ function suggestionMode(quota, setting, now) {
 // Bandeau compact de la barre latérale : un compte par ligne (le nom seulement s'il y en a plusieurs).
 function renderQuota() {
   const box = $('quota'); if (!box) return;
-  const vs = quotas().filter(v => v.ok);
+  const all = quotas(), vs = all.filter(v => v.ok);
+  const known = all.some(v => v.active), wait = all.find(v => v.active && !v.ok);   // compte connecté pas encore mesuré
+  const named = v => vs.length > 1 || (known && !v.active);                       // le nom dès qu'un relevé n'est pas celui des sessions
   const sm = suggestionMode(data && data.quota, data && data.promptSuggestion, Date.now());
-  const sig = vs.map(v => [v.alias, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
+  const sig = (wait ? 'wait:' + wait.alias + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
   const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('');           // compte connecté : la mise en avant suit la bascule /login
   if (box.dataset.sig === sigA) return; box.dataset.sig = sigA; box.replaceChildren();
   for (const v of vs) {
     const d = el('div', 'qline' + (v.stale ? ' stale' : '') + (v.active && vs.length > 1 ? ' active' : ''));
-    d.title = T('Quota hebdomadaire Claude', 'Claude weekly quota') + (vs.length > 1 ? ' — ' + v.alias : '') + (v.active ? T(' (compte connecté, celui que consomment les sessions)', ' (signed-in account, the one sessions use)') : '') + T(' · cliquer : détail dans la vue d\'ensemble', ' · click: details in the overview');
+    d.title = T('Quota hebdomadaire Claude', 'Claude weekly quota') + (named(v) ? ' — ' + v.alias : '') + (v.active ? T(' (compte connecté, celui que consomment les sessions)', ' (signed-in account, the one sessions use)') : '') + T(' · cliquer : détail dans la vue d\'ensemble', ' · click: details in the overview');
     const txt = el('span', 'qt');
-    txt.append(el('b', null, Math.round(v.pct) + ' %'), (vs.length > 1 ? ' ' + v.alias.split('@')[0] : T(' semaine', ' week')));   // plusieurs comptes : le nom prend la place de « semaine » (dit par l'infobulle)
+    txt.append(el('b', null, Math.round(v.pct) + ' %'), (named(v) ? ' ' + v.alias.split('@')[0] : T(' semaine', ' week')));   // plusieurs comptes, ou pas le compte connecté : le nom prend la place de « semaine » (dit par l'infobulle)
     // Bandeau étroit : toujours le compte à rebours jusqu'à la remise, orange si le quota sera plein avant ; les dates en infobulle.
     const info = v.expired ? T('relevé d\'avant la remise', 'reading from before the reset') : v.reset ? '↻ ' + leftFr(v.reset - Date.now()) : '';
     const qx = el('span', 'qx' + (v.fullAt ? ' warn' : ''), info);
@@ -401,6 +404,13 @@ function renderQuota() {
       mc.append(mt, el('span', 'qx'), quotaBar(m)); d.append(mc);
     }
     d.onclick = () => { findMode = newMode = bcMode = boardMode = chatsMode = mosaicMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
+    box.append(d);
+  }
+  if (wait) {                                                                   // juste après un /login : dire qu'on mesure, ne rien emprunter à l'ancien compte
+    const d = el('div', 'qline stale');
+    d.title = T('Compte connecté ' + wait.alias + ' : pas encore de relevé, la sonde le mesure (une minute au plus après la bascule).', 'Signed-in account ' + wait.alias + ': no reading yet, the probe is measuring it (within a minute of the switch).');
+    const c = el('div', 'qcell'), t = el('span', 'qt'); t.append(el('b', null, '— %'), ' ' + wait.alias.split('@')[0]);
+    c.append(t, el('span', 'qx', T('mesure en cours', 'measuring'))); d.append(c);
     box.append(d);
   }
   if (sm) {
@@ -424,7 +434,7 @@ function quotaSection() {
       else c.append(quotaBar(v));
     }
     const lines = [];
-    if (!v.ok) lines.push([T('pas de mesure', 'no measurement'), v.status || T('aucun relevé', 'no reading')]);
+    if (!v.ok) lines.push([T('pas de mesure', 'no measurement'), v.status === 'pending' ? T('compte connecté, mesure en cours', 'signed-in account, measuring') : v.status || T('aucun relevé', 'no reading')]);
     if (v.expired) lines.push([T('remise', 'reset'), T('passée depuis le relevé — en attente d\'une nouvelle mesure', 'passed since the reading — waiting for a new measurement')]);
     else if (v.reset) lines.push([T('remise', 'reset'), T('dans ' + inFr(v.reset - Date.now()) + ' (' + atFr(v.reset) + ')', 'in ' + inFr(v.reset - Date.now()) + ' (' + atFr(v.reset) + ')')]);
     if (v.pace != null) lines.push([T('rythme', 'pace'), T(Math.round(v.elapsed) + ' % de la semaine écoulée · ' + (v.pace === 0 ? 'pile dans le rythme régulier' : pts(v.pace) + (v.pace > 0 ? ' au-dessus' : ' sous') + ' du rythme régulier'), Math.round(v.elapsed) + '% of the week elapsed · ' + (v.pace === 0 ? 'exactly on a steady pace' : pts(v.pace) + (v.pace > 0 ? ' above' : ' below') + ' a steady pace'))]);

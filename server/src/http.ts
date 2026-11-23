@@ -7,6 +7,7 @@
 // Hors du serveur principal, --allow-write absent ⇒ toute action est refusée (instance à côté, en lecture seule).
 import { langOf, T, withLang } from './i18n.ts';
 import { UsageProbe } from './usage-probe.ts';
+import { activeAccountUuid } from './usage.ts';
 import { PEER_GET, PEER_HEADER, PEER_POST, Peers, peerRoute } from './peers.ts';
 import { relayHealth, tailscaleIdentity, tailscaleServePort, type RelayHealth } from './relay.ts';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
@@ -577,7 +578,7 @@ export class Server {
             if (this.cfg.primary) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
             try { this.#kickTeams(st as { sessions?: KickSession[]; teams?: unknown }, now); } catch { /* idem */ }
             if (this.cfg.primary) this.search.maybeIndex();
-            this.usageProbe?.maybeRun(now);
+            this.usageProbe?.maybeRun(now, this.usageProbe ? activeAccountUuid(this.cfg) : null);
             // Identité absente (serveur lancé avant Tailscale) : relue toutes les 30 s ; sinon `tailscale serve` chaque minute.
             if (now - this.#relayCheckedAt >= (this.remoteOrigin === null ? 30_000 : 60_000)) { void this.checkRelay(); void this.#ensureRelay(); }
           }

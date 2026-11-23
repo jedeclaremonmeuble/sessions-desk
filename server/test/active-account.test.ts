@@ -21,4 +21,12 @@ describe('compte connecté', () => {
     expect(markActiveAccount(q, 'b-2').map((x) => (x as { active: boolean }).active)).toEqual([false, true]);
     expect(markActiveAccount(q, null).map((x) => (x as { active: boolean }).active)).toEqual([false, false]);
   });
+  test('compte connecté sans relevé (bascule par /login) : une ligne « pending » à son nom, sans chiffre', () => {
+    const q = [{ uuid: 'a-1', alias: 'a', status: 'ok', weeklyPct: 99 }];
+    const out = markActiveAccount(q, { uuid: 'c-3', email: 'new@example.com' }) as Record<string, unknown>[];
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatchObject({ uuid: 'a-1', active: false, weeklyPct: 99 });
+    expect(out[1]).toMatchObject({ uuid: 'c-3', alias: 'new@example.com', status: 'pending', weeklyPct: null, limits: [], active: true });
+    expect(markActiveAccount(q, { uuid: 'a-1', email: 'a@example.com' })).toHaveLength(1);
+  });
 });
