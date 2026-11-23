@@ -34,7 +34,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Background loop | `watch.ts` | Every 2 s, page open or not: notifications, "seen" from the foreground tab, git and PR refresh, module alerts |
 | Actions | `actions.ts`, `commands.ts`, `prompt.ts`, `queued.ts`, `parked.ts`, `drafts.ts` | Send, keys, focus, close, relaunch, new session; the `/` menu and its guard; what sits in a session's prompt |
 | Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note (the `handoff` skill, found in the session's command list from `commands.ts`; refused when it is not installed), a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
-| Reading | `transcript.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, full-text index, image preview, files a message names (open or download, from the session's folder and scratchpads only), attachments, "nothing new" turns, the "waits for the user?" judge |
+| Reading | `transcript.ts`, `indicators.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, a session's indicators (time worked, subagents), full-text index, image preview, files a message names (open or download, from the session's folder and scratchpads only), attachments, "nothing new" turns, the "waits for the user?" judge |
 | Git | `gitpr.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
@@ -55,6 +55,8 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    process with that pid is alive (driver op `procs`). The file gives `sessionId`, `cwd`, `status`
    (`busy`, `idle`, `shell`…), `statusUpdatedAt`, `waitingFor`.
 2. **Metadata** (title, model, tokens, PR, last reply) is read from the transcript under `~/.claude/projects/`.
+   The conversation of a launcher run has no title in its transcript: reopened in a tab, it takes the title of its
+   run (`Dashboard.runTitle`, set by the `launcher` module from the session ids its view has read).
 3. **Stale "busy" fix** (`Dashboard.busyFix`): Claude Code sometimes leaves `busy` after a turn ended. If the Stop
    hook arrived after the last status change, or the status is older than 30 s, the server reads the screen; no
    `esc to interrupt` / spinner line on it ⇒ the session is shown idle. Each fix is logged in
@@ -71,6 +73,11 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    sentence is an offer ("Je peux … si tu veux") waits for the user whatever the model says (`endsWithOffer`, and
    `offers()` in the page, same rule).
 7. **Dialogs and menus** — read from the screen by the driver (`read`, `suggestion`) and parsed in the page.
+8. **Indicators** (`indicators.ts`, `/api/indicators?id=`) — not in the state: the page asks for them for the session
+   open in the detail (every 5 s while it works, 30 s otherwise). Time worked is the sum of the `turn_duration` lines
+   of the transcript (one per finished turn), counted from the byte already read. Subagents are the files
+   `<transcript without .jsonl>/subagents/agent-<id>.jsonl` and their `.meta.json` (type, description, finished), read
+   again only when they change.
 
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.
@@ -85,7 +92,7 @@ What is read, per request (`Launcher.view` in `launcher.ts`):
 
 | Source | Fields | Gives |
 |---|---|---|
-| `stages.json` → `sent[<request>]` (a JSON string) | `stage`, `waitingOn`, `detail`, `prNumber`, `prUrl`, `since`, `deliverRefusedKind`, `prHead` | The request's stage, and the line of `waiting` when the launcher waits for something |
+| `stages.json` → `sent[<request>]` (a JSON string) | `stage`, `waitingOn`, `detail`, `prNumber`, `prUrl`, `since`, `deliverRefusedKind`, `prHead`, `conclusion`, `fixKinds` | The request's stage, and the line of `waiting` when the launcher waits for something. `conclusion` (`fix`, `manual`, `none`; optional) says what a posted diagnosis concludes: with `none` the request reads "nothing to fix, to close" and offers "Close the request" (the launcher's `abandon --no-fix`) ahead of the go-ahead; with `manual`, "manual action needed"; without it, a go-ahead is awaited as before. `fixKinds` are the words behind it, shown in the banner |
 | `go/<action>-<request>.json` (`merge`, `review`, `recette-skip`, `recette`, `rework`) | `at` (else the file's date) | An order filed and not yet taken: the launcher's command files it, its next pass takes and deletes it, and only then writes the new stage. Until then the request reads, from the order, the stage the launcher will give it (`withDroppedOrders`, `dropped: <action>` on its `waiting` line, no orders offered): `delivering` for a delivery unless the stage is already a delivery one, `pr-review` for the others, only from a PR waiting for the user. Two orders for one request: the delivery wins |
 | `state.json` → any object with a `runDir` | `outcome` / `status`, `verdict`, `minutes`, `costUsd`, `sessionId` | What the launcher recorded about each run |
 | `runs/HD-<n>/<timestamp>[-<phase>]/` | folder name, files, `transcript.jsonl` | The runs, their phase, what a running one is doing; the launch folder of a finished run (`cwd` of the first lines), checked at each view: `cwdGone` greys "Resume in a tab" once the folder is removed |
@@ -125,7 +132,7 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
 ## The HTTP server (`http.ts`)
 
 - **Two paths.** The *front* answers at once from snapshots: the page files, `/api/ping`, `/api/state` and
-  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/transcript`, `/api/image`, `/api/upload`,
+  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/transcript`, `/api/indicators`, `/api/image`, `/api/upload`,
   `/api/hook`. **Everything else goes through a queue handled one request at a time**, between two state computations,
   never during one. A slow handler there delays every action: keep it short or detach it.
 - **Route sets at the top of the file** decide access. When you add a route, decide for each set:

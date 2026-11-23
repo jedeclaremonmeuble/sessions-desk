@@ -16,7 +16,7 @@ const fns = new Function("const hhmm = t => 'HH:MM';" + grab('deliveringNote') +
 describe('étape delivering', () => {
   test('deliveryState : le cas dit par le serveur, mis en mots', () => {
     type Band = { look: string; kind: string };
-    const deliveryState = new Function("const hhmm = t => 'HH:MM';" + grab('deliveryState') + '\nreturn deliveryState;')() as (band: Band | null, stage: string | null, pr: unknown, pend?: { at: number | null } | null) => { look: string; text: string } | null;
+    const deliveryState = new Function("const hhmm = t => 'HH:MM';" + grab('deliveryState') + '\nreturn deliveryState;')() as (band: Band | null, stage: string | null, pr: unknown, pend?: { at: number | null } | null, kinds?: string[]) => { look: string; text: string } | null;
     const say = (look: string, kind: string, pr: unknown = 42) => deliveryState({ look, kind }, 'etape', pr);
     // Demande sans étape, ou vue absente : pas de bandeau.
     expect(deliveryState(null, null, 42)).toBeNull();
@@ -37,6 +37,10 @@ describe('étape delivering', () => {
     expect(say('none', 'dev-abandoned')!.text).toBe('⛔ Rien en production — dev abandonné');
     expect(say('none', 'diagnosis-skipped')!.text).toBe('⛔ Rien en production — diagnostic écarté');
     expect(say('none', 'no-fix', null)).toEqual({ look: 'none', text: '⏳ Pas encore en production — aucun correctif prêt' });
+    // Diagnostic sans correctif de code : le bandeau dit la conclusion au lieu de « pas encore en production ».
+    expect(deliveryState({ look: 'none', kind: 'nothing-to-fix' }, 'etape', null, null, ['none', 'external', 'bidule'])).toEqual({ look: 'none', text: '✔ Aucun correctif nécessaire — rien à corriger dans l’outil, cause extérieure : il ne reste qu’à clore la demande' });
+    expect(say('none', 'nothing-to-fix', null)!.text).toBe('✔ Aucun correctif nécessaire : il ne reste qu’à clore la demande');
+    expect(deliveryState({ look: 'none', kind: 'manual-fix' }, 'etape', null, null, ['config', 'data'])!.text).toBe('🔧 Pas de correctif de code — geste à faire à la main (configuration, données)');
     // Étape inconnue de cette version : dite telle quelle, rien n'est affirmé de la livraison.
     expect(deliveryState({ look: 'none', kind: 'unknown' }, 'etape-nouvelle', 42)).toEqual({ look: 'none', text: '❔ Étape « etape-nouvelle » inconnue de cette version de la page' });
   });

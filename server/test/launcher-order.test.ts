@@ -33,6 +33,11 @@ describe('orderArgs : la commande tapée pour chaque ordre', () => {
     for (const j of [{ hd: '42', order: 'decide' }, { hd: '42', order: 'decide', value: 'GO' }, { hd: '42', order: 'decide', value: '--x' },
       { hd: '42', order: 'decide', value: 'go', choices: { 'a=b': 'c' } }, { hd: '42', order: 'decide', value: 'go', choices: { a: '--dry-run' } }]) expect(orderArgs(j)).toBeNull();
   });
+  test('clore (rien à corriger) : l’abandon dit « sans correctif », jamais sans le mot pour le demandeur', () => {
+    expect(orderArgs({ hd: '111111', order: 'close', text: ' rien à corriger,\n cause extérieure ' })).toEqual(['abandon', '111111', '--no-fix', '--', 'rien à corriger, cause extérieure']);
+    expect(orderArgs({ hd: '111111', order: 'close', text: '--dry-run' })).toEqual(['abandon', '111111', '--no-fix', '--', '--dry-run']);
+    for (const j of [{ hd: '111111', order: 'close' }, { hd: '111111', order: 'close', text: '  ' }]) expect(orderArgs(j)).toBeNull();
+  });
   test('abandon : jamais sans le mot pour le demandeur, passé derrière « -- »', () => {
     expect(orderArgs({ hd: '111111', order: 'abandon', text: '  corrigé à la main,\r\n plus rien à faire ' })).toEqual(['abandon', '111111', '--', 'corrigé à la main, plus rien à faire']);
     expect(orderArgs({ hd: '111111', order: 'abandon', text: '--dry-run' })).toEqual(['abandon', '111111', '--', '--dry-run']);

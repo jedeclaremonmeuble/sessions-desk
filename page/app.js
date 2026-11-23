@@ -647,6 +647,76 @@ function valsBlock(key, items, head) {
 }
 const validationsOf = it => (data && data.teams && data.teams.validations && it.sessionId && data.teams.validations[it.sessionId]) || null;
 
+// ── Indicateurs d'une session : temps de travail et sous-agents (/api/indicators, serveur : indicators.ts) ──
+// Ce que le terminal de Claude Code est seul à montrer (« Worked for 5m 12s », « Done (8 tool uses · 91k tokens · 1m 4s) »).
+// Lu à l'ouverture du détail, puis toutes les 5 s au travail, 30 s sinon, et à chaque changement de statut.
+// Durée d'un travail : « 34 s », « 5 min 12 », « 1 h 04 ». Pure (testée : server/test/indicators.test.ts).
+function indicDur(ms) {
+  const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  if (s < 60) return s + ' s';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + ' min' + (s % 60 ? ' ' + String(s % 60).padStart(2, '0') : '');
+  return Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0');
+}
+// État d'un sous-agent : 'done' (fin notée par Claude Code), 'running' (session ouverte et activité depuis moins de
+// 30 min), sinon 'stopped' (interrompu avec sa session, ou fin jamais notée). Pure (testée).
+function agentState(a, now, live) {
+  if (a.finished) return 'done';
+  return live && a.lastAt && now - a.lastAt < 30 * 60000 ? 'running' : 'stopped';
+}
+// La ligne d'un sous-agent. Pure (testée).
+function agentLine(a, now, live) {
+  const st = agentState(a, now, live), ms = a.startedAt && a.lastAt ? (st === 'running' ? Math.max(now, a.lastAt) : a.lastAt) - a.startedAt : null;
+  const tok = a.tokens ? (a.tokens >= 1000 ? Math.round(a.tokens / 1000) + 'k' : a.tokens) + ' tokens' : null;
+  return [(st === 'running' ? '⏳ ' : st === 'done' ? '✓ ' : '◌ ') + (a.type || T('sous-agent', 'subagent')),
+    st === 'running' ? T('en cours', 'running') : st === 'stopped' ? T('fin non notée', 'no end recorded') : null,
+    ms != null ? indicDur(ms) : null,
+    a.tools ? a.tools + (a.tools > 1 ? T(' outils', ' tool uses') : T(' outil', ' tool use')) : null, tok,
+    a.model ? String(a.model).replace(/^claude-/, '') : null, a.background ? T('arrière-plan', 'background') : null].filter(Boolean).join(' · ');
+}
+// Le résumé, toujours visible. Pure (testée).
+function indicSummary(ind, now, live) {
+  const ag = Array.isArray(ind.agents) ? ind.agents : [], n = ag.length + (ind.agentsHidden || 0), run = ag.filter(a => agentState(a, now, live) === 'running').length;
+  const parts = [];
+  if (ind.turns) parts.push('⏱ ' + indicDur(ind.workedMs) + T(' de travail', ' worked') + ' · ' + ind.turns + (ind.turns > 1 ? T(' tours', ' turns') : T(' tour', ' turn'))
+    + (ind.turns > 1 ? T(' (le plus long ' + indicDur(ind.longestMs) + ')', ' (longest ' + indicDur(ind.longestMs) + ')') : ''));
+  if (n) parts.push('🤖 ' + n + (n > 1 ? T(' sous-agents', ' subagents') : T(' sous-agent', ' subagent')) + (run ? T(', ' + run + ' en cours', ', ' + run + ' running') : ''));
+  return parts.join(' · ');
+}
+let indic = { key: null, at: 0, since: null, data: null, busy: false };
+function indicLoad(it) {
+  if (!it.sessionId) return;
+  const key = (it.machine || '') + '|' + it.sessionId, now = Date.now();
+  if (indic.key !== key) indic = { key, at: 0, since: null, data: null, busy: false };
+  if (indic.busy || (indic.since === it.since && now - indic.at < (it.state === 'busy' ? 5000 : 30000))) return;
+  const mine = indic; mine.busy = true; mine.since = it.since;
+  fetch(sx(it, '/api/indicators?id=' + encodeURIComponent(it.sessionId)), { cache:'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+    mine.at = Date.now(); mine.busy = false;
+    if (d && !d.error) { mine.data = d; if (indic === mine) indicDraw(it); }
+  }).catch(() => { mine.at = Date.now(); mine.busy = false; });
+}
+// Remplit le bloc #indic de l'en-tête (créé par renderDetail) ; caché tant qu'il n'y a ni tour terminé ni sous-agent.
+function indicDraw(it) {
+  const box = $('indic'); if (!box) return;
+  const ind = indic.key === (it.machine || '') + '|' + it.sessionId ? indic.data : null, now = (data && data.now) || Date.now(), live = it.kind !== 'closed';
+  const sum = ind ? indicSummary(ind, now, live) : '';
+  box.hidden = !sum; box.replaceChildren(); if (!sum) return;
+  const sm = el('summary', 'vh', sum);
+  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size.');
+  box.classList.toggle('none', !ind.agents.length);
+  box.open = !!ind.agents.length && localStorage.getItem('cc.indic') === '1';
+  box.ontoggle = () => { if (ind.agents.length) localStorage.setItem('cc.indic', box.open ? '1' : '0'); };
+  box.append(sm);
+  if (ind.agentsHidden) box.append(el('div', 'tx', T(ind.agentsHidden + ' plus anciens non listés', ind.agentsHidden + ' older ones not listed')));
+  for (const a of ind.agents) {
+    const st = agentState(a, now, live), l = el('div', 'tw ag ' + st, agentLine(a, now, live));
+    if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
+    if (a.startedAt) l.title = T('Lancé le ', 'Started ') + new Date(a.startedAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+    if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
+    box.append(l);
+  }
+}
+
 // Réponses Teams attendues (teams-watcher.ts) : une ligne par
 // attente. Pure et autonome (testée : server/test/page-pure.test.ts).
 function teamsWaitLine(w, now, remindersOn) {
@@ -2073,6 +2143,9 @@ function runTodo(it, goGiven) {
   if (t.kind === 'pr') return { kind:'pr', text:T('🚀 PR à valider', '🚀 PR to approve') };
   if (t.kind === 'refused') return { kind:'refused', text:T('⚠ Livraison refusée', '⚠ Delivery refused') };
   if (t.kind === 'go') return goGiven ? null : { kind:'go', text:T('▶ Feu vert attendu', '▶ Go-ahead awaited') };
+  // Le diagnostic ne conclut pas à un correctif de code : annoncer un feu vert faisait croire qu'il restait à lancer un dev.
+  if (t.kind === 'close') return goGiven ? null : { kind:'close', text:T('✔ Rien à corriger — à clore', '✔ Nothing to fix — to close') };
+  if (t.kind === 'manual') return goGiven ? null : { kind:'manual', text:T('🔧 Geste manuel à faire', '🔧 Manual action needed') };
   return { kind:'other', text:'👉 ' + (STAGE_FR[t.stage] || t.stage) };
 }
 const money = v => (Math.round(v * 100) / 100).toLocaleString(LOCALE) + ' $';
@@ -2639,7 +2712,7 @@ function renderRunDetail(it, force) {
   if (it.todo && !it.picked) head.append(el('span', 'todo ' + it.todo.kind, it.todo.text));
   if (it.model) head.append(modelBadge(it.model));
   if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
-  { const withPr = it.pr ? it : (it.runs || []).find(x => x.pr), ds = abandonedOf(r.hd) ? null : deliveryState(viewOf(it).band, viewOf(it).stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, requestWait(it))); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
+  { const withPr = it.pr ? it : (it.runs || []).find(x => x.pr), ds = abandonedOf(r.hd) ? null : deliveryState(viewOf(it).band, viewOf(it).stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, requestWait(it)), viewOf(it).fixKinds); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   const meta = el('div', 'meta', [T('🤖 lanceur · ', '🤖 launcher · ') + (RUN_FR[r.phase] || r.phase), T('lancé le ', 'started ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
     r.minutes != null ? Math.round(r.minutes) + ' min' : null, r.turns ? r.turns + T(' tours', ' turns') : null, r.costUsd != null ? (Math.round(r.costUsd * 100) / 100).toLocaleString(LOCALE) + ' $' : null,
     it.pid ? 'pid ' + it.pid : null, it.sessionId].filter(Boolean).join(' · '));
@@ -2804,8 +2877,12 @@ const viewOf = it => (it && it.run && it.run.view) || { stage: null, known: true
 // en violet (terminé) et « livraison en cours » en vert (au travail) — le vert se lisait « c'est livré ».
 // pend = pendingDelivery() : livraison demandée que le lanceur n'a pas encore prise. Le bandeau dit alors D'ABORD que
 // l'ordre est pris et attend (look `ordered`) — « pas encore en production » en tête se lisait « l'ordre n'est pas parti ».
-function deliveryState(band, stage, pr, pend) {
+function deliveryState(band, stage, pr, pend, kinds) {
   if (!band) return null;
+  // Diagnostic sans correctif de code : ce que la note annonce (types du lanceur), en mots. Type inconnu : tu.
+  const kindFr = { none:T('rien à corriger dans l’outil', 'nothing to fix in the tool'), usage:T('question d’usage', 'usage question'), external:T('cause extérieure', 'external cause'),
+    config:T('configuration', 'configuration'), data:T('données', 'data'), metabase:'Metabase', flag:T('feature flag', 'feature flag') };
+  const why = (kinds || []).map(k => kindFr[k]).filter(Boolean).join(', ');
   if (band.kind === 'delivering' && pend) return { look:'ordered', text:T('✅ Livraison demandée' + (pend.at ? ' à ' + hhmm(pend.at) : '') + ' — ordre pris, en attente du lanceur (prochaine passe) · PR' + (pr ? ' #' + pr : '') + ' pas encore en production',
     '✅ Delivery requested' + (pend.at ? ' at ' + hhmm(pend.at) : '') + ' — order taken, waiting for the launcher (next pass) · PR' + (pr ? ' #' + pr : '') + ' not in production yet') };
   const n = pr ? ' #' + pr : '', not = T('⏳ Pas encore en production — ', '⏳ Not in production yet — '), none = T('⛔ Rien en production — ', '⛔ Nothing in production — ');
@@ -2821,6 +2898,8 @@ function deliveryState(band, stage, pr, pend) {
     'diagnosis-skipped': none + T('diagnostic écarté', 'diagnosis skipped'),
     'pr-open': not + T('PR' + n + ' ouverte, pas encore livrée', 'PR' + n + ' open, not shipped yet'),
     'no-fix': not + T('aucun correctif prêt', 'no fix ready'),
+    'nothing-to-fix': T('✔ Aucun correctif nécessaire' + (why ? ' — ' + why : '') + ' : il ne reste qu’à clore la demande', '✔ No fix needed' + (why ? ' — ' + why : '') + ': the request only needs closing'),
+    'manual-fix': T('🔧 Pas de correctif de code — geste à faire à la main' + (why ? ' (' + why + ')' : ''), '🔧 No code fix — a manual action is needed' + (why ? ' (' + why + ')' : '')),
   }[band.kind];
   // Étape que cette version ne connaît pas : on la dit telle quelle, sans rien affirmer de la livraison.
   return { look: band.look, text: text || T('❔ Étape « ' + stage + ' » inconnue de cette version de la page', '❔ Stage "' + stage + '" unknown to this version of the page') };
@@ -3037,7 +3116,7 @@ async function sendCard(it, card) {
   orderUi.result = res; renderOrders(it); setTimeout(loadRuns, 3000);
 }
 const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
-  abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'),
+  abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), close:T('✔ Clore la demande', '✔ Close the request'),
   adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
   resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session') };
 // Livraison refusée : la NATURE du refus, publiée par le lanceur (stages.json → waiting.refusalKind), remplace « Livrer
@@ -3085,10 +3164,14 @@ function diffHeadline(d, refusalKind) {
     : T('Arrivé sur la PR après les contrôles du lanceur, lu par personne : ' + what + '.', 'Added to the PR after the launcher checks, read by nobody: ' + what + '.');
 }
 let orderUi = { key: null, open: null, text: '', busy: false, result: null, diff: null };
+// Mot proposé au demandeur quand on clôt une demande où il n'y a rien à corriger (il se corrige avant l'envoi).
+const CLOSE_WORD = T('Rien à corriger côté outil : la note de diagnostic ci-dessus explique la cause. Je clos la demande ; réécris ici si le problème revient.', 'Nothing to fix in the tool: the diagnosis note above explains the cause. I am closing the request; write here again if the problem comes back.');
 function renderOrders(it) {
   const box = $('orders'); if (!box) return;
   const r = it.run, hd = String(r.hd);
   if (orderUi.key !== it.key) orderUi = { key: it.key, open: null, text: '', busy: false, result: null, diff: null };
+  // Le mot proposé pour la clôture ne doit pas devenir la consigne d'un feu vert ou le mot d'un abandon.
+  if (orderUi.open !== 'close' && orderUi.text === CLOSE_WORD) orderUi.text = '';
   box.replaceChildren();
   // Les gestes sont ceux de la DEMANDE, quel que soit le run affiché : un run plus ancien choisi dans la frise porte
   // donc aussi son attente et sa PR (le dernier run seul les tient) — ses formulaires en ont besoin.
@@ -3113,7 +3196,8 @@ function renderOrders(it) {
   if (gone) {
     const when = gone.at ? new Date(gone.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
     box.append(el('h2', null, T('Piloter HD-' + hd, 'Control HD-' + hd)),
-      el('div', 'banner', T('🗑️ Sujet abandonné' + (when ? ' le ' + when : '') + ' — demande close, demandeur prévenu : « ', '🗑️ Subject dropped' + (when ? ' on ' + when : '') + ' — request closed, requester told: "') + (gone.motive || '') + T(' »', '"')));
+      el('div', 'banner', (gone.noFix ? T('✔ Demande close sans correctif' + (when ? ' le ' + when : '') + ' — demandeur prévenu : « ', '✔ Request closed without a fix' + (when ? ' on ' + when : '') + ' — requester told: "')
+        : T('🗑️ Sujet abandonné' + (when ? ' le ' + when : '') + ' — demande close, demandeur prévenu : « ', '🗑️ Subject dropped' + (when ? ' on ' + when : '') + ' — request closed, requester told: "')) + (gone.motive || '') + T(' »', '"')));
     return;
   }
   // Cartes de questions (jeton rangé) : elles portent AUSSI la décision ✅ — l'ancien formulaire ne sert plus que sans elles.
@@ -3136,7 +3220,9 @@ function renderOrders(it) {
       for (const v of ['ok', 'partiel', 'faux']) { const b = el('button', orderUi.open === 'verdict:' + v ? 'primary' : null, T(v, { ok:'ok', partiel:'partial', faux:'wrong' }[v])); b.disabled = orderUi.busy; b.onclick = () => { orderUi.open = orderUi.open === 'verdict:' + v ? null : 'verdict:' + v; renderOrders(it); }; row.append(b); }
       continue;
     }
-    const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : null, ORDER_FR[o]); b.disabled = orderUi.busy;
+    // Le diagnostic ne conclut pas à un correctif de code : le feu vert reste possible (il peut se tromper), dit comme tel.
+    const label = o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual') ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway') : ORDER_FR[o];
+    const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : null, label); b.disabled = orderUi.busy;
     b.onclick = () => o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
       : o === 'session' && stage === 'dev-abandoned' ? openNew(null, { title: 'Suite du dev abandonné de HD-' + hd,
@@ -3144,6 +3230,7 @@ function renderOrders(it) {
       : o === 'session' ? openNew(null, { title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] })
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
+      : o === 'close' ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && !orderUi.text.trim() ? CLOSE_WORD : orderUi.text, renderOrders(it))
       : (o === 'go' || o === 'merge' || o === 'retry' || o === 'abandon') ? (orderUi.open = orderUi.open === o ? null : o, renderOrders(it)) : sendOrder(it, { order: o });
     row.append(b);
   }
@@ -3174,6 +3261,21 @@ function renderOrders(it) {
     const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { orderUi.open = null; renderOrders(it); };
     const a = el('div', 'actions'); a.append(ok, cancel);
     f.append(ta, a, el('div', 'hint', T('Ordre « abandon ' + hd + ' » — le mot part tel quel : le lanceur le pose en note sur la demande et mentionne le demandeur.', 'Order "abandon ' + hd + '" — the note is sent as is: the launcher posts it on the request and mentions the requester.')));
+    box.append(f);
+  } else if (open === 'close') {
+    // Diagnostic sans rien à corriger : même clôture qu'un abandon (issue « Abandonné », demandeur prévenu), dite
+    // autrement. Le mot est prérempli et se corrige : c'est lui que le demandeur lit, et le motif de la clôture.
+    const f = el('div', 'orderform confirm');
+    f.append(el('div', null, T('✔ Clore HD-' + hd + ' : le diagnostic conclut qu’il n’y a rien à corriger. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close (issue « Abandonné », motif = ton mot).',
+      '✔ Close HD-' + hd + ': the diagnosis concludes there is nothing to fix. The requester is told with your note, the questions still open are closed and the request is closed (outcome "Dropped", reason = your note).')));
+    const ta = el('textarea'); ta.value = orderUi.text; ta.maxLength = 2000; ta.rows = 3;
+    ta.placeholder = T('Mot pour le demandeur (obligatoire)', 'Note to the requester (required)');
+    const ok = el('button', 'primary', T('Clore et prévenir le demandeur', 'Close and tell the requester')); ok.disabled = orderUi.busy || !orderUi.text.trim();
+    ta.oninput = () => { orderUi.text = ta.value; ok.disabled = orderUi.busy || !ta.value.trim(); };
+    ok.onclick = () => sendOrder(it, { order: 'close', text: orderUi.text });
+    const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { orderUi.open = null; renderOrders(it); };
+    const a = el('div', 'actions'); a.append(ok, cancel);
+    f.append(ta, a, el('div', 'hint', T('Ordre « abandon ' + hd + ' --no-fix » — le mot part tel quel : le lanceur le pose en note sur la demande et mentionne le demandeur. Il refuse si la dernière note ne conclut pas « rien à corriger ».', 'Order "abandon ' + hd + ' --no-fix" — the note is sent as is: the launcher posts it on the request and mentions the requester. It refuses if the last note does not conclude "nothing to fix".')));
     box.append(f);
   } else if (open === 'adopt') {
     box.append(adoptForm(it, hd, pr));
@@ -4562,14 +4664,21 @@ async function sendBc(force = false) {
 // Domaine et outil : listes fermées (/api/tag-vocab) ; sinon le mot devient une fonction (« Power Dial » → power-dial).
 let newTags = [];
 const isFonction = v => /^[a-z0-9]+(-[a-z0-9]+){0,4}$/.test(v) && v.length >= 3 && v.length <= 40;
-// ── Cadrage au lancement : le skill « grill-with-docs » (plugin mattpocock-skills, celui de /handoff), proposé s'il
-// est installé sur le poste. Le bouton pose la commande en tête du premier message ; le sujet se tape à la suite. ──
-function grillCommand(names) {
-  return names.find(n => n === '/grill-with-docs') || names.find(n => /^\/[^:]+:grill-with-docs$/.test(n)) || null;
+// ── Amorces du formulaire « Nouvelle session » (newSession.starters de config.json, ou celle par défaut) : un bouton
+// par commande — un skill, le plus souvent —, montré si elle existe sur le poste. Il la pose en tête du premier
+// message ; le sujet se tape à la suite. ──
+// Commande du poste pour une amorce : « /nom » tel quel, sinon celui d'un plugin (« /plugin:nom ») ; absente : null.
+function starterCommand(names, command) {
+  if (names.includes(command)) return command;
+  return command.includes(':') ? null : names.find(n => n.endsWith(':' + command.slice(1))) || null;
 }
-function withCommand(text, cmd) {
-  const t = text.replace(/^\s+/, '');
-  return t === cmd || t.startsWith(cmd + ' ') || t.startsWith(cmd + '\n') ? t : cmd + ' ' + t;
+// `others` : commandes des autres amorces — celle déjà en tête est remplacée, pas empilée.
+function withCommand(text, cmd, others = []) {
+  const has = (t, c) => t === c || t.startsWith(c + ' ') || t.startsWith(c + '\n');
+  let t = text.replace(/^\s+/, '');
+  if (has(t, cmd)) return t;
+  const old = others.find(c => has(t, c)); if (old) t = t.slice(old.length).replace(/^ +/, '');
+  return cmd + ' ' + t;
 }
 // Une session dérivée repart du même sujet : ses domaine / outil / fonction sont proposés (retirables d'un clic).
 const forkTags = fork => fork && fork.tags ? fork.tags.filter(t => TAG_EDITABLE.includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8) : [];
@@ -4627,14 +4736,18 @@ function renderNew() {
   if (newPrefill) { pr.value = newPrefill.prompt; pr.rows = 8; }
   if (draft && draft.attachments.length && Date.now() - draft.updatedAt > 25 * 864e5) say(T('brouillon de plus de 25 jours : ses pièces jointes sont purgées du poste au bout de 30', 'draft older than 25 days: its attachments are purged from the machine after 30'));
   pr.placeholder = T('Facultatif — ex. « /cadrage HD-123456 » ou « regarde pourquoi … »', 'Optional — e.g. "/code-review" or "look at why …"');
-  // Cadrage : bouton montré seulement si le skill est dans les commandes du poste (/api/commands sans session).
-  const grill = el('button', null, T('📐 Cadrage', '📐 Scoping')); grill.type = 'button'; grill.id = 'nf-grill';
-  const grillBox = el('div', 'hint'); grillBox.hidden = true; grillBox.append(grill);
+  // Amorces : un bouton par commande présente sur le poste (/api/commands sans session : commandes + amorces).
+  const startBox = el('div', 'hint nf-starters'); startBox.hidden = true;
   fetch('/api/commands', { cache:'no-store' }).then(r => r.json()).then(r => {
-    const cmd = grillCommand((r.commands || []).map(c => c.name)); if (!cmd) return;
-    grill.title = T('Commence le premier message par ' + cmd + ' : la session mène un entretien pour préciser le sujet et écrit les décisions (ADR, glossaire) au fil de l’eau. Tape le sujet à la suite.', 'Starts the first message with ' + cmd + ': the session runs an interview to sharpen the subject and writes the decisions (ADRs, glossary) as it goes. Type the subject after it.');
-    grill.onclick = () => { pr.value = withCommand(pr.value, cmd); pr.focus(); pr.setSelectionRange(pr.value.length, pr.value.length); };
-    grillBox.hidden = false;
+    const names = (r.commands || []).map(c => c.name);
+    const found = (r.starters || []).map(s => ({ ...s, cmd: starterCommand(names, s.command) })).filter(s => s.cmd);
+    for (const s of found) {
+      const b = el('button', null, s.label); b.type = 'button';
+      b.title = T('Commence le premier message par ' + s.cmd + (s.hint ? ' : ' + s.hint : '') + '. Tape le sujet à la suite.', 'Starts the first message with ' + s.cmd + (s.hint ? ': ' + s.hint : '') + '. Type the subject after it.');
+      b.onclick = () => { pr.value = withCommand(pr.value, s.cmd, found.map(x => x.cmd)); pr.focus(); pr.setSelectionRange(pr.value.length, pr.value.length); };
+      startBox.append(b);
+    }
+    startBox.hidden = !found.length;
   }).catch(() => {});
   // Modèle : un groupe de boutons (un seul actif) plutôt qu'une liste ; « Autre… » ouvre la saisie libre pour un
   // identifiant complet (ex. claude-opus-5-5[1m]). Le champ #nf-model reste la valeur envoyée par launchNew.
@@ -4694,7 +4807,7 @@ function renderNew() {
   br.addEventListener('input', () => trustHint());
   f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust,
            el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json — un dossier absent s’y ajoute.', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json — add a missing folder there.')),
-           el('label', null, T('Premier message', 'First message')), pr, grillBox,
+           el('label', null, T('Premier message', 'First message')), pr, startBox,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
            el('label', null, 'Tags'), tbox, tdl,
@@ -4967,6 +5080,7 @@ function renderDetail(force) {
     head.append(box);
   }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
+  if (it.sessionId) { const ib = el('details', 'twaits indic'); ib.id = 'indic'; ib.hidden = true; head.append(ib); indicDraw(it); indicLoad(it); }
   if (it.kind === 'open') head.append(gitBlock(it));
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));

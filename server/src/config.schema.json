@@ -596,6 +596,36 @@
           },
           "description": "Folders always offered by New session.",
           "maxItems": 50
+        },
+        "starters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "command": {
+                "type": "string",
+                "description": "A \"/\" command name, without arguments: \"/name\" (also found as \"/plugin:name\") or \"/plugin:name\".",
+                "pattern": "^/[^\\s/]+$",
+                "maxLength": 80
+              },
+              "hint": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "label",
+              "command"
+            ]
+          },
+          "description": "Buttons of New session that start the first message with a command (a skill); shown only when the command exists on the machine; [] = none.",
+          "maxItems": 8
         }
       }
     },

@@ -46,13 +46,16 @@ const DIALOG = ' Bash command\n\n   git push -u origin fix/search-latency\n   Pu
 interface Demo { id: string; cwd: string; title: string; status: 'idle' | 'busy' | 'waiting'; ageMin: number; model: string;
   screen: { mode: 'empty' | 'suggestion'; text?: string; suggestion?: string }; talk: [string, string][]; pr?: number; merged?: boolean; prompts: string[];
   /** Contexte du dernier appel (tokens) : montre la jauge à l'orange ou au rouge. */
-  ctx?: number }
+  ctx?: number;
+  /** Sous-agents lancés par la session : début il y a `startMin` minutes, `minutes` de travail (le dernier appel d'un agent en cours est d'à l'instant). */
+  agents?: { type: string; description: string; model: string; startMin: number; minutes: number; tools: number; background?: boolean; running?: boolean }[] }
 const id = (n: number): string => `${String(n).repeat(8)}-0000-4000-8000-00000000000${n}`;
 const demos: Demo[] = [
   { id: id(1), cwd: api, title: 'Search endpoint is slow on large catalogs', status: 'waiting', ageMin: 1, model: 'claude-opus-5-5',
     screen: { mode: 'empty', text: DIALOG },
     talk: [['/search takes 4 s on the big catalog, find out why and fix it', 'Found it: the category filter runs one query per product (N+1). I replaced it with a single join and added an index on products(category_id).\n\np95 on the seeded catalog: **4.1 s → 180 ms**. Tests pass. Ready to push the branch and open the PR.']],
-    prompts: ['/search takes 4 s on the big catalog, find out why and fix it', 'good, push it and open the PR'] },
+    prompts: ['/search takes 4 s on the big catalog, find out why and fix it', 'good, push it and open the PR'],
+    agents: [{ type: 'Explore', description: 'Find every query run by the search endpoint', model: 'claude-haiku-5-5', startMin: 28, minutes: 2, tools: 14 }] },
   { id: id(2), cwd: shop, title: 'Dark mode for the settings page', status: 'idle', ageMin: 3, model: 'claude-opus-5-5',
     screen: { mode: 'suggestion', suggestion: 'merge the PR once the checks are green' },
     talk: [['add a dark mode toggle to the settings page, follow the system theme by default', 'Done. The toggle has three states (system, light, dark) and is saved per user. I also fixed two hard-coded colors in the header that ignored the theme.\n\nPull request **#128** is open, checks are green.']],
@@ -60,7 +63,9 @@ const demos: Demo[] = [
   { id: id(3), cwd: shop, title: 'Flaky checkout test on CI', status: 'busy', ageMin: 0, model: 'claude-sonnet-5-5',
     screen: { mode: 'empty', text: WORKING('Reproducing', 42) },
     talk: [['the checkout e2e test fails one run out of five on CI, make it reliable', 'Running the test 50 times in a loop to reproduce the failure…']],
-    prompts: ['the checkout e2e test fails one run out of five on CI, make it reliable'] },
+    prompts: ['the checkout e2e test fails one run out of five on CI, make it reliable'],
+    agents: [{ type: 'Explore', description: 'List the timers and network waits of the checkout test', model: 'claude-haiku-5-5', startMin: 9, minutes: 3, tools: 9 },
+      { type: 'general-purpose', description: 'Run the checkout test 50 times and collect the failures', model: 'claude-sonnet-5-5', startMin: 4, minutes: 4, tools: 6, background: true, running: true }] },
   { id: id(4), cwd: docs, title: 'Release notes for 2.3', status: 'busy', ageMin: 0, model: 'claude-haiku-5-5', ctx: 176_000,
     screen: { mode: 'empty', text: WORKING('Writing', 17) },
     talk: [['write the release notes for 2.3 from the merged PRs since 2.2', 'Reading the 23 pull requests merged since v2.2…']],
@@ -99,7 +104,17 @@ for (const d of demos) {
     lines.push({ type: 'pr-link', prNumber: d.pr, prUrl: url });
     prState[url] = d.merged ? { state: 'MERGED', draft: false, checks: null } : { state: 'OPEN', draft: false, checks: 'ok' };
   }
+  // Indicateurs : un tour terminé par échange (le tour d'une session au travail ne l'est pas), et des sous-agents.
+  d.talk.slice(0, d.status === 'busy' ? -1 : undefined).forEach((_, i) => lines.push({ parentUuid: 'p', isSidechain: false, type: 'system', subtype: 'turn_duration', durationMs: 312_000 + i * 95_000 + d.ageMin * 1000, timestamp: at(d.ageMin) }));
   writeFileSync(join(proj, `${d.id}.jsonl`), jl(...lines));
+  for (const [n, a] of (d.agents ?? []).entries()) {
+    const sub = join(proj, d.id, 'subagents'); mkdirSync(sub, { recursive: true });
+    const tools = Array.from({ length: a.tools }, (_, k) => ({ parentUuid: 'p', isSidechain: true, type: 'assistant', timestamp: at(a.startMin - (a.minutes * (k + 1)) / a.tools),
+      message: { model: a.model, content: [{ type: 'tool_use', id: `toolu_demo${n}x${k}`, name: 'Grep', input: { pattern: 'checkout' } }],
+        usage: { input_tokens: 3, cache_creation_input_tokens: 2100, cache_read_input_tokens: 21_000 + k * 6400, output_tokens: 310 } } }));
+    writeFileSync(join(sub, `agent-a${n}d${d.id.slice(0, 6)}.jsonl`), jl({ parentUuid: null, isSidechain: true, type: 'user', timestamp: at(a.startMin), message: { role: 'user', content: a.description } }, ...tools));
+    writeFileSync(join(sub, `agent-a${n}d${d.id.slice(0, 6)}.meta.json`), JSON.stringify({ agentType: a.type, description: a.description, spawnDepth: 1, requestShape: a.background ? 'background' : 'foreground', ...(a.running ? {} : { finished: true }) }));
+  }
   d.prompts.forEach((p, i) => history.push({ display: p, timestamp: t0 - (d.prompts.length - i) * 60000 - d.ageMin * 60000, sessionId: d.id, project: d.cwd }));
 }
 

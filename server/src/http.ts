@@ -15,7 +15,7 @@ import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
-import { defaultShortcuts } from './commands.ts';
+import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { Automations } from './automations.ts';
 import { Deployments } from './deployments.ts';
 import { reloadConfig, type Config } from './config.ts';
@@ -28,6 +28,7 @@ import { promptDraft } from './prompt.ts';
 import { Search } from './search.ts';
 import type { Dashboard } from './state.ts';
 import { readTranscript } from './transcript.ts';
+import { IndicatorReader } from './indicators.ts';
 import { upload } from './upload.ts';
 import { readImage } from './image.ts';
 import { fileHeaders, MAX_NAMES, parseHints, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
@@ -58,7 +59,7 @@ const PAGE: Record<string, [string, string]> = {
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
 };
 const JSON_TYPE = 'application/json; charset=utf-8';
-const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/transcript', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
+const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
 const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
@@ -403,6 +404,7 @@ export class Server {
         case '/api/state': { if (header(req, PEER_HEADER) === undefined) this.peers.touch(nowMs()); const b = await this.#wait(() => this.#state, 20); if (b) { reply(res, 200, JSON_TYPE, b); return; } break; }
         case '/api/closed': { const b = await this.#wait(() => this.#closed, 30); if (b) { reply(res, 200, JSON_TYPE, b); return; } break; }
         case '/api/transcript': this.#transcript(url, res); return;
+        case '/api/indicators': await this.#indicators(url, res); return;
         case '/api/image': {
           // Aperçu d'une image citée par chemin dans la conversation (voir image.ts). Cache court : la conversation
           // est redessinée à chaque lecture, la vignette ne doit pas être relue sur le disque à chaque fois.
@@ -509,6 +511,17 @@ export class Server {
     const f = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
     if (!f || !exists(f)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
     json(res, 200, readTranscript(f, url.searchParams.get('before'), url.searchParams.get('after')));
+  }
+
+  /** `/api/indicators?id=…` : temps de travail et sous-agents de la session (indicators.ts), lus hors de la boucle. */
+  #indicatorReader = new IndicatorReader();
+  async #indicators(url: URL, res: ServerResponse): Promise<void> {
+    const id = (url.searchParams.get('id') ?? '').trim().toLowerCase();
+    if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
+    const f = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
+    if (!f || !exists(f)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
+    try { json(res, 200, await this.#indicatorReader.read(id, f)); }
+    catch (e) { json(res, 500, { error: T(`indicateurs illisibles : ${(e as Error).message}`, `indicators unreadable: ${(e as Error).message}`) }); }
   }
 
   /** Dossiers où chercher un fichier cité par la session `id` (files.ts) ; null si l'identifiant est invalide. */
@@ -735,9 +748,9 @@ export class Server {
           if (s1) { startGitRefresh(this.d, [s1.gitDir]).catch(() => undefined); body = '{"ok":true}'; } else { status = 400; body = '{}'; }
           break;
         }
-        case '/api/commands': {                           // menu « / » de la zone de réponse : commandes de la session (ou du poste, sans pid) + raccourcis
+        case '/api/commands': {                           // menu « / » de la zone de réponse : commandes de la session (ou du poste, sans pid) + raccourcis + amorces de « Nouvelle session »
           const s = knownPid ? (await this.d.openSessions()).find((x) => Number(x.pid) === target) : undefined;
-          body = JSON.stringify({ commands: this.actions.commands.list(psString(s?.cwd)), shortcuts: this.cfg.ui.shortcuts ?? defaultShortcuts() });
+          body = JSON.stringify({ commands: this.actions.commands.list(psString(s?.cwd)), shortcuts: this.cfg.ui.shortcuts ?? defaultShortcuts(), starters: this.cfg.newStarters ?? defaultStarters() });
           break;
         }
         case '/api/folders': body = JSON.stringify({ folders: await this.d.newFolders() }); break;
