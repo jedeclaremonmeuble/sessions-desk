@@ -53,6 +53,9 @@ test('verdict : relais arrêté ⇒ coupé, avec la cause', () => {
 test('verdict : tailscale serve vers un autre port ou absent ⇒ la commande à lancer', () => {
   expect(relayHealth(facts({ servePort: 8768 }))).toMatchObject({ ok: false, fix: 'tailscale serve --bg 8766' });
   expect(relayHealth(facts({ servePort: null }))).toMatchObject({ ok: false, fix: 'tailscale serve --bg 8766' });
+  // Le port attendu est celui du relais, pas celui du serveur : les deux messages le disent.
+  expect(relayHealth(facts({ servePort: null })).problems.join()).toMatch(/port du relais \(8766\)/);
+  expect(relayHealth(facts({ servePort: 8765 })).problems.join()).toMatch(/port 8765, pas vers celui du relais \(8766\)/);
 });
 
 test('verdict : tailscale serve pas encore lu ⇒ pas d’alerte', () => {

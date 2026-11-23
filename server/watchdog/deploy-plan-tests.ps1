@@ -194,5 +194,23 @@ Check 'mise à jour : version en service hors de main ⇒ refuse (posée à la m
 Check 'mise à jour : commit en service inconnu, contrôles verts ⇒ update' ((& $dec @{ Deployed = '' }) -eq 'update')
 Check 'mise à jour : la raison nomme le commit visé' ((Get-UpdateDecision -Branch main -Dirty $false -Ahead 0 -Remote $B -Deployed $A -DeployedOnMain $true -Checks ok).Why -match 'bbbbbbbbbb')
 
+# ── tailscale serve après l'installation : décision ──
+$tsStatus = '{"BackendState":"Running","Self":{"DNSName":"Poste.example.ts.net."}}'
+$tsServe = { param($proxy, $h = 'poste.example.ts.net:443') '{"TCP":{"443":{"HTTPS":true}},"Web":{"' + $h + '":{"Handlers":{"/":{"Proxy":"' + $proxy + '"}}}}}' }
+$sd = { param($st, $sv) Get-ServeDecision $st $sv 8766 }
+Check 'serve : rien de servi ⇒ serve' ((& $sd $tsStatus '{}').Action -eq 'serve')
+Check 'serve : aucune configuration écrite « null » ⇒ serve' ((& $sd $tsStatus "null`n").Action -eq 'serve')
+Check 'serve : un autre poste seul est servi ⇒ serve' ((& $sd $tsStatus (& $tsServe 'http://localhost:8766' 'autre.example.ts.net:443')).Action -eq 'serve')
+$d = & $sd $tsStatus (& $tsServe 'http://localhost:8766')
+Check 'serve : déjà vers le relais ⇒ none, sans alerte' ($d.Action -eq 'none' -and -not $d.Warn)
+Check 'serve : forme 127.0.0.1:8766/ du renvoi reconnue' (-not (& $sd $tsStatus (& $tsServe 'http://127.0.0.1:8766/')).Warn)
+$d = & $sd $tsStatus (& $tsServe 'http://localhost:8765')
+Check 'serve : déjà vers un autre port ⇒ none, signalé, jamais écrasé' ($d.Action -eq 'none' -and $d.Warn -and $d.Why -match '8765' -and $d.Why -match 'tailscale serve --bg 8766')
+Check 'serve : poste déconnecté du tailnet ⇒ none' ((& $sd '{"BackendState":"NeedsLogin","Self":{"DNSName":"poste.example.ts.net."}}' '{}').Action -eq 'none')
+Check 'serve : status illisible ⇒ none' ((& $sd 'pas du json' '{}').Action -eq 'none')
+$d = & $sd $tsStatus 'pas du json'
+Check 'serve : serve status illisible ⇒ none, signalé' ($d.Action -eq 'none' -and $d.Warn)
+Check 'serve : serve status vide ⇒ none' ((& $sd $tsStatus '').Action -eq 'none')
+
 if ($script:fail) { Write-Host "$($script:fail) échec(s)"; exit 1 }
 Write-Host 'tous les tests passent'
