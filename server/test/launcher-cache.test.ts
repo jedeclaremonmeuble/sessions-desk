@@ -70,6 +70,21 @@ describe('vue du lanceur : cache et ordre', () => {
     writeFileSync(tr, '{"type":"queue"}\n{"type":"system","session_id":"22222222-2222-4222-8222-222222222222"}\n{"type":"x"}\n', 'utf8');
     expect(await sid()).toBe('11111111-1111-4111-8111-111111111111');
   });
+  test('dossier de lancement d’un run terminé : `cwdGone` quand il a disparu, revu à chaque vue', async () => {
+    const stamp = new Date(Date.now() - 120000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    const run = join(root, 'runs', 'HD-333333', stamp + '-dev'); mkdirSync(run, { recursive: true });
+    const cwd = join(root, 'worktree-du-run'); mkdirSync(cwd);
+    const gone = async (): Promise<unknown> => { launcher.invalidate(); return ((await launcher.view(24)).runs as { hd: string; cwdGone: unknown }[]).find((x) => x.hd === '333333')!.cwdGone; };
+    // Pas de ligne « init » : dossier inconnu, on ne dit rien.
+    writeFileSync(join(run, 'transcript.jsonl'), '{"type":"system","session_id":"33333333-3333-4333-8333-333333333333"}\n', 'utf8');
+    expect(await gone()).toBe(false);
+    writeFileSync(join(run, 'transcript.jsonl'), JSON.stringify({ type: 'system', subtype: 'init', cwd, session_id: '33333333-3333-4333-8333-333333333333' }) + '\n', 'utf8');
+    expect(await gone()).toBe(false);
+    rmSync(cwd, { recursive: true });
+    expect(await gone()).toBe(true);
+    mkdirSync(cwd);
+    expect(await gone()).toBe(false);
+  });
   test('fichiers d’un run : gardés tant que le dossier et le transcript ne bougent pas, relus sinon et après dix minutes', async () => {
     const stamp = new Date(Date.now() - 60000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
     const run = join(root, 'runs', 'HD-222222', stamp + '-dev'); mkdirSync(run, { recursive: true });
