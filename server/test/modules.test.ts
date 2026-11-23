@@ -60,8 +60,12 @@ describe('réglages d\'affichage du poste (ui)', () => {
   });
   test('seules des adresses http(s) et un chemin absolu sont gardés', () => {
     expect(parseUi({ ui: { pathPrefix: '%USERPROFILE%\\code', prUrl: 'https://github.com/o/r/pull/', ticketUrl: 'http://tickets.example.com/t/', ticketLabel: '  Ticket  ' } }, env))
-      .toEqual({ pathPrefix: 'C:\\Users\\moi\\code', prUrl: 'https://github.com/o/r/pull/', ticketUrl: 'http://tickets.example.com/t/', ticketLabel: 'Ticket', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, shortcuts: null });
+      .toEqual({ pathPrefix: 'C:\\Users\\moi\\code', prUrl: 'https://github.com/o/r/pull/', ticketUrl: 'http://tickets.example.com/t/', ticketLabel: 'Ticket', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, context: { warn: 150_000, alert: 300_000 }, shortcuts: null });
     expect(parseUi({ ui: { prUrl: 'https://x/"onmouseover="y' } }, env).prUrl).toBe('');
+  });
+  test('seuils du contexte (ui.context) : gardés s’ils sont valables, sinon 150k / 300k', () => {
+    expect(parseUi({ ui: { context: { warn: 100_000, alert: 200_000 } } }, env).context).toEqual({ warn: 100_000, alert: 200_000 });
+    expect(parseUi({ ui: { context: { warn: 300_000, alert: 200_000 } } }, env).context).toEqual({ warn: 150_000, alert: 300_000 });
   });
   test('coût des modèles : la table du poste remplace la table par défaut', () => {
     expect(NO_UI.models.find(m => m.match === 'fable')!.cost).toBeGreaterThan(NO_UI.models.find(m => m.match === 'opus')!.cost);

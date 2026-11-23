@@ -1,0 +1,203 @@
+// PASSATION DE CONTEXTE — une session dont le contexte devient trop gros passe la main à une session neuve.
+//
+// Plus le contexte grossit, plus le modèle perd le fil (consignes anciennes oubliées, réponses plus lentes et plus
+// chères). Les outils publiés pour Claude Code font tous la même chose : mesurer le remplissage, faire écrire une note
+// de passation, repartir d'une session vierge qui la relit — mais le redémarrage y reste manuel. Ici le serveur le fait :
+//
+//   1. « writing »  : la session (au repos, invite vide) reçoit la consigne d'écrire sa note dans
+//                     state/handoffs/<sessionId>-<ms>.md — hors de tout dépôt ;
+//   2.                la note est là (200 octets au moins) et la session est revenue au repos APRÈS l'envoi ⇒ un onglet
+//                     neuf s'ouvre dans le même dossier, identifiant choisi d'avance, premier message « lis la note et
+//                     reprends » ; les tags de la session d'origine sont recopiés ;
+//   3. « starting » : la session neuve apparaît dans la liste ⇒ l'ancienne est fermée (/exit, jamais forcée : un
+//                     brouillon ou une tâche programmée la laisse ouverte, et c'est dit) ;
+//   4. « done » / « failed » : gardé 7 jours, pour que la page relie l'ancienne et la neuve.
+//
+// Déclenchement : le bouton de la page, ou SEUL sur une session où l'utilisateur a coché « passation auto » — au repos
+// depuis 30 s, au-delà du seuil rouge, sans question en attente ni tâche programmée, et jamais deux fois : une
+// passation automatique ratée n'est pas retentée (le bouton, si). La case suit la session neuve.
+//
+// Seuils (clé `ui.context` de config.json, en tokens) : orange au-delà de `warn`, rouge au-delà de `alert`. Absolus,
+// pas en % de la fenêtre : la taille de fenêtre (200k ou 1M) n'est écrite dans aucun fichier lu ici, et la qualité
+// baisse avec la taille absolue.
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Session } from './state.ts';
+import { fileSize, ieq, nowMs, psString, readJson, setContentAtomic } from './util.ts';
+import { T } from './i18n.ts';
+
+export interface ContextLevels { warn: number; alert: number }
+export const DEFAULT_CONTEXT: ContextLevels = Object.freeze({ warn: 150_000, alert: 300_000 });
+const MIN_TOKENS = 10_000, MAX_TOKENS = 2_000_000;
+
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
+
+/** `ui.context` : { "warn": 150000, "alert": 300000 } — entiers de 10 000 à 2 000 000, `warn` < `alert` ; sinon les
+ *  valeurs par défaut. Pure. */
+export function parseContextLevels(v: unknown): ContextLevels {
+  const o = obj(v); const n = (x: unknown, d: number): number => (typeof x === 'number' && Number.isInteger(x) && x >= MIN_TOKENS && x <= MAX_TOKENS ? x : d);
+  const warn = n(o?.warn, DEFAULT_CONTEXT.warn), alert = n(o?.alert, DEFAULT_CONTEXT.alert);
+  return warn < alert ? { warn, alert } : { ...DEFAULT_CONTEXT };
+}
+export type ContextLevel = 'ok' | 'warn' | 'alert';
+export function contextLevel(tokens: unknown, lv: ContextLevels): ContextLevel {
+  const t = Number(tokens) || 0;
+  return t >= lv.alert ? 'alert' : t >= lv.warn ? 'warn' : 'ok';
+}
+
+export type Stage = 'writing' | 'starting' | 'closing' | 'done' | 'failed';
+export interface Job {
+  from: string; to: string; fromPid: number; title: string | null; cwd: string; file: string; tokens: number | null;
+  auto: boolean; stage: Stage; at: number; stageAt: number;
+  /** Échec, ou fin avec réserve (ancienne session laissée ouverte). */
+  note: string | null;
+}
+
+/** Délais : écriture de la note, apparition de la session neuve ; repos minimal avant une passation automatique. */
+export const WRITE_MS = 20 * 60_000, START_MS = 120_000, AUTO_IDLE_MS = 30_000, KEEP_MS = 7 * 24 * 3600_000;
+/** En dessous, le fichier n'est pas une note de passation (vide, en cours d'écriture). */
+export const MIN_NOTE_BYTES = 200;
+
+/** Consigne envoyée à la session qui passe la main : UNE ligne (l'envoi tape une ligne), le chemin en entier. */
+export function handoffPrompt(file: string, tokens: number | null): string {
+  const k = tokens ? Math.round(tokens / 1000) + 'k' : '?';
+  return T(`Passation de session : ton contexte atteint ${k} tokens, une session neuve va reprendre ce travail. Écris maintenant, avec l'outil Write, une note de passation en Markdown dans le fichier ${file} — elle sera sa seule mémoire : 1) l'objectif et la demande d'origine ; 2) ce qui est fait, ce qui est en cours, ce qui reste ; 3) les décisions prises et pourquoi, les consignes et validations de l'utilisateur ; 4) dossier, worktree, branche, PR, tickets, fichiers clés ; 5) commandes utiles et pièges rencontrés ; 6) la prochaine étape exacte, et si tu attendais une réponse de l'utilisateur, laquelle. Ne fais rien d'autre (ni commit, ni envoi, ni modification de code) et réponds seulement « passation écrite ».`,
+    `Session handoff: your context has reached ${k} tokens, a fresh session will take over this work. Now write, with the Write tool, a Markdown handoff note to the file ${file} — it will be its only memory: 1) the goal and the original request; 2) what is done, in progress, left; 3) decisions made and why, the user's instructions and approvals; 4) folder, worktree, branch, PR, tickets, key files; 5) useful commands and pitfalls met; 6) the exact next step, and if you were waiting for an answer from the user, which one. Do nothing else (no commit, no message sent, no code change) and only answer "handoff written".`);
+}
+/** Premier message de la session neuve. */
+export function resumePrompt(file: string, from: string): string {
+  return T(`Reprise d'une session dont le contexte était devenu trop gros (${from}). Lis d'abord la note de passation ${file}, puis reprends le travail là où elle s'arrête. Si elle dit qu'une réponse de l'utilisateur était attendue, résume où on en est et attends-la. La conversation d'origine reste consultable : claude --resume ${from}.`,
+    `Taking over from a session whose context had grown too large (${from}). First read the handoff note ${file}, then pick the work up where it stops. If it says an answer from the user was awaited, sum up where things stand and wait for it. The original conversation can still be read: claude --resume ${from}.`);
+}
+
+/** Passation en cours (ni finie, ni ratée) ? */
+export const active = (j: Job): boolean => j.stage === 'writing' || j.stage === 'starting' || j.stage === 'closing';
+
+/** Pourquoi une session ne peut pas passer la main MAINTENANT (null : elle le peut). Pure. */
+export function cannotStart(s: Session | undefined, jobs: readonly Job[]): string | null {
+  if (!s) return T('session introuvable', 'session not found');
+  if (s.headless) return T('automate sans terminal : pas de passation', 'automation without a terminal: no handoff');
+  if (!ieq(s.status, 'idle')) return T(`la session n'est pas inactive (statut ${psString(s.status)})`, `the session is not idle (status ${psString(s.status)})`);
+  if (jobs.some((j) => j.from === s.sessionId && active(j))) return T('passation déjà en cours', 'handoff already running');
+  if (!psString(s.cwd)) return T('dossier de la session inconnu', 'session folder unknown');
+  if (Array.isArray(s.scheduled) && (s.scheduled as { durable?: boolean }[]).some((j) => !j.durable)) return T('une tâche programmée attend dans cette session : la fermer l’annulerait', 'a scheduled task is waiting in this session: closing it would cancel it');
+  return null;
+}
+
+/** La session à faire passer seule maintenant (la première), ou null. Pure.
+ *  Case cochée, au repos depuis AUTO_IDLE_MS, au-delà du seuil rouge, aucune passation (même ratée) partie d'elle,
+ *  et le juge ne la dit pas en attente d'une réponse (verdict pas encore rendu : on attend). */
+export function autoDue(sessions: readonly Session[], auto: ReadonlySet<string>, jobs: readonly Job[], lv: ContextLevels, now: number): Session | null {
+  for (const s of sessions) {
+    if (!auto.has(s.sessionId) || s.headless || !ieq(s.status, 'idle')) continue;
+    if (now - Number(s.statusSince || 0) < AUTO_IDLE_MS || contextLevel(s.tokens, lv) !== 'alert') continue;
+    if (jobs.some((j) => j.from === s.sessionId)) continue;
+    if ('askVerdict' in s && (!s.askVerdict || (s.askVerdict as { v?: boolean }).v)) continue;
+    if (cannotStart(s, jobs)) continue;
+    return s;
+  }
+  return null;
+}
+
+/** Ce qu'il faut faire d'une passation, d'après la liste des sessions et la taille de la note. Pure. */
+export type Step = { kind: 'wait' } | { kind: 'launch' } | { kind: 'close'; pid: number } | { kind: 'fail'; note: string };
+export function nextStep(j: Job, sessions: readonly Session[], noteBytes: number, now: number): Step {
+  if (j.stage === 'writing') {
+    const s = sessions.find((x) => x.sessionId === j.from);
+    if (!s) return { kind: 'fail', note: T('session fermée avant la fin de la note de passation', 'session closed before the handoff note was done') };
+    if (noteBytes >= MIN_NOTE_BYTES && ieq(s.status, 'idle') && Number(s.statusSince) > j.stageAt) return { kind: 'launch' };
+    if (now - j.stageAt > WRITE_MS) return { kind: 'fail', note: T('note de passation pas écrite en 20 min', 'handoff note not written within 20 min') };
+    return { kind: 'wait' };
+  }
+  if (j.stage === 'starting') {
+    if (sessions.some((x) => x.sessionId === j.to)) return { kind: 'close', pid: j.fromPid };
+    if (now - j.stageAt > START_MS) return { kind: 'fail', note: T('la session neuve n’est pas apparue (voir son onglet) ; l’ancienne est restée ouverte', 'the fresh session did not show up (check its tab); the old one stayed open') };
+  }
+  return { kind: 'wait' };
+}
+
+export interface HandoffDeps {
+  sf(name: string): string;
+  /** Tape une ligne dans la session (Actions.send) : l'erreur, ou null. */
+  send(pid: number, text: string): Promise<string | null>;
+  /** Ouvre la session neuve (Actions.startFresh) : l'erreur, ou null. */
+  launch(cwd: string, prompt: string, sid: string): Promise<string | null>;
+  /** /exit, jamais forcé (Actions.close). */
+  close(pid: number): Promise<Record<string, unknown>>;
+  copyTags(from: string, to: string): void;
+  levels(): ContextLevels;
+  newId(): string;
+  /** Passation finie ou ratée : notification. */
+  notify?(j: Job): void;
+}
+
+export class Handoffs {
+  readonly deps: HandoffDeps;
+  jobs: Job[] = [];
+  auto = new Set<string>();
+  #file: string;
+  constructor(deps: HandoffDeps) {
+    this.deps = deps; this.#file = deps.sf('sessions-dashboard-handoffs.json');
+    const j = obj(readJson(this.#file));
+    if (j) {
+      this.auto = new Set((Array.isArray(j.auto) ? j.auto : []).filter((x): x is string => typeof x === 'string'));
+      // Une fermeture interrompue par un arrêt du serveur reprend à « starting » : elle se refait si l'ancienne est là.
+      this.jobs = (Array.isArray(j.jobs) ? j.jobs : []).map(obj).filter((x): x is Record<string, unknown> => !!x && typeof x.from === 'string' && typeof x.to === 'string')
+        .map((x) => ({ ...x, stage: x.stage === 'closing' ? 'starting' : x.stage }) as unknown as Job);
+    }
+  }
+  #save(): void {
+    const now = nowMs();
+    this.jobs = this.jobs.filter((j) => active(j) || now - j.stageAt < KEEP_MS);
+    try { setContentAtomic(this.#file, JSON.stringify({ auto: [...this.auto], jobs: this.jobs })); } catch { /* état seulement */ }
+  }
+  #set(j: Job, stage: Stage, note: string | null = j.note): void {
+    j.stage = stage; j.stageAt = nowMs(); j.note = note; this.#save();
+    if (stage === 'done' || stage === 'failed') try { this.deps.notify?.(j); } catch { /* idem */ }
+  }
+
+  setAuto(id: string, on: boolean): void { if (on) this.auto.add(id); else this.auto.delete(id); this.#save(); }
+
+  /** Lance une passation : la consigne part tout de suite (invite vide exigée par l'envoi), la suite avance dans tick(). */
+  async start(s: Session | undefined, auto = false): Promise<string | null> {
+    const why = cannotStart(s, this.jobs); if (why) return why;
+    const sess = s!, at = nowMs();
+    const dir = this.deps.sf('handoffs'); try { mkdirSync(dir, { recursive: true }); } catch { /* l'écriture le dira */ }
+    const file = join(dir, `${sess.sessionId}-${at}.md`);
+    const tokens = Number(sess.tokens) || null;
+    const err = await this.deps.send(Number(sess.pid), handoffPrompt(file, tokens));
+    const j: Job = { from: sess.sessionId, to: this.deps.newId(), fromPid: Number(sess.pid), title: sess.title, cwd: psString(sess.cwd), file, tokens, auto, stage: 'writing', at, stageAt: at, note: null };
+    if (err) { if (auto) { this.jobs.push(j); this.#set(j, 'failed', err); } return err; }   // ratée en auto : notée, jamais retentée seule
+    this.jobs.push(j); this.#save();
+    return null;
+  }
+
+  #closing = false;
+  /** Un pas par passation en cours ; au plus une passation automatique lancée par passage. */
+  async tick(sessions: Session[], now = nowMs()): Promise<void> {
+    for (const j of this.jobs.filter(active)) {
+      const step = nextStep(j, sessions, j.stage === 'writing' ? fileSize(j.file) : -1, now);
+      if (step.kind === 'fail') this.#set(j, 'failed', step.note);
+      else if (step.kind === 'launch') {
+        try { this.deps.copyTags(j.from, j.to); } catch { /* tags seulement */ }
+        const err = await this.deps.launch(j.cwd, resumePrompt(j.file, j.from), j.to);
+        if (err) this.#set(j, 'failed', err); else this.#set(j, 'starting');
+      } else if (step.kind === 'close' && !this.#closing) {
+        // /exit attend la sortie (jusqu'à 10 s) : hors de la boucle, qui sert aussi les requêtes.
+        this.#set(j, 'closing'); this.#closing = true;
+        if (this.auto.has(j.from)) { this.auto.delete(j.from); this.auto.add(j.to); }
+        void this.deps.close(step.pid)
+          .then((r) => this.#set(j, 'done', r.error ? T(`ancienne session laissée ouverte : ${psString(r.error)}`, `old session left open: ${psString(r.error)}`) : null))
+          .catch((e: Error) => this.#set(j, 'done', e.message))
+          .finally(() => { this.#closing = false; });
+      }
+    }
+    const due = autoDue(sessions, this.auto, this.jobs, this.deps.levels(), now);
+    if (due) await this.start(due, true);
+  }
+
+  /** Ce que la page reçoit : les cases cochées, les passations des 7 derniers jours (sans le chemin de la note). */
+  view(): { auto: string[]; jobs: Omit<Job, 'file' | 'cwd'>[] } {
+    return { auto: [...this.auto], jobs: this.jobs.map(({ file: _f, cwd: _c, ...rest }) => rest) };
+  }
+}

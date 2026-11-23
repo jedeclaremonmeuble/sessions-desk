@@ -63,6 +63,12 @@
       }
     ]
   },
+  "ui": {
+    "context": {
+      "warn": 150000,
+      "alert": 300000
+    }
+  },
   "claudeArgs": "",
   "peers": [],
   "newSession": {

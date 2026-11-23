@@ -473,6 +473,23 @@
           "description": "Relative cost of each model; replaces the default table.",
           "maxItems": 30
         },
+        "context": {
+          "description": "Session context thresholds (tokens); warn < alert. Red offers a handoff to a fresh session.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "warn": {
+              "type": "integer",
+              "minimum": 10000,
+              "maximum": 2000000
+            },
+            "alert": {
+              "type": "integer",
+              "minimum": 10000,
+              "maximum": 2000000
+            }
+          }
+        },
         "quota": {
           "description": "Weekly quota thresholds (%); warn < alert.",
           "type": "object",

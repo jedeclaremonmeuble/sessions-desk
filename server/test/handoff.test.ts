@@ -1,0 +1,147 @@
+// Passation de contexte (src/handoff.ts) : seuils, quand une session peut passer la main, la passation automatique,
+// et le déroulé complet — note écrite, session neuve ouverte, ancienne fermée — avec un faux tableau de bord.
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, Handoffs, handoffPrompt, nextStep, parseContextLevels, resumePrompt, type Job } from '../src/handoff.ts';
+import type { Session } from '../src/state.ts';
+
+const NOW = 1_800_000_000_000;
+const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
+const sess = (o: Record<string, unknown> = {}): Session => ({
+  pid: 101, sessionId: A, title: 'Chantier A', status: 'idle', headless: false, gitDir: '', git: null, prInfo: null,
+  statusSince: NOW - 60_000, reply: null, name: null, cwd: 'C:\\code\\depot', tokens: 320_000, scheduled: [], ...o,
+}) as Session;
+const job = (o: Partial<Job> = {}): Job => ({ from: A, to: B, fromPid: 101, title: 'Chantier A', cwd: 'C:\\code\\depot', file: 'x.md', tokens: 320_000,
+  auto: false, stage: 'writing', at: NOW - 60_000, stageAt: NOW - 60_000, note: null, ...o });
+
+describe('seuils du contexte', () => {
+  test('absents ou faux : 150k / 300k ; warn doit rester sous alert', () => {
+    for (const v of [undefined, null, 3, {}, { warn: 5, alert: 300_000 }, { warn: 400_000, alert: 300_000 }, { warn: 1.5e5 + 0.5, alert: 3e5 }]) expect(parseContextLevels(v)).toEqual(DEFAULT_CONTEXT);
+    expect(parseContextLevels({ warn: 80_000, alert: 160_000 })).toEqual({ warn: 80_000, alert: 160_000 });
+  });
+  test('niveau : ok, warn, alert (seuils inclus)', () => {
+    expect(contextLevel(null, DEFAULT_CONTEXT)).toBe('ok');
+    expect(contextLevel(149_999, DEFAULT_CONTEXT)).toBe('ok');
+    expect(contextLevel(150_000, DEFAULT_CONTEXT)).toBe('warn');
+    expect(contextLevel(300_000, DEFAULT_CONTEXT)).toBe('alert');
+  });
+  test('consigne et premier message : une ligne, le chemin de la note en entier', () => {
+    const p = handoffPrompt('C:\\state\\handoffs\\a.md', 336_406);
+    expect(p).not.toMatch(/[\r\n]/); expect(p).toContain('C:\\state\\handoffs\\a.md'); expect(p).toContain('336k');
+    expect(p.length).toBeLessThan(4000);
+    const r = resumePrompt('C:\\state\\handoffs\\a.md', A);
+    expect(r).toContain('C:\\state\\handoffs\\a.md'); expect(r).toContain(`claude --resume ${A}`);
+  });
+});
+
+describe('cannotStart', () => {
+  test('session inactive, dossier connu : possible', () => expect(cannotStart(sess(), [])).toBeNull());
+  test('refus : introuvable, sans terminal, au travail, déjà en cours, tâche programmée', () => {
+    expect(cannotStart(undefined, [])).toBe('session introuvable');
+    expect(cannotStart(sess({ headless: true }), [])).toMatch(/sans terminal/);
+    expect(cannotStart(sess({ status: 'busy' }), [])).toMatch(/pas inactive/);
+    expect(cannotStart(sess(), [job()])).toBe('passation déjà en cours');
+    expect(cannotStart(sess({ scheduled: [{ durable: false }] }), [])).toMatch(/tâche programmée/);
+  });
+  test('une passation finie ou ratée n’empêche pas d’en relancer une à la main', () => {
+    expect(cannotStart(sess(), [job({ stage: 'failed' })])).toBeNull();
+  });
+});
+
+describe('autoDue', () => {
+  const auto = new Set([A]);
+  test('case cochée, au repos depuis 30 s, au rouge, juge sans question : due', () => {
+    expect(autoDue([sess({ askVerdict: { v: false } })], auto, [], DEFAULT_CONTEXT, NOW)?.sessionId).toBe(A);
+    expect(autoDue([sess()], auto, [], DEFAULT_CONTEXT, NOW)?.sessionId).toBe(A);   // pas de juge sur ce poste
+  });
+  test('jamais : case non cochée, sous le seuil, repos trop court, question en attente ou verdict pas rendu', () => {
+    expect(autoDue([sess()], new Set(), [], DEFAULT_CONTEXT, NOW)).toBeNull();
+    expect(autoDue([sess({ tokens: 200_000 })], auto, [], DEFAULT_CONTEXT, NOW)).toBeNull();
+    expect(autoDue([sess({ statusSince: NOW - 10_000 })], auto, [], DEFAULT_CONTEXT, NOW)).toBeNull();
+    expect(autoDue([sess({ askVerdict: { v: true } })], auto, [], DEFAULT_CONTEXT, NOW)).toBeNull();
+    expect(autoDue([sess({ askVerdict: null })], auto, [], DEFAULT_CONTEXT, NOW)).toBeNull();
+  });
+  test('jamais deux fois : une passation ratée n’est pas retentée seule', () => {
+    expect(autoDue([sess()], auto, [job({ stage: 'failed', auto: true })], DEFAULT_CONTEXT, NOW)).toBeNull();
+  });
+});
+
+describe('nextStep', () => {
+  test('note écrite et session revenue au repos APRÈS l’envoi : ouvrir la session neuve', () => {
+    expect(nextStep(job(), [sess({ statusSince: NOW - 1000 })], 800, NOW)).toEqual({ kind: 'launch' });
+  });
+  test('note trop courte, ou session pas encore repassée au repos : attendre', () => {
+    expect(nextStep(job(), [sess({ statusSince: NOW - 1000 })], 50, NOW).kind).toBe('wait');
+    expect(nextStep(job(), [sess({ statusSince: NOW - 90_000 })], 800, NOW).kind).toBe('wait');
+    expect(nextStep(job(), [sess({ status: 'busy', statusSince: NOW - 1000 })], 800, NOW).kind).toBe('wait');
+  });
+  test('session fermée en route, ou 20 min sans note : ratée', () => {
+    expect(nextStep(job(), [], -1, NOW).kind).toBe('fail');
+    expect(nextStep(job({ stageAt: NOW - 21 * 60_000 }), [sess()], -1, NOW).kind).toBe('fail');
+  });
+  test('session neuve apparue : fermer l’ancienne ; absente après 2 min : ratée', () => {
+    expect(nextStep(job({ stage: 'starting' }), [sess(), sess({ sessionId: B, pid: 202 })], -1, NOW)).toEqual({ kind: 'close', pid: 101 });
+    expect(nextStep(job({ stage: 'starting', stageAt: NOW - 3 * 60_000 }), [sess()], -1, NOW).kind).toBe('fail');
+  });
+});
+
+describe('Handoffs : déroulé complet', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sd-handoff-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const make = (sub: string, sendErr: string | null = null) => {
+    const calls: [string, ...unknown[]][] = [];
+    const h = new Handoffs({
+      sf: (n) => join(dir, sub, n),
+      send: async (pid, text) => { calls.push(['send', pid, text]); return sendErr; },
+      launch: async (cwd, prompt, sid) => { calls.push(['launch', cwd, prompt, sid]); return null; },
+      close: async (pid) => { calls.push(['close', pid]); return { error: null }; },
+      copyTags: (from, to) => { calls.push(['tags', from, to]); },
+      levels: () => DEFAULT_CONTEXT, newId: () => B, notify: (j) => { calls.push(['notify', j.stage]); },
+    });
+    return { h, calls };
+  };
+  const settle = () => new Promise((ok) => setTimeout(ok, 0));
+
+  test('consigne envoyée, note écrite, session neuve, ancienne fermée ; la case « auto » suit la neuve', async () => {
+    const { h, calls } = make('a');
+    h.setAuto(A, true);
+    expect(await h.start(sess())).toBeNull();
+    const j = h.jobs[0]!;
+    expect(calls[0]![0]).toBe('send'); expect(String(calls[0]![2])).toContain(j.file);
+    expect(j.file.startsWith(join(dir, 'a', 'handoffs'))).toBe(true);
+    await h.tick([sess({ status: 'busy', statusSince: Date.now() })]);
+    expect(j.stage).toBe('writing');
+    writeFileSync(j.file, '# Passation\n' + 'x'.repeat(300));
+    await h.tick([sess({ statusSince: Date.now() + 1 })]);
+    expect(j.stage).toBe('starting');
+    expect(calls.filter((c) => c[0] === 'launch')).toEqual([['launch', 'C:\\code\\depot', resumePrompt(j.file, A), B]]);
+    expect(calls.some((c) => c[0] === 'tags' && c[1] === A && c[2] === B)).toBe(true);
+    await h.tick([sess({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
+    await settle();
+    expect(calls.filter((c) => c[0] === 'close')).toEqual([['close', 101]]);
+    expect(j.stage).toBe('done');
+    expect(h.view().auto).toEqual([B]);
+    expect(JSON.stringify(h.view())).not.toContain(j.file);   // la page ne reçoit pas le chemin
+    // Relue d'un serveur redémarré : même état.
+    expect(make('a').h.jobs.map((x) => x.stage)).toEqual(['done']);
+  });
+
+  test('passation automatique au rouge ; ratée à l’envoi : notée, notifiée, jamais retentée seule', async () => {
+    const { h, calls } = make('b', 'console de la session inaccessible');
+    h.setAuto(A, true);
+    const idle = sess({ statusSince: Date.now() - 60_000 });
+    await h.tick([idle]);
+    expect(h.jobs.map((j) => [j.stage, j.auto, j.note])).toEqual([['failed', true, 'console de la session inaccessible']]);
+    expect(calls.filter((c) => c[0] === 'notify')).toEqual([['notify', 'failed']]);
+    await h.tick([idle]);
+    expect(calls.filter((c) => c[0] === 'send')).toHaveLength(1);
+  });
+
+  test('bouton refusé (session au travail) : rien d’envoyé, rien de noté', async () => {
+    const { h, calls } = make('c');
+    expect(await h.start(sess({ status: 'busy' }))).toMatch(/pas inactive/);
+    expect(calls).toEqual([]); expect(h.jobs).toEqual([]);
+  });
+});

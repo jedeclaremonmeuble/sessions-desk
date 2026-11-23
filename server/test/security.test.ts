@@ -115,3 +115,32 @@ describe('dossier dont le chemin contient « ; »', () => {
     expect(calls).toEqual([['wt', { args: `-w 0 nt -d "${sain}" pwsh -NoExit -Command "claude  --resume ${ID}"` }]]);
   });
 });
+
+describe('passation : session neuve dans le dossier d’une session ouverte', () => {
+  const SID = 'bbbbbbbb-0000-4000-8000-000000000002';
+  const semi = join(dir, 'pass;ation'); const sain = join(dir, 'passation');
+  mkdirSync(semi); mkdirSync(sain); mkdirSync(join(dir, 'state2'));
+  const make = (): { a: Actions; calls: [string, any][] } => {
+    const calls: [string, any][] = [];
+    const d = { cfg: { claudeArgs: '' }, sf: (n: string) => join(dir, 'state2', n), driver: { call: async (op: string, args: unknown) => { calls.push([op, args]); return 0; } } };
+    return { a: new Actions(d as never), calls };
+  };
+  test('dossier avec « ; », dossier absent, identifiant invalide : refusé, aucun onglet', async () => {
+    const { a, calls } = make();
+    expect(await a.startFresh(semi, 'reprends', SID)).toBe(SEMICOLON_REFUSED);
+    expect(await a.startFresh(join(dir, 'absent'), 'reprends', SID)).toBe('dossier de lancement introuvable');
+    expect(await a.startFresh(sain, 'reprends', 'pas-un-guid; calc')).toBe('identifiant de session invalide');
+    expect(calls).toEqual([]);
+  });
+  test('dossier sain : un onglet, identifiant fixé d’avance, premier message lu d’un fichier', async () => {
+    const { a, calls } = make();
+    expect(await a.startFresh(sain, 'Lis la note et reprends', SID)).toBeNull();
+    expect(calls).toHaveLength(1);
+    const [op, args] = calls[0]!; expect(op).toBe('wt');
+    const m = /^-w 0 nt -d "(.*)" pwsh -NoExit -EncodedCommand (\S+)$/.exec(args.args)!;
+    expect(m[1]).toBe(sain);
+    const script = Buffer.from(m[2]!, 'base64').toString('utf16le');
+    expect(script.endsWith(`; claude  --session-id ${SID} $p`)).toBe(true);
+    expect(script).toContain('ReadAllText');
+  });
+});
