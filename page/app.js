@@ -1453,6 +1453,32 @@ function mosaicSuggestBox(it, sug) {
   box.append(lab, el('span', 'stext', sug.text), go, ed);
   return box;
 }
+// Tuile de REPLI pour un élément dont la tuile n'a pas pu être construite : elle dit qu'il attend, reste cliquable, et
+// l'erreur va dans la console (une fois par élément et par message). mosaicBrokenInfo est PURE (testée par
+// server/test/mosaic-page.test.ts) et ne doit jamais lever, quoi qu'on lui passe.
+function mosaicBrokenInfo(t, err) {
+  const o = t && typeof t === 'object' ? t : {}, it = o.it && typeof o.it === 'object' ? o.it : {}, row = o.row && typeof o.row === 'object' ? o.row : {};
+  const title = [it.title, it.name, row.label, it.sessionId, o.key].find(v => typeof v === 'string' && v.trim()) || '?';
+  const kind = ['session', 'run', 'chat'].includes(o.kind) ? o.kind : 'session';
+  const state = ['waiting', 'ask', 'done'].includes(o.state) ? o.state : 'ask';
+  let why = ''; try { why = String(err && err.message ? err.message : err).slice(0, 200); } catch { why = '?'; }
+  return { key: typeof o.key === 'string' ? o.key : '', kind, state, title: title.slice(0, 200), why };
+}
+const mosaicBad = new Map();   // clé → { why, node } : tuiles de repli, gardées tant que la même erreur dure
+function mosaicBroken(t, err) {
+  const b = mosaicBrokenInfo(t, err), had = mosaicBad.get(b.key);
+  const when = n => { try { n.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since)); } catch { /* date illisible : sans durée */ } return n; };
+  if (had && had.why === b.why) return when(had.node);
+  console.error('[sessions] mosaïque : tuile non construite —', b.key, b.kind, err);
+  const node = el('div', 'mtile broken ' + b.state + ' k-' + b.kind), head = el('div', 'mth'), title = el('div', 'mtt'), sub = el('div', 'mts');
+  title.append(el('span', 'dot'), ' ' + b.title); sub.append(T('attend ton attention · ', 'waiting for you · '), el('span', 'mwhen'));
+  head.append(title, sub);
+  node.append(head, el('div', 'mnote', T('Cette tuile n’a pas pu être affichée (erreur notée dans la console du navigateur) — clic pour ouvrir.', 'This tile could not be displayed (error logged in the browser console) — click to open.')));
+  node.title = b.why;
+  node.onclick = () => { if (b.key) mosaicSend(b.kind === 'chat' ? { view:'chats' } : { sel: b.key }); };
+  mosaicBad.set(b.key, { why: b.why, node });
+  return when(node);
+}
 function renderMosaic(force) {
   const main = $('main');
   void mosaicChats(); void mosaicScreens();
@@ -1472,6 +1498,9 @@ function renderMosaic(force) {
   const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
   const act = document.activeElement, typing = act && act.classList && act.classList.contains('mrtext') ? { key: act.dataset.key, a: act.selectionStart, b: act.selectionEnd } : null;
   for (const t of tiles) {
+   // UNE TUILE QUI ÉCHOUE NE FIGE PAS LES AUTRES : sans cette garde, une erreur sur une seule tuile arrêtait le rendu
+   // entier, et la mosaïque restait sur son dernier état — les sessions arrivées ensuite n'y apparaissaient plus.
+   try {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
     const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
@@ -1480,9 +1509,11 @@ function renderMosaic(force) {
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
     c.node.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since));
     c.node.classList.toggle('open', t.kind !== 'chat' && openKeys.has(t.key));
-    next.push(c.node);
+    next.push(c.node); mosaicBad.delete(t.key);
+   } catch (e) { mosaicNodes.delete(t.key); next.push(mosaicBroken(t, e)); }   // refaite au tour suivant : l'erreur peut tenir à un état passager
   }
   for (const k of [...mosaicNodes.keys()]) if (!tiles.some(t => t.key === k)) mosaicNodes.delete(k);
+  for (const k of [...mosaicBad.keys()]) if (!tiles.some(t => t.key === k)) mosaicBad.delete(k);
   for (const k of [...mosaicFull.keys()]) if (!tiles.some(t => t.key === k)) mosaicFull.delete(k);
   if (!next.length) next.push(el('div', 'mempty', T('Rien ne t’attend.', 'Nothing is waiting for you.')));
   placeTiles(box, next);

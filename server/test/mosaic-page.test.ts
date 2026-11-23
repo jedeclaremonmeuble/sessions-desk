@@ -321,3 +321,26 @@ describe('mosaicCut, mosaicWhole', () => {
     expect(mosaicWhole(null, shown)).toBeNull();
   });
 });
+
+// ── Tuile de repli : ce qu'on sait dire d'un élément dont la tuile n'a pas pu être construite.
+const mosaicBrokenInfo = extract('mosaicBrokenInfo', 't, err');
+describe('mosaicBrokenInfo : une tuile qui échoue garde un nom, une couleur et sa raison', () => {
+  test('session : son titre, son état, le message de l’erreur', () => {
+    expect(mosaicBrokenInfo({ kind: 'session', key: 'abc', state: 'done', it: { title: 'Ma session', sessionId: 'abc' } }, new TypeError('x is undefined')))
+      .toEqual({ key: 'abc', kind: 'session', state: 'done', title: 'Ma session', why: 'x is undefined' });
+  });
+  test('sans titre : le nom, puis le libellé de la conversation, puis l’identifiant, puis la clé', () => {
+    expect(mosaicBrokenInfo({ kind: 'session', key: 'k', state: 'ask', it: { name: 'nommée' } }, 'e').title).toBe('nommée');
+    expect(mosaicBrokenInfo({ kind: 'chat', key: 'chat:c', state: 'ask', row: { label: 'Alex Example' } }, 'e').title).toBe('Alex Example');
+    expect(mosaicBrokenInfo({ kind: 'run', key: 'run:1', state: 'ask', it: { title: '  ', sessionId: 'sid' } }, 'e').title).toBe('sid');
+    expect(mosaicBrokenInfo({ kind: 'run', key: 'run:1', state: 'ask' }, 'e').title).toBe('run:1');
+  });
+  test('ne lève jamais : élément absent ou mal formé, erreur absente, sorte ou état inconnus', () => {
+    expect(mosaicBrokenInfo(null, null)).toEqual({ key: '', kind: 'session', state: 'ask', title: '?', why: 'null' });
+    expect(mosaicBrokenInfo({ kind: 'autre', key: 7, state: 'busy', it: 'pas un objet', row: 3 }, undefined)).toEqual({ key: '', kind: 'session', state: 'ask', title: '?', why: 'undefined' });
+    expect(mosaicBrokenInfo({ key: 'k' }, { get message(): string { throw new Error('piégé'); } }).why).toBe('?');
+  });
+  test('un message d’erreur très long est coupé', () => {
+    expect(mosaicBrokenInfo({ key: 'k' }, new Error('a'.repeat(500))).why.length).toBe(200);
+  });
+});
