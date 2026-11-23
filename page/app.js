@@ -37,6 +37,7 @@ function langSwitch() {
 function applyStaticText() {
   const set = (id, attr, fr, en) => { const e = document.getElementById(id); if (e) { if (attr) e.setAttribute(attr, T(fr, en)); else e.textContent = T(fr, en); } };
   document.title = T('Sessions Claude Code', 'Claude Code sessions');
+  document.querySelector('meta[name=description]')?.setAttribute('content', T("Tableau de bord des sessions Claude Code de ce poste : où elles en sont, ce qui t'attend, et la main sur chacune.", "Dashboard of this machine's Claude Code sessions: where each one stands, what is waiting for you, and control over all of them."));
   document.querySelector('.sidehead h1').textContent = T('Sessions Claude Code', 'Claude Code sessions');
   set('resizer', 'title', 'Glisser pour redimensionner · double-clic : largeur par défaut', 'Drag to resize · double-click: default width');
   set('q', 'placeholder', 'Rechercher…  ( / )', 'Search…  ( / )');
@@ -87,6 +88,9 @@ function applyDisplay() {
   if (display.sub === 1) r.style.removeProperty('--subk'); else r.style.setProperty('--subk', String(display.sub));
   if (display.theme === 'auto') delete r.dataset.theme; else r.dataset.theme = display.theme;
   if (display.density === 'normal') delete r.dataset.density; else r.dataset.density = display.density;
+  // Barre du navigateur (mobile, appli installée) : couleur de la colonne du thème choisi ; « auto » rend celles d'index.html.
+  const side = display.theme === 'auto' ? '' : getComputedStyle(r).getPropertyValue('--side').trim();
+  for (const m of document.querySelectorAll('meta[name=theme-color]')) { m.dataset.auto ??= m.content; m.content = side || m.dataset.auto; }
 }
 applyDisplay();
 // Pixels d'écran (clientX, getBoundingClientRect) → pixels CSS : sous zoom, un « 100px » posé par la page en couvre 125 à 1,25.

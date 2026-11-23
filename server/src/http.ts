@@ -49,9 +49,15 @@ const PAGE: Record<string, [string, string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/app.css': ['app.css', 'text/css; charset=utf-8'],
+  // Icône d'onglet, icônes d'écran d'accueil (iPhone, Android) et manifeste : de quoi installer la page comme une appli.
+  '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  '/icon-192.png': ['icon-192.png', 'image/png'],
+  '/icon-512.png': ['icon-512.png', 'image/png'],
+  '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
 };
 const JSON_TYPE = 'application/json; charset=utf-8';
-const REMOTE_OK = new Set(['/', '/app.js', '/app.css', '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/transcript', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
+const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/transcript', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
 const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
@@ -373,7 +379,7 @@ export class Server {
     if (CONFIG_ROUTES.has(path)) { await this.#config(req, res, path, method, origin, remote); return; }
     if (method === 'GET' && (origin === undefined || origin === this.cfg.origin)) {
       switch (path) {
-        case '/': case '/app.js': case '/app.css': {
+        case '/': case '/app.js': case '/app.css': case '/favicon.svg': case '/icon-192.png': case '/icon-512.png': case '/apple-touch-icon.png': case '/manifest.webmanifest': {
           const f = PAGE[path]!;
           let b: Buffer;
           try { b = readFileSync(join(this.cfg.pageDir, f[0])); } catch (e) { reply(res, 500, 'text/plain; charset=utf-8', `${f[0]} illisible : ${(e as Error).message}`); return; }

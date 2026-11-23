@@ -204,6 +204,16 @@ describe.each(KINDS)('serveur %s', (kind) => {
       expect(r.headers['cache-control']).toBe('no-store');
       expect((await call(s, '/app.css')).body).toContain('--bg');
     });
+    test('icônes et manifeste : servis avec leur type, et cités par index.html', async () => {
+      const html = (await call(s, '/')).body;
+      for (const [p, type] of [['/favicon.svg', 'image/svg+xml'], ['/icon-192.png', 'image/png'], ['/icon-512.png', 'image/png'],
+        ['/apple-touch-icon.png', 'image/png'], ['/manifest.webmanifest', 'application/manifest+json; charset=utf-8']]) {
+        const r = await call(s, p!); expect(r.code, p).toBe(200); expect(r.headers['content-type'], p).toBe(type);
+        if (p !== '/icon-512.png') expect(html, p).toContain(`href="${p}"`);   // 512 : cité par le manifeste seulement
+      }
+      const man = JSON.parse((await call(s, '/manifest.webmanifest')).body) as { icons: { src: string }[] };
+      for (const i of man.icons) expect((await call(s, i.src)).code, i.src).toBe(200);
+    });
     test('fichier hors page ⇒ 404 (403 s\'il remonte au-dessus de la racine), route inconnue ⇒ 404', async () => {
       expect((await call(s, '/sessions-dashboard.ps1')).code).toBe(404);
       expect((await call(s, '/app.js/../../sessions-dashboard.ps1')).code).toBe(403);   // http.sys : au-dessus de la racine

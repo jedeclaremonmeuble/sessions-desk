@@ -18,7 +18,9 @@ the publication rules.
 - **Driver** — a resident .NET 10 process started by the server. Everything that needs the Win32 console API or
   Windows Terminal lives there, and nothing else.
 - **Page** — `page/index.html`, `app.js`, `app.css`. Plain JavaScript, no framework, no build step, no module system:
-  one script whose functions are globals.
+  one script whose functions are globals. Beside them, the icons (`favicon.svg`, `icon-192.png`, `icon-512.png`,
+  `apple-touch-icon.png`, drawn from the SVG) and `manifest.webmanifest`; every page file is listed in `PAGE`
+  (`server/src/http.ts`), which also makes it readable through the relay.
 
 ## Server modules (`server/src/`)
 
