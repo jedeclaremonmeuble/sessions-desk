@@ -38,17 +38,22 @@ describe('vue du lanceur : cache et ordre', () => {
     expect(await before).toBe('pr-awaiting-approval');
     expect(await seen()).toBe('delivering');
   });
-  test('livraison déposée (fichier d’ordre du lanceur) : « livraison demandée » dès l’ordre, l’étape du lanceur une fois le fichier repris', async () => {
+  test('ordres déposés (fichiers d’ordre du lanceur) : lus dès l’ordre, l’étape du lanceur une fois les fichiers repris', async () => {
     stage('pr-awaiting-approval');
     const order = join(root, 'go', 'merge-111111.json');
     mkdirSync(join(root, 'go'), { recursive: true });
     writeFileSync(order, JSON.stringify({ id: 111111, action: 'merge', at: '2026-01-01T11:00:00Z' }), 'utf8');
-    writeFileSync(join(root, 'go', 'review-111111.json'), '{}', 'utf8');   // un autre ordre : pas une livraison
+    writeFileSync(join(root, 'go', 'review-111111.json'), '{}', 'utf8');   // relecture aussi déposée : la livraison l'emporte
+    writeFileSync(join(root, 'go', 'abandon-111111.json'), '{}', 'utf8');  // ordre non lu
     launcher.invalidate();
     const w = ((await launcher.view(24)).waiting as { stage: unknown; since: unknown; dropped?: unknown }[])[0];
-    expect(w).toMatchObject({ stage: 'delivering', since: Date.UTC(2026, 0, 1, 11), dropped: true });
-    // La passe du lanceur reprend le fichier (refusé ici : l'étape n'a pas bougé) — c'est de nouveau la sienne.
+    expect(w).toMatchObject({ stage: 'delivering', since: Date.UTC(2026, 0, 1, 11), dropped: 'merge' });
+    // La livraison reprise, la relecture reste déposée (date du fichier, faute de champ `at`).
     rmSync(order); launcher.invalidate();
+    expect(((await launcher.view(24)).waiting as { stage: unknown; dropped?: unknown }[])[0]).toMatchObject({ stage: 'pr-review', dropped: 'review' });
+    rmSync(join(root, 'go', 'review-111111.json'));
+    // La passe du lanceur reprend les fichiers (refusés ici : l'étape n'a pas bougé) — c'est de nouveau la sienne.
+    launcher.invalidate();
     expect(await seen()).toBe('pr-awaiting-approval');
     rmSync(join(root, 'go'), { recursive: true });
   });

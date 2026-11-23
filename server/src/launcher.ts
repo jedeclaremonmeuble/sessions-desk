@@ -10,7 +10,7 @@ import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, read
 import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
-import { publishesWait, requestView, withDroppedDeliveries, type DroppedDelivery } from './launcher-view.ts';
+import { DROPPED_ACTIONS, publishesWait, requestView, withDroppedOrders, type DroppedAction, type DroppedOrder } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
 
 type Obj = Record<string, unknown>;
@@ -283,7 +283,7 @@ export class Launcher {
     this.#runRe = new RegExp('\\\\' + base + '(\\\\runs\\\\HD-\\d+\\\\\\d{8}-\\d{6}[^\\\\"\\s]*)', 'i');
     this.#busyRe = new RegExp(base + '\\\\runs', 'i');
   }
-  /** Après un ordre : la vue suivante relit l'état du lanceur (l'ordre qu'il vient de déposer, cf. #droppedDeliveries)
+  /** Après un ordre : la vue suivante relit l'état du lanceur (l'ordre qu'il vient de déposer, cf. #droppedOrders)
    *  au lieu du cache de 15 s. Une vue en cours de lecture (elle attend la liste des process) a lu l'état d'AVANT
    *  l'ordre : elle répond, mais ne remplit plus le cache — sinon la page gardait « PR à valider » et « Livrer la PR »
    *  jusqu'à 15 s après une livraison demandée. */
@@ -309,17 +309,18 @@ export class Launcher {
   }
   #heartbeat(): number { try { const t = Date.parse((readText(join(this.root, 'heartbeat.stamp')) ?? '').trim()); return Number.isFinite(t) ? t : 0; } catch { return 0; } }
 
-  /** Livraisons demandées et pas encore prises : les fichiers `go/merge-<demande>.json` que la commande `merge` dépose
-   *  et que la passe suivante du lanceur efface. Moment de l'ordre : son champ `at`, à défaut la date du fichier. */
-  #droppedDeliveries(): DroppedDelivery[] {
-    const dir = join(this.root, 'go'), out: DroppedDelivery[] = [];
+  /** Ordres déposés et pas encore pris : les fichiers `go/<action>-<demande>.json` que les commandes du lanceur
+   *  déposent et que sa passe suivante efface. Moment de l'ordre : son champ `at`, à défaut la date du fichier. */
+  #droppedOrders(): DroppedOrder[] {
+    const dir = join(this.root, 'go'), out: DroppedOrder[] = [];
     let names: string[]; try { names = readdirSync(dir); } catch { return out; }
     for (const n of names) {
-      const m = n.match(/^merge-([1-9]\d{0,8})\.json$/i); if (!m) continue;
+      const m = n.match(/^([a-z-]+)-([1-9]\d{0,8})\.json$/i);
+      if (!m || !(DROPPED_ACTIONS as readonly string[]).includes(m[1]!.toLowerCase())) continue;
       const full = join(dir, n), o = readJson(full) as Obj | undefined;
       let at = launchMs(o?.at);
       if (!at) { try { at = statSync(full).mtimeMs; } catch { continue; } }   // repris entre-temps
-      out.push({ hd: m[1]!, at });
+      out.push({ hd: m[2]!, action: m[1]!.toLowerCase() as DroppedAction, at });
     }
     return out;
   }
@@ -425,7 +426,7 @@ export class Launcher {
       }
     }
     waiting.sort((a, b) => (b.since as number) - (a.since as number));
-    const shown = withDroppedDeliveries(waiting, this.#droppedDeliveries());
+    const shown = withDroppedOrders(waiting, this.#droppedOrders());
     // La VUE de chaque run (launcher-view.ts) : l'étape qui fait foi, l'état du run, les gestes, le « à toi », la
     // couleur de la ligne et le bandeau de livraison — la page les affiche sans les recalculer. L'attente est celle
     // de la DEMANDE, quel que soit le run affiché ; `latest` : son dernier run (les runs sont triés du plus récent au

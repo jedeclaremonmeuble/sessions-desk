@@ -1761,7 +1761,7 @@ function renderChats() {
 // ── Lanceur (🤖) : supervision des claude -p du diagnostic automatique — santé, runs en cours, tickets qui attendent,
 // runs récents par phase avec leurs fichiers (texte brut / captures) et la conversation à rouvrir. Rafraîchi toutes les 10 s. ──
 let launchMode = false, launchData = null, launchHours = 48, launchTimer = null, launchView = null, launchViewText = null, launchFilter = '';
-const STAGE_FR = { 'pr-awaiting-approval':T('PR en attente de validation', 'PR awaiting approval'), 'delivering':T('livraison en cours', 'delivery in progress'), 'deploying':T('en déploiement', 'deploying'), 'dev-failed':T('dev en échec', 'dev failed'), 'diagnosis-held':T('diagnostic posé', 'diagnosis posted'),
+const STAGE_FR = { 'pr-awaiting-approval':T('PR en attente de validation', 'PR awaiting approval'), 'pr-review':T('le lanceur travaille la PR', 'launcher working on the PR'), 'delivering':T('livraison en cours', 'delivery in progress'), 'deploying':T('en déploiement', 'deploying'), 'dev-failed':T('dev en échec', 'dev failed'), 'diagnosis-held':T('diagnostic posé', 'diagnosis posted'),
   'in-production':T('en production', 'in production'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped'), 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR fermée', 'PR closed') };
 const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge' };
 function openLauncher() { if (launcherOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
@@ -2488,7 +2488,7 @@ function renderRunDetail(it, force) {
   // le bloc « Piloter » doit suivre quand même — sinon « Livrer la PR » reste offert alors que la livraison tourne.
   // Jamais sous les doigts : ni ordre en cours, ni saisie ; un formulaire ouvert ne cède qu'à la livraison.
   { const vw = viewOf(it), stg = vw.stage, ob = $('orders');
-    const sig = stg + '|' + vw.run + '|' + vw.held + '|' + vw.orders.join(',') + '|' + (stg === 'delivering' ? Math.floor(Date.now() / 60000) : '');
+    const sig = stg + '|' + vw.run + '|' + vw.held + '|' + vw.orders.join(',') + '|' + !!(it.wait && it.wait.dropped) + '|' + (stg === 'delivering' ? Math.floor(Date.now() / 60000) : '');
     if (ob && orderUi.key === it.key && orderUi.sig !== sig && !orderUi.busy && !ob.contains(document.activeElement) && (!orderUi.open || stg === 'delivering')) {
       const first = orderUi.sig === undefined; orderUi.sig = sig;
       if (!first) { if (stg === 'delivering') orderUi.open = null; renderOrders(it); }
@@ -2963,6 +2963,10 @@ function renderOrders(it) {
     const note = el('div', 'banner delivering', deliveringNote(stage, since, mr ? mr.at : null, Date.now()));
     if (mr && mr.dir !== r.dir) { const b = el('button', 'quick', T('Voir le run de livraison', 'See the delivery run')); b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (mr.dir === head) runPick.delete(it.key); else runPick.set(it.key, mr.dir); runFile = null; renderDetail(true); }; note.append(' ', b); }
     box.append(note);
+  } else if (wait && wait.dropped) {
+    // Ordre déposé (relecture, recette, reprise), pas encore pris : le serveur ne propose plus ses gestes — on dit pourquoi.
+    box.append(el('div', 'banner delivering', '⏳ ' + (wait.detail || T('ordre déposé, pas encore pris par le lanceur', 'order filed, not yet taken by the launcher'))
+      + (since ? T(' (à ' + hhmm(since) + ')', ' (at ' + hhmm(since) + ')') : '') + T(' — il le prend à sa prochaine passe.', ' — it takes it on its next pass.')));
   }
   // Run en cours : rien à piloter. Pas encore soldé par le lanceur (l'étape publiée est celle d'AVANT lui) : aucun geste
   // — la vue n'en porte pas, le serveur bornant ce cas à une heure pour qu'un run planté ne confisque pas les ordres —,

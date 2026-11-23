@@ -1,7 +1,7 @@
 // La vue d'une demande du lanceur (launcher-view.ts) : UNE étape et UN état de run, dont découlent les gestes proposés
 // et le « à toi », la couleur de la ligne, le bandeau de livraison et « abandonner ». Ces cas étaient ceux de la page.
 import { describe, expect, test } from 'vitest';
-import { STAGES, UNSETTLED_HOLD_MS, publishesWait, requestView, runState, withDroppedDeliveries, type ViewInput, type ViewWait } from '../src/launcher-view.ts';
+import { STAGES, UNSETTLED_HOLD_MS, publishesWait, requestView, runState, withDroppedOrders, type DroppedAction, type ViewInput, type ViewWait } from '../src/launcher-view.ts';
 
 const NOW = Date.UTC(2026, 10, 22, 17, 0, 0), MIN = 60000, AT = NOW - 10 * MIN;
 const PR = ['merge', 'review', 'recette-skip', 'rework'];
@@ -245,31 +245,54 @@ describe('cohérence, sur toutes les combinaisons étape × phase × état du ru
   });
 });
 
-describe('livraison déposée, pas encore prise par le lanceur (withDroppedDeliveries)', () => {
+describe('ordre déposé, pas encore pris par le lanceur (withDroppedOrders)', () => {
   const pr = { hd: '111111', title: 'titre', stage: 'pr-awaiting-approval', waitingOn: 'actor', detail: 'PR prête', prNumber: 42, prUrl: 'u', since: AT, refusalKind: 'commits', prHead: 'h' };
-  test('PR à valider : se lit « livraison demandée » depuis l’ordre, la PR gardée, le refus d’avant oublié', () => {
-    const [w] = withDroppedDeliveries([pr], [{ hd: '111111', at: NOW - MIN }]);
-    expect(w).toMatchObject({ hd: '111111', title: 'titre', stage: 'delivering', waitingOn: 'runner', prNumber: 42, since: NOW - MIN, refusalKind: null, dropped: true });
-    // Ce que la page en tire : plus de geste de livraison, bandeau de livraison.
+  const one = (w: Record<string, unknown>, action: DroppedAction, at = NOW - MIN) => withDroppedOrders([w], [{ hd: '111111', action, at }])[0]!;
+  test('livraison depuis une PR à valider : « livraison demandée » depuis l’ordre, la PR gardée, le refus d’avant oublié', () => {
+    const w = one(pr, 'merge');
+    expect(w).toMatchObject({ hd: '111111', title: 'titre', stage: 'delivering', waitingOn: 'runner', prNumber: 42, since: NOW - MIN, refusalKind: null, dropped: 'merge' });
     const v = view({ phase: 'relecture', stage: 'pr-awaiting-approval', wait: w as ViewWait });
     expect(v.orders).toEqual([]);
     expect(v.band?.kind).toBe('delivering');
     expect(v.todo).toBeNull();
   });
-  test('étape déjà de la famille livraison : celle du lanceur reste', () => {
-    for (const stage of ['delivering', 'deploying', 'in-production']) {
-      const w = { ...pr, stage };
-      expect(withDroppedDeliveries([w], [{ hd: '111111', at: NOW }])[0]).toBe(w);
+  test('relecture, recette, recette sautée, reprise : la main au lanceur sur la PR, plus aucun geste ni « à toi »', () => {
+    for (const action of ['review', 'recette', 'recette-skip', 'rework'] as const) {
+      const w = one(pr, action);
+      expect(w).toMatchObject({ stage: 'pr-review', waitingOn: 'runner', since: NOW - MIN, dropped: action, prNumber: 42 });
+      const v = view({ phase: 'relecture', stage: 'pr-awaiting-approval', wait: w as ViewWait });
+      expect(v.orders).toEqual([]);
+      expect(v.todo).toBeNull();
+      expect(v.band?.kind).toBe('pr-open');
+      // Le verdict d'un run de diagnostic reste offert : il ne dépend pas du lanceur.
+      expect(view({ phase: 'diagnostic', stage: 'pr-awaiting-approval', wait: w as ViewWait }).orders).toEqual(['verdict']);
     }
   });
-  test('demande sans attente publiée : une attente ajoutée, la liste retriée du plus récent au plus ancien', () => {
+  test('relecture et consorts seulement depuis une PR qui attend l’utilisateur : sinon l’étape du lanceur reste', () => {
+    for (const stage of ['pr-review', 'dev-running', 'delivering', 'diagnosis-held']) {
+      const w = { ...pr, stage };
+      expect(one(w, 'review')).toBe(w);
+    }
+  });
+  test('livraison : une étape déjà de la famille livraison reste telle quelle', () => {
+    for (const stage of ['delivering', 'deploying', 'in-production']) {
+      const w = { ...pr, stage };
+      expect(one(w, 'merge')).toBe(w);
+    }
+  });
+  test('deux ordres déposés pour une demande : la livraison l’emporte', () => {
+    const out = withDroppedOrders([pr], [{ hd: '111111', action: 'review', at: NOW - 2 * MIN }, { hd: '111111', action: 'merge', at: NOW - MIN }]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ stage: 'delivering', dropped: 'merge' });
+  });
+  test('demande sans attente publiée : une livraison ajoute son attente, la liste retriée du plus récent au plus ancien', () => {
     const other = { ...pr, hd: '222222', since: NOW - 5 * MIN };
-    const out = withDroppedDeliveries([other], [{ hd: '333333', at: NOW - MIN }]);
+    const out = withDroppedOrders([other], [{ hd: '333333', action: 'merge', at: NOW - MIN }]);
     expect(out.map((w) => [w.hd, w.stage])).toEqual([['333333', 'delivering'], ['222222', 'pr-awaiting-approval']]);
   });
   test('aucun ordre déposé : la liste telle quelle ; l’ordre d’une autre demande ne touche pas celle-ci', () => {
     const list = [pr];
-    expect(withDroppedDeliveries(list, [])).toBe(list);
-    expect(withDroppedDeliveries(list, [{ hd: '999999', at: NOW }]).find((w) => w.hd === '111111')).toBe(pr);
+    expect(withDroppedOrders(list, [])).toBe(list);
+    expect(withDroppedOrders(list, [{ hd: '999999', action: 'merge', at: NOW }]).find((w) => w.hd === '111111')).toBe(pr);
   });
 });
