@@ -644,3 +644,11 @@ details.hdx > summary { cursor:pointer; font-weight:600; }
 .handoff .hl.alert { border-color:var(--waiting); color:var(--ink); display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
 .handoff .hl.run { border-color:var(--shell); color:var(--ink); } .handoff .hl.bad { border-color:var(--waiting); color:var(--waiting); }
 .handoff .hauto { color:var(--mute); white-space:nowrap; cursor:pointer; }
+/* Boîte de confirmation de la page (ask() dans app.js), à la place de confirm() du navigateur. */
+.askdlg { width:min(520px, calc(92vw / var(--zoom, 1))); max-height:calc(86vh / var(--zoom, 1)); padding:18px 20px 16px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); box-shadow:0 12px 40px rgba(0,0,0,.25); }
+.askdlg[open] { display:flex; flex-direction:column; gap:10px; }
+.askdlg::backdrop { background:rgba(0,0,0,.35); }
+.askq { font-weight:600; font-size:15px; white-space:pre-line; overflow-wrap:anywhere; }
+.askbody { color:var(--mute); white-space:pre-line; overflow-wrap:anywhere; overflow:auto; min-height:0; }
+.askbtns { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
+.askbtns button.primary.danger { background:var(--waiting); border-color:var(--waiting); color:#fff; }
