@@ -1,4 +1,5 @@
-// Page : fonction PURE de la vue « Mosaïque » (mosaicTiles), extraite de app.js et exécutée seule.
+// Page : fonctions PURES de la vue « Mosaïque » (mosaicTiles) et de la liaison entre fenêtres (mosaicPick, winOpenKeys),
+// extraites de app.js et exécutées seules.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -11,6 +12,8 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
   return new Function(`${m[0]}; return ${name};`)() as (...a: unknown[]) => any;
 }
 const mosaicTiles = extract('mosaicTiles', 'items, chats, now');
+const mosaicPick = extract('mosaicPick', 'offers');
+const winOpenKeys = extract('winOpenKeys', 'entries, now');
 const routeParse = extract('routeParse', 'search');
 const routeUrl = extract('routeUrl', 'r');
 
@@ -74,5 +77,38 @@ describe('adresse de la mosaïque', () => {
   test('?view=mosaic : aller-retour sans perte', () => {
     expect(routeUrl({ view: 'mosaic', q: '' })).toBe('?view=mosaic');
     expect(routeParse('?view=mosaic')).toEqual({ view: 'mosaic' });
+  });
+});
+
+describe('mosaicPick : quelle fenêtre ouvre le détail demandé par la mosaïque', () => {
+  test('aucune page habituelle n’a répondu : personne (la mosaïque ouvre elle-même)', () => {
+    expect(mosaicPick([])).toBeNull();
+    expect(mosaicPick(null)).toBeNull();
+  });
+  test('une seule : elle', () => {
+    expect(mosaicPick([{ win: 'a', focusAt: 0 }])).toBe('a');
+  });
+  test('plusieurs : celle qui a eu le focus en dernier, quel que soit l’ordre des réponses', () => {
+    expect(mosaicPick([{ win: 'a', focusAt: 100 }, { win: 'b', focusAt: 300 }, { win: 'c', focusAt: 200 }])).toBe('b');
+    expect(mosaicPick([{ win: 'b', focusAt: 300 }, { win: 'a', focusAt: 100 }])).toBe('b');
+  });
+  test('à égalité (jamais eu le focus) : la plus petite clé, pas la première arrivée', () => {
+    expect(mosaicPick([{ win: 'z', focusAt: 0 }, { win: 'k', focusAt: 0 }])).toBe('k');
+    expect(mosaicPick([{ win: 'k', focusAt: 0 }, { win: 'z', focusAt: 0 }])).toBe('k');
+  });
+  test('une offre sans fenêtre est ignorée', () => {
+    expect(mosaicPick([{ focusAt: 900 }, null, { win: 'a', focusAt: 1 }])).toBe('a');
+  });
+});
+
+describe('winOpenKeys : ce que les autres fenêtres montrent en ce moment', () => {
+  test('annonces récentes : leurs clés ; une annonce de plus de 7 s ne compte plus', () => {
+    const k = winOpenKeys([{ key: 'a', at: 10_000 }, { key: 'b', at: 4_000 }, { key: 'c', at: 2_999 }], 10_000);
+    expect([...k].sort()).toEqual(['a', 'b']);
+  });
+  test('deux fenêtres sur la même session : une seule clé ; rien d’annoncé : vide', () => {
+    expect([...winOpenKeys([{ key: 'a', at: 1 }, { key: 'a', at: 2 }], 3)]).toEqual(['a']);
+    expect(winOpenKeys([], 1).size).toBe(0);
+    expect(winOpenKeys(null, 1).size).toBe(0);
   });
 });

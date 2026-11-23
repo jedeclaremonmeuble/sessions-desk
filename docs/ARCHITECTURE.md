@@ -222,6 +222,10 @@ restarts, reload after a hot page swap) · copy on select.
 The page polls `/api/state` every 2 s; the state carries the server's boot id and a fingerprint of the page files,
 so the page reloads itself after a restart or a hot page swap by `Deploy.ps1`.
 
+Windows of the same origin talk over a `BroadcastChannel` (`sd.windows`), never through the server: the mosaic
+asks which usual page takes a tile it was clicked on (`ask` / `offer` / `go`), and each usual page says which
+session it shows (`sel`). A window that gets no answer within 150 ms acts alone.
+
 The terminal screen of the open session (`/api/screen`) is read on the same 2 s tick, every 500 ms while a dialog or
 menu is open in the detail, and right after a key is sent, at short intervals until the screen changes
 (`settleScreen`). Keys clicked while a send is in flight are queued and sent as one call if they only move the cursor
