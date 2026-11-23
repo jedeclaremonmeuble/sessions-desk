@@ -3325,7 +3325,10 @@ function renderOrders(it) {
     box.append(adoptForm(it, hd, pr));
   } else if (open === 'merge' || open === 'retry') {
     const f = el('div', 'orderform confirm');
-    if (open === 'retry') f.append(el('div', 'meta', T('La livraison précédente a échoué pour une raison technique, sans rapport avec la PR : ', 'The previous delivery failed for a technical reason, unrelated to the PR: ') + ((it.wait && it.wait.detail) || '') ));
+    // Refus de nature inconnue : rien ne dit que la PR est hors de cause — la relance peut échouer à l'identique.
+    if (open === 'retry') f.append(el('div', 'meta', (it.wait && it.wait.refusalKind === 'technical'
+      ? T('La livraison précédente a échoué pour une raison technique, sans rapport avec la PR : ', 'The previous delivery failed for a technical reason, unrelated to the PR: ')
+      : T('La livraison précédente a été refusée, sans que le lanceur dise si la PR est en cause — si elle l’est, la relance échouera pareil : ', 'The previous delivery was refused, and the launcher does not say whether the PR is at fault — if it is, the retry will fail the same way: ')) + ((it.wait && it.wait.detail) || '') ));
     f.append(el('div', null, T('🚀 Livrer ' + (pr ? 'la PR #' + pr : 'la PR du lanceur') + ' de HD-' + hd + ' : rebase sur master, contrôles rejoués (20 à 40 min), puis squash-merge — elle part en PRODUCTION.', '🚀 Ship ' + (pr ? 'PR #' + pr : 'the launcher PR') + ' of HD-' + hd + ': rebase on master, checks replayed (20 to 40 min), then squash-merge — it goes to PRODUCTION.')));
     const link = prLink(it); if (link) { const m = el('div', 'meta'); m.append(T('Relire avant : ', 'Review first: '), link); f.append(m); }
     const ok = el('button', 'primary', T('Confirmer la livraison', 'Confirm the delivery')); ok.disabled = orderUi.busy; ok.onclick = () => sendOrder(it, { order: 'merge', confirm: true });

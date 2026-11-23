@@ -63,8 +63,11 @@ describe('livraison refusée : « Livrer la PR » cède à la suite qui a un sen
   test('conflit : reprendre en session, puis relire la PR rebasée et la livrer', () => {
     expect(refused('conflict')).toEqual(['session', 'review', 'recette-skip', 'rework', 'resolved']);
   });
-  test('doublon, autre refus : reprendre en session seulement', () => {
-    for (const k of ['duplicate', 'autre']) expect(refused(k)).toEqual(['session', 'review', 'recette-skip', 'rework']);
+  test('doublon : reprendre en session seulement', () => {
+    expect(refused('duplicate')).toEqual(['session', 'review', 'recette-skip', 'rework']);
+  });
+  test('refus de nature inconnue : reprendre en session d’abord, relancer reste offert', () => {
+    expect(refused('autre')).toEqual(['session', 'review', 'recette-skip', 'rework', 'retry']);
   });
   test('le refus vaut pour la demande : un run plus ancien de la frise ne repropose pas « Livrer »', () => {
     expect(refused('conflict', 'dev')).not.toContain('merge');
@@ -239,7 +242,7 @@ describe('cohérence, sur toutes les combinaisons étape × phase × état du ru
   test('pastille et gestes ne se contredisent jamais', () => {
     let n = 0;
     for (const stage of [null, ...STAGES, 'etape-nouvelle']) for (const phase of PHASES) for (const waitingOn of [null, 'actor', 'runner'])
-      for (const refusalKind of [null, 'head-changed', 'technical', 'conflict', 'duplicate']) for (const prNumber of [null, 42])
+      for (const refusalKind of [null, 'head-changed', 'technical', 'conflict', 'duplicate', 'autre']) for (const prNumber of [null, 42])
         for (const [running, outcome] of [[true, 'running'], [false, 'running'], [false, 'pr-open']] as const) {
           const wait = stage ? { stage, waitingOn, refusalKind, prNumber, since: AT - MIN } : null;
           const v = view({ stage, wait, phase, running, outcome });
@@ -264,7 +267,7 @@ describe('cohérence, sur toutes les combinaisons étape × phase × état du ru
           expect(v.band?.look === 'prod', ctx).toBe(stage === 'in-production');
           expect(v.band === null, ctx).toBe(stage === null);
         }
-    expect(n).toBe((STAGES.length + 2) * PHASES.length * 3 * 5 * 2 * 3);
+    expect(n).toBe((STAGES.length + 2) * PHASES.length * 3 * 6 * 2 * 3);
   });
 });
 
