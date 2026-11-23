@@ -1066,7 +1066,7 @@ function mosaicTiles(items, chats, now) {
 }
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
-function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); }
+function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
 function closeMosaic() { mosaicMode = false; setPane(false); renderDetail(true); }
 // Quitter le détail d'une session : retour à la mosaïque si c'est une tuile qui l'avait ouvert, sinon à la vue d'ensemble.
 function leaveDetail() { if (mosaicBack) openMosaic(); else select(null); }
@@ -1115,9 +1115,71 @@ function mosaicTile(t) {
   head.append(title, sub); if (bs.firstChild) head.append(bs);
   node.onclick = e => {
     if (e.target.closest('a, button') || String(getSelection())) return;   // un lien, un bouton, une sélection en cours : pas une ouverture
-    if (t.kind === 'chat') openChats(); else { select(t.key, true); mosaicBack = true; }
+    mosaicSend(t.kind === 'chat' ? { view:'chats' } : { sel: t.key });
   };
   return node;
+}
+// ── Deux fenêtres qui se parlent (BroadcastChannel : même origine, donc même serveur ; rien ne passe par le serveur).
+// La mosaïque sur un écran, la page habituelle sur l'autre : un clic sur une tuile ouvre le détail DANS LA PAGE
+// HABITUELLE. La mosaïque demande (« ask »), chaque page habituelle visible s'offre (« offer ») avec l'heure de son
+// dernier focus, la mosaïque choisit et confie (« go ») ; sans offre sous 150 ms, elle ouvre elle-même. Chaque page
+// habituelle annonce aussi ce qu'elle montre (« sel ») : la mosaïque repère la tuile déjà ouverte de l'autre côté.
+// mosaicPick et winOpenKeys sont PURES (testées par server/test/mosaic-page.test.ts).
+// Offres reçues → la fenêtre qui prend : celle qui a eu le focus en dernier (à égalité, la plus petite clé) ; null sans offre.
+function mosaicPick(offers) {
+  let best = null;
+  for (const o of offers || []) if (o && o.win && (!best || (o.focusAt || 0) > (best.focusAt || 0) || ((o.focusAt || 0) === (best.focusAt || 0) && o.win < best.win))) best = o;
+  return best ? best.win : null;
+}
+// Annonces des autres fenêtres → les clés qu'elles montrent EN CE MOMENT (une annonce de plus de 7 s ne compte plus :
+// fenêtre fermée sans prévenir, ou onglet caché dont la boucle est suspendue).
+function winOpenKeys(entries, now) {
+  const out = new Set();
+  for (const e of entries || []) if (e && e.key && now - e.at < 7000) out.add(e.key);
+  return out;
+}
+const MOSAIC_WIN = 'sd-mosaic';
+const WIN_ID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const winChan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sd.windows') : null;
+const winOpen = new Map();   // autre fenêtre → { key, at } : ce qu'elle montre
+let winFocusAt = document.hasFocus() ? Date.now() : 0, winAsk = null, winSeq = 0, winSaid = null;
+addEventListener('focus', () => { winFocusAt = Date.now(); });
+function winAnnounce() {
+  if (!winChan) return;
+  const key = mosaicMode ? null : selected || null;
+  if (key === null && winSaid === null) return;   // rien à redire ; une sélection, elle, se redit à chaque tour (elle expire en face)
+  winSaid = key; winChan.postMessage({ t:'sel', win: WIN_ID, key });
+}
+function mosaicNote(text) { const n = $('main').querySelector('.mnotice'); if (!n) return; n.textContent = text; setTimeout(() => { if (n.textContent === text) n.textContent = ''; }, 4000); }
+// Ouvrir ce que montre une tuile : dans la page habituelle d'une autre fenêtre s'il y en a une, sinon ici.
+function mosaicSend(target) {
+  const here = () => { if (target.view === 'chats') openChats(); else { select(target.sel, true); mosaicBack = true; } };
+  if (!winChan) { here(); return; }
+  const id = WIN_ID + ':' + (++winSeq); winAsk = { id, offers: [] };
+  winChan.postMessage({ t:'ask', id });
+  setTimeout(() => {
+    const a = winAsk; if (!a || a.id !== id) return;   // un autre clic a pris la suite
+    winAsk = null;
+    const win = mosaicPick(a.offers);
+    if (!win) { here(); return; }
+    winChan.postMessage({ t:'go', id, win, target });
+    mosaicNote(T('Ouvert dans l’autre fenêtre.', 'Opened in the other window.'));
+  }, 150);
+}
+if (winChan) winChan.onmessage = e => {
+  const m = e.data; if (!m || typeof m !== 'object') return;
+  if (m.t === 'ask') { if (!mosaicMode && document.visibilityState === 'visible') winChan.postMessage({ t:'offer', id: m.id, win: WIN_ID, focusAt: winFocusAt }); }
+  else if (m.t === 'offer') { if (winAsk && winAsk.id === m.id) winAsk.offers.push({ win: String(m.win), focusAt: Number(m.focusAt) || 0 }); }
+  else if (m.t === 'go') { if (m.win === WIN_ID && !mosaicMode && m.target) { if (m.target.view === 'chats') openChats(); else if (typeof m.target.sel === 'string') select(m.target.sel, true); } }
+  else if (m.t === 'sel') { if (m.key) winOpen.set(String(m.win), { key: String(m.key), at: Date.now() }); else winOpen.delete(String(m.win)); if (mosaicMode && data) renderMosaic(); }
+  else if (m.t === 'hello') { winSaid = null; winAnnounce(); }
+};
+addEventListener('pagehide', () => { if (winChan) winChan.postMessage({ t:'sel', win: WIN_ID, key: null }); });
+// La mosaïque dans sa propre fenêtre (à poser sur un autre écran) ; celle-ci revient à la page habituelle.
+function mosaicPopup() {
+  const w = window.open(location.pathname + '?view=mosaic', MOSAIC_WIN, 'popup,width=1280,height=900');
+  if (!w) { say(T('fenêtre bloquée par le navigateur', 'window blocked by the browser')); mosaicNote(T('Fenêtre bloquée par le navigateur.', 'Window blocked by the browser.')); return; }
+  if (mosaicMode) closeMosaic();
 }
 function renderMosaic(force) {
   const main = $('main');
@@ -1126,19 +1188,22 @@ function renderMosaic(force) {
   const tiles = mosaicTiles(allItems(), chats, data.now), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
   if (force || detailKey !== '__mosaic__') {
     detailKey = '__mosaic__'; mosaicNodes.clear(); main.replaceChildren();
-    main.append(el('div', 'dtitle', T('Mosaïque — ce qui t’attend', 'Mosaic — what is waiting for you')), el('div', 'meta mmeta'), el('div', 'mgrid'));
+    const h = el('div', 'dtitle', T('Mosaïque — ce qui t’attend', 'Mosaic — what is waiting for you'));
+    if (window.name !== MOSAIC_WIN) { const b = el('button', 'mpop', T('↗ Dans une fenêtre', '↗ In a window')); b.title = T('Ouvrir la mosaïque dans sa propre fenêtre, à poser sur un autre écran ; cette fenêtre revient à la page habituelle  ( Maj+clic sur ⊞ )', 'Open the mosaic in its own window, to put on another screen; this window goes back to the usual page  ( Shift+click on ⊞ )'); b.onclick = mosaicPopup; h.append(' ', b); }
+    main.append(h, el('div', 'meta mmeta'), el('div', 'mnotice'), el('div', 'mgrid'));
   }
   const n = k => tiles.filter(t => t.kind === k).length;
   const parts = [plural(n('session'), 'session', 'sessions')];
   if (!launcherOff()) parts.push(T(plural(n('run'), 'demande', 'demandes') + ' du lanceur', plural(n('run'), 'launcher request', 'launcher requests')));
   if (!chatsOff()) parts.push(plural(n('chat'), 'conversation', 'conversations'));
   main.querySelector('.mmeta').textContent = parts.join(' · ') + T(' · ' + busy + ' au travail', ' · ' + busy + ' working') + T('. Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu » ou ouverture.', '. Click a tile: open it. Nothing is marked read without "Seen" or opening.');
-  const box = main.querySelector('.mgrid'), next = [];
+  const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
   for (const t of tiles) {
     const sig = [t.kind, t.state, t.pill, t.text, t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? runSub(t.it) + (t.it.cards || []).length : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
     c.node.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since));
+    c.node.classList.toggle('open', t.kind !== 'chat' && openKeys.has(t.key));
     next.push(c.node);
   }
   for (const k of [...mosaicNodes.keys()]) if (!tiles.some(t => t.key === k)) mosaicNodes.delete(k);
@@ -4095,7 +4160,7 @@ function renderDetail(force) {
   keepDraft();   // avant tout re-rendu : la zone de réponse peut être recréée (ou quittée)
   syncRoute();
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode);
-  document.body.classList.toggle('mosaic', mosaicMode);
+  document.body.classList.toggle('mosaic', mosaicMode); winAnnounce();
   $('launchbtn').classList.toggle('on', launchMode); $('chatsbtn').classList.toggle('on', chatsMode);
   document.body.classList.toggle('finding', findMode);
   const mt = mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
@@ -5095,7 +5160,7 @@ $('cfgbtn').hidden = REMOTE; $('cfgbtn').onclick = () => { void openCfg(); };
 $('cfgcheck').onclick = () => { void cfgSend('check'); }; $('cfgsave').onclick = () => { void cfgSend('save'); }; $('cfgclose').onclick = () => $('cfgdlg').close();
 $('bcbtn').onclick = () => bcMode ? closeBc() : openBc();
 $('boardbtn').onclick = () => boardMode ? closeBoard() : openBoard();
-$('mosbtn').onclick = () => mosaicMode ? closeMosaic() : openMosaic();
+$('mosbtn').onclick = e => e.shiftKey ? mosaicPopup() : mosaicMode ? closeMosaic() : openMosaic();
 $('launchbtn').onclick = () => launchMode ? closeLauncher() : openLauncher();
 $('chatsbtn').onclick = () => chatsMode ? closeChats() : openChats();
 $('favonly').onclick = () => { favOnly = !favOnly; localStorage.setItem('cc.favonly', favOnly ? '1' : '0'); renderList(); };

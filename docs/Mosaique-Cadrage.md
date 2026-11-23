@@ -3,7 +3,7 @@
 - **Sans ticket.** Origine : sur un poste à plusieurs écrans, la page n'occupe utilement qu'une fenêtre ; pour voir
   ce que demande chaque session qui attend, il faut les ouvrir une à une.
 - Date : 23/11/2026. **Le lot 1 est fait** (`page/app.js`, section « Mosaïque » ; `server/test/mosaic-page.test.ts`).
-  Les lots 2 et 3 ne sont pas codés.
+  **Le lot 2 aussi** (même section, « Deux fenêtres qui se parlent »). Le lot 3 n'est pas codé.
 - Voisins : `docs/ARCHITECTURE.md` (sections « The page », « The HTTP server », « The driver »), `page/app.js`
   (sections « Navigation », « Dialogues », « Conversations Teams », « Lanceur »), le cadrage de la machine à états, dans ce dossier
   (la vue d'une demande du lanceur, réutilisée ici).

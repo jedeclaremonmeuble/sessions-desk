@@ -20,7 +20,9 @@ read their screen and conversation, and lets you answer them — from one browse
 - **Mosaic** — everything that waits for you as tiles on a full window (`⊞`, key `g`, address `?view=mosaic`):
   sessions blocked on a question, waiting for a decision or done and unread, with the end of their last reply;
   launcher requests that are your turn and Teams conversations to reply to when those modules are on. Made for a
-  window on a second screen. Showing a tile marks nothing as read: "Seen" on the tile or opening the session does.
+  window on a second screen ("↗ In a window", or Shift+click on `⊞`): a click on a tile then opens the session
+  in the usual page of the other window, and the mosaic outlines the tile shown there. Showing a tile marks
+  nothing as read: "Seen" on the tile or opening the session does.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,
