@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check-config": "node scripts/check-config.ts",
-    "init-config": "node scripts/init-config.ts"
+    "init-config": "node scripts/init-config.ts",
+    "install-hook": "node scripts/install-hook.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

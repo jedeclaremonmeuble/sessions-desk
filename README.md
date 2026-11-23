@@ -93,12 +93,21 @@ is installed (an older one is not enough: the build would fail with `NETSDK1045`
 The server listens on the loopback interface only. Without `--port 8765` it starts on 8767 in read-only mode,
 which is handy for a first look: it lists and reads sessions but refuses every action.
 
-Optionally, let Claude Code tell the dashboard when a turn ends, so that "done" shows up immediately. Add this to
-`~/.claude/settings.json`:
+Optionally, let Claude Code tell the dashboard when a turn ends, so that "done" shows up immediately:
+
+```powershell
+npm run install-hook   # in server/: adds the hook to ~/.claude/settings.json
+```
+
+It adds this `Stop` hook and keeps every other setting and hook (the file is rewritten as indented JSON):
 
 ```json
 { "hooks": { "Stop": [ { "hooks": [ { "type": "http", "url": "http://localhost:8765/api/hook", "timeout": 2 } ] } ] } }
 ```
+
+Nothing is written when the hook is already there; otherwise the current file is kept as
+`settings.json.bak-install-hook-<date>`. An unreadable file is never touched. `--port` targets another port,
+`--settings` another file. The hook applies to Claude Code sessions started afterwards.
 
 ## How it works
 
