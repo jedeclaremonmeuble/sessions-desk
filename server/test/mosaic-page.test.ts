@@ -112,3 +112,81 @@ describe('winOpenKeys : ce que les autres fenêtres montrent en ce moment', () =
     expect(winOpenKeys(null, 1).size).toBe(0);
   });
 });
+
+// ── Dialogue dans la tuile : mosaicDialog s'appuie sur parseDialog (et ses constantes), extraites ensemble.
+const dm = /\nconst SEP = [^\n]*\nfunction parseDialog\(text\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!dm) throw new Error('parseDialog introuvable dans la page');
+const grabFn = (name: string, sig: string): string => {
+  const m = new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js);
+  if (!m) throw new Error(`${name} introuvable dans la page`);
+  return m[0];
+};
+const dlgFns = new Function(`${dm[0]}${grabFn('mosaicDialog', 'text')}${grabFn('mosaicSameDialog', 'shownSig, dlg')}${grabFn('mosaicOptionKeys', 'dlg, num')}; return { mosaicDialog, mosaicSameDialog, mosaicOptionKeys };`)() as { mosaicDialog: (...a: any[]) => any; mosaicSameDialog: (...a: any[]) => any; mosaicOptionKeys: (...a: any[]) => any };
+const { mosaicDialog, mosaicSameDialog, mosaicOptionKeys } = dlgFns;
+
+const PERMISSION = [
+  ' Bash command',
+  '   npm run build',
+  ' Do you want to proceed?',
+  ' ❯ 1. Yes',
+  '   2. Yes, and don’t ask again for npm run build',
+  '   3. No, and tell Claude what to do differently',
+  '',
+  ' Esc to cancel',
+].join('\n');
+const MULTI = [' Which checks?', ' ❯ 1. [ ] lint', '   2. [✔] tests', '   Submit', '', ' Enter to select · Esc to cancel'].join('\n');
+const FREE = [' Which name?', ' ❯ 1. alpha', '   2. beta', '   3. Type something.', '', ' Enter to select · Esc to cancel'].join('\n');
+
+describe('mosaicDialog : ce que la tuile montre d’un écran', () => {
+  test('demande de permission : la question, ses options, un dialogue simple', () => {
+    const d = mosaicDialog(PERMISSION);
+    expect(d.simple).toBe(true);
+    expect(d.q).toContain('Do you want to proceed?');
+    expect(d.opts.map((o: any) => [o.num, o.label, o.sel, o.free])).toEqual([
+      [1, 'Yes', true, false], [2, 'Yes, and don’t ask again for npm run build', false, false], [3, 'No, and tell Claude what to do differently', false, false],
+    ]);
+    expect(d.opts[0].expect).toBe('1. Yes');
+  });
+  test('choix multiple : pas simple (se répond dans le détail)', () => {
+    expect(mosaicDialog(MULTI).simple).toBe(false);
+  });
+  test('réponse libre : l’option est repérée (elle s’écrit dans le détail)', () => {
+    expect(mosaicDialog(FREE).opts.map((o: any) => o.free)).toEqual([false, false, true]);
+  });
+  test('écran sans options numérotées (menu, travail en cours), vide ou absent : rien', () => {
+    expect(mosaicDialog(' ↑/↓ to navigate · Enter to view · Esc to close')).toBeNull();
+    expect(mosaicDialog('')).toBeNull();
+    expect(mosaicDialog(null)).toBeNull();
+  });
+});
+
+describe('mosaicSameDialog : la garde avant d’envoyer une touche', () => {
+  const shown = mosaicDialog(PERMISSION).sig;
+  test('même écran relu : on envoie', () => {
+    expect(mosaicSameDialog(shown, mosaicDialog(PERMISSION))).toBe(true);
+  });
+  test('autre dialogue aux MÊMES premières options (une autre commande) : rien ne part', () => {
+    expect(mosaicSameDialog(shown, mosaicDialog(PERMISSION.replaceAll('npm run build', 'git push --force')))).toBe(false);
+  });
+  test('curseur déplacé, dialogue refermé, tuile sans dialogue lu : rien ne part', () => {
+    expect(mosaicSameDialog(shown, mosaicDialog(PERMISSION.replace(' ❯ 1. Yes', '   1. Yes').replace('   3. No', ' ❯ 3. No')))).toBe(false);
+    expect(mosaicSameDialog(shown, null)).toBe(false);
+    expect(mosaicSameDialog('', mosaicDialog(PERMISSION))).toBe(false);
+  });
+});
+
+describe('mosaicOptionKeys : les touches d’une option', () => {
+  test('dialogue ordinaire : le chiffre', () => {
+    expect(mosaicOptionKeys(mosaicDialog(PERMISSION), 2)).toEqual([{ t: '2' }]);
+  });
+  test('question avec aperçu (sourde aux chiffres) : les flèches depuis le curseur, puis Entrée', () => {
+    const d = { ...mosaicDialog(PERMISSION), preview: true, at: 1 };
+    expect(mosaicOptionKeys(d, 3)).toEqual([{ k: 'Down' }, { k: 'Enter' }]);
+    expect(mosaicOptionKeys(d, 1)).toEqual([{ k: 'Up' }, { k: 'Enter' }]);
+    expect(mosaicOptionKeys(d, 2)).toEqual([{ k: 'Enter' }]);
+  });
+  test('option absente du dialogue, ou pas de dialogue : aucune touche', () => {
+    expect(mosaicOptionKeys(mosaicDialog(PERMISSION), 7)).toBeNull();
+    expect(mosaicOptionKeys(null, 1)).toBeNull();
+  });
+});

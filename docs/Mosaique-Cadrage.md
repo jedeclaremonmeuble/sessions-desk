@@ -3,7 +3,8 @@
 - **Sans ticket.** Origine : sur un poste à plusieurs écrans, la page n'occupe utilement qu'une fenêtre ; pour voir
   ce que demande chaque session qui attend, il faut les ouvrir une à une.
 - Date : 23/11/2026. **Le lot 1 est fait** (`page/app.js`, section « Mosaïque » ; `server/test/mosaic-page.test.ts`).
-  **Le lot 2 aussi** (même section, « Deux fenêtres qui se parlent »). Le lot 3 n'est pas codé.
+  **Les lots 2 et 3 aussi** (même section, « Deux fenêtres qui se parlent » et « Répondre à un dialogue depuis la
+  tuile »).
 - Voisins : `docs/ARCHITECTURE.md` (sections « The page », « The HTTP server », « The driver »), `page/app.js`
   (sections « Navigation », « Dialogues », « Conversations Teams », « Lanceur »), le cadrage de la machine à états, dans ce dossier
   (la vue d'une demande du lanceur, réutilisée ici).
@@ -160,6 +161,22 @@ pull request ; fusionner, c'est livrer aux postes en mise à jour automatique.
 - **Recette** : deux sessions bloquées en même temps, réponse depuis la tuile pendant que le détail d'une autre
   session envoie des touches.
 
+### Ce que le lot 3 a mesuré et retenu (23/11/2026)
+
+- **Mesure**, sur un poste réel de 40 sessions ouvertes, toutes lisibles : une lecture d'écran (`/api/screen`,
+  soit `read` + `suggestion`) prend 8 ms en médiane, 11 ms au 90e centile, 41 ms au pire ; les 40 à la suite,
+  331 ms. Aucune session n'était bloquée sur une question au moment de la mesure : le nombre habituel de sessions
+  bloquées en même temps reste non mesuré, mais même 40 tiendraient dans le tour de 2 s.
+- **Donc rien au serveur** : la page lit elle-même l'écran des sessions bloquées, l'une après l'autre, à chaque
+  tour ; pas de lecture groupée.
+- **Dans la tuile** : les dialogues simples (une question, un choix) et Échap. Choix multiple, plusieurs
+  questions, réponse libre, menus sans options : la tuile le dit et renvoie au détail.
+- **Garde** (décision 12) : le clic relit l'écran ; dialogue différent (libellés, question, curseur) ⇒ rien ne
+  part, la tuile se met à jour. Le serveur revérifie ensuite le libellé de l'option, comme pour le détail.
+- **Écart avec le lot prévu** : pas de test d'intégration sur une console de test. La garde est dans la page,
+  qu'aucun test n'exécute dans un navigateur ; elle est couverte par des tests de fonctions pures et par une
+  vérification à la main sur le profil de démonstration.
+
 ## 5. Risques et ce qu'on ne fera pas
 
 - **Charge des lectures d'écran (lot 3).** Non mesurée. Bornée par construction (sessions `waiting` seulement,
@@ -178,8 +195,8 @@ pull request ; fusionner, c'est livrer aux postes en mise à jour automatique.
 
 ## 6. Questions ouvertes
 
-1. **Rythme de relecture des dialogues dans les tuiles (lot 3).** Répond : la mesure sur un poste réel. Change :
-   lecture depuis la page (rien au serveur) ou lecture groupée côté serveur.
+1. **Rythme de relecture des dialogues dans les tuiles (lot 3).** Répondu par la mesure : lecture depuis la page,
+   à chaque tour de 2 s, rien au serveur.
 2. **Raccourci clavier et pictogramme de la mosaïque.** Le lot 1 a pris `g` et ⊞. Répond : l'utilisateur, à la
    revue. Ne change rien d'autre.
 3. **Agir depuis une tuile du lanceur ou de Teams** (répondre à une carte, donner le feu vert, répondre à un

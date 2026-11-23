@@ -226,6 +226,10 @@ Windows of the same origin talk over a `BroadcastChannel` (`sd.windows`), never 
 asks which usual page takes a tile it was clicked on (`ask` / `offer` / `go`), and each usual page says which
 session it shows (`sel`). A window that gets no answer within 150 ms acts alone.
 
+The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
+to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
+dialog is still the one shown (`mosaicSameDialog`); the server then checks the option's text again (`expect`).
+
 The terminal screen of the open session (`/api/screen`) is read on the same 2 s tick, every 500 ms while a dialog or
 menu is open in the detail, and right after a key is sent, at short intervals until the screen changes
 (`settleScreen`). Keys clicked while a send is in flight are queued and sent as one call if they only move the cursor
