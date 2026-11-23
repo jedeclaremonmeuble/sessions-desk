@@ -12,8 +12,18 @@ function extract(name: string, sig: string): (...a: any[]) => any {
   return new Function(`${m[0]}; return ${name};`)() as (...a: any[]) => any;
 }
 const selectionToCopy = extract('selectionToCopy', 'text');
+const codeBlockToCopy = extract('codeBlockToCopy', 'text');
 const lineEdit = extract('lineEdit', 'op, v, s, e, kill');
 const lineKeyOp = extract('lineKeyOp', 'e');
+
+describe('codeBlockToCopy', () => {
+  test('bloc de commandes : texte tel quel, sans le retour à la ligne final ni les lignes vides de tête', () => {
+    expect(codeBlockToCopy('\n  cmd a --x "y"\r\ncmd b\n\n')).toBe('  cmd a --x "y"\ncmd b');
+  });
+  test('garde les espaces internes et l’indentation', () => {
+    expect(codeBlockToCopy('if (a) {\n    b();   // c\n}\n')).toBe('if (a) {\n    b();   // c\n}');
+  });
+});
 
 describe('selectionToCopy', () => {
   test('retire les espaces de bourrage de l’écran du terminal en fin de ligne', () => {
