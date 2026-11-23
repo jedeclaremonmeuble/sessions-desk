@@ -11,6 +11,8 @@ messages, comments — is readable by anyone.
 - **Nothing machine-specific in the code.** A path, an address, a team or a person's name comes from the machine's
   configuration (`~/.claude/sessions-desk/config.json`, `server/src/modules.ts`), never from a default value. An
   integration only one team has is an optional module, off by default.
+- **No release announcement.** This tool has no business users to notify: do not write or suggest an announcement
+  post (chat, email) after a fix or a feature. The merged pull request is the release note.
 - **Test data is fictional**: ticket numbers like `HD-111111`, addresses at `example.com`.
 - Source comments, test names and the interface are in French; the README and this file are in English.
 - Tests never touch a real session: they open their own test consoles. Never start a test server on the
