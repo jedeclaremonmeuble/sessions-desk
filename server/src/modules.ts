@@ -26,6 +26,8 @@
 //   }
 //
 // - ui.quota : { "warn": 75, "alert": 90 } — seuils (en %) du quota hebdomadaire : orange, puis rouge + alerte.
+// - ui.context : { "warn": 150000, "alert": 300000 } — seuils (en tokens) du contexte d'une session : orange, puis
+//   rouge + passation à une session neuve proposée, ou faite seule si la session l'a demandé (handoff.ts).
 // - delays : notification d'une session qui attend (s), d'une session terminée après un long tour (min), fenêtre
 //   des sessions fermées (jours). Les options --notify-after, --notify-done-after, --closed-days passent avant.
 // - autoLaunch : { "suggestions": ["^purge le worktree"], "afterSeconds": 20 } — propositions de prompt que le serveur
@@ -66,10 +68,13 @@ import { isAbsolute, join } from 'node:path';
 import { parseShortcuts, type Shortcut } from './commands.ts';
 import { describe, validate } from './schema.ts';
 import { parseAutoLaunch, type AutoLaunch } from './auto-launch.ts';
+import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './handoff.ts';
 
 export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string }
 /** Ce que la page affiche et qui dépend du poste : préfixe de chemin à ne pas répéter, adresses des PR et des tickets. */
 export interface UiConfig { pathPrefix: string; prUrl: string; ticketUrl: string; ticketLabel: string; language: '' | 'en' | 'fr'; models: ModelCost[]; quota: QuotaLevels;
+  /** Seuils du contexte d'une session, en tokens (handoff.ts) : orange, puis rouge + passation proposée. */
+  context: ContextLevels;
   /** Boutons qui envoient une commande « / » toute faite. null : ceux par défaut (commands.ts) ; [] : aucun. */
   shortcuts: Shortcut[] | null }
 /** Seuils du quota hebdomadaire (en %) : `warn` = orange, `alert` = rouge + alerte du lanceur. */
@@ -87,7 +92,7 @@ export const DEFAULT_MODELS: readonly ModelCost[] = Object.freeze([
   { match: 'fable', label: 'Fable', cost: 2, note: '8 $ / 40 $', offer: true },
   { match: 'mythos', label: 'Mythos', cost: 2, note: '8 $ / 40 $', offer: false },
 ]);
-export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', ticketUrl: '', ticketLabel: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, shortcuts: null };
+export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', ticketUrl: '', ticketLabel: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, context: { ...DEFAULT_CONTEXT }, shortcuts: null };
 /** Ordre « Lancer maintenant » d'un automate : `python <cli> <args…>`. `confirm` non vide ⇒ la page demande avant. */
 export interface AutomationOrder { id: string; label: string; args: string[]; confirm: string }
 export interface AutomationDef {
@@ -183,7 +188,7 @@ export function parseUi(raw: unknown, env: PathEnv): UiConfig {
   const label = typeof u.ticketLabel === 'string' ? u.ticketLabel.trim().slice(0, 30) : '';
   // language : langue de la page sur ce poste ('en' ou 'fr') ; vide = celle du navigateur. Un choix fait dans la page l'emporte.
   const language = u.language === 'en' || u.language === 'fr' ? u.language : '';
-  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), ticketUrl: httpUrl(u.ticketUrl), ticketLabel: label, language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), shortcuts: parseShortcuts(u.shortcuts) };
+  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), ticketUrl: httpUrl(u.ticketUrl), ticketLabel: label, language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts) };
 }
 
 /** `ui.models` : 30 entrées au plus ; une entrée sans `match` ou sans coût positif est ignorée. Liste absente,

@@ -634,3 +634,12 @@ details.hdx > summary { cursor:pointer; font-weight:600; }
 :root[data-density=roomy] .sidehead { padding:18px 16px 10px; } :root[data-density=roomy] main { --mp-t:30px; --mp-x:36px; }
 :root[data-density=roomy] .dlg { padding:16px 20px; } :root[data-density=roomy] .dlg .opts { gap:10px; } :root[data-density=roomy] .dlg button.opt { padding:10px 14px; }
 :root[data-density=roomy] .reply { padding:16px 20px; } :root[data-density=roomy] .prompt { padding:11px 14px; } :root[data-density=roomy] .convlist { gap:10px; padding:14px; }
+/* Contexte d'une session : jauge à seuils (ctxGauge), bandeau de passation (handoffBlock). */
+.ctx { font-variant-numeric:tabular-nums; white-space:nowrap; } .ctx.warn { color:var(--ask); } .ctx.alert { color:var(--waiting); font-weight:600; }
+.ctx .cbar { display:inline-block; width:46px; height:6px; margin:0 5px 1px 0; vertical-align:middle; border-radius:3px; background:var(--line); overflow:hidden; }
+.ctx .cbar i { display:block; height:100%; background:var(--busy); } .ctx.warn .cbar i { background:var(--ask); } .ctx.alert .cbar i { background:var(--waiting); }
+.handoff { display:flex; flex-direction:column; gap:4px; margin:8px 0 2px; }
+.handoff .hl { padding:6px 10px; border-radius:6px; border:1px solid var(--line); color:var(--mute); }
+.handoff .hl.alert { border-color:var(--waiting); color:var(--ink); display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+.handoff .hl.run { border-color:var(--shell); color:var(--ink); } .handoff .hl.bad { border-color:var(--waiting); color:var(--waiting); }
+.handoff .hauto { color:var(--mute); white-space:nowrap; cursor:pointer; }

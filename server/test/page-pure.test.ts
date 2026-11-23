@@ -607,3 +607,30 @@ describe('displayPrefs', () => {
     expect(disp.DISPLAY_DEFAULT).toEqual(DEF);
   });
 });
+
+// ───── Contexte d'une session et passations ─────
+const ctx = load(grabConst('CTX_DEFAULT') + grab('ctxLevel') + grab('handoffOf'), ['ctxLevel', 'handoffOf']);
+
+describe('ctxLevel', () => {
+  test('seuils absolus, inclus ; seuils absents ou incomplets : 150k / 300k', () => {
+    expect(ctx.ctxLevel!(null)).toBe('ok');
+    expect(ctx.ctxLevel!(149_999)).toBe('ok');
+    expect(ctx.ctxLevel!(150_000)).toBe('warn');
+    expect(ctx.ctxLevel!(336_406, { warn: 1 })).toBe('alert');
+    expect(ctx.ctxLevel!(90_000, { warn: 50_000, alert: 80_000 })).toBe('alert');
+  });
+});
+
+describe('handoffOf', () => {
+  const A = 'a', B = 'b', C = 'c';
+  const h = { auto: [B], jobs: [{ from: A, to: B, at: 1, stage: 'done' }, { from: B, to: C, at: 3, stage: 'failed' }, { from: B, to: 'd', at: 2, stage: 'done' }] };
+  test('la dernière passation partie d’elle, celle qui l’a ouverte, sa case « auto »', () => {
+    const v = ctx.handoffOf!(B, h);
+    expect(v.out.at).toBe(3); expect(v.in.from).toBe(A); expect(v.auto).toBe(true);
+    expect(ctx.handoffOf!(A, h)).toMatchObject({ in: null, auto: false });
+  });
+  test('rien à lire (serveur plus ancien, autre poste) : rien', () => {
+    expect(ctx.handoffOf!(A, null)).toEqual({ out: null, in: null, auto: false });
+    expect(ctx.handoffOf!(A, {})).toEqual({ out: null, in: null, auto: false });
+  });
+});

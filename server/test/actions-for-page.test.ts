@@ -18,7 +18,7 @@ const open = (status: string, more: object = {}) => ({ kind: 'open', key: 'k', s
 describe('actionsFor : session ouverte', () => {
   test('inactive : tout est jouable, l’onglet est le geste principal', () => {
     const l = actionsFor(open('idle'));
-    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'fork', 'close', 'relaunch']);
+    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'fork', 'close', 'relaunch', 'handoff', 'handoffAuto']);
     expect(main(l)).toEqual(['focus']);
     expect(l.every((a) => !a.disabled)).toBe(true);
   });
@@ -40,6 +40,14 @@ describe('actionsFor : session ouverte', () => {
     expect(get(ro, 'close')).toMatchObject({ disabled: true, why: 'lecture seule à distance' });
     expect(get(ro, 'copy').disabled).toBe(false);
     expect(main(ro)).toEqual([]);
+  });
+  test('passation : grisée au travail ; la case « auto » dit son état ; lecture seule : grisées', () => {
+    expect(get(actionsFor(open('busy')), 'handoff')).toMatchObject({ disabled: true, why: 'possible seulement quand la session est inactive' });
+    expect(get(actionsFor(open('idle')), 'handoff').disabled).toBe(false);
+    expect(get(actionsFor(open('idle')), 'handoffAuto').label).toBe('⟳ Passation auto : non');
+    expect(get(actionsFor(open('idle'), { handoffAuto: true }), 'handoffAuto')).toMatchObject({ label: '⟳ Passation auto : oui', on: true });
+    const ro = actionsFor(open('idle'), { remote: true, canWrite: false });
+    expect(get(ro, 'handoff').disabled).toBe(true); expect(get(ro, 'handoffAuto').disabled).toBe(true);
   });
   test('favori : libellé selon l’état', () => {
     expect(get(actionsFor(open('idle', { fav: true })), 'fav').label).toBe('★ Favori');

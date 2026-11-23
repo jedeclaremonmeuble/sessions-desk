@@ -30,6 +30,7 @@ import { upload } from './upload.ts';
 import { readImage } from './image.ts';
 import { addContent, exists, GUID, ieq, nowMs, psArray, psIntZero, psString, psTruthy, readJson, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
+import { Handoffs, type Job } from './handoff.ts';
 import { versionReader } from './version.ts';
 import { setPhase } from './stall.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
@@ -52,8 +53,8 @@ const REMOTE_OK = new Set(['/', '/app.js', '/app.css', '/api/ping', '/api/state'
 const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
-const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart']);
-const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/model', '/api/close', '/api/relaunch']);
+const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto']);
+const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/model', '/api/close', '/api/relaunch', '/api/handoff']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link']);
@@ -141,6 +142,8 @@ export class Server {
   readonly search: Search;
   readonly actions: Actions;
   readonly watch: Watch;
+  /** Passations de contexte (handoff.ts) : avancées par la boucle du serveur principal. */
+  readonly handoffs: Handoffs;
   /** Sonde d'usage (module quota, source usage-probe) : serveur principal, tâches de fond permises. */
   readonly usageProbe: UsageProbe | null;
   /** Autres postes du propriétaire (peers.ts) : serveur principal seulement. */
@@ -175,9 +178,23 @@ export class Server {
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
     this.launcher = new Launcher(d); this.automations = new Automations(d); this.search = new Search(d); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true));
+    this.handoffs = new Handoffs({
+      sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
+      launch: (cwd, prompt, sid) => this.actions.startFresh(cwd, prompt, sid), close: (pid) => this.actions.close(pid, false),
+      copyTags: (from, to) => { for (const t of d.sessionTags(from) ?? []) d.setTag(to, t.axis, t.v, true); },
+      levels: () => this.cfg.ui.context, newId: () => randomUUID(), notify: (j) => this.#handoffNotify(j),
+    });
     this.usageProbe = this.cfg.modules.quota?.probe && this.cfg.primary && !this.cfg.noBackground ? new UsageProbe(this.cfg) : null;
     this.uploadDir = join(this.cfg.claude, `uploads${this.cfg.suffix}`);
     this.peers = new Peers(this.cfg.primary ? this.cfg.peers : [], () => this.remoteOrigin);
+  }
+
+  /** Passation finie ou ratée : notification (le clic ouvre la page). */
+  #handoffNotify(j: Job): void {
+    const label = j.title ?? j.from.slice(0, 8);
+    if (j.stage === 'done') this.watch.notify('handoff', { sessionId: j.to, pid: 0 }, T(`${label} : passation faite`, `${label}: handoff done`),
+      (j.auto ? T('passation automatique — ', 'automatic handoff — ') : '') + (j.note ?? T('la session neuve a repris la suite, l’ancienne est fermée', 'the fresh session took over, the old one is closed')));
+    else this.watch.notify('handoff', { sessionId: j.from, pid: 0 }, T(`${label} : passation ratée`, `${label}: handoff failed`), j.note ?? '');
   }
 
   beat(): void { this.#beat = nowMs(); }
@@ -442,7 +459,7 @@ export class Server {
   }
   /** Ce que le serveur ajoute à l'état calculé : son démarrage, la page servie, sa version, le relais, et les autres postes. */
   #stateJson(st: object, now: number): string {
-    return JSON.stringify({ ...st, closing: this.actions.closeJob, server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    return JSON.stringify({ ...st, closing: this.actions.closeJob, handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}) });
   }
 
@@ -501,6 +518,7 @@ export class Server {
           if (!this.cfg.noBackground && now - lastWatch >= 2000) {
             lastWatch = now; setPhase('veille');
             try { await this.watch.tick(st as never); } catch { /* idem */ }
+            if (this.cfg.primary) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
             try { this.#kickTeams(st as { sessions?: KickSession[]; teams?: unknown }, now); } catch { /* idem */ }
             if (this.cfg.primary) this.search.maybeIndex();
             this.usageProbe?.maybeRun(now);
@@ -594,6 +612,15 @@ export class Server {
           break;
         case '/api/close': if (knownPid) body = JSON.stringify(await this.actions.close(target, q.get('force') === '1')); else { status = 400; body = '{}'; } break;
         case '/api/relaunch': if (knownPid) body = JSON.stringify({ error: await this.actions.relaunch(target) }); else { status = 400; body = '{}'; } break;
+        case '/api/handoff':                              // passation de contexte à une session neuve (handoff.ts)
+          if (knownPid) body = JSON.stringify({ error: await this.handoffs.start((await this.d.openSessions()).find((s) => Number(s.pid) === target)) });
+          else { status = 400; body = '{}'; }
+          break;
+        case '/api/handoff-auto': {                      // case « passation auto » d'une session
+          const id = q.get('id') ?? '';
+          if (!GUID.test(id)) { status = 400; body = '{}'; } else { this.handoffs.setAuto(id, q.get('on') === '1'); body = '{"ok":true}'; }
+          break;
+        }
         case '/api/fav': this.d.setFav(q.get('id') ?? '', q.get('on') === '1'); body = '{"ok":true}'; break;
         case '/api/tags': {                              // correction à la main : Set-SessionTag
           const j = await payload();

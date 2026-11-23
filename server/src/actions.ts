@@ -548,21 +548,41 @@ export class Actions {
     if (forkFrom) cmd += ` --resume ${forkFrom} --fork-session`;
     // Identifiant fixé d'avance (--session-id, admis avec --fork-session) : tags posés AVANT le démarrage.
     if (newTags.length || wantSid) cmd += ` --session-id ${sid}`;
-    let p = prompt.trim();
-    if (p) {
-      // « -x » serait lu comme une option, un mot seul (« update ») comme une sous-commande : une espace devant suffit.
-      if (/^-/.test(p) || /^[\p{L}\p{Mn}\p{Nd}\p{Pc}]+$/u.test(p)) p = ' ' + p;
-      const pd = this.d.sf('new-session-prompts'); mkdirSync(pd, { recursive: true });
-      const file = join(pd, `${randomUUID()}.txt`);
-      writeFileSync(file, p, 'utf8');
-      const lit = file.replace(/'/g, "''");
-      cmd = `$p = [IO.File]::ReadAllText('${lit}'); Remove-Item -LiteralPath '${lit}'; ${cmd} $p`;
-    }
+    cmd = this.#withPrompt(cmd, prompt);
     for (const [a, v] of newTags) this.d.setTag(sid, a, v, true);
-    const b64 = Buffer.from(prelude + cmd, 'utf16le').toString('base64');
-    await this.wt(`-w 0 nt -d "${startDir}" pwsh -NoExit -EncodedCommand ${b64}`);
+    await this.#openTab(startDir, prelude + cmd);
     // Onglet ouvert : surveiller que la session démarre vraiment (launch-watch.ts — « lancée mais rien ne tourne »).
     try { this.d.launches?.record({ cwd: launchDir, worktree: Boolean(branch), prompt: prompt.trim(), ...(newTags.length || wantSid ? { sid } : {}) }); } catch { /* surveillance seulement */ }
+    return null;
+  }
+
+  /** Premier message lu d'un fichier au lancement (aucun échappement à faire dans la ligne de commande). */
+  #withPrompt(cmd: string, prompt: string): string {
+    let p = prompt.trim();
+    if (!p) return cmd;
+    // « -x » serait lu comme une option, un mot seul (« update ») comme une sous-commande : une espace devant suffit.
+    if (/^-/.test(p) || /^[\p{L}\p{Mn}\p{Nd}\p{Pc}]+$/u.test(p)) p = ' ' + p;
+    const pd = this.d.sf('new-session-prompts'); mkdirSync(pd, { recursive: true });
+    const file = join(pd, `${randomUUID()}.txt`);
+    writeFileSync(file, p, 'utf8');
+    const lit = file.replace(/'/g, "''");
+    return `$p = [IO.File]::ReadAllText('${lit}'); Remove-Item -LiteralPath '${lit}'; ${cmd} $p`;
+  }
+  async #openTab(startDir: string, script: string): Promise<void> {
+    const b64 = Buffer.from(script, 'utf16le').toString('base64');
+    await this.wt(`-w 0 nt -d "${startDir}" pwsh -NoExit -EncodedCommand ${b64}`);
+  }
+
+  /** Session NEUVE dans le dossier d'une session ouverte, pour une passation de contexte (handoff.ts) : même lancement
+   *  que « Nouvelle session », identifiant choisi d'avance (la passation la retrouve ainsi), premier message lu d'un
+   *  fichier. Le dossier n'a pas à figurer parmi ceux proposés : la session qui passe la main y tourne. */
+  async startFresh(cwd: string, prompt: string, sid: string): Promise<string | null> {
+    if (!GUID.test(sid)) return T('identifiant de session invalide', 'invalid session id');
+    if (!cwd || !isDir(cwd)) return T('dossier de lancement introuvable', 'launch folder not found');
+    if (cwd.includes(';') || cwd.includes('"')) return semicolonRefused();
+    if (this.d.trusted?.(cwd) === false) { const [fr, en] = UNTRUSTED_REFUSED(cwd); return T(fr, en); }
+    await this.#openTab(cwd, this.#withPrompt(`claude ${this.d.cfg.claudeArgs} --session-id ${sid}`, prompt));
+    try { this.d.launches?.record({ cwd, worktree: false, prompt: prompt.trim(), sid }); } catch { /* surveillance seulement */ }
     return null;
   }
 }

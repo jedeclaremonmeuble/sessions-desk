@@ -44,6 +44,8 @@ read their screen and conversation, and lets you answer them — from one browse
   session, reopen a closed one, close the ones whose work is merged. A folder Claude Code has not trusted yet is
   flagged in the form and refused: the session would otherwise sit, unseen, on the "Do you trust the files in this
   folder?" question (see [Folder trust](#folder-trust)).
+- **Context size** — a gauge per session, orange then red past absolute token thresholds, and a one-click handoff
+  to a fresh session (automatic per session if you tick it): see [Context handoff](#context-handoff).
 - **Find** — full-text search across conversations, favourites, hide, tags.
 - **Attach files** — drag and drop, paste or pick a file; the session receives its path.
 - **From your phone** — read and answer over your own Tailscale network.
@@ -165,6 +167,39 @@ trust question: answer in the tab" for an untrusted folder or a new worktree; ot
 banner goes away by itself when the session starts, or can be dismissed. Records older than 24 hours are dropped.
 Nothing is ever typed into the tab, and Claude Code's configuration is never written.
 
+### Context handoff
+
+The larger a session's context grows, the more the model loses track of earlier instructions, and the more each turn
+costs. The page shows the context of the last model call (input + cache read + cache written) as a gauge, in the list
+and in the session header: orange from `ui.context.warn` tokens (150k by default), red from `ui.context.alert`
+(300k). The thresholds are absolute: the window size (200k or 1M) is not written in any file the server reads, and
+quality drops with the absolute size anyway.
+
+Past the red threshold, the session header offers **Hand over to a fresh session** (also in the action bar at any
+time). The main server then:
+
+1. types into the session (idle, empty prompt) an instruction to write a handoff note — goal, state, decisions and
+   the user's instructions, folders and branches, pitfalls, exact next step — to
+   `~/.claude/state/handoffs/<session id>-<time>.md`, outside any repository (without
+   `--dangerously-skip-permissions`, Claude Code may ask leave to write there: answer from the page);
+2. once the note is there (200 bytes at least) and the session is idle again, opens a new tab in the same folder
+   with a session id fixed in advance and a first message telling it to read the note and carry on; the tags of the
+   old session are copied;
+3. once the new session is listed, closes the old one with `/exit` — never forced: a draft in its prompt leaves it
+   open, and the page says so. Its conversation stays reopenable from "Closed".
+
+Each step has a time limit (20 min for the note, 2 min for the new session to show up); past it the handoff is
+marked failed, and a notification is raised when a handoff ends either way. The two sessions link to each other in
+their headers for 7 days.
+
+**Auto handoff** (per session, off by default — the action bar or the box next to the button): the server starts
+the handoff by itself once the session is past the red threshold and has been idle for 30 s, with no scheduled task
+and no question waiting for you (when the "waits for the user?" judge is on, its verdict is awaited). A failed
+automatic handoff is not retried by itself. The setting moves to the fresh session.
+
+Community skills for Claude Code do the first half of this (write a handoff note, reload it at the next start); the
+restart itself is left to you. Here it is done by the server, which already drives the terminals.
+
 ## Configuration
 
 Everything specific to a machine lives in `~/.claude/sessions-desk/config.json` (another path: `--config <file>`
@@ -214,6 +249,7 @@ previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
 | `ui.prUrl`, `ui.ticketUrl`, `ui.ticketLabel` | Where pull-request and ticket links point |
 | `ui.models` | Relative cost of each model, so the page flags sessions on a pricier model: `[{ "match": "fable", "label": "Fable", "cost": 2, "note": "8 $ / 40 $" }, …]` — `match` is a piece of the model id (first match wins), `cost` a multiplier against the reference model (cost 1). Omitted: built-in table from public API prices (Opus = 1, Fable ×2, Sonnet ×0.5, Haiku ×0.025). When set, it replaces the built-in table. Entries with `"offer": false` are not offered in the new-session form (there, `match` is passed as is to `claude --model`). |
 | `ui.quota` | Weekly quota thresholds in %: `{ "warn": 75, "alert": 90 }` (orange, then red + launcher alert) |
+| `ui.context` | Session context thresholds in tokens: `{ "warn": 150000, "alert": 300000 }` (orange, then red and a handoff to a fresh session offered — see [Context handoff](#context-handoff)) |
 | `ui.shortcuts` | Buttons under the reply box that send a ready-made slash command in one click: `[{ "label": "Reconnect MCP", "command": "/mcp reconnect all", "confirm": "" }]`, 8 at most. Absent: two defaults (reconnect MCP servers, compact). Empty list: no button |
 | `delays` | `{ "notifyAfterSeconds": 15, "notifyDoneAfterMinutes": 3, "closedDays": 14 }` — the command-line options of the same role win |
 | `newSession.folders` | Folders always offered by the new-session form, even with no recent session there: `["~\\code\\my-repo"]`, 50 at most. Without it the form only offers folders where a session ran recently — and only offered folders can be launched in. A folder must also be trusted in Claude Code (see [Folder trust](#folder-trust)) |

@@ -44,7 +44,9 @@ const WORKING = (verb: string, s: number): string => `✻ ${verb}… (${s}s · �
 const DIALOG = ' Bash command\n\n   git push -u origin fix/search-latency\n   Push the branch to open the pull request\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don\'t ask again for git push commands\n   3. No, and tell Claude what to do differently';
 
 interface Demo { id: string; cwd: string; title: string; status: 'idle' | 'busy' | 'waiting'; ageMin: number; model: string;
-  screen: { mode: 'empty' | 'suggestion'; text?: string; suggestion?: string }; talk: [string, string][]; pr?: number; prompts: string[] }
+  screen: { mode: 'empty' | 'suggestion'; text?: string; suggestion?: string }; talk: [string, string][]; pr?: number; prompts: string[];
+  /** Contexte du dernier appel (tokens) : montre la jauge à l'orange ou au rouge. */
+  ctx?: number }
 const id = (n: number): string => `${String(n).repeat(8)}-0000-4000-8000-00000000000${n}`;
 const demos: Demo[] = [
   { id: id(1), cwd: api, title: 'Search endpoint is slow on large catalogs', status: 'waiting', ageMin: 1, model: 'claude-opus-5-5',
@@ -59,11 +61,11 @@ const demos: Demo[] = [
     screen: { mode: 'empty', text: WORKING('Reproducing', 42) },
     talk: [['the checkout e2e test fails one run out of five on CI, make it reliable', 'Running the test 50 times in a loop to reproduce the failure…']],
     prompts: ['the checkout e2e test fails one run out of five on CI, make it reliable'] },
-  { id: id(4), cwd: docs, title: 'Release notes for 2.3', status: 'busy', ageMin: 0, model: 'claude-haiku-5-5',
+  { id: id(4), cwd: docs, title: 'Release notes for 2.3', status: 'busy', ageMin: 0, model: 'claude-haiku-5-5', ctx: 176_000,
     screen: { mode: 'empty', text: WORKING('Writing', 17) },
     talk: [['write the release notes for 2.3 from the merged PRs since 2.2', 'Reading the 23 pull requests merged since v2.2…']],
     prompts: ['write the release notes for 2.3 from the merged PRs since 2.2'] },
-  { id: id(5), cwd: api, title: 'Upgrade to Node 22', status: 'idle', ageMin: 26, model: 'claude-sonnet-5-5',
+  { id: id(5), cwd: api, title: 'Upgrade to Node 22', status: 'idle', ageMin: 26, model: 'claude-sonnet-5-5', ctx: 332_000,
     screen: { mode: 'empty' },
     talk: [['upgrade the API to Node 22 and fix whatever breaks', 'Upgraded to Node 22. Two changes were needed: the `url.parse` calls now use `new URL()`, and the test runner config moved to `node:test`. All 412 tests pass.']],
     prompts: ['upgrade the API to Node 22 and fix whatever breaks'] },
@@ -90,7 +92,7 @@ for (const d of demos) {
   d.talk.forEach(([u, a], i) => {
     lines.push({ parentUuid: null, type: 'user', cwd: d.cwd, timestamp: at(30 - i), message: { role: 'user', content: u } });
     lines.push({ parentUuid: 'p', type: 'assistant', timestamp: at(d.ageMin), message: { model: d.model, content: [{ type: 'text', text: a }],
-      usage: { input_tokens: 12, cache_creation_input_tokens: 4200, cache_read_input_tokens: 38000 + i * 9000, output_tokens: 900 } } });
+      usage: { input_tokens: 12, cache_creation_input_tokens: 4200, cache_read_input_tokens: (d.ctx ?? 38000) + i * 9000, output_tokens: 900 } } });
   });
   if (d.pr) {
     const url = `https://github.com/acme/shop/pull/${d.pr}`;

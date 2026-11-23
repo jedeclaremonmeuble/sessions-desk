@@ -165,6 +165,32 @@ function spinLabel(it) {
   const f = document.createDocumentFragment(); f.append(spinVerb(it), ' ', m); return f;
 }
 const ktok = n => n == null ? '' : n < 1000 ? String(n) : Math.round(n / 1000) + ' k';
+// ── CONTEXTE D'UNE SESSION : jauge à seuils ABSOLUS (ui.context, en tokens), pas en % de la fenêtre — sa taille (200k
+// ou 1M) n'est écrite dans aucun fichier lu par le serveur, et le modèle perd le fil avec la taille absolue. Orange dès
+// `warn`, rouge dès `alert` : la page propose alors de passer la main à une session neuve (handoff.ts).
+// ctxLevel et handoffOf sont PURES (testées).
+const CTX_DEFAULT = { warn: 150000, alert: 300000 };
+function ctxLevel(tokens, lv) {
+  const c = lv && lv.warn && lv.alert ? lv : CTX_DEFAULT, t = Number(tokens) || 0;
+  return t >= c.alert ? 'alert' : t >= c.warn ? 'warn' : 'ok';
+}
+const ctxLevels = () => (ui().context && ui().context.alert ? ui().context : CTX_DEFAULT);
+// La barre se remplit jusqu'au seuil rouge (pleine au-delà) ; compact : le nombre seul, coloré (liste).
+function ctxGauge(tokens, compact) {
+  const lv = ctxLevels(), level = ctxLevel(tokens, lv), g = el('span', 'ctx ' + level);
+  if (!compact) { const b = el('span', 'cbar'), f = el('i'); f.style.width = Math.min(100, Math.round(tokens / lv.alert * 100)) + '%'; b.append(f); g.append(b); }
+  g.append(ktok(tokens) + (level === 'alert' ? ' ⚠' : ''));
+  g.title = T('Contexte : ' + tokens.toLocaleString(LOCALE) + ' tokens (dernier appel au modèle : entrée + cache lu + cache écrit).\nOrange dès ' + ktok(lv.warn) + ', rouge dès ' + ktok(lv.alert) + ' (ui.context). Plus il grossit, plus le modèle oublie les consignes anciennes et plus chaque tour coûte : au rouge, passe la main à une session neuve.',
+    'Context: ' + tokens.toLocaleString('en-GB') + ' tokens (last model call: input + cache read + cache written).\nOrange from ' + ktok(lv.warn) + ', red from ' + ktok(lv.alert) + ' (ui.context). The larger it grows, the more the model forgets earlier instructions and the more each turn costs: at red, hand over to a fresh session.');
+  return g;
+}
+// Passations d'une session (data.handoffs, handoff.ts) : la dernière partie d'elle, celle qui l'a ouverte, sa case « auto ».
+function handoffOf(sid, h) {
+  if (!sid || !h) return { out: null, in: null, auto: false };
+  const jobs = Array.isArray(h.jobs) ? h.jobs : [];
+  const out = jobs.filter(j => j.from === sid).sort((a, b) => b.at - a.at)[0] || null;
+  return { out, in: jobs.find(j => j.to === sid) || null, auto: Array.isArray(h.auto) && h.auto.includes(sid) };
+}
 // « claude-opus-5-5 » → « Opus 5.5 », « claude-fable-5-2[1m] » → « Fable 5.2 1M » ; un id inconnu s'affiche tel quel.
 const modelName = m => { if (!m) return ''; const x = /^claude-([a-z]+)-(\d{1,2})-(\d{1,2})(?!\d)/.exec(m); return x ? x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + '.' + x[3] + (m.includes('[1m]') ? ' 1M' : '') : m.replace(/^claude-/, ''); };
 // Réglages d'affichage du poste (data.ui : préfixe de chemin à ne pas répéter, adresses des PR et des tickets).
@@ -2063,7 +2089,7 @@ function renderPassDetail(it, force) {
   if (p && p.dryRun && p.status !== 'dry-run') chip.append(el('span', 'tag cl', T('à blanc', 'dry run')));
   head.append(chip);
   if (it.model) head.append(modelBadge(it.model));
-  if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte : ', '  ·  context: ') + it.tokens.toLocaleString(LOCALE) + ' tokens'));
+  if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
   head.append(el('div', 'meta', [(a.icon ? a.icon + ' ' : '') + a.label, T('lancée le ', 'started ') + new Date(it.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
     p && p.minutes != null ? (p.minutes < 1 ? '< 1 min' : Math.round(p.minutes) + ' min') : null, p && p.costUsd != null ? money(p.costUsd) : null, it.sessionId].filter(Boolean).join(' · ')));
   const actions = el('div', 'actions');
@@ -2366,7 +2392,7 @@ function renderRunDetail(it, force) {
   head.append(chip);
   if (it.todo && !it.picked) head.append(el('span', 'todo ' + it.todo.kind, it.todo.text));
   if (it.model) head.append(modelBadge(it.model));
-  if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte : ', '  ·  context: ') + it.tokens.toLocaleString(LOCALE) + ' tokens'));
+  if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
   { const withPr = it.pr ? it : (it.runs || []).find(x => x.pr), ds = abandonedOf(r.hd) ? null : deliveryState(viewOf(it).band, viewOf(it).stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, requestWait(it))); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   const meta = el('div', 'meta', [T('🤖 lanceur · ', '🤖 launcher · ') + (RUN_FR[r.phase] || r.phase), T('lancé le ', 'started ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
     r.minutes != null ? Math.round(r.minutes) + ' min' : null, r.turns ? r.turns + T(' tours', ' turns') : null, r.costUsd != null ? (Math.round(r.costUsd * 100) / 100).toLocaleString(LOCALE) + ' $' : null,
@@ -3220,7 +3246,7 @@ function renderList() {
       { const d = driftTag(it); if (d) tt.append(d); }
       if (it.hidden) tt.append(el('span', 'tag hid', T('masquée', 'hidden')));
       if (it.machine) tt.append(machineTag(it));
-      const age = el('span', 'age'); if (it.model) age.append(modelBadge(it.model, true)); r.append(el('span', 'dot'), tt, age); age.append((it.tokens ? ktok(it.tokens) + ' · ' : '') + (sortMode === 'created' ? T('créée il y a ' + ago(data.now - createdOf(it)), 'created ' + ago(data.now - createdOf(it)) + ' ago') : ago(data.now - it.since)));
+      const age = el('span', 'age'); if (it.model) age.append(modelBadge(it.model, true)); r.append(el('span', 'dot'), tt, age); if (it.tokens) age.append(ctxGauge(it.tokens, true), ' · '); age.append((sortMode === 'created' ? T('créée il y a ' + ago(data.now - createdOf(it)), 'created ' + ago(data.now - createdOf(it)) + ' ago') : ago(data.now - it.since)));
       const merged = (closable(it) ? T('✓ peut se fermer · ', '✓ can be closed · ') : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
       const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : LABEL[it.state] + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
       if (isLive(it) && it.state === 'busy') sub.replaceChildren(merged, spinVerb(it), it.lastPrompt ? ' · ' + it.lastPrompt : '');
@@ -3539,6 +3565,50 @@ async function setHidden(list, on) {
     say(on ? T((list.length > 1 ? list.length + ' sessions masquées' : 'session masquée') + ' — retrouvable par la recherche', (list.length > 1 ? list.length + ' sessions hidden' : 'session hidden') + ' — findable by search') : T('session ré-affichée', 'session shown again'));
   } catch { say(T('échec de la demande', 'request failed')); }
   tick();
+}
+// ── PASSATION DE CONTEXTE (handoff.ts) : le serveur fait écrire une note, ouvre la session neuve, ferme l'ancienne.
+async function handoff(it) {
+  if (!it || it.kind !== 'open') return;
+  if (!confirm(T('Passer la main à une session neuve ?\n\n1. « ' + label(it) + ' » écrit une note de passation : objectif, état, décisions, prochaine étape.\n2. Une session neuve s’ouvre dans le même dossier et reprend à partir de cette note.\n3. Celle-ci se ferme ; sa conversation reste reprenable depuis « Fermées ».',
+    'Hand over to a fresh session?\n\n1. "' + label(it) + '" writes a handoff note: goal, state, decisions, next step.\n2. A fresh session opens in the same folder and picks up from that note.\n3. This one closes; its conversation stays reopenable from "Closed".'))) return;
+  say(T('passation de « ' + label(it) + ' »…', 'handing over "' + label(it) + '"…'));
+  try { const r = await post('/api/handoff?pid=' + it.pid); say(r.error ? T('passation non lancée : ', 'handoff not started: ') + r.error : T('passation lancée — la session écrit sa note', 'handoff started — the session is writing its note')); }
+  catch { say(T('échec de la demande', 'request failed')); }
+  tick();
+}
+async function toggleHandoffAuto(it) {
+  if (!it || !it.sessionId) return;
+  const on = !handoffOf(it.sessionId, data.handoffs).auto, h = data.handoffs || (data.handoffs = { auto: [], jobs: [] }), a = new Set(h.auto || []);
+  if (on) a.add(it.sessionId); else a.delete(it.sessionId);
+  h.auto = [...a]; renderDetail();
+  try { await post('/api/handoff-auto?id=' + it.sessionId + '&on=' + (on ? 1 : 0));
+    say(on ? T('passation automatique : dès ' + ktok(ctxLevels().alert) + ' de contexte, quand la session est au repos', 'auto handoff: from ' + ktok(ctxLevels().alert) + ' of context, once the session is idle') : T('passation automatique coupée', 'auto handoff off')); }
+  catch { say(T('échec de la demande', 'request failed')); }
+}
+const HANDOFF_STAGE = { writing: ['la session écrit sa note de passation…', 'the session is writing its handoff note…'], starting: ['note écrite ; ouverture de la session neuve…', 'note written; opening the fresh session…'], closing: ['session neuve ouverte ; fermeture de celle-ci…', 'fresh session open; closing this one…'] };
+// Bandeau du détail : d'où vient la session, où en est sa passation, et au rouge, le geste à faire.
+function handoffBlock(it) {
+  const h = handoffOf(it.sessionId, data.handoffs), box = el('div', 'handoff');
+  const go = (sid, text) => { const a = el('a', null, text); a.href = '#'; a.onclick = e => { e.preventDefault(); if (byKey(sid)) select(sid, true); else say(T('session pas encore dans la liste', 'session not in the list yet')); }; return a; };
+  const line = (cls, ...parts) => { const l = el('div', 'hl ' + cls); l.append(...parts); box.append(l); return l; };
+  const when = at => new Date(at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+  if (h.in) line('in', T('↩ Reprise de ', '↩ Takes over from '), go(h.in.from, '« ' + (h.in.title || h.in.from.slice(0, 8)) + ' »'),
+    T(' — passation ' + (h.in.auto ? 'automatique ' : '') + (h.in.tokens ? 'à ' + ktok(h.in.tokens) + ' ' : '') + 'le ' + when(h.in.at), ' — ' + (h.in.auto ? 'automatic ' : '') + 'handoff ' + (h.in.tokens ? 'at ' + ktok(h.in.tokens) + ' ' : '') + 'on ' + when(h.in.at)));
+  const o = h.out, running = !!o && !!HANDOFF_STAGE[o.stage];
+  if (running) line('run', T('⇢ Passation en cours : ', '⇢ Handoff running: ') + T(HANDOFF_STAGE[o.stage][0], HANDOFF_STAGE[o.stage][1]));
+  else if (o && o.stage === 'done') line('done', T('⇢ Suite dans une session neuve : ', '⇢ Continued in a fresh session: '), go(o.to, T('l’afficher', 'show it')), o.note ? ' — ' + o.note : '');
+  else if (o && o.stage === 'failed') line('bad', T('✕ Passation ratée : ', '✕ Handoff failed: ') + (o.note || '?') + (o.auto ? T(' — pas de nouvel essai automatique ; « Passer la main » la relance', ' — no automatic retry; "Hand over" tries again') : ''));
+  const lv = ctxLevels();
+  if (it.kind === 'open' && !running && !(o && o.stage === 'done') && ctxLevel(it.tokens, lv) === 'alert') {
+    const l = line('alert', T('⚠ Contexte de ' + ktok(it.tokens) + ', au-delà du seuil de ' + ktok(lv.alert) + ' : le modèle perd plus facilement le fil. ', '⚠ Context of ' + ktok(it.tokens) + ', past the ' + ktok(lv.alert) + ' threshold: the model loses track more easily. '));
+    const b = el('button', 'primary', T('⇢ Passer la main à une session neuve', '⇢ Hand over to a fresh session'));
+    b.disabled = !canWrite || it.status !== 'idle';
+    if (b.disabled) b.title = canWrite ? T('possible seulement quand la session est inactive', 'only possible when the session is idle') : T('lecture seule à distance', 'read-only remotely');
+    b.onclick = () => handoff(byKey(it.key) || it);
+    const cb = el('label', 'hauto'), x = el('input'); x.type = 'checkbox'; x.checked = h.auto; x.disabled = !canWrite; x.onchange = () => toggleHandoffAuto(byKey(it.key) || it);
+    cb.append(x, T(' automatiquement, dès qu’elle est au repos', ' automatically, once it is idle')); l.append(b, cb);
+  } else if (h.auto && it.kind === 'open' && !running) line('auto', T('⟳ Passation automatique au-delà de ' + ktok(lv.alert) + ' de contexte', '⟳ Automatic handoff past ' + ktok(lv.alert) + ' of context'));
+  return box.childNodes.length ? box : null;
 }
 async function toggleFav(it) {
   const on = !favs.has(it.key); on ? favs.add(it.key) : favs.delete(it.key);
@@ -3923,7 +3993,7 @@ const primary = it => { touchRecent(it.key); if (it.kind === 'pass' || it.kind =
 // ── BOUTONS D'ACTION SELON L'ÉTAT. actionsFor est PURE (testée) : ce que la session ou le run permet MAINTENANT.
 // Règles : une action qui n'a pas de sens dans cet état est ABSENTE ; une action qui en aura plus tard est GRISÉE avec sa
 // raison en infobulle ; il y a UNE seule action principale. ctx : { noTab, canWrite, remote }.
-const WRITE_ACTIONS = new Set(['focus', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume']);
+const WRITE_ACTIONS = new Set(['focus', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
@@ -3947,6 +4017,9 @@ function actionsFor(it, ctx) {
     add('close', T('✕ Fermer la session', '✕ Close the session'), T('Quitte la session (/exit) ; la conversation reste reprenable  ( x )', 'Quits the session (/exit); the conversation can still be reopened  ( x )'));
     add('relaunch', T('↻ Fermer et rouvrir', '↻ Close and reopen'), T('Ferme la session (/exit) et la reprend aussitôt dans un nouvel onglet (claude --resume) ; la conversation est conservée', 'Closes the session (/exit) and resumes it right away in a new tab (claude --resume); the conversation is kept'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
+    add('handoff', T('⇢ Passer la main à une session neuve', '⇢ Hand over to a fresh session'), T('La session écrit une note de passation, une session neuve s’ouvre dans le même dossier et reprend à partir de cette note, puis celle-ci se ferme (reprenable depuis « Fermées »)', 'The session writes a handoff note, a fresh session opens in the same folder and picks up from that note, then this one closes (reopenable from "Closed")'),
+      idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
+    add('handoffAuto', c.handoffAuto ? T('⟳ Passation auto : oui', '⟳ Auto handoff: on') : T('⟳ Passation auto : non', '⟳ Auto handoff: off'), T('Oui : au-delà du seuil rouge du contexte, la passation se fait seule dès que la session est au repos depuis 30 s, sans question en attente ; la case suit la session neuve', 'On: past the red context threshold, the handoff runs by itself once the session has been idle for 30 s with no pending question; the setting follows the fresh session'), { on: !!c.handoffAuto });
     // Onglet introuvable : la relance devient le geste principal (si elle est possible), sinon on retente l'onglet.
     main = c.noTab && idle ? 'relaunch' : !c.remote ? 'focus' : null;
   } else {
@@ -3968,6 +4041,7 @@ const ACTION_RUN = {
   focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), launcher: () => openLauncher(),
   copy: it => copyCmd(it), fav: it => toggleFav(it), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
+  handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it),
 };
 // Barre d'actions persistante : posée dans `holder` (hors de l'en-tête reconstruit toutes les 2 s) et refaite SEULEMENT
 // quand la liste change (actions, libellés, principale, grisées) — le survol, l'infobulle et le focus restent.
@@ -4004,7 +4078,7 @@ const ACTIONS_IN_VIEW = new Set(['focus', 'close', 'reopen', 'resume']);
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
-const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE });
+const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto });
 
 // ── Recherche dans les conversations ──
 // Dès 3 caractères dans la recherche, le panneau de droite liste les passages des conversations (index plein
@@ -4504,7 +4578,7 @@ function renderDetail(force) {
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
   if (it.model) sline.append(modelBadge(it.model, false, T('Modèle du dernier message de la session (suit un /model en cours de route)', 'Model of the last message of the session (follows a /model on the way)')));
-  if (it.tokens) { const tk = el('span', 'tok', T('  ·  contexte : ', '  ·  context: ') + it.tokens.toLocaleString(LOCALE) + ' tokens'); tk.title = T('Taille du dernier appel au modèle : entrée + cache lu + cache écrit', 'Size of the last model call: input + cache read + cache written'); sline.append(tk); }
+  if (it.tokens) sline.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
   const meta = el('div', 'meta', [it.machine ? '🖧 ' + it.machine : null, it.name, short(it.cwd), it.pid ? 'pid ' + it.pid : null, it.sessionId, it.version ? 'v' + it.version : null, it.startedAt ? T('lancée il y a ' + ago(data.now - it.startedAt), 'started ' + ago(data.now - it.startedAt) + ' ago') : null].filter(Boolean).join(' · '));
   meta.classList.add('dmeta');
   // Une ligne : tags, PR, et « détails » qui déplie le chemin, le pid, l'identifiant, la version et le dernier commit
@@ -4569,6 +4643,7 @@ function renderDetail(force) {
     }
     head.append(box);
   }
+  { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
   if (it.kind === 'open') head.append(gitBlock(it));
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
