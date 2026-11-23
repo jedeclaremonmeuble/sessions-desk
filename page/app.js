@@ -1249,6 +1249,31 @@ function mosaicTiles(items, chats, now) {
   for (const r of chats || []) if (r && r.ball === 'reply') out.push({ kind:'chat', key:'chat:' + r.chatId, state:'ask', since: r.lastAt || now, pill: '', text: String(r.excerpt || '').trim(), row: r });
   return out.sort((a, b) => rank[a.kind] - rank[b.kind] || a.since - b.since || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
+// ── « Écarter » une demande du lanceur : sa tuile quitte la mosaïque SANS toucher à la demande (ni ordre au lanceur,
+// ni clôture, ni message au demandeur), jusqu'à ce que ce qui t'attend change : nouveau run, nouvelle étape, nouvelle
+// pastille (carte ajoutée ou répondue). Une session a « Vu » (acquittée par le serveur) ; une demande n'avait rien, et un
+// « dev abandonné » réglé autrement restait affiché jusqu'à minuit. Retenu dans ce navigateur (toutes ses fenêtres).
+// runSeenSig et mosaicUnseen sont PURES (testées par server/test/mosaic-page.test.ts).
+function runSeenSig(it) {
+  const r = (it && it.run) || {}, v = r.view || {};
+  return [r.at || 0, v.stage || '', it && it.todo ? it.todo.kind + '|' + it.todo.text : ''].join('|');
+}
+// Les demandes écartées dont rien n'a changé sont masquées (hidden : mosaicTiles les saute) ; les autres passent telles quelles.
+function mosaicUnseen(items, seen) {
+  return (items || []).map(it => it && it.kind === 'run' && it.todo && seen && seen[it.key] === runSeenSig(it) ? { ...it, hidden: true } : it);
+}
+const RUN_SEEN_KEY = 'cc.runSeen';
+const runSeenRead = () => { try { const o = JSON.parse(localStorage.getItem(RUN_SEEN_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
+// Écarter la tuile ; seules restent notées les demandes encore « à toi » (le reste ne sert plus).
+function mosaicDismiss(it) {
+  const seen = runSeenRead(), live = new Set(allItems().filter(x => x.kind === 'run' && x.todo).map(x => x.key)), keep = {};
+  for (const k of Object.keys(seen)) if (live.has(k)) keep[k] = seen[k];
+  keep[it.key] = runSeenSig(it);
+  try { localStorage.setItem(RUN_SEEN_KEY, JSON.stringify(keep)); } catch {}
+  if (mosaicMode && data) renderMosaic();
+}
+// Écartée dans une autre fenêtre (la mosaïque sur l'autre écran) : la retirer ici aussi.
+addEventListener('storage', e => { if (e.key === RUN_SEEN_KEY && mosaicMode && data) renderMosaic(); });
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
 function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
@@ -1319,6 +1344,10 @@ function mosaicTile(t) {
     for (const c of it.cards || []) body.append(el('div', 'mcard', cardForm(c).title));
     body.append(el('div', null, runSub(it)));
     node.append(head, body);
+    const b = el('button', null, T('Écarter', 'Dismiss'));
+    b.title = T('Retirer cette demande de la mosaïque, sans y toucher (ni ordre au lanceur, ni clôture) : elle revient au prochain changement — nouveau run, nouvelle étape, nouvelle carte', 'Remove this request from the mosaic without touching it (no order to the launcher, no closing): it comes back at the next change — new run, new stage, new card');
+    b.onclick = e => { e.stopPropagation(); b.disabled = true; mosaicDismiss(it); };
+    bs.append(b);
     node.title = T('Clic : ouvrir la demande du lanceur', 'Click: open the launcher request');
   } else {
     const it = t.it;
@@ -1607,7 +1636,7 @@ function renderMosaic(force) {
   const main = $('main');
   void mosaicChats(); void mosaicScreens();
   const chats = chatsOff() ? [] : chatsData && chatsData.rows;
-  const tiles = mosaicTiles(allItems(), chats, data.now), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
+  const tiles = mosaicTiles(mosaicUnseen(allItems(), runSeenRead()), chats, data.now), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
   if (force || detailKey !== '__mosaic__') {
     detailKey = '__mosaic__'; mosaicNodes.clear(); main.replaceChildren();
     const h = el('div', 'dtitle', T('Mosaïque — ce qui t’attend', 'Mosaic — what is waiting for you'));
@@ -1618,7 +1647,7 @@ function renderMosaic(force) {
   const parts = [plural(n('session'), 'session', 'sessions')];
   if (!launcherOff()) parts.push(T(plural(n('run'), 'demande', 'demandes') + ' du lanceur', plural(n('run'), 'launcher request', 'launcher requests')));
   if (!chatsOff()) parts.push(plural(n('chat'), 'conversation', 'conversations'));
-  main.querySelector('.mmeta').textContent = parts.join(' · ') + T(' · ' + busy + ' au travail', ' · ' + busy + ' working') + T('. Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu » ou ouverture.', '. Click a tile: open it. Nothing is marked read without "Seen" or opening.');
+  main.querySelector('.mmeta').textContent = parts.join(' · ') + T(' · ' + busy + ' au travail', ' · ' + busy + ' working') + T('. Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu », « Écarter » ou ouverture.', '. Click a tile: open it. Nothing is marked read without "Seen", "Dismiss" or opening.');
   const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
   const act = document.activeElement, typing = act && act.classList && act.classList.contains('mrtext') ? { key: act.dataset.key, a: act.selectionStart, b: act.selectionEnd } : null;
   for (const t of tiles) {

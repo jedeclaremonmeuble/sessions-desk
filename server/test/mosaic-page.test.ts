@@ -18,6 +18,9 @@ const mosaicCut = extract('mosaicCut', 'text');
 const mosaicWhole = extract('mosaicWhole', 'items, text');
 const routeParse = extract('routeParse', 'search');
 const routeUrl = extract('routeUrl', 'r');
+const runSeenSig = extract('runSeenSig', 'it');
+// mosaicUnseen appelle runSeenSig : les deux dans la même portée.
+const mosaicUnseen = new Function('runSeenSig', `${js.match(/\nfunction mosaicUnseen\(items, seen\) \{[\s\S]*?\n\}\n/)![0]}; return mosaicUnseen;`)(runSeenSig) as (items: unknown, seen: unknown) => any[];
 
 const NOW = 100_000;
 const ses = (key: string, state: string, since: number, o: Record<string, unknown> = {}) => ({ kind: 'open', key, sessionId: key, state, since, reply: 'réponse de ' + key, ...o });
@@ -72,6 +75,29 @@ describe('mosaicTiles', () => {
   test('une session masquée n’apparaît pas ; une réponse absente donne un texte vide', () => {
     const t = mosaicTiles([ses('m', 'done', 1, { hidden: true }), ses('v', 'done', 2, { reply: null })], [], NOW);
     expect(t.map((x: any) => [x.key, x.text])).toEqual([['v', '']]);
+  });
+});
+
+describe('« Écarter » une demande du lanceur', () => {
+  const dev = (o: Record<string, unknown> = {}) => run('run:1', { kind: 'other', text: '👉 dev abandonné' }, { run: { hd: 'HD-111111', at: 500, view: { stage: 'dev-abandoned' } }, since: 5, ...o });
+  test('écartée et inchangée : sa tuile quitte la mosaïque ; les autres restent', () => {
+    const items = [dev(), run('run:2', { kind: 'go', text: 'go' }, { since: 6 }), ses('a', 'done', 1)];
+    const t = mosaicTiles(mosaicUnseen(items, { 'run:1': runSeenSig(dev()) }), [], NOW);
+    expect(keys(t)).toEqual(['a', 'run:2']);
+  });
+  test('elle revient au prochain changement : nouveau run, nouvelle étape, nouvelle pastille', () => {
+    const seen = { 'run:1': runSeenSig(dev()) };
+    for (const changed of [
+      dev({ run: { hd: 'HD-111111', at: 900, view: { stage: 'dev-abandoned' } } }),
+      dev({ run: { hd: 'HD-111111', at: 500, view: { stage: 'pr-awaiting-approval' } } }),
+      dev({ todo: { kind: 'question', text: '❓ Question pour toi' } }),
+    ]) expect(keys(mosaicTiles(mosaicUnseen([changed], seen), [], NOW))).toEqual(['run:1']);
+  });
+  test('rien d’écarté, ou stockage illisible : tout passe tel quel ; une session n’est jamais masquée ainsi', () => {
+    const items = [dev(), ses('run:1', 'done', 1)];
+    expect(mosaicUnseen(items, {})).toEqual(items);
+    expect(mosaicUnseen(items, null)).toEqual(items);
+    expect(mosaicUnseen([ses('x', 'done', 1)], { x: runSeenSig(ses('x', 'done', 1)) })[0].hidden).toBeUndefined();
   });
 });
 
