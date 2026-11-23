@@ -174,6 +174,32 @@ const ui = () => (data && data.ui) || {};
 const modelCost = m => { if (!m) return null; const id = m.toLowerCase(); return (ui().models || []).find(e => id.includes(e.match)) || null; };
 const costRef = () => ((ui().models || []).find(e => e.cost === 1) || { label: T('la référence', 'the reference') }).label;
 // Seuils du quota (ui.quota du poste, 75 / 90 % par défaut) : orange à `warn`, rouge à `alert`.
+// ───── Versions publiées par le lanceur : la sienne, et celle de chaque composant en production ─────
+// Un retard ne se signale (orange) qu'après VERS_LATE : avant, un commit « en attente » est un déploiement en cours.
+// Un relevé plus vieux que VERS_STALE le dit, au lieu de passer pour l'état du moment.
+const VERS_LATE = 30 * 60000, VERS_STALE = 20 * 60000;
+function versionsView(V, now) {
+  if (!V) return null;
+  const isLate = x => x.pending > 0 && x.pendingSince != null && now - x.pendingSince > VERS_LATE;
+  const wait = x => T(x.pending + ' commit' + (x.pending > 1 ? 's' : '') + ' en attente', x.pending + ' pending commit' + (x.pending > 1 ? 's' : '')) + (x.pendingSince != null ? T(' depuis ', ' for ') + ago(now - x.pendingSince) : '');
+  const old = at => at == null ? T(' · jamais relevé', ' · never read') : now - at > VERS_STALE ? T(' · relevé il y a ', ' · read ') + ago(now - at) + T('', ' ago') : '';
+  const out = { launcher: null, prod: null };
+  const l = V.launcher;
+  if (l) out.launcher = { big: l.number != null ? T('n° ', 'no. ') + l.number : (l.sha || '?'), level: isLate(l) ? 'ask' : 'idle',
+    sub: T('version du lanceur', 'launcher version') + (l.number != null && l.sha ? ' · ' + l.sha : '') + (l.pending > 0 ? ' · ' + wait(l) : '') + old(V.at) };
+  const p = V.prod;
+  if (p) {
+    const lines = p.components.map(c => ({ name: c.name, sha: c.sha || '?', level: isLate(c) ? 'ask' : 'idle',
+      text: !c.rolledOut ? T('déploiement en cours', 'rollout in progress') : c.pending == null ? T('écart avec la branche principale inconnu', 'gap with the main branch unknown') : c.pending === 0 ? T('à jour', 'up to date') : wait(c) }));
+    const lateN = p.components.filter(isLate).length, moving = p.components.some(c => !c.rolledOut || c.pending > 0), unknown = p.components.some(c => c.pending == null);
+    const shas = [...new Set(p.components.map(c => c.sha).filter(Boolean))];
+    out.prod = { lines, level: lateN ? 'ask' : 'idle',
+      big: !lines.length ? '?' : lateN ? lateN + T(' en retard', ' late') : moving ? T('déploiement', 'rolling out') : unknown ? '?' : T('à jour', 'up to date'),
+      sub: (p.label || 'production') + (p.label ? T(' en prod', ' in production') : '') + (shas.length === 1 ? ' · ' + shas[0] : shas.length ? ' · ' + shas.length + ' versions' : '') + (p.error ? T(' · lecture en échec', ' · read failed') : '') + old(p.at) };
+  }
+  return out;
+}
+
 const qLevel = (pct, low) => { const q = ui().quota || { warn: 75, alert: 90 }; return pct >= q.alert ? 'waiting' : pct >= q.warn ? 'ask' : low; };
 const costFactor = c => '×' + c.toLocaleString(LOCALE, { maximumFractionDigits: c < 0.1 ? 3 : 2 });
 /** Pastille du modèle, colorée par coût : orange plein = plus cher que la référence, discrète = référence, verte = moins
@@ -1522,6 +1548,7 @@ async function openRunConversation(r) {
   if (!confirm(T('Rouvrir la conversation du run ' + (PHASE_FR[r.phase] || r.phase) + ' de HD-' + r.hd + ' dans un nouvel onglet (claude --resume) ?\n\nPour l’inspecter ou la questionner. Le lanceur ne la reprend pas : ce que tu y fais ne change pas son run.', 'Reopen the conversation of the ' + (PHASE_FR[r.phase] || r.phase) + ' run of HD-' + r.hd + ' in a new tab (claude --resume)?\n\nTo inspect or question it. The launcher does not resume it: what you do there does not change its run.'))) return;
   try { const x = await post('/api/reopen?id=' + r.sessionId); say(x.error ? T('refusé : ', 'refused: ') + x.error : T('onglet ouvert — la session apparaît dans quelques secondes', 'tab opened — the session appears in a few seconds')); } catch { say(T('échec de la demande', 'request failed')); }
 }
+let versOpen = false;   // détail des versions de production déplié
 function renderLauncher() {
   const main = $('main'); const L = launchData; detailKey = '__launch__';
   const keepScroll = main.scrollTop; main.replaceChildren();
@@ -1533,6 +1560,14 @@ function renderLauncher() {
   const hb = L.heartbeat ? L.now - L.heartbeat : null;
   const tiles = el('div', 'tiles');
   const th = el('div', 'tile ' + (hb != null && hb < 5 * 60000 ? 'busy' : 'waiting')); th.append(el('b', null, hb == null ? '?' : ago(hb)), el('span', null, T('depuis son dernier battement' + (hb != null && hb >= 5 * 60000 ? ' — arrêté ?' : ''), 'since its last heartbeat' + (hb != null && hb >= 5 * 60000 ? ' — stopped?' : '')))); tiles.append(th);
+  // Versions : le lanceur, puis la production (clic : le détail par composant).
+  const vv = versionsView(L.versions, L.now);
+  if (vv && vv.launcher) { const t = el('div', 'tile ' + vv.launcher.level); t.append(el('b', null, vv.launcher.big), el('span', null, vv.launcher.sub)); tiles.append(t); }
+  if (vv && vv.prod) {
+    const t = el('button', 'tile ' + vv.prod.level + (versOpen ? ' on' : '')); t.type = 'button'; t.append(el('b', null, vv.prod.big), el('span', null, vv.prod.sub));
+    t.title = vv.prod.lines.map(x => x.name + ' · ' + x.sha + ' · ' + x.text).join('\n') ||(L.versions.prod.error || '');
+    t.onclick = () => { versOpen = !versOpen; renderLauncher(); }; tiles.append(t);
+  }
   for (const q of L.quota || []) {
     // Remise à zéro déjà passée : le relevé de ce compte n'a pas été rafraîchi par le lanceur — on le dit.
     const stale = q.weeklyResetsAt && new Date(q.weeklyResetsAt).getTime() < L.now;
@@ -1544,6 +1579,12 @@ function renderLauncher() {
   const tr = el('div', 'tile busy'); tr.append(el('b', null, running.length), el('span', null, T('run(s) en cours', 'run(s) in progress'))); tiles.append(tr);
   const tw = el('div', 'tile ask'); tw.append(el('b', null, L.waiting.length), el('span', null, T('ticket(s) qui attendent', 'waiting ticket(s)'))); tiles.append(tw);
   main.append(tiles);
+  if (versOpen && vv && vv.prod) {
+    const box = el('div', 'notifs');
+    if (L.versions.prod.error) { const d = el('div', 'notif idle'); d.style.cursor = 'default'; d.append(el('span', 'dot'), el('span', 'when', ''), el('span', 'nt', T('lecture en échec', 'read failed')), el('span', 'nx', L.versions.prod.error)); box.append(d); }
+    for (const x of vv.prod.lines) { const d = el('div', 'notif ' + x.level); d.style.cursor = 'default'; d.append(el('span', 'dot'), el('span', 'when', x.sha), el('span', 'nt', x.name), el('span', 'nx', x.text)); box.append(d); }
+    main.append(box);
+  }
   const errs = (L.errors || []).filter(e => L.now - e.at < 7 * 86400000);
   if (errs.length) {
     main.append(el('h2', null, T('Dernières erreurs du lanceur', 'Latest launcher errors')));

@@ -11,6 +11,7 @@ import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
 import { publishesWait, requestView } from './launcher-view.ts';
+import { readVersions } from './launcher-versions.ts';
 
 type Obj = Record<string, unknown>;
 const FILE_EXT = ['.md', '.html', '.json', '.png', '.patch', '.diff', '.txt', '.sql', '.log'];
@@ -419,7 +420,8 @@ export class Launcher {
       if (e && e.message) errors.push({ kind: k, message: psString(e.message), at: roundHalfEven(Number(e.at ?? 0) * 1000) });
     }
     errors.sort((a, b) => (b.at as number) - (a.at as number));
-    const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors, runs, waiting, decisions, abandoned,
+    const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
+      versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting, decisions, abandoned,
       cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
       cost: roundHalfEven(runs.reduce((t, r) => t + (Number(r.costUsd ?? 0) || 0), 0), 2),
       triage: st?.triage ?? null, devMode: st?.devMode ?? null, recetteMode: st?.recetteMode ?? null, reworkMode: st?.reworkMode ?? null };
