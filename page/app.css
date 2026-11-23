@@ -284,7 +284,11 @@ body.mosaic #mtitle { font-weight:600; }
 .mtile.open { outline:2px solid var(--shell); outline-offset:1px; } .mnotice { min-height:16px; font-size:12px; color:var(--shell); }
 .mpop { font-size:12px; font-weight:400; vertical-align:middle; }
 .mdlg { padding:8px 10px; cursor:default; font-size:13px; } .mdlg .q { max-height:20vh; overflow:auto; margin-bottom:8px; } .mdlg button.opt { padding:5px 10px; } .mdlg .row { margin-top:8px; }
-.mnote.ok { color:var(--busy); } .mdlg button.off { opacity:.55; cursor:pointer; }
+.mnote.ok { color:var(--busy); }
+.mreply { cursor:default; } .mreply textarea { width:100%; box-sizing:border-box; padding:6px 10px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; resize:vertical; }
+.mreply textarea:focus { outline:2px solid var(--shell); outline-offset:-1px; } .mreply textarea:disabled { opacity:.5; } .mreply .row { display:flex; justify-content:flex-end; margin-top:6px; }
+.msug { cursor:default; display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; font-size:12px; border-top:1px dashed var(--line); padding-top:6px; } .msug .stext { flex:1 1 60%; min-width:0; overflow-wrap:anywhere; font-style:italic; } .msug .slabel { color:var(--mute); }
+.mtb { display:flex; gap:6px; } .mtb button.on { color:var(--shell); border-color:var(--shell); } .mdlg button.off { opacity:.55; cursor:pointer; }
 .mempty { grid-column:1 / -1; color:var(--mute); font-size:16px; padding:48px 0; text-align:center; }
 @media (max-width: 820px) { .mgrid { grid-template-columns:minmax(0, 1fr); } .mbody { max-height:50vh; } }
 /* Accès distant (tailscale serve) : lecture seule — les commandes sont masquées, le serveur les refuse de toute façon. */

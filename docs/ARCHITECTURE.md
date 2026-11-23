@@ -231,7 +231,9 @@ so the page reloads itself after a restart or a hot page swap by `Deploy.ps1`.
 
 Windows of the same origin talk over a `BroadcastChannel` (`sd.windows`), never through the server: the mosaic
 asks which usual page takes a tile it was clicked on (`ask` / `offer` / `go`), and each usual page says which
-session it shows (`sel`). A window that gets no answer within 150 ms acts alone.
+session it shows (`sel`). A window that gets no answer within 150 ms acts alone. Reply drafts travel on the same
+channel (`draft`): typed in a mosaic tile or in the detail, a draft is stored by every open window under the
+session's key, and a window that opens asks the others for theirs (`hello`).
 
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the

@@ -23,7 +23,9 @@ read their screen and conversation, and lets you answer them — from one browse
   window on a second screen ("↗ In a window", or Shift+click on `⊞`): a click on a tile then opens the session
   in the usual page of the other window, and the mosaic outlines the tile shown there. A session blocked on a
   dialog (a permission request, one question, or several questions in a row) is answered from its tile; a
-  multiple-choice one (checkboxes) opens the detail. The
+  multiple-choice one (checkboxes) opens the detail. A session whose turn is over gets a "Reply" button that
+  unfolds a text box in the tile (Enter sends), and the suggested prompt can be launched from the tile; a `/`
+  command is launched from the detail. A reply draft follows between windows. The
   screen is read again at the click, and nothing is sent if the dialog is no longer the one shown. Showing a tile marks
   nothing as read: "Seen" on the tile or opening the session does.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.

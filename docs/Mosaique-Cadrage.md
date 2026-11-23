@@ -177,6 +177,19 @@ pull request ; fusionner, c'est livrer aux postes en mise à jour automatique.
   qu'aucun test n'exécute dans un navigateur ; elle est couverte par des tests de fonctions pures et par une
   vérification à la main sur le profil de démonstration.
 
+### Lot 4 — répondre depuis la tuile (ajouté le 23/11/2026, fait)
+
+Décidé par l'utilisateur après quelques heures d'usage, en revenant sur la décision 5 (« le reste se fait dans le
+détail ») et sur « une zone de saisie par tuile » de la liste de ce qu'on ne fera pas.
+
+- **« Répondre »** sur les tuiles dont le tour est fini (à relire, attend ta décision) : déplie une zone de
+  texte, repliée par défaut. Entrée envoie, Maj+Entrée va à la ligne, Échap referme. Même route que le détail ;
+  les gardes sont celles du serveur.
+- **La proposition de prompt** se lance depuis la tuile, ou se recopie dans la zone (« Modifier »).
+- **Le brouillon suit entre fenêtres**, par le canal du lot 2 : c'est le même brouillon que celui du détail.
+- **Restent dans le détail** : les commandes « / » (refusées dans la tuile, avec le renvoi), les pièces jointes,
+  le changement de modèle, fermer ou dupliquer la session.
+
 ## 5. Risques et ce qu'on ne fera pas
 
 - **Charge des lectures d'écran (lot 3).** Non mesurée. Bornée par construction (sessions `waiting` seulement,
