@@ -3655,6 +3655,29 @@ $('list').addEventListener('mouseover', e => { const r = e.target.closest ? e.ta
 $('list').addEventListener('mouseleave', () => hoverRow(null));
 $('list').addEventListener('scroll', () => { if (hoverShown) refreshHoverCard(); }, { passive: true });
 $('main').addEventListener('scroll', () => { const s = $('dstick'); if (s) s.classList.toggle('stuck', $('main').scrollTop > 0); }, { passive: true });   // filet sous le bandeau collant, seulement quand on a défilé
+// PANNEAUX QUI DÉFILENT DANS MAIN (conversation, écran, prompts) : arrivé au bout d'un panneau, Chrome ne passe pas
+// la molette à main — le bas du panneau restait caché sous la zone de réponse collée en bas (#compose), sans moyen
+// de le faire remonter à la molette. On relaie donc le défilement à main, et lui seul (preventDefault : pas de double
+// défilement quand le navigateur enchaîne de lui-même). Pure : (scrollTop, scrollHeight,
+// clientHeight, deltaY) -> vrai si le panneau ne peut plus défiler dans ce sens.
+function paneAtEdge(top, height, client, dy) {
+  if (dy > 0) return top + client >= height - 1;
+  if (dy < 0) return top <= 0;
+  return false;
+}
+const PANES = '.convlist, pre#screen, .split .prompts';
+$('main').addEventListener('wheel', e => {
+  const m = $('main'), p = e.target.closest ? e.target.closest(PANES) : null;
+  if (!p || !m.contains(p) || e.ctrlKey || !paneAtEdge(p.scrollTop, p.scrollHeight, p.clientHeight, e.deltaY)) return;
+  const before = m.scrollTop; m.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? m.clientHeight : 1);
+  if (m.scrollTop !== before) e.preventDefault();
+}, { passive: false });
+// Fait apparaître le bas d'un panneau s'il passe sous la zone de réponse collée en bas.
+function revealPaneEnd(p) {
+  const m = $('main'), c = $('compose'); if (!p || !c) return;
+  const hidden = p.getBoundingClientRect().bottom - c.getBoundingClientRect().top;
+  if (hidden > 0) m.scrollTop += hidden;
+}
 $('list').addEventListener('click', () => { hoverMuted = hoverKey; hideHoverCard(); });   // on ouvre la session : la carte ne masque pas le détail
 
 // Sessions consultées : une session compte comme « vue » si elle reste sélectionnée 1,5 s (parcourir la
@@ -5379,7 +5402,7 @@ function convPane() {
   const lb = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = convTools();
   cb.onchange = () => { localStorage.setItem('cc.convtools', cb.checked ? '1' : '0'); drawConv(); };
   lb.append(cb, T(' outils et résultats', ' tools and results'));
-  const end = el('button', 'quick', T('↓ fin', '↓ end')); end.title = T('Aller au dernier message', 'Go to the last message'); end.onclick = () => { const l = $('convlist'); if (l) l.scrollTop = l.scrollHeight; };
+  const end = el('button', 'quick', T('↓ fin', '↓ end')); end.title = T('Aller au dernier message', 'Go to the last message'); end.onclick = () => { const l = $('convlist'); if (l) { l.scrollTop = l.scrollHeight; revealPaneEnd(l); } };
   const st = el('span', 'meta'); st.id = 'convstat';
   bar.append(lb, end, st);
   const list = el('div', 'convlist', '…'); list.id = 'convlist';
