@@ -442,7 +442,7 @@ export class Server {
   }
   /** Ce que le serveur ajoute à l'état calculé : son démarrage, la page servie, sa version, le relais, et les autres postes. */
   #stateJson(st: object, now: number): string {
-    return JSON.stringify({ ...st, server: { boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    return JSON.stringify({ ...st, closing: this.actions.closeJob, server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}) });
   }
 
@@ -638,7 +638,17 @@ export class Server {
           break;
         }
         case '/api/send-many': { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify(await this.actions.sendMany(arr(pget(j, 'pids')), psString(pget(j, 'text')), psTruthy(pget(j, 'force')))); break; }
-        case '/api/close-many': { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify(await this.actions.closeMany(arr(pget(j, 'pids')), String(pget(j, 'rule') ?? ''))); break; }
+        case '/api/close-many': {
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; }
+          else if (pget(j, 'async') === true) {   // la page : réponse immédiate, fermeture en fond, avancement dans l'état
+            const r = this.actions.startCloseMany(arr(pget(j, 'pids')), String(pget(j, 'rule') ?? ''));
+            if (r.reply.error) status = 409;
+            void r.done?.then(() => { this.#dirty = true; this.#wake?.(); });
+            body = JSON.stringify(r.reply);
+          } else body = JSON.stringify(await this.actions.closeMany(arr(pget(j, 'pids')), String(pget(j, 'rule') ?? '')));
+          break;
+        }
         case '/api/relaunch-many': { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify(await this.actions.relaunchMany(arr(pget(j, 'pids')))); break; }
         case '/api/git-refresh': {
           const s1 = knownPid ? (await this.d.openSessions()).find((s) => Number(s.pid) === target) : undefined;

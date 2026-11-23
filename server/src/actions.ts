@@ -258,22 +258,47 @@ export class Actions {
     if ((Number(g.nFiles) || 0) > 0 || (g.upstream && (Number(g.ahead) || 0) > 0)) return false;
     return merged || !!(g.upstream && g.merged);
   }
-  /** Invoke-CloseMany */
-  /** Invoke-CloseMany — rule 'idle' : seul « inactive » est revérifié (ménage large) ; sinon Test-Closable. */
-  async closeMany(pids: unknown, rule = 'closable'): Promise<Record<string, unknown>> {
-    const all = await this.d.openSessions(); const closed: unknown[] = []; const skipped: unknown[] = [];
+  /** Invoke-CloseMany — rule 'idle' : seul « inactive » est revérifié (ménage large) ; sinon Test-Closable.
+   *  Les sessions retenues sont fermées ENSEMBLE (/exit à chacune, attentes de sortie en parallèle) : la durée est celle
+   *  de la plus lente, pas la somme. `onDone` est appelé à chaque session réglée (avancement de la fermeture de fond). */
+  async closeMany(pids: unknown, rule = 'closable', onDone?: () => void): Promise<Record<string, unknown>> {
+    const all = await this.d.openSessions(); const skipped: unknown[] = [];
+    const go: Session[] = []; const seen = new Set<number>();
     for (const p of psArray(pids).slice(0, 60)) {
       const id = psIntZero(p);
       const s = all.find((x) => Number(x.pid) === id);
-      if (!s) continue;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (!s) { onDone?.(); continue; }
       const jobs = Actions.pendingJobs(s).length;
-      if (jobs) { skipped.push({ title: s.title, why: Actions.jobsLost(jobs) }); continue; }
-      if (rule === 'idle') { if (!ieq(s.status, 'idle')) { skipped.push({ title: s.title, why: T(`n'est plus inactive (statut ${psString(s.status)})`, `is no longer idle (status ${psString(s.status)})`) }); continue; } }
-      else if (!Actions.closable(s)) { skipped.push({ title: s.title, why: T('ne peut plus se fermer (état changé)', 'can no longer be closed (state changed)') }); continue; }
-      const r = await this.close(Number(s.pid), false);
-      if (r.error) skipped.push({ title: s.title, why: r.error }); else closed.push({ title: s.title, forced: Boolean(r.forced) });
+      if (jobs) { skipped.push({ title: s.title, why: Actions.jobsLost(jobs) }); onDone?.(); continue; }
+      if (rule === 'idle') { if (!ieq(s.status, 'idle')) { skipped.push({ title: s.title, why: T(`n'est plus inactive (statut ${psString(s.status)})`, `is no longer idle (status ${psString(s.status)})`) }); onDone?.(); continue; } }
+      else if (!Actions.closable(s)) { skipped.push({ title: s.title, why: T('ne peut plus se fermer (état changé)', 'can no longer be closed (state changed)') }); onDone?.(); continue; }
+      go.push(s);
     }
+    const res = await Promise.all(go.map(async (s) => {
+      let r: Record<string, unknown>;
+      try { r = await this.close(Number(s.pid), false); } catch (e) { r = { error: (e as Error).message }; }
+      onDone?.(); return r;
+    }));
+    const closed: unknown[] = [];
+    for (const [i, s] of go.entries()) { const r = res[i]!; if (r.error) skipped.push({ title: s.title, why: r.error }); else closed.push({ title: s.title, forced: Boolean(r.forced) }); }
     return { closed, skipped };
+  }
+
+  /** Fermeture groupée EN FOND : la demande répond tout de suite, la file des actions n'attend pas les sorties (jusqu'à
+   *  15 s par session). L'avancement et le résultat sont publiés dans l'état (`closing`). Une seule à la fois. */
+  closeJob: { id: number; at: number; total: number; settled: number; running: boolean; endedAt: number | null; result: Record<string, unknown> | null } | null = null;
+  #closeJobs = 0;
+  startCloseMany(pids: unknown, rule = 'closable'): { reply: Record<string, unknown>; done?: Promise<void> } {
+    if (this.closeJob?.running) return { reply: { error: T('une fermeture groupée est déjà en cours', 'a group close is already running') } };
+    const total = new Set(psArray(pids).slice(0, 60).map(psIntZero)).size;
+    const job = { id: ++this.#closeJobs, at: nowMs(), total, settled: 0, running: true, endedAt: null as number | null, result: null as Record<string, unknown> | null };
+    this.closeJob = job;
+    const done = this.closeMany(pids, rule, () => { job.settled++; })
+      .catch((e: Error) => ({ closed: [], skipped: [], error: e.message }))
+      .then((r) => { job.result = r; job.running = false; job.endedAt = nowMs(); });
+    return { reply: { started: true, id: job.id, total }, done };
   }
 
   /** Invoke-Relaunch */
