@@ -47,6 +47,8 @@ reply tracking, ticket references, an account usage banner, and the passes of yo
 - [Node.js](https://nodejs.org/) 22.18 or later (the server runs TypeScript sources directly).
 - The [.NET 10 SDK](https://dotnet.microsoft.com/download), to build the small Windows driver once. You do not need to
   install it yourself: `npm run build:driver` installs it with `winget` when it is missing.
+- [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) (`pwsh`)
+  for the scripts in `server/watchdog` (`winget install Microsoft.PowerShell`); Windows PowerShell 5.1 does not run them.
 - Optional: `git` and the GitHub CLI `gh` (branch and pull-request state), Tailscale (phone access).
 
 macOS and Linux are not supported: reading a session's screen and typing into it rely on the Windows console API
@@ -335,6 +337,10 @@ The server also listens on the next port (8766) for [`tailscale serve`](https://
 ```powershell
 tailscale serve --bg http://localhost:8766
 ```
+
+`Install-NodeWatchdog.ps1 -Primary` (and so `Deploy.ps1` and the automatic update) runs this command for you when
+Tailscale is installed, the machine is connected and nothing is served under its name yet. It never changes an
+existing `tailscale serve` configuration; `"tailscaleExe": ""` turns remote access off, this step included.
 
 Use `serve`, which stays inside your own tailnet. **Never use `funnel`**, which would publish your sessions to
 the internet.

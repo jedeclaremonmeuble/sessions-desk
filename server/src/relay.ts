@@ -79,8 +79,8 @@ export function relayHealth(f: RelayFacts): RelayHealth {
   if (!f.listening) problems.push(T(`relais arrêté (port ${f.port})`, `relay stopped (port ${f.port})`) + (f.listenError ? ` : ${f.listenError}` : ''));
   if (!f.identity) problems.push(T('identité Tailscale inconnue : le relais refuse tout', 'Tailscale identity unknown: the relay refuses everything') + (f.identityError ? ` (${f.identityError})` : ''));
   else if (f.servePort === null || (f.servePort !== undefined && f.servePort !== f.port)) {
-    problems.push(f.servePort === null ? T('tailscale serve ne sert pas ce poste', 'tailscale serve is not serving this machine')
-      : T(`tailscale serve renvoie vers le port ${f.servePort}, pas ${f.port}`, `tailscale serve points to port ${f.servePort}, not ${f.port}`));
+    problems.push(f.servePort === null ? T(`tailscale serve ne sert pas ce poste : il doit renvoyer vers le port du relais (${f.port})`, `tailscale serve is not serving this machine: it must point to the relay port (${f.port})`)
+      : T(`tailscale serve renvoie vers le port ${f.servePort}, pas vers celui du relais (${f.port})`, `tailscale serve points to port ${f.servePort}, not to the relay port (${f.port})`));
     fix = `tailscale serve --bg ${f.port}`;
   } else if (f.serveError) problems.push(T(`tailscale serve illisible : ${f.serveError}`, `tailscale serve unreadable: ${f.serveError}`));
   return { ok: problems.length === 0, port: f.port, url: f.identity?.origin ?? null, problems, fix };

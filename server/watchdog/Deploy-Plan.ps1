@@ -121,6 +121,28 @@ function Test-PrepareTooSlow([double]$Seconds, [int]$LimitSeconds, [bool]$Force,
     return $Serving -and -not $Force -and $LimitSeconds -gt 0 -and $Seconds -gt $LimitSeconds
 }
 
+# Faut-il lancer « tailscale serve --bg <port du relais> » après l'installation du serveur de production ? Seulement
+# quand le poste est connecté au tailnet et que RIEN n'y est servi sous son nom : une configuration existante, même
+# vers un autre port, n'est jamais modifiée (elle est signalée). Reçoit les sorties de `tailscale status --json` et
+# `tailscale serve status --json`. Pure. Action : serve | none ; Warn : à signaler à l'écran.
+function Get-ServeDecision([string]$StatusJson, [string]$ServeJson, [int]$RelayPort) {
+    $no = { param([string]$why, [bool]$warn = $false) [pscustomobject]@{ Action = 'none'; Why = $why; Warn = $warn } }
+    try { $st = $StatusJson | ConvertFrom-Json -AsHashtable } catch { $st = $null }
+    $dns = if ($st -is [hashtable] -and $st.Self -is [hashtable]) { "$($st.Self.DNSName)".TrimEnd('.').ToLowerInvariant() } else { '' }
+    if (-not $dns -or $st.BackendState -ne 'Running') { return & $no 'poste non connecté au tailnet' }
+    # Aucune configuration : selon la version, tailscale écrit « {} » ou « null ». Sortie vide = commande en échec.
+    try { $sv = if ("$ServeJson".Trim() -eq 'null') { @{} } else { $ServeJson | ConvertFrom-Json -AsHashtable } } catch { $sv = $null }
+    if ($sv -isnot [hashtable]) { return & $no 'tailscale serve status illisible : rien modifié' $true }
+    $web = if ($sv.Web -is [hashtable]) { $sv.Web } else { @{} }
+    foreach ($k in $web.Keys) {
+        if (($k -replace ':443$', '').ToLowerInvariant() -ne $dns) { continue }
+        $h = $web[$k].Handlers; $proxy = if ($h -is [hashtable] -and $h['/'] -is [hashtable]) { "$($h['/'].Proxy)" } else { '' }
+        if ($proxy -match '^(?:https?://)?(?:localhost|127\.0\.0\.1|\[::1\])?:?([0-9]+)/?$' -and [int]$Matches[1] -eq $RelayPort) { return & $no "tailscale serve renvoie déjà vers le port du relais ($RelayPort)" }
+        return & $no "tailscale serve sert déjà ce poste vers autre chose que le port du relais ($RelayPort) : $(if ($proxy) { $proxy } else { 'pas de renvoi à la racine' }) — non modifié ; pour l'accès distant : tailscale serve --bg $RelayPort" $true
+    }
+    return [pscustomobject]@{ Action = 'serve'; Why = "rien n'est servi pour $dns"; Warn = $false }
+}
+
 # La tâche planifiée en place est-elle celle qu'Install-NodeWatchdog.ps1 poserait ? Compare TOUT ce qu'il pose : action,
 # compte, déclencheurs (ouverture de session + toutes les 2 min) et réglages. Au moindre écart : $false, et la tâche
 # est reposée — une tâche périmée laissée en place lancerait un serveur avec d'anciens chemins. Pure : reçoit la tâche.

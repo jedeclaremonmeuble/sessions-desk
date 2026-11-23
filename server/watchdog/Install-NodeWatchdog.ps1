@@ -14,12 +14,14 @@
   Le serveur tourne donc sur une COPIE d'un commit : il ne suit pas main tout seul. Pour le mettre à jour, relancer
   ce script depuis un checkout de main à jour (comme -Deploy pour le .ps1).
 
-  Ne touche ni au .ps1 de production (8765, ~/.claude/scripts), ni à son watchdog, ni à sa tâche, ni à
-  tailscale serve. Sur 8765 il exige -Primary et que le port soit LIBRE : la bascule (étape 5), retour arrière
+  Ne touche ni au .ps1 de production (8765, ~/.claude/scripts), ni à son watchdog, ni à sa tâche. Sur 8765 il exige -Primary et que le port soit LIBRE : la bascule (étape 5), retour arrière
   compris, passe par server/watchdog/Switch-SessionsDesk.ps1, qui coupe le .ps1 avant de l'appeler.
 
   -Primary (8765 seulement) : rôle de production — écriture, notifications, alertes du lanceur et de Teams, index de
-  recherche, état des PR, « vu », relais 8766 de tailscale serve.
+  recherche, état des PR, « vu », relais 8766 de tailscale serve. Une fois le serveur en service, si Tailscale est
+  installé, le poste connecté au tailnet et que rien n'y est servi sous son nom, lance « tailscale serve --bg 8766 »
+  (accès distant, réservé au propriétaire du poste). Une configuration tailscale serve existante n'est jamais
+  modifiée ; "tailscaleExe": "" dans config.json coupe l'accès distant et cette étape avec.
 
   -AllowWrite : le serveur est lancé avec --allow-write (favoris, masquage, envois dans les sessions…), et le reste
   à chaque relance du watchdog. Relancer sans -AllowWrite le repasse en lecture seule. Favoris et masquées sont
@@ -138,6 +140,34 @@ function Restore-PreviousCopy {
     else { "version précédente $name remise en place, mais elle ne répond pas non plus après $took s" }
     Write-DeployLog $Port "retour arrière : $m ; copie en échec gardée dans $failed"
     return $m
+}
+
+# Accès distant : tailscale serve doit renvoyer vers le relais (port du serveur + 1). Lancé seulement si rien n'est
+# servi pour ce poste (Get-ServeDecision) ; un échec ici ne fait jamais échouer l'installation.
+function Set-TailscaleServe([int]$RelayPort) {
+    try {
+        $exe = Join-Path ($env:ProgramFiles ?? 'C:\Program Files') 'Tailscale\tailscale.exe'
+        $cfgFile = Join-Path $env:USERPROFILE '.claude\sessions-desk\config.json'
+        if (Test-Path $cfgFile) {
+            try { $c = Get-Content $cfgFile -Raw | ConvertFrom-Json -AsHashtable } catch { $c = $null }
+            if ($c -is [hashtable] -and $c.tailscaleExe -is [string]) {
+                if ($c.tailscaleExe -eq '') { Write-Host 'accès distant coupé par config.json (tailscaleExe vide) : tailscale serve non lancé'; return }
+                $exe = $c.tailscaleExe
+            }
+        }
+        if (-not (Test-Path $exe)) { return }   # Tailscale absent : pas d'accès distant, rien à dire
+        $status = (& $exe status --json 2>$null) -join "`n"
+        $serve = (& $exe serve status --json 2>$null) -join "`n"
+        $d = Get-ServeDecision $status $serve $RelayPort
+        if ($d.Action -ne 'serve') { if ($d.Warn) { Write-Warning $d.Why; Write-DeployLog $Port "tailscale serve : $($d.Why)" }; return }
+        $out = (& $exe serve --bg $RelayPort 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE) { throw "tailscale serve --bg $RelayPort en échec : $out" }
+        Write-Host "accès distant : tailscale serve --bg $RelayPort lancé ($($d.Why))"
+        Write-DeployLog $Port "tailscale serve --bg $RelayPort lancé ($($d.Why))"
+    } catch {
+        Write-Warning "tailscale serve non configuré : $($_.Exception.Message) — à lancer à la main : tailscale serve --bg $RelayPort"
+        Write-DeployLog $Port "tailscale serve non configuré : $($_.Exception.Message)"
+    }
 }
 
 if ($Uninstall) {
@@ -285,6 +315,7 @@ try {
     $w = Invoke-RestMethod "http://localhost:$Port/api/whoami"
     if ([bool]$w.write -ne [bool]$AllowWrite) { throw "serveur en $(if ($w.write) { 'écriture' } else { 'lecture seule' }) alors que demandé : $(if ($AllowWrite) { 'écriture' } else { 'lecture seule' })" }
     Write-Host "Serveur Node sur http://localhost:$Port/ ($role), commit $($sha.Substring(0,7)), tâche « $taskName »"
+    if ($Primary) { Set-TailscaleServe ($Port + 1) }
 } catch {
     Write-DeployLog $Port "installation de $($sha.Substring(0, 10)) EN ÉCHEC : $($_.Exception.Message)"
     # Ne jamais laisser le poste sans serveur : copie précédente remise en place si la nouvelle n'a pas pris sa place,
