@@ -21,7 +21,9 @@ read their screen and conversation, and lets you answer them — from one browse
   sessions blocked on a question, waiting for a decision or done and unread, with the end of their last reply
   ("Whole message" unfolds the tile and shows the reply from its start);
   launcher requests that are your turn and Teams conversations to reply to (their last message unfolds the same
-  way) when those modules are on. Made for a
+  way) when those modules are on. "Dismiss" takes a launcher request off the mosaic without touching the request
+  (no order, no closing) until it changes: a new run, a new stage or a new card brings it back; it is remembered
+  by the browser, in all its windows. Made for a
   window on a second screen ("↗ In a window", or Shift+click on `⊞`): a click on a tile then opens the session
   in the usual page of the other window, and the mosaic outlines the tile shown there. A session blocked on a
   dialog (a permission request, one question, or several questions in a row) is answered from its tile; a
