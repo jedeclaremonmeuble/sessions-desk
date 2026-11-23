@@ -533,6 +533,10 @@ export class Dashboard {
   async alivePids(): Promise<Set<number>> {
     try { return new Set((await this.driver.call('procs', { name: 'claude' }) as { pid: number }[]).map((p) => p.pid)); } catch { return new Set(); }
   }
+  /** Titre d'une session qui est la conversation d'un run du lanceur (posé par le module `launcher`, absent sinon) :
+   *  son transcript n'en porte aucun. Un titre du transcript (/rename dans la session rouverte) l'emporte. Seulement
+   *  pour la conversation rouverte dans un onglet : le run en cours (sans terminal) reste la ligne de son run. */
+  runTitle: ((sessionId: string) => string | null) | null = null;
   async openSessions(): Promise<Session[]> {
     const now = nowMs(); const budget = { n: 3 };
     const alive = await this.alivePids();
@@ -554,7 +558,7 @@ export class Dashboard {
       const sug = headless ? null : await this.cachedSuggestion(s, status ?? '', now, budget);
       const gd = Dashboard.gitDir(m, s);
       out.push({
-        pid: s.pid as number, name: s.name ?? null, title: m.title, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
+        pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
         wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
         status, stale, spin: ieq(status, 'busy') ? this.spinOf(s) : null, bg: null, headless, entrypoint: s.entrypoint ?? null, hookStop: this.stops.get(sid) ?? 0, waitingFor: s.waitingFor ?? null,
         // « À relire » : fin de tour après le dernier « vu » — sauf tour sans nouveauté (réveil programmé à réponse
