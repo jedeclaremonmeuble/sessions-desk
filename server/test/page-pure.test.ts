@@ -204,6 +204,19 @@ describe('launcherGroup', () => {
     expect(items[0].sessionId).toBe('s-9');
   });
 
+  test('run terminé rouvert dans un onglet : il désigne la session interactive, qui n’est pas absorbée', () => {
+    const open = [{ headless: false, pid: 20, sessionId: 's-4', model: 'opus' }];
+    const { items, absorbed } = launcherGroup([run({ sessionId: 's-4' }), run({ sessionId: 's-5' })], [], open, SINCE);
+    expect(absorbed.size).toBe(0);
+    expect(items.map((i: { resumed: unknown }) => i.resumed).sort()).toEqual([null, 's-4']);
+    // Le groupe de la demande garde le lien, sur la ligne comme sur chacun de ses runs.
+    const [g] = runsByHd(items);
+    expect(g.runs.map((i: { resumed: unknown }) => i.resumed).sort()).toEqual([null, 's-4']);
+    // Run en cours, ou session sans terminal du même identifiant : pas une reprise.
+    expect(launcherGroup([run({ running: true, sessionId: 's-4' })], [], open, SINCE).items[0].resumed).toBeNull();
+    expect(launcherGroup([run({ sessionId: 's-4' })], [], [{ headless: true, sessionId: 's-4' }], SINCE).items[0].resumed).toBeNull();
+  });
+
   test('tags du run (étiqueteur), à défaut ceux de sa session ouverte', () => {
     const t = [{ axis: 'domaine', v: 'Facturation', src: 'hd' }];
     expect(launcherGroup([run({ tags: t })], [], [], SINCE).items[0].tags).toEqual(t);
