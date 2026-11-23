@@ -1317,8 +1317,16 @@ function renderMosaic(force) {
   }
   for (const k of [...mosaicNodes.keys()]) if (!tiles.some(t => t.key === k)) mosaicNodes.delete(k);
   if (!next.length) next.push(el('div', 'mempty', T('Rien ne t’attend.', 'Nothing is waiting for you.')));
-  // Ne toucher au document que si la suite des tuiles a changé : une tuile en place garde son défilement et sa sélection.
-  if (next.length !== box.children.length || next.some((x, i) => box.children[i] !== x)) box.replaceChildren(...next);
+  placeTiles(box, next);
+}
+// Mettre les tuiles de `next` dans `box`, dans cet ordre, SANS retirer du document celles qui y sont déjà à leur place :
+// retirer puis remettre un nœud remet son défilement à zéro (la tuile reviendrait au début de sa réponse) et perd une
+// sélection en cours. Seules sortent les tuiles disparues ; seules entrent les nouvelles, devant la tuile qui les suit.
+// PURE au sens des tests (server/test/mosaic-page.test.ts) : ne touche qu'à box.children / removeChild / insertBefore.
+function placeTiles(box, next) {
+  const keep = new Set(next);
+  for (const c of [...box.children]) if (!keep.has(c)) box.removeChild(c);
+  for (let i = 0; i < next.length; i++) if (box.children[i] !== next[i]) box.insertBefore(next[i], box.children[i] || null);
 }
 
 // ── Conversations Teams (💬, module « teams », teams-watcher.ts) : la vue TRANSVERSE, une ligne par chat et non par
