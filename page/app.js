@@ -838,6 +838,66 @@ function idlePanel() {
   wrap.append(box);
   return wrap;
 }
+// ── Propositions en attente : lancer d'un clic la même proposition 💡 dans plusieurs sessions (« go merge #12 »,
+// « go merge #13 »…). Regroupées par texte, nombres ignorés ; le clic reste TON go : confirmation qui liste le texte
+// exact de chaque session, puis un envoi par session, revérifié à l'écran par le serveur (/api/send, suggestion). ──
+// Sessions de CE poste qui affichent une proposition et peuvent la recevoir, regroupées ; groupes les plus fournis
+// d'abord, puis par texte. Pure.
+function suggestGroups(items, write) {
+  if (!write) return [];
+  const norm = t => t.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').replace(/…$/, '').trim();
+  const by = new Map();
+  for (const it of items) {
+    if (it.kind !== 'open' || it.headless || it.machine || !(it.status === 'idle' || it.status === 'shell') || typeof it.suggestion !== 'string' || !it.suggestion.trim()) continue;
+    const k = norm(it.suggestion); if (!by.has(k)) by.set(k, { key: k, items: [] }); by.get(k).items.push(it);
+  }
+  return [...by.values()].map(g => ({ ...g, label: g.items.length > 1 ? g.key : g.items[0].suggestion })).sort((a, b) => b.items.length - a.items.length || a.key.localeCompare(b.key));
+}
+const suggestPick = new Map();      // clé de session -> cochée ? (absent = cochée)
+let launchingMany = false;
+const suggestSig = () => (launchingMany ? '!' : '') + suggestGroups(allItems(), canWrite).map(g => g.key + ':' + g.items.map(it => it.key + (suggestPick.get(it.key) === false ? '-' : '')).join(',')).join('|');
+async function launchSuggestions(list) {
+  if (launchingMany || !list.length) return;
+  if (!confirm(T('Lancer la proposition dans ' + plural(list.length, 'session', 'sessions') + ' ?\n\n', 'Launch the suggestion in ' + plural(list.length, 'session', 'sessions') + '?\n\n') + list.map(it => '• ' + label(it) + ' — 💡 ' + it.suggestion).join('\n')
+    + T('\n\nChaque proposition est relue à l’écran juste avant l’envoi : une session dont la proposition a changé est sautée.', '\n\nEach suggestion is checked again on screen just before sending: a session whose suggestion changed is skipped.'))) return;
+  launchingMany = true; renderDetail(true);
+  const failed = []; let ok = 0;
+  for (const it of list) {
+    say(T('lancement ' + (ok + failed.length + 1) + '/' + list.length + ' : « ' + label(it) + ' »…', 'launching ' + (ok + failed.length + 1) + '/' + list.length + ': "' + label(it) + '"…'));
+    try {
+      const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: it.suggestion, suggestion: true }) })).json();
+      if (r.error) failed.push(label(it) + T(' : ', ': ') + r.error); else ok++;
+    } catch { failed.push(label(it) + T(' : échec de la demande', ': request failed')); }
+  }
+  launchingMany = false;
+  say(plural(ok, T('proposition lancée', 'suggestion launched'), T('propositions lancées', 'suggestions launched')) + (failed.length ? T(' · non lancée(s) : ', ' · not launched: ') + failed.join(' · ').slice(0, 260) : ''));
+  tick();
+}
+function suggestPanel() {
+  const groups = suggestGroups(allItems(), canWrite); if (!groups.length) return null;
+  const n = groups.reduce((s, g) => s + g.items.length, 0);
+  const wrap = el('div');
+  wrap.append(el('h2', null, T('💡 Propositions en attente — ', '💡 Pending suggestions — ') + n));
+  for (const g of groups) {
+    const picked = g.items.filter(it => suggestPick.get(it.key) !== false);
+    const act = el('div', 'actions');
+    const b = el('button', 'primary', launchingMany ? T('Lancement en cours…', 'Launching…') : T('Lancer (' + picked.length + ')…', 'Launch (' + picked.length + ')…'));
+    b.disabled = launchingMany || !picked.length;
+    b.title = T('Tape la proposition dans chaque session cochée et l’envoie (revérifiée à l’écran juste avant)', 'Types the suggestion into each checked session and sends it (checked again on screen just before)');
+    b.onclick = () => launchSuggestions(g.items.filter(it => suggestPick.get(it.key) !== false));
+    act.append(el('span', 'stx', '💡 ' + g.label + (g.items.length > 1 ? ' × ' + g.items.length : '')), b); wrap.append(act);
+    const box = el('div', 'notifs');
+    for (const it of g.items) {
+      const d = el('div', 'notif done pick');
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = suggestPick.get(it.key) !== false; cb.onclick = e => e.stopPropagation();
+      cb.onchange = () => { suggestPick.set(it.key, cb.checked); renderDetail(true); };
+      d.append(cb, el('span', 'when', ago(data.now - it.since)), el('span', 'nt', label(it)), el('span', 'nx', g.items.length > 1 ? it.suggestion : ''));
+      d.title = T('Sélectionner la session', 'Select the session'); d.onclick = () => select(it.key, true); box.append(d);
+    }
+    wrap.append(box);
+  }
+  return wrap;
+}
 function alertSkipped(sk) { console.log('[sessions] fermeture sautée :', sk); notice = null; setTimeout(() => say(sk.map(s => s.title + T(' : ', ': ') + s.why).join(' · ').slice(0, 300)), 5200); }
 
 // ── Tableau par projet (▦) : une carte par PR (ou ticket HD, ou session), rangée dans la colonne la plus avancée
@@ -4025,12 +4085,13 @@ function renderOverview() {
   }
   head.append(tiles);
   const cl = allItems().filter(closable);
-  const nsig = idleSig() + '/' + restartSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
+  const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
     + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status).join(',') + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
   if (body.dataset.sig === 'overview' && body.dataset.n === nsig) return;
   body.dataset.sig = 'overview'; body.dataset.n = nsig; body.replaceChildren();
   const rp = rebootPanel(); if (rp) body.append(rp);
   const qs = quotaSection(); if (qs) body.append(el('h2', null, T('Quota Claude de la semaine', 'Claude quota this week')), qs);
+  const sg = suggestPanel(); if (sg) body.append(sg);
   const sp = restartPanel(); if (sp) body.append(sp);
   const as = automationSection(); if (as) body.append(el('h2', null, T('Automates du poste', 'Automations on this machine')), as);
   if (cl.length) {
