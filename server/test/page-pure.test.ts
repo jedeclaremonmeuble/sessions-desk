@@ -558,6 +558,8 @@ describe('runVerdict', () => {
     expect(runVerdict({ outcome: 'skipped' })).toEqual({ icon: '•', text: 'skipped', look: null });
     expect(runVerdict({ outcome: 'ready', verdict: 'bizarre' })).toEqual({ icon: '•', text: 'ready · bizarre', look: null });
     expect(runVerdict({})).toEqual({ icon: '•', text: '—', look: null });
+    expect(runVerdict({ phase: 'go' })).toEqual({ icon: '▶', text: 'feu vert donné', look: 'done', named: true });
+    expect(runVerdict({ phase: 'go', outcome: 'error' })).toEqual({ icon: '❌', text: 'échec (error)', look: 'waiting' });
   });
 });
 

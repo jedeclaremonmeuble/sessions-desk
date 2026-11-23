@@ -1744,6 +1744,8 @@ function runVerdict(run) {
     inconclusive:['❔', T('non concluant', 'inconclusive'), 'ask'], 'a-reprendre':['🔁', T('à reprendre', 'needs rework'), 'ask'] };
   if (V[v]) return { icon:V[v][0], text:V[v][1], look:V[v][2] };
   if (!v && /^(posted|ready|pr-open|merged|ok|success|done|in-production)$/i.test(o)) return { icon:'✅', text:T('terminé', 'done'), look:'done' };
+  // Run `go` : l'étape scriptée qui transmet le feu vert — ni verdict ni code, le fait qu'il existe EST le résultat.
+  if (!o && !v && run.phase === 'go') return { icon:'▶', text:T('feu vert donné', 'go-ahead given'), look:'done', named:true };
   return { icon:'•', text:[o, v].filter(Boolean).join(' · ') || '—', look:null };
 }
 const dur = m => m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0');
@@ -1834,7 +1836,8 @@ function renderRunStrip(it) {
     const xr = x.run, rv = runVerdict(xr);
     if (i) fr.append(el('span', 'rarr', '→'));
     const b = el('button', 'quick ' + (rv.look || x.look) + (xr.dir === r.dir ? ' on' : ''),
-      [hhmm(xr.at), RUN_FR[xr.phase] || xr.phase, rv.icon + ' ' + rv.text,
+      // named : le verdict nomme déjà l'étape (« ▶ feu vert donné ») ; « — » : rien à dire, la pastille n'en parle pas.
+      [hhmm(xr.at), rv.named ? null : RUN_FR[xr.phase] || xr.phase, rv.text === '—' ? null : rv.icon + ' ' + rv.text,
        xr.minutes != null ? Math.round(xr.minutes) + ' min' : null, xr.costUsd != null ? money(xr.costUsd) : null].filter(Boolean).join(' · '));
     b.title = (xr.dir === r.dir ? T('Run affiché ci-dessous', 'Run shown below') : T('Cliquer pour afficher ce run', 'Click to show this run'))
       + (xr.running ? '' : T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'));
