@@ -11,7 +11,8 @@
     "build:driver": "node scripts/build-driver.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check-config": "node scripts/check-config.ts"
+    "check-config": "node scripts/check-config.ts",
+    "init-config": "node scripts/init-config.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

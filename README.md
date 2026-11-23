@@ -68,6 +68,7 @@ git clone <this repository>
 cd sessions-desk/server
 npm ci
 npm run build:driver          # installs the .NET 10 SDK if missing, then builds the driver into .build/driver
+npm run init-config           # optional: creates the machine's config file (see Configuration)
 node src/main.ts --port 8765  # then open http://localhost:8765/
 ```
 
@@ -143,6 +144,23 @@ Nothing is ever typed into the tab, and Claude Code's configuration is never wri
 
 Everything specific to a machine lives in `~/.claude/sessions-desk/config.json` (another path: `--config <file>`
 or the `SD_CONFIG` environment variable). The file is optional. A template is in `server/config.example.json`.
+
+`npm run init-config` (in `server/`) puts the file in place:
+
+```powershell
+npm run init-config                                                # a minimal file: only "$schema", so that the editor completes keys
+npm run init-config -- --from ..\..\team-config\config.json           # a copy of a file shared by your team
+npm run init-config -- --from ..\..\team-config\config.json --merge   # later: take the team's changes, keep this machine's settings
+```
+
+It never touches an existing file unless you add `--merge` or `--force`, and then it keeps the current version as
+`config.json.bak-init-<date>`. With `--merge`, the keys of the `--from` file win and the machine's other keys stay
+(`peers`, a module only this machine has…): objects are merged key by key, a list is replaced as a whole. With
+`--force`, the file is replaced. It refuses a file that is not readable JSON, and lists the settings that do not match
+the schema (the server would ignore them) and the ones that run a program or widen access (to review). It does not
+copy `server/config.example.json`, which is a reference turning every module on with made-up paths. Paths written
+with `~` or `%LOCALAPPDATA%` work on every machine, so one file can serve a whole team: keep it in a private
+repository, not in this one.
 
 Every key is described in `server/src/config.schema.json` (JSON Schema), which the server also serves at
 `http://localhost:8765/config.schema.json`. Put `"$schema": "http://localhost:8765/config.schema.json"` at the top of
