@@ -687,3 +687,19 @@ describe('icône d\'onglet à pastille (faviconBadged)', () => {
     expect(faviconBadged!(null)).toBeNull();
   });
 });
+
+// ───── Cadrage au lancement d'une session ─────
+describe('cadrage au lancement (skill grill-with-docs)', () => {
+  const { grillCommand, withCommand } = load(grab('grillCommand') + grab('withCommand'), ['grillCommand', 'withCommand']);
+  test('commande : /grill-with-docs, sinon celle d’un plugin ; absente : null', () => {
+    expect(grillCommand!(['/mcp', '/outil:grill-with-docs', '/grill-with-docs'])).toBe('/grill-with-docs');
+    expect(grillCommand!(['/mcp', '/outil:grill-with-docs'])).toBe('/outil:grill-with-docs');
+    expect(grillCommand!(['/mcp', '/outil:grill', '/grill-with-docs-v2'])).toBeNull();
+  });
+  test('posée en tête du premier message, une seule fois', () => {
+    expect(withCommand!('', '/grill-with-docs')).toBe('/grill-with-docs ');
+    expect(withCommand!('  refonte du lanceur', '/grill-with-docs')).toBe('/grill-with-docs refonte du lanceur');
+    expect(withCommand!('/grill-with-docs refonte', '/grill-with-docs')).toBe('/grill-with-docs refonte');
+    expect(withCommand!('/grill-with-docs-v2 x', '/grill-with-docs')).toBe('/grill-with-docs /grill-with-docs-v2 x');
+  });
+});

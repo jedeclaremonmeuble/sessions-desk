@@ -4472,6 +4472,15 @@ async function sendBc(force = false) {
 // Domaine et outil : listes fermées (/api/tag-vocab) ; sinon le mot devient une fonction (« Power Dial » → power-dial).
 let newTags = [];
 const isFonction = v => /^[a-z0-9]+(-[a-z0-9]+){0,4}$/.test(v) && v.length >= 3 && v.length <= 40;
+// ── Cadrage au lancement : le skill « grill-with-docs » (plugin mattpocock-skills, celui de /handoff), proposé s'il
+// est installé sur le poste. Le bouton pose la commande en tête du premier message ; le sujet se tape à la suite. ──
+function grillCommand(names) {
+  return names.find(n => n === '/grill-with-docs') || names.find(n => /^\/[^:]+:grill-with-docs$/.test(n)) || null;
+}
+function withCommand(text, cmd) {
+  const t = text.replace(/^\s+/, '');
+  return t === cmd || t.startsWith(cmd + ' ') || t.startsWith(cmd + '\n') ? t : cmd + ' ' + t;
+}
 // Une session dérivée repart du même sujet : ses domaine / outil / fonction sont proposés (retirables d'un clic).
 const forkTags = fork => fork && fork.tags ? fork.tags.filter(t => TAG_EDITABLE.includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8) : [];
 function parseNewTag(text, vocab) {
@@ -4528,6 +4537,15 @@ function renderNew() {
   if (newPrefill) { pr.value = newPrefill.prompt; pr.rows = 8; }
   if (draft && draft.attachments.length && Date.now() - draft.updatedAt > 25 * 864e5) say(T('brouillon de plus de 25 jours : ses pièces jointes sont purgées du poste au bout de 30', 'draft older than 25 days: its attachments are purged from the machine after 30'));
   pr.placeholder = T('Facultatif — ex. « /cadrage HD-123456 » ou « regarde pourquoi … »', 'Optional — e.g. "/code-review" or "look at why …"');
+  // Cadrage : bouton montré seulement si le skill est dans les commandes du poste (/api/commands sans session).
+  const grill = el('button', null, T('📐 Cadrage', '📐 Scoping')); grill.type = 'button'; grill.id = 'nf-grill';
+  const grillBox = el('div', 'hint'); grillBox.hidden = true; grillBox.append(grill);
+  fetch('/api/commands', { cache:'no-store' }).then(r => r.json()).then(r => {
+    const cmd = grillCommand((r.commands || []).map(c => c.name)); if (!cmd) return;
+    grill.title = T('Commence le premier message par ' + cmd + ' : la session mène un entretien pour préciser le sujet et écrit les décisions (ADR, glossaire) au fil de l’eau. Tape le sujet à la suite.', 'Starts the first message with ' + cmd + ': the session runs an interview to sharpen the subject and writes the decisions (ADRs, glossary) as it goes. Type the subject after it.');
+    grill.onclick = () => { pr.value = withCommand(pr.value, cmd); pr.focus(); pr.setSelectionRange(pr.value.length, pr.value.length); };
+    grillBox.hidden = false;
+  }).catch(() => {});
   // Modèle : un groupe de boutons (un seul actif) plutôt qu'une liste ; « Autre… » ouvre la saisie libre pour un
   // identifiant complet (ex. claude-opus-5-5[1m]). Le champ #nf-model reste la valeur envoyée par launchNew.
   const mo = el('input'); mo.id = 'nf-model'; mo.autocomplete = 'off'; mo.spellcheck = false;
@@ -4586,7 +4604,7 @@ function renderNew() {
   br.addEventListener('input', () => trustHint());
   f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust,
            el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json — un dossier absent s’y ajoute.', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json — add a missing folder there.')),
-           el('label', null, T('Premier message', 'First message')), pr,
+           el('label', null, T('Premier message', 'First message')), pr, grillBox,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
            el('label', null, 'Tags'), tbox, tdl,
