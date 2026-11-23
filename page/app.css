@@ -62,6 +62,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 /* Validations métier (lot 5) : ✅ tranchées, refus et « à préciser » distingués, retirées barrées. */
 .tw.val { color:var(--done); } .tw.val.ref { color:var(--waiting); } .tw.val.pre { color:var(--ask); }
 .twaits.vals { border-left:2px solid var(--done); padding-left:8px; } .twaits.vals .vh { font-weight:600; }
+.twaits.vals > summary.vh { cursor:pointer; } .twaits.vals:not([open]) > summary.vh { color:var(--mute); }
 .twaits .tw.val.wd { text-decoration:line-through; opacity:.6; } .twaits .tx.q { font-style:italic; }
 /* Tâches programmées par la session (scheduled.ts) : bien visibles, la session ne doit pas être fermée avant. */
 .tw.sched, .twaits .tw.sched { color:var(--shell); font-weight:600; } .tag.sched { color:var(--shell); font-weight:600; }
