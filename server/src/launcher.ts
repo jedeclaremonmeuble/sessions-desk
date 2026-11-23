@@ -344,7 +344,8 @@ export class Launcher {
         runs.push({ hd, title: titles.get(hd) ?? null, phase, at, dir: d.full.slice(this.runs.length + 1),
           running: !!lv, pid: lv?.pid ?? null, liveSessionId: os?.sessionId ?? null, tokens: os?.tokens ?? use?.tokens ?? null, model: os?.model ?? use?.model ?? null, reply: os ? os.reply ?? null : null,
           outcome: info?.outcome ?? null, verdict: info?.verdict ?? null, detail: info?.detail ?? null, minutes: info?.minutes ?? null, costUsd: info?.costUsd ?? null, turns: info?.turns ?? null,
-          sessionId: sid, files, stage,
+          // Tags de l'étiqueteur, comme pour une session : la liste les affiche et la recherche les filtre.
+          sessionId: sid, tags: sid ? this.d.sessionTags(sid) : null, files, stage,
           // Run en cours : ce qu'il fait maintenant, lu dans son transcript (pas d'écran à lire pour un claude -p).
           live: lv ? runLive(join(d.full, 'transcript.jsonl')) : null });
       }

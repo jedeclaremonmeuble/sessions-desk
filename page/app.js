@@ -392,6 +392,8 @@ async function postTag(it, axis, v, on) {
     const r = await fetch('/api/tags', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: it.sessionId, axis, v, on }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { say(j.error || T('correction refusée', 'change refused')); return false; }
+    // Run du lanceur : sa vue est gardée par le serveur ; on y reporte la correction tout de suite.
+    if (runData && Array.isArray(j.tags)) for (const r of runData.runs || []) if (r.sessionId === it.sessionId) r.tags = j.tags;
     say((on ? T('tag ajouté : ', 'tag added: ') : T('tag retiré : ', 'tag removed: ')) + axis + ' ' + v); tick(); return true;
   } catch { say(T('correction impossible', 'could not change the tag')); return false; }
 }
@@ -1123,7 +1125,7 @@ function launcherGroup(runs, waiting, open, since) {
       title: 'HD-' + r.hd + ' · ' + r.phase + (r.title ? ' — ' + r.title : ''), outcome: r.running ? T('en cours', 'running') : pending ? T('résultat attendu du lanceur', 'awaiting the launcher’s result') : o,
       at: r.at, since: r.running || r.minutes == null ? r.at : r.at + Math.round(r.minutes * 60000),
       model: (s && s.model) || r.model || null, tokens: (s && s.tokens) || r.tokens || null, reply: (s && s.reply) || r.reply || null,
-      pid: r.pid || null, cwd: s ? s.cwd : null,
+      pid: r.pid || null, cwd: s ? s.cwd : null, tags: r.tags || (s && s.tags) || null,
       pr: w && w.prNumber ? w.prNumber : null, prUrl: w && w.prUrl ? w.prUrl : null });
   }
   items.sort((a, b) => (b.run.running - a.run.running) || b.at - a.at);
@@ -1145,7 +1147,9 @@ function runsByHd(items) {
     const costs = list.filter(i => i.run.costUsd != null);
     out.push({ ...head, key: 'hd:' + hd, runs: list, runCount: list.length, phases: list.map(i => i.run.phase).reverse(),
       costTotal: costs.length ? Math.round(costs.reduce((s, i) => s + i.run.costUsd, 0) * 100) / 100 : null,
-      pr: head.pr || (withPr ? withPr.pr : null), prUrl: head.prUrl || (withPr ? withPr.prUrl : null) });
+      pr: head.pr || (withPr ? withPr.pr : null), prUrl: head.prUrl || (withPr ? withPr.prUrl : null),
+      // Tags de la demande : ceux de TOUS ses runs (diagnostic, dev, relecture…), sans doublon, le run repris d'abord.
+      tags: (() => { const seen = new Set(), ts = []; for (const i of [head].concat(list)) for (const t of i.tags || []) { const k = t.axis + ':' + t.v; if (!seen.has(k)) { seen.add(k); ts.push(t); } } return ts.length ? ts : null; })() });
   }
   out.sort((a, b) => (b.run.running - a.run.running) || b.at - a.at);
   return out;
