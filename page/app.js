@@ -152,6 +152,26 @@ let collapsed = new Set(JSON.parse(localStorage.getItem('cc.collapsed') || '["cl
 if (!localStorage.getItem('cc.autoGroup')) { collapsed.add('auto'); localStorage.setItem('cc.autoGroup', '1'); localStorage.setItem('cc.collapsed', JSON.stringify([...collapsed])); }   // replié par défaut
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// Boîte de confirmation de la page, à la place de confirm() du navigateur (qui affiche l'adresse du serveur en titre,
+// ignore le thème et coupe le texte). Le premier paragraphe est la question, en gras ; la suite, l'explication.
+// Promesse : true sur le bouton d'action ou Entrée, false sur Annuler, Échap ou un clic hors de la boîte.
+function ask(text, ok, danger = false) {
+  return new Promise(resolve => {
+    const d = el('dialog', 'askdlg'), [head, ...rest] = String(text).split('\n\n');
+    d.append(el('div', 'askq', head));
+    if (rest.length) d.append(el('div', 'askbody', rest.join('\n\n')));
+    const no = el('button', '', T('Annuler', 'Cancel')), yes = el('button', danger ? 'primary danger' : 'primary', ok || T('Confirmer', 'Confirm'));
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(btns);
+    let done = false;
+    const end = v => { if (done) return; done = true; if (d.open) d.close(); d.remove(); resolve(v); };
+    no.onclick = () => end(false); yes.onclick = () => end(true);
+    d.addEventListener('cancel', e => { e.preventDefault(); end(false); });
+    d.addEventListener('close', () => end(false));
+    d.addEventListener('click', e => { if (e.target === d) end(false); });   // clic sur le fond (hors du contenu)
+    d.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && document.activeElement !== no) { e.preventDefault(); end(true); } });
+    document.body.append(d); d.showModal(); yes.focus();
+  });
+}
 const ago = ms => { const s = Math.max(0, Math.round(ms/1000)); if (s < 60) return s + ' s'; const m = Math.floor(s/60); if (m < 60) return m + ' min'; const h = Math.floor(m/60); return h < 48 ? h + ' h ' + String(m%60).padStart(2,'0') : Math.floor(h/24) + T(' j', ' d'); };
 // « Au travail » comme dans le terminal Claude Code : « ✻ Pondering… (1m 5s · ↓ 1.2k tokens) ». Le verbe et les tokens
 // viennent de l'écran de la session (état : spin) ; le chrono avance seul, à la seconde (minuteur en bas du fichier).
@@ -872,7 +892,7 @@ function followClose() {
 async function closeMany(list, rule) {
   if (closingMany || closeRunning()) return say(T('une fermeture groupée est déjà en cours', 'a group close is already running'));
   if (!list.length) return say(T('aucune session cochée', 'no session checked'));
-  if (!confirm(T('Fermer ' + plural(list.length, 'session', 'sessions') + ' ?\n\n' + list.map(it => '• ' + label(it)).join('\n') + '\n\nChacune reçoit /exit (arrêtée si elle ne sort pas en 10 s). Les conversations restent reprenables depuis « Fermées » ; les worktrees ne sont pas touchés.', 'Close ' + plural(list.length, 'session', 'sessions') + '?\n\n' + list.map(it => '• ' + label(it)).join('\n') + '\n\nEach one gets /exit (stopped if it does not exit within 10 s). The conversations stay reopenable from "Closed"; worktrees are not touched.'))) return;
+  if (!await ask(T('Fermer ' + plural(list.length, 'session', 'sessions') + ' ?\n\n' + list.map(it => '• ' + label(it)).join('\n') + '\n\nChacune reçoit /exit (arrêtée si elle ne sort pas en 10 s). Les conversations restent reprenables depuis « Fermées » ; les worktrees ne sont pas touchés.', 'Close ' + plural(list.length, 'session', 'sessions') + '?\n\n' + list.map(it => '• ' + label(it)).join('\n') + '\n\nEach one gets /exit (stopped if it does not exit within 10 s). The conversations stay reopenable from "Closed"; worktrees are not touched.'), T('Fermer', 'Close'))) return;
   closingMany = true;
   try {
     const r = await (await fetch('/api/close-many', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ pids: list.map(it => it.pid), rule: rule || 'closable', async: true }) })).json();
@@ -902,10 +922,10 @@ async function restartMany() {
   if (restartingMany || !canWrite) return;
   const { go, skip } = restartPlan(allItems());
   if (!go.length) return say(T('aucune session à relancer', 'no session to restart'));
-  if (!confirm(T('Relancer ' + plural(go.length, 'session', 'sessions') + ' ?\n\n', 'Restart ' + plural(go.length, 'session', 'sessions') + '?\n\n') + restartCounts(go)
+  if (!await ask(T('Relancer ' + plural(go.length, 'session', 'sessions') + ' ?\n\n', 'Restart ' + plural(go.length, 'session', 'sessions') + '?\n\n') + restartCounts(go)
     + T('\n\nChacune reçoit /exit puis reprend sa conversation (--resume), dans son onglet quand c’est possible, sinon dans un nouvel onglet. Le process redémarre : nouveau compte pris en compte, serveurs MCP réinitialisés. Une session dont l’invite porte un brouillon est laissée telle quelle.', '\n\nEach one gets /exit then resumes its conversation (--resume), in its own tab when possible, otherwise in a new tab. The process restarts: new account taken into account, MCP servers reset. A session with a draft in its prompt is left as it is.')
     + (skip.length ? T('\n\nNon relancée' + (skip.length > 1 ? 's' : '') + ' :\n', '\n\nNot restarted:\n') + skip.map(s => '• ' + label(s.it) + ' — ' + s.why).join('\n') : '')
-    + T('\n\nDurée : environ ' + Math.round(20 + go.length * 1.5) + ' s.', '\n\nDuration: about ' + Math.round(20 + go.length * 1.5) + ' s.'))) return;
+    + T('\n\nDurée : environ ' + Math.round(20 + go.length * 1.5) + ' s.', '\n\nDuration: about ' + Math.round(20 + go.length * 1.5) + ' s.'), T('Relancer', 'Restart'))) return;
   restartingMany = true; say(T('relance de ' + plural(go.length, 'session', 'sessions') + '…', 'restarting ' + plural(go.length, 'session', 'sessions') + '…')); renderDetail(true);
   try {
     const r = await (await fetch('/api/relaunch-many', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ pids: go.map(it => it.pid) }) })).json();
@@ -996,8 +1016,8 @@ let launchingMany = false;
 const suggestSig = () => (launchingMany ? '!' : '') + suggestGroups(allItems(), canWrite).map(g => g.key + ':' + g.items.map(it => it.key + (suggestPick.get(it.key) === false ? '-' : '')).join(',')).join('|');
 async function launchSuggestions(list) {
   if (launchingMany || !list.length) return;
-  if (!confirm(T('Lancer la proposition dans ' + plural(list.length, 'session', 'sessions') + ' ?\n\n', 'Launch the suggestion in ' + plural(list.length, 'session', 'sessions') + '?\n\n') + list.map(it => '• ' + label(it) + ' — 💡 ' + it.suggestion).join('\n')
-    + T('\n\nChaque proposition est relue à l’écran juste avant l’envoi : une session dont la proposition a changé est sautée.', '\n\nEach suggestion is checked again on screen just before sending: a session whose suggestion changed is skipped.'))) return;
+  if (!await ask(T('Lancer la proposition dans ' + plural(list.length, 'session', 'sessions') + ' ?\n\n', 'Launch the suggestion in ' + plural(list.length, 'session', 'sessions') + '?\n\n') + list.map(it => '• ' + label(it) + ' — 💡 ' + it.suggestion).join('\n')
+    + T('\n\nChaque proposition est relue à l’écran juste avant l’envoi : une session dont la proposition a changé est sautée.', '\n\nEach suggestion is checked again on screen just before sending: a session whose suggestion changed is skipped.'), T('Lancer', 'Launch'))) return;
   launchingMany = true; renderDetail(true);
   const failed = []; let ok = 0;
   for (const it of list) {
@@ -1723,7 +1743,7 @@ async function viewLaunchFile(dir, name) {
 }
 async function openRunConversation(r) {
   if (!r.sessionId) return say(T('identifiant de session inconnu pour ce run', 'unknown session id for this run'));
-  if (!confirm(T('Rouvrir la conversation du run ' + (PHASE_FR[r.phase] || r.phase) + ' de HD-' + r.hd + ' dans un nouvel onglet (claude --resume) ?\n\nPour l’inspecter ou la questionner. Le lanceur ne la reprend pas : ce que tu y fais ne change pas son run.', 'Reopen the conversation of the ' + (PHASE_FR[r.phase] || r.phase) + ' run of HD-' + r.hd + ' in a new tab (claude --resume)?\n\nTo inspect or question it. The launcher does not resume it: what you do there does not change its run.'))) return;
+  if (!await ask(T('Rouvrir la conversation du run ' + (PHASE_FR[r.phase] || r.phase) + ' de HD-' + r.hd + ' dans un nouvel onglet (claude --resume) ?\n\nPour l’inspecter ou la questionner. Le lanceur ne la reprend pas : ce que tu y fais ne change pas son run.', 'Reopen the conversation of the ' + (PHASE_FR[r.phase] || r.phase) + ' run of HD-' + r.hd + ' in a new tab (claude --resume)?\n\nTo inspect or question it. The launcher does not resume it: what you do there does not change its run.'), T('Rouvrir', 'Reopen'))) return;
   // Le refus reste sous les boutons du run (runRefusal) : la ligne d'état, en haut de page, ne le garde que 5 s.
   let err = null;
   try { const x = await post('/api/reopen?id=' + r.sessionId); err = x.error || null; say(err ? T('refusé : ', 'refused: ') + err : T('onglet ouvert — la session apparaît dans quelques secondes', 'tab opened — the session appears in a few seconds')); } catch { err = T('échec de la demande', 'request failed'); say(err); }
@@ -2086,7 +2106,7 @@ function automationOrders(a) {
 }
 async function runAutomationOrder(a, o) {
   if (!canWrite) return;
-  if (o.confirm && !confirm(o.confirm)) return;
+  if (o.confirm && !await ask(o.confirm, o.label)) return;
   say((a.icon ? a.icon + ' ' : '') + a.label + T(' : ', ': ') + o.label + '…');
   try {
     const r = await fetch('/api/automations/order', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: a.id, order: o.id }) });
@@ -2155,7 +2175,7 @@ function renderPassDetail(it, force) {
   head.append(actions);
 }
 async function openPassConversation(it) {
-  if (!confirm(T('Rouvrir la conversation de cette passe (' + it.auto.label + ') dans un nouvel onglet (claude --resume) ?\n\nPour l’inspecter ou la questionner. L’automate ne la reprend pas.', 'Reopen the conversation of this pass (' + it.auto.label + ') in a new tab (claude --resume)?\n\nTo inspect or question it. The automation does not resume it.'))) return;
+  if (!await ask(T('Rouvrir la conversation de cette passe (' + it.auto.label + ') dans un nouvel onglet (claude --resume) ?\n\nPour l’inspecter ou la questionner. L’automate ne la reprend pas.', 'Reopen the conversation of this pass (' + it.auto.label + ') in a new tab (claude --resume)?\n\nTo inspect or question it. The automation does not resume it.'), T('Rouvrir', 'Reopen'))) return;
   try { const x = await post('/api/reopen?id=' + it.sessionId); say(x.error ? T('refusé : ', 'refused: ') + x.error : T('onglet ouvert — la session apparaît dans quelques secondes', 'tab opened — the session shows up in a few seconds')); } catch { say(T('échec de la demande', 'request failed')); }
 }
 // Enchaînement des phases d'une demande, du premier au dernier run ; au-delà de 5, seules les 5 dernières.
@@ -3606,15 +3626,15 @@ let relaunching = null;
 const awaitingRelaunch = key => !!relaunching && relaunching.key === key && Date.now() < relaunching.until;
 async function closeSession(it) {
   if (!it || it.kind !== 'open') return;
-  if (!confirm(T('Fermer « ' + label(it) + ' » ?\n\nLa conversation est conservée : elle passe dans « Fermées, reprenables ». L’onglet du terminal reste ouvert sur une invite PowerShell.', 'Close "' + label(it) + '"?\n\nThe conversation is kept: it moves to "Closed, reopenable". The terminal tab stays open on a PowerShell prompt.'))) return;
+  if (!await ask(T('Fermer « ' + label(it) + ' » ?\n\nLa conversation est conservée : elle passe dans « Fermées, reprenables ». L’onglet du terminal reste ouvert sur une invite PowerShell.', 'Close "' + label(it) + '"?\n\nThe conversation is kept: it moves to "Closed, reopenable". The terminal tab stays open on a PowerShell prompt.'), T('Fermer', 'Close'))) return;
   say(T('fermeture de « ' + label(it) + ' »…', 'closing "' + label(it) + '"…'));
   try {
     let r = await post('/api/close?pid=' + it.pid);
     if (r.needForce && r.jobs) {
-      if (!confirm(T(r.error + '.\n\n' + schedList(it) + '\n\nFermer quand même ? Elle ne s’exécutera pas.', r.error + '.\n\n' + schedList(it) + '\n\nClose anyway? It will not run.'))) { say(T('fermeture annulée', 'close cancelled')); return; }
+      if (!await ask(T(r.error + '.\n\n' + schedList(it) + '\n\nFermer quand même ? Elle ne s’exécutera pas.', r.error + '.\n\n' + schedList(it) + '\n\nClose anyway? It will not run.'), T('Fermer quand même', 'Close anyway'))) { say(T('fermeture annulée', 'close cancelled')); return; }
       r = await post('/api/close?pid=' + it.pid + '&force=1');
     } else if (r.needForce) {
-      if (!confirm(T(r.error + '.\n\nL’arrêter de force ? Le travail en cours dans ce tour sera perdu ; la conversation reste reprenable.', r.error + '.\n\nForce it to stop? The work in progress in this turn will be lost; the conversation stays reopenable.'))) { say(T('fermeture annulée', 'close cancelled')); return; }
+      if (!await ask(T(r.error + '.\n\nL’arrêter de force ? Le travail en cours dans ce tour sera perdu ; la conversation reste reprenable.', r.error + '.\n\nForce it to stop? The work in progress in this turn will be lost; the conversation stays reopenable.'), T('Arrêter de force', 'Force stop'), true)) { say(T('fermeture annulée', 'close cancelled')); return; }
       r = await post('/api/close?pid=' + it.pid + '&force=1');
     }
     say(r.error ? T('non fermée : ', 'not closed: ') + r.error : T((r.forced ? 'session arrêtée' : 'session fermée') + ' — reprenable depuis « Fermées »', (r.forced ? 'session stopped' : 'session closed') + ' — reopenable from "Closed"'));
@@ -3625,7 +3645,7 @@ async function closeSession(it) {
 let hiddenSet = new Set();
 async function setHidden(list, on) {
   list = list.filter(it => it && it.kind === 'closed'); if (!list.length) return;
-  if (on && list.length > 1 && !confirm(T('Masquer ' + list.length + ' sessions fermées ?\n\nElles restent trouvables par la recherche et peuvent être ré-affichées ; les transcripts ne sont pas touchés.', 'Hide ' + list.length + ' closed sessions?\n\nThey can still be found by search and shown again; the transcripts are not touched.'))) return;
+  if (on && list.length > 1 && !await ask(T('Masquer ' + list.length + ' sessions fermées ?\n\nElles restent trouvables par la recherche et peuvent être ré-affichées ; les transcripts ne sont pas touchés.', 'Hide ' + list.length + ' closed sessions?\n\nThey can still be found by search and shown again; the transcripts are not touched.'), T('Masquer', 'Hide'))) return;
   for (const it of list) on ? hiddenSet.add(it.key) : hiddenSet.delete(it.key);
   if (on && list.some(it => it.key === selected)) select(null); else { renderList(); renderDetail(true); }
   try {
@@ -3637,8 +3657,8 @@ async function setHidden(list, on) {
 // ── PASSATION DE CONTEXTE (handoff.ts) : le serveur fait écrire une note, ouvre la session neuve, ferme l'ancienne.
 async function handoff(it) {
   if (!it || it.kind !== 'open') return;
-  if (!confirm(T('Passer la main à une session neuve ?\n\n1. « ' + label(it) + ' » écrit une note de passation : objectif, état, décisions, prochaine étape.\n2. Une session neuve s’ouvre dans le même dossier et reprend à partir de cette note.\n3. Celle-ci se ferme ; sa conversation reste reprenable depuis « Fermées ».',
-    'Hand over to a fresh session?\n\n1. "' + label(it) + '" writes a handoff note: goal, state, decisions, next step.\n2. A fresh session opens in the same folder and picks up from that note.\n3. This one closes; its conversation stays reopenable from "Closed".'))) return;
+  if (!await ask(T('Passer la main à une session neuve ?\n\n1. « ' + label(it) + ' » écrit une note de passation : objectif, état, décisions, prochaine étape.\n2. Une session neuve s’ouvre dans le même dossier et reprend à partir de cette note.\n3. Celle-ci se ferme ; sa conversation reste reprenable depuis « Fermées ».',
+    'Hand over to a fresh session?\n\n1. "' + label(it) + '" writes a handoff note: goal, state, decisions, next step.\n2. A fresh session opens in the same folder and picks up from that note.\n3. This one closes; its conversation stays reopenable from "Closed".'), T('Passer la main', 'Hand over'))) return;
   say(T('passation de « ' + label(it) + ' »…', 'handing over "' + label(it) + '"…'));
   try { const r = await post('/api/handoff?pid=' + it.pid); say(r.error ? T('passation non lancée : ', 'handoff not started: ') + r.error : T('passation lancée — la session écrit sa note', 'handoff started — the session is writing its note')); }
   catch { say(T('échec de la demande', 'request failed')); }
@@ -3941,22 +3961,22 @@ function slashAttach(inp, ctx) {
   });
 }
 // Avant d'envoyer une commande : confirmation de ce qui ne se rattrape pas ou change un réglage durable.
-function slashConfirm(text, pid, who) {
+async function slashConfirm(text, pid, who) {
   const st = slashState(text, knownCommands(pid)); if (!st || !st.cmd) return true;
   const why = st.cmd.risky ? T('Elle ne se rattrape pas.', 'It cannot be undone.') : st.cmd.persist && st.args ? T('Elle change aussi le réglage par défaut des prochaines sessions.', 'It also changes the default for future sessions.') : '';
-  return !why || confirm(T('Envoyer « ' + text.trim() + ' » à ' + who + ' ?\n\n' + (st.cmd.desc ? st.cmd.desc + '. ' : '') + why, 'Send "' + text.trim() + '" to ' + who + '?\n\n' + (st.cmd.desc ? st.cmd.desc + '. ' : '') + why));
+  return !why || ask(T('Envoyer « ' + text.trim() + ' » à ' + who + ' ?\n\n' + (st.cmd.desc ? st.cmd.desc + '. ' : '') + why, 'Send "' + text.trim() + '" to ' + who + '?\n\n' + (st.cmd.desc ? st.cmd.desc + '. ' : '') + why), T('Envoyer', 'Send'));
 }
-const unknownAsk = name => confirm(T('« ' + name + ' » n’est pas dans la liste des commandes de cette session (faute de frappe ?).\n\nDans le terminal, Entrée lancerait la commande la plus proche. L’envoyer quand même ?', '"' + name + '" is not in this session’s command list (typo?).\n\nIn the terminal, Enter would run the closest command. Send it anyway?'));
+const unknownAsk = name => ask(T('« ' + name + ' » n’est pas dans la liste des commandes de cette session (faute de frappe ?).\n\nDans le terminal, Entrée lancerait la commande la plus proche. L’envoyer quand même ?', '"' + name + '" is not in this session’s command list (typo?).\n\nIn the terminal, Enter would run the closest command. Send it anyway?'), T('Envoyer quand même', 'Send anyway'));
 // Boutons de raccourci (ui.shortcuts de config.json, ou ceux par défaut) : une commande toute faite, en un clic.
 async function shortcutBar(bar, pid, run) {
   const { shortcuts } = await loadCommands(pid); if (!document.contains(bar)) return;
   bar.replaceChildren();
-  for (const s of shortcuts) { const b = el('button', 'quick cmd', s.label); b.title = s.command; b.onclick = () => { if (!s.confirm || confirm(s.confirm)) run(s.command); }; bar.append(b); }
+  for (const s of shortcuts) { const b = el('button', 'quick cmd', s.label); b.title = s.command; b.onclick = async () => { if (!s.confirm || await ask(s.confirm, s.label)) run(s.command); }; bar.append(b); }
 }
 async function sendShortcut(it, command) {
   if (sending) return;
   if (link.down) return say(T('serveur injoignable', 'server unreachable'));
-  if (!slashConfirm(command, cmdKey(it), '« ' + label(it) + ' »')) return;
+  if (!await slashConfirm(command, cmdKey(it), '« ' + label(it) + ' »')) return;
   sending = true; say(T('envoi de ' + command + ' à « ' + label(it) + ' »…', 'sending ' + command + ' to "' + label(it) + '"…'));
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: command, force: true }) })).json();
@@ -3993,12 +4013,12 @@ async function sendReply(force = false) {
   const akey = 'reply:' + it.key;
   if (attBusy(akey)) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   const text = withAttachments(akey, inp.value); if (!text) return;
-  if (!force && !slashConfirm(text, cmdKey(it), '« ' + label(it) + ' »')) return;
+  if (!force && !await slashConfirm(text, cmdKey(it), '« ' + label(it) + ' »')) return;
   const queued = it.status === 'busy';
   sending = true; inp.disabled = $('sendbtn').disabled = true; say(T((queued ? 'mise en file pour « ' : 'envoi à « ') + label(it) + ' »…', (queued ? 'queueing for "' : 'sending to "') + label(it) + '"…'));
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text, force: true } : { text }) })).json();
-    if (r.unknownCommand && !force && unknownAsk(r.unknownCommand)) { sending = false; return sendReply(true); }
+    if (r.unknownCommand && !force && await unknownAsk(r.unknownCommand)) { sending = false; return sendReply(true); }
     if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"')); }
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; tick();
@@ -4260,7 +4280,7 @@ async function saveDraft() {
 }
 async function deleteDraft() {
   const draft = newPrefill && newPrefill.draft; if (!draft || launching) return;
-  if (!confirm(T('Supprimer ce brouillon ?\n\n', 'Delete this draft?\n\n') + draftTitle(draft))) return;
+  if (!await ask(T('Supprimer ce brouillon ?\n\n', 'Delete this draft?\n\n') + draftTitle(draft), T('Supprimer', 'Delete'), true)) return;
   try {
     const r = await (await fetch('/api/draft-delete', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: draft.id }) })).json();
     say(r.removed ? T('brouillon supprimé', 'draft deleted') : T('brouillon déjà parti (lancé ou supprimé ailleurs)', 'draft already gone (launched or deleted elsewhere)'));
@@ -4314,12 +4334,12 @@ async function sendBc(force = false) {
   if (attBusy('bc')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   const text = withAttachments('bc', tx.value); const targets = bcEligible().filter(it => bcPick.has(it.key));
   if (!text) return say(T('message vide', 'empty message')); if (!targets.length) return say(T('aucune session cochée', 'no session ticked'));
-  if (!force && !confirm(T('Taper « ' + text + ' » dans ' + plural(targets.length, 'session', 'sessions') + ' ?\n\n', 'Type "' + text + '" into ' + plural(targets.length, 'session', 'sessions') + '?\n\n') + targets.map(it => '• ' + label(it)).join('\n'))) return;
+  if (!force && !await ask(T('Taper « ' + text + ' » dans ' + plural(targets.length, 'session', 'sessions') + ' ?\n\n', 'Type "' + text + '" into ' + plural(targets.length, 'session', 'sessions') + '?\n\n') + targets.map(it => '• ' + label(it)).join('\n'), T('Taper', 'Type'))) return;
   bcSending = true; $('bc-go').disabled = true; say(T('envoi à ' + plural(targets.length, 'session', 'sessions') + '…', 'sending to ' + plural(targets.length, 'session', 'sessions') + '…'));
   try {
     const r = await (await fetch('/api/send-many', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ pids: targets.map(it => it.pid), text, force }) })).json();
     const unk = r.results.find(x => x.unknownCommand);
-    if (unk && !force && unknownAsk(unk.unknownCommand)) { bcSending = false; return sendBc(true); }
+    if (unk && !force && await unknownAsk(unk.unknownCommand)) { bcSending = false; return sendBc(true); }
     const ok = r.results.filter(x => !x.error), ko = r.results.filter(x => x.error);
     say(T(plural(ok.length, 'envoi', 'envois'), plural(ok.length, 'send', 'sends')) + (ko.length ? T(' · ' + ko.length + ' sauté(s) : ', ' · ' + ko.length + ' skipped: ') + ko.map(x => (x.title || x.pid) + ' (' + x.error + ')').join(', ') : ''));
     if (!ko.length) { tx.value = ''; growArea(tx); bcPick.clear(); clearAttachments('bc'); }
