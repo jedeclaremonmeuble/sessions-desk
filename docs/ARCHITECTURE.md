@@ -212,7 +212,7 @@ a safe first look.
 ## The page (`page/app.js`)
 
 One file, sections marked by `// ── Title ──` comments. Search for those to find your way; the main ones, in order:
-language and globals · quota banner · peers · tags · git changes of a session · bulk close and relaunch · board ·
+language and globals · quota banner · peers · tags · git changes of a session · bulk close and relaunch · board · mosaic ·
 Teams conversations · launcher and its runs · automations · reboot recovery · relay health · navigation (the address
 says which screen is open) · config editor · attachments · reply drafts · line editing · `/` commands · per-session
 model · prompt suggestion · action buttons (`actionsFor`, pure) · search · new session and drafts · multi-send ·
