@@ -914,7 +914,7 @@ function renderBoard(force) {
 // est masquée) — faite pour une fenêtre posée sur un autre écran. Sessions « À traiter », demandes du lanceur « à toi »,
 // conversations Teams « à toi de répondre » (ces deux-là seulement si leur module est actif). Une tuile est un résumé
 // tiré de l'état déjà reçu : aucune lecture d'écran. Afficher une tuile ne marque rien lu : « Vu », ou l'ouverture du
-// détail. Cadrage : docs/Mosaique-Cadrage.md (lot 1).
+// détail. Lot 1 du cadrage de la vue (dossier docs/).
 // mosaicTiles est PURE (testée par server/test/mosaic-page.test.ts) : éléments de la liste + lignes des conversations →
 // tuiles ordonnées. Ordre STABLE : sessions, puis lanceur, puis Teams ; dans chaque sorte, la plus ancienne attente en
 // premier — une tuile qui arrive ne déplace pas celles de sa sorte déjà affichées.

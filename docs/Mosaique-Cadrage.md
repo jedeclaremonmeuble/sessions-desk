@@ -5,7 +5,7 @@
 - Date : 23/11/2026. **Le lot 1 est fait** (`page/app.js`, section « Mosaïque » ; `server/test/mosaic-page.test.ts`).
   Les lots 2 et 3 ne sont pas codés.
 - Voisins : `docs/ARCHITECTURE.md` (sections « The page », « The HTTP server », « The driver »), `page/app.js`
-  (sections « Navigation », « Dialogues », « Conversations Teams », « Lanceur »), `docs/StateMachine-Cadrage.md`
+  (sections « Navigation », « Dialogues », « Conversations Teams », « Lanceur »), le cadrage de la machine à états, dans ce dossier
   (la vue d'une demande du lanceur, réutilisée ici).
 
 ## 1. Constat
