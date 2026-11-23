@@ -593,19 +593,44 @@ function gitBlock(it) {
 }
 
 // ── Ménage : fermer d'un coup les sessions qui peuvent se fermer (le serveur revérifie la règle) ──
+// La fermeture tourne EN FOND sur le serveur (jusqu'à 15 s par session) : la demande répond tout de suite, l'état
+// publie l'avancement (`closing`) et la page annonce le résultat quand il arrive. Une seule fermeture groupée à la fois.
 const closePick = new Map();        // clé -> coché ? (absent = coché)
-let closingMany = false;
+let closingMany = false;            // demande en vol
+let closeWatch = null;              // id de la fermeture de fond dont la page attend le résultat
+const closeRunning = () => !!(data && data.closing && data.closing.running);
+const closeSig = () => { const c = data && data.closing; return c ? c.id + ':' + c.running + ':' + c.settled : ''; };
+// Libellé d'un bouton « Fermer la sélection » : l'avancement pendant une fermeture de fond. Pure.
+function closeBtnLabel(c, idle) {
+  if (c && c.running) return T('Fermeture en cours… ' + c.settled + '/' + c.total, 'Closing… ' + c.settled + '/' + c.total);
+  return idle;
+}
+// Bilan d'une fermeture groupée terminée, en une ligne. Pure.
+function closeSummary(r) {
+  if (r.error) return T('fermeture groupée en échec : ', 'group close failed: ') + r.error;
+  const closed = r.closed || [], skipped = r.skipped || [], forced = closed.filter(c => c.forced).length;
+  return plural(closed.length, T('session fermée', 'session closed'), T('sessions fermées', 'sessions closed')) + (forced ? T(' (dont ' + forced + ' arrêtée(s) faute de réponse à /exit)', ' (' + forced + ' stopped, no answer to /exit)') : '') + (skipped.length ? T(' · ' + skipped.length + ' sautée(s)', ' · ' + skipped.length + ' skipped') : '');
+}
+// À chaque état : adopte une fermeture de fond en cours (page rechargée entre-temps), annonce celle qui vient de finir.
+function followClose() {
+  const c = data.closing; if (!c) return;
+  if (c.running) { if (closeWatch === null) closeWatch = c.id; return; }
+  if (closeWatch !== c.id || !c.result) return;
+  closeWatch = null; say(closeSummary(c.result));
+  if ((c.result.skipped || []).length) alertSkipped(c.result.skipped);
+  loadClosed();
+}
 async function closeMany(list, rule) {
-  if (closingMany) return; if (!list.length) return say(T('aucune session cochée', 'no session checked'));
+  if (closingMany || closeRunning()) return say(T('une fermeture groupée est déjà en cours', 'a group close is already running'));
+  if (!list.length) return say(T('aucune session cochée', 'no session checked'));
   if (!confirm(T('Fermer ' + plural(list.length, 'session', 'sessions') + ' ?\n\n' + list.map(it => '• ' + label(it)).join('\n') + '\n\nChacune reçoit /exit (arrêtée si elle ne sort pas en 10 s). Les conversations restent reprenables depuis « Fermées » ; les worktrees ne sont pas touchés.', 'Close ' + plural(list.length, 'session', 'sessions') + '?\n\n' + list.map(it => '• ' + label(it)).join('\n') + '\n\nEach one gets /exit (stopped if it does not exit within 10 s). The conversations stay reopenable from "Closed"; worktrees are not touched.'))) return;
-  closingMany = true; say(T('fermeture de ' + plural(list.length, 'session', 'sessions') + '…', 'closing ' + plural(list.length, 'session', 'sessions') + '…'));
+  closingMany = true;
   try {
-    const r = await (await fetch('/api/close-many', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ pids: list.map(it => it.pid), rule: rule || 'closable' }) })).json();
-    const forced = r.closed.filter(c => c.forced).length;
-    say(plural(r.closed.length, T('session fermée', 'session closed'), T('sessions fermées', 'sessions closed')) + (forced ? T(' (dont ' + forced + ' arrêtée(s) faute de réponse à /exit)', ' (' + forced + ' stopped, no answer to /exit)') : '') + (r.skipped.length ? T(' · ' + r.skipped.length + ' sautée(s)', ' · ' + r.skipped.length + ' skipped') : ''));
-    if (r.skipped.length) alertSkipped(r.skipped);
+    const r = await (await fetch('/api/close-many', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ pids: list.map(it => it.pid), rule: rule || 'closable', async: true }) })).json();
+    if (r.error) say(r.error);
+    else { closeWatch = r.id; say(T('fermeture de ' + plural(list.length, 'session', 'sessions') + ' en cours, en fond — le bilan s’affichera ici', 'closing ' + plural(list.length, 'session', 'sessions') + ' in the background — the result will show here')); }
   } catch { say(T('échec de la demande', 'request failed')); }
-  closingMany = false; tick(); loadClosed();
+  closingMany = false; tick();
 }
 // ── Relance groupée : fermer puis reprendre (--resume) les sessions « À traiter », « ⏳ Attente Teams » et « Inactives ».
 // Le process redémarre pour de bon : compte changé, serveurs MCP à réinitialiser. Seule une session INACTIVE peut
@@ -684,7 +709,7 @@ function idlePanel() {
     b.onclick = () => { idleMinH = h; idlePick.clear(); try { localStorage.setItem('sd.idleMinH', String(h)); } catch {} renderDetail(true); };
     act.append(b);
   }
-  const bc = el('button', 'primary', T('Fermer la sélection (' + picked.length + ')…', 'Close selection (' + picked.length + ')…'));
+  const bc = el('button', 'primary', closeBtnLabel(data.closing, T('Fermer la sélection (' + picked.length + ')…', 'Close selection (' + picked.length + ')…'))); bc.disabled = closeRunning();
   bc.title = T('Ferme les sessions cochées (/exit, arrêt si elles ne sortent pas en 10 s) ; elles restent reprenables depuis « Fermées » ; les worktrees ne sont pas touchés', 'Closes the checked sessions (/exit, stopped if they do not exit within 10 s); they stay reopenable from "Closed"; worktrees are not touched');
   bc.onclick = () => closeMany(idleList().filter(idleChecked), 'idle');
   const bn = el('button', null, T('Décocher tout', 'Uncheck all')); bn.onclick = () => { list.forEach(it => idlePick.set(it.key, false)); renderDetail(true); };
@@ -3887,7 +3912,7 @@ function renderOverview() {
   }
   head.append(tiles);
   const cl = allItems().filter(closable);
-  const nsig = idleSig() + '/' + restartSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',')
+  const nsig = idleSig() + '/' + restartSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
     + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status).join(',') + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
   if (body.dataset.sig === 'overview' && body.dataset.n === nsig) return;
   body.dataset.sig = 'overview'; body.dataset.n = nsig; body.replaceChildren();
@@ -3898,7 +3923,7 @@ function renderOverview() {
   if (cl.length) {
     body.append(el('h2', null, T('Peuvent se fermer — ', 'Can be closed — ') + cl.length));
     const act = el('div', 'actions');
-    const bc = el('button', 'primary', T('Fermer la sélection…', 'Close the selection…')); bc.title = T('Ferme les sessions cochées (/exit) ; elles restent reprenables depuis « Fermées »', 'Closes the checked sessions (/exit); they can still be reopened from "Closed"'); bc.onclick = () => closeMany(cl.filter(it => closePick.get(it.key) !== false));
+    const bc = el('button', 'primary', closeBtnLabel(data.closing, T('Fermer la sélection…', 'Close the selection…'))); bc.disabled = closeRunning(); bc.title = T('Ferme les sessions cochées (/exit) ; elles restent reprenables depuis « Fermées »', 'Closes the checked sessions (/exit); they can still be reopened from "Closed"'); bc.onclick = () => closeMany(cl.filter(it => closePick.get(it.key) !== false));
     const bt = el('button', null, T('Tout cocher / décocher', 'Check / uncheck all')); bt.onclick = () => { const all = cl.every(it => closePick.get(it.key) !== false); cl.forEach(it => closePick.set(it.key, !all)); renderDetail(true); };
     act.append(bc, bt); body.append(act);
     const box = el('div', 'notifs');
@@ -4588,6 +4613,7 @@ async function tick() {
   try {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); chatsBadge();
     if (linkUp(data.server)) return;
+    followClose();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
