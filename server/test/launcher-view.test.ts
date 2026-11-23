@@ -107,6 +107,29 @@ describe('« à toi » : ce que la demande attend de l’utilisateur', () => {
     expect(todo({ stage: 'diagnosis-held', phase: 'go' })).toBeNull();   // run `go` : le correctif est en file
     for (const phase of ['doc', 'merge', 'production']) expect(todo({ stage: 'diagnosis-held', phase })).toBeNull();
   });
+  test('diagnostic sans correctif de code : à clore, ou geste à la main — plus un feu vert attendu', () => {
+    const held = (conclusion: unknown, o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', conclusion, fixKinds: ['none', 'external', 'Pas-Un-Type', 7], ...o });
+    expect(held('none').todo).toEqual({ kind: 'close', stage: 'diagnosis-held' });
+    expect(held('manual').todo).toEqual({ kind: 'manual', stage: 'diagnosis-held' });
+    for (const c of ['fix', null, undefined, 'bidule', 3]) expect(held(c).todo?.kind, String(c)).toBe('go');
+    // Rien à corriger : « clore » passe devant le feu vert (gardé : le diagnostic peut se tromper) et remplace « abandonner ».
+    expect(held('none').orders).toEqual(['close', 'go', 'verdict']);
+    expect(held('none').abandon).toBe(false);
+    expect(held('manual').orders).toEqual(['go', 'verdict']);
+    expect(held('manual').abandon).toBe(true);
+    expect(held('fix').orders).toEqual(['go', 'verdict']);
+    // Le bandeau dit la conclusion, et les types annoncés passent filtrés.
+    expect(held('none').band).toEqual({ look: 'none', kind: 'nothing-to-fix' });
+    expect(held('manual').band).toEqual({ look: 'none', kind: 'manual-fix' });
+    expect(held('none').fixKinds).toEqual(['none', 'external']);
+    expect(held('bidule')).toMatchObject({ conclusion: null, fixKinds: [], band: { kind: 'no-fix' } });
+    // Feu vert déjà pris (run `go`), run en cours : ni « clore », ni pastille — et l'abandon revient où il était offert.
+    expect(held('none', { phase: 'go' })).toMatchObject({ orders: [], todo: null, abandon: true });
+    expect(held('none', { running: true })).toMatchObject({ orders: [], todo: null, abandon: false });
+    // La conclusion ne vaut qu'à l'étape du diagnostic posé : un correctif en route l'ignore.
+    expect(view({ stage: 'dev-running', conclusion: 'none' })).toMatchObject({ conclusion: null, orders: ['verdict'], todo: null });
+    expect(view({ stage: 'pr-awaiting-approval', conclusion: 'none' }).orders).not.toContain('close');
+  });
   test('PR à valider, livraison refusée, autre attente de l’utilisateur', () => {
     expect(todo({ phase: 'relecture', stage: 'pr-awaiting-approval', wait: { stage: 'pr-awaiting-approval' } })).toBe('pr');
     expect(todo({ phase: 'relecture', stage: 'pr-awaiting-approval' })).toBe('pr');

@@ -2072,6 +2072,9 @@ function runTodo(it, goGiven) {
   if (t.kind === 'pr') return { kind:'pr', text:T('🚀 PR à valider', '🚀 PR to approve') };
   if (t.kind === 'refused') return { kind:'refused', text:T('⚠ Livraison refusée', '⚠ Delivery refused') };
   if (t.kind === 'go') return goGiven ? null : { kind:'go', text:T('▶ Feu vert attendu', '▶ Go-ahead awaited') };
+  // Le diagnostic ne conclut pas à un correctif de code : annoncer un feu vert faisait croire qu'il restait à lancer un dev.
+  if (t.kind === 'close') return goGiven ? null : { kind:'close', text:T('✔ Rien à corriger — à clore', '✔ Nothing to fix — to close') };
+  if (t.kind === 'manual') return goGiven ? null : { kind:'manual', text:T('🔧 Geste manuel à faire', '🔧 Manual action needed') };
   return { kind:'other', text:'👉 ' + (STAGE_FR[t.stage] || t.stage) };
 }
 const money = v => (Math.round(v * 100) / 100).toLocaleString(LOCALE) + ' $';
@@ -2549,7 +2552,7 @@ function renderRunDetail(it, force) {
   if (it.todo && !it.picked) head.append(el('span', 'todo ' + it.todo.kind, it.todo.text));
   if (it.model) head.append(modelBadge(it.model));
   if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
-  { const withPr = it.pr ? it : (it.runs || []).find(x => x.pr), ds = abandonedOf(r.hd) ? null : deliveryState(viewOf(it).band, viewOf(it).stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, requestWait(it))); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
+  { const withPr = it.pr ? it : (it.runs || []).find(x => x.pr), ds = abandonedOf(r.hd) ? null : deliveryState(viewOf(it).band, viewOf(it).stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, requestWait(it)), viewOf(it).fixKinds); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   const meta = el('div', 'meta', [T('🤖 lanceur · ', '🤖 launcher · ') + (RUN_FR[r.phase] || r.phase), T('lancé le ', 'started ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
     r.minutes != null ? Math.round(r.minutes) + ' min' : null, r.turns ? r.turns + T(' tours', ' turns') : null, r.costUsd != null ? (Math.round(r.costUsd * 100) / 100).toLocaleString(LOCALE) + ' $' : null,
     it.pid ? 'pid ' + it.pid : null, it.sessionId].filter(Boolean).join(' · '));
@@ -2714,8 +2717,12 @@ const viewOf = it => (it && it.run && it.run.view) || { stage: null, known: true
 // en violet (terminé) et « livraison en cours » en vert (au travail) — le vert se lisait « c'est livré ».
 // pend = pendingDelivery() : livraison demandée que le lanceur n'a pas encore prise. Le bandeau dit alors D'ABORD que
 // l'ordre est pris et attend (look `ordered`) — « pas encore en production » en tête se lisait « l'ordre n'est pas parti ».
-function deliveryState(band, stage, pr, pend) {
+function deliveryState(band, stage, pr, pend, kinds) {
   if (!band) return null;
+  // Diagnostic sans correctif de code : ce que la note annonce (types du lanceur), en mots. Type inconnu : tu.
+  const kindFr = { none:T('rien à corriger dans l’outil', 'nothing to fix in the tool'), usage:T('question d’usage', 'usage question'), external:T('cause extérieure', 'external cause'),
+    config:T('configuration', 'configuration'), data:T('données', 'data'), metabase:'Metabase', flag:T('feature flag', 'feature flag') };
+  const why = (kinds || []).map(k => kindFr[k]).filter(Boolean).join(', ');
   if (band.kind === 'delivering' && pend) return { look:'ordered', text:T('✅ Livraison demandée' + (pend.at ? ' à ' + hhmm(pend.at) : '') + ' — ordre pris, en attente du lanceur (prochaine passe) · PR' + (pr ? ' #' + pr : '') + ' pas encore en production',
     '✅ Delivery requested' + (pend.at ? ' at ' + hhmm(pend.at) : '') + ' — order taken, waiting for the launcher (next pass) · PR' + (pr ? ' #' + pr : '') + ' not in production yet') };
   const n = pr ? ' #' + pr : '', not = T('⏳ Pas encore en production — ', '⏳ Not in production yet — '), none = T('⛔ Rien en production — ', '⛔ Nothing in production — ');
@@ -2731,6 +2738,8 @@ function deliveryState(band, stage, pr, pend) {
     'diagnosis-skipped': none + T('diagnostic écarté', 'diagnosis skipped'),
     'pr-open': not + T('PR' + n + ' ouverte, pas encore livrée', 'PR' + n + ' open, not shipped yet'),
     'no-fix': not + T('aucun correctif prêt', 'no fix ready'),
+    'nothing-to-fix': T('✔ Aucun correctif nécessaire' + (why ? ' — ' + why : '') + ' : il ne reste qu’à clore la demande', '✔ No fix needed' + (why ? ' — ' + why : '') + ': the request only needs closing'),
+    'manual-fix': T('🔧 Pas de correctif de code — geste à faire à la main' + (why ? ' (' + why + ')' : ''), '🔧 No code fix — a manual action is needed' + (why ? ' (' + why + ')' : '')),
   }[band.kind];
   // Étape que cette version ne connaît pas : on la dit telle quelle, sans rien affirmer de la livraison.
   return { look: band.look, text: text || T('❔ Étape « ' + stage + ' » inconnue de cette version de la page', '❔ Stage "' + stage + '" unknown to this version of the page') };
@@ -2947,7 +2956,7 @@ async function sendCard(it, card) {
   orderUi.result = res; renderOrders(it); setTimeout(loadRuns, 3000);
 }
 const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
-  abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'),
+  abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), close:T('✔ Clore la demande', '✔ Close the request'),
   adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
   resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session') };
 // Livraison refusée : la NATURE du refus, publiée par le lanceur (stages.json → waiting.refusalKind), remplace « Livrer
@@ -2995,10 +3004,14 @@ function diffHeadline(d, refusalKind) {
     : T('Arrivé sur la PR après les contrôles du lanceur, lu par personne : ' + what + '.', 'Added to the PR after the launcher checks, read by nobody: ' + what + '.');
 }
 let orderUi = { key: null, open: null, text: '', busy: false, result: null, diff: null };
+// Mot proposé au demandeur quand on clôt une demande où il n'y a rien à corriger (il se corrige avant l'envoi).
+const CLOSE_WORD = T('Rien à corriger côté outil : la note de diagnostic ci-dessus explique la cause. Je clos la demande ; réécris ici si le problème revient.', 'Nothing to fix in the tool: the diagnosis note above explains the cause. I am closing the request; write here again if the problem comes back.');
 function renderOrders(it) {
   const box = $('orders'); if (!box) return;
   const r = it.run, hd = String(r.hd);
   if (orderUi.key !== it.key) orderUi = { key: it.key, open: null, text: '', busy: false, result: null, diff: null };
+  // Le mot proposé pour la clôture ne doit pas devenir la consigne d'un feu vert ou le mot d'un abandon.
+  if (orderUi.open !== 'close' && orderUi.text === CLOSE_WORD) orderUi.text = '';
   box.replaceChildren();
   // Les gestes sont ceux de la DEMANDE, quel que soit le run affiché : un run plus ancien choisi dans la frise porte
   // donc aussi son attente et sa PR (le dernier run seul les tient) — ses formulaires en ont besoin.
@@ -3023,7 +3036,8 @@ function renderOrders(it) {
   if (gone) {
     const when = gone.at ? new Date(gone.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
     box.append(el('h2', null, T('Piloter HD-' + hd, 'Control HD-' + hd)),
-      el('div', 'banner', T('🗑️ Sujet abandonné' + (when ? ' le ' + when : '') + ' — demande close, demandeur prévenu : « ', '🗑️ Subject dropped' + (when ? ' on ' + when : '') + ' — request closed, requester told: "') + (gone.motive || '') + T(' »', '"')));
+      el('div', 'banner', (gone.noFix ? T('✔ Demande close sans correctif' + (when ? ' le ' + when : '') + ' — demandeur prévenu : « ', '✔ Request closed without a fix' + (when ? ' on ' + when : '') + ' — requester told: "')
+        : T('🗑️ Sujet abandonné' + (when ? ' le ' + when : '') + ' — demande close, demandeur prévenu : « ', '🗑️ Subject dropped' + (when ? ' on ' + when : '') + ' — request closed, requester told: "')) + (gone.motive || '') + T(' »', '"')));
     return;
   }
   // Cartes de questions (jeton rangé) : elles portent AUSSI la décision ✅ — l'ancien formulaire ne sert plus que sans elles.
@@ -3046,7 +3060,9 @@ function renderOrders(it) {
       for (const v of ['ok', 'partiel', 'faux']) { const b = el('button', orderUi.open === 'verdict:' + v ? 'primary' : null, T(v, { ok:'ok', partiel:'partial', faux:'wrong' }[v])); b.disabled = orderUi.busy; b.onclick = () => { orderUi.open = orderUi.open === 'verdict:' + v ? null : 'verdict:' + v; renderOrders(it); }; row.append(b); }
       continue;
     }
-    const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : null, ORDER_FR[o]); b.disabled = orderUi.busy;
+    // Le diagnostic ne conclut pas à un correctif de code : le feu vert reste possible (il peut se tromper), dit comme tel.
+    const label = o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual') ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway') : ORDER_FR[o];
+    const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : null, label); b.disabled = orderUi.busy;
     b.onclick = () => o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
       : o === 'session' && stage === 'dev-abandoned' ? openNew(null, { title: 'Suite du dev abandonné de HD-' + hd,
@@ -3054,6 +3070,7 @@ function renderOrders(it) {
       : o === 'session' ? openNew(null, { title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] })
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
+      : o === 'close' ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && !orderUi.text.trim() ? CLOSE_WORD : orderUi.text, renderOrders(it))
       : (o === 'go' || o === 'merge' || o === 'retry' || o === 'abandon') ? (orderUi.open = orderUi.open === o ? null : o, renderOrders(it)) : sendOrder(it, { order: o });
     row.append(b);
   }
@@ -3084,6 +3101,21 @@ function renderOrders(it) {
     const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { orderUi.open = null; renderOrders(it); };
     const a = el('div', 'actions'); a.append(ok, cancel);
     f.append(ta, a, el('div', 'hint', T('Ordre « abandon ' + hd + ' » — le mot part tel quel : le lanceur le pose en note sur la demande et mentionne le demandeur.', 'Order "abandon ' + hd + '" — the note is sent as is: the launcher posts it on the request and mentions the requester.')));
+    box.append(f);
+  } else if (open === 'close') {
+    // Diagnostic sans rien à corriger : même clôture qu'un abandon (issue « Abandonné », demandeur prévenu), dite
+    // autrement. Le mot est prérempli et se corrige : c'est lui que le demandeur lit, et le motif de la clôture.
+    const f = el('div', 'orderform confirm');
+    f.append(el('div', null, T('✔ Clore HD-' + hd + ' : le diagnostic conclut qu’il n’y a rien à corriger. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close (issue « Abandonné », motif = ton mot).',
+      '✔ Close HD-' + hd + ': the diagnosis concludes there is nothing to fix. The requester is told with your note, the questions still open are closed and the request is closed (outcome "Dropped", reason = your note).')));
+    const ta = el('textarea'); ta.value = orderUi.text; ta.maxLength = 2000; ta.rows = 3;
+    ta.placeholder = T('Mot pour le demandeur (obligatoire)', 'Note to the requester (required)');
+    const ok = el('button', 'primary', T('Clore et prévenir le demandeur', 'Close and tell the requester')); ok.disabled = orderUi.busy || !orderUi.text.trim();
+    ta.oninput = () => { orderUi.text = ta.value; ok.disabled = orderUi.busy || !ta.value.trim(); };
+    ok.onclick = () => sendOrder(it, { order: 'close', text: orderUi.text });
+    const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { orderUi.open = null; renderOrders(it); };
+    const a = el('div', 'actions'); a.append(ok, cancel);
+    f.append(ta, a, el('div', 'hint', T('Ordre « abandon ' + hd + ' --no-fix » — le mot part tel quel : le lanceur le pose en note sur la demande et mentionne le demandeur. Il refuse si la dernière note ne conclut pas « rien à corriger ».', 'Order "abandon ' + hd + ' --no-fix" — the note is sent as is: the launcher posts it on the request and mentions the requester. It refuses if the last note does not conclude "nothing to fix".')));
     box.append(f);
   } else if (open === 'adopt') {
     box.append(adoptForm(it, hd, pr));

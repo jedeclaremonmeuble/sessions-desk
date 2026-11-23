@@ -116,6 +116,8 @@ export function orderArgs(j: unknown): string[] | null {
     }
     // Sujet sans intérêt : jamais sans le mot qui prévient le demandeur (c'est aussi le motif de l'abandon).
     case 'abandon': a = text ? ['abandon', hd, '--', text] : null; break;
+    // Diagnostic sans rien à corriger : la même clôture, dite « sans correctif » — le mot prévient aussi le demandeur.
+    case 'close': a = text ? ['abandon', hd, '--no-fix', '--', text] : null; break;
     case 'review': a = ['review', hd]; break;
     case 'rework': a = ['rework', hd]; break;
     case 'recette-skip': a = ['recette', 'skip', hd]; break;
@@ -401,13 +403,13 @@ export class Launcher {
           if (this.#runFiles.size > 5000) this.#runFiles.clear();
           this.#runFiles.set(key, { mtime: d.mtime, trSize, at: now, hasTr, files, use });
         }
-        let stage: unknown = null;
-        if (stages && stages[hd]) { try { stage = (JSON.parse(String(stages[hd])) as Obj).stage ?? null; } catch { stage = null; } }
+        let stage: unknown = null, conclusion: unknown = null, fixKinds: unknown = null;
+        if (stages && stages[hd]) { try { const g = JSON.parse(String(stages[hd])) as Obj; stage = g.stage ?? null; conclusion = g.conclusion ?? null; fixKinds = g.fixKinds ?? null; } catch { stage = null; } }
         runs.push({ hd, title: titles.get(hd) ?? null, phase, at, dir: d.full.slice(this.runs.length + 1),
           running: !!lv, pid: lv?.pid ?? null, liveSessionId: os?.sessionId ?? null, tokens: os?.tokens ?? use?.tokens ?? null, model: os?.model ?? use?.model ?? null, reply: os ? os.reply ?? null : null,
           outcome: info?.outcome ?? null, verdict: info?.verdict ?? null, detail: info?.detail ?? null, minutes: info?.minutes ?? null, costUsd: info?.costUsd ?? null, turns: info?.turns ?? null,
           // Tags de l'étiqueteur, comme pour une session : la liste les affiche et la recherche les filtre.
-          sessionId: sid, cwdGone, tags: sid ? this.d.sessionTags(sid) : null, files, stage,
+          sessionId: sid, cwdGone, tags: sid ? this.d.sessionTags(sid) : null, files, stage, conclusion, fixKinds,
           // Run en cours : ce qu'il fait maintenant, lu dans son transcript (pas d'écran à lire pour un claude -p).
           live: lv ? runLive(join(d.full, 'transcript.jsonl')) : null });
       }
@@ -436,7 +438,8 @@ export class Launcher {
     for (const r of runs) {
       const hd = psString(r.hd), latest = !seenHd.has(hd); seenHd.add(hd);
       const view = requestView({ stage: typeof r.stage === 'string' && r.stage ? r.stage : null, wait: waitByHd.get(hd) ?? null,
-        phase: psString(r.phase), running: !!r.running, outcome: r.outcome, verdict: r.verdict, at: r.at as number, latest, now });
+        phase: psString(r.phase), running: !!r.running, outcome: r.outcome, verdict: r.verdict, at: r.at as number, latest, now,
+        conclusion: r.conclusion, fixKinds: r.fixKinds });
       r.view = view;
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
         this.#unknownStages.add(view.stage);
@@ -457,7 +460,7 @@ export class Launcher {
     const abandoned: Obj[] = [];
     for (const [name, rec] of Object.entries(((st?.requests ?? {}) as Obj))) {
       const a = (rec as Obj | null)?.abandoned as Obj | undefined;
-      if (a && typeof a === 'object') abandoned.push({ hd: name, at: launchMs(a.at), motive: psString(a.motive).slice(0, 2000) });
+      if (a && typeof a === 'object') abandoned.push({ hd: name, at: launchMs(a.at), motive: psString(a.motive).slice(0, 2000), noFix: a.noFix === true });
     }
     const errors: Obj[] = [];
     for (const k of ['lastPassError', 'lastWait', 'lastPageError', 'lastRerunError', 'lastWakeError', 'lastReactionError']) {

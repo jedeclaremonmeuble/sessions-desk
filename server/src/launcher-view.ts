@@ -10,15 +10,19 @@ export const STAGES = ['diagnosing', 'diagnosis-held', 'diagnosis-skipped', 'dia
 export type Stage = typeof STAGES[number];
 
 /** Gestes proposés dans le bloc « Piloter » (la page y ajoute ses propres filtres sur le feu vert). */
-export type Order = 'go' | 'merge' | 'review' | 'recette-skip' | 'rework' | 'session' | 'verdict' | 'adopt' | 'retry' | 'resolved';
+export type Order = 'go' | 'merge' | 'review' | 'recette-skip' | 'rework' | 'session' | 'verdict' | 'adopt' | 'retry' | 'resolved' | 'close';
+/** Ce que le diagnostic posé CONCLUT, publié par le lanceur à côté de l'étape : un correctif de code est possible
+ *  (`fix`), un geste est à faire à la main (`manual` : réglage, donnée…), ou il n'y a rien à corriger (`none`). */
+export type Conclusion = 'fix' | 'manual' | 'none';
+const CONCLUSIONS: readonly string[] = ['fix', 'manual', 'none'];
 /** Où en est le run affiché : process vivant ; noté `running` par le lanceur sans résultat publié ; soldé. */
 export type RunState = 'running' | 'unsettled' | 'settled';
 /** Ce que la demande attend de l'utilisateur (pastille « à toi »), hors cartes de questions (ajoutées par la page). */
-export type Todo = { kind: 'pr' | 'refused' | 'go' | 'other'; stage: string };
+export type Todo = { kind: 'pr' | 'refused' | 'go' | 'close' | 'manual' | 'other'; stage: string };
 /** Couleur de la ligne d'un run : en cours · échec · attend l'utilisateur · réussi · neutre. */
 export type Look = 'busy' | 'waiting' | 'ask' | 'done' | 'idle';
 /** Bandeau « où en est la livraison » : sa couleur (propre au bandeau) et ce qu'il dit — la page a les libellés. */
-export type BandKind = 'in-production' | 'deploying' | 'delivering' | 'deploy-failed' | 'deploy-unknown' | 'rollback' | 'dev-abandoned' | 'pr-closed' | 'diagnosis-skipped' | 'pr-open' | 'no-fix' | 'unknown';
+export type BandKind = 'in-production' | 'deploying' | 'delivering' | 'deploy-failed' | 'deploy-unknown' | 'rollback' | 'dev-abandoned' | 'pr-closed' | 'diagnosis-skipped' | 'pr-open' | 'no-fix' | 'nothing-to-fix' | 'manual-fix' | 'unknown';
 export type Band = { look: 'prod' | 'onway' | 'failed' | 'none'; kind: BandKind };
 
 /** Famille de gestes d'une étape :
@@ -42,11 +46,16 @@ type Spec = {
   /** Couleur que l'étape donne au DERNIER run de la demande, quand son résultat n'est pas un échec. */
   look?: 'waiting' | 'ask';
   session?: true;
+  /** L'étape porte la conclusion d'un diagnostic : elle décide du « à toi », du bandeau et du geste de clôture. */
+  concludes?: true;
 };
 
 const STAGE_SPEC = {
   'diagnosing': { orders: 'phase', waits: 'named', abandon: false, band: 'fix' },
-  'diagnosis-held': { orders: 'phase', waits: 'never', abandon: true, band: 'fix', todo: 'go' },
+  // Diagnostic posé : « feu vert attendu » ne vaut que si la note conclut à un correctif de code (ou ne conclut rien).
+  // Rien à corriger ⇒ il reste à clore la demande ; geste à la main ⇒ un dev n'y ferait rien. Le go reste offert dans
+  // les deux cas (le diagnostic peut se tromper), mais il n'est plus ce que la demande attend.
+  'diagnosis-held': { orders: 'phase', waits: 'never', abandon: true, band: 'fix', todo: 'go', concludes: true },
   'diagnosis-skipped': { orders: 'phase', waits: 'never', abandon: true, band: 'diagnosis-skipped' },
   'diagnosis-failed': { orders: 'phase', waits: 'named', abandon: true, band: 'fix' },
   // Le process du dev fini, le lanceur contrôle encore son travail (build, tests) avant d'ouvrir la PR : le run `dev`
@@ -74,7 +83,7 @@ const STAGE_SPEC = {
 } as const satisfies Record<Stage, Spec>;
 
 const BAND_LOOK: Record<BandKind, Band['look']> = { 'in-production': 'prod', 'deploying': 'onway', 'delivering': 'onway', 'pr-open': 'onway',
-  'deploy-failed': 'failed', 'deploy-unknown': 'failed', 'rollback': 'failed', 'dev-abandoned': 'none', 'pr-closed': 'none', 'diagnosis-skipped': 'none', 'no-fix': 'none', 'unknown': 'none' };
+  'deploy-failed': 'failed', 'deploy-unknown': 'failed', 'rollback': 'failed', 'dev-abandoned': 'none', 'pr-closed': 'none', 'diagnosis-skipped': 'none', 'no-fix': 'none', 'nothing-to-fix': 'none', 'manual-fix': 'none', 'unknown': 'none' };
 
 const PR_ORDERS: Order[] = ['merge', 'review', 'recette-skip', 'rework'];
 /** Runs qui travaillent sur une PR. */
@@ -107,6 +116,8 @@ export type ViewInput = {
   wait: ViewWait | null;
   /** Le run affiché. `latest` : c'est le dernier run de la demande — « attend l'utilisateur » ne colore que lui. */
   phase: string; running: boolean; outcome: unknown; verdict?: unknown; at: number; latest?: boolean;
+  /** Conclusion du diagnostic et ses types (`fixKinds`), tels que le lanceur les publie avec l'étape ; absents : inconnus. */
+  conclusion?: unknown; fixKinds?: unknown;
   now: number;
 };
 export type RequestView = {
@@ -124,6 +135,10 @@ export type RequestView = {
   look: Look;
   /** null : demande sans étape — pas de bandeau. */
   band: Band | null;
+  /** Conclusion du diagnostic, seulement à une étape qui en porte une ; null : inconnue (lanceur plus ancien, note sans conclusion). */
+  conclusion: Conclusion | null;
+  /** Les types annoncés par la note (`none`, `external`, `config`…), pour les mots du bandeau. */
+  fixKinds: string[];
 };
 
 /** Run pas encore SOLDÉ : le lanceur le note `running`, et l'attente publiée (s'il y en a une) date d'avant son
@@ -193,19 +208,27 @@ export function requestView(i: ViewInput): RequestView {
   const held = run === 'running' || (run === 'unsettled' && i.now - i.at < UNSETTLED_HOLD_MS);
   const base = stageOrders(stage, known, i.phase, pr, !!w && w.waitingOn === 'actor');
   // Ordre déposé, pas encore pris : le lanceur a la main — le reproposer faisait croire que le clic était perdu.
-  const orders = held ? [] : w && w.dropped ? base.filter((o) => o === 'verdict') : refusedOrders(base, w ? w.refusalKind : null);
+  let orders = held ? [] : w && w.dropped ? base.filter((o) => o === 'verdict') : refusedOrders(base, w ? w.refusalKind : null);
+  const conclusion = spec?.concludes && CONCLUSIONS.includes(str(i.conclusion)) ? (i.conclusion as Conclusion) : null;
+  const fixKinds = conclusion && Array.isArray(i.fixKinds) ? i.fixKinds.filter((k): k is string => typeof k === 'string' && /^[a-z]{1,20}$/.test(k)).slice(0, 9) : [];
+  // Rien à corriger : « Clore la demande » passe devant le feu vert, et seulement là où le feu vert est offert — une
+  // demande dont le go est déjà pris ou le correctif en route ne se clôt pas d'ici.
+  const closable = conclusion === 'none' && orders.includes('go');
+  if (closable) orders = ['close', ...orders];
   let todo: Todo | null = null;
   if (run === 'settled' && stage) {
     if (spec?.todo === 'pr') todo = { kind: w && w.refusalKind ? 'refused' : 'pr', stage };
     // Feu vert : seulement si le détail PROPOSE l'ordre — une demande restée « diagnostic posé » après une étape
     // `doc`, ou dont le go est déjà pris (run `go`), n'offre pas le bouton : la pastille annonçait un geste impossible.
-    else if (spec?.todo === 'go') todo = base.includes('go') ? { kind: 'go', stage } : null;
+    else if (spec?.todo === 'go') todo = base.includes('go') ? { kind: conclusion === 'none' ? 'close' : conclusion === 'manual' ? 'manual' : 'go', stage } : null;
     else if (spec?.todo === 'other' || (w && w.waitingOn === 'actor')) todo = { kind: 'other', stage };
   }
   // Demande sans étape : rien n'est en route, l'abandon reste offert ; étape inconnue : aucun geste.
-  const abandon = !held && (stage ? !!spec?.abandon : true);
-  const kind: BandKind | null = !stage ? null : !spec ? 'unknown' : spec.band === 'fix' ? (pr ? 'pr-open' : 'no-fix') : spec.band;
-  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null };
+  // « Clore la demande » est la clôture qui convient : « abandonner le sujet » à côté dirait deux fois la même chose.
+  const abandon = !held && !closable && (stage ? !!spec?.abandon : true);
+  const noFix: BandKind = conclusion === 'none' ? 'nothing-to-fix' : conclusion === 'manual' ? 'manual-fix' : 'no-fix';
+  const kind: BandKind | null = !stage ? null : !spec ? 'unknown' : spec.band === 'fix' ? (pr ? 'pr-open' : noFix) : spec.band;
+  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null, conclusion, fixKinds };
 }
 
 /** Ordre DÉPOSÉ auprès du lanceur et pas encore pris. Ses commandes `merge`, `review`, `recette skip`, `recette` et
