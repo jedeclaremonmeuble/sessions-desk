@@ -70,6 +70,12 @@
       "~\\code\\my-repo"
     ]
   },
+  "autoLaunch": {
+    "suggestions": [
+      "^clean up the worktree"
+    ],
+    "afterSeconds": 20
+  },
   "tagger": {
     "domains": [
       "Billing",

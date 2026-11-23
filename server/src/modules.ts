@@ -28,6 +28,8 @@
 // - ui.quota : { "warn": 75, "alert": 90 } — seuils (en %) du quota hebdomadaire : orange, puis rouge + alerte.
 // - delays : notification d'une session qui attend (s), d'une session terminée après un long tour (min), fenêtre
 //   des sessions fermées (jours). Les options --notify-after, --notify-done-after, --closed-days passent avant.
+// - autoLaunch : { "suggestions": ["^purge le worktree"], "afterSeconds": 20 } — propositions de prompt que le serveur
+//   lance seul quand une session au repos les affiche (auto-launch.ts). Absente : aucune.
 // - tailscaleExe : chemin de tailscale.exe ("" : pas d'accès distant). L'option --tailscale passe avant.
 // - peers : ["autre-poste"] — noms, sur le tailnet, de tes autres postes qui font tourner ce serveur : leurs sessions
 //   s'ajoutent à la liste de celui-ci (peers.ts). Absente : rien ne change.
@@ -63,6 +65,7 @@ import { parsePeers } from './peers.ts';
 import { isAbsolute, join } from 'node:path';
 import { parseShortcuts, type Shortcut } from './commands.ts';
 import { describe, validate } from './schema.ts';
+import { parseAutoLaunch, type AutoLaunch } from './auto-launch.ts';
 
 export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string }
 /** Ce que la page affiche et qui dépend du poste : préfixe de chemin à ne pas répéter, adresses des PR et des tickets. */
@@ -257,6 +260,8 @@ export function parseTagVocab(raw: unknown): TagVocab {
 }
 
 export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; delays: Delays; tailscaleExe?: string; tagVocab: TagVocab;
+  /** Propositions de prompt lancées sans clic (auto-launch.ts). */
+  autoLaunch: AutoLaunch;
   /** Dossiers déclarés du formulaire « Nouvelle session » (parseNewSessionFolders). */
   newFolders: string[];
   /** Autres postes du même propriétaire dont les sessions s'affichent ici (peers.ts). */
@@ -266,14 +271,14 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   /** Lu, mais pas conforme au schéma (config.schema.json) : une ligne par réglage ignoré ou refusé. */
   warnings: string[] }
 export function loadSettings(file: string, env: PathEnv): Settings {
-  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, newFolders: [], peers: [], error, warnings: [] });
+  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), newFolders: [], peers: [], error, warnings: [] });
   let text: string;
   try { text = readFileSync(file, 'utf8'); } catch { return none(null); }   // absent : rien d'allumé, ce n'est pas une erreur
   let raw: unknown;
   // Illisible : tout reste éteint, mais on le DIT (un seul fichier porte tous les modules : une virgule de trop les éteint tous).
   try { raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { return none(`${file} : ${(e as Error).message}`); }
   const ts = parseTailscale(raw, env);
-  return { modules: parseModules(raw, env), ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), newFolders: parseNewSessionFolders(raw, env), peers: parsePeers(raw), error: null, warnings: configWarnings(raw), ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+  return { modules: parseModules(raw, env), ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), newFolders: parseNewSessionFolders(raw, env), peers: parsePeers(raw), error: null, warnings: configWarnings(raw), ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
 }
 /** Écarts au schéma, 20 au plus (au-delà : « … et N autres »). Le schéma illisible ne doit jamais empêcher de lire la config. */
 export function configWarnings(raw: unknown): string[] {

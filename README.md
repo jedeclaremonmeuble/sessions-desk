@@ -136,7 +136,7 @@ checks the file the server reads, or the one given after `--`. The server reads 
 absent, without turning off the rest; the page lists those settings above the session list.
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `newSession`,
-`modules.tickets` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
+`autoLaunch`, `modules.tickets` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
 `modules.teams`, `modules.quota`, `modules.automations`, `tailscaleExe` or `peers` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
@@ -145,7 +145,7 @@ watcher read the file again at each pass.
 The ⚙ button of the page opens the file in an editor, **from this machine only** (never through the tailnet, even
 for the owner). The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
-`tailscaleExe`, `peers`, `newSession.folders`, `modules.launcher`, `modules.automations`, `modules.quota.file`,
+`tailscaleExe`, `peers`, `newSession.folders`, `autoLaunch`, `modules.launcher`, `modules.automations`, `modules.quota.file`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -159,6 +159,7 @@ previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
 | `ui.shortcuts` | Buttons under the reply box that send a ready-made slash command in one click: `[{ "label": "Reconnect MCP", "command": "/mcp reconnect all", "confirm": "" }]`, 8 at most. Absent: two defaults (reconnect MCP servers, compact). Empty list: no button |
 | `delays` | `{ "notifyAfterSeconds": 15, "notifyDoneAfterMinutes": 3, "closedDays": 14 }` — the command-line options of the same role win |
 | `newSession.folders` | Folders always offered by the new-session form, even with no recent session there: `["~\\code\\my-repo"]`, 50 at most. Without it the form only offers folders where a session ran recently — and only offered folders can be launched in. A folder must also be trusted in Claude Code (see [Folder trust](#folder-trust)) |
+| `autoLaunch` | Prompt suggestions launched without a click: `{ "suggestions": ["^clean up the worktree"], "afterSeconds": 20 }`. When an idle session has shown a Claude Code suggestion (the 💡 line) matching one of these regular expressions (case ignored) for `afterSeconds` (default 20), the main server launches it as the page's Launch button does: checked again on screen just before, once per turn whatever the outcome, one session every 2 s. A launch is listed in the notifications; a refusal also raises a toast. Absent: nothing is launched |
 | `tailscaleExe` | Path to `tailscale.exe` (`""` turns remote access off); default: the standard install folder |
 | `peers` | Your other machines whose sessions join this list: `["laptop"]` — see [Several machines](#several-machines) |
 | `ui.language` | `en` or `fr`: the page language on this machine (default: the browser's) |

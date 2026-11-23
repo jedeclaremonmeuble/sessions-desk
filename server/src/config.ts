@@ -10,6 +10,7 @@ import { existsSync, unwatchFile, watchFile } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { AutoLaunch } from './auto-launch.ts';
 import { claudeArgsOk, loadSettings, type Modules, type Settings, type TagVocab, type UiConfig } from './modules.ts';
 
 export interface Config {
@@ -40,6 +41,8 @@ export interface Config {
   ui: UiConfig;
   /** Vocabulaire des tags, à défaut de celui que publie l'étiqueteur (modules.ts, parseTagVocab). */
   tagVocab: TagVocab;
+  /** Propositions de prompt lancées sans clic (`autoLaunch` de config.json, auto-launch.ts). */
+  autoLaunch: AutoLaunch;
   /** Dossiers toujours proposés (et acceptés) par « Nouvelle session » — `newSession.folders` de config.json. */
   newFolders: string[];
   /** Autres postes dont les sessions s'ajoutent à la liste (peers.ts) ; vide : aucun. */
@@ -83,7 +86,7 @@ export function restartKeys(s: Settings): Record<string, string> {
 export function applySettings(cfg: Config, s: Settings): void {
   if (s.error) { cfg.configError = s.error; cfg.configErrorKept = true; return; }
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
-  cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders;
+  cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.autoLaunch = s.autoLaunch;
   cfg.modules = { ...cfg.modules, tickets: s.modules.tickets };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
   if (!cfg.pinned.notifyAfterSeconds) cfg.notifyAfterSeconds = s.delays.notifyAfterSeconds ?? DEFAULT_DELAYS.notifyAfterSeconds;
@@ -156,6 +159,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     modules: settings.modules,
     ui: settings.ui,
     tagVocab: settings.tagVocab,
+    autoLaunch: settings.autoLaunch,
     newFolders: settings.newFolders,
     peers: settings.peers,
     configError: settings.error,
