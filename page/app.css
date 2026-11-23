@@ -142,7 +142,7 @@ pre#screen { margin:0; padding:12px 14px; background:#161616; color:#d9d6cf; bor
 .dlg .q { font-weight:600; white-space:pre-wrap; overflow-wrap:anywhere; margin-bottom:10px; }
 .dlg .opts { display:flex; flex-direction:column; gap:6px; }
 .dlg button.opt { text-align:left; display:grid; grid-template-columns:28px minmax(0,1fr); gap:0 6px; padding:7px 12px; }
-.dlg button.opt .n { color:var(--mute); font-variant-numeric:tabular-nums; } .dlg button.opt .d { grid-column:2; color:var(--mute); font-size:12px; }
+.dlg button.opt .n { color:var(--mute); font-variant-numeric:tabular-nums; } .dlg button.opt .d { grid-column:2; margin-top:2px; font-size:13px; line-height:1.45; color:color-mix(in srgb, var(--ink) 72%, var(--mute)); }
 .dlg button.opt.sel { border-color:var(--waiting); } .dlg button:disabled { opacity:.5; cursor:wait; }
 .dlg .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:10px; }
 .dlg .row input, .dlg .row textarea { flex:1; min-width:200px; padding:6px 10px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
