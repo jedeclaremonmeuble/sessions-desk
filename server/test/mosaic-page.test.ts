@@ -135,6 +135,7 @@ const PERMISSION = [
   ' Esc to cancel',
 ].join('\n');
 const MULTI = [' Which checks?', ' ❯ 1. [ ] lint', '   2. [✔] tests', '   Submit', '', ' Enter to select · Esc to cancel'].join('\n');
+const SEVERAL = [' ←  ☐ Lot 2  ☐ Lot 3  ✔ Submit  →', '', ' Which rule for lot 2?', ' ❯ 1. Weighted backlog (Recommended)', '   2. Least loaded', '', ' Enter to select · Tab/Arrow keys to navigate · Esc to cancel'].join('\n');
 const FREE = [' Which name?', ' ❯ 1. alpha', '   2. beta', '   3. Type something.', '', ' Enter to select · Esc to cancel'].join('\n');
 
 describe('mosaicDialog : ce que la tuile montre d’un écran', () => {
@@ -149,6 +150,19 @@ describe('mosaicDialog : ce que la tuile montre d’un écran', () => {
   });
   test('choix multiple : pas simple (se répond dans le détail)', () => {
     expect(mosaicDialog(MULTI).simple).toBe(false);
+  });
+  test('plusieurs questions à la suite : chacune se répond dans la tuile, qui dit où on en est', () => {
+    const d = mosaicDialog(SEVERAL);
+    expect(d.simple).toBe(true);
+    expect(d.tabs).toContain('Submit');
+    expect(d.opts.map((o: any) => o.label)).toEqual(['Weighted backlog (Recommended)', 'Least loaded']);
+    expect(mosaicOptionKeys(d, 2)).toEqual([{ t: '2' }]);
+    expect(mosaicDialog(PERMISSION).tabs).toBe('');
+  });
+  test('passer à la question suivante change le dialogue : un clic préparé sur la précédente ne part pas', () => {
+    const shown = mosaicDialog(SEVERAL).sig;
+    const next = SEVERAL.replace('Which rule for lot 2?', 'Which rule for lot 3?');
+    expect(mosaicSameDialog(shown, mosaicDialog(next))).toBe(false);
   });
   test('réponse libre : l’option est repérée (elle s’écrit dans le détail)', () => {
     expect(mosaicDialog(FREE).opts.map((o: any) => o.free)).toEqual([false, false, true]);

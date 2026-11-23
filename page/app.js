@@ -1140,7 +1140,7 @@ function mosaicTile(t) {
   }
   head.append(title, sub); if (bs.firstChild) head.append(bs);
   node.onclick = e => {
-    if (e.target.closest('a, button') || String(getSelection())) return;   // un lien, un bouton, une sélection en cours : pas une ouverture
+    if (e.target.closest('a, button:not(.off)') || String(getSelection())) return;   // un lien, un bouton actif, une sélection en cours : pas une ouverture (une option grisée, si : elle mène au détail)
     mosaicSend(t.kind === 'chat' ? { view:'chats' } : { sel: t.key });
   };
   return node;
@@ -1210,7 +1210,8 @@ function mosaicPopup() {
 // ── Répondre à un dialogue DEPUIS LA TUILE (sessions bloquées sur une question seulement). Les options ne sont pas dans
 // l'état : l'écran de chaque session bloquée est lu (/api/screen), l'un après l'autre, à chaque tour de 2 s — mesuré
 // le 23/11/2026 sur un poste de 40 sessions : 8 ms la lecture en médiane, 41 ms au pire. Un dialogue simple (un choix,
-// une question) se répond d'un clic ; choix multiple, plusieurs questions, réponse libre, menu : dans le détail.
+// ou plusieurs questions à la suite) se répond d'un clic : chaque réponse fait passer à la question suivante, que la
+// tuile relit et affiche. Choix multiple (cases à cocher), réponse libre, menu : dans le détail.
 // GARDE : un clic RELIT l'écran avant d'envoyer ; si le dialogue n'est plus celui que la tuile affichait, rien ne
 // part. Le serveur revérifie ensuite le libellé de l'option à l'écran (`expect`), comme pour le détail.
 // mosaicDialog, mosaicSameDialog et mosaicOptionKeys sont PURES (testées par server/test/mosaic-page.test.ts).
@@ -1218,7 +1219,7 @@ function mosaicPopup() {
 function mosaicDialog(text) {
   const d = parseDialog(String(text || ''));
   if (!d) return null;
-  return { sig: JSON.stringify(d), q: d.q, preview: d.preview, at: d.opts.findIndex(o => o.sel), simple: !d.multi && !d.tabs,
+  return { sig: JSON.stringify(d), q: d.q, preview: d.preview, at: d.opts.findIndex(o => o.sel), simple: !d.multi, tabs: d.tabs || '',
     opts: d.opts.map(o => ({ num: o.num, label: o.label, desc: o.desc.join(' '), sel: o.sel, expect: o.expect, free: /^(type something|other|autre)/i.test(o.label) })) };
 }
 // Le dialogue relu au moment du clic est-il celui que la tuile affichait ? (libellés, curseur, question : tout compte)
@@ -1274,19 +1275,20 @@ function mosaicDialogBox(it, entry) {
   if (entry && entry.sent) return el('div', 'mnote ok', T('Réponse envoyée au terminal…', 'Answer sent to the terminal…'));
   if (!dlg) return el('div', 'mnote', entry ? T('Un menu ou un dialogue sans options est ouvert dans le terminal — clic pour le piloter dans le détail.', 'A menu or a dialog without options is open in the terminal — click to drive it in the detail.') : T('Un dialogue est ouvert dans le terminal — lecture…', 'A dialog is open in the terminal — reading…'));
   const box = el('div', 'dlg mdlg'), can = canWrite && dlg.simple;
+  if (dlg.tabs) box.append(el('div', 'tabs', dlg.tabs));   // plusieurs questions : où on en est
   if (dlg.q) box.append(el('div', 'q', dlg.q));
   const os = el('div', 'opts');
   for (const o of dlg.opts) {
     const b = el('button', 'opt' + (o.sel ? ' sel' : '')); b.append(el('span', 'n', o.num + '.'), el('span', null, o.label));
     if (o.desc) b.append(el('span', 'd', o.desc));
-    if (!can) b.disabled = true;
+    if (!can) { b.classList.add('off'); b.title = T('Clic : y répondre dans le détail de la session', 'Click: answer it in the detail of the session'); }   // grisée, pas désactivée : le clic ouvre le détail
     else if (o.free) { b.title = T('Réponse libre : s’écrit dans le détail de la session', 'Free answer: written in the detail of the session'); b.onclick = () => mosaicSend({ sel: it.key }); }
     else { b.title = T('Répondre « ' + o.num + ' » dans le terminal — l’écran est relu juste avant', 'Answer "' + o.num + '" in the terminal — the screen is read again just before'); b.onclick = () => mosaicAnswer(it, dlg.sig, mosaicOptionKeys(dlg, o.num), o.expect, T('Option ' + o.num + ' envoyée', 'Option ' + o.num + ' sent')); }
     os.append(b);
   }
   box.append(os);
   if (can) { const row = el('div', 'row keys'), b = el('button', null, T('Échap', 'Esc')); b.title = T('Annuler le dialogue dans le terminal', 'Cancel the dialog in the terminal'); b.onclick = () => mosaicAnswer(it, dlg.sig, [{ k: 'Esc' }], null, T('Échap envoyé', 'Esc sent')); row.append(b); box.append(row); }
-  else box.append(el('div', 'hint', canWrite ? T('Dialogue à plusieurs étapes (choix multiple ou plusieurs questions) : clic sur la tuile pour y répondre dans le détail.', 'Dialog in several steps (multiple choice or several questions): click the tile to answer it in the detail.') : T('Lecture seule : réponds depuis le poste.', 'Read-only: answer from the machine.')));
+  else box.append(el('div', 'hint', canWrite ? T('Choix multiple (cases à cocher) : clic pour y répondre dans le détail.', 'Multiple choice (checkboxes): click to answer it in the detail.') : T('Lecture seule : réponds depuis le poste.', 'Read-only: answer from the machine.')));
   return box;
 }
 function renderMosaic(force) {
