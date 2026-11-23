@@ -115,7 +115,20 @@ describe('« à toi » : ce que la demande attend de l’utilisateur', () => {
   test('rien à faire : livraison ou déploiement en route, demande livrée ou écartée', () => {
     expect(todo({ phase: 'merge', wait: { stage: 'delivering', waitingOn: 'runner' } })).toBeNull();
     expect(todo({ phase: 'production', wait: { stage: 'deploying', waitingOn: 'pipeline' } })).toBeNull();
-    for (const stage of [null, 'in-production', 'diagnosis-skipped', 'dev-abandoned', 'dev-running']) expect(todo({ stage })).toBeNull();
+    for (const stage of [null, 'in-production', 'diagnosis-skipped', 'dev-running']) expect(todo({ stage })).toBeNull();
+  });
+  test('dev abandonné par le lanceur : à l’utilisateur de décider de la suite, sans attente publiée', () => {
+    expect(view({ phase: 'dev', outcome: 'ready', stage: 'dev-abandoned' }).todo).toEqual({ kind: 'other', stage: 'dev-abandoned' });
+    expect(view({ phase: 'dev', outcome: 'ready', stage: 'dev-abandoned', latest: true }).look).toBe('waiting');
+    expect(view({ phase: 'diagnostic', stage: 'dev-abandoned', latest: false }).look).toBe('done');   // un run plus ancien a fini sa part
+  });
+  test('le lanceur a la main (dev en file, dev en cours, contrôles d’après-dev) : aucun geste, sauf s’il attend l’utilisateur', () => {
+    for (const stage of ['dev-queued', 'dev-running']) {
+      for (const phase of ['dev', 'reprise', 'go']) expect(orders(phase, stage, { stage, waitingOn: 'runner' }), stage + ' ' + phase).toEqual([]);
+      expect(orders('dev', stage)).toEqual([]);
+      expect(orders('diagnostic', stage)).toEqual(['verdict']);
+      expect(orders('dev', stage, { stage, waitingOn: 'actor' })).toEqual(PR);
+    }
   });
 });
 

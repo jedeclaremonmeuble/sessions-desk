@@ -22,10 +22,12 @@ export type Band = { look: 'prod' | 'onway' | 'failed' | 'none'; kind: BandKind 
 
 /** Famille de gestes d'une étape :
  *  - `phase`    : pas de règle propre — la phase du run décide (run de PR ⇒ gestes de PR, sinon feu vert) ;
+ *  - `working`  : le lanceur a la main (dev en file, dev en cours — contrôles d'après-dev compris) : aucun geste tant
+ *                 qu'il ne dit pas attendre l'utilisateur ;
  *  - `pr`       : une PR attend la décision de l'utilisateur ;
  *  - `delivery` : livraison demandée, en cours, faite ou défaite (PR mergée) — plus aucun geste de livraison ;
  *  - `dead`     : le dev est mort (échec, abandon, PR fermée) — seul un nouveau feu vert a un sens. */
-type Family = 'phase' | 'pr' | 'delivery' | 'dead';
+type Family = 'phase' | 'working' | 'pr' | 'delivery' | 'dead';
 type Spec = {
   orders: Family;
   /** Le lanceur publie-t-il une attente pour cette étape : toujours, jamais, ou seulement s'il dit QUI est attendu. */
@@ -34,7 +36,8 @@ type Spec = {
   abandon: boolean;
   /** Bandeau de livraison ; `fix` : « PR ouverte » si l'attente en porte une, sinon « aucun correctif prêt ». */
   band: BandKind | 'fix';
-  todo?: 'pr' | 'go';
+  /** `other` : c'est à l'utilisateur de décider de la suite, sans geste unique à annoncer. */
+  todo?: 'pr' | 'go' | 'other';
   /** Couleur que l'étape donne au DERNIER run de la demande, quand son résultat n'est pas un échec. */
   look?: 'waiting' | 'ask';
   session?: true;
@@ -45,11 +48,15 @@ const STAGE_SPEC = {
   'diagnosis-held': { orders: 'phase', waits: 'never', abandon: true, band: 'fix', todo: 'go' },
   'diagnosis-skipped': { orders: 'phase', waits: 'never', abandon: true, band: 'diagnosis-skipped' },
   'diagnosis-failed': { orders: 'phase', waits: 'named', abandon: true, band: 'fix' },
-  'dev-queued': { orders: 'phase', waits: 'named', abandon: false, band: 'fix' },
-  'dev-running': { orders: 'phase', waits: 'named', abandon: false, band: 'fix' },
+  // Le process du dev fini, le lanceur contrôle encore son travail (build, tests) avant d'ouvrir la PR : le run `dev`
+  // soldé offrait « Livrer la PR » sur une PR qui n'existait pas.
+  'dev-queued': { orders: 'working', waits: 'named', abandon: false, band: 'fix' },
+  'dev-running': { orders: 'working', waits: 'named', abandon: false, band: 'fix' },
   // Dev en échec : un nouveau go retombe souvent sur la même panne ⇒ « Reprendre en session » à côté.
   'dev-failed': { orders: 'dead', waits: 'always', abandon: true, band: 'fix', look: 'waiting', session: true },
-  'dev-abandoned': { orders: 'dead', waits: 'never', abandon: true, band: 'dev-abandoned' },
+  // Dev abandonné par le lanceur (contrôles en échec) : son run est noté « ready » — sans couleur ni « à toi »,
+  // la ligne avait l'air d'un dev réussi. Pas d'attente publiée : la demande resterait dans la liste des attentes.
+  'dev-abandoned': { orders: 'dead', waits: 'never', abandon: true, band: 'dev-abandoned', todo: 'other', look: 'waiting' },
   'pr-review': { orders: 'phase', waits: 'named', abandon: false, band: 'pr-open' },
   'pr-awaiting-approval': { orders: 'pr', waits: 'always', abandon: false, band: 'pr-open', todo: 'pr', look: 'ask' },
   'pr-closed': { orders: 'dead', waits: 'never', abandon: true, band: 'pr-closed' },
@@ -125,13 +132,15 @@ export function runState(running: boolean, outcome: unknown, at: number, wait: V
 }
 
 /** Gestes selon l'étape et la phase du run, sans tenir compte de l'état du run. */
-function stageOrders(stage: string | null, known: boolean, phase: string, pr: boolean): Order[] {
+function stageOrders(stage: string | null, known: boolean, phase: string, pr: boolean, actor: boolean): Order[] {
   // Étape inconnue : mieux vaut ne rien proposer qu'un geste faux.
   if (stage && !known) return [];
   const spec = specOf(stage);
   const verdict: Order[] = VERDICT_PHASES.includes(phase) ? ['verdict'] : [];
   // Livraison demandée ou en cours : « Livrer la PR » est déjà pris — le reproposer faisait croire que le clic était perdu.
   if (spec?.orders === 'delivery') return verdict;
+  // Le lanceur a la main : ni feu vert, ni geste de PR — sauf s'il dit attendre l'utilisateur (la phase décide alors).
+  if (spec?.orders === 'working' && !actor) return verdict;
   const dead = spec?.orders === 'dead';
   // Run de livraison (merge, production, doc) hors PR en attente : la demande est livrée ou en train de l'être — un
   // « go » relancerait un dev sur un correctif déjà en production.
@@ -179,7 +188,7 @@ export function requestView(i: ViewInput): RequestView {
   const run = runState(i.running, i.outcome, i.at, w);
   // Run en cours, ou pas encore soldé : l'étape publiée est celle d'AVANT lui — aucun geste, rien « à toi ».
   const held = run === 'running' || (run === 'unsettled' && i.now - i.at < UNSETTLED_HOLD_MS);
-  const base = stageOrders(stage, known, i.phase, pr);
+  const base = stageOrders(stage, known, i.phase, pr, !!w && w.waitingOn === 'actor');
   const orders = held ? [] : refusedOrders(base, w ? w.refusalKind : null);
   let todo: Todo | null = null;
   if (run === 'settled' && stage) {
@@ -187,7 +196,7 @@ export function requestView(i: ViewInput): RequestView {
     // Feu vert : seulement si le détail PROPOSE l'ordre — une demande restée « diagnostic posé » après une étape
     // `doc`, ou dont le go est déjà pris (run `go`), n'offre pas le bouton : la pastille annonçait un geste impossible.
     else if (spec?.todo === 'go') todo = base.includes('go') ? { kind: 'go', stage } : null;
-    else if (w && w.waitingOn === 'actor') todo = { kind: 'other', stage };
+    else if (spec?.todo === 'other' || (w && w.waitingOn === 'actor')) todo = { kind: 'other', stage };
   }
   // Demande sans étape : rien n'est en route, l'abandon reste offert ; étape inconnue : aucun geste.
   const abandon = !held && (stage ? !!spec?.abandon : true);
