@@ -73,3 +73,14 @@ describe('dialogLive', () => {
     expect(dialogLive('parked:{}')).toBe(false);
   });
 });
+
+// Touches du clavier quand le pavé est affiché : elles vont au menu du terminal plutôt qu'aux raccourcis de la page.
+const padKeyOf = cut<(key: string) => string | null>('padKeyOf', 'key');
+describe('padKeyOf', () => {
+  test('flèches, Entrée, Espace et ⌫ → la touche du pavé', () => {
+    expect(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' ', 'Backspace'].map(padKeyOf)).toEqual(['Up', 'Down', 'Left', 'Right', 'Enter', 'Space', 'Backspace']);
+  });
+  test('Tab reste au navigateur, Échap a sa propre règle, les lettres restent des raccourcis', () => {
+    for (const k of ['Tab', 'Escape', 'n', '1', 'Home']) expect(padKeyOf(k)).toBeNull();
+  });
+});
