@@ -575,13 +575,18 @@ export class Actions {
 
   /** Session NEUVE dans le dossier d'une session ouverte, pour une passation de contexte (handoff.ts) : même lancement
    *  que « Nouvelle session », identifiant choisi d'avance (la passation la retrouve ainsi), premier message lu d'un
-   *  fichier. Le dossier n'a pas à figurer parmi ceux proposés : la session qui passe la main y tourne. */
-  async startFresh(cwd: string, prompt: string, sid: string): Promise<string | null> {
+   *  fichier. Le dossier n'a pas à figurer parmi ceux proposés : la session qui passe la main y tourne. `name` : son
+   *  nom (`--name`, une ligne sans guillemet double : handoff.ts, sessionName) ; null, Claude Code la titre seul. */
+  async startFresh(cwd: string, prompt: string, sid: string, name: string | null = null): Promise<string | null> {
     if (!GUID.test(sid)) return T('identifiant de session invalide', 'invalid session id');
     if (!cwd || !isDir(cwd)) return T('dossier de lancement introuvable', 'launch folder not found');
     if (cwd.includes(';') || cwd.includes('"')) return semicolonRefused();
     if (this.d.trusted?.(cwd) === false) { const [fr, en] = UNTRUSTED_REFUSED(cwd); return T(fr, en); }
-    await this.#openTab(cwd, this.#withPrompt(`claude ${this.d.cfg.claudeArgs} --session-id ${sid}`, prompt));
+    if (name !== null && (!name.trim() || name.length > 200 || /[\u0000-\u001f\u007f"]/.test(name))) return T('nom de session invalide', 'invalid session name');
+    // Chaîne PowerShell entre apostrophes : seules les apostrophes sont à doubler, droites ET typographiques
+    // (PowerShell lit ‘ ’ ‚ ‛ comme des apostrophes).
+    const named = name ? ` --name '${name.replace(/['‘’‚‛]/g, (q) => q + q)}'` : '';
+    await this.#openTab(cwd, this.#withPrompt(`claude ${this.d.cfg.claudeArgs} --session-id ${sid}${named}`, prompt));
     try { this.d.launches?.record({ cwd, worktree: false, prompt: prompt.trim(), sid }); } catch { /* surveillance seulement */ }
     return null;
   }

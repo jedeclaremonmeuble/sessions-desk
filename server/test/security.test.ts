@@ -143,4 +143,15 @@ describe('passation : session neuve dans le dossier d’une session ouverte', ()
     expect(script.endsWith(`; claude  --session-id ${SID} $p`)).toBe(true);
     expect(script).toContain('ReadAllText');
   });
+  test('nom de la session (passation) : --name entre apostrophes, apostrophes doublées ; nom invalide refusé', async () => {
+    const { a, calls } = make();
+    expect(await a.startFresh(sain, 'reprends', SID, 'L’audit d\'Anne')).toBeNull();
+    const m = /-EncodedCommand (\S+)$/.exec(calls[0]![1].args)!;
+    const script = Buffer.from(m[1]!, 'base64').toString('utf16le');
+    expect(script.endsWith(`; claude  --session-id ${SID} --name 'L’’audit d''Anne' $p`)).toBe(true);
+    expect(await a.startFresh(sain, 'reprends', SID, 'a"; calc')).toBe('nom de session invalide');
+    expect(await a.startFresh(sain, 'reprends', SID, 'a\nb')).toBe('nom de session invalide');
+    expect(await a.startFresh(sain, 'reprends', SID, '  ')).toBe('nom de session invalide');
+    expect(calls).toHaveLength(1);
+  });
 });
