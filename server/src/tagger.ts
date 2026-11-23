@@ -54,6 +54,8 @@ export interface Acc {
   kind: string | null;
   /** titre de la session (dernier ai-title / custom-title), début du 1er message, nombre de messages tapés. */
   title: string | null; firstText: string; users: number;
+  /** Le titre vient d'un custom-title (/rename, --name) : un ai-title lu ensuite ne le remplace plus. */
+  titleCustom?: boolean;
 }
 /** Version de la forme de `acc` : un fichier plus ancien est relu depuis le début (les champs manquants n'y sont pas). */
 export const ACC_VERSION = 2;
@@ -177,7 +179,13 @@ export function feedLine(acc: Acc, line: string): void {
   const isTitle = line.startsWith('{"type":"ai-title"') || line.startsWith('{"type":"custom-title"');
   if (!needHead && !isUser && !isTool && !isTitle && (acc.branch !== null || !line.includes('"gitBranch"'))) return;
   let j: any; try { j = JSON.parse(line); } catch { return; }
-  if (isTitle) { const t = j.customTitle ?? j.aiTitle; if (typeof t === 'string' && t.trim()) acc.title = t.trim().slice(0, 200); return; }
+  // Le titre posé à la main (custom-title) prime sur le titre généré, réécrit pourtant après lui dans le transcript.
+  if (isTitle) {
+    const custom = typeof j.customTitle === 'string' && j.customTitle.trim() ? j.customTitle.trim().slice(0, 200) : null;
+    if (custom) { acc.title = custom; acc.titleCustom = true; }
+    else if (!acc.titleCustom && typeof j.aiTitle === 'string' && j.aiTitle.trim()) acc.title = j.aiTitle.trim().slice(0, 200);
+    return;
+  }
   if (isUser && acc.firstUser && j.type === 'user' && !j.isMeta && !j.isSidechain) { acc.users++; return; }
   if (acc.cwd === null && typeof j.cwd === 'string' && j.cwd) acc.cwd = j.cwd;
   if (acc.entrypoint === null && typeof j.entrypoint === 'string' && j.entrypoint) acc.entrypoint = j.entrypoint;

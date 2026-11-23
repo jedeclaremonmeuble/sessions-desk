@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, Handoffs, handoffPrompt, nextStep, parseContextLevels, resumePrompt, type Job } from '../src/handoff.ts';
-import type { Session } from '../src/state.ts';
+import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, Handoffs, handoffPrompt, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
+import { pickTitle, type Session } from '../src/state.ts';
 
 const NOW = 1_800_000_000_000;
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
@@ -33,6 +33,22 @@ describe('seuils du contexte', () => {
     expect(p.length).toBeLessThan(4000);
     const r = resumePrompt('C:\\state\\handoffs\\a.md', A);
     expect(r).toContain('C:\\state\\handoffs\\a.md'); expect(r).toContain(`claude --resume ${A}`);
+  });
+  test('nom de la session neuve : le titre d’origine sur une ligne, sans guillemet double, 100 caractères au plus', () => {
+    expect(sessionName('Audit de la chaîne « RAG »')).toBe('Audit de la chaîne « RAG »');
+    expect(sessionName('  ligne 1\r\n\tligne "2"  ')).toBe('ligne 1 ligne 2');
+    expect(sessionName(null)).toBeNull(); expect(sessionName(' \n ')).toBeNull();
+    const long = sessionName('x'.repeat(150))!;
+    expect(long).toHaveLength(100); expect(long.endsWith('…')).toBe(true);
+  });
+  test('titre affiché : le nom posé (--name, /rename) l’emporte sur le titre généré réécrit après lui', () => {
+    let custom: string | null = null, shown: string | null = null;
+    for (const l of [{ aiTitle: 'Reprise de session 1a2b3c4d' }, { customTitle: 'Chantier A' }, { aiTitle: 'Reprise de session 1a2b3c4d' }]) {
+      const t = pickTitle(custom, l); custom = t.custom; shown = t.title ?? shown;
+    }
+    expect(shown).toBe('Chantier A');
+    expect(pickTitle(null, { aiTitle: ' Généré ' })).toEqual({ custom: null, title: 'Généré' });
+    expect(pickTitle('Chantier A', { customTitle: 'Renommé' })).toEqual({ custom: 'Renommé', title: 'Renommé' });
   });
 });
 
@@ -95,7 +111,7 @@ describe('Handoffs : déroulé complet', () => {
     const h = new Handoffs({
       sf: (n) => join(dir, sub, n),
       send: async (pid, text) => { calls.push(['send', pid, text]); return sendErr; },
-      launch: async (cwd, prompt, sid) => { calls.push(['launch', cwd, prompt, sid]); return null; },
+      launch: async (cwd, prompt, sid, name) => { calls.push(['launch', cwd, prompt, sid, name]); return null; },
       close: async (pid) => { calls.push(['close', pid]); return { error: null }; },
       copyTags: (from, to) => { calls.push(['tags', from, to]); },
       levels: () => DEFAULT_CONTEXT, newId: () => B, notify: (j) => { calls.push(['notify', j.stage]); },
@@ -116,7 +132,7 @@ describe('Handoffs : déroulé complet', () => {
     writeFileSync(j.file, '# Passation\n' + 'x'.repeat(300));
     await h.tick([sess({ statusSince: Date.now() + 1 })]);
     expect(j.stage).toBe('starting');
-    expect(calls.filter((c) => c[0] === 'launch')).toEqual([['launch', 'C:\\code\\depot', resumePrompt(j.file, A), B]]);
+    expect(calls.filter((c) => c[0] === 'launch')).toEqual([['launch', 'C:\\code\\depot', resumePrompt(j.file, A), B, 'Chantier A']]);
     expect(calls.some((c) => c[0] === 'tags' && c[1] === A && c[2] === B)).toBe(true);
     await h.tick([sess({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
     await settle();

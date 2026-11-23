@@ -166,6 +166,11 @@ describe('petit modèle', () => {
     const acc = feed([user('Ajoute un bouton HD-555555'), title('Bouton rappel'), JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x' }] } }), user('et le test'), title('Bouton de rappel')]);
     expect(acc.title).toBe('Bouton de rappel'); expect(acc.firstText).toBe('Ajoute un bouton HD-555555'); expect(acc.users).toBe(2);
   });
+  test('titre posé à la main (/rename, --name) : un ai-title réécrit après lui ne le remplace pas', () => {
+    const custom = (t: string) => JSON.stringify({ type: 'custom-title', customTitle: t });
+    expect(feed([user('x'), title('Titre généré'), custom('Mon sujet'), title('Titre généré')]).title).toBe('Mon sujet');
+    expect(feed([user('x'), custom('Mon sujet'), title('Autre'), custom('Renommé')]).title).toBe('Renommé');
+  });
   test('réponse filtrée : identifiants kebab-case, domaine de la liste, session absente ignorée', () => {
     const raw = 'Voici : {"a": {"fonction": ["power-dial", "Power Dial", "hd-555555-x", "bdc-relance", "x"], "domaine": "Téléphonie"}, "b": {"fonction": "tags-sessions", "domaine": "Inventé"}}';
     const got = parseLlm(raw, ['a', 'b', 'c'], cfg, 5, new Map([['a', 'T']]));

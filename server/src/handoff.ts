@@ -8,7 +8,7 @@
 //                     state/handoffs/<sessionId>-<ms>.md — hors de tout dépôt ;
 //   2.                la note est là (200 octets au moins) et la session est revenue au repos APRÈS l'envoi ⇒ un onglet
 //                     neuf s'ouvre dans le même dossier, identifiant choisi d'avance, premier message « lis la note et
-//                     reprends » ; les tags de la session d'origine sont recopiés ;
+//                     reprends », nommé du titre de la session d'origine (`--name`) ; ses tags sont recopiés ;
 //   3. « starting » : la session neuve apparaît dans la liste ⇒ l'ancienne est fermée (/exit, jamais forcée : un
 //                     brouillon ou une tâche programmée la laisse ouverte, et c'est dit) ;
 //   4. « done » / « failed » : gardé 7 jours, pour que la page relie l'ancienne et la neuve.
@@ -70,6 +70,15 @@ export function resumePrompt(file: string, from: string): string {
     `Taking over from a session whose context had grown too large (${from}). First read the handoff note ${file}, then pick the work up where it stops. If it says an answer from the user was awaited, sum up where things stand and wait for it. The original conversation can still be read: claude --resume ${from}.`);
 }
 
+/** Nom donné à la session neuve (`claude --name`) : le titre de celle qui passe la main, pour que la liste montre le
+ *  sujet et non le titre que Claude Code tirerait du premier message (« Reprise de session 1a2b3c4d »). Une ligne,
+ *  sans caractère de contrôle ni guillemet double, 100 caractères au plus ; null si rien ne reste. Pure. */
+export function sessionName(title: string | null | undefined): string | null {
+  const t = String(title ?? '').replace(/[\u0000-\u001f\u007f"]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  return t.length > 100 ? t.slice(0, 99).trimEnd() + '…' : t;
+}
+
 /** Passation en cours (ni finie, ni ratée) ? */
 export const active = (j: Job): boolean => j.stage === 'writing' || j.stage === 'starting' || j.stage === 'closing';
 
@@ -121,7 +130,8 @@ export interface HandoffDeps {
   /** Tape une ligne dans la session (Actions.send) : l'erreur, ou null. */
   send(pid: number, text: string): Promise<string | null>;
   /** Ouvre la session neuve (Actions.startFresh) : l'erreur, ou null. */
-  launch(cwd: string, prompt: string, sid: string): Promise<string | null>;
+  /** `name` : nom de la session neuve (`--name`), null pour laisser Claude Code la titrer. */
+  launch(cwd: string, prompt: string, sid: string, name: string | null): Promise<string | null>;
   /** /exit, jamais forcé (Actions.close). */
   close(pid: number): Promise<Record<string, unknown>>;
   copyTags(from: string, to: string): void;
@@ -180,7 +190,7 @@ export class Handoffs {
       if (step.kind === 'fail') this.#set(j, 'failed', step.note);
       else if (step.kind === 'launch') {
         try { this.deps.copyTags(j.from, j.to); } catch { /* tags seulement */ }
-        const err = await this.deps.launch(j.cwd, resumePrompt(j.file, j.from), j.to);
+        const err = await this.deps.launch(j.cwd, resumePrompt(j.file, j.from), j.to, sessionName(j.title));
         if (err) this.#set(j, 'failed', err); else this.#set(j, 'starting');
       } else if (step.kind === 'close' && !this.#closing) {
         // /exit attend la sortie (jusqu'à 10 s) : hors de la boucle, qui sert aussi les requêtes.

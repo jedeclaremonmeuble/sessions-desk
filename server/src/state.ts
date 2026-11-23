@@ -25,8 +25,18 @@ import {
   readTailSoft, setContent, setContentAtomic, splitPathParent, transcriptCreatedAt,
 } from './util.ts';
 
+/** Titre d'une session après une ligne ai-title / custom-title du transcript. Le titre posé à la main (`custom`,
+ *  le dernier lu) l'emporte toujours sur le titre généré, quel que soit l'ordre des lignes. Pure. */
+export function pickTitle(custom: string | null, line: Record<string, unknown>): { custom: string | null; title: string | null } {
+  const c = typeof line.customTitle === 'string' && line.customTitle.trim() ? line.customTitle.trim() : custom;
+  const ai = typeof line.aiTitle === 'string' && line.aiTitle.trim() ? line.aiTitle.trim() : null;
+  return { custom: c, title: c ?? ai };
+}
 export interface Meta {
-  path: string | null; len: number; title: string | null; pr: number | null; prUrl: string | null; cwd: string | null;
+  path: string | null; len: number; title: string | null;
+  /** Dernier titre posé à la main (custom-title : /rename, --name). Prime sur le titre généré, que Claude Code
+   *  réécrit pourtant APRÈS lui dans le transcript. */
+  customTitle?: string | null; pr: number | null; prUrl: string | null; cwd: string | null;
   reply: string | null; tokens: number | null; model: string | null; wt: string | null; recette: boolean;
   /** Messages tapés pendant que la session travaille, pas encore pris (queued.ts). */
   queued: QueuedPrompt[];
@@ -344,7 +354,7 @@ export class Dashboard {
         continue;
       }
       if (l.startsWith('{"type":"ai-title"') || l.startsWith('{"type":"custom-title"')) {
-        try { const j = JSON.parse(l) as Record<string, unknown>; const t = j.customTitle ?? j.aiTitle; if (t) c.title = psString(t); } catch { /* ligne cassée */ }
+        try { const j = JSON.parse(l) as Record<string, unknown>; const t = pickTitle(c.customTitle ?? null, j); c.customTitle = t.custom; if (t.title) c.title = t.title; } catch { /* ligne cassée */ }
       } else if (l.startsWith('{"type":"pr-link"')) {
         try { const j = JSON.parse(l) as Record<string, unknown>; c.pr = (j.prNumber as number) ?? null; c.prUrl = (j.prUrl as string) ?? null; } catch { /* idem */ }
       } else if (!c.cwd) {
