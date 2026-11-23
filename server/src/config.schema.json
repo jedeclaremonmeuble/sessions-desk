@@ -568,6 +568,25 @@
         }
       }
     },
+    "autoLaunch": {
+      "description": "Claude Code prompt suggestions this machine launches by itself when an idle session shows one that matches.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "suggestions": {
+          "description": "Regular expressions (case ignored) matched against the suggestion text, e.g. \"^purge (the )?worktree\".",
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 300 }
+        },
+        "afterSeconds": {
+          "description": "How long the session must have been idle, with the suggestion on screen, before it is launched (default 20).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3600
+        }
+      }
+    },
     "peers": {
       "description": "Your other machines (names on the tailnet) whose sessions join this list.",
       "type": "array",

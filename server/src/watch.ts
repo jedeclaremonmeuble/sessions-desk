@@ -11,6 +11,7 @@ import type { Dashboard, Session } from './state.ts';
 import { addContent, ieq, leaf, netTrim, nowMs, psString } from './util.ts';
 import { roundHalfEven } from './usage.ts';
 import { probableCause } from './launch-watch.ts';
+import { autoLaunchDue, autoLaunchKey } from './auto-launch.ts';
 import { T } from './i18n.ts';
 
 export class Watch {
@@ -25,17 +26,41 @@ export class Watch {
   #prRunning = false;
   #gitAsked = 0;
   #teamsAlerted = new Set<string>();
+  /** Propositions déjà lancées sans clic (autoLaunchKey → heure) : une fois par tour, réussie ou non. */
+  #autoDone = new Map<string, number>();
+  /** Envoi d'une proposition (Actions.send, relue à l'écran juste avant) : rend l'erreur, null si partie. */
+  readonly launch: ((pid: number, text: string) => Promise<string | null>) | null;
 
-  constructor(d: Dashboard, launcher: Launcher, automations: Automations | null = null) { this.d = d; this.launcher = launcher; this.automations = automations; }
+  constructor(d: Dashboard, launcher: Launcher, automations: Automations | null = null, launch: ((pid: number, text: string) => Promise<string | null>) | null = null) {
+    this.d = d; this.launcher = launcher; this.automations = automations; this.launch = launch;
+  }
 
   /** Send-Notif : gardée (mémoire + fichier) pour la page, puis toast par le pilote. */
   notify(kind: string, session: { sessionId: string | null; pid: number }, title: string, text: string, hd?: string, pass?: string): void {
     // hd : le clic ouvre le dernier run ; pass (« automate:passe ») : le clic ouvre la passe d'un automate
-    const e = { at: nowMs(), kind, sessionId: session.sessionId, title, text, ...(hd ? { hd } : {}), ...(pass ? { pass } : {}) };
-    this.d.notifs.push(e); while (this.d.notifs.length > 200) this.d.notifs.shift();
-    try { addContent(this.d.sf('sessions-dashboard-notifs.jsonl'), JSON.stringify(e)); } catch { /* idem */ }
+    this.#keep({ at: nowMs(), kind, sessionId: session.sessionId, title, text, ...(hd ? { hd } : {}), ...(pass ? { pass } : {}) });
     const launch = pass ? `${this.d.cfg.url}?pass=${encodeURIComponent(pass)}` : hd ? `${this.d.cfg.url}?run=${hd}` : kind === 'launcher' ? `${this.d.cfg.url}?view=launcher` : kind === 'launch' ? this.d.cfg.url : `cc-focus://${session.pid}`;
     this.d.driver.call('toast', { title, text, launch }).catch(() => undefined);
+  }
+  /** Gardée pour la page (mémoire + fichier), sans toast. */
+  #keep(e: { at: number; kind: string; sessionId: string | null; title: string; text: string }): void {
+    this.d.notifs.push(e); while (this.d.notifs.length > 200) this.d.notifs.shift();
+    try { addContent(this.d.sf('sessions-dashboard-notifs.jsonl'), JSON.stringify(e)); } catch { /* idem */ }
+  }
+
+  /** Propositions lancées sans clic (`autoLaunch`) : UNE par passage (l'envoi relit l'écran et attend que l'invite se
+   *  vide, ~1 s ; une rangée de sessions part en quelques passages). Partie : notée dans la liste, sans toast ;
+   *  refusée : toast, et jamais retentée à ce tour. */
+  async #autoLaunch(st: { now: number; sessions: Session[] }): Promise<void> {
+    for (const [k, at] of this.#autoDone) if (st.now - at > 24 * 3600e3) this.#autoDone.delete(k);
+    if (!this.launch) return;
+    const due = autoLaunchDue(st.sessions, this.d.cfg.autoLaunch, new Set(this.#autoDone.keys()), st.now)[0];
+    if (!due) return;
+    this.#autoDone.set(autoLaunchKey(due.session, due.text), st.now);
+    const label = psString(due.session.title ?? due.session.name);
+    const err = await this.launch(Number(due.session.pid), due.text);
+    if (err) this.notify('waiting', due.session, T(`${label} : proposition non lancée`, `${label}: suggestion not launched`), `💡 ${due.text} — ${err}`);
+    else this.#keep({ at: nowMs(), kind: 'auto', sessionId: due.session.sessionId, title: T(`${label} : proposition lancée automatiquement`, `${label}: suggestion launched automatically`), text: `💡 ${due.text}` });
   }
 
   /** Update-PrState : relance gh toutes les 5 min sur les PR connues. */
@@ -89,6 +114,7 @@ export class Watch {
     } catch { /* idem */ }
     if (cfg.modules.teams) try { for (const a of teamsAlertsDue(this.d.teamsWaits(), this.#teamsAlerted, st)) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }
     try { await this.#seenFromForeground(st.sessions); } catch { /* idem */ }
+    try { await this.#autoLaunch(st); } catch { /* idem */ }
     for (const s of st.sessions) {
       if (s.headless) continue;
       const label = psString(s.title ?? s.name);

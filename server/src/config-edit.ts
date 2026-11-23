@@ -15,7 +15,7 @@ import { describe, validate } from './schema.ts';
 
 /** Chemins protégés : leur valeur (présente, absente ou changée) doit rester celle du fichier sur disque. */
 export const PROTECTED = [
-  'claudeArgs', 'tailscaleExe', 'peers', 'newSession.folders',
+  'claudeArgs', 'tailscaleExe', 'peers', 'newSession.folders', 'autoLaunch',
   'modules.launcher', 'modules.automations', 'modules.quota.file',
   'modules.teams.export', 'modules.teams.inbound.cwd', 'modules.teams.inbound.domains',
   'modules.teams.tenant', 'modules.teams.clientId', 'modules.teams.scope', 'modules.teams.mailScope',

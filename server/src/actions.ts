@@ -96,8 +96,10 @@ export class Actions {
    *  complet n'est lisible nulle part, on ne peut donc pas le taper. Elle est acceptée dans le terminal — Tab, puis
    *  Entrée — après la même revérification : ce qui est à l'écran est encore exactement ce que la page a montré.
    *  allowBusy : MESSAGE EN FILE — une session au travail garde son invite vide et active ; Claude Code met en file
-   *  ce qu'on y tape. Réponse à une session seulement (ni message groupé, ni proposition). */
-  async send(pid: number, text: string, suggested = false, allowBusy = false): Promise<string | null> {
+   *  ce qu'on y tape. Réponse à une session seulement (ni message groupé, ni proposition).
+   *  auto : proposition lancée par le serveur (auto-launch.ts) — journalisée comme telle, et la réponse ne passe pas
+   *  « vue » : personne ne l'a lue. */
+  async send(pid: number, text: string, suggested = false, allowBusy = false, auto = false): Promise<string | null> {
     const line = submitLine(text);
     if (!line) return T('message vide', 'empty message');
     if (line.length > 4000) return T('message trop long (4 000 caractères au plus)', 'message too long (4,000 characters max)');
@@ -114,7 +116,7 @@ export class Actions {
     const cut = suggested && line.endsWith('…');
     let code = 2;
     try { code = cut ? await this.d.driver.call('sendKeys', { pid, items: ['\u0001Tab', '\u0001Enter'] }) : await this.d.driver.call('send', { pid, line }); } catch { /* inaccessible */ }
-    addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, text: line, suggested, queued, ...(cut ? { cut: true } : {}), ...(commandOf(line) ? { command: commandOf(line) } : {}) }));
+    addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, text: line, suggested, queued, ...(auto ? { auto: true } : {}), ...(cut ? { cut: true } : {}), ...(commandOf(line) ? { command: commandOf(line) } : {}) }));
     // Une relance du veilleur n'est pas toi : elle ne marque pas « vue » une réponse que tu n'as pas encore lue.
     if (code === 0) {
       // « Envoyé » se vérifie : si le texte est encore dans l'invite, il n'est pas parti (Entrée lue comme un collage,
@@ -123,7 +125,7 @@ export class Actions {
         addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code: 6, text: line, notGone: true }));
         return notGone();
       }
-      if (!isRelance(line)) this.d.setSeen([sess.sessionId]);
+      if (!auto && !isRelance(line)) this.d.setSeen([sess.sessionId]);
       return null;
     }
     return code === 5 ? notEmpty() : T('console de la session inaccessible', 'session console unreachable');
