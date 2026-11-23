@@ -1,7 +1,7 @@
 // La vue d'une demande du lanceur (launcher-view.ts) : UNE étape et UN état de run, dont découlent les gestes proposés
 // et le « à toi », la couleur de la ligne, le bandeau de livraison et « abandonner ». Ces cas étaient ceux de la page.
 import { describe, expect, test } from 'vitest';
-import { STAGES, UNSETTLED_HOLD_MS, publishesWait, requestView, runState, type ViewInput, type ViewWait } from '../src/launcher-view.ts';
+import { STAGES, UNSETTLED_HOLD_MS, publishesWait, requestView, runState, withDroppedDeliveries, type ViewInput, type ViewWait } from '../src/launcher-view.ts';
 
 const NOW = Date.UTC(2026, 10, 22, 17, 0, 0), MIN = 60000, AT = NOW - 10 * MIN;
 const PR = ['merge', 'review', 'recette-skip', 'rework'];
@@ -242,5 +242,34 @@ describe('cohérence, sur toutes les combinaisons étape × phase × état du ru
           expect(v.band === null, ctx).toBe(stage === null);
         }
     expect(n).toBe((STAGES.length + 2) * PHASES.length * 3 * 5 * 2 * 3);
+  });
+});
+
+describe('livraison déposée, pas encore prise par le lanceur (withDroppedDeliveries)', () => {
+  const pr = { hd: '111111', title: 'titre', stage: 'pr-awaiting-approval', waitingOn: 'actor', detail: 'PR prête', prNumber: 42, prUrl: 'u', since: AT, refusalKind: 'commits', prHead: 'h' };
+  test('PR à valider : se lit « livraison demandée » depuis l’ordre, la PR gardée, le refus d’avant oublié', () => {
+    const [w] = withDroppedDeliveries([pr], [{ hd: '111111', at: NOW - MIN }]);
+    expect(w).toMatchObject({ hd: '111111', title: 'titre', stage: 'delivering', waitingOn: 'runner', prNumber: 42, since: NOW - MIN, refusalKind: null, dropped: true });
+    // Ce que la page en tire : plus de geste de livraison, bandeau de livraison.
+    const v = view({ phase: 'relecture', stage: 'pr-awaiting-approval', wait: w as ViewWait });
+    expect(v.orders).toEqual([]);
+    expect(v.band?.kind).toBe('delivering');
+    expect(v.todo).toBeNull();
+  });
+  test('étape déjà de la famille livraison : celle du lanceur reste', () => {
+    for (const stage of ['delivering', 'deploying', 'in-production']) {
+      const w = { ...pr, stage };
+      expect(withDroppedDeliveries([w], [{ hd: '111111', at: NOW }])[0]).toBe(w);
+    }
+  });
+  test('demande sans attente publiée : une attente ajoutée, la liste retriée du plus récent au plus ancien', () => {
+    const other = { ...pr, hd: '222222', since: NOW - 5 * MIN };
+    const out = withDroppedDeliveries([other], [{ hd: '333333', at: NOW - MIN }]);
+    expect(out.map((w) => [w.hd, w.stage])).toEqual([['333333', 'delivering'], ['222222', 'pr-awaiting-approval']]);
+  });
+  test('aucun ordre déposé : la liste telle quelle ; l’ordre d’une autre demande ne touche pas celle-ci', () => {
+    const list = [pr];
+    expect(withDroppedDeliveries(list, [])).toBe(list);
+    expect(withDroppedDeliveries(list, [{ hd: '999999', at: NOW }]).find((w) => w.hd === '111111')).toBe(pr);
   });
 });

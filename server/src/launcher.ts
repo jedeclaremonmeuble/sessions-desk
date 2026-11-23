@@ -10,7 +10,7 @@ import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, read
 import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
-import { publishesWait, requestView } from './launcher-view.ts';
+import { publishesWait, requestView, withDroppedDeliveries, type DroppedDelivery } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
 
 type Obj = Record<string, unknown>;
@@ -283,9 +283,10 @@ export class Launcher {
     this.#runRe = new RegExp('\\\\' + base + '(\\\\runs\\\\HD-\\d+\\\\\\d{8}-\\d{6}[^\\\\"\\s]*)', 'i');
     this.#busyRe = new RegExp(base + '\\\\runs', 'i');
   }
-  /** Après un ordre : la vue suivante relit l'état du lanceur au lieu du cache de 15 s. Une vue en cours de lecture
-   *  (elle attend la liste des process) a lu l'état d'AVANT l'ordre : elle répond, mais ne remplit plus le cache —
-   *  sinon la page gardait « PR à valider » et « Livrer la PR » jusqu'à 15 s après une livraison demandée. */
+  /** Après un ordre : la vue suivante relit l'état du lanceur (l'ordre qu'il vient de déposer, cf. #droppedDeliveries)
+   *  au lieu du cache de 15 s. Une vue en cours de lecture (elle attend la liste des process) a lu l'état d'AVANT
+   *  l'ordre : elle répond, mais ne remplit plus le cache — sinon la page gardait « PR à valider » et « Livrer la PR »
+   *  jusqu'à 15 s après une livraison demandée. */
   invalidate(): void { this.#gen++; this.#cache.clear(); }
   get alertFile(): string { return this.d.sf(`sessions-dashboard-launch-alerts${this.d.cfg.suffix}.json`); }
 
@@ -307,6 +308,21 @@ export class Launcher {
     try { return await this.d.driver.call('procs', { name: 'claude', commandLine: true }) as never; } catch { return []; }
   }
   #heartbeat(): number { try { const t = Date.parse((readText(join(this.root, 'heartbeat.stamp')) ?? '').trim()); return Number.isFinite(t) ? t : 0; } catch { return 0; } }
+
+  /** Livraisons demandées et pas encore prises : les fichiers `go/merge-<demande>.json` que la commande `merge` dépose
+   *  et que la passe suivante du lanceur efface. Moment de l'ordre : son champ `at`, à défaut la date du fichier. */
+  #droppedDeliveries(): DroppedDelivery[] {
+    const dir = join(this.root, 'go'), out: DroppedDelivery[] = [];
+    let names: string[]; try { names = readdirSync(dir); } catch { return out; }
+    for (const n of names) {
+      const m = n.match(/^merge-([1-9]\d{0,8})\.json$/i); if (!m) continue;
+      const full = join(dir, n), o = readJson(full) as Obj | undefined;
+      let at = launchMs(o?.at);
+      if (!at) { try { at = statSync(full).mtimeMs; } catch { continue; } }   // repris entre-temps
+      out.push({ hd: m[1]!, at });
+    }
+    return out;
+  }
 
   /** Get-Launcher */
   async view(hours: number): Promise<Obj> {
@@ -409,11 +425,12 @@ export class Launcher {
       }
     }
     waiting.sort((a, b) => (b.since as number) - (a.since as number));
+    const shown = withDroppedDeliveries(waiting, this.#droppedDeliveries());
     // La VUE de chaque run (launcher-view.ts) : l'étape qui fait foi, l'état du run, les gestes, le « à toi », la
     // couleur de la ligne et le bandeau de livraison — la page les affiche sans les recalculer. L'attente est celle
     // de la DEMANDE, quel que soit le run affiché ; `latest` : son dernier run (les runs sont triés du plus récent au
     // plus ancien).
-    const waitByHd = new Map(waiting.map((w) => [psString(w.hd), w]));
+    const waitByHd = new Map(shown.map((w) => [psString(w.hd), w]));
     const seenHd = new Set<string>();
     for (const r of runs) {
       const hd = psString(r.hd), latest = !seenHd.has(hd); seenHd.add(hd);
@@ -448,7 +465,7 @@ export class Launcher {
     }
     errors.sort((a, b) => (b.at as number) - (a.at as number));
     const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
-      versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting, decisions, abandoned,
+      versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned,
       cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
       cost: roundHalfEven(runs.reduce((t, r) => t + (Number(r.costUsd ?? 0) || 0), 0), 2),
       triage: st?.triage ?? null, devMode: st?.devMode ?? null, recetteMode: st?.recetteMode ?? null, reworkMode: st?.reworkMode ?? null };

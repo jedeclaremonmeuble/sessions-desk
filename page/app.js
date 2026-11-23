@@ -3112,10 +3112,24 @@ async function sendOrder(it, o) {
   orderUi.busy = false; orderUi.result = res; if (res.ok) { orderUi.open = null; orderUi.text = ''; }
   say(res.text.split('\n')[0]);
   renderOrders(it);
-  // L'ordre accepté a déjà changé l'étape de la demande (la commande l'écrit avant de répondre) : relue tout de suite,
-  // puis une fois encore pour ce que le lanceur fait dans la foulée.
-  if (res.ok) loadRuns();
-  setTimeout(loadRuns, 3000);
+  // L'ordre accepté est DÉPOSÉ : le lanceur le prend à sa passe suivante, une à deux minutes plus tard (une livraison
+  // déposée se lit déjà « livraison demandée », le serveur voit le fichier d'ordre). Relue tout de suite, puis de près
+  // jusqu'à ce que la demande bouge — sinon le changement n'arrivait qu'avec la relecture des 30 s.
+  if (res.ok) { loadRuns().then(() => watchOrder(String(it.run.hd))); }
+  else setTimeout(loadRuns, 3000);
+}
+// Après un ordre accepté : la demande relue toutes les 5 s, trois minutes au plus, jusqu'à ce que son attente change
+// (étape, date, ordre pris par le lanceur) par rapport à celle lue juste après l'ordre.
+let orderWatch = null;
+const waitSig = hd => { const w = ((runData && runData.waiting) || []).find(x => String(x.hd) === hd); return w ? [w.stage, w.since, !!w.dropped].join('|') : ''; };
+function watchOrder(hd) {
+  if (orderWatch) clearInterval(orderWatch);
+  const sig = waitSig(hd), until = Date.now() + 180000; let reading = false;
+  orderWatch = setInterval(async () => {
+    if (reading) return;
+    reading = true; try { await loadRuns(); } finally { reading = false; }
+    if (Date.now() > until || waitSig(hd) !== sig) { clearInterval(orderWatch); orderWatch = null; }
+  }, 5000);
 }
 
 // ── Après un redémarrage de Windows : sessions qui étaient ouvertes, à rouvrir d'un coup ──
