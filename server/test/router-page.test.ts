@@ -28,7 +28,7 @@ describe('routeUrl / routeParse', () => {
   });
   test('un écran : ?view=, la session sélectionnée ne s’y ajoute pas', () => {
     expect(routeUrl({ view: 'board', q: '' })).toBe('?view=board');
-    for (const view of ['board', 'launcher', 'chats', 'new', 'bc']) expect(routeParse(routeUrl({ view }))).toEqual({ view });
+    for (const view of ['board', 'launcher', 'deploys', 'chats', 'new', 'bc']) expect(routeParse(routeUrl({ view }))).toEqual({ view });
   });
   test('la recherche garde ses mots, accents et espaces compris', () => {
     const url = routeUrl({ view: 'find', q: 'déploiement à chaud' });

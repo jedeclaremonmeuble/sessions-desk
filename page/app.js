@@ -46,6 +46,7 @@ function applyStaticText() {
   set('sortbtn', 'title', 'Ordre dans chaque groupe : dernière activité ou date de création', 'Order within each group: last activity or creation date');
   set('bell', 'title', 'Notifications récentes', 'Recent notifications');
   set('chatsbtn', 'title', "Conversations Teams : tous tes chats actifs, ceux où c'est à toi de répondre, ceux à voir  ( m )", 'Teams conversations: all your active chats, the ones waiting for your reply, the ones to look at  ( m )');
+  set('deploybtn', 'title', 'Déploiements : ce que la production porte, ce qui attend d’y partir, ce qui vient d’y arriver  ( y )', 'Deployments: what production runs, what awaits deployment, what just arrived  ( y )');
   set('launchbtn', 'title', 'Lanceur (diagnostic auto) : runs en cours, tickets qui attendent, runs récents  ( l )', 'Launcher (automatic diagnosis): running runs, waiting tickets, recent runs  ( l )');
   set('mosbtn', 'title', 'Mosaïque : tout ce qui t’attend, en tuiles — à poser sur un autre écran  ( g )', 'Mosaic: everything waiting for you, as tiles — put it on another screen  ( g )');
   set('boardbtn', 'title', 'Tableau par projet : à cadrer → en cours → en recette → à merger → livré  ( t )', 'Board by project: to scope → in progress → in review → to merge → shipped  ( t )');
@@ -400,7 +401,7 @@ function renderQuota() {
       mc.title = T('Quota hebdomadaire propre au modèle ' + m.name, 'Weekly quota of the ' + m.name + ' model');
       mc.append(mt, el('span', 'qx'), quotaBar(m)); d.append(mc);
     }
-    d.onclick = () => { findMode = newMode = bcMode = boardMode = chatsMode = mosaicMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
+    d.onclick = () => { findMode = newMode = bcMode = boardMode = chatsMode = mosaicMode = deployMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
     box.append(d);
   }
   if (sm) {
@@ -1101,7 +1102,7 @@ function stageOf(it) {
   return 'cadrer';
 }
 let boardMode = false, mosaicMode = false;   // mosaicMode : vue « Mosaïque », plus bas
-function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
+function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; deployMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeBoard() { boardMode = false; setPane(false); renderDetail(true); }
 function boardCards() {
   const week = data.now - 7 * 86400000;
@@ -1135,7 +1136,7 @@ function renderBoard(force) {
       const t = el('div', 'bt'); t.append(el('span', 'dot'), ' ', label(it)); card.append(t);
       const m = el('div', 'bm');
       if (c.hd) m.append(el('span', 'tag', c.hd));
-      if (c.pr) { const a = prLink(it); if (a) m.append(a); prTags(it).forEach(x => m.append(x)); }
+      if (c.pr) { const a = prLink(it); if (a) m.append(a); prTags(it).forEach(x => m.append(x)); const dt = deployTag(it); if (dt) m.append(dt); }
       if (closable(it)) m.append(el('span', 'tag merged', T('✓ peut se fermer', '✓ can be closed')));
       card.append(m);
       const open = c.items.filter(i => i.kind === 'open').length;
@@ -1170,7 +1171,7 @@ function mosaicTiles(items, chats, now) {
 }
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
-function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
+function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
 function closeMosaic() { mosaicMode = false; setPane(false); renderDetail(true); }
 // Quitter le détail d'une session : retour à la mosaïque si c'est une tuile qui l'avait ouvert, sinon à la vue d'ensemble.
 function leaveDetail() { if (mosaicBack) openMosaic(); else select(null); }
@@ -1586,7 +1587,7 @@ function chatsBadge() {
   const n = c.reply + c.unseen; $('chatsn').textContent = n ? String(n) : '';
   if (chatsMode && chatsData && chatsData.at !== c.at) loadChats();   // le veilleur vient de refaire sa liste
 }
-function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
+function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
   clearInterval(chatsTimer); chatsTimer = setInterval(loadChats, 30000); renderList(); renderDetail(true); loadChats(); }
 function closeChats() { chatsMode = false; setPane(false); clearInterval(chatsTimer); renderDetail(true); }
 async function loadChats(force) {
@@ -1811,9 +1812,9 @@ let launchMode = false, launchData = null, launchHours = 48, launchTimer = null,
 const STAGE_FR = { 'pr-awaiting-approval':T('PR en attente de validation', 'PR awaiting approval'), 'pr-review':T('le lanceur travaille la PR', 'launcher working on the PR'), 'delivering':T('livraison en cours', 'delivery in progress'), 'deploying':T('en déploiement', 'deploying'), 'dev-failed':T('dev en échec', 'dev failed'), 'diagnosis-held':T('diagnostic posé', 'diagnosis posted'),
   'in-production':T('en production', 'in production'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped'), 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR fermée', 'PR closed') };
 const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge' };
-function openLauncher() { if (launcherOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
+function openLauncher() { if (launcherOff()) return; deployMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
   clearInterval(launchTimer); launchTimer = setInterval(loadLauncher, 10000); renderList(); renderDetail(true); loadLauncher(); }
-function closeLauncher() { launchMode = false; setPane(false); clearInterval(launchTimer); renderDetail(true); }
+function closeLauncher() { launchMode = false; deployMode = false; setPane(false); clearInterval(launchTimer); renderDetail(true); }
 async function loadLauncher() {
   if (!launchMode) { clearInterval(launchTimer); return; }
   try { launchData = await (await fetch('/api/launcher?hours=' + launchHours, { cache:'no-store' })).json(); if (launchMode) renderLauncher(); } catch { say(T('lanceur illisible', 'could not read the launcher')); }
@@ -2075,6 +2076,95 @@ function runTodo(it, goGiven) {
   return { kind:'other', text:'👉 ' + (STAGE_FR[t.stage] || t.stage) };
 }
 const money = v => (Math.round(v * 100) / 100).toLocaleString(LOCALE) + ' $';
+// ── Déploiements (module « deployments », 🚀, ?view=deploys) : ce que la production porte, ce qui attend d'y partir,
+// ce qui vient d'y arriver — lu dans /api/deployments toutes les 30 s, page visible. Le relevé vient d'un collecteur
+// du poste (server/src/deployments.ts) ; l'historique des arrivées est tenu par le serveur.
+let deployMode = false, deployData = null, deployAsked = false;
+const deploysOff = () => !(data && data.modules && data.modules.deployments);
+async function loadDeploys() {
+  if (deploysOff()) { deployData = null; return; }
+  if (document.visibilityState === 'hidden' && deployData) return;
+  deployAsked = true;
+  try { const r = await fetch('/api/deployments', { cache:'no-store' }); deployData = r.ok ? await r.json() : null; if (deployMode) renderDeploys(); else if (data) { renderList(); renderDetail(); } } catch {}
+}
+function openDeploys() { if (deploysOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); deployMode = true; setPane(true);
+  renderList(); renderDetail(true); loadDeploys(); }
+function closeDeploys() { deployMode = false; setPane(false); renderDetail(true); }
+// deployOf est PURE (testée par server/test/deployments-page.test.ts) : où en est la PR MERGÉE d'une session —
+// 'pending' (un composant ne la porte pas encore), 'rolling' (bascule en cours), 'live' (en production, depuis `at`).
+// null : PR pas mergée, d'un autre dépôt, ou inconnue du relevé (plus ancienne que l'historique, ou pas encore vue).
+function deployOf(it, D, prBase) {
+  if (!D || !D.present || !D.listed || !it || !it.pr || !it.prUrl || !it.prInfo || it.prInfo.state !== 'MERGED') return null;
+  const base = D.repo ? D.repo + '/pull/' : prBase || '';
+  if (!base || it.prUrl !== base + it.pr) return null;
+  const of = l => (l || []).find(c => c.pr === it.pr);
+  let c = of(D.pending); if (c) return { state: 'pending', since: c.at ?? null, components: c.components || [] };
+  c = of(D.rolling); if (c) return { state: 'rolling' };
+  c = of(D.recent); return c ? { state: 'live', at: c.deployedAt } : null;
+}
+// deployRows est PURE (même test) : les commits d'une liste du relevé → lignes de l'écran, avec l'adresse de la PR
+// et la session ouverte qui la porte (`sid`), s'il y en a une.
+function deployRows(list, D, sessions, prBase) {
+  const base = D.repo ? D.repo + '/pull/' : prBase || '';
+  return (list || []).map(c => {
+    const url = c.pr && base ? base + c.pr : null, s = url ? (sessions || []).find(x => x.prUrl === url) : null;
+    return { sha: c.sha, title: c.title || '', pr: c.pr || null, url, at: c.deployedAt ?? c.at ?? null, components: c.components || [], sid: s ? s.sessionId : null, session: s ? (s.title || s.name || '') : '' };
+  });
+}
+function deployTag(it) {
+  const d = deployOf(it, deployData, ui().prUrl); if (!d) return null;
+  const now = Date.now() - skew;
+  const t = el('span', 'tag dep-' + d.state, d.state === 'pending' ? T('pas encore en prod', 'not in production yet') : d.state === 'rolling' ? T('déploiement en cours', 'rolling out') : T('en prod', 'in production'));
+  t.title = d.state === 'pending' ? T('Mergée, en attente de déploiement', 'Merged, awaiting deployment') + (d.since ? T(' depuis ', ' for ') + ago(now - d.since) : '') + (d.components.length ? ' · ' + d.components.join(', ') : '')
+    : d.state === 'rolling' ? T('Les composants basculent sur la version qui la porte', 'The components are switching to the version that carries it')
+    : T('En production depuis ', 'In production for ') + ago(now - d.at);
+  return t;
+}
+function renderDeploys() {
+  const main = $('main'), D = deployData; detailKey = '__deploys__';
+  const keepScroll = main.scrollTop; main.replaceChildren();
+  main.append(el('div', 'dtitle', T('Déploiements', 'Deployments') + (D && D.label ? ' — ' + D.label : '')));
+  if (!D) { main.append(el('div', 'meta', T('chargement…', 'loading…'))); return; }
+  if (!D.present) { main.append(el('div', 'empty', T('Relevé de déploiement absent ou illisible (modules.deployments.file).', 'Deployment reading missing or unreadable (modules.deployments.file).'))); return; }
+  const vv = versionsView({ at: D.at, launcher: null, prod: { label: D.label, at: D.at, error: D.error, components: D.components } }, D.now).prod;
+  const tiles = el('div', 'tiles');
+  const tp = el('div', 'tile ' + vv.level); tp.append(el('b', null, vv.big), el('span', null, vv.sub)); tiles.append(tp);
+  if (D.listed) {
+    const n = D.pending.length, tw = el('div', 'tile ' + (n ? 'ask' : 'idle')); tw.append(el('b', null, n), el('span', null, T('commit(s) en attente de déploiement', 'commit(s) awaiting deployment'))); tiles.append(tw);
+    if (D.rolling.length) { const tr = el('div', 'tile busy'); tr.append(el('b', null, D.rolling.length), el('span', null, T('en cours de bascule', 'rolling out'))); tiles.append(tr); }
+    const day = D.recent.filter(c => D.now - c.deployedAt < 86400000).length, td = el('div', 'tile done'); td.append(el('b', null, day), el('span', null, T('arrivé(s) en prod depuis 24 h', 'reached production in the last 24 h'))); tiles.append(td);
+  }
+  if (D.main) { const tm = el('div', 'tile idle'); tm.append(el('b', null, D.main.sha), el('span', null, T('tête de la branche principale', 'head of the main branch') + (D.main.committedAt ? T(' · il y a ', ' · ') + ago(D.now - D.main.committedAt) + T('', ' ago') : ''))); tiles.append(tm); }
+  main.append(tiles);
+  const row = (level, when, title, sub) => { const d = el('div', 'notif ' + level); d.style.cursor = 'default'; const nt = el('span', 'nt'); nt.append(...[].concat(title)); const nx = el('span', 'nx'); nx.append(...[].concat(sub)); d.append(el('span', 'dot'), el('span', 'when', when), nt, nx); return d; };
+  main.append(el('h2', null, T('Composants', 'Components')));
+  const comps = el('div', 'notifs');
+  if (D.error) comps.append(row('waiting', '', T('lecture en échec — dernier état connu', 'read failed — last known state'), D.error));
+  for (const x of vv.lines) comps.append(row(x.level, x.sha, x.name, x.text));
+  if (!vv.lines.length && !D.error) comps.append(el('div', 'meta', T('aucun composant dans le relevé', 'no component in the reading')));
+  main.append(comps);
+  if (!D.listed) { main.append(el('div', 'meta', T('Le collecteur ne publie pas la liste des commits en attente (clé « pending » du relevé) : pas de file d’attente, d’historique ni de pastille sur les sessions.', 'The collector does not publish the list of pending commits ("pending" key of the reading): no waiting list, history or tag on sessions.'))); main.scrollTop = keepScroll; return; }
+  const commitRow = (level, when, r, extra) => {
+    const title = []; if (r.url) { const a = el('a', null, 'PR #' + r.pr); a.href = r.url; a.target = '_blank'; a.rel = 'noopener'; title.push(a, ' '); }
+    title.push((r.url ? r.title.replace(/\s*\(#\d+\)$/, '') : r.title) || r.sha);   // le « (#123) » de fin de titre répète le lien
+    const sub = [r.sha + (extra ? ' · ' + extra : '')];
+    if (r.sid) { const b = el('a', null, T('→ session « ', '→ session "') + r.session + T(' »', '"')); b.href = routeUrl({ sel: r.sid }); b.onclick = e => { e.preventDefault(); select(r.sid, true); }; sub.push(' · ', b); }
+    return row(level, when, title, sub);
+  };
+  const section = (title, list, level, when, extra, empty) => {
+    main.append(el('h2', null, title + (list.length ? ' (' + list.length + ')' : '')));
+    const box = el('div', 'notifs');
+    for (const r of deployRows(list, D, data ? data.sessions : [], ui().prUrl)) box.append(commitRow(level, when(r), r, extra(r)));
+    if (!list.length) box.append(el('div', 'meta', empty));
+    main.append(box);
+  };
+  const since = r => r.at ? T('depuis ', 'for ') + ago(D.now - r.at) : '';
+  section(T('En attente de déploiement', 'Awaiting deployment'), D.pending, 'ask', since, r => r.components.length ? T('attendu par ', 'awaited by ') + r.components.join(', ') : '', T('rien : la production porte toute la branche principale', 'nothing: production carries the whole main branch'));
+  if (D.rolling.length) section(T('Bascule en cours', 'Rolling out'), D.rolling, 'busy', since, () => '', '');
+  section(T('Derniers déploiements', 'Latest deployments'), D.recent, 'done', r => new Date(r.at).toLocaleString(LOCALE, { weekday:'short', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }), () => '', T('aucun vu depuis que ce serveur suit le relevé (14 jours gardés)', 'none seen since this server follows the reading (14 days kept)'));
+  main.scrollTop = keepScroll;
+}
+
 // ── Passes des AUTOMATES du poste (module « automations ») : scripts planifiés déclarés dans la configuration du
 // poste. Un groupe par automate dans la liste (la passe en cours et la DERNIÈRE passe du jour qui a agi ou échoué), une carte
 // par automate dans la vue d'ensemble, le détail d'une passe (résumé, fichiers, conversation). Source :
@@ -3588,7 +3678,7 @@ function setMobileTitle(text, state) {
 }
 
 // ── Navigation : l'adresse dit l'écran ouvert ──────────────────────────────────────────────────────────────────────
-// Chaque écran a son adresse : ?sel=<clé> (session, run, passe), ?view=board|launcher|chats|new|bc, ?view=find&q=…,
+// Chaque écran a son adresse : ?sel=<clé> (session, run, passe), ?view=board|launcher|deploys|chats|new|bc, ?view=find&q=…,
 // rien pour la vue d'ensemble. Changer d'écran ajoute une entrée d'historique : Précédent / Suivant (bouton, souris,
 // Alt+←, téléphone) parcourent les écrans, F5 rouvre le même, l'adresse se copie. Un seul point d'écriture, syncRoute,
 // appelé par renderDetail : les open*/close*/select n'ont rien à faire. Revenir à l'écran juste d'avant (Échap, Fermer,
@@ -3603,7 +3693,7 @@ function routeUrl(r) {
 }
 function routeParse(search) {
   const p = new URLSearchParams(search), v = p.get('view');
-  if (v && ['board', 'launcher', 'chats', 'new', 'bc', 'find', 'mosaic'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
+  if (v && ['board', 'launcher', 'deploys', 'chats', 'new', 'bc', 'find', 'mosaic'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
   return p.get('sel') ? { sel: p.get('sel') } : {};
 }
 // Que faire de l'historique pour aller à url, l'entrée courante étant st (history.state) et stack l'adresse de chaque
@@ -3620,7 +3710,7 @@ function navStep(st, stack, url, replace) {
 let navStack = (() => { try { return JSON.parse(sessionStorage.getItem('sd.nav') || '[]'); } catch { return []; } })();
 let navApplying = false, navReplace = false, navBacking = false, pendingRoute = null;
 function routeNow() {
-  const v = mosaicMode ? 'mosaic' : launchMode ? 'launcher' : chatsMode ? 'chats' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
+  const v = mosaicMode ? 'mosaic' : launchMode ? 'launcher' : deployMode ? 'deploys' : chatsMode ? 'chats' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
   return v ? { view: v, q: v === 'find' ? findQ : '' } : { sel: selected || '' };
 }
 function syncRoute() {
@@ -3635,7 +3725,7 @@ function syncRoute() {
 function applyRoute(r) {
   navApplying = true;
   try {
-    if (r.view === 'launcher') openLauncher(); else if (r.view === 'chats') openChats(); else if (r.view === 'board') openBoard();
+    if (r.view === 'launcher') openLauncher(); else if (r.view === 'deploys') openDeploys(); else if (r.view === 'chats') openChats(); else if (r.view === 'board') openBoard();
     else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic();
     else if (r.view === 'find') { $('q').value = r.q; renderList(); if (r.q) runFind(r.q); }
     else select(r.sel || null);
@@ -3654,7 +3744,7 @@ addEventListener('popstate', e => {
 function select(key, scroll) {
   clearTimeout(recentTimer);
   if (key) recentTimer = setTimeout(() => { if (selected === key) { touchRecent(key); renderList(); } }, 1500);
-  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false;
+  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; chatsMode = false;
   setPane(!!key);
   key ? sessionStorage.setItem('cc.sel', key) : sessionStorage.removeItem('cc.sel');
   renderList(); renderDetail(true);
@@ -4306,7 +4396,7 @@ function scheduleFind() {
 }
 async function runFind(q) {
   const seq = ++findSeq;
-  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; findRes = null; findQ = q; renderDetail(true); }
+  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; chatsMode = false; findRes = null; findQ = q; renderDetail(true); }
   try {
     const r = await (await fetch('/api/find?q=' + encodeURIComponent(q), { cache:'no-store' })).json();
     if (seq !== findSeq) return;                   // une frappe plus récente a relancé la recherche
@@ -4366,7 +4456,7 @@ function renderFind() {
 // newPrefill : formulaire prérempli par une autre vue ({ title, prompt, tags }) — « Reprendre en session » d'une livraison
 // refusée. Rien n'est lancé : on relit, on modifie, on choisit le dossier, puis « Lancer ».
 let newMode = false, launching = false, newFork = null, newPrefill = null;
-function openNew(fork = null, prefill = null) { newFork = fork; newPrefill = prefill; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
+function openNew(fork = null, prefill = null) { newFork = fork; newPrefill = prefill; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
 // ── Brouillons : le formulaire enregistré sans être lancé (serveur : drafts.ts, gardé sur le poste) ──
 // Rouvert, il préremplit tout ; « Lancer » refait les contrôles du lancement et supprime le brouillon s'il réussit.
@@ -4415,7 +4505,7 @@ async function deleteDraft() {
 let bcMode = false, bcSending = false;
 const bcPick = new Set();
 const bcEligible = () => allItems().filter(it => it.kind === 'open' && !it.headless && (it.status === 'idle' || it.status === 'shell'));
-function openBc() { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; setPane(true); renderList(); renderDetail(true); }
+function openBc() { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeBc() { bcMode = false; setPane(false); renderDetail(true); }
 function renderBc() {
   detailKey = '__bc__'; const main = $('main'); main.replaceChildren();
@@ -4713,11 +4803,12 @@ function renderDetail(force) {
   syncRoute();
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode);
   document.body.classList.toggle('mosaic', mosaicMode); winAnnounce();
-  $('launchbtn').classList.toggle('on', launchMode); $('chatsbtn').classList.toggle('on', chatsMode);
+  $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('chatsbtn').classList.toggle('on', chatsMode);
   document.body.classList.toggle('finding', findMode);
-  const mt = mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
+  const mt = mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
+  if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }   // redessinée à chaque relevé lu (30 s)
   if (chatsMode) { if (detailKey !== '__chats__' || force) renderChats(); return; }   // rafraîchie par son minuteur (30 s) et à chaque nouvelle liste
   if (mosaicMode) { renderMosaic(force); return; }
   if (boardMode) { renderBoard(force); return; }
@@ -4817,7 +4908,7 @@ function renderDetail(force) {
   // Une ligne : tags, PR, et « détails » qui déplie le chemin, le pid, l'identifiant, la version et le dernier commit
   // (repli retenu pour toutes les sessions : cc.headmore).
   const hrow = el('div', 'hrow'), dtags = tagChips(it, 'dtags'); if (dtags) hrow.append(dtags);
-  const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); hrow.append(pr); }
+  const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); const dt = deployTag(it); if (dt) pr.append(dt); hrow.append(pr); }
   const more = localStorage.getItem('cc.headmore') === '1'; head.classList.toggle('more', more);
   const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : T('▸ détails', '▸ details')); dt.href = '#';
   dt.title = more ? T('Replier le chemin, le pid, l’identifiant et le dernier commit', 'Fold the path, pid, id and last commit') : T('Chemin, pid, identifiant de session, version, dernier commit', 'Path, pid, session id, version, last commit');
@@ -5825,13 +5916,14 @@ async function tick() {
     ticking = false; return;
   }
   try {
-    data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); chatsBadge();
+    data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
     if (pendingRun && runData) { const hd = pendingRun; pendingRun = null; openRun(hd); }   // ?run= : runs arrivés avant l'état
+    if (!deployAsked && !deploysOff()) loadDeploys();
     if (!autoAsked && !automationsOff()) loadAutomations();                               // module annoncé par l'état : première lecture
     live.className = ''; if (!notice) live.textContent = T('à jour · ', 'up to date · ') + new Date().toLocaleTimeString(LOCALE);
   } catch (e) {
@@ -5903,6 +5995,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 't') { boardMode ? closeBoard() : openBoard(); }
   else if (e.key === 'g') { mosaicMode ? closeMosaic() : openMosaic(); }
   else if (e.key === 'l') { launchMode ? closeLauncher() : openLauncher(); }
+  else if (e.key === 'y') { deployMode ? closeDeploys() : openDeploys(); }
   else if (e.key === 'm') { chatsMode ? closeChats() : openChats(); }
 });
 // ── Copie à la sélection (comme le terminal de Claude Code) ──
@@ -5926,7 +6019,7 @@ document.addEventListener('mouseup', e => {
 $('q').addEventListener('input', () => { renderList(); scheduleFind(); });
 qAttach();
 $('bell').onclick = () => { localStorage.setItem('cc.notifSeen', String(Date.now())); select(null); setPane(true); $('main').scrollTop = 0; };
-$('mback').onclick = () => { if (selected) leaveDetail(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
+$('mback').onclick = () => { if (selected) leaveDetail(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
 $('mfind').onclick = () => setPane(true);
 $('newbtn').onclick = () => newMode ? closeNew() : openNew();
 $('cfgbtn').hidden = REMOTE; $('cfgbtn').onclick = () => { void openCfg(); };
@@ -5935,6 +6028,7 @@ $('bcbtn').onclick = () => bcMode ? closeBc() : openBc();
 $('boardbtn').onclick = () => boardMode ? closeBoard() : openBoard();
 $('mosbtn').onclick = e => e.shiftKey ? mosaicPopup() : mosaicMode ? closeMosaic() : openMosaic();
 $('launchbtn').onclick = () => launchMode ? closeLauncher() : openLauncher();
+$('deploybtn').onclick = () => deployMode ? closeDeploys() : openDeploys();
 $('chatsbtn').onclick = () => chatsMode ? closeChats() : openChats();
 $('favonly').onclick = () => { favOnly = !favOnly; localStorage.setItem('cc.favonly', favOnly ? '1' : '0'); renderList(); };
 $('sortbtn').onclick = () => { sortMode = sortMode === 'created' ? 'activity' : 'created'; localStorage.setItem('cc.sort', sortMode); say(sortMode === 'created' ? T('tri par date de création', 'sorted by creation date') : T('tri par dernière activité', 'sorted by last activity')); renderList(); };
@@ -5960,6 +6054,6 @@ $('sortbtn').onclick = () => { sortMode = sortMode === 'created' ? 'activity' : 
 { const r = routeParse(location.search);                                          // adresse d'arrivée (lien, F5, notification)
   if (r.view) pendingRoute = r;                                                   // un écran se dessine sur l'état (modules, liste) : au 1er tick
   else if (selected && r.sel) setPane(true); }                                    // lien direct : on arrive sur la session
-tick(); loadClosed(); loadRuns(); setInterval(() => { if (!ticking) tick(); else if (link.down) drawLink(); }, 2000); setInterval(loadClosed, 30000); runTimer = setInterval(loadRuns, 30000); setInterval(loadAutomations, 30000);
+tick(); loadClosed(); loadRuns(); setInterval(() => { if (!ticking) tick(); else if (link.down) drawLink(); }, 2000); setInterval(loadClosed, 30000); runTimer = setInterval(loadRuns, 30000); setInterval(loadAutomations, 30000); setInterval(loadDeploys, 30000);
 setInterval(() => { for (const m of document.querySelectorAll('.spinm[data-since]')) m.textContent = spinMeta(m); }, 1000);   // chrono « au travail »
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (!ticking) tick(); loadRuns(); loadAutomations(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (!ticking) tick(); loadRuns(); loadAutomations(); loadDeploys(); } });

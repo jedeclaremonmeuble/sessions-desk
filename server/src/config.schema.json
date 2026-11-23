@@ -309,6 +309,20 @@
             }
           }
         },
+        "deployments": {
+          "description": "Deployment state of an application, read from a file a collector of yours keeps up to date.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "file"
+          ],
+          "properties": {
+            "file": {
+              "$ref": "#/$defs/path",
+              "description": "The collector's JSON reading: components in production, pending commits."
+            }
+          }
+        },
         "automations": {
           "type": "array",
           "items": {

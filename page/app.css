@@ -301,6 +301,8 @@ body.mosaic #mtitle { font-weight:600; }
 .remote:not(.ro) .sidehead h1::after { content:' · à distance'; color:var(--shell); font-size:calc(12px * var(--subk, 1)); font-weight:600; }
 /* Lanceur (🤖). */
 #launchbtn { padding:2px 8px; font-size:13px; line-height:1; filter:grayscale(1); } #launchbtn.on { border-color:var(--shell); filter:none; }
+#deploybtn { padding:2px 8px; font-size:13px; line-height:1; filter:grayscale(1); } #deploybtn.on { border-color:var(--shell); filter:none; }
+.tag.dep-live { color:var(--done); } .tag.dep-rolling { color:var(--busy); } .tag.dep-pending { color:var(--ask); }
 .lfilter { width:100%; max-width:520px; margin:0 0 8px; padding:6px 10px; font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; }
 .lruns { display:flex; flex-direction:column; gap:6px; }
 .lrun { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:6px; padding:7px 12px; }

@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { defaultShortcuts } from './commands.ts';
 import { Automations } from './automations.ts';
+import { Deployments } from './deployments.ts';
 import { reloadConfig, type Config } from './config.ts';
 import { checkConfig, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { startGitRefresh } from './gitpr.ts';
@@ -57,7 +58,7 @@ const PAGE: Record<string, [string, string]> = {
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
 };
 const JSON_TYPE = 'application/json; charset=utf-8';
-const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/transcript', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
+const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/transcript', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
 const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
@@ -67,6 +68,7 @@ const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/
 const LAUNCHER_ROUTES = new Set(['/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/order']);
+const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 export const STALE_AFTER_SECONDS = 90;
 const FORBIDDEN_URL = ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">',
   '<HTML><HEAD><TITLE>Forbidden</TITLE>', '<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>',
@@ -147,6 +149,7 @@ export class Server {
   readonly d: Dashboard;
   readonly launcher: Launcher;
   readonly automations: Automations;
+  readonly deployments: Deployments;
   readonly search: Search;
   readonly actions: Actions;
   readonly watch: Watch;
@@ -185,7 +188,7 @@ export class Server {
 
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
-    this.launcher = new Launcher(d); this.automations = new Automations(d); this.search = new Search(d); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true));
+    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.search = new Search(d); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.handoffs = new Handoffs({
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
       launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model), close: (pid) => this.actions.close(pid, false),
@@ -634,7 +637,7 @@ export class Server {
       const payload = async (): Promise<unknown> => parseBody(raw);
       const headless = knownPid && HEADLESS_REFUSED.has(path) && (await this.d.openSessions()).some((s) => Number(s.pid) === target && s.headless);
       if (headless) { status = 409; body = JSON.stringify({ code: 4, error: T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher') }); }
-      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
+      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
       else switch (path) {
         case '/api/state': body = this.#stateJson(await this.d.state(), nowMs()); break;
         case '/api/closed': body = JSON.stringify(await this.d.closed()); break;
@@ -700,6 +703,7 @@ export class Server {
           body = JSON.stringify(await this.automations.view(Number.isFinite(s0) && s0 > 0 ? Math.max(s0, now - 8 * 24 * 3600e3) : now - 24 * 3600e3));
           break;
         }
+        case '/api/deployments': body = JSON.stringify(this.deployments.view()); break;   // relevé de déploiement (module « deployments »)
         case '/api/automations/file': {
           const f = this.automations.file(q.get('id') ?? '', q.get('run') ?? '', q.get('name') ?? '');
           res.setHeader('X-Content-Type-Options', 'nosniff');

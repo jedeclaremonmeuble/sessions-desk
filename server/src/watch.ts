@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { refreshPrs, startGitRefresh } from './gitpr.ts';
 import type { Automations } from './automations.ts';
+import type { Deployments } from './deployments.ts';
 import type { Launcher } from './launcher.ts';
 import type { Dashboard, Session } from './state.ts';
 import { addContent, ieq, leaf, netTrim, nowMs, psString } from './util.ts';
@@ -18,6 +19,7 @@ export class Watch {
   readonly d: Dashboard;
   readonly launcher: Launcher;
   readonly automations: Automations | null;
+  readonly deployments: Deployments | null;
   #workStart = new Map<string, number>();
   #notified = new Map<string, number>();
   #seeded = false;
@@ -31,8 +33,8 @@ export class Watch {
   /** Envoi d'une proposition (Actions.send, relue à l'écran juste avant) : rend l'erreur, null si partie. */
   readonly launch: ((pid: number, text: string) => Promise<string | null>) | null;
 
-  constructor(d: Dashboard, launcher: Launcher, automations: Automations | null = null, launch: ((pid: number, text: string) => Promise<string | null>) | null = null) {
-    this.d = d; this.launcher = launcher; this.automations = automations; this.launch = launch;
+  constructor(d: Dashboard, launcher: Launcher, automations: Automations | null = null, launch: ((pid: number, text: string) => Promise<string | null>) | null = null, deployments: Deployments | null = null) {
+    this.d = d; this.launcher = launcher; this.automations = automations; this.launch = launch; this.deployments = deployments;
   }
 
   /** Send-Notif : gardée (mémoire + fichier) pour la page, puis toast par le pilote. */
@@ -112,6 +114,8 @@ export class Watch {
         this.notify('automation', { sessionId: pass.sessionId, pid: 0 }, `${def.icon ? def.icon + ' ' : ''}${def.label} : ${what}`, pass.summary, undefined, `${def.id}:${pass.run}`);
       }
     } catch { /* idem */ }
+    // PR d'une session ouverte arrivée en production (module « deployments ») : le clic ramène à la session.
+    if (this.deployments?.enabled) try { for (const a of this.deployments.alerts(st.sessions, st.now)) this.notify('deploy', a.session, a.title, a.text); } catch { /* idem */ }
     if (cfg.modules.teams) try { for (const a of teamsAlertsDue(this.d.teamsWaits(), this.#teamsAlerted, st)) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }
     try { await this.#seenFromForeground(st.sessions); } catch { /* idem */ }
     try { await this.#autoLaunch(st); } catch { /* idem */ }

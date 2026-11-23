@@ -61,6 +61,12 @@
 //   porte une clé `pass` au format commun ; `runs` = dossier de ses passes (fichiers servis, passe en cours) ;
 //   `cli` + `orders` = « Lancer maintenant ». Un automate mal décrit est ignoré, sans éteindre les autres.
 //
+// - deployments : `{ "file": … }` — relevé de déploiement d'une application, tenu par un collecteur du poste
+//   (deployments.ts) : composants en production, commits en attente, arrivées en production.
+//
+// - deployments : `{ "file": … }` — relevé de déploiement d'une application, tenu par un collecteur du poste
+//   (deployments.ts) : composants en production, commits en attente, arrivées en production.
+//
 // Fichier absent, illisible ou module mal décrit ⇒ module éteint : jamais une erreur au démarrage.
 import { readFileSync } from 'node:fs';
 import { parsePeers } from './peers.ts';
@@ -109,12 +115,13 @@ export interface Modules {
   tickets: { pattern: string } | null;
   quota: { file: string; probe?: boolean } | null;
   automations: AutomationDef[];
+  deployments: { file: string } | null;
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [] };
+export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0 });
+  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -179,6 +186,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   const q = obj(m.quota);
   if (q && q.source === 'usage-probe') out.quota = { file: join(env.localAppData, 'sessions-desk', 'usage-probe.json'), probe: true };
   else { const file = q ? absPath(q.file, env) : ''; if (file) out.quota = { file }; }
+  const dep = absPath(obj(m.deployments)?.file, env); if (dep) out.deployments = { file: dep };
   return out;
 }
 

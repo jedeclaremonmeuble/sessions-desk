@@ -32,6 +32,9 @@
     "quota": {
       "source": "usage-probe"
     },
+    "deployments": {
+      "file": "%LOCALAPPDATA%\\my-collector\\deployments.json"
+    },
     "automations": [
       {
         "id": "cleanup",
