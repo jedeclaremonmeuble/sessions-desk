@@ -500,9 +500,7 @@ function allItems() {
   if (!data) return [];
   const rg = runGroup();          // runs du lanceur : la session headless d'un run en cours est absorbée par lui
   const ag = autoGroup();         // passes des automates : idem pour la passe en cours
-  // Conversation d'un run rouverte dans un onglet : sans titre à elle, la session porte celui du run.
-  const runTitle = new Map(rg.items.flatMap(it => it.runs || [it]).filter(it => it.resumed).map(it => [it.resumed, it.title]));
-  const open = data.sessions.filter(s => !rg.absorbed.has(s.sessionId) && !ag.absorbed.has(s.sessionId)).map(s => ({ ...s, title: s.title || runTitle.get(s.sessionId) || s.title, kind:'open', key:s.sessionId, since:s.statusSince }));
+  const open = data.sessions.filter(s => !rg.absorbed.has(s.sessionId) && !ag.absorbed.has(s.sessionId)).map(s => ({ ...s, kind:'open', key:s.sessionId, since:s.statusSince }));
   const ids = new Set(data.sessions.map(s => s.sessionId));
   const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean));     // un run « ↻ repris » n'est pas aussi une fermée
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
