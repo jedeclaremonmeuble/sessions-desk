@@ -4195,21 +4195,30 @@ function renderDetail(force) {
     }
     const term = isLive(it) && !it.headless;              // automate (claude -p) : pas de terminal
     if (term) { const dg = el('div'); dg.id = 'dialog'; body.append(dg); }
+    // Zone de réponse : collée en bas de main (comme une messagerie), pour que l'historique commence juste sous
+    // l'en-tête. Une ligne qui grandit avec le texte ; raccourcis et modèle derrière « ⋯ ».
+    let compose = null;
     if (term) {
-      body.append(el('h2', null, T('Répondre', 'Reply')));
-      const sg = el('div', 'suggest'); sg.id = 'suggest'; sg.hidden = true; body.append(sg);
-      const box = el('div', 'sendbox'); const inp = promptArea('sendtext');
+      compose = el('div'); compose.id = 'compose'; compose.classList.toggle('more', localStorage.getItem('cc.composemore') === '1');
+      const sg = el('div', 'suggest'); sg.id = 'suggest'; sg.hidden = true; compose.append(sg);
+      const box = el('div', 'sendbox'); const inp = promptArea('sendtext', 1);
       inp.dataset.key = it.key; inp.value = draftLoad(sessionStorage, it.key); inp.addEventListener('input', keepDraft);
       const btn = el('button', 'primary', T('Envoyer', 'Send')); btn.id = 'sendbtn'; btn.onclick = () => sendReply();
+      // Autre poste : ni changement de modèle ni pièce jointe (le fichier serait posé ici, pas là-bas).
+      if (it.kind === 'open') box.append(attachBar('reply:' + it.key));
       box.append(inp, btn);
       for (const q of ['go', T('oui', 'yes'), T('non', 'no'), 'continue']) { const b = el('button', 'quick', q); b.title = T('Pré-remplit la réponse (n\'envoie pas)', 'Prefills the reply (does not send)'); b.onclick = () => { inp.value = q; growArea(inp); inp.focus(); }; box.append(b); }
       // Commandes « / » : menu sous la zone, et boutons de raccourci (une commande toute faite, en un clic).
       const live = () => byKey(inp.dataset.key) || it;
       slashAttach(inp, () => ({ pid: cmdKey(live()), busy: live().status === 'busy', many: false, it: live() }));
-      // Autre poste : ni changement de modèle ni pièce jointe (le fichier serait posé ici, pas là-bas).
-      const sc = el('span', 'shortcuts'); box.append(sc); if (it.kind === 'open') box.append(modelPicker(live)); shortcutBar(sc, cmdKey(it), c => sendShortcut(live(), c));
-      const hint = el('div', 'hint'); hint.id = 'sendhint'; if (it.kind === 'open') box.append(attachBar('reply:' + it.key)); box.append(hint); body.append(box);
-      if (inp.value) growArea(inp);   // brouillon repris : la zone reprend sa hauteur
+      const tg = el('button', 'quick moretg', '⋯'); tg.type = 'button'; tg.title = T('Afficher ou masquer les commandes raccourcies et le choix du modèle', 'Show or hide the shortcut commands and the model picker');
+      tg.onclick = () => { const on = compose.classList.toggle('more'); localStorage.setItem('cc.composemore', on ? '1' : '0'); };
+      const extra = el('div', 'cextra'), sc = el('span', 'shortcuts'); extra.append(sc); if (it.kind === 'open') extra.append(modelPicker(live));
+      box.append(tg, extra);
+      tg.hidden = it.kind !== 'open';   // rien à déplier tant qu'aucun raccourci n'est arrivé
+      Promise.resolve(shortcutBar(sc, cmdKey(it), c => sendShortcut(live(), c))).then(() => { if (sc.childElementCount) tg.hidden = false; }, () => {});
+      const hint = el('div', 'hint'); hint.id = 'sendhint'; box.append(hint); compose.append(box);
+      if (inp.value) requestAnimationFrame(() => growArea(inp));   // brouillon repris : la zone reprend sa hauteur (une fois dans la page)
     }
     const pr = el('div', 'prompts'); pr.id = 'prompts';
     if (it.headless && it.reply) { body.append(el('h2', null, T('Dernier message', 'Last message')), mdBody('reply', it.reply)); }
@@ -4221,10 +4230,16 @@ function renderDetail(force) {
       for (const [v, t, h] of [['screen', T('Écran du terminal', 'Terminal screen'), T('En direct, lecture seule : seulement ce que le terminal affiche encore', 'Live, read-only: only what the terminal still shows')], ['conv', T('Conversation complète', 'Full conversation'), T('Tout l’historique de la session, relu dans son transcript — défile jusqu’au premier message  ( h )', 'The whole session history, read from its transcript — scrolls back to the first message  ( h )')]]) {
         const b = el('button', 'vtab', t); b.dataset.view = v; b.title = h; b.onclick = () => setConvView(v); vh.append(b);
       }
+      // Colonne « Derniers prompts » repliable : repliée, l'historique prend toute la largeur (retenu : cc.prompts).
+      const ptg = el('button', 'ptoggle', T('◧ prompts', '◧ prompts'));
+      const showPrompts = on => { split.classList.toggle('noprompts', !on); ptg.classList.toggle('shown', on); ptg.title = on ? T('Replier la colonne des derniers prompts : l’historique prend toute la largeur', 'Fold the recent prompts column: the history takes the full width') : T('Afficher la colonne des derniers prompts', 'Show the recent prompts column'); };
+      ptg.onclick = () => { const on = split.classList.contains('noprompts'); localStorage.setItem('cc.prompts', on ? '1' : '0'); showPrompts(on); };
+      showPrompts(localStorage.getItem('cc.prompts') !== '0'); vh.append(ptg);
       ct.append(vh, pre, convPane()); cp.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
+    if (compose) main.append(compose);   // après #body, enfant direct de main : il colle en bas tant que main défile
     applyConvView(it);
   }
   const stick = $('dstick'); stick.replaceChildren(); stick.className = it.state + ($('main').scrollTop > 0 ? ' stuck' : '');
@@ -4322,6 +4337,7 @@ function renderDetail(force) {
       : T('Réponse impossible : la session ' + (it.status === 'waiting' ? 'attend la réponse à un dialogue — réponds-y dans le panneau au-dessus (dialogue ou menu) ou dans son onglet' : 'n’a pas d’invite libre'), 'Cannot reply: the session ' + (it.status === 'waiting' ? 'is waiting for the answer to a dialog — answer it in the panel above (dialog or menu) or in its tab' : 'has no free prompt'));
     $('sendhint').textContent = queue ? T('Tapé dans l’invite de la session pendant qu’elle travaille : Claude Code le met en file et le prend dès qu’il peut (comme dans le terminal). Seulement si son invite est vide — les retours à la ligne y deviennent des espaces.', 'Typed into the session prompt while it works: Claude Code queues it and takes it as soon as it can (as in the terminal). Only if its prompt is empty — line breaks become spaces.')
       : can ? T('Tapé dans le terminal de la session, seulement si son invite est vide — les retours à la ligne y deviennent des espaces.', 'Typed into the session terminal, only if its prompt is empty — line breaks become spaces.') : '';
+    inp.title = $('sendhint').textContent;   // l'aide n'occupe plus une ligne sous la zone : elle passe au survol
   }
   renderPromptsOnly(it);
 }
