@@ -34,6 +34,17 @@ function addRunInfo(index: Map<string, Obj>, o: unknown): void {
   for (const [k, v] of Object.entries(r)) if (k !== 'mcpServers' && typeof v !== 'string') addRunInfo(index, v);
 }
 
+/** Titre d'une session qui est la conversation d'un run : le même que celui de la ligne du run dans la liste. PURE. */
+export function runSessionTitle(hd: string, phase: string, title: unknown): string {
+  const t = typeof title === 'string' ? title.trim() : '';
+  return `HD-${hd} · ${phase}${t ? ' — ' + t : ''}`;
+}
+/** Demande et phase d'un run d'après son dossier (…\runs\HD-<n>\<horodatage>[-<phase>]) ; null si ce n'en est pas un. PURE. */
+export function runOfDir(dir: string): { hd: string; phase: string } | null {
+  const m = dir.match(/[\\/]HD-(\d+)[\\/]\d{8}-\d{6}(?:-([^\\/]+))?[\\/]?$/i);
+  return m ? { hd: m[1]!, phase: m[2] ?? 'diagnostic' } : null;
+}
+
 /** Runs EN COURS que leur ligne de commande ne montre pas. Un lanceur qui tourne dans une autre session Windows (tâche
  *  planifiée) lance des `claude` dont la ligne de commande est illisible d'ici : le run restait « pas en cours », avec
  *  le statut brut `running` du lanceur à côté de l'attente de l'étape PRÉCÉDENTE (« PR à valider »).
@@ -268,6 +279,11 @@ export class Launcher {
   /** Compte les `invalidate()` : une vue commencée avant ne doit pas remplir le cache après. */
   #gen = 0;
   #titles = new Map<string, string>();
+  /** Titre des sessions qui sont la conversation d'un run, par identifiant de session : la conversation d'un
+   *  `claude -p` n'a ni titre généré ni titre posé, et rouverte dans un onglet elle ne montrait que le nom que
+   *  Claude Code tire du dossier. Rempli à chaque vue (les alertes en lisent une par minute), gardé entre deux vues :
+   *  une session rouverte reste titrée quand son run sort de la fenêtre. */
+  #runTitles = new Map<string, string>();
   #alertAt = 0;
   #unknownStages = new Set<string>();
 
@@ -282,6 +298,14 @@ export class Launcher {
     const base = basename(this.root).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     this.#runRe = new RegExp('\\\\' + base + '(\\\\runs\\\\HD-\\d+\\\\\\d{8}-\\d{6}[^\\\\"\\s]*)', 'i');
     this.#busyRe = new RegExp(base + '\\\\runs', 'i');
+    if (this.enabled) d.runTitle = (sid) => this.sessionTitle(sid);
+  }
+  /** Titre de la session si elle est la conversation d'un run connu, sinon null. */
+  sessionTitle(sessionId: string): string | null { return this.#runTitles.get(sessionId.toLowerCase()) ?? null; }
+  #noteRunTitle(sid: unknown, hd: string, phase: string, title: unknown): void {
+    if (typeof sid !== 'string' || !sid) return;
+    if (this.#runTitles.size > 20000) this.#runTitles.clear();
+    this.#runTitles.set(sid.toLowerCase(), runSessionTitle(hd, phase, title));
   }
   /** Après un ordre : la vue suivante relit l'état du lanceur (l'ordre qu'il vient de déposer, cf. #droppedOrders)
    *  au lieu du cache de 15 s. Une vue en cours de lecture (elle attend la liste des process) a lu l'état d'AVANT
@@ -412,6 +436,10 @@ export class Launcher {
           live: lv ? runLive(join(d.full, 'transcript.jsonl')) : null });
       }
     }
+    // Titres des sessions de run : tous les runs que l'état du lanceur décrit (quel que soit leur âge), puis ceux de
+    // la fenêtre, dont l'identifiant peut ne venir que du transcript.
+    for (const [dir, info] of index) { const r = runOfDir(dir); if (r) this.#noteRunTitle(info.sessionId, r.hd, r.phase, titles.get(r.hd)); }
+    for (const r of runs) this.#noteRunTitle(r.sessionId, psString(r.hd), psString(r.phase), r.title);
     runs.sort((a, b) => (b.at as number) - (a.at as number));
     // Process illisible (autre session Windows) : pas de pid — on ne sait pas lequel est celui du run.
     for (const r of declaredRunning(runs as (Obj & { at: number })[], blind)) { r.running = true; r.live = runLive(join(this.runs, psString(r.dir), 'transcript.jsonl')); }

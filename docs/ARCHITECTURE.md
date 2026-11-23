@@ -55,6 +55,8 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    process with that pid is alive (driver op `procs`). The file gives `sessionId`, `cwd`, `status`
    (`busy`, `idle`, `shell`…), `statusUpdatedAt`, `waitingFor`.
 2. **Metadata** (title, model, tokens, PR, last reply) is read from the transcript under `~/.claude/projects/`.
+   The conversation of a launcher run has no title in its transcript: reopened in a tab, it takes the title of its
+   run (`Dashboard.runTitle`, set by the `launcher` module from the session ids its view has read).
 3. **Stale "busy" fix** (`Dashboard.busyFix`): Claude Code sometimes leaves `busy` after a turn ended. If the Stop
    hook arrived after the last status change, or the status is older than 30 s, the server reads the screen; no
    `esc to interrupt` / spinner line on it ⇒ the session is shown idle. Each fix is logged in

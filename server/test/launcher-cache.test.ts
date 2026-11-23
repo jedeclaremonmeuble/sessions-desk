@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 import type { Dashboard } from '../src/state.ts';
-import { Launcher } from '../src/launcher.ts';
+import { Launcher, runOfDir, runSessionTitle } from '../src/launcher.ts';
 
 describe('vue du lanceur : cache et ordre', () => {
   const root = mkdtempSync(join(tmpdir(), 'sd-lanceur-'));
@@ -88,6 +88,27 @@ describe('vue du lanceur : cache et ordre', () => {
     expect(await sid()).toBe('11111111-1111-4111-8111-111111111111');
     writeFileSync(tr, '{"type":"queue"}\n{"type":"system","session_id":"22222222-2222-4222-8222-222222222222"}\n{"type":"x"}\n', 'utf8');
     expect(await sid()).toBe('11111111-1111-4111-8111-111111111111');
+  });
+  test('titre de la session d’un run : celui de la ligne du run, par l’état du lanceur (tout âge) ou par le transcript', async () => {
+    expect(runSessionTitle('111111', 'dev', '  Corriger le calcul ')).toBe('HD-111111 · dev — Corriger le calcul');
+    expect(runSessionTitle('111111', 'dev', null)).toBe('HD-111111 · dev');
+    expect(runOfDir('C:\\lanceur\\runs\\HD-111111\\20260101-100000')).toEqual({ hd: '111111', phase: 'diagnostic' });
+    expect(runOfDir('/lanceur/runs/HD-111111/20260101-100000-dev-2/')).toEqual({ hd: '111111', phase: 'dev-2' });
+    expect(runOfDir('C:\\lanceur\\runs\\HD-111111')).toBeNull();
+    // Le run de janvier est hors de la fenêtre : seul l'état du lanceur donne son identifiant de session.
+    const old = '44444444-4444-4444-8444-444444444444', recent = '55555555-5555-4555-8555-555555555555';
+    writeFileSync(join(root, 'state.json'), JSON.stringify({ requests: { '111111': { title: 'Corriger le calcul',
+      dev: { runDir: join(root, 'runs', 'HD-111111', '20260101-100000-dev'), sessionId: old.toUpperCase() } } } }), 'utf8');
+    const stamp = new Date(Date.now() - 180000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    const run = join(root, 'runs', 'HD-444444', stamp + '-recette'); mkdirSync(run, { recursive: true });
+    writeFileSync(join(run, 'transcript.jsonl'), `{"type":"system","session_id":"${recent}"}\n`, 'utf8');
+    expect(launcher.sessionTitle(recent)).toBeNull();
+    launcher.invalidate(); await launcher.view(24);
+    expect(launcher.sessionTitle(old)).toBe('HD-111111 · dev — Corriger le calcul');
+    expect(launcher.sessionTitle(recent)).toBe('HD-444444 · recette');
+    expect(d.runTitle!(recent)).toBe('HD-444444 · recette');      // le tableau de bord le lit par là (openSessions)
+    expect(launcher.sessionTitle('66666666-6666-4666-8666-666666666666')).toBeNull();
+    rmSync(join(root, 'state.json')); rmSync(join(root, 'runs', 'HD-444444'), { recursive: true });
   });
   test('dossier de lancement d’un run terminé : `cwdGone` quand il a disparu, revu à chaque vue', async () => {
     const stamp = new Date(Date.now() - 120000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
