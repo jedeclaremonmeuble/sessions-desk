@@ -5086,21 +5086,27 @@ function relayMsg(t) {
     body = after.slice(0, cut); rest = after.slice(cut).trim();
   }
   head = head.trim().replace(/\s*(?:Ses messages|Les derniers messages)\s*:$/, '');
-  let x, title = head, ctx = '';
+  let x, title = head, ctx = '', sender = '', own = null;
   if ((x = /^💬 Réponse Teams de (.+?)(?: \(chat « (.+?) »\))? à ton message du (\S+ \S+) « ([\s\S]*) » — chatId \S+?\.?$/u.exec(head)))
     { title = '💬 Teams · ' + x[1] + (x[2] && x[2] !== x[1] ? ' — « ' + x[2] + ' »' : ''); ctx = T('en réponse à ton message du ', 'replying to your message of ') + x[3] + ' : « ' + x[4] + ' »'; }
   else if ((x = /^📧 Réponse email de (.+?)(?: \((.+?)\))? à ton email du (\S+ \S+) « ([\s\S]*) » — conversationId /u.exec(head)))
     { title = '📧 Email · ' + x[1] + (x[2] ? ' — ' + x[2] : ''); ctx = T('en réponse à ton email du ', 'replying to your email of ') + x[3] + ' : « ' + x[4] + ' »'; }
   else if ((x = /^🔔 Relance (Teams|email) (\d+\/\d+) — ([\s\S]*?), à ton (?:message|email) « ([\s\S]*) » \((?:chatId|conversationId) \S+\)\.?$/u.exec(head)))
-    { title = '🔔 ' + T('Relance ', 'Reminder ') + x[1] + ' ' + x[2]; ctx = x[3] + ' — ' + T('ton message : « ', 'your message: « ') + x[4] + ' »'; }
-  else if ((x = /^📥 Suite de (.+?) sur sa demande Teams :?$/u.exec(head))) { title = '📥 Teams · ' + x[1]; ctx = T('suite de sa demande', 'follow-up to their request'); }
-  else if ((x = /^📥 Demande Teams de (.+?) — /u.exec(head))) { title = '📥 ' + T('Demande Teams · ', 'Teams request · ') + x[1]; ctx = T('reçue en direct, sans session qui l’attende', 'received directly, no session waiting for it'); }
-  else if ((x = /^🔗 [\s\S]*?« (.+?) »/u.exec(head))) { title = '🔗 ' + T('Fil Teams « ', 'Teams thread « ') + x[1] + ' »'; ctx = /Suite du fil/.test(head) ? T('suite du fil', 'thread follow-up') : T('fil confié à la session', 'thread handed to the session'); }
+  { // qui on relance : « Nom » (Teams) ou Nom (email « sujet ») ; rien quand c'est la personne qui a demandé la relance
+    const to = /^pas de réponse de (?:« (.+?) »|(.+?)(?: \(email « [\s\S]*? »\))?) depuis /u.exec(x[3]);
+    title = '🔔 ' + T('Relance ', 'Reminder ') + x[1] + ' ' + x[2] + (to ? ' · ' + (to[1] || to[2]) : ''); ctx = x[3];
+    own = { at: '', from: T('Ton message', 'Your message'), text: x[4], files: '', mark: false, own: true };
+  }
+  else if ((x = /^📥 Suite de (.+?) sur sa demande Teams :?$/u.exec(head))) { title = '📥 Teams · ' + x[1]; ctx = T('suite de sa demande', 'follow-up to their request'); sender = x[1]; }
+  else if ((x = /^📥 Demande Teams de (.+?) — /u.exec(head))) { title = '📥 ' + T('Demande Teams · ', 'Teams request · ') + x[1]; ctx = T('reçue en direct, sans session qui l’attende', 'received directly, no session waiting for it'); sender = x[1]; }
+  else if ((x = /^🔗 [\s\S]*?« (.+?) »(?: \(([^,()]+), chatId)?/u.exec(head)))   // (chat de groupe, chatId …) : la nature du fil, à la première remise
+    { title = '🔗 ' + T('Fil Teams « ', 'Teams thread « ') + x[1] + ' »'; ctx = /Suite du fil/.test(head) ? T('suite du fil', 'thread follow-up') : T('fil confié à la session', 'thread handed to the session') + (x[2] ? ' · ' + x[2] : ''); }
   else if (head.length > 90) { rest = (head.slice(90) + ' ' + rest).trim(); title = head.slice(0, 90) + '…'; }
   const msgs = body ? body.split(/(?<!➤) (?=(?:➤ )?\[\d\d\/\d\d \d\d:\d\d\] )/).map(s => {
     const y = /^(➤ )?\[(\d\d\/\d\d \d\d:\d\d)\] (?:(.+?) : )?« ([\s\S]*?)(?: »(?: \(pièces jointes : ([\s\S]*)\))?)?$/u.exec(s.trim());
-    return y ? { at: y[2], from: y[3] || '', text: y[4], files: y[5] || '', mark: !!y[1] } : { at: '', from: '', text: s.trim(), files: '', mark: false };
+    return y ? { at: y[2], from: y[3] || sender, text: y[4], files: y[5] || '', mark: !!y[1] } : { at: '', from: '', text: s.trim(), files: '', mark: false };
   }) : [];
+  if (own) msgs.unshift(own);
   return { title, ctx, msgs, rest };
 }
 function convOrigin(m, phase) {
@@ -5147,7 +5153,7 @@ function relayDraw(d, og, when, raw) {
   d.append(el('div', 'who', og.who + when));
   if (r.ctx) d.append(el('div', 'rctx', '↪ ' + r.ctx));
   for (const g of r.msgs) {
-    const b = el('div', 'rmsg' + (g.mark ? ' mark' : ''));
+    const b = el('div', 'rmsg' + (g.mark ? ' mark' : '') + (g.own ? ' own' : ''));
     if (g.from || g.at) b.append(el('div', 'rfrom', (g.mark ? '➤ ' : '') + [g.from, g.at].filter(Boolean).join(' · ')));
     b.append(el('div', 'tx', g.text));
     if (g.files) b.append(el('div', 'rfiles', '📎 ' + g.files));
