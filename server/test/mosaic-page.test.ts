@@ -190,3 +190,46 @@ describe('mosaicOptionKeys : les touches d’une option', () => {
     expect(mosaicOptionKeys(null, 1)).toBeNull();
   });
 });
+
+// ── Placement des tuiles : une tuile déjà à sa place ne sort jamais du document (sinon son défilement repart de zéro).
+const placeTiles = extract('placeTiles', 'box, next');
+/** Faux conteneur : garde l'ordre des enfants et note chaque nœud retiré du document, même pour être remis. */
+function fakeBox(initial: string[]) {
+  const children = [...initial]; const detached: string[] = [];
+  return {
+    children, detached,
+    removeChild(c: string) { children.splice(children.indexOf(c), 1); detached.push(c); },
+    insertBefore(n: string, ref: string | null) {
+      const at = children.indexOf(n); if (at >= 0) { children.splice(at, 1); detached.push(n); }
+      const i = ref == null ? children.length : children.indexOf(ref); children.splice(i, 0, n);
+    },
+  };
+}
+describe('placeTiles : ne toucher que les tuiles qui changent', () => {
+  test('même suite : rien ne bouge', () => {
+    const b = fakeBox(['a', 'b', 'c']); placeTiles(b, ['a', 'b', 'c']);
+    expect([b.children, b.detached]).toEqual([['a', 'b', 'c'], []]);
+  });
+  test('une tuile arrive (à la fin, au milieu, en tête) : les autres restent dans le document', () => {
+    for (const next of [['a', 'b', 'c', 'n'], ['a', 'n', 'b', 'c'], ['n', 'a', 'b', 'c']]) {
+      const b = fakeBox(['a', 'b', 'c']); placeTiles(b, next);
+      expect([b.children, b.detached]).toEqual([next, []]);
+    }
+  });
+  test('une tuile part (« Vu », session reprise) : elle seule sort', () => {
+    const b = fakeBox(['a', 'b', 'c']); placeTiles(b, ['a', 'c']);
+    expect([b.children, b.detached]).toEqual([['a', 'c'], ['b']]);
+  });
+  test('une tuile refaite (son contenu a changé) : l’ancienne sort, la nouvelle prend sa place, les voisines restent', () => {
+    const b = fakeBox(['a', 'b', 'c']); placeTiles(b, ['a', 'b2', 'c']);
+    expect([b.children, b.detached]).toEqual([['a', 'b2', 'c'], ['b']]);
+  });
+  test('départ et arrivée dans le même tour ; liste qui se vide (message « rien ne t’attend ») ; première tuile', () => {
+    const b = fakeBox(['a', 'b', 'c']); placeTiles(b, ['b', 'c', 'n']);
+    expect([b.children, b.detached]).toEqual([['b', 'c', 'n'], ['a']]);
+    const e = fakeBox(['a']); placeTiles(e, ['vide']);
+    expect([e.children, e.detached]).toEqual([['vide'], ['a']]);
+    const f = fakeBox(['vide']); placeTiles(f, ['a']);
+    expect(f.children).toEqual(['a']);
+  });
+});
