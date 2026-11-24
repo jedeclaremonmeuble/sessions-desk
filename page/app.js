@@ -5563,12 +5563,6 @@ function renderDetail(force) {
     // Les actions sont sur la ligne du titre : #dsinfo (nom, état) est refait à chaque tour, #dacts survit (actionBar).
     const info = el('div'); info.id = 'dsinfo'; const acts = el('div'); acts.id = 'dacts'; stick.append(info, acts);
     const head = el('div'); head.id = 'head'; const body = el('div'); body.id = 'body'; main.append(stick, head, body);
-    // Ouverte depuis la recherche dans les conversations : on garde sous les yeux les passages trouvés.
-    const fh = findRes && findQ && $('q').value.trim() === findQ && findRes.hits.find(h => h.sessionId === it.sessionId);
-    if (fh) {
-      body.append(el('h2', null, T('Passages trouvés — « ' + findQ + ' » · ' + fh.count + ' message' + (fh.count > 1 ? 's' : ''), 'Matches — "' + findQ + '" · ' + fh.count + ' message' + (fh.count > 1 ? 's' : ''))));
-      const box = el('div', 'fhit ' + it.state); for (const s of fh.snippets) box.append(snipEl(s, findQ)); body.append(box);
-    }
     const term = isLive(it) && !it.headless;              // automate (claude -p) : pas de terminal
     if (term) { const dg = el('div'); dg.id = 'dialog'; body.append(dg); }
     // Zone de réponse : collée en bas de main (comme une messagerie), pour que l'historique commence juste sous
