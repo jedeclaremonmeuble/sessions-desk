@@ -34,7 +34,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Background loop | `watch.ts` | Every 2 s, page open or not: notifications, "seen" from the foreground tab, git and PR refresh, module alerts |
 | Actions | `actions.ts`, `commands.ts`, `prompt.ts`, `queued.ts`, `parked.ts`, `drafts.ts` | Send, keys, interrupt (Esc, only while the screen shows the turn), focus, close, relaunch, new session; the `/` menu and its guard; what sits in a session's prompt |
 | Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note (the `handoff` skill, found in the session's command list from `commands.ts`; refused when it is not installed), a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
-| Reading | `transcript.ts`, `indicators.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, a session's indicators (time worked, subagents, files written and pull requests created), full-text index, image preview, files a message names (open or download, from the session's folder, scratchpads and the page's attachments, plus the absolute paths the session itself wrote or named), attachments, "nothing new" turns, the "waits for the user?" judge |
+| Reading | `transcript.ts`, `indicators.ts`, `mcp.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, a session's indicators (time worked, subagents, files written and pull requests created, MCP servers), full-text index, image preview, files a message names (open or download, from the session's folder, scratchpads and the page's attachments, plus the absolute paths the session itself wrote or named), attachments, "nothing new" turns, the "waits for the user?" judge |
 | Git | `gitpr.ts`, `worktrees.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests; every worktree of the machine's repositories (found from the folders of `newSession.folders` and of sessions), read in a detached pass started by the main loop after `watch.tick`, classified by `worktreeState` (pure), removed by `/api/worktree-remove` after the server checks everything again (`REMOTE_NEVER`) |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
@@ -86,6 +86,22 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    wrote or named (`IndicatorReader.known`) are served wherever they are — another worktree, an export left
    elsewhere — once its indicators have been read; the refusals of `files.ts` (secrets, `.git`, network shares,
    20 MB) still apply. A relative name is still looked for in the session's folders only.
+9. **MCP servers** (`mcp.ts`) — replayed from the whole transcript, incrementally, during the same read as the
+   scheduled tasks (`McpScan` taps `ScheduleScan`: one read per transcript): the attachments `deferred_tools_delta`
+   (tools `mcp__<server>__<tool>` added and removed, plus the current lists of servers pending, needing sign-in and
+   failed) and `mcp_instructions_delta`; after a `compact_boundary` the next delta replaces the tool list, and keeps the
+   server lists (that re-announcement never carries them). A server's key is its name as in its tool names (for a
+   claude.ai connector, repeated `_` collapsed and trimmed, as Claude Code does). A server whose tools were all removed is *lost*. Only a server connected earlier in the session that no
+   longer is (lost, failed, needing sign-in again) is flagged (`alert`, and `mcpDown` in the state for the board): a
+   plugin that fails at every start would otherwise flag every session. Not flagged either: a server disabled in the
+   config (`/mcp disable`), and one removed on purpose — tools in `removedByBlock`, a `retractedTools` cause
+   `not_configured`, or no longer declared anywhere once `.claude.json` was actually parsed (status *removed*; the
+   `.mcp.json` of the folder and its parents and `managed-mcp.json` count as declared). Groups come from `.claude.json`
+   (user, local; parsed once for this and the trusted folders, `ClaudeJson` in `trust.ts`) and the `.mcp.json` files
+   (project), names only; the board and the detail use the same folder, the one the watch loop gave; error messages lose URL
+   credentials and query strings. The detail gets the grouped list through `/api/indicators` (`mcp`), only for a
+   session the watch loop already folded (an open one): the route never reads a transcript for it. Claude Code
+   writes these lines only at the start of a turn: the state is the one of the last turn.
 
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.

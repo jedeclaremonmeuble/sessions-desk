@@ -516,7 +516,8 @@ export class Server {
     json(res, 200, readTranscript(f, url.searchParams.get('before'), url.searchParams.get('after')));
   }
 
-  /** `/api/indicators?id=…` : temps de travail et sous-agents de la session (indicators.ts), lus hors de la boucle. */
+  /** `/api/indicators?id=…` : temps de travail et sous-agents de la session (indicators.ts), lus hors de la boucle ;
+   *  ses serveurs MCP (mcp.ts), tels que la boucle les tient pour une session ouverte (null pour une fermée). */
   #indicatorReader = new IndicatorReader();
   #citedKnown = new Map<string, { path: string | null; at: number }>();
   async #indicators(url: URL, res: ServerResponse): Promise<void> {
@@ -536,7 +537,7 @@ export class Server {
         if (known.size > 5000) known.delete(known.keys().next().value!);
         return path;
       };
-      json(res, 200, { ...ind, cited: resolveCited(ind.cited, ind.files, find) });
+      json(res, 200, { ...ind, cited: resolveCited(ind.cited, ind.files, find), mcp: this.d.mcpView(id, f) });
     }
     catch (e) { json(res, 500, { error: T(`indicateurs illisibles : ${(e as Error).message}`, `indicators unreadable: ${(e as Error).message}`) }); }
   }
