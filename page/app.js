@@ -5091,7 +5091,7 @@ async function launchNew() {
 function promptResizer(split) {
   const w = +localStorage.getItem('cc.promptw'); if (w) split.style.setProperty('--promptw', w + 'px');
   const rz = el('div', 'vrz'); rz.title = T('Glisser pour élargir ou réduire les derniers prompts — double-clic : largeur par défaut', 'Drag to widen or narrow the recent prompts — double-click: default width');
-  const clamp = x => Math.round(Math.max(220, Math.min(x, zpx(split.getBoundingClientRect().width) - 320)));
+  const clamp = x => Math.round(Math.max(220, Math.min(x, zpx(split.getBoundingClientRect().width) * 0.36)));   // même borne que max-width dans app.css
   rz.onpointerdown = e => {
     e.preventDefault(); rz.setPointerCapture(e.pointerId); rz.classList.add('drag'); document.body.style.userSelect = 'none';
     const move = ev => split.style.setProperty('--promptw', clamp(zpx(split.getBoundingClientRect().right - ev.clientX)) + 'px');

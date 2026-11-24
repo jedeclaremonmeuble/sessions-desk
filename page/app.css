@@ -145,10 +145,11 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
 #head .hrow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin-top:4px; } #head .hrow .dtags { margin-top:0; }
 #head .hpr { font-size:calc(12px * var(--subk, 1)); } #head .hmore { font-size:calc(12px * var(--subk, 1)); color:var(--mute); text-decoration:none; } #head .hmore:hover { color:var(--ink); }
 #head:not(.more) .dmeta, #head:not(.more) .gitbox .gl2 { display:none; } #head .gitbox { margin-top:4px; }
-/* Une seule ligne. Fenêtre étroite : les deux se resserrent, l'état plus vite (les tokens partent en premier),
-   le nom est tronqué et reste complet au survol. */
+/* Une seule ligne quand la zone est large. Plus étroite : le nom et les actions sur la première ligne, l'état sur
+   toute la deuxième, plutôt que de tronquer le nom et de perdre les tokens ; le nom reste complet au survol. */
 #dstick .dtitle { flex:0 1 auto; min-width:0; margin:0; font-size:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #dstick .sline { flex:0 3 auto; min-width:0; overflow:hidden; display:flex; align-items:center; gap:6px; white-space:nowrap; }
+@container (max-width: 1200px) { #dstick { flex-wrap:wrap; } #dstick #dacts { order:1; } #dstick .sline { order:2; flex:1 1 100%; } }
 .hcwd { flex:0 0 auto; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
 .dtitle { font-size:20px; font-weight:600; margin:0 0 4px; overflow-wrap:anywhere; }
 .chip { display:inline-flex; align-items:center; gap:6px; color:var(--c); font-weight:600; }
@@ -175,7 +176,7 @@ pre#screen { margin:0; padding:12px 14px; background:#161616; color:#d9d6cf; bor
 /* Écran du terminal et derniers prompts côte à côte ; empilés quand la zone de détail est étroite. */
 main { container-type:inline-size; }
 .split { display:flex; gap:18px; align-items:flex-start; }
-.split > .cterm { flex:1 1 auto; min-width:0; } .split > .cprompts { flex:0 0 var(--promptw, clamp(280px, 30%, 460px)); min-width:0; }
+.split > .cterm { flex:1 1 auto; min-width:0; } .split > .cprompts { flex:0 0 var(--promptw, clamp(260px, 28%, 460px)); min-width:0; max-width:36%; }   /* largeur retenue (px) bornée : la fenêtre a pu rétrécir depuis */
 .split { gap:0; } .split > .cterm { margin-right:6px; } .split > .cprompts { margin-left:6px; }
 .vrz { flex:0 0 8px; align-self:stretch; cursor:col-resize; position:relative; touch-action:none; }
 .vrz::after { content:''; position:absolute; left:3px; top:34px; bottom:0; width:2px; border-radius:1px; background:transparent; }
@@ -204,7 +205,7 @@ main { container-type:inline-size; }
 .oline.relay .ot { color:var(--ask); } .oline.paste .ot { color:var(--mute); }
 .prompts.outline .older { align-self:center; margin-top:6px; }
 .cm.flash { animation:cmflash 1.4s ease-out; } @keyframes cmflash { from { box-shadow:0 0 0 2px var(--shell); } to { box-shadow:0 0 0 2px transparent; } }
-@container (max-width: 980px) { .split > .vrz { display:none; } .split > .cterm, .split > .cprompts { margin:0; } .split { flex-direction:column; align-items:stretch; } .split > .cprompts { flex-basis:auto; max-height:none; } .split .prompts { flex:0 0 auto; overflow-y:visible; } }
+@container (max-width: 980px) { .split > .vrz { display:none; } .split > .cterm, .split > .cprompts { margin:0; } .split { flex-direction:column; align-items:stretch; } .split > .cprompts { flex-basis:auto; max-height:none; max-width:none; } .split .prompts { flex:0 0 auto; overflow-y:visible; } }
 .prompt { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px 12px; overflow-wrap:anywhere; }
 .prompt .when { color:var(--mute); font-size:calc(11px * var(--subk, 1)); margin-bottom:2px; }
 .prompt.queued { border-style:dashed; opacity:.85; }
@@ -381,7 +382,7 @@ body.dropping #main { background:color-mix(in srgb, var(--shell) 6%, transparent
 .qcard .qbar { height:7px; margin-bottom:10px; }
 .qcard dl { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:3px 12px; margin:0; font-size:calc(12px * var(--subk, 1)); } .qcard dt { color:var(--mute); } .qcard dd { margin:0; font-variant-numeric:tabular-nums; }
 /* Conversation complète (transcript) : alternative à l'écran du terminal, qui ne garde que son tampon. */
-h2.viewtabs { display:flex; gap:4px; } .viewtabs .vtab { font:inherit; text-transform:inherit; letter-spacing:inherit; padding:2px 10px; color:var(--mute); }
+h2.viewtabs { display:flex; flex-wrap:wrap; gap:4px; } .viewtabs .vtab { font:inherit; text-transform:inherit; letter-spacing:inherit; padding:2px 10px; color:var(--mute); }
 .viewtabs .vtab.on { color:var(--ink); border-color:var(--ink); }
 .viewtabs .ptoggle { margin-left:auto; font:inherit; text-transform:none; letter-spacing:0; padding:2px 10px; color:var(--mute); }
 .viewtabs .ptoggle.shown { color:var(--ink); }
@@ -477,7 +478,7 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   .dtitle { font-size:18px; }
   /* Téléphone : le nom est déjà dans la barre du haut, le bandeau collant ne garde que l'état. */
   #dstick .dtitle { display:none; } #dstick { padding-bottom:4px; } #dstick .sline { flex-wrap:wrap; white-space:normal; }
-  #dstick { flex-wrap:wrap; } #dstick #dacts { margin-left:0; flex:1 1 100%; } #dstick #dacts .actions { flex-wrap:wrap; }
+  #dstick { flex-wrap:wrap; } #dstick #dacts { order:0; margin-left:0; flex:1 1 100%; } #dstick .sline { order:0; } #dstick #dacts .actions { flex-wrap:wrap; }
   .actions button { flex:1 1 auto; }
   .sendbox input, .sendbox textarea { min-width:0; flex-basis:100%; } .sendbox > button.primary { flex:1; }
   .suggest .stext, .dlg .row input, .dlg .row textarea { min-width:0; flex-basis:100%; }
