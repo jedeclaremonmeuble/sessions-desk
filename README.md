@@ -69,7 +69,7 @@ read their screen and conversation, and lets you answer them — from one browse
   repository).
   **Remove** runs `git worktree remove` without `--force` and keeps the branch. That command also deletes the files
   git ignores, so a worktree holding ignored files that do not come back by themselves (`.env`, local settings,
-  notes) is not offered for removal; dependencies, build output and caches (`node_modules`, `bin`, `obj`, `dist`…)
+  notes) is not offered for removal; dependencies, build output and caches (`node_modules`, `bin`, `obj`, `dist`, `.build`…)
   do not count. Nor is one that holds another worktree. The server checks everything again at the click: commit
   unchanged since it was shown, not the main folder, not locked, no session open in it (checked again just before
   removing), nothing uncommitted or ignored to keep, no nested worktree, delivered, no junction or symbolic link

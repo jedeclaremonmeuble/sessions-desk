@@ -57,7 +57,7 @@ const LIST_EVERY = 5 * 60e3, PR_EVERY = 10 * 60e3, DIR_TTL = 3600e3;
 const GIT_TTL_ACTIVE = 3 * 60e3, GIT_TTL = 60 * 60e3;
 const MAX_DIRS = 300, MAX_WALK = 400_000;
 /** Ignorés qui se régénèrent (dépendances, sorties de build, caches) : leur perte ne coûte rien. */
-const REGENERABLE = new Set(['node_modules', 'bin', 'obj', 'dist', 'build', 'out', 'coverage', 'target', '.vs', '.vite', '.next', '.nuxt', '.angular',
+const REGENERABLE = new Set(['node_modules', 'bin', 'obj', 'dist', 'build', '.build', 'out', 'coverage', 'target', '.vs', '.vite', '.next', '.nuxt', '.angular',
   '.turbo', '.cache', '.parcel-cache', '__pycache__', '.pytest_cache', '.mypy_cache', 'testresults', '.gradle']);
 /** Une entrée « ignorée » de git status (un dossier finit par /) se régénère-t-elle ? Tout dossier traversé compte. */
 export function regenerable(p: string): boolean {
