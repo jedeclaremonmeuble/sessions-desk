@@ -263,6 +263,13 @@ A message sent from the page carries its attachments by path only (`Texte collé
 `withAttachments`). In a typed message, that path becomes the same link (`attachParts`): `/api/file` also serves an
 absolute path under `~/.claude/uploads<suffix>/<day>/<file>`, and nothing else under `~/.claude`.
 
+Beside the terminal screen or the conversation, the detail of a session has a **context column** (`ctxSection`,
+folded with the `◧` button). The session sheet (time worked, subagents, git) is drawn there when the column sits
+beside the history (`ctxSide`), in the header otherwise (column folded, narrow window, session without a terminal).
+Its prompt list follows the view: the last prompts of `history.jsonl` beside the screen; beside the conversation, an
+outline of the loaded conversation (`promptOutline`), each entry scrolling the history to its message (`data-ci`,
+the rank of the message in `conv.items`).
+
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
 dialog is still the one shown (`mosaicSameDialog`); the server then checks the option's text again (`expect`).
