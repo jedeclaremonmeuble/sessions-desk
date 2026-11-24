@@ -75,7 +75,9 @@ read their screen and conversation, and lets you answer them — from one browse
   removing), nothing uncommitted or ignored to keep, no nested worktree, delivered, no junction or symbolic link
   inside (removing one could empty its target outside the worktree), and no program holding the folder (a trial
   rename, which Windows refuses while a process has its current folder or an open file in it). On the machine only,
-  never remotely.
+  never remotely. **Remove the N delivered** (in the *to clean up* and *all* filters) asks for every removable
+  worktree at once: the server queues them and removes them one after the other, each checked again when its turn
+  comes; a refusal does not stop the next ones.
 - **Context size** — a gauge per session, orange then red past absolute token thresholds, and a one-click handoff
   to a fresh session (automatic per session if you tick it): see [Context handoff](#context-handoff).
 - **Find** — full-text search across conversations, favourites, hide, tags.

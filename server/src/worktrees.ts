@@ -158,7 +158,7 @@ function exec(cmd: string, args: string[], cwd: string, timeout: number): Promis
 }
 
 interface Repo { common: string; main: string; base: string | null; entries: WtEntry[]; listedAt: number; prs: Map<string, WtPr> | null; prsAt: number }
-interface Removal { path: string; at: number; state: 'running' | 'done' | 'error'; error: string | null }
+interface Removal { path: string; at: number; state: 'queued' | 'running' | 'done' | 'error'; error: string | null }
 
 export class Worktrees {
   readonly d: Dashboard;
@@ -168,6 +168,8 @@ export class Worktrees {
   /** Chemin (minuscules) → état git lu. */
   #git = new Map<string, WtGit>();
   #removals = new Map<string, Removal>();
+  /** Suppressions l'une après l'autre (suppression groupée de la page) : jamais deux git worktree remove à la fois. */
+  #queue: Promise<void> = Promise.resolve();
   #running = false;
   #passAt = 0;
   #sessions: Session[] = [];
@@ -294,7 +296,7 @@ export class Worktrees {
   /** Ce que lit la page : dépôts, worktrees classés, suppressions en cours ou finies (1 h). */
   view(): unknown {
     const now = nowMs();
-    for (const [k, r] of this.#removals) if (r.state !== 'running' && now - r.at > 3600e3) this.#removals.delete(k);
+    for (const [k, r] of this.#removals) if ((r.state === 'done' || r.state === 'error') && now - r.at > 3600e3) this.#removals.delete(k);
     const repos = [...this.#repos.values()].filter((r) => r.entries.length).map((repo) => ({
       name: leaf(repo.main) || repo.main, main: repo.main, base: repo.base, prsKnown: repo.prs !== null,
       worktrees: repo.entries.map((e) => {
@@ -326,10 +328,16 @@ export class Worktrees {
     const repo = [...this.#repos.values()].find((r) => r.entries.some((e) => inside(e.path, path) && inside(path, e.path)));
     if (!repo) return T('worktree inconnu', 'unknown worktree');
     const k = path.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
-    if (this.#removals.get(k)?.state === 'running') return T('suppression déjà en cours', 'removal already running');
-    const job: Removal = { path, at: nowMs(), state: 'running', error: null };
+    const cur = this.#removals.get(k)?.state;
+    if (cur === 'running' || cur === 'queued') return T('suppression déjà en cours', 'removal already running');
+    const job: Removal = { path, at: nowMs(), state: 'queued', error: null };
     this.#removals.set(k, job);
-    void this.#remove(repo, path, head).then((err) => { job.state = err ? 'error' : 'done'; job.error = err; job.at = nowMs(); }, (e) => { job.state = 'error'; job.error = String((e as Error).message ?? e); job.at = nowMs(); });
+    // En file : chaque suppression revérifie tout au moment où elle passe, pas au moment où elle est demandée.
+    this.#queue = this.#queue.then(async () => {
+      job.state = 'running'; job.at = nowMs();
+      try { job.error = await this.#remove(repo, path, head); } catch (e) { job.error = String((e as Error).message ?? e); }
+      job.state = job.error ? 'error' : 'done'; job.at = nowMs();
+    });
     return null;
   }
 

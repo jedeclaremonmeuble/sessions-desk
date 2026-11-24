@@ -35,3 +35,20 @@ describe('wtRows', () => {
     for (const v of [null, {}, { repos: [] }]) expect(wtRows(v, 'all')).toEqual({ counts: { all: 0, work: 0, clean: 0, sleep: 0, removable: 0 }, repos: [] });
   });
 });
+
+const bfn = /\nfunction wtBulk\(V\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!bfn) throw new Error('wtBulk introuvable dans la page');
+const wtBulk = new Function(`${bfn[0]}; return wtBulk;`)() as (V: unknown) => { path: string }[];
+
+describe('wtBulk', () => {
+  test('tous les supprimables, tous dépôts confondus, sauf ceux déjà en file ou en cours', () => {
+    const V2 = { repos: [
+      { worktrees: [w('C:\\a\\x', 'delivered', { removable: true }), w('C:\\a\\y', 'delivered'), w('C:\\a\\z', 'delivered', { removable: true })] },
+      { worktrees: [w('C:\\b\\x', 'delivered', { removable: true }), w('C:\\b\\y', 'delivered', { removable: true })] },
+    ], removals: [{ path: 'c:\\A\\Z', state: 'queued' }, { path: 'C:\\b\\y', state: 'running' }, { path: 'C:\\b\\x', state: 'error' }] };
+    expect(wtBulk(V2).map((x) => x.path)).toEqual(['C:\\a\\x', 'C:\\b\\x']);
+  });
+  test('relevé absent ou vide', () => {
+    for (const v of [null, {}, { repos: [] }]) expect(wtBulk(v)).toEqual([]);
+  });
+});

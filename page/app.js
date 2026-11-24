@@ -2329,6 +2329,11 @@ function wtRows(V, filter) {
   }
   return { counts, repos };
 }
+// wtBulk est PURE (testée aussi) : les worktrees supprimables du relevé, sauf ceux déjà en file ou en cours de suppression.
+function wtBulk(V) {
+  const busy = new Set(((V && V.removals) || []).filter(x => x.state === 'queued' || x.state === 'running').map(x => String(x.path).toLowerCase()));
+  return ((V && V.repos) || []).flatMap(r => (r.worktrees || []).filter(w => w.removable && !busy.has(String(w.path).toLowerCase())));
+}
 const WT_LABEL = () => ({ active: T('session ouverte', 'session open'), dirty: T('non commité', 'uncommitted'), unpushed: T('non poussé', 'unpushed'), 'pr-open': T('PR ouverte', 'open PR'),
   idle: T('en cours', 'in progress'), unknown: T('pas encore lu', 'not read yet'), stale: T('en sommeil', 'dormant'), abandoned: T('PR fermée', 'closed PR'),
   delivered: T('livré', 'delivered'), gone: T('dossier disparu', 'folder gone'), main: T('principal', 'main') });
@@ -2351,6 +2356,23 @@ async function removeWorktree(w) {
   } catch { say(T('serveur injoignable', 'server unreachable')); }
   wtRaw = ''; loadWorktrees();
 }
+// Suppression groupée : une demande par worktree, mises en file par le serveur qui les passe l'une après l'autre en
+// revérifiant chacune au moment où elle passe (comme « Supprimer »). Un refus n'arrête pas les suivantes.
+async function removeWorktrees(list) {
+  if (!canWrite || REMOTE) { say(T('suppression : sur le poste seulement', 'removal: on the machine only')); return; }
+  if (!list.length) return;
+  const names = list.slice(0, 25).map(w => '• ' + (w.branch || w.path)).join('\n') + (list.length > 25 ? '\n… ' + T('et ', 'and ') + (list.length - 25) + T(' autres', ' more') : '');
+  const ok = await ask(T('Supprimer ' + plural(list.length, 'worktree livré', 'worktrees livrés') + ' ?\n\n' + names + '\n\nUn par un, par git worktree remove, sans --force ; les branches restent. Le serveur revérifie chacun au moment de le supprimer ; un refus n’arrête pas les suivants.',
+    'Remove ' + plural(list.length, 'delivered worktree', 'delivered worktrees') + '?\n\n' + names + '\n\nOne by one, by git worktree remove, without --force; the branches stay. The server checks each one again when its turn comes; a refusal does not stop the next ones.'), T('Tout supprimer', 'Remove all'), true);
+  if (!ok) return;
+  let refused = 0;
+  for (const w of list) {
+    try { const r = await (await fetch('/api/worktree-remove', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ path: w.path, head: w.head }) })).json(); if (r.error) refused++; }
+    catch { say(T('serveur injoignable', 'server unreachable')); break; }
+  }
+  say(T(plural(list.length - refused, 'suppression en file', 'suppressions en file'), plural(list.length - refused, 'removal queued', 'removals queued')) + (refused ? T(' · ' + refused + ' refusée(s) d’emblée', ' · ' + refused + ' refused at once') : ''));
+  wtRaw = ''; loadWorktrees();
+}
 function renderWorktrees() {
   const main = $('main'), V = wtData; detailKey = '__worktrees__';
   const keepScroll = main.scrollTop; main.replaceChildren();
@@ -2368,6 +2390,12 @@ function renderWorktrees() {
     tiles.append(b);
   }
   main.append(tiles);
+  const bulk = wtBulk(V);
+  if (bulk.length && canWrite && !REMOTE && (wtFilter === 'clean' || wtFilter === 'all')) {
+    const b = el('button', 'danger', T('Supprimer les ' + bulk.length + ' livrés', 'Remove the ' + bulk.length + ' delivered')); b.type = 'button';
+    b.title = T('Tous les worktrees supprimables, un par un, revérifiés chacun par le serveur', 'Every removable worktree, one by one, each checked again by the server');
+    b.onclick = () => removeWorktrees(bulk); const bar = el('div', 'wtbulk'); bar.append(b); main.append(bar);
+  }
   const removals = new Map((V.removals || []).map(x => [x.path.toLowerCase(), x]));
   if (!repos.length) main.append(el('div', 'empty', V.at ? T('aucun worktree dans ce filtre', 'no worktree in this filter') : T('lecture en cours…', 'reading…')));
   for (const r of repos) {
@@ -2395,6 +2423,7 @@ function renderWorktrees() {
       acts.append(cp);
       const rm = removals.get(String(w.path).toLowerCase());
       if (rm && rm.state === 'running') acts.append(el('span', 'meta', T('suppression en cours…', 'removal running…')));
+      else if (rm && rm.state === 'queued') acts.append(el('span', 'meta', T('suppression en file…', 'removal queued…')));
       else if (w.removable && canWrite && !REMOTE) { const b = el('button', 'danger', T('Supprimer', 'Remove')); b.type = 'button'; b.onclick = () => removeWorktree(w); acts.append(b); }
       if (rm && rm.state === 'error') acts.append(el('span', 'wterr', T('suppression refusée : ', 'removal refused: ') + rm.error));
       nx.append(acts);
