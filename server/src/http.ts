@@ -548,7 +548,7 @@ export class Server {
     // Session inconnue du cache : lue seulement si son transcript existe (un identifiant inventé n'entre pas au cache).
     const tempDir = process.env.TEMP || tmpdir(), m = this.d.metaCache.has(id) || this.d.findTranscript(id) ? this.d.meta(id) : null;
     const dirs = [m?.wt, m?.cwd].filter((d): d is string => !!d);
-    return { dirs: [...new Set([...dirs, ...scratchpads(tempDir, id, parseHints(q.get('hints')))])], tempDir, claudeDir: this.cfg.claude };
+    return { dirs: [...new Set([...dirs, ...scratchpads(tempDir, id, parseHints(q.get('hints')))])], tempDir, claudeDir: this.cfg.claude, known: this.#indicatorReader.known(id) };
   }
   /** `/api/files?id=…&names=a%0Ab&hints=6d193f22` : ceux des noms (un par ligne) qui désignent un fichier de la session. */
   #files(url: URL, res: ServerResponse): void {

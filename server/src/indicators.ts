@@ -9,12 +9,14 @@
 //    pull request créée). Un outil refusé n'y est pas.
 //  - fichiers cités : les noms entre accents graves des messages de Claude qui ressemblent à un fichier (« voir
 //    `docs/note.md` »), comme la page en fait des liens dans la conversation. Ce ne sont que des candidats : le
-//    serveur ne garde que ceux qui désignent un fichier de la session (files.ts, mêmes dossiers que /api/files).
+//    serveur ne garde que ceux qui désignent un fichier de la session (files.ts, mêmes dossiers que /api/files),
+//    ou un fichier cité par son chemin absolu, où qu'il soit.
 // Lecture hors de la boucle (asynchrone, par tranches) et gardée en mémoire : le transcript n'est relu qu'à partir de
 // l'octet déjà lu, un sous-agent seulement quand son fichier a changé. Format non documenté de Claude Code : une
 // ligne illisible est ignorée, jamais fatale.
 import { open, readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
+import { pathKey } from './files.ts';
 
 export interface AgentRun {
   id: string;
@@ -242,6 +244,11 @@ export class IndicatorReader {
   #agents = new Map<string, AgentCache>();
   #outs = new Map<string, OutCache>();
   #cited = new Map<string, CitedCache>();
+  #known = new Map<string, Set<string>>();
+
+  /** Chemins absolus (pathKey) que la session `id` a écrits ou cités, d'après sa dernière lecture ; vide avant elle.
+   *  files.ts sert ces fichiers même hors des dossiers de la session. */
+  known(id: string): ReadonlySet<string> { return this.#known.get(id) ?? new Set(); }
   #pending = new Map<string, Promise<Indicators>>();
 
   /** `transcript` : chemin du .jsonl de la session. Deux demandes en même temps partagent la même lecture. */
@@ -259,7 +266,12 @@ export class IndicatorReader {
     const o = await this.#outsOf(id, transcript);
     const cited = [...(await this.#citedOf(id, transcript)).cited.values()].reverse().slice(0, MAX_CITED);
     const { agents, hidden, outs } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
-    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...mergeOutputs([o, ...outs]), cited };
+    const merged = mergeOutputs([o, ...outs]);
+    const known = new Set<string>();
+    for (const p of [...merged.files.map((x) => x.path), ...cited.map((c) => c.name)]) if (isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p)) known.add(pathKey(p));
+    this.#known.delete(id); this.#known.set(id, known);
+    for (const k of [...this.#known.keys()].slice(0, Math.max(0, this.#known.size - 300))) this.#known.delete(k);
+    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited };
   }
 
   async #turnsOf(id: string, path: string): Promise<TurnScan> {

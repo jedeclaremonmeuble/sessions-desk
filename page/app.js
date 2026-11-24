@@ -742,8 +742,9 @@ function indicDraw(it) {
 // ── Fichiers et livrables d'une session (mêmes indicateurs : /api/indicators) ──
 // Ce que les outils de la session et de ses sous-agents ont réellement écrit (Write et Edit réussis) et les pull
 // requests qu'elle a créées. Un fichier écrit par une commande du terminal n'y est pas : le transcript ne le dit pas.
-// S'y ajoutent les fichiers que Claude cite dans ses messages (`cited`) quand ils existent dans les dossiers de la
-// session et qu'elle ne les a pas écrits elle-même : un cadrage relu, un export produit par un script.
+// S'y ajoutent les fichiers que Claude cite dans ses messages (`cited`) quand ils existent et qu'elle ne les a pas
+// écrits elle-même : un cadrage relu, un export produit par un script. Un nom relatif est cherché dans les dossiers
+// de la session ; un chemin absolu qu'elle a écrit ou cité est un lien où qu'il soit (un autre worktree).
 // Nom affiché d'un fichier : relatif au dossier de la session quand il est dedans, sinon ses deux derniers segments.
 // Pure (testée : server/test/indicators.test.ts).
 function outName(path, cwd) {

@@ -4,7 +4,9 @@
 // Un nom n'est cherché QUE dans les dossiers de la session : son dossier de travail (cwd), son scratchpad
 // (<temp>/claude/<projet>/<session>/scratchpad), et le scratchpad des sessions que le message cite par le début de
 // leur identifiant (« dossier de la session 6d193f22-… »). Un chemin absolu n'est servi que s'il est dans l'un de ces
-// dossiers, dans un scratchpad ou parmi les pièces jointes envoyées depuis la page (~/.claude/uploads…). Garde-fous : jamais un partage réseau ni un flux NTFS, jamais hors du dossier après
+// dossiers, dans un scratchpad ou parmi les pièces jointes envoyées depuis la page (~/.claude/uploads…), ou si la
+// session l'a elle-même écrit ou cité par ce chemin exact (`known`, relevé dans son transcript par indicators.ts :
+// le fichier d'un autre worktree, un export déposé ailleurs). Garde-fous : jamais un partage réseau ni un flux NTFS, jamais hors du dossier après
 // résolution des liens (jonction, lien symbolique), jamais un fichier de secrets (.env, clé, certificat…) ni rien
 // sous .git, 20 Mo au plus. Le fichier est servi en texte brut ou en image vérifiée, sous une politique « sandbox » :
 // un .html ou un .svg ne s'exécute jamais sur l'origine du serveur.
@@ -66,8 +68,12 @@ function inside(dir: string, p: string): boolean {
 }
 const real = (p: string): string | null => { try { return realpathSync.native(p); } catch { return null; } };
 
-/** claudeDir : ~/.claude, dont les pièces jointes (uploads<suffixe>/<jour>/<fichier>) se lisent par chemin absolu. */
-export interface FileRoots { dirs: string[]; tempDir: string; claudeDir?: string }
+/** Clé d'un chemin absolu pour le comparer à un autre : normalisé, sans casse pour un chemin Windows. */
+export function pathKey(p: string): string { const n = normalize(p); return /^[A-Za-z]:[\\/]/.test(n) ? n.toLowerCase() : n; }
+
+/** claudeDir : ~/.claude, dont les pièces jointes (uploads<suffixe>/<jour>/<fichier>) se lisent par chemin absolu.
+ *  known : chemins absolus (pathKey) que la session a écrits ou cités ; servis même hors de ses dossiers. */
+export interface FileRoots { dirs: string[]; tempDir: string; claudeDir?: string; known?: ReadonlySet<string> }
 
 /** Chemin réel du fichier que `name` désigne dans les dossiers de la session ; null s'il n'y en a pas. */
 export function resolveFile(name: unknown, roots: FileRoots): string | null {
@@ -80,6 +86,8 @@ export function resolveFile(name: unknown, roots: FileRoots): string | null {
     if (!r || secretPath(r) || secretPath(c)) continue;
     try { if (!statSync(r).isFile()) continue; } catch { continue; }
     if (dirs.some((d) => inside(d, r))) return r;
+    // Chemin absolu que la session a écrit ou cité tel quel : servi où qu'il soit (les refus ci-dessus restent).
+    if (isAbsolute(name) && roots.known?.has(pathKey(name))) return r;
     // Chemin absolu dans un scratchpad d'une autre session : <temp>/claude/<projet>/<session>/scratchpad/…
     if (scratch && inside(scratch, r)) { const parts = relative(scratch, r).split(sep); if (parts.length >= 4 && parts[2] === 'scratchpad') return r; }
     // Pièce jointe envoyée depuis la page (texte collé, fichier) : ~/.claude/uploads<suffixe>/<jour>/<fichier>.
