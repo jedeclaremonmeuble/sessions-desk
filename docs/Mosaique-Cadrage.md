@@ -194,6 +194,21 @@ détail ») et sur « une zone de saisie par tuile » de la liste de ce qu'on ne
 - **Restent dans le détail** : les commandes à menu, les pièces jointes, le changement de modèle, fermer ou
   dupliquer la session.
 
+### Lot 5 — la tuile d'une demande du lanceur en dit plus (ajouté le 24/11/2026, fait)
+
+Décidé par l'utilisateur à l'usage : la tuile ne montrait que le titre, la pastille « à toi » et la ligne du run ;
+il fallait ouvrir chaque demande pour savoir quel geste faire. La décision 9 tient pour le reste : lecture seule.
+
+- **Où en est la demande** : la ligne d'état du détail (conclusion du diagnostic et sa nature, PR, livraison),
+  le détail de l'attente, le lien de la PR. Déjà dans l'état reçu.
+- **Les cartes** : la question posée et ses options, la recommandée marquée. La réponse se donne dans le détail.
+- **La demande** : demandeur, type, priorité, statut, début de la description, liens. Une lecture du ticket par
+  demande, avec le cache du détail (5 min).
+- **La note du run** (diagnostic, recette, production), rendue comme dans le détail ; à défaut celle du run fini le
+  plus récent qui en a une. Elle prend toute sa hauteur : seule la tuile défile.
+- **Charge** : une lecture de ticket et une lecture de note au plus à la fois ; la tuile n'est refaite que si ce
+  qu'elle montre change.
+
 ## 5. Risques et ce qu'on ne fera pas
 
 - **Charge des lectures d'écran (lot 3).** Non mesurée. Bornée par construction (sessions `waiting` seulement,
