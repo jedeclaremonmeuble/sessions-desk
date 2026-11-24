@@ -141,25 +141,32 @@ export function nextCronFire(expr: string, from: number): number | null {
   return null;
 }
 
-/** Lecture incrémentale des transcripts : garde, par fichier, les seules lignes utiles et la position lue. */
+/** Abonné à la lecture d'un transcript (mcp.ts) : chaque ligne complète lue, et `reset` quand la lecture reprend du
+ *  début (premier passage, fichier réécrit). */
+export interface LineTap { reset(path: string): void; line(path: string, buf: Buffer, from: number, to: number): void }
+
+/** Lecture incrémentale des transcripts : garde, par fichier, les seules lignes utiles et la position lue. `tap` lit les
+ *  mêmes octets au passage : un transcript n'est lu qu'une fois. */
 export class ScheduleScan {
   readonly #c = new Map<string, { off: number; size: number; lines: string[] }>();
+  readonly tap: LineTap | null;
+  constructor(tap: LineTap | null = null) { this.tap = tap; }
 
   /** `size` : taille du fichier si l'appelant la connaît déjà — inchangée depuis la dernière lecture complète, le
    *  fichier n'est pas rouvert. Disque muet (slowfs.ts) : les lignes déjà connues, la suite au tour suivant. */
   lines(path: string, size?: number): string[] {
     let c = this.#c.get(path);
-    if (!c) { c = { off: 0, size: -1, lines: [] }; this.#c.set(path, c); }
+    if (!c) { c = { off: 0, size: -1, lines: [] }; this.#c.set(path, c); this.tap?.reset(path); }
     if (size !== undefined && size >= 0 && size === c.size) return c.lines;
     const r = readRange(path, c.off);
     if (!r) return c.lines;
-    if (r.from !== c.off) { c.off = 0; c.lines = []; }                   // fichier réécrit : on reprend du début
+    if (r.from !== c.off) { c.off = 0; c.lines = []; this.tap?.reset(path); }   // fichier réécrit : on reprend du début
     const all = Buffer.from(r.buf.buffer, r.buf.byteOffset, r.buf.byteLength);
     const last = all.lastIndexOf(10);
     let i = 0;
     while (i <= last) {
       const e = all.indexOf(10, i);
-      if (e - i > 20) { const l = all.toString('utf8', i, e); if (USEFUL.test(l)) c.lines.push(l); }
+      if (e - i > 20) { const l = all.toString('utf8', i, e); if (USEFUL.test(l)) c.lines.push(l); this.tap?.line(path, all, i, e); }
       i = e + 1;
     }
     c.off += last + 1;

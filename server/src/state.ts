@@ -18,7 +18,8 @@ import { isProbeCwd } from './usage-probe.ts';
 import { AskJudge, claudeAskAsync } from './asks-judge.ts';
 import { T } from './i18n.ts';
 import { Drafts } from './drafts.ts';
-import { claudeJsonPath, TrustReader } from './trust.ts';
+import { ClaudeJson, claudeJsonPath, TrustReader } from './trust.ts';
+import { McpConfigReader, McpScan, mcpDown, mcpServers, type McpView } from './mcp.ts';
 import { LaunchWatch, type Observed } from './launch-watch.ts';
 import {
   addContent, fileStamp, GUID, ieq, imatch, isDir, isFile, leaf, mtimeMs, netTrim, nowMs, parent, psString, readJson, readTail,
@@ -184,7 +185,10 @@ export class Dashboard {
   /** Brouillons de nouvelle session (drafts.ts) : enregistrés sans être lancés. */
   readonly drafts: Drafts;
   /** Tâches programmées par les sessions elles-mêmes (scheduled.ts) : lignes utiles de chaque transcript. */
-  readonly schedScan = new ScheduleScan();
+  /** Serveurs MCP de chaque session (mcp.ts) : état replié pendant la lecture des tâches planifiées (une seule lecture). */
+  readonly mcpScan = new McpScan();
+  readonly schedScan: ScheduleScan = this.mcpScan.scan;
+  readonly #mcpConfig: McpConfigReader;
   #stamps = new Map<string, number>();
   /** Approbation des dossiers par Claude Code (trust.ts) : lue, jamais écrite. */
   readonly #trust: TrustReader;
@@ -200,7 +204,9 @@ export class Dashboard {
     this.notifs = this.readNotifsFile();
     this.drafts = new Drafts(this.sf('sessions-new-drafts.json'));
     this.launches = new LaunchWatch(this.sf('sessions-new-launches.json'));
-    this.#trust = new TrustReader(() => claudeJsonPath(cfg.claude, (f) => mtimeMs(f) > 0));
+    const claudeJson = new ClaudeJson(() => claudeJsonPath(cfg.claude, (f) => mtimeMs(f) > 0));   // lu une fois pour les deux
+    this.#trust = new TrustReader(claudeJson);
+    this.#mcpConfig = new McpConfigReader(claudeJson);
     this.initReboot();
     if (cfg.allowWrite && !cfg.noBackground && process.env.SD_ASK_JUDGE !== '0')
       this.askJudge = new AskJudge(this.sf('sessions-ask-verdicts.json'), claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5'));
@@ -532,6 +538,16 @@ export class Dashboard {
     return c && c.mark === mark ? c.text : null;
   }
 
+  /** Serveurs MCP d'une session, par groupe (/api/indicators). Ne lit aucun transcript : l'état que la boucle tient pour
+   *  les sessions ouvertes ; null pour une autre (fermée : la page n'en montre rien). */
+  mcpView(id: string, transcript: string): McpView | null {
+    const p = this.mcpScan.peek(transcript);
+    if (!p) return null;
+    // Le dossier que la boucle a donné (celui de la session vivante) : la même configuration que la pastille du tableau.
+    const c = this.#mcpConfig.read(p.cwd ?? this.metaCache.get(id)?.cwd ?? null);
+    return { at: p.fold.at, servers: mcpServers(p.fold, c), files: c.files };
+  }
+
   // ───── Get-OpenSessions ─────
   async alivePids(): Promise<Set<number>> {
     try { return new Set((await this.driver.call('procs', { name: 'claude' }) as { pid: number }[]).map((p) => p.pid)); } catch { return new Set(); }
@@ -560,6 +576,8 @@ export class Dashboard {
       if (fix) { status = 'idle'; since = fix.since; stale = fix.via; }
       const sug = headless ? null : await this.cachedSuggestion(s, status ?? '', now, budget);
       const gd = Dashboard.gitDir(m, s);
+      const mcwd = psString(s.cwd) || null;
+      const down = m.path && !headless ? mcpDown(this.mcpScan.fold(m.path, m.len, mcwd), this.#mcpConfig.read(mcwd)) : [];
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
         wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
@@ -575,6 +593,8 @@ export class Dashboard {
         queued: ieq(status, 'busy') ? m.queued : [],
         // Tâches qu'elle s'est programmées (CronCreate, ScheduleWakeup) et qui attendent encore : la fermer les annule.
         scheduled: m.path && !headless ? pendingSchedules(this.schedScan.lines(m.path, m.len), now, Number(s.startedAt) || 0) : [],
+        // Serveurs MCP tombés en cours de session (mcp.ts) : absent quand il n'y en a pas.
+        ...(down.length ? { mcpDown: down } : {}),
         // Verdict du juge (« attend l'utilisateur ? ») sur une session au repos : absent tant qu'il n'est pas rendu.
         ...(this.askJudge && !headless && (ieq(status, 'idle') || ieq(status, 'shell')) ? { askVerdict: this.askJudge.verdict(sid, m.reply, pr.length ? pr[pr.length - 1]!.text : '') } : {}),
       } as Session);

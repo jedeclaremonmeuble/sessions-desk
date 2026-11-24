@@ -50,23 +50,41 @@ export const UNTRUSTED_REFUSED = (dir: string): [string, string] => [
   `folder not trusted in Claude Code: ${dir} — the session would silently wait on the "Do you trust the files in this folder?" question. Run \`claude\` once in this folder and accept, or declare a trusted folder.`,
 ];
 
+/** Contenu de `.claude.json`, relu seulement quand sa date ou sa taille bouge ; un seul exemplaire pour tous ses lecteurs
+ *  (approbations ici, serveurs MCP dans mcp.ts) : le fichier pèse souvent plusieurs Mo et change sans cesse. Une lecture
+ *  qui tombe pendant l'écriture (JSON incomplet) garde le dernier contenu lu ; undefined : jamais lu. */
+export class ClaudeJson {
+  #stamp = ''; #raw: unknown = undefined; #checked = -Infinity;
+  /** Chemin du fichier, réévalué à chaque lecture (il peut apparaître ou changer de place). */
+  readonly file: () => string;
+  constructor(file: () => string) { this.file = file; }
+  /** `maxAgeMs` : un contenu vérifié il y a moins longtemps suffit (la boucle des serveurs MCP : Claude Code réécrit ce
+   *  fichier sans cesse, le relire à chaque tour coûterait une analyse de plusieurs centaines de Ko). 0 : toujours à jour
+   *  (vérification avant un lancement). */
+  read(maxAgeMs = 0): unknown {
+    const now = Date.now();
+    if (this.#raw !== undefined && now - this.#checked < maxAgeMs) return this.#raw;
+    this.#checked = now;
+    const f = this.file(), s = fileStamp(f);
+    if (!s) return this.#raw;
+    const stamp = `${f}:${s.mtimeMs}:${s.size}`;
+    if (stamp !== this.#stamp) { const raw = readJson(f); if (raw !== undefined) { this.#raw = raw; this.#stamp = stamp; } }
+    return this.#raw;
+  }
+}
+
 /** Lecture tenue à jour (chemin + date + taille du fichier). Claude Code réécrit souvent ce fichier : une lecture qui
  *  tombe pendant l'écriture (JSON incomplet) garde le dernier état lu. `null` : jamais lu — statut INCONNU, que
  *  l'appelant ne doit pas traiter comme « non approuvé » (on ne bloque pas un lancement sur notre propre incapacité à
  *  lire). */
 export class TrustReader {
-  #stamp = ''; #roots: string[] | null = null;
-  /** Chemin du fichier, réévalué à chaque lecture (il peut apparaître ou changer de place). */
-  readonly file: () => string;
-  constructor(file: () => string) { this.file = file; }
+  #raw: unknown = undefined; #roots: string[] | null = null;
+  readonly src: ClaudeJson;
+  /** `src` : le contenu de `.claude.json` tenu à jour (partagé avec mcp.ts), ou le chemin du fichier. */
+  constructor(src: ClaudeJson | (() => string)) { this.src = typeof src === 'function' ? new ClaudeJson(src) : src; }
   roots(): string[] | null {
-    const f = this.file(); let stamp = '';
-    const s = fileStamp(f); if (!s) return this.#roots;
-    stamp = `${f}:${s.mtimeMs}:${s.size}`;
-    if (stamp !== this.#stamp) {
-      const raw = readJson(f);
-      if (raw !== undefined) { this.#roots = trustedRoots(raw); this.#stamp = stamp; }
-    }
+    const raw = this.src.read();
+    if (raw !== this.#raw) { this.#raw = raw; this.#roots = raw === undefined ? null : trustedRoots(raw); }
     return this.#roots;
   }
   /** true / false ; null si le fichier n'a jamais pu être lu. */

@@ -52,7 +52,9 @@ interface Demo { id: string; cwd: string; title: string; status: 'idle' | 'busy'
   wrote?: [string, boolean, number][];
   /** Files a message names without the session having written them with a tool (relative to its folder, or absolute). */
   names?: string[];
-  agents?: { type: string; description: string; model: string; startMin: number; minutes: number; tools: number; background?: boolean; running?: boolean }[] }
+  agents?: { type: string; description: string; model: string; startMin: number; minutes: number; tools: number; background?: boolean; running?: boolean }[];
+  /** Serveurs MCP tombés pendant la session (mcp.ts) : leurs outils sont retirés au début de son dernier tour. */
+  mcpLost?: string[] }
 const id = (n: number): string => `${String(n).repeat(8)}-0000-4000-8000-00000000000${n}`;
 const demos: Demo[] = [
   { id: id(1), cwd: api, title: 'Search endpoint is slow on large catalogs', status: 'waiting', ageMin: 1, model: 'claude-opus-5-5',
@@ -65,7 +67,7 @@ const demos: Demo[] = [
     screen: { mode: 'suggestion', suggestion: 'merge the PR once the checks are green' },
     talk: [['add a dark mode toggle to the settings page, follow the system theme by default', 'Done. The toggle has three states (system, light, dark) and is saved per user. I also fixed two hard-coded colors in the header that ignored the theme.\n\nPull request **#128** is open, checks are green.']],
     wrote: [['src/settings/ThemeToggle.tsx', true, 2], ['src/settings/theme.ts', true, 1], ['src/header/Header.css', false, 2]],
-    pr: 128, prompts: ['add a dark mode toggle to the settings page, follow the system theme by default', 'open the PR'] },
+    pr: 128, prompts: ['add a dark mode toggle to the settings page, follow the system theme by default', 'open the PR'], mcpLost: ['claude.ai Microsoft 365'] },
   { id: id(3), cwd: shop, title: 'Flaky checkout test on CI', status: 'busy', ageMin: 0, model: 'claude-sonnet-5-5',
     screen: { mode: 'empty', text: WORKING('Reproducing', 42) },
     talk: [['the checkout e2e test fails one run out of five on CI, make it reliable', 'Running the test 50 times in a loop to reproduce the failure…']],
@@ -101,6 +103,11 @@ for (const d of demos) {
     ...(d.status === 'waiting' ? { waitingFor: 'permission' } : {}) }));
   const proj = join(claude, 'projects', slugOf(d.cwd)); mkdirSync(proj, { recursive: true });
   const lines: unknown[] = [{ type: 'ai-title', aiTitle: d.title }];
+  // Serveurs MCP annoncés au premier tour (mcp.ts) ; ceux de `mcpLost` retirés au dernier.
+  const mcpTools = (server: string, n: number): string[] => Array.from({ length: n }, (_, k) => `mcp__${server.replace(/[^A-Za-z0-9_-]/g, '_')}__tool_${k}`);
+  const MCP: [string, number][] = [['github', 26], ['claude.ai Microsoft 365', 50], ['claude.ai Google Drive', 14], ['plugin:datadog:mcp', 80], ['claude-in-chrome', 20]];
+  lines.push({ parentUuid: null, isSidechain: false, type: 'attachment', timestamp: at(30), attachment: { type: 'deferred_tools_delta',
+    addedNames: [...MCP.flatMap(([n, k]) => mcpTools(n, k)), 'mcp__plugin_linear_mcp__authenticate'], removedNames: [], pendingMcpServers: [], failedMcpServers: [] } });
   d.talk.forEach(([u, a], i) => {
     lines.push({ parentUuid: null, type: 'user', cwd: d.cwd, timestamp: at(30 - i), message: { role: 'user', content: u } });
     lines.push({ parentUuid: 'p', type: 'assistant', timestamp: at(d.ageMin), message: { model: d.model, content: [{ type: 'text', text: a }],
@@ -115,6 +122,8 @@ for (const d of demos) {
       toolUseResult: created && k === 0 ? { type: 'create', filePath: file, content: '', structuredPatch: [], originalFile: null } : { filePath: file, oldString: 'a', newString: 'b', structuredPatch: [] } });
   }
   for (const rel of d.names ?? []) { const file = isAbsolute(rel) ? rel : join(d.cwd, ...rel.split('/')); mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, `${rel}\n`); }
+  if (d.mcpLost) lines.push({ parentUuid: null, isSidechain: false, type: 'attachment', timestamp: at(29), attachment: { type: 'deferred_tools_delta', addedNames: [],
+    removedNames: MCP.filter(([n]) => d.mcpLost!.includes(n)).flatMap(([n, k]) => mcpTools(n, k)), pendingMcpServers: [], failedMcpServers: [] } });
   if (d.pr) {
     const url = `https://github.com/acme/shop/pull/${d.pr}`;
     if (!d.merged) lines.push({ parentUuid: 'p', type: 'user', message: { role: 'user', content: [{ tool_use_id: 'toolu_pr', type: 'tool_result', content: url }] }, timestamp: at(d.ageMin + 1),
@@ -153,7 +162,8 @@ writeFileSync(join(claude, 'state', 'sessions-dashboard-favs.json'), JSON.string
 writeFileSync(join(claude, 'state', 'sessions-dashboard-seen.json'), JSON.stringify({ [demos[4]!.id]: t0 }));
 // Bandeau d'usage : un relevé au format de la sonde (usage-probe.ts), pour le compte « connecté » de la démo.
 const reset = new Date(t0 + 4.2 * 86_400_000).toISOString();
-writeFileSync(join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'demo-account', emailAddress: 'you@example.com', planDisplayName: 'Max' } }));
+writeFileSync(join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'demo-account', emailAddress: 'you@example.com', planDisplayName: 'Max' },
+  mcpServers: { github: { type: 'http', url: 'https://example.com/mcp' } } }));
 writeFileSync(join(root, 'usage.json'), JSON.stringify({ 'demo-account': { alias: 'you@example.com', plan: 'Max', status: 'ok',
   weeklyPct: 41, weeklyResetsAt: reset, weeklyProjectedPct: 78, weeklyFullAt: null, fiveHourPct: 18, fiveHourResetsAt: new Date(t0 + 2 * 3_600_000).toISOString(),
   measuredAt: new Date(t0 - 5 * 60_000).toISOString(), limitsJson: JSON.stringify([
