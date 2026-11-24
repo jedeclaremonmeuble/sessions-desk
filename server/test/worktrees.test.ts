@@ -59,7 +59,7 @@ describe('classement d’un worktree', () => {
     expect(st({ entry: entry(), git: git({ merged: true, baseAhead: 0, baseBehind: 0 }), pr: null, sessions: [] })).toMatchObject({ state: 'idle', removable: false });
   });
   test('ignorés qui se régénèrent : dépendances, sorties de build, caches', () => {
-    for (const p of ['node_modules/', 'frontend/node_modules/', 'src/Api/bin/', 'src/Api/obj/', 'dist/', '.vite/', 'a/__pycache__/']) expect(regenerable(p), p).toBe(true);
+    for (const p of ['node_modules/', 'frontend/node_modules/', 'src/Api/bin/', 'src/Api/obj/', 'dist/', '.vite/', 'a/__pycache__/', '.build/', '.build/driver/']) expect(regenerable(p), p).toBe(true);
     for (const p of ['.env', 'appsettings.Local.json', '.claude/', 'notes/', 'binaire.txt']) expect(regenerable(p), p).toBe(false);
   });
   test('en cours : non poussé, PR ouverte, PR fermée, en sommeil, rien', () => {
