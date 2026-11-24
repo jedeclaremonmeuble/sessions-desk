@@ -286,4 +286,7 @@ behaviour. Do not "fix" such a quirk without checking the tests and the page. Th
   a release to that machine, a few minutes later. The `green` job of the `tests` workflow moves `deploy/green` to each
   green commit of `main`; machines follow that branch by `git fetch` every 5 minutes (README, "Keeping machines up to
   date"). Do not push to `deploy/green` by hand: what it points to is deployed.
+- An agent merges its own pull request once the checks are green, follows the release and removes its worktree
+  and branch, without asking: the conditions and the cases where it stops are in `CLAUDE.md`, "Shipping without
+  asking".
 - After a change to `server/watchdog/`, run its PowerShell tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
