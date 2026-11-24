@@ -5903,6 +5903,27 @@ async function resolveFiles() {
     if (hit) c.replaceWith(fileLink(meta.f, meta.name, hit)); else delete c.dataset.fkey;
   }
 }
+// ── Pièces jointes d'un message envoyé ──
+// Un long texte collé part en fichier : le message ne porte que « Texte collé (40 lignes) : "C:\…\uploads\…\x.txt" »
+// (voir withAttachments). Le chemin devient un lien comme un fichier cité par Claude : clic = le lire dans un onglet,
+// ⬇ = le télécharger. Le serveur sert les fichiers de ~/.claude/uploads… (files.ts). PURE (testée) : texte ->
+// morceaux, du texte ou { path } pour chaque pièce jointe citée par chemin absolu (texte collé ou fichier).
+function attachParts(text) {
+  const s = String(text == null ? '' : text), out = []; let at = 0;
+  for (const m of s.matchAll(/(?:Texte collé \(\d+ lignes?\)|Fichier) : "([^"\n]+)"/g)) {
+    const p = m[1], i = m.index + m[0].length - 1 - p.length;
+    if (!/^(?:[A-Za-z]:[\\/]|\/(?!\/))/.test(p) || !fileRef(p)) continue;
+    if (i > at) out.push(s.slice(at, i));
+    out.push({ path: p }); at = i + p.length;
+  }
+  if (at < s.length || !out.length) out.push(s.slice(at));
+  return out;
+}
+function attachText(text) {
+  const d = el('div', 'tx');
+  for (const p of attachParts(text)) d.append(typeof p === 'string' ? p : mdFiles ? fileCode(p.path) : el('code', null, p.path));
+  return d;
+}
 // ── Provenance des messages ──
 // Tout ce qui porte le rôle « user » n'est pas tapé par la personne, et « assistant » n'est pas toujours la session
 // qu'on pilote : la consigne d'un run vient de l'orchestrateur, sa réponse de l'agent de cette étape (diagnostic,
@@ -5992,7 +6013,8 @@ function convItem(m) {
   }
   const d = el('div', 'cm ' + m.r + (og.cls ? ' ' + og.cls : ''));
   if (og.relay) { relayDraw(d, og, when, m.t); return d; }
-  d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? withFiles(conv && { sessionId: conv.id, machine: conv.machine }, m.t, () => mdRender(m)) : el('div', 'tx', og.text != null ? og.text : m.t));
+  const sess = conv && { sessionId: conv.id, machine: conv.machine }, tx = og.text != null ? og.text : m.t;
+  d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? withFiles(sess, m.t, () => mdRender(m)) : withFiles(sess, tx, () => attachText(tx)));
   const imgs = convImages(og.text != null ? og.text : m.t); if (imgs) d.append(imgs);
   return d;
 }

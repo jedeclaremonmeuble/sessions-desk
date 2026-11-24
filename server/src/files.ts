@@ -4,7 +4,7 @@
 // Un nom n'est cherché QUE dans les dossiers de la session : son dossier de travail (cwd), son scratchpad
 // (<temp>/claude/<projet>/<session>/scratchpad), et le scratchpad des sessions que le message cite par le début de
 // leur identifiant (« dossier de la session 6d193f22-… »). Un chemin absolu n'est servi que s'il est dans l'un de ces
-// dossiers ou dans un scratchpad. Garde-fous : jamais un partage réseau ni un flux NTFS, jamais hors du dossier après
+// dossiers, dans un scratchpad ou parmi les pièces jointes envoyées depuis la page (~/.claude/uploads…). Garde-fous : jamais un partage réseau ni un flux NTFS, jamais hors du dossier après
 // résolution des liens (jonction, lien symbolique), jamais un fichier de secrets (.env, clé, certificat…) ni rien
 // sous .git, 20 Mo au plus. Le fichier est servi en texte brut ou en image vérifiée, sous une politique « sandbox » :
 // un .html ou un .svg ne s'exécute jamais sur l'origine du serveur.
@@ -66,14 +66,15 @@ function inside(dir: string, p: string): boolean {
 }
 const real = (p: string): string | null => { try { return realpathSync.native(p); } catch { return null; } };
 
-export interface FileRoots { dirs: string[]; tempDir: string }
+/** claudeDir : ~/.claude, dont les pièces jointes (uploads<suffixe>/<jour>/<fichier>) se lisent par chemin absolu. */
+export interface FileRoots { dirs: string[]; tempDir: string; claudeDir?: string }
 
 /** Chemin réel du fichier que `name` désigne dans les dossiers de la session ; null s'il n'y en a pas. */
 export function resolveFile(name: unknown, roots: FileRoots): string | null {
   if (!fileNameOk(name)) return null;
   const dirs = roots.dirs.map(real).filter((d): d is string => d !== null);
   const candidates = isAbsolute(name) ? [normalize(name)] : dirs.map((d) => join(d, name));
-  const scratch = real(join(roots.tempDir, 'claude'));
+  const scratch = real(join(roots.tempDir, 'claude')), claude = roots.claudeDir ? real(roots.claudeDir) : null;
   for (const c of candidates) {
     const r = real(c);
     if (!r || secretPath(r) || secretPath(c)) continue;
@@ -81,6 +82,8 @@ export function resolveFile(name: unknown, roots: FileRoots): string | null {
     if (dirs.some((d) => inside(d, r))) return r;
     // Chemin absolu dans un scratchpad d'une autre session : <temp>/claude/<projet>/<session>/scratchpad/…
     if (scratch && inside(scratch, r)) { const parts = relative(scratch, r).split(sep); if (parts.length >= 4 && parts[2] === 'scratchpad') return r; }
+    // Pièce jointe envoyée depuis la page (texte collé, fichier) : ~/.claude/uploads<suffixe>/<jour>/<fichier>.
+    if (claude && inside(claude, r)) { const parts = relative(claude, r).split(sep); if (parts.length === 3 && /^uploads(-\d+)?$/i.test(parts[0]!)) return r; }
   }
   return null;
 }

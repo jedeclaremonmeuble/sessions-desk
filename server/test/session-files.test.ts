@@ -11,6 +11,7 @@ const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n')
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const fileRef = new Function(`${cut('fileRef')}; return fileRef;`)() as (s: unknown) => boolean;
 const sessionHints = new Function(`${cut('sessionHints')}; return sessionHints;`)() as (s: unknown) => string[];
+const attachParts = new Function(`${cut('fileRef')}${cut('attachParts')}; return attachParts;`)() as (s: unknown) => (string | { path: string })[];
 
 const SID = '6d193f22-7f51-4a6e-83d9-5af5500202b1', OWN = '0a1b2c3d-0000-4000-8000-000000000001';
 const dir = mkdtempSync(join(tmpdir(), 'sd-fichiers-'));
@@ -30,6 +31,21 @@ describe('page : un `code` qui peut être un fichier', () => {
     expect(sessionHints('dossier de la session `6d193f22-…\\scratchpad\\`')).toEqual(['6d193f22']);
     expect(sessionHints(`session ${SID} puis ${SID} et 0a1b2c3d`)).toEqual(['6d193f22', '0a1b2c3d']);
     expect(sessionHints('hash 6d193f22aa, mot ABCDEF12, x6d193f22')).toEqual([]);
+  });
+});
+
+describe('page : pièces jointes citées dans un message envoyé', () => {
+  test('texte collé et fichier : le chemin devient un lien, le reste du texte est gardé', () => {
+    const t = 'go pour les trois Texte collé (5 lignes) : "C:\\Users\\u\\.claude\\uploads\\2026-11-24\\75abbd84-texte-colle-080020.txt" et Fichier : "C:\\u\\uploads\\j\\a b.csv".';
+    expect(attachParts(t)).toEqual([
+      'go pour les trois Texte collé (5 lignes) : "', { path: 'C:\\Users\\u\\.claude\\uploads\\2026-11-24\\75abbd84-texte-colle-080020.txt' },
+      '" et Fichier : "', { path: 'C:\\u\\uploads\\j\\a b.csv' }, '".']);
+    expect(attachParts('Texte collé (1 ligne) : "C:/u/a.txt"')).toEqual(['Texte collé (1 ligne) : "', { path: 'C:/u/a.txt' }, '"']);
+  });
+  test('rien à lier : texte tel quel (capture, chemin relatif, réseau, autre libellé)', () => {
+    for (const t of ['bonjour', 'Capture : "C:\\u\\x.png"', 'Fichier : "a.txt"', 'Fichier : "\\\\srv\\a.txt"', 'voir "C:\\u\\a.txt"'])
+      expect(attachParts(t), t).toEqual([t]);
+    expect(attachParts(null)).toEqual(['']);
   });
 });
 
@@ -75,6 +91,18 @@ describe('serveur : résolution dans les dossiers de la session', () => {
     expect(resolveFile(join(cited, 'simulate_snippet_2311.js'), rootsFor([]))).not.toBeNull();
     expect(resolveFile(join(other, 'secret.txt'), rootsFor([]))).toBeNull();
     expect(resolveFile(join(temp, 'claude', 'h2', SID, 'hors-scratchpad.txt'), rootsFor([]))).toBeNull();
+  });
+  test('pièce jointe envoyée depuis la page : ~/.claude/uploads…/<jour>/<fichier>, rien d\'autre sous ~/.claude', () => {
+    const claude = join(dir, 'dot-claude'), roots = { ...rootsFor([]), claudeDir: claude };
+    const pasted = put(join(claude, 'uploads', '2026-11-24', '75abbd84-texte-colle-080020.txt'), 'collé');
+    const second = put(join(claude, 'uploads-8767', '2026-11-24', 'a1b2c3d4-note.txt'));
+    const settings = put(join(claude, 'settings.json')), deep = put(join(claude, 'uploads', 'j', 'sous', 'x.txt')), loose = put(join(claude, 'uploads', 'x.txt'));
+    const other = put(join(claude, 'uploadsX', 'j', 'x.txt')), secret = put(join(claude, 'uploads', 'j', 'cle.pem'));
+    expect(readFileSync(resolveFile(pasted, roots)!, 'utf8')).toBe('collé');
+    expect(resolveFile(second, roots)).not.toBeNull();
+    for (const p of [settings, deep, loose, other, secret]) expect(resolveFile(p, roots), p).toBeNull();
+    expect(resolveFile(pasted, rootsFor([]))).toBeNull();                         // sans ~/.claude connu : rien
+    expect(resolveFile('75abbd84-texte-colle-080020.txt', roots)).toBeNull();      // par chemin absolu seulement
   });
   test('refusés : secret, dossier, absent, remontée', () => {
     expect(resolveFile('.env', rootsFor([]))).toBeNull();
