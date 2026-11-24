@@ -187,8 +187,12 @@ détail ») et sur « une zone de saisie par tuile » de la liste de ce qu'on ne
   les gardes sont celles du serveur.
 - **La proposition de prompt** se lance depuis la tuile, ou se recopie dans la zone (« Modifier »).
 - **Le brouillon suit entre fenêtres**, par le canal du lot 2 : c'est le même brouillon que celui du détail.
-- **Restent dans le détail** : les commandes « / » (refusées dans la tuile, avec le renvoi), les pièces jointes,
-  le changement de modèle, fermer ou dupliquer la session.
+- **Les commandes « / » partent aussi de la tuile** (une proposition « /… » complétée après « Modifier », par
+  exemple), avec les gardes du détail : confirmation de ce qui ne se rattrape pas, « Envoyer quand même » pour une
+  commande inconnue. Une commande qui ouvre un menu dans le terminal est refusée dans la tuile, avec le renvoi au
+  détail, qui le pilote au pavé de touches ; de même toute commande quand la liste des commandes n'a pas pu être lue.
+- **Restent dans le détail** : les commandes à menu, les pièces jointes, le changement de modèle, fermer ou
+  dupliquer la session.
 
 ## 5. Risques et ce qu'on ne fera pas
 

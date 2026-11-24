@@ -278,7 +278,7 @@ describe('placeTiles : ne toucher que les tuiles qui changent', () => {
 
 // ── Répondre depuis la tuile, et brouillons qui suivent entre fenêtres.
 const mosaicCanReply = extract('mosaicCanReply', 'it, write');
-const mosaicReplyText = extract('mosaicReplyText', 'value');
+const mosaicReplyText = extract('mosaicReplyText', 'value, commands');
 const draftEntries = extract('draftEntries', 'store');
 
 describe('mosaicCanReply : quand la tuile offre « Répondre »', () => {
@@ -307,10 +307,24 @@ describe('mosaicReplyText : ce qui part de la zone de réponse', () => {
     expect(mosaicReplyText('   \n ')).toEqual({ refuse: 'empty' });
     expect(mosaicReplyText(null)).toEqual({ refuse: 'empty' });
   });
-  test('commande « / » : refusée ici (elle se lance du détail) ; un « / » plus loin dans le texte passe', () => {
-    expect(mosaicReplyText('/clear')).toEqual({ refuse: 'slash' });
-    expect(mosaicReplyText('  /compact maintenant')).toEqual({ refuse: 'slash' });
-    expect(mosaicReplyText('regarde src/app.ts')).toEqual({ text: 'regarde src/app.ts' });
+  const cmds = [{ name: '/ship', dialog: '' }, { name: '/compact', dialog: '' }, { name: '/model', dialog: 'bare' }, { name: '/config', dialog: 'always' }];
+  test('commande « / » : part d’ici, y compris complétée sur plusieurs lignes (proposition modifiée)', () => {
+    expect(mosaicReplyText('/ship\n\nEt lance aussi la purge', cmds)).toEqual({ text: '/ship\n\nEt lance aussi la purge' });
+    expect(mosaicReplyText('  /compact maintenant', cmds)).toEqual({ text: '/compact maintenant' });
+    expect(mosaicReplyText('regarde src/app.ts', cmds)).toEqual({ text: 'regarde src/app.ts' });
+  });
+  test('commande qui ouvre un menu dans le terminal : refusée ici (elle se pilote au détail)', () => {
+    expect(mosaicReplyText('/config', cmds)).toEqual({ refuse: 'menu', name: '/config' });
+    expect(mosaicReplyText('/model', cmds)).toEqual({ refuse: 'menu', name: '/model' });
+    expect(mosaicReplyText('/model sonnet', cmds)).toEqual({ text: '/model sonnet' });
+  });
+  test('commande absente d’une liste lue : elle part (le serveur la refuse, la page propose de forcer)', () => {
+    expect(mosaicReplyText('/inconnue', cmds)).toEqual({ text: '/inconnue' });
+  });
+  test('liste des commandes vide (illisible) : une commande est refusée ici, un texte ordinaire part', () => {
+    expect(mosaicReplyText('/config', undefined)).toEqual({ refuse: 'nolist' });
+    expect(mosaicReplyText('/ship', [])).toEqual({ refuse: 'nolist' });
+    expect(mosaicReplyText('regarde src/app.ts', [])).toEqual({ text: 'regarde src/app.ts' });
   });
 });
 
