@@ -48,13 +48,43 @@ describe('vue du lanceur : cache et ordre', () => {
     launcher.invalidate();
     const w = ((await launcher.view(24)).waiting as { stage: unknown; since: unknown; dropped?: unknown }[])[0];
     expect(w).toMatchObject({ stage: 'delivering', since: Date.UTC(2026, 0, 1, 11), dropped: 'merge' });
-    // La livraison reprise, la relecture reste déposée (date du fichier, faute de champ `at`).
-    rmSync(order); launcher.invalidate();
+    // La livraison reprise et refusée (le lanceur republie l'étape, avec son refus) : la relecture reste déposée
+    // (date du fichier, faute de champ `at`).
+    const refused = (kind: string): void => writeFileSync(join(root, 'stages.json'),
+      JSON.stringify({ sent: { '111111': JSON.stringify({ stage: 'pr-awaiting-approval', waitingOn: 'actor', prNumber: 42, since: '2026-01-01T10:00:00Z', deliverRefusedKind: kind }) } }), 'utf8');
+    rmSync(order); refused('technical'); launcher.invalidate();
     expect(((await launcher.view(24)).waiting as { stage: unknown; dropped?: unknown }[])[0]).toMatchObject({ stage: 'pr-review', dropped: 'review' });
     rmSync(join(root, 'go', 'review-111111.json'));
-    // La passe du lanceur reprend les fichiers (refusés ici : l'étape n'a pas bougé) — c'est de nouveau la sienne.
-    launcher.invalidate();
+    // La passe du lanceur reprend le fichier et republie l'étape — c'est de nouveau la sienne.
+    refused('conflict'); launcher.invalidate();
     expect(await seen()).toBe('pr-awaiting-approval');
+    rmSync(join(root, 'go'), { recursive: true });
+  });
+  test('ordre repris avant que l’étape soit publiée : la demande ne retombe pas sur « PR à valider »', async () => {
+    type W = { stage: unknown; dropped?: unknown; taken?: unknown };
+    const first = async (): Promise<W | undefined> => { launcher.invalidate(); return ((await launcher.view(24)).waiting as W[])[0]; };
+    stage('pr-awaiting-approval');
+    const order = join(root, 'go', 'merge-111111.json');
+    mkdirSync(join(root, 'go'), { recursive: true });
+    writeFileSync(order, JSON.stringify({ id: 111111, action: 'merge', at: '2026-01-01T11:00:00Z' }), 'utf8');
+    expect(await first()).toMatchObject({ stage: 'delivering', dropped: 'merge' });
+    // Le lanceur prend l'ordre : fichier effacé, étape publiée plus tard dans sa passe.
+    rmSync(order);
+    expect(await first()).toMatchObject({ stage: 'delivering', dropped: 'merge', taken: true });
+    stage('delivering');
+    const w = await first();
+    expect(w).toMatchObject({ stage: 'delivering' });
+    expect(w!.dropped).toBeUndefined();
+    // Ordre passé d'ici et repris dans la seconde : aucune vue n'a vu son fichier.
+    stage('pr-awaiting-approval'); await first();
+    launcher.noteOrder('111111', 'merge');
+    expect(await first()).toMatchObject({ stage: 'delivering', dropped: 'merge', taken: true });
+    // Refusé à la reprise : l'étape republiée (ici son refus) refait foi.
+    writeFileSync(join(root, 'stages.json'), JSON.stringify({ sent: { '111111': JSON.stringify({ stage: 'pr-awaiting-approval', waitingOn: 'actor', prNumber: 42, since: '2026-01-01T10:00:00Z', deliverRefusedKind: 'technical' }) } }), 'utf8');
+    expect(await first()).toMatchObject({ stage: 'pr-awaiting-approval' });
+    // Un ordre que la vue ne lit pas (go, abandon) n'est pas retenu.
+    stage('pr-awaiting-approval'); launcher.noteOrder('111111', 'go'); launcher.noteOrder('111111', 'abandon');
+    expect(await first()).toMatchObject({ stage: 'pr-awaiting-approval' });
     rmSync(join(root, 'go'), { recursive: true });
   });
   test('une entrée par fenêtre : deux fenêtres demandées en alternance ne se chassent pas', async () => {

@@ -10,7 +10,7 @@ import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, read
 import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
-import { DROPPED_ACTIONS, publishesWait, requestView, withDroppedOrders, type DroppedAction, type DroppedOrder } from './launcher-view.ts';
+import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
 
 type Obj = Record<string, unknown>;
@@ -152,6 +152,9 @@ export function orderArgs(j: unknown): string[] | null {
   return a;
 }
 
+/** L'étape publiée d'une demande, telle que le lanceur l'écrit (texte JSON) ; vide : aucune. */
+const stageRaw = (stages: Obj | null, hd: string): string => (stages && stages[hd] !== undefined && stages[hd] !== null ? String(stages[hd]) : '');
+
 /** Invoke-LauncherOrder : { ok, message } ou { error } (1re ligne de la commande, qui dit le refus). */
 export function runLauncherOrder(j: unknown, env: NodeJS.ProcessEnv = process.env, mod: { cli: string; python: string } | null = null): Promise<Obj> {
   const args = orderArgs(j);
@@ -289,6 +292,8 @@ export class Launcher {
   #runFiles = new Map<string, { mtime: number; trSize: number; at: number; hasTr: boolean; files: { name: string; size: number }[]; use: ReturnType<typeof runUsage> }>();
   /** Compte les `invalidate()` : une vue commencée avant ne doit pas remplir le cache après. */
   #gen = 0;
+  /** Ordres vus déposés ou passés d'ici, gardés le temps que le lanceur publie l'étape qui en découle (heldOrders). */
+  #held = new Map<string, HeldOrder>();
   #titles = new Map<string, string>();
   /** Titre des sessions qui sont la conversation d'un run, par identifiant de session : la conversation d'un
    *  `claude -p` n'a ni titre généré ni titre posé, et rouverte dans un onglet elle ne montrait que le nom que
@@ -323,6 +328,14 @@ export class Launcher {
    *  l'ordre : elle répond, mais ne remplit plus le cache — sinon la page gardait « PR à valider » et « Livrer la PR »
    *  jusqu'à 15 s après une livraison demandée. */
   invalidate(): void { this.#gen++; this.#cache.clear(); }
+  /** Un ordre vient d'être passé d'ici (la commande a répondu) : le lanceur peut reprendre son fichier dans la seconde,
+   *  avant toute vue — on le retient donc sans l'avoir vu, avec l'étape publiée à cet instant. */
+  noteOrder(hd: string, order: string): void {
+    const action = order.toLowerCase() as DroppedAction;
+    if (!/^[1-9]\d{0,8}$/.test(hd) || !DROPPED_ACTIONS.includes(action)) return;
+    const stages = ((readJson(join(this.root, 'stages.json')) as Obj | undefined)?.sent ?? null) as Obj | null;
+    this.#held.set(`${hd}|${action}`, { order: { hd, action, at: nowMs() }, raw: stageRaw(stages, hd), goneAt: 0 });
+  }
   get alertFile(): string { return this.d.sf(`sessions-dashboard-launch-alerts${this.d.cfg.suffix}.json`); }
 
   /** Get-LaunchTitle : titre de la PR (pr.md / pr-body.md), à défaut 1re phrase de result.md. */
@@ -465,7 +478,7 @@ export class Launcher {
       }
     }
     waiting.sort((a, b) => (b.since as number) - (a.since as number));
-    const shown = withDroppedOrders(waiting, this.#droppedOrders());
+    const shown = withDroppedOrders(waiting, heldOrders(this.#held, this.#droppedOrders(), (hd) => stageRaw(stages, hd), now));
     // La VUE de chaque run (launcher-view.ts) : l'étape qui fait foi, l'état du run, les gestes, le « à toi », la
     // couleur de la ligne et le bandeau de livraison — la page les affiche sans les recalculer. L'attente est celle
     // de la DEMANDE, quel que soit le run affiché ; `latest` : son dernier run (les runs sont triés du plus récent au
