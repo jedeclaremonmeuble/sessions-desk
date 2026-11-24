@@ -1539,7 +1539,9 @@ function mosaicDialogBox(it, entry) {
 }
 // ── Répondre DEPUIS LA TUILE : « Répondre » déplie une zone de texte (Entrée envoie, Maj+Entrée va à la ligne, Échap
 // referme), et la proposition de prompt se lance d'un clic. Même route que le détail (/api/send) : ses gardes sont
-// celles du serveur. Une commande « / » ne part pas d'ici : son menu et ses avertissements sont dans le détail.
+// celles du serveur. Une commande « / » part d'ici aussi (une proposition « /ship » complétée après « Modifier », par
+// exemple), avec les gardes du détail : confirmation de ce qui ne se rattrape pas, « Envoyer quand même » pour une
+// commande inconnue. Seule celle qui ouvre un menu dans le terminal reste au détail, où il se pilote au pavé de touches.
 // Le BROUILLON est celui du détail (même clé de stockage) et SUIT ENTRE FENÊTRES par le canal : tapé dans la mosaïque,
 // il est dans le détail ouvert sur l'autre écran, et l'inverse ; une fenêtre qui s'ouvre reçoit ceux des autres.
 // mosaicCanReply et mosaicReplyText sont PURES (testées par server/test/mosaic-page.test.ts).
@@ -1548,11 +1550,18 @@ function mosaicDialogBox(it, entry) {
 function mosaicCanReply(it, write) {
   return !!write && !!it && (it.kind === 'open' || it.kind === 'peer') && !it.headless && (it.status === 'idle' || it.status === 'shell');
 }
-// Texte de la zone → ce qui part : { text } ; ou { refuse: 'empty' | 'slash' }.
-function mosaicReplyText(value) {
+// Texte de la zone → ce qui part : { text } ; ou { refuse: 'empty' } ; ou { refuse: 'menu', name } pour une commande
+// qui ouvre un menu dans le terminal (toujours, ou nue sans argument) ; ou { refuse: 'nolist' } pour une commande
+// quand la liste de la session est vide (illisible : on ne saurait pas si elle ouvre un menu, que la tuile ne pilote
+// pas). `commands` : celles de la session (/api/commands). Une commande absente d'une liste lue part : le serveur la
+// refuse (unknownCommand) et la page propose de forcer.
+function mosaicReplyText(value, commands) {
   const text = String(value || '').trim();
   if (!text) return { refuse: 'empty' };
-  if (text.startsWith('/')) return { refuse: 'slash' };
+  const m = /^(\/[A-Za-z][\w.:-]*)(?=\s|$)/.exec(text);
+  if (m && !(commands && commands.length)) return { refuse: 'nolist' };
+  const c = m && commands.find(x => x && x.name === m[1].toLowerCase());
+  if (c && (c.dialog === 'always' || (c.dialog === 'bare' && !/\S/.test(text.slice(m[1].length))))) return { refuse: 'menu', name: c.name };
   return { text };
 }
 const mosaicReplying = new Set();   // clés des sessions dont la zone de réponse est dépliée
@@ -1565,19 +1574,32 @@ function draftHeard(key, text) {
   draftSave(sessionStorage, key, text);
   for (const t of [$('sendtext'), mosaicMode ? mosaicArea(key) : null]) if (t && t.dataset.key === key && t !== document.activeElement && t.value !== text) { t.value = text; growArea(t); }
 }
+// Occupé DÈS l'entrée : la liste des commandes et les confirmations s'attendent, et un second Entrée (ou un clic sur
+// « Envoyer ») pendant ce temps enverrait le texte deux fois.
 async function mosaicReply(it) {
   const ta = mosaicArea(it.key); if (!ta || mosaicReplyBusy) return;
-  const r = mosaicReplyText(ta.value);
-  if (r.refuse === 'empty') return;
-  if (r.refuse === 'slash') { mosaicNote(T('Une commande « / » se lance depuis le détail de la session (son menu et ses avertissements y sont).', 'A "/" command is launched from the detail of the session (its menu and its warnings are there).')); return; }
-  if (link.down) { mosaicNote(T('Serveur injoignable — le message reste dans la zone.', 'Server unreachable — the message stays in the box.')); return; }
   mosaicReplyBusy = true; ta.disabled = true;
+  let sent = false, done = false;
   try {
-    const a = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: r.text }) })).json();
-    if (a.error) { mosaicNote(T('Non envoyé : ', 'Not sent: ') + a.error); ta.disabled = false; }
-    else { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); mosaicNote(T('Envoyé à « ', 'Sent to "') + label(it) + T(' ».', '".')); }
-  } catch { mosaicNote(T('Échec de la demande.', 'Request failed.')); ta.disabled = false; }
-  mosaicReplyBusy = false; if (mosaicMode && data) renderMosaic(); tick();
+    const slash = /^\s*\//.test(ta.value), ck = cmdKey(it);
+    if (slash) await loadCommands(ck);
+    const r = mosaicReplyText(ta.value, knownCommands(ck));
+    if (r.refuse === 'empty') return;
+    if (r.refuse === 'menu') { mosaicNote(T(r.name + ' ouvre un menu dans le terminal : lance-la depuis le détail de la session, où il se pilote au pavé de touches.', r.name + ' opens a menu in the terminal: launch it from the detail of the session, where you drive it with the key pad.')); return; }
+    if (r.refuse === 'nolist') { mosaicNote(T('Liste des commandes de cette session illisible : lance la commande depuis le détail de la session.', 'This session’s command list could not be read: launch the command from the detail of the session.')); return; }
+    if (link.down) { mosaicNote(T('Serveur injoignable — le message reste dans la zone.', 'Server unreachable — the message stays in the box.')); return; }
+    if (slash && !await slashConfirm(r.text, ck, '« ' + label(it) + ' »')) return;
+    done = true;
+    const post = force => fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text: r.text, force: true } : { text: r.text }) }).then(x => x.json());
+    let a = await post(false);
+    if (a.unknownCommand && await unknownAsk(a.unknownCommand)) a = await post(true);
+    if (a.error) mosaicNote(T('Non envoyé : ', 'Not sent: ') + a.error);
+    else { sent = true; draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); mosaicNote(T('Envoyé à « ', 'Sent to "') + label(it) + T(' ».', '".')); }
+  } catch { mosaicNote(T('Échec de la demande.', 'Request failed.')); }
+  finally {
+    mosaicReplyBusy = false; if (!sent) ta.disabled = false;
+    if (done) { if (mosaicMode && data) renderMosaic(); tick(); } else if (document.contains(ta)) ta.focus();
+  }
 }
 function mosaicReplyBox(it) {
   const box = el('div', 'mreply'), ta = promptArea('', 2), row = el('div', 'row');
@@ -4352,10 +4374,13 @@ function slashAttach(inp, ctx) {
     else if (e.key === 'Enter' && !e.shiftKey && pick && (!open.st.cmd || pick.name !== open.st.cmd.name)) { stop(); slashComplete(inp, pick); }
   });
 }
-// Avant d'envoyer une commande : confirmation de ce qui ne se rattrape pas ou change un réglage durable.
+// Avant d'envoyer une commande : confirmation de ce qui ne se rattrape pas ou change un réglage durable. Un texte sur
+// plusieurs lignes (« /clear » puis une explication) est jugé sur sa première ligne, les suivantes comptant comme
+// arguments : slashState, fait pour le menu, ne voit pas de commande dans un texte qui contient un retour à la ligne.
 async function slashConfirm(text, pid, who) {
-  const st = slashState(text, knownCommands(pid)); if (!st || !st.cmd) return true;
-  const why = st.cmd.risky ? T('Elle ne se rattrape pas.', 'It cannot be undone.') : st.cmd.persist && st.args ? T('Elle change aussi le réglage par défaut des prochaines sessions.', 'It also changes the default for future sessions.') : '';
+  const v = String(text || '').replace(/^\s+/, ''), nl = v.search(/[\r\n]/), more = nl >= 0 && /\S/.test(v.slice(nl));
+  const st = slashState(nl >= 0 ? v.slice(0, nl) : v, knownCommands(pid)); if (!st || !st.cmd) return true;
+  const why = st.cmd.risky ? T('Elle ne se rattrape pas.', 'It cannot be undone.') : st.cmd.persist && (st.args || more) ?T('Elle change aussi le réglage par défaut des prochaines sessions.', 'It also changes the default for future sessions.') : '';
   return !why || ask(T('Envoyer « ' + text.trim() + ' » à ' + who + ' ?\n\n' + (st.cmd.desc ? st.cmd.desc + '. ' : '') + why, 'Send "' + text.trim() + '" to ' + who + '?\n\n' + (st.cmd.desc ? st.cmd.desc + '. ' : '') + why), T('Envoyer', 'Send'));
 }
 const unknownAsk = name => ask(T('« ' + name + ' » n’est pas dans la liste des commandes de cette session (faute de frappe ?).\n\nDans le terminal, Entrée lancerait la commande la plus proche. L’envoyer quand même ?', '"' + name + '" is not in this session’s command list (typo?).\n\nIn the terminal, Enter would run the closest command. Send it anyway?'), T('Envoyer quand même', 'Send anyway'));
