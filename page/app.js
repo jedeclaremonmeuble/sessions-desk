@@ -1483,6 +1483,45 @@ async function mosaicReadFull(t) {
   st.busy = false; st.err = st.text == null;
   if (mosaicFull.get(t.key) === st && mosaicMode) renderMosaic();
 }
+// ── Tuile d'une demande du lanceur : de quoi décider sans l'ouvrir. L'état de livraison et les cartes sont déjà dans
+// l'état reçu ; le ticket (/api/launcher/hd, gardé 5 min) et la note du run (/api/launcher/file, lue une fois : un run
+// fini ne la réécrit pas) se lisent UN À LA FOIS, à l'ouverture de la mosaïque — jamais six lectures de front. En
+// lecture seule : les ordres au lanceur restent dans le détail, avec leurs confirmations.
+// mosaicNoteOf et mosaicCardRows sont PURES (testées par server/test/mosaic-page.test.ts).
+// La note à montrer : celle du run que reprend la tuile, sinon celle du run fini le plus récent qui en a une (un run
+// `go` ou `reveil` n'en écrit pas : le diagnostic d'avant, si). → { dir, name, phase } ou null.
+function mosaicNoteOf(it) {
+  const list = it && it.runs && it.runs.length ? it.runs : it && it.run ? [it] : [];
+  for (const i of list) {
+    const r = i && i.run; if (!r || r.running) continue;
+    const name = runNote(r.phase, r.files);
+    if (name) return { dir: r.dir, name, phase: r.phase };
+  }
+  return null;
+}
+// Une carte (cardForm) → ses questions en clair : le texte posé (à défaut son intitulé) et les libellés des options,
+// la recommandée d'abord, marquée.
+function mosaicCardRows(form) {
+  return ((form && form.questions) || []).map(q => ({ text: q.question || q.header, options: (q.options || []).map(o => (o.recommended ? '★ ' : '') + o.label) }));
+}
+const mosaicNotes = new Map();   // 'dossier/nom' de la note → { text, busy, err }
+async function mosaicReadNote(n) {
+  const key = n.dir + '/' + n.name, st = { text: null, busy: true, err: false }; mosaicNotes.set(key, st);
+  try { const res = await fetch('/api/launcher/file?path=' + encodeURIComponent(n.dir + '\\' + n.name), { cache:'no-store' }); if (res.ok) st.text = await res.text(); } catch {}
+  st.busy = false; st.err = st.text == null;
+  if (mosaicMode && data) renderMosaic();
+}
+// Ce qu'il manque aux tuiles du lanceur : une lecture de ticket et une lecture de note au plus à la fois ; chaque
+// réponse redessine la mosaïque, qui demande la suivante.
+function mosaicRunReads(tiles) {
+  const runs = tiles.filter(t => t.kind === 'run');
+  for (const t of runs) if (!Object.values(hdInfo).some(c => c.loading)) hdWant(t.it.run.hd);
+  const notes = runs.map(t => mosaicNoteOf(t.it)).filter(Boolean), keys = new Set(notes.map(n => n.dir + '/' + n.name));
+  for (const k of [...mosaicNotes.keys()]) if (!keys.has(k) && !mosaicNotes.get(k).busy) mosaicNotes.delete(k);
+  if ([...mosaicNotes.values()].some(s => s.busy)) return;
+  const next = notes.find(n => !mosaicNotes.has(n.dir + '/' + n.name));
+  if (next) void mosaicReadNote(next);
+}
 function mosaicTile(t) {
   const node = el('div', 'mtile ' + t.state + ' k-' + t.kind), head = el('div', 'mth'), title = el('div', 'mtt'), sub = el('div', 'mts'), bs = el('div', 'mtb');
   title.append(el('span', 'dot'), ' ');
@@ -1502,9 +1541,31 @@ function mosaicTile(t) {
     const it = t.it;
     title.append('🤖 ' + label(it));
     sub.append(el('span', 'todo ' + it.todo.kind, t.pill), ' ', el('span', 'mwhen'));
-    const body = el('div', 'mbody plain');
-    for (const c of it.cards || []) body.append(el('div', 'mcard', cardForm(c).title));
-    body.append(el('div', null, runSub(it)));
+    const body = el('div', 'mbody mrun'), r = it.run, vw = viewOf(it), wait = requestWait(it);
+    // Où en est la demande, comme en tête du détail : conclusion du diagnostic, PR, livraison.
+    const withPr = it.pr ? it : (it.runs || []).find(x => x.pr);
+    const ds = abandonedOf(r.hd) ? null : deliveryState(vw.band, vw.stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, wait), vw.fixKinds);
+    if (ds) body.append(el('div', 'dstate ' + ds.look, ds.text));
+    if (wait && wait.detail) body.append(el('div', 'mline', T('Demande : ', 'Request: ') + wait.detail));
+    // Les cartes : la question posée et ses options, en lecture (la réponse se donne dans le détail).
+    for (const c of it.cards || []) {
+      const f = cardForm(c); body.append(el('div', 'mcard', f.title));
+      for (const q of mosaicCardRows(f)) {
+        body.append(el('div', 'mq', q.text));
+        if (q.options.length) { const ul = el('ul', 'mopts'); for (const o of q.options) ul.append(el('li', null, o)); body.append(ul); }
+      }
+    }
+    body.append(hdBox(r.hd, hdInfo[r.hd] && hdInfo[r.hd].value));
+    // La note du run (diagnostic, recette, production…) : c'est elle qui dit le geste à faire ou pourquoi il n'y en a pas.
+    const nt = mosaicNoteOf(it), ns = nt && mosaicNotes.get(nt.dir + '/' + nt.name);
+    if (nt) {
+      body.append(el('div', 'mnh', T('📝 Note · ', '📝 Note · ') + (RUN_FR[nt.phase] || nt.phase)));
+      if (ns && ns.text != null) body.append(noteFrame(ns.text, 20000));
+      else body.append(el('div', 'mline', ns && ns.err ? T('Note illisible — clic sur la tuile pour l’ouvrir dans le détail.', 'Note unreadable — click the tile to open it in the detail.') : T('Lecture de la note…', 'Reading the note…')));
+    }
+    const foot = el('div', 'mline', runSub(it)), a = prLink(withPr || it); if (a) foot.append(' · ', a);
+    body.append(foot);
+    if (r.detail && r.detail !== (wait && wait.detail)) body.append(el('div', 'mline', r.detail));
     node.append(head, body);
     const b = el('button', null, T('Écarter', 'Dismiss'));
     b.title = T('Retirer cette demande de la mosaïque, sans y toucher (ni ordre au lanceur, ni clôture) : elle revient au prochain changement — nouveau run, nouvelle étape, nouvelle carte', 'Remove this request from the mosaic without touching it (no order to the launcher, no closing): it comes back at the next change — new run, new stage, new card');
@@ -1817,11 +1878,18 @@ function mosaicBroken(t, err) {
   mosaicBad.set(b.key, { why: b.why, node });
   return when(node);
 }
+// Tout ce dont dépend le rendu d'une tuile du lanceur : la tuile (et le cadre de sa note) n'est refaite que s'il change.
+function mosaicRunSig(it) {
+  const r = it.run, vw = viewOf(it), wait = requestWait(it), nt = mosaicNoteOf(it), ns = nt && mosaicNotes.get(nt.dir + '/' + nt.name), h = hdInfo[r.hd];
+  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, (vw.fixKinds || []).join(','), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
+    !!abandonedOf(r.hd), JSON.stringify((h && h.value) || null), nt ? nt.dir + '/' + nt.name + (ns ? (ns.err ? '!' : ns.text != null ? ns.text.length : '…') : '') : ''].join('|');
+}
 function renderMosaic(force) {
   const main = $('main');
   void mosaicChats(); void mosaicScreens();
   const chats = chatsOff() ? [] : chatsData && chatsData.rows;
   const tiles = mosaicTiles(mosaicUnseen(allItems(), runSeenRead()), chats, data.now), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
+  mosaicRunReads(tiles);
   if (force || detailKey !== '__mosaic__') {
     detailKey = '__mosaic__'; mosaicNodes.clear(); main.replaceChildren();
     const h = el('div', 'dtitle', T('Mosaïque — ce qui t’attend', 'Mosaic — what is waiting for you'));
@@ -1842,7 +1910,7 @@ function renderMosaic(force) {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
     const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
-    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? dl.dlg.sig : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? runSub(t.it) + (t.it.cards || []).length : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
+    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? dl.dlg.sig : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
     c.node.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since));
@@ -2938,12 +3006,19 @@ async function loadRunAux(r) {
   if (old && res) old.replaceWith(resultCard(res)); else renderDetail(true);
 }
 // Note HTML du lanceur rendue (le serveur la sert en text/plain, exprès) : iframe SANS scripts — allow-same-origin
-// seulement pour lire sa hauteur ; les liens s'ouvrent dans un nouvel onglet.
-function noteFrame(html) {
+// seulement pour lire sa hauteur ; les liens s'ouvrent dans un nouvel onglet. max : hauteur plafond (1 200 px dans le
+// détail ; une tuile de la mosaïque défile déjà : la note y prend toute sa hauteur, sans second ascenseur).
+function noteFrame(html, max) {
   const f = el('iframe', 'lnote');
   f.setAttribute('sandbox', 'allow-same-origin allow-popups allow-popups-to-escape-sandbox'); f.setAttribute('referrerpolicy', 'no-referrer');
   f.srcdoc = '<base target="_blank"><style>body{font:14px/1.5 system-ui,sans-serif;margin:12px 16px;color:#1f1e1c}</style>' + html;
   f.onload = () => { try { f.style.height = Math.min(1200, f.contentDocument.documentElement.scrollHeight + 8) + 'px'; } catch {} };
+  // Dans une tuile : la hauteur suit la LARGEUR (colonnes qui se resserrent, fenêtre redimensionnée), mesurée sur le corps
+  // de la note — la hauteur du document, elle, ne redescend jamais sous celle du cadre.
+  if (max) f.onload = () => {
+    const fit = () => { try { f.style.height = Math.min(max, Math.ceil(f.contentDocument.body.getBoundingClientRect().bottom + f.contentWindow.scrollY) + 20) + 'px'; } catch {} };
+    fit(); if (window.ResizeObserver) new ResizeObserver(fit).observe(f);
+  };
   return f;
 }
 let runFile = null, runFileText = null;      // fichier du run affiché dans le détail : 'dir/nom'
@@ -3115,15 +3190,18 @@ function hdParts(h) {
   ].filter(Boolean);
 }
 const hdInfo = {};                              // hd → { at, value } | { at, loading }
-function hdBlock(hd) {
-  const box = el('div', 'hdreq');
+function hdWant(hd) {
   const c = hdInfo[hd];
   if (!c || (!c.loading && Date.now() - c.at > (c.value.error ? 60000 : 300000))) {
     hdInfo[hd] = { at: Date.now(), loading: true, value: c && c.value };
     fetch('/api/launcher/hd?hd=' + encodeURIComponent(hd), { cache:'no-store' }).then(x => x.json()).catch(() => ({ error: T('serveur injoignable', 'server unreachable') }))
       .then(v => { hdInfo[hd] = { at: Date.now(), value: v }; renderDetail(); });
   }
-  const h = hdInfo[hd].value;
+  return hdInfo[hd].value;
+}
+const hdBlock = hd => hdBox(hd, hdWant(hd));
+function hdBox(hd, h) {
+  const box = el('div', 'hdreq');
   if (!h) { box.append(el('span', 'mute', T('📨 Demande HD-' + hd + ' : lecture…', '📨 Request HD-' + hd + ': loading…'))); return box; }
   if (h.error) { box.append(el('span', 'mute', T('📨 Demande HD-' + hd + ' : ', '📨 Request HD-' + hd + ': ') + h.error)); return box; }
   const line = el('div', 'hdl'); line.append(el('b', null, T('📨 Demande', '📨 Request')), ' · ' + hdParts(h).join(' · '));

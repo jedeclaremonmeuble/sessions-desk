@@ -319,6 +319,9 @@ body.mosaic #mtitle { font-weight:600; }
 .mbody { max-height:38vh; overflow:auto; overflow-wrap:anywhere; font-size:13px; border-top:1px solid var(--line); padding-top:6px; }
 .mtile.full .mbody { overscroll-behavior:contain; } .mmore { align-self:flex-start; padding:1px 8px; font-size:12px; color:var(--mute); }
 .mbody.plain { white-space:pre-wrap; } .mbody > :first-child { margin-top:0; } .mbody > :last-child { margin-bottom:0; }
+.mbody.mrun { max-height:55vh; } .mbody.mrun > * + * { margin-top:6px; } .mline, .mnh { color:var(--mute); font-size:12px; } .mnh { font-weight:600; }
+.mtile .dstate { margin-bottom:0; padding:4px 8px; font-size:13px; } .mtile .hdreq { margin-bottom:0; padding:6px 8px; } .mtile .hdreq .hdd { -webkit-line-clamp:5; }
+.mopts { margin-bottom:0; padding-left:18px; color:var(--mute); font-size:12px; } .mtile iframe.lnote { margin-bottom:0; }
 .mcard { font-weight:600; margin-bottom:2px; } .mnote { font-size:12px; color:var(--waiting); font-weight:600; }
 .mtile.open { outline:2px solid var(--shell); outline-offset:1px; } .mnotice { min-height:16px; font-size:12px; color:var(--shell); }
 .mpop { font-size:12px; font-weight:400; vertical-align:middle; }
