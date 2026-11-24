@@ -579,11 +579,15 @@ describe('mdBlocks', () => {
 const hdExchangeRows = load(grabConst('HD_TYPE_FR') + grab('hdExchangeRows'), ['hdExchangeRows']).hdExchangeRows!;
 
 describe('hdExchangeRows', () => {
+  test('le plus récent en haut : la liste reçue (du plus ancien au plus récent) est retournée', () => {
+    expect(hdExchangeRows([{ author: 'a', text: 'premier' }, { author: 'a', text: 'deuxième' }, { author: 'a', text: 'dernier' }]).map((r: any) => r.text))
+      .toEqual(['dernier', 'deuxième', 'premier']);
+  });
   test('une ligne par échange : date, auteur, nature, pièces jointes ; le demandeur est marqué', () => {
     const rows = hdExchangeRows([
-      { id: 1, type: 'PublicResponse', date: '2026-11-20T09:05:00', author: 'Alex Martin', requester: true, teams: false, files: 0, text: 'Bonjour' },
-      { id: 2, type: 'InternalNote', date: '2026-11-20T10:15:00+01:00', author: 'sam', requester: false, teams: false, files: 2, text: 'Vu' },
       { id: 3, type: 'InternalNote', date: null, author: null, requester: false, teams: true, files: 1, text: '' },
+      { id: 2, type: 'InternalNote', date: '2026-11-20T10:15:00+01:00', author: 'sam', requester: false, teams: false, files: 2, text: 'Vu' },
+      { id: 1, type: 'PublicResponse', date: '2026-11-20T09:05:00', author: 'Alex Martin', requester: true, teams: false, files: 0, text: 'Bonjour' },
     ]);
     expect(rows[0].head).toMatch(/^20\/11 \d\d:05 · Alex Martin \(demandeur\) · réponse$/);
     expect(rows[0]).toMatchObject({ text: 'Bonjour', mine: true });
@@ -593,6 +597,39 @@ describe('hdExchangeRows', () => {
   test('nature inconnue gardée telle quelle ; rien ⇒ aucune ligne', () => {
     expect(hdExchangeRows([{ type: 'Call', author: 'a', text: 't' }])[0].head).toBe('a · Call');
     expect(hdExchangeRows(null)).toEqual([]);
+  });
+});
+
+// ───── Ce qui a été développé pour la demande ─────
+const devRecapOf = load(grab('devRecapOf'), ['devRecapOf']).devRecapOf!;
+const devDescText = load(grab('devDescText'), ['devDescText']).devDescText!;
+
+describe('devRecapOf', () => {
+  const f = (...names: string[]) => names.map((name) => ({ name, size: 1 }));
+  test('le dernier run terminé qui a écrit une description, avec son compte rendu', () => {
+    const runs = [
+      { dir: 'HD-111111\\d1-dev', at: 10, phase: 'dev', files: f('pr.md', 'result.md') },
+      { dir: 'HD-111111\\d2-relecture', at: 20, phase: 'relecture', files: f('pr-body.md', 'result.md') },
+      { dir: 'HD-111111\\d3-reprise', at: 30, phase: 'reprise', files: f('pr.md', 'result.md') },
+      { dir: 'HD-111111\\d4-relecture', at: 40, phase: 'relecture', files: f('pr-body.md') },
+      { dir: 'HD-111111\\d5-reprise', at: 50, phase: 'reprise', running: true, files: f('pr.md') },
+    ];
+    expect(devRecapOf(runs)).toEqual({ dir: 'HD-111111\\d3-reprise', phase: 'reprise', at: 30, desc: 'pr.md', recap: 'result.md' });
+  });
+  test('description sans compte rendu ; à défaut la copie reçue par une relecture ; sinon rien', () => {
+    expect(devRecapOf([{ dir: 'a', at: 1, phase: 'dev', files: f('pr.md') }])).toMatchObject({ desc: 'pr.md', recap: null });
+    expect(devRecapOf([{ dir: 'a', at: 1, phase: 'relecture', files: f('pr-body.md', 'result.md') }, { dir: 'b', at: 2, phase: 'merge', files: f('steps.json') }]))
+      .toEqual({ dir: 'a', phase: 'relecture', at: 1, desc: 'pr-body.md', recap: null });
+    expect(devRecapOf([{ dir: 'a', at: 1, phase: 'diagnostic', files: f('result.md', 'note.html') }])).toBeNull();
+    expect(devRecapOf(null)).toBeNull();
+  });
+});
+describe('devDescText', () => {
+  test('la première ligne de pr.md devient un titre ; un texte déjà titré ou un autre fichier restent tels quels', () => {
+    expect(devDescText('pr.md', 'fix: le titre\n\n## Le besoin')).toBe('# fix: le titre\n\n## Le besoin');
+    expect(devDescText('pr.md', '\n# déjà un titre')).toBe('# déjà un titre');
+    expect(devDescText('pr-body.md', 'texte')).toBe('texte');
+    expect(devDescText('pr.md', null)).toBe('');
   });
 });
 
