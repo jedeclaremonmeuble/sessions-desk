@@ -87,21 +87,30 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    elsewhere — once its indicators have been read; the refusals of `files.ts` (secrets, `.git`, network shares,
    20 MB) still apply. A relative name is still looked for in the session's folders only.
 9. **MCP servers** (`mcp.ts`) — replayed from the whole transcript, incrementally, during the same read as the
-   scheduled tasks (`McpScan` taps `ScheduleScan`: one read per transcript): the attachments `deferred_tools_delta`
-   (tools `mcp__<server>__<tool>` added and removed, plus the current lists of servers pending, needing sign-in and
-   failed) and `mcp_instructions_delta`; after a `compact_boundary` the next delta replaces the tool list, and keeps the
-   server lists (that re-announcement never carries them). A server's key is its name as in its tool names (for a
-   claude.ai connector, repeated `_` collapsed and trimmed, as Claude Code does). A server whose tools were all removed is *lost*. Only a server connected earlier in the session that no
-   longer is (lost, failed, needing sign-in again) is flagged (`alert`, and `mcpDown` in the state for the board): a
-   plugin that fails at every start would otherwise flag every session. Not flagged either: a server disabled in the
-   config (`/mcp disable`), and one removed on purpose — tools in `removedByBlock`, a `retractedTools` cause
-   `not_configured`, or no longer declared anywhere once `.claude.json` was actually parsed (status *removed*; the
-   `.mcp.json` of the folder and its parents and `managed-mcp.json` count as declared). Groups come from `.claude.json`
-   (user, local; parsed once for this and the trusted folders, `ClaudeJson` in `trust.ts`) and the `.mcp.json` files
-   (project), names only; the board and the detail use the same folder, the one the watch loop gave; error messages lose URL
-   credentials and query strings. The detail gets the grouped list through `/api/indicators` (`mcp`), only for a
-   session the watch loop already folded (an open one): the route never reads a transcript for it. Claude Code
-   writes these lines only at the start of a turn: the state is the one of the last turn.
+   scheduled tasks (`McpScan` taps `ScheduleScan`: one read per transcript; a transcript the loop stops reading for
+   10 minutes is forgotten by both). Lines read: `deferred_tools_delta` (tools `mcp__<server>__<tool>` added and
+   removed, plus the current lists of servers pending, needing sign-in and failed), `mcp_instructions_delta`,
+   `credential_org` (the signed-in organization, at start and at each account switch) and `compact_boundary`, after
+   which the next delta replaces the tool list and keeps the server lists (that re-announcement never carries them).
+   A server's key is its name as in its tool names (for a claude.ai connector, repeated `_` collapsed and trimmed, as
+   Claude Code does); a key containing `__` is matched against the server names already seen.
+   A server whose tools were all removed is *lost*. Only a server connected earlier in the session that no longer is
+   (lost, failed, needing sign-in again) is flagged (`alert`, and `mcpDown` in the state for the board): a plugin that
+   fails at every start would otherwise flag every session. Not flagged either: a server disabled in the config
+   (`/mcp disable`), and one removed on purpose (status *removed*, with `why`): tools in `removedByBlock`
+   (`blocked`), a `retractedTools` cause `not_configured`, or declared nowhere any more once `.claude.json` was
+   actually parsed (`config`; the `.mcp.json` of the folder and its parents and `managed-mcp.json` count as declared),
+   or lost under another organization than the one it connected under (`account`: an account switch takes the old
+   account's connectors and plugins away, often a few turns later).
+   Groups come from `.claude.json` (user, and local under `projects[<root>]`, where `<root>` is the repository root —
+   the main checkout's for a worktree — as Claude Code keys it, or the folder itself outside git; parsed once for
+   this and the trusted folders, `ClaudeJson` in `trust.ts`, at most every 30 s for MCP) and the `.mcp.json` files
+   (project), names only; the board and the detail use the same folder, the one the watch loop gave; error messages
+   lose URL credentials and query strings. The detail gets the grouped list through `/api/indicators` (`mcp`), only
+   for a session the watch loop already folded (an open one): the route never reads a transcript for it. It offers
+   `/mcp reconnect all` for a lost or failed server, and tells to run `/mcp` in the session for one needing sign-in
+   (a reconnect does not sign in). Claude Code writes these lines only at the start of a turn, and only when they
+   change: the state is the one of the last turn start where it changed.
 
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.

@@ -152,6 +152,9 @@ export class ScheduleScan {
   readonly tap: LineTap | null;
   constructor(tap: LineTap | null = null) { this.tap = tap; }
 
+  /** Oublie `path` (session fermée depuis longtemps) : relu depuis le début s'il revient. */
+  forget(path: string): void { this.#c.delete(path); }
+
   /** `size` : taille du fichier si l'appelant la connaît déjà — inchangée depuis la dernière lecture complète, le
    *  fichier n'est pas rouvert. Disque muet (slowfs.ts) : les lignes déjà connues, la suite au tour suivant. */
   lines(path: string, size?: number): string[] {
