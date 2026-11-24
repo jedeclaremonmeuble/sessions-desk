@@ -694,9 +694,11 @@ details.hdx > summary { cursor:pointer; font-weight:600; }
 .ctx .cbar i { display:block; height:100%; background:var(--busy); } .ctx.warn .cbar i { background:var(--ask); } .ctx.alert .cbar i { background:var(--waiting); }
 .handoff { display:flex; flex-direction:column; gap:4px; margin:8px 0 2px; }
 .handoff .hl { padding:6px 10px; border-radius:6px; border:1px solid var(--line); color:var(--mute); }
-.handoff .hl.alert { border-color:var(--waiting); color:var(--ink); display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
 .handoff .hl.run { border-color:var(--shell); color:var(--ink); } .handoff .hl.bad { border-color:var(--waiting); color:var(--waiting); }
-.handoff .hauto { color:var(--mute); white-space:nowrap; cursor:pointer; }
+.hinline { display:inline-flex; align-items:center; gap:6px; }
+.hinline .hbtn { padding:1px 7px; font-size:12px; line-height:1.4; }
+.hinline .hauto { color:var(--mute); font-size:12px; white-space:nowrap; cursor:pointer; display:inline-flex; align-items:center; gap:2px; }
+.hinline .hauto input { margin:0; }
 /* Boîte de confirmation de la page (ask() dans app.js), à la place de confirm() du navigateur. */
 .askdlg { width:min(520px, calc(92vw / var(--zoom, 1))); max-height:calc(86vh / var(--zoom, 1)); padding:18px 20px 16px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); box-shadow:0 12px 40px rgba(0,0,0,.25); }
 .askdlg[open] { display:flex; flex-direction:column; gap:10px; }
