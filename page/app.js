@@ -1453,8 +1453,9 @@ async function mosaicSeen(it) {
   try { await post(sx(it, '/api/ack?id=' + it.sessionId)); tick(); } catch { say(T('échec de la demande', 'request failed')); }
 }
 // ── Message EN ENTIER dans une tuile. L'état ne porte que la FIN de la dernière réponse (900 caractères, précédés de
-// « … ») et la tuile plafonne sa hauteur : « Tout le message » déplie la tuile et, si la réponse est coupée, la relit
-// dans la conversation (/api/transcript, déjà ouverte à distance et relayée entre postes). Rien n'est lu sans ce clic.
+// « … ») et la tuile plafonne sa hauteur : « Tout le message » affiche le message entier dans cette même hauteur, qui
+// défile depuis le début, et, si la réponse est coupée, la relit dans la conversation (/api/transcript, déjà ouverte à
+// distance et relayée entre postes). Rien n'est lu sans ce clic.
 // Une tuile dépliée le reste tant que la session est dans la mosaïque ; une nouvelle réponse est relue.
 // Une tuile Teams se déplie de même, sans lecture : la ligne de la conversation porte déjà le message (4 000 caractères).
 // mosaicCut et mosaicWhole sont PURES (testées par server/test/mosaic-page.test.ts).
@@ -1540,7 +1541,7 @@ function mosaicTile(t) {
     if (canWrite && it.done) { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; mosaicSeen(it); }; bs.append(b); }
     node.title = T('Clic : ouvrir la session', 'Click: open the session');
     requestAnimationFrame(() => {
-      body.scrollTop = body.scrollHeight;   // la FIN de la réponse : c'est là qu'est la question
+      body.scrollTop = fu ? 0 : body.scrollHeight;   // repliée : la FIN de la réponse, c'est là qu'est la question ; dépliée : le début, qu'on a demandé à lire
       more.hidden = !(fu || mosaicCut(t.text) || body.scrollHeight > body.clientHeight + 1);   // rien de caché : pas de bouton
     });
   }
