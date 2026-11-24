@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { orderArgs, runLauncherOrder } from '../src/launcher.ts';
+import { orderArgs, pendingGestures, runLauncherOrder } from '../src/launcher.ts';
 
 describe('orderArgs : la commande tapée pour chaque ordre', () => {
   test('go, avec ou sans consigne ; consigne derrière « -- », blancs ramenés à une espace', () => {
@@ -72,5 +72,36 @@ describe('runLauncherOrder : contre une fausse commande du lanceur', () => {
   test('demande invalide ou commande absente : rien n\'est lancé', async () => {
     expect(await runLauncherOrder({ hd: '1', order: 'merge' }, env)).toEqual({ error: 'demande invalide' });
     expect((await runLauncherOrder({ hd: '1', order: 'go' }, { ...env, SD_LAUNCHER_CLI: join(dir, 'absent.py') })).error).toMatch(/^commande du lanceur introuvable/);
+  });
+});
+
+describe('gestes laissés à l’opérateur par une note', () => {
+  test('gesture-done : l’id du geste, mot facultatif derrière « -- »', () => {
+    expect(orderArgs({ hd: '111111', order: 'gesture-done', value: 'g1' })).toEqual(['gesture-done', '111111', 'g1']);
+    expect(orderArgs({ hd: '111111', order: 'gesture-done', value: 'g12', text: ' fait  à 16 h ' })).toEqual(['gesture-done', '111111', 'g12', '--', 'fait à 16 h']);
+    for (const value of [undefined, '', 'G1', 'g', 'g123', '--dry-run', 'g1 x']) expect(orderArgs({ hd: '111111', order: 'gesture-done', value })).toBeNull();
+  });
+  test('pendingGestures : champs recopiés et bornés, demandes sans geste écartées, la plus récente d’abord', () => {
+    const requests = {
+      111111: { techGestures: { interaction: 77, postedAt: '2026-11-24T14:20:00Z', gestures: [
+        { id: 'g1', kind: 'config', summary: 'Ajouter une valeur au réglage', sideEffects: [], reachesClients: false, runDir: 'C:/x' },
+        { id: 'g2', kind: 'datafix', summary: 'x'.repeat(400), table: 'public.t', expectedRows: 19.7, sideEffects: ['un email part', 2], reachesClients: true },
+        { id: 'drop', kind: 'config', summary: 'id invalide' }, null] } },
+      222222: { techGestures: { interaction: 78, postedAt: '2026-11-24T15:00:00Z', gestures: [{ id: 'g1', kind: 'flag', summary: 'Allumer le réglage' }] } },
+      333333: { techGestures: { interaction: 79, gestures: [] } },
+      444444: { techGestures: { gestures: [{ id: 'g1', kind: 'flag', summary: 'sans note' }] } },
+      555555: {},
+    };
+    const out = pendingGestures(requests, new Map([['111111', 'Titre']]));
+    expect(out.map((x) => x.hd)).toEqual(['222222', '111111']);
+    const [, first] = out;
+    expect(first!.title).toBe('Titre');
+    expect(first!.interaction).toBe(77);
+    const list = first!.gestures as Record<string, unknown>[];
+    expect(list.map((g) => g.id)).toEqual(['g1', 'g2']);
+    expect(list[0]).toEqual({ id: 'g1', kind: 'config', summary: 'Ajouter une valeur au réglage', sideEffects: [], reachesClients: false });
+    expect((list[1]!.summary as string).length).toBe(300);
+    expect(list[1]).toMatchObject({ table: 'public.t', expectedRows: 19, reachesClients: true });
+    expect((list[1]!.sideEffects as string[])[0]).toBe('un email part');
   });
 });

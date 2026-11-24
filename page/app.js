@@ -2308,6 +2308,16 @@ function renderLauncher() {
       const c = el('td'); const b = el('button', null, T('Trancher', 'Decide')); b.onclick = () => openRun(String(x.hd)); c.append(b); r.append(c); tb.append(r); }
     w.append(tb); main.append(w);
   } else main.append(el('div', 'empty', T('Aucune.', 'None.')));
+  // Gestes à faire à la main (la dernière note du lanceur les laisse à l'opérateur) : rien ne part seul
+  const gests = L.gestures || [];
+  main.append(el('h2', null, T('À faire par toi — ', 'Yours to do — ') + gests.reduce((n, x) => n + x.gestures.length, 0)));
+  if (gests.length) {
+    const w = el('div', 'tablewrap'), tb = el('table'), hr = el('tr'); [T('Depuis', 'Since'), 'Ticket', T('Geste', 'Action'), ''].forEach(h => hr.append(el('th', null, h))); tb.append(hr);
+    for (const x of gests) for (const g of x.gestures) { const r = el('tr');
+      r.append(el('td', null, x.since ? T('il y a ' + ago(L.now - x.since), ago(L.now - x.since) + ' ago') : ''), el('td', null, 'HD-' + x.hd + ' ' + (x.title || '')), el('td', null, gestureLine(g)));
+      const c = el('td'); const b = el('button', null, T('Ouvrir', 'Open')); b.onclick = () => openRun(String(x.hd)); c.append(b); r.append(c); tb.append(r); }
+    w.append(tb); main.append(w);
+  } else main.append(el('div', 'empty', T('Aucun.', 'None.')));
   // Runs récents
   const hh = el('h2', null, 'Runs — ' + (launchHours <= 48 ? T('48 dernières heures', 'last 48 hours') : T('7 derniers jours', 'last 7 days')) + ' · ' + L.runs.length + ' '); const sw = el('a', null, launchHours <= 48 ? T('voir 7 jours', 'show 7 days') : T('revenir à 48 h', 'back to 48 h')); sw.href = '#'; sw.style.textTransform = 'none'; sw.style.fontWeight = '400';
   sw.onclick = e => { e.preventDefault(); launchHours = launchHours <= 48 ? 168 : 48; launchData = null; renderLauncher(); loadLauncher(); }; hh.append(sw); main.append(hh);
@@ -3523,6 +3533,43 @@ function renderDecision(box, it, d) {
   card.append(a, el('div', 'hint', T('Ordre « decide ' + hd + ' … » — rejouée comme un clic sur la carte ; une note visible le dit au demandeur et ferme la carte.', 'Order "decide ' + hd + ' …" — replayed as a click on the card; a visible note tells the requester and closes the card.')));
   box.append(card);
 }
+// ── Gestes laissés à l'opérateur (`gestures` du lanceur) : ce que la dernière note lui demande de faire À LA MAIN.
+// RIEN ne part d'ici : la page les montre, et « C'est fait » dépose l'ordre « gesture-done » — le lanceur retire le
+// geste et le dit dans le ticket. gestureLine et gestureBody sont PURES.
+const GESTURE_KIND_FR = { config:T('Paramétrage', 'Settings'), datafix:T('Rattrapage de données', 'Data fix'), flag:T('Feature flag', 'Feature flag'), autre:T('Autre geste', 'Other action') };
+function gestureLine(g) {
+  return (GESTURE_KIND_FR[g.kind] || GESTURE_KIND_FR.autre) + ' — ' + String(g.summary || '')
+    + (g.table ? ' · ' + g.table + (g.expectedRows ? T(' · ' + g.expectedRows + ' ligne(s) attendue(s)', ' · ' + g.expectedRows + ' expected row(s)') : '') : '');
+}
+function gestureBody(hd, g, text) {
+  if (!g || !/^g\d{1,2}$/.test(String(g.id || ''))) return { error: T('geste inconnu', 'unknown action') };
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (t.length > 500) return { error: T('mot de plus de 500 caractères', 'note longer than 500 characters') };
+  return { hd: String(hd), order: 'gesture-done', value: String(g.id), text: t };
+}
+const gesturesOf = hd => ((runData && runData.gestures) || []).find(x => String(x.hd) === String(hd)) || null;
+let gestureUi = { key: null, text: {} };
+function renderGestures(box, it, G) {
+  const hd = String(it.run.hd);
+  if (gestureUi.key !== hd + ':' + G.interaction) gestureUi = { key: hd + ':' + G.interaction, text: {} };
+  const card = el('div', 'orderform gestures');
+  card.append(el('div', null, T('🖐️ À faire par toi — rien ne part seul', '🖐️ Yours to do — nothing runs by itself') + (G.since ? T(' (note d’il y a ' + ago(Date.now() - G.since) + ')', ' (note from ' + ago(Date.now() - G.since) + ' ago)') : '')));
+  for (const g of G.gestures) {
+    const row = el('div', 'gesture');
+    row.append(el('div', null, gestureLine(g)));
+    if (g.reachesClients) row.append(el('div', 'meta', T('⚠️ atteint des clients', '⚠️ reaches customers')));
+    for (const s of g.sideEffects || []) row.append(el('div', 'meta', '· ' + s));
+    const ta = el('input'); ta.value = gestureUi.text[g.id] || ''; ta.maxLength = 500;
+    ta.placeholder = T('Un mot pour le demandeur (facultatif)', 'A note for the requester (optional)');
+    ta.oninput = () => { gestureUi.text[g.id] = ta.value; };
+    const b = el('button', null, T('C’est fait', 'Done')); b.disabled = orderUi.busy || !canWrite;
+    b.onclick = () => { const body = gestureBody(hd, g, gestureUi.text[g.id]); if (body.error) { orderUi.result = { ok: false, text: '⛔ ' + body.error }; renderOrders(it); return; } sendOrder(it, body); };
+    const a = el('div', 'actions'); a.append(ta, b); row.append(a);
+    card.append(row);
+  }
+  card.append(el('div', 'hint', T('Ordre « gesture-done ' + hd + ' … » — à cliquer APRÈS avoir fait le geste à la main ; une note visible le dit au demandeur.', 'Order "gesture-done ' + hd + ' …" — click AFTER doing the action by hand; a visible note tells the requester.')));
+  box.append(card);
+}
 // ── Cartes de questions du lanceur (module « launcher », clé cardsApi — server/src/cards.ts) : ce que l'orchestrateur
 // demande à l'opérateur sous une de ses notes se lit et se RÉPOND ici, comme le dialogue d'une session : options en
 // boutons avec leur description, recommandée en premier, « Autre » en texte libre. Toutes les questions de la carte
@@ -3859,7 +3906,8 @@ function renderOrders(it) {
   const list = view.orders.filter(o => !((dec || cards.some(c => c.kind === 'validation') || goHeldFor(goHeld, hd, headDirOf(it))) && o === 'go'));
   if (view.abandon) list.push('abandon');
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
-  if (!list.length && !dec && !cards.length && !noToken) return;
+  const gest = gesturesOf(hd);
+  if (!list.length && !dec && !cards.length && !noToken && !gest) return;
   box.append(el('h2', null, T('Piloter HD-' + hd, 'Control HD-' + hd)));
   // Sujet repris dans une session : la suite s'y joue. On le dit avant les ordres, qui restent ceux du lanceur.
   if (it.carried) {
@@ -3871,6 +3919,7 @@ function renderOrders(it) {
   for (const c of cards) renderCard(box, it, c);
   if (noToken) box.append(el('div', 'meta', T('Ce run a posé des questions : pour y répondre ici, range le jeton des cartes sur ce poste. En attendant, elles se traitent dans le ticket.', 'This run asked questions: to answer them here, store the cards token on this machine. Meanwhile, they are handled in the ticket.')));
   if (dec) renderDecision(box, it, dec);
+  if (gest) renderGestures(box, it, gest);
   const row = el('div', 'actions');
   for (const o of list) {
     if (o === 'verdict') {
