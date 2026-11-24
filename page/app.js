@@ -2413,7 +2413,8 @@ const runGroup = () => {
   const old = cardRuns(runs, cards, midnight()), g2 = old.length ? launcherGroup(old, waiting, open, 0) : { items: [] };
   // « À toi » : la ligne prend la couleur « attend ta décision » (un échec garde la sienne) ; rien sur un sujet abandonné.
   const marked = withCards(runsByHd(g.items.concat(g2.items)), cards).map(it => {
-    const todo = abandonedOf(it.run.hd) ? null : runTodo(it, goHeldFor(goHeld, it.run.hd, headDirOf(it)));
+    const todo = abandonedOf(it.run.hd) ? null : !it.run.running && abandonRefusedOf(it) ? { kind:'refused', text:T('⚠ Abandon refusé', '⚠ Drop refused') }
+      : runTodo(it, goHeldFor(goHeld, it.run.hd, headDirOf(it)));
     return todo ? { ...it, todo, look: it.look === 'waiting' ? it.look : 'ask' } : it;
   });
   const k = keepSelectedRun(marked, heldRun, selected);
@@ -3354,6 +3355,15 @@ function deliveryState(band, stage, pr, pend, kinds) {
   return { look: band.look, text: text || T('❔ Étape « ' + stage + ' » inconnue de cette version de la page', '❔ Stage "' + stage + '" unknown to this version of the page') };
 }
 const abandonedOf = hd =>((runData && runData.abandoned) || []).find(x => String(x.hd) === String(hd)) || null;
+// Abandon REFUSÉ (outil de tickets, ou l'état de la demande à la relève) : le dernier refus de la demande, tant qu'aucun run
+// n'est parti après lui. Sans cela la page restait sur « abandon enregistré » et le geste d'avant, le refus n'étant
+// qu'au journal du lanceur. PURE (testée par server/test/page-pure.test.ts) : runs = les runs de la demande ({ at }).
+function abandonRefusal(list, hd, runs) {
+  const f = (list || []).find(x => String(x.hd) === String(hd));
+  if (!f || !f.at) return null;
+  return (runs || []).some(r => r && r.at > f.at) ? null : f;
+}
+const abandonRefusedOf = it => abandonRefusal(runData && runData.abandonRefused, it.run.hd, (it.runs || [it]).map(x => x.run));
 // Livraison en cours (étape `delivering`) : ce que le bloc « Piloter » dit À LA PLACE des boutons de livraison. PURE.
 // since = moment où le lanceur a enregistré la demande ; mergeAt = début de son run de livraison, s'il a démarré.
 function deliveringNote(stage, since, mergeAt, now) {
@@ -3740,6 +3750,15 @@ function renderOrders(it) {
         : T('🗑️ Sujet abandonné' + (when ? ' le ' + when : '') + ' — demande close, demandeur prévenu : « ', '🗑️ Subject dropped' + (when ? ' on ' + when : '') + ' — request closed, requester told: "')) + (gone.motive || '') + T(' »', '"')));
     return;
   }
+  // Abandon refusé : dit à la place de « abandon enregistré », les gestes restent (la cause se lève souvent dans le ticket).
+  const refused = abandonRefusedOf(it);
+  if (refused) {
+    // « abandon enregistré — joué en arrière-plan » est démenti par le refus : on ne le laisse pas dessous.
+    if (orderUi.result && orderUi.result.order === 'abandon' && orderUi.result.at <= refused.at + 60000) orderUi.result = null;
+    box.append(el('div', 'banner refused', T('⚠ Abandon refusé à ' + hhmm(refused.at) + ' — ', '⚠ Drop refused at ' + hhmm(refused.at) + ' — ')
+      + (refused.reason || T('motif inconnu', 'unknown reason')).replace(/^REFUSED:\s*/, '')
+      + T('. Rien n’a été écrit dans le ticket : lève la cause dans le ticket, puis abandonne à nouveau.', '. Nothing was written to the ticket: clear the cause in the ticket, then drop it again.')));
+  }
   // Cartes de questions (jeton rangé) : elles portent AUSSI la décision ✅ — l'ancien formulaire ne sert plus que sans elles.
   const cards = cardsFor(hd);
   const dec = cardsOn() || view.held ? null : decisionOf(hd);
@@ -3894,7 +3913,7 @@ async function sendOrder(it, o) {
     res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('ordre refusé (' + r.status + ')', 'order refused (' + r.status + ')')) } : { ok: true, text: '✅ ' + (j.message || T('ordre transmis', 'order sent')) };
   } catch { res = { ok: false, text: T('⛔ lanceur injoignable', '⛔ launcher unreachable') }; }
   if (orderUi.key !== key) return;
-  orderUi.busy = false; orderUi.result = res; if (res.ok) { orderUi.open = null; orderUi.text = ''; }
+  orderUi.busy = false; orderUi.result = { ...res, order: o.order, at: Date.now() }; if (res.ok) { orderUi.open = null; orderUi.text = ''; }
   say(res.text.split('\n')[0]);
   renderOrders(it);
   // L'ordre accepté est DÉPOSÉ : le lanceur le prend à sa passe suivante, une à deux minutes plus tard (une livraison
@@ -3906,7 +3925,9 @@ async function sendOrder(it, o) {
 // Après un ordre accepté : la demande relue toutes les 5 s, trois minutes au plus, jusqu'à ce que son attente change
 // (étape, date, ordre pris par le lanceur) par rapport à celle lue juste après l'ordre.
 let orderWatch = null;
-const waitSig = hd => { const w = ((runData && runData.waiting) || []).find(x => String(x.hd) === hd); return w ? [w.stage, w.since, !!w.dropped].join('|') : ''; };
+// Un abandon ne change pas l'attente (souvent aucune) : son issue, faite ou refusée, compte aussi.
+const waitSig = hd => { const w = ((runData && runData.waiting) || []).find(x => String(x.hd) === hd), of = l => ((runData && runData[l]) || []).find(x => String(x.hd) === hd);
+  return [w ? [w.stage, w.since, !!w.dropped].join('|') : '', (of('abandoned') || {}).at, (of('abandonRefused') || {}).at].join('#'); };
 function watchOrder(hd) {
   if (orderWatch) clearInterval(orderWatch);
   const sig = waitSig(hd), until = Date.now() + 180000; let reading = false;

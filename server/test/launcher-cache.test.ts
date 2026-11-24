@@ -110,6 +110,21 @@ describe('vue du lanceur : cache et ordre', () => {
     expect(launcher.sessionTitle('66666666-6666-4666-8666-666666666666')).toBeNull();
     rmSync(join(root, 'state.json')); rmSync(join(root, 'runs', 'HD-444444'), { recursive: true });
   });
+  test('abandon refusé : le run `abandon` porte son échec, la vue publie le dernier refus de la demande', async () => {
+    const stamp = new Date(Date.now() - 90000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    const run = join(root, 'runs', 'HD-555555', stamp + '-abandon'); mkdirSync(run, { recursive: true });
+    writeFileSync(join(run, 'order.json'), '{}', 'utf8');
+    writeFileSync(join(root, 'state.json'), JSON.stringify({ requests: { '555555': { title: 'Sujet', abandonRefused: [
+      { at: '2026-01-01T09:00:00Z', motive: 'ancien', outcome: 'refused', detail: 'REFUSED: ancien refus' },
+      { at: '2026-01-01T10:00:00Z', motive: 'plus d’intérêt', outcome: 'refused', detail: 'REFUSED: la demande porte déjà une issue (Fait)', runDir: run },
+    ] } } }), 'utf8');
+    launcher.invalidate();
+    const v = await launcher.view(24);
+    const r = (v.runs as { hd: string; phase: string; outcome: unknown; detail: unknown }[]).find((x) => x.hd === '555555')!;
+    expect(r).toMatchObject({ phase: 'abandon', outcome: 'refused', detail: 'REFUSED: la demande porte déjà une issue (Fait)' });
+    expect(v.abandonRefused).toEqual([{ hd: '555555', at: Date.UTC(2026, 0, 1, 10), reason: 'REFUSED: la demande porte déjà une issue (Fait)' }]);
+    rmSync(join(root, 'state.json')); rmSync(join(root, 'runs', 'HD-555555'), { recursive: true });
+  });
   test('dossier de lancement d’un run terminé : `cwdGone` quand il a disparu, revu à chaque vue', async () => {
     const stamp = new Date(Date.now() - 120000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
     const run = join(root, 'runs', 'HD-333333', stamp + '-dev'); mkdirSync(run, { recursive: true });
