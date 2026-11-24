@@ -26,11 +26,15 @@ export interface SlashCommand {
 interface Builtin { n: string; fr: string; en: string; a?: string; d?: 'bare' | 'always'; r?: true; p?: true; i?: true; f?: string[] }
 
 // Relevé sur Claude Code 2.1.x. Une commande qui manque ici n'est pas interdite : la page propose « Envoyer quand même ».
+// Les skills livrés avec Claude Code (/ship, /simplify, /loop…) n'ont aucun fichier sur le disque : ils sont dans
+// cette table, comme les commandes intégrées.
 const BUILTINS: readonly Builtin[] = [
   { n: '/add-dir', fr: 'Ajouter un dossier de travail', en: 'Add a working directory', a: '<chemin>' },
   { n: '/agents', fr: 'Sous-agents disponibles', en: 'Available subagents' },
   { n: '/btw', fr: 'Question en aparté, sans interrompre le tour', en: 'Side question, without interrupting the turn', a: '<question>', i: true },
+  { n: '/claude-api', fr: 'Référence de l’API Claude et du SDK Anthropic', en: 'Claude API and Anthropic SDK reference', a: '[question]' },
   { n: '/clear', fr: 'Effacer la conversation et repartir de zéro', en: 'Clear the conversation and start over', r: true },
+  { n: '/code-review', fr: 'Chercher les bugs du code modifié', en: 'Look for bugs in the changed code', a: '[niveau] [PR|branche]' },
   { n: '/compact', fr: 'Résumer la conversation pour libérer du contexte', en: 'Summarise the conversation to free context', a: '[consignes]' },
   { n: '/config', fr: 'Réglages de Claude Code', en: 'Claude Code settings', a: '[clé=valeur]', d: 'bare', p: true },
   { n: '/context', fr: 'Occupation du contexte', en: 'Context usage' },
@@ -41,11 +45,13 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/exit', fr: 'Quitter la session', en: 'Quit the session', r: true },
   { n: '/export', fr: 'Exporter la conversation', en: 'Export the conversation', a: '[fichier]', d: 'bare' },
   { n: '/fast', fr: 'Mode rapide', en: 'Fast mode', i: true },
+  { n: '/fewer-permission-prompts', fr: 'Autoriser d’office les appels sans risque déjà vus', en: 'Allow the safe calls already seen' },
   { n: '/help', fr: 'Aide et commandes disponibles', en: 'Help and available commands', d: 'always' },
   { n: '/hooks', fr: 'Hooks configurés', en: 'Configured hooks', d: 'always' },
   { n: '/init', fr: 'Écrire le CLAUDE.md du projet', en: 'Write the project CLAUDE.md' },
   { n: '/login', fr: 'Changer de compte', en: 'Switch account', d: 'always', r: true },
   { n: '/logout', fr: 'Se déconnecter', en: 'Sign out', r: true },
+  { n: '/loop', fr: 'Répéter une consigne à intervalle régulier', en: 'Repeat a prompt on an interval', a: '[intervalle] <consigne>' },
   { n: '/mcp', fr: 'Serveurs MCP : état, reconnexion, authentification', en: 'MCP servers: status, reconnect, sign-in', a: '[reconnect|enable|disable <serveur|all>]', d: 'bare', f: ['/mcp reconnect all'] },
   { n: '/memory', fr: 'Fichiers de mémoire', en: 'Memory files', d: 'always' },
   { n: '/model', fr: 'Changer de modèle', en: 'Switch model', a: '[nom]', d: 'bare', p: true, i: true },
@@ -55,9 +61,15 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/resume', fr: 'Reprendre une autre conversation', en: 'Resume another conversation', a: '[nom|id]', d: 'bare', r: true },
   { n: '/review', fr: 'Relire le code modifié', en: 'Review the changed code' },
   { n: '/rewind', fr: 'Revenir à un point antérieur', en: 'Rewind to an earlier point', d: 'always', r: true },
+  { n: '/run', fr: 'Lancer l’application pour voir un changement', en: 'Run the app to see a change' },
+  { n: '/schedule', fr: 'Agents planifiés dans le cloud', en: 'Scheduled cloud agents', a: '[consigne]' },
+  { n: '/security-review', fr: 'Revue de sécurité de la branche', en: 'Security review of the branch' },
+  { n: '/ship', fr: 'Commit, push, pull request, relecture et suivi jusqu’au merge', en: 'Commit, push, pull request, review and follow-up until merged' },
+  { n: '/simplify', fr: 'Simplifier le code modifié', en: 'Simplify the changed code' },
   { n: '/skills', fr: 'Skills disponibles', en: 'Available skills', d: 'always' },
   { n: '/status', fr: 'État de la session et du compte', en: 'Session and account status', d: 'always', i: true },
   { n: '/statusline', fr: 'Configurer la barre de statut', en: 'Configure the status line' },
+  { n: '/steward', fr: 'Suivre la pull request de la branche jusqu’au merge', en: 'Follow the branch pull request until merged' },
   { n: '/tasks', fr: 'Tâches de fond', en: 'Background tasks', d: 'always', i: true },
   { n: '/usage', fr: 'Quota et consommation', en: 'Quota and usage', d: 'always', i: true },
 ];

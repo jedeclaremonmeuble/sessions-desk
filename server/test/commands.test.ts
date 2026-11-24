@@ -108,6 +108,10 @@ describe('garde d\'un envoi', () => {
     expect(c().check('/mcp reconnect all', cwd, false, false)).toBeNull();
     expect(c().check('/clear', cwd, false, false)).toBeNull();
   });
+  test('skill livré avec Claude Code, sans fichier sur le disque : connu, dans n\'importe quel dossier', () => {
+    for (const n of ['/ship', '/steward', '/simplify', '/code-review', '/loop 5m /simplify']) expect(c().check(n, cwd, false, false)).toBeNull();
+    expect(c().check('/ship', join(root, 'home'), false, false)).toBeNull();
+  });
   test('commande inconnue : refusée et nommée, admise sur demande explicite', () => {
     expect(c().check('/mod', cwd, false, false)).toEqual({ error: 'commande inconnue : /mod', unknownCommand: '/mod' });
     expect(c().check('/mod', cwd, true, false)).toBeNull();
