@@ -180,8 +180,9 @@ main { container-type:inline-size; }
 .vrz { flex:0 0 8px; align-self:stretch; cursor:col-resize; position:relative; touch-action:none; }
 .vrz::after { content:''; position:absolute; left:3px; top:34px; bottom:0; width:2px; border-radius:1px; background:transparent; }
 .vrz:hover::after, .vrz.drag::after { background:var(--mute); }
-/* Colonne « Contexte » : des sections repliables (fiche de la session, prompts). À côté de l'historique, elle a sa
-   hauteur : la fiche garde sa taille (bornée), la liste des prompts prend le reste et défile. */
+/* Colonne « Contexte » : des sections repliables (ce qui est attendu, fiche de la session, prompts). À côté de
+   l'historique, elle a sa hauteur : les attentes et la fiche gardent leur taille (bornée), la liste des prompts
+   prend le reste et défile. */
 .split > .cprompts { display:flex; flex-direction:column; max-height:calc(var(--paneh) + 52px); }
 .ctxsec { flex:0 0 auto; min-height:0; display:flex; flex-direction:column; } .ctxsec[hidden] { display:none; }
 .ctxsec:last-child { flex:0 1 auto; }
@@ -189,7 +190,9 @@ main { container-type:inline-size; }
 .ctxsec:first-child > .ctxh, .ctxsec[hidden] + .ctxsec > .ctxh { margin-top:22px; }
 .ctxh::before { content:'▾ '; } .ctxsec.shut > .ctxh::before { content:'▸ '; } .ctxh:hover { color:var(--ink); }
 .ctxsec.shut > :not(.ctxh) { display:none; }
-.ctxsess { max-height:38vh; overflow-y:auto; padding-right:4px; } .ctxsess > :first-child { margin-top:0; }
+.ctxsess { max-height:30vh; overflow-y:auto; padding-right:4px; } .ctxsess > * + * { margin-top:8px; } .ctxsess > :first-child { margin-top:0; }
+.twaits.queued .tw { color:var(--ink); font-weight:600; } .twaits.queued .tx { white-space:pre-wrap; overflow-wrap:anywhere; }
+.ctxsess .twb { margin-left:0; flex-wrap:wrap; } .ctxsess .tw > .twb { display:flex; margin-top:2px; }
 .split .prompts { flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:4px; }
 /* Sommaire des prompts (à côté de la conversation complète) : deux lignes au plus par prompt, un clic fait défiler
    le fil jusqu'à lui ; le tour affiché dans le fil est marqué. */
