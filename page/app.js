@@ -4487,16 +4487,24 @@ function handoffBlock(it) {
   else if (o && o.stage === 'done') line('done', T('⇢ Suite dans une session neuve : ', '⇢ Continued in a fresh session: '), go(o.to, T('l’afficher', 'show it')), o.note ? ' — ' + o.note : '');
   else if (o && o.stage === 'failed') line('bad', T('✕ Passation ratée : ', '✕ Handoff failed: ') + (o.note || '?') + (o.auto ? T(' — pas de nouvel essai automatique ; « Passer la main » la relance', ' — no automatic retry; "Hand over" tries again') : ''));
   const lv = ctxLevels();
-  if (it.kind === 'open' && !running && !(o && o.stage === 'done') && ctxLevel(it.tokens, lv) === 'alert') {
-    const l = line('alert', T('⚠ Contexte de ' + ktok(it.tokens) + ', au-delà du seuil de ' + ktok(lv.alert) + ' : le modèle perd plus facilement le fil. ', '⚠ Context of ' + ktok(it.tokens) + ', past the ' + ktok(lv.alert) + ' threshold: the model loses track more easily. '));
-    const b = el('button', 'primary', T('⇢ Passer la main à une session neuve', '⇢ Hand over to a fresh session'));
-    b.disabled = !canWrite || it.status !== 'idle';
-    if (b.disabled) b.title = canWrite ? T('possible seulement quand la session est inactive', 'only possible when the session is idle') : T('lecture seule à distance', 'read-only remotely');
-    b.onclick = () => handoff(byKey(it.key) || it);
-    const cb = el('label', 'hauto'), x = el('input'); x.type = 'checkbox'; x.checked = h.auto; x.disabled = !canWrite; x.onchange = () => toggleHandoffAuto(byKey(it.key) || it);
-    cb.append(x, T(' automatiquement, dès qu’elle est au repos', ' automatically, once it is idle')); l.append(b, cb);
-  } else if (h.auto && it.kind === 'open' && !running) line('auto', T('⟳ Passation automatique au-delà de ' + ktok(lv.alert) + ' de contexte', '⟳ Automatic handoff past ' + ktok(lv.alert) + ' of context'));
+  if (h.auto && it.kind === 'open' && !running && !handoffOffer(it)) line('auto', T('⟳ Passation automatique au-delà de ' + ktok(lv.alert) + ' de contexte', '⟳ Automatic handoff past ' + ktok(lv.alert) + ' of context'));
   return box.childNodes.length ? box : null;
+}
+// Au rouge, la passation se propose discrètement à côté de la jauge de la ligne d'état (pas de bandeau) : un petit
+// bouton et sa case « auto » ; l'explication est dans l'infobulle.
+const handoffOffer = it => { const o = handoffOf(it.sessionId, data.handoffs).out; return !it.headless && it.kind === 'open' && !(o && (HANDOFF_STAGE[o.stage] || o.stage === 'done')) && ctxLevel(it.tokens, ctxLevels()) === 'alert'; };
+function handoffInline(it) {
+  if (!handoffOffer(it)) return null;
+  const lv = ctxLevels(), box = el('span', 'hinline');
+  const b = el('button', 'hbtn', T('⇢ passer la main', '⇢ hand over'));
+  b.title = T('Contexte de ' + ktok(it.tokens) + ', au-delà du seuil de ' + ktok(lv.alert) + ' : le modèle perd plus facilement le fil. Passer la main à une session neuve.', 'Context of ' + ktok(it.tokens) + ', past the ' + ktok(lv.alert) + ' threshold: the model loses track more easily. Hand over to a fresh session.');
+  b.disabled = !canWrite || it.status !== 'idle';
+  if (b.disabled) b.title += '\n' + (canWrite ? T('Possible seulement quand la session est inactive.', 'Only possible when the session is idle.') : T('Lecture seule à distance.', 'Read-only remotely.'));
+  b.onclick = () => handoff(byKey(it.key) || it);
+  const cb = el('label', 'hauto'), x = el('input'); x.type = 'checkbox'; x.checked = handoffOf(it.sessionId, data.handoffs).auto; x.disabled = !canWrite; x.onchange = () => toggleHandoffAuto(byKey(it.key) || it);
+  cb.title = T('Passer la main automatiquement, dès que la session est au repos', 'Hand over automatically, once the session is idle');
+  cb.append(x, T(' auto', ' auto')); box.append(b, cb);
+  return box;
 }
 async function toggleFav(it) {
   const on = !favs.has(it.key); on ? favs.add(it.key) : favs.delete(it.key);
@@ -5522,7 +5530,7 @@ function renderDetail(force) {
   // l'infobulle et dans « détails ».
   if (it.cwd) { const f = el('span', 'hcwd', '📁 ' + (it.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || it.cwd)); f.title = T('Dossier de la session : ', 'Folder of the session: ') + it.cwd; sline.append(f); }
   if (it.model) sline.append(modelBadge(it.model, false, T('Modèle du dernier message de la session (suit un /model en cours de route)', 'Model of the last message of the session (follows a /model on the way)')));
-  if (it.tokens) sline.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
+  if (it.tokens) { sline.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens)); const hi = handoffInline(it); if (hi) sline.append(hi); }
   const meta = el('div', 'meta', [it.machine ? '🖧 ' + it.machine : null, it.name, short(it.cwd), it.pid ? 'pid ' + it.pid : null, it.sessionId, it.version ? 'v' + it.version : null, it.startedAt ? T('lancée il y a ' + ago(data.now - it.startedAt), 'started ' + ago(data.now - it.startedAt) + ' ago') : null].filter(Boolean).join(' · '));
   meta.classList.add('dmeta');
   // Une ligne : tags, PR, et « détails » qui déplie le chemin, le pid, l'identifiant, la version et le dernier commit
