@@ -118,6 +118,9 @@ export type ViewInput = {
   phase: string; running: boolean; outcome: unknown; verdict?: unknown; at: number; latest?: boolean;
   /** Conclusion du diagnostic et ses types (`fixKinds`), tels que le lanceur les publie avec l'étape ; absents : inconnus. */
   conclusion?: unknown; fixKinds?: unknown;
+  /** Qui l'étape attend d'après le lanceur (stages.json), même là où aucune attente n'est publiée. `recap` : plus
+   *  personne — sujet abandonné, ou demande traitée dans l'outil de tickets hors du lanceur : rien n'est « à toi ». */
+  waitingOn?: unknown;
   now: number;
 };
 export type RequestView = {
@@ -221,7 +224,7 @@ export function requestView(i: ViewInput): RequestView {
   const closable = conclusion === 'none' && orders.includes('go');
   if (closable) orders = ['close', ...orders];
   let todo: Todo | null = null;
-  if (run === 'settled' && stage) {
+  if (run === 'settled' && stage && str(i.waitingOn) !== 'recap') {
     if (spec?.todo === 'pr') todo = { kind: w && w.refusalKind ? 'refused' : 'pr', stage };
     // Feu vert : seulement si le détail PROPOSE l'ordre — une demande restée « diagnostic posé » après une étape
     // `doc`, ou dont le go est déjà pris (run `go`), n'offre pas le bouton : la pastille annonçait un geste impossible.
