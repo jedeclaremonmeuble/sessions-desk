@@ -702,7 +702,7 @@ function indicLoad(it) {
   const mine = indic; mine.busy = true; mine.since = it.since;
   fetch(sx(it, '/api/indicators?id=' + encodeURIComponent(it.sessionId)), { cache:'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
     mine.at = Date.now(); mine.busy = false;
-    if (d && !d.error) { mine.data = d; if (indic === mine) indicDraw(it); }
+    if (d && !d.error) { mine.data = d; if (indic === mine) { indicDraw(it); ctxSync(); } }
   }).catch(() => { mine.at = Date.now(); mine.busy = false; });
 }
 // Remplit le bloc #indic de l'en-tête (créé par renderDetail) ; caché tant qu'il n'y a ni tour terminé ni sous-agent.
@@ -3824,7 +3824,7 @@ function paneAtEdge(top, height, client, dy) {
   if (dy < 0) return top <= 0;
   return false;
 }
-const PANES = '.convlist, pre#screen, .split .prompts';
+const PANES = '.convlist, pre#screen, .split .prompts, .split .ctxsess';
 $('main').addEventListener('wheel', e => {
   const m = $('main'), p = e.target.closest ? e.target.closest(PANES) : null;
   if (!p || !m.contains(p) || e.ctrlKey || !paneAtEdge(p.scrollTop, p.scrollHeight, p.clientHeight, e.deltaY)) return;
@@ -5094,12 +5094,15 @@ function renderDetail(force) {
       for (const [v, t, h] of [['screen', T('Écran du terminal', 'Terminal screen'), T('En direct, lecture seule : seulement ce que le terminal affiche encore', 'Live, read-only: only what the terminal still shows')], ['conv', T('Conversation complète', 'Full conversation'), T('Tout l’historique de la session, relu dans son transcript — défile jusqu’au premier message  ( h )', 'The whole session history, read from its transcript — scrolls back to the first message  ( h )')]]) {
         const b = el('button', 'vtab', t); b.dataset.view = v; b.title = h; b.onclick = () => setConvView(v); vh.append(b);
       }
-      // Colonne « Derniers prompts » repliable : repliée, l'historique prend toute la largeur (retenu : cc.prompts).
-      const ptg = el('button', 'ptoggle', T('◧ prompts', '◧ prompts'));
-      const showPrompts = on => { split.classList.toggle('noprompts', !on); ptg.classList.toggle('shown', on); ptg.title = on ? T('Replier la colonne des derniers prompts : l’historique prend toute la largeur', 'Fold the recent prompts column: the history takes the full width') : T('Afficher la colonne des derniers prompts', 'Show the recent prompts column'); };
-      ptg.onclick = () => { const on = split.classList.contains('noprompts'); localStorage.setItem('cc.prompts', on ? '1' : '0'); showPrompts(on); };
+      // Colonne « Contexte » repliable : repliée, l'historique prend toute la largeur et la fiche de la session
+      // revient dans l'en-tête (retenu : cc.prompts).
+      const ptg = el('button', 'ptoggle', T('◧ contexte', '◧ context'));
+      const showPrompts = on => { split.classList.toggle('noprompts', !on); ptg.classList.toggle('shown', on); ptg.title = on ? T('Replier la colonne de contexte (fiche de la session, prompts) : l’historique prend toute la largeur', 'Fold the context column (session sheet, prompts): the history takes the full width') : T('Afficher la colonne de contexte : fiche de la session et prompts', 'Show the context column: session sheet and prompts'); };
+      ptg.onclick = () => { const on = split.classList.contains('noprompts'); localStorage.setItem('cc.prompts', on ? '1' : '0'); showPrompts(on); renderDetail(); };
       showPrompts(localStorage.getItem('cc.prompts') !== '0'); vh.append(ptg);
-      ct.append(vh, pre, convPane()); cp.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
+      const cs = el('div', 'ctxsess'); cs.id = 'ctxsess';
+      const pt = el('span', null, T('Derniers prompts', 'Recent prompts')); pt.id = 'ctxpt';
+      ct.append(vh, pre, convPane()); cp.append(ctxSection('session', T('Session', 'Session'), cs), ctxSection('prompts', pt, pr));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -5186,8 +5189,13 @@ function renderDetail(force) {
     head.append(box);
   }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
-  if (it.sessionId) { const ib = el('details', 'twaits indic'); ib.id = 'indic'; ib.hidden = true; head.append(ib); indicDraw(it); indicLoad(it); }
-  if (it.kind === 'open') head.append(gitBlock(it));
+  // Fiche de la session (temps de travail, sous-agents, git) : dans la colonne « Contexte » quand elle est à côté de
+  // l'historique, sinon dans l'en-tête (colonne repliée, zone étroite, session sans terminal).
+  const cs = $('ctxsess'), fiche = cs && ctxSide() ? cs : head;
+  if (cs) cs.replaceChildren();
+  if (it.sessionId) { const ib = el('details', 'twaits indic'); ib.id = 'indic'; ib.hidden = true; fiche.append(ib); indicDraw(it); indicLoad(it); }
+  if (it.kind === 'open') fiche.append(gitBlock(it));
+  ctxSync();
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
     actionBar($('dacts'), it, actionsFor(it, actionCtx(it)));
@@ -5217,17 +5225,84 @@ function renderDetail(force) {
   }
   renderPromptsOnly(it);
 }
+// Colonne « Contexte » : une section repliable (titre cliquable) ; repli retenu pour toutes les sessions (cc.ctx.<nom>).
+function ctxSection(name, title, content) {
+  const s = el('div', 'ctxsec'), h = el('button', 'ctxh'); s.id = 'ctxs-' + name; h.type = 'button'; h.append(title);
+  s.classList.toggle('shut', localStorage.getItem('cc.ctx.' + name) === '0');
+  h.onclick = () => localStorage.setItem('cc.ctx.' + name, s.classList.toggle('shut') ? '0' : '1');
+  s.append(h, content); return s;
+}
+// Vrai quand la colonne est affichée À CÔTÉ de l'historique (ni repliée, ni empilée dessous faute de largeur).
+const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };
+// La section « Session » disparaît quand elle n'a rien à montrer (fiche dans l'en-tête, ou indicateurs pas encore lus).
+function ctxSync() {
+  const s = $('ctxs-session'), c = $('ctxsess'); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden);
+}
+// Sommaire de la conversation : une entrée par message que quelqu'un a écrit à la session (toi, un collage, un
+// message relayé), dans l'ordre du fil. `origin` : la provenance d'un message (convOrigin). Pure (testée :
+// server/test/prompt-outline-page.test.ts).
+function promptOutline(items, origin) {
+  const out = [];
+  (items || []).forEach((m, i) => {
+    if (!m || m.r !== 'user') return;
+    const og = origin(m) || {}; if (og.cls !== '' && og.cls !== 'paste' && og.cls !== 'relay') return;
+    const raw = og.cls === 'relay' ? og.who : og.text != null ? og.text : m.t;
+    const text = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim(); if (!text) return;
+    out.push({ i, at: m.at || null, kind: og.cls || 'you', text: text.length > 160 ? text.slice(0, 160) + '…' : text });
+  });
+  return out;
+}
+// Le tour en cours de lecture : rang du dernier message qui commence au-dessus du repère `y` ; -1 avant le premier.
+// `tops` : positions croissantes. Pure (testée).
+function outlineAt(tops, y) {
+  let k = -1;
+  for (let i = 0; i < tops.length; i++) { if (tops[i] <= y) k = i; else break; }
+  return k;
+}
+// Clic sur une entrée du sommaire : le fil défile jusqu'à ce message, qui clignote une fois.
+function outlineGo(i) {
+  const l = $('convlist'), e = l && l.querySelector('.cm[data-ci="' + i + '"]'); if (!e) return;
+  l.scrollTop = e.offsetTop - l.offsetTop - 6;
+  e.classList.remove('flash'); void e.offsetWidth; e.classList.add('flash');
+  outlineMark();
+}
+// Surligne dans le sommaire le tour affiché dans le fil (repère : le tiers haut du panneau).
+function outlineMark() {
+  const pr = $('prompts'), l = $('convlist'); if (!pr || !l || !pr.classList.contains('outline')) return;
+  const bs = [...pr.querySelectorAll('.oline')], ids = new Set(bs.map(b => b.dataset.ci));
+  const els = [...l.querySelectorAll('.cm[data-ci]')].filter(e => ids.has(e.dataset.ci));
+  const k = outlineAt(els.map(e => e.offsetTop - l.offsetTop), l.scrollTop + l.clientHeight / 3), ci = k < 0 ? null : els[k].dataset.ci;
+  for (const b of bs) {
+    const on = b.dataset.ci === ci; if (on === b.classList.contains('cur')) continue;
+    b.classList.toggle('cur', on);
+    // L'entrée marquée reste dans la moitié haute de la liste : le bas du panneau peut être sous la zone de réponse.
+    if (on) { const t = b.offsetTop - pr.offsetTop; if (t < pr.scrollTop || t + b.offsetHeight > pr.scrollTop + pr.clientHeight / 2) pr.scrollTop = t - pr.clientHeight / 5; }
+  }
+}
 function renderPromptsOnly(it) {
-  const pr = $('prompts'); if (!pr) return; const sig = JSON.stringify([it.prompts || [], it.queued || []]);
+  const pr = $('prompts'); if (!pr) return;
+  // Conversation complète affichée à côté : les prompts y sont déjà en entier, la colonne en donne le sommaire.
+  const cw = $('conv'), c = conv, out = pr.closest('.split') && cw && !cw.hidden && c && c.key === it.key && c.end != null && !c.err ? promptOutline(c.items, m => convOrigin(m, c.phase)) : null;
+  const pt = $('ctxpt'); if (pt) pt.textContent = out ? T('Sommaire des prompts', 'Prompt outline') : T('Derniers prompts', 'Recent prompts');
+  const sig = JSON.stringify([out ? [out, c.more] : it.prompts || [], it.queued || []]);
   if (pr.dataset.sig !== sig) {
-    pr.dataset.sig = sig; pr.replaceChildren();
-    const ps = (it.prompts || []).slice().reverse();
+    pr.dataset.sig = sig; pr.replaceChildren(); pr.classList.toggle('outline', !!out);
+    const ps = out ? [] : (it.prompts || []).slice().reverse();
     // Messages en file (tapés pendant qu'elle travaille) : pas encore dans l'historique, Claude Code les prendra au tour suivant.
     for (const q of (it.queued || []).slice().reverse()) {
       const d = el('div', 'prompt queued'), w = el('div', 'when'); w.append(el('span', 'tag', T('en file', 'queued')), ' ' + (q.at ? new Date(q.at).toLocaleString(LOCALE) : ''));
       d.title = T('Mis en file pendant que la session travaille : Claude Code le prendra dès qu’il peut', 'Queued while the session works: Claude Code will take it as soon as it can'); d.append(w, el('div', null, q.text)); pr.append(d);
     }
-    if (!ps.length && !(it.queued || []).length) pr.append(el('div', 'empty', it.headless ? T('Un automate reçoit ses consignes par son lanceur : rien dans l’historique des prompts.', 'An automation gets its instructions from its launcher: nothing in the prompt history.') : T('Aucun prompt récent dans l\'historique.', 'No recent prompt in the history.')));
+    if (out) {
+      if (!out.length && !(it.queued || []).length) pr.append(el('div', 'empty', T('Aucun prompt dans la partie chargée de la conversation.', 'No prompt in the loaded part of the conversation.')));
+      for (const o of out.slice().reverse()) {
+        const b = el('button', 'oline ' + o.kind); b.type = 'button'; b.dataset.ci = o.i; b.title = o.text;
+        b.append(el('span', 'when', o.at ? convWhen(o.at) : ''), el('span', 'ot', o.text)); b.onclick = () => outlineGo(o.i); pr.append(b);
+      }
+      if (c.more) { const b = el('button', 'quick older', T('↑ charger plus ancien', '↑ load older')); b.onclick = () => loadConv(it, 'older'); pr.append(b); }
+      outlineMark(); return;
+    }
+    if (!ps.length && !(it.queued || []).length) pr.append(el('div', 'empty', it.headless ?T('Un automate reçoit ses consignes par son lanceur : rien dans l’historique des prompts.', 'An automation gets its instructions from its launcher: nothing in the prompt history.') : T('Aucun prompt récent dans l\'historique.', 'No recent prompt in the history.')));
     for (const p of ps) { const d = el('div', 'prompt'); d.append(el('div', 'when', new Date(p.at).toLocaleString(LOCALE)), el('div', null, p.text)); pr.append(d); }
   }
 }
@@ -5580,6 +5655,7 @@ function convPane() {
   const st = el('span', 'meta'); st.id = 'convstat';
   bar.append(lb, end, st);
   const list = el('div', 'convlist', '…'); list.id = 'convlist';
+  let raf = 0; list.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; outlineMark(); }); }, { passive: true });
   w.append(bar, list); return w;
 }
 function setConvView(v) {
@@ -5593,6 +5669,7 @@ function applyConvView(it) {
   w.hidden = v !== 'conv';
   document.querySelectorAll('.viewtabs .vtab').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   if (v === 'conv') loadConv(it, 'init');
+  renderPromptsOnly(it);   // la colonne suit la vue : sommaire à côté de la conversation, derniers prompts à côté de l'écran
 }
 async function loadConv(it, mode) {
   if (!$('convlist') || !it || !it.sessionId) return;
@@ -6045,11 +6122,14 @@ function drawConv(toBottom, keepTop) {
   else if (c.end != null) frag.append(el('div', 'meta convtop', T('— début de la conversation —', '— start of the conversation —')));
   if (c.err) frag.append(el('div', 'empty', c.err));
   else if (c.end != null && !shown.length) frag.append(el('div', 'empty', c.more ? T('Rien à afficher dans ce dernier morceau du transcript : charge plus ancien.', 'Nothing to show in this last part of the transcript: load older.') : T('Aucun message.', 'No message.')));
-  for (const m of shown) frag.append(convItem(m));
+  // data-ci : rang du message dans la conversation chargée, pour que le sommaire des prompts y fasse défiler.
+  c.items.forEach((m, i) => { if (!tools && (m.r === 'tool' || m.r === 'result')) return; const e = convItem(m); if (m.r === 'user') e.dataset.ci = i; frag.append(e); });
   list.replaceChildren(frag);
   const st = $('convstat'); if (st) st.textContent = c.end == null ? '' : plural(shown.length, 'message', 'messages') + (c.more ? T(' · transcript lu depuis ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' Ko de la fin', ' · transcript read from the last ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' KB') : T(' · conversation entière', ' · whole conversation'));
   if (toBottom || (atBottom && !keepTop)) list.scrollTop = list.scrollHeight;
   else if (keepTop) list.scrollTop = oldTop + (list.scrollHeight - oldH);
+  const cur = byKey(c.key); if (cur) renderPromptsOnly(cur);
+  outlineMark();
 }
 function refreshConv() {
   const it = pickRun(selected && byKey(selected)), w = $('conv');
