@@ -1,7 +1,7 @@
 // La vue d'une demande du lanceur (launcher-view.ts) : UNE étape et UN état de run, dont découlent les gestes proposés
 // et le « à toi », la couleur de la ligne, le bandeau de livraison et « abandonner ». Ces cas étaient ceux de la page.
 import { describe, expect, test } from 'vitest';
-import { STAGES, UNSETTLED_HOLD_MS, publishesWait, requestView, runState, withDroppedOrders, type DroppedAction, type ViewInput, type ViewWait } from '../src/launcher-view.ts';
+import { STAGES, TAKEN_HOLD_MS, UNSETTLED_HOLD_MS, heldOrders, publishesWait, requestView, runState, withDroppedOrders, type DroppedAction, type HeldOrder, type ViewInput, type ViewWait } from '../src/launcher-view.ts';
 
 const NOW = Date.UTC(2026, 10, 22, 17, 0, 0), MIN = 60000, AT = NOW - 10 * MIN;
 const PR = ['merge', 'review', 'recette-skip', 'rework'];
@@ -322,3 +322,42 @@ describe('ordre déposé, pas encore pris par le lanceur (withDroppedOrders)', (
     expect(withDroppedOrders(list, [{ hd: '999999', action: 'merge', at: NOW }]).find((w) => w.hd === '111111')).toBe(pr);
   });
 });
+
+describe('ordre repris par le lanceur, étape pas encore publiée (heldOrders)', () => {
+  const file = { hd: '111111', action: 'merge' as const, at: NOW - MIN };
+  const raws = (v: string) => (): string => v;
+  test('fichier présent : l’ordre tel quel ; fichier repris, étape inchangée : gardé, marqué pris', () => {
+    const held = new Map<string, HeldOrder>();
+    expect(heldOrders(held, [file], raws('avant'), NOW)).toEqual([file]);
+    expect(heldOrders(held, [], raws('avant'), NOW + 1000)).toEqual([{ ...file, taken: true }]);
+    // La demande se lit toujours « livraison demandée », sans geste, et dit que l'ordre est pris.
+    const w = withDroppedOrders([{ hd: '111111', stage: 'pr-awaiting-approval', waitingOn: 'actor', prNumber: 42, since: AT }], [{ ...file, taken: true }])[0]!;
+    expect(w).toMatchObject({ stage: 'delivering', dropped: 'merge', taken: true });
+    expect(String(w.detail)).toContain('ordre pris par le lanceur');
+    expect(view({ phase: 'relecture', stage: 'pr-awaiting-approval', wait: w as ViewWait }).orders).toEqual([]);
+  });
+  test('l’étape publiée change : l’ordre est oublié, l’étape du lanceur refait foi', () => {
+    const held = new Map<string, HeldOrder>();
+    heldOrders(held, [file], raws('avant'), NOW);
+    expect(heldOrders(held, [], raws('après'), NOW + 1000)).toEqual([]);
+    expect(held.size).toBe(0);
+    expect(heldOrders(held, [], raws('avant'), NOW + 2000)).toEqual([]);
+  });
+  test('étape qui ne bouge pas : gardé TAKEN_HOLD_MS après la reprise du fichier, pas au-delà', () => {
+    const held = new Map<string, HeldOrder>();
+    heldOrders(held, [file], raws('avant'), NOW);
+    // Le fichier est resté une heure (lanceur arrêté) : le délai court de sa reprise, pas de l'ordre.
+    const gone = NOW + 3600000;
+    expect(heldOrders(held, [], raws('avant'), gone)).toHaveLength(1);
+    expect(heldOrders(held, [], raws('avant'), gone + TAKEN_HOLD_MS - 1)).toHaveLength(1);
+    expect(heldOrders(held, [], raws('avant'), gone + TAKEN_HOLD_MS)).toEqual([]);
+  });
+  test('l’étape lue tant que le fichier est là est la dernière ; un ordre par demande et par action', () => {
+    const held = new Map<string, HeldOrder>();
+    heldOrders(held, [file], raws('avant'), NOW);
+    heldOrders(held, [file, { hd: '222222', action: 'review', at: NOW }], raws('entre-temps'), NOW + 1000);
+    expect(heldOrders(held, [file], (hd) => (hd === '222222' ? 'autre' : 'entre-temps'), NOW + 2000)).toEqual([file]);
+    expect(heldOrders(held, [], raws('entre-temps'), NOW + 3000)).toEqual([{ ...file, taken: true }]);
+  });
+});
+

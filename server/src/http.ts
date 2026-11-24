@@ -861,7 +861,10 @@ export class Server {
           // Le cache est vidé APRÈS l'ordre : la commande dépose un fichier d'ordre (la nouvelle étape n'est écrite qu'à la
           // passe suivante du lanceur ; la vue lit l'ordre déposé en attendant), et une vue servie pendant qu'elle tourne
           // remettrait l'ancien état en cache.
-          body = JSON.stringify(await runLauncherOrder(j, process.env, this.cfg.modules.launcher));
+          const done = await runLauncherOrder(j, process.env, this.cfg.modules.launcher);
+          body = JSON.stringify(done);
+          // Ordre accepté : retenu même si le lanceur reprend son fichier avant la vue suivante (Launcher.noteOrder).
+          if (done.ok === true) this.launcher.noteOrder(psString(pget(j, 'hd')), psString(pget(j, 'order')));
           this.launcher.invalidate();
           break;
         }

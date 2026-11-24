@@ -3825,7 +3825,7 @@ function renderOrders(it) {
   } else if (wait && wait.dropped) {
     // Ordre déposé (relecture, recette, reprise), pas encore pris : le serveur ne propose plus ses gestes — on dit pourquoi.
     box.append(el('div', 'banner delivering', '⏳ ' + (wait.detail || T('ordre déposé, pas encore pris par le lanceur', 'order filed, not yet taken by the launcher'))
-      + (since ? T(' (à ' + hhmm(since) + ')', ' (at ' + hhmm(since) + ')') : '') + T(' — il le prend à sa prochaine passe.', ' — it takes it on its next pass.')));
+      + (since ? T(' (à ' + hhmm(since) + ')', ' (at ' + hhmm(since) + ')') : '') + (wait.taken ? '.' : T(' — il le prend à sa prochaine passe.', ' — it takes it on its next pass.'))));
   }
   renderDecided(box, it);
   // Les cartes répondues se lisent dans le ticket : relues même quand aucune n'attend plus.

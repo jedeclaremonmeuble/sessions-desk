@@ -239,7 +239,7 @@ export function requestView(i: ViewInput): RequestView {
 /** Ordre DÉPOSÉ auprès du lanceur et pas encore pris. Ses commandes `merge`, `review`, `recette skip`, `recette` et
  *  `rework` écrivent un fichier (`go/<action>-<demande>.json`) que la passe suivante reprend puis efface, accepté ou
  *  refusé ; la nouvelle étape n'est écrite qu'à ce moment, une à deux minutes après le clic. `at` : moment de l'ordre (ms). */
-export type DroppedOrder = { hd: string; action: DroppedAction; at: number };
+export type DroppedOrder = { hd: string; action: DroppedAction; at: number; taken?: boolean };
 /** Actions dont le fichier d'ordre est lu, et ce que la demande devient en l'attendant : la livraison part en
  *  `delivering` ; relecture, recette (faite ou sautée) et reprise rendent la main au lanceur sur la PR (`pr-review`,
  *  ce qu'il écrira lui-même en les prenant). Dans l'ordre où l'on retient l'une plutôt que l'autre. */
@@ -252,6 +252,29 @@ const DROPPED: Record<DroppedAction, { stage: Stage; from: Family[]; fr: string;
   'recette': { stage: 'pr-review', from: ['pr'], fr: 'recette demandée', en: 'testing requested' },
   'rework': { stage: 'pr-review', from: ['pr'], fr: 'reprise demandée', en: 'rework requested' },
 };
+/** Ordre retenu d'une vue à l'autre : `raw`, l'étape de la demande telle que le lanceur la publiait quand l'ordre a
+ *  été vu ; `goneAt`, la première vue où son fichier n'y était plus (0 : il y est encore). */
+export type HeldOrder = { order: DroppedOrder; raw: string; goneAt: number };
+/** Un ordre repris dont l'étape ne bouge pas (refusé sans que rien ne soit publié, publication en panne) ne retient
+ *  la demande que ce temps-là : au-delà, l'étape du lanceur refait foi et ses gestes reviennent. */
+export const TAKEN_HOLD_MS = 5 * 60000;
+/** Les ordres à lire : ceux dont le fichier est là, plus ceux que le lanceur vient de REPRENDRE sans avoir encore publié
+ *  l'étape qui en découle. Il efface le fichier en prenant l'ordre, mais ne publie ses étapes que plus loin dans sa
+ *  passe (parfois des minutes après) : entre les deux, la demande retombait sur « PR à valider » avec ses gestes.
+ *  Un ordre repris (`taken`) est gardé tant que l'étape publiée est EXACTEMENT celle d'avant, TAKEN_HOLD_MS au plus.
+ *  `held` est la mémoire du serveur, mise à jour ici ; `rawOf` : l'étape publiée d'une demande, telle qu'écrite. */
+export function heldOrders(held: Map<string, HeldOrder>, files: DroppedOrder[], rawOf: (hd: string) => string, now: number): DroppedOrder[] {
+  const out = files.slice(), here = new Set<string>();
+  for (const o of files) { const k = `${o.hd}|${o.action}`; here.add(k); held.set(k, { order: o, raw: rawOf(o.hd), goneAt: 0 }); }
+  for (const [k, h] of held) {
+    if (here.has(k)) continue;
+    if (!h.goneAt) h.goneAt = now;
+    if (rawOf(h.order.hd) !== h.raw || now - h.goneAt >= TAKEN_HOLD_MS) { held.delete(k); continue; }
+    out.push({ ...h.order, taken: true });
+  }
+  return out;
+}
+
 type Wait = Record<string, unknown>;
 /** Les attentes publiées, plus les ordres déposés que le lanceur n'a pas encore pris : la demande se lit depuis l'ordre
  *  dans l'étape qu'il lui donnera (bandeau, pastille, plus les gestes déjà donnés) au lieu de garder « PR à valider »
@@ -272,8 +295,10 @@ export function withDroppedOrders(waiting: Wait[], dropped: DroppedOrder[]): Wai
     if (!d.from.includes(from)) continue;
     done.add(o.hd);
     const asked: Wait = { ...(w ?? { hd: o.hd, title: null, prNumber: null, prUrl: null, prHead: null }),
-      stage: d.stage, waitingOn: 'runner', detail: T(`${d.fr} — ordre déposé, pas encore pris par le lanceur`, `${d.en} — order filed, not yet taken by the launcher`),
-      since: o.at, refusalKind: null, dropped: o.action };
+      stage: d.stage, waitingOn: 'runner', detail: o.taken
+        ? T(`${d.fr} — ordre pris par le lanceur, étape pas encore publiée`, `${d.en} — order taken by the launcher, stage not published yet`)
+        : T(`${d.fr} — ordre déposé, pas encore pris par le lanceur`, `${d.en} — order filed, not yet taken by the launcher`),
+      since: o.at, refusalKind: null, dropped: o.action, ...(o.taken ? { taken: true } : {}) };
     if (i >= 0) out[i] = asked; else out.push(asked);
   }
   return out.sort((a, b) => (Number(b.since) || 0) - (Number(a.since) || 0));
