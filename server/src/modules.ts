@@ -26,6 +26,8 @@
 //   }
 //
 // - ui.quota : { "warn": 75, "alert": 90 } — seuils (en %) du quota hebdomadaire : orange, puis rouge + alerte.
+// - ui.vitals : { "commitWarnGb": 12, "commitAlertGb": 8, "diskWarnGb": 20, "diskAlertGb": 15 } — seuils (en Go LIBRES)
+//   des signes vitaux du poste (vitals.ts) : orange sous `…WarnGb`, rouge sous `…AlertGb`.
 // - ui.context : { "warn": 150000, "alert": 300000 } — seuils (en tokens) du contexte d'une session : orange, puis
 //   rouge + passation à une session neuve proposée, ou faite seule si la session l'a demandé (handoff.ts).
 // - delays : notification d'une session qui attend (s), d'une session terminée après un long tour (min), fenêtre
@@ -82,6 +84,8 @@ import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './hando
 export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string }
 /** Ce que la page affiche et qui dépend du poste : préfixe de chemin à ne pas répéter, adresses des PR et des tickets. */
 export interface UiConfig { pathPrefix: string; prUrl: string; ticketUrl: string; ticketLabel: string; language: '' | 'en' | 'fr'; models: ModelCost[]; quota: QuotaLevels;
+  /** Seuils des signes vitaux du poste, en Go libres (vitals.ts) : orange, puis rouge. */
+  vitals: VitalsLevels;
   /** Seuils du contexte d'une session, en tokens (handoff.ts) : orange, puis rouge + passation proposée. */
   context: ContextLevels;
   /** Boutons qui envoient une commande « / » toute faite. null : ceux par défaut (commands.ts) ; [] : aucun. */
@@ -89,6 +93,9 @@ export interface UiConfig { pathPrefix: string; prUrl: string; ticketUrl: string
 /** Seuils du quota hebdomadaire (en %) : `warn` = orange, `alert` = rouge + alerte du lanceur. */
 export interface QuotaLevels { warn: number; alert: number }
 export const DEFAULT_QUOTA: QuotaLevels = Object.freeze({ warn: 75, alert: 90 });
+/** Seuils des signes vitaux, en Go LIBRES : orange sous `…WarnGb`, rouge sous `…AlertGb` (mémoire engageable, disque). */
+export interface VitalsLevels { commitWarnGb: number; commitAlertGb: number; diskWarnGb: number; diskAlertGb: number }
+export const DEFAULT_VITALS: VitalsLevels = Object.freeze({ commitWarnGb: 12, commitAlertGb: 8, diskWarnGb: 20, diskAlertGb: 15 });
 /** Coût relatif d'un modèle : `cost` = multiplicateur par rapport au modèle de référence (cost 1). `offer` : proposé
  *  dans le formulaire « Nouvelle session » (`match` est alors passé tel quel à `claude --model`). */
 export interface ModelCost { match: string; label: string; cost: number; note: string; offer: boolean }
@@ -101,7 +108,7 @@ export const DEFAULT_MODELS: readonly ModelCost[] = Object.freeze([
   { match: 'fable', label: 'Fable', cost: 2, note: '8 $ / 40 $', offer: true },
   { match: 'mythos', label: 'Mythos', cost: 2, note: '8 $ / 40 $', offer: false },
 ]);
-export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', ticketUrl: '', ticketLabel: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, context: { ...DEFAULT_CONTEXT }, shortcuts: null };
+export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', ticketUrl: '', ticketLabel: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null };
 /** Ordre « Lancer maintenant » d'un automate : `python <cli> <args…>`. `confirm` non vide ⇒ la page demande avant. */
 export interface AutomationOrder { id: string; label: string; args: string[]; confirm: string }
 export interface AutomationDef {
@@ -199,7 +206,7 @@ export function parseUi(raw: unknown, env: PathEnv): UiConfig {
   const label = typeof u.ticketLabel === 'string' ? u.ticketLabel.trim().slice(0, 30) : '';
   // language : langue de la page sur ce poste ('en' ou 'fr') ; vide = celle du navigateur. Un choix fait dans la page l'emporte.
   const language = u.language === 'en' || u.language === 'fr' ? u.language : '';
-  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), ticketUrl: httpUrl(u.ticketUrl), ticketLabel: label, language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts) };
+  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), ticketUrl: httpUrl(u.ticketUrl), ticketLabel: label, language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts) };
 }
 
 /** `ui.models` : 30 entrées au plus ; une entrée sans `match` ou sans coût positif est ignorée. Liste absente,
@@ -222,6 +229,15 @@ export function parseQuotaLevels(v: unknown): QuotaLevels {
   const o = obj(v); const pct = (x: unknown, d: number): number => (typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 100 ? x : d);
   const warn = pct(o?.warn, DEFAULT_QUOTA.warn), alert = pct(o?.alert, DEFAULT_QUOTA.alert);
   return warn < alert ? { warn, alert } : { ...DEFAULT_QUOTA };
+}
+
+/** `ui.vitals` : Go libres, de 1 à 4096 ; pour chaque paire, alerte < avertissement, sinon la paire par défaut. */
+export function parseVitalsLevels(v: unknown): VitalsLevels {
+  const o = obj(v); const gb = (x: unknown, d: number): number => (typeof x === 'number' && Number.isFinite(x) && x >= 1 && x <= 4096 ? x : d);
+  const pair = (warn: unknown, alert: unknown, dw: number, da: number): [number, number] => { const w = gb(warn, dw), a = gb(alert, da); return a < w ? [w, a] : [dw, da]; };
+  const [commitWarnGb, commitAlertGb] = pair(o?.commitWarnGb, o?.commitAlertGb, DEFAULT_VITALS.commitWarnGb, DEFAULT_VITALS.commitAlertGb);
+  const [diskWarnGb, diskAlertGb] = pair(o?.diskWarnGb, o?.diskAlertGb, DEFAULT_VITALS.diskWarnGb, DEFAULT_VITALS.diskAlertGb);
+  return { commitWarnGb, commitAlertGb, diskWarnGb, diskAlertGb };
 }
 
 /** Délais du serveur (clé `delays`) : chacun facultatif ; l'option de même rôle en ligne de commande passe avant. */

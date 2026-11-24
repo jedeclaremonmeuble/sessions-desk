@@ -521,6 +521,33 @@
             }
           }
         },
+        "vitals": {
+          "description": "Machine vitals thresholds, in free GB; alert < warn for each pair.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "commitWarnGb": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "commitAlertGb": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "diskWarnGb": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "diskAlertGb": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 4096
+            }
+          }
+        },
         "shortcuts": {
           "type": "array",
           "items": {

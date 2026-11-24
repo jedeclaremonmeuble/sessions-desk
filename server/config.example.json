@@ -67,6 +67,12 @@
     ]
   },
   "ui": {
+    "vitals": {
+      "commitWarnGb": 12,
+      "commitAlertGb": 8,
+      "diskWarnGb": 20,
+      "diskAlertGb": 15
+    },
     "context": {
       "warn": 150000,
       "alert": 300000
