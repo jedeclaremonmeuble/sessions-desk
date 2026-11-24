@@ -8,7 +8,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { DRIVER_EXE, REPO, TestConsole } from '../test/helpers.ts';
 
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -50,7 +50,7 @@ interface Demo { id: string; cwd: string; title: string; status: 'idle' | 'busy'
   /** Sous-agents lancés par la session : début il y a `startMin` minutes, `minutes` de travail (le dernier appel d'un agent en cours est d'à l'instant). */
   /** Files the session wrote (relative to its folder): [path, created, number of writes]. */
   wrote?: [string, boolean, number][];
-  /** Files a message names without the session having written them with a tool (relative to its folder). */
+  /** Files a message names without the session having written them with a tool (relative to its folder, or absolute). */
   names?: string[];
   agents?: { type: string; description: string; model: string; startMin: number; minutes: number; tools: number; background?: boolean; running?: boolean }[] }
 const id = (n: number): string => `${String(n).repeat(8)}-0000-4000-8000-00000000000${n}`;
@@ -78,8 +78,8 @@ const demos: Demo[] = [
     prompts: ['write the release notes for 2.3 from the merged PRs since 2.2'] },
   { id: id(5), cwd: api, title: 'Upgrade to Node 22', status: 'idle', ageMin: 26, model: 'claude-sonnet-5-5', ctx: 332_000,
     screen: { mode: 'empty' },
-    talk: [['upgrade the API to Node 22 and fix whatever breaks', 'Upgraded to Node 22. Two changes were needed: the `url.parse` calls now use `new URL()`, and the test runner config moved to `node:test`. All 412 tests pass, the run is in `reports/node22-tests.txt`.\n\nPull request **#131** is merged.']],
-    names: ['reports/node22-tests.txt'],
+    talk: [['upgrade the API to Node 22 and fix whatever breaks', 'Upgraded to Node 22. Two changes were needed: the `url.parse` calls now use `new URL()`, and the test runner config moved to `node:test`. All 412 tests pass, the run is in `reports/node22-tests.txt`.\n\nPull request **#131** is merged. The upgrade notes for the other teams are in `' + join(docs, 'upgrade-node22.md') + '`.']],
+    names: ['reports/node22-tests.txt', join(docs, 'upgrade-node22.md')],
     pr: 131, merged: true, prompts: ['upgrade the API to Node 22 and fix whatever breaks'] },
 ];
 
@@ -114,7 +114,7 @@ for (const d of demos) {
     for (let k = 0; k < writes; k++) lines.push({ parentUuid: 'p', type: 'user', message: { role: 'user', content: [{ tool_use_id: `toolu_w${n}x${k}`, type: 'tool_result', content: 'ok' }] }, timestamp: at(d.ageMin + 12 - n * 3 - k),
       toolUseResult: created && k === 0 ? { type: 'create', filePath: file, content: '', structuredPatch: [], originalFile: null } : { filePath: file, oldString: 'a', newString: 'b', structuredPatch: [] } });
   }
-  for (const rel of d.names ?? []) { const file = join(d.cwd, ...rel.split('/')); mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, `${rel}\n`); }
+  for (const rel of d.names ?? []) { const file = isAbsolute(rel) ? rel : join(d.cwd, ...rel.split('/')); mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, `${rel}\n`); }
   if (d.pr) {
     const url = `https://github.com/acme/shop/pull/${d.pr}`;
     if (!d.merged) lines.push({ parentUuid: 'p', type: 'user', message: { role: 'user', content: [{ tool_use_id: 'toolu_pr', type: 'tool_result', content: url }] }, timestamp: at(d.ageMin + 1),

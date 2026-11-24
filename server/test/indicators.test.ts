@@ -197,6 +197,14 @@ describe('lecture d\'une session', () => {
     expect(two.files.map((x) => [x.path, x.edits])).toEqual([[NOTE, 2], [APP, 2]]);
     expect((await r.read(SID, file)).files).toEqual(two.files);
   });
+  test('chemins absolus écrits ou cités par la session : connus après lecture, pas les noms relatifs', async () => {
+    const r = new IndicatorReader(), said2 = (text: string): string => JSON.stringify({ parentUuid: 'x', message: { role: 'assistant', content: [{ type: 'text', text }] }, type: 'assistant', timestamp: T1 }) + '\n';
+    expect(r.known(SID).size).toBe(0);
+    writeFileSync(file, edited(T1, APP) + said2('Export dans `C:\\exports\\Ventes.csv`, voir aussi `docs/note.md`.'));
+    await r.read(SID, file);
+    expect([...r.known(SID)].sort()).toEqual(['c:\\exports\\ventes.csv', 'c:\\work\\shop\\src\\app.ts']);
+    expect(r.known('autre').size).toBe(0);
+  });
   test('transcript absent : zéro, sans erreur', async () => {
     expect(await new IndicatorReader().read(SID, join(dir, 'absent.jsonl'))).toEqual({ workedMs: 0, turns: 0, longestMs: 0, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [], cited: [] });
   });

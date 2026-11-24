@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { fileHeaders, fileNameOk, MAX_FILE, parseHints, readSessionFile, resolveFile, revealArgs, revealFile, scratchpads, secretPath } from '../src/files.ts';
+import { fileHeaders, fileNameOk, MAX_FILE, parseHints, pathKey, readSessionFile, resolveFile, revealArgs, revealFile, scratchpads, secretPath } from '../src/files.ts';
 import { PAGE_DIR } from './helpers.ts';
 
 const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
@@ -31,6 +31,29 @@ describe('page : un `code` qui peut être un fichier', () => {
     expect(sessionHints('dossier de la session `6d193f22-…\\scratchpad\\`')).toEqual(['6d193f22']);
     expect(sessionHints(`session ${SID} puis ${SID} et 0a1b2c3d`)).toEqual(['6d193f22', '0a1b2c3d']);
     expect(sessionHints('hash 6d193f22aa, mot ABCDEF12, x6d193f22')).toEqual([]);
+  });
+});
+
+describe('fichier hors des dossiers de la session', () => {
+  const cwd = join(dir, 'hors', 'projet'), away = join(dir, 'hors', 'autre-worktree');
+  const note = put(join(away, 'docs', 'note.md')), env = put(join(away, '.env')), head = put(join(away, '.git', 'HEAD')); put(join(cwd, 'a.txt'));
+  const roots = (...known: string[]) => ({ dirs: [cwd], tempDir: join(dir, 'hors', 'temp'), known: new Set(known.map(pathKey)) });
+
+  test('servi seulement si la session l\'a écrit ou cité par ce chemin absolu', () => {
+    expect(resolveFile(note, roots())).toBeNull();
+    expect(resolveFile(note, { dirs: [cwd], tempDir: join(dir, 'hors', 'temp') })).toBeNull();
+    expect(resolveFile(note, roots(note))).toMatch(/note\.md$/);
+    expect(resolveFile(join(away, 'docs', '..', 'docs', 'note.md'), roots(note))).toMatch(/note\.md$/);   // même chemin, normalisé
+    expect(resolveFile(join(away, 'docs', 'absent.md'), roots(join(away, 'docs', 'absent.md')))).toBeNull();
+  });
+  test('un nom relatif reste cherché dans les dossiers de la session', () => {
+    expect(resolveFile('docs/note.md', roots(note))).toBeNull();
+    expect(resolveFile('a.txt', roots(note))).toMatch(/a\.txt$/);
+  });
+  test('les refus demeurent : secrets, dépôt git, dossier', () => {
+    expect(resolveFile(env, roots(env))).toBeNull();
+    expect(resolveFile(head, roots(head))).toBeNull();
+    expect(resolveFile(join(away, 'docs'), roots(join(away, 'docs')))).toBeNull();
   });
 });
 
