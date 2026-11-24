@@ -3191,7 +3191,7 @@ function renderRunDetail(it, force) {
   if (runRefusal && runRefusal.sid === (r.sessionId || it.sessionId) && !r.running && Date.now() - runRefusal.at < 60000) head.append(el('pre', 'orderres ko', T('⛔ Conversation non rouverte : ', '⛔ Conversation not reopened: ') + runRefusal.text));
 }
 // La DEMANDE derrière un run (en-tête du détail) : demandeur, date, type, statut, assigné, client, liens Teams et
-// de tickets, début de la description — lue par GET /api/launcher/hd (commande de lecture des tickets du lanceur), gardée
+// de tickets, description entière — lue par GET /api/launcher/hd (commande de lecture des tickets du lanceur), gardée
 // ici par HD (l'en-tête se redessine toutes les 2 s ; le serveur garde 5 min). hdParts est PURE (testée : server/test/page-pure.test.ts).
 const HD_STATUS_FR = { New:T('Nouveau', 'New'), Open:T('Ouvert', 'Open'), InProgress:T('En cours', 'In progress'), Pending:T('En attente', 'Pending'), Waiting:T('En attente', 'Waiting'), Resolved:T('Résolu', 'Resolved'), Closed:T('Fermé', 'Closed') };
 const HD_KIND_FR = { Bug:'🐞 Bug', Idee:T('💡 Idée', '💡 Idea') };
@@ -3230,7 +3230,7 @@ function hdBox(hd, h) {
   if (ui().ticketUrl) line.append(' · ', link((ui().ticketLabel || 'Ticket') + ' ↗', ui().ticketUrl + h.hd));
   if (h.teamsUrl) line.append(' · ', link('Teams ↗', h.teamsUrl));
   box.append(line);
-  if (h.description) { const d = el('div', 'hdd', h.description); d.title = T('Début de la description de la demande', 'Start of the request description'); box.append(d); }
+  if (h.description) { const d = el('div', 'hdd', h.description); d.title = T('Description de la demande', 'Request description'); box.append(d); }
   return box;
 }
 // Les ÉCHANGES de la demande (notes internes, réponses, messages Teams), du plus ancien au plus récent : tout le fil

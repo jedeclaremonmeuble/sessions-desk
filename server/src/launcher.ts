@@ -199,17 +199,23 @@ export function lookupDeliveryDiff(hd: string, env: NodeJS.ProcessEnv = process.
 // hdSummary est PURE : elle ne garde de la réponse que ce que le détail affiche (en-tête et échanges, pas les gardes).
 /** Texte gardé par échange (la commande coupe déjà à HD_TEXT_MAX) et nombre d'échanges gardés (les plus récents). */
 export const HD_TEXT_MAX = 4000, HD_EXCHANGES_MAX = 80;
+/** Texte d'une demande : fins de ligne unifiées, blancs de fin de ligne ôtés, trois sauts de ligne ou plus ramenés à
+ *  deux, puis coupé à HD_TEXT_MAX en le signalant par « … ». */
+function hdText(v: unknown): string {
+  const t = psString(v).replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return t.length > HD_TEXT_MAX ? t.slice(0, HD_TEXT_MAX - 1) + '…' : t;
+}
 /** Les échanges publiés d'une demande, du plus ancien au plus récent — PURE. Un brouillon n'en est pas un. */
 export function hdExchanges(list: unknown, requester: string | null): Obj[] {
   if (!Array.isArray(list)) return [];
   const rows = (list as unknown[]).filter((i): i is Obj => !!i && typeof i === 'object' && !Array.isArray(i) && (i as Obj).isDraft !== true)
     .map((i) => {
-      const text = psString(i.text).replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      const text = hdText(i.text);
       const files = Array.isArray(i.attachments) ? i.attachments.length : 0;
       const date = typeof i.date === 'string' && i.date.trim() ? i.date.trim() : null;
       const author = i.isRequester === true && requester ? requester : (typeof i.author === 'string' && i.author.trim() ? i.author.trim() : null);
       return { id: typeof i.id === 'number' ? i.id : null, type: typeof i.type === 'string' ? i.type : null, date, author,
-        requester: i.isRequester === true, teams: i.isTeamsReply === true, files, text: text.length > HD_TEXT_MAX ? text.slice(0, HD_TEXT_MAX - 1) + '…' : text };
+        requester: i.isRequester === true, teams: i.isTeamsReply === true, files, text };
     })
     .filter((r) => r.text || r.files);
   rows.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || (a.id ?? 0) - (b.id ?? 0));
@@ -222,14 +228,15 @@ export function hdSummary(j: unknown): Obj | null {
   const id = typeof t.id === 'number' ? t.id : Number(psString(t.id));
   if (!Number.isInteger(id) || id <= 0) return null;
   const who = Array.isArray(t.mentionable) ? (t.mentionable as Obj[]).find((m) => m && m.agentId && m.agentId === t.requesterAgentId) : undefined;
-  const desc = (s(t.description) ?? '').replace(/\s+/g, ' ');
+  // La description ENTIÈRE, paragraphes gardés : la lire ne doit pas obliger à ouvrir le ticket.
+  const desc = hdText(t.description);
   const teams = s(ir.teamsWebUrl);
   return {
     hd: id, title: s(t.title), requester: s(who?.label), createdAt: s(t.createdAt), status: s(t.status), priority: s(t.priority),
     assignee: s(t.assignee), kind: s(ir.kind), domain: s(ir.domain), severity: s(ir.severity),
     clients: Array.isArray(t.linkedClientIds) ? t.linkedClientIds.length : 0,
     teamsUrl: teams && teams.startsWith('https://teams.microsoft.com/') ? teams : null,
-    description: desc ? (desc.length > 400 ? desc.slice(0, 399) + '…' : desc) : null,
+    description: desc || null,
     exchanges: hdExchanges(t.interactions, s(who?.label)),
   };
 }
