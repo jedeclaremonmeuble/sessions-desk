@@ -393,6 +393,37 @@ function suggestionMode(quota, setting, now) {
     tip: T('Quota en alerte : Claude Code ne génère plus de proposition de prompt (ligne 💡 de la liste vide).\nPour les garder : CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true dans le bloc env de ~/.claude/settings.json (nouvelles sessions).', 'Quota warning: Claude Code no longer generates prompt suggestions (the 💡 line of the list is empty).\nTo keep them: CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true in the env block of ~/.claude/settings.json (new sessions).') };
 }
 // Bandeau compact de la barre latérale : un compte par ligne (le nom seulement s'il y en a plusieurs).
+// ── Signes vitaux du poste (data.vitals, serveur : vitals.ts) ──
+// Fonction pure (testée : server/test/page-pure.test.ts) : (relevé, seuils ui.vitals, maintenant) → cases à afficher.
+// Les seuils sont en Go LIBRES : orange sous `…WarnGb`, rouge sous `…AlertGb`. Relevé plus vieux que 3 min : estompé.
+const VITALS_STALE = 3 * 60000;
+function vitalsView(v, levels, now) {
+  if (!v || !v.ram) return null;
+  const L = levels || { commitWarnGb: 12, commitAlertGb: 8, diskWarnGb: 20, diskAlertGb: 15 };
+  const low = (free, warn, alert) => free < alert ? 'waiting' : free < warn ? 'ask' : 'idle';
+  const gb = n => (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString(LOCALE) + T(' Go', ' GB');
+  const cells = [];
+  if (v.commit) cells.push({ key: 'commit', big: gb(v.commit.freeGb), label: T('engageable', 'commit'), level: low(v.commit.freeGb, L.commitWarnGb, L.commitAlertGb),
+    tip: T('Mémoire engageable libre (mémoire vive + fichier d\'échange, moins ce que les processus ont réservé) : ', 'Free commit memory (RAM + page file, minus what processes reserved): ') + gb(v.commit.freeGb) + T(' sur ', ' of ') + gb(v.commit.totalGb) });
+  if (v.disk) cells.push({ key: 'disk', big: gb(v.disk.freeGb), label: T('disque', 'disk'), level: low(v.disk.freeGb, L.diskWarnGb, L.diskAlertGb),
+    tip: T('Disque libre : ', 'Free disk: ') + gb(v.disk.freeGb) + T(' sur ', ' of ') + gb(v.disk.totalGb) });
+  const ramPct = v.ram.totalGb > 0 ? Math.round((1 - v.ram.freeGb / v.ram.totalGb) * 100) : 0;
+  cells.push({ key: 'ram', big: ramPct + ' %', label: T('mém. vive', 'RAM'), level: ramPct >= 95 ? 'waiting' : ramPct >= 85 ? 'ask' : 'idle',
+    tip: T('Mémoire vive utilisée : ', 'RAM in use: ') + ramPct + T(' % — ', '% — ') + gb(v.ram.freeGb) + T(' libres sur ', ' free of ') + gb(v.ram.totalGb) });
+  if (v.cpu != null) cells.push({ key: 'cpu', big: v.cpu + ' %', label: T('proc.', 'CPU'), level: v.cpu >= 95 ? 'ask' : 'idle', tip: T('Charge du processeur : ', 'CPU load: ') + v.cpu + ' %' });
+  const procs = (v.procs || []).slice(0, 5).map(p => p.name + ' ×' + p.count + ' — ' + gb(p.gb));
+  return { cells, stale: now - v.at > VITALS_STALE, procs,
+    tip: cells.map(c => c.tip).join('\n') + (procs.length ? '\n\n' + T('Processus qui réservent le plus de mémoire :', 'Processes reserving the most memory:') + '\n' + procs.join('\n') : '') };
+}
+function renderVitals() {
+  const box = $('vitals'); if (!box) return;
+  const v = vitalsView(data && data.vitals, ui().vitals, Date.now());
+  const sig = v ? v.cells.map(c => c.key + c.big + c.level).join('|') + '|' + v.stale + '|' + v.procs.join(',') : '';
+  if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.replaceChildren();
+  if (!v) return;
+  box.className = v.stale ? 'stale' : ''; box.title = v.tip + (v.stale ? '\n\n' + T('Relevé ancien : le serveur ne mesure plus.', 'Old reading: the server is no longer measuring.') : '');
+  for (const c of v.cells) { const d = el('span', 'vcell ' + c.level); d.append(el('b', null, c.big), ' ' + c.label); box.append(d); }
+}
 function renderQuota() {
   const box = $('quota'); if (!box) return;
   const all = quotas(), vs = all.filter(v => v.ok);
@@ -6804,7 +6835,7 @@ async function tick() {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose();
-    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); }
+    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
     if (pendingRun && runData) { const hd = pendingRun; pendingRun = null; openRun(hd); }   // ?run= : runs arrivés avant l'état
