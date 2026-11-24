@@ -5,8 +5,8 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { applyMcpLine, cleanError, emptyConfig, mcpConfig, McpConfigReader, mcpDown, mcpKey, McpScan, mcpServers, newFold, type McpFold } from '../src/mcp.ts';
-import { ClaudeJson } from '../src/trust.ts';
+import { applyMcpLine, cleanError, emptyConfig, mcpConfig, McpConfigReader, projectRoot, mcpDown, mcpKey, McpScan, mcpServers, newFold, type McpFold } from '../src/mcp.ts';
+import { ClaudeJson, trustKey } from '../src/trust.ts';
 import { PAGE_DIR } from './helpers.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-mcp-'));
@@ -16,6 +16,7 @@ let clock = Date.UTC(2026, 10, 20, 9, 0);
 const ts = (): string => new Date(clock += 60_000).toISOString();
 const delta = (o: Record<string, unknown>): string => JSON.stringify({ parentUuid: 'x', isSidechain: false, attachment: { type: 'deferred_tools_delta', addedNames: [], removedNames: [], ...o }, type: 'attachment', timestamp: ts() });
 const instr = (added: string[], removed: string[] = []): string => JSON.stringify({ parentUuid: 'x', isSidechain: false, attachment: { type: 'mcp_instructions_delta', addedNames: added, addedBlocks: added.map((n) => '## ' + n), removedNames: removed }, type: 'attachment', timestamp: ts() });
+const org = (uuid: string): string => JSON.stringify({ parentUuid: 'x', isSidechain: false, attachment: { type: 'credential_org', organizationUuid: uuid }, type: 'attachment', timestamp: ts() });
 const compact = (): string => JSON.stringify({ parentUuid: null, isSidechain: false, type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', timestamp: ts() });
 const said = (text: string): string => JSON.stringify({ parentUuid: 'x', isSidechain: false, type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] }, timestamp: ts() });
 const tools = (server: string, ...names: string[]): string[] => names.map((n) => `mcp__${mcpKey(server)}__${n}`);
@@ -113,6 +114,30 @@ describe('repli du transcript', () => {
     expect(byName(f)['ancien-demo']!.status).toBe('lost');                    // configuration non lue : on ne peut pas le dire
   });
 
+  test('changement de compte : les serveurs de l’ancien compte qui s’en vont sont « retirés », jamais signalés', () => {
+    const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b';
+    const f = fold(org(A), delta({ addedNames: [...tools(M365, 'a'), ...tools('claude.ai Drive', 'a'), ...tools('crm-demo', 'a')] }), org(B),
+      delta({}),                                                                // un tour plus tard : rien encore
+      delta({ removedNames: [...tools(M365, 'a'), ...tools('claude.ai Drive', 'a')], addedNames: tools('claude.ai Drive', 'authenticate') }));
+    expect(byName(f)[M365]).toMatchObject({ status: 'removed', why: 'account', alert: false });
+    expect(byName(f)['claude.ai Drive']).toMatchObject({ status: 'removed', why: 'account', alert: false });   // pas « à authentifier »
+    expect(mcpDown(f)).toEqual([]);
+    // reconnecté sous le nouveau compte, puis tombé : une vraie panne
+    applyMcpLine(f, delta({ addedNames: tools(M365, 'a') }));
+    expect(byName(f)[M365]!.status).toBe('connected');
+    applyMcpLine(f, delta({ removedNames: tools(M365, 'a') }));
+    expect(byName(f)[M365]).toMatchObject({ status: 'lost', why: null, alert: true });
+    // resté connecté pendant le changement puis tombé : toujours compté comme l'ancien compte (il s'était connecté sous A)
+    applyMcpLine(f, delta({ removedNames: tools('crm-demo', 'a') }));
+    expect(byName(f)['crm-demo']).toMatchObject({ status: 'removed', why: 'account' });
+  });
+
+  test('même compte, ou compte inconnu : une perte reste une panne', () => {
+    const A = '00000000-0000-4000-8000-00000000000a';
+    expect(byName(fold(org(A), delta({ addedNames: tools(M365, 'a') }), org(A), delta({ removedNames: tools(M365, 'a') })))[M365]!.status).toBe('lost');
+    expect(byName(fold(delta({ addedNames: tools(M365, 'a') }), org(A), delta({ removedNames: tools(M365, 'a') })))[M365]!.status).toBe('lost');
+  });
+
   test('désactivé par /mcp disable en cours de session : « désactivé », jamais signalé', () => {
     const f = fold(delta({ addedNames: tools('notes-demo', 'a') }), delta({ removedNames: tools('notes-demo', 'a') }));
     const c = { ...emptyConfig(), user: ['notes-demo'], disabled: ['notes-demo'] };
@@ -155,6 +180,7 @@ describe('repli du transcript', () => {
     expect(byName(f)[M365]!.status).toBe('connected');            // rien n'est oublié avant l'annonce suivante
     applyMcpLine(f, delta({ addedNames: tools('crm-demo', 'a') }));
     expect(byName(f)[M365]).toMatchObject({ status: 'lost', alert: true });
+    expect(byName(f)[M365]!.lostAt).toBeTypeOf('number');                     // avec son heure, comme hors /compact
     expect(byName(f)['crm-demo']!.status).toBe('connected');
   });
 
@@ -169,6 +195,15 @@ describe('repli du transcript', () => {
     const side = JSON.stringify({ parentUuid: 'x', isSidechain: true, attachment: { type: 'deferred_tools_delta', addedNames: tools(M365, 'a') }, type: 'attachment', timestamp: ts() });
     const f = fold(side, said(delta({ addedNames: tools(M365, 'a') })), '{"type":"attachment","attachment":{"type":"deferred_tools_delta"');
     expect(mcpServers(f, emptyConfig())).toEqual([]);
+  });
+
+  test('un nom de serveur qui contient « __ » : ses outils vont au serveur connu, pas à une coupure au premier « __ »', () => {
+    const f = fold(delta({ addedNames: ['mcp__crm__demo__whoami', 'mcp__crm__demo__search'] }));
+    expect(Object.keys(byName(f))).toEqual(['crm']);                          // inconnu : coupure au premier « __ »
+    const g = fold(instr(['crm  demo']), delta({ addedNames: ['mcp__crm__demo__whoami', 'mcp__crm__demo__search'] }));
+    expect(mcpServers(g, emptyConfig()).map((x) => `${x.name}/${x.status}/${x.tools}`)).toEqual(['crm  demo/connected/2']);
+    const h = fold(delta({ addedNames: ['mcp__crm__demo__authenticate'], needsAuthMcpServers: ['crm  demo'] }));
+    expect(mcpServers(h, emptyConfig()).map((x) => `${x.name}/${x.status}`)).toEqual(['crm  demo/needs-auth']);
   });
 
   test('nom lisible d\'un serveur connu seulement par ses outils', () => {
@@ -208,6 +243,21 @@ describe('groupes, d\'après la configuration', () => {
 });
 
 describe('McpConfigReader : configuration lue sur disque', () => {
+  test('serveurs locaux : rangés sous la racine du dépôt principal (worktree, sous-dossier), sinon sous le dossier', () => {
+    const d = join(dir, 'cfg-depot'), repo = join(d, 'repo'), wt = join(d, 'repo', '.claude', 'worktrees', 'essai');
+    mkdirSync(join(repo, '.git', 'worktrees', 'essai'), { recursive: true }); mkdirSync(join(wt, 'web'), { recursive: true });
+    writeFileSync(join(wt, '.git'), `gitdir: ${join(repo, '.git', 'worktrees', 'essai')}\n`);
+    writeFileSync(join(repo, '.git', 'worktrees', 'essai', 'commondir'), '../..\n');
+    mkdirSync(join(d, 'hors-depot'), { recursive: true });
+    expect(trustKey(projectRoot(join(wt, 'web')))).toBe(trustKey(repo));
+    expect(trustKey(projectRoot(join(repo)))).toBe(trustKey(repo));
+    const cj = join(d, '.claude.json');
+    writeFileSync(cj, JSON.stringify({ projects: { [repo.replace(/\\/g, '/')]: { mcpServers: { 'paiement-demo': {} }, disabledMcpServers: ['notes-demo'] } } }));
+    const c = new McpConfigReader(new ClaudeJson(() => cj), () => null).read(join(wt, 'web'));
+    expect(c).toMatchObject({ local: ['paiement-demo'], disabled: ['notes-demo'] });
+    // hors dépôt : la clé est le dossier lui-même (projectRoot remonte jusqu'à la racine sans trouver de .git)
+    expect(mcpConfig({ projects: { 'C:/x/y': { mcpServers: { a: {} } } } }, ['C:/x', 'C:\\x\\y'], undefined).local).toEqual(['a']);
+  });
   test('.claude.json : la boucle MCP se contente d’un contenu de moins de 30 s, la vérification d’un lancement le relit', () => {
     const d = join(dir, 'cfg-frais'); mkdirSync(d, { recursive: true });
     const cj = join(d, '.claude.json'); writeFileSync(cj, JSON.stringify({ mcpServers: { 'a-demo': {} } }));
@@ -265,6 +315,15 @@ describe('McpScan : lecture incrémentale', () => {
     expect(mcpDown(scan.fold(p))).toEqual([M365]);
     expect(scan.peek(p)!.cwd).toBe('C:\\code\\demo');                         // gardé quand l'appelant ne le redonne pas
   });
+  test('un transcript que la boucle ne lit plus est oublié des deux lecteurs, puis relu en entier s’il revient', () => {
+    const scan = new McpScan(0), p = join(dir, 'oubli.jsonl'), q = join(dir, 'autre.jsonl');
+    writeFileSync(p, delta({ addedNames: tools(M365, 'a') }) + '\n'); writeFileSync(q, '');
+    scan.fold(p);
+    const t0 = Date.now(); while (Date.now() === t0) { /* une milliseconde passe */ }
+    scan.fold(q);                                                               // p n'est plus lu : oublié
+    expect(scan.peek(p)).toBeNull();
+    expect(mcpServers(scan.fold(p), emptyConfig()).map((x) => x.status)).toEqual(['connected']);   // relu depuis le début
+  });
   test('une seule lecture du transcript pour les tâches planifiées et les serveurs MCP', () => {
     const scan = new McpScan(), p = join(dir, 'partage.jsonl');
     const cron = JSON.stringify({ type: 'assistant', isSidechain: false, timestamp: ts(), message: { content: [{ type: 'tool_use', id: 't1', name: 'CronCreate', input: { cron: '0 9 * * *', prompt: 'x' } }] } });
@@ -282,7 +341,7 @@ describe('page : ce qui s\'affiche', () => {
   const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const cutFn = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
   const cutConst = (name: string): string => { const m = new RegExp(`\\nconst ${name} = [^\\n]*\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const consts = ['MCP_ORDER', 'mcpBad', 'mcpShort'], fns = ['mcpStatusText', 'mcpLine', 'mcpGroups', 'mcpSummary', 'mcpDownTag'];
+  const consts = ['MCP_ORDER', 'mcpBad', 'mcpShort'], fns = ['mcpStatusText', 'mcpLine', 'mcpGroups', 'mcpSummary', 'mcpDownTag', 'mcpFix'];
   const page = new Function('LOCALE', [...consts.map(cutConst), ...fns.map(cutFn)].join('\n') + `\nreturn { ${fns.join(', ')} };`)('fr-FR') as Record<string, (...a: any[]) => any>;
   const srv = (o: Record<string, unknown>) => ({ name: 'crm-demo', group: 'user', status: 'connected', tools: 30, error: null, lostAt: null, alert: false, ...o });
 
@@ -296,7 +355,7 @@ describe('page : ce qui s\'affiche', () => {
   });
   test('groupes non vides, dans l\'ordre de /mcp', () => {
     const g = page.mcpGroups!([srv({ name: 'b', group: 'plugin' }), srv({ name: 'a', group: 'claudeai' }), srv({ name: 'c', group: 'local' }), srv({ name: 'd', group: 'plugin' })]);
-    expect(g.map((x: { label: string; servers: { name: string }[] }) => x.label + ':' + x.servers.map((s) => s.name).join(','))).toEqual(['Local (ce dossier):c', 'claude.ai:a', 'Plugins:b,d']);
+    expect(g.map((x: { label: string; servers: { name: string }[] }) => x.label + ':' + x.servers.map((s) => s.name).join(','))).toEqual(['Local:c', 'claude.ai:a', 'Plugins:b,d']);
   });
   test('résumé : les serveurs tombés d\'abord', () => {
     expect(page.mcpSummary!([srv({}), srv({ name: 'x' }), srv({ name: 'p', status: 'needs-auth' })])).toBe('🔌 MCP · 2 connectés · 1 à authentifier');
@@ -305,6 +364,12 @@ describe('page : ce qui s\'affiche', () => {
     expect(page.mcpSummary!([srv({}), srv({ name: 'claude.ai Calendrier', status: 'needs-auth', alert: true }), srv({ name: 'p', status: 'needs-auth' })]))
       .toBe('🔌 MCP · ⚠ Calendrier à authentifier · 1 connecté · 1 à authentifier');
     expect(page.mcpStatusText!(srv({ status: 'removed' }))).toBe('retiré');
+    expect(page.mcpLine!(srv({ name: M365, status: 'removed', tools: 0, why: 'account' }))).toBe('◌ claude.ai Microsoft 365 · retiré · compte changé');
+  });
+  test('que proposer : reconnecter (déconnecté, en échec), ou se connecter de nouveau au service (à authentifier)', () => {
+    expect(page.mcpFix!([srv({}), srv({ name: M365, status: 'lost', alert: true })])).toEqual({ reconnect: true, signIn: [] });
+    expect(page.mcpFix!([srv({ name: 'claude.ai Calendrier', status: 'needs-auth', alert: true }), srv({ name: 'p', status: 'needs-auth' })])).toEqual({ reconnect: false, signIn: ['claude.ai Calendrier'] });
+    expect(page.mcpFix!([srv({ status: 'failed', alert: true }), srv({ name: 'g', status: 'needs-auth', alert: true })])).toEqual({ reconnect: true, signIn: ['g'] });
   });
   test('pastille du tableau', () => {
     expect(page.mcpDownTag!(undefined)).toBe('');

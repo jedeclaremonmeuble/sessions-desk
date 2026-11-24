@@ -833,12 +833,13 @@ function mcpStatusText(s) {
 function mcpLine(s) {
   const icon = { connected: '✔', pending: '…', 'needs-auth': '🔑', failed: '✘', lost: '✘', removed: '◌', disabled: '◌', absent: '◌' }[s.status] || '·';
   return [icon + ' ' + s.name, mcpStatusText(s), s.status === 'connected' && s.tools ? s.tools + (s.tools > 1 ? T(' outils', ' tools') : T(' outil', ' tool')) : null,
+    s.why === 'account' ? T('compte changé', 'account switched') : s.why === 'blocked' ? T('bloqué', 'blocked') : s.why === 'config' ? T('plus configuré', 'no longer configured') : null,
     s.lostAt ? T('depuis le ', 'since ') + new Date(s.lostAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : null,
     s.error].filter(Boolean).join(' · ');
 }
 // Groupes non vides, dans l'ordre de /mcp : [{ group, label, servers }]. Pure (testée).
 function mcpGroups(servers) {
-  const L = { local: T('Local (ce dossier)', 'Local (this folder)'), project: T('Projet (.mcp.json)', 'Project (.mcp.json)'), user: T('Utilisateur', 'User'),
+  const L = { local: T('Local', 'Local'), project: T('Projet (.mcp.json)', 'Project (.mcp.json)'), user: T('Utilisateur', 'User'),
     claudeai: 'claude.ai', plugin: T('Plugins', 'Plugins'), builtin: T('Intégrés', 'Built-in'), other: T('Autres', 'Other') }, out = [];
   for (const g of MCP_ORDER) { const l = (servers || []).filter(s => s.group === g); if (l.length) out.push({ group: g, label: L[g], servers: l }); }
   return out;
@@ -860,6 +861,12 @@ function mcpDownTag(down) {
   if (!l.length) return '';
   return l.length === 1 ? T('🔌 ' + mcpShort(l[0]) + ' déconnecté', '🔌 ' + mcpShort(l[0]) + ' disconnected') : T('🔌 ' + l.length + ' MCP déconnectés', '🔌 ' + l.length + ' MCP servers disconnected');
 }
+// Que proposer pour les serveurs signalés : `reconnect` (un serveur déconnecté ou en échec : /mcp reconnect all peut le
+// ramener), `signIn` (ceux qui demandent une nouvelle connexion au compte du service : seul /mcp le fait). Pure (testée).
+function mcpFix(servers) {
+  const bad = (servers || []).filter(mcpBad);
+  return { reconnect: bad.some(s => s.status !== 'needs-auth'), signIn: bad.filter(s => s.status === 'needs-auth').map(s => s.name) };
+}
 const MCP_DOWN_HINT = () => T('Serveurs MCP connectés plus tôt dans cette session et qui ne le sont plus (déconnectés, à authentifier de nouveau, en échec), d’après le dernier début de tour où leur état a changé. Dans le détail, « Reconnecter les MCP » envoie /mcp reconnect all.', 'MCP servers connected earlier in this session that no longer are (disconnected, need signing in again, failed), as of the last turn start where their state changed. In the detail, "Reconnect MCP servers" sends /mcp reconnect all.');
 // Remplit le bloc #mcpbox de l'en-tête (créé par renderDetail) ; caché sans serveur connu ou pour une session fermée.
 function mcpDraw(it) {
@@ -873,12 +880,16 @@ function mcpDraw(it) {
   box.open = localStorage.getItem('cc.mcp') === '1';
   box.ontoggle = () => localStorage.setItem('cc.mcp', box.open ? '1' : '0');
   box.append(sm);
-  if (bad && canWrite && it.kind === 'open') {
+  const fix = mcpFix(servers);
+  if (fix.reconnect && canWrite && isLive(it)) {
     const b = el('button', null, T('🔄 Reconnecter les MCP', '🔄 Reconnect MCP servers'));
     b.title = T('Envoie « /mcp reconnect all » à la session (mis en file si elle travaille)', 'Sends "/mcp reconnect all" to the session (queued if it is working)');
     b.onclick = e => { e.preventDefault(); sendShortcut(it, '/mcp reconnect all'); };
     const l = el('div'); l.append(el('span', 'twb')); l.firstChild.append(b); box.append(l);
   }
+  // Une reconnexion ne refait pas la connexion au compte du service : Claude Code demande /mcp, dans la session.
+  if (fix.signIn.length) box.append(el('div', 'tx', T('🔑 ' + fix.signIn.map(mcpShort).join(', ') + ' : à authentifier de nouveau — ouvrez la session et lancez /mcp.',
+    '🔑 ' + fix.signIn.map(mcpShort).join(', ') + ': sign in again — open the session and run /mcp.')));
   for (const g of mcpGroups(servers)) {
     const h = el('div', 'tx mg', g.label);
     if (g.group === 'user' && m.files && m.files.user) h.title = m.files.user;
@@ -5504,7 +5515,7 @@ function renderDetail(force) {
   if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : ''));
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
   if (it.kind === 'open' && schedOf(it).length) { const t = el('span', 'tag sched', '⏰ ' + schedOf(it).map(j => j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?').join(', ')); t.title = schedList(it); chip.append(t); }
-  if (it.kind === 'open' && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
+  if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
   // Dossier de la session, toujours visible : son nom seul (la ligne est étroite) ; le chemin complet est dans
