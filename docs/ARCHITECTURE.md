@@ -34,7 +34,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Background loop | `watch.ts` | Every 2 s, page open or not: notifications, "seen" from the foreground tab, git and PR refresh, module alerts |
 | Actions | `actions.ts`, `commands.ts`, `prompt.ts`, `queued.ts`, `parked.ts`, `drafts.ts` | Send, keys, interrupt (Esc, only while the screen shows the turn), focus, close, relaunch, new session; the `/` menu and its guard; what sits in a session's prompt |
 | Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note (the `handoff` skill, found in the session's command list from `commands.ts`; refused when it is not installed), a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
-| Reading | `transcript.ts`, `indicators.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, a session's indicators (time worked, subagents), full-text index, image preview, files a message names (open or download, from the session's folder and scratchpads only), attachments, "nothing new" turns, the "waits for the user?" judge |
+| Reading | `transcript.ts`, `indicators.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, a session's indicators (time worked, subagents), full-text index, image preview, files a message names (open or download, from the session's folder, scratchpads and the page's attachments only), attachments, "nothing new" turns, the "waits for the user?" judge |
 | Git | `gitpr.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
@@ -258,6 +258,10 @@ without redrawing. `/api/file` serves it as plain text, a checked image or a PDF
 sandbox`; never a secrets file, nothing under `.git`, nothing outside those folders once links are resolved.
 On the machine itself (not remotely, not for another machine's file), 📂 posts `/api/reveal`, an action in
 `REMOTE_NEVER`: the same resolution, then `explorer.exe /select,"<path>"`, not waited for.
+
+A message sent from the page carries its attachments by path only (`Texte collé (40 lignes) : "C:\…\x.txt"`, see
+`withAttachments`). In a typed message, that path becomes the same link (`attachParts`): `/api/file` also serves an
+absolute path under `~/.claude/uploads<suffix>/<day>/<file>`, and nothing else under `~/.claude`.
 
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
