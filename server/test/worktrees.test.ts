@@ -86,7 +86,7 @@ describe('dépôt jetable : passe et suppression', () => {
   const done = async (p: string): Promise<{ state: string; error: string | null }> => {
     for (let i = 0; i < 200; i++) {
       const r = (w.view() as { removals: { path: string; state: string; error: string | null }[] }).removals.find((x) => inside(x.path, p));
-      if (r && r.state !== 'running') return r;
+      if (r && r.state !== 'running' && r.state !== 'queued') return r;
       await new Promise((ok) => setTimeout(ok, 50));
     }
     throw new Error('suppression jamais finie');
@@ -151,9 +151,18 @@ describe('dépôt jetable : passe et suppression', () => {
     expect(await findReparse(wt('lien'))).toBe(join(wt('lien'), 'node_modules'));
   });
 
-  test('livré, propre, sans session : supprimé sans --force, la branche reste', async () => {
+  test('livré, propre, sans session : supprimé sans --force, la branche reste ; demandés ensemble, supprimés l’un après l’autre', async () => {
+    const enfant = join(wt('parent'), '.claude', 'worktrees', 'enfant');
     expect(w.remove(wt('livre'), one(wt('livre')).head)).toBeNull();
+    expect(w.remove(enfant, one(enfant).head)).toBeNull();
+    const states = () => (w.view() as { removals: { path: string; state: string }[] }).removals.filter((x) => inside(x.path, wt('livre')) || inside(x.path, enfant)).map((x) => x.state).sort();
+    expect(states()).toEqual(['queued', 'queued']);
+    expect(w.remove(enfant, one(enfant).head)).toBe('suppression déjà en cours');
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(states()).toEqual(['queued', 'running']);
     expect(await done(wt('livre'))).toMatchObject({ state: 'done', error: null });
+    expect(await done(enfant)).toMatchObject({ state: 'done', error: null });
+    expect(existsSync(enfant)).toBe(false);
     expect(existsSync(wt('livre'))).toBe(false);
     expect(view().some((x) => inside(x.path, wt('livre')))).toBe(false);
     expect(g(main, 'branch', '--list', 'livre')).toContain('livre');
