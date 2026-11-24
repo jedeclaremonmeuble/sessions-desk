@@ -32,7 +32,7 @@ function normalize(route: string, j: any): any {
   }
   if (route === 'closed') for (const s of c.closed) delete s.createdAt;
   if (route === 'folders') for (const f of c.folders) if (f.last > fx.t0) f.last = '<maintenant>';
-  if (route.startsWith('launcher')) { delete c.now; if (c.runs) c.runs = sortBy(c.runs, (r: any) => r.dir); }
+  if (route.startsWith('launcher')) { delete c.now; delete c.gestures; /* gestures : Node seul */ if (c.runs) c.runs = sortBy(c.runs, (r: any) => r.dir); }
   if (route.startsWith('find')) delete c.ms;
   if (route === 'alerts') c.alerts = sortBy(c.alerts, (a: any) => a.key);
   return c;

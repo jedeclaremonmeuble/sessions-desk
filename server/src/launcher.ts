@@ -147,9 +147,34 @@ export function orderArgs(j: unknown): string[] | null {
       }
       break;
     }
+    // Geste laissé à l'opérateur par une note du lanceur, fait à la main : le lanceur le retire et le dit dans le ticket.
+    case 'gesture-done': { const v = psString(o.value); a = /^g\d{1,2}$/.test(v) ? ['gesture-done', hd, v] : null; break; }
   }
-  if (a && text && (order === 'go' || order === 'verdict' || order === 'decide')) a.push('--', text);
+  if (a && text && (order === 'go' || order === 'verdict' || order === 'decide' || order === 'gesture-done')) a.push('--', text);
   return a;
+}
+
+/** Gestes que la dernière note du lanceur laisse à l'opérateur (`techGestures` de son state.json) : RIEN ne part
+ *  seul, la page les montre et propose « C'est fait ». Champs recopiés un à un, bornés : la page n'affiche que du texte. */
+export function pendingGestures(requests: Obj, titles: Map<string, unknown> = new Map()): Obj[] {
+  const out: Obj[] = [];
+  for (const [name, rec] of Object.entries(requests ?? {})) {
+    const g = (rec as Obj | null)?.techGestures as Obj | undefined;
+    if (!g || typeof g !== 'object' || !g.interaction || !Array.isArray(g.gestures)) continue;
+    const list: Obj[] = [];
+    for (const x of g.gestures as unknown[]) {
+      if (!x || typeof x !== 'object') continue;
+      const e = x as Obj, id = psString(e.id);
+      if (!/^g\d{1,2}$/.test(id)) continue;
+      const item: Obj = { id, kind: psString(e.kind).slice(0, 20), summary: psString(e.summary).slice(0, 300),
+        sideEffects: (Array.isArray(e.sideEffects) ? e.sideEffects : []).slice(0, 5).map((s) => psString(s).slice(0, 300)), reachesClients: e.reachesClients === true };
+      if (typeof e.table === 'string') item.table = e.table.slice(0, 120);
+      if (typeof e.expectedRows === 'number') item.expectedRows = Math.trunc(e.expectedRows);
+      list.push(item);
+    }
+    if (list.length) out.push({ hd: name, title: titles.get(name) ?? null, interaction: Math.trunc(Number(g.interaction)), since: launchMs(g.postedAt), gestures: list });
+  }
+  return out.sort((a, b) => (b.since as number) - (a.since as number));
 }
 
 /** L'étape publiée d'une demande, telle que le lanceur l'écrit (texte JSON) ; vide : aucune. */
@@ -506,6 +531,7 @@ export class Launcher {
         questionsJson: JSON.stringify(Array.isArray(d.questions) ? d.questions : [d.questions]) });
     }
     decisions.sort((a, b) => (b.since as number) - (a.since as number));
+    const gestures = pendingGestures((st?.requests ?? {}) as Obj, titles);
     // Sujets abandonnés (ordre « abandon ») : la page le dit dans le détail du run et n'y propose plus d'ordre.
     // Abandon REFUSÉ (par l'outil de tickets ou par l'état de la demande à la relève) : le dernier, par demande — la page le dit
     // au lieu de laisser « abandon enregistré » et le geste d'avant. Le run `abandon` refusé porte lui-même son
@@ -525,7 +551,7 @@ export class Launcher {
     }
     errors.sort((a, b) => (b.at as number) - (a.at as number));
     const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
-      versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned, abandonRefused,
+      versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, gestures, abandoned, abandonRefused,
       cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
       cost: roundHalfEven(runs.reduce((t, r) => t + (Number(r.costUsd ?? 0) || 0), 0), 2),
       triage: st?.triage ?? null, devMode: st?.devMode ?? null, recetteMode: st?.recetteMode ?? null, reworkMode: st?.reworkMode ?? null };
