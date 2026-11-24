@@ -41,3 +41,32 @@ protocol, tests, and the traps below in more detail.
   behaviour. Do not look for those files, and keep the `legacy/` fallbacks in the code.
 - **Merging is releasing.** A machine with `Auto-Update.ps1` installed deploys `main` by itself once its checks are
   green.
+
+## Shipping without asking
+
+The owner of this repository gives a standing go-ahead for the whole chain below. Do not ask for confirmation at
+each step, and do not stop after opening the pull request: a finished change is a merged, deployed and cleaned-up
+change. This go-ahead covers this repository only.
+
+1. **Pull request.** Work in a worktree of your own, one per piece of work, never in the main checkout. When the
+   change is done and `npm run typecheck` and `npm test` pass in `server/`: commit, push, open the pull request.
+2. **Merge when the checks are green.** Wait for every check of the head commit (`gh pr checks <n> --watch`), then
+   squash-merge. Nothing on GitHub refuses a red merge here, so the check is yours: `tests` and `garde` both
+   green on the commit you merge, no conflict, no unanswered review comment. A red check is yours to fix and push
+   again, without asking.
+3. **Follow the release.** After the merge, watch the `tests` run of `main` until its `green` job has moved
+   `deploy/green` to your commit (`git fetch`, then `git merge-base --is-ancestor <commit> origin/deploy/green`).
+   If `main` turns red because of your change, fix it or revert it straight away, by the same chain.
+4. **Clean up.** Once `deploy/green` holds the commit, remove the worktree and the branch (local and remote) of
+   that pull request, without asking. Only what this session created, and only with proof: the pull request is
+   `MERGED` and its head commit is the tip of the worktree, the working tree is clean, no process runs inside.
+   `git worktree remove` without `--force`. The merge is a squash, so `git branch -d` refuses: `git branch -D`
+   is fine once that proof holds.
+
+Stop and ask instead when:
+
+- going green would mean skipping, weakening or deleting a test, or a check fails for a reason outside the change;
+- the change touches `server/watchdog/` (the deploy and auto-update path: a mistake there can break the way its own
+  fix would arrive) — open the pull request, do not merge it;
+- the user said in this session to wait, or the pull request is not one this session opened;
+- a worktree or a branch is not provably yours and merged: leave it and report it.
