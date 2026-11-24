@@ -5,11 +5,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { findReparse, inside, parseWorktreeList, STALE_MS, Worktrees, worktreeState, type WtEntry, type WtGit } from '../src/worktrees.ts';
+import { findReparse, inside, parseWorktreeList, regenerable, STALE_MS, Worktrees, worktreeState, type WtEntry, type WtGit } from '../src/worktrees.ts';
 
 const NOW = 1_800_000_000_000;
 const entry = (o: Partial<WtEntry> = {}): WtEntry => ({ path: 'C:\\depot\\wt', head: 'a'.repeat(40), branch: 'feat/x', detached: false, bare: false, locked: null, prunable: null, main: false, ...o });
-const git = (o: Partial<WtGit> = {}): WtGit => ({ at: NOW, head: 'a'.repeat(40), nFiles: 0, upstream: 'origin/feat/x', ahead: 0, behind: 0, baseAhead: 2, merged: false, lastAt: NOW - 3600e3, lastSubject: 'x', ...o });
+const git = (o: Partial<WtGit> = {}): WtGit => ({ at: NOW, head: 'a'.repeat(40), nFiles: 0, upstream: 'origin/feat/x', ahead: 0, behind: 0, baseAhead: 2, baseBehind: 1, merged: false, lastAt: NOW - 3600e3, lastSubject: 'x', ignored: [], nIgnored: 0, ...o });
 const pr = (state: string, oid = 'a'.repeat(40)) => ({ number: 12, url: 'https://github.com/moi/depot/pull/12', state, draft: false, headRefName: 'feat/x', headRefOid: oid });
 const S = { sessionId: '00000000-0000-4000-8000-000000000001', pid: 1, title: 't', status: 'idle' };
 
@@ -50,6 +50,18 @@ describe('classement d’un worktree', () => {
     expect(st({ entry: entry(), git: git(), pr: pr('MERGED', 'b'.repeat(40)), sessions: [] }).removable).toBe(false);
     expect(st({ entry: entry({ locked: 'session' }), git: git({ merged: true }), pr: null, sessions: [] })).toMatchObject({ state: 'delivered', removable: false });
   });
+  test('livré mais pas supprimable : worktree imbriqué dedans, fichiers ignorés qui ne se régénèrent pas', () => {
+    expect(st({ entry: entry(), git: git({ merged: true }), pr: null, sessions: [], nested: 1 })).toMatchObject({ state: 'delivered', removable: false });
+    const r = st({ entry: entry(), git: git({ merged: true, nIgnored: 2, ignored: ['.env', 'notes.md'] }), pr: null, sessions: [] });
+    expect(r).toMatchObject({ state: 'delivered', removable: false }); expect(r.why).toContain('.env, notes.md');
+  });
+  test('worktree neuf, au niveau de la branche principale : rien commencé, pas livré', () => {
+    expect(st({ entry: entry(), git: git({ merged: true, baseAhead: 0, baseBehind: 0 }), pr: null, sessions: [] })).toMatchObject({ state: 'idle', removable: false });
+  });
+  test('ignorés qui se régénèrent : dépendances, sorties de build, caches', () => {
+    for (const p of ['node_modules/', 'frontend/node_modules/', 'src/Api/bin/', 'src/Api/obj/', 'dist/', '.vite/', 'a/__pycache__/']) expect(regenerable(p), p).toBe(true);
+    for (const p of ['.env', 'appsettings.Local.json', '.claude/', 'notes/', 'binaire.txt']) expect(regenerable(p), p).toBe(false);
+  });
   test('en cours : non poussé, PR ouverte, PR fermée, en sommeil, rien', () => {
     expect(st({ entry: entry(), git: git({ ahead: 2 }), pr: null, sessions: [] }).state).toBe('unpushed');
     expect(st({ entry: entry(), git: git({ upstream: null, baseAhead: 3 }), pr: null, sessions: [] }).state).toBe('unpushed');
@@ -82,7 +94,7 @@ describe('dépôt jetable : passe et suppression', () => {
   beforeAll(async () => {
     execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
     execFileSync('git', ['clone', '-q', origin, main], { windowsHide: true });
-    writeFileSync(join(main, 'a.txt'), 'a'); writeFileSync(join(main, '.gitignore'), 'node_modules\n'); g(main, 'add', '.'); g(main, 'commit', '-qm', 'a'); g(main, 'push', '-q', 'origin', 'HEAD:main');
+    writeFileSync(join(main, 'a.txt'), 'a'); writeFileSync(join(main, '.gitignore'), 'node_modules\n.env\n.claude/\n'); g(main, 'add', '.'); g(main, 'commit', '-qm', 'a'); g(main, 'push', '-q', 'origin', 'HEAD:main');
     g(main, 'worktree', 'add', '-q', '-b', 'livre', wt('livre'), 'origin/main');                 // contenu dans origin/main
     g(main, 'worktree', 'add', '-q', '-b', 'sale', wt('sale'), 'origin/main'); writeFileSync(join(wt('sale'), 'b.txt'), 'b');
     g(main, 'worktree', 'add', '-q', '-b', 'avance', wt('avance'), 'origin/main');
@@ -91,6 +103,13 @@ describe('dépôt jetable : passe et suppression', () => {
     g(main, 'worktree', 'add', '-q', '-b', 'lien', wt('lien'), 'origin/main');
     mkdirSync(join(root, 'cible')); writeFileSync(join(root, 'cible', 'garde.txt'), 'x');
     symlinkSync(join(root, 'cible'), join(wt('lien'), 'node_modules'), 'junction');
+    g(main, 'worktree', 'add', '-q', '-b', 'secret', wt('secret'), 'origin/main'); writeFileSync(join(wt('secret'), '.env'), 'CLE=1');
+    g(main, 'worktree', 'add', '-q', '-b', 'parent', wt('parent'), 'origin/main');
+    g(main, 'worktree', 'add', '-q', '-b', 'enfant', join(wt('parent'), '.claude', 'worktrees', 'enfant'), 'origin/main');
+    mkdirSync(join(wt('livre'), 'node_modules', 'x'), { recursive: true }); writeFileSync(join(wt('livre'), 'node_modules', 'x', 'i.js'), '');   // se régénère : n'empêche rien
+    // La branche principale avance : les worktrees créés avant sont « derrière », donc livrés ; « neuf » est à son niveau.
+    writeFileSync(join(main, 'd.txt'), 'd'); g(main, 'add', '.'); g(main, 'commit', '-qm', 'd'); g(main, 'push', '-q', 'origin', 'HEAD:main'); g(main, 'fetch', '-q');
+    g(main, 'worktree', 'add', '-q', '-b', 'neuf', wt('neuf'), 'origin/main');
     sessions = [{ pid: 7, sessionId: S.sessionId, title: 'dedans', status: 'idle', gitDir: join(wt('ouvert'), 'src'), cwd: wt('ouvert') }];
     await w.refresh(sessions as never);
   }, 60000);
@@ -104,6 +123,10 @@ describe('dépôt jetable : passe et suppression', () => {
     expect(one(wt('avance')).state).toBe('unpushed');
     expect(one(wt('ouvert'))).toMatchObject({ state: 'active', removable: false });
     expect(one(wt('ouvert')).sessions).toHaveLength(1);
+    expect(one(wt('neuf'))).toMatchObject({ state: 'idle', removable: false });
+    expect(one(wt('secret'))).toMatchObject({ state: 'delivered', removable: false });
+    expect(one(wt('parent'))).toMatchObject({ state: 'delivered', removable: false });
+    expect(one(join(wt('parent'), '.claude', 'worktrees', 'enfant'))).toMatchObject({ state: 'delivered', removable: true });
     expect(w.known(wt('livre').toUpperCase())).toBe(one(wt('livre')).path);
     expect(w.known(join(root, 'inconnu'))).toBeNull();
   });
@@ -116,12 +139,14 @@ describe('dépôt jetable : passe et suppression', () => {
   test('revérifié au moment même : commit changé, non commité, session ouverte, principal, jonction', async () => {
     expect(w.remove(wt('livre'), 'f'.repeat(40))).toBeNull();
     expect((await done(wt('livre'))).error).toMatch(/a changé depuis l’affichage/);
-    for (const [p, re] of [[wt('sale'), /non commité/], [wt('ouvert'), /session est ouverte/], [main, /dossier principal/], [wt('avance'), /pas livré/], [wt('lien'), /jonction ou lien/]] as const) {
+    for (const [p, re] of [[wt('sale'), /non commité/], [wt('ouvert'), /session est ouverte/], [main, /dossier principal/], [wt('avance'), /pas livré/], [wt('lien'), /jonction ou lien/],
+      [wt('neuf'), /pas livré/], [wt('secret'), /ignoré\(s\) par git à garder : \.env/], [wt('parent'), /contient 1 autre\(s\) worktree/]] as const) {
       expect(w.remove(p, one(p).head), p).toBeNull();
       expect((await done(p)).error, p).toMatch(re);
       expect(existsSync(p), p).toBe(true);
     }
     expect(existsSync(join(root, 'cible', 'garde.txt'))).toBe(true);
+    expect(existsSync(join(wt('secret'), '.env'))).toBe(true);
     expect(await findReparse(wt('lien'))).toBe(join(wt('lien'), 'node_modules'));
   });
 

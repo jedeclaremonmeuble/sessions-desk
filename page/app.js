@@ -2334,7 +2334,7 @@ const WT_LABEL = () => ({ active: T('session ouverte', 'session open'), dirty: T
   delivered: T('livré', 'delivered'), gone: T('dossier disparu', 'folder gone'), main: T('principal', 'main') });
 async function loadWorktrees() {
   if (!wtMode || (document.visibilityState === 'hidden' && wtData)) return;
-  try { const r = await fetch('/api/worktrees', { cache:'no-store' }); if (!r.ok) return; const raw = await r.text(); if (raw === wtRaw) return; wtRaw = raw; wtData = JSON.parse(raw); } catch { return; }
+  try { const r = await fetch('/api/worktrees', { cache:'no-store' }); if (!r.ok) return; const raw = await r.text(), same = raw.replace(/"now":\d+,?/, ''); if (same === wtRaw) return; wtRaw = same; wtData = JSON.parse(raw); } catch { return; }
   if (wtMode) renderWorktrees();
 }
 function openWorktrees() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); wtMode = true; setPane(true);
@@ -2356,6 +2356,7 @@ function renderWorktrees() {
   const keepScroll = main.scrollTop; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Worktrees du poste', 'Worktrees on this machine')));
   if (!V) { main.append(el('div', 'meta', T('chargement…', 'loading…'))); return; }
+  if (V.off) { main.append(el('div', 'empty', T('Relevé tenu par le serveur principal du poste seulement : ouvre sa page.', 'Read by the machine’s main server only: open its page.'))); return; }
   const now = V.now || Date.now() - skew;
   main.append(el('div', 'meta', (V.at ? T('Relevé il y a ', 'Read ') + ago(now - V.at) + T('', ' ago') : T('Premier relevé en cours (quelques minutes pour un gros dépôt)', 'First reading running (a few minutes for a large repository)'))
     + (V.scanning && V.at ? T(' · relecture en cours', ' · reading again') : '') + T(' · dépôts déduits des dossiers du poste et des sessions', ' · repositories found from the machine’s folders and sessions')));
@@ -5039,7 +5040,11 @@ function renderNew() {
     }
     cwd.onchange = () => trustHint();
     // Worktree choisi dans l'écran 🌿 sans être dans la liste : ajouté en tête (le serveur le reconnaît, worktrees.ts).
-    if (newCwd && ![...cwd.options].some(o => o.value.toLowerCase() === newCwd.replace(/\\+$/, '').toLowerCase())) { const o = el('option', null, '🌿 ' + (short(newCwd) || newCwd)); o.value = newCwd; o.title = newCwd; cwd.prepend(o); }
+    if (newCwd && ![...cwd.options].some(o => o.value.toLowerCase() === newCwd.replace(/\\+$/, '').toLowerCase())) {
+      const wt = wtData && (wtData.repos || []).flatMap(r => r.worktrees || []).find(w => w.path.toLowerCase() === newCwd.toLowerCase());
+      const o = el('option', null, '🌿 ' + (short(newCwd) || newCwd) + (wt && wt.untrusted ? '   ·   ⚠ ' + T('non approuvé dans Claude Code', 'not trusted in Claude Code') : '')); o.value = newCwd;
+      o.title = newCwd + (wt && wt.untrusted ? '\n' + untrustedHint() : ''); if (wt && wt.untrusted) o.dataset.untrusted = '1'; cwd.prepend(o);
+    }
     if (!cwd.options.length) { cwd.append(el('option', null, T('aucun dossier récent trouvé', 'no recent folder found'))); return; }
     const from = newCwd || (draft && draft.cwd ? draft.cwd : fork && fork.cwd ? fork.cwd : '');
     const want = from ? from.replace(/\\+$/, '').toLowerCase() : null, same = want && [...cwd.options].find(o => o.value.toLowerCase() === want);
@@ -5131,8 +5136,8 @@ function renderDetail(force) {
   const mt = mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : wtMode ? T('Worktrees', 'Worktrees') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
-  if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }
-  if (wtMode) { if (detailKey !== '__worktrees__' || force) renderWorktrees(); return; }   // redessinée à chaque relevé qui change (5 s)   // redessinée à chaque relevé lu (30 s)
+  if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }   // redessinée à chaque relevé lu (30 s)
+  if (wtMode) { if (detailKey !== '__worktrees__' || force) renderWorktrees(); return; }   // redessinée à chaque relevé qui change (5 s)
   if (chatsMode) { if (detailKey !== '__chats__' || force) renderChats(); return; }   // rafraîchie par son minuteur (30 s) et à chaque nouvelle liste
   if (mosaicMode) { renderMosaic(force); return; }
   if (boardMode) { renderBoard(force); return; }

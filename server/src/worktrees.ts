@@ -38,7 +38,12 @@ export interface WtEntry {
 export interface WtGit {
   at: number; head: string | null; nFiles: number; upstream: string | null; ahead: number; behind: number;
   /** Commits du worktree absents de la branche principale ; null : pas de branche principale connue. */
-  baseAhead: number | null; merged: boolean; lastAt: number | null; lastSubject: string | null;
+  baseAhead: number | null;
+  /** Commits de la branche principale absents du worktree ; 0 avec baseAhead 0 : rien commencé depuis sa création. */
+  baseBehind: number | null;
+  merged: boolean; lastAt: number | null; lastSubject: string | null;
+  /** Fichiers ignorés par git que `git worktree remove` effacerait et qui ne se régénèrent pas (`.env`…) : les 3 premiers. */
+  ignored: string[]; nIgnored: number;
 }
 export interface WtPr { number: number; url: string; state: string; draft: boolean; headRefName: string; headRefOid: string }
 export interface WtSession { sessionId: string; pid: number; title: string | null; status: string }
@@ -51,6 +56,13 @@ const LIST_EVERY = 5 * 60e3, PR_EVERY = 10 * 60e3, DIR_TTL = 3600e3;
 /** Relecture d'un worktree à commit inchangé : avec une session ouverte dedans, puis sans. */
 const GIT_TTL_ACTIVE = 3 * 60e3, GIT_TTL = 60 * 60e3;
 const MAX_DIRS = 300, MAX_WALK = 400_000;
+/** Ignorés qui se régénèrent (dépendances, sorties de build, caches) : leur perte ne coûte rien. */
+const REGENERABLE = new Set(['node_modules', 'bin', 'obj', 'dist', 'build', 'out', 'coverage', 'target', '.vs', '.vite', '.next', '.nuxt', '.angular',
+  '.turbo', '.cache', '.parcel-cache', '__pycache__', '.pytest_cache', '.mypy_cache', 'testresults', '.gradle']);
+/** Une entrée « ignorée » de git status (un dossier finit par /) se régénère-t-elle ? Tout dossier traversé compte. */
+export function regenerable(p: string): boolean {
+  return p.replace(/\\/g, '/').replace(/\/$/, '').split('/').some((seg) => REGENERABLE.has(seg.toLowerCase()));
+}
 
 /** `git worktree list --porcelain` → entrées ; la première est le dossier principal. */
 export function parseWorktreeList(out: string): WtEntry[] {
@@ -73,12 +85,13 @@ export function parseWorktreeList(out: string): WtEntry[] {
 
 /** Le worktree est-il livré ? Commit contenu dans la branche principale, ou tête exacte d'une PR mergée. */
 export function delivered(git: WtGit | null, pr: WtPr | null, head: string | null): boolean {
-  if (git?.merged) return true;
+  // Au niveau exact de la branche principale (worktree neuf, rien commité) : rien n'a été livré, rien n'a commencé.
+  if (git?.merged && (git.baseBehind ?? 0) > 0) return true;
   return !!pr && pr.state === 'MERGED' && !!head && pr.headRefOid === head;
 }
 
 /** Classement d'un worktree, du plus urgent au plus calme ; `removable` : la page offre « Supprimer ». */
-export function worktreeState(w: { entry: WtEntry; git: WtGit | null; pr: WtPr | null; sessions: WtSession[] }, now: number): WtState {
+export function worktreeState(w: { entry: WtEntry; git: WtGit | null; pr: WtPr | null; sessions: WtSession[]; nested?: number }, now: number): WtState {
   const e = w.entry, g = w.git;
   const no = (state: WtStateName, why: string): WtState => ({ state, removable: false, why });
   if (e.main || e.bare) return no('main', T('dossier principal du dépôt', 'main folder of the repository'));
@@ -92,10 +105,14 @@ export function worktreeState(w: { entry: WtEntry; git: WtGit | null; pr: WtPr |
   if (w.pr && w.pr.state === 'OPEN') return no('pr-open', w.pr.draft ? T('PR en brouillon', 'draft PR') : T('PR ouverte', 'open PR'));
   if (done) {
     if (e.locked !== null) return no('delivered', T('livré, mais verrouillé', 'delivered, but locked') + (e.locked ? ` (${e.locked})` : ''));
+    // git worktree remove effacerait le worktree imbriqué avec tout ce qu'il porte.
+    if (w.nested) return no('delivered', T(`livré, mais contient ${w.nested} autre(s) worktree(s)`, `delivered, but holds ${w.nested} other worktree(s)`));
+    if (g.nIgnored > 0) return no('delivered', T(`livré, mais ${g.nIgnored} fichier(s) ignoré(s) par git à garder : `, `delivered, but ${g.nIgnored} file(s) ignored by git to keep: `) + g.ignored.join(', '));
     return { state: 'delivered', removable: true, why: g.merged ? T('contenu dans la branche principale', 'contained in the main branch') : T(`PR #${w.pr!.number} mergée`, `PR #${w.pr!.number} merged`) };
   }
   if (w.pr && w.pr.state === 'CLOSED') return no('abandoned', T(`PR #${w.pr.number} fermée sans merge`, `PR #${w.pr.number} closed without merge`));
   if (g.lastAt !== null && now - g.lastAt > STALE_MS) return no('stale', T('aucun commit depuis plus de 14 jours', 'no commit for more than 14 days'));
+  if (g.merged && !g.baseAhead && !g.baseBehind) return no('idle', T('rien commencé : au niveau de la branche principale', 'nothing started: level with the main branch'));
   return no('idle', g.baseAhead ? T(`${g.baseAhead} commit(s) d'avance sur la branche principale`, `${g.baseAhead} commit(s) ahead of the main branch`) : T('rien en cours', 'nothing in progress'));
 }
 
@@ -239,20 +256,24 @@ export class Worktrees {
 
   /** État git d'un worktree : status, avance sur la branche principale, intégration, dernier commit. */
   async readGit(path: string, base: string | null): Promise<WtGit | null> {
-    const st = await this.#g(path, ['status', '--porcelain=v2', '--branch', '--untracked-files=normal']);
+    // --ignored : les fichiers que git worktree remove effacerait aussi sans rien dire (un dossier ignoré tient en une ligne).
+    const st = await this.#g(path, ['status', '--porcelain=v2', '--branch', '--untracked-files=normal', '--ignored']);
     if (st.code !== 0) return null;
-    const g: WtGit = { at: nowMs(), head: null, nFiles: 0, upstream: null, ahead: 0, behind: 0, baseAhead: null, merged: false, lastAt: null, lastSubject: null };
+    const g: WtGit = { at: nowMs(), head: null, nFiles: 0, upstream: null, ahead: 0, behind: 0, baseAhead: null, baseBehind: null, merged: false, lastAt: null, lastSubject: null, ignored: [], nIgnored: 0 };
     for (const l of st.out.split(/\r?\n/)) {
       let m: RegExpMatchArray | null;
       if (!l) continue;
       if (l.startsWith('# branch.oid ')) g.head = /^[0-9a-f]{7,}$/i.test(l.slice(13)) ? l.slice(13) : null;
       else if (l.startsWith('# branch.upstream ')) g.upstream = l.slice(18);
       else if ((m = l.match(/^# branch\.ab \+(\d+) -(\d+)/))) { g.ahead = Number(m[1]); g.behind = Number(m[2]); }
+      else if (l.startsWith('! ')) { const f = l.slice(2); if (!regenerable(f)) { g.nIgnored++; if (g.ignored.length < 3) g.ignored.push(f); } }
       else if (!l.startsWith('#')) g.nFiles++;
     }
     if (base && g.head) {
       const c = await this.#g(path, ['rev-list', '--count', `${base}..HEAD`]);
       if (c.code === 0) g.baseAhead = Number(c.out.trim()) || 0;
+      const b = await this.#g(path, ['rev-list', '--count', `HEAD..${base}`]);
+      if (b.code === 0) g.baseBehind = Number(b.out.trim()) || 0;
       g.merged = (await this.#g(path, ['merge-base', '--is-ancestor', 'HEAD', base])).code === 0;
     }
     const lc = splitN((await this.#g(path, ['log', '-1', '--format=%ct%x09%s'])).out.trim(), '\t', 2);
@@ -280,13 +301,18 @@ export class Worktrees {
         const git = this.#git.get(e.path.toLowerCase()) ?? null;
         const pr = (e.branch && repo.prs?.get(e.branch)) || null;
         const sessions = this.#sessionsIn(e.path, repo);
-        const s = worktreeState({ entry: e, git, pr, sessions }, now);
+        const s = worktreeState({ entry: e, git, pr, sessions, nested: this.#nested(e, repo) }, now);
         return { path: e.path, branch: e.branch, head: e.head, detached: e.detached, locked: e.locked, prunable: e.prunable, main: e.main, git,
-          pr: pr ? { number: pr.number, url: pr.url, state: pr.state, draft: pr.draft } : null, sessions, ...s };
+          pr: pr ? { number: pr.number, url: pr.url, state: pr.state, draft: pr.draft } : null, sessions,
+          ...(!e.main && e.prunable === null && this.d.trusted?.(e.path) === false ? { untrusted: true } : {}), ...s };
       }),
     })).sort((a, b) => a.name.localeCompare(b.name));
-    return { now, scanning: this.#running, at: this.#passAt || null, repos, removals: [...this.#removals.values()] };
+    // Hors du serveur principal, aucune passe (les worktrees seraient lus deux fois) : la page renvoie au principal.
+    return { now, off: !this.d.cfg.primary, scanning: this.#running, at: this.#passAt || null, repos, removals: [...this.#removals.values()] };
   }
+
+  /** Nombre d'autres worktrees du dépôt rangés DANS celui-ci. */
+  #nested(e: WtEntry, repo: Repo): number { return repo.entries.filter((o) => o !== e && inside(o.path, e.path)).length; }
 
   /** Dossier d'un worktree connu (pour « Nouvelle session ici ») : son chemin tel que git l'écrit, ou null. */
   known(path: string): string | null {
@@ -322,17 +348,23 @@ export class Worktrees {
     this.#git.set(e.path.toLowerCase(), g);
     if (g.head !== head) return T('le worktree a changé depuis l’affichage : relis-le', 'the worktree changed since it was shown: look again');
     if (g.nFiles > 0) return T(`${g.nFiles} fichier(s) non commité(s)`, `${g.nFiles} uncommitted file(s)`);
+    const nested = this.#nested(e, repo);
+    if (nested) return T(`contient ${nested} autre(s) worktree(s)`, `holds ${nested} other worktree(s)`);
+    if (g.nIgnored > 0) return T(`${g.nIgnored} fichier(s) ignoré(s) par git à garder : `, `${g.nIgnored} file(s) ignored by git to keep: `) + g.ignored.join(', ');
     const pr = (e.branch && repo.prs?.get(e.branch)) || null;
     if (!delivered(g, pr, e.head)) return T('pas livré : ni dans la branche principale, ni tête d’une PR mergée', 'not delivered: neither in the main branch nor the head of a merged PR');
     const rp = await findReparse(e.path);
     if (rp) return T(`jonction ou lien dans le dossier (${rp}) : à retirer à la main d’abord`, `junction or link in the folder (${rp}): remove it by hand first`);
+    // Le parcours a pu durer : une session ouverte entre-temps compte encore.
+    if ((await this.d.openSessions()).some((s) => inside(psString(s.gitDir || s.cwd), e.path))) return T('une session est ouverte dedans', 'a session is open in it');
     // Un programme qui a son dossier courant ou un fichier ouvert dedans empêche de renommer le dossier.
     const probe = `${e.path}.sd-check-${process.pid}`;
     try { renameSync(e.path, probe); } catch { return T('un programme utilise ce dossier (serveur, terminal, éditeur…) : ferme-le d’abord', 'a program is using this folder (server, terminal, editor…): close it first'); }
     try { renameSync(probe, e.path); } catch { return T(`dossier resté renommé en ${probe} : à renommer à la main`, `folder left renamed as ${probe}: rename it by hand`); }
-    const r = await exec('git', ['-C', repo.main, 'worktree', 'remove', e.path], repo.main, 300000);
+    // Sans délai : un git tué en pleine suppression laisserait un dossier à moitié effacé.
+    const r = await exec('git', ['-C', repo.main, 'worktree', 'remove', e.path], repo.main, 0);
     repo.listedAt = 0;
-    if (r.code !== 0) return T('git worktree remove a échoué', 'git worktree remove failed') + (r.err.trim() ? ' : ' + r.err.trim().split(/\r?\n/).slice(-2).join(' ') : '');
+    if (r.code !== 0) return T('git worktree remove a échoué (le dossier peut être en partie supprimé)', 'git worktree remove failed (the folder may be partly removed)') + (r.err.trim() ? ' : ' + r.err.trim().split(/\r?\n/).slice(-2).join(' ') : '');
     this.#git.delete(e.path.toLowerCase());
     await this.#list(repo);
     return null;
