@@ -128,6 +128,8 @@ describe.runIf(KINDS.includes('ps') && KINDS.includes('node'))('PS = Node (même
     ['GET', '/api/file?id=abc&name=a.js', null], ['GET', '/api/file?id=abc&name=a.js', null, remoteH], ['GET', '/api/file?id=00000000-0000-4000-8000-000000000000&name=C%3A%5CWindows%5Cwin.ini', null],
     ['GET', '/api/reveal?id=abc&name=a.js', null], ['POST', '/api/reveal?id=abc&name=a.js', null], ['POST', '/api/reveal?id=abc&name=a.js', 'self'],
     ['POST', '/api/reveal?id=00000000-0000-4000-8000-000000000000&name=C%3A%5CWindows%5Cwin.ini', 'self'], ['POST', '/api/reveal?id=abc&name=a.js', TS_ORIGIN, ownerH],
+    ['GET', '/api/worktrees', null], ['GET', '/api/worktrees', null, remoteH], ['POST', '/api/worktrees', 'self'], ['GET', '/api/worktree-remove', null],
+    ['POST', '/api/worktree-remove', null], ['POST', '/api/worktree-remove', 'self'], ['POST', '/api/worktree-remove', 'http://evil.example'], ['POST', '/api/worktree-remove', TS_ORIGIN, ownerH],
   ];
   test('matrice d\'accès : mêmes codes et mêmes corps', async () => {
     const diffs: string[] = [];
@@ -613,6 +615,8 @@ describe.each(KINDS)('serveur %s', (kind) => {
       expect((await remote('GET', '/api/stop', null)).code).toBe(403);
       expect((await remote('POST', '/api/stop', TS_ORIGIN)).code).toBe(403);
       expect((await remote('POST', `/api/reveal?id=${fx.ids.A}&name=a.js`, TS_ORIGIN)).code).toBe(403);   // l'explorateur : sur le poste seulement
+      expect((await remote('POST', '/api/worktree-remove', TS_ORIGIN)).code).toBe(403);   // supprimer un worktree : sur le poste seulement
+      expect((await remote('GET', '/api/worktrees', null)).code).toBe(200);
       expect((await call(s, '/api/ping')).code).toBe(200);
     });
     test('autre membre du tailnet, ou sans identité : rien, ni lecture ni écriture', async () => {

@@ -158,6 +158,9 @@ export class Dashboard {
   /** Fins de tour du hook « Stop » (sessionId → ms) — Front.Stops. */
   readonly stops = new Map<string, number>();
   readonly metaCache = new Map<string, Meta>();
+  /** Worktree connu du poste (worktrees.ts) : son chemin, ou null. Posé par le serveur HTTP ; un dossier ainsi
+   *  reconnu peut recevoir une nouvelle session sans être dans la liste des dossiers proposés. */
+  knownWorktree: ((path: string) => string | null) | null = null;
   readonly wtExists = new Set<string>();
   prompts = new Map<string, Prompt[]>();
   histLen = -1;

@@ -690,3 +690,8 @@ details.hdx > summary { cursor:pointer; font-weight:600; }
 .askbody { color:var(--mute); white-space:pre-line; overflow-wrap:anywhere; overflow:auto; min-height:0; }
 .askbtns { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
 .askbtns button.primary.danger { background:var(--waiting); border-color:var(--waiting); color:#fff; }
+/* Worktrees du poste (🌿) : actions sous chaque ligne, dernier commit, refus de suppression. */
+.wtrow .wtacts { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin-top:6px; } .wtrow .wtacts button { padding:2px 10px; font-size:calc(12px * var(--subk, 1)); }
+.wtrow .wtlast { font-style:italic; overflow-wrap:anywhere; } .wtrow .wterr { color:var(--waiting); }
+.tag.wt-active, .tag.wt-pr-open { color:var(--busy); } .tag.wt-dirty { color:var(--waiting); } .tag.wt-unpushed { color:var(--ask); } .tag.wt-delivered { color:var(--done); }
+.tag.wt-idle, .tag.wt-stale, .tag.wt-unknown, .tag.wt-abandoned, .tag.wt-gone, .tag.wt-main { color:var(--mute); }

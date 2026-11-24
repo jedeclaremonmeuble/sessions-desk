@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
-import { MAX_BODY, readBody, relayHostOk } from '../src/http.ts';
+import { ACTIONS, MAX_BODY, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK } from '../src/http.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-securite-'));
@@ -28,6 +28,16 @@ describe('relais : Host d\'origine', () => {
   });
   test('identité Tailscale inconnue au démarrage : tout est refusé', () => {
     for (const h of ['poste.example.ts.net', 'localhost', '']) expect(relayHostOk(h, 1, null), h).toBe(false);
+  });
+});
+
+describe('routes des worktrees (worktrees.ts)', () => {
+  test('la liste se lit à distance ; supprimer est une action, jamais à distance', () => {
+    expect(REMOTE_OK.has('/api/worktrees')).toBe(true);
+    expect(ACTIONS.has('/api/worktrees')).toBe(false);
+    expect(ACTIONS.has('/api/worktree-remove')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/worktree-remove')).toBe(true);
+    expect(REMOTE_OK.has('/api/worktree-remove')).toBe(false);
   });
 });
 

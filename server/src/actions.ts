@@ -507,7 +507,9 @@ export class Actions {
    *  session source facultative : `--resume <id> --fork-session`, nouvel identifiant, source intacte). */
   async newSession(cwd: string, prompt: string, model: string, branchRaw: string, forkRaw = '', tagsRaw: unknown = undefined, sidRaw = ''): Promise<string | null> {
     const want = cwd.replace(/\\+$/, '');
-    const dir = (await this.d.newFolders()).find((f) => ieq(f.path, want));
+    // Un worktree connu du poste (worktrees.ts, « Nouvelle session ici ») s'ajoute aux dossiers proposés.
+    const wt = this.d.knownWorktree?.(want) ?? null;
+    const dir = (await this.d.newFolders()).find((f) => ieq(f.path, want)) ?? (wt && isDir(wt) ? { path: wt } : undefined);
     if (!dir) return T('dossier non proposé', 'folder not offered');
     if (model && !/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{0,60}$/.test(model)) return T('modèle invalide', 'invalid model');
     if (prompt.length > 20000) return T('premier message trop long', 'first message too long');
