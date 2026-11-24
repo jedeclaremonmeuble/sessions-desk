@@ -487,10 +487,16 @@ export class Launcher {
     }
     decisions.sort((a, b) => (b.since as number) - (a.since as number));
     // Sujets abandonnés (ordre « abandon ») : la page le dit dans le détail du run et n'y propose plus d'ordre.
-    const abandoned: Obj[] = [];
+    // Abandon REFUSÉ (par l'outil de tickets ou par l'état de la demande à la relève) : le dernier, par demande — la page le dit
+    // au lieu de laisser « abandon enregistré » et le geste d'avant. Le run `abandon` refusé porte lui-même son
+    // échec (`abandonRefused[].runDir`, lu par addRunInfo).
+    const abandoned: Obj[] = [], abandonRefused: Obj[] = [];
     for (const [name, rec] of Object.entries(((st?.requests ?? {}) as Obj))) {
       const a = (rec as Obj | null)?.abandoned as Obj | undefined;
       if (a && typeof a === 'object') abandoned.push({ hd: name, at: launchMs(a.at), motive: psString(a.motive).slice(0, 2000), noFix: a.noFix === true });
+      const refused = (rec as Obj | null)?.abandonRefused;
+      const last = Array.isArray(refused) ? refused[refused.length - 1] as Obj | undefined : undefined;
+      if (last && typeof last === 'object') abandonRefused.push({ hd: name, at: launchMs(last.at), reason: psString(last.detail).slice(0, 300) });
     }
     const errors: Obj[] = [];
     for (const k of ['lastPassError', 'lastWait', 'lastPageError', 'lastRerunError', 'lastWakeError', 'lastReactionError']) {
@@ -499,7 +505,7 @@ export class Launcher {
     }
     errors.sort((a, b) => (b.at as number) - (a.at as number));
     const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
-      versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned,
+      versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned, abandonRefused,
       cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
       cost: roundHalfEven(runs.reduce((t, r) => t + (Number(r.costUsd ?? 0) || 0), 0), 2),
       triage: st?.triage ?? null, devMode: st?.devMode ?? null, recetteMode: st?.recetteMode ?? null, reworkMode: st?.reworkMode ?? null };

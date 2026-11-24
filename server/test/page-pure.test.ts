@@ -285,8 +285,25 @@ describe('runsByHd', () => {
   });
 });
 
+// ───── Abandon refusé : dit tant qu'aucun run n'est parti après lui ─────
+const abandonRefusal = load(grab('abandonRefusal'), ['abandonRefusal']).abandonRefusal!;
+
+describe('abandonRefusal', () => {
+  const refus = { hd: '111111', at: NOW, reason: 'REFUSED: la demande porte déjà une issue (Fait)' };
+  test('le dernier refus de la demande, run `abandon` compris (il démarre avant le refus)', () => {
+    expect(abandonRefusal([refus], '111111', [{ at: NOW - 2000 }, { at: NOW - DAY }])).toBe(refus);
+    expect(abandonRefusal([refus], 111111, [])).toBe(refus);   // refus d'après l'état : aucun run créé
+  });
+  test('rien pour une autre demande, sans liste, ou après un run parti depuis', () => {
+    expect(abandonRefusal([refus], '222222', [])).toBeNull();
+    expect(abandonRefusal(undefined, '111111', [])).toBeNull();
+    expect(abandonRefusal([refus], '111111', [{ at: NOW - MIN }, { at: NOW + MIN }])).toBeNull();
+    expect(abandonRefusal([{ ...refus, at: 0 }], '111111', [])).toBeNull();
+  });
+});
+
 // ───── « À toi » : ce qu'une demande du lanceur attend de l'utilisateur ─────
-const runTodo = load(grabConst('STAGE_FR') + grab('runTodo'), ['runTodo']).runTodo!;
+const runTodo =load(grabConst('STAGE_FR') + grab('runTodo'), ['runTodo']).runTodo!;
 
 // L'étape n'est plus lue par la page : le serveur dit ce qui est « à toi » (run.view.todo — server/test/launcher-view.test.ts).
 describe('runTodo', () => {
