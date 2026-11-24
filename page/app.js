@@ -2415,6 +2415,8 @@ const runGroup = () => {
   const marked = withCards(runsByHd(g.items.concat(g2.items)), cards).map(it => {
     const todo = abandonedOf(it.run.hd) ? null : !it.run.running && abandonRefusedOf(it) ? { kind:'refused', text:T('⚠ Abandon refusé', '⚠ Drop refused') }
       : runTodo(it, goHeldFor(goHeld, it.run.hd, headDirOf(it)));
+    // Reprise en session : ce n'est plus « à toi » ICI (ni couleur, ni compte, ni tableau) — la pastille le dit (`carried`).
+    if (todo && todo.kind === 'resumed') return { ...it, carried: todo };
     return todo ? { ...it, todo, look: it.look === 'waiting' ? it.look : 'ask' } : it;
   });
   const k = keepSelectedRun(marked, heldRun, selected);
@@ -2441,6 +2443,10 @@ function keepSelectedRun(items, held, sel) {
 // null. Les cartes de questions d'abord (la page seule les connaît), puis le « à toi » de la VUE du serveur
 // (run.view.todo, server/src/launcher-view.ts) : l'étape n'est plus relue ici, la pastille ne peut donc plus annoncer un
 // geste que le détail n'offre pas. goGiven : feu vert donné ici à l'instant, le run `go` n'est pas encore apparu (goHeldFor).
+// Conversation d'un run de la demande rouverte dans un onglet (`resumed`) : un « à toi » sans geste à donner au lanceur
+// (geste manuel, suite à décider) devient « reprise en session » (`kind: 'resumed'`, `sid` : la session) — c'est elle
+// qui porte la suite, et qui se signale quand elle attend. Un geste attendu PAR le lanceur (carte, PR, feu vert,
+// clôture) reste annoncé : la session ne le donne pas à sa place.
 function runTodo(it, goGiven) {
   const r = it && it.run; if (!r || r.running) return null;
   const cards = it.cards || [];
@@ -2453,6 +2459,8 @@ function runTodo(it, goGiven) {
   if (t.kind === 'go') return goGiven ? null : { kind:'go', text:T('▶ Feu vert attendu', '▶ Go-ahead awaited') };
   // Le diagnostic ne conclut pas à un correctif de code : annoncer un feu vert faisait croire qu'il restait à lancer un dev.
   if (t.kind === 'close') return goGiven ? null : { kind:'close', text:T('✔ Rien à corriger — à clore', '✔ Nothing to fix — to close') };
+  const tab = (t.kind === 'manual' || t.kind === 'other') && (it.resumed || ((it.runs || []).find(x => x.resumed) || {}).resumed);
+  if (tab) return { kind:'resumed', text:T('↪ Reprise en session', '↪ Taken over in a session'), sid: tab };
   if (t.kind === 'manual') return goGiven ? null : { kind:'manual', text:T('🔧 Geste manuel à faire', '🔧 Manual action needed') };
   return { kind:'other', text:'👉 ' + (STAGE_FR[t.stage] || t.stage) };
 }
@@ -2882,7 +2890,8 @@ function runLiveLine(live, now) {
 }
 // Pastille « à toi » (runTodo) en tête de la 2e ligne d'une demande : l'ellipse de la liste ne la mange pas.
 function todoPill(sub, it) {
-  if (it.todo) sub.prepend(el('span', 'todo ' + it.todo.kind, it.todo.text));
+  const p = it.todo || it.carried;
+  if (p) sub.prepend(el('span', 'todo ' + p.kind, p.text));
   return sub;
 }
 function runSub(it) {
@@ -3155,7 +3164,7 @@ function renderRunDetail(it, force) {
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'), (r.running ? T('travaille · depuis ' + ago(Date.now() - r.at), 'working · for ' + ago(Date.now() - r.at)) : (it.outcome || T('terminé', 'done')) + T(' · il y a ' + ago(Date.now() - it.since), ' · ' + ago(Date.now() - it.since) + ' ago')));
   if (it.wait && STAGE_FR[it.wait.stage]) chip.append(el('span', 'tag cl', STAGE_FR[it.wait.stage]));
   head.append(chip);
-  if (it.todo && !it.picked) head.append(el('span', 'todo ' + it.todo.kind, it.todo.text));
+  if ((it.todo || it.carried) && !it.picked) { const p = it.todo || it.carried; head.append(el('span', 'todo ' + p.kind, p.text)); }
   if (it.model) head.append(modelBadge(it.model));
   if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
   { const withPr = it.pr ? it : (it.runs || []).find(x => x.pr), ds = abandonedOf(r.hd) ? null : deliveryState(viewOf(it).band, viewOf(it).stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, requestWait(it)), viewOf(it).fixKinds); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
@@ -3768,6 +3777,13 @@ function renderOrders(it) {
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
   if (!list.length && !dec && !cards.length && !noToken) return;
   box.append(el('h2', null, T('Piloter HD-' + hd, 'Control HD-' + hd)));
+  // Sujet repris dans une session : la suite s'y joue. On le dit avant les ordres, qui restent ceux du lanceur.
+  if (it.carried) {
+    const n = el('div', 'meta', T('↪ Le sujet est repris dans une session ouverte : la suite s’y joue, et c’est elle qui se signale quand elle t’attend. Les ordres ci-dessous restent ceux du lanceur' + (view.abandon ? ' — « Abandonner le sujet » sert aussi à clore la demande une fois le geste fait (ton mot prévient le demandeur).' : '.'),
+      '↪ The subject is taken over in an open session: what follows happens there, and the session flags itself when it waits for you. The orders below remain the launcher’s' + (view.abandon ? ' — "Drop the subject" also closes the request once the action is done (your note tells the requester).' : '.')) + ' ');
+    const b = el('button', 'quick', T('Voir la session', 'View the session')); b.onclick = () => select(it.carried.sid, true); n.append(b);
+    box.append(n);
+  }
   for (const c of cards) renderCard(box, it, c);
   if (noToken) box.append(el('div', 'meta', T('Ce run a posé des questions : pour y répondre ici, range le jeton des cartes sur ce poste. En attendant, elles se traitent dans le ticket.', 'This run asked questions: to answer them here, store the cards token on this machine. Meanwhile, they are handled in the ticket.')));
   if (dec) renderDecision(box, it, dec);
