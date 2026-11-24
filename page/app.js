@@ -33,10 +33,22 @@ function langSwitch() {
   return b;
 }
 
+/** Hôte distant : '' en local. En application installée il n'y a pas de barre d'adresse, rien d'autre ne dit sur quel poste on est. */
+function remoteHost(hostname) {
+  return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname) ? '' : hostname;
+}
+/** Titre de fenêtre précédé du nom court du poste distant — en tête, car le titre d'une application installée est coupé à la fin. */
+function appTitle(text, hostname) {
+  const h = remoteHost(hostname);
+  return (h ? h.split('.')[0] + ' — ' : '') + text;
+}
+
 /** Textes fixes de index.html (écrits en français dans le fichier) : traduits au chargement. */
 function applyStaticText() {
   const set = (id, attr, fr, en) => { const e = document.getElementById(id); if (e) { if (attr) e.setAttribute(attr, T(fr, en)); else e.textContent = T(fr, en); } };
-  document.title = T('Sessions Claude Code', 'Claude Code sessions');
+  document.title = appTitle(T('Sessions Claude Code', 'Claude Code sessions'), location.hostname);
+  const hb = document.getElementById('host');
+  if (hb) { hb.hidden = !remoteHost(location.hostname); hb.textContent = '🖥 ' + location.host; hb.title = T('Poste distant : ', 'Remote machine: ') + location.origin; }
   document.querySelector('meta[name=description]')?.setAttribute('content', T("Tableau de bord des sessions Claude Code de ce poste : où elles en sont, ce qui t'attend, et la main sur chacune.", "Dashboard of this machine's Claude Code sessions: where each one stands, what is waiting for you, and control over all of them."));
   document.querySelector('.sidehead h1').textContent = T('Sessions Claude Code', 'Claude Code sessions');
   set('resizer', 'title', 'Glisser pour redimensionner · double-clic : largeur par défaut', 'Drag to resize · double-click: default width');
@@ -3953,7 +3965,7 @@ function renderList() {
   morphChildren($('list'), list);
   const unread = data.notifs.filter(nf => nf.at > Number(localStorage.getItem('cc.notifSeen') || 0)).length; $('belln').textContent = unread ? unread : '';
   const todo = allItems().filter(it => TODO.includes(it.state)).length;
-  document.title = (todo ? '(' + todo + ') ' : '') + T('Sessions Claude Code', 'Claude Code sessions');
+  document.title = (todo ? '(' + todo + ') ' : '') + appTitle(T('Sessions Claude Code', 'Claude Code sessions'), location.hostname);
   showFaviconBadge(todo > 0);
   refreshHoverCard();
 }
@@ -4075,7 +4087,7 @@ function setPane(detail) {
 }
 function setMobileTitle(text, state) {
   const t = $('mtitle'); t.className = 'chip ' + (state || ''); t.replaceChildren(); if (state) t.append(el('span', 'dot')); t.append(el('span', 't', text));
-  document.title = (text.length > 60 ? text.slice(0, 59) + '…' : text) + T(' — Sessions Claude Code', ' — Claude Code sessions');   // le menu de Précédent / Suivant liste les écrans par leur nom
+  document.title = appTitle((text.length > 60 ? text.slice(0, 59) + '…' : text) + T(' — Sessions Claude Code', ' — Claude Code sessions'), location.hostname);   // le menu de Précédent / Suivant liste les écrans par leur nom
 }
 
 // ── Navigation : l'adresse dit l'écran ouvert ──────────────────────────────────────────────────────────────────────
@@ -4158,7 +4170,7 @@ function select(key, scroll) {
 // Ouverte hors du poste (tailscale serve) : LECTURE SEULE — le serveur refuse toute action (403), la page masque les commandes.
 // Le serveur dit s'il accepte l'écriture (/api/whoami) : à distance, seulement pour le propriétaire du poste sur Tailscale.
 // En attendant sa réponse — ou s'il refuse — la page reste en lecture seule.
-const REMOTE = !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+const REMOTE = !!remoteHost(location.hostname);
 let canWrite = !REMOTE;
 function whoami() {
   fetch('/api/whoami', { cache:'no-store' }).then(r => r.json()).then(w => { const was = canWrite; canWrite = !!w.write; document.body.classList.toggle('ro', !canWrite); if (canWrite && !was) say(T('écriture autorisée à distance (' + w.login + ')', 'remote writing allowed (' + w.login + ')')); renderDetail(true); }).catch(() => {});
