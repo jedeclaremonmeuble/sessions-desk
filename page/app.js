@@ -3165,6 +3165,8 @@ function renderRunDetail(it, force) {
     const ob = el('div', 'orders'); ob.id = 'orders'; body.append(ob); renderOrders(it);
     const hx = el('div'); hx.id = 'hdx'; body.append(hx); hdxSig = null;
     stripSig = null; renderRunStrip(it);
+    // Sous la frise (posée juste après #hdx) : ce qui a été développé, quel que soit le run affiché.
+    const dx = el('div'); dx.id = 'devx'; body.append(dx); devxSig = null;
     if (r.files && r.files.length) {
       body.append(el('h2', null, T('Fichiers du run', 'Run files')));
       const fl = el('div', 'lf');
@@ -3217,6 +3219,7 @@ function renderRunDetail(it, force) {
   if (it.wait && it.wait.detail) head.append(el('div', 'meta', T('Demande : ', 'Request: ') + it.wait.detail));
   head.append(hdBlock(r.hd));
   fillExchanges(String(r.hd));
+  fillDevRecap(it);
   actionBar($('dacts'), it, actionsFor(it, actionCtx(it)));
   head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId), viewOf(it).run === 'unsettled', !!r.cwdGone, !!it.resumed)));
   if (runRefusal && runRefusal.sid === (r.sessionId || it.sessionId) && !r.running && Date.now() - runRefusal.at < 60000) head.append(el('pre', 'orderres ko', T('⛔ Conversation non rouverte : ', '⛔ Conversation not reopened: ') + runRefusal.text));
@@ -3264,8 +3267,8 @@ function hdBox(hd, h) {
   if (h.description) { const d = el('div', 'hdd', h.description); d.title = T('Description de la demande', 'Request description'); box.append(d); }
   return box;
 }
-// Les ÉCHANGES de la demande (notes internes, réponses, messages Teams), du plus ancien au plus récent : tout le fil
-// sans ouvrir le ticket. Dans le CORPS (#hdx), redessiné seulement quand le fil change — l'en-tête, redessiné toutes
+// Les ÉCHANGES de la demande (notes internes, réponses, messages Teams), le plus RÉCENT en haut (le serveur les donne
+// du plus ancien au plus récent) : ce qui vient d'arriver se lit sans dérouler tout le fil, et sans ouvrir le ticket. Dans le CORPS (#hdx), redessiné seulement quand le fil change — l'en-tête, redessiné toutes
 // les 2 s, perdrait la lecture et la sélection. Replié ou déplié : on garde le dernier choix. hdExchangeRows est PURE
 // (testée : server/test/page-pure.test.ts).
 const HD_TYPE_FR = { InternalNote:T('note interne', 'internal note'), PublicResponse:T('réponse', 'reply') };
@@ -3279,7 +3282,7 @@ function hdExchangeRows(list) {
         x.files ? x.files + (x.files > 1 ? T(' pièces jointes', ' attachments') : T(' pièce jointe', ' attachment')) : null].filter(Boolean).join(' · '),
       text: x.text || '', mine: !!x.requester,
     };
-  });
+  }).reverse();
 }
 // Validations MÉTIER qui nomment cette demande (`--hd` à l'enregistrement), toutes sessions confondues, de la plus
 // ancienne à la plus récente — PURE (testée : server/test/page-pure.test.ts). « HD-123 » et « 123 » désignent la même.
@@ -3327,6 +3330,56 @@ function fillExchanges(hd) {
     d.append(m);
   }
   box.append(d);
+}
+// ── Ce qui a été DÉVELOPPÉ pour la demande, lisible quel que soit le run affiché (relecture, recette, livraison…) : la
+// description de la PR telle que le run de développement l'a écrite (pr.md), et le compte rendu de sa session
+// (result.md, son dernier message). Sans ce bloc, il fallait ouvrir la PR ou retrouver le bon run dans la frise.
+// devRecapOf est PURE (testée : server/test/page-pure.test.ts) : runs = les runs de la demande ({ dir, at, phase,
+// running, files }) → { dir, phase, at, desc, recap } ou null. Le dernier run TERMINÉ qui a écrit une description
+// (dev, reprise) ; à défaut le dernier qui en a reçu une copie (pr-body.md : relecture, recette), sans compte rendu.
+function devRecapOf(runs) {
+  const rs = (runs || []).filter(r => r && r.dir && !r.running).sort((a, b) => b.at - a.at);
+  const has = (r, n) => (r.files || []).some(f => f.name === n);
+  const dev = rs.find(r => has(r, 'pr.md'));
+  if (dev) return { dir: dev.dir, phase: dev.phase, at: dev.at, desc: 'pr.md', recap: has(dev, 'result.md') ? 'result.md' : null };
+  const pr = rs.find(r => has(r, 'pr-body.md'));
+  return pr ? { dir: pr.dir, phase: pr.phase, at: pr.at, desc: 'pr-body.md', recap: null } : null;
+}
+// pr.md commence par le titre de la PR, sans « # » : on en fait un titre. PURE (testée).
+function devDescText(name, text) {
+  const t = String(text == null ? '' : text).replace(/^\s*\n/, '');
+  return name === 'pr.md' && /^[^#\s]/.test(t) ? '# ' + t : t;
+}
+const devTexts = new Map();                     // 'dir/nom' → texte (null : lecture en cours ; '' : illisible). Run terminé : lu une fois.
+let devxOpen = (() => { try { return localStorage.getItem('sd-devx-open') !== '0'; } catch { return true; } })();
+let devxSig = null;
+function fillDevRecap(it) {
+  const box = $('devx'); if (!box) return;
+  const d = devRecapOf((it.runs || [it]).map(x => x.run)), names = d ? [d.desc, d.recap].filter(Boolean) : [];
+  for (const n of names) {
+    const key = d.dir + '/' + n;
+    if (devTexts.has(key)) continue;
+    devTexts.set(key, null);
+    fetch('/api/launcher/file?path=' + encodeURIComponent(d.dir + '\\' + n), { cache:'no-store' }).then(x => (x.ok ? x.text() : '')).catch(() => '')
+      .then(t => { devTexts.set(key, t); renderDetail(); });
+  }
+  const got = n => devTexts.get(d.dir + '/' + n);
+  const sig = d ? d.dir + '|' + names.map(n => n + ':' + (got(n) == null ? '…' : got(n).length)).join(',') : '';
+  if (sig === devxSig) return;
+  devxSig = sig; box.replaceChildren();
+  if (!d) return;
+  const det = el('details', 'hdx devx'); det.open = devxOpen;
+  det.ontoggle = e => { if (e.target !== det) return; devxOpen = det.open; try { localStorage.setItem('sd-devx-open', devxOpen ? '1' : '0'); } catch {} };
+  const when = new Date(d.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+  det.append(el('summary', null, T('🛠️ Développement — ce qui a été fait', '🛠️ Development — what was done') + ' · ' + (RUN_FR[d.phase] || d.phase) + T(' du ', ' of ') + when));
+  const part = n => got(n) == null ? el('div', 'mute', T('lecture…', 'loading…')) : got(n).trim() ? mdRender({ t: devDescText(n, got(n)) }) : el('div', 'mute', T('(illisible)', '(unreadable)'));
+  det.append(part(d.desc));
+  if (d.recap) {
+    const r = el('details', 'devr');
+    r.append(el('summary', null, T('Compte rendu de la session de développement', 'Report of the development session')), part(d.recap));
+    det.append(r);
+  }
+  box.append(det);
 }
 // Bandeau du détail d'un run : il ne parle de conversation (ni de « Reprendre ») que si le run en a une — une étape
 // scriptée (go, merge, production, doc) n'a pas de session Claude.

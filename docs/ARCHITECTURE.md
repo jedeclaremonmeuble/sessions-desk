@@ -316,6 +316,12 @@ Its prompt list follows the view: the last prompts of `history.jsonl` beside the
 outline of the loaded conversation (`promptOutline`), each entry scrolling the history to its message (`data-ci`,
 the rank of the message in `conv.items`).
 
+The detail of a launcher request shows, under the run strip and whatever run is displayed, what was developed
+(`fillDevRecap`): the pull-request description the last finished development run wrote (`pr.md`, else the copy a
+review run received, `pr-body.md`) and, folded, that session's last message (`result.md`). `devRecapOf` (pure) picks
+the run from the file names the state already carries; the texts are read once through `/api/launcher/file`. The
+request's exchanges are listed newest first (`hdExchangeRows`).
+
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
 dialog is still the one shown (`mosaicSameDialog`); the server then checks the option's text again (`expect`).
