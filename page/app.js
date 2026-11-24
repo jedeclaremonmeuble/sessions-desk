@@ -714,7 +714,7 @@ function indicLoad(it) {
   const mine = indic; mine.busy = true; mine.since = it.since;
   fetch(sx(it, '/api/indicators?id=' + encodeURIComponent(it.sessionId)), { cache:'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
     mine.at = Date.now(); mine.busy = false;
-    if (d && !d.error) { mine.data = d; if (indic === mine) { indicDraw(it); ctxSync(); } }
+    if (d && !d.error) { mine.data = d; if (indic === mine) { indicDraw(it); outsDraw(it); ctxSync(); } }
   }).catch(() => { mine.at = Date.now(); mine.busy = false; });
 }
 // Remplit le bloc #indic de l'en-tête (créé par renderDetail) ; caché tant qu'il n'y a ni tour terminé ni sous-agent.
@@ -737,6 +737,61 @@ function indicDraw(it) {
     if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
     box.append(l);
   }
+}
+
+// ── Fichiers et livrables d'une session (mêmes indicateurs : /api/indicators) ──
+// Ce que les outils de la session et de ses sous-agents ont réellement écrit (Write et Edit réussis) et les pull
+// requests qu'elle a créées. Un fichier écrit par une commande du terminal n'y est pas : le transcript ne le dit pas.
+// Nom affiché d'un fichier : relatif au dossier de la session quand il est dedans, sinon ses deux derniers segments.
+// Pure (testée : server/test/indicators.test.ts).
+function outName(path, cwd) {
+  const p = String(path == null ? '' : path).replace(/\\/g, '/'), c = String(cwd == null ? '' : cwd).replace(/\\/g, '/').replace(/\/+$/, '');
+  if (c && p.length > c.length + 1 && p.slice(0, c.length + 1).toLowerCase() === c.toLowerCase() + '/') return p.slice(c.length + 1);
+  const parts = p.split('/').filter(Boolean);
+  return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : p;
+}
+// Ce qui suit le nom : « nouveau » pour un fichier créé par la session, « ×3 » pour trois écritures. Pure (testée).
+function outNote(f) {
+  return [f.created ? T('nouveau', 'new') : null, f.edits > 1 ? '×' + f.edits : null].filter(Boolean).join(' · ');
+}
+// Le résumé : « 📄 12 fichiers · 🔀 2 PR » ; vide quand la session n'a rien écrit. Pure (testée).
+function outsSummary(ind) {
+  const n = (Array.isArray(ind.files) ? ind.files.length : 0) + (ind.filesHidden || 0), p = Array.isArray(ind.prs) ? ind.prs.length : 0;
+  return [n ? '📄 ' + n + (n > 1 ? T(' fichiers', ' files') : T(' fichier', ' file')) : null, p ? '🔀 ' + p + ' PR' : null].filter(Boolean).join(' · ');
+}
+let outsScroll = { key: null, top: 0 };
+// Remplit #outs (créé par renderDetail) : une liste dans la colonne « Contexte », un bloc dépliable dans l'en-tête.
+// Dans la colonne, la liste n'est redessinée que si elle change : elle défile, et un redessin la remonterait.
+function outsDraw(it) {
+  const box = $('outs'); if (!box) return;
+  const key = (it.machine || '') + '|' + it.sessionId, ind = indic.key === key ? indic.data : null, col = box.tagName !== 'DETAILS';
+  const files = ind && Array.isArray(ind.files) ? ind.files : [], prs = ind && Array.isArray(ind.prs) ? ind.prs : [], sum = ind ? outsSummary(ind) : '';
+  { const n = $('ctxfn'); if (n) { const k = files.length + ((ind && ind.filesHidden) || 0) + prs.length; n.textContent = col && k ? ' · ' + k : ''; } }
+  const sig = JSON.stringify([key, it.cwd, files, prs, ind && ind.filesHidden]);
+  if (col && box.dataset.sig === sig) return;
+  box.dataset.sig = sig; box.hidden = !sum; box.replaceChildren(); if (!sum) return;
+  if (!col) {
+    const sm = el('summary', 'vh', sum);
+    sm.title = T('Fichiers écrits par les outils de la session et de ses sous-agents, pull requests qu’elle a créées. Un fichier écrit par une commande du terminal n’y est pas.', 'Files written by the tools of the session and of its subagents, pull requests it created. A file written by a terminal command is not listed.');
+    box.open = localStorage.getItem('cc.outs') === '1';
+    box.ontoggle = () => localStorage.setItem('cc.outs', box.open ? '1' : '0');
+    box.append(sm);
+  }
+  for (const p of prs) {
+    if (!/^https?:\/\//.test(p.url)) continue;
+    const l = el('div', 'tw outf'), a = el('a', null, '🔀 PR #' + p.number); a.href = p.url; a.target = '_blank'; a.rel = 'noopener'; a.title = p.url;
+    l.append(a); if (p.at) l.append(el('span', 'tx', T(' · créée ', ' · created ') + convWhen(p.at))); box.append(l);
+  }
+  withFiles(it, '', () => {
+    for (const x of files) {
+      const l = el('div', 'tw outf'), note = [outNote(x), x.at ? convWhen(x.at) : null].filter(Boolean).join(' · ');
+      l.title = x.path; l.append(fileCode(x.path, outName(x.path, it.cwd)));
+      if (note) l.append(el('span', 'tx', ' · ' + note));
+      box.append(l);
+    }
+  });
+  if (ind.filesHidden) box.append(el('div', 'tx', T(ind.filesHidden + ' plus anciens non listés', ind.filesHidden + ' older ones not listed')));
+  if (!col) { if (outsScroll.key !== key) outsScroll = { key, top: 0 }; box.scrollTop = outsScroll.top; box.onscroll = () => { outsScroll.top = box.scrollTop; }; }
 }
 
 // Réponses Teams attendues (teams-watcher.ts) : une ligne par
@@ -5254,7 +5309,9 @@ function renderDetail(force) {
       const cw = el('div', 'ctxsess'); cw.id = 'ctxwait';
       const wt = el('span', null, T('En attente', 'Waiting for')), wn = el('span'); wn.id = 'ctxwn'; wt.append(wn);
       const pt = el('span', null, T('Derniers prompts', 'Recent prompts')); pt.id = 'ctxpt';
-      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('session', T('Session', 'Session'), cs), ctxSection('prompts', pt, pr));
+      const cf = el('div', 'ctxsess'); cf.id = 'ctxfiles';
+      const ft = el('span', null, T('Fichiers et livrables', 'Files and deliverables')), fn = el('span'); fn.id = 'ctxfn'; ft.append(fn);
+      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('session', T('Session', 'Session'), cs), ctxSection('files', ft, cf), ctxSection('prompts', pt, pr));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -5352,6 +5409,13 @@ function renderDetail(force) {
   // Fiche de la session (temps de travail, sous-agents, git) : même règle que les attentes, plus haut.
   if (it.sessionId) { const ib = el('details', 'twaits indic'); ib.id = 'indic'; ib.hidden = true; fiche.append(ib); indicDraw(it); indicLoad(it); }
   if (it.kind === 'open') fiche.append(gitBlock(it));
+  // Fichiers et livrables : leur section de la colonne, sinon un bloc dépliable de l'en-tête.
+  if (it.sessionId) {
+    const cf = $('ctxfiles'); let ob = cf && cf.firstElementChild;
+    if (side && cf) { if (!ob) { ob = el('div', 'twaits outs'); ob.id = 'outs'; ob.hidden = true; cf.append(ob); } }
+    else { if (cf) cf.replaceChildren(); ob = el('details', 'twaits indic outs'); ob.id = 'outs'; ob.hidden = true; head.append(ob); }
+    outsDraw(it);
+  }
   ctxSync();
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
@@ -5393,7 +5457,7 @@ function ctxSection(name, title, content) {
 const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };
 // Une section disparaît quand elle n'a rien à montrer (contenu dans l'en-tête, rien d'attendu, indicateurs pas encore lus).
 function ctxSync() {
-  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-session', 'ctxsess']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
+  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
 }
 // Combien de choses sont attendues, pour le titre de la section « En attente » : messages en file, réveils programmés,
 // demande Teams entrante, réponses de collègues pas encore arrivées, validations attendues. Une réponse arrivée ou une
@@ -6099,14 +6163,14 @@ function withFiles(it, text, draw) {
 }
 const fileGroup = f => f.id + '|' + (f.machine || '') + '|' + f.hints, fileKey = (f, name) => fileGroup(f) + '|' + name;
 const fileUrl = (f, name, dl) => sx(f.machine ? { machine: f.machine } : null, '/api/file?id=' + encodeURIComponent(f.id) + '&name=' + encodeURIComponent(name) + (f.hints ? '&hints=' + f.hints : '') + (dl ? '&dl=1' : ''));
-function fileCode(name) {
+function fileCode(name, label) {
   const f = mdFiles, k = fileKey(f, name);
   if (fileHits.get(k) === '' && Date.now() - (fileMiss.get(k) || 0) > 60000) fileHits.delete(k);
   const hit = fileHits.get(k);
-  if (hit) return fileLink(f, name, hit);
-  const c = el('code', null, name);
+  if (hit) return fileLink(f, name, hit, label);
+  const c = el('code', null, label || name);
   if (hit === undefined) {
-    c.dataset.fkey = k; fileMeta.set(k, { f, name });
+    c.dataset.fkey = k; if (label) c.dataset.flabel = label; fileMeta.set(k, { f, name });
     if (!filePending.has(k)) {
       const g = fileGroup(f);
       if (!fileWait.has(g)) fileWait.set(g, { f, names: new Set() });
@@ -6116,9 +6180,9 @@ function fileCode(name) {
   }
   return c;
 }
-function fileLink(f, name, path) {
+function fileLink(f, name, path, label) {
   const w = el('span', 'mdfile'), a = el('a'), d = el('a', 'mdfdl', '⬇'), stop = e => e.stopPropagation();   // tuile de la mosaïque : le clic n'ouvre pas la session
-  a.href = fileUrl(f, name); a.target = '_blank'; a.rel = 'noopener'; a.title = path + T(' — clic : ouvrir dans un onglet', ' — click: open in a tab'); a.append(el('code', null, name)); a.onclick = stop;
+  a.href = fileUrl(f, name); a.target = '_blank'; a.rel = 'noopener'; a.title = path + T(' — clic : ouvrir dans un onglet', ' — click: open in a tab'); a.append(el('code', null, label || name)); a.onclick = stop;
   d.href = fileUrl(f, name, true); d.title = T('Télécharger ', 'Download ') + path; d.setAttribute('download', name.split(/[\\/]/).pop()); d.onclick = stop;
   w.append(a, d);
   // 📂 : l'explorateur s'ouvre sur le fichier, sur CE poste — ni à distance, ni pour le fichier d'un autre poste.
@@ -6153,7 +6217,7 @@ async function resolveFiles() {
   for (const c of document.querySelectorAll('code[data-fkey]')) {
     const k = c.dataset.fkey, hit = fileHits.get(k), meta = fileMeta.get(k);
     if (hit === undefined || !meta) continue;
-    if (hit) c.replaceWith(fileLink(meta.f, meta.name, hit)); else delete c.dataset.fkey;
+    if (hit) c.replaceWith(fileLink(meta.f, meta.name, hit, c.dataset.flabel)); else delete c.dataset.fkey;
   }
 }
 // ── Pièces jointes d'un message envoyé ──

@@ -48,6 +48,8 @@ interface Demo { id: string; cwd: string; title: string; status: 'idle' | 'busy'
   /** Contexte du dernier appel (tokens) : montre la jauge à l'orange ou au rouge. */
   ctx?: number;
   /** Sous-agents lancés par la session : début il y a `startMin` minutes, `minutes` de travail (le dernier appel d'un agent en cours est d'à l'instant). */
+  /** Files the session wrote (relative to its folder): [path, created, number of writes]. */
+  wrote?: [string, boolean, number][];
   agents?: { type: string; description: string; model: string; startMin: number; minutes: number; tools: number; background?: boolean; running?: boolean }[] }
 const id = (n: number): string => `${String(n).repeat(8)}-0000-4000-8000-00000000000${n}`;
 const demos: Demo[] = [
@@ -55,10 +57,12 @@ const demos: Demo[] = [
     screen: { mode: 'empty', text: DIALOG },
     talk: [['/search takes 4 s on the big catalog, find out why and fix it', 'Found it: the category filter runs one query per product (N+1). I replaced it with a single join and added an index on products(category_id).\n\np95 on the seeded catalog: **4.1 s → 180 ms**. Tests pass. Ready to push the branch and open the PR.']],
     prompts: ['/search takes 4 s on the big catalog, find out why and fix it', 'good, push it and open the PR'],
+    wrote: [['src/search/query.ts', false, 3], ['migrations/0042_products_category_index.sql', true, 1], ['test/search.test.ts', false, 2]],
     agents: [{ type: 'Explore', description: 'Find every query run by the search endpoint', model: 'claude-haiku-5-5', startMin: 28, minutes: 2, tools: 14 }] },
   { id: id(2), cwd: shop, title: 'Dark mode for the settings page', status: 'idle', ageMin: 3, model: 'claude-opus-5-5',
     screen: { mode: 'suggestion', suggestion: 'merge the PR once the checks are green' },
     talk: [['add a dark mode toggle to the settings page, follow the system theme by default', 'Done. The toggle has three states (system, light, dark) and is saved per user. I also fixed two hard-coded colors in the header that ignored the theme.\n\nPull request **#128** is open, checks are green.']],
+    wrote: [['src/settings/ThemeToggle.tsx', true, 2], ['src/settings/theme.ts', true, 1], ['src/header/Header.css', false, 2]],
     pr: 128, prompts: ['add a dark mode toggle to the settings page, follow the system theme by default', 'open the PR'] },
   { id: id(3), cwd: shop, title: 'Flaky checkout test on CI', status: 'busy', ageMin: 0, model: 'claude-sonnet-5-5',
     screen: { mode: 'empty', text: WORKING('Reproducing', 42) },
@@ -99,8 +103,18 @@ for (const d of demos) {
     lines.push({ parentUuid: 'p', type: 'assistant', timestamp: at(d.ageMin), message: { model: d.model, content: [{ type: 'text', text: a }],
       usage: { input_tokens: 12, cache_creation_input_tokens: 4200, cache_read_input_tokens: (d.ctx ?? 38000) + i * 9000, output_tokens: 900 } } });
   });
+  // Files and deliverables: the result of each write tool, as Claude Code records it, and the files themselves.
+  for (const [n, [rel, created, writes]] of (d.wrote ?? []).entries()) {
+    const file = join(d.cwd, ...rel.split('/'));
+    mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, `// ${rel}
+`);
+    for (let k = 0; k < writes; k++) lines.push({ parentUuid: 'p', type: 'user', message: { role: 'user', content: [{ tool_use_id: `toolu_w${n}x${k}`, type: 'tool_result', content: 'ok' }] }, timestamp: at(d.ageMin + 12 - n * 3 - k),
+      toolUseResult: created && k === 0 ? { type: 'create', filePath: file, content: '', structuredPatch: [], originalFile: null } : { filePath: file, oldString: 'a', newString: 'b', structuredPatch: [] } });
+  }
   if (d.pr) {
     const url = `https://github.com/acme/shop/pull/${d.pr}`;
+    if (!d.merged) lines.push({ parentUuid: 'p', type: 'user', message: { role: 'user', content: [{ tool_use_id: 'toolu_pr', type: 'tool_result', content: url }] }, timestamp: at(d.ageMin + 1),
+      toolUseResult: { stdout: url, stderr: '', interrupted: false, gitOperation: { pr: { number: d.pr, url, action: 'created' } } } });
     lines.push({ type: 'pr-link', prNumber: d.pr, prUrl: url });
     prState[url] = d.merged ? { state: 'MERGED', draft: false, checks: null } : { state: 'OPEN', draft: false, checks: 'ok' };
   }

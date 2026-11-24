@@ -34,7 +34,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Background loop | `watch.ts` | Every 2 s, page open or not: notifications, "seen" from the foreground tab, git and PR refresh, module alerts |
 | Actions | `actions.ts`, `commands.ts`, `prompt.ts`, `queued.ts`, `parked.ts`, `drafts.ts` | Send, keys, interrupt (Esc, only while the screen shows the turn), focus, close, relaunch, new session; the `/` menu and its guard; what sits in a session's prompt |
 | Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note (the `handoff` skill, found in the session's command list from `commands.ts`; refused when it is not installed), a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
-| Reading | `transcript.ts`, `indicators.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, a session's indicators (time worked, subagents), full-text index, image preview, files a message names (open or download, from the session's folder, scratchpads and the page's attachments only), attachments, "nothing new" turns, the "waits for the user?" judge |
+| Reading | `transcript.ts`, `indicators.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, a session's indicators (time worked, subagents, files written and pull requests created), full-text index, image preview, files a message names (open or download, from the session's folder, scratchpads and the page's attachments only), attachments, "nothing new" turns, the "waits for the user?" judge |
 | Git | `gitpr.ts`, `worktrees.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests; every worktree of the machine's repositories (found from the folders of `newSession.folders` and of sessions), read in a detached pass started by the main loop after `watch.tick`, classified by `worktreeState` (pure), removed by `/api/worktree-remove` after the server checks everything again (`REMOTE_NEVER`) |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
@@ -77,7 +77,10 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    open in the detail (every 5 s while it works, 30 s otherwise). Time worked is the sum of the `turn_duration` lines
    of the transcript (one per finished turn), counted from the byte already read. Subagents are the files
    `<transcript without .jsonl>/subagents/agent-<id>.jsonl` and their `.meta.json` (type, description, finished), read
-   again only when they change.
+   again only when they change. The same answer lists what the session produced: the files its tools (and its
+   subagents' tools) wrote and the pull requests it created, read from the result Claude Code records for each tool
+   (`toolUseResult`: `filePath` of a successful Write or Edit, `gitOperation.pr`). A file written by a shell command
+   is not there: the transcript does not say so.
 
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.
@@ -268,6 +271,9 @@ folded with the `◧` button). What the session waits for (queued messages, sche
 expected answers, business validations) and its sheet (time worked, subagents, git) are drawn there when the column
 sits beside the history (`ctxSide`), in the header otherwise (column folded, narrow window, session without a
 terminal); the same blocks are built once, only their host changes.
+Its "files and deliverables" section (`outsDraw`) lists the files the session wrote and the pull requests it
+created, from the indicators; a file that `/api/files` finds in the session's folders is a link, the others stay
+plain names. In the column the list is drawn again only when it changes, so that it keeps its scroll position.
 Its prompt list follows the view: the last prompts of `history.jsonl` beside the screen; beside the conversation, an
 outline of the loaded conversation (`promptOutline`), each entry scrolling the history to its message (`data-ci`,
 the rank of the message in `conv.items`).

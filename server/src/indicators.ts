@@ -4,6 +4,9 @@
 //    pas : la page le dit à part (statut « au travail depuis… »).
 //  - sous-agents : un fichier `<transcript sans .jsonl>/subagents/agent-<id>.jsonl` par sous-agent, et à côté
 //    `agent-<id>.meta.json` (type, description, premier plan ou arrière-plan, fini ou non).
+//  - fichiers et livrables : ce que les outils de la session (et de ses sous-agents) ont réellement écrit, lu dans le
+//    résultat de chaque outil (`toolUseResult` : `filePath` d'un Write ou d'un Edit réussi, `gitOperation.pr` d'une
+//    pull request créée). Un fichier seulement cité, ou un outil refusé, n'y est pas.
 // Lecture hors de la boucle (asynchrone, par tranches) et gardée en mémoire : le transcript n'est relu qu'à partir de
 // l'octet déjà lu, un sous-agent seulement quand son fichier a changé. Format non documenté de Claude Code : une
 // ligne illisible est ignorée, jamais fatale.
@@ -28,12 +31,31 @@ export interface AgentRun {
   /** Contexte de son dernier appel au modèle (entrée + cache + sortie), le chiffre que montre le terminal. */
   tokens: number | null;
 }
-export interface Indicators { workedMs: number; turns: number; longestMs: number; agents: AgentRun[]; agentsHidden: number }
+/** Fichier écrit par un outil de la session. */
+export interface FileOut {
+  path: string;
+  /** Créé par la session (Write sur un fichier absent) ; faux : fichier existant modifié. */
+  created: boolean;
+  /** Nombre d'écritures (Write et Edit réussis). */
+  edits: number;
+  /** Dernière écriture. */
+  at: number | null;
+}
+/** Pull request créée par la session. */
+export interface PrOut { number: number; url: string; at: number | null }
+export interface Indicators {
+  workedMs: number; turns: number; longestMs: number; agents: AgentRun[]; agentsHidden: number;
+  /** Les plus récents d'abord ; `filesHidden` plus anciens non listés. */
+  files: FileOut[]; filesHidden: number; prs: PrOut[];
+}
 
 const NEEDLE = Buffer.from('"subtype":"turn_duration","durationMs":');
 const CHUNK = 4 * 1024 * 1024;
 const MAX_AGENT_FILE = 64 * 1024 * 1024;
 export const MAX_AGENTS = 200;
+/** Fichiers listés par /api/indicators ; au-delà, les plus anciens sont seulement comptés. */
+export const MAX_FILES = 100;
+const MAX_KEPT = 2000;
 
 export interface TurnScan { offset: number; workedMs: number; turns: number; longestMs: number }
 /** Compte les `turn_duration` de `buf` (lu à l'octet `base` du fichier) dans `acc`, et renvoie l'octet d'où reprendre.
@@ -50,6 +72,60 @@ export function scanTurns(buf: Buffer, base: number, acc: TurnScan): number {
     i = j; resume = Math.max(resume, j);
   }
   return base + Math.max(resume, i);
+}
+
+export interface OutScan { offset: number; files: Map<string, FileOut>; prs: Map<string, PrOut> }
+export const newOuts = (): OutScan => ({ offset: 0, files: new Map(), prs: new Map() });
+const RESULT = Buffer.from('"toolUseResult":{'), GITOP = Buffer.from('"gitOperation":{');
+const FILE_RESULT = /^"toolUseResult":\{(?:"type":"(create|update)",)?"filePath":"((?:[^"\\]|\\.)*)"(,"oldString":)?/;
+const PR_RESULT = /"pr":\{"number":(\d+),"url":"(https?:\/\/[^"\\\s]+)","action":"created"/;
+/** Même fichier, quelle que soit la casse d'un chemin Windows. */
+const fileKey = (p: string): string => /^[A-Za-z]:[\\/]/.test(p) ? p.toLowerCase() : p;
+function addFile(acc: OutScan, f: FileOut): void {
+  const k = fileKey(f.path), old = acc.files.get(k);
+  acc.files.delete(k);                                     // le plus récent en dernier
+  acc.files.set(k, old ? { path: f.path, created: old.created || f.created, edits: old.edits + f.edits, at: Math.max(old.at ?? 0, f.at ?? 0) || null } : f);
+  if (acc.files.size > MAX_KEPT) acc.files.delete(acc.files.keys().next().value!);
+}
+function addPr(acc: OutScan, p: PrOut): void { if (!acc.prs.has(p.url) && acc.prs.size < 200) acc.prs.set(p.url, p); }
+/** Relève dans `buf` (lu à l'octet `base`) les fichiers écrits et les pull requests créées, d'après le résultat des
+ *  outils, et renvoie l'octet d'où reprendre. Une ligne pas encore finie est relue à la tranche suivante ; `whole` :
+ *  `buf` est le fichier entier, sa dernière ligne compte même sans retour à la ligne. Le même texte cité dans un
+ *  message (guillemets échappés) ne compte pas. PURE. */
+export function scanOutputs(buf: Buffer, base: number, acc: OutScan, whole = false): number {
+  let i = 0;
+  for (;;) {
+    const at = buf.indexOf(RESULT, i);
+    if (at < 0) break;
+    const start = buf.lastIndexOf(10, at) + 1;              // début de la ligne : son heure précède le résultat
+    let end = buf.indexOf(10, at);
+    if (end < 0) {
+      if (!whole && buf.length < CHUNK) return base + Math.max(i, start);   // ligne pas finie : relue en entier
+      end = buf.length;                                     // ligne plus longue qu'une tranche : prise telle quelle
+    }
+    const head = buf.toString('utf8', at, Math.min(end, at + 4096));
+    const lead = buf.toString('utf8', Math.max(start, at - 400), at), tI = lead.lastIndexOf('"timestamp":"');
+    const time = when(tI >= 0 ? /"timestamp":"([^"]+)"/.exec(lead.slice(tI, tI + 80))?.[1] : undefined);
+    const m = FILE_RESULT.exec(head);
+    if (m && (m[1] || m[3])) {
+      let path: unknown = null;
+      try { path = JSON.parse(`"${m[2]}"`); } catch { /* chemin illisible */ }
+      if (typeof path === 'string' && path && path.length <= 1024) addFile(acc, { path, created: m[1] === 'create', edits: 1, at: time });
+    } else if (!m) {
+      const g = buf.indexOf(GITOP, at);
+      const pr = g >= 0 && g < end ? PR_RESULT.exec(buf.toString('utf8', g, Math.min(end, g + 2000))) : null;
+      if (pr) addPr(acc, { number: Number(pr[1]), url: pr[2]!, at: time });
+    }
+    i = Math.min(buf.length, end + 1);
+  }
+  return base + (whole ? buf.length : Math.max(i, buf.lastIndexOf(10) + 1));
+}
+/** Les relevés réunis (session et sous-agents) : fichiers du plus récent au plus ancien, pull requests par numéro. PURE. */
+export function mergeOutputs(scans: Array<Pick<OutScan, 'files' | 'prs'>>): { files: FileOut[]; filesHidden: number; prs: PrOut[] } {
+  const all = newOuts();
+  for (const s of scans) { for (const f of s.files.values()) addFile(all, f); for (const p of s.prs.values()) addPr(all, p); }
+  const files = [...all.files.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.path.localeCompare(b.path));
+  return { files: files.slice(0, MAX_FILES), filesHidden: Math.max(0, files.length - MAX_FILES), prs: [...all.prs.values()].sort((a, b) => a.number - b.number || a.url.localeCompare(b.url)) };
 }
 
 const num = (s: string, key: string): number => { const m = new RegExp(`"${key}":(\\d+)`).exec(s); return m ? Number(m[1]) : 0; };
@@ -78,12 +154,14 @@ export function agentRun(id: string, text: string, meta: unknown): AgentRun {
 }
 
 interface TurnCache extends TurnScan { path: string }
-interface AgentCache { sig: string; run: AgentRun }
+interface OutCache extends OutScan { path: string }
+interface AgentCache { sig: string; run: AgentRun; outs: OutScan }
 
 /** Lecteur gardé par le serveur : une entrée par session demandée, les plus anciennes oubliées. */
 export class IndicatorReader {
   #turns = new Map<string, TurnCache>();
   #agents = new Map<string, AgentCache>();
+  #outs = new Map<string, OutCache>();
   #pending = new Map<string, Promise<Indicators>>();
 
   /** `transcript` : chemin du .jsonl de la session. Deux demandes en même temps partagent la même lecture. */
@@ -98,8 +176,9 @@ export class IndicatorReader {
 
   async #read(id: string, transcript: string): Promise<Indicators> {
     const t = await this.#turnsOf(id, transcript);
-    const { agents, hidden } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
-    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden };
+    const o = await this.#outsOf(id, transcript);
+    const { agents, hidden, outs } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
+    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...mergeOutputs([o, ...outs]) };
   }
 
   async #turnsOf(id: string, path: string): Promise<TurnScan> {
@@ -110,26 +189,45 @@ export class IndicatorReader {
     this.#turns.delete(id); this.#turns.set(id, c);       // la plus récente en dernier
     for (const k of [...this.#turns.keys()].slice(0, Math.max(0, this.#turns.size - 300))) this.#turns.delete(k);
     if (size - c.offset <= NEEDLE.length) return c;
+    const acc = c;
+    await this.#scan(path, size, acc, (buf, base) => scanTurns(buf, base, acc));
+    return c;
+  }
+
+  async #outsOf(id: string, path: string): Promise<OutScan> {
+    let c = this.#outs.get(id);
+    let size = 0;
+    try { size = (await stat(path)).size; } catch { return c ?? newOuts(); }
+    if (!c || c.path !== path || size < c.offset) c = { path, ...newOuts() };
+    this.#outs.delete(id); this.#outs.set(id, c);
+    for (const k of [...this.#outs.keys()].slice(0, Math.max(0, this.#outs.size - 300))) this.#outs.delete(k);
+    if (size - c.offset <= RESULT.length) return c;
+    const acc = c;
+    await this.#scan(path, size, acc, (buf, base) => scanOutputs(buf, base, acc));
+    return c;
+  }
+
+  /** Lit `path` par tranches depuis `c.offset` ; `scan` rend l'octet d'où reprendre. */
+  async #scan(path: string, size: number, c: { offset: number }, scan: (buf: Buffer, base: number) => number): Promise<void> {
     const fd = await open(path, 'r');
     try {
       const buf = Buffer.allocUnsafe(Math.min(CHUNK, size - c.offset));
       while (c.offset < size) {
         const { bytesRead } = await fd.read(buf, 0, Math.min(buf.length, size - c.offset), c.offset);
         if (bytesRead <= 0) break;
-        const next = scanTurns(buf.subarray(0, bytesRead), c.offset, c);
+        const next = scan(buf.subarray(0, bytesRead), c.offset);
         if (next <= c.offset) break;                        // rien de neuf à cet endroit : repris à la prochaine demande
         c.offset = next;
         if (bytesRead < buf.length) break;
       }
     } finally { await fd.close(); }
-    return c;
   }
 
-  async #agentsOf(dir: string): Promise<{ agents: AgentRun[]; hidden: number }> {
+  async #agentsOf(dir: string): Promise<{ agents: AgentRun[]; hidden: number; outs: OutScan[] }> {
     const sub = join(dir, 'subagents');
     let names: string[];
-    try { names = await readdir(sub); } catch { return { agents: [], hidden: 0 }; }
-    const out: AgentRun[] = [];
+    try { names = await readdir(sub); } catch { return { agents: [], hidden: 0, outs: [] }; }
+    const out: AgentRun[] = [], outs: OutScan[] = [];
     for (const n of names) {
       const m = /^agent-([A-Za-z0-9]+)\.jsonl$/.exec(n);
       if (!m) continue;
@@ -142,18 +240,19 @@ export class IndicatorReader {
         sig = `${st.size}.${Math.round(st.mtimeMs)}/${ms}`;
       } catch { continue; }
       const known = this.#agents.get(file);
-      if (known && known.sig === sig) { out.push(known.run); continue; }
+      if (known && known.sig === sig) { out.push(known.run); outs.push(known.outs); continue; }
       try {
         let meta: unknown = null;
         try { meta = JSON.parse(await readFile(metaFile, 'utf8')); } catch { /* absent ou en cours d'écriture */ }
-        const run = agentRun(m[1]!, await readFile(file, 'utf8'), meta);
-        this.#agents.delete(file); this.#agents.set(file, { sig, run });
-        out.push(run);
+        const raw = await readFile(file), run = agentRun(m[1]!, raw.toString('utf8'), meta), o = newOuts();
+        scanOutputs(raw, 0, o, true);
+        this.#agents.delete(file); this.#agents.set(file, { sig, run, outs: o });
+        out.push(run); outs.push(o);
       } catch { /* fichier retiré entre-temps */ }
     }
     for (const k of [...this.#agents.keys()].slice(0, Math.max(0, this.#agents.size - 3000))) this.#agents.delete(k);
     out.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0) || a.id.localeCompare(b.id));
     const hidden = Math.max(0, out.length - MAX_AGENTS);
-    return { agents: hidden ? out.slice(hidden) : out, hidden };
+    return { agents: hidden ? out.slice(hidden) : out, hidden, outs };
   }
 }

@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { agentRun, IndicatorReader, scanTurns, type TurnScan } from '../src/indicators.ts';
+import { agentRun, IndicatorReader, MAX_FILES, mergeOutputs, newOuts, scanOutputs, scanTurns, type TurnScan } from '../src/indicators.ts';
 import { PAGE_DIR } from './helpers.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-indicateurs-'));
@@ -37,6 +37,56 @@ describe('durées de tour', () => {
       scanTurns(whole.subarray(next), next, acc);
       expect(acc, `coupe à ${cutAt}`).toMatchObject({ workedMs: 13_023, turns: 2, longestMs: 12_345 });
     }
+  });
+});
+
+// Résultat d'un outil, tel que Claude Code l'écrit : l'heure précède `toolUseResult`.
+const result = (at: string, toolUseResult: Record<string, unknown>, content = 'ok'): string => JSON.stringify({ parentUuid: 'x', isSidechain: false, type: 'user',
+  message: { role: 'user', content: [{ tool_use_id: 'toolu_01A', type: 'tool_result', content }] }, uuid: 'u', timestamp: at, toolUseResult, sessionId: SID }) + '\n';
+const edited = (at: string, filePath: string): string => result(at, { filePath, oldString: 'a', newString: 'b', originalFile: null, structuredPatch: [], userModified: false, replaceAll: false });
+const written = (at: string, filePath: string, type = 'create'): string => result(at, { type, filePath, content: 'x', structuredPatch: [], originalFile: null });
+const opened = (at: string, number: number, action = 'created'): string => { const url = `https://github.com/acme/shop/pull/${number}`; return result(at, { stdout: url, stderr: '', interrupted: false, gitOperation: { pr: { number, url, action } } }, url); };
+const APP = 'C:\\work\\shop\\src\\app.ts', NOTE = 'C:\\work\\shop\\docs\\note.md';
+const T1 = '2026-11-20T09:00:00.000Z', T2 = '2026-11-20T09:05:00.000Z', T3 = '2026-11-20T09:10:00.000Z';
+
+describe('fichiers et livrables', () => {
+  const scan = (text: string) => { const acc = newOuts(); scanOutputs(Buffer.from(text), 0, acc, true); return mergeOutputs([acc]); };
+
+  test('fichier créé puis modifié : une ligne, le nombre d\'écritures et la dernière heure', () => {
+    const other = NOTE.toUpperCase().replace('C:', 'c:');   // même fichier, autre casse
+    expect(scan(written(T1, NOTE) + said('ok') + edited(T2, APP) + edited(T3, other))).toEqual({
+      files: [{ path: other, created: true, edits: 2, at: Date.parse(T3) }, { path: APP, created: false, edits: 1, at: Date.parse(T2) }],
+      filesHidden: 0, prs: [],
+    });
+  });
+  test('Write sur un fichier existant : modifié, pas créé', () => {
+    expect(scan(written(T1, APP, 'update')).files).toEqual([{ path: APP, created: false, edits: 1, at: Date.parse(T1) }]);
+  });
+  test('pull request créée : une fois, même relevée deux fois ; les autres opérations git ne comptent pas', () => {
+    expect(scan(opened(T1, 128) + opened(T2, 128) + opened(T3, 131, 'merged')).prs).toEqual([{ number: 128, url: 'https://github.com/acme/shop/pull/128', at: Date.parse(T1) }]);
+  });
+  test('ni un fichier lu, ni le même texte cité dans un message, ni un autre résultat', () => {
+    expect(scan(result(T1, { type: 'text', file: { filePath: APP, content: 'x', numLines: 1 } }) + said(edited(T1, APP) + opened(T1, 5)) + result(T2, { stdout: 'ok', stderr: '' })
+      + result(T2, { filePath: APP })))
+      .toEqual({ files: [], filesHidden: 0, prs: [] });
+  });
+  test('tampon coupé n\'importe où : rien de perdu, rien de compté deux fois', () => {
+    const whole = Buffer.from(said('a') + written(T1, NOTE) + edited(T2, APP) + opened(T2, 128) + edited(T3, APP) + said('b'));
+    for (let cutAt = 1; cutAt < whole.length; cutAt += 7) {
+      const acc = newOuts();
+      const next = scanOutputs(whole.subarray(0, cutAt), 0, acc);
+      expect(next).toBeLessThanOrEqual(cutAt);
+      scanOutputs(whole.subarray(next), next, acc, true);
+      const got = mergeOutputs([acc]);
+      expect(got.files, `coupe à ${cutAt}`).toEqual([{ path: APP, created: false, edits: 2, at: Date.parse(T3) }, { path: NOTE, created: true, edits: 1, at: Date.parse(T1) }]);
+      expect(got.prs.map((p) => p.number)).toEqual([128]);
+    }
+  });
+  test('au-delà de la limite, les plus anciens sont seulement comptés', () => {
+    const acc = newOuts();
+    scanOutputs(Buffer.from(Array.from({ length: MAX_FILES + 3 }, (_, i) => edited(new Date(Date.parse(T1) + i * 1000).toISOString(), `C:\\work\\shop\\f${i}.ts`)).join('')), 0, acc, true);
+    const got = mergeOutputs([acc]);
+    expect([got.files.length, got.filesHidden, got.files[0]!.path]).toEqual([MAX_FILES, 3, `C:\\work\\shop\\f${MAX_FILES + 2}.ts`]);
   });
 });
 
@@ -74,7 +124,7 @@ describe('lecture d\'une session', () => {
   test('sans sous-agent, puis le transcript grandit : seule la suite est relue', async () => {
     writeFileSync(file, said('a') + turn(1000));
     const r = new IndicatorReader();
-    expect(await r.read(SID, file)).toEqual({ workedMs: 1000, turns: 1, longestMs: 1000, agents: [], agentsHidden: 0 });
+    expect(await r.read(SID, file)).toEqual({ workedMs: 1000, turns: 1, longestMs: 1000, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [] });
     appendFileSync(file, said('b') + turn(2500));
     expect(await r.read(SID, file)).toMatchObject({ workedMs: 3500, turns: 2, longestMs: 2500 });
     expect(await r.read(SID, file)).toMatchObject({ workedMs: 3500, turns: 2 });
@@ -103,15 +153,25 @@ describe('lecture d\'une session', () => {
     expect(two.agents[1]).toMatchObject({ id: 'b2', finished: true, lastAt: Date.parse('2026-11-20T10:05:00.000Z') });
     expect(two.agents[0]).toBe(one.agents[0]);              // inchangé : pas relu
   });
+  test('fichiers de la session et de ses sous-agents réunis ; seule la suite du transcript est relue', async () => {
+    const r = new IndicatorReader();
+    writeFileSync(file, said('a') + written(T1, NOTE) + edited(T2, APP));
+    appendFileSync(join(sub, 'agent-a1.jsonl'), edited(T3, APP) + opened(T3, 128));
+    expect(await r.read(SID, file)).toMatchObject({ files: [{ path: APP, created: false, edits: 2, at: Date.parse(T3) }, { path: NOTE, created: true, edits: 1, at: Date.parse(T1) }], filesHidden: 0, prs: [{ number: 128 }] });
+    appendFileSync(file, edited('2026-11-20T09:20:00.000Z', NOTE));
+    const two = await r.read(SID, file);
+    expect(two.files.map((x) => [x.path, x.edits])).toEqual([[NOTE, 2], [APP, 2]]);
+    expect((await r.read(SID, file)).files).toEqual(two.files);
+  });
   test('transcript absent : zéro, sans erreur', async () => {
-    expect(await new IndicatorReader().read(SID, join(dir, 'absent.jsonl'))).toEqual({ workedMs: 0, turns: 0, longestMs: 0, agents: [], agentsHidden: 0 });
+    expect(await new IndicatorReader().read(SID, join(dir, 'absent.jsonl'))).toEqual({ workedMs: 0, turns: 0, longestMs: 0, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [] });
   });
 });
 
 describe('page : ce qui s\'affiche', () => {
   const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const names = ['indicDur', 'agentState', 'agentLine', 'indicSummary'];
+  const names = ['indicDur', 'agentState', 'agentLine', 'indicSummary', 'outName', 'outNote', 'outsSummary'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
   const NOW = Date.UTC(2026, 10, 20, 9, 0), MIN = 60_000;
   const agent = (o: Record<string, unknown> = {}) => ({ id: 'a1', type: 'Explore', description: 'Chercher', model: 'claude-haiku-5-5', background: false, finished: true, depth: 1, startedAt: NOW - 10 * MIN, lastAt: NOW - 10 * MIN + 64_000, tools: 8, tokens: 91_000, ...o });
@@ -136,5 +196,19 @@ describe('page : ce qui s\'affiche', () => {
     expect(page.indicSummary!({ workedMs: 35_000, turns: 1, longestMs: 35_000, agents: [], agentsHidden: 0 }, NOW, true)).toBe('⏱ 35 s de travail · 1 tour');
     expect(page.indicSummary!({ workedMs: 0, turns: 0, longestMs: 0, agents: [agent()], agentsHidden: 3 }, NOW, false)).toBe('🤖 4 sous-agents');
     expect(page.indicSummary!({ workedMs: 0, turns: 0, longestMs: 0, agents: [], agentsHidden: 0 }, NOW, true)).toBe('');
+  });
+  test('nom d\'un fichier écrit : relatif au dossier de la session, sinon ses deux derniers segments', () => {
+    expect(page.outName!('C:\\work\\shop\\src\\app.ts', 'c:\\Work\\shop\\')).toBe('src/app.ts');
+    expect(page.outName!('/home/dev/shop/src/app.ts', '/home/dev/shop')).toBe('src/app.ts');
+    expect(page.outName!('C:\\work\\shop-wt-fix\\src\\app.ts', 'C:\\work\\shop')).toBe('…/src/app.ts');   // un autre dossier au même préfixe
+    expect(page.outName!('C:\\tmp\\note.md', null)).toBe('…/tmp/note.md');
+    expect(page.outName!('note.md', 'C:\work')).toBe('note.md');
+  });
+  test('note et résumé des fichiers', () => {
+    expect([{ created: true, edits: 1 }, { created: false, edits: 3 }, { created: true, edits: 2 }, { created: false, edits: 1 }].map(page.outNote!)).toEqual(['nouveau', '×3', 'nouveau · ×2', '']);
+    expect(page.outsSummary!({ files: [{}, {}], filesHidden: 10, prs: [{}] })).toBe('📄 12 fichiers · 🔀 1 PR');
+    expect(page.outsSummary!({ files: [{}], filesHidden: 0, prs: [] })).toBe('📄 1 fichier');
+    expect(page.outsSummary!({ files: [], filesHidden: 0, prs: [] })).toBe('');
+    expect(page.outsSummary!({})).toBe('');
   });
 });
