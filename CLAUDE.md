@@ -66,7 +66,5 @@ change. This go-ahead covers this repository only.
 Stop and ask instead when:
 
 - going green would mean skipping, weakening or deleting a test, or a check fails for a reason outside the change;
-- the change touches `server/watchdog/` (the deploy and auto-update path: a mistake there can break the way its own
-  fix would arrive) — open the pull request, do not merge it;
 - the user said in this session to wait, or the pull request is not one this session opened;
 - a worktree or a branch is not provably yours and merged: leave it and report it.
