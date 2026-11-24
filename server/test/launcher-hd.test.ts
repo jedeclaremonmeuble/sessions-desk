@@ -20,20 +20,22 @@ const TICKET = {
 };
 
 describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
-  test('demandeur = libellé du participant qui a ouvert la demande ; description ramenée à une ligne', () => {
+  test('demandeur = libellé du participant qui a ouvert la demande ; description entière, paragraphes gardés', () => {
     expect(hdSummary(TICKET)).toEqual({
       hd: 111111, title: 'Afficher le fuseau horaire', requester: 'MARTIN Camille', createdAt: '2026-11-19T12:52:00.815874',
       status: 'New', priority: 'Medium', assignee: 'abc', kind: 'Idee', domain: null, severity: null, clients: 1,
-      teamsUrl: 'https://teams.microsoft.com/l/message/1', description: 'Le problème : client en Chine',
+      teamsUrl: 'https://teams.microsoft.com/l/message/1', description: 'Le problème :\n\n  client en Chine',
       exchanges: [
         { id: 1, type: 'PublicResponse', date: '2026-11-19T13:00:00', author: 'MARTIN Camille', requester: true, teams: true, files: 1, text: 'Précision' },
         { id: 2, type: 'InternalNote', date: '2026-11-19T14:00:00', author: 'sam', requester: false, teams: false, files: 0, text: 'Vu,\n\nje regarde' },
       ],
     });
   });
-  test('description coupée à 400 caractères, lien Teams hors teams.microsoft.com écarté, demandeur inconnu = null', () => {
-    const s = hdSummary({ ...TICKET, description: 'x'.repeat(500), requesterAgentId: 'zz', internalRequest: { teamsWebUrl: 'javascript:alert(1)' }, linkedClientIds: null })!;
-    expect(String(s.description)).toHaveLength(400);
+  test('description longue gardée jusqu\'à 4000 caractères, lien Teams hors teams.microsoft.com écarté, demandeur inconnu = null', () => {
+    expect(hdSummary({ ...TICKET, description: 'x'.repeat(1500) })!.description).toBe('x'.repeat(1500));
+    expect(hdSummary({ ...TICKET, description: ' \r\n ' })!.description).toBeNull();
+    const s = hdSummary({ ...TICKET, description: 'x'.repeat(5000), requesterAgentId: 'zz', internalRequest: { teamsWebUrl: 'javascript:alert(1)' }, linkedClientIds: null })!;
+    expect(String(s.description)).toHaveLength(4000);
     expect(String(s.description).endsWith('…')).toBe(true);
     expect(s.teamsUrl).toBeNull(); expect(s.requester).toBeNull(); expect(s.clients).toBe(0); expect(s.kind).toBeNull();
   });
