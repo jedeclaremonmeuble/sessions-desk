@@ -174,9 +174,11 @@ function stageOrders(stage: string | null, known: boolean, phase: string, pr: bo
 
 /** Livraison REFUSÉE par le lanceur : « Livrer la PR » serait refusé à l'identique ⇒ la suite qui a un sens.
  *  Commits ajoutés après les contrôles ⇒ les relire, puis livrer CE sha ; panne technique ⇒ relancer ; conflit ⇒
- *  reprendre en session, puis « conflit résolu » ; doublon ⇒ reprendre en session. Refus d'une nature que cette
- *  version ne connaît pas (un contrôle planté, par exemple) : rien ne dit que la PR est en cause ⇒ reprendre en
- *  session d'abord, et relancer reste offert — sans lui, plus aucun geste de la page ne redemandait la livraison. */
+ *  reprendre en session, puis « conflit résolu » ; doublon ⇒ reprendre en session (aucun commit ne le lève). Autre
+ *  refus, ou d'une nature que cette version ne connaît pas (un contrôle a dit non, ou a planté) ⇒ reprendre en
+ *  session d'abord, puis « PR corrigée : relire, puis livrer » ; rien ne dit pour autant que la PR est en cause,
+ *  donc relancer reste offert. La nature publiée reste celle du DERNIER refus tant qu'aucune livraison n'est
+ *  redemandée : sans ces gestes, plus rien dans la page ne redemandait la livraison. */
 function refusedOrders(list: Order[], refusalKind: unknown): Order[] {
   if (!refusalKind || !list.includes('merge')) return list;
   const swap = (to: Order): Order[] => list.map((o) => (o === 'merge' ? to : o));
@@ -184,7 +186,7 @@ function refusedOrders(list: Order[], refusalKind: unknown): Order[] {
   if (refusalKind === 'technical') return [...swap('retry'), 'session'];
   if (refusalKind === 'conflict') return [...swap('session'), 'resolved'];
   if (refusalKind === 'duplicate') return swap('session');
-  return [...swap('session'), 'retry'];
+  return [...swap('session'), 'resolved', 'retry'];
 }
 
 /** Couleur de la ligne : le run lui-même d'abord (en cours, pas soldé, en échec), puis ce que l'étape attend de
