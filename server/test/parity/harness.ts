@@ -185,8 +185,9 @@ async function fixtureOn(releasePorts: () => void): Promise<Fixture> {
     cwdLine(sub) + '\n'                                                  // dossier de lancement retrouvé en remontant : work
     + jl({ type: 'ai-title', aiTitle: 'Titre IA de A' }, { type: 'custom-title', customTitle: 'Titre choisi pour A' }, { type: 'pr-link', prNumber: 42, prUrl: 'https://github.com/o/r/pull/42' })
     + asst({ text: `cd ${wt1}`, extra: [{ type: 'tool_use', name: 'Bash', input: { command: `cd ${wt1} && gh workflow run dev-deploy.yml` } }] }) + '\n'
-    + asst({ text: `toujours dans ${wt1.replace(/\\/g, '/')}` }) + '\n'
-    + asst({ text: `un mot sur ${wt2}` }) + '\n'
+    + asst({ text: 'toujours là', extra: [{ type: 'tool_use', name: 'Edit', input: { file_path: `${wt1.replace(/\\/g, '/')}/a.txt`, old_string: 'a', new_string: 'b' } }] }) + '\n'
+    // wt-deux seulement nommé et inspecté : la session n'y travaille pas.
+    + asst({ text: `un mot sur ${wt2}`, extra: [{ type: 'tool_use', name: 'Bash', input: { command: `git -C "${wt2}" status --porcelain && ls ${wt2}` } }] }) + '\n'
     + asst({ text: 'réponse finale de A\nsur deux lignes', model: 'claude-fable-5-2[1m]', usage: true }) + '\n'
     + JSON.stringify({ parentUuid: 'p', type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'erreur' }] } }) + '\n');
   writeFileSync(join(proj, `${ids.B}.jsonl`), cwdLine(work) + '\n' + jl({ type: 'ai-title', aiTitle: 'Titre de B' }) + asst({ text: 'B'.repeat(1000) + ' fin' }) + '\n');

@@ -59,6 +59,37 @@ const W = String.raw`\p{L}\p{Mn}\p{Nd}\p{Pc}`;
 // Chemin de worktree dans le JSON d'un transcript : « C:\\code\\…\\.claude\\worktrees\\x », « C:/…/.claude/worktrees/x »
 // ou « /c/Sources/…/.claude/worktrees/x ». Groupes : lecteur (forme C:), lecteur (forme /c), milieu, nom.
 const WT_RX = new RegExp(String.raw`(?:(?<![${W}.-])([a-z]):|(?<![${W}/.:-])/([a-z])(?=/))((?:(?:\\\\|/)[${W}.-]+)*?)(?:\\\\|/)\.claude(?:\\\\|/)worktrees(?:\\\\|/)([${W}.-]+)`, 'giu');
+// Ce qui, dans un message de l'agent, dit qu'il TRAVAILLE dans un dossier : son dossier courant (champ cwd), un fichier
+// qu'il écrit, un `cd` ou un `git -C <dossier>` qui change le dépôt. Pas ce qu'il dit ni ce qu'il inspecte : une session
+// qui liste, lit ou supprime des worktrees les cite sans y travailler, et ne doit pas s'y voir rattachée.
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
+const GIT_WORK = new Set(['add', 'commit', 'push', 'pull', 'checkout', 'switch', 'restore', 'rebase', 'merge', 'cherry-pick', 'reset', 'revert', 'stash', 'am', 'apply', 'mv', 'rm']);
+const CD_RX = /^\s*(?:cd|chdir|pushd|set-location|sl|push-location)\s+(?:-(?:literal)?path\s+)?(['"]?)(.+?)\1\s*$/i;
+const GIT_C_RX = /^\s*git(?:\.exe)?\s+-C\s+(['"]?)(.+?)\1\s+([a-z-]+)/i;
+/** Dossiers où une commande shell travaille (cd, git -C qui change le dépôt). */
+export function shellWorkDirs(cmd: string): string[] {
+  const out: string[] = [];
+  for (const seg of cmd.split(/&&|\|\||[;|\r\n]/)) {
+    const c = CD_RX.exec(seg); if (c) { out.push(c[2]!); continue; }
+    const g = GIT_C_RX.exec(seg); if (g && GIT_WORK.has(g[3]!.toLowerCase())) out.push(g[2]!);
+  }
+  return out;
+}
+/** Une ligne de transcript (message de l'agent) → les dossiers où il travaille, en JSON (pour WT_RX, qui lit du JSON). */
+export function workCites(line: string): string {
+  let j: { cwd?: unknown; message?: { content?: unknown } };
+  try { j = JSON.parse(line) as typeof j; } catch { return ''; }
+  const out: string[] = [];
+  if (typeof j.cwd === 'string') out.push(j.cwd);
+  const content = j.message?.content;
+  if (Array.isArray(content)) for (const b of content as { type?: unknown; name?: unknown; input?: Record<string, unknown> }[]) {
+    if (!b || b.type !== 'tool_use' || !b.input || typeof b.name !== 'string') continue;
+    if (EDIT_TOOLS.has(b.name)) { const p = b.input.file_path ?? b.input.notebook_path; if (typeof p === 'string') out.push(p); }
+    else if (SHELL_TOOLS.has(b.name) && typeof b.input.command === 'string') out.push(...shellWorkDirs(b.input.command));
+  }
+  return out.length ? JSON.stringify(out) : '';
+}
 const MODEL_RX = /"model":"(claude-[A-Za-z0-9.\-\[\]]+)"/i;
 const RECETTE_RX = /dev-deploy\.yml|branch-env\.yml|"skill":"(dev-deploy|deploy-dev|branch-env|brenv)"/i;
 const CWD_RX = /"cwd":"([A-Za-z]:(?:[^"\\]|\\\\)*)"/i;
@@ -377,12 +408,13 @@ export class Dashboard {
         }
       }
     }
-    // Worktree de travail : parmi les 10 derniers messages qui citent un worktree encore présent, le plus RÉCENT cité
-    // dans au moins 2 messages ; à défaut, le plus récent cité.
+    // Worktree de travail : parmi les 10 derniers messages qui TRAVAILLENT dans un worktree encore présent (workCites :
+    // dossier courant, fichier écrit, cd, git -C qui change le dépôt), le plus RÉCENT cité dans au moins 2 messages ; à
+    // défaut, le plus récent cité. Un worktree seulement nommé, lu ou supprimé ne compte pas.
     const cnt = new Map<string, number>(); const order: string[] = []; let n = 0;
     for (let i = wtLines.length - 1; i >= 0 && n < 10; i--) {
       const inLine = new Set<string>();
-      for (const m of wtLines[i]!.matchAll(WT_RX)) {
+      for (const m of workCites(wtLines[i]!).matchAll(WT_RX)) {
         const drive = m[1] ?? m[2] ?? '';
         const p = drive.toUpperCase() + ':' + (m[3] ?? '').replace(/\\\\|\//g, '\\') + '\\.claude\\worktrees\\' + m[4];
         if (!this.wtExists.has(p)) { if (isDir(p) || isFile(p)) this.wtExists.add(p); else continue; }

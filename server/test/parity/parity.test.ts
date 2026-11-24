@@ -317,7 +317,7 @@ describe.each(KINDS)('serveur %s', (kind) => {
         expect((await call(s, `/api/reveal?id=${fx.ids.A}&name=${n}`, { method: 'POST', origin: s.base, body: '' })).code, n).toBe(404);
       expect((await call(s, '/api/transcript?id=00000000-0000-4000-8000-000000000000')).code).toBe(404);
       const j = (await call(s, `/api/transcript?id=${fx.ids.A}`)).json();
-      expect(j.items.map((i: any) => i.r)).toEqual(['user', 'assistant', 'tool', 'assistant', 'assistant', 'assistant', 'assistant']);
+      expect(j.items.map((i: any) => i.r)).toEqual(['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant', 'tool', 'assistant', 'assistant']);
       expect(j.items[2]).toMatchObject({ r: 'tool', n: 'Bash' });
       expect(j.start).toBe(0);
     });
