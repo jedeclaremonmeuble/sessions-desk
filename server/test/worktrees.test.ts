@@ -1,7 +1,7 @@
 // Worktrees du poste (worktrees.ts) : lecture de `git worktree list`, classement, et suppression revérifiée sur un
 // vrai dépôt jetable (dossier temporaire, remote nu local) — jamais un dépôt du poste.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -73,7 +73,8 @@ describe('classement d’un worktree', () => {
 });
 
 describe('dépôt jetable : passe et suppression', () => {
-  const root = mkdtempSync(join(tmpdir(), 'sd-worktrees-'));
+  // Chemin long : git écrit les worktrees en chemin long, TEMP peut être en nom court 8.3 (RUNNER~1 sur la CI).
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'sd-worktrees-')));
   const origin = join(root, 'origin.git'), main = join(root, 'depot');
   const g = (cwd: string, ...a: string[]): string => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8', windowsHide: true }).trim();
   const wt = (name: string): string => join(root, name);
