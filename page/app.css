@@ -184,8 +184,12 @@ main { container-type:inline-size; }
    l'historique, elle a sa hauteur : les attentes et la fiche gardent leur taille (bornée), la liste des prompts
    prend le reste et défile. */
 .split > .cprompts { display:flex; flex-direction:column; max-height:calc(var(--paneh) + 52px); }
-.ctxsec { flex:0 0 auto; min-height:0; display:flex; flex-direction:column; } .ctxsec[hidden] { display:none; }
-.ctxsec:last-child { flex:0 1 auto; }
+/* Les sections rétrécissent pour tenir dans la colonne : sans cela leur somme (attentes, fiche, fichiers : 30vh
+   chacune) dépasse la colonne, toute la zone de détail défile en plus des listes, et les prompts sortent de l'écran. */
+.split > .cprompts { overflow:hidden; }
+.ctxsec { flex:0 1 auto; min-height:0; display:flex; flex-direction:column; } .ctxsec[hidden] { display:none; }
+.ctxsec > .ctxh { flex:none; } .ctxsec > .ctxsess { flex:0 1 auto; min-height:0; }
+.ctxsec:last-child:not(.shut) { flex:1 1 auto; min-height:min(160px, 30%); }
 .ctxh { align-self:flex-start; margin:14px 0 8px; padding:0; border:0; background:none; color:var(--mute); font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
 .ctxsec:first-child > .ctxh, .ctxsec[hidden] + .ctxsec > .ctxh { margin-top:22px; }
 .ctxh::before { content:'▾ '; } .ctxsec.shut > .ctxh::before { content:'▸ '; } .ctxh:hover { color:var(--ink); }
