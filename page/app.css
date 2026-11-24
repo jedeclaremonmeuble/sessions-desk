@@ -695,3 +695,6 @@ details.hdx > summary { cursor:pointer; font-weight:600; }
 .wtrow .wtlast { font-style:italic; overflow-wrap:anywhere; } .wtrow .wterr { color:var(--waiting); }
 .tag.wt-active, .tag.wt-pr-open { color:var(--busy); } .tag.wt-dirty { color:var(--waiting); } .tag.wt-unpushed { color:var(--ask); } .tag.wt-delivered { color:var(--done); }
 .tag.wt-idle, .tag.wt-stale, .tag.wt-unknown, .tag.wt-abandoned, .tag.wt-gone, .tag.wt-main { color:var(--mute); }
+/* Fichiers et livrables : une ligne par fichier écrit, le nom d'abord. */
+.twaits.outs .tw.outf { color:var(--ink); overflow-wrap:anywhere; } .twaits.outs .tw.outf > a { color:inherit; }
+.twaits.indic.outs[open] { max-height:30vh; overflow-y:auto; }
