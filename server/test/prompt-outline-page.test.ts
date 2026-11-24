@@ -1,5 +1,5 @@
-// Page : le sommaire des prompts de la colonne « Contexte » (promptOutline) et le repère du tour affiché dans le fil
-// (outlineAt). Fonctions pures, découpées dans page/app.js.
+// Page : le sommaire des prompts de la colonne « Contexte » (promptOutline), le repère du tour affiché dans le fil
+// (outlineAt) et le compte de la section « En attente » (waitCount). Fonctions pures, découpées dans page/app.js.
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,7 +7,8 @@ import { join } from 'node:path';
 const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Line = { i: number; at: number | null; kind: string; text: string };
-const page = new Function(`${cut('promptOutline')}${cut('outlineAt')}; return { promptOutline, outlineAt };`)() as {
+const page = new Function(`${cut('promptOutline')}${cut('outlineAt')}${cut('waitCount')}; return { promptOutline, outlineAt, waitCount };`)() as {
+  waitCount: (w: Record<string, unknown>) => number;
   promptOutline: (items: unknown[], origin: (m: any) => any) => Line[];
   outlineAt: (tops: number[], y: number) => number;
 };
@@ -52,5 +53,19 @@ describe('outlineAt', () => {
   test('avant le premier message, ou sans message : aucun', () => {
     expect(page.outlineAt([50, 100], 20)).toBe(-1);
     expect(page.outlineAt([], 20)).toBe(-1);
+  });
+});
+
+describe('waitCount', () => {
+  test('compte ce qui est encore attendu', () => {
+    expect(page.waitCount({
+      queued: [{ text: 'a' }, { text: 'b' }], sched: [{ at: 1 }], inbound: { from: 'Camille Martin' },
+      waits: [{ status: 'open' }, { status: 'replied' }, { status: 'open' }], vals: { expected: 2, settled: 5 },
+    })).toBe(8);
+  });
+  test('une réponse arrivée ou une validation tranchée ne compte plus ; rien du tout : zéro', () => {
+    expect(page.waitCount({ waits: [{ status: 'replied' }], vals: { expected: 0, settled: 3 } })).toBe(0);
+    expect(page.waitCount({ queued: null, sched: undefined, inbound: null, waits: null, vals: null })).toBe(0);
+    expect(page.waitCount({})).toBe(0);
   });
 });

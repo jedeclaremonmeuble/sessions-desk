@@ -264,8 +264,10 @@ A message sent from the page carries its attachments by path only (`Texte collé
 absolute path under `~/.claude/uploads<suffix>/<day>/<file>`, and nothing else under `~/.claude`.
 
 Beside the terminal screen or the conversation, the detail of a session has a **context column** (`ctxSection`,
-folded with the `◧` button). The session sheet (time worked, subagents, git) is drawn there when the column sits
-beside the history (`ctxSide`), in the header otherwise (column folded, narrow window, session without a terminal).
+folded with the `◧` button). What the session waits for (queued messages, scheduled wake-ups, Teams requests and
+expected answers, business validations) and its sheet (time worked, subagents, git) are drawn there when the column
+sits beside the history (`ctxSide`), in the header otherwise (column folded, narrow window, session without a
+terminal); the same blocks are built once, only their host changes.
 Its prompt list follows the view: the last prompts of `history.jsonl` beside the screen; beside the conversation, an
 outline of the loaded conversation (`promptOutline`), each entry scrolling the history to its message (`data-ci`,
 the rank of the message in `conv.items`).

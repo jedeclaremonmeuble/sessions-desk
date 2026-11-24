@@ -3824,7 +3824,7 @@ function paneAtEdge(top, height, client, dy) {
   if (dy < 0) return top <= 0;
   return false;
 }
-const PANES = '.convlist, pre#screen, .split .prompts, .split .ctxsess';
+const PANES = '.convlist, pre#screen, .split .prompts, .split .ctxsess';   // .ctxsess : fiche de la session et attentes
 $('main').addEventListener('wheel', e => {
   const m = $('main'), p = e.target.closest ? e.target.closest(PANES) : null;
   if (!p || !m.contains(p) || e.ctrlKey || !paneAtEdge(p.scrollTop, p.scrollHeight, p.clientHeight, e.deltaY)) return;
@@ -5101,8 +5101,10 @@ function renderDetail(force) {
       ptg.onclick = () => { const on = split.classList.contains('noprompts'); localStorage.setItem('cc.prompts', on ? '1' : '0'); showPrompts(on); renderDetail(); };
       showPrompts(localStorage.getItem('cc.prompts') !== '0'); vh.append(ptg);
       const cs = el('div', 'ctxsess'); cs.id = 'ctxsess';
+      const cw = el('div', 'ctxsess'); cw.id = 'ctxwait';
+      const wt = el('span', null, T('En attente', 'Waiting for')), wn = el('span'); wn.id = 'ctxwn'; wt.append(wn);
       const pt = el('span', null, T('Derniers prompts', 'Recent prompts')); pt.id = 'ctxpt';
-      ct.append(vh, pre, convPane()); cp.append(ctxSection('session', T('Session', 'Session'), cs), ctxSection('prompts', pt, pr));
+      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('session', T('Session', 'Session'), cs), ctxSection('prompts', pt, pr));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -5136,6 +5138,13 @@ function renderDetail(force) {
   dt.title = more ? T('Replier le chemin, le pid, l’identifiant et le dernier commit', 'Fold the path, pid, id and last commit') : T('Chemin, pid, identifiant de session, version, dernier commit', 'Path, pid, session id, version, last commit');
   dt.onclick = e => { e.preventDefault(); localStorage.setItem('cc.headmore', more ? '0' : '1'); renderDetail(); };
   hrow.append(dt); head.append(hrow, meta);
+  // Ce que la session attend ou qui l'attend (messages en file, réveils programmés, réponses de collègues,
+  // validations) et sa fiche : dans la colonne « Contexte » quand elle est à côté de l'historique, sinon dans
+  // l'en-tête (colonne repliée, zone étroite, session sans terminal).
+  const cs = $('ctxsess'), cw = $('ctxwait'), side = !!cs && !!cw && ctxSide(), wait = side ? cw : head, fiche = side ? cs : head;
+  if (cs) cs.replaceChildren(); if (cw) cw.replaceChildren();
+  const dq = side ? it.queued || [] : [];   // hors colonne, les messages en file restent en tête des derniers prompts
+  if (dq.length) wait.append(queuedBlock(dq));
   const dsch = it.kind === 'open' ? schedOf(it) : [];
   if (dsch.length) {
     const box = el('div', 'twaits sched');
@@ -5145,7 +5154,7 @@ function renderDetail(force) {
       box.append(l);
     }
     if (schedFragile(it).length) box.append(el('div', 'tx warn', '⚠ ' + SCHED_WARN));
-    head.append(box);
+    wait.append(box);
   }
   const dinb = teamsInboundOf(it);
   if (dinb) {
@@ -5156,7 +5165,7 @@ function renderDetail(force) {
       x.title = T('Demande à la session de poster sa réponse proposée dans le chat Teams (deux clics). Pour la corriger d’abord, réponds à la session.', 'Asks the session to post its proposed reply in the Teams chat (two clicks). To correct it first, reply to the session.');
       x.onclick = () => teamsInboundSend(it, dinb); bs.append(x); l.append(bs);
     }
-    box.append(l); head.append(box);
+    box.append(l); wait.append(box);
   }
   const dtws = teamsWaitsOf(it);
   if (dtws.length) {
@@ -5174,7 +5183,7 @@ function renderDetail(force) {
     }
     if (!data.teams.enabled) box.append(el('div', 'tx', T('Surveillance éteinte : aucune réponse ne sera lue tant que « node teams-watcher.ts login » n’a pas été fait.', 'Watching is off: no reply will be read until "node teams-watcher.ts login" has been run.')));
     else if (!data.teams.reminders) box.append(el('div', 'tx', T('Relances automatiques éteintes (modules.teams de config.json) : seul « Relancer maintenant » écrit au collègue.', 'Automatic reminders are off (modules.teams in config.json): only "Remind now" writes to your colleague.')));
-    head.append(box);
+    wait.append(box);
   }
   const dvals = validationsOf(it);
   if (dvals && dvals.items.length) {
@@ -5186,13 +5195,11 @@ function renderDetail(force) {
       if (i.quote) l.append(el('div', 'tx q', T('« ' + i.quote + ' »', '"' + i.quote + '"')));
       box.append(l);
     }
-    head.append(box);
+    wait.append(box);
   }
+  { const n = $('ctxwn'); if (n) { const k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals }) : 0; n.textContent = k ? ' · ' + k : ''; } }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
-  // Fiche de la session (temps de travail, sous-agents, git) : dans la colonne « Contexte » quand elle est à côté de
-  // l'historique, sinon dans l'en-tête (colonne repliée, zone étroite, session sans terminal).
-  const cs = $('ctxsess'), fiche = cs && ctxSide() ? cs : head;
-  if (cs) cs.replaceChildren();
+  // Fiche de la session (temps de travail, sous-agents, git) : même règle que les attentes, plus haut.
   if (it.sessionId) { const ib = el('details', 'twaits indic'); ib.id = 'indic'; ib.hidden = true; fiche.append(ib); indicDraw(it); indicLoad(it); }
   if (it.kind === 'open') fiche.append(gitBlock(it));
   ctxSync();
@@ -5234,9 +5241,27 @@ function ctxSection(name, title, content) {
 }
 // Vrai quand la colonne est affichée À CÔTÉ de l'historique (ni repliée, ni empilée dessous faute de largeur).
 const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };
-// La section « Session » disparaît quand elle n'a rien à montrer (fiche dans l'en-tête, ou indicateurs pas encore lus).
+// Une section disparaît quand elle n'a rien à montrer (contenu dans l'en-tête, rien d'attendu, indicateurs pas encore lus).
 function ctxSync() {
-  const s = $('ctxs-session'), c = $('ctxsess'); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden);
+  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-session', 'ctxsess']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
+}
+// Combien de choses sont attendues, pour le titre de la section « En attente » : messages en file, réveils programmés,
+// demande Teams entrante, réponses de collègues pas encore arrivées, validations attendues. Une réponse arrivée ou une
+// validation tranchée ne compte plus. Pure (testée : server/test/prompt-outline-page.test.ts).
+function waitCount(w) {
+  const n = l => (Array.isArray(l) ? l.length : 0);
+  return n(w.queued) + n(w.sched) + (w.inbound ? 1 : 0) + (Array.isArray(w.waits) ? w.waits.filter(x => x && x.status === 'open').length : 0) + ((w.vals && w.vals.expected) || 0);
+}
+// Messages en file (tapés pendant que la session travaille) : pas encore dans l'historique, Claude Code les prendra
+// au tour suivant. Le plus récent en premier.
+function queuedBlock(queued) {
+  const box = el('div', 'twaits queued');
+  for (const q of queued.slice().reverse()) {
+    const l = el('div', 'tw', T('⏵ message en file', '⏵ queued message') + (q.at ? ' · ' + convWhen(q.at) : ''));
+    l.title = T('Mis en file pendant que la session travaille : Claude Code le prendra dès qu’il peut', 'Queued while the session works: Claude Code will take it as soon as it can');
+    l.append(el('div', 'tx', q.text)); box.append(l);
+  }
+  return box;
 }
 // Sommaire de la conversation : une entrée par message que quelqu'un a écrit à la session (toi, un collage, un
 // message relayé), dans l'ordre du fil. `origin` : la provenance d'un message (convOrigin). Pure (testée :
@@ -5284,17 +5309,18 @@ function renderPromptsOnly(it) {
   // Conversation complète affichée à côté : les prompts y sont déjà en entier, la colonne en donne le sommaire.
   const cw = $('conv'), c = conv, out = pr.closest('.split') && cw && !cw.hidden && c && c.key === it.key && c.end != null && !c.err ? promptOutline(c.items, m => convOrigin(m, c.phase)) : null;
   const pt = $('ctxpt'); if (pt) pt.textContent = out ? T('Sommaire des prompts', 'Prompt outline') : T('Derniers prompts', 'Recent prompts');
-  const sig = JSON.stringify([out ? [out, c.more] : it.prompts || [], it.queued || []]);
+  const queued = pr.closest('.split') && ctxSide() ? [] : it.queued || [];   // à côté de l'historique : la file est dans « En attente »
+  const sig = JSON.stringify([out ? [out, c.more] : it.prompts || [], queued]);
   if (pr.dataset.sig !== sig) {
     pr.dataset.sig = sig; pr.replaceChildren(); pr.classList.toggle('outline', !!out);
     const ps = out ? [] : (it.prompts || []).slice().reverse();
     // Messages en file (tapés pendant qu'elle travaille) : pas encore dans l'historique, Claude Code les prendra au tour suivant.
-    for (const q of (it.queued || []).slice().reverse()) {
+    for (const q of queued.slice().reverse()) {
       const d = el('div', 'prompt queued'), w = el('div', 'when'); w.append(el('span', 'tag', T('en file', 'queued')), ' ' + (q.at ? new Date(q.at).toLocaleString(LOCALE) : ''));
       d.title = T('Mis en file pendant que la session travaille : Claude Code le prendra dès qu’il peut', 'Queued while the session works: Claude Code will take it as soon as it can'); d.append(w, el('div', null, q.text)); pr.append(d);
     }
     if (out) {
-      if (!out.length && !(it.queued || []).length) pr.append(el('div', 'empty', T('Aucun prompt dans la partie chargée de la conversation.', 'No prompt in the loaded part of the conversation.')));
+      if (!out.length && !queued.length) pr.append(el('div', 'empty', T('Aucun prompt dans la partie chargée de la conversation.', 'No prompt in the loaded part of the conversation.')));
       for (const o of out.slice().reverse()) {
         const b = el('button', 'oline ' + o.kind); b.type = 'button'; b.dataset.ci = o.i; b.title = o.text;
         b.append(el('span', 'when', o.at ? convWhen(o.at) : ''), el('span', 'ot', o.text)); b.onclick = () => outlineGo(o.i); pr.append(b);
@@ -5302,7 +5328,7 @@ function renderPromptsOnly(it) {
       if (c.more) { const b = el('button', 'quick older', T('↑ charger plus ancien', '↑ load older')); b.onclick = () => loadConv(it, 'older'); pr.append(b); }
       outlineMark(); return;
     }
-    if (!ps.length && !(it.queued || []).length) pr.append(el('div', 'empty', it.headless ?T('Un automate reçoit ses consignes par son lanceur : rien dans l’historique des prompts.', 'An automation gets its instructions from its launcher: nothing in the prompt history.') : T('Aucun prompt récent dans l\'historique.', 'No recent prompt in the history.')));
+    if (!ps.length && !queued.length) pr.append(el('div', 'empty', it.headless ? T('Un automate reçoit ses consignes par son lanceur : rien dans l’historique des prompts.', 'An automation gets its instructions from its launcher: nothing in the prompt history.') : T('Aucun prompt récent dans l\'historique.', 'No recent prompt in the history.')));
     for (const p of ps) { const d = el('div', 'prompt'); d.append(el('div', 'when', new Date(p.at).toLocaleString(LOCALE)), el('div', null, p.text)); pr.append(d); }
   }
 }
