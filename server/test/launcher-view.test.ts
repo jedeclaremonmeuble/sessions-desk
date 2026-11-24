@@ -110,6 +110,13 @@ describe('« à toi » : ce que la demande attend de l’utilisateur', () => {
     expect(todo({ stage: 'diagnosis-held', phase: 'go' })).toBeNull();   // run `go` : le correctif est en file
     for (const phase of ['doc', 'merge', 'production']) expect(todo({ stage: 'diagnosis-held', phase })).toBeNull();
   });
+  test('plus personne attendu par le lanceur (demande traitée hors de lui) : rien « à toi », les gestes restent', () => {
+    const done = (o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', waitingOn: 'recap', ...o });
+    for (const c of ['manual', 'none', 'fix', null]) expect(done({ conclusion: c }).todo, String(c)).toBeNull();
+    expect(done({ stage: 'dev-abandoned', phase: 'dev', outcome: 'ready' }).todo).toBeNull();
+    expect(done({ conclusion: 'manual' })).toMatchObject({ orders: view({ stage: 'diagnosis-held', conclusion: 'manual' }).orders, conclusion: 'manual' });
+    for (const w of ['actor', 'runner', null, undefined, 7]) expect(todo({ stage: 'diagnosis-held', conclusion: 'manual', waitingOn: w }), String(w)).toBe('manual');
+  });
   test('diagnostic sans correctif de code : à clore, ou geste à la main — plus un feu vert attendu', () => {
     const held = (conclusion: unknown, o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', conclusion, fixKinds: ['none', 'external', 'Pas-Un-Type', 7], ...o });
     expect(held('none').todo).toEqual({ kind: 'close', stage: 'diagnosis-held' });
