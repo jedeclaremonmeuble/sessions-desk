@@ -405,7 +405,7 @@ function renderQuota() {
       mc.title = T('Quota hebdomadaire propre au modèle ' + m.name, 'Weekly quota of the ' + m.name + ' model');
       mc.append(mt, el('span', 'qx'), quotaBar(m)); d.append(mc);
     }
-    d.onclick = () => { findMode = newMode = bcMode = boardMode = chatsMode = mosaicMode = deployMode = wtMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
+    d.onclick = () => { if (!v.active) sessionStorage.setItem('cc.qmore', '1');   /* un autre compte : sa carte repliée s'ouvre */ findMode = newMode = bcMode = boardMode = chatsMode = mosaicMode = deployMode = wtMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
     box.append(d);
   }
   if (wait) {                                                                   // juste après un /login : dire qu'on mesure, ne rien emprunter à l'ancien compte
@@ -422,9 +422,20 @@ function renderQuota() {
   }
 }
 // Détail dans la vue d'ensemble.
+// Par défaut, seul le compte CONNECTÉ (celui que consomment les sessions) : les autres sont repliés sous « autres comptes »,
+// estompés comme dans le bandeau. Compte connecté inconnu : tous les comptes, comme avant. Dépliage gardé pour la session.
 function quotaSection() {
   const vs = quotas(); if (!vs.length) return null;
-  const box = el('div', 'qcards');
+  const split = vs.length > 1 && vs.some(v => v.active);
+  const box = el('div', 'qcards'), wrap = el('div'); wrap.append(box);
+  let others = box;
+  if (split) {
+    const more = el('details', 'qmore'); more.open = sessionStorage.getItem('cc.qmore') === '1';
+    more.ontoggle = () => sessionStorage.setItem('cc.qmore', more.open ? '1' : '0');
+    const n = vs.filter(v => !v.active).length;
+    more.append(el('summary', null, T('autres comptes (' + n + ')', 'other accounts (' + n + ')')));
+    others = el('div', 'qcards'); more.append(others); wrap.append(more);
+  }
   for (const v of vs) {
     const c = el('div', 'qcard ' + v.level + (v.active && vs.length > 1 ? ' active' : ''));
     const h = el('div', 'qhead'); h.append(el('b', null, v.ok ? Math.round(v.pct) + ' %' : '—'), el('span', null, v.alias + (data.quota.find(q => q.alias === v.alias)?.plan ? ' · ' + PLAN_FR(data.quota.find(q => q.alias === v.alias).plan) : '') + (v.active && vs.length > 1 ? T(' · connecté', ' · signed in') : '')));
@@ -445,9 +456,9 @@ function quotaSection() {
     if (v.fiveHour) lines.push([T('fenêtre 5 h', '5 h window'), Math.round(v.fiveHour.pct) + ' %' + (v.fiveHour.reset ? T(' · remise ', ' · reset ') + atFr(v.fiveHour.reset) : '')]);
     if (v.age != null) lines.push([T('relevé', 'reading'), T('il y a ' + ago(v.age), ago(v.age) + ' ago') + (v.status && v.status !== 'ok' ? T(' · dernière tentative : ', ' · last attempt: ') + v.status : '') + (v.stale && !v.expired && v.status === 'ok' ? T(' — le collecteur du lanceur tourne-t-il ?', ' — is the launcher collector running?') : '')]);
     const dl = el('dl'); for (const [k, x] of lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
-    box.append(c);
+    (v.active || !split ? box : others).append(c);
   }
-  return box;
+  return wrap;
 }
 // « shell » (tour fini, commande en arrière-plan) : si son dernier message te pose une question, c'est à toi ;
 // sinon elle attend sa commande et reprendra seule.
