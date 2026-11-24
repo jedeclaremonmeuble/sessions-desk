@@ -2,8 +2,11 @@
 // RÉPONDUES depuis la page, comme le dialogue d'une session. Tout passe par une commande externe, configurée hors
 // dépôt, qui tient seule le jeton et l'adresse du système de tickets — ce serveur ne voit ni l'un ni l'autre :
 //   <cardsApi> pending                                  → { token, cards: [...], errors, more }
-//   <cardsApi> cards <ticket>                           → { token, cards: [...] }
+//   <cardsApi> cards <ticket>                           → { token, cards: [...], answered?: [...] }
 //   <cardsApi> answer <ticket> <carte> --answers-file f → { ok, note } | { ok: false, error, gone? }
+// `answered` (facultatif) : les cartes déjà répondues du ticket, de la plus récente à la plus ancienne — une carte, plus
+// `answers` (celles de `answer`), `answeredAt` et `answeredBy`. La page y lit la décision rendue ; sans lui, elle ne
+// montre que la réponse envoyée d'ici, jusqu'au rechargement.
 // Chaque commande répond par UNE ligne JSON (la dernière de sa sortie). La vérité d'une carte est le ticket : la
 // commande le relit, et relit encore juste avant de répondre.
 import { execFile } from 'node:child_process';

@@ -15,9 +15,12 @@ const cardFr = js.match(/\nconst CARD_FR = \{.*\};\n/)![0];
 type Fns = { cardRuns: (r: unknown[], c: unknown[], s: number) => { hd: string; at: number }[]; withCards: (i: unknown[], c: unknown[]) => Record<string, unknown>[];
   cardForm: (c: unknown) => { title: string; neighbours: number; questions: { id: string; open: boolean; multi: boolean; required: boolean; options: { id: string; recommended: boolean }[] }[] };
   cardAnswers: (c: unknown, p: unknown, o: unknown) => { answers?: unknown[]; missing?: string[]; error?: string };
-  cardAnsweredText: (hd: string, missing: string[], j: unknown) => string };
-const fns = new Function(cardFr + ['cardRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText'].map(grab).join('\n')
-  + '\nreturn { cardRuns, withCards, cardForm, cardAnswers, cardAnsweredText };')() as Fns;
+  cardAnsweredText: (hd: string, missing: string[], j: unknown) => string;
+  cardDecision: (c: unknown) => { id: string; title: string; at: number; by: string; lines: { header: string; picked: string[]; other: string }[] };
+  afterDecision: (at: number, runs: unknown[], hold: unknown, now: number) => { kind: string; run?: { dir: string }; hold?: string } | null };
+const decidedFr = js.match(/\nconst DECIDED_FR = \{.*\};\n/)![0];
+const fns = new Function(cardFr + decidedFr + ['cardRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision'].map(grab).join('\n')
+  + '\nreturn { cardRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision };')() as Fns;
 
 describe('après « Envoyer les réponses »', () => {
   test('cardAnsweredText : ce que l’orchestrateur a fait de la réponse, sinon la phrase d’avant', () => {
@@ -108,5 +111,36 @@ describe('la demande ouverte ne quitte pas la liste sous l’utilisateur', () =>
     expect(keep([other], old, 'hd:7')).toEqual({ items: [other], held: other });
     expect(keep([other], old, 'abc-session')).toEqual({ items: [other], held: null });
     expect(keep([other], old, null)).toEqual({ items: [other], held: null });
+  });
+});
+
+describe('carte répondue : la décision reste à l’écran', () => {
+  test('cardDecision : le choix en clair (libellé de l’option), la précision libre, qui et quand', () => {
+    const d = fns.cardDecision({ ...arbitrage, answeredAt: '2026-11-19T10:33:42.07', answeredBy: 'MARTIN Camille',
+      answers: [{ questionId: 'q', selected: ['b'], other: null }, { questionId: 'date', selected: [], other: ' lundi ' }, { questionId: 'inconnue', selected: ['x'] }] });
+    expect(d.lines).toEqual([{ header: 'Critère', picked: ['B'], other: '' }, { header: 'Date', picked: [], other: 'lundi' }]);
+    expect(d.at).toBe(Date.parse('2026-11-19T10:33:42.07Z'));
+    expect(d.by).toBe('MARTIN Camille');
+    expect(d.title).toContain('Arbitrage');
+  });
+  test('cardDecision : option disparue de la carte = son identifiant ; question sans réponse écartée ; date illisible = 0', () => {
+    const d = fns.cardDecision({ ...arbitrage, answeredAt: 'hier', answers: [{ questionId: 'q', selected: ['zz'] }, { questionId: 'date', selected: [], other: '' }] });
+    expect(d.lines).toEqual([{ header: 'Critère', picked: ['zz'], other: '' }]);
+    expect(d.at).toBe(0);
+    expect(fns.cardDecision({ id: 1, questions: [choice] }).lines).toEqual([]);
+  });
+  test('afterDecision : le premier run parti depuis la réponse, en cours ou terminé', () => {
+    const runs = [{ dir: 'c', at: 9000000, running: true }, { dir: 'b', at: 5000000, running: false }, { dir: 'a', at: 1000, running: false }];
+    expect(fns.afterDecision(4000000, runs, null, 9500000)).toMatchObject({ kind: 'done', run: { dir: 'b' } });
+    expect(fns.afterDecision(8000000, runs, null, 9500000)).toMatchObject({ kind: 'running', run: { dir: 'c' } });
+    // Un run scripté daté quelques secondes avant la réponse (horloges de deux machines) est bien sa suite.
+    expect(fns.afterDecision(5030000, runs.slice(1), null, 5100000)).toMatchObject({ kind: 'done', run: { dir: 'b' } });
+  });
+  test('afterDecision : aucun run — attente (avec ce que le lanceur vient de dire attendre), puis « rien n’a suivi » après une heure', () => {
+    const at = 10000000;
+    expect(fns.afterDecision(at, [{ dir: 'a', at: 1000 }], { message: 'mémoire basse', at: at + 60000 }, at + 120000)).toEqual({ kind: 'pending', hold: 'mémoire basse' });
+    expect(fns.afterDecision(at, [], { message: 'mémoire basse', at: at - 600000 }, at + 120000)).toEqual({ kind: 'pending', hold: '' });
+    expect(fns.afterDecision(at, [], null, at + 3700000)).toEqual({ kind: 'none' });
+    expect(fns.afterDecision(0, [], null, at)).toBeNull();
   });
 });
