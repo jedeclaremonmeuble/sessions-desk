@@ -234,6 +234,8 @@ export function hdSummary(j: unknown): Obj | null {
   };
 }
 const hdCache = new Map<string, { at: number; value: Obj }>();
+/** Oublie la demande gardée : elle vient de changer d'ici (carte répondue), ses échanges sont à relire tout de suite. */
+export function forgetHd(hd: string): void { hdCache.delete(hd); }
 /** Get-LauncherHd : { ...hdSummary } ou { error }. Cache 5 min (1 min sur une erreur) : l'en-tête se redessine toutes les 2 s. */
 export function lookupHd(hd: string, env: NodeJS.ProcessEnv = process.env, mod: { ticketApi: string; python: string } | null = null): Promise<Obj> {
   if (!/^[1-9]\d{0,8}$/.test(hd)) return Promise.resolve({ error: T('demande invalide', 'invalid request') });

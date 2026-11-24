@@ -24,7 +24,7 @@ import { reloadConfig, type Config } from './config.ts';
 import { checkConfig, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { startGitRefresh } from './gitpr.ts';
 import { answerCard, lookupCards } from './cards.ts';
-import { Launcher, lookupDeliveryDiff, lookupHd, runLauncherOrder } from './launcher.ts';
+import { forgetHd, Launcher, lookupDeliveryDiff, lookupHd, runLauncherOrder } from './launcher.ts';
 import { parkedQuestions, type Parked } from './parked.ts';
 import { promptDraft } from './prompt.ts';
 import { Search } from './search.ts';
@@ -864,7 +864,7 @@ export class Server {
           const j = await payload();
           if (!isObjBody(j)) { status = 400; body = '{}'; break; }
           const r = await answerCard(j, process.env, this.cfg.modules.launcher);
-          if (r.ok === true || r.gone) { this.launcher.cards.drop(String((j as Record<string, unknown>).hd), String((j as Record<string, unknown>).card)); this.launcher.invalidate(); }
+          if (r.ok === true || r.gone) { this.launcher.cards.drop(String((j as Record<string, unknown>).hd), String((j as Record<string, unknown>).card)); forgetHd(String((j as Record<string, unknown>).hd)); this.launcher.invalidate(); }
           body = JSON.stringify(r);
           break;
         }

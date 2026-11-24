@@ -3057,7 +3057,7 @@ function renderRunDetail(it, force) {
   // le bloc « Piloter » doit suivre quand même — sinon « Livrer la PR » reste offert alors que la livraison tourne.
   // Jamais sous les doigts : ni ordre en cours, ni saisie ; un formulaire ouvert ne cède qu'à la livraison.
   { const vw = viewOf(it), stg = vw.stage, ob = $('orders');
-    const sig = stg + '|' + vw.run + '|' + vw.held + '|' + vw.orders.join(',') + '|' + !!(it.wait && it.wait.dropped) + '|' + (stg === 'delivering' ? Math.floor(Date.now() / 60000) : '');
+    const sig = stg + '|' + vw.run + '|' + vw.held + '|' + vw.orders.join(',') + '|' + !!(it.wait && it.wait.dropped) + '|' + (stg === 'delivering' ? Math.floor(Date.now() / 60000) : '') + '|' + cardsOn() + '|' + decidedSig(it);
     if (ob && orderUi.key === it.key && orderUi.sig !== sig && !orderUi.busy && !ob.contains(document.activeElement) && (!orderUi.open || stg === 'delivering')) {
       const first = orderUi.sig === undefined; orderUi.sig = sig;
       if (!first) { if (stg === 'delivering') orderUi.open = null; renderOrders(it); }
@@ -3402,9 +3402,13 @@ async function refreshCards(it, hd) {
     const r = await (await fetch('/api/launcher/cards?hd=' + encodeURIComponent(hd), { cache:'no-store' })).json();
     if (!runData || !Array.isArray(r.cards)) return;
     const fresh = r.cards.map(c => ({ hd, title: r.title || null, ...c }));
-    const before = JSON.stringify(cardsFor(hd).map(c => c.id));
+    const before = JSON.stringify(cardsFor(hd).map(c => c.id)), was = decidedSig(it);
     runData.cards = (runData.cards || []).filter(c => String(c.hd) !== hd).concat(fresh);
-    if (before !== JSON.stringify(fresh.map(c => c.id))) { renderList(); if (orderUi.key === it.key) renderOrders(it); }
+    // Commande qui ne rend pas les cartes répondues : on garde ce que la page sait déjà (la réponse envoyée d'ici).
+    if (Array.isArray(r.answered)) answeredCards.set(hd, r.answered);
+    const moved = before !== JSON.stringify(fresh.map(c => c.id));
+    if (moved) renderList();
+    if ((moved || was !== decidedSig(it)) && orderUi.key === it.key && !orderUi.busy) renderOrders(it);
   } catch {}
 }
 function renderCard(box, it, card) {
@@ -3454,6 +3458,77 @@ function cardAnsweredText(hd, missing, j) {
   return T('✅ Réponse enregistrée dans HD-' + hd, '✅ Answer saved in HD-' + hd) + (missing.length ? T(' — sans réponse : ', ' — unanswered: ') + missing.join(', ') : '') + '. '
     + (said ? said.charAt(0).toUpperCase() + said.slice(1) + (/[.!?]$/.test(said) ? '' : '.') : T('Le lanceur la lit à sa prochaine passe.', 'The launcher reads it on its next pass.'));
 }
+// Carte RÉPONDUE (relue dans le ticket, ou tout juste envoyée d'ici) → ce qu'on en garde à l'écran : quand, par qui, et
+// pour chaque question répondue son intitulé et le choix en clair (libellé de l'option, puis la précision libre).
+// PURE (testée : server/test/page-cards.test.ts).
+const DECIDED_FR = { arbitrage:T('⚖️ Arbitrage rendu', '⚖️ Ruling given'), validation:T('✅ Validation répondue', '✅ Validation answered'), cadrage:T('📐 Cadrage : réponse donnée', '📐 Scoping: answer given'), doc:T('📝 Mémoire de domaine : réponse donnée', '📝 Domain memory: answer given') };
+function cardDecision(card) {
+  const f = cardForm(card), by = new Map((Array.isArray(card.answers) ? card.answers : []).filter(a => a && a.questionId != null).map(a => [String(a.questionId), a]));
+  const lines = [];
+  for (const q of f.questions) {
+    const a = by.get(q.id); if (!a) continue;
+    const picked = (Array.isArray(a.selected) ? a.selected : []).map(v => { const o = q.options.find(x => x.id === String(v)); return o ? o.label : String(v); });
+    const other = String(a.other || '').trim();
+    if (picked.length || other) lines.push({ header: q.header, picked, other });
+  }
+  const at = card.answeredAt ? Date.parse(String(card.answeredAt).replace(/Z?$/, 'Z')) : 0;
+  return { id: f.id, title: DECIDED_FR[card.flavor] || DECIDED_FR[card.kind] || T('✔ Réponse donnée', '✔ Answer given'), at: at || 0, by: String(card.answeredBy || ''), lines };
+}
+// Ce qui a SUIVI une réponse donnée à `at` : le premier run de la demande parti depuis (le lanceur a repris), sinon
+// l'attente — avec ce que le lanceur dit attendre (`hold` : message daté) s'il vient de le dire. Une heure sans run :
+// rien n'a suivi (« pas maintenant », « ne pas faire »). `runs` : { dir, at, running, phase, outcome }. PURE (testée).
+function afterDecision(at, runs, hold, now) {
+  if (!at) return null;
+  const next = (runs || []).filter(r => r && r.at >= at - 60000).sort((a, b) => a.at - b.at)[0];
+  if (next) return { kind: next.running ? 'running' : 'done', run: next };
+  if (now - at > 3600000) return { kind: 'none' };
+  return { kind: 'pending', hold: hold && hold.message && now - hold.at < 180000 ? String(hold.message) : '' };
+}
+// Cartes répondues par demande, de la plus récente à la plus ancienne : celles du ticket (refreshCards), et en
+// attendant sa relecture celle qu'on vient d'envoyer d'ici.
+const answeredCards = new Map();
+const answeredFor = hd => answeredCards.get(String(hd)) || [];
+const requestRuns = it => (it.runs || [it]).map(x => ({ dir: x.run.dir, at: x.run.at, running: !!x.run.running, phase: x.run.phase, outcome: x.outcome || '' }));
+const launcherHold = () => ((runData && runData.errors) || []).find(e => e.kind === 'lastWait') || null;
+function decidedState(it) {
+  const d = answeredFor(it.run.hd).map(cardDecision).filter(x => x.lines.length);
+  return { all: d, next: d.length ? afterDecision(d[0].at, requestRuns(it), launcherHold(), Date.now()) : null };
+}
+// Ce dont dépend le bloc : il se redessine quand la réponse change, quand un run en part, et chaque minute tant qu'on attend.
+function decidedSig(it) {
+  const s = decidedState(it), n = s.next;
+  return s.all.map(d => d.id + ':' + d.at).join(',') + '|' + (n ? n.kind + (n.run ? n.run.dir : '') + (n.kind === 'pending' || n.kind === 'running' ? Math.floor(Date.now() / 60000) : '') : '');
+}
+const decidedText = l => l.picked.join(', ') + (l.other ? (l.picked.length ? ' — ' : '') + '« ' + l.other + ' »' : '');
+// La réponse donnée et ce qui l'a suivie, en tête du bloc « Piloter » : sans elle, la carte répondue disparaissait et
+// rien ne disait ni ce qui avait été décidé, ni si le lanceur l'avait repris.
+function renderDecided(box, it) {
+  const { all, next } = decidedState(it);
+  if (!all.length) return;
+  const d = all[0], now = Date.now(), c = el('div', 'banner decided');
+  c.append(el('div', 'dh', d.title + (d.at ? ' · ' + new Date(d.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '') + (d.by ? T(' · par ', ' · by ') + d.by : '')));
+  for (const l of d.lines) { const row = el('div', 'dl'); row.append(el('b', null, l.header), ' → ' + decidedText(l)); c.append(row); }
+  if (next) {
+    const ph = next.run ? RUN_FR[next.run.phase] || next.run.phase : '';
+    const txt = next.kind === 'running' ? T('▶ Depuis cette réponse : run « ' + ph + ' » en cours depuis ' + ago(now - next.run.at) + '.', '▶ Since this answer: "' + ph + '" run in progress for ' + ago(now - next.run.at) + '.')
+      : next.kind === 'done' ? T('✔ Depuis cette réponse : run « ' + ph + ' » parti à ' + hhmm(next.run.at) + ', terminé' + (next.run.outcome ? ' (' + next.run.outcome + ')' : '') + '.', '✔ Since this answer: "' + ph + '" run started at ' + hhmm(next.run.at) + ', over' + (next.run.outcome ? ' (' + next.run.outcome + ')' : '') + '.')
+      : next.kind === 'pending' ? T('⏳ Pas encore reprise par le lanceur : il relit la demande à sa prochaine passe, et le run qui en part apparaîtra ici.', '⏳ Not yet taken by the launcher: it reads the request again on its next pass, and the run it starts will show here.') + (next.hold ? T(' Il dit attendre : ', ' It says it is waiting: ') + next.hold : '')
+      : T('Aucun run n’a suivi cette réponse.', 'No run followed this answer.');
+    const n = el('div', 'dn', txt);
+    if (next.run && next.run.dir !== it.run.dir && it.runs) {
+      const b = el('button', 'quick', T('Voir ce run', 'See this run'));
+      b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (next.run.dir === head) runPick.delete(it.key); else runPick.set(it.key, next.run.dir); runFile = null; renderDetail(true); };
+      n.append(' ', b);
+    }
+    c.append(n);
+  }
+  if (all.length > 1) {
+    const more = el('details', 'dmore'); more.append(el('summary', null, T(plural(all.length - 1, 'réponse antérieure', 'réponses antérieures'), plural(all.length - 1, 'earlier answer', 'earlier answers'))));
+    for (const o of all.slice(1)) more.append(el('div', 'dl', (o.at ? new Date(o.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ' · ' : '') + o.lines.map(l => l.header + ' → ' + decidedText(l)).join(' ; ')));
+    c.append(more);
+  }
+  box.append(c);
+}
 async function sendCard(it, card) {
   if (!canWrite || cardUi.busy) return;
   const hd = String(it.run.hd), key = it.key;
@@ -3470,6 +3545,8 @@ async function sendCard(it, card) {
   } catch { res = { ok: false, text: T('⛔ serveur injoignable', '⛔ server unreachable') }; }
   cardUi.busy = false;
   if (done && card.kind === 'validation') goHeld.set(hd, headDirOf(it));
+  // La réponse reste à l'écran tout de suite ; le ticket, relu dans la foulée (cartes et échanges), fait foi ensuite.
+  if (res.ok) { answeredCards.set(hd, [{ ...card, answers: body.answers, answeredAt: new Date().toISOString() }].concat(answeredFor(hd).filter(c => String(c.id) !== String(card.id)))); cardFresh = null; delete hdInfo[hd]; }
   if (done && runData) { runData.cards = (runData.cards || []).filter(c => !(String(c.hd) === hd && String(c.id) === String(card.id))); cardUi = { key: null, picks: {}, others: {}, busy: false }; renderList(); }
   say(res.text.split('\n')[0]);
   if (orderUi.key !== key) return;
@@ -3547,6 +3624,9 @@ function renderOrders(it) {
     box.append(el('div', 'banner delivering', '⏳ ' + (wait.detail || T('ordre déposé, pas encore pris par le lanceur', 'order filed, not yet taken by the launcher'))
       + (since ? T(' (à ' + hhmm(since) + ')', ' (at ' + hhmm(since) + ')') : '') + T(' — il le prend à sa prochaine passe.', ' — it takes it on its next pass.')));
   }
+  renderDecided(box, it);
+  // Les cartes répondues se lisent dans le ticket : relues même quand aucune n'attend plus.
+  if (cardsOn()) refreshCards(it, hd);
   // Run en cours : rien à piloter. Pas encore soldé par le lanceur (l'étape publiée est celle d'AVANT lui) : aucun geste
   // — la vue n'en porte pas, le serveur bornant ce cas à une heure pour qu'un run planté ne confisque pas les ordres —,
   // mais ses cartes de questions restent : la pastille de la ligne les annonce.
@@ -3562,7 +3642,6 @@ function renderOrders(it) {
   }
   // Cartes de questions (jeton rangé) : elles portent AUSSI la décision ✅ — l'ancien formulaire ne sert plus que sans elles.
   const cards = cardsFor(hd);
-  if (cards.length) refreshCards(it, hd);
   const dec = cardsOn() || view.held ? null : decisionOf(hd);
   // Une décision en attente remplace le go nu : « Lancer » de la carte part avec ses choix et laisse la trace.
   const list = view.orders.filter(o => !((dec || cards.some(c => c.kind === 'validation') || goHeldFor(goHeld, hd, headDirOf(it))) && o === 'go'));
