@@ -6,7 +6,10 @@
 //    `agent-<id>.meta.json` (type, description, premier plan ou arrière-plan, fini ou non).
 //  - fichiers et livrables : ce que les outils de la session (et de ses sous-agents) ont réellement écrit, lu dans le
 //    résultat de chaque outil (`toolUseResult` : `filePath` d'un Write ou d'un Edit réussi, `gitOperation.pr` d'une
-//    pull request créée). Un fichier seulement cité, ou un outil refusé, n'y est pas.
+//    pull request créée). Un outil refusé n'y est pas.
+//  - fichiers cités : les noms entre accents graves des messages de Claude qui ressemblent à un fichier (« voir
+//    `docs/note.md` »), comme la page en fait des liens dans la conversation. Ce ne sont que des candidats : le
+//    serveur ne garde que ceux qui désignent un fichier de la session (files.ts, mêmes dossiers que /api/files).
 // Lecture hors de la boucle (asynchrone, par tranches) et gardée en mémoire : le transcript n'est relu qu'à partir de
 // l'octet déjà lu, un sous-agent seulement quand son fichier a changé. Format non documenté de Claude Code : une
 // ligne illisible est ignorée, jamais fatale.
@@ -41,12 +44,16 @@ export interface FileOut {
   /** Dernière écriture. */
   at: number | null;
 }
+/** Fichier cité par un message de Claude. `path` : le fichier trouvé dans les dossiers de la session. */
+export interface CitedFile { name: string; path: string | null; at: number | null }
 /** Pull request créée par la session. */
 export interface PrOut { number: number; url: string; at: number | null }
 export interface Indicators {
   workedMs: number; turns: number; longestMs: number; agents: AgentRun[]; agentsHidden: number;
   /** Les plus récents d'abord ; `filesHidden` plus anciens non listés. */
   files: FileOut[]; filesHidden: number; prs: PrOut[];
+  /** Candidats du plus récent au plus ancien (`path` null) ; /api/indicators ne rend que ceux qui existent. */
+  cited: CitedFile[];
 }
 
 const NEEDLE = Buffer.from('"subtype":"turn_duration","durationMs":');
@@ -120,6 +127,77 @@ export function scanOutputs(buf: Buffer, base: number, acc: OutScan, whole = fal
   }
   return base + (whole ? buf.length : Math.max(i, buf.lastIndexOf(10) + 1));
 }
+/** Le texte d'un `code` peut-il être un nom de fichier ? Même règle que `fileRef` de la page : une extension, pas
+ *  d'URL, pas d'espace hors d'un chemin absolu, aucun caractère de code. PURE. */
+export function fileRef(raw: string): boolean {
+  const s = raw.trim();
+  if (s.length < 3 || s.length > 300 || /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /[\u0000-\u001f"<>|?*…()\[\]{}=,;$%@!`'^]/.test(s)) return false;
+  if (/^[\\/]{2}/.test(s) || /\s/.test(s) && !/^[A-Za-z]:[\\/]/.test(s) || /^-/.test(s)) return false;
+  return /(?:^|[\\/])[^\\/]*[^\s\\/.]\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(s);
+}
+/** Noms de fichiers cités entre accents graves par un message, hors blocs de code, sans doublon. PURE. */
+export function citedNames(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.replace(/```[\s\S]*?(?:```|$)/g, ' ').matchAll(/`([^`\n]{3,300})`/g)) { const n = m[1]!.trim(); if (fileRef(n)) out.add(n); }
+  return [...out];
+}
+export interface CitedScan { offset: number; cited: Map<string, CitedFile> }
+export const newCited = (): CitedScan => ({ offset: 0, cited: new Map() });
+/** Candidats rendus par le lecteur ; le serveur vérifie les plus récents seulement. */
+export const MAX_CITED = 300;
+const TEXT = Buffer.from('{"type":"text","text":"');
+/** Relève dans `buf` les noms de fichiers cités par les messages de Claude (les blocs de texte des lignes
+ *  « assistant »), le plus récent en dernier, et renvoie l'octet d'où reprendre. Mêmes règles de reprise que
+ *  scanOutputs. PURE. */
+export function scanCited(buf: Buffer, base: number, acc: CitedScan, whole = false): number {
+  let i = 0;
+  for (;;) {
+    const at = buf.indexOf(TEXT, i);
+    if (at < 0) break;
+    const start = buf.lastIndexOf(10, at) + 1;
+    let end = buf.indexOf(10, at);
+    if (end < 0) {
+      if (!whole && buf.length < CHUNK) return base + Math.max(i, start);   // ligne pas finie : relue en entier
+      end = buf.length;
+    }
+    const lead = buf.toString('latin1', start, Math.min(at, start + 800));   // le rôle précède le texte
+    if (!lead.includes('"role":"assistant"') && !lead.includes('"type":"assistant"')) { i = Math.min(buf.length, end + 1); continue; }
+    const from = at + TEXT.length;
+    let j = from;
+    while (j < end && buf[j] !== 34) j += buf[j] === 92 ? 2 : 1;
+    if (j < end && j - from <= 400_000) {
+      let text: unknown = null;
+      try { text = JSON.parse(`"${buf.toString('utf8', from, j)}"`); } catch { /* texte illisible */ }
+      const names = typeof text === 'string' && text.includes('`') ? citedNames(text) : [];
+      if (names.length) {
+        // L'heure du message : à la fin de sa ligne, sinon avant le message.
+        const tail = buf.toString('latin1', Math.max(j, end - 1500), end), tI = tail.lastIndexOf('"timestamp":"');
+        const stamp = tI >= 0 ? tail.slice(tI, tI + 80) : lead.slice(Math.max(0, lead.lastIndexOf('"timestamp":"')));
+        const time = when(/"timestamp":"([^"]+)"/.exec(stamp)?.[1]);
+        for (const name of names) {
+          const k = fileKey(name);
+          acc.cited.delete(k); acc.cited.set(k, { name, path: null, at: time });
+          if (acc.cited.size > MAX_KEPT) acc.cited.delete(acc.cited.keys().next().value!);
+        }
+      }
+    }
+    i = Math.min(buf.length, Math.max(j, at) + 1);
+  }
+  return base + (whole ? buf.length : Math.max(i, buf.lastIndexOf(10) + 1));
+}
+/** Fichiers cités à montrer : parmi les candidats (du plus récent au plus ancien), ceux que `resolve` trouve, sans
+ *  ceux que la session a écrits (déjà listés) ni deux noms du même fichier. PURE. */
+export function resolveCited(cands: CitedFile[], written: FileOut[], resolve: (name: string) => string | null, max = MAX_FILES): CitedFile[] {
+  const seen = new Set(written.map((f) => fileKey(f.path))), out: CitedFile[] = [];
+  for (const c of cands) {
+    if (out.length >= max) break;
+    const path = resolve(c.name), k = path ? fileKey(path) : '';
+    if (!path || seen.has(k)) continue;
+    seen.add(k); out.push({ name: c.name, path, at: c.at });
+  }
+  return out;
+}
+
 /** Les relevés réunis (session et sous-agents) : fichiers du plus récent au plus ancien, pull requests par numéro. PURE. */
 export function mergeOutputs(scans: Array<Pick<OutScan, 'files' | 'prs'>>): { files: FileOut[]; filesHidden: number; prs: PrOut[] } {
   const all = newOuts();
@@ -155,6 +233,7 @@ export function agentRun(id: string, text: string, meta: unknown): AgentRun {
 
 interface TurnCache extends TurnScan { path: string }
 interface OutCache extends OutScan { path: string }
+interface CitedCache extends CitedScan { path: string }
 interface AgentCache { sig: string; run: AgentRun; outs: OutScan }
 
 /** Lecteur gardé par le serveur : une entrée par session demandée, les plus anciennes oubliées. */
@@ -162,6 +241,7 @@ export class IndicatorReader {
   #turns = new Map<string, TurnCache>();
   #agents = new Map<string, AgentCache>();
   #outs = new Map<string, OutCache>();
+  #cited = new Map<string, CitedCache>();
   #pending = new Map<string, Promise<Indicators>>();
 
   /** `transcript` : chemin du .jsonl de la session. Deux demandes en même temps partagent la même lecture. */
@@ -177,8 +257,9 @@ export class IndicatorReader {
   async #read(id: string, transcript: string): Promise<Indicators> {
     const t = await this.#turnsOf(id, transcript);
     const o = await this.#outsOf(id, transcript);
+    const cited = [...(await this.#citedOf(id, transcript)).cited.values()].reverse().slice(0, MAX_CITED);
     const { agents, hidden, outs } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
-    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...mergeOutputs([o, ...outs]) };
+    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...mergeOutputs([o, ...outs]), cited };
   }
 
   async #turnsOf(id: string, path: string): Promise<TurnScan> {
@@ -204,6 +285,19 @@ export class IndicatorReader {
     if (size - c.offset <= RESULT.length) return c;
     const acc = c;
     await this.#scan(path, size, acc, (buf, base) => scanOutputs(buf, base, acc));
+    return c;
+  }
+
+  async #citedOf(id: string, path: string): Promise<CitedScan> {
+    let c = this.#cited.get(id);
+    let size = 0;
+    try { size = (await stat(path)).size; } catch { return c ?? newCited(); }
+    if (!c || c.path !== path || size < c.offset) c = { path, ...newCited() };
+    this.#cited.delete(id); this.#cited.set(id, c);
+    for (const k of [...this.#cited.keys()].slice(0, Math.max(0, this.#cited.size - 300))) this.#cited.delete(k);
+    if (size - c.offset <= TEXT.length) return c;
+    const acc = c;
+    await this.#scan(path, size, acc, (buf, base) => scanCited(buf, base, acc));
     return c;
   }
 

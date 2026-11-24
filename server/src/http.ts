@@ -30,7 +30,7 @@ import { promptDraft } from './prompt.ts';
 import { Search } from './search.ts';
 import type { Dashboard } from './state.ts';
 import { readTranscript } from './transcript.ts';
-import { IndicatorReader } from './indicators.ts';
+import { IndicatorReader, resolveCited } from './indicators.ts';
 import { upload } from './upload.ts';
 import { readImage } from './image.ts';
 import { fileHeaders, MAX_NAMES, parseHints, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
@@ -518,12 +518,26 @@ export class Server {
 
   /** `/api/indicators?id=…` : temps de travail et sous-agents de la session (indicators.ts), lus hors de la boucle. */
   #indicatorReader = new IndicatorReader();
+  #citedKnown = new Map<string, { path: string | null; at: number }>();
   async #indicators(url: URL, res: ServerResponse): Promise<void> {
     const id = (url.searchParams.get('id') ?? '').trim().toLowerCase();
     if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
     const f = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
     if (!f || !exists(f)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
-    try { json(res, 200, await this.#indicatorReader.read(id, f)); }
+    try {
+      const ind = await this.#indicatorReader.read(id, f), roots = this.#fileRoots(new URLSearchParams({ id }));
+      // Fichiers cités : seulement ceux qui existent dans les dossiers de la session ; réponse gardée une minute par nom.
+      const now = nowMs(), known = this.#citedKnown;
+      const find = (name: string): string | null => {
+        const k = `${id}|${name}`, c = known.get(k);
+        if (c && now - c.at < 60_000) return c.path;
+        const path = roots ? resolveFile(name, roots) : null;
+        known.delete(k); known.set(k, { path, at: now });
+        if (known.size > 5000) known.delete(known.keys().next().value!);
+        return path;
+      };
+      json(res, 200, { ...ind, cited: resolveCited(ind.cited, ind.files, find) });
+    }
     catch (e) { json(res, 500, { error: T(`indicateurs illisibles : ${(e as Error).message}`, `indicators unreadable: ${(e as Error).message}`) }); }
   }
 

@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { agentRun, IndicatorReader, MAX_FILES, mergeOutputs, newOuts, scanOutputs, scanTurns, type TurnScan } from '../src/indicators.ts';
+import { agentRun, citedNames, IndicatorReader, MAX_FILES, mergeOutputs, newCited, newOuts, resolveCited, scanCited, scanOutputs, scanTurns, type TurnScan } from '../src/indicators.ts';
 import { PAGE_DIR } from './helpers.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-indicateurs-'));
@@ -90,6 +90,40 @@ describe('fichiers et livrables', () => {
   });
 });
 
+describe('fichiers cités', () => {
+  // Message de Claude tel que Claude Code l'écrit : le rôle avant le texte, l'heure à la fin de la ligne.
+  const claude = (at: string, ...texts: string[]): string => JSON.stringify({ parentUuid: 'x', isSidechain: false,
+    message: { model: 'claude-opus-5-5', id: 'msg_1', type: 'message', role: 'assistant', content: texts.map((text) => ({ type: 'text', text })) }, type: 'assistant', uuid: 'u', timestamp: at, sessionId: SID }) + '\n';
+  const typed = (text: string): string => JSON.stringify({ parentUuid: null, type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, timestamp: T1 }) + '\n';
+  const scan = (text: string) => { const acc = newCited(); scanCited(Buffer.from(text), 0, acc, true); return [...acc.cited.values()]; };
+
+  test('noms entre accents graves qui ressemblent à un fichier, hors blocs de code', () => {
+    expect(citedNames('Voir `docs/note.md` et `C:\\work\\shop\\export 2.csv`, pas `npm test`, `foo()`, `https://example.com/a.js` ni `docs/note.md`.\n```sh\ncat `x.txt`\n```'))
+      .toEqual(['docs/note.md', 'C:\\work\\shop\\export 2.csv']);
+  });
+  test('messages de Claude seulement, le plus récent en dernier, avec l\'heure du message', () => {
+    expect(scan(typed('lis `brief.md`') + claude(T1, 'Écrit dans `docs/note.md`.', 'Voir aussi `src/app.ts`.') + result(T2, { stdout: '`out.log`' }, '`out.log`') + claude(T3, 'Relu : `docs/note.md`, chemin `C:\\work\\a.txt`.')))
+      .toEqual([{ name: 'src/app.ts', path: null, at: Date.parse(T1) }, { name: 'docs/note.md', path: null, at: Date.parse(T3) }, { name: 'C:\\work\\a.txt', path: null, at: Date.parse(T3) }]);
+  });
+  test('tampon coupé n\'importe où : rien de perdu', () => {
+    const whole = Buffer.from(said('a') + claude(T1, 'Voir `docs/note.md`.', 'Et `src/app.ts`.') + claude(T2, 'Puis `export.csv`.'));
+    for (let cutAt = 1; cutAt < whole.length; cutAt += 5) {
+      const acc = newCited();
+      const next = scanCited(whole.subarray(0, cutAt), 0, acc);
+      expect(next).toBeLessThanOrEqual(cutAt);
+      scanCited(whole.subarray(next), next, acc, true);
+      expect([...acc.cited.keys()], `coupe à ${cutAt}`).toEqual(['docs/note.md', 'src/app.ts', 'export.csv']);
+    }
+  });
+  test('ne restent que les fichiers trouvés, pas ceux que la session a écrits, un nom par fichier', () => {
+    const found: Record<string, string> = { 'docs/note.md': NOTE, 'note.md': NOTE, 'src/app.ts': APP, 'export.csv': 'C:\\work\\shop\\export.csv' };
+    const cands = ['export.csv', 'absent.txt', 'src/app.ts', 'docs/note.md', 'note.md'].map((name) => ({ name, path: null, at: Date.parse(T1) }));
+    expect(resolveCited(cands, [{ path: APP.toUpperCase().replace('C:', 'c:'), created: false, edits: 1, at: null }], (n) => found[n] ?? null))
+      .toEqual([{ name: 'export.csv', path: 'C:\\work\\shop\\export.csv', at: Date.parse(T1) }, { name: 'docs/note.md', path: NOTE, at: Date.parse(T1) }]);
+    expect(resolveCited(cands, [], (n) => found[n] ?? null, 1)).toHaveLength(1);
+  });
+});
+
 describe('un sous-agent', () => {
   const line = (o: Record<string, unknown>): string => JSON.stringify({ parentUuid: 'p', isSidechain: true, agentId: 'a1', ...o }) + '\n';
   const use = (id: string, usage: Record<string, number>): string => line({
@@ -124,7 +158,7 @@ describe('lecture d\'une session', () => {
   test('sans sous-agent, puis le transcript grandit : seule la suite est relue', async () => {
     writeFileSync(file, said('a') + turn(1000));
     const r = new IndicatorReader();
-    expect(await r.read(SID, file)).toEqual({ workedMs: 1000, turns: 1, longestMs: 1000, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [] });
+    expect(await r.read(SID, file)).toEqual({ workedMs: 1000, turns: 1, longestMs: 1000, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [], cited: [] });
     appendFileSync(file, said('b') + turn(2500));
     expect(await r.read(SID, file)).toMatchObject({ workedMs: 3500, turns: 2, longestMs: 2500 });
     expect(await r.read(SID, file)).toMatchObject({ workedMs: 3500, turns: 2 });
@@ -164,14 +198,14 @@ describe('lecture d\'une session', () => {
     expect((await r.read(SID, file)).files).toEqual(two.files);
   });
   test('transcript absent : zéro, sans erreur', async () => {
-    expect(await new IndicatorReader().read(SID, join(dir, 'absent.jsonl'))).toEqual({ workedMs: 0, turns: 0, longestMs: 0, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [] });
+    expect(await new IndicatorReader().read(SID, join(dir, 'absent.jsonl'))).toEqual({ workedMs: 0, turns: 0, longestMs: 0, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [], cited: [] });
   });
 });
 
 describe('page : ce qui s\'affiche', () => {
   const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const names = ['indicDur', 'agentState', 'agentLine', 'indicSummary', 'outName', 'outNote', 'outsSummary'];
+  const names = ['indicDur', 'agentState', 'agentLine', 'indicSummary', 'outName', 'outNote', 'outRows', 'outsSummary'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
   const NOW = Date.UTC(2026, 10, 20, 9, 0), MIN = 60_000;
   const agent = (o: Record<string, unknown> = {}) => ({ id: 'a1', type: 'Explore', description: 'Chercher', model: 'claude-haiku-5-5', background: false, finished: true, depth: 1, startedAt: NOW - 10 * MIN, lastAt: NOW - 10 * MIN + 64_000, tools: 8, tokens: 91_000, ...o });
@@ -210,5 +244,12 @@ describe('page : ce qui s\'affiche', () => {
     expect(page.outsSummary!({ files: [{}], filesHidden: 0, prs: [] })).toBe('📄 1 fichier');
     expect(page.outsSummary!({ files: [], filesHidden: 0, prs: [] })).toBe('');
     expect(page.outsSummary!({})).toBe('');
+    expect(page.outsSummary!({ files: [{}], filesHidden: 0, prs: [], cited: [{}, {}] })).toBe('📄 3 fichiers');
+    expect(page.outNote!({ cited: true })).toBe('cité');
+  });
+  test('lignes : fichiers écrits et fichiers cités, du plus récent au plus ancien', () => {
+    expect(page.outRows!({ files: [{ path: 'C:\\w\\a.ts', created: true, edits: 2, at: 30 }, { path: 'C:\\w\\b.ts', created: false, edits: 1, at: 10 }], cited: [{ name: 'docs/note.md', path: 'C:\\w\\docs\\note.md', at: 20 }, { name: 'x.md', path: null, at: 40 }] }))
+      .toEqual([{ path: 'C:\\w\\a.ts', name: 'C:\\w\\a.ts', created: true, edits: 2, at: 30 }, { path: 'C:\\w\\docs\\note.md', name: 'docs/note.md', at: 20, cited: true }, { path: 'C:\\w\\b.ts', name: 'C:\\w\\b.ts', created: false, edits: 1, at: 10 }]);
+    expect(page.outRows!({})).toEqual([]);
   });
 });

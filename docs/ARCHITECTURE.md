@@ -80,7 +80,9 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    again only when they change. The same answer lists what the session produced: the files its tools (and its
    subagents' tools) wrote and the pull requests it created, read from the result Claude Code records for each tool
    (`toolUseResult`: `filePath` of a successful Write or Edit, `gitOperation.pr`). A file written by a shell command
-   is not there: the transcript does not say so.
+   is not there: the transcript does not say so. It also lists the files Claude names between backticks in its
+   messages (`scanCited`, same rule as `fileRef` in the page), kept only when they exist in the session's folders
+   (`resolveFile`, the roots of `/api/files`) and were not written by the session.
 
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.

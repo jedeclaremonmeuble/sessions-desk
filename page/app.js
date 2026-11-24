@@ -742,6 +742,8 @@ function indicDraw(it) {
 // ── Fichiers et livrables d'une session (mêmes indicateurs : /api/indicators) ──
 // Ce que les outils de la session et de ses sous-agents ont réellement écrit (Write et Edit réussis) et les pull
 // requests qu'elle a créées. Un fichier écrit par une commande du terminal n'y est pas : le transcript ne le dit pas.
+// S'y ajoutent les fichiers que Claude cite dans ses messages (`cited`) quand ils existent dans les dossiers de la
+// session et qu'elle ne les a pas écrits elle-même : un cadrage relu, un export produit par un script.
 // Nom affiché d'un fichier : relatif au dossier de la session quand il est dedans, sinon ses deux derniers segments.
 // Pure (testée : server/test/indicators.test.ts).
 function outName(path, cwd) {
@@ -750,13 +752,20 @@ function outName(path, cwd) {
   const parts = p.split('/').filter(Boolean);
   return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : p;
 }
-// Ce qui suit le nom : « nouveau » pour un fichier créé par la session, « ×3 » pour trois écritures. Pure (testée).
+// Ce qui suit le nom : « nouveau » pour un fichier créé par la session, « ×3 » pour trois écritures, « cité » pour un
+// fichier seulement cité dans un message. Pure (testée).
 function outNote(f) {
-  return [f.created ? T('nouveau', 'new') : null, f.edits > 1 ? '×' + f.edits : null].filter(Boolean).join(' · ');
+  return [f.cited ? T('cité', 'cited') : null, f.created ? T('nouveau', 'new') : null, f.edits > 1 ? '×' + f.edits : null].filter(Boolean).join(' · ');
+}
+// Les lignes de la liste : fichiers écrits et fichiers cités, du plus récent au plus ancien. Pure (testée).
+function outRows(ind) {
+  const w = (Array.isArray(ind.files) ? ind.files : []).map(f => ({ ...f, name: f.path }));
+  const c = (Array.isArray(ind.cited) ? ind.cited : []).filter(f => f && f.path).map(f => ({ path: f.path, name: f.name, at: f.at || null, cited: true }));
+  return w.concat(c).sort((a, b) => (b.at || 0) - (a.at || 0));
 }
 // Le résumé : « 📄 12 fichiers · 🔀 2 PR » ; vide quand la session n'a rien écrit. Pure (testée).
 function outsSummary(ind) {
-  const n = (Array.isArray(ind.files) ? ind.files.length : 0) + (ind.filesHidden || 0), p = Array.isArray(ind.prs) ? ind.prs.length : 0;
+  const n = (Array.isArray(ind.files) ? ind.files.length : 0) + (ind.filesHidden || 0) + (Array.isArray(ind.cited) ? ind.cited.length : 0), p = Array.isArray(ind.prs) ? ind.prs.length : 0;
   return [n ? '📄 ' + n + (n > 1 ? T(' fichiers', ' files') : T(' fichier', ' file')) : null, p ? '🔀 ' + p + ' PR' : null].filter(Boolean).join(' · ');
 }
 let outsScroll = { key: null, top: 0 };
@@ -765,14 +774,14 @@ let outsScroll = { key: null, top: 0 };
 function outsDraw(it) {
   const box = $('outs'); if (!box) return;
   const key = (it.machine || '') + '|' + it.sessionId, ind = indic.key === key ? indic.data : null, col = box.tagName !== 'DETAILS';
-  const files = ind && Array.isArray(ind.files) ? ind.files : [], prs = ind && Array.isArray(ind.prs) ? ind.prs : [], sum = ind ? outsSummary(ind) : '';
+  const files = ind ? outRows(ind) : [], prs = ind && Array.isArray(ind.prs) ? ind.prs : [], sum = ind ? outsSummary(ind) : '';
   { const n = $('ctxfn'); if (n) { const k = files.length + ((ind && ind.filesHidden) || 0) + prs.length; n.textContent = col && k ? ' · ' + k : ''; } }
   const sig = JSON.stringify([key, it.cwd, files, prs, ind && ind.filesHidden]);
   if (col && box.dataset.sig === sig) return;
   box.dataset.sig = sig; box.hidden = !sum; box.replaceChildren(); if (!sum) return;
   if (!col) {
     const sm = el('summary', 'vh', sum);
-    sm.title = T('Fichiers écrits par les outils de la session et de ses sous-agents, pull requests qu’elle a créées. Un fichier écrit par une commande du terminal n’y est pas.', 'Files written by the tools of the session and of its subagents, pull requests it created. A file written by a terminal command is not listed.');
+    sm.title = T('Fichiers écrits par les outils de la session et de ses sous-agents, fichiers cités dans ses messages, pull requests qu’elle a créées. Un fichier écrit par une commande du terminal n’y est que s’il est cité.', 'Files written by the tools of the session and of its subagents, files named in its messages, pull requests it created. A file written by a terminal command is listed only if a message names it.');
     box.open = localStorage.getItem('cc.outs') === '1';
     box.ontoggle = () => localStorage.setItem('cc.outs', box.open ? '1' : '0');
     box.append(sm);
@@ -785,7 +794,7 @@ function outsDraw(it) {
   withFiles(it, '', () => {
     for (const x of files) {
       const l = el('div', 'tw outf'), note = [outNote(x), x.at ? convWhen(x.at) : null].filter(Boolean).join(' · ');
-      l.title = x.path; l.append(fileCode(x.path, outName(x.path, it.cwd)));
+      l.title = x.path; l.append(fileCode(x.name, outName(x.path, it.cwd)));
       if (note) l.append(el('span', 'tx', ' · ' + note));
       box.append(l);
     }
