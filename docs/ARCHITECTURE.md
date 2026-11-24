@@ -158,7 +158,9 @@ latest one. Only `look` differs: "waits for the user" colours the latest run onl
 
 **What stays in the page**: every label, in both languages (`STAGE_FR`, `ORDER_FR`, the words of the band); the
 question cards and the go-ahead filters that depend on them or on what was just clicked (`goHeldFor`); the open form;
-the "delivery running for N min" note, which the page dates itself. The page does not test a stage name to decide
+the "delivery running for N min" note, which the page dates itself; "taken over in a session" (`carried`), which
+replaces a "your turn" with no order to give the launcher (manual action, next step to decide) once the conversation
+of one of the request's runs is reopened in a tab — only the page knows the open sessions. The page does not test a stage name to decide
 what to show — `server/test/launcher-stage-literals.test.ts` counts the stage names written outside the table and
 lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`) still read the stage on their own.
 

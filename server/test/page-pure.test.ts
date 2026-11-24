@@ -332,6 +332,16 @@ describe('runTodo', () => {
     expect(runTodo(it({ kind: 'pr', stage: 'pr-awaiting-approval' }, {}, { cards: [{ kind: 'question' }, { kind: 'arbitrage' }] }), false)).toMatchObject({ kind: 'question', text: '❓ 2 cartes pour toi' });
   });
 
+  test('conversation rouverte dans un onglet : « reprise en session » remplace le geste manuel et la suite à décider, pas un geste du lanceur', () => {
+    const tab = { kind: 'resumed', text: '↪ Reprise en session', sid: 's-4' };
+    expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }, {}, { resumed: 's-4' }), false)).toEqual(tab);
+    expect(runTodo(it({ kind: 'other', stage: 'dev-abandoned' }, {}, { resumed: 's-4' }), false)).toEqual(tab);
+    // Un run plus ancien de la demande, rouvert : pareil.
+    expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }, {}, { resumed: null, runs: [{ resumed: null }, { resumed: 's-4' }] }), false)).toEqual(tab);
+    for (const kind of ['pr', 'refused', 'go', 'close']) expect(runTodo(it({ kind, stage: 'diagnosis-held' }, {}, { resumed: 's-4' }), false)).toMatchObject({ kind });
+    expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }, {}, { resumed: 's-4', cards: [{ kind: 'question' }] }), false)).toMatchObject({ kind: 'question' });
+  });
+
   test('rien à faire : run en cours, vue sans « à toi », vue absente', () => {
     expect(runTodo(it({ kind: 'pr', stage: 'pr-awaiting-approval' }, { running: true }), false)).toBeNull();
     expect(runTodo(it({ kind: 'pr', stage: 'pr-awaiting-approval' }, { running: true }, { cards: [{ kind: 'question' }] }), false)).toBeNull();
