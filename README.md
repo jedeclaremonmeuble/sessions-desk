@@ -56,6 +56,20 @@ read their screen and conversation, and lets you answer them — from one browse
   [Context handoff](#context-handoff)): the session opens on an interview that writes its decisions down. A folder Claude
   Code has not trusted yet is flagged in the form and refused: the session would otherwise sit, unseen, on the "Do you trust the files in this
   folder?" question (see [Folder trust](#folder-trust)).
+- **Worktrees** — every git worktree of the repositories you work in, on one screen (`🌿`, key `w`, address
+  `?view=worktrees`): its branch, uncommitted files, unpushed commits, pull request, the session open in it, its
+  last commit. Filters: in progress, to clean up (delivered: contained in the main branch, or the exact head of a
+  merged pull request — squash merges count), dormant (no commit for 14 days, closed pull request), all. From a
+  line: go to its session, start a new session in it, copy its path, and remove a delivered one. The repositories
+  are not configured: they are those of `newSession.folders` and of the folders where sessions ran. The server reads
+  them in the background, one worktree after the other, and reads one again only when its commit changes or after
+  an hour (three minutes with a session open in it); a repository with hundreds of worktrees takes a few minutes the
+  first time. Pull requests come from `gh pr list` (last 500 per repository), on the main server only.
+  **Remove** runs `git worktree remove` without `--force` and keeps the branch. The server checks everything again
+  at the click: commit unchanged since it was shown, not the main folder, not locked, no session open in it, nothing
+  uncommitted, delivered, no junction or symbolic link inside (removing one could empty its target outside the
+  worktree), and no program holding the folder (a trial rename, which Windows refuses while a process has its
+  current folder or an open file in it). On the machine only, never remotely.
 - **Context size** — a gauge per session, orange then red past absolute token thresholds, and a one-click handoff
   to a fresh session (automatic per session if you tick it): see [Context handoff](#context-handoff).
 - **Find** — full-text search across conversations, favourites, hide, tags.
@@ -460,7 +474,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `h` screen /
 conversation · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
-`c` copy the command that resumes it · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view.
+`c` copy the command that resumes it · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees.
 
 ## Phone access
 
