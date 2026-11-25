@@ -367,6 +367,12 @@ rework, delivery, production), says for each whether it runs by itself or waits 
 current settings, and lets you switch a setting after a confirmation that states what it changes — from the
 machine itself only, never remotely. The orchestrator's own status (health, errors, runs) comes below.
 
+Request by request, "Ship unattended once reviewed ✅" (in a request's detail, or as a tick box when giving the
+go-ahead) is a standing order: the main server then sends the delivery order itself, once, as soon as the pull
+request waits for you with a ✅ review — and a ✅ testing when there was one — of its latest state. A refused
+delivery, another pull request, a dead development or two weeks without follow-up remove the order; the detail says
+what it is waiting for, and you can remove it at any time. Without such an order, nothing ships without your click.
+
 A request's detail starts with one sentence saying who has the ball and what to do, then the orders (the expected
 one stands out), then a single timeline, newest first: its runs, what you answered and the ticket's exchanges, with
 the time that passed between them. The request, what was developed and the run shown (files, conversation) follow.

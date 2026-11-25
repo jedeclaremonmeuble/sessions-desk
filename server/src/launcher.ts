@@ -6,11 +6,11 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { CardsFeed } from './cards.ts';
 import type { Dashboard } from './state.ts';
 import { launchMs, readClaudeUsage, readUsageRaw, roundHalfEven } from './usage.ts';
-import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, readTail, readText, setContent, splitPathParent } from './util.ts';
+import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, readTail, readText, setContent, setContentAtomic, splitPathParent } from './util.ts';
 import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
-import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder } from './launcher-view.ts';
+import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type Standing, type ViewWait } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
 
 type Obj = Record<string, unknown>;
@@ -303,8 +303,19 @@ export function givenEntry(j: unknown, done: Obj, at: number): Obj | null {
   }
   const order = cut(o.order, 20);
   if (!/^[a-z][a-z-]{0,19}$/.test(order)) return null;
-  return { at, hd, order, value: cut(o.value, 40), text: cut(o.text, 500), adopt: !!o.adoptHead, said };
+  // `auto` : ordre tapé par le serveur lui-même, sur une consigne de livraison de l'utilisateur.
+  return { at, hd, order, value: cut(o.value, 40), text: cut(o.text, 500), adopt: !!o.adoptHead, said, ...(o.auto === true ? { auto: true } : {}) };
 }
+
+/** Une consigne de livraison et où elle en est : posée (`armed`, avec ce qu'elle attend dans `why`), ordre en train de
+ *  partir (`firing`), partie (`fired`), refusée par le lanceur (`refused`), ou retirée d'office (`dropped`, `why`). */
+export type StandingRec = Standing & { state: 'armed' | 'firing' | 'fired' | 'refused' | 'dropped'; why?: string; doneAt?: number; message?: string };
+/** Pourquoi une consigne a été retirée d'office (texte de la notification). */
+const STANDING_WHY: Record<string, string> = {
+  expired: T('posée depuis plus de deux semaines sans suite', 'set more than two weeks ago with no follow-up'), closed: T('la demande est close', 'the request is closed'),
+  delivered: T('la PR est livrée ou en livraison par une autre voie', 'the PR is shipped or shipping by another path'), dead: T('le développement est mort ou la PR fermée', 'the development is dead or the PR closed'),
+  refused: T('une livraison a été refusée : la suite demande ta décision', 'a delivery was refused: what follows needs your decision'), 'pr-changed': T('la demande porte une autre PR que celle de la consigne', 'the request carries another PR than the one the order was set on'),
+};
 
 export class Launcher {
   readonly d: Dashboard;
@@ -398,6 +409,79 @@ export class Launcher {
     } catch { /* pas de journal */ }
     return out.slice(-GIVEN_MAX).reverse();
   }
+  // ── Consignes de livraison par demande (launcher-view.ts : standingStep). Gardées sur le poste ; le serveur principal
+  // les suit dans sa boucle de fond et tape lui-même « merge <demande> » quand la PR est prête — une fois, jamais deux.
+  get standingFile(): string { return this.d.sf(`sessions-dashboard-launcher-standing${this.d.cfg.suffix}.json`); }
+  #standingRead(): Record<string, StandingRec> {
+    try { const j = readJson(this.standingFile); return j && typeof j === 'object' && !Array.isArray(j) ? j as Record<string, StandingRec> : {}; } catch { return {}; }
+  }
+  #standingWrite(all: Record<string, StandingRec>): void { try { setContentAtomic(this.standingFile, JSON.stringify(all)); } catch { /* disque : la consigne reste celle d'avant */ } this.invalidate(); }
+  /** Les consignes, pour la vue : les plus récentes d'abord. */
+  standing(): StandingRec[] { return Object.values(this.#standingRead()).sort((a, b) => b.at - a.at); }
+  /** Étape et attente d'une demande, lues dans le fichier d'étapes du lanceur. */
+  #stageOf(hd: string): { stage: string | null; wait: ViewWait | null; closed: boolean } {
+    const stages = ((readJson(join(this.root, 'stages.json')) as Obj | undefined)?.sent ?? null) as Obj | null;
+    let g: Obj | null = null; try { g = stages && stages[hd] ? JSON.parse(String(stages[hd])) as Obj : null; } catch { g = null; }
+    if (!g) return { stage: null, wait: null, closed: false };
+    return { stage: typeof g.stage === 'string' ? g.stage : null, closed: psString(g.waitingOn) === 'recap',
+      wait: { stage: g.stage, waitingOn: g.waitingOn, prNumber: g.prNumber, refusalKind: g.deliverRefusedKind ?? null } };
+  }
+  /** Pose (`on`) ou retire la consigne d'une demande : { ok, standing } ou { error }. */
+  setStanding(j: unknown, env: NodeJS.ProcessEnv = process.env): Obj {
+    const o = (j && typeof j === 'object' && !Array.isArray(j) ? j : {}) as Obj, hd = psString(o.hd);
+    if (!/^[1-9]\d{0,8}$/.test(hd) || typeof o.on !== 'boolean') return { error: T('demande invalide', 'invalid request') };
+    const all = this.#standingRead();
+    if (!o.on) { delete all[hd]; this.#standingWrite(all); return { ok: true, standing: null }; }
+    if (!(env.SD_LAUNCHER_CLI || this.d.cfg.modules.launcher?.cli)) return { error: T('commande du lanceur non configurée (modules.launcher.cli) : la consigne ne pourrait pas livrer', 'launcher command not configured (modules.launcher.cli): the standing order could not ship') };
+    const s = this.#stageOf(hd);
+    if (s.closed || !standingOffered(s.stage, s.wait)) return { error: T('rien à livrer seul sur cette demande (déjà livrée, close, ou livraison refusée)', 'nothing to ship unattended on this request (already shipped, closed, or delivery refused)') };
+    all[hd] = { hd, at: nowMs(), pr: Number(s.wait?.prNumber) || null, state: 'armed' };
+    this.#standingWrite(all);
+    return { ok: true, standing: all[hd] };
+  }
+  #standingAt = 0;
+  #standingBusy = false;
+  /** Boucle de fond du serveur principal : au plus une passe par 20 s, au plus UNE livraison par passe. La consigne est
+   *  notée « en cours » AVANT de taper l'ordre : un serveur redémarré au milieu ne la rejoue pas. */
+  async standingTick(notify: (title: string, text: string, hd?: string) => void, order: (j: unknown) => Promise<Obj> = (j) => runLauncherOrder(j, process.env, this.d.cfg.modules.launcher)): Promise<void> {
+    const now = nowMs();
+    if (this.#standingBusy || now - this.#standingAt < 20000) return;
+    this.#standingAt = now;
+    const all = this.#standingRead(); let changed = false;
+    for (const [k, r] of Object.entries(all)) {
+      // Ordre parti sans réponse connue (serveur arrêté au milieu) : jamais rejoué, dit tel quel.
+      if (r.state === 'firing' && now - (r.doneAt ?? r.at) > 10 * 60000) { all[k] = { ...r, state: 'refused', doneAt: now, message: T('ordre de livraison parti, réponse du lanceur inconnue (serveur redémarré) : voir la demande', 'delivery order sent, launcher answer unknown (server restarted): check the request') }; changed = true; }
+      else if (r.state !== 'armed' && r.state !== 'firing' && now - (r.doneAt ?? r.at) > GIVEN_KEEP_MS) { delete all[k]; changed = true; }
+    }
+    const armed = Object.values(all).filter((r) => r.state === 'armed');
+    if (!armed.length) { if (changed) this.#standingWrite(all); return; }
+    const v = await this.view(24, true);
+    const runs = (Array.isArray(v.runs) ? v.runs : []) as Obj[], waiting = (Array.isArray(v.waiting) ? v.waiting : []) as Obj[], gone = new Set(((Array.isArray(v.abandoned) ? v.abandoned : []) as Obj[]).map((a) => psString(a.hd)));
+    let fire: StandingRec | null = null;
+    for (const r of armed) {
+      const mine = runs.filter((x) => psString(x.hd) === r.hd), wait = (waiting.find((w) => psString(w.hd) === r.hd) ?? null) as ViewWait | null;
+      const head = mine[0], stage = typeof head?.stage === 'string' && head.stage ? head.stage : null;
+      const step = standingStep(r, { stage, wait, closed: gone.has(r.hd) || psString(head?.waitingOn) === 'recap', now,
+        runs: mine.map((x) => ({ phase: psString(x.phase), at: Number(x.at) || 0, running: x.running, outcome: x.outcome, verdict: x.verdict })) });
+      const pr = r.pr ?? (Number(wait?.prNumber) || null);
+      if (step.act === 'drop') { all[r.hd] = { ...r, state: 'dropped', why: step.why, doneAt: now }; changed = true; notify(T(`Lanceur : consigne de livraison retirée — HD-${r.hd}`, `Launcher: standing delivery order removed — HD-${r.hd}`), STANDING_WHY[step.why] ?? step.why, r.hd); }
+      else if (step.act === 'wait') { if (r.why !== step.why || r.pr !== pr) { all[r.hd] = { ...r, pr, why: step.why }; changed = true; } }
+      else if (!fire) { fire = all[r.hd] = { hd: r.hd, at: r.at, pr, state: 'firing', doneAt: now }; changed = true; }
+    }
+    if (changed) this.#standingWrite(all);
+    if (!fire) return;
+    const hd = fire.hd; this.#standingBusy = true;
+    // Détaché : la commande répond en une seconde, mais la boucle d'état ne l'attend jamais.
+    void order({ hd, order: 'merge', confirm: true }).catch((e: unknown) => ({ error: (e as Error).message }) as Obj).then((done) => {
+      const ok = done.ok === true, said = psString(done.message ?? done.error).split(/\r?\n/)[0]!.slice(0, 300);
+      const cur = this.#standingRead();
+      if (cur[hd]) cur[hd] = { ...cur[hd]!, state: ok ? 'fired' : 'refused', doneAt: nowMs(), message: said };
+      this.#standingWrite(cur);
+      if (ok) { this.noteOrder(hd, 'merge'); this.noteGiven({ hd, order: 'merge', auto: true }, done); }
+      notify(ok ? T(`Lanceur : livraison lancée par ta consigne — HD-${hd}`, `Launcher: delivery started by your standing order — HD-${hd}`) : T(`Lanceur : consigne de livraison refusée — HD-${hd}`, `Launcher: standing delivery order refused — HD-${hd}`), said, hd);
+    }).finally(() => { this.#standingBusy = false; });
+  }
+
   get alertFile(): string { return this.d.sf(`sessions-dashboard-launch-alerts${this.d.cfg.suffix}.json`); }
 
   /** Get-LaunchTitle : titre de la PR (pr.md / pr-body.md), à défaut 1re phrase de result.md. */
@@ -467,6 +551,9 @@ export class Launcher {
     if (whole && stages) for (const [name, raw] of Object.entries(stages)) {
       try { const g = JSON.parse(String(raw)) as Obj; if (psString(g.waitingOn) === 'actor' && now - launchMs(g.since) < WAIT_KEEP_MS) awaited.add(name); } catch { /* étape illisible */ }
     }
+    // Une demande sous consigne de livraison reste dans la vue : c'est sur ses runs que la consigne se décide.
+    const standing = this.standing();
+    if (whole) for (const r of standing) if (r.state === 'armed') awaited.add(r.hd);
     const runs: Obj[] = [];
     for (const t of listDirs(this.runs).filter((x) => { const id = x.name.replace(/^HD-/i, ''); return x.mtime >= cut || carded.has(id) || awaited.has(id); })) {
       const hd = t.name.replace(/^HD-/i, '');
@@ -596,7 +683,7 @@ export class Launcher {
     errors.sort((a, b) => (b.at as number) - (a.at as number));
     const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
       versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned, abandonRefused,
-      given: this.#given(now), cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
+      given: this.#given(now), standing, cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
       cost: roundHalfEven(runs.reduce((t, r) => t + (Number(r.costUsd ?? 0) || 0), 0), 2),
       triage: st?.triage ?? null, devMode: st?.devMode ?? null, recetteMode: st?.recetteMode ?? null, reworkMode: st?.reworkMode ?? null };
     if (gen === this.#gen) {

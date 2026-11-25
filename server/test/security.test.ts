@@ -46,7 +46,11 @@ describe('réglages d’enchaînement du lanceur', () => {
     expect(ACTIONS.has('/api/launcher/mode')).toBe(true);
     expect(REMOTE_NEVER.has('/api/launcher/mode')).toBe(true);
     expect(REMOTE_OK.has('/api/launcher/mode')).toBe(false);
-    // Les ordres sur UNE demande, eux, restent permis au propriétaire à distance.
+    // Les ordres sur UNE demande, eux, restent permis au propriétaire à distance — la consigne de livraison d'une
+    // demande en est un (elle ne fait que taper « livrer » pour lui, plus tard).
+    expect(ACTIONS.has('/api/launcher/standing')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/launcher/standing')).toBe(false);
+    expect(REMOTE_OK.has('/api/launcher/standing')).toBe(false);
     expect(ACTIONS.has('/api/launcher/order')).toBe(true);
     expect(REMOTE_NEVER.has('/api/launcher/order')).toBe(false);
   });

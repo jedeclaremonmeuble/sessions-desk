@@ -108,6 +108,8 @@ export class Watch {
       }
     } catch { /* idem */ }
     if (this.launcher.enabled) try { await this.launcher.runAlerts((t, x, hd) => this.notify('launcher', { sessionId: null, pid: 0 }, t, x, hd)); } catch { /* idem */ }
+    // Consignes de livraison par demande : le serveur principal tape l'ordre quand la PR est prête (launcher.ts).
+    if (this.launcher.enabled) try { await this.launcher.standingTick((t, x, hd) => this.notify('launcher', { sessionId: null, pid: 0 }, t, x, hd)); } catch { /* idem */ }
     if (this.automations?.enabled) try {          // échecs des automates du poste seulement (passAlerts)
       for (const { def, pass } of this.automations.alerts()) {
         const what = pass.level === 'error' ? 'échec' : 'alerte répétée';
