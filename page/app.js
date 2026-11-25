@@ -259,6 +259,10 @@ function teamWhere(i) {
   const repo = String(i.repo || '').replace(/\.git$/, '').split(/[/:]/).filter(Boolean).slice(-2).join('/');
   return [repo, i.branch, i.commit ? String(i.commit).slice(0, 8) : ''].filter(Boolean).join(' · ');
 }
+// Conversation jointe à un transfert reçu : 'none' (pas jointe), 'pending' (annoncée, pas encore arrivée), 'ready'.
+function teamHistory(i) {
+  return i && i.historyBytes > 0 ? 'ready' : i && i.history && i.state === 'new' ? 'pending' : 'none';
+}
 // « claude-opus-5-5 » → « Opus 5.5 », « claude-fable-5-2[1m] » → « Fable 5.2 1M » ; un id inconnu s'affiche tel quel.
 const modelName = m => { if (!m) return ''; const x = /^claude-([a-z]+)-(\d{1,2})-(\d{1,2})(?!\d)/.exec(m); return x ? x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + '.' + x[3] + (m.includes('[1m]') ? ' 1M' : '') : m.replace(/^claude-/, ''); };
 // Réglages d'affichage du poste (data.ui : préfixe de chemin à ne pas répéter, adresses des PR et des tickets).
@@ -4980,6 +4984,18 @@ function renderOrders(it) {
     const f = el('div', 'orderform confirm');
     f.append(el('div', null, T('🗑️ Abandonner HD-' + hd + ' : le sujet n’a plus d’intérêt. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close « Abandonné ».',
       '🗑️ Drop HD-' + hd + ': the subject is no longer worth pursuing. The requester is told with your note, the questions still open are closed and the request is closed as "Dropped".')));
+    // Motifs tout faits (modules.launcher.abandonReasons) : un clic remplit le mot, qui reste modifiable avant l'envoi.
+    const reasons = (runData && Array.isArray(runData.abandonReasons)) ? runData.abandonReasons : [];
+    if (reasons.length) {
+      const chips = el('div', 'actions');
+      chips.append(el('span', 'meta', T('Motif :', 'Reason:')));
+      for (const r of reasons) {
+        const c = el('button', 'quick' + (orderUi.text === r ? ' primary' : ''), r.length > 60 ? r.slice(0, 57) + '…' : r); c.title = r; c.disabled = orderUi.busy;
+        c.onclick = () => { orderUi.text = r; renderOrders(it); };
+        chips.append(c);
+      }
+      f.append(chips);
+    }
     const ta = el('textarea'); ta.value = orderUi.text; ta.maxLength = 2000; ta.rows = 3;
     ta.placeholder = T('Mot pour le demandeur (obligatoire) — ex. « Le réglage a été corrigé à la main entre-temps, il n’y a plus rien à faire. »', 'Note to the requester (required) — e.g. "The setting was fixed by hand in the meantime, nothing is left to do."');
     const ok = el('button', 'primary', T('Abandonner et prévenir le demandeur', 'Drop and tell the requester')); ok.disabled = orderUi.busy || !orderUi.text.trim();
@@ -5809,13 +5825,19 @@ async function transfer(it) {
   const members = data.team.members;
   const choice = await formDialog('teamdlg', (d, end) => {
     d.append(el('div', 'askq', T('Transférer « ' + label(it) + ' » à un collègue', 'Hand "' + label(it) + '" over to a colleague')));
-    d.append(el('div', 'askbody', T('La session écrit une note de passation (skill /handoff) pour quelqu’un qui n’a ni cette conversation ni ce poste. Le serveur l’envoie ensuite au poste du collègue, avec le dépôt, la branche et le commit. La conversation elle-même ne part pas, et cette session reste ouverte.',
-      'The session writes a handoff note (/handoff skill) for someone who has neither this conversation nor this machine. The server then sends it to the colleague’s machine, with the repository, branch and commit. The conversation itself is not sent, and this session stays open.')));
+    d.append(el('div', 'askbody', T('La session écrit une note de passation (skill /handoff) pour quelqu’un qui n’a pas ce poste. Le serveur l’envoie ensuite au poste du collègue, avec le dépôt, la branche et le commit. Cette session reste ouverte.',
+      'The session writes a handoff note (/handoff skill) for someone who does not have this machine. The server then sends it to the colleague’s machine, with the repository, branch and commit. This session stays open.')));
     const sel = el('select'); for (const m of members) { const o = el('option', null, m.name + '  ·  ' + m.machine); o.value = m.name; sel.append(o); }
     const msg = el('textarea'); msg.rows = 3; msg.maxLength = 2000; msg.placeholder = T('Un mot pour ton collègue (facultatif)', 'A word for your colleague (optional)');
+    const hist = el('label', 'teamhist'), hx = el('input'); hx.type = 'checkbox';
+    try { hx.checked = localStorage.getItem('sd.teamHistory') !== '0'; } catch { hx.checked = true; }
+    hist.append(hx, T(' Joindre la conversation complète', ' Attach the full conversation'));
+    hist.title = T('Le collègue pourra la relire, ou la reprendre en entier au lieu de repartir de la note. Elle contient TOUT ce que la session a lu et écrit : sorties de commandes, contenus de fichiers, chemins. Décoché : seule la note part.',
+      'The colleague can read it, or resume it whole instead of starting from the note. It holds EVERYTHING the session read and wrote: command output, file contents, paths. Unticked: only the note is sent.');
     const no = el('button', '', T('Annuler', 'Cancel')), yes = el('button', 'primary', T('Transférer', 'Hand over'));
-    no.onclick = () => end(null); yes.onclick = () => end({ to: sel.value, message: msg.value });
-    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(sel, msg, btns);
+    no.onclick = () => end(null);
+    yes.onclick = () => { try { localStorage.setItem('sd.teamHistory', hx.checked ? '1' : '0'); } catch { /* choix non retenu */ } end({ to: sel.value, message: msg.value, history: hx.checked }); };
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(sel, msg, hist, btns);
     setTimeout(() => sel.focus(), 0);
   });
   if (!choice) return;
@@ -5836,7 +5858,7 @@ function teamBlock(it) {
   if (t.in) line('in', T('📨 Sujet transféré par ' + t.in.from + ' le ' + when(t.in.receivedAt), '📨 Subject handed over by ' + t.in.from + ' on ' + when(t.in.receivedAt)) + (teamWhere(t.in) ? ' — ' + teamWhere(t.in) : ''));
   const o = t.out;
   if (o && TEAM_STAGE[o.stage]) line('run', T('📨 Transfert à ' + o.to + ' en cours : ', '📨 Transfer to ' + o.to + ' running: ') + T(TEAM_STAGE[o.stage][0], TEAM_STAGE[o.stage][1]));
-  else if (o && o.stage === 'sent') line('done', T('📨 Transféré à ' + o.to + ' le ' + when(o.stageAt) + ' — dans sa boîte de réception', '📨 Handed over to ' + o.to + ' on ' + when(o.stageAt) + ' — in their inbox'));
+  else if (o && o.stage === 'sent') line(o.note ? 'bad' : 'done', T('📨 Transféré à ' + o.to + ' le ' + when(o.stageAt) + ' — ', '📨 Handed over to ' + o.to + ' on ' + when(o.stageAt) + ' — ') + (o.note || (o.history ? T('note et conversation dans sa boîte de réception', 'note and conversation in their inbox') : T('dans sa boîte de réception', 'in their inbox'))));
   else if (o && o.stage === 'failed') line('bad', T('✕ Transfert à ' + o.to + ' raté : ', '✕ Transfer to ' + o.to + ' failed: ') + (o.note || '?'));
   return box.childNodes.length ? box : null;
 }
@@ -5861,23 +5883,27 @@ async function openTransfer(id) {
     d.append(el('div', 'askbody', facts));
     if (it.ahead || it.dirty) d.append(el('div', 'teamwarn', T('⚠ À l’envoi, ' + it.ahead + ' commit(s) n’étaient pas poussés et ' + it.dirty + ' fichier(s) pas commités sur son poste : ce travail n’est pas dans le dépôt.', '⚠ When sent, ' + it.ahead + ' commit(s) were not pushed and ' + it.dirty + ' file(s) not committed on their machine: that work is not in the repository.')));
     if (it.message) d.append(el('div', 'teammsg', '« ' + it.message + ' »'));
+    const hs = teamHistory(it);
+    if (hs !== 'none') d.append(el('div', 'askbody', hs === 'ready' ? T('Conversation complète jointe (' + (it.historyBytes / 1048576).toFixed(1) + ' Mo) : à l’acceptation, elle est rangée dans tes sessions fermées, où tu peux la relire.', 'Full conversation attached (' + (it.historyBytes / 1048576).toFixed(1) + ' MB): on accepting, it is filed in your closed sessions, where you can read it.') : T('Conversation complète annoncée, pas encore arrivée — rouvre ce transfert dans un instant.', 'Full conversation announced, not here yet — open this transfer again in a moment.')));
     d.append(el('pre', 'teamnote', it.note));
     const sel = el('select'); for (const f of folders) { const o = el('option', null, short(f.path) || f.path); o.value = f.path; sel.append(o); }
     sel.title = T('Dossier où ouvrir la session : ton checkout de ce dépôt', 'Folder to open the session in: your checkout of this repository');
-    const close = el('button', '', T('Fermer', 'Close')), no = el('button', '', T('Écarter', 'Dismiss')), yes = el('button', 'primary', T('Accepter : ouvrir une session', 'Accept: open a session'));
-    close.onclick = () => end(null); no.onclick = () => end({ dismiss: true }); yes.onclick = () => end({ cwd: sel.value });
-    no.disabled = !canWrite; yes.disabled = !local || !folders.length;
+    const close = el('button', '', T('Fermer', 'Close')), no = el('button', '', T('Écarter', 'Dismiss')), yes = el('button', 'primary', T('Accepter : reprendre sur la note', 'Accept: resume from the note'));
+    const whole = el('button', '', T('Accepter : reprendre la conversation', 'Accept: resume the conversation'));
+    whole.title = T('La session s’ouvre avec TOUTE la conversation de ' + it.from + ' (claude --resume … --fork-session), au lieu de repartir de sa note. Contexte plus lourd ; si Claude Code refuse la conversation d’un autre compte, accepte sur la note.', 'The session opens with ' + it.from + '’s WHOLE conversation (claude --resume … --fork-session), instead of starting from their note. Heavier context; if Claude Code refuses another account’s conversation, accept from the note.');
+    close.onclick = () => end(null); no.onclick = () => end({ dismiss: true }); yes.onclick = () => end({ cwd: sel.value }); whole.onclick = () => end({ cwd: sel.value, full: true });
+    no.disabled = !canWrite; yes.disabled = whole.disabled = !local || !folders.length;
     if (!local) yes.title = T('Accepter ouvre une session : sur le poste seulement', 'Accepting opens a session: on the machine only');
     else if (!folders.length) yes.title = T('Aucun dossier proposé (newSession.folders)', 'No folder offered (newSession.folders)');
-    const btns = el('div', 'askbtns'); btns.append(close, no, yes);
+    const btns = el('div', 'askbtns'); btns.append(close, no); if (hs === 'ready') btns.append(whole); btns.append(yes);
     if (it.state === 'new') d.append(sel, btns); else { const b = el('div', 'askbtns'); b.append(close); d.append(b); }
   });
   if (!r) return;
   try {
     if (r.dismiss) { await postJson('/api/team/dismiss', { id }); say(T('transfert écarté', 'transfer dismissed')); }
     else {
-      const a = await postJson('/api/team/accept', { id, cwd: r.cwd });
-      say(a.error ? T('transfert non accepté : ', 'transfer not accepted: ') + a.error : T('session ouverte sur la note de ' + it.from, 'session opened on ' + it.from + '’s note'));
+      const a = await postJson('/api/team/accept', { id, cwd: r.cwd, full: !!r.full });
+      say(a.error ? T('transfert non accepté : ', 'transfer not accepted: ') + a.error : r.full ? T('session ouverte sur la conversation de ' + it.from, 'session opened on ' + it.from + '’s conversation') : T('session ouverte sur la note de ' + it.from, 'session opened on ' + it.from + '’s note'));
     }
   } catch { say(T('échec de la demande', 'request failed')); }
   tick();
@@ -6316,7 +6342,7 @@ function actionsFor(it, ctx) {
     add('handoff', T('⇢ Passer la main à une session neuve', '⇢ Hand over to a fresh session'), T('La session écrit une note de passation (skill /handoff), une session neuve s’ouvre dans le même dossier et reprend à partir de cette note, puis celle-ci se ferme (reprenable depuis « Fermées »)', 'The session writes a handoff note (/handoff skill), a fresh session opens in the same folder and picks up from that note, then this one closes (reopenable from "Closed")'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
     add('handoffAuto', c.handoffAuto ? T('⟳ Passation auto : oui', '⟳ Auto handoff: on') : T('⟳ Passation auto : non', '⟳ Auto handoff: off'), T('Oui : au-delà du seuil rouge du contexte, la passation se fait seule dès que la session est au repos depuis 30 s, sans question en attente ; la case suit la session neuve', 'On: past the red context threshold, the handoff runs by itself once the session has been idle for 30 s with no pending question; the setting follows the fresh session'), { on: !!c.handoffAuto });
-    if (c.team) add('transfer', T('📨 Transférer à un collègue', '📨 Hand over to a colleague'), T('La session écrit une note de passation (skill /handoff), envoyée au poste d’un collègue de l’équipe avec le dépôt, la branche et le commit ; il la lit puis ouvre une session dessus. La conversation ne part pas, cette session reste ouverte', 'The session writes a handoff note (/handoff skill), sent to a team colleague’s machine with the repository, branch and commit; they read it, then open a session on it. The conversation is not sent, this session stays open'),
+    if (c.team) add('transfer', T('📨 Transférer à un collègue', '📨 Hand over to a colleague'), T('La session écrit une note de passation (skill /handoff), envoyée au poste d’un collègue de l’équipe avec le dépôt, la branche et le commit — et la conversation complète si tu la joins ; il la lit puis ouvre une session dessus. Cette session reste ouverte', 'The session writes a handoff note (/handoff skill), sent to a team colleague’s machine with the repository, branch and commit — and the full conversation if you attach it; they read it, then open a session on it. This session stays open'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
     // Onglet introuvable : la relance devient le geste principal (si elle est possible), sinon on retente l'onglet.
     main = c.noTab && idle ? 'relaunch' : !c.remote ? 'focus' : null;

@@ -5,6 +5,11 @@
       "root": "%LOCALAPPDATA%\\my-orchestrator",
       "cli": "C:\\path\\to\\orchestrator.py",
       "cardsApi": "C:\\path\\to\\cards.py",
+      "abandonReasons": [
+        "Corrigé à la main entre-temps : il n’y a plus rien à faire.",
+        "Doublon d’une autre demande déjà suivie.",
+        "Le besoin n’est plus d’actualité."
+      ],
       "python": "python"
     },
     "teams": {

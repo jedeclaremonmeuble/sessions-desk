@@ -5,10 +5,11 @@ import { describe, expect, test } from 'vitest';
 
 const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
 const grab = (re: RegExp, name: string): string => { const m = js.match(re); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
-const src = grab(/\nfunction teamOf\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamOf') + grab(/\nfunction teamPending\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamPending') + grab(/\nfunction teamWhere\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamWhere')
+const src = grab(/\nfunction teamHistory\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamHistory') + grab(/\nfunction teamOf\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamOf') + grab(/\nfunction teamPending\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamPending') + grab(/\nfunction teamWhere\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamWhere')
   + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + grab(/\nfunction actionsFor\([^)]*\) \{[\s\S]*?\n\}\n/, 'actionsFor');
 type Row = Record<string, unknown>;
-const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { teamOf, teamPending, teamWhere, actionsFor };')() as {
+const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { teamOf, teamPending, teamWhere, teamHistory, actionsFor };')() as {
+  teamHistory: (i: unknown) => string;
   teamOf: (sid: unknown, team: unknown) => { out: Row | null; in: Row | null };
   teamPending: (team: unknown) => Row[]; teamWhere: (i: unknown) => string;
   actionsFor: (it: object, ctx?: object) => { id: string; disabled: boolean; why: string | null }[];
@@ -50,5 +51,16 @@ describe('action « Transférer à un collègue »', () => {
     expect(page.actionsFor(open('idle'), { team: true, canWrite: false }).find((a) => a.id === 'transfer')).toMatchObject({ disabled: true, why: 'lecture seule à distance' });
     for (const it of [{ kind: 'closed', sessionId: A }, { kind: 'peer', sessionId: A }, { kind: 'open', status: 'idle', headless: true, sessionId: A }])
       expect(page.actionsFor(it, { team: true }).some((a) => a.id === 'transfer')).toBe(false);
+  });
+});
+
+describe('conversation jointe à un transfert reçu', () => {
+  test('pas jointe, annoncée mais pas encore arrivée, prête', () => {
+    expect(page.teamHistory({ history: false, historyBytes: 0, state: 'new' })).toBe('none');
+    expect(page.teamHistory({ history: true, historyBytes: 0, state: 'new' })).toBe('pending');
+    expect(page.teamHistory({ history: true, historyBytes: 1200, state: 'new' })).toBe('ready');
+    // Traité : plus rien n'est attendu.
+    expect(page.teamHistory({ history: true, historyBytes: 0, state: 'accepted' })).toBe('none');
+    for (const i of [null, undefined, {}]) expect(page.teamHistory(i)).toBe('none');
   });
 });

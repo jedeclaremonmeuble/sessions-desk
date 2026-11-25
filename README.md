@@ -365,29 +365,36 @@ you send. `"receive": false` makes a machine send without accepting anything.
 **Sending** — "📨 Hand over to a colleague" in the actions of an idle session. The session writes a handoff note with
 the `handoff` skill (see [Context handoff](#context-handoff)), told that its reader has neither the conversation nor
 your machine; the server then sends the note to the colleague's machine with the session title, its tags, a word from
-you, and the repository, branch and commit the work stands at. The session stays open and untouched. A branch that is
+you, and the repository, branch and commit the work stands at. With **Attach the full conversation** ticked (the
+choice is remembered), the session's transcript follows, compressed (64 MB at most; over that, or if it cannot be
+delivered, the note still arrives and the transfer says the conversation is missing). The session stays open and untouched. A branch that is
 not pushed or files that are not committed are refused, since the colleague would not get that work — you can
 insist, and the transfer then says so. If their machine is off, the transfer fails and says so: start it again later.
 
 **Receiving** — a banner at the top of the list. Opening it shows the note, where the work stands and the sender's
-word; **Accept** opens a fresh session on the note in the folder you pick among those of the new-session form (your
-checkout of that repository), **Dismiss** drops it. Nothing runs before you accept, and accepting is done on the
+word; **Accept: resume from the note** opens a fresh session on the note in the folder you pick among those of the
+new-session form (your checkout of that repository), **Dismiss** drops it. When the conversation was attached,
+accepting files it among your own conversations — it shows up in the closed sessions, where it can be read — and a
+second button, **Accept: resume the conversation**, opens the session on the whole conversation instead
+(`claude --resume … --fork-session`). That relies on Claude Code resuming a transcript written on another machine,
+under another account, which it does not document: if it refuses, accept from the note. Nothing runs before you accept, and accepting is done on the
 machine itself, never remotely.
 
-- The conversation is not sent: only what the session chose to write in its note. Read it before a first transfer
-  to someone, as you would any message — a note can quote what the session read.
+- Without the box ticked, only what the session chose to write in its note is sent. An attached conversation holds
+  everything the session read and wrote — command output, file contents, paths, whatever a tool returned: attach it
+  only when the colleague may see all of it. Subagent transcripts are not sent.
 - This is the only thing a colleague can do on your machine. They cannot list, read or drive your sessions: every
   other route still answers its owner only.
 - No new secret and no new port: the sender is identified by `tailscale serve`, as for a browser. A machine joined
   to the tailnet with a tag instead of a user has no login and cannot send.
-- A received transfer is kept under `~/.claude/state/team-inbox/` (30 days once handled), a sent note under
-  `~/.claude/state/team-out/`.
+- A received transfer is kept under `~/.claude/state/team-inbox/` (30 days once handled; its conversation leaves
+  that folder as soon as the transfer is accepted or dismissed), a sent note under `~/.claude/state/team-out/`.
 
 ### Optional modules
 
 | Module | What it turns on | Settings |
 |---|---|---|
-| `launcher` | A view of runs started by an external orchestrator (headless sessions), their files, alerts and orders | `root`: the orchestrator's data folder · `cli`: the command that receives orders · `ticketApi`: the command that reads a ticket · `cardsApi`: the command that lists and answers the question cards the orchestrator addresses to you (`pending`, `cards <ticket>`, `answer <ticket> <card> --answers-file <file>`, one JSON line each; it alone holds the ticket system's address and token) · `python` |
+| `launcher` | A view of runs started by an external orchestrator (headless sessions), their files, alerts and orders | `root`: the orchestrator's data folder · `cli`: the command that receives orders · `ticketApi`: the command that reads a ticket · `cardsApi`: the command that lists and answers the question cards the orchestrator addresses to you (`pending`, `cards <ticket>`, `answer <ticket> <card> --answers-file <file>`, one JSON line each; it alone holds the ticket system's address and token) · `python` · `abandonReasons`: up to 20 ready-made reasons offered when you drop a subject — a click fills the note to the requester, which you can still edit; applied without a restart |
 | `teams` | Sessions that wait for a Microsoft Teams reply or an Outlook email reply (opt-in `"mail": true`), with reminders; and a per-conversation view (💬) of all your active Teams chats — yours to answer, to look at, up to date — whether or not a session follows them, with full messages and an optional reply box that posts in your name on your click, and a way to hand a thread over to a session that then receives what follows (an open one, or a new one whose folder and model you choose; reply is opt-in `"reply": true`; the view itself is opt-in `"conversations": { "enabled": true }`) | `enabled`, plus the watcher's settings: `reminders`, `ownerName`, `mail`, `markRead`, `inbound` (`enabled`, `cwd`, `domains`), `export` (`command`, `ticketPattern`), `conversations` (`enabled`, `mute`, `reply`), `calendar` |
 | `tickets` | The "current subject" of a session, from ticket references in your prompts | `pattern`: a regular expression |
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
