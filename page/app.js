@@ -1405,6 +1405,45 @@ function gitBlock(it) {
   return box;
 }
 
+// ── Environnement de test de la branche (module « environments » : data.environments ; serveur : environments.ts) ──
+// Les environnements dont la branche est celle de la session : état git lu, pas un HEAD détaché, session de ce poste
+// (le relevé est celui de ce poste). PURE (testée).
+function envsOf(it, envs) {
+  const b = it && !it.machine && it.git && it.git.branch;
+  if (!b || b === '(detached)' || !envs || !Array.isArray(envs.list)) return [];
+  return envs.list.filter(e => e.branch === b);
+}
+// Échéance d'un environnement : ce qu'on en dit et sa couleur (dépassée : rouge ; moins de 24 h : orange). null sans
+// date. PURE (testée).
+function envExpiry(e, now) {
+  if (!e.expiresAt) return null;
+  const left = e.expiresAt - now;
+  if (left <= 0) return { level: 'ko', text: T('expiré depuis ' + ago(-left), 'expired ' + ago(-left) + ' ago') };
+  return { level: left < 24 * 3600e3 ? 'pending' : 'ok', text: T('expire dans ' + ago(left), 'expires in ' + ago(left)) };
+}
+function envBlock(it) {
+  const ev = data.environments, list = envsOf(it, ev); if (!list.length) return null;
+  const box = el('div', 'envbox');
+  for (const e of list) {
+    const line = el('div', 'gl');
+    const w = el('span', 'gw', '🧪 ' + e.name); w.title = T('Environnement de test de la branche ', 'Test environment of branch ') + e.branch; line.append(w);
+    if (e.slot) line.append(' · slot ' + e.slot);
+    const x = envExpiry(e, data.now);
+    if (x) { const t = el('span', 'tag ' + x.level, x.text); t.title = new Date(e.expiresAt).toLocaleString(LOCALE); line.append(t); }
+    if (ev.error) { const t = el('span', 'tag ko', T('relevé en échec', 'reading failed')); t.title = T('La commande du module « environments » a échoué : ce qui est affiché date du dernier relevé réussi', 'The command of the "environments" module failed: what is shown dates from the last successful reading'); line.append(t); }
+    for (const l of e.links) { const a = el('a', null, (l.label || l.url.replace(/^https?:\/\//i, '')) + ' ↗'); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; a.title = l.url; line.append(a); }
+    for (const i of e.info) line.append(' · ' + i.label + T(' : ', ': ') + i.value);
+    box.append(line);
+    const l2 = el('div', 'gl gl2'), parts = [];
+    if (e.owner) parts.push(T('monté par ', 'set up by ') + e.owner);
+    if (e.createdAt) parts.push(T('créé il y a ' + ago(data.now - e.createdAt), 'created ' + ago(data.now - e.createdAt) + ' ago'));
+    if (e.updatedAt) parts.push(T('déployé il y a ' + ago(data.now - e.updatedAt), 'deployed ' + ago(data.now - e.updatedAt) + ' ago'));
+    if (ev.at) parts.push(T('lu il y a ' + ago(data.now - ev.at), 'read ' + ago(data.now - ev.at) + ' ago'));
+    l2.textContent = parts.join(' · '); box.append(l2);
+  }
+  return box;
+}
+
 // ── Ménage : fermer d'un coup les sessions qui peuvent se fermer (le serveur revérifie la règle) ──
 // La fermeture tourne EN FOND sur le serveur (jusqu'à 15 s par session) : la demande répond tout de suite, l'état
 // publie l'avancement (`closing`) et la page annonce le résultat quand il arrive. Une seule fermeture groupée à la fois.
@@ -7032,6 +7071,7 @@ function renderDetail(force) {
   // « Pourquoi ce statut ? » : d'où vient l'état affiché (whyDraw), pour une session ouverte.
   if (isLive(it) && it.pid) { const wb = el('details', 'twaits indic why'); wb.id = 'whybox'; fiche.append(wb); whyDraw(it); }
   if (it.kind === 'open') fiche.append(gitBlock(it));
+  { const eb = it.kind === 'open' && data.environments ? envBlock(it) : null; if (eb) fiche.append(eb); }
   // Fichiers et livrables : leur section de la colonne, sinon un bloc dépliable de l'en-tête.
   if (it.sessionId) {
     const cf = $('ctxfiles'); let ob = cf && cf.firstElementChild;

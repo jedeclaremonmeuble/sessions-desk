@@ -18,22 +18,22 @@ describe('fichier de configuration', () => {
     const bad = join(dir, 'bad.json'); writeFileSync(bad, '{ pas du json');
     expect(loadModules(bad, env)).toEqual(NO_MODULES);
     for (const raw of [null, 3, [], {}, { modules: null }, { modules: [] }, { modules: {} }]) expect(parseModules(raw, env)).toEqual(NO_MODULES);
-    expect(modulesView(NO_MODULES)).toEqual({ launcher: false, teams: false, tickets: false, quota: false, automations: false, deployments: false, workflows: false, team: false });
+    expect(modulesView(NO_MODULES)).toEqual({ launcher: false, teams: false, tickets: false, quota: false, automations: false, deployments: false, workflows: false, team: false, environments: false });
   });
 
   test('un module complet s\'allume, avec ses chemins développés (BOM admis)', () => {
     const f = join(dir, 'ok.json');
     writeFileSync(f, '\ufeff' + JSON.stringify({ modules: { launcher: { root: '%LOCALAPPDATA%\\orchestrateur', cli: '~\\outils\\cli.py' }, teams: { enabled: true },
-      tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: '%localappdata%\\orchestrateur\\usage.json' }, deployments: { file: '~\\releve.json' }, workflows: { repos: ['moi/appli'] } } }));
+      tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: '%localappdata%\\orchestrateur\\usage.json' }, deployments: { file: '~\\releve.json' }, workflows: { repos: ['moi/appli'] }, environments: { command: ['node', 'C:\\outils\\env.mjs'] } } }));
     const m = loadModules(f, env);
     expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', ticketApi: '', cardsApi: '', abandonReasons: [] }, teams: true,
-      tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur\\usage.json' }, automations: [], deployments: { file: 'C:\\Users\\moi\\releve.json' }, workflows: { repos: ['moi/appli'] }, team: null });
-    expect(modulesView(m)).toEqual({ launcher: true, teams: true, tickets: true, quota: true, automations: false, deployments: true, workflows: true, team: false });
+      tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur\\usage.json' }, automations: [], deployments: { file: 'C:\\Users\\moi\\releve.json' }, workflows: { repos: ['moi/appli'] }, team: null, environments: { command: ['node', 'C:\\outils\\env.mjs'], everyMinutes: 5 } });
+    expect(modulesView(m)).toEqual({ launcher: true, teams: true, tickets: true, quota: true, automations: false, deployments: true, workflows: true, team: false, environments: true });
   });
 
   test('un module mal décrit reste éteint, sans éteindre les autres', () => {
-    const m = parseModules({ modules: { launcher: { root: 'relatif\\dossier' }, teams: { enabled: 'oui' }, tickets: { pattern: '(' }, quota: { file: 'C:\\q.json' }, deployments: { file: 'relatif.json' }, workflows: { repos: ['pas un dépôt', '-x/y'] } } }, env);
-    expect(m).toEqual({ launcher: null, teams: false, tickets: null, quota: { file: 'C:\\q.json' }, automations: [], deployments: null, workflows: null, team: null });
+    const m = parseModules({ modules: { launcher: { root: 'relatif\\dossier' }, teams: { enabled: 'oui' }, tickets: { pattern: '(' }, quota: { file: 'C:\\q.json' }, deployments: { file: 'relatif.json' }, workflows: { repos: ['pas un dépôt', '-x/y'] }, environments: { command: 'node env.mjs' } } }, env);
+    expect(m).toEqual({ launcher: null, teams: false, tickets: null, quota: { file: 'C:\\q.json' }, automations: [], deployments: null, workflows: null, team: null, environments: null });
     // Lanceur sans commande : la vue marche, les ordres disent pourquoi ils ne partent pas.
     expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', ticketApi: '', cardsApi: '', abandonReasons: [] });
   });

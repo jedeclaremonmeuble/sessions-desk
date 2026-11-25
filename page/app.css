@@ -185,7 +185,7 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
    repliés tant que « détails » n'est pas ouvert (cc.headmore). */
 #head .hrow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin-top:4px; } #head .hrow .dtags { margin-top:0; }
 #head .hpr { font-size:calc(12px * var(--subk, 1)); } #head .hmore { font-size:calc(12px * var(--subk, 1)); color:var(--mute); text-decoration:none; } #head .hmore:hover { color:var(--ink); }
-#head:not(.more) .dmeta, #head:not(.more) .gitbox .gl2 { display:none; } #head .gitbox { margin-top:4px; }
+#head:not(.more) .dmeta, #head:not(.more) .gitbox .gl2, #head:not(.more) .envbox .gl2 { display:none; } #head .gitbox, #head .envbox { margin-top:4px; }
 /* Une seule ligne quand la zone est large. Plus étroite : le nom et les actions sur la première ligne, l'état sur
    toute la deuxième, plutôt que de tronquer le nom et de perdre les tokens ; le nom reste complet au survol. */
 #dstick .dtitle { flex:0 1 auto; min-width:0; margin:0; font-size:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -314,6 +314,10 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 .gitbox details { margin-top:4px; } .gitbox summary { cursor:pointer; }
 .gitbox .gfiles { font:12px ui-monospace, Consolas, monospace; margin:4px 0 0 14px; max-height:200px; overflow:auto; }
 .gitbox .gk { display:inline-block; width:72px; color:var(--mute); }
+/* Environnement de test de la branche (module « environments ») : mêmes lignes que l'état git, liens gardés en lecture seule. */
+.envbox { margin-top:6px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); }
+.envbox .gl { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 0; margin-top:2px; overflow-wrap:anywhere; }
+.envbox .gw { color:var(--ink); font-weight:600; } .envbox .tag, .envbox a { margin-left:6px; }
 /* Après un redémarrage de Windows : sessions à rouvrir. */
 .reboot { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--shell); border-radius:8px; padding:12px 16px; margin-top:18px; }
 .reboot .rt { font:inherit; font-weight:600; color:inherit; background:none; border:0; padding:0; margin-bottom:8px; cursor:pointer; text-align:left; display:block; width:100%; }
