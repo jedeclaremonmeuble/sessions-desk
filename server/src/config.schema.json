@@ -861,6 +861,23 @@
         }
       }
     },
+    "autoClose": {
+      "description": "Sessions that can be closed (idle, nothing to commit or push, pull request merged or branch merged) are closed by this machine after a delay; they stay reopenable.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "false turns it off without removing the key (default true).",
+          "type": "boolean"
+        },
+        "afterMinutes": {
+          "description": "How long the session must have been idle before it is closed (default 30).",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10080
+        }
+      }
+    },
     "peers": {
       "description": "Your other machines (names on the tailnet) whose sessions join this list.",
       "type": "array",

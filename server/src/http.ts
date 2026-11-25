@@ -215,6 +215,7 @@ export class Server {
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
     this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); this.search = new Search(d); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
+    this.watch.close = (pid) => this.actions.close(pid, false);
     this.handoffs = new Handoffs({
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
       launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model), close: (pid) => this.actions.close(pid, false),
@@ -556,7 +557,7 @@ export class Server {
   }
   /** Ce que le serveur ajoute à l'état calculé : son démarrage, la page servie, sa version, le relais, et les autres postes. */
   #stateJson(st: object, now: number): string {
-    return JSON.stringify({ ...st, closing: this.actions.closeJob, handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    return JSON.stringify({ ...st, closing: this.actions.closeJob, autoClose: this.watch.closeView, handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view() } : {}), ...(this.environments ? { environments: this.environments.view() } : {}) });
   }
 

@@ -13,6 +13,8 @@ import { addContent, ieq, leaf, netTrim, nowMs, psString } from './util.ts';
 import { roundHalfEven } from './usage.ts';
 import { probableCause } from './launch-watch.ts';
 import { autoLaunchDue, autoLaunchKey } from './auto-launch.ts';
+import { autoCloseKey, autoClosePlan, closedBecause, teamsHolding } from './auto-close.ts';
+import { Actions } from './actions.ts';
 import { T } from './i18n.ts';
 import { hostname } from 'node:os';
 import type { EventCommands } from './events.ts';
@@ -80,6 +82,36 @@ export class Watch {
     else this.#keep({ at: nowMs(), kind: 'auto', sessionId: due.session.sessionId, title: T(`${label} : proposition lancée automatiquement`, `${label}: suggestion launched automatically`), text: `💡 ${due.text}` });
   }
 
+  /** Fermeture d'une session (Actions.close, jamais forcée), posée par le serveur HTTP ; null : rien n'est fermé seul. */
+  close: ((pid: number) => Promise<Record<string, unknown>>) | null = null;
+  /** Pour la page : ce que la fermeture automatique fera de chaque session qui peut se fermer (heure, ou raison de
+   *  la laisser ouverte), par identifiant de session. Vide quand le réglage est éteint. */
+  closeView: Record<string, { at?: number; why?: string }> = {};
+  /** Fermetures refusées (autoCloseKey → heure et raison) : pas retentées avant le tour suivant. */
+  #closeRefused = new Map<string, { at: number; why: string }>();
+  #closing = false;
+
+  /** Sessions fermées sans clic (`autoClose`, auto-close.ts) : UNE à la fois, hors de la boucle (/exit attend la
+   *  sortie jusqu'à 10 s). Fermée ou refusée : notée dans la liste, sans toast. */
+  #autoClose(st: { now: number; sessions: Session[] }): void {
+    for (const [k, v] of this.#closeRefused) if (st.now - v.at > 24 * 3600e3) this.#closeRefused.delete(k);
+    const rule = this.d.cfg.autoClose, close = this.close;
+    if (!close || !rule?.enabled) { this.closeView = {}; return; }
+    const held = this.d.cfg.modules.teams ? teamsHolding(this.d.teamsWaits()) : new Set<string>();
+    const plan = autoClosePlan(st.sessions, rule, Actions.closable, held, new Map([...this.#closeRefused].map(([k, v]) => [k, v.why])), st.now);
+    this.closeView = Object.fromEntries(plan.map((p) => [p.session.sessionId, p.why !== null ? { why: p.why } : { at: p.at! }]));
+    const due = plan.find((p) => p.due);
+    if (!due || this.#closing) return;
+    this.#closing = true;
+    const s = due.session, key = autoCloseKey(s), label = psString(s.title ?? s.name);
+    void close(Number(s.pid)).then((r) => (r.error ? psString(r.error) : null), (e: Error) => e.message).then((err) => {
+      if (err) {
+        this.#closeRefused.set(key, { at: st.now, why: err });
+        this.#keep({ at: nowMs(), kind: 'auto', sessionId: s.sessionId, title: T(`${label} : pas fermée automatiquement`, `${label}: not closed automatically`), text: err });
+      } else this.#keep({ at: nowMs(), kind: 'auto', sessionId: s.sessionId, title: T(`${label} : fermée automatiquement`, `${label}: closed automatically`), text: closedBecause(s, rule) });
+    }).finally(() => { this.#closing = false; });
+  }
+
   /** Update-PrState : relance gh toutes les 5 min sur les PR connues. */
   #updatePrState(): void {
     if (this.#prRunning || nowMs() - this.#prAsked < 5 * 60000) return;
@@ -136,6 +168,7 @@ export class Watch {
     if (cfg.modules.teams) try { for (const a of teamsAlertsDue(this.d.teamsWaits(), this.#teamsAlerted, st)) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }
     try { await this.#seenFromForeground(st.sessions); } catch { /* idem */ }
     try { await this.#autoLaunch(st); } catch { /* idem */ }
+    try { this.#autoClose(st); } catch { /* idem */ }
     for (const s of st.sessions) {
       if (s.headless) continue;
       const label = psString(s.title ?? s.name);
