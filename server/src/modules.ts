@@ -82,6 +82,10 @@
 //   tourner ce serveur sur leur poste, sur le même tailnet : un sujet peut leur être transféré, et eux seuls peuvent en
 //   déposer un ici (team.ts).
 //
+// - environments : `{ "command": ["node", "C:\outils\environnements.mjs"], "everyMinutes": 5 }` — environnements de test
+//   montés par branche, lus sur la sortie d'une commande du poste (environments.ts) : la fiche d'une session montre celui
+//   de sa branche (emplacement, adresses, expiration).
+//
 // Fichier absent, illisible ou module mal décrit ⇒ module éteint : jamais une erreur au démarrage.
 import { readFileSync } from 'node:fs';
 import { parsePeers } from './peers.ts';
@@ -92,6 +96,7 @@ import { parseAutoLaunch, type AutoLaunch } from './auto-launch.ts';
 import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './handoff.ts';
 import { parseWorkflowRepos } from './workflows.ts';
 import { parseTeam, type TeamModule } from './team.ts';
+import { parseEnvironments, type EnvironmentsModule } from './environments.ts';
 
 export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string; abandonReasons: string[] }
 /** Motifs d'abandon : textes non vides, sans doublon, 500 caractères et 20 motifs au plus. */
@@ -155,12 +160,14 @@ export interface Modules {
   workflows: { repos: string[] } | null;
   /** Collègues à qui transférer un sujet, et qui peuvent en déposer un ici (team.ts). */
   team: TeamModule | null;
+  /** Environnements de test par branche, lus sur la sortie d'une commande du poste (environments.ts). */
+  environments: EnvironmentsModule | null;
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, workflows: null, team: null };
+export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, workflows: null, team: null, environments: null };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, workflows: !!m.workflows, team: !!m.team });
+  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -235,6 +242,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   const dep = absPath(obj(m.deployments)?.file, env); if (dep) out.deployments = { file: dep };
   const repos = parseWorkflowRepos(m.workflows); if (repos) out.workflows = { repos };
   out.team = parseTeam(m.team);
+  out.environments = parseEnvironments(m.environments);
   return out;
 }
 

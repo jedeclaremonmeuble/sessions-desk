@@ -9,6 +9,7 @@ import { langOf, T, withLang } from './i18n.ts';
 import { UsageProbe } from './usage-probe.ts';
 import { VitalsProbe } from './vitals.ts';
 import { WorkflowsProbe } from './workflows.ts';
+import { EnvironmentsProbe } from './environments.ts';
 import { activeAccountUuid } from './usage.ts';
 import { PEER_GET, PEER_HEADER, PEER_POST, Peers, peerRoute } from './peers.ts';
 import { relayHealth, tailscaleIdentity, tailscaleServePort, type RelayHealth } from './relay.ts';
@@ -178,6 +179,8 @@ export class Server {
   readonly vitals: VitalsProbe | null;
   /** Exécutions GitHub Actions des dépôts suivis (module « workflows ») : tâches de fond permises et module allumé. */
   readonly workflows: WorkflowsProbe | null;
+  /** Environnements de test par branche (module « environments ») : tâches de fond permises et module allumé. */
+  readonly environments: EnvironmentsProbe | null;
   /** Autres postes du propriétaire (peers.ts) : serveur principal seulement. */
   readonly peers: Peers;
   remoteOwner: string | null = null;
@@ -229,6 +232,7 @@ export class Server {
     this.usageProbe = this.cfg.modules.quota?.probe && this.cfg.primary && !this.cfg.noBackground ? new UsageProbe(this.cfg) : null;
     this.vitals = this.cfg.noBackground ? null : new VitalsProbe();
     this.workflows = this.cfg.noBackground || !this.cfg.modules.workflows ? null : new WorkflowsProbe(this.cfg.modules.workflows.repos);
+    this.environments = this.cfg.noBackground || !this.cfg.modules.environments ? null : new EnvironmentsProbe(this.cfg.modules.environments);
     this.uploadDir = join(this.cfg.claude, `uploads${this.cfg.suffix}`);
     this.peers = new Peers(this.cfg.primary ? this.cfg.peers : [], () => this.remoteOrigin);
   }
@@ -546,7 +550,7 @@ export class Server {
   /** Ce que le serveur ajoute à l'état calculé : son démarrage, la page servie, sa version, le relais, et les autres postes. */
   #stateJson(st: object, now: number): string {
     return JSON.stringify({ ...st, closing: this.actions.closeJob, handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
-      ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view() } : {}) });
+      ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view() } : {}), ...(this.environments ? { environments: this.environments.view() } : {}) });
   }
 
   /** Empreinte des fichiers de la page (date + taille) : la page ouverte la compare à la sienne et se recharge, après
@@ -685,6 +689,7 @@ export class Server {
             this.usageProbe?.maybeRun(now, this.usageProbe ? activeAccountUuid(this.cfg) : null);
             this.vitals?.maybeRun(now);
             this.workflows?.maybeRun(now);
+            this.environments?.maybeRun(now);
             // Identité absente (serveur lancé avant Tailscale) : relue toutes les 30 s ; sinon `tailscale serve` chaque minute.
             if (now - this.#relayCheckedAt >= (this.remoteOrigin === null ? 30_000 : 60_000)) { void this.checkRelay(); void this.#ensureRelay(); }
           }

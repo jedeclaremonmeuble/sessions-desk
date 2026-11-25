@@ -45,6 +45,13 @@
         "me/my-app"
       ]
     },
+    "environments": {
+      "command": [
+        "node",
+        "C:\\tools\\environments.mjs"
+      ],
+      "everyMinutes": 5
+    },
     "team": {
       "members": [
         {

@@ -293,7 +293,7 @@ absent, without turning off the rest; the page lists those settings above the se
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `newSession`,
 `autoLaunch`, `modules.tickets` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
-`modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `modules.workflows`, `tailscaleExe` or `peers` waits for the next start, and the
+`modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `modules.workflows`, `modules.environments`, `tailscaleExe` or `peers` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
 watcher read the file again at each pass.
@@ -302,7 +302,7 @@ The ⚙ button of the page opens the file in an editor, **from this machine only
 for the owner). The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `peers`, `newSession.folders`, `autoLaunch`, `modules.launcher`, `modules.automations`, `modules.quota.file`,
-`modules.deployments`, `modules.workflows`, `modules.team`,
+`modules.deployments`, `modules.workflows`, `modules.team`, `modules.environments`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -402,9 +402,30 @@ machine itself, never remotely.
 | `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, and a notification when it reaches production | `file`: the JSON reading a collector of yours keeps up to date (format below) |
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with |
+| `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
 
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
 own folder layout and is unlikely to fit yours unchanged.
+
+### Test environments per branch
+
+With `modules.environments`, the server runs your command (no shell, 60 s at most) every `everyMinutes` and reads
+the JSON it prints — an object, or the list alone:
+
+```json
+{ "environments": [
+  { "name": "br-my-branch", "branch": "feat/my-branch", "slot": "3", "owner": "alex",
+    "createdAt": "2026-11-20T13:27:41Z", "updatedAt": "2026-11-21T08:02:00Z", "expiresAt": "2026-11-25T13:52:12Z",
+    "links": [ { "label": "app", "url": "https://app-3.example.com" } ],
+    "info": [ { "label": "Database", "value": "clone of 20/11" } ] }
+] }
+```
+
+Only `name` is required. `branch` is what ties an environment to a session: it is shown in the sheet of the open
+sessions whose worktree is on that branch (🧪, under the git line), with its expiry in orange under 24 hours and in
+red once passed. Times are ISO dates or epoch seconds; `links` keeps http(s) addresses only; `info` is free pairs.
+A command that fails or prints something else leaves the last reading in place, flagged. The server knows nothing
+about where the environments live: the command is yours (a script around your cluster or cloud command line).
 
 Its screen (`🤖`, key `l`) opens on the requests, sorted by who has the ball: what waits for you, grouped by the
 action expected (a question to answer, a pull request to approve, a go-ahead, a request to close…), oldest wait
