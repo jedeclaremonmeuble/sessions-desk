@@ -52,6 +52,10 @@ describe('réglages d’enchaînement du lanceur', () => {
     expect(REMOTE_NEVER.has('/api/launcher/standing')).toBe(false);
     expect(REMOTE_OK.has('/api/launcher/standing')).toBe(false);
     expect(ACTIONS.has('/api/launcher/order')).toBe(true);
+    // Le motif tiré du diagnostic dépense du quota (un appel au modèle) : une action, permise au propriétaire à distance.
+    expect(ACTIONS.has('/api/launcher/abandon-reason')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/launcher/abandon-reason')).toBe(false);
+    expect(REMOTE_OK.has('/api/launcher/abandon-reason')).toBe(false);
     expect(REMOTE_NEVER.has('/api/launcher/order')).toBe(false);
   });
 });

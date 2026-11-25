@@ -5067,10 +5067,14 @@ function renderOrders(it) {
     f.append(el('div', null, T('🗑️ Abandonner HD-' + hd + ' : le sujet n’a plus d’intérêt. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close « Abandonné ».',
       '🗑️ Drop HD-' + hd + ': the subject is no longer worth pursuing. The requester is told with your note, the questions still open are closed and the request is closed as "Dropped".')));
     // Motifs tout faits (modules.launcher.abandonReasons) : un clic remplit le mot, qui reste modifiable avant l'envoi.
+    // En tête, le motif tiré du diagnostic par un petit modèle (abandonAiChip), demandé à l'ouverture du formulaire.
     const reasons = (runData && Array.isArray(runData.abandonReasons)) ? runData.abandonReasons : [];
-    if (reasons.length) {
+    startAbandonAi(it, hd);
+    const ai = abandonAiChip(it);
+    if (reasons.length || ai) {
       const chips = el('div', 'actions');
       chips.append(el('span', 'meta', T('Motif :', 'Reason:')));
+      chips.append(ai || el('span', null));
       for (const r of reasons) {
         const c = el('button', 'quick' + (orderUi.text === r ? ' primary' : ''), r.length > 60 ? r.slice(0, 57) + '…' : r); c.title = r; c.disabled = orderUi.busy;
         c.onclick = () => { orderUi.text = r; renderOrders(it); };
@@ -5168,6 +5172,38 @@ function adoptForm(it, hd, pr) {
   f.append(el('div', 'hint', T('Ordre « merge ' + hd + ' --adopt-head ' + (d.prHead ? String(d.prHead).slice(0, 10) + '…' : '<sha>') + ' »'
     + ' — seul ce commit est adopté : si la PR bouge encore, nouveau refus avec le nouveau diff. Rebase, contrôles rejoués (20 à 40 min), puis squash-merge en PRODUCTION.', 'Order "merge ' + hd + ' --adopt-head ' + (d.prHead ? String(d.prHead).slice(0, 10) + '…' : '<sha>') + '"' + ' — only this commit is adopted: if the PR moves again, a new refusal with the new diff. Rebase, checks replayed (20 to 40 min), then squash-merge to PRODUCTION.')));
   return f;
+}
+// Mot d'abandon tiré du diagnostic (server/src/abandon-suggest.ts) : demandé une fois par demande à l'ouverture du
+// formulaire, puis toutes les 3 s tant que le modèle tourne (2 min au plus). La puce se repeint seule, sans redessiner
+// le formulaire : le mot en cours de frappe garde le focus.
+let abandonAi = { hd: null, it: null, state: null, text: '', since: 0 };
+function startAbandonAi(it, hd) {
+  abandonAi.it = it;
+  if (abandonAi.hd === hd && !(abandonAi.state === 'failed' && Date.now() - abandonAi.since > 120000)) return;
+  abandonAi = { hd, it, state: 'pending', text: '', since: Date.now() };
+  pollAbandonAi(hd);
+}
+async function pollAbandonAi(hd) {
+  let j = null; try { j = await postJson('/api/launcher/abandon-reason', { hd }); } catch {}
+  if (abandonAi.hd !== hd) return;
+  const st = j && ['off', 'none', 'pending', 'ready', 'failed'].includes(j.state) ? j.state : 'failed';
+  abandonAi.state = st === 'pending' && Date.now() - abandonAi.since > 120000 ? 'failed' : st;
+  abandonAi.text = (j && typeof j.text === 'string' && j.text) || '';
+  const old = $('abandon-ai'), chip = abandonAiChip(abandonAi.it);
+  // Rien à proposer et aucun motif tout fait : la ligne « Motif : » part avec la puce.
+  if (old && !chip && old.parentElement && old.parentElement.children.length <= 2) old.parentElement.remove();
+  else if (old) old.replaceWith(chip || el('span', null));
+  if (abandonAi.state === 'pending') setTimeout(() => { if (abandonAi.hd === hd && orderUi.open === 'abandon') pollAbandonAi(hd); else if (abandonAi.hd === hd) abandonAi.hd = null; }, 3000);
+}
+/** Puce du motif calculé : « en cours », prête, ou rien (pas de compte rendu, modèle éteint ou en échec). */
+function abandonAiChip(it) {
+  const s = abandonAi.state, t = abandonAi.text;
+  if (s === 'pending') { const c = el('button', 'quick', T('✨ motif tiré du diagnostic…', '✨ reason from the diagnosis…')); c.id = 'abandon-ai'; c.disabled = true; return c; }
+  if (s !== 'ready' || !t) return null;
+  const c = el('button', 'quick' + (orderUi.text === t ? ' primary' : ''), '✨ ' + (t.length > 60 ? t.slice(0, 57) + '…' : t)); c.id = 'abandon-ai';
+  c.title = T('Proposé par un petit modèle à partir du dernier compte rendu de la demande — relis-le avant d’envoyer :\n', 'Suggested by a small model from the request’s last report — read it before sending:\n') + t;
+  c.disabled = orderUi.busy; c.onclick = () => { orderUi.text = t; renderOrders(it); };
+  return c;
 }
 async function sendOrder(it, o) {
   if (!canWrite || orderUi.busy) return;
