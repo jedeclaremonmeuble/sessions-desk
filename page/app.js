@@ -562,7 +562,7 @@ function renderQuota() {
       mc.title = T('Quota hebdomadaire propre au modèle ' + m.name, 'Weekly quota of the ' + m.name + ' model');
       mc.append(mt, el('span', 'qx'), quotaBar(m)); d.append(mc);
     }
-    d.onclick = () => { if (!v.active) sessionStorage.setItem('cc.qmore', '1');   /* un autre compte : sa carte repliée s'ouvre */ findMode = newMode = bcMode = boardMode = chatsMode = mosaicMode = deployMode = wtMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
+    d.onclick = () => { if (!v.active) sessionStorage.setItem('cc.qmore', '1');   /* un autre compte : sa carte repliée s'ouvre */ findMode = newMode = bcMode = boardMode = chatsMode = mosaicMode = deployMode = wtMode = reviewMode = false; reviewMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
     box.append(d);
   }
   if (wait) {                                                                   // juste après un /login : dire qu'on mesure, ne rien emprunter à l'ancien compte
@@ -1345,6 +1345,13 @@ const closable = it => {
 };
 const plural = (n, one, many) => n + ' ' + (n > 1 ? many : one);
 const gitOpen = new Set();          // sessions dont la liste des fichiers est dépliée (survit aux rafraîchissements)
+// Lien « relire le diff » d'une session ouverte dont l'état git est lu (vue ?view=review) ; null sinon.
+function rvLink(it) {
+  const g = it.git; if (it.kind !== 'open' || !g || !g.top) return null;
+  const rv = el('a', null, T('relire le diff', 'review the diff')); rv.href = routeUrl({ view: 'review', dir: g.top });
+  rv.title = T('Ce que la branche a changé, fichier par fichier  ( v )', 'What the branch changed, file by file  ( v )');
+  rv.onclick = e => { e.preventDefault(); openReview(g.top, { sel: it.key }); }; return rv;
+}
 function gitBlock(it) {
   const box = el('div', 'gitbox'), g = it.git;
   const line = el('div', 'gl');
@@ -1354,6 +1361,7 @@ function gitBlock(it) {
   if (!g.worktree) {
     line.append(el('span', 'gw', T('pas de worktree', 'no worktree')), T(' · aucun worktree existant dans ses dernières commandes (jamais créé, ou déjà purgé) : elle travaille dans la copie principale, partagée — ses changements n\'y sont pas isolables', ' · no existing worktree in its recent commands (never created, or already removed): it works in the main, shared checkout — its changes cannot be isolated there'));
     if (closable(it)) { const t = el('span', 'tag merged', T('✓ peut se fermer', '✓ can be closed')); t.title = T('Inactive et PR mergée', 'Idle and PR merged'); line.append(t); }
+    const rv = rvLink(it); if (rv) line.append(' · ', rv);
     box.append(line); return box;
   }
   const w = el('span', 'gw', 'worktree ' + g.top.split('\\').pop()); w.title = g.top + T('\nDéduit des dernières commandes de la session', '\nInferred from the session\'s recent commands'); line.append(w);
@@ -1368,6 +1376,7 @@ function gitBlock(it) {
   const l2 = el('div', 'gl gl2');
   if (g.last) l2.append(T('dernier commit ' + g.last.h + ' « ' + g.last.s + ' » · il y a ' + ago(data.now - g.last.at) + ' · ', 'last commit ' + g.last.h + ' "' + g.last.s + '" · ' + ago(data.now - g.last.at) + ' ago · '));
   l2.append(T('lu il y a ' + ago(data.now - g.at) + ' · ', 'read ' + ago(data.now - g.at) + ' ago · '), refresh);
+  const rv = rvLink(it); if (rv) l2.append(' · ', rv);
   box.append(l2);
   if (g.nFiles) {
     const d = el('details'); d.open = gitOpen.has(it.key); d.ontoggle = () => d.open ? gitOpen.add(it.key) : gitOpen.delete(it.key);
@@ -1594,7 +1603,7 @@ function stageOf(it) {
   return 'cadrer';
 }
 let boardMode = false, mosaicMode = false;   // mosaicMode : vue « Mosaïque », plus bas
-function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
+function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeBoard() { boardMode = false; setPane(false); renderDetail(true); }
 function boardCards() {
   const week = data.now - 7 * 86400000;
@@ -1695,7 +1704,7 @@ function runSeenChanged() { if (!data) return; if (mosaicMode) renderMosaic(); e
 addEventListener('storage', e => { if (e.key === RUN_SEEN_KEY) runSeenChanged(); });
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
-function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
+function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
 function closeMosaic() { mosaicMode = false; setPane(false); renderDetail(true); }
 // Quitter le détail d'une session : retour à la mosaïque si c'est une tuile qui l'avait ouvert, sinon à la vue d'ensemble.
 function leaveDetail() { if (mosaicBack) openMosaic(); else select(null); }
@@ -2211,7 +2220,7 @@ function chatsBadge() {
   const n = c.reply + c.unseen; $('chatsn').textContent = badgeText(n);
   if (chatsMode && chatsData && chatsData.at !== c.at) loadChats();   // le veilleur vient de refaire sa liste
 }
-function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
+function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
   clearInterval(chatsTimer); chatsTimer = setInterval(loadChats, 30000); renderList(); renderDetail(true); loadChats(); }
 function closeChats() { chatsMode = false; setPane(false); clearInterval(chatsTimer); renderDetail(true); }
 async function loadChats(force) {
@@ -2438,7 +2447,7 @@ const STAGE_FR = { 'pr-awaiting-approval':T('PR en attente de validation', 'PR a
   'diagnosing':T('diagnostic en cours', 'diagnosis in progress'), 'diagnosis-failed':T('diagnostic en échec', 'diagnosis failed'), 'dev-queued':T('dev en file', 'dev queued'), 'dev-running':T('dev en cours', 'dev in progress'),
   'deploy-failed':T('déploiement en échec', 'deployment failed'), 'deploy-unknown':T('pas vue en production', 'not seen in production'), 'rollback-requested':T('retour arrière demandé', 'rollback requested'), 'reverting':T('retour arrière en cours', 'rollback in progress') };
 const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge' };
-function openLauncher() { if (launcherOff()) return; deployMode = false; wtMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
+function openLauncher() { if (launcherOff()) return; deployMode = false; wtMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
   clearInterval(launchTimer); launchTimer = setInterval(loadLauncher, 10000); renderList(); renderDetail(true); loadLauncher(); }
 function closeLauncher() { launchMode = false; deployMode = false; setPane(false); clearInterval(launchTimer); renderDetail(true); }
 async function loadLauncher() {
@@ -2998,7 +3007,7 @@ async function loadDeploys() {
   deployAsked = true;
   try { const r = await fetch('/api/deployments', { cache:'no-store' }); deployData = r.ok ? await r.json() : null; if (deployMode) renderDeploys(); else if (data) { renderList(); renderDetail(); } } catch {}
 }
-function openDeploys() { if (deploysOff()) return; wtMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); deployMode = true; setPane(true);
+function openDeploys() { if (deploysOff()) return; wtMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); deployMode = true; setPane(true);
   renderList(); renderDetail(true); loadDeploys(); }
 function closeDeploys() { deployMode = false; setPane(false); renderDetail(true); }
 // deployOf est PURE (testée par server/test/deployments-page.test.ts) : où en est la PR MERGÉE d'une session —
@@ -3114,9 +3123,9 @@ async function loadWorktrees() {
   try { const r = await fetch('/api/worktrees', { cache:'no-store' }); if (!r.ok) return; const raw = await r.text(), same = raw.replace(/"now":\d+,?/, ''); if (same === wtRaw) return; wtRaw = same; wtData = JSON.parse(raw); } catch { return; }
   if (wtMode) renderWorktrees();
 }
-function openWorktrees() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); wtMode = true; setPane(true);
+function openWorktrees() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); wtMode = true; setPane(true);
   renderList(); renderDetail(true); loadWorktrees(); clearInterval(wtTimer); wtTimer = setInterval(loadWorktrees, 5000); }
-function closeWorktrees() { wtMode = false; clearInterval(wtTimer); setPane(false); renderDetail(true); }
+function closeWorktrees() { wtMode = false; reviewMode = false; clearInterval(wtTimer); setPane(false); renderDetail(true); }
 async function removeWorktree(w) {
   if (!canWrite || REMOTE) { say(T('suppression : sur le poste seulement', 'removal: on the machine only')); return; }
   const ok = await ask(T('Supprimer le worktree « ' + (w.branch || w.path) + ' » ?\n\n' + w.path + '\n\nLe dossier est retiré par git worktree remove, sans --force ; la branche reste. Le serveur revérifie avant : rien de non commité, aucune session ni aucun programme dedans, livré, aucune jonction.',
@@ -3190,6 +3199,7 @@ function renderWorktrees() {
       const acts = el('div', 'wtacts');
       for (const s of w.sessions || []) { const a = el('a', null, '→ ' + (s.title || s.sessionId.slice(0, 8))); a.href = routeUrl({ sel: s.sessionId }); a.onclick = e => { e.preventDefault(); select(s.sessionId, true); }; acts.append(a); }
       if (!w.main && w.prunable === null && canWrite) { const b = el('button', null, T('+ Session ici', '+ Session here')); b.type = 'button'; b.title = T('Nouvelle session dans ce worktree', 'New session in this worktree'); b.onclick = () => openNew(null, null, w.path); acts.append(b); }
+      if (w.prunable === null) { const b = el('button', null, T('Relire le diff', 'Review the diff')); b.type = 'button'; b.title = T('Ce que cette branche a changé, fichier par fichier', 'What this branch changed, file by file'); b.onclick = () => openReview(w.path, { view: 'worktrees' }); acts.append(b); }
       const cp = el('button', null, T('Copier le chemin', 'Copy path')); cp.type = 'button';
       cp.onclick = () => navigator.clipboard.writeText(w.path).then(() => say(T('chemin copié', 'path copied')), () => say(T('copie refusée par le navigateur', 'copy refused by the browser')));
       acts.append(cp);
@@ -3205,6 +3215,149 @@ function renderWorktrees() {
     main.append(box);
   }
   main.scrollTop = keepScroll;
+}
+
+// ── Relecture du diff (?view=review&dir=…, touche v) : ce qu'une branche a changé, pour le relire sans quitter la page.
+// Ouverte depuis une session (bloc git du détail) ou depuis une ligne de l'écran Worktrees, même sans session dedans.
+// Deux périmètres : « Branche » (commité depuis la branche principale — ce que porte la pull request) et « Non
+// commité ». Le serveur donne d'abord la liste des fichiers (/api/review), puis le diff d'un fichier quand on l'ouvre
+// (/api/review/file) : lecture seule, rien n'est modifié dans le dépôt (server/src/review.ts). Pas de relecture
+// automatique : on garde sa place dans le diff ; « Actualiser » relit.
+let reviewMode = false, rvDir = null, rvFrom = null, rvScope = 'branch', rvList = null, rvFile = null, rvDiff = null, rvSeq = 0, rvAll = false;
+const RV_MAX_ROWS = 3000;
+// rvParse est PURE (testée par server/test/review-page.test.ts) : le diff unifié d'un fichier → ses lignes, chacune
+// avec son type ('h' en-tête de bloc, 'c' contexte, 'a' ajout, 'd' retrait, 'm' remarque de git) et ses numéros dans
+// l'ancien et le nouveau fichier. L'en-tête du fichier (diff --git, index, ---, +++) est laissé de côté.
+function rvParse(text) {
+  const rows = []; let o = 0, n = 0, inHunk = false;
+  for (const l of String(text || '').replace(/\r\n/g, '\n').split('\n')) {
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
+    if (h) { o = Number(h[1]); n = Number(h[2]); inHunk = true; rows.push({ t: 'h', o: null, n: null, s: l }); continue; }
+    if (!inHunk) continue;
+    if (l[0] === '+') rows.push({ t: 'a', o: null, n: n++, s: l.slice(1) });
+    else if (l[0] === '-') rows.push({ t: 'd', o: o++, n: null, s: l.slice(1) });
+    else if (l[0] === ' ') rows.push({ t: 'c', o: o++, n: n++, s: l.slice(1) });
+    else if (l[0] === '\\') rows.push({ t: 'm', o: null, n: null, s: l.slice(2) });
+  }
+  return rows;
+}
+// rvPick est PURE (testée aussi) : le fichier à ouvrir d'une liste — celui déjà ouvert s'il y est encore, sinon le
+// premier qui se lit (ni secrets ni binaire), sinon le premier ; null pour une liste vide.
+function rvPick(files, current) {
+  const fs = files || [];
+  const f = fs.find(x => x.path === current) || fs.find(x => !x.secret && !x.binary) || fs[0];
+  return f ? f.path : null;
+}
+const RV_STATUS = () => ({ A: T('ajouté', 'added'), M: T('modifié', 'modified'), D: T('supprimé', 'deleted'), R: T('renommé', 'renamed'), C: T('copié', 'copied'), T: T('type changé', 'type changed'), U: T('conflit', 'conflict'), '?': T('nouveau, non suivi', 'new, untracked') });
+const rvSameDir = (a, b) => String(a || '').replace(/\//g, '\\').toLowerCase() === String(b || '').replace(/\//g, '\\').toLowerCase();
+// Session de ce dossier : celle d'où l'on vient si elle y travaille, sinon la première session ouverte du dossier.
+const rvSession = () => { const ok = it => it && it.kind === 'open' && it.git && rvSameDir(it.git.top, rvDir); const src = rvFrom && rvFrom.sel && byKey(rvFrom.sel); return ok(src) ? src : allItems().find(ok) || null; };
+function openReview(dir, from) {
+  if (!dir) { select(null); return; }
+  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; clearInterval(wtTimer);
+  if (!reviewMode || !rvSameDir(dir, rvDir)) { rvList = null; rvFile = null; rvDiff = null; rvAll = false; rvFrom = from || null; }
+  selected = null; sessionStorage.removeItem('cc.sel'); reviewMode = true; rvDir = dir; setPane(true);
+  renderList(); renderDetail(true); if (!rvList) loadReview();
+}
+function closeReview() {
+  const from = rvFrom; reviewMode = false; rvFrom = null; rvSeq++; setPane(false);
+  if (from && from.sel && byKey(from.sel)) select(from.sel, true); else if (from && from.view === 'worktrees') openWorktrees(); else renderDetail(true);
+}
+async function loadReview() {
+  const seq = ++rvSeq, dir = rvDir, scope = rvScope;
+  let L;
+  try { L = await (await fetch('/api/review?dir=' + encodeURIComponent(dir) + '&scope=' + scope, { cache:'no-store' })).json(); }
+  catch { L = { error: T('serveur injoignable', 'server unreachable') }; }
+  if (seq !== rvSeq || !reviewMode) return;
+  rvList = { files: [], hidden: 0, add: 0, del: 0, ...L };
+  rvFile = rvPick(rvList.files, rvFile); rvDiff = null; rvAll = false; renderDetail(true);
+  if (rvFile) loadReviewFile(rvFile);
+}
+async function loadReviewFile(path) {
+  const seq = ++rvSeq; rvFile = path; rvDiff = null; rvAll = false; renderDetail(true);
+  let D;
+  try { D = await (await fetch('/api/review/file?dir=' + encodeURIComponent(rvDir) + '&scope=' + rvScope + '&file=' + encodeURIComponent(path), { cache:'no-store' })).json(); }
+  catch { D = { error: T('serveur injoignable', 'server unreachable') }; }
+  if (seq !== rvSeq || !reviewMode) return;
+  rvDiff = { path, rows: D.error ? [] : rvParse(D.text), error: D.error || null }; renderDetail(true);
+  const box = $('rvdiff'); if (box) box.scrollTop = 0;
+}
+function rvSetScope(s) { if (s === rvScope) return; rvScope = s; rvList = null; rvFile = null; rvDiff = null; renderDetail(true); loadReview(); }
+function rvMoveFile(dir) {
+  const fs = (rvList && rvList.files) || []; if (!fs.length) return;
+  const i = fs.findIndex(f => f.path === rvFile), j = Math.max(0, Math.min(fs.length - 1, (i < 0 ? 0 : i + dir)));
+  if (fs[j].path !== rvFile) loadReviewFile(fs[j].path);
+}
+// Bloc suivant / précédent : celui dont l'en-tête est sous (ou au-dessus de) le haut de la zone visible ; au bout du
+// fichier, on passe au fichier suivant (ou précédent).
+function rvMoveHunk(dir) {
+  const box = $('rvdiff'); if (!box || !rvDiff) return;
+  const heads = [...box.querySelectorAll('.rvl.h')], top = box.getBoundingClientRect().top;
+  const next = dir > 0 ? heads.find(h => h.getBoundingClientRect().top > top + 8) : heads.filter(h => h.getBoundingClientRect().top < top - 8).pop();
+  if (next && (dir < 0 || box.scrollTop + box.clientHeight < box.scrollHeight - 2)) box.scrollTop += next.getBoundingClientRect().top - top; else rvMoveFile(dir);
+}
+// Touches de la vue : j / k bloc suivant / précédent, J / K fichier suivant / précédent, u branche ⇄ non commité.
+function rvKey(e) {
+  if (e.key === 'j' || e.key === 'k') { e.preventDefault(); rvMoveHunk(e.key === 'j' ? 1 : -1); return true; }
+  if (e.key === 'J' || e.key === 'K') { e.preventDefault(); rvMoveFile(e.key === 'J' ? 1 : -1); return true; }
+  if (e.key === 'u') { e.preventDefault(); rvSetScope(rvScope === 'branch' ? 'uncommitted' : 'branch'); return true; }
+  return false;
+}
+function renderReview() {
+  const main = $('main'), L = rvList, it = rvSession(), labels = RV_STATUS(); detailKey = '__review__';
+  const keepFiles = $('rvfiles') ? $('rvfiles').scrollTop : 0, keepDiff = $('rvdiff') ? $('rvdiff').scrollTop : 0;
+  main.replaceChildren();
+  const head = el('div', 'rvhead');
+  head.append(el('div', 'dtitle', T('Relecture — ', 'Review — ') + ((L && L.branch) || (it && it.git.branch) || short(rvDir) || rvDir)));
+  const close = el('button', null, T('✕ Fermer', '✕ Close')); close.type = 'button'; close.onclick = closeReview; head.append(close);
+  main.append(head);
+  const meta = el('div', 'meta rvmeta'); meta.title = rvDir;
+  meta.append(short(rvDir) || rvDir);
+  if (it) { const a = el('a', null, '→ ' + label(it)); a.href = routeUrl({ sel: it.key }); a.onclick = e => { e.preventDefault(); select(it.key, true); }; meta.append(' · ', a); const pr = prLink(it); if (pr) meta.append(' · ', pr); }
+  main.append(meta);
+  const tabs = el('div', 'rvtabs');
+  for (const [k, txt, tip] of [['branch', T('Branche', 'Branch'), T('Ce que la branche a commité depuis la branche principale : ce que porte sa pull request', 'What the branch committed since the main branch: what its pull request carries')],
+    ['uncommitted', T('Non commité', 'Uncommitted'), T('Ce qui n’est pas encore commité, fichiers nouveaux compris  ( u )', 'What is not committed yet, new files included  ( u )')]]) {
+    const b = el('button', rvScope === k ? 'on' : null, txt); b.type = 'button'; b.title = tip; b.onclick = () => rvSetScope(k); tabs.append(b);
+  }
+  const re = el('button', null, T('Actualiser', 'Refresh')); re.type = 'button'; re.onclick = () => { rvList = null; renderDetail(true); loadReview(); }; tabs.append(re);
+  main.append(tabs);
+  if (!L) { main.append(el('div', 'meta', T('lecture du diff…', 'reading the diff…'))); return; }
+  if (L.error) { main.append(el('div', 'empty', '⛔ ' + L.error)); return; }
+  const sum = el('div', 'meta');
+  sum.append(plural(L.files.length + (L.hidden || 0), T('fichier', 'file'), T('fichiers', 'files')) + ' · ', el('span', 'rvadd', '+' + L.add), ' ', el('span', 'rvdel', '−' + L.del));
+  if (rvScope === 'branch' && L.base) sum.append(T(' · depuis ', ' · since ') + L.base.replace('origin/', '') + ' (' + String(L.from || '').slice(0, 7) + ') → ' + (L.head || ''));
+  if (L.hidden) sum.append(T(' · ' + L.hidden + ' fichiers non listés (500 au plus)', ' · ' + L.hidden + ' files not listed (500 max)'));
+  main.append(sum);
+  if (!L.files.length) { main.append(el('div', 'empty', rvScope === 'branch' ? T('rien de commité sur cette branche depuis la branche principale', 'nothing committed on this branch since the main branch') : T('rien à commiter', 'nothing to commit'))); return; }
+  const body = el('div', 'rvbody'), files = el('div', 'rvfiles'); files.id = 'rvfiles';
+  for (const f of L.files) {
+    const r = el('button', 'rvf' + (f.path === rvFile ? ' on' : '')); r.type = 'button'; r.title = (f.old ? f.old + ' → ' : '') + f.path + ' — ' + (labels[f.status] || f.status);
+    const i = f.path.lastIndexOf('/'), name = el('span', 'rvn'); if (i >= 0) name.append(el('span', 'rvp', f.path.slice(0, i + 1))); name.append(f.path.slice(i + 1));
+    const st = el('span', 'rvs s' + (f.status === '?' ? 'N' : f.status), f.status), nb = el('span', 'rvc');
+    if (f.secret) nb.append('🔒'); else if (f.binary) nb.append(T('binaire', 'binary')); else if (f.add !== null) nb.append(el('span', 'rvadd', '+' + f.add), ' ', el('span', 'rvdel', '−' + f.del));
+    r.append(st, name, nb); r.onclick = () => loadReviewFile(f.path); files.append(r);
+  }
+  const diff = el('div', 'rvdiff'); diff.id = 'rvdiff';
+  const cur = L.files.find(f => f.path === rvFile);
+  if (cur) { const h = el('div', 'rvfh'); h.append((cur.old ? cur.old + ' → ' : '') + cur.path, el('span', 'tag', labels[cur.status] || cur.status)); diff.append(h); }
+  if (!rvDiff) diff.append(el('div', 'meta', T('lecture…', 'reading…')));
+  else if (rvDiff.error) diff.append(el('div', 'empty', '⛔ ' + rvDiff.error));
+  else if (!rvDiff.rows.length) diff.append(el('div', 'empty', T('aucune ligne changée (droits du fichier ou renommage seul)', 'no changed line (file mode or rename only)')));
+  else {
+    const rows = rvAll ? rvDiff.rows : rvDiff.rows.slice(0, RV_MAX_ROWS), code = el('div', 'rvcode');
+    for (const x of rows) {
+      const d = el('div', 'rvl ' + x.t);
+      if (x.t === 'h' || x.t === 'm') d.append(el('span', 'rvt', x.t === 'm' ? '\\ ' + x.s : x.s));
+      else d.append(el('span', 'rvno', x.o === null ? '' : x.o), el('span', 'rvno', x.n === null ? '' : x.n), el('span', 'rvsg', x.t === 'a' ? '+' : x.t === 'd' ? '-' : ' '), el('span', 'rvt', x.s));
+      code.append(d);
+    }
+    diff.append(code);
+    if (rows.length < rvDiff.rows.length) { const b = el('button', null, T('Afficher les ' + (rvDiff.rows.length - rows.length) + ' lignes suivantes', 'Show the next ' + (rvDiff.rows.length - rows.length) + ' lines')); b.type = 'button'; b.onclick = () => { rvAll = true; renderDetail(true); }; diff.append(b); }
+  }
+  body.append(files, diff); main.append(body);
+  main.append(el('div', 'meta rvkeys', T('j / k bloc suivant / précédent · J / K fichier · u branche ⇄ non commité · Échap ferme', 'j / k next / previous change · J / K file · u branch ⇄ uncommitted · Esc closes')));
+  $('rvfiles').scrollTop = keepFiles; $('rvdiff').scrollTop = keepDiff;
 }
 
 // ── Passes des AUTOMATES du poste (module « automations ») : scripts planifiés déclarés dans la configuration du
@@ -5072,11 +5225,13 @@ function routeUrl(r) {
   const p = new URLSearchParams();
   if (r.view) p.set('view', r.view);
   if (r.view === 'find' && r.q) p.set('q', r.q);
+  if (r.view === 'review' && r.dir) p.set('dir', r.dir);
   if (!r.view && r.sel) p.set('sel', r.sel);
   const s = p.toString(); return s ? '?' + s : '';
 }
 function routeParse(search) {
   const p = new URLSearchParams(search), v = p.get('view');
+  if (v === 'review' && p.get('dir')) return { view: v, dir: p.get('dir') };
   if (v && ['board', 'launcher', 'deploys', 'worktrees', 'chats', 'new', 'bc', 'find', 'mosaic'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
   return p.get('sel') ? { sel: p.get('sel') } : {};
 }
@@ -5094,6 +5249,7 @@ function navStep(st, stack, url, replace) {
 let navStack = (() => { try { return JSON.parse(sessionStorage.getItem('sd.nav') || '[]'); } catch { return []; } })();
 let navApplying = false, navReplace = false, navBacking = false, pendingRoute = null;
 function routeNow() {
+  if (reviewMode) return { view: 'review', dir: rvDir || '' };
   const v = mosaicMode ? 'mosaic' : launchMode ? 'launcher' : deployMode ? 'deploys' : wtMode ? 'worktrees' : chatsMode ? 'chats' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
   return v ? { view: v, q: v === 'find' ? findQ : '' } : { sel: selected || '' };
 }
@@ -5110,7 +5266,7 @@ function applyRoute(r) {
   navApplying = true;
   try {
     if (r.view === 'launcher') openLauncher(); else if (r.view === 'deploys') openDeploys(); else if (r.view === 'worktrees') openWorktrees(); else if (r.view === 'chats') openChats(); else if (r.view === 'board') openBoard();
-    else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic();
+    else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic(); else if (r.view === 'review') openReview(r.dir);
     else if (r.view === 'find') { $('q').value = r.q; renderList(); if (r.q) runFind(r.q); }
     else select(r.sel || null);
   } finally { navApplying = false; }
@@ -5128,7 +5284,7 @@ addEventListener('popstate', e => {
 function select(key, scroll) {
   clearTimeout(recentTimer);
   if (key) recentTimer = setTimeout(() => { if (selected === key) { touchRecent(key); renderList(); } }, 1500);
-  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false;
+  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false;
   setPane(!!key);
   key ? sessionStorage.setItem('cc.sel', key) : sessionStorage.removeItem('cc.sel');
   renderList(); renderDetail(true);
@@ -5802,7 +5958,7 @@ function scheduleFind() {
 }
 async function runFind(q) {
   const seq = ++findSeq;
-  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; findRes = null; findQ = q; renderDetail(true); }
+  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; findRes = null; findQ = q; renderDetail(true); }
   try {
     const r = await (await fetch('/api/find?q=' + encodeURIComponent(q), { cache:'no-store' })).json();
     if (seq !== findSeq) return;                   // une frappe plus récente a relancé la recherche
@@ -5862,7 +6018,7 @@ function renderFind() {
 // newPrefill : formulaire prérempli par une autre vue ({ title, prompt, tags, note? }) — « Reprendre en session » d'une livraison
 // refusée, « ＋ » d'une entrée d'un message de passe (`note` : le bandeau qui dit d'où vient le message). Rien n'est lancé : on relit, on modifie, on choisit le dossier, puis « Lancer ».
 let newMode = false, launching = false, newFork = null, newPrefill = null, newCwd = null;   // newCwd : dossier imposé (« + Session ici » d'un worktree)
-function openNew(fork = null, prefill = null, cwd = null) { newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
+function openNew(fork = null, prefill = null, cwd = null) { newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
 // ── Brouillons : le formulaire enregistré sans être lancé (serveur : drafts.ts, gardé sur le poste) ──
 // Rouvert, il préremplit tout ; « Lancer » refait les contrôles du lancement et supprime le brouillon s'il réussit.
@@ -5911,7 +6067,7 @@ async function deleteDraft() {
 let bcMode = false, bcSending = false;
 const bcPick = new Set();
 const bcEligible = () => allItems().filter(it => it.kind === 'open' && !it.headless && (it.status === 'idle' || it.status === 'shell'));
-function openBc() { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; setPane(true); renderList(); renderDetail(true); }
+function openBc() { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeBc() { bcMode = false; setPane(false); renderDetail(true); }
 function renderBc() {
   detailKey = '__bc__'; const main = $('main'); main.replaceChildren();
@@ -6229,10 +6385,11 @@ function renderDetail(force) {
   $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('wtbtn').classList.toggle('on', wtMode); $('chatsbtn').classList.toggle('on', chatsMode);
   $('morebtn').classList.toggle('on', bcMode || boardMode || deployMode || wtMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
-  const mt = mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : wtMode ? T('Worktrees', 'Worktrees') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
+  const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : wtMode ? T('Worktrees', 'Worktrees') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
   if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }   // redessinée à chaque relevé lu (30 s)
+  if (reviewMode) { if (detailKey !== '__review__' || force) renderReview(); return; }   // redessinée à chaque lecture (liste, fichier) ; pas de minuteur
   if (wtMode) { if (detailKey !== '__worktrees__' || force) renderWorktrees(); return; }   // redessinée à chaque relevé qui change (5 s)
   if (chatsMode) { if (detailKey !== '__chats__' || force) renderChats(); return; }   // rafraîchie par son minuteur (30 s) et à chaque nouvelle liste
   if (mosaicMode) { renderMosaic(force); return; }
@@ -7582,10 +7739,11 @@ document.addEventListener('keydown', e => {
   if (!inSearch && typingField(document.activeElement)) { if (e.key === 'Escape') document.activeElement.blur(); return; }   // toute autre saisie : aucun raccourci
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (!inSearch && dialogPadKey(e)) return;   // menu ouvert dans le terminal : flèches, Entrée, Espace, ⌫ pour lui
-  if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (dialogEsc()) e.preventDefault(); else if (selected) leaveDetail(); else if (mosaicMode) closeMosaic(); else setPane(false); return; }
+  if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (dialogEsc()) e.preventDefault(); else if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else setPane(false); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); return; }
   if (e.key === 'Enter') { let it = selected && flat.includes(selected) && byKey(selected); if (!it && inSearch && flat.length) { select(flat[0], true); it = byKey(flat[0]); } if (it) primary(it); return; }
   if (inSearch) return;
+  if (reviewMode && rvKey(e)) return;
   if (e.key === '/') { e.preventDefault(); $('q').focus(); $('q').select(); }
   else if (e.key === 'n') { const todo = allItems().filter(it => TODO.includes(it.state)).sort((a, b) => TODO.indexOf(a.state) - TODO.indexOf(b.state) || a.since - b.since);
     if (!todo.length) { say(T('rien à traiter', 'nothing to handle')); return; } const i = todo.findIndex(it => it.key === selected); const it = todo[(i + 1) % todo.length]; select(it.key, true); openTab(it); }
@@ -7604,6 +7762,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'l') { launchMode ? closeLauncher() : openLauncher(); }
   else if (e.key === 'y') { deployMode ? closeDeploys() : openDeploys(); }
   else if (e.key === 'w') { wtMode ? closeWorktrees() : openWorktrees(); }
+  else if (e.key === 'v') { const it = selected && byKey(selected); if (reviewMode) closeReview(); else if (it && it.kind === 'open' && it.git && it.git.top) openReview(it.git.top, { sel: it.key }); else say(T('relecture : ouvre d’abord une session dont l’état git est lu', 'review: first open a session whose git state is read')); }
   else if (e.key === 'm') { chatsMode ? closeChats() : openChats(); }
 });
 // ── Copie à la sélection (comme le terminal de Claude Code) ──
@@ -7627,7 +7786,7 @@ document.addEventListener('mouseup', e => {
 $('q').addEventListener('input', () => { renderList(); scheduleFind(); });
 qAttach();
 $('bell').onclick = () => { localStorage.setItem('cc.notifSeen', String(Date.now())); select(null); setPane(true); $('main').scrollTop = 0; };
-$('mback').onclick = () => { if (selected) leaveDetail(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (wtMode) closeWorktrees(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
+$('mback').onclick = () => { if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (wtMode) closeWorktrees(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
 $('mfind').onclick = () => setPane(true);
 $('newbtn').onclick = () => newMode ? closeNew() : openNew();
 $('cfgbtn').hidden = REMOTE; $('cfgbtn').onclick = () => { void openCfg(); };

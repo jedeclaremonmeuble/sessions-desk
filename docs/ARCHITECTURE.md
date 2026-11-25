@@ -35,7 +35,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Actions | `actions.ts`, `commands.ts`, `prompt.ts`, `queued.ts`, `parked.ts`, `drafts.ts` | Send, keys, interrupt (Esc, only while the screen shows the turn), focus, close, relaunch, new session; the `/` menu and its guard; what sits in a session's prompt |
 | Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note (the `handoff` skill, found in the session's command list from `commands.ts`; refused when it is not installed), a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
 | Reading | `transcript.ts`, `indicators.ts`, `mcp.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts`, `explain.ts` | Conversation view, a session's indicators (time worked, subagents, files written and pull requests created, MCP servers), full-text index, image preview, files a message names (open or download, from the session's folder, scratchpads and the page's attachments, plus the absolute paths the session itself wrote or named), attachments, "nothing new" turns, the "waits for the user?" judge, where a session's status comes from ("Why this status?") |
-| Git | `gitpr.ts`, `worktrees.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests; every worktree of the machine's repositories (found from the folders of `newSession.folders` and of sessions), read in a detached pass started by the main loop after `watch.tick`, classified by `worktreeState` (pure), removed by `/api/worktree-remove` after the server checks everything again (`REMOTE_NEVER`). A session's worktree comes from its transcript (`workCites` in `state.ts`): its current folder, files it writes, a `cd` or a `git -C` that changes the repository; a worktree it only names, reads or removes does not count |
+| Git | `gitpr.ts`, `worktrees.ts`, `review.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests; every worktree of the machine's repositories (found from the folders of `newSession.folders` and of sessions), read in a detached pass started by the main loop after `watch.tick`, classified by `worktreeState` (pure), removed by `/api/worktree-remove` after the server checks everything again (`REMOTE_NEVER`). A session's worktree comes from its transcript (`workCites` in `state.ts`): its current folder, files it writes, a `cd` or a `git -C` that changes the repository; a worktree it only names, reads or removes does not count |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
 | Machine vitals | `vitals.ts` | Free commit memory, disk, RAM, CPU and the heaviest processes, shown under the quota (`ui.vitals` thresholds); light reading every 15 s, system reading (Windows) by a detached PowerShell every 60 s, never awaited by the state loop |
@@ -196,7 +196,7 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
 ## The HTTP server (`http.ts`)
 
 - **Two paths.** The *front* answers at once from snapshots: the page files, `/api/ping`, `/api/state` and
-  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/explain`, `/api/transcript`, `/api/indicators`, `/api/image`, `/api/upload`,
+  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/explain`, `/api/review`, `/api/review/file`, `/api/transcript`, `/api/indicators`, `/api/image`, `/api/upload`,
   `/api/hook`. **Everything else goes through a queue handled one request at a time**, between two state computations,
   never during one. A slow handler there delays every action: keep it short or detach it.
 - **Route sets at the top of the file** decide access. When you add a route, decide for each set:
@@ -402,6 +402,15 @@ menu is open in the detail, and right after a key is sent, at short intervals un
 (`settleScreen`). Keys clicked while a send is in flight are queued and sent as one call if they only move the cursor
 (`navKey`); Enter and Esc are never queued, so that they cannot answer a dialog nobody has seen yet. The pause between
 two keystrokes lives in the driver (`Gap` in `ConScreen.cs`), taken before a write, not after the last one.
+
+The diff review (`?view=review&dir=…`, `renderReview`) is the only view with a target in its address: the root of a
+worktree or of a session's repository. `review.ts` answers two front routes, outside the action queue: the list of
+changed files for a scope (`branch`: `git diff <merge-base> HEAD` against `origin/master`, else `origin/main`;
+`uncommitted`: `git diff HEAD` plus untracked files), kept 3 s, then the unified diff of one file, which must be in
+that list. Git runs with `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`: nothing is locked and a
+repository's configuration cannot make the server start a program. The folder is accepted only if the worktree scan
+knows it (`Worktrees.known`) or if it is the top folder of a session's git state (`gitState`). The page parses the
+diff itself (`rvParse`, pure) and does not poll: the reader keeps their place, "Refresh" reads again.
 
 ## History you will meet in the code
 

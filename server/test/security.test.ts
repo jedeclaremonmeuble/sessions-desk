@@ -60,6 +60,16 @@ describe('explication du statut (explain.ts)', () => {
   });
 });
 
+describe('relecture du diff (review.ts)', () => {
+  test('lecture seule : lisible à distance comme les fichiers d’une session, jamais une action', () => {
+    for (const r of ['/api/review', '/api/review/file']) {
+      expect(REMOTE_OK.has(r)).toBe(true);
+      expect(ACTIONS.has(r)).toBe(false);
+      expect(REMOTE_NEVER.has(r)).toBe(false);
+    }
+  });
+});
+
 describe('corps de requête', () => {
   const req = (chunks: Buffer[]): IncomingMessage => Readable.from(chunks) as unknown as IncomingMessage;
   test('lu en entier jusqu\'à la limite', async () => {

@@ -3,7 +3,8 @@
 - **Sans ticket.** Origine : la page montre l'écran et la conversation d'une session, et l'état git de son worktree,
   mais pas ce qu'elle a changé dans le code. Pour relire, il faut ouvrir un éditeur ou la pull request, puis retaper
   ses remarques dans la session.
-- Date : 25/11/2026. **Rien n'est codé.**
+- Date : 25/11/2026. **Le lot 1 est fait** (`server/src/review.ts`, `page/app.js` section « Relecture du diff »,
+  `server/test/review.test.ts`, `server/test/review-page.test.ts`). Les lots 2 et 3 ne sont pas codés.
 - Inspiration : les panneaux de relecture de diff des multiplexeurs de terminaux pour agents (diff à côté de l'agent,
   commentaires par ligne envoyés d'un coup).
 - Voisins : `docs/ARCHITECTURE.md` (sections « Where a session's status comes from », « The HTTP server », « The
@@ -136,4 +137,5 @@ Toutes au propriétaire du dépôt ; aucune ne bloque le lot 1.
    fichier du lot 2 : la session saurait ce qui a été approuvé tel quel.
 2. **Faut-il relire à distance le worktree d'une autre machine ?** Demanderait de relayer les deux routes de lecture
    aux pairs ; à décider après usage du lot 1.
-3. **Un raccourci clavier pour la vue ?** `v` est libre ; à confirmer au lot 1.
+3. ~~Un raccourci clavier pour la vue ?~~ Fait au lot 1 : `v` depuis une session ; dans la vue, `j` / `k` (bloc),
+   `J` / `K` (fichier), `u` (périmètre).
