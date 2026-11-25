@@ -2,6 +2,7 @@
 // vérifications, signalement d'une connexion perdue, relecture à chaud — puis une vraie commande, lancée sans shell.
 import { describe, expect, test } from 'vitest';
 import { ConnectionsProbe, MAX_CONNECTIONS, parseConnections, readCheck, type CheckResult, type CheckRunner, type ConnectionDef } from '../src/connections.ts';
+import { Actions } from '../src/actions.ts';
 import { PROTECTED } from '../src/config-edit.ts';
 import { applySettings, RESTART_KEYS } from '../src/config.ts';
 
@@ -119,6 +120,26 @@ describe('sonde', () => {
     p.maybeRun([], NOW + 2 * MIN);
     expect(p.view([]).list).toEqual([]);
     expect(p.view([changed]).list[0]!.state).toBeNull();
+  });
+});
+
+describe('terminal sur la commande de connexion', () => {
+  const make = (home: string) => {
+    const calls: Array<[string, unknown]> = [];
+    const d = { cfg: { home, claudeArgs: '' }, sf: (n: string) => n, driver: { call: async (op: string, args: unknown) => { calls.push([op, args]); return 0; } } };
+    const a = new Actions(d as never); a.posix = false;
+    return { a, calls };
+  };
+  test('un onglet dans le dossier personnel, la commande passée encodée (rien à échapper)', async () => {
+    const { a, calls } = make('C:\\Users\\alex');
+    expect(await a.openCommand('nuage login --tenant "exemple"')).toBeNull();
+    const b64 = Buffer.from('nuage login --tenant "exemple"', 'utf16le').toString('base64');
+    expect(calls).toEqual([['wt', { args: `-w 0 nt -d "C:\\Users\\alex" pwsh -NoExit -EncodedCommand ${b64}` }]]);
+  });
+  test('dossier personnel qui couperait la ligne de commande : refusé, rien ne part', async () => {
+    const { a, calls } = make('C:\\Users\\a;b');
+    expect(await a.openCommand('nuage login')).toContain(';');
+    expect(calls).toEqual([]);
   });
 });
 

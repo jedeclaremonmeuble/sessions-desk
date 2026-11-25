@@ -433,7 +433,7 @@
               },
               "login": {
                 "type": "string",
-                "description": "The command that signs in again. Never run by the server: a click on the cell copies it.",
+                "description": "The command that signs in again, as typed in a terminal. A click on the cell opens a terminal tab on it, on this machine only (elsewhere, the click copies it).",
                 "maxLength": 200
               },
               "everyMinutes": {

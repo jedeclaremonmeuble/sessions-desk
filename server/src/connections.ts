@@ -11,7 +11,8 @@
 // - programme introuvable ou que le système refuse de lancer : dit comme tel (ce n'est pas une connexion perdue).
 //   Sous Windows, un outil qui est un script (`.cmd`, `.ps1`) se déclare avec son interpréteur : ["cmd", "/c", "nuage", …] ;
 // - délai dépassé : l'état précédent reste, marqué `error`.
-// `login` n'est jamais lancée par le serveur : c'est le texte que la page propose de copier.
+// `login` n'est jamais lancée d'office : un clic sur la case ouvre un onglet de terminal dessus, sur ce poste
+// seulement (`/api/connections/login`, Actions.openCommand) ; ailleurs, la page la copie.
 //
 // Une vérification par `everyMinutes` (10 par défaut) tant que l'outil est connecté, une par minute sinon : la case
 // repasse au vert peu après la reconnexion. Les vérifications dues passent l'une après l'autre, dans une passe

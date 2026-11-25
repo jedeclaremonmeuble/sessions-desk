@@ -636,6 +636,15 @@ export class Actions {
     await this.wt(`-w 0 nt -d "${startDir}" pwsh -NoExit -EncodedCommand ${b64}`);
   }
 
+  /** Onglet de terminal sur une commande du poste, dans le dossier personnel : la commande `login` d'un outil
+   *  (connections.ts), écrite par le propriétaire dans sa configuration. Rend l'erreur, null si l'onglet est parti. */
+  async openCommand(script: string): Promise<string | null> {
+    const home = this.d.cfg.home;
+    if (!this.posix && (home.includes(';') || home.includes('"'))) return semicolonRefused();
+    await this.#openTab(home, script);
+    return null;
+  }
+
   /** Session NEUVE dans le dossier d'une session ouverte, pour une passation de contexte (handoff.ts) : même lancement
    *  que « Nouvelle session », identifiant choisi d'avance (la passation la retrouve ainsi), premier message lu d'un
    *  fichier. Le dossier n'a pas à figurer parmi ceux proposés : la session qui passe la main y tourne. `name` : son

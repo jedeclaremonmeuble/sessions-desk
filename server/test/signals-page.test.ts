@@ -82,17 +82,17 @@ describe('ligne de signaux', () => {
     expect(signalsView([auto({})], dep(), { repos: [repo(), repo({ repo: 'moi/outils' })] }, NOW, { list: [conn()] })!.cells.map((c) => c.key)).toEqual(['health:sante', 'deploy', 'flow:moi/appli', 'flow:moi/outils', 'conn:nuage']);
   });
 
-  test('outil connecté : vert, le compte au survol ; un clic copie la commande de connexion déclarée', () => {
+  test('outil connecté : vert, le compte au survol ; un clic ouvre un terminal sur la commande de connexion déclarée', () => {
     const c = signalsView(null, null, null, NOW, { list: [conn()] })!.cells[0];
-    expect(c).toMatchObject({ key: 'conn:nuage', icon: '☁', label: 'Nuage', big: '✓', level: 'busy', stale: false, go: { copy: 'nuage login' } });
-    expect(c.tip.split('\n')).toEqual(['Nuage : connecté — alex@example.com — vérifié il y a 4 min', 'Clic : copier « nuage login »']);
-    expect(signalsView(null, null, null, NOW, { list: [conn({ icon: '', login: '' })] })!.cells[0]).toMatchObject({ icon: '🔑', go: { copy: '' } });
+    expect(c).toMatchObject({ key: 'conn:nuage', icon: '☁', label: 'Nuage', big: '✓', level: 'busy', stale: false, go: { copy: 'nuage login', login: 'nuage' } });
+    expect(c.tip.split('\n')).toEqual(['Nuage : connecté — alex@example.com — vérifié il y a 4 min', 'Clic : ouvrir un terminal sur « nuage login » (à distance : la copier)']);
+    expect(signalsView(null, null, null, NOW, { list: [conn({ icon: '', login: '' })] })!.cells[0]).toMatchObject({ icon: '🔑', go: { copy: '', login: '' } });
   });
 
   test('outil à reconnecter : rouge, avec ce que la commande a dit et depuis quand', () => {
     const c = signalsView(null, null, null, NOW, { list: [conn({ state: 'down', detail: 'ERROR: run the login command', since: NOW - 3 * 60 * MIN, at: NOW - MIN })] })!.cells[0];
     expect(c).toMatchObject({ big: 'à reconnecter', level: 'waiting' });
-    expect(c.tip.split('\n')).toEqual(['Nuage : à reconnecter — ERROR: run the login command — vérifié il y a 1 min', 'Déconnecté depuis 3 h', 'Clic : copier « nuage login »']);
+    expect(c.tip.split('\n')).toEqual(['Nuage : à reconnecter — ERROR: run the login command — vérifié il y a 1 min', 'Déconnecté depuis 3 h', 'Clic : ouvrir un terminal sur « nuage login » (à distance : la copier)']);
   });
 
   test('outil jamais vérifié, commande introuvable, vérification sans réponse', () => {
