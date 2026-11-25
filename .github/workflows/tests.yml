@@ -18,6 +18,9 @@ jobs:
     defaults:
       run:
         working-directory: server
+        # cmd, not PowerShell: on a runner of your own, PowerShell loads the profile of the account it runs under,
+        # and a profile written for a terminal can keep the step from ending.
+        shell: cmd
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
