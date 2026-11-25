@@ -848,6 +848,17 @@ describe('passTopic', () => {
 const aiPrefill = load(grab('aiPrefill'), ['aiPrefill']).aiPrefill!;
 
 describe('aiPrefill', () => {
+  const MOT_TYPE = 'Rien à corriger côté outil.';
+  test('clôture : le motif remplace le mot type laissé tel quel, ou un mot vide', () => {
+    expect(aiPrefill(ready, { open: 'close', text: MOT_TYPE }, MOT_TYPE)).toBe('Corrigé à la main entre-temps.');
+    expect(aiPrefill(ready, { open: 'close', text: '' }, MOT_TYPE)).toBe('Corrigé à la main entre-temps.');
+  });
+  test('clôture : un mot type retouché n’est pas écrasé', () => {
+    expect(aiPrefill(ready, { open: 'close', text: MOT_TYPE + ' Merci.' }, MOT_TYPE)).toBe('');
+  });
+  test('abandon : le mot type n’est pas un mot vide', () => {
+    expect(aiPrefill(ready, { open: 'abandon', text: MOT_TYPE }, MOT_TYPE)).toBe('');
+  });
   const ready = { state: 'ready', text: 'Corrigé à la main entre-temps.', filled: false };
   const open = { open: 'abandon', text: '' };
 
@@ -865,7 +876,6 @@ describe('aiPrefill', () => {
     expect(aiPrefill({ ...ready, state: 'pending', text: '' }, open)).toBeNull();
     expect(aiPrefill({ ...ready, state: 'failed' }, open)).toBeNull();
     expect(aiPrefill({ ...ready, text: '' }, open)).toBeNull();
-    expect(aiPrefill(ready, { open: 'close', text: '' })).toBeNull();
     expect(aiPrefill(ready, { open: null, text: '' })).toBeNull();
   });
 });

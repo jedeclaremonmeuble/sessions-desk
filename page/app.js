@@ -5226,6 +5226,15 @@ function renderOrders(it) {
     const f = el('div', 'orderform confirm');
     f.append(el('div', null, T('✔ Clore HD-' + hd + ' : le diagnostic conclut qu’il n’y a rien à corriger. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close (issue « Abandonné », motif = ton mot).',
       '✔ Close HD-' + hd + ': the diagnosis concludes there is nothing to fix. The requester is told with your note, the questions still open are closed and the request is closed (outcome "Dropped", reason = your note).')));
+    // Comme pour l'abandon : le mot tiré du diagnostic (✨) remplace le mot type dès qu'il arrive, si tu n'y as pas
+    // touché ; le mot type reste à un clic.
+    startAbandonAi(it, hd);
+    prefillAbandonAi();
+    const ai = abandonAiChip(it), chips = el('div', 'actions');
+    chips.append(el('span', 'meta', T('Motif :', 'Reason:')), ai || el('span', null));
+    const std = el('button', 'quick' + (orderUi.text === CLOSE_WORD ? ' primary' : ''), T('Mot type', 'Standard note')); std.title = CLOSE_WORD; std.disabled = orderUi.busy;
+    std.onclick = () => { orderUi.text = CLOSE_WORD; renderOrders(it); };
+    chips.append(std); f.append(chips);
     const ta = el('textarea'); ta.value = orderUi.text; ta.maxLength = 2000; ta.rows = 3;
     ta.placeholder = T('Mot pour le demandeur (obligatoire)', 'Note to the requester (required)');
     const ok = el('button', 'primary', T('Clore et prévenir le demandeur', 'Close and tell the requester')); ok.disabled = orderUi.busy || !orderUi.text.trim();
@@ -5306,16 +5315,17 @@ function adoptForm(it, hd, pr) {
 // formulaire, puis toutes les 3 s tant que le modèle tourne (2 min au plus). La puce se repeint seule, sans redessiner
 // le formulaire : le mot en cours de frappe garde le focus.
 let abandonAi = { hd: null, it: null, state: null, text: '', since: 0, filled: false };
-// Le motif ✨ pré-remplit le mot dès qu'il arrive, formulaire ouvert, une fois par demande, et seulement si le mot
-// est encore vide : ce que tu as tapé ou choisi n'est jamais écrasé, et un mot vidé exprès ne se remplit plus.
+// Le motif ✨ pré-remplit le mot dès qu'il arrive, formulaire d'abandon ou de clôture ouvert, une fois par demande, et
+// seulement si le mot est encore vide — ou, pour la clôture, encore le mot type (closeWord) laissé tel quel : ce que
+// tu as tapé ou choisi n'est jamais écrasé, et un mot vidé exprès ne se remplit plus.
 // Rend null (pas encore : motif absent ou formulaire fermé), '' (décidé, rien à remplir) ou le mot à poser.
-function aiPrefill(ai, ui) {
-  if (ai.filled || ai.state !== 'ready' || !ai.text || ui.open !== 'abandon') return null;
-  return ui.text.trim() ? '' : ai.text;
+function aiPrefill(ai, ui, closeWord = '') {
+  if (ai.filled || ai.state !== 'ready' || !ai.text || (ui.open !== 'abandon' && ui.open !== 'close')) return null;
+  return !ui.text.trim() || (ui.open === 'close' && closeWord && ui.text === closeWord) ? ai.text : '';
 }
 /** Applique aiPrefill ; vrai si le mot vient d'être pré-rempli. */
 function prefillAbandonAi() {
-  const t = aiPrefill(abandonAi, orderUi);
+  const t = aiPrefill(abandonAi, orderUi, CLOSE_WORD);
   if (t === null) return false;
   abandonAi.filled = true;
   if (!t) return false;
@@ -5341,7 +5351,7 @@ async function pollAbandonAi(hd) {
   // Rien à proposer et aucun motif tout fait : la ligne « Motif : » part avec la puce.
   if (old && !chip && old.parentElement && old.parentElement.children.length <= 2) old.parentElement.remove();
   else if (old) old.replaceWith(chip || el('span', null));
-  if (abandonAi.state === 'pending') setTimeout(() => { if (abandonAi.hd === hd && orderUi.open === 'abandon') pollAbandonAi(hd); else if (abandonAi.hd === hd) abandonAi.hd = null; }, 3000);
+  if (abandonAi.state === 'pending') setTimeout(() => { if (abandonAi.hd === hd && (orderUi.open === 'abandon' || orderUi.open === 'close')) pollAbandonAi(hd); else if (abandonAi.hd === hd) abandonAi.hd = null; }, 3000);
 }
 /** Puce du motif calculé : « en cours », prête, ou rien (pas de compte rendu, modèle éteint ou en échec). */
 function abandonAiChip(it) {
