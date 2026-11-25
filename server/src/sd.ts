@@ -1,0 +1,197 @@
+// `sd` — LA COMMANDE DES SESSIONS : ce qu'une session Claude Code lance pour travailler avec une autre session du
+// poste, par le serveur déjà en service (aucune route nouvelle, aucune dépendance : ce fichier se copie tel quel dans
+// la skill, voir scripts/install-skill.ts).
+//
+//   sd list                              les sessions ouvertes : identifiant, état, titre, dossier
+//   sd read <session> [--screen]         sa dernière réponse en entier (ou l'écran de son terminal)
+//   sd send <session> <message…>         lui taper un message
+//   sd wait <session> [--until idle|blocked|any] [--timeout <s>]
+//   sd ask  <session> <message…> [--timeout <s>]   envoyer, attendre la fin de son tour, afficher sa réponse
+//
+// <session> : son pid, le début de son identifiant (4 caractères au moins) ou un morceau de son titre (un seul
+// résultat). États : working (au travail), blocked (un dialogue attend la personne), idle (prête).
+//
+// GARDE-FOUS :
+//  - tout message est précédé de la marque SESSION_MARK et du nom de la session qui l'envoie : celle qui le reçoit,
+//    et la personne qui relit, savent qu'il ne vient pas d'elle. Il ne commence donc jamais par « / » : aucune
+//    commande n'est lancée chez l'autre ;
+//  - la commande ne sait PAS répondre à un dialogue (permission, question) : `send` et `ask` sont refusés par le
+//    serveur quand la session n'est pas prête, et aucune touche ne s'envoie. Un dialogue reste à la personne ;
+//  - une session ne s'écrit pas à elle-même (CLAUDE_CODE_SESSION_ID).
+// Un délai dépassé ne prouve pas que rien n'est parti : relire (`sd read`) avant de renvoyer.
+// Codes de sortie : 0 fait · 1 refusé ou erreur · 2 commande mal écrite · 3 délai dépassé · 4 la session est bloquée.
+import { pathToFileURL } from 'node:url';
+
+/** Début de tout message envoyé par une session à une autre. Même texte dans quiet.ts (un tel message ne marque pas
+ *  « vue » la réponse que la personne n'a pas encore lue). */
+export const SESSION_MARK = '📨 Session ';
+
+export interface Sess { pid: number; sessionId: string; title?: string | null; name?: string | null; status?: string | null; cwd?: string | null; headless?: boolean; statusSince?: number | null }
+export type State = 'working' | 'blocked' | 'idle';
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'help'; target: string; text: string; screen: boolean; json: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+
+export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
+
+  sd list                               open sessions: id, state, title, folder
+  sd read <session> [--screen]          its last reply in full (or its terminal screen)
+  sd send <session> <message…>          type a message into it
+  sd wait <session> [--until idle|blocked|any] [--timeout <seconds>]
+  sd ask  <session> <message…> [--timeout <seconds>]   send, wait for its turn to end, print its reply
+
+<session>: its pid, the start of its id (4 characters or more), or a piece of its title (one match only).
+States: working, blocked (a dialog waits for the person), idle (ready).
+Options: --json (list, read), --port <n> (default: SD_PORT, else 8765). Default timeout: 600 s.
+Exit codes: 0 done · 1 refused or error · 2 bad command · 3 timed out · 4 the session is blocked.`;
+
+/** Ligne de commande → demande ; une erreur d'écriture est un texte. */
+export function parseArgs(argv: string[], env: Record<string, string | undefined> = {}): Args | string {
+  const a: Args = { cmd: 'help', target: '', text: '', screen: false, json: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
+  const rest: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const x = argv[i]!;
+    if (x === '--screen') a.screen = true;
+    else if (x === '--json') a.json = true;
+    else if (x === '--help' || x === '-h') return { ...a, cmd: 'help' };
+    else if (x === '--until' || x === '--timeout' || x === '--port') {
+      const v = argv[++i];
+      if (v === undefined) return `${x}: a value is expected`;
+      if (x === '--until') { if (v !== 'idle' && v !== 'blocked' && v !== 'any') return '--until: idle, blocked or any'; a.until = v; }
+      else { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > (x === '--port' ? 65535 : 3600)) return `${x}: ${x === '--port' ? 'a port number' : 'between 1 and 3600 seconds'}`; if (x === '--port') a.port = n; else a.timeout = n; }
+    }
+    else if (x === '--') { rest.push(...argv.slice(i + 1)); break; }
+    else if (x.startsWith('--') && rest.length < 2) return `unknown option ${x}`;   // après la cible, tout est le message
+    else rest.push(x);
+  }
+  const cmd = rest.shift();
+  if (cmd === undefined || cmd === 'help') return a;
+  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask') return `unknown command ${cmd}`;
+  a.cmd = cmd;
+  if (cmd === 'list') return rest.length ? 'list takes no argument' : a;
+  a.target = rest.shift() ?? '';
+  if (!a.target) return `${cmd}: which session?`;
+  a.text = rest.join(' ').trim();
+  if ((cmd === 'send' || cmd === 'ask') && !a.text) return `${cmd}: a message is expected`;
+  if ((cmd === 'read' || cmd === 'wait') && a.text) return `${cmd}: unexpected "${a.text}"`;
+  return a;
+}
+
+export function stateOf(s: Pick<Sess, 'status'>): State {
+  const st = String(s.status ?? '').toLowerCase();
+  return st === 'busy' ? 'working' : st === 'idle' || st === 'shell' ? 'idle' : 'blocked';
+}
+export const titleOf = (s: Sess): string => String(s.title || s.name || '').replace(/\s+/g, ' ').trim() || '(untitled)';
+
+/** La session que `ref` désigne parmi les sessions ouvertes (jamais une session sans terminal, jamais soi-même). */
+export function pick(sessions: Sess[], ref: string, self: string | null): Sess | string {
+  const open = sessions.filter((s) => !s.headless), r = ref.trim().toLowerCase();
+  // Dans l'ordre : le pid exact, puis le début de l'identifiant (qui peut n'être fait que de chiffres), puis le titre.
+  let hit: Sess[] = /^\d+$/.test(r) ? open.filter((s) => String(s.pid) === r) : [];
+  if (!hit.length && /^[0-9a-f-]{4,36}$/.test(r)) hit = open.filter((s) => s.sessionId.toLowerCase().startsWith(r));
+  if (!hit.length) hit = open.filter((s) => titleOf(s).toLowerCase().includes(r));
+  if (!hit.length) return `no open session matches "${ref}" (sd list)`;
+  if (hit.length > 1) return `"${ref}" matches ${hit.length} sessions: ${hit.slice(0, 6).map((s) => `${s.sessionId.slice(0, 8)} "${titleOf(s)}"`).join(', ')} — use the id`;
+  if (self && hit[0]!.sessionId.toLowerCase() === self.toLowerCase()) return 'that is this very session';
+  return hit[0]!;
+}
+
+/** Le message tel qu'il est tapé : marqué, signé de la session qui l'envoie, sur une ligne. */
+export function wrap(from: Sess | null, text: string): string {
+  const who = from ? `« ${titleOf(from).replace(/[«»]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80)} » (${from.sessionId.slice(0, 8)})` : '(unknown)';
+  return `${SESSION_MARK}${who} : ${text.replace(/\s+/g, ' ').trim()}`;
+}
+
+export interface Item { r?: string; t?: string; n?: string }
+/** Dernière réponse de la session : les textes de l'assistant depuis le dernier message reçu. `strict` : rien si elle
+ *  n'a encore rien écrit depuis (sinon on remonte à la réponse du tour d'avant — pour `read` pendant un tour). */
+export function lastReply(items: Item[], strict = true): string {
+  const out: string[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]!;
+    if (it.r === 'user') { if (out.length || strict) break; continue; }
+    if (it.r === 'assistant' && !it.n && String(it.t ?? '').trim()) out.unshift(String(it.t).trim());
+  }
+  return out.join('\n\n');
+}
+
+export function row(s: Sess): string {
+  return `${s.sessionId.slice(0, 8)}  ${stateOf(s).padEnd(7)}  ${titleOf(s)}${s.cwd ? `  —  ${s.cwd}` : ''}`;
+}
+
+export type WaitEnd = { end: 'ok'; state: State } | { end: 'timeout'; state: State | null } | { end: 'gone' } | { end: 'stalled' };
+/** Attend que la session soit dans l'état voulu. `started` : on vient de lui écrire — on exige d'abord de la voir au
+ *  travail ou bloquée (sinon « stalled » après `startMs`), pour qu'un état d'avant l'envoi ne termine pas l'attente. */
+export async function waitFor(get: () => Promise<Sess | null>, opt: { until: 'idle' | 'blocked' | 'any'; timeoutMs: number; started?: boolean; since?: number | null; startMs?: number; everyMs?: number },
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), now: () => number = Date.now): Promise<WaitEnd> {
+  const t0 = now(), every = opt.everyMs ?? 1500, startMs = opt.startMs ?? 20_000;
+  let moved = !opt.started, last: State | null = null, since: number | null | undefined = opt.since;   // `since` : le statusSince relevé AVANT l'envoi
+  for (;;) {
+    const s = await get();
+    if (!s) return { end: 'gone' };
+    last = stateOf(s);
+    if (!moved) { if (since === undefined) since = s.statusSince ?? null; if (last !== 'idle' || (s.statusSince ?? null) !== since) moved = true; }
+    if (moved && last !== 'working' && (opt.until === 'any' || opt.until === last)) return { end: 'ok', state: last };
+    if (moved && opt.until === 'idle' && last === 'blocked' && opt.started) return { end: 'ok', state: last };   // ask : un dialogue met fin à l'attente
+    if (!moved && now() - t0 >= startMs) return { end: 'stalled' };
+    if (now() - t0 >= opt.timeoutMs) return { end: 'timeout', state: last };
+    await sleep(every);
+  }
+}
+
+// ── exécution ──
+async function main(argv: string[]): Promise<number> {
+  const a = parseArgs(argv, process.env);
+  const say = (s: string): void => { process.stdout.write(s + '\n'); }, err = (s: string): void => { process.stderr.write(s + '\n'); };
+  if (typeof a === 'string') { err(`sd: ${a}\n\n${USAGE}`); return 2; }
+  if (a.cmd === 'help') { say(USAGE); return 0; }
+  const base = `http://localhost:${a.port}`, self = process.env.CLAUDE_CODE_SESSION_ID ?? null;
+  const api = async (path: string, body?: unknown): Promise<any> => {
+    const r = await fetch(base + path, body === undefined ? { headers: { 'X-SD-Lang': 'en' } }
+      : { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, 'X-SD-Lang': 'en' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok && !j.error) throw new Error(`${path.split('?')[0]}: HTTP ${r.status}`);
+    return j;
+  };
+  let sessions: Sess[];
+  try { sessions = ((await api('/api/state')).sessions ?? []) as Sess[]; }
+  catch (e) { err(`sd: Sessions Desk does not answer on ${base} (${(e as Error).message})`); return 1; }
+  if (a.cmd === 'list') {
+    const open = sessions.filter((s) => !s.headless);
+    if (a.json) say(JSON.stringify(open.map((s) => ({ id: s.sessionId, pid: s.pid, state: stateOf(s), title: titleOf(s), cwd: s.cwd ?? null, self: !!self && s.sessionId === self }))));
+    else for (const s of open) say(row(s) + (self && s.sessionId === self ? '  (this session)' : ''));
+    return 0;
+  }
+  const t = pick(sessions, a.target, a.cmd === 'read' ? null : self);
+  if (typeof t === 'string') { err(`sd: ${t}`); return 1; }
+  const fresh = async (): Promise<Sess | null> => (((await api('/api/state')).sessions ?? []) as Sess[]).find((s) => s.sessionId === t.sessionId) ?? null;
+  const reply = async (): Promise<string> => lastReply(((await api('/api/transcript?id=' + t.sessionId)).items ?? []) as Item[]);
+  if (a.cmd === 'read') {
+    if (a.screen) { const s = await api('/api/screen?pid=' + t.pid); say(a.json ? JSON.stringify({ id: t.sessionId, state: stateOf(t), screen: s.text ?? null }) : String(s.text ?? '(screen unreadable)')); return 0; }
+    const items = ((await api('/api/transcript?id=' + t.sessionId)).items ?? []) as Item[];
+    const now = lastReply(items), text = now || lastReply(items, false), old = !now && !!text;   // en plein tour : la réponse du tour d'avant, dite comme telle
+    say(a.json ? JSON.stringify({ id: t.sessionId, state: stateOf(t), title: titleOf(t), reply: text, previousTurn: old })
+      : `[${t.sessionId.slice(0, 8)} "${titleOf(t)}" — ${stateOf(t)}${old ? ' — nothing written since its last message yet: this is the reply of the previous turn' : ''}]\n${text || '(no reply yet)'}`);
+    return 0;
+  }
+  if (a.cmd === 'wait') {
+    const w = await waitFor(fresh, { until: a.until, timeoutMs: a.timeout * 1000 });
+    if (w.end === 'ok') { say(w.state); return 0; }
+    if (w.end === 'gone') { err('sd: the session is closed'); return 1; }
+    err(`sd: timed out after ${a.timeout} s (state: ${w.end === 'timeout' ? w.state : 'unknown'})`); return 3;
+  }
+  // send, ask
+  const me = self ? sessions.find((s) => s.sessionId === self) ?? null : null;
+  const r = await api('/api/send?pid=' + t.pid, { text: wrap(me, a.text) });
+  if (r.error) { err(`sd: not sent — ${r.error}`); return stateOf((await fresh()) ?? t) === 'blocked' ? 4 : 1; }
+  if (a.cmd === 'send') { say(`sent to ${t.sessionId.slice(0, 8)} "${titleOf(t)}"${stateOf(t) === 'working' ? ' (queued: it is working)' : ''}`); return 0; }
+  const w = await waitFor(fresh, { until: 'idle', timeoutMs: a.timeout * 1000, started: true, since: t.statusSince ?? null });
+  if (w.end === 'gone') { err('sd: the session closed before answering'); return 1; }
+  if (w.end === 'stalled') { err('sd: sent, but the session did not start working — read it (sd read) before sending again'); return 3; }
+  if (w.end === 'timeout') { err(`sd: sent, still ${w.state} after ${a.timeout} s — wait again with: sd wait ${t.sessionId.slice(0, 8)}`); return 3; }
+  if (w.state === 'blocked') { err('sd: the session is blocked on a dialog that only the person can answer — tell them; its last reply follows'); say(await reply()); return 4; }
+  say(await reply() || '(no reply)');
+  return 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2)).then((c) => { process.exitCode = c; }, (e) => { process.stderr.write(`sd: ${(e as Error).message}\n`); process.exitCode = 1; });
+}

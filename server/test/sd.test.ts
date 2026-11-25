@@ -1,0 +1,139 @@
+// Commande des sessions (src/sd.ts) : ligne de commande, choix de la session, message marqué, dernière réponse,
+// attente — et l'installation de la skill (scripts/install-skill.ts) dans un dossier jetable.
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { lastReply, parseArgs, pick, row, SESSION_MARK, stateOf, waitFor, wrap, type Sess } from '../src/sd.ts';
+import { FROM_SESSION_MARK, isFromSession, isRelance } from '../src/quiet.ts';
+import { FILES, installSkill, uninstallSkill } from '../scripts/install-skill.ts';
+
+const s = (pid: number, id: string, title: string, status = 'idle', more: Partial<Sess> = {}): Sess => ({ pid, sessionId: id, title, status, cwd: 'C:\\code\\depot', ...more });
+const A = s(101, 'aaaa1111-0000-4000-8000-000000000001', 'Refonte du panier'), B = s(102, 'bbbb2222-0000-4000-8000-000000000002', 'Tests du panier', 'busy'),
+  C = s(103, 'cccc3333-0000-4000-8000-000000000003', 'Notes de version', 'waiting'), H = s(104, 'dddd4444-0000-4000-8000-000000000004', 'Passe planifiée', 'busy', { headless: true });
+const ALL = [A, B, C, H];
+
+describe('ligne de commande', () => {
+  test('commandes, options, port par défaut et SD_PORT', () => {
+    expect(parseArgs(['list'])).toMatchObject({ cmd: 'list', port: 8765, timeout: 600 });
+    expect(parseArgs(['list'], { SD_PORT: '8881' })).toMatchObject({ port: 8881 });
+    expect(parseArgs(['read', 'aaaa', '--screen', '--json'])).toMatchObject({ cmd: 'read', target: 'aaaa', screen: true, json: true });
+    expect(parseArgs(['wait', '101', '--until', 'blocked', '--timeout', '30'])).toMatchObject({ cmd: 'wait', target: '101', until: 'blocked', timeout: 30 });
+    expect(parseArgs([])).toMatchObject({ cmd: 'help' }); expect(parseArgs(['send', '--help'])).toMatchObject({ cmd: 'help' });
+  });
+  test('le message : tout ce qui suit la session, tirets compris ; les options restent des options', () => {
+    expect(parseArgs(['ask', 'aaaa', 'est-ce', 'mergé', '?', '--timeout', '60'])).toMatchObject({ cmd: 'ask', text: 'est-ce mergé ?', timeout: 60 });
+    expect(parseArgs(['send', 'aaaa', 'lance', '--force', 'si', 'besoin'])).toMatchObject({ text: 'lance --force si besoin' });
+    expect(parseArgs(['send', 'aaaa', '--', '--until', 'x'])).toMatchObject({ text: '--until x', until: 'any' });
+  });
+  test('mal écrite : un texte qui dit quoi', () => {
+    for (const bad of [['envoie', 'x'], ['send'], ['send', 'aaaa'], ['read', 'aaaa', 'trop'], ['list', 'x'], ['wait', 'a', '--until', 'fini'], ['wait', 'a', '--timeout', '0'], ['wait', 'a', '--timeout'], ['--inconnu', 'list'], ['list', '--port', '99999']])
+      expect(typeof parseArgs(bad), bad.join(' ')).toBe('string');
+  });
+});
+
+describe('choix de la session', () => {
+  test('par pid, par début d’identifiant, par morceau de titre', () => {
+    expect(pick(ALL, '102', null)).toBe(B);
+    expect(pick(ALL, 'CCCC3', null)).toBe(C);
+    expect(pick(ALL, 'refonte', null)).toBe(A);
+    expect(pick(ALL, 'notes de', null)).toBe(C);
+    // Un début d'identifiant fait seulement de chiffres n'est pas pris pour un pid ; le pid exact passe d'abord.
+    const D = s(7, '22222222-0000-4000-8000-000000000002', 'Chiffres'), E = s(2222, 'eeee0000-0000-4000-8000-000000000009', 'Autre');
+    expect(pick([D, E], '22222222', null)).toBe(D);
+    expect(pick([D, E], '2222', null)).toBe(E);
+  });
+  test('aucune, plusieurs, soi-même, sans terminal : refusé avec la raison', () => {
+    expect(pick(ALL, 'facture', null)).toMatch(/no open session/);
+    expect(pick(ALL, 'panier', null)).toMatch(/matches 2 sessions.*aaaa1111.*bbbb2222/);
+    expect(pick(ALL, 'aaaa', A.sessionId.toUpperCase())).toMatch(/this very session/);
+    expect(pick(ALL, '104', null)).toMatch(/no open session/);
+    expect(pick(ALL, 'planifiée', null)).toMatch(/no open session/);
+  });
+  test('état et ligne de liste', () => {
+    expect([stateOf(A), stateOf(B), stateOf(C), stateOf({ status: 'shell' }), stateOf({ status: null })]).toEqual(['idle', 'working', 'blocked', 'idle', 'blocked']);
+    expect(row(B)).toBe('bbbb2222  working  Tests du panier  —  C:\\code\\depot');
+  });
+});
+
+describe('message marqué', () => {
+  test('marque, titre et début d’identifiant de l’expéditrice ; une seule ligne ; jamais une commande', () => {
+    const m = wrap(A, '  /compact\n puis  dis-moi   où tu en es ');
+    expect(m).toBe('📨 Session « Refonte du panier » (aaaa1111) : /compact puis dis-moi où tu en es');
+    expect(m.startsWith('/')).toBe(false);
+    expect(wrap(null, 'x')).toBe('📨 Session (unknown) : x');
+    expect(wrap(s(1, 'eeee5555-0', 'Titre « cité » long'), 'x')).toBe('📨 Session « Titre cité long » (eeee5555) : x');
+  });
+  test('le serveur reconnaît ce message : il ne marque pas « vue » la réponse non lue, et n’est pas une relance', () => {
+    expect(FROM_SESSION_MARK).toBe(SESSION_MARK);
+    expect(isFromSession(wrap(A, 'où en es-tu ?'))).toBe(true);
+    expect(isFromSession('<pasted_content id="x">\n' + wrap(A, 'long'))).toBe(true);
+    expect(isFromSession('📨 un message de la personne')).toBe(false);
+    expect(isFromSession('où en es-tu ?')).toBe(false);
+    expect(isRelance(wrap(A, 'x'))).toBe(false);
+  });
+});
+
+describe('dernière réponse', () => {
+  const items = [{ r: 'user', t: 'premier' }, { r: 'assistant', t: 'ancienne réponse' }, { r: 'user', t: 'second' }, { r: 'assistant', t: ' je regarde ' }, { r: 'tool', t: 'ls', n: 'Bash' }, { r: 'result', t: 'a b' }, { r: 'assistant', t: 'voilà' }, { r: 'assistant', t: '  ' }];
+  test('les textes de l’assistant depuis le dernier message reçu, sans les outils', () => {
+    expect(lastReply(items)).toBe('je regarde\n\nvoilà');
+  });
+  test('rien d’écrit depuis le dernier message : rien en strict, la réponse d’avant sinon', () => {
+    const mid = [...items, { r: 'user', t: 'troisième' }, { r: 'tool', t: 'ls', n: 'Bash' }];
+    expect(lastReply(mid)).toBe('');
+    expect(lastReply(mid, false)).toBe('je regarde\n\nvoilà');
+    expect(lastReply([])).toBe('');
+  });
+});
+
+describe('attente', () => {
+  // Suite d'états servie à chaque lecture ; le temps avance de 1 s par pause.
+  const run = (states: Array<[string, number] | null>, opt: Parameters<typeof waitFor>[1]) => {
+    let i = 0, t = 0;
+    const get = async (): Promise<Sess | null> => { const x = states[Math.min(i++, states.length - 1)]; return x ? s(1, 'x', 't', x[0], { statusSince: x[1] }) : null; };
+    return waitFor(get, { everyMs: 1000, ...opt }, async (ms) => { t += ms; }, () => t);
+  };
+  test('wait : rend dès que la session ne travaille plus ; --until choisit l’état', async () => {
+    expect(await run([['busy', 1], ['busy', 1], ['idle', 2]], { until: 'any', timeoutMs: 60_000 })).toEqual({ end: 'ok', state: 'idle' });
+    expect(await run([['idle', 1]], { until: 'any', timeoutMs: 60_000 })).toEqual({ end: 'ok', state: 'idle' });
+    expect(await run([['busy', 1], ['waiting', 2]], { until: 'blocked', timeoutMs: 60_000 })).toEqual({ end: 'ok', state: 'blocked' });
+    expect(await run([['idle', 1]], { until: 'blocked', timeoutMs: 3000 })).toEqual({ end: 'timeout', state: 'idle' });
+    expect(await run([['busy', 1], null], { until: 'any', timeoutMs: 60_000 })).toEqual({ end: 'gone' });
+  });
+  test('ask : l’état d’avant l’envoi ne termine pas l’attente ; il faut l’avoir vue repartir', async () => {
+    // encore « idle » depuis le même instant qu'avant l'envoi, puis au travail, puis prête
+    expect(await run([['idle', 5], ['idle', 5], ['busy', 9], ['busy', 9], ['idle', 12]], { until: 'idle', timeoutMs: 60_000, started: true, since: 5 })).toEqual({ end: 'ok', state: 'idle' });
+    // tour si court qu'on ne l'a jamais vue au travail : le changement d'instant suffit
+    expect(await run([['idle', 8]], { until: 'idle', timeoutMs: 60_000, started: true, since: 5 })).toEqual({ end: 'ok', state: 'idle' });
+    // rien ne bouge : « stalled » au bout du délai de départ, pas une fausse réponse
+    expect(await run([['idle', 5]], { until: 'idle', timeoutMs: 60_000, started: true, since: 5, startMs: 4000 })).toEqual({ end: 'stalled' });
+    // un dialogue met fin à l'attente : c'est à la personne
+    expect(await run([['busy', 9], ['waiting', 10]], { until: 'idle', timeoutMs: 60_000, started: true, since: 5 })).toEqual({ end: 'ok', state: 'blocked' });
+    expect(await run([['busy', 9]], { until: 'idle', timeoutMs: 5000, started: true, since: 5 })).toEqual({ end: 'timeout', state: 'working' });
+  });
+});
+
+describe('installation de la skill', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sd-skill-')), dir = join(root, 'skills', 'sessions-desk');
+  afterAll(() => { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
+  test('copie les deux fichiers, ne réécrit rien à l’identique, reprend un fichier modifié', () => {
+    expect(installSkill(dir).sort()).toEqual(['SKILL.md', 'sd.ts']);
+    expect(readFileSync(join(dir, 'sd.ts')).equals(readFileSync(FILES['sd.ts']!))).toBe(true);
+    expect(installSkill(dir)).toEqual([]);
+    writeFileSync(join(dir, 'SKILL.md'), 'vieille version');
+    expect(installSkill(dir)).toEqual(['SKILL.md']);
+  });
+  test('la commande installée ne dépend d’aucun autre fichier du dépôt, et la skill la cite là où elle est', () => {
+    expect(readFileSync(FILES['sd.ts']!, 'utf8')).not.toMatch(/from '\.\.?\//);
+    expect(readFileSync(FILES['SKILL.md']!, 'utf8')).toContain('node "$HOME/.claude/skills/sessions-desk/sd.ts"');
+  });
+  test('désinstallation : ses deux fichiers seulement ; un fichier d’un autre reste, et le dossier avec', () => {
+    writeFileSync(join(dir, 'notes.md'), 'à moi');
+    expect(uninstallSkill(dir).sort()).toEqual(['SKILL.md', 'sd.ts']);
+    expect(existsSync(join(dir, 'notes.md'))).toBe(true);
+    rmSync(join(dir, 'notes.md')); installSkill(dir);
+    uninstallSkill(dir);
+    expect(existsSync(dir)).toBe(false);
+  });
+});

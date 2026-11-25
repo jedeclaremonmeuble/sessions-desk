@@ -213,6 +213,41 @@ Not there yet:
 This preview is checked by the tests only, on GitHub's macOS and Linux runners, against a real tmux. Nobody has run
 it yet on a Mac with real Claude Code sessions: expect rough edges, and please report them.
 
+## Sessions that talk to each other
+
+Off until you install it. A small command, `sd`, lets one Claude Code session work with another one on the same
+machine, through the server that is already running — and a skill teaches the sessions to use it:
+
+```powershell
+npm run install-skill   # in server/: copies the skill and the command to ~/.claude/skills/sessions-desk
+```
+
+| Command | What it does |
+|---|---|
+| `sd list` | Open sessions: id, state (`working`, `blocked`, `idle`), title, folder |
+| `sd read <session> [--screen]` | The last reply of a session in full, or its terminal screen |
+| `sd send <session> <message…>` | Types a message into a session |
+| `sd wait <session> [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working |
+| `sd ask <session> <message…> [--timeout <s>]` | Sends, waits for the session's turn to end, prints its reply |
+
+A session is named by its pid, the start of its id or a piece of its title. From then on you can say "ask the
+session that works on the search endpoint whether it is merged" in any session started afterwards.
+
+- **Every message is marked.** It starts with `📨 Session « title » (id)`, the session that wrote it: the one that
+  receives it, and you when you read the conversation, know it does not come from you. It never starts with `/`, so
+  no slash command can be launched in another session. Such a message does not mark the receiving session's unread
+  reply as seen.
+- **A dialog stays yours.** The command sends no keys: it cannot approve a permission prompt or answer a question in
+  another session. Sending to a session that is blocked on a dialog is refused, and `ask` stops and says so.
+- **No new route.** `sd` calls the routes the page uses (`/api/state`, `/api/transcript`, `/api/screen`,
+  `/api/send`), with their safeguards: a non-empty prompt is refused, a working session queues the message.
+- A session cannot write to itself, and a timeout is reported as such: it does not prove nothing was sent.
+
+`npm run install-skill` writes nothing when the files are already up to date; run it again after an update.
+`--uninstall` removes the two files it copied; `--dir` targets another folder. The command reads `SD_PORT` (or
+`--port`) when the server is not on 8765. See [Security](#security): this makes it easy for a session to type into
+another one, which any local program could already do.
+
 ## How it works
 
 - **Server** (`server/`, Node.js, no runtime dependency) — reads `~/.claude` (session files, transcripts,
@@ -677,7 +712,9 @@ Read this before you run it.
 - **Single-user machines only.** There is no local authentication. Any process running on the machine can call
   the API and type into your sessions.
 - **It can type into terminals.** Anything that can make the server send text to a session can run commands as
-  you, within what that session is allowed to do.
+  you, within what that session is allowed to do. With the `sessions-desk` skill installed, your own sessions are
+  among the things that can: a session reading untrusted content could be talked into messaging another one. The
+  message is marked and cannot answer a dialog, but the receiving session will read it as a request.
 - **With `peers` set, machines trust each other.** Whatever can call the local API of one machine can read and type
   into the sessions of your other machines through the relay. List only machines you would let do that.
 - **Screens and transcripts contain secrets.** Whatever a session printed is readable through the dashboard.

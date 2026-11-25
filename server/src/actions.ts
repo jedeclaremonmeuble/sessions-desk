@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { run } from './gitpr.ts';
 import { draftHolds, promptDraft } from './prompt.ts';
-import { isRelance } from './quiet.ts';
+import { isFromSession, isRelance } from './quiet.ts';
 import { checkTag, Dashboard, type Session } from './state.ts';
 import type { Scheduled } from './scheduled.ts';
 import { addContent, GUID, ieq, isDir, netTrim, nowMs, psArray, psIntZero, psString, sleep } from './util.ts';
@@ -128,7 +128,7 @@ export class Actions {
         addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code: 6, text: line, notGone: true }));
         return notGone();
       }
-      if (!auto && !isRelance(line)) this.d.setSeen([sess.sessionId]);
+      if (!auto && !isRelance(line) && !isFromSession(line)) this.d.setSeen([sess.sessionId]);   // ni le veilleur ni une autre session ne sont toi
       return null;
     }
     return code === 5 ? notEmpty() : T('console de la session inaccessible', 'session console unreachable');
