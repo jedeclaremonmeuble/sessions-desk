@@ -735,7 +735,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 ## Keyboard shortcuts
 
-`/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `h` screen /
+`Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `h` screen /
 conversation · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
 `c` copy the command that resumes it · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees ·
 `v` review the diff of the selected session.

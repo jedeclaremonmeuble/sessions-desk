@@ -69,6 +69,7 @@ function applyStaticText() {
   set('dispbtn', 'title', 'Affichage : taille du texte, thème, densité (ce navigateur)', 'Display: text size, theme, density (this browser)');
   set('morebtn', 'title', 'Autres écrans et réglages', 'Other screens and settings');
   set('lb-wtbtn', '', 'Worktrees du poste', 'Worktrees on this machine');
+  set('lb-palbtn', '', 'Aller à…', 'Go to…'); set('palbtn', 'title', 'Sauter à une session, une PR, un worktree ou un écran  ( Ctrl+K )', 'Jump to a session, a PR, a worktree or a screen  ( Ctrl+K )');
   set('lb-deploybtn', '', 'Déploiements', 'Deployments'); set('lb-bcbtn', '', 'Message à plusieurs sessions', 'Message to several sessions');
   set('lb-dispbtn', '', 'Affichage', 'Display'); set('lb-cfgbtn', '', 'Configuration du poste', 'Configuration of this machine');
   set('cfgcheck', '', 'Vérifier', 'Check'); set('cfgsave', '', 'Enregistrer', 'Save'); set('cfgclose', '', 'Fermer', 'Close');
@@ -8457,6 +8458,8 @@ function typingField(el) {
   return tag === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image'].includes((el.type || 'text').toLowerCase());
 }
 document.addEventListener('keydown', e => {
+  // Ctrl+K : la palette, de partout sauf d'un champ de saisie (Ctrl+K y efface la fin de la ligne) ; la recherche compte comme « partout ».
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && (!typingField(document.activeElement) || document.activeElement === $('q'))) { e.preventDefault(); openPalette(); return; }
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#newform')) {   // dans le formulaire : Ctrl+Entrée / Échap seulement
     if (e.key === 'Escape') { e.preventDefault(); closeNew(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); launchNew(); }
     else if (e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); saveDraft(); }
@@ -8513,6 +8516,105 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'v') { const it = selected && byKey(selected); if (reviewMode) closeReview(); else if (it && it.kind === 'open' && it.git && it.git.top) openReview(it.git.top, { sel: it.key }); else say(T('relecture : ouvre d’abord une session dont l’état git est lu', 'review: first open a session whose git state is read')); }
   else if (e.key === 'm') { chatsMode ? closeChats() : openChats(); }
 });
+// ── Palette « Aller à » (Ctrl+K) ──
+// Un seul champ pour sauter à une session (ouverte, d'un autre poste, fermée), à un worktree ou à un écran. La
+// recherche « / » filtre la liste ; la palette, elle, mène quelque part et se referme. Numéro de PR, branche, dossier,
+// début d'identifiant : tout ce qui nomme une session ou un worktree la trouve.
+// palRank est PURE (testée par server/test/palette-page.test.ts) : les entrées { type, label, hay, rest } et la saisie →
+// les `max` meilleures. Chaque mot de la saisie doit se trouver dans l'entrée (accents et casse ignorés) ; un mot qui
+// commence le libellé pèse plus qu'un mot qui commence un de ses mots, puis qu'un mot trouvé au milieu, puis qu'un mot
+// trouvé seulement dans le reste (dossier, identifiant…). À égalité : sessions, écrans, worktrees, fermées, puis l'ordre
+// reçu. Sans saisie : les entrées qui ne sont pas « rest » (worktrees et sessions fermées n'apparaissent qu'à la recherche).
+function palRank(entries, query, max) {
+  const nz = t => String(t == null ? '' : t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const words = nz(query).split(/\s+/).filter(Boolean), order = { session: 0, view: 1, worktree: 2, closed: 3 };
+  if (!words.length) return entries.filter(e => !e.rest).slice(0, max);
+  const out = [];
+  entries.forEach((e, i) => {
+    const lab = nz(e.label), hay = lab + ' ' + nz(e.hay); let score = 0;
+    for (const w of words) {
+      if (!hay.includes(w)) return;
+      score += lab.startsWith(w) ? 4 : new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(lab) ? 3 : lab.includes(w) ? 2 : 1;
+    }
+    out.push({ e, i, score });
+  });
+  out.sort((a, b) => b.score - a.score || (order[a.e.type] ?? 9) - (order[b.e.type] ?? 9) || a.i - b.i);
+  return out.slice(0, max).map(x => x.e);
+}
+const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'teams', 'busy', 'shell', 'idle'];
+let palOpen = false, palIdx = 0, palShown = [], palWt = null, palWtAt = 0;
+function palEntries() {
+  const E = [], sub = (...a) => a.filter(Boolean).join(' · ');
+  const view = (icon, label, key, go, hay) => E.push({ type: 'view', icon, label, kb: key, sub: '', hay: hay || '', go });
+  // Les sessions d'abord, celles qui t'attendent en tête.
+  const rank = it => { const i = PAL_STATES.indexOf(it.state); return i < 0 ? PAL_STATES.length : i; };
+  for (const it of allItems().filter(it => (it.kind === 'open' || it.kind === 'peer') && !it.headless).sort((a, b) => rank(a) - rank(b))) {
+    E.push({ type: 'session', icon: '', dot: it.state, label: label(it), sub: sub(LABEL[it.state] || it.state, it.pr ? 'PR #' + it.pr : '', it.git && it.git.branch, short(it.cwd)),
+      hay: [it.name, it.sessionId, it.cwd, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.git && it.git.branch, it.machine].filter(Boolean).join(' '), go: () => select(it.key, true) });
+  }
+  view('＋', T('Nouvelle session', 'New session'), '+', () => openNew(), 'new nouvelle lancer start');
+  view('▦', T('Tableau par projet', 'Board by project'), 't', () => openBoard(), 'board tableau kanban');
+  view('⊞', T('Mosaïque', 'Mosaic'), 'g', () => openMosaic(), 'mosaic mosaique tuiles tiles');
+  view('🌿', T('Worktrees du poste', 'Worktrees on this machine'), 'w', () => openWorktrees(), 'worktrees git');
+  if (!launcherOff()) view('🤖', T('Lanceur', 'Launcher'), 'l', () => openLauncher(), 'launcher lanceur demandes requests runs');
+  if (!deploysOff()) view('🚀', T('Déploiements', 'Deployments'), 'y', () => openDeploys(), 'deployments deploiements production');
+  if (!chatsOff()) view('💬', T('Conversations Teams', 'Teams conversations'), 'm', () => openChats(), 'teams chats conversations');
+  view('✉', T('Message à plusieurs sessions', 'Message to several sessions'), '', () => openBc(), 'message groupe broadcast several plusieurs');
+  view('🔔', T('Notifications récentes', 'Recent notifications'), '', () => $('bell').click(), 'notifications recentes recent cloche bell accueil home');
+  { const it = selected && byKey(selected); if (it && it.kind === 'open' && it.git && it.git.top) view('±', T('Relire le diff de la session ouverte', 'Review the diff of the open session'), 'v', () => openReview(it.git.top, { sel: it.key }), 'review relecture diff'); }
+  if (!REMOTE) view('⚙', T('Configuration du poste', 'Configuration of this machine'), '', () => { void openCfg(); }, 'config configuration reglages settings');
+  for (const r of (palWt && palWt.repos) || []) for (const w of r.worktrees || []) {
+    if (w.main) continue;
+    const s = (w.sessions || [])[0], name = w.branch || short(w.path) || w.path;
+    E.push({ type: 'worktree', icon: '🌿', rest: true, label: name, sub: sub(r.name, WT_LABEL()[w.state] || w.state, w.pr ? 'PR #' + w.pr.number : '', s ? '→ ' + (s.title || s.sessionId.slice(0, 8)) : ''),
+      hay: [w.path, r.name, w.pr ? '#' + w.pr.number + ' pr ' + w.pr.number : '', s && s.title].filter(Boolean).join(' '),
+      go: () => { if (s && byKey(s.sessionId)) select(s.sessionId, true); else if (w.prunable === null) openReview(w.path, { view: 'worktrees' }); else openWorktrees(); } });
+  }
+  for (const it of allItems()) {
+    if (it.kind !== 'closed' || it.hidden) continue;
+    E.push({ type: 'closed', icon: '', dot: 'closed', rest: true, label: label(it), sub: sub(T('fermée', 'closed'), it.pr ? 'PR #' + it.pr : '', short(it.cwd)),
+      hay: [it.name, it.sessionId, it.cwd, it.pr ? '#' + it.pr + ' pr ' + it.pr : ''].filter(Boolean).join(' '), go: () => select(it.key, true) });
+  }
+  return E;
+}
+function palRender() {
+  const box = $('pallist'); if (!box) return;
+  palShown = palRank(palEntries(), $('palq').value, PAL_MAX); palIdx = Math.min(palIdx, Math.max(0, palShown.length - 1));
+  box.replaceChildren();
+  if (!palShown.length) { box.append(el('div', 'palnone', T('rien de ce nom', 'nothing by that name'))); return; }
+  palShown.forEach((e, i) => {
+    const b = el('button', 'palrow' + (i === palIdx ? ' on' : '')); b.type = 'button'; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(i === palIdx));
+    const ic = el('span', 'palic' + (e.dot ? ' paldot ' + e.dot : ''), e.dot ? '' : e.icon), tx = el('span', 'paltx');
+    tx.append(el('span', 'pallb', e.label)); if (e.sub) tx.append(el('span', 'palsub', e.sub));
+    b.append(ic, tx); if (e.kb) b.append(el('span', 'kb', e.kb));
+    b.onmousemove = () => { if (palIdx !== i) { palIdx = i; palRender(); } };
+    b.onclick = () => palGo(i);
+    box.append(b);
+  });
+  const on = box.querySelector('.on'); if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+}
+function palGo(i) { const e = palShown[i]; if (!e) return; closePalette(); e.go(); }
+function closePalette() { palOpen = false; const p = $('pal'); if (p) p.remove(); }
+function openPalette() {
+  if (palOpen) { closePalette(); return; }
+  palOpen = true; palIdx = 0;
+  const back = el('div'), card = el('div', 'palcard'), q = el('input'), list = el('div');
+  back.id = 'pal'; q.id = 'palq'; list.id = 'pallist'; list.setAttribute('role', 'listbox');
+  q.type = 'text'; q.autocomplete = 'off'; q.spellcheck = false; q.setAttribute('aria-label', T('Aller à', 'Go to'));
+  q.placeholder = T('Aller à… une session, une PR, un worktree, un écran', 'Go to… a session, a PR, a worktree, a screen');
+  q.oninput = () => { palIdx = 0; palRender(); };
+  q.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === 'Escape' || (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); closePalette(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = palShown.length; if (n) { palIdx = (palIdx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; palRender(); } }
+    else if (e.key === 'Enter') { e.preventDefault(); palGo(palIdx); }
+  };
+  back.onmousedown = e => { if (e.target === back) closePalette(); };
+  card.append(q, list, el('div', 'palhint', T('↑ ↓ choisir · Entrée ouvrir · Échap fermer', '↑ ↓ choose · Enter open · Esc close')));
+  back.append(card); document.body.append(back); palRender(); q.focus();
+  // Les worktrees ne sont lus par la page que dans leur écran : la palette les demande à l'ouverture (une fois par minute).
+  if (!palWt || Date.now() - palWtAt > 60000) fetch('/api/worktrees', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { if (j && !j.off) { palWt = j; palWtAt = Date.now(); if (palOpen) palRender(); } }).catch(() => undefined);
+}
 // ── Copie à la sélection (comme le terminal de Claude Code) ──
 // Relâcher la souris sur une sélection non vide la copie dans le presse-papier : écran du terminal, conversation,
 // derniers prompts, n'importe quel texte de la page. Pas dans un champ de saisie (on y sélectionne pour corriger).
@@ -8545,6 +8647,7 @@ $('mosbtn').onclick = e => e.shiftKey ? mosaicPopup() : mosaicMode ? closeMosaic
 $('launchbtn').onclick = () => launchMode ? closeLauncher() : openLauncher();
 $('deploybtn').onclick = () => deployMode ? closeDeploys() : openDeploys();
 $('wtbtn').onclick = () => wtMode ? closeWorktrees() : openWorktrees();
+$('palbtn').onclick = () => openPalette();
 $('chatsbtn').onclick = () => chatsMode ? closeChats() : openChats();
 $('favonly').onclick = () => { favOnly = !favOnly; localStorage.setItem('cc.favonly', favOnly ? '1' : '0'); renderList(); };
 $('sortbtn').onclick = () => { sortMode = sortMode === 'created' ? 'activity' : 'created'; localStorage.setItem('cc.sort', sortMode); say(sortMode === 'created' ? T('tri par date de création', 'sorted by creation date') : T('tri par dernière activité', 'sorted by last activity')); renderList(); };
