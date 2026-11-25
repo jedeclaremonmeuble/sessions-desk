@@ -872,6 +872,13 @@ describe('aiPrefill', () => {
   test('déjà pré-rempli une fois : plus jamais, même vidé', () => {
     expect(aiPrefill({ ...ready, filled: true }, open)).toBeNull();
   });
+  test('consigne du feu vert : remplit le formulaire du feu vert seulement', () => {
+    const go = { ...ready, forms: ['go'] };
+    expect(aiPrefill(go, { open: 'go', text: '' })).toBe('Corrigé à la main entre-temps.');
+    expect(aiPrefill(go, { open: 'go', text: 'charge les agents à part' })).toBe('');
+    expect(aiPrefill(go, { open: 'abandon', text: '' })).toBeNull();
+    expect(aiPrefill(ready, { open: 'go', text: '' })).toBeNull();
+  });
   test('motif pas prêt ou formulaire fermé : pas encore', () => {
     expect(aiPrefill({ ...ready, state: 'pending', text: '' }, open)).toBeNull();
     expect(aiPrefill({ ...ready, state: 'failed' }, open)).toBeNull();

@@ -1025,11 +1025,11 @@ export class Server {
           else this.launcher.invalidate();
           break;
         }
-        case '/api/launcher/abandon-reason': {           // mot d'abandon tiré du diagnostic : répond tout de suite, le modèle tourne à part
+        case '/api/launcher/abandon-reason': {           // mot d'abandon (ou consigne du feu vert, kind: 'go') tiré du diagnostic : répond tout de suite, le modèle tourne à part
           const j = await payload();
           const hd = isObjBody(j) ? psString(pget(j, 'hd')) : '';
           if (!/^\d{1,9}$/.test(hd)) { status = 400; body = '{}'; break; }
-          body = JSON.stringify(this.launcher.suggest ? this.launcher.suggest.get(hd) : { state: 'off' });
+          body = JSON.stringify(this.launcher.suggest ? this.launcher.suggest.get(hd, pget(j, 'kind') === 'go' ? 'go' : 'word') : { state: 'off' });
           break;
         }
         case '/api/launcher/standing': {                 // consigne de livraison d'UNE demande : posée ou retirée

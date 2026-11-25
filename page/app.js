@@ -5313,6 +5313,14 @@ function renderOrders(it) {
   const open = orderUi.open;
   if (open === 'go' || (open && open.startsWith('verdict:'))) {
     const f = el('div', 'orderform');
+    // Feu vert : la consigne tirée du diagnostic (✨) remplit le champ dès qu'elle arrive, s'il est encore vide. Pas
+    // quand le diagnostic ne conclut à aucun correctif de code : il n'y a pas de correctif à reprendre.
+    if (open === 'go' && view.conclusion !== 'none' && view.conclusion !== 'manual') {
+      startAi('go', it, hd);
+      prefillAi('go');
+      const ai = aiChip('go', it);
+      if (ai) { const chips = el('div', 'actions'); chips.append(el('span', 'meta', T('Consigne :', 'Instruction:')), ai); f.append(chips); }
+    }
     const ta = el('textarea'); ta.value = orderUi.text; ta.maxLength = 2000; ta.rows = 3;
     ta.placeholder = open === 'go' ? T('Consigne pour la session de développement (facultatif) — ex. « charge les agents à part, comme dans AppointmentEndpointSetup »', 'Instruction for the development session (optional) — e.g. "load the agents separately, as in AppointmentEndpointSetup"') : T('Commentaire (facultatif)', 'Comment (optional)');
     ta.oninput = () => { orderUi.text = ta.value; };
@@ -5336,11 +5344,11 @@ function renderOrders(it) {
       : T('🗑️ Abandonner HD-' + hd + ' : le sujet n’a plus d’intérêt. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close « Abandonné ».',
       '🗑️ Drop HD-' + hd + ': the subject is no longer worth pursuing. The requester is told with your note, the questions still open are closed and the request is closed as "Dropped".')));
     // Motifs tout faits (modules.launcher.abandonReasons) : un clic remplit le mot, qui reste modifiable avant l'envoi.
-    // En tête, le motif tiré du diagnostic par un petit modèle (abandonAiChip), demandé à l'ouverture du formulaire.
+    // En tête, le motif tiré du diagnostic par un petit modèle (aiChip), demandé à l'ouverture du formulaire.
     const reasons = (runData && Array.isArray(runData.abandonReasons)) ? runData.abandonReasons : [];
-    startAbandonAi(it, hd);
-    prefillAbandonAi();   // motif déjà là (gardé du serveur) : le mot part pré-rempli dès l'ouverture
-    const ai = abandonAiChip(it);
+    startAi('word', it, hd);
+    prefillAi('word');   // motif déjà là (gardé du serveur) : le mot part pré-rempli dès l'ouverture
+    const ai = aiChip('word', it);
     // Réponse restée sans suite : ce qui a été décidé s'offre comme mot, ligne par ligne (la carte ne dit pas toujours laquelle clôt).
     if (dd) {
       const mine = el('div', 'actions');
@@ -5380,9 +5388,9 @@ function renderOrders(it) {
       '✔ Close HD-' + hd + ': the diagnosis concludes there is nothing to fix. The requester is told with your note, the questions still open are closed and the request is closed (outcome "Dropped", reason = your note).')));
     // Comme pour l'abandon : le mot tiré du diagnostic (✨) remplace le mot type dès qu'il arrive, si tu n'y as pas
     // touché ; le mot type reste à un clic.
-    startAbandonAi(it, hd);
-    prefillAbandonAi();
-    const ai = abandonAiChip(it), chips = el('div', 'actions');
+    startAi('word', it, hd);
+    prefillAi('word');
+    const ai = aiChip('word', it), chips = el('div', 'actions');
     chips.append(el('span', 'meta', T('Motif :', 'Reason:')), ai || el('span', null));
     const std = el('button', 'quick' + (orderUi.text === CLOSE_WORD ? ' primary' : ''), T('Mot type', 'Standard note')); std.title = CLOSE_WORD; std.disabled = orderUi.busy;
     std.onclick = () => { orderUi.text = CLOSE_WORD; renderOrders(it); };
@@ -5463,55 +5471,63 @@ function adoptForm(it, hd, pr) {
     + ' — seul ce commit est adopté : si la PR bouge encore, nouveau refus avec le nouveau diff. Rebase, contrôles rejoués (20 à 40 min), puis squash-merge en PRODUCTION.', 'Order "merge ' + hd + ' --adopt-head ' + (d.prHead ? String(d.prHead).slice(0, 10) + '…' : '<sha>') + '"' + ' — only this commit is adopted: if the PR moves again, a new refusal with the new diff. Rebase, checks replayed (20 to 40 min), then squash-merge to PRODUCTION.')));
   return f;
 }
-// Mot d'abandon tiré du diagnostic (server/src/abandon-suggest.ts) : demandé une fois par demande à l'ouverture du
-// formulaire, puis toutes les 3 s tant que le modèle tourne (2 min au plus). La puce se repeint seule, sans redessiner
-// le formulaire : le mot en cours de frappe garde le focus.
-let abandonAi = { hd: null, it: null, state: null, text: '', since: 0, filled: false };
-// Le motif ✨ pré-remplit le mot dès qu'il arrive, formulaire d'abandon ou de clôture ouvert, une fois par demande, et
-// seulement si le mot est encore vide — ou, pour la clôture, encore le mot type (closeWord) laissé tel quel : ce que
-// tu as tapé ou choisi n'est jamais écrasé, et un mot vidé exprès ne se remplit plus.
-// Rend null (pas encore : motif absent ou formulaire fermé), '' (décidé, rien à remplir) ou le mot à poser.
+// Texte tiré du diagnostic (server/src/abandon-suggest.ts), un par sorte : `word`, le mot au demandeur d'un abandon ou
+// d'une clôture ; `go`, la consigne du feu vert pour la session de développement. Demandé une fois par demande à
+// l'ouverture du formulaire, puis toutes les 3 s tant que le modèle tourne (2 min au plus). La puce se repeint seule,
+// sans redessiner le formulaire : le texte en cours de frappe garde le focus.
+const AI_FORMS = { word: ['abandon', 'close'], go: ['go'] };
+const AI_ID = { word: 'abandon-ai', go: 'go-ai' };
+const ais = { word: aiFresh('word', null, null, false), go: aiFresh('go', null, null, false) };
+function aiFresh(kind, hd, it, filled) { return { kind, forms: AI_FORMS[kind], hd, it, state: hd ? 'pending' : null, text: '', since: Date.now(), filled }; }
+// Le texte ✨ pré-remplit le champ dès qu'il arrive, formulaire de sa sorte ouvert (ai.forms), une fois par demande, et
+// seulement si le champ est encore vide — ou, pour la clôture, encore le mot type (closeWord) laissé tel quel : ce que
+// tu as tapé ou choisi n'est jamais écrasé, et un champ vidé exprès ne se remplit plus.
+// Rend null (pas encore : texte absent ou formulaire fermé), '' (décidé, rien à remplir) ou le texte à poser.
 function aiPrefill(ai, ui, closeWord = '') {
-  if (ai.filled || ai.state !== 'ready' || !ai.text || (ui.open !== 'abandon' && ui.open !== 'close')) return null;
+  if (ai.filled || ai.state !== 'ready' || !ai.text || !(ai.forms || ['abandon', 'close']).includes(ui.open)) return null;
   return !ui.text.trim() || (ui.open === 'close' && closeWord && ui.text === closeWord) ? ai.text : '';
 }
-/** Applique aiPrefill ; vrai si le mot vient d'être pré-rempli. */
-function prefillAbandonAi() {
-  const t = aiPrefill(abandonAi, orderUi, CLOSE_WORD);
+/** Applique aiPrefill ; vrai si le champ vient d'être pré-rempli. */
+function prefillAi(kind) {
+  const ai = ais[kind], t = aiPrefill(ai, orderUi, CLOSE_WORD);
   if (t === null) return false;
-  abandonAi.filled = true;
+  ai.filled = true;
   if (!t) return false;
   orderUi.text = t; return true;
 }
-function startAbandonAi(it, hd) {
-  abandonAi.it = it;
-  if (abandonAi.hd === hd && !(abandonAi.state === 'failed' && Date.now() - abandonAi.since > 120000)) return;
-  abandonAi = { hd, it, state: 'pending', text: '', since: Date.now(), filled: abandonAi.hd === hd && abandonAi.filled };
-  pollAbandonAi(hd);
+function startAi(kind, it, hd) {
+  const ai = ais[kind]; ai.it = it;
+  if (ai.hd === hd && !(ai.state === 'failed' && Date.now() - ai.since > 120000)) return;
+  ais[kind] = aiFresh(kind, hd, it, ai.hd === hd && ai.filled);
+  pollAi(kind, hd);
 }
-async function pollAbandonAi(hd) {
-  let j = null; try { j = await postJson('/api/launcher/abandon-reason', { hd }); } catch {}
-  if (abandonAi.hd !== hd) return;
+async function pollAi(kind, hd) {
+  let j = null; try { j = await postJson('/api/launcher/abandon-reason', { hd, kind }); } catch {}
+  const ai = ais[kind]; if (ai.hd !== hd) return;
   const st = j && ['off', 'none', 'pending', 'ready', 'failed'].includes(j.state) ? j.state : 'failed';
-  abandonAi.state = st === 'pending' && Date.now() - abandonAi.since > 120000 ? 'failed' : st;
-  abandonAi.text = (j && typeof j.text === 'string' && j.text) || '';
+  ai.state = st === 'pending' && Date.now() - ai.since > 120000 ? 'failed' : st;
+  ai.text = (j && typeof j.text === 'string' && j.text) || '';
   // Pré-rempli dans le champ en place (le focus reste où il est) ; son « input » réactive le bouton d'envoi.
-  const filled = prefillAbandonAi(), ta = filled && $('abandon-ai') ? $('abandon-ai').closest('.orderform')?.querySelector('textarea') : null;
+  const id = AI_ID[kind], filled = prefillAi(kind), ta = filled && $(id) ? $(id).closest('.orderform')?.querySelector('textarea') : null;
   if (ta) { ta.value = orderUi.text; ta.dispatchEvent(new Event('input')); }
-  else if (filled && abandonAi.it) renderOrders(abandonAi.it);
-  const old = $('abandon-ai'), chip = abandonAiChip(abandonAi.it);
-  // Rien à proposer et aucun motif tout fait : la ligne « Motif : » part avec la puce.
+  else if (filled && ai.it) renderOrders(ai.it);
+  const old = $(id), chip = aiChip(kind, ai.it);
+  // Rien à proposer et aucun motif tout fait : la ligne « Motif : » (ou « Consigne : ») part avec la puce.
   if (old && !chip && old.parentElement && old.parentElement.children.length <= 2) old.parentElement.remove();
   else if (old) old.replaceWith(chip || el('span', null));
-  if (abandonAi.state === 'pending') setTimeout(() => { if (abandonAi.hd === hd && (orderUi.open === 'abandon' || orderUi.open === 'close')) pollAbandonAi(hd); else if (abandonAi.hd === hd) abandonAi.hd = null; }, 3000);
+  if (ai.state === 'pending') setTimeout(() => { if (ais[kind].hd === hd && ai.forms.includes(orderUi.open)) pollAi(kind, hd); else if (ais[kind].hd === hd) ais[kind].hd = null; }, 3000);
 }
-/** Puce du motif calculé : « en cours », prête, ou rien (pas de compte rendu, modèle éteint ou en échec). */
-function abandonAiChip(it) {
-  const s = abandonAi.state, t = abandonAi.text;
-  if (s === 'pending') { const c = el('button', 'quick', T('✨ motif tiré du diagnostic…', '✨ reason from the diagnosis…')); c.id = 'abandon-ai'; c.disabled = true; return c; }
+/** Puce du texte calculé : « en cours », prêt, ou rien (pas de compte rendu, modèle éteint ou en échec). */
+function aiChip(kind, it) {
+  const ai = ais[kind], s = ai.state, t = ai.text, go = kind === 'go';
+  if (s === 'pending') {
+    const c = el('button', 'quick', go ? T('✨ consigne tirée du diagnostic…', '✨ instruction from the diagnosis…') : T('✨ motif tiré du diagnostic…', '✨ reason from the diagnosis…'));
+    c.id = AI_ID[kind]; c.disabled = true; return c;
+  }
   if (s !== 'ready' || !t) return null;
-  const c = el('button', 'quick' + (orderUi.text === t ? ' primary' : ''), '✨ ' + (t.length > 60 ? t.slice(0, 57) + '…' : t)); c.id = 'abandon-ai';
-  c.title = T('Proposé par un petit modèle à partir du dernier compte rendu de la demande — relis-le avant d’envoyer :\n', 'Suggested by a small model from the request’s last report — read it before sending:\n') + t;
+  const c = el('button', 'quick' + (orderUi.text === t ? ' primary' : ''), '✨ ' + (t.length > 60 ? t.slice(0, 57) + '…' : t)); c.id = AI_ID[kind];
+  c.title = (go ? T('Proposée par un petit modèle à partir du dernier compte rendu de la demande — relis-la avant d’envoyer :\n', 'Suggested by a small model from the request’s last report — read it before sending:\n')
+    : T('Proposé par un petit modèle à partir du dernier compte rendu de la demande — relis-le avant d’envoyer :\n', 'Suggested by a small model from the request’s last report — read it before sending:\n')) + t;
   c.disabled = orderUi.busy; c.onclick = () => { orderUi.text = t; renderOrders(it); };
   return c;
 }
