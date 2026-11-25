@@ -356,7 +356,9 @@ a safe first look.
 - `npm test` builds the driver once (`global-setup.ts`; `SD_DRIVER_EXE` uses a prebuilt one), then runs vitest,
   **one file at a time**. Windows only; CI runs on `windows-latest`.
 - `npm run test:tmux` runs the `tmux-*.test.ts` and `macos-*.test.ts` files, the only ones meant to pass outside Windows so far; the
-  `tmux` job of CI runs them on `macos-latest` and `ubuntu-latest`. `tmux-tabs.test.ts` covers what opening a tab asks of the driver. `tmux-live.test.ts` needs a real tmux and is
+  `tmux` job of CI runs them on `ubuntu-latest` for every pull request, and `macos.yml` on `macos-latest` for `main`
+  and for the pull requests that touch the files it lists (that runner is expensive: add a file there when only
+  macOS can prove it). `tmux-tabs.test.ts` covers what opening a tab asks of the driver. `tmux-live.test.ts` needs a real tmux and is
   skipped without one (Windows): its test consoles are `test/fake-console.mjs` run under the name `claude` in a tmux
   server of their own (`TmuxBench`, `tmux-helpers.ts`, socket `sd-test-…`), never the user's. It also starts the
   whole server on a throw-away profile and that tmux.
