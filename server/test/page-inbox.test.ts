@@ -50,6 +50,11 @@ describe('inboxOf : les demandes rangées par qui a la main', () => {
     expect(rest.map((x) => [x.hd, x.kind]).sort()).toEqual([['1', 'done'], ['2', 'other'], ['3', 'none'], ['4', 'none']]);
     expect(mine.map((x) => x.hd)).toEqual(['5']);
   });
+  test('carte répondue que le lanceur n’a pas encore lue : la demande repasse chez lui, même en production', () => {
+    const { moving, rest } = fns.inboxOf([item('1', { answered: true }, { view: { ball: 'done' } }), item('2', {}, { view: { ball: 'done' } })], NOW);
+    expect(moving.map((x) => [x.hd, x.kind])).toEqual([['1', 'launcher']]);
+    expect(rest.map((x) => [x.hd, x.kind])).toEqual([['2', 'done']]);
+  });
   test('ni session ni passe d’automate, et une liste absente ne casse rien', () => {
     expect(fns.inboxOf([{ kind: 'open', key: 's' }, { kind: 'pass' }, null], NOW)).toEqual({ mine: [], moving: [], rest: [] });
     expect(fns.inboxOf(null, NOW)).toEqual({ mine: [], moving: [], rest: [] });

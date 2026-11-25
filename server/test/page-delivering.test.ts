@@ -20,7 +20,7 @@ describe('étape delivering', () => {
     const say = (look: string, kind: string, pr: unknown = 42) => deliveryState({ look, kind }, 'etape', pr);
     // Demande sans étape, ou vue absente : pas de bandeau.
     expect(deliveryState(null, null, 42)).toBeNull();
-    expect(say('prod', 'in-production')).toEqual({ look: 'prod', text: '🚀 En production — livrée et déployée, plus rien à faire ici' });
+    expect(say('prod', 'in-production')).toEqual({ look: 'prod', text: '🚀 En production — livrée et déployée' });
     // PR prête, recette ou relecture en cours : les boutons de livraison sont offerts, donc on dit que rien n'est livré.
     expect(say('onway', 'pr-open')).toEqual({ look: 'onway', text: '⏳ Pas encore en production — PR #42 ouverte, pas encore livrée' });
     expect(say('onway', 'delivering')).toEqual({ look: 'onway', text: '⏳ Pas encore en production — livraison de la PR #42 en cours' });

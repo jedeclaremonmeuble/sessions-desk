@@ -212,7 +212,12 @@ describe('réponse qu’aucun run n’a suivie', () => {
     for (const k of ['go', 'manual', 'close']) { expect(fns.decidedHolds(k, dec('')), k).toBeNull(); expect(fns.decidedHolds(k, dec('close')), k).toBe('unapplied'); }
     // Arbitrage sans effet déclaré, tout juste rendu sur un diagnostic posé : le lanceur va le lire, pas de « feu vert attendu ».
     for (const k of ['go', 'manual', 'close']) expect(fns.decidedHolds(k, dec('', 'pending')), k).toBe('pending');
-    for (const k of ['pr', 'refused', null]) { expect(fns.decidedHolds(k, dec('close')), String(k)).toBeNull(); expect(fns.decidedHolds(k, dec('', 'pending')), String(k)).toBeNull(); }
+    for (const k of ['pr', 'refused']) { expect(fns.decidedHolds(k, dec('close')), String(k)).toBeNull(); expect(fns.decidedHolds(k, dec('', 'pending')), String(k)).toBeNull(); }
+    // Étape sans « à toi » (en production) : la réponse pas encore lue réactive la demande ; restée sans suite, rien.
+    expect(fns.decidedHolds(null, dec('', 'pending'))).toBe('pending');
+    expect(fns.decidedHolds(null, dec('go', 'pending'))).toBe('pending');
+    expect(fns.decidedHolds(null, dec('close'))).toBeNull();
+    expect(fns.decidedHolds(null, dec(''))).toBeNull();
     expect(fns.decidedHolds('other', null)).toBeNull();
   });
   test('decisionRefs : les autres demandes citées — option qui en vise une, ou « HD-… » dans le texte —, sans celle de la carte', () => {

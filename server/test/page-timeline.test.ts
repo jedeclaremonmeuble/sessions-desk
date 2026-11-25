@@ -85,6 +85,8 @@ describe('guideOf : où on en est, quoi faire', () => {
     // Un run en cours, une demande close passent toujours devant.
     expect(fns.guideOf({ decided: decided('unapplied'), running: true, phase: 'dev' }).who).toBe('🤖 Le lanceur travaille');
     expect(fns.guideOf({ decided: decided('pending'), closed: true }).who).toBe('🏁 Demande close');
+    // Demande en production réactivée par une réponse : plus « Terminée » tant que le lanceur ne l'a pas lue.
+    expect(fns.guideOf({ decided: decided('pending'), ball: 'done' })).toMatchObject({ look: 'busy', who: '⏳ Réponse donnée — chez le lanceur' });
   });
   test('sans « à toi » : session qui a repris, ordre déposé, puis qui a la main', () => {
     expect(fns.guideOf({ carried: true, ball: 'user' }).who).toBe('↪ Reprise dans une session');
