@@ -4153,6 +4153,8 @@ function guideOf(g) {
     const next = g.modes ? chainAfter(g.todo.kind, g.modes, !!g.armed) : '';
     return { look: g.todo.kind === 'refused' ? 'waiting' : 'ask', who: T('👉 À toi — ', '👉 Your turn — ') + String(g.todo.text || '').replace(/^\S+\s+/, ''), text, ...(next ? { next } : {}) };
   }
+  // Feu vert donné d'ici à l'instant (`goGiven`, goHeldFor) : la vue du serveur dit encore « à toi » quelques secondes.
+  if (g.goGiven) return { look:'busy', who:T('⏳ Feu vert donné — chez le lanceur', '⏳ Go-ahead given — with the launcher'), text:T('Le correctif est en file : rien à refaire, la demande change d’étape dans quelques secondes.', 'The fix is queued: nothing to redo, the request changes stage within a few seconds.') };
   if (g.carried) return { look:'idle', who:T('↪ Reprise dans une session', '↪ Taken over in a session'), text:T('La suite se joue dans la session ouverte : c’est elle qui se signale quand elle t’attend.', 'What follows happens in the open session: it flags itself when it waits for you.') };
   if (g.dropped) return { look:'busy', who:T('⏳ Ordre déposé', '⏳ Order filed'), text:T('Le lanceur le prend à sa prochaine passe (une à deux minutes) : rien à refaire.', 'The launcher takes it on its next pass (one to two minutes): nothing to redo.') };
   if (g.ball === 'launcher') return { look:'busy', who:T('🤖 Chez le lanceur', '🤖 With the launcher'), text:T('Il a la main : rien à faire, il revient vers toi dès qu’une décision est nécessaire.', 'It has the ball: nothing to do, it comes back to you as soon as a decision is needed.') };
@@ -4301,7 +4303,7 @@ function renderRunDetail(it, force) {
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
   { const dt = decidedTodo(req), dd = dt ? decidedState(req).all[0] : null;
-    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed' });
+    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed' });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
     if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
@@ -5356,6 +5358,9 @@ async function sendOrder(it, o) {
   } catch { res = { ok: false, text: T('⛔ lanceur injoignable', '⛔ launcher unreachable') }; }
   if (orderUi.key !== key) return;
   const arm = res.ok && o.order === 'go' && orderUi.arm;
+  // Feu vert accepté : le lanceur n'écrit le run `go` et la nouvelle étape que quelques secondes après avoir répondu.
+  // D'ici là la vue relue redisait « Feu vert attendu » et reproposait le geste : retenu comme pour une carte (goHeldFor).
+  if (res.ok && o.order === 'go') goHeld.set(String(it.run.hd), headDirOf(byKey(key) || it));
   orderUi.busy = false; orderUi.result = { ...res, order: o.order, at: Date.now() }; if (res.ok) { orderUi.open = null; orderUi.text = ''; orderUi.arm = false; }
   if (arm) await sendStanding(it, true);
   say(res.text.split('\n')[0]);

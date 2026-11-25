@@ -174,6 +174,9 @@ latest one. Only `look` differs: "waits for the user" colours the latest run onl
 request it keeps, older than the window included, and keeps the requests that wait for the user (`waitingOn: actor`,
 stage entered less than `WAIT_KEEP_MS` ago, 7 days) even when their last run left the window. Without the parameter
 (the runs list of the 🤖 screen) the answer holds the runs of the window only. Each form has its own 15 s cache entry.
+For a minute after an accepted order or card answer (`Launcher.expectChange`) an entry is kept 2 s only: the launcher
+writes what follows (the `go` run, the new stage) a few seconds after its command has answered. Meanwhile the page
+holds a go-ahead it just gave (`goHeld`): no "your turn", no go-ahead button, until a new run of the request shows.
 
 **Chaining settings.** The launcher has four settings that decide what runs by itself between two stages (`triage`,
 `devMode`, `recetteMode`, `reworkMode` of its `state.json`, returned as such by the view). The 🤖 screen draws the

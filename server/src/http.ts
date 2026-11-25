@@ -999,8 +999,8 @@ export class Server {
           const done = await runLauncherOrder(j, process.env, this.cfg.modules.launcher);
           body = JSON.stringify(done);
           // Ordre accepté : retenu même si le lanceur reprend son fichier avant la vue suivante (Launcher.noteOrder).
-          if (done.ok === true) { this.launcher.noteOrder(psString(pget(j, 'hd')), psString(pget(j, 'order'))); this.launcher.noteGiven(j, done); }
-          this.launcher.invalidate();
+          if (done.ok === true) { this.launcher.noteOrder(psString(pget(j, 'hd')), psString(pget(j, 'order'))); this.launcher.noteGiven(j, done); this.launcher.expectChange(); }
+          else this.launcher.invalidate();
           break;
         }
         case '/api/launcher/abandon-reason': {           // mot d'abandon tiré du diagnostic : répond tout de suite, le modèle tourne à part
@@ -1028,7 +1028,7 @@ export class Server {
           if (!isObjBody(j)) { status = 400; body = '{}'; break; }
           const r = await answerCard(j, process.env, this.cfg.modules.launcher);
           if (r.ok === true) this.launcher.noteGiven(j, r);
-          if (r.ok === true || r.gone) { this.launcher.cards.drop(String((j as Record<string, unknown>).hd), String((j as Record<string, unknown>).card)); forgetHd(String((j as Record<string, unknown>).hd)); this.launcher.invalidate(); }
+          if (r.ok === true || r.gone) { this.launcher.cards.drop(String((j as Record<string, unknown>).hd), String((j as Record<string, unknown>).card)); forgetHd(String((j as Record<string, unknown>).hd)); this.launcher.expectChange(); }
           body = JSON.stringify(r);
           break;
         }
