@@ -32,6 +32,8 @@ export interface DriverOps {
   /** Arguments de wt.exe, en une chaîne (comme Start-Process -ArgumentList). */
   wt: { args: { args: string }; result: { pid: number | null } };
   toast: { args: { title: string; text: string; launch: string }; result: true };
+  /** Pilote tmux seulement : une fenêtre par élément, dans le dossier donné, qui lance ce programme et ses arguments. */
+  tabs: { args: { tabs: { cwd: string; argv: string[] }[] }; result: { opened: number } };
 }
 export type DriverOp = keyof DriverOps;
 
@@ -45,7 +47,7 @@ export interface Driver {
 /** Délais maximum par opération (ms). sendKeys : jusqu'à 20 éléments × 500 ms ; focus : 12 × 200 ms + UI Automation. */
 export const DEFAULT_TIMEOUTS: Record<string, number> = {
   ping: 5_000, title: 5_000, foregroundTitle: 5_000, idleSeconds: 5_000, read: 5_000, suggestion: 5_000,
-  send: 10_000, sendKeys: 20_000, focus: 15_000, wt: 10_000, toast: 10_000,
+  send: 10_000, sendKeys: 20_000, focus: 15_000, wt: 10_000, toast: 10_000, tabs: 10_000,
 };
 const FALLBACK_TIMEOUT = 10_000;
 

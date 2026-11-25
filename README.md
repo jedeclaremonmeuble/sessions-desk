@@ -198,13 +198,18 @@ Start each session in a tmux window (`tmux new-window claude`, or `claude` typed
 <name>` points the server at another tmux server (`tmux -L <name>`).
 
 What works today: the list of sessions and their status, conversations, search, the screen of a session, sending a
-message, answering a dialog or a menu, interrupting a turn, closing a session, git and pull-request state. A session
-started outside tmux is listed with its conversation and status, but its screen cannot be read and nothing can be
-sent to it.
+message, answering a dialog or a menu, interrupting a turn, closing a session, git and pull-request state, and
+everything that opens a tab: new session (with a new worktree or not), reopening or relaunching a session, context
+handoff. A session started outside tmux is listed with its conversation and status, but its screen cannot be read
+and nothing can be sent to it.
+
+A "tab" is a tmux window. It opens in the tmux session you used last; when no tmux server is running, in a detached
+session named `sessions-desk` (`tmux attach -t sessions-desk` to see it). The session is started by your own shell,
+opened as at login (`$SHELL -lic`), so that `claude` is found as in your terminal; that shell stays open in the
+window when Claude Code exits.
 
 Not there yet:
 
-- opening a tab from the page: new session, reopening or relaunching a session, context handoff and team handover;
 - notifications, bringing the terminal to the front, "seen" from the tab in the foreground, showing a file in the
   Finder, the system part of the machine vitals;
 - starting at logon and updating by itself (the scripts of `server/watchdog` are PowerShell);
