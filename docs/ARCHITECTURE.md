@@ -452,7 +452,12 @@ Windows of the same origin talk over a `BroadcastChannel` (`sd.windows`), never 
 asks which usual page takes a tile it was clicked on (`ask` / `offer` / `go`), and each usual page says which
 session it shows (`sel`). A window that gets no answer within 150 ms acts alone. Reply drafts travel on the same
 channel (`draft`): typed in a mosaic tile or in the detail, a draft is stored by every open window under the
-session's key, and a window that opens asks the others for theirs (`hello`).
+session's key, and a window that opens asks the others for theirs (`hello`). What a window does to a launcher request travels
+there too (`runs`): each window reads `/api/launcher` on its own 30 s timer, so the detail and a mosaic on another
+screen disagreed until the other one's turn. A window that gave an order, answered a card or set a standing order
+says so, with what only the page knows (the go-ahead just given, `goHeld`; the card just answered), and the others
+read again at once and follow the request closely like the window that acted; a read whose answer changed is
+announced the same way (`runsTell`, `runsHeard`; `runsNews`, pure, bounds the message).
 
 A mosaic also says it is open (`mosaic`, every tick, and when it stops). While one is open in another window, a usual
 page folds its list column into a narrow rail (`applyRail`, `body.rail`): unfold, new session, search and one counter
