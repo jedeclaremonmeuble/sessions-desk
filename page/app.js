@@ -424,6 +424,68 @@ function renderVitals() {
   box.className = v.stale ? 'stale' : ''; box.title = v.tip + (v.stale ? '\n\n' + T('Relevé ancien : le serveur ne mesure plus.', 'Old reading: the server is no longer measuring.') : '');
   for (const c of v.cells) { const d = el('span', 'vcell ' + c.level); d.append(el('b', null, c.big), ' ' + c.label); box.append(d); }
 }
+// ── Ligne de signaux, sous les signes vitaux : ce qui se surveille HORS des sessions, une case chacun — ce que
+// surveille un automate (`health` de /api/automations : la santé de la production, par exemple), l'état de déploiement
+// (module « deployments »), les exécutions GitHub Actions des dépôts suivis (data.workflows, serveur : workflows.ts).
+// Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt.
+// signalsView est PURE (testée : server/test/signals-page.test.ts) : (automates, déploiement, exécutions, maintenant)
+// → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
+function signalsView(autos, dep, flows, now) {
+  const cells = [], SIGNAL_STALE = 5 * 60000;
+  const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
+  const read = at => T('relevé il y a ', 'read ') + since(now - at) + T('', ' ago');
+  for (const a of autos || []) {
+    const h = a.health; if (!h) continue;
+    const stale = now - h.at > (a.everyMinutes ? a.everyMinutes * 2.5 : 1440) * 60000;
+    cells.push({ key: 'health:' + a.id, icon: a.icon || '🩺', label: a.label, big: h.label, stale, go: { pass: a.id + ':' + h.run },
+      level: h.level === 'error' ? 'waiting' : h.level === 'warn' ? 'ask' : h.level === 'ok' ? 'busy' : 'idle',
+      tip: a.label + T(' : ', ': ') + h.label + ' — ' + read(h.at) + (h.dryRun ? T(' (passe à blanc)', ' (dry run)') : '') + (h.summary ? '\n' + h.summary : '')
+        + (stale ? '\n' + T('Relevé ancien : l’automate ne passe plus ?', 'Old reading: is the script still running?') : '') });
+  }
+  if (dep) {
+    const stale = !!dep.error || dep.at == null || now - dep.at > 20 * 60000;
+    cells.push({ key: 'deploy', icon: '🚀', label: dep.label || T('production', 'production'), stale, go: { view: 'deploys' },
+      big: dep.late || !dep.pending ? dep.big : dep.pending + T(' en attente', ' pending'), level: dep.late ? 'ask' : dep.settled ? 'busy' : 'idle',
+      tip: (dep.label || T('Production', 'Production')) + (dep.at != null ? ' — ' + read(dep.at) : '') + (dep.error ? T(' · lecture en échec', ' · read failed') : '')
+        + (dep.pending ? '\n' + dep.pending + T(' commit(s) en attente de déploiement', ' commit(s) awaiting deployment') : '')
+        + dep.lines.map(l => '\n' + l.name + ' ' + l.sha + ' — ' + l.text).join('') });
+  }
+  for (const r of (flows && flows.repos) || []) {
+    const red = r.main.filter(w => w.state === 'failed'), run = r.running || 0, never = r.at == null;
+    const line = x => x.workflow + ' · ' + x.branch + (x.title ? ' — ' + x.title : '') + T(' (il y a ', ' (') + since(now - x.at) + T(')', ' ago)');
+    const tip = [r.repo + (r.branch ? ' — ' + r.branch : '') + (never ? '' : ' — ' + read(r.at))];
+    if (r.error) tip.push(T('Lecture en échec : `gh` absent, non connecté, ou dépôt inconnu.', 'Read failed: `gh` missing, not signed in, or unknown repository.'));
+    for (const w of r.main) tip.push((w.state === 'failed' ? '✗ ' : w.state === 'ok' ? '✓ ' : '· ') + w.workflow + (w.running ? ' ⏳' : '') + (w.title ? ' — ' + w.title : '') + T(' (il y a ', ' (') + since(now - w.at) + T(')', ' ago)'));
+    if (!never && !r.main.length) tip.push(T('Aucune exécution récente sur la branche principale.', 'No recent run on the main branch.'));
+    if (run) tip.push('', T('En cours (' + run + ') :', 'Running (' + run + '):'), ...r.active.map(line));
+    if (r.failed.length) tip.push('', T('En échec sur d’autres branches (24 h) :', 'Failed on other branches (24 h):'), ...r.failed.map(line));
+    cells.push({ key: 'flow:' + r.repo, icon: '⚙', label: r.repo.split('/').pop(), stale: !never && (!!r.error || now - r.at > SIGNAL_STALE), tip: tip.join('\n'),
+      big: never ? (r.error ? '⚠' : '…') : (red.length ? '✗ ' + (red.length === 1 ? red[0].workflow : red.length) : r.main.length ? '✓' : '–') + (run ? ' ⏳' + run : ''),
+      level: never ? (r.error ? 'ask' : 'idle') : red.length ? 'waiting' : r.main.some(w => w.state === 'ok') ? 'busy' : 'idle',
+      go: { url: (red[0] && red[0].url) || r.url || null } });
+  }
+  return cells.length ? { cells } : null;
+}
+function renderSignals() {
+  const box = $('signals'); if (!box) return;
+  const D = !deploysOff() && deployData && deployData.present ? deployData : null;
+  let dep = null;
+  if (D) {
+    const p = versionsView({ at: D.at, launcher: null, prod: { label: D.label, at: D.at, error: D.error, components: D.components } }, D.now).prod;
+    dep = { label: D.label, at: D.at, error: D.error, big: p.big, late: p.level === 'ask', lines: p.lines, pending: D.listed ? D.pending.length : 0,
+      settled: D.components.length > 0 && D.components.every(c => c.rolledOut && c.pending === 0) };
+  }
+  const v = signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now());
+  const sig = v ? v.cells.map(c => [c.key, c.icon, c.label, c.big, c.level, c.stale, c.tip, c.go.url || ''].join('\u0001')).join('\u0002') : '';
+  if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.replaceChildren();
+  if (!v) return;
+  for (const c of v.cells) {
+    const b = el('button', 'scell ' + c.level + (c.stale ? ' stale' : '')); b.type = 'button'; b.title = c.tip;
+    b.append(c.icon + ' ' + c.label + ' ', el('b', null, c.big));
+    b.onclick = () => { if (c.go.pass) openPass(c.go.pass); else if (c.go.view === 'deploys') openDeploys(); else if (c.go.url) window.open(c.go.url, '_blank', 'noopener'); };
+    box.append(b);
+  }
+}
 function renderQuota() {
   const box = $('quota'); if (!box) return;
   const all = quotas(), vs = all.filter(v => v.ok);
@@ -7194,7 +7256,7 @@ async function tick() {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose();
-    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); }
+    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
     if (pendingRun && runData) { const hd = pendingRun; pendingRun = null; openRun(hd); }   // ?run= : runs arrivés avant l'état

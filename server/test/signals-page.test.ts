@@ -1,0 +1,82 @@
+// Page : la ligne de signaux sous les signes vitaux (signalsView, PURE, extraite de app.js et exécutée seule) — ce que
+// surveille un automate, l'état de déploiement, les exécutions GitHub Actions des dépôts suivis.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, test } from 'vitest';
+import { PAGE_DIR } from './helpers.ts';
+
+const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+const m = /\nfunction signalsView\(autos, dep, flows, now\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!m) throw new Error('signalsView introuvable dans la page');
+const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number) => { cells: any[] } | null;
+
+const NOW = Date.UTC(2026, 10, 20, 14, 0); const MIN = 60000;
+const auto = (health: Record<string, unknown> | null, o: Record<string, unknown> = {}) => ({ id: 'sante', label: 'Santé prod', icon: '🩺', everyMinutes: 60,
+  health: health && { level: 'ok', label: 'calme', at: NOW - 12 * MIN, run: '20261120-134800', summary: 'rien à signaler', dryRun: false, ...health }, ...o });
+const dep = (o: Record<string, unknown> = {}) => ({ label: 'MonAppli', at: NOW - 2 * MIN, error: null, big: 'à jour', late: false, pending: 0, settled: true,
+  lines: [{ name: 'api', sha: '49fc299b3f', text: 'à jour' }], ...o });
+const wf = (o: Record<string, unknown> = {}) => ({ workflow: 'tests', branch: 'main', title: 'fix: une chose (#12)', at: NOW - 10 * MIN, url: 'https://github.com/moi/appli/actions/runs/1', state: 'ok', running: false, ...o });
+const repo = (o: Record<string, unknown> = {}) => ({ repo: 'moi/appli', at: NOW - MIN, error: false, branch: 'main', url: 'https://github.com/moi/appli/actions', main: [wf()], running: 0, active: [], failed: [], ...o });
+const one = (autos: unknown, d: unknown, flows: unknown) => signalsView(autos, d, flows, NOW)!.cells[0];
+
+describe('ligne de signaux', () => {
+  test('rien à montrer : pas de ligne', () => {
+    expect(signalsView(null, null, null, NOW)).toBeNull();
+    expect(signalsView([auto(null)], null, { repos: [] }, NOW)).toBeNull();
+  });
+
+  test('automate qui surveille : sa dernière valeur, colorée par son rang ; un clic ouvre la passe', () => {
+    expect(one([auto({})], null, null)).toMatchObject({ key: 'health:sante', icon: '🩺', label: 'Santé prod', big: 'calme', level: 'busy', stale: false, go: { pass: 'sante:20261120-134800' } });
+    expect(one([auto({ level: 'warn', label: 'degrade' })], null, null)).toMatchObject({ big: 'degrade', level: 'ask' });
+    expect(one([auto({ level: 'error', label: 'incident' })], null, null).level).toBe('waiting');
+    expect(one([auto({ level: 'unknown', label: 'inédit' })], null, null)).toMatchObject({ big: 'inédit', level: 'idle' });
+    const c = one([auto({ dryRun: true })], null, null);
+    expect(c.tip).toBe('Santé prod : calme — relevé il y a 12 min (passe à blanc)\nrien à signaler');
+  });
+
+  test('relevé de santé ancien (deux périodes et demie sans passe) : estompé, et dit', () => {
+    const c = one([auto({ at: NOW - 151 * MIN })], null, null);
+    expect(c.stale).toBe(true);
+    expect(c.tip).toContain('Relevé ancien');
+    expect(one([auto({ at: NOW - 149 * MIN })], null, null).stale).toBe(false);
+    expect(one([auto({ at: NOW - 20 * 60 * MIN }, { everyMinutes: null })], null, null).stale).toBe(false);   // sans période : un jour
+  });
+
+  test('déploiement : à jour en vert, commits en attente comptés, retard en orange ; un clic ouvre l\'écran', () => {
+    expect(one(null, dep(), null)).toMatchObject({ key: 'deploy', label: 'MonAppli', big: 'à jour', level: 'busy', stale: false, go: { view: 'deploys' } });
+    expect(one(null, dep({ pending: 3, settled: false, big: 'déploiement' }), null)).toMatchObject({ big: '3 en attente', level: 'idle' });
+    expect(one(null, dep({ pending: 3, settled: false, late: true, big: '2 en retard' }), null)).toMatchObject({ big: '2 en retard', level: 'ask' });
+    expect(one(null, dep({ pending: 0, settled: false, big: 'déploiement' }), null)).toMatchObject({ big: 'déploiement', level: 'idle' });
+    expect(one(null, dep(), null).tip).toBe('MonAppli — relevé il y a 2 min\napi 49fc299b3f — à jour');
+    expect(one(null, dep({ error: 'hôte muet' }), null)).toMatchObject({ stale: true });
+    expect(one(null, dep({ at: NOW - 21 * MIN }), null).stale).toBe(true);
+  });
+
+  test('exécutions : branche principale verte, rouge avec le nom du workflow, ce qui tourne compté', () => {
+    expect(one(null, null, { repos: [repo()] })).toMatchObject({ key: 'flow:moi/appli', label: 'appli', big: '✓', level: 'busy', stale: false, go: { url: 'https://github.com/moi/appli/actions' } });
+    const red = one(null, null, { repos: [repo({ main: [wf({ workflow: 'garde', state: 'failed', url: 'https://github.com/moi/appli/actions/runs/7' }), wf()], running: 2, active: [wf({ branch: 'feat/x' })] })] });
+    expect(red).toMatchObject({ big: '✗ garde ⏳2', level: 'waiting', go: { url: 'https://github.com/moi/appli/actions/runs/7' } });   // le clic mène à l'exécution en échec
+    expect(one(null, null, { repos: [repo({ main: [wf({ state: 'failed' }), wf({ workflow: 'garde', state: 'failed' })] })] }).big).toBe('✗ 2');
+    expect(one(null, null, { repos: [repo({ main: [] })] })).toMatchObject({ big: '–', level: 'idle' });
+  });
+
+  test('exécutions : le survol détaille la branche principale, ce qui tourne et les échecs des autres branches', () => {
+    const c = one(null, null, { repos: [repo({ main: [wf({ running: true })], running: 1, active: [wf({ branch: 'feat/x', title: 'en cours' })], failed: [wf({ branch: 'fix/y', title: 'cassée', at: NOW - 3 * 60 * MIN })] })] });
+    expect(c.tip.split('\n')).toEqual(['moi/appli — main — relevé il y a 1 min', '✓ tests ⏳ — fix: une chose (#12) (il y a 10 min)', '', 'En cours (1) :', 'tests · feat/x — en cours (il y a 10 min)',
+      '', 'En échec sur d’autres branches (24 h) :', 'tests · fix/y — cassée (il y a 3 h)']);
+    expect(c.level).toBe('busy');                                    // un échec ailleurs ne rougit pas le dépôt
+  });
+
+  test('exécutions : jamais lu, lecture en échec, relevé ancien', () => {
+    expect(one(null, null, { repos: [repo({ at: null, main: [] })] })).toMatchObject({ big: '…', level: 'idle', stale: false });
+    expect(one(null, null, { repos: [repo({ at: null, error: true, main: [] })] })).toMatchObject({ big: '⚠', level: 'ask' });
+    const old = one(null, null, { repos: [repo({ error: true })] });
+    expect(old).toMatchObject({ big: '✓', stale: true });
+    expect(old.tip).toContain('Lecture en échec');
+    expect(one(null, null, { repos: [repo({ at: NOW - 6 * MIN })] }).stale).toBe(true);
+  });
+
+  test('ordre des cases : santé, déploiement, dépôts', () => {
+    expect(signalsView([auto({})], dep(), { repos: [repo(), repo({ repo: 'moi/outils' })] }, NOW)!.cells.map((c) => c.key)).toEqual(['health:sante', 'deploy', 'flow:moi/appli', 'flow:moi/outils']);
+  });
+});

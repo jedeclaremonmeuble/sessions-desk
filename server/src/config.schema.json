@@ -323,6 +323,25 @@
             }
           }
         },
+        "workflows": {
+          "description": "GitHub Actions runs of these repositories, read with `gh`: one cell per repository in the signals line.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repos"
+          ],
+          "properties": {
+            "repos": {
+              "type": "array",
+              "description": "`owner/name`, 8 at most.",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][\\w.-]{0,99}/[\\w.-]{1,100}$"
+              },
+              "maxItems": 8
+            }
+          }
+        },
         "automations": {
           "type": "array",
           "items": {
@@ -404,6 +423,47 @@
                 },
                 "description": "\"Run now\" buttons: python <cli> <args...>.",
                 "maxItems": 6
+              },
+              "health": {
+                "description": "What the script watches, told by each pass: `field` names a key of the history line (outside `pass`), the lists sort its values. Shown as a cell of the signals line.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "field"
+                ],
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][\\w-]{0,39}$"
+                  },
+                  "ok": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    "maxItems": 10
+                  },
+                  "warn": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    "maxItems": 10
+                  },
+                  "error": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    "maxItems": 10
+                  }
+                }
               }
             },
             "required": [
@@ -665,7 +725,11 @@
           "description": "Regular expressions (case ignored) matched against the suggestion text, e.g. \"^purge (the )?worktree\".",
           "type": "array",
           "maxItems": 20,
-          "items": { "type": "string", "minLength": 1, "maxLength": 300 }
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
         },
         "afterSeconds": {
           "description": "How long the session must have been idle, with the suggestion on screen, before it is launched (default 20).",

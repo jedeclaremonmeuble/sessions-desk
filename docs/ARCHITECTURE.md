@@ -39,6 +39,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
 | Machine vitals | `vitals.ts` | Free commit memory, disk, RAM, CPU and the heaviest processes, shown under the quota (`ui.vitals` thresholds); light reading every 15 s, system reading (Windows) by a detached PowerShell every 60 s, never awaited by the state loop |
+| Workflow runs | `workflows.ts` | Module `workflows`: the GitHub Actions runs of the repositories of `modules.workflows.repos`, read with `gh` (default branch once, then two `gh run list` per repository) in a detached pass every minute, never awaited by the state loop; `repoView` (pure) says what a repository shows. Carried by the state (`workflows`), no route of its own |
 | Modules | `launcher.ts`, `launcher-versions.ts` (the versions the launcher publishes), `launcher-view.ts` (what a launcher request shows and offers, from its stage: the page displays `run.view` — orders, "your turn" pill, row colour, delivery band, "drop the subject" — and no longer reads the stage for them; the `waiting` list is filtered by the same table), `cards.ts`, `run-live.ts`, `teams-watcher.ts`, `teams-kick.ts`, `usage.ts`, `usage-probe.ts`, `usage-parse.ts`, `automations.ts`, `deployments.ts` (the deployment state of an application, from a file a collector writes; the server keeps what reached production from one reading to the next, `advance`) | Optional modules, off unless `config.json` names them |
 | Standalone programs | `tagger.ts`, `teams-watcher.ts` | Also run as scheduled tasks (`node server/src/tagger.ts`), outside the server process |
 | Shared | `util.ts`, `i18n.ts`, `stall.ts` | Helpers, server-side French/English, performance trace |
@@ -288,12 +289,18 @@ a safe first look.
 ## The page (`page/app.js`)
 
 One file, sections marked by `// ── Title ──` comments. Search for those to find your way; the main ones, in order:
-language and globals · quota banner · peers · tags · git changes of a session · bulk close and relaunch · board · mosaic ·
+language and globals · quota banner · machine vitals · signals line · peers · tags · git changes of a session · bulk close and relaunch · board · mosaic ·
 Teams conversations · launcher and its runs · deployments · worktrees · automations · reboot recovery · relay health · navigation (the address
 says which screen is open) · config editor · attachments · reply drafts · line editing · `/` commands · per-session
 model · prompt suggestion · action buttons (`actionsFor`, pure) · search · new session and drafts · multi-send ·
 dialogs, menus and parked questions · full conversation and its Markdown · link with the server (disconnects,
 restarts, reload after a hot page swap) · copy on select.
+
+The **signals line** (`#signals`, under the vitals) is drawn by `renderSignals` from three sources the page already
+holds: `health` of each automation (`/api/automations`: the value of the history-line key an automation declares
+with `health`, sorted by its lists — `healthOf` in `automations.ts`), the deployment reading (`/api/deployments`,
+through `versionsView`) and `workflows` of the state. `signalsView` (pure, `signals-page.test.ts`) turns them into
+cells; a new signal is a new source there, not a new line in the header.
 
 The page polls `/api/state` every 2 s; the state carries the server's boot id and a fingerprint of the page files,
 so the page reloads itself after a restart or a hot page swap by `Deploy.ps1`.

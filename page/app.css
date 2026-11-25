@@ -422,6 +422,10 @@ body.dropping #main { background:color-mix(in srgb, var(--shell) 6%, transparent
 /* Signes vitaux du poste, sous le quota : quatre cases sur une ligne, la valeur colorée par son seuil. */
 #vitals { display:flex; gap:10px; margin-top:6px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); cursor:help; } #vitals:empty { display:none; }
 #vitals .vcell { flex:1 1 0; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } #vitals .vcell b { color:var(--ink); font-variant-numeric:tabular-nums; }
+#signals { display:flex; flex-wrap:wrap; gap:3px 12px; margin-top:5px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); } #signals:empty { display:none; }
+#signals .scell { all:unset; cursor:pointer; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; } #signals .scell:hover { color:var(--ink); }
+#signals .scell:focus-visible { outline:1px solid var(--mute); outline-offset:2px; } #signals .scell b { color:var(--ink); font-weight:600; } #signals .scell.stale { opacity:.6; }
+#signals .scell.busy b { color:var(--busy); } #signals .scell.ask b { color:var(--ask); } #signals .scell.waiting b { color:var(--waiting); }
 #vitals .vcell.ask b { color:var(--ask); } #vitals .vcell.waiting b { color:var(--waiting); } #vitals.stale { opacity:.6; }
 .qdeg { display:flex; justify-content:space-between; gap:8px; font-size:calc(12px * var(--subk, 1)); padding:3px 6px; border-radius:4px; border:1px solid var(--c); color:var(--ink); cursor:help; }
 .qdeg.waiting { --c:var(--waiting); } .qdeg.ask { --c:var(--ask); } .qdeg .qx { color:var(--mute); white-space:nowrap; }
