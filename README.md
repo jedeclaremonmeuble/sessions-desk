@@ -343,6 +343,13 @@ screen or a conversation, reply, answer a dialog, mark as seen. Sessions of anot
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
 own folder layout and is unlikely to fit yours unchanged.
 
+Its screen (`🤖`, key `l`) opens on the requests, sorted by who has the ball: what waits for you, grouped by the
+action expected (a question to answer, a pull request to approve, a go-ahead, a request to close…), oldest wait
+first, each with its action one click away; what the orchestrator is working on; what you answered over the last
+7 days and where each of those requests stands now; then the rest. A request that waits for you stays in the list
+for 7 days, not only until midnight; "Set aside" takes it out of the list and the mosaic until something changes.
+The orchestrator's own status (health, errors, runs) comes below.
+
 The `automations` module reads one key per history line, written by your script:
 
 ```json

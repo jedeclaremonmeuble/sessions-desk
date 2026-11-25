@@ -1,12 +1,12 @@
 // Vue LANCEUR (module « launcher » : un orchestrateur externe, son dossier de données) — Get-Launcher, Get-LauncherAlerts,
 // Invoke-LauncherAlerts, Get-LaunchFile, Add-RunInfo, Get-LaunchTitle du .ps1. Lecture seule.
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { CardsFeed } from './cards.ts';
 import type { Dashboard } from './state.ts';
 import { launchMs, readClaudeUsage, readUsageRaw, roundHalfEven } from './usage.ts';
-import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, readText, setContent, splitPathParent } from './util.ts';
+import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, readTail, readText, setContent, splitPathParent } from './util.ts';
 import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
@@ -265,6 +265,29 @@ export function lookupHd(hd: string, env: NodeJS.ProcessEnv = process.env, mod: 
   });
 }
 
+/** Vue « demandes entières » : une demande qui attend l'utilisateur depuis moins longtemps que cela garde tous ses runs
+ *  dans la vue, quelle que soit la fenêtre demandée — sinon elle quittait la liste à minuit, sa PR toujours à valider. */
+export const WAIT_KEEP_MS = 7 * 86400000;
+/** Journal de ce que l'utilisateur a DONNÉ depuis la page (ordres acceptés, cartes répondues) : durée et nombre gardés
+ *  dans la vue, taille au-delà de laquelle le fichier est raccourci. */
+export const GIVEN_KEEP_MS = 7 * 86400000, GIVEN_MAX = 200, GIVEN_FILE_MAX = 512 * 1024;
+/** Une ligne du journal, bornée : ce qui a été demandé (jamais plus de 500 caractères de texte libre) et la première
+ *  ligne de ce que le lanceur a répondu. null : rien à noter (demande ou ordre illisible). PURE. */
+export function givenEntry(j: unknown, done: Obj, at: number): Obj | null {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+  const o = j as Obj, hd = psString(o.hd), cut = (v: unknown, n: number): string => psString(v).replace(/\s+/g, ' ').trim().slice(0, n);
+  if (!/^[1-9]\d{0,8}$/.test(hd)) return null;
+  const said = cut(psString(done.message ?? done.launcher).split(/\r?\n/)[0], 300);
+  if (Array.isArray(o.answers)) {
+    const answers = (o.answers as unknown[]).slice(0, 20).filter((a): a is Obj => !!a && typeof a === 'object' && !Array.isArray(a))
+      .map((a) => ({ q: cut(a.questionId, 40), picked: (Array.isArray(a.selected) ? a.selected : []).slice(0, 10).map((v) => cut(v, 40)), other: cut(a.other, 500) }));
+    return { at, hd, order: 'answer', card: cut(o.card, 60), answers, said };
+  }
+  const order = cut(o.order, 20);
+  if (!/^[a-z][a-z-]{0,19}$/.test(order)) return null;
+  return { at, hd, order, value: cut(o.value, 40), text: cut(o.text, 500), adopt: !!o.adoptHead, said };
+}
+
 export class Launcher {
   readonly d: Dashboard;
   readonly root: string;
@@ -278,7 +301,7 @@ export class Launcher {
   /** Vue gardée 15 s, PAR FENÊTRE (heures) : la page en demande deux en alternance — 24 h pour la liste, 48 h ou 7 jours
    *  pour l'écran du lanceur — et une seule entrée faisait relire tout le dossier à chaque demande, dans la file qui
    *  sert chaque action. Quatre fenêtres au plus. */
-  #cache = new Map<number, { at: number; value: Obj }>();
+  #cache = new Map<string, { at: number; value: Obj }>();
   /** Identifiant de session d'un run, lu au début de son transcript quand l'état du lanceur ne le donne pas. Il ne
    *  change pas : lu une fois par run. Pas encore écrit : relu seulement quand le transcript a changé de taille. */
   #sids = new Map<string, { size: number; sid: string | null }>();
@@ -336,6 +359,27 @@ export class Launcher {
     const stages = ((readJson(join(this.root, 'stages.json')) as Obj | undefined)?.sent ?? null) as Obj | null;
     this.#held.set(`${hd}|${action}`, { order: { hd, action, at: nowMs() }, raw: stageRaw(stages, hd), goneAt: 0 });
   }
+  get givenFile(): string { return this.d.sf(`sessions-dashboard-launcher-given${this.d.cfg.suffix}.jsonl`); }
+  /** Un ordre accepté ou une carte répondue depuis la page : une ligne au journal, relue par la vue (`given`). Les
+   *  ordres donnés ailleurs (carte du ticket, GitHub) n'y sont pas : la page les retrouve dans les runs. */
+  noteGiven(j: unknown, done: Obj): void {
+    const e = givenEntry(j, done, nowMs());
+    if (!e) return;
+    try {
+      const file = this.givenFile;
+      if (fileSize(file) > GIVEN_FILE_MAX) setContent(file, readTail(file, GIVEN_FILE_MAX / 4).join('\r\n'));
+      appendFileSync(file, JSON.stringify(e) + '\r\n', 'utf8');
+    } catch { /* journal facultatif : l'ordre, lui, est passé */ }
+  }
+  #given(now: number): Obj[] {
+    const out: Obj[] = [];
+    try {
+      for (const l of readTail(this.givenFile, 256 * 1024)) {
+        try { const e = JSON.parse(l) as Obj; if (e && typeof e.at === 'number' && now - e.at < GIVEN_KEEP_MS) out.push(e); } catch { /* ligne cassée */ }
+      }
+    } catch { /* pas de journal */ }
+    return out.slice(-GIVEN_MAX).reverse();
+  }
   get alertFile(): string { return this.d.sf(`sessions-dashboard-launch-alerts${this.d.cfg.suffix}.json`); }
 
   /** Get-LaunchTitle : titre de la PR (pr.md / pr-body.md), à défaut 1re phrase de result.md. */
@@ -373,10 +417,13 @@ export class Launcher {
     return out;
   }
 
-  /** Get-Launcher */
-  async view(hours: number): Promise<Obj> {
+  /** Get-Launcher. `whole` (la liste de la page) : des demandes ENTIÈRES — tous les runs de chaque demande retenue,
+   *  même antérieurs à la fenêtre, et les demandes qui attendent l'utilisateur depuis moins de WAIT_KEEP_MS même si
+   *  leur dernier run est sorti de la fenêtre. Sans lui (écran des runs) : les runs de la fenêtre, comme avant. */
+  async view(hours: number, whole = false): Promise<Obj> {
     if (!isDir(this.runs)) return { present: false };
-    const hit = this.#cache.get(hours);
+    const ck = `${hours}|${whole ? 1 : 0}`;
+    const hit = this.#cache.get(ck);
     if (hit && nowMs() - hit.at < 15000) return hit.value;
     const now = nowMs(), gen = this.#gen;
     const st = readJson(join(this.root, 'state.json')) as Obj | undefined;
@@ -397,8 +444,13 @@ export class Launcher {
     // se traite depuis le détail de ce run.
     const feed = this.cards.current();
     const carded = new Set(((Array.isArray(feed.cards) ? feed.cards : []) as Obj[]).map((c) => psString(c.hd)).filter(Boolean));
+    // Demandes qui attendent l'utilisateur (c'est à lui d'agir, d'après le lanceur) depuis peu : gardées en entier.
+    const awaited = new Set<string>();
+    if (whole && stages) for (const [name, raw] of Object.entries(stages)) {
+      try { const g = JSON.parse(String(raw)) as Obj; if (psString(g.waitingOn) === 'actor' && now - launchMs(g.since) < WAIT_KEEP_MS) awaited.add(name); } catch { /* étape illisible */ }
+    }
     const runs: Obj[] = [];
-    for (const t of listDirs(this.runs).filter((x) => x.mtime >= cut || carded.has(x.name.replace(/^HD-/i, '')))) {
+    for (const t of listDirs(this.runs).filter((x) => { const id = x.name.replace(/^HD-/i, ''); return x.mtime >= cut || carded.has(id) || awaited.has(id); })) {
       const hd = t.name.replace(/^HD-/i, '');
       if (!titles.get(hd)) titles.set(hd, this.title(t.full));
       const dirs = listDirs(t.full);
@@ -410,7 +462,7 @@ export class Launcher {
         const at = Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(9, 11), +s.slice(11, 13), +s.slice(13, 15));
         const phase = m[2] ?? 'diagnostic';
         const key = d.full.toLowerCase(); const lv = live.get(key);
-        if (at < cut && !lv && d.name !== kept) continue;
+        if (at < cut && !lv && d.name !== kept && !whole) continue;
         const trFile = join(d.full, 'transcript.jsonl');
         let kf = lv ? undefined : this.#runFiles.get(key);
         if (kf && (kf.mtime !== d.mtime || now - kf.at >= RUN_FILES_MS || kf.trSize !== (kf.trSize < 0 ? -1 : fileSize(trFile)))) kf = undefined;
@@ -526,11 +578,11 @@ export class Launcher {
     errors.sort((a, b) => (b.at as number) - (a.at as number));
     const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
       versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned, abandonRefused,
-      cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
+      given: this.#given(now), cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
       cost: roundHalfEven(runs.reduce((t, r) => t + (Number(r.costUsd ?? 0) || 0), 0), 2),
       triage: st?.triage ?? null, devMode: st?.devMode ?? null, recetteMode: st?.recetteMode ?? null, reworkMode: st?.reworkMode ?? null };
     if (gen === this.#gen) {
-      this.#cache.delete(hours); this.#cache.set(hours, { at: nowMs(), value: v });
+      this.#cache.delete(ck); this.#cache.set(ck, { at: nowMs(), value: v });
       if (this.#cache.size > 4) this.#cache.delete(this.#cache.keys().next().value!);
     }
     return v;

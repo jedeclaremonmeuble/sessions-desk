@@ -142,7 +142,13 @@ export type RequestView = {
   conclusion: Conclusion | null;
   /** Les types annoncés par la note (`none`, `external`, `config`…), pour les mots du bandeau. */
   fixKinds: string[];
+  /** Qui a la main : l'utilisateur (`user` : la vue porte un « à toi ») ; le lanceur (`launcher` : run en cours ou pas
+   *  soldé, ordre déposé, ou étape où il se dit lui-même attendu) ; quelqu'un d'autre (`other`) ; plus personne (`done` :
+   *  en production, ou demande close) ; `none` : rien n'est attendu de personne. La page y ajoute ce qu'elle seule
+   *  sait (cartes de questions, sujet repris dans une session). */
+  ball: Ball;
 };
+export type Ball = 'user' | 'launcher' | 'other' | 'done' | 'none';
 
 /** Run pas encore SOLDÉ : le lanceur le note `running`, et l'attente publiée (s'il y en a une) date d'avant son
  *  départ — c'est celle de l'étape précédente, pas la sienne. */
@@ -236,7 +242,11 @@ export function requestView(i: ViewInput): RequestView {
   const abandon = !held && !closable && (stage ? !!spec?.abandon : true);
   const noFix: BandKind = conclusion === 'none' ? 'nothing-to-fix' : conclusion === 'manual' ? 'manual-fix' : 'no-fix';
   const kind: BandKind | null = !stage ? null : !spec ? 'unknown' : spec.band === 'fix' ? (pr ? 'pr-open' : noFix) : spec.band;
-  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null, conclusion, fixKinds };
+  // Qui est attendu d'après le lanceur : sur l'attente publiée d'abord (un ordre déposé y met le lanceur), sinon sur l'étape.
+  const on = str(w?.waitingOn) || str(i.waitingOn);
+  const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : kind && BAND_LOOK[kind] === 'prod' ? 'done'
+    : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : on && on !== 'actor' ? 'other' : 'none';
+  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null, conclusion, fixKinds, ball };
 }
 
 /** Ordre DÉPOSÉ auprès du lanceur et pas encore pris. Ses commandes `merge`, `review`, `recette skip`, `recette` et
