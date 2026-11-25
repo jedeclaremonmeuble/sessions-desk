@@ -325,6 +325,13 @@ session it shows (`sel`). A window that gets no answer within 150 ms acts alone.
 channel (`draft`): typed in a mosaic tile or in the detail, a draft is stored by every open window under the
 session's key, and a window that opens asks the others for theirs (`hello`).
 
+A mosaic also says it is open (`mosaic`, every tick, and when it stops). While one is open in another window, a usual
+page folds its list column into a narrow rail (`applyRail`, `body.rail`): unfold, new session, search and one counter
+per state. The `«` / `»` button overrides this by hand until the situation changes (a mosaic opens or closes), then
+the automatic rule takes over again. From the rail, the search, a counter or `/` bring the whole column back over the
+detail (`body.peek`) until a session or a screen is opened. Never on a narrow screen. `railWanted` and `railCounts`
+are pure (`rail-page.test.ts`).
+
 The state carries only the end of a session's last reply (900 characters). "Whole message" on a tile reads
 `/api/transcript` once and keeps the last text that ends like the part shown (`mosaicWhole`).
 

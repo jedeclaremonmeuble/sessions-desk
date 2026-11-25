@@ -1903,10 +1903,16 @@ const MOSAIC_WIN = 'sd-mosaic';
 const WIN_ID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const winChan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sd.windows') : null;
 const winOpen = new Map();   // autre fenêtre → { key, at } : ce qu'elle montre
+const winMosaics = new Map();   // autre fenêtre en mosaïque → date de sa dernière annonce
+let winMosaicSaid = false;
 let winFocusAt = document.hasFocus() ? Date.now() : 0, winAsk = null, winSeq = 0, winSaid = null;
 addEventListener('focus', () => { winFocusAt = Date.now(); });
 function winAnnounce() {
   if (!winChan) return;
+  // Une mosaïque se dit à chaque tour (l'annonce expire en face au bout de 7 s) et dit quand elle cesse : les pages
+  // habituelles réduisent leur colonne de liste tant qu'une mosaïque est ouverte ailleurs (applyRail).
+  if (mosaicMode) winChan.postMessage({ t:'mosaic', win: WIN_ID, on: true }); else if (winMosaicSaid) winChan.postMessage({ t:'mosaic', win: WIN_ID, on: false });
+  winMosaicSaid = mosaicMode;
   const key = mosaicMode ? null : selected || null;
   if (key === null && winSaid === null) return;   // rien à redire ; une sélection, elle, se redit à chaque tour (elle expire en face)
   winSaid = key; winChan.postMessage({ t:'sel', win: WIN_ID, key });
@@ -1933,10 +1939,52 @@ if (winChan) winChan.onmessage = e => {
   else if (m.t === 'offer') { if (winAsk && winAsk.id === m.id) winAsk.offers.push({ win: String(m.win), focusAt: Number(m.focusAt) || 0 }); }
   else if (m.t === 'go') { if (m.win === WIN_ID && !mosaicMode && m.target) { if (m.target.view === 'chats') openChats(); else if (typeof m.target.sel === 'string') select(m.target.sel, true); } }
   else if (m.t === 'sel') { if (m.key) winOpen.set(String(m.win), { key: String(m.key), at: Date.now() }); else winOpen.delete(String(m.win)); if (mosaicMode && data) renderMosaic(); }
+  else if (m.t === 'mosaic') { if (m.on) winMosaics.set(String(m.win), Date.now()); else winMosaics.delete(String(m.win)); applyRail(); }
   else if (m.t === 'hello') { winSaid = null; winAnnounce(); for (const [k, v] of draftEntries(sessionStorage)) winChan.postMessage({ t:'draft', key: k, text: v }); }
   else if (m.t === 'draft') { if (typeof m.key === 'string' && typeof m.text === 'string' && m.text.length <= 20000) draftHeard(m.key, m.text); }
 };
-addEventListener('pagehide', () => { if (winChan) winChan.postMessage({ t:'sel', win: WIN_ID, key: null }); });
+addEventListener('pagehide', () => { if (winChan) { winChan.postMessage({ t:'sel', win: WIN_ID, key: null }); if (winMosaicSaid) winChan.postMessage({ t:'mosaic', win: WIN_ID, on: false }); } });
+// ── Colonne de liste RÉDUITE en bande étroite. Automatique : réduite tant qu'une mosaïque est ouverte dans une autre
+// fenêtre (c'est elle qui montre ce qui attend ; la colonne ne sert plus qu'à retrouver une session). Le bouton « « » /
+// « » » bascule à la main : ce choix tient tant que la situation ne change pas (mosaïque ouverte ou non), puis
+// l'automatique reprend. Réduite, un clic sur la recherche ou un compteur — ou « / » — ramène la colonne PAR-DESSUS le
+// détail, le temps d'y choisir : elle se replie dès qu'une session ou un écran s'ouvre, sur Échap, ou au clic à côté.
+// railWanted et railCounts sont PURES (testées : server/test/rail-page.test.ts).
+function railWanted(over, present) {
+  return over && over.when === present ? !!over.rail : !!present;
+}
+function railCounts(items) {
+  const n = { todo: 0, work: 0, idle: 0 };
+  for (const it of items || []) { const s = it && it.state; if (s === 'waiting' || s === 'ask' || s === 'done') n.todo++; else if (s === 'busy' || s === 'shell') n.work++; else if (s === 'idle') n.idle++; }
+  return n;
+}
+let railOver = null, railPeek = false, railSig = null;   // railOver : { rail, when } — le choix à la main et la situation où il a été fait
+const mosaicElsewhere = () => { const now = Date.now(); for (const [w, at] of winMosaics) if (now - at >= 7000) winMosaics.delete(w); return winMosaics.size > 0; };
+function setPeek(on) { railPeek = !!on && document.body.classList.contains('rail'); document.body.classList.toggle('peek', railPeek); }
+function applyRail() {
+  const present = mosaicElsewhere();
+  if (railOver && railOver.when !== present) railOver = null;
+  const rail = railWanted(railOver, present) && !mosaicMode;
+  document.body.classList.toggle('rail', rail); if (!rail && railPeek) setPeek(false);
+  const b = $('railbtn');
+  b.textContent = rail ? '»' : '«';
+  b.title = rail ? T('Garder la colonne des sessions dépliée', 'Keep the session column unfolded') : T('Réduire la colonne des sessions', 'Fold the session column') + (present ? '' : T(' (elle se réduit seule quand une mosaïque est ouverte dans une autre fenêtre)', ' (it folds by itself while a mosaic is open in another window)'));
+  if (!rail || !data) return;
+  const n = railCounts(allItems());
+  for (const [k, fr, en] of [['todo', 'À traiter', 'To handle'], ['work', 'Au travail', 'Working'], ['idle', 'Inactives', 'Idle']]) {
+    const p = $('rail' + k); p.classList.toggle('zero', !n[k]); p.querySelector('b').textContent = n[k] > 99 ? '99+' : String(n[k]);
+    p.title = T(fr, en) + T(' : ', ': ') + n[k] + T(' — clic : afficher la liste', ' — click: show the list');
+  }
+}
+{ const pin = rail => { railOver = { rail, when: mosaicElsewhere() }; applyRail(); };
+  $('railbtn').onclick = () => pin(!document.body.classList.contains('rail'));
+  $('railopen').onclick = () => pin(false);
+  $('railopen').title = T('Déplier la colonne des sessions', 'Unfold the session column');
+  $('railnew').title = T('Lancer une nouvelle session  ( + )', 'Start a new session  ( + )'); $('railnew').onclick = () => $('newbtn').click();
+  $('railfind').title = T('Rechercher  ( / )', 'Search  ( / )'); $('railfind').onclick = () => { setPeek(true); $('q').focus(); $('q').select(); };
+  for (const k of ['todo', 'work', 'idle']) $('rail' + k).onclick = () => setPeek(true);
+  document.addEventListener('pointerdown', e => { if (railPeek && !e.composedPath().includes(document.querySelector('aside'))) setPeek(false); });
+}
 if (winChan) winChan.postMessage({ t:'hello' });   // une fenêtre qui s'ouvre demande aux autres ce qu'elles montrent et leurs brouillons
 // La mosaïque dans sa propre fenêtre (à poser sur un autre écran) ; celle-ci revient à la page habituelle.
 function mosaicPopup() {
@@ -6383,6 +6431,8 @@ function renderDetail(force) {
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode);
   document.body.classList.toggle('mosaic', mosaicMode); winAnnounce();
   $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('wtbtn').classList.toggle('on', wtMode); $('chatsbtn').classList.toggle('on', chatsMode);
+  { const sig = [selected || '', newMode, bcMode, boardMode, launchMode, deployMode, wtMode, chatsMode, mosaicMode, reviewMode].join('|');   // une session ou un écran vient de s'ouvrir : la colonne dépliée par-dessus se replie
+    if (railPeek && railSig !== null && sig !== railSig) setPeek(false); railSig = sig; }
   $('morebtn').classList.toggle('on', bcMode || boardMode || deployMode || wtMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
   const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : wtMode ? T('Worktrees', 'Worktrees') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
@@ -7683,7 +7733,7 @@ async function tick() {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose();
-    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); }
+    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
     if (pendingRun && runData) { const hd = pendingRun; pendingRun = null; openRun(hd); }   // ?run= : runs arrivés avant l'état
@@ -7739,12 +7789,13 @@ document.addEventListener('keydown', e => {
   if (!inSearch && typingField(document.activeElement)) { if (e.key === 'Escape') document.activeElement.blur(); return; }   // toute autre saisie : aucun raccourci
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (!inSearch && dialogPadKey(e)) return;   // menu ouvert dans le terminal : flèches, Entrée, Espace, ⌫ pour lui
+  if (e.key === 'Escape' && railPeek && !$('q').value) { setPeek(false); $('q').blur(); return; }
   if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (dialogEsc()) e.preventDefault(); else if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else setPane(false); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); return; }
   if (e.key === 'Enter') { let it = selected && flat.includes(selected) && byKey(selected); if (!it && inSearch && flat.length) { select(flat[0], true); it = byKey(flat[0]); } if (it) primary(it); return; }
   if (inSearch) return;
   if (reviewMode && rvKey(e)) return;
-  if (e.key === '/') { e.preventDefault(); $('q').focus(); $('q').select(); }
+  if (e.key === '/') { e.preventDefault(); if (document.body.classList.contains('rail')) setPeek(true); $('q').focus(); $('q').select(); }
   else if (e.key === 'n') { const todo = allItems().filter(it => TODO.includes(it.state)).sort((a, b) => TODO.indexOf(a.state) - TODO.indexOf(b.state) || a.since - b.since);
     if (!todo.length) { say(T('rien à traiter', 'nothing to handle')); return; } const i = todo.findIndex(it => it.key === selected); const it = todo[(i + 1) % todo.length]; select(it.key, true); openTab(it); }
   else if (e.key === 'f') { const it = selected && byKey(selected); if (it && it.kind !== 'run') toggleFav(it); }
