@@ -355,6 +355,10 @@ first, each with its action one click away; what the orchestrator is working on;
 for 7 days, not only until midnight; "Set aside" takes it out of the list and the mosaic until something changes.
 The orchestrator's own status (health, errors, runs) comes below.
 
+A request's detail starts with one sentence saying who has the ball and what to do, then the orders (the expected
+one stands out), then a single timeline, newest first: its runs, what you answered and the ticket's exchanges, with
+the time that passed between them. The request, what was developed and the run shown (files, conversation) follow.
+
 The `automations` module reads one key per history line, written by your script:
 
 ```json

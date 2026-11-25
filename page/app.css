@@ -573,12 +573,30 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
 pre.diff .add { color:var(--busy); } pre.diff .del { color:var(--waiting); } pre.diff .hunk { color:var(--shell); }
 .orderres { white-space:pre-wrap; margin:8px 0; padding:8px 12px; border-radius:6px; border:1px solid var(--line); } .orderres.ko { border-color:var(--ask, var(--mute)); }
 .ro .orders { display:none !important; }
-#body > .runs-hd .quick { border-left:3px solid var(--c); text-align:left; }   /* frise des runs d'une demande : couleur du run */
-/* Livraison demandée, pas encore prise par le lanceur : pastille en pointillés, sans clic (aucun run à afficher) */
-#body > .runs-hd .quick.pend { --c:var(--mute); border:1px dashed var(--line); border-left:3px dashed var(--c); border-radius:6px; color:var(--mute); cursor:default; }
-#body > .runs-hd { align-items:center; } #body > .runs-hd .rarr { color:var(--mute); font-size:calc(11px * var(--subk, 1)); }
-/* Run affiché : fond teinté et gras, le trait gauche garde la couleur du run (avant, le cadre bleu la masquait) */
-#body > .runs-hd .quick.on { border-color:var(--line); border-left-color:var(--c); color:var(--ink); font-weight:600; background:color-mix(in srgb, var(--shell) 12%, var(--card)); }
+/* Détail d'une demande du lanceur : où on en est et quoi faire (en tête), puis sa chronologie — un fil vertical, le plus
+   récent en haut : runs (cliquables, couleur de leur verdict), réponses de l'utilisateur, échanges de la demande. */
+.guide { margin:10px 0 6px; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-left:5px solid var(--c); border-radius:8px; }
+.guide .gw { font-weight:700; font-size:17px; color:var(--c); } .guide .gt { margin-top:3px; } .guide .gs { margin-top:4px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
+.guide.idle .gw { color:var(--ink); }
+.tl-filter { margin:0 0 8px; } .tl-filter .quick.on { border-color:var(--shell); color:var(--shell); }
+.tl { --c:var(--line); position:relative; margin:0 0 8px; max-width:1100px; }
+.tl-day { margin:10px 0 4px; color:var(--mute); font-size:calc(11px * var(--subk, 1)); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+.tl-row { display:grid; grid-template-columns:44px 10px minmax(0, 1fr); gap:0 8px; align-items:baseline; padding:4px 8px 4px 0; border-radius:6px; }
+.tl-row .tl-when { color:var(--mute); font-size:calc(12px * var(--subk, 1)); font-variant-numeric:tabular-nums; text-align:right; }
+.tl-row .tl-dot { width:9px; height:9px; border-radius:50%; background:var(--c); align-self:center; }
+.tl-row .tl-what { min-width:0; overflow-wrap:anywhere; } .tl-row .tl-what .tag { margin-left:8px; }
+.tl-row .tl-sub { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+.tl-row.run, .tl-row.more { cursor:pointer; } .tl-row.run:hover, .tl-row.more:hover { background:color-mix(in srgb, var(--c) 9%, transparent); }
+.tl-row.run.on { background:color-mix(in srgb, var(--shell) 12%, var(--card)); }
+.tl-row.given { --c:var(--shell); } .tl-row.given .tl-dot { border-radius:2px; } .tl-row.given b { color:var(--shell); }
+.tl-row.msg .tl-dot { background:transparent; box-shadow:inset 0 0 0 1.5px var(--mute); } .tl-row.msg.mine .tl-dot { box-shadow:inset 0 0 0 1.5px var(--shell); }
+.tl-row.msg b { font-weight:600; font-size:calc(12px * var(--subk, 1)); color:var(--mute); }
+.tl-row .tl-text { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.tl-row .tl-text.open { display:block; white-space:pre-wrap; }
+.tl-row.pend { --c:var(--mute); color:var(--mute); } .tl-row.pend .tl-dot { background:transparent; box-shadow:inset 0 0 0 1.5px var(--c); }
+.tl-gap { margin:1px 0 1px 52px; padding-left:14px; border-left:1px dashed var(--line); color:var(--mute); font-size:calc(11px * var(--subk, 1)); line-height:1.7; }
+.orders .actions button.lead { border-color:var(--ask); box-shadow:inset 0 0 0 1px var(--ask); font-weight:600; }
+#runhead .chip { margin-right:6px; } #body > #dacts { margin:8px 0 0; }
 /* Détail d'un run : résultat constaté (report.json / verdict.json), demande de bout en bout, note HTML rendue */
 /* Où en est la livraison de la demande (en production ou pas encore) : en tête du détail d'un run */
 .dstate { margin:8px 0 6px; padding:8px 14px; background:color-mix(in srgb, var(--c) 12%, transparent); border-left:4px solid var(--c); border-radius:8px; color:var(--c); font-weight:600; font-size:15px; }
@@ -705,13 +723,9 @@ button.danger { color:var(--waiting); } button.danger:hover { border-color:var(-
 .cfgout { font-size:calc(12px * var(--subk, 1)); max-height:22vh; overflow:auto; }
 .cfgout .bad { color:var(--waiting); } .cfgout .ok { color:var(--busy); } .cfgout .warn { color:var(--ask); }
 .cfgbtns { display:flex; gap:8px; justify-content:flex-end; }
-/* Échanges de la demande (fillExchanges) : le fil du ticket, du plus ancien au plus récent. */
+/* Blocs repliables du détail d'une demande (ce qui a été développé). */
 details.hdx { margin:8px 0; padding:6px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; font-size:13px; }
 details.hdx > summary { cursor:pointer; font-weight:600; }
-.hdxm { margin:8px 0 0; padding:6px 10px; border-left:3px solid var(--line); overflow-wrap:anywhere; }
-.hdxm.mine { border-left-color:var(--shell); }
-.hdxm .hdxh { color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin-bottom:2px; }
-.hdxm .hdxt { white-space:pre-wrap; }
 details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top:6px; border-top:1px solid var(--line); } details.devr > summary { cursor:pointer; color:var(--mute); }
 /* Réglages d'affichage (bouton Aa, propres au navigateur) : panneau, puis densité. Taille globale = zoom de la page,
    texte secondaire = --subk, thème = data-theme (voir le haut du fichier). */

@@ -352,11 +352,24 @@ midnight (`shownRuns`), with all its runs. "Set aside" (`mosaicDismiss`, the sam
 takes a request out of the list and the mosaic until something changes; the 🤖 screen keeps it, folded, with "Put
 back" (`runGroup().aside`). The launcher's own status (health, errors, runs) comes below.
 
-The detail of a launcher request shows, under the run strip and whatever run is displayed, what was developed
+The detail of a launcher request (`renderRunDetail`) reads from the most useful to the most detailed. Its header,
+redrawn on every tick, is about the request, not the run shown: its stage, its pull request, then one sentence saying
+who has the ball and what to do (`guideOf`, pure: the words for the view's `todo` and `ball`, plus what only the page
+knows — cards, a subject taken over in a session), and the delivery band. The body, rebuilt only when the run shown
+changes, follows: the orders (the one the request waits for stands out), the **timeline**, the request itself
+(`fillRequest`), what was developed, then the run shown — its cost, its banner, "Resume in a tab", its files and its
+conversation.
+
+The timeline (`renderTimeline`) is one vertical thread, newest first: the request's runs (a click shows that run
+below), what the user answered from the page (`given`), and the request's exchanges (`hdExchangeRows`), with the time
+that passed between two rows when it exceeds 30 minutes. `requestTimeline` (pure) merges the three; a `go` run that
+follows a go-ahead given from the page is the same action and is not repeated. Filters keep one kind; the choice is
+remembered by the browser. It is redrawn only when its content changes, so an unfolded exchange stays open.
+
+Under the timeline, whatever run is displayed, the detail shows what was developed
 (`fillDevRecap`): the pull-request description the last finished development run wrote (`pr.md`, else the copy a
 review run received, `pr-body.md`) and, folded, that session's last message (`result.md`). `devRecapOf` (pure) picks
-the run from the file names the state already carries; the texts are read once through `/api/launcher/file`. The
-request's exchanges are listed newest first (`hdExchangeRows`).
+the run from the file names the state already carries; the texts are read once through `/api/launcher/file`.
 
 In the conversation of an automation pass, each first-level entry of a list Claude wrote carries a « ＋ »
 (`topicButton`, drawn only while `mdTopicSrc` is set by `convItem`): it opens the new-session form prefilled by
