@@ -26,7 +26,7 @@ describe('fichier de configuration', () => {
     writeFileSync(f, '\ufeff' + JSON.stringify({ modules: { launcher: { root: '%LOCALAPPDATA%\\orchestrateur', cli: '~\\outils\\cli.py' }, teams: { enabled: true },
       tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: '%localappdata%\\orchestrateur\\usage.json' }, deployments: { file: '~\\releve.json' }, workflows: { repos: ['moi/appli'] } } }));
     const m = loadModules(f, env);
-    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', ticketApi: '', cardsApi: '' }, teams: true,
+    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', ticketApi: '', cardsApi: '', abandonReasons: [] }, teams: true,
       tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur\\usage.json' }, automations: [], deployments: { file: 'C:\\Users\\moi\\releve.json' }, workflows: { repos: ['moi/appli'] }, team: null });
     expect(modulesView(m)).toEqual({ launcher: true, teams: true, tickets: true, quota: true, automations: false, deployments: true, workflows: true, team: false });
   });
@@ -35,7 +35,15 @@ describe('fichier de configuration', () => {
     const m = parseModules({ modules: { launcher: { root: 'relatif\\dossier' }, teams: { enabled: 'oui' }, tickets: { pattern: '(' }, quota: { file: 'C:\\q.json' }, deployments: { file: 'relatif.json' }, workflows: { repos: ['pas un dépôt', '-x/y'] } } }, env);
     expect(m).toEqual({ launcher: null, teams: false, tickets: null, quota: { file: 'C:\\q.json' }, automations: [], deployments: null, workflows: null, team: null });
     // Lanceur sans commande : la vue marche, les ordres disent pourquoi ils ne partent pas.
-    expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', ticketApi: '', cardsApi: '' });
+    expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', ticketApi: '', cardsApi: '', abandonReasons: [] });
+  });
+
+  test('motifs d\'abandon : textes non vides, sans doublon, 20 au plus', () => {
+    const l = (abandonReasons: unknown) => parseModules({ modules: { launcher: { root: 'C:\\l', abandonReasons } } }, env).launcher?.abandonReasons;
+    expect(l(['  Doublon ', '', 'Doublon', 42, 'Plus d’actualité'])).toEqual(['Doublon', 'Plus d’actualité']);
+    expect(l('Doublon')).toEqual([]);
+    expect(l(Array.from({ length: 30 }, (_, i) => 'motif ' + i))).toHaveLength(20);
+    expect(l(['x'.repeat(600)])![0]).toHaveLength(500);
   });
 
   test('motif de ticket : refusé s\'il ne compile pas ou accepte le vide', () => {

@@ -57,6 +57,8 @@
 //
 // - launcher : un orchestrateur externe qui lance des sessions sans terminal. `root` = son dossier de données
 //   (runs\, state.json, stages.json, heartbeat.stamp) ; `cli` = la commande qui reçoit les ordres tapés dans la page.
+//   `abandonReasons` = motifs proposés quand on abandonne un sujet (un clic remplit le mot au demandeur, qui reste
+//   modifiable), 20 au plus ; absente ou vide : aucun motif proposé. Rechargée à chaud.
 // - teams    : attentes de réponse Teams tenues par teams-watcher.ts (state/teams-waits).
 // - tickets  : motif des références de ticket citées dans les prompts (le « sujet actuel » d'une session).
 // - quota    : relevé du quota par compte Claude — `{ "source": "usage-probe" }` : la sonde intégrée
@@ -91,7 +93,18 @@ import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './hando
 import { parseWorkflowRepos } from './workflows.ts';
 import { parseTeam, type TeamModule } from './team.ts';
 
-export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string }
+export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string; abandonReasons: string[] }
+/** Motifs d'abandon : textes non vides, sans doublon, 500 caractères et 20 motifs au plus. */
+export function parseAbandonReasons(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const r of raw) {
+    const t = typeof r === 'string' ? r.trim().slice(0, 500) : '';
+    if (t && !out.includes(t)) out.push(t);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
 /** Ce que la page affiche et qui dépend du poste : préfixe de chemin à ne pas répéter, adresses des PR et des tickets. */
 export interface UiConfig { pathPrefix: string; prUrl: string; ticketUrl: string; ticketLabel: string; language: '' | 'en' | 'fr'; models: ModelCost[]; quota: QuotaLevels;
   /** Seuils des signes vitaux du poste, en Go libres (vitals.ts) : orange, puis rouge. */
@@ -211,7 +224,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   const out: Modules = { ...NO_MODULES };
   out.automations = parseAutomations(m.automations, env);
   const l = obj(m.launcher); const root = l ? absPath(l.root, env) : '';
-  if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', ticketApi: absPath(l.ticketApi, env), cardsApi: absPath(l.cardsApi, env) };
+  if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', ticketApi: absPath(l.ticketApi, env), cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons) };
   out.teams = obj(m.teams)?.enabled === true;
   const pat = ticketPattern(obj(m.tickets)?.pattern); if (pat) out.tickets = { pattern: pat };
   // quota : { "source": "usage-probe" } = la sonde intégrée (usage-probe.ts) écrit et lit son propre relevé ;

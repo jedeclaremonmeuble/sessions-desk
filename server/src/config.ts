@@ -78,7 +78,8 @@ const DEFAULT_DELAYS = { notifyAfterSeconds: 15, notifyDoneAfterMinutes: 3, clos
 export const RESTART_KEYS = ['modules.launcher', 'modules.teams', 'modules.quota', 'modules.automations', 'modules.deployments', 'modules.workflows', 'tailscaleExe', 'peers'] as const;
 export function restartKeys(s: Settings): Record<string, string> {
   const v: Record<(typeof RESTART_KEYS)[number], unknown> = {
-    'modules.launcher': s.modules.launcher, 'modules.teams': s.modules.teams, 'modules.quota': s.modules.quota,
+    // Les motifs d'abandon s'appliquent à chaud (applySettings) : les changer ne demande pas de redémarrage.
+    'modules.launcher': s.modules.launcher && { ...s.modules.launcher, abandonReasons: undefined }, 'modules.teams': s.modules.teams, 'modules.quota': s.modules.quota,
     'modules.automations': s.modules.automations, 'modules.deployments': s.modules.deployments, 'modules.workflows': s.modules.workflows, tailscaleExe: s.tailscaleExe ?? null, peers: s.peers,
   };
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, JSON.stringify(x ?? null)]));
@@ -91,6 +92,7 @@ export function applySettings(cfg: Config, s: Settings): void {
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
   cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch;
   cfg.modules = { ...cfg.modules, tickets: s.modules.tickets, team: s.modules.team };
+  if (cfg.modules.launcher && s.modules.launcher) cfg.modules.launcher = { ...cfg.modules.launcher, abandonReasons: s.modules.launcher.abandonReasons };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
   if (!cfg.pinned.notifyAfterSeconds) cfg.notifyAfterSeconds = s.delays.notifyAfterSeconds ?? DEFAULT_DELAYS.notifyAfterSeconds;
   if (!cfg.pinned.notifyDoneAfterMinutes) cfg.notifyDoneAfterMinutes = s.delays.notifyDoneAfterMinutes ?? DEFAULT_DELAYS.notifyDoneAfterMinutes;
