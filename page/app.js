@@ -5266,8 +5266,8 @@ function renderFind() {
 // ── Nouvelle session ──
 // newFork : session source quand on part d'une session existante ({ sessionId, title, cwd }) — la nouvelle session reprend
 // toute sa conversation (claude --resume <id> --fork-session, nouvel identifiant, la source n'est pas touchée).
-// newPrefill : formulaire prérempli par une autre vue ({ title, prompt, tags }) — « Reprendre en session » d'une livraison
-// refusée. Rien n'est lancé : on relit, on modifie, on choisit le dossier, puis « Lancer ».
+// newPrefill : formulaire prérempli par une autre vue ({ title, prompt, tags, note? }) — « Reprendre en session » d'une livraison
+// refusée, « ＋ » d'une entrée d'un message de passe (`note` : le bandeau qui dit d'où vient le message). Rien n'est lancé : on relit, on modifie, on choisit le dossier, puis « Lancer ».
 let newMode = false, launching = false, newFork = null, newPrefill = null, newCwd = null;   // newCwd : dossier imposé (« + Session ici » d'un worktree)
 function openNew(fork = null, prefill = null, cwd = null) { newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
@@ -5442,7 +5442,7 @@ function renderNew() {
   if (fork) main.append(el('div', 'banner', T('La nouvelle session repart de TOUTE la conversation de « ' + (fork.title || fork.sessionId) + ' » (claude --resume ' + fork.sessionId.slice(0, 8) + '… --fork-session) : elle a son propre identifiant, la session d’origine continue de son côté sans rien voir de la suite. Le contexte hérité compte dans la fenêtre de la nouvelle session.', 'The new session starts from the WHOLE conversation of "' + (fork.title || fork.sessionId) + '" (claude --resume ' + fork.sessionId.slice(0, 8) + '… --fork-session): it has its own id, the original session goes on by itself without seeing what follows. The inherited context counts in the context window of the new session.')));
   const f = el('div'); f.id = 'newform';
   const cwd = el('select'); cwd.id = 'nf-cwd'; cwd.append(el('option', null, T('chargement des dossiers…', 'loading folders…'))); cwd.disabled = true;
-  if (newPrefill && !draft) main.append(el('div', 'banner', T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched or merged from here.')));
+  if (newPrefill && !draft) main.append(el('div', 'banner', newPrefill.note || T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched or merged from here.')));
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true;
   if (newPrefill) { pr.value = newPrefill.prompt; pr.rows = 8; }
   if (draft && draft.attachments.length && Date.now() - draft.updatedAt > 25 * 864e5) say(T('brouillon de plus de 25 jours : ses pièces jointes sont purgées du poste au bout de 30', 'draft older than 25 days: its attachments are purged from the machine after 30'));
@@ -6456,6 +6456,47 @@ async function copyCodeBlock(btn, text) {
     setTimeout(() => { btn.classList.remove('ok'); btn.innerHTML = MD_COPY_ICON; }, 1200);
   } catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); }
 }
+// ── Une session sur une entrée d'un message de passe ──
+// Le récapitulatif d'une passe d'automate est une liste de sujets : chaque entrée de premier niveau porte un « ＋ » qui
+// ouvre le formulaire « Nouvelle session » prérempli avec son texte et sa provenance. Rien n'est lancé d'ici.
+// mdTopicSrc : la passe dont on dessine un message ({ label, when, run, sessionId, files }), posée par convItem.
+let mdTopicSrc = null;
+// PURE (testée : server/test/page-pure.test.ts) : jetons en ligne -> texte brut (code entre `…`, adresse d'un lien
+// à la suite de son texte quand elle en diffère).
+function mdPlain(toks) {
+  let s = '';
+  for (const t of toks || []) {
+    if (t.k === 't') s += t.t;
+    else if (t.k === 'code') s += '`' + t.t + '`';
+    else if (t.k === 'a') { const x = mdPlain(t.c); s += x === t.href ? x : x + ' (' + t.href + ')'; }
+    else s += mdPlain(t.c);
+  }
+  return s;
+}
+// PURE (testée) : l'entrée `i` d'une liste (et ses sous-entrées) -> titre et premier message de la session.
+function passTopic(items, i, src) {
+  const head = mdPlain(items[i].in).trim(), lines = [head];
+  for (let j = i + 1; j < items.length && items[j].lv > items[i].lv; j++) lines.push('  '.repeat(items[j].lv - items[i].lv) + '- ' + mdPlain(items[j].in).trim());
+  const one = head.replace(/\s+/g, ' '), cut = one.search(/\s[:—–]\s|\.\s/), short = cut > 0 && cut <= 70 ? one.slice(0, cut) : one.length > 70 ? one.slice(0, 70) + '…' : one;
+  const where = [src.run ? T('dossier de la passe : ', 'folder of the pass: ') + src.run : null, src.files && src.files.length ? T('fichiers : ', 'files: ') + src.files.join(', ') : null,
+    src.sessionId ? T('session de la passe : ', 'session of the pass: ') + src.sessionId : null].filter(Boolean).join(' · ');
+  return { title: src.label + ' — ' + short,
+    prompt: T('Sujet relevé par l’automate « ' + src.label + ' » (passe du ' + src.when + ') :', 'Subject raised by the automation "' + src.label + '" (pass of ' + src.when + '):') + '\n\n' + lines.join('\n') + '\n\n'
+      + (where ? T('Provenance — ', 'Origin — ') + where + '\n\n' : '')
+      + T('Étudie ce sujet : vérifie d’abord ces constats à la source, puis dis-moi ce que tu trouves et ce que tu proposes avant de modifier quoi que ce soit.', 'Study this subject: first check these findings at the source, then tell me what you find and what you suggest before changing anything.') };
+}
+function topicButton(items, i, src) {
+  const b = el('button', 'mdnew', '＋'); b.type = 'button';
+  b.title = T('Nouvelle session sur cette entrée (formulaire prérempli, rien n’est lancé)', 'New session on this entry (prefilled form, nothing is launched)'); b.setAttribute('aria-label', b.title);
+  b.onclick = e => { e.stopPropagation(); const t = passTopic(items, i, src); openNew(null, { title: t.title, prompt: t.prompt, tags: [], note: T('Premier message prérempli à partir d’une entrée de la passe « ' + src.label + ' » : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé d’ici.', 'First message prefilled from an entry of the pass "' + src.label + '": read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched from here.') }); };
+  return b;
+}
+// La passe dont `conv` montre la conversation, pour ses « ＋ » ; null hors passe ou en lecture seule.
+function convTopicSrc() {
+  const it = conv && /^pass:/.test(conv.key) && canWrite ? byKey(conv.key) : null; if (!it || it.kind !== 'pass') return null;
+  return { label: it.auto.label, when: new Date(it.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
+    run: it.pass ? it.pass.run : null, sessionId: it.sessionId || null, files: it.pass && it.auto.files ? it.pass.files || [] : [] };
+}
 function mdBlockNode(b) {
   switch (b.k) {
     case 'h': return mdInlineNodes(el('div', 'mdh mdh' + b.lv), b.in);
@@ -6474,6 +6515,7 @@ function mdBlockNode(b) {
       for (const it of b.items) {
         const li = el('div', 'mdli'); li.style.marginLeft = (it.lv * 1.2) + 'em';
         li.append(el('span', 'mdmark', it.o != null ? it.o + '.' : it.lv ? '◦' : '•'), mdInlineNodes(el('span', 'mdlitx'), it.in));
+        if (mdTopicSrc && !it.lv) li.append(topicButton(b.items, b.items.indexOf(it), mdTopicSrc));
         w.append(li);
       }
       return w;
@@ -6738,7 +6780,7 @@ function convItem(m) {
   const d = el('div', 'cm ' + m.r + (og.cls ? ' ' + og.cls : ''));
   if (og.relay) { relayDraw(d, og, when, m.t); return d; }
   const sess = conv && { sessionId: conv.id, machine: conv.machine }, tx = og.text != null ? og.text : m.t;
-  d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? withFiles(sess, m.t, () => mdRender(m)) : withFiles(sess, tx, () => attachText(tx)));
+  d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? withFiles(sess, m.t, () => { mdTopicSrc = convTopicSrc(); try { return mdRender(m); } finally { mdTopicSrc = null; } }) : withFiles(sess, tx, () => attachText(tx)));
   const imgs = convImages(og.text != null ? og.text : m.t); if (imgs) d.append(imgs);
   return d;
 }

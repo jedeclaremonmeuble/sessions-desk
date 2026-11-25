@@ -807,3 +807,33 @@ describe('amorces au lancement (newSession.starters)', () => {
     expect(withCommand!('/grill-with-docs-v2 x', '/grill-with-docs')).toBe('/grill-with-docs /grill-with-docs-v2 x');
   });
 });
+
+// ───── Une session sur une entrée d'un message de passe ─────
+const topic = load('const T = globalThis.T;\n' + grab('mdPlain') + grab('passTopic'), ['mdPlain', 'passTopic']);
+
+describe('passTopic', () => {
+  const list = (text: string) => mdBlocks(text)[0].items;
+  const src = { label: 'Rapport', when: '20/11 08:00', run: '20261120-080001', sessionId: 'aaaaaaaa-1111-2222-3333-444444444444', files: ['recap.md'] };
+
+  test('mdPlain : texte brut, code entre accents graves, adresse du lien à la suite', () => {
+    expect(topic.mdPlain!(mdInline('**Gras** et `code`, [doc](https://example.com/a) https://example.com/b'))).toBe('Gras et `code`, doc (https://example.com/a) https://example.com/b');
+  });
+
+  test('titre coupé au « : », message avec le texte de l’entrée et sa provenance', () => {
+    const v = topic.passTopic!(list('- **Files d’attente :** rien de neuf.\n- **Contrôle des documents :** 11 non conformes sur 260 (HD-111111).'), 1, src);
+    expect(v.title).toBe('Rapport — Contrôle des documents');
+    expect(v.prompt).toContain('automate « Rapport » (passe du 20/11 08:00) :\n\nContrôle des documents : 11 non conformes sur 260 (HD-111111).\n\n');
+    expect(v.prompt).toContain('dossier de la passe : 20261120-080001 · fichiers : recap.md · session de la passe : aaaaaaaa-1111-2222-3333-444444444444');
+    expect(v.prompt).not.toContain('Files d’attente');
+  });
+
+  test('les sous-entrées suivent, pas l’entrée voisine', () => {
+    const v = topic.passTopic!(list('- un\n  - détail a\n    - plus fin\n- deux'), 0, { label: 'Rapport', when: 'x' });
+    expect(v.prompt).toContain('\n\nun\n  - détail a\n    - plus fin\n\nÉtudie');
+    expect(v.prompt).not.toContain('Provenance');
+  });
+
+  test('titre sans séparateur : 70 caractères au plus', () => {
+    expect(topic.passTopic!(list('- ' + 'mot '.repeat(40)), 0, src).title).toBe('Rapport — ' + 'mot '.repeat(40).trim().slice(0, 70) + '…');
+  });
+});
