@@ -322,6 +322,11 @@ review run received, `pr-body.md`) and, folded, that session's last message (`re
 the run from the file names the state already carries; the texts are read once through `/api/launcher/file`. The
 request's exchanges are listed newest first (`hdExchangeRows`).
 
+In the conversation of an automation pass, each first-level entry of a list Claude wrote carries a « ＋ »
+(`topicButton`, drawn only while `mdTopicSrc` is set by `convItem`): it opens the new-session form prefilled by
+`passTopic` (pure) with the entry, its sub-entries and where it comes from (pass folder name, file names, session
+id). Nothing is launched from there, and the page knows nothing about what an automation reports.
+
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
 dialog is still the one shown (`mosaicSameDialog`); the server then checks the option's text again (`expect`).
