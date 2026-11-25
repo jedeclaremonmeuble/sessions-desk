@@ -69,10 +69,10 @@ export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
-export const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss']);
+export const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
-const LAUNCHER_ROUTES = new Set(['/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
+const LAUNCHER_ROUTES = new Set(['/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/order']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
@@ -968,6 +968,12 @@ export class Server {
           // Ordre accepté : retenu même si le lanceur reprend son fichier avant la vue suivante (Launcher.noteOrder).
           if (done.ok === true) { this.launcher.noteOrder(psString(pget(j, 'hd')), psString(pget(j, 'order'))); this.launcher.noteGiven(j, done); }
           this.launcher.invalidate();
+          break;
+        }
+        case '/api/launcher/standing': {                 // consigne de livraison d'UNE demande : posée ou retirée
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          body = JSON.stringify(this.launcher.setStanding(j));
           break;
         }
         case '/api/launcher/mode': {                     // réglage d'enchaînement du lanceur (ce qui part seul) : jamais à distance

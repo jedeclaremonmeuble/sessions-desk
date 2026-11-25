@@ -181,6 +181,20 @@ off) and can change one: `POST /api/launcher/mode` `{ key, value }` types the la
 changes what ships without the user, for every request. Merging without a review (`dev merge`) is shown when it is
 the current value but cannot be chosen from the page.
 
+**Standing delivery order, per request.** The one place where sessions-desk acts on the launcher by itself. The user
+sets "ship it unattended once reviewed ✅" on one request (`POST /api/launcher/standing` `{ hd, on }`, an action like
+an order; kept in `sessions-dashboard-launcher-standing.json`). The main server's loop (`Launcher.standingTick`, after
+the alerts in `watch.tick`, every 20 s at most) asks `standingStep` (`launcher-view.ts`, pure) what to do for each
+armed order: **fire** only when the request waits for the user on a pull request, no delivery was ever refused, no run
+is running, and — since the last run that changed the code (`dev`, `reprise`, `conflit`) — the latest review run has
+verdict `ok` and so has the latest testing run when there is one; otherwise **wait** (with the reason, shown in the
+page) or **drop** the order (delivery refused, another pull request, dead development, already shipped, closed, older
+than 14 days). It reads the runs' structured verdicts, not the launcher's free-text detail. Firing types the same
+`merge` command as the page's button; the launcher keeps all its own guards. The order is written `firing` before the
+command runs and never retried: one command per order, one per pass, even across a server restart. The result is
+notified, journaled in `given` with `auto: true`, and shown in the request's detail. The view offers the order
+(`view.standing`) only while a fix can still reach a pull request to approve.
+
 **What the user gave.** Every order the launcher accepted and every card answered from the page is appended to
 `sessions-dashboard-launcher-given.jsonl` (`Launcher.noteGiven`, bounded by `givenEntry`); the view returns the last
 7 days as `given`. Orders given elsewhere (the ticket's card, the code host) are not in it: the page reads them from
@@ -248,8 +262,8 @@ a safe first look.
 
 - `~/.claude/state/` — server state: `sessions-dashboard-seen.json`, `-favs.json`, `-hidden.json`, `-notifs.jsonl`,
   `-status*.jsonl`, `-stale.jsonl`, `-deployments.json`, `-launcher-given.jsonl` (orders and card answers given from
-  the page), `sessions-new-drafts.json`, `sessions-ask-verdicts.json`, `sessions-dashboard-team-out.json` with `team-out/`
-  (transfers sent and their notes), `team-inbox/` (transfers received), and
+  the page), `-launcher-standing.json` (standing delivery orders, per request), `sessions-new-drafts.json`, `sessions-ask-verdicts.json`,
+  `sessions-dashboard-team-out.json` with `team-out/` (transfers sent and their notes), `team-inbox/` (transfers received), and
   `session-tags/` (written by the tagger). Suffixed `-<port>` off 8765.
 - `~/.claude/sessions-desk/config.json` — the machine's settings (read, watched, edited from the page with backups).
 - `%TEMP%\sessions-desk-node-<port>.perf.log`, `%TEMP%\sessions-desk-node-watchdog.log` — performance and deploy logs.
@@ -328,6 +342,13 @@ asks which usual page takes a tile it was clicked on (`ask` / `offer` / `go`), a
 session it shows (`sel`). A window that gets no answer within 150 ms acts alone. Reply drafts travel on the same
 channel (`draft`): typed in a mosaic tile or in the detail, a draft is stored by every open window under the
 session's key, and a window that opens asks the others for theirs (`hello`).
+
+A mosaic also says it is open (`mosaic`, every tick, and when it stops). While one is open in another window, a usual
+page folds its list column into a narrow rail (`applyRail`, `body.rail`): unfold, new session, search and one counter
+per state. The `«` / `»` button overrides this by hand until the situation changes (a mosaic opens or closes), then
+the automatic rule takes over again. From the rail, the search, a counter or `/` bring the whole column back over the
+detail (`body.peek`) until a session or a screen is opened. Never on a narrow screen. `railWanted` and `railCounts`
+are pure (`rail-page.test.ts`).
 
 The state carries only the end of a session's last reply (900 characters). "Whole message" on a tile reads
 `/api/transcript` once and keeps the last text that ends like the part shown (`mosaicWhole`).

@@ -13,11 +13,14 @@ function grab(name: string): string {
 }
 const konst = (name: string): string => { const m = js.match(new RegExp('\\nconst ' + name + ' = [\\s\\S]*?;\\n')); if (!m) throw new Error(name + ' introuvable'); return m[0]; };
 type Step = { key: string; label: string; who: string; note: string; mode?: string; value?: string };
-type Fns = { chainOf: (m: unknown) => Step[]; chainSummary: (s: Step[] | null) => string; chainAfter: (kind: string, m: unknown) => string;
+type Fns = { chainOf: (m: unknown) => Step[]; chainSummary: (s: Step[] | null) => string; chainAfter: (kind: string, m: unknown, armed?: boolean) => string;
+  standingText: (s: unknown) => { look: string; text: string } | null; givenLine: (x: unknown) => { head: string; more: string };
   guideOf: (g: Record<string, unknown>) => { text: string; next?: string }; MODE_VALUES: Record<string, string[]>; MODE_FR: Record<string, Record<string, string[]>> };
 const T = (fr: string): string => fr;
-const fns = new Function('T', konst('MODE_VALUES') + js.match(/\nconst MODE_FR = \{[\s\S]*?\n\};\n/)![0] + ['chainOf', 'chainSummary', 'chainAfter', 'guideOf'].map(grab).join('\n')
-  + '\nreturn { chainOf, chainSummary, chainAfter, guideOf, MODE_VALUES, MODE_FR };')(T) as Fns;
+const LOCALE = 'fr-FR', hhmm = (t: number): string => new Date(t).toISOString().slice(11, 16);
+const fns = new Function('T', 'LOCALE', 'hhmm', konst('MODE_VALUES') + js.match(/\nconst MODE_FR = \{[\s\S]*?\n\};\n/)![0] + konst('STANDING_WAIT_FR') + konst('STANDING_DROP_FR') + konst('GIVEN_FR')
+  + ['chainOf', 'chainSummary', 'chainAfter', 'guideOf', 'standingText', 'givenLine'].map(grab).join('\n')
+  + '\nreturn { chainOf, chainSummary, chainAfter, guideOf, standingText, givenLine, MODE_VALUES, MODE_FR };')(T, LOCALE, hhmm) as Fns;
 const who = (m: unknown): Record<string, string> => Object.fromEntries(fns.chainOf(m).map((s) => [s.key, s.who]));
 
 describe('chainOf : les étapes d’une demande, et qui déclenche chacune', () => {
@@ -53,6 +56,34 @@ describe('chainSummary : où une demande attend l’utilisateur', () => {
     expect(fns.chainSummary(fns.chainOf({ devMode: 'relu', reworkMode: 'on' }))).toBe('Avec ces réglages, une demande t’attend parfois à : Feu vert, Livraison.');
     expect(fns.chainSummary(fns.chainOf({}))).toBe('Avec ces réglages, une demande t’attend à : Feu vert, Reprise, Livraison.');
     expect(fns.chainSummary([])).toBe('Avec ces réglages, une demande va de bout en bout sans toi.');
+  });
+});
+
+describe('consigne de livraison d’une demande : ce que la page en dit', () => {
+  const AT = Date.UTC(2026, 10, 25, 9, 0, 0);
+  test('posée : ce qu’elle attend, en clair ; une raison inconnue se dit comme « pas encore de PR »', () => {
+    expect(fns.standingText({ state: 'armed', at: AT, why: 'review' })).toMatchObject({ look: 'armed' });
+    expect(fns.standingText({ state: 'armed', at: AT, why: 'review' })!.text).toContain('une relecture ✅ du dernier état de la PR');
+    expect(fns.standingText({ state: 'armed', at: AT, why: 'testing' })!.text).toContain('une recette ✅');
+    expect(fns.standingText({ state: 'armed', at: AT, why: 'working' })!.text).toContain('fini de travailler');
+    expect(fns.standingText({ state: 'armed', at: AT })!.text).toContain('que la PR soit ouverte');
+    expect(fns.standingText({ state: 'firing', at: AT })!.look).toBe('armed');
+  });
+  test('partie, refusée, retirée d’office ; sans consigne : rien', () => {
+    expect(fns.standingText({ state: 'fired', at: AT, doneAt: AT, message: 'livraison enregistrée' })).toEqual({ look: 'fired', text: '🤖 Livraison lancée par ta consigne à 09:00 — livraison enregistrée.' });
+    const refused = fns.standingText({ state: 'refused', at: AT, message: 'commits ajoutés.' })!;
+    expect(refused.look).toBe('refused'); expect(refused.text).toContain('commits ajoutés.'); expect(refused.text).toContain('ne sera pas retentée');
+    expect(fns.standingText({ state: 'dropped', at: AT, why: 'refused' })!.text).toContain('une livraison a été refusée');
+    expect(fns.standingText({ state: 'dropped', at: AT, why: 'raison-neuve' })!.text).toContain('raison-neuve');
+    expect(fns.standingText(null)).toBeNull();
+  });
+  test('après un feu vert, consigne posée : la livraison part seule si tout est ✅', () => {
+    expect(fns.chainAfter('go', {}, true)).toBe('développement → relecture, puis livraison seule si tout est ✅ (ta consigne) — sinon la PR revient vers toi');
+    expect(fns.guideOf({ todo: { kind: 'go', text: '▶ Feu vert attendu' }, modes: {}, armed: true }).next).toContain('ta consigne');
+  });
+  test('dans « tes réponses », l’ordre tapé par la consigne se dit comme tel', () => {
+    expect(fns.givenLine({ order: 'merge', auto: true }).head).toBe('🤖 Livraison lancée par ta consigne');
+    expect(fns.givenLine({ order: 'merge' }).head).toBe('🚀 Livraison demandée');
   });
 });
 

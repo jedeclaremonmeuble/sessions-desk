@@ -24,8 +24,16 @@
 <div id="app">
   <aside>
     <div id="resizer" title="Glisser pour redimensionner · double-clic : largeur par défaut"></div>
+    <div id="rail">
+      <button id="railopen" title="Déplier la colonne des sessions">»</button>
+      <button id="railnew" title="Lancer une nouvelle session  ( + )">+</button>
+      <button id="railfind" title="Rechercher  ( / )">⌕</button>
+      <button id="railtodo" class="rp todo"><i></i><b></b></button>
+      <button id="railwork" class="rp work"><i></i><b></b></button>
+      <button id="railidle" class="rp idle"><i></i><b></b></button>
+    </div>
     <div class="sidehead">
-      <div class="row"><h1>Sessions Claude Code</h1><span id="live">…</span><button id="relaybtn" class="relaybtn" hidden></button></div>
+      <div class="row"><h1>Sessions Claude Code</h1><span id="live">…</span><button id="railbtn" class="railbtn" title="Réduire la colonne des sessions">«</button><button id="relaybtn" class="relaybtn" hidden></button></div>
       <div id="host" hidden></div>
       <button id="statusline" class="statusline" type="button" aria-expanded="false" aria-controls="statusmore" hidden></button>
       <div id="statusmore" hidden>
