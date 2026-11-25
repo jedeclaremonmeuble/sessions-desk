@@ -352,6 +352,24 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 .bcard .bt { font-weight:600; overflow-wrap:anywhere; } .bcard .bm { margin-top:4px; font-size:calc(12px * var(--subk, 1)); display:flex; flex-wrap:wrap; gap:4px; align-items:baseline; }
 .bcard .bm .tag { margin-left:0; } .bcard .bs { margin-top:4px; color:var(--mute); font-size:calc(11px * var(--subk, 1)); }
 @media (max-width: 820px) { .board { grid-template-columns:repeat(5, 78vw); } }
+/* ── Colonne RÉDUITE (body.rail, posée par applyRail) : une bande étroite — déplier, nouvelle session, recherche, un
+   compteur par état. body.peek : la colonne entière revient PAR-DESSUS le détail, sans le pousser, le temps d'y choisir.
+   Jamais sur écran étroit : la liste y est déjà un écran à part. */
+#rail { display:none; } .railbtn { flex:none; align-self:center; margin-left:6px; padding:1px 7px; line-height:18px; font-size:calc(11px * var(--subk, 1)); color:var(--mute); }
+@media (max-width: 820px) { .railbtn { display:none; } }
+@media (min-width: 821px) {
+  body.rail #app { grid-template-columns:52px minmax(0, 1fr); }
+  body.rail:not(.peek) aside > :not(#rail) { display:none; }
+  body.rail:not(.peek) #rail { display:flex; flex-direction:column; align-items:center; gap:8px; padding:12px 0; min-height:0; overflow-y:auto; }
+  body.rail.peek aside { width:var(--sidew, 360px); z-index:40; box-shadow:6px 0 24px rgba(0,0,0,.22); } body.rail.peek #resizer { display:none; }
+  #rail button { position:relative; display:inline-flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; width:36px; min-height:34px; padding:3px 0; font-size:15px; line-height:1; color:var(--mute); }
+  #rail button:hover { color:var(--ink); background:var(--sel); } #rail button:focus-visible { outline:2px solid var(--shell); outline-offset:1px; }
+  #rail #railnew { background:var(--ink); color:var(--bg); border-color:var(--ink); font-weight:700; font-size:19px; } #rail #railnew:hover { opacity:.85; }
+  #rail #railfind { font-size:18px; } #rail #railtodo { margin-top:6px; }
+  #rail .rp i { width:8px; height:8px; border-radius:50%; background:var(--c); } #rail .rp b { font-size:12px; font-variant-numeric:tabular-nums; color:var(--ink); }
+  #rail .rp.todo { --c:var(--waiting); } #rail .rp.work { --c:var(--busy); } #rail .rp.idle { --c:var(--idle); }
+  #rail .rp.zero { opacity:.45; } #rail .rp.todo:not(.zero) { border-color:var(--waiting); }
+}
 /* ── Mosaïque (body.mosaic, posée par renderDetail) : la colonne de liste est masquée, les tuiles prennent la fenêtre ── */
 body.mosaic #app { grid-template-columns:minmax(0, 1fr); grid-template-rows:auto minmax(0, 1fr); }
 body.mosaic aside { display:none; }
@@ -380,7 +398,7 @@ body.mosaic #mtitle { font-weight:600; }
 .mempty { grid-column:1 / -1; color:var(--mute); font-size:16px; padding:48px 0; text-align:center; }
 @media (max-width: 820px) { .mgrid { grid-template-columns:minmax(0, 1fr); } .mbody { max-height:50vh; } }
 /* Accès distant (tailscale serve) : lecture seule — les commandes sont masquées, le serveur les refuse de toute façon. */
-.ro .actions, .ro .sendbox, .ro .suggest, .ro #dialog, .ro #newbtn, .ro #bcbtn, .ro .grp a, .ro .gitbox a, .ro .notif.pick input, .ro .reboot { display:none !important; }
+.ro .actions, .ro .sendbox, .ro .suggest, .ro #dialog, .ro #newbtn, .ro #railnew, .ro #bcbtn, .ro .grp a, .ro .gitbox a, .ro .notif.pick input, .ro .reboot { display:none !important; }
 .ro .sidehead h1::after { content:' · lecture seule'; color:var(--ask); font-size:calc(12px * var(--subk, 1)); font-weight:600; }
 /* À distance avec écriture : « Afficher l'onglet » ouvrirait l'onglet sur le PC, pas sur le téléphone. */
 .remote:not(.ro) .sidehead h1::after { content:' · à distance'; color:var(--shell); font-size:calc(12px * var(--subk, 1)); font-weight:600; }
