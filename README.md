@@ -295,7 +295,7 @@ The ⚙ button of the page opens the file in an editor, **from this machine only
 for the owner). The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `peers`, `newSession.folders`, `autoLaunch`, `modules.launcher`, `modules.automations`, `modules.quota.file`,
-`modules.deployments`, `modules.workflows`,
+`modules.deployments`, `modules.workflows`, `modules.team`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -342,6 +342,40 @@ screen or a conversation, reply, answer a dialog, mark as seen. Sessions of anot
 - A machine that is off or asleep simply has no session in the list; they come back as soon as it answers.
 - Keep the machines on close versions: a peer running an older server may not know a relayed route.
 
+### Team handover
+
+With the `team` module, a subject can be handed over to a colleague who runs Sessions Desk on their own machine, on
+the same tailnet. On each machine, name the others:
+
+```json
+{ "modules": { "team": { "members": [ { "name": "Alex", "login": "alex@example.com", "machine": "alex-pc" } ] } } }
+```
+
+`login` is the colleague's Tailscale login, `machine` the tailnet name of their machine, which must be served on the
+tailnet like yours (`tailscale serve --bg 8766`). Both sides must name each other: you to send, they to accept what
+you send. `"receive": false` makes a machine send without accepting anything.
+
+**Sending** — "📨 Hand over to a colleague" in the actions of an idle session. The session writes a handoff note with
+the `handoff` skill (see [Context handoff](#context-handoff)), told that its reader has neither the conversation nor
+your machine; the server then sends the note to the colleague's machine with the session title, its tags, a word from
+you, and the repository, branch and commit the work stands at. The session stays open and untouched. A branch that is
+not pushed or files that are not committed are refused, since the colleague would not get that work — you can
+insist, and the transfer then says so. If their machine is off, the transfer fails and says so: start it again later.
+
+**Receiving** — a banner at the top of the list. Opening it shows the note, where the work stands and the sender's
+word; **Accept** opens a fresh session on the note in the folder you pick among those of the new-session form (your
+checkout of that repository), **Dismiss** drops it. Nothing runs before you accept, and accepting is done on the
+machine itself, never remotely.
+
+- The conversation is not sent: only what the session chose to write in its note. Read it before a first transfer
+  to someone, as you would any message — a note can quote what the session read.
+- This is the only thing a colleague can do on your machine. They cannot list, read or drive your sessions: every
+  other route still answers its owner only.
+- No new secret and no new port: the sender is identified by `tailscale serve`, as for a browser. A machine joined
+  to the tailnet with a tag instead of a user has no login and cannot send.
+- A received transfer is kept under `~/.claude/state/team-inbox/` (30 days once handled), a sent note under
+  `~/.claude/state/team-out/`.
+
 ### Optional modules
 
 | Module | What it turns on | Settings |
@@ -352,6 +386,7 @@ screen or a conversation, reply, answer a dialog, mark as seen. Sessions of anot
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
 | `automations` | Your scheduled scripts (cleanups, reports…): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`) · `health` (what the script watches, see below) |
 | `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, and a notification when it reaches production | `file`: the JSON reading a collector of yours keeps up to date (format below) |
+| `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with |
 
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's

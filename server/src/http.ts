@@ -39,7 +39,8 @@ import { readImage } from './image.ts';
 import { fileHeaders, fileNameOk, MAX_NAMES, parseHints, pathKey, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
 import { addContent, exists, GUID, ieq, nowMs, psArray, psIntZero, psString, psTruthy, readJson, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
-import { Handoffs, type Job } from './handoff.ts';
+import { active as handoffActive, Handoffs, sessionName, type Job } from './handoff.ts';
+import { acceptPrompt, Inbox, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
 import { versionReader } from './version.ts';
 import { setPhase } from './stall.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
@@ -64,17 +65,20 @@ const PAGE: Record<string, [string, string]> = {
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
 };
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
-export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item']);
+export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
-export const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove']);
-const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff']);
+export const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss']);
+const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/order']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
+/** Module « team » (team.ts). Le dépôt d'un collègue, `/api/team/offer`, est traité à part, avant la règle du propriétaire. */
+export const TEAM_ROUTES = new Set(['/api/team/item', '/api/team/send', '/api/team/accept', '/api/team/dismiss']);
+export const TEAM_OFFER = '/api/team/offer';
 export const STALE_AFTER_SECONDS = 90;
 const FORBIDDEN_URL = ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">',
   '<HTML><HEAD><TITLE>Forbidden</TITLE>', '<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>',
@@ -163,6 +167,9 @@ export class Server {
   readonly watch: Watch;
   /** Passations de contexte (handoff.ts) : avancées par la boucle du serveur principal. */
   readonly handoffs: Handoffs;
+  /** Transferts à un collègue et boîte de réception (team.ts) : serveur principal, module « team » allumé. */
+  readonly transfers: Transfers;
+  readonly inbox: Inbox;
   /** Sonde d'usage (module quota, source usage-probe) : serveur principal, tâches de fond permises. */
   readonly usageProbe: UsageProbe | null;
   /** Signes vitaux du poste (vitals.ts) : tâches de fond permises ; sinon la page n'a pas la ligne. */
@@ -208,6 +215,14 @@ export class Server {
       commands: (cwd) => this.actions.commands.list(cwd).map((c) => c.name),
       levels: () => this.cfg.ui.context, newId: () => randomUUID(), notify: (j) => this.#handoffNotify(j),
     });
+    this.transfers = new Transfers({
+      sf: (n) => d.sf(n), team: () => this.cfg.modules.team, selfOrigin: () => this.remoteOrigin,
+      send: (pid, text) => this.actions.send(pid, text, false, false, true),
+      commands: (cwd) => this.actions.commands.list(cwd).map((c) => c.name),
+      handingOff: (id) => this.handoffs.jobs.some((j) => j.from === id && handoffActive(j)),
+      tags: (id) => d.sessionTags(id) ?? [], newId: () => randomUUID(), notify: (j) => this.#transferNotify(j),
+    });
+    this.inbox = new Inbox(d.sf('team-inbox'));
     this.usageProbe = this.cfg.modules.quota?.probe && this.cfg.primary && !this.cfg.noBackground ? new UsageProbe(this.cfg) : null;
     this.vitals = this.cfg.noBackground ? null : new VitalsProbe();
     this.workflows = this.cfg.noBackground || !this.cfg.modules.workflows ? null : new WorkflowsProbe(this.cfg.modules.workflows.repos);
@@ -221,6 +236,13 @@ export class Server {
     if (j.stage === 'done') this.watch.notify('handoff', { sessionId: j.to, pid: 0 }, T(`${label} : passation faite`, `${label}: handoff done`),
       (j.auto ? T('passation automatique — ', 'automatic handoff — ') : '') + (j.note ?? T('la session neuve a repris la suite, l’ancienne est fermée', 'the fresh session took over, the old one is closed')));
     else this.watch.notify('handoff', { sessionId: j.from, pid: 0 }, T(`${label} : passation ratée`, `${label}: handoff failed`), j.note ?? '');
+  }
+
+  /** Transfert parti ou raté : notification. */
+  #transferNotify(j: Transfer): void {
+    const label = j.title ?? j.from.slice(0, 8);
+    if (j.stage === 'sent') this.watch.notify('team', { sessionId: j.from, pid: 0 }, T(`${label} : transféré à ${j.to}`, `${label}: handed over to ${j.to}`), T('le transfert est dans sa boîte de réception', 'the transfer is in their inbox'));
+    else this.watch.notify('team', { sessionId: j.from, pid: 0 }, T(`${label} : transfert à ${j.to} raté`, `${label}: transfer to ${j.to} failed`), j.note ?? '');
   }
 
   beat(): void { this.#beat = nowMs(); }
@@ -371,6 +393,20 @@ export class Server {
       json(res, 200, { remote, write: (!remote || owner) && this.cfg.allowWrite, login: login ?? '' });
       return;
     }
+    // DÉPÔT D'UN TRANSFERT par un collègue (team.ts) : la seule route ouverte à un autre que le propriétaire. Module
+    // éteint : elle n'existe pas, et la règle du propriétaire ci-dessous s'applique comme à toute autre route.
+    if (path === TEAM_OFFER && this.cfg.modules.team) {
+      const who = offerAccess(this.cfg.modules.team, { remote, login, method, origin, peer: header(req, PEER_HEADER) !== undefined, writable: this.cfg.allowWrite });
+      if ('status' in who) { req.resume(); json(res, who.status, who.error ? { error: who.error } : '{}'); return; }
+      if (Number(header(req, 'content-length') ?? 0) > MAX_BODY) { tooBig(req, res); return; }
+      const raw = await readBody(req); if (raw === null) { tooBig(req, res); return; }
+      const r = this.inbox.receive(who.member, parseBody(raw));
+      if (r.status === 200 && !r.body.known) {
+        this.#dirty = true; this.#wake?.(); const it = this.inbox.items.at(-1)!;   // l'état servi à la page est recalculé tout de suite
+        try { this.watch.notify('team', { sessionId: null, pid: 0 }, T(`${it.from} te transfère un sujet`, `${it.from} hands a subject over to you`), it.title || it.message || ''); } catch { /* notification seulement */ }
+      }
+      json(res, r.status, r.body); return;
+    }
     // À DISTANCE : le propriétaire du poste seulement, en lecture comme en écriture — un autre membre du tailnet ne lit rien.
     if (remote) {
       if (!owner) { req.resume(); json(res, 403, { error: T('accès distant réservé au propriétaire du poste', 'remote access is reserved for the owner of this machine') }); return; }
@@ -500,7 +536,7 @@ export class Server {
   /** Ce que le serveur ajoute à l'état calculé : son démarrage, la page servie, sa version, le relais, et les autres postes. */
   #stateJson(st: object, now: number): string {
     return JSON.stringify({ ...st, closing: this.actions.closeJob, handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
-      ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view() } : {}) });
+      ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view() } : {}) });
   }
 
   /** Empreinte des fichiers de la page (date + taille) : la page ouverte la compare à la sienne et se recharge, après
@@ -633,6 +669,7 @@ export class Server {
             try { await this.watch.tick(st as never); } catch { /* idem */ }
             if (this.cfg.primary) try { this.worktrees.tick((st as { sessions: never[] }).sessions); } catch { /* idem */ }   // passe détachée (worktrees.ts), principal seulement
             if (this.cfg.primary) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
+            if (this.cfg.primary && this.cfg.modules.team) try { for (const run of this.transfers.tick((st as { sessions: never[] }).sessions)) void run.then(() => { this.#dirty = true; this.#wake?.(); }); } catch (e) { this.logError(`transfert : ${(e as Error).message}`); }
             try { this.#kickTeams(st as { sessions?: KickSession[]; teams?: unknown }, now); } catch { /* idem */ }
             if (this.cfg.primary) this.search.maybeIndex();
             this.usageProbe?.maybeRun(now, this.usageProbe ? activeAccountUuid(this.cfg) : null);
@@ -707,7 +744,7 @@ export class Server {
       const payload = async (): Promise<unknown> => parseBody(raw);
       const headless = knownPid && HEADLESS_REFUSED.has(path) && (await this.d.openSessions()).some((s) => Number(s.pid) === target && s.headless);
       if (headless) { status = 409; body = JSON.stringify({ code: 4, error: T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher') }); }
-      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
+      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
       else switch (path) {
         case '/api/state': body = this.#stateJson(await this.d.state(), nowMs()); break;
         case '/api/closed': body = JSON.stringify(await this.d.closed()); break;
@@ -733,6 +770,38 @@ export class Server {
           if (knownPid) body = JSON.stringify({ error: await this.handoffs.start((await this.d.openSessions()).find((s) => Number(s.pid) === target)) });
           else { status = 400; body = '{}'; }
           break;
+        case '/api/team/send': {                         // transfert d'une session à un collègue (team.ts)
+          const j = await payload();
+          if (!knownPid || !isObjBody(j)) { status = 400; body = '{}'; break; }
+          body = JSON.stringify(await this.transfers.start((await this.d.openSessions()).find((s) => Number(s.pid) === target), psString(pget(j, 'to')), psString(pget(j, 'message')), psTruthy(pget(j, 'force'))));
+          break;
+        }
+        case '/api/team/item': {                         // un transfert reçu, avec sa note
+          const it = this.inbox.get(q.get('id') ?? '');
+          if (!it) { status = 404; body = '{}'; } else { const { v: _v, ...rest } = it; body = JSON.stringify(rest); }
+          break;
+        }
+        case '/api/team/dismiss': {
+          const j = await payload(); const it = isObjBody(j) ? this.inbox.get(psString(pget(j, 'id'))) : undefined;
+          if (!it) { status = 404; body = '{}'; } else { if (it.state === 'new') this.inbox.mark(it, 'dismissed'); body = '{"ok":true}'; }
+          break;
+        }
+        case '/api/team/accept': {                       // session neuve sur la note reçue, dans un dossier proposé : jamais à distance
+          const j = await payload(); const it = isObjBody(j) ? this.inbox.get(psString(pget(j, 'id'))) : undefined;
+          if (!it) { status = 404; body = '{}'; break; }
+          const want = psString(pget(j, 'cwd')).replace(/\\+$/, '');
+          const dir = want ? (await this.d.newFolders()).find((f) => ieq(f.path, want)) : undefined;
+          let error: string | null = null; const sessionId = randomUUID();
+          if (it.state !== 'new') error = T('transfert déjà traité', 'transfer already handled');
+          else if (!dir) error = T('dossier non proposé', 'folder not offered');
+          else {
+            try { error = await this.actions.startFresh(dir.path, acceptPrompt(it, this.inbox.noteFile(it)), sessionId, sessionName(it.title), null); }
+            catch (e) { error = (e as Error).message; }
+          }
+          if (!error) { this.inbox.mark(it, 'accepted', sessionId); for (const t of it.tags) try { this.d.setTag(sessionId, t.axis, t.v, true); } catch { /* tags seulement */ } }
+          body = JSON.stringify(error ? { error } : { error, sessionId });
+          break;
+        }
         case '/api/handoff-auto': {                      // case « passation auto » d'une session
           const id = q.get('id') ?? '';
           if (!GUID.test(id)) { status = 400; body = '{}'; } else { this.handoffs.setAuto(id, q.get('on') === '1'); body = '{"ok":true}'; }

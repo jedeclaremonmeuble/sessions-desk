@@ -3,7 +3,7 @@
 // Le texte est enregistré tel que tapé (mise en forme et ordre gardés), après trois contrôles : JSON lisible, conforme
 // au schéma (config.schema.json), et AUCUNE clé protégée modifiée. Une clé protégée fait exécuter un programme ou
 // élargit qui peut agir sur le poste (options de claude, scripts du lanceur et des automates, commande de recopie,
-// dossier et domaines des demandes entrantes, identité Microsoft, autres postes de confiance) : la changer depuis la
+// dossier et domaines des demandes entrantes, identité Microsoft, autres postes de confiance, collègues admis à déposer un transfert) : la changer depuis la
 // page reviendrait à lancer n'importe quoi depuis un onglet. Elle se change dans le fichier, à la main.
 //
 // Avant d'écrire : le fichier n'a pas changé depuis son ouverture dans la page (sinon 409, on ne l'écrase pas), et sa
@@ -16,7 +16,7 @@ import { describe, validate } from './schema.ts';
 /** Chemins protégés : leur valeur (présente, absente ou changée) doit rester celle du fichier sur disque. */
 export const PROTECTED = [
   'claudeArgs', 'tailscaleExe', 'peers', 'newSession.folders', 'autoLaunch',
-  'modules.launcher', 'modules.automations', 'modules.quota.file', 'modules.deployments', 'modules.workflows',
+  'modules.launcher', 'modules.automations', 'modules.quota.file', 'modules.deployments', 'modules.workflows', 'modules.team',
   'modules.teams.export', 'modules.teams.inbound.cwd', 'modules.teams.inbound.domains',
   'modules.teams.tenant', 'modules.teams.clientId', 'modules.teams.scope', 'modules.teams.mailScope',
   'modules.teams.readScope', 'modules.teams.sendScope', 'modules.teams.serverUrl',

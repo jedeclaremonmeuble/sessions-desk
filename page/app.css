@@ -327,6 +327,7 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 .rbanner:hover { background:var(--sel); }
 .rbanner.launchlate { border-color:var(--waiting); color:var(--ink); cursor:default; font-weight:400; } .rbanner.launchlate:hover { background:none; }
 .rbanner.launchlate .lh { display:flex; align-items:flex-start; gap:8px; color:var(--waiting); font-weight:600; } .rbanner.launchlate .lh .x { margin-left:auto; padding:0 6px; font-size:calc(12px * var(--subk, 1)); }
+.rbanner.teamin { color:var(--ink); font-weight:400; } .rbanner.teamin .lh { color:var(--shell); font-weight:600; } .rbanner.teamin .ld { margin-top:3px; overflow-wrap:anywhere; } .rbanner.teamin .lp { color:var(--mute); }
 .rbanner.launchlate .ld { margin-top:3px; overflow-wrap:anywhere; } .rbanner.launchlate .lp { color:var(--mute); font-style:italic; }
 /* Ménage : sessions qui peuvent se fermer, cochables. */
 .notif.pick { grid-template-columns:18px max-content 150px minmax(0, 1fr); } .notif.pick .nx { grid-column:4; }
@@ -809,6 +810,10 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 /* Boîte de confirmation de la page (ask() dans app.js), à la place de confirm() du navigateur. */
 .askdlg { width:min(520px, calc(92vw / var(--zoom, 1))); max-height:calc(86vh / var(--zoom, 1)); padding:18px 20px 16px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); box-shadow:0 12px 40px rgba(0,0,0,.25); }
 .askdlg[open] { display:flex; flex-direction:column; gap:10px; }
+.askdlg.teamdlg.wide { width:min(860px, calc(94vw / var(--zoom, 1))); }
+.teamdlg select, .teamdlg textarea { width:100%; box-sizing:border-box; font:inherit; }
+.teamnote { margin:0; padding:10px 12px; border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; min-height:120px; flex:1 1 auto; font-size:12px; }
+.teammsg { font-style:italic; overflow-wrap:anywhere; } .teamwarn { color:var(--waiting); }
 .askdlg::backdrop { background:rgba(0,0,0,.35); }
 .askq { font-weight:600; font-size:15px; white-space:pre-line; overflow-wrap:anywhere; }
 .askbody { color:var(--mute); white-space:pre-line; overflow-wrap:anywhere; overflow:auto; min-height:0; }

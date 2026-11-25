@@ -76,6 +76,10 @@
 // - workflows : `{ "repos": ["moi/appli"] }` — exécutions GitHub Actions de ces dépôts, lues par `gh` (workflows.ts) :
 //   une case par dépôt dans la ligne de signaux.
 //
+// - team : `{ "members": [{ "name": "Alex", "login": "alex@example.com", "machine": "alex-pc" }] }` — collègues qui font
+//   tourner ce serveur sur leur poste, sur le même tailnet : un sujet peut leur être transféré, et eux seuls peuvent en
+//   déposer un ici (team.ts).
+//
 // Fichier absent, illisible ou module mal décrit ⇒ module éteint : jamais une erreur au démarrage.
 import { readFileSync } from 'node:fs';
 import { parsePeers } from './peers.ts';
@@ -85,6 +89,7 @@ import { describe, validate } from './schema.ts';
 import { parseAutoLaunch, type AutoLaunch } from './auto-launch.ts';
 import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './handoff.ts';
 import { parseWorkflowRepos } from './workflows.ts';
+import { parseTeam, type TeamModule } from './team.ts';
 
 export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string }
 /** Ce que la page affiche et qui dépend du poste : préfixe de chemin à ne pas répéter, adresses des PR et des tickets. */
@@ -135,12 +140,14 @@ export interface Modules {
   automations: AutomationDef[];
   deployments: { file: string } | null;
   workflows: { repos: string[] } | null;
+  /** Collègues à qui transférer un sujet, et qui peuvent en déposer un ici (team.ts). */
+  team: TeamModule | null;
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, workflows: null };
+export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, workflows: null, team: null };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, workflows: !!m.workflows });
+  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, workflows: !!m.workflows, team: !!m.team });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -214,6 +221,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   else { const file = q ? absPath(q.file, env) : ''; if (file) out.quota = { file }; }
   const dep = absPath(obj(m.deployments)?.file, env); if (dep) out.deployments = { file: dep };
   const repos = parseWorkflowRepos(m.workflows); if (repos) out.workflows = { repos };
+  out.team = parseTeam(m.team);
   return out;
 }
 
