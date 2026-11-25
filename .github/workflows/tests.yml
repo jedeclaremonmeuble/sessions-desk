@@ -6,8 +6,10 @@ on:
     branches: [main]
 
 # Where the jobs run. By default on GitHub's runners. A repository whose Actions minutes are counted (a private one)
-# can send them to its own runners instead, with two repository variables that hold a runner label:
-# RUNNER_WINDOWS for the Windows job, RUNNER_LINUX for the Linux ones. The macOS job always runs on GitHub's.
+# can send them to its own runners instead, with repository variables that hold a runner label:
+# RUNNER_WINDOWS for the Windows job, RUNNER_LINUX for the Linux ones, RUNNER_MACOS for the macOS one.
+# RUNNER_MACOS also takes the value "none": the macOS job is then left out, for a repository that has neither
+# minutes nor a Mac to give it. Delete the variable to get the job back on GitHub's runners.
 # Do not set them on a repository that takes pull requests from people you do not know: a pull request runs its
 # code on those machines.
 jobs:
@@ -38,8 +40,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RUNNER_LINUX || 'ubuntu-latest') || matrix.os }}
+        # The names stay those of GitHub's runners, whatever machine takes the job: they are the names of the checks.
+        os: ${{ fromJSON(vars.RUNNER_MACOS == 'none' && '["ubuntu-latest"]' || '["macos-latest", "ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RUNNER_LINUX || 'ubuntu-latest') || (vars.RUNNER_MACOS || 'macos-latest') }}
     timeout-minutes: 10
     defaults:
       run:
