@@ -205,12 +205,14 @@ describe('réponse qu’aucun run n’a suivie', () => {
     expect(fns.decisionTodo(answered([{ questionId: 'suivi', selected: ['garder'] }]), { kind: 'none' }, '111111')).toBeNull();
     expect(fns.decisionTodo(answered([{ questionId: 'suivi', selected: ['garder'] }]), { kind: 'pending' }, '111111')).toBeNull();
   });
-  test('decidedHolds : « suite à décider » toujours ; feu vert, clôture, geste manuel seulement si la carte dit son effet ; jamais une PR', () => {
+  test('decidedHolds : « suite à décider » toujours ; feu vert, clôture, geste manuel si la carte dit son effet, ou tant que le lanceur n’a pas lu la réponse ; jamais une PR', () => {
     const dec = (effect: string, state = 'unapplied') => ({ state, effect });
     expect(fns.decidedHolds('other', dec(''))).toBe('unapplied');
     expect(fns.decidedHolds('other', dec('', 'pending'))).toBe('pending');
     for (const k of ['go', 'manual', 'close']) { expect(fns.decidedHolds(k, dec('')), k).toBeNull(); expect(fns.decidedHolds(k, dec('close')), k).toBe('unapplied'); }
-    for (const k of ['pr', 'refused', null]) expect(fns.decidedHolds(k, dec('close')), String(k)).toBeNull();
+    // Arbitrage sans effet déclaré, tout juste rendu sur un diagnostic posé : le lanceur va le lire, pas de « feu vert attendu ».
+    for (const k of ['go', 'manual', 'close']) expect(fns.decidedHolds(k, dec('', 'pending')), k).toBe('pending');
+    for (const k of ['pr', 'refused', null]) { expect(fns.decidedHolds(k, dec('close')), String(k)).toBeNull(); expect(fns.decidedHolds(k, dec('', 'pending')), String(k)).toBeNull(); }
     expect(fns.decidedHolds('other', null)).toBeNull();
   });
   test('decisionRefs : les autres demandes citées — option qui en vise une, ou « HD-… » dans le texte —, sans celle de la carte', () => {
