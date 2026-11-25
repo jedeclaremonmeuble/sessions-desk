@@ -3291,7 +3291,14 @@ function renderWorktrees() {
 // commité ». Le serveur donne d'abord la liste des fichiers (/api/review), puis le diff d'un fichier quand on l'ouvre
 // (/api/review/file) : lecture seule, rien n'est modifié dans le dépôt (server/src/review.ts). Pas de relecture
 // automatique : on garde sa place dans le diff ; « Actualiser » relit.
+// COMMENTAIRES : un clic sur un numéro de ligne la sélectionne (Maj+clic étend, dans un même bloc), « Commenter »
+// (touche c) ouvre la saisie. Les commentaires vivent dans le navigateur (localStorage, par dossier) tant qu'ils ne
+// sont pas envoyés ; chacun garde les lignes commentées : si elles ne sont plus là telles quelles, il est marqué
+// « périmé », jamais supprimé. « Envoyer » les écrit tous dans un fichier Markdown joint (/api/upload) puis tape dans
+// la session UNE ligne qui lui dit de le lire (/api/send, avec ses garde-fous : invite vide, ni dialogue ni menu).
+// Refusé : rien n'est perdu, les commentaires restent. La page ne publie rien sur la pull request.
 let reviewMode = false, rvDir = null, rvFrom = null, rvScope = 'branch', rvList = null, rvFile = null, rvDiff = null, rvSeq = 0, rvAll = false;
+let rvNotes = [], rvSel = null, rvEdit = null, rvTarget = null, rvSending = false;
 const RV_MAX_ROWS = 3000;
 // rvParse est PURE (testée par server/test/review-page.test.ts) : le diff unifié d'un fichier → ses lignes, chacune
 // avec son type ('h' en-tête de bloc, 'c' contexte, 'a' ajout, 'd' retrait, 'm' remarque de git) et ses numéros dans
@@ -3316,15 +3323,74 @@ function rvPick(files, current) {
   const f = fs.find(x => x.path === current) || fs.find(x => !x.secret && !x.binary) || fs[0];
   return f ? f.path : null;
 }
+// rvAnchor est PURE (testée) : ce qu'un commentaire garde des lignes i à j du diff — la première (type, numéros),
+// les numéros de la dernière, et le texte de chacune précédé de son signe. Coupé au bloc suivant : un commentaire ne
+// chevauche pas deux blocs. null si aucune ligne de code n'est prise.
+function rvAnchor(rows, i, j) {
+  const a = Math.min(i, j), b = Math.max(i, j), part = [];
+  for (let k = a; k <= b && k < rows.length; k++) { const r = rows[k]; if (r.t === 'h') { if (part.length) break; continue; } if (r.t !== 'm') part.push(r); }
+  if (!part.length) return null;
+  const f = part[0], l = part[part.length - 1];
+  return { t: f.t, o: f.o, n: f.n, eo: l.o, en: l.n, code: part.map(r => (r.t === 'a' ? '+' : r.t === 'd' ? '-' : ' ') + r.s) };
+}
+// rvLocate est PURE (testée) : où sont, dans le diff relu, les lignes d'un commentaire — { from, to } (rangs), ou null
+// si la première ligne n'est plus à ces numéros ou si le texte a changé (commentaire périmé).
+function rvLocate(c, rows) {
+  const sg = r => (r.t === 'a' ? '+' : r.t === 'd' ? '-' : ' ') + r.s, code = c.code || [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]; if (r.t !== c.t || r.o !== c.o || r.n !== c.n) continue;
+    let k = 0, j = i;
+    for (; k < code.length && j < rows.length; j++) { const x = rows[j]; if (x.t === 'h') break; if (x.t === 'm') continue; if (sg(x) !== code[k]) break; k++; }
+    if (code.length && k === code.length) return { from: i, to: j - 1 };
+  }
+  return null;
+}
+// rvLines est PURE (testée) : les lignes d'un commentaire en clair — numéros du nouveau fichier ; « −7 » : la ligne 7
+// de l'ancien fichier, supprimée.
+function rvLines(c) {
+  const p = (n, o) => n !== null && n !== undefined ? String(n) : '−' + o, a = p(c.n, c.o), b = p(c.en, c.eo);
+  return a === b ? a : a + ' → ' + b;
+}
+// rvMarkdown est PURE (testée) : le fichier de relecture envoyé à la session. meta : { dir, branch, base, from, head,
+// prefix } ; W : les libellés dans la langue de la page. Par périmètre, puis par fichier, puis dans l'ordre des lignes.
+function rvMarkdown(meta, notes, W) {
+  const out = ['# ' + W.title + ' — ' + (meta.branch || meta.dir), '', W.folder + ' : `' + meta.dir + '`'];
+  if (meta.prefix) out.push('', meta.prefix);
+  out.push('', W.legend);
+  for (const scope of ['branch', 'uncommitted']) {
+    const ns = notes.filter(c => c.scope === scope); if (!ns.length) continue;
+    out.push('', '## ' + W[scope] + (scope === 'branch' && meta.base ? ' (' + meta.base + ' ' + String(meta.from || '').slice(0, 7) + ' → ' + (meta.head || '') + ')' : ''));
+    for (const file of [...new Set(ns.map(c => c.file))].sort()) {
+      out.push('', '### `' + file + '`');
+      const line = c => (c.n !== null && c.n !== undefined ? c.n : c.o) || 0;
+      for (const c of ns.filter(x => x.file === file).sort((x, y) => line(x) - line(y))) {
+        const fence = '`'.repeat(Math.max(3, ...(c.code || []).map(l => ((l.match(/`+/g) || []).reduce((m, r) => Math.max(m, r.length), 0)) + 1)));
+        out.push('', '**' + W.lines + ' ' + rvLines(c) + '**' + (c.stale ? ' — ' + W.stale : ''), '', fence + 'diff', ...(c.code || []), fence, '', String(c.text || '').trim());
+      }
+    }
+  }
+  return out.join('\n') + '\n';
+}
+const RV_WORDS = () => ({ title: T('Relecture', 'Review'), folder: T('Dossier', 'Folder'), branch: T('Périmètre : branche', 'Scope: branch'), uncommitted: T('Périmètre : non commité', 'Scope: uncommitted'),
+  lines: T('Lignes', 'Lines'), stale: T('périmé : ces lignes ont changé depuis le commentaire', 'stale: these lines changed since the comment'),
+  legend: T('Chaque commentaire porte sur les lignes citées (numéros du nouveau fichier ; « −7 » : ligne 7 de l’ancien fichier, supprimée). « + » ligne ajoutée, « - » ligne retirée.',
+            'Each comment is about the quoted lines (numbers of the new file; "−7": line 7 of the old file, deleted). "+" added line, "-" removed line.') });
+const rvStoreKey = dir => 'sd.rv.' + String(dir || '').replace(/\//g, '\\').toLowerCase();
+function rvLoadNotes() { try { const a = JSON.parse(localStorage.getItem(rvStoreKey(rvDir)) || '[]'); rvNotes = Array.isArray(a) ? a.filter(c => c && c.file && Array.isArray(c.code)) : []; } catch { rvNotes = []; } }
+function rvSaveNotes() { try { if (rvNotes.length) localStorage.setItem(rvStoreKey(rvDir), JSON.stringify(rvNotes)); else localStorage.removeItem(rvStoreKey(rvDir)); } catch {} }
 const RV_STATUS = () => ({ A: T('ajouté', 'added'), M: T('modifié', 'modified'), D: T('supprimé', 'deleted'), R: T('renommé', 'renamed'), C: T('copié', 'copied'), T: T('type changé', 'type changed'), U: T('conflit', 'conflict'), '?': T('nouveau, non suivi', 'new, untracked') });
 const rvSameDir = (a, b) => String(a || '').replace(/\//g, '\\').toLowerCase() === String(b || '').replace(/\//g, '\\').toLowerCase();
+// Sessions ouvertes de ce dossier (cibles possibles de l'envoi), puis celle qu'on retient : celle choisie, sinon
+// celle d'où l'on vient si elle y travaille, sinon la première.
+const rvSessions = () => allItems().filter(it => it.kind === 'open' && !it.headless && it.git && rvSameDir(it.git.top, rvDir));
+const rvTargetItem = () => { const l = rvSessions(); return l.find(it => it.key === rvTarget) || l.find(it => rvFrom && it.key === rvFrom.sel) || l[0] || null; };
 // Session de ce dossier : celle d'où l'on vient si elle y travaille, sinon la première session ouverte du dossier.
 const rvSession = () => { const ok = it => it && it.kind === 'open' && it.git && rvSameDir(it.git.top, rvDir); const src = rvFrom && rvFrom.sel && byKey(rvFrom.sel); return ok(src) ? src : allItems().find(ok) || null; };
 function openReview(dir, from) {
   if (!dir) { select(null); return; }
   findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; clearInterval(wtTimer);
-  if (!reviewMode || !rvSameDir(dir, rvDir)) { rvList = null; rvFile = null; rvDiff = null; rvAll = false; rvFrom = from || null; }
-  selected = null; sessionStorage.removeItem('cc.sel'); reviewMode = true; rvDir = dir; setPane(true);
+  if (!reviewMode || !rvSameDir(dir, rvDir)) { rvList = null; rvFile = null; rvDiff = null; rvAll = false; rvFrom = from || null; rvSel = null; rvEdit = null; rvTarget = null; }
+  selected = null; sessionStorage.removeItem('cc.sel'); reviewMode = true; rvDir = dir; setPane(true); rvLoadNotes();
   renderList(); renderDetail(true); if (!rvList) loadReview();
 }
 function closeReview() {
@@ -3342,7 +3408,7 @@ async function loadReview() {
   if (rvFile) loadReviewFile(rvFile);
 }
 async function loadReviewFile(path) {
-  const seq = ++rvSeq; rvFile = path; rvDiff = null; rvAll = false; renderDetail(true);
+  const seq = ++rvSeq; rvFile = path; rvDiff = null; rvAll = false; rvSel = null; rvEdit = null; renderDetail(true);
   let D;
   try { D = await (await fetch('/api/review/file?dir=' + encodeURIComponent(rvDir) + '&scope=' + rvScope + '&file=' + encodeURIComponent(path), { cache:'no-store' })).json(); }
   catch { D = { error: T('serveur injoignable', 'server unreachable') }; }
@@ -3350,7 +3416,77 @@ async function loadReviewFile(path) {
   rvDiff = { path, rows: D.error ? [] : rvParse(D.text), error: D.error || null }; renderDetail(true);
   const box = $('rvdiff'); if (box) box.scrollTop = 0;
 }
-function rvSetScope(s) { if (s === rvScope) return; rvScope = s; rvList = null; rvFile = null; rvDiff = null; renderDetail(true); loadReview(); }
+function rvSetScope(s) { if (s === rvScope) return; rvScope = s; rvList = null; rvFile = null; rvDiff = null; rvSel = null; rvEdit = null; renderDetail(true); loadReview(); }
+// ── commentaires ──
+function rvPickLine(i, extend) {
+  const r = rvDiff && rvDiff.rows[i]; if (!r || r.t === 'h' || r.t === 'm') return;
+  rvEdit = null; rvSel = extend && rvSel ? { a: rvSel.a, b: i } : { a: i, b: i }; renderDetail(true);
+}
+function rvStartComment(id) {
+  if (id) { const c = rvNotes.find(x => x.id === id); if (!c) return; rvSel = null; rvEdit = { id, text: c.text }; }
+  else { if (!rvSel || !rvDiff || !rvAnchor(rvDiff.rows, rvSel.a, rvSel.b)) return; rvEdit = { id: null, text: '' }; }
+  renderDetail(true); const ta = $('rvta'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+}
+function rvSaveComment() {
+  if (!rvEdit) return; const text = String(rvEdit.text || '').trim();
+  if (!text) { say(T('commentaire vide', 'empty comment')); return; }
+  if (rvEdit.id) { const c = rvNotes.find(x => x.id === rvEdit.id); if (c) c.text = text; }
+  else { const an = rvSel && rvDiff && rvAnchor(rvDiff.rows, rvSel.a, rvSel.b); if (!an) return; rvNotes.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), scope: rvScope, file: rvFile, ...an, text }); }
+  rvSaveNotes(); rvEdit = null; rvSel = null; renderDetail(true);
+}
+function rvDropComment(id) { rvNotes = rvNotes.filter(c => c.id !== id); rvSaveNotes(); if (rvEdit && rvEdit.id === id) rvEdit = null; renderDetail(true); }
+// Échap dans la vue : d'abord quitter la saisie ou la sélection, ensuite seulement fermer.
+function rvEsc() { if (rvEdit || rvSel) { rvEdit = null; rvSel = null; renderDetail(true); } else closeReview(); }
+// Le fichier de relecture : tous les commentaires du dossier, les deux périmètres ; « périmé » est recalculé pour le
+// fichier affiché, gardé tel qu'il était connu pour les autres.
+function rvBuild() {
+  const L = rvList || {}, it = rvTargetItem();
+  return rvMarkdown({ dir: rvDir, branch: L.branch || (it && it.git.branch) || '', base: L.base || (it && it.git.base) || '', from: L.from || '', head: L.head || '' }, rvNotes, RV_WORDS());
+}
+async function rvCopy() {
+  if (!rvNotes.length) return;
+  try { await navigator.clipboard.writeText(rvBuild()); say(T(plural(rvNotes.length, 'commentaire copié', 'commentaires copiés'), plural(rvNotes.length, 'comment copied', 'comments copied'))); }
+  catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); }
+}
+async function rvSend() {
+  const it = rvTargetItem(), n = rvNotes.length;
+  if (!n || rvSending) return;
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  if (link.down) return say(T('serveur injoignable — les commentaires restent ici', 'server unreachable — the comments stay here'));
+  if (!it) return say(T('aucune session ouverte dans ce dossier : copie les commentaires', 'no session open in this folder: copy the comments'));
+  rvSending = true; renderDetail(true); say(T('envoi de la relecture à « ' + label(it) + ' »…', 'sending the review to "' + label(it) + '"…'));
+  try {
+    const md = rvBuild(), name = 'relecture-' + String((rvList && rvList.branch) || 'diff').replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 40) + '.md';
+    const up = await fetch('/api/upload', { method:'POST', headers:{ 'Content-Type': 'text/markdown', 'X-File-Name': encodeURIComponent(name) }, body: new Blob([md], { type: 'text/markdown' }) });
+    const uj = await up.json().catch(() => ({}));
+    if (!up.ok || !uj.path) throw new Error(uj.error || 'code ' + up.status);
+    const text = T('Relecture de ton diff (' + plural(n, 'commentaire', 'commentaires') + ') : lis en entier le fichier "' + uj.path + '" et traite chaque commentaire.',
+                   'Review of your diff (' + plural(n, 'comment', 'comments') + '): read the whole file "' + uj.path + '" and address each comment.');
+    const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text }) })).json();
+    if (r.error) say(T('relecture non envoyée, les commentaires restent ici : ', 'review not sent, the comments stay here: ') + r.error);
+    else { rvNotes = []; rvSaveNotes(); rvSel = null; rvEdit = null; say(T(plural(n, 'commentaire envoyé', 'commentaires envoyés') + ' à « ' + label(it) + ' »' + (it.status === 'busy' ? ' — mis en file, lu dès que possible' : ''), plural(n, 'comment sent', 'comments sent') + ' to "' + label(it) + '"' + (it.status === 'busy' ? ' — queued, read as soon as possible' : ''))); }
+  } catch (e) { say(T('relecture non envoyée, les commentaires restent ici : ', 'review not sent, the comments stay here: ') + (e.message || T('échec de la demande', 'request failed'))); }
+  rvSending = false; if (reviewMode) renderDetail(true);
+}
+function rvCommentBox(c, stale) {
+  const b = el('div', 'rvcm' + (stale ? ' stale' : ''));
+  const h = el('div', 'rvch'); h.append('💬 ' + T('lignes ', 'lines ') + rvLines(c));
+  if (stale) { const t = el('span', 'tag ko', T('périmé', 'stale')); t.title = T('Ces lignes ont changé depuis le commentaire ; il part quand même, marqué périmé', 'These lines changed since the comment; it is still sent, marked stale'); h.append(t); }
+  const ed = el('button', null, T('Modifier', 'Edit')); ed.type = 'button'; ed.onclick = () => rvStartComment(c.id);
+  const rm = el('button', null, T('Supprimer', 'Delete')); rm.type = 'button'; rm.onclick = () => rvDropComment(c.id);
+  h.append(ed, rm); b.append(h);
+  if (stale) b.append(el('pre', 'rvold', (c.code || []).join('\n')));
+  b.append(el('div', 'rvct', c.text)); return b;
+}
+function rvEditor() {
+  const b = el('div', 'rvcm edit'), ta = el('textarea'); ta.id = 'rvta'; ta.rows = 3; ta.value = rvEdit.text || '';
+  ta.placeholder = T('Ton commentaire sur ces lignes…  (Ctrl+Entrée enregistre, Échap annule)', 'Your comment on these lines…  (Ctrl+Enter saves, Esc cancels)');
+  ta.oninput = () => { if (rvEdit) rvEdit.text = ta.value; };
+  ta.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); rvSaveComment(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); rvEsc(); } };
+  const ok = el('button', 'primary', T('Enregistrer', 'Save')); ok.type = 'button'; ok.onclick = rvSaveComment;
+  const no = el('button', null, T('Annuler', 'Cancel')); no.type = 'button'; no.onclick = rvEsc;
+  const bar = el('div', 'rvcb'); bar.append(ok, no); b.append(ta, bar); return b;
+}
 function rvMoveFile(dir) {
   const fs = (rvList && rvList.files) || []; if (!fs.length) return;
   const i = fs.findIndex(f => f.path === rvFile), j = Math.max(0, Math.min(fs.length - 1, (i < 0 ? 0 : i + dir)));
@@ -3369,6 +3505,7 @@ function rvKey(e) {
   if (e.key === 'j' || e.key === 'k') { e.preventDefault(); rvMoveHunk(e.key === 'j' ? 1 : -1); return true; }
   if (e.key === 'J' || e.key === 'K') { e.preventDefault(); rvMoveFile(e.key === 'J' ? 1 : -1); return true; }
   if (e.key === 'u') { e.preventDefault(); rvSetScope(rvScope === 'branch' ? 'uncommitted' : 'branch'); return true; }
+  if (e.key === 'c') { e.preventDefault(); if (rvSel) rvStartComment(null); else say(T('clique d’abord un numéro de ligne (Maj+clic pour une plage)', 'first click a line number (Shift+click for a range)')); return true; }
   return false;
 }
 function renderReview() {
@@ -3397,6 +3534,19 @@ function renderReview() {
   if (rvScope === 'branch' && L.base) sum.append(T(' · depuis ', ' · since ') + L.base.replace('origin/', '') + ' (' + String(L.from || '').slice(0, 7) + ') → ' + (L.head || ''));
   if (L.hidden) sum.append(T(' · ' + L.hidden + ' fichiers non listés (500 au plus)', ' · ' + L.hidden + ' files not listed (500 max)'));
   main.append(sum);
+  if (rvNotes.length) {
+    const bar = el('div', 'rvbar'), targets = rvSessions(), it = rvTargetItem();
+    bar.append(el('b', null, '💬 ' + plural(rvNotes.length, T('commentaire', 'comment'), T('commentaires', 'comments'))));
+    if (targets.length > 1) { const sel = el('select'); for (const t of targets) { const o = el('option', null, label(t)); o.value = t.key; o.selected = it && t.key === it.key; sel.append(o); } sel.onchange = () => { rvTarget = sel.value; }; sel.title = T('Session qui recevra la relecture', 'Session that will receive the review'); bar.append(sel); }
+    const send = el('button', 'primary', rvSending ? T('Envoi…', 'Sending…') : it ? T('Envoyer à « ' + label(it) + ' »', 'Send to "' + label(it) + '"') : T('Envoyer', 'Send')); send.type = 'button'; send.disabled = rvSending || !it || !canWrite;
+    send.title = it ? T('Écrit les commentaires dans un fichier joint, puis dit à la session de le lire. Refusé si son invite n’est pas vide ou si un dialogue est ouvert : les commentaires restent ici.', 'Writes the comments to an attached file, then tells the session to read it. Refused if its prompt is not empty or a dialog is open: the comments stay here.')
+      : T('Aucune session ouverte dans ce dossier : copie les commentaires', 'No session open in this folder: copy the comments');
+    send.onclick = rvSend;
+    const cp = el('button', null, T('Copier', 'Copy')); cp.type = 'button'; cp.title = T('Copie le fichier de relecture dans le presse-papiers', 'Copies the review file to the clipboard'); cp.onclick = rvCopy;
+    const clr = el('button', 'danger', T('Tout effacer', 'Clear all')); clr.type = 'button';
+    clr.onclick = async () => { if (await ask(T('Effacer ' + plural(rvNotes.length, 'commentaire non envoyé', 'commentaires non envoyés') + ' ?', 'Clear ' + plural(rvNotes.length, 'unsent comment', 'unsent comments') + '?'), T('Effacer', 'Clear'), true)) { rvNotes = []; rvSaveNotes(); rvEdit = null; renderDetail(true); } };
+    bar.append(send, cp, clr); main.append(bar);
+  }
   if (!L.files.length) { main.append(el('div', 'empty', rvScope === 'branch' ? T('rien de commité sur cette branche depuis la branche principale', 'nothing committed on this branch since the main branch') : T('rien à commiter', 'nothing to commit'))); return; }
   const body = el('div', 'rvbody'), files = el('div', 'rvfiles'); files.id = 'rvfiles';
   for (const f of L.files) {
@@ -3404,6 +3554,7 @@ function renderReview() {
     const i = f.path.lastIndexOf('/'), name = el('span', 'rvn'); if (i >= 0) name.append(el('span', 'rvp', f.path.slice(0, i + 1))); name.append(f.path.slice(i + 1));
     const st = el('span', 'rvs s' + (f.status === '?' ? 'N' : f.status), f.status), nb = el('span', 'rvc');
     if (f.secret) nb.append('🔒'); else if (f.binary) nb.append(T('binaire', 'binary')); else if (f.add !== null) nb.append(el('span', 'rvadd', '+' + f.add), ' ', el('span', 'rvdel', '−' + f.del));
+    const nc = rvNotes.filter(c => c.scope === rvScope && c.file === f.path).length; if (nc) nb.prepend(el('span', 'rvnc', '💬' + nc), ' ');
     r.append(st, name, nb); r.onclick = () => loadReviewFile(f.path); files.append(r);
   }
   const diff = el('div', 'rvdiff'); diff.id = 'rvdiff';
@@ -3414,18 +3565,35 @@ function renderReview() {
   else if (!rvDiff.rows.length) diff.append(el('div', 'empty', T('aucune ligne changée (droits du fichier ou renommage seul)', 'no changed line (file mode or rename only)')));
   else {
     const rows = rvAll ? rvDiff.rows : rvDiff.rows.slice(0, RV_MAX_ROWS), code = el('div', 'rvcode');
-    for (const x of rows) {
-      const d = el('div', 'rvl ' + x.t);
+    // Commentaires de ce fichier : placés sous leur dernière ligne, ou en tête s'ils sont périmés.
+    const mine = rvNotes.filter(c => c.scope === rvScope && c.file === rvFile), after = new Map(); let dirty = false;
+    for (const c of mine) { const at = rvLocate(c, rvDiff.rows), stale = !at; if (!!c.stale !== stale) { c.stale = stale; dirty = true; } if (at) (after.get(at.to) || after.set(at.to, []).get(at.to)).push(c); }
+    if (dirty) rvSaveNotes();
+    for (const c of mine.filter(x => x.stale)) diff.append(rvEdit && rvEdit.id === c.id ? rvEditor() : rvCommentBox(c, true));
+    const an = rvSel && rvAnchor(rvDiff.rows, rvSel.a, rvSel.b); let lo = -1, hi = -1;
+    if (an) { let k = 0; for (let i = Math.min(rvSel.a, rvSel.b); i < rvDiff.rows.length && k < an.code.length; i++) { const t = rvDiff.rows[i].t; if (t === 'h' || t === 'm') continue; if (lo < 0) lo = i; hi = i; k++; } }
+    rows.forEach((x, i) => {
+      const d = el('div', 'rvl ' + x.t + (an && i >= lo && i <= hi && x.t !== 'h' ? ' sel' : ''));
       if (x.t === 'h' || x.t === 'm') d.append(el('span', 'rvt', x.t === 'm' ? '\\ ' + x.s : x.s));
-      else d.append(el('span', 'rvno', x.o === null ? '' : x.o), el('span', 'rvno', x.n === null ? '' : x.n), el('span', 'rvsg', x.t === 'a' ? '+' : x.t === 'd' ? '-' : ' '), el('span', 'rvt', x.s));
+      else {
+        const no1 = el('span', 'rvno', x.o === null ? '' : x.o), no2 = el('span', 'rvno', x.n === null ? '' : x.n);
+        for (const g of [no1, no2]) { g.title = T('Clic : sélectionner la ligne pour la commenter · Maj+clic : étendre', 'Click: select the line to comment on it · Shift+click: extend'); g.onclick = e => { e.preventDefault(); rvPickLine(i, e.shiftKey); }; }
+        d.append(no1, no2, el('span', 'rvsg', x.t === 'a' ? '+' : x.t === 'd' ? '-' : ' '), el('span', 'rvt', x.s));
+      }
       code.append(d);
-    }
+      for (const c of after.get(i) || []) code.append(rvEdit && rvEdit.id === c.id ? rvEditor() : rvCommentBox(c, false));
+      if (an && i === hi) {
+        if (rvEdit && !rvEdit.id) code.append(rvEditor());
+        else { const b = el('button', 'rvadd-c', T('💬 Commenter ' + (an.code.length > 1 ? 'ces ' + an.code.length + ' lignes' : 'cette ligne') + '  ( c )', '💬 Comment on ' + (an.code.length > 1 ? 'these ' + an.code.length + ' lines' : 'this line') + '  ( c )')); b.type = 'button'; b.onclick = () => rvStartComment(null); const w = el('div', 'rvcm pick'); w.append(b); code.append(w); }
+      }
+    });
     diff.append(code);
     if (rows.length < rvDiff.rows.length) { const b = el('button', null, T('Afficher les ' + (rvDiff.rows.length - rows.length) + ' lignes suivantes', 'Show the next ' + (rvDiff.rows.length - rows.length) + ' lines')); b.type = 'button'; b.onclick = () => { rvAll = true; renderDetail(true); }; diff.append(b); }
   }
   body.append(files, diff); main.append(body);
-  main.append(el('div', 'meta rvkeys', T('j / k bloc suivant / précédent · J / K fichier · u branche ⇄ non commité · Échap ferme', 'j / k next / previous change · J / K file · u branch ⇄ uncommitted · Esc closes')));
+  main.append(el('div', 'meta rvkeys', T('j / k bloc suivant / précédent · J / K fichier · u branche ⇄ non commité · clic sur un numéro de ligne puis c : commenter · Échap ferme', 'j / k next / previous change · J / K file · u branch ⇄ uncommitted · click a line number then c: comment · Esc closes')));
   $('rvfiles').scrollTop = keepFiles; $('rvdiff').scrollTop = keepDiff;
+  const ta = $('rvta'); if (ta && document.activeElement !== ta) ta.focus({ preventScroll: true });
 }
 
 // ── Passes des AUTOMATES du poste (module « automations ») : scripts planifiés déclarés dans la configuration du
@@ -7991,7 +8159,7 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (!inSearch && dialogPadKey(e)) return;   // menu ouvert dans le terminal : flèches, Entrée, Espace, ⌫ pour lui
   if (e.key === 'Escape' && railPeek && !$('q').value) { setPeek(false); $('q').blur(); return; }
-  if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (dialogEsc()) e.preventDefault(); else if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else setPane(false); return; }
+  if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (dialogEsc()) e.preventDefault(); else if (selected) leaveDetail(); else if (reviewMode) rvEsc(); else if (mosaicMode) closeMosaic(); else setPane(false); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); return; }
   if (e.key === 'Enter') { let it = selected && flat.includes(selected) && byKey(selected); if (!it && inSearch && flat.length) { select(flat[0], true); it = byKey(flat[0]); } if (it) primary(it); return; }
   if (inSearch) return;

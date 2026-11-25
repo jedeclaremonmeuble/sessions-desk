@@ -436,6 +436,10 @@ that list. Git runs with `--no-optional-locks`, `--no-ext-diff` and `--no-textco
 repository's configuration cannot make the server start a program. The folder is accepted only if the worktree scan
 knows it (`Worktrees.known`) or if it is the top folder of a session's git state (`gitState`). The page parses the
 diff itself (`rvParse`, pure) and does not poll: the reader keeps their place, "Refresh" reads again.
+Review comments need no route of their own: they live in `localStorage` (`sd.rv.<folder>`), each with the lines it
+quotes (`rvAnchor`), found again in a re-read diff by line numbers and text (`rvLocate`; otherwise *stale*). Sending
+builds a Markdown file (`rvMarkdown`), posts it to `/api/upload`, then sends one line through `/api/send`, whose
+safeguards apply; the comments are dropped only once that send is accepted.
 
 ## History you will meet in the code
 

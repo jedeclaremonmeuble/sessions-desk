@@ -94,6 +94,13 @@ read their screen and conversation, and lets you answer them — from one browse
   external diff driver, and never stages, commits or posts anything. A secrets file (`.env`, keys, certificates) is
   named but never shown; a binary file, or a diff past 2 MB or 50,000 lines, is not shown either. No syntax
   colouring. Only the root of a worktree the server has read, or of the repository of a session, can be reviewed.
+  **Comments**: click a line number (Shift+click extends, inside one block), then "Comment" (key `c`). Comments are
+  kept in the browser until sent; one whose lines changed since is marked stale, never dropped. **Send** writes them
+  all to a Markdown file among the attachments (file, lines, quoted code, your text) and types one line into the
+  session telling it to read that file — with the safeguards of any reply: refused on a dialog, a menu or a
+  non-empty prompt, in which case the comments stay; queued by Claude Code while the session works. With several
+  sessions open in the folder, you choose which one receives it; with none, "Copy" puts the file on the clipboard.
+  Nothing is posted to the pull request.
 - **Context size** — a gauge per session, orange then red past absolute token thresholds, and a one-click handoff
   to a fresh session (automatic per session if you tick it): see [Context handoff](#context-handoff).
 - **Find** — full-text search across conversations, favourites, hide, tags.
