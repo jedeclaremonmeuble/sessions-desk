@@ -196,6 +196,20 @@ main { container-type:inline-size; }
 .ctxsec { flex:0 1 auto; min-height:0; display:flex; flex-direction:column; } .ctxsec[hidden] { display:none; }
 .ctxsec > .ctxh { flex:none; } .ctxsec > .ctxsess { flex:0 1 auto; min-height:0; }
 .ctxsec:last-child:not(.shut) { flex:1 1 auto; min-height:min(160px, 30%); }
+/* Zone large : l'historique et la colonne remplissent exactement la place entre l'en-tête et la zone de réponse,
+   au lieu d'une hauteur estimée (--paneh) qui débordait dès que l'en-tête, les tags ou la proposition prenaient
+   plus de place : la page défilait alors en plus du panneau (deux défilements pour voir la fin). main ne défile
+   plus que si la fenêtre est trop basse pour le minimum de l'historique. */
+@container (width > 980px) {
+  main:has(> #compose) > #body:has(> .split) { flex:1 1 0; display:flex; flex-direction:column; }
+  #body:has(> .split) > * { flex:none; } #body > .split { flex:1 1 0; min-height:240px; align-items:stretch; margin-bottom:10px; }
+  .split > .cterm { display:flex; flex-direction:column; min-height:0; }
+  .split > .cterm > * { flex:none; }
+  .split > .cterm > pre#screen, .split > .cterm > #conv { flex:1 1 0; min-height:0; max-height:none; }
+  .split > .cterm > #conv:not([hidden]) { display:flex; flex-direction:column; } #conv > .convbar { flex:none; }
+  #conv > .convlist { flex:1 1 0; min-height:0; max-height:none; }
+  .split > .cprompts { max-height:none; }
+}
 .ctxh { align-self:flex-start; margin:14px 0 8px; padding:0; border:0; background:none; color:var(--mute); font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
 .ctxsec:first-child > .ctxh, .ctxsec[hidden] + .ctxsec > .ctxh { margin-top:22px; }
 .ctxh::before { content:'▾ '; } .ctxsec.shut > .ctxh::before { content:'▸ '; } .ctxh:hover { color:var(--ink); }
