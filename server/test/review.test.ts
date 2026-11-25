@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { isScope, mergeFiles, parseNameStatus, parseNumstat, relPathOk, Review } from '../src/review.ts';
+import { isScope, isSha, mergeFiles, parseLog, parseNameStatus, parseNumstat, pickRange, relPathOk, Review } from '../src/review.ts';
 
 describe('sorties de git', () => {
   test('name-status -z : modifié, ajouté, supprimé, renommé (ancien puis nouveau)', () => {
@@ -37,7 +37,19 @@ describe('sorties de git', () => {
   test('chemins et périmètres acceptés', () => {
     for (const ok of ['a.ts', 'dir/sous/b c.ts', 'é.md']) expect(relPathOk(ok)).toBe(true);
     for (const ko of ['', '/etc/passwd', '\\\\srv\\x', 'C:\\x', '../x', 'a/../../x', 'a\nb', 7, null]) expect(relPathOk(ko)).toBe(false);
-    expect([isScope('branch'), isScope('uncommitted'), isScope('last-turn'), isScope(null)]).toEqual([true, true, false, false]);
+    expect([isScope('branch'), isScope('uncommitted'), isScope('commits'), isScope('last-turn'), isScope('tout'), isScope(null)]).toEqual([true, true, true, true, false, false]);
+  });
+  test('commits : lecture du journal, plage remise dans l’ordre, commit inconnu écarté', () => {
+    const sha = (c: string): string => c.repeat(40);
+    const log = parseLog(`${sha('c')}\t1795000300\ttroisième\tavec tabulation\n${sha('b')}\t1795000200\tsecond\r\nligne étrangère\n${sha('a')}\t1795000100\tpremier\n`);
+    expect(log).toEqual([{ sha: sha('c'), at: 1795000300000, subject: 'troisième\tavec tabulation' }, { sha: sha('b'), at: 1795000200000, subject: 'second' }, { sha: sha('a'), at: 1795000100000, subject: 'premier' }]);
+    expect(pickRange(log, null, null)).toEqual({ c1: sha('c'), c2: sha('c') });                 // rien de demandé : le plus récent
+    expect(pickRange(log, sha('c'), sha('a'))).toEqual({ c1: sha('a'), c2: sha('c') });       // c1 est toujours le plus ancien
+    expect(pickRange(log, sha('b'), null)).toEqual({ c1: sha('b'), c2: sha('b') });
+    expect(pickRange(log, sha('f'), sha('b'))).toEqual({ c1: sha('b'), c2: sha('b') });       // hors de la branche : écarté
+    expect(pickRange(log, 'HEAD~3', '--output=x')).toEqual({ c1: sha('c'), c2: sha('c') });
+    expect(pickRange([], sha('a'), sha('a'))).toBeNull();
+    expect([isSha(sha('a')), isSha('abc'), isSha(sha('A')), isSha(null)]).toEqual([true, false, false, false]);
   });
 });
 
@@ -91,6 +103,18 @@ describe('sur un dépôt jetable', () => {
     const n = await review.file(repo, 'uncommitted', 'brouillon/note.md');
     expect(n.error).toBeUndefined();
     expect(n.text).toContain('+# note');
+  });
+  test('commits : les commits de la branche seulement, et le diff du commit choisi', async () => {
+    const l = await review.list(repo, 'commits');
+    expect(l.error).toBeUndefined();
+    expect(l.commits!.map((c) => c.subject)).toEqual(['travail']);                 // « départ » est sur la branche principale
+    expect([l.c1, l.c2]).toEqual([g('rev-parse', 'HEAD'), g('rev-parse', 'HEAD')]);
+    expect(l.files.map((f) => f.path)).toEqual(['.env', 'a.ts', 'img.bin', 'neuf.ts']);
+    const opt = { c1: l.c1 ?? null, c2: l.c2 ?? null };
+    expect((await review.file(repo, 'commits', 'a.ts', opt)).text).toContain('-deux\n+DEUX');
+    // Un commit de la branche principale ne se choisit pas : on retombe sur le plus récent de la branche.
+    const base = g('rev-parse', 'origin/main');
+    expect((await review.list(repo, 'commits', { c1: base, c2: base })).c1).toBe(l.c1);
   });
   test('sans branche principale connue, ou hors d’un dépôt : une erreur lisible, pas une exception', async () => {
     g('update-ref', '-d', 'refs/remotes/origin/main');

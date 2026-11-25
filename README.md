@@ -87,9 +87,14 @@ read their screen and conversation, and lets you answer them — from one browse
   comes; a refusal does not stop the next ones.
 - **Diff review** — what a branch changed, file by file, without leaving the page (address `?view=review&dir=…`):
   "review the diff" in the git block of an open session (key `v`), or "Review the diff" on a line of the worktrees
-  view, even with no session open there. Two scopes: **Branch**, what the branch committed since it left the main
-  branch (`origin/master`, else `origin/main`) — what its pull request carries — and **Uncommitted**, new files
-  included. The file list gives added and removed lines; a file's diff is read when you open it (`j` / `k` next and
+  view, even with no session open there. Four scopes: **Branch**, what the branch committed since it left the main
+  branch (`origin/master`, else `origin/main`) — what its pull request carries; **Uncommitted**, new files
+  included; **Commits**, one commit of the branch or a range of consecutive ones (the 200 most recent); and
+  **Last turn**, what the session wrote with its tools since the last message it received, offered when a session
+  works in the folder. Last turn is read from the session's transcript, not from git: a file changed by a shell
+  command (a formatter, generated code) is not there, and several edits of one file are shown one after the other,
+  each with the line numbers of its moment, not merged. It relies on a transcript format Claude Code does not
+  document; the other scopes do not. The file list gives added and removed lines; a file's diff is read when you open it (`j` / `k` next and
   previous change, `J` / `K` file, `u` switches scope). Read-only: the server runs git read commands only, with no
   external diff driver, and never stages, commits or posts anything. A secrets file (`.env`, keys, certificates) is
   named but never shown; a binary file, or a diff past 2 MB or 50,000 lines, is not shown either. No syntax

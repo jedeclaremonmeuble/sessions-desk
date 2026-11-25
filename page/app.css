@@ -882,3 +882,6 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 .rvcm .rvcb { display:flex; gap:6px; margin-top:6px; }
 .rvf .rvnc { color:light-dark(#9a6700, #d29922); }
 @media (max-width: 820px) { .rvcm { margin-left:10px; } }
+.rvpick { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 0; font-size:13px; color:var(--mute); }
+.rvpick select { font:inherit; max-width:min(46%, 420px); }
+.rvwarn { margin-top:6px; padding:6px 10px; border-left:3px solid light-dark(#9a6700, #d29922); background:var(--card); border-radius:4px; }
