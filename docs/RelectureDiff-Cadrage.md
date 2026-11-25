@@ -4,7 +4,8 @@
   mais pas ce qu'elle a changé dans le code. Pour relire, il faut ouvrir un éditeur ou la pull request, puis retaper
   ses remarques dans la session.
 - Date : 25/11/2026. **Le lot 1 est fait** (`server/src/review.ts`, `page/app.js` section « Relecture du diff »,
-  `server/test/review.test.ts`, `server/test/review-page.test.ts`). Les lots 2 et 3 ne sont pas codés.
+  `server/test/review.test.ts`, `server/test/review-page.test.ts`). **Le lot 2 aussi** (même section de la page,
+  « commentaires » ; `server/test/review-comments-page.test.ts`). Le lot 3 n'est pas codé.
 - Inspiration : les panneaux de relecture de diff des multiplexeurs de terminaux pour agents (diff à côté de l'agent,
   commentaires par ligne envoyés d'un coup).
 - Voisins : `docs/ARCHITECTURE.md` (sections « Where a session's status comes from », « The HTTP server », « The
@@ -108,6 +109,11 @@ Aucun réglage nouveau et aucune migration. Chaque lot : une pull request, serve
   lance les tests ») s'ajouterait en réglage d'affichage si le besoin se confirme.
 - Recette : envoi à une session inactive ; refus sur un dialogue de permission, sur une invite occupée, sur une
   session fermée ; les commentaires restent après un refus.
+
+Retenu au lot 2 (25/11/2026) : **aucune route nouvelle**. La page écrit le fichier par `/api/upload` puis envoie la
+ligne par `/api/send` : les garde-fous de l'envoi s'appliquent tels quels, et une session au travail met la relecture
+en file comme n'importe quelle réponse. Le préfixe facultatif n'est pas fait (pas de besoin constaté) ; « Copier »
+sert quand aucune session n'est ouverte dans le dossier. Avec plusieurs sessions dans le dossier, on choisit la cible.
 
 ### Lot 3 — « dernier tour » et « commits »
 

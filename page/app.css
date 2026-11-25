@@ -853,3 +853,19 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
   .rvfiles { max-height:30vh; } .rvdiff { max-height:70vh; }
   .rvl { grid-template-columns:32px 32px 14px minmax(0, 1fr); } .rvkeys { display:none; }
 }
+/* Relecture : commentaires par ligne (sélection, saisie, boîtes, barre d'envoi) */
+.rvbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 0; padding:8px 10px; background:var(--card); border:1px solid var(--line); border-left:4px solid light-dark(#9a6700, #d29922); border-radius:8px; }
+.rvbar select { font:inherit; max-width:260px; }
+.rvl .rvno { cursor:pointer; } .rvl .rvno:hover { color:var(--ink); text-decoration:underline; }
+.rvl.sel { box-shadow:inset 3px 0 0 light-dark(#9a6700, #d29922); background:light-dark(#fff8c5, #3a3000); }
+.rvl.sel.a { background:light-dark(#e6f4b8, #2c3a12); } .rvl.sel.d { background:light-dark(#ffe3c4, #40260f); }
+.rvcm { margin:4px 10px 6px 104px; padding:6px 10px; background:var(--bg); border:1px solid var(--line); border-left:3px solid light-dark(#9a6700, #d29922); border-radius:6px; font:13px/1.4 system-ui, sans-serif; }
+.rvcm.pick { background:none; border:0; padding:0; } .rvcm.stale { margin-left:10px; border-left-color:light-dark(#cf222e, #f85149); }
+.rvcm .rvch { display:flex; flex-wrap:nowrap; white-space:nowrap; align-items:center; gap:6px; color:var(--mute); font-size:12px; }
+.rvcm .rvch button { margin-left:0; padding:1px 8px; font-size:12px; } .rvcm .rvch button:first-of-type { margin-left:auto; }
+.rvcm .rvct { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:4px; }
+.rvcm .rvold { margin:4px 0 0; padding:4px 6px; max-height:120px; overflow:auto; background:var(--side); border-radius:4px; font:11px/1.4 ui-monospace, Consolas, monospace; color:var(--mute); }
+.rvcm textarea { width:100%; box-sizing:border-box; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); resize:vertical; }
+.rvcm .rvcb { display:flex; gap:6px; margin-top:6px; }
+.rvf .rvnc { color:light-dark(#9a6700, #d29922); }
+@media (max-width: 820px) { .rvcm { margin-left:10px; } }
