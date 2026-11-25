@@ -3,7 +3,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { ACTIONS, REMOTE_NEVER, REMOTE_OK, TEAM_OFFER, TEAM_ROUTES } from '../src/http.ts';
+import { gzipSync } from 'node:zlib';
+import { ACTIONS, REMOTE_NEVER, REMOTE_OK, TEAM_HISTORY, TEAM_OFFER, TEAM_ROUTES } from '../src/http.ts';
 import { buildFixture, call, post, sleep, startServer, TS_ORIGIN, TS_OWNER, type Fixture, type Srv } from './parity/harness.ts';
 
 const ALEX = 'alex@example.com', INTRUS = 'intrus@example.com';
@@ -26,7 +27,7 @@ afterAll(async () => { await s?.stop(); fx?.cleanup(); });
 const from = (login: string | null, body: string, o: { peer?: boolean; origin?: string; method?: string; path?: string } = {}) =>
   call(s, o.path ?? TEAM_OFFER, { method: o.method ?? 'POST', ...(o.method === 'GET' ? {} : { body }), origin: o.origin ?? null,
     headers: { ...(login ? { 'tailscale-user-login': login } : {}), ...(o.peer === false ? {} : { 'x-sd-peer': '1' }), 'x-forwarded-for': '100.64.0.2' } });
-type Row = { id: string; from: string; state: string };
+type Row = { id: string; from: string; state: string; history?: boolean; historyBytes?: number };
 const inbox = async (): Promise<Row[]> => (await call(s, '/api/state')).json().team.inbox;
 /** L'état servi est un instantané (recalculé chaque seconde, et juste après une action) : on attend qu'il dise `ok`. */
 const inboxWhen = async (ok: (rows: Row[]) => boolean): Promise<Row[]> => {
@@ -41,7 +42,7 @@ describe('jeux de routes', () => {
     for (const r of ['/api/team/send', '/api/team/accept', '/api/team/dismiss']) { expect(ACTIONS.has(r), r).toBe(true); expect(TEAM_ROUTES.has(r), r).toBe(true); expect(REMOTE_OK.has(r), r).toBe(false); }
     expect(REMOTE_NEVER.has('/api/team/accept')).toBe(true);
     // Le dépôt n'est ni une action de la page, ni une lecture à distance : sa règle est à part (offerAccess).
-    for (const set of [ACTIONS, REMOTE_OK, REMOTE_NEVER, TEAM_ROUTES]) expect(set.has(TEAM_OFFER)).toBe(false);
+    for (const set of [ACTIONS, REMOTE_OK, REMOTE_NEVER, TEAM_ROUTES]) for (const r of [TEAM_OFFER, TEAM_HISTORY]) expect(set.has(r), r).toBe(false);
   });
 });
 
@@ -101,5 +102,43 @@ describe('boîte de réception, côté propriétaire', () => {
     expect((await post(s, '/api/team/send?pid=999999', { to: 'Alex' })).code).toBe(400);
     const pid = (await call(s, '/api/state')).json().sessions.find((x: { headless?: boolean }) => !x.headless).pid;
     expect((await post(s, `/api/team/send?pid=${pid}`, { to: 'Inconnu' })).json().error).toMatch(/membre inconnu/);
+  });
+});
+
+describe('conversation complète d’un transfert', () => {
+  const D = '44444444-4444-4444-8444-444444444444';
+  const TRANSCRIPT = JSON.stringify({ type: 'user', sessionId: A, message: { role: 'user', content: 'bonjour' } }) + '\n';
+  const history = (login: string | null, id: string, body: Buffer, o: { peer?: boolean; origin?: string } = {}) =>
+    call(s, `${TEAM_HISTORY}?id=${id}`, { method: 'POST', body, origin: o.origin ?? null,
+      headers: { ...(login ? { 'tailscale-user-login': login } : {}), ...(o.peer === false ? {} : { 'x-sd-peer': '1' }), 'x-forwarded-for': '100.64.0.2', 'content-type': 'application/gzip' } });
+
+  test('mêmes refus que le dépôt, et seulement pour un transfert qui l’a annoncée', async () => {
+    expect((await from(ALEX, offer(D, { history: true }))).code).toBe(200);
+    const gz = gzipSync(Buffer.from(TRANSCRIPT));
+    expect((await history(INTRUS, D, gz)).code).toBe(403);
+    expect((await history(null, D, gz)).code).toBe(403);
+    expect((await history(ALEX, D, gz, { peer: false })).code).toBe(403);
+    expect((await history(ALEX, D, gz, { origin: 'https://alex-pc.example.ts.net' })).code).toBe(403);
+    expect((await history(ALEX, C, gz)).code).toBe(404);                       // aucun transfert de cet identifiant
+    expect((await history(ALEX, B, gz)).code).toBe(409);                       // déjà écarté, et n'en annonçait pas
+    expect((await history(ALEX, D, Buffer.from('pas du gzip'))).code).toBe(400);
+    expect((await inboxWhen((r) => r.some((x) => x.id === D))).find((x) => x.id === D)).toMatchObject({ history: true, historyBytes: 0 });
+  });
+  test('un membre l’envoie : elle est là, et la boîte le dit', async () => {
+    const r = await history(ALEX, D, gzipSync(Buffer.from(TRANSCRIPT)));
+    expect(r.code).toBe(200); expect(r.json()).toEqual({ ok: true });
+    const row = (await inboxWhen((rows) => (rows.find((x) => x.id === D)?.historyBytes ?? 0) > 0)).find((x) => x.id === D)!;
+    expect(row.historyBytes).toBe(Buffer.byteLength(TRANSCRIPT));
+    expect((await call(s, '/api/team/item?id=' + D)).json().historyBytes).toBe(Buffer.byteLength(TRANSCRIPT));
+    // La conversation n'est servie par aucune route : elle ne se lit qu'une fois le transfert accepté, sur le poste.
+    expect((await call(s, '/api/state')).body).not.toContain('bonjour');
+  });
+  test('reprise complète : jamais à distance ; écarter fait disparaître la conversation', async () => {
+    const owner = { 'tailscale-user-login': TS_OWNER, 'x-forwarded-for': '100.64.0.1' };
+    expect((await call(s, '/api/team/accept', { method: 'POST', origin: TS_ORIGIN, body: JSON.stringify({ id: D, cwd: fx.work, full: true }), headers: owner })).code).toBe(403);
+    expect((await post(s, '/api/team/accept', { id: D, cwd: 'C:\\pas\\propose', full: true })).json().error).toMatch(/dossier non proposé/);
+    expect((await post(s, '/api/team/dismiss', { id: D })).json()).toEqual({ ok: true });
+    const row = (await inboxWhen((rows) => rows.find((x) => x.id === D)?.state === 'dismissed')).find((x) => x.id === D)!;
+    expect(row).toMatchObject({ state: 'dismissed', historyBytes: 0 });
   });
 });

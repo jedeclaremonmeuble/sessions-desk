@@ -813,6 +813,7 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 .askdlg.teamdlg.wide { width:min(860px, calc(94vw / var(--zoom, 1))); }
 .teamdlg select, .teamdlg textarea { width:100%; box-sizing:border-box; font:inherit; }
 .teamnote { margin:0; padding:10px 12px; border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; min-height:120px; flex:1 1 auto; font-size:12px; }
+.teamhist { display:flex; align-items:center; gap:6px; cursor:pointer; }
 .teammsg { font-style:italic; overflow-wrap:anywhere; } .teamwarn { color:var(--waiting); }
 .askdlg::backdrop { background:rgba(0,0,0,.35); }
 .askq { font-weight:600; font-size:15px; white-space:pre-line; overflow-wrap:anywhere; }

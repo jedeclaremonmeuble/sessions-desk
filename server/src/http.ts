@@ -40,7 +40,7 @@ import { fileHeaders, fileNameOk, MAX_NAMES, parseHints, pathKey, readSessionFil
 import { addContent, exists, GUID, ieq, nowMs, psArray, psIntZero, psString, psTruthy, readJson, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
 import { active as handoffActive, Handoffs, sessionName, type Job } from './handoff.ts';
-import { acceptPrompt, Inbox, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
+import { acceptPrompt, fullPrompt, Inbox, installHistory, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
 import { versionReader } from './version.ts';
 import { setPhase } from './stall.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
@@ -79,6 +79,8 @@ const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 /** Module « team » (team.ts). Le dépôt d'un collègue, `/api/team/offer`, est traité à part, avant la règle du propriétaire. */
 export const TEAM_ROUTES = new Set(['/api/team/item', '/api/team/send', '/api/team/accept', '/api/team/dismiss']);
 export const TEAM_OFFER = '/api/team/offer';
+/** La conversation complète d'un transfert déjà déposé : mêmes conditions que le dépôt, corps lu en flux (team.ts). */
+export const TEAM_HISTORY = '/api/team/history';
 export const STALE_AFTER_SECONDS = 90;
 const FORBIDDEN_URL = ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">',
   '<HTML><HEAD><TITLE>Forbidden</TITLE>', '<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>',
@@ -221,6 +223,7 @@ export class Server {
       commands: (cwd) => this.actions.commands.list(cwd).map((c) => c.name),
       handingOff: (id) => this.handoffs.jobs.some((j) => j.from === id && handoffActive(j)),
       tags: (id) => d.sessionTags(id) ?? [], newId: () => randomUUID(), notify: (j) => this.#transferNotify(j),
+      transcript: (id) => d.metaCache.get(id)?.path ?? d.findTranscript(id),
     });
     this.inbox = new Inbox(d.sf('team-inbox'));
     this.usageProbe = this.cfg.modules.quota?.probe && this.cfg.primary && !this.cfg.noBackground ? new UsageProbe(this.cfg) : null;
@@ -241,7 +244,7 @@ export class Server {
   /** Transfert parti ou raté : notification. */
   #transferNotify(j: Transfer): void {
     const label = j.title ?? j.from.slice(0, 8);
-    if (j.stage === 'sent') this.watch.notify('team', { sessionId: j.from, pid: 0 }, T(`${label} : transféré à ${j.to}`, `${label}: handed over to ${j.to}`), T('le transfert est dans sa boîte de réception', 'the transfer is in their inbox'));
+    if (j.stage === 'sent') this.watch.notify('team', { sessionId: j.from, pid: 0 }, T(`${label} : transféré à ${j.to}`, `${label}: handed over to ${j.to}`), j.note ?? T('le transfert est dans sa boîte de réception', 'the transfer is in their inbox'));
     else this.watch.notify('team', { sessionId: j.from, pid: 0 }, T(`${label} : transfert à ${j.to} raté`, `${label}: transfer to ${j.to} failed`), j.note ?? '');
   }
 
@@ -395,9 +398,16 @@ export class Server {
     }
     // DÉPÔT D'UN TRANSFERT par un collègue (team.ts) : la seule route ouverte à un autre que le propriétaire. Module
     // éteint : elle n'existe pas, et la règle du propriétaire ci-dessous s'applique comme à toute autre route.
-    if (path === TEAM_OFFER && this.cfg.modules.team) {
+    if ((path === TEAM_OFFER || path === TEAM_HISTORY) && this.cfg.modules.team) {
       const who = offerAccess(this.cfg.modules.team, { remote, login, method, origin, peer: header(req, PEER_HEADER) !== undefined, writable: this.cfg.allowWrite });
       if ('status' in who) { req.resume(); json(res, who.status, who.error ? { error: who.error } : '{}'); return; }
+      if (path === TEAM_HISTORY) {
+        const h = await this.inbox.receiveHistory(who.member, url.searchParams.get('id') ?? '', req, Number(header(req, 'content-length')));
+        req.resume();
+        if (h.status === 413) { try { res.setHeader('Connection', 'close'); } catch { /* en-têtes déjà partis */ } }
+        if (h.status === 200 && !h.body.known) { this.#dirty = true; this.#wake?.(); }
+        json(res, h.status, h.body); return;
+      }
       if (Number(header(req, 'content-length') ?? 0) > MAX_BODY) { tooBig(req, res); return; }
       const raw = await readBody(req); if (raw === null) { tooBig(req, res); return; }
       const r = this.inbox.receive(who.member, parseBody(raw));
@@ -773,7 +783,7 @@ export class Server {
         case '/api/team/send': {                         // transfert d'une session à un collègue (team.ts)
           const j = await payload();
           if (!knownPid || !isObjBody(j)) { status = 400; body = '{}'; break; }
-          body = JSON.stringify(await this.transfers.start((await this.d.openSessions()).find((s) => Number(s.pid) === target), psString(pget(j, 'to')), psString(pget(j, 'message')), psTruthy(pget(j, 'force'))));
+          body = JSON.stringify(await this.transfers.start((await this.d.openSessions()).find((s) => Number(s.pid) === target), psString(pget(j, 'to')), psString(pget(j, 'message')), psTruthy(pget(j, 'force')), psTruthy(pget(j, 'history'))));
           break;
         }
         case '/api/team/item': {                         // un transfert reçu, avec sa note
@@ -791,11 +801,18 @@ export class Server {
           if (!it) { status = 404; body = '{}'; break; }
           const want = psString(pget(j, 'cwd')).replace(/\\+$/, '');
           const dir = want ? (await this.d.newFolders()).find((f) => ieq(f.path, want)) : undefined;
-          let error: string | null = null; const sessionId = randomUUID();
+          let error: string | null = null; const sessionId = randomUUID(); const full = psTruthy(pget(j, 'full'));
           if (it.state !== 'new') error = T('transfert déjà traité', 'transfer already handled');
           else if (!dir) error = T('dossier non proposé', 'folder not offered');
           else {
-            try { error = await this.actions.startFresh(dir.path, acceptPrompt(it, this.inbox.noteFile(it)), sessionId, sessionName(it.title), null); }
+            try {
+              // Conversation jointe : rangée parmi celles du poste (lisible depuis « Fermées »), quel que soit le mode de reprise.
+              const hist = it.historyBytes > 0 ? installHistory(this.inbox.historyFile(it), this.d.projectsDir, dir.path, it.sessionId, this.d.findTranscript(it.sessionId)) : null;
+              const note = this.inbox.noteFile(it);
+              if (full && !hist) error = T('la conversation complète n’a pas été reçue : reprendre sur la note', 'the full conversation was not received: resume from the note');
+              else if (full) error = await this.actions.newSession(dir.path, fullPrompt(it, note), '', '', it.sessionId, undefined, sessionId);
+              else error = await this.actions.startFresh(dir.path, acceptPrompt(it, note, !!hist), sessionId, sessionName(it.title), null);
+            }
             catch (e) { error = (e as Error).message; }
           }
           if (!error) { this.inbox.mark(it, 'accepted', sessionId); for (const t of it.tags) try { this.d.setTag(sessionId, t.axis, t.v, true); } catch { /* tags seulement */ } }

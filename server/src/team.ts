@@ -17,11 +17,20 @@
 //                    de serveur à serveur, vers le poste du collègue. Hors de la boucle : un poste lent ne retarde rien ;
 //   3. « sent » / « failed » : gardé 7 jours. La session d'origine n'est ni fermée ni modifiée.
 //
-// Le paquet ne porte PAS la conversation : seulement ce que la session a choisi d'écrire dans sa note. Le code voyage
-// par git — une branche pas poussée ou des fichiers pas commités sont refusés à l'envoi, sauf à insister.
+// LA CONVERSATION COMPLÈTE part en plus si l'expéditeur le demande : son transcript, compressé, par une seconde
+// requête (`/api/team/history`, mêmes conditions d'accès, plafonnée, écrite en flux sur disque). À l'acceptation, il est
+// posé parmi les conversations du poste (`~/.claude/projects/<dossier>/<id>.jsonl`, jamais par-dessus une existante) :
+// lisible depuis « Fermées », et reprenable en entier (`claude --resume <id> --fork-session`) au lieu de repartir de la
+// note. Reprendre sous un autre compte le transcript d'un collègue repose sur un comportement non documenté de Claude
+// Code : la reprise sur la note reste le geste par défaut.
+//
+// Le code, lui, voyage par git — une branche pas poussée ou des fichiers pas commités sont refusés à l'envoi, sauf à insister.
 import { execFile } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { constants, copyFileSync, createReadStream, createWriteStream, mkdirSync, openSync, readdirSync, readFileSync, readSync, closeSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { Transform, type Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createGunzip, createGzip } from 'node:zlib';
 import { handoffSkill, MIN_NOTE_BYTES, noSkill, sessionName, WRITE_MS } from './handoff.ts';
 import { T } from './i18n.ts';
 import { PEER_HEADER, PEER_NAME, peerOrigin } from './peers.ts';
@@ -36,7 +45,9 @@ export const MAX_NOTE_BYTES = 600_000;
 /** Transferts reçus pas encore traités : au-delà, un nouveau dépôt est refusé. */
 export const MAX_PENDING = 50;
 export const KEEP_MS = 7 * 24 * 3600_000, INBOX_KEEP_MS = 30 * 24 * 3600_000;
-const SEND_TIMEOUT_MS = 30_000;
+const SEND_TIMEOUT_MS = 30_000, HISTORY_TIMEOUT_MS = 5 * 60_000;
+/** Conversation jointe : 64 Mo compressée au plus à l'envoi comme à la réception, 512 Mo une fois décompressée. */
+export const MAX_HISTORY_GZ = 64 * 1024 * 1024, MAX_HISTORY_RAW = 512 * 1024 * 1024;
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
 const line = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max) : '');
@@ -72,6 +83,8 @@ export interface Offer {
   /** Commits pas poussés et fichiers pas commités au moment de l'envoi (0 sauf envoi forcé). */
   ahead: number; dirty: number;
   tags: { axis: string; v: string }[];
+  /** L'expéditeur joint la conversation complète : elle suit, par `/api/team/history`. */
+  history: boolean;
   sentAt: number;
 }
 
@@ -93,7 +106,7 @@ export function parseOffer(raw: unknown): Offer | string {
   const tags = (Array.isArray(o.tags) ? o.tags : []).map(obj)
     .map((t) => ({ axis: line(t?.axis, 20), v: line(t?.v, 60) })).filter((t) => t.axis && t.v).slice(0, 8);
   return { v: 1, id, title: line(o.title, 200), note, message: typeof o.message === 'string' ? o.message.trim().slice(0, 2000) : '', sessionId,
-    repo: cleanRepo(psString(o.repo)), branch: line(o.branch, 200), commit, ahead: count(o.ahead), dirty: count(o.dirty), tags,
+    repo: cleanRepo(psString(o.repo)), branch: line(o.branch, 200), commit, ahead: count(o.ahead), dirty: count(o.dirty), tags, history: o.history === true,
     sentAt: typeof o.sentAt === 'number' && Number.isFinite(o.sentAt) ? o.sentAt : 0 };
 }
 
@@ -116,15 +129,54 @@ export function offerAccess(team: TeamModule | null, c: OfferCaller): { member: 
 
 // ───────────── boîte de réception ─────────────
 export type ItemState = 'new' | 'accepted' | 'dismissed';
-export interface Item extends Offer { from: string; receivedAt: number; state: ItemState; stateAt: number; session: string | null }
+export interface Item extends Offer { from: string; receivedAt: number; state: ItemState; stateAt: number; session: string | null;
+  /** Taille de la conversation reçue (décompressée) ; 0 : pas jointe, pas encore arrivée, ou déjà rangée. */
+  historyBytes: number }
 export type ItemView = Omit<Item, 'note' | 'v'> & { noteBytes: number };
 
 /** Premier message de la session ouverte sur un transfert accepté. Pure. */
-export function acceptPrompt(it: Item, file: string): string {
+export function acceptPrompt(it: Item, file: string, history = false): string {
   const where = [it.repo && T(`dépôt ${it.repo}`, `repository ${it.repo}`), it.branch && T(`branche ${it.branch}`, `branch ${it.branch}`), it.commit && T(`commit ${it.commit.slice(0, 12)}`, `commit ${it.commit.slice(0, 12)}`)].filter(Boolean).join(', ');
   const loose = it.ahead || it.dirty ? T(` Attention : à l'envoi, ${it.ahead} commit(s) n'étaient pas poussés et ${it.dirty} fichier(s) pas commités sur son poste — ce travail-là n'est pas dans le dépôt.`, ` Careful: when it was sent, ${it.ahead} commit(s) were not pushed and ${it.dirty} file(s) not committed on their machine — that work is not in the repository.`) : '';
-  return T(`${it.from} te transfère un sujet sur lequel une de ses sessions travaillait${it.title ? ` (« ${it.title} »)` : ''}. Lis d'abord sa note de passation ${file}. ${where ? `Le travail en est là : ${where}. Vérifie que ce dossier est bien ce dépôt et que cette branche y est à jour (git fetch) avant de modifier quoi que ce soit. ` : ''}Les chemins cités dans la note sont ceux de son poste, pas du tien.${loose}${it.message ? ` Son mot : « ${it.message} »` : ''} Résume où en est le sujet et ce que tu comptes faire, puis attends mon accord.`,
-    `${it.from} hands over a subject one of their sessions was working on${it.title ? ` ("${it.title}")` : ''}. First read their handoff note ${file}. ${where ? `The work stands at: ${where}. Check that this folder is that repository and that this branch is up to date here (git fetch) before changing anything. ` : ''}Paths named in the note are those of their machine, not yours.${loose}${it.message ? ` Their word: "${it.message}"` : ''} Sum up where the subject stands and what you plan to do, then wait for my go-ahead.`);
+  const conv = history ? T(` Sa conversation d'origine est sur ce poste si un détail manque à la note : claude --resume ${it.sessionId} --fork-session.`, ` Their original conversation is on this machine if the note lacks a detail: claude --resume ${it.sessionId} --fork-session.`) : '';
+  return T(`${it.from} te transfère un sujet sur lequel une de ses sessions travaillait${it.title ? ` (« ${it.title} »)` : ''}. Lis d'abord sa note de passation ${file}. ${where ? `Le travail en est là : ${where}. Vérifie que ce dossier est bien ce dépôt et que cette branche y est à jour (git fetch) avant de modifier quoi que ce soit. ` : ''}Les chemins cités dans la note sont ceux de son poste, pas du tien.${loose}${conv}${it.message ? ` Son mot : « ${it.message} »` : ''} Résume où en est le sujet et ce que tu comptes faire, puis attends mon accord.`,
+    `${it.from} hands over a subject one of their sessions was working on${it.title ? ` ("${it.title}")` : ''}. First read their handoff note ${file}. ${where ? `The work stands at: ${where}. Check that this folder is that repository and that this branch is up to date here (git fetch) before changing anything. ` : ''}Paths named in the note are those of their machine, not yours.${loose}${conv}${it.message ? ` Their word: "${it.message}"` : ''} Sum up where the subject stands and what you plan to do, then wait for my go-ahead.`);
+}
+
+/** Premier message d'une conversation reprise EN ENTIER sur ce poste (`--resume … --fork-session`). Pure. */
+export function fullPrompt(it: Item, file: string): string {
+  const where = [it.repo && T(`dépôt ${it.repo}`, `repository ${it.repo}`), it.branch && T(`branche ${it.branch}`, `branch ${it.branch}`), it.commit && T(`commit ${it.commit.slice(0, 12)}`, `commit ${it.commit.slice(0, 12)}`)].filter(Boolean).join(', ');
+  const loose = it.ahead || it.dirty ? T(` Attention : à l'envoi, ${it.ahead} commit(s) n'étaient pas poussés et ${it.dirty} fichier(s) pas commités sur son poste — ce travail-là n'est pas dans le dépôt.`, ` Careful: when it was sent, ${it.ahead} commit(s) were not pushed and ${it.dirty} file(s) not committed on their machine — that work is not in the repository.`) : '';
+  return T(`Cette conversation vient d'être transférée par ${it.from} : tu la reprends sur un autre poste, pour une autre personne. Tout ce qui précède s'est passé sur SON poste : les chemins, les fichiers locaux, les outils et serveurs MCP, la mémoire et les tâches en cours cités plus haut ne sont pas forcément ici. Sa note de passation est aussi dans le fichier ${file}. ${where ? `Le travail en est là : ${where}. Vérifie que ce dossier est bien ce dépôt et que cette branche y est à jour (git fetch) avant de modifier quoi que ce soit.` : ''}${loose}${it.message ? ` Son mot : « ${it.message} »` : ''} Résume où en est le sujet et ce que tu comptes faire, puis attends mon accord.`,
+    `This conversation has just been handed over by ${it.from}: you pick it up on another machine, for another person. Everything above happened on THEIR machine: the paths, local files, tools and MCP servers, memory and running tasks named above are not necessarily here. Their handoff note is also in the file ${file}. ${where ? `The work stands at: ${where}. Check that this folder is that repository and that this branch is up to date here (git fetch) before changing anything.` : ''}${loose}${it.message ? ` Their word: "${it.message}"` : ''} Sum up where the subject stands and what you plan to do, then wait for my go-ahead.`);
+}
+
+/** Nom du dossier où Claude Code range les conversations lancées dans `cwd` (`~/.claude/projects/<nom>`). Pure. */
+export const projectDir = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-');
+
+/** Pose une conversation reçue parmi celles du poste, sous le dossier de lancement choisi, et rend son chemin. Une
+ *  conversation de même identifiant déjà là (`existing`) n'est JAMAIS remplacée : c'est elle qui est rendue. */
+export function installHistory(src: string, projectsDir: string, cwd: string, sessionId: string, existing: string | null): string {
+  if (existing) return existing;
+  if (!GUID.test(sessionId)) throw new Error(T('identifiant de session invalide', 'invalid session id'));
+  const dir = join(projectsDir, projectDir(cwd)); mkdirSync(dir, { recursive: true });
+  const dest = join(dir, `${sessionId}.jsonl`);
+  copyFileSync(src, dest, constants.COPYFILE_EXCL);
+  return dest;
+}
+
+/** Coupe un flux au-delà de `max` octets (corps trop gros, ou archive qui gonfle sans fin à la décompression). */
+class TooLarge extends Error {}
+const cap = (max: number): Transform => { let n = 0; return new Transform({ transform(c: Buffer, _e, cb) { n += c.length; if (n > max) cb(new TooLarge()); else cb(null, c); } }); };
+/** Le fichier commence-t-il par une ligne JSON (un objet) ? Les 64 premiers Ko suffisent à le dire. */
+function looksLikeTranscript(file: string): boolean {
+  let fd = -1;
+  try {
+    fd = openSync(file, 'r'); const buf = Buffer.alloc(65536); const n = readSync(fd, buf, 0, buf.length, 0);
+    const head = buf.subarray(0, n).toString('utf8'), nl = head.indexOf('\n');
+    if (nl < 0) return n < buf.length ? !!obj(JSON.parse(head)) : head.trimStart().startsWith('{');
+    return !!obj(JSON.parse(head.slice(0, nl)));
+  } catch { return false; } finally { if (fd >= 0) try { closeSync(fd); } catch { /* idem */ } }
 }
 
 export class Inbox {
@@ -138,16 +190,17 @@ export class Inbox {
       const j = obj(readJson(join(dir, n))); const o = j ? parseOffer(j) : null;
       if (!j || !o || typeof o === 'string' || `${o.id}.json` !== n) continue;
       const state: ItemState = j.state === 'accepted' || j.state === 'dismissed' ? j.state : 'new';
-      this.items.push({ ...o, from: line(j.from, 40), receivedAt: Number(j.receivedAt) || 0, state, stateAt: Number(j.stateAt) || 0, session: typeof j.session === 'string' && GUID.test(j.session) ? j.session : null });
+      this.items.push({ ...o, from: line(j.from, 40), receivedAt: Number(j.receivedAt) || 0, state, stateAt: Number(j.stateAt) || 0, session: typeof j.session === 'string' && GUID.test(j.session) ? j.session : null,
+        historyBytes: state === 'new' ? Math.max(0, fileSize(join(dir, `${o.id}.jsonl`))) : 0 });
     }
     this.items.sort((a, b) => a.receivedAt - b.receivedAt);
     this.#prune(nowMs());
   }
   #file(id: string): string { return join(this.dir, `${id}.json`); }
-  #save(it: Item): void { mkdirSync(this.dir, { recursive: true }); setContentAtomic(this.#file(it.id), JSON.stringify(it)); }
+  #save(it: Item): void { mkdirSync(this.dir, { recursive: true }); const { historyBytes: _h, ...rest } = it; setContentAtomic(this.#file(it.id), JSON.stringify(rest)); }
   #prune(now: number): void {
     const old = this.items.filter((i) => i.state !== 'new' && now - i.stateAt > INBOX_KEEP_MS);
-    for (const i of old) { try { rmSync(this.#file(i.id), { force: true }); rmSync(join(this.dir, `${i.id}.md`), { force: true }); } catch { /* au prochain passage */ } }
+    for (const i of old) { try { rmSync(this.#file(i.id), { force: true }); rmSync(join(this.dir, `${i.id}.md`), { force: true }); rmSync(this.historyFile(i), { force: true }); } catch { /* au prochain passage */ } }
     if (old.length) this.items = this.items.filter((i) => !old.includes(i));
   }
 
@@ -158,15 +211,50 @@ export class Inbox {
     if (this.items.some((i) => i.id === o.id)) return { status: 200, body: { ok: true, known: true } };
     this.#prune(now);
     if (this.items.filter((i) => i.state === 'new').length >= MAX_PENDING) return { status: 429, body: { error: T('boîte de réception pleine sur ce poste', 'inbox full on this machine') } };
-    const it: Item = { ...o, from: member.name, receivedAt: now, state: 'new', stateAt: now, session: null };
+    const it: Item = { ...o, from: member.name, receivedAt: now, state: 'new', stateAt: now, session: null, historyBytes: 0 };
     try { this.#save(it); } catch (e) { return { status: 500, body: { error: T(`transfert non enregistré : ${(e as Error).message}`, `transfer not stored: ${(e as Error).message}`) } }; }
     this.items.push(it);
     return { status: 200, body: { ok: true } };
   }
   get(id: string): Item | undefined { return this.items.find((i) => i.id === id); }
+
+  /** Où est rangée la conversation jointe à un transfert, tant qu'il attend. */
+  historyFile(it: Item): string { return join(this.dir, `${it.id}.jsonl`); }
+  #receiving = new Set<string>();
+  /** La conversation complète d'un transfert déjà déposé PAR CE MEMBRE, qui l'a annoncée : corps gzip, lu en flux,
+   *  décompressé sur disque sous deux plafonds (compressé, décompressé). Rien n'est gardé d'un envoi refusé ou coupé. */
+  async receiveHistory(member: Member, id: string, body: Readable, length: number): Promise<{ status: number; body: Record<string, unknown> }> {
+    const it = this.get(id);
+    if (!it || it.from !== member.name) return { status: 404, body: { error: T('transfert inconnu', 'unknown transfer') } };
+    if (it.historyBytes > 0) return { status: 200, body: { ok: true, known: true } };
+    if (!it.history || it.state !== 'new') return { status: 409, body: { error: T('ce transfert n’attend pas de conversation', 'this transfer expects no conversation') } };
+    if (!Number.isFinite(length) || length <= 0) return { status: 411, body: { error: T('longueur du corps attendue', 'body length expected') } };
+    if (length > MAX_HISTORY_GZ) return { status: 413, body: { error: T('conversation trop grosse (64 Mo compressée au plus)', 'conversation too large (64 MB compressed at most)') } };
+    if (this.#receiving.has(id)) return { status: 409, body: { error: T('réception déjà en cours', 'already being received') } };
+    this.#receiving.add(id);
+    const tmp = join(this.dir, `${id}.jsonl.part`);
+    try {
+      mkdirSync(this.dir, { recursive: true });
+      await pipeline(body, cap(MAX_HISTORY_GZ), createGunzip(), cap(MAX_HISTORY_RAW), createWriteStream(tmp));
+      if (!looksLikeTranscript(tmp)) throw new Error(T('ce n’est pas une conversation Claude Code', 'not a Claude Code conversation'));
+      if (it.state !== 'new') throw new Error(T('transfert traité entre-temps', 'transfer handled meanwhile'));
+      renameSync(tmp, this.historyFile(it));
+      it.historyBytes = Math.max(0, fileSize(this.historyFile(it)));
+      return { status: 200, body: { ok: true } };
+    } catch (e) {
+      try { rmSync(tmp, { force: true }); } catch { /* idem */ }
+      if (e instanceof TooLarge) return { status: 413, body: { error: T('conversation trop grosse', 'conversation too large') } };
+      return { status: 400, body: { error: T(`conversation illisible : ${(e as Error).message}`, `conversation unreadable: ${(e as Error).message}`) } };
+    } finally { this.#receiving.delete(id); }
+  }
   /** La note, écrite dans un fichier que la session neuve lira. */
   noteFile(it: Item): string { const f = join(this.dir, `${it.id}.md`); mkdirSync(this.dir, { recursive: true }); setContentAtomic(f, it.note); return f; }
-  mark(it: Item, state: ItemState, session: string | null = it.session, now = nowMs()): void { it.state = state; it.stateAt = now; it.session = session; try { this.#save(it); } catch { /* état seulement */ } }
+  /** Transfert traité : la conversation jointe ne reste pas dans la boîte (acceptée, elle est rangée parmi celles du poste). */
+  mark(it: Item, state: ItemState, session: string | null = it.session, now = nowMs()): void {
+    it.state = state; it.stateAt = now; it.session = session;
+    if (state !== 'new') { it.historyBytes = 0; try { rmSync(this.historyFile(it), { force: true }); } catch { /* purgée plus tard */ } }
+    try { this.#save(it); } catch { /* état seulement */ }
+  }
   view(): ItemView[] { return this.items.map(({ note, v: _v, ...rest }) => ({ ...rest, noteBytes: Buffer.byteLength(note) })); }
 }
 
@@ -176,6 +264,8 @@ export interface Transfer {
   id: string; from: string; fromPid: number; title: string | null; cwd: string; file: string;
   /** Nom du membre, et son poste au moment de l'envoi. */
   to: string; machine: string; message: string;
+  /** La conversation complète est jointe (absent des transferts notés avant son ajout). */
+  history?: boolean;
   ahead: number; dirty: number;
   stage: Stage; at: number; stageAt: number; note: string | null;
 }
@@ -240,6 +330,8 @@ export interface TransferDeps {
   /** Une passation de contexte est en cours pour cette session (handoff.ts). */
   handingOff(sessionId: string): boolean;
   tags(sessionId: string): { axis: string; v: string }[];
+  /** Le transcript de la session, s'il est trouvé : la conversation jointe à un transfert. */
+  transcript?(sessionId: string): string | null;
   newId(): string;
   git?: (cwd: string) => Promise<GitFacts>;
   fetch?: FetchFn;
@@ -269,7 +361,7 @@ export class Transfers {
   }
 
   /** Lance un transfert : la consigne part tout de suite, la suite avance dans tick(). */
-  async start(s: Session | undefined, to: string, message: string, force = false): Promise<{ error: string | null; forceable?: boolean }> {
+  async start(s: Session | undefined, to: string, message: string, force = false, history = false): Promise<{ error: string | null; forceable?: boolean }> {
     const team = this.deps.team(); if (!team) return { error: T('module « team » éteint', '"team" module is off') };
     const member = team.members.find((m) => ieq(m.name, to));
     const why = cannotSend(s, member, this.jobs, !!s && this.deps.handingOff(s.sessionId), force); if (why) return why;
@@ -281,7 +373,7 @@ export class Transfers {
     if (err) return { error: err };
     const g = obj(sess.git);
     this.jobs.push({ id, from: sess.sessionId, fromPid: Number(sess.pid), title: sessionName(sess.title as string | null), cwd: psString(sess.cwd), file, to: member!.name, machine: member!.machine,
-      message: message.trim().slice(0, 2000), ahead: Number(g?.ahead) || 0, dirty: Number(g?.nFiles) || 0, stage: 'writing', at, stageAt: at, note: null });
+      message: message.trim().slice(0, 2000), history, ahead: Number(g?.ahead) || 0, dirty: Number(g?.nFiles) || 0, stage: 'writing', at, stageAt: at, note: null });
     this.#save();
     return { error: null };
   }
@@ -292,13 +384,38 @@ export class Transfers {
     for (const j of this.jobs.filter((x) => x.stage === 'writing')) {
       const step = nextStep(j, sessions, fileSize(j.file), now);
       if (step.kind === 'fail') this.#set(j, 'failed', step.note);
-      else if (step.kind === 'send') { this.#set(j, 'sending'); runs.push(this.#send(j).then((err) => this.#set(j, err ? 'failed' : 'sent', err))); }
+      else if (step.kind === 'send') { this.#set(j, 'sending'); runs.push(this.#send(j).then((r) => this.#set(j, r.error ? 'failed' : 'sent', r.error ?? r.reserve))); }
     }
     return runs;
   }
 
+  /** Envoie le paquet, puis la conversation si elle est jointe. `reserve` : la note est arrivée, pas la conversation. */
+  async #send(j: Transfer): Promise<{ error: string | null; reserve: string | null }> {
+    const src = j.history ? this.deps.transcript?.(j.from) ?? null : null;
+    const error = await this.#sendOffer(j, !!src);
+    if (error || !j.history) return { error, reserve: null };
+    const why = src ? await this.#sendHistory(j, src) : T('transcript introuvable', 'transcript not found');
+    return { error: null, reserve: why ? T(`note arrivée, mais conversation non jointe : ${why}`, `note delivered, but conversation not attached: ${why}`) : null };
+  }
+  /** Compresse le transcript et le poste : la raison de l'échec, ou null. */
+  async #sendHistory(j: Transfer, src: string): Promise<string | null> {
+    const origin = peerOrigin(j.machine, this.deps.selfOrigin()); if (!origin) return T('poste refusé', 'machine refused');
+    const gz = `${j.file}.jsonl.gz`;
+    try {
+      await pipeline(createReadStream(src), createGzip(), createWriteStream(gz));
+      if (fileSize(gz) > MAX_HISTORY_GZ) return T('trop grosse (64 Mo compressée au plus)', 'too large (64 MB compressed at most)');
+      const body = readFileSync(gz);
+      const r = await (this.deps.fetch ?? ((u, i) => fetch(u, i)))(`${origin}/api/team/history?id=${j.id}`, { method: 'POST', headers: { [PEER_HEADER]: '1', 'content-type': 'application/gzip', 'content-length': String(body.length) },
+        body, signal: AbortSignal.timeout(HISTORY_TIMEOUT_MS), redirect: 'error' });
+      if (r.ok) return null;
+      return psString(obj(await r.json().catch(() => null))?.error).slice(0, 300) || T(`refusée par le poste de ${j.to} (${r.status})`, `refused by ${j.to}'s machine (${r.status})`);
+    } catch (e) {
+      const err = e as { name?: string; message?: string; cause?: { code?: string } };
+      return err?.name === 'TimeoutError' || err?.name === 'AbortError' ? T('pas de réponse', 'no answer') : err?.cause?.code ?? err?.message ?? '?';
+    } finally { try { rmSync(gz, { force: true }); } catch { /* idem */ } }
+  }
   /** Envoie le paquet au poste du collègue : l'erreur, ou null. */
-  async #send(j: Transfer): Promise<string | null> {
+  async #sendOffer(j: Transfer, history: boolean): Promise<string | null> {
     let note: string;
     try { note = readFileSync(j.file, 'utf8'); } catch (e) { return T(`note illisible : ${(e as Error).message}`, `note unreadable: ${(e as Error).message}`); }
     if (Buffer.byteLength(note) > MAX_NOTE_BYTES) return T('note trop grosse pour être envoyée (600 Ko au plus)', 'note too large to be sent (600 KB at most)');
@@ -306,7 +423,7 @@ export class Transfers {
     if (!origin) return this.deps.selfOrigin() === null ? T('identité Tailscale de ce poste inconnue : envoi impossible', 'Tailscale identity of this machine unknown: cannot send') : T(`poste « ${j.machine} » refusé`, `machine "${j.machine}" refused`);
     const facts = await (this.deps.git ?? gitFacts)(j.cwd).catch(() => ({ repo: '', branch: '', commit: '' }));
     const offer: Offer = { v: 1, id: j.id, title: j.title ?? '', note, message: j.message, sessionId: j.from, ...facts, ahead: j.ahead, dirty: j.dirty,
-      tags: this.deps.tags(j.from).map(({ axis, v }) => ({ axis, v })).slice(0, 8), sentAt: nowMs() };
+      tags: this.deps.tags(j.from).map(({ axis, v }) => ({ axis, v })).slice(0, 8), history, sentAt: nowMs() };
     try {
       const r = await (this.deps.fetch ?? ((u, i) => fetch(u, i)))(`${origin}/api/team/offer`, { method: 'POST', headers: { [PEER_HEADER]: '1', 'content-type': 'application/json' },
         body: JSON.stringify(offer), signal: AbortSignal.timeout(SEND_TIMEOUT_MS), redirect: 'error' });
