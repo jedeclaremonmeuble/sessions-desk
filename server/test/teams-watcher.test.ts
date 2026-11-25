@@ -62,6 +62,17 @@ describe('réponse', () => {
     ];
     expect(judge(wait(), m, ME, new Set(['s2']), SENT + 999_999).kind).toBe('none');
   });
+  test('attente qui en remplace une autre : la réponse arrivée entre les deux envois compte encore', () => {
+    const w = { ...wait(), since: SENT - 120_000 };
+    const entre = msg('a', SENT - 60_000, 'camille', 'et en comparaison ?');
+    expect(judge(wait(), [entre], ME, new Set(), SENT + 999_999).kind).toBe('none');
+    expect(judge(w, [entre, msg('old', SENT - 300_000, 'camille', 'avant')], ME, new Set(), SENT + 999_999))
+      .toMatchObject({ kind: 'replies', settled: true, replies: [{ id: 'a', text: 'et en comparaison ?' }] });
+    // Alex y a répondu lui-même avant notre envoi : plus rien à remettre, et ce n'est pas une reprise en main de CETTE attente.
+    expect(judge(w, [entre, msg('j', SENT - 30_000, ME, 'je te dis ça')], ME, new Set(), SENT + 999_999).kind).toBe('none');
+    // Le 1er envoi de la session (connu) ne compte ni comme réponse ni comme reprise en main.
+    expect(judge(w, [msg('s1', SENT - 120_000 + 1, ME, '1er envoi'), entre], ME, new Set(['s1']), SENT + 999_999).kind).toBe('replies');
+  });
   test('pièce jointe seule = réponse', () => {
     const m = [msg('a', SENT + 1000, 'camille', '<attachment id="1"></attachment>', { attachments: [{ name: 'capture.png' }] })];
     expect(judge(wait(), m, ME, new Set(), SENT + 999_999)).toMatchObject({ kind: 'replies', replies: [{ text: '', files: ['capture.png'] }] });
@@ -82,6 +93,28 @@ describe('réponse', () => {
 describe('fichiers', () => {
   let dir = '';
   afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+  test('un 2e envoi alors que la réponse au 1er n\'est pas remise : la nouvelle attente la reprend', () => {
+    dir = mkdtempSync(join(tmpdir(), 'tw-'));
+    const w1 = record(dir, hook('<p>1re</p>'), SENT + 1)!;
+    saveWait(dir, { ...w1, status: 'replied', repliedAt: SENT + 20_000 });   // vue par une passe, pas encore calmée
+    const h2 = hook('<p>2e</p>'); h2.tool_response = [{ type: 'text', text: `id: ${SENT + 50_000}` }];
+    const w2 = record(dir, h2, SENT + 50_001)!;
+    expect(w2).toMatchObject({ status: 'open', since: SENT });
+    const v = judge(w2, [msg('a', SENT + 20_000, 'camille', 'entre les deux')], ME, new Set([String(SENT)]), SENT + 999_999);
+    expect(v).toMatchObject({ kind: 'replies', replies: [{ id: 'a' }] });
+    // Un 3e envoi garde le point de départ du 1er.
+    const h3 = hook('<p>3e</p>'); h3.tool_response = [{ type: 'text', text: `id: ${SENT + 80_000}` }];
+    expect(record(dir, h3, SENT + 80_001)!.since).toBe(SENT);
+  });
+  test('un « sans réponse attendue » ne remplace pas une attente dont la réponse reste à remettre', () => {
+    dir = mkdtempSync(join(tmpdir(), 'tw-'));
+    const w1 = record(dir, hook('<p>1re</p>'), SENT + 1)!;
+    saveWait(dir, { ...w1, status: 'replied', repliedAt: SENT + 20_000 });
+    const h2 = hook('<p>Merci !</p><hr><p><em>Suivi — Claude · sans réponse attendue</em></p>'); h2.tool_response = [{ type: 'text', text: `id: ${SENT + 50_000}` }];
+    record(dir, h2, SENT + 50_001);
+    const st = Object.fromEntries(loadWaits(dir).map((w) => [w.messageId, w.status]));
+    expect(st).toEqual({ [String(SENT)]: 'replied', [String(SENT + 50_000)]: 'noreply' });
+  });
   test('un 2e message dans le même chat remplace l\'attente ; résumé par session', () => {
     dir = mkdtempSync(join(tmpdir(), 'tw-'));
     record(dir, hook('<p>1re</p>'), SENT + 1);

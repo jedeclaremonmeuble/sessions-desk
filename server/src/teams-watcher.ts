@@ -89,6 +89,8 @@ export interface Wait {
   /** Dernière action de la page : la passe en cours n'écrase pas un fichier modifié par un clic pendant qu'elle tournait. */
   userActionAt?: number;
   reopenedAt?: number | undefined; reopens?: number;
+  /** Envoi de l'attente que celle-ci a remplacée avant que sa réponse ne soit remise : les réponses comptent à partir de là. */
+  since?: number;
   /** EMAIL : attente d'une réponse à un email Outlook. chatId = conversationId une fois connu ('' avant). */
   channel?: 'mail'; mail?: MailRef;
 }
@@ -263,10 +265,12 @@ export type Verdict =
 
 /** Messages du chat postérieurs au nôtre → ce qu'on en fait (D4).
  *  - un message de l'utilisateur que AUCUNE session n'a envoyé (sessionSent) ⇒ il a repris la main : on n'injecte rien ;
- *  - sinon les messages des autres membres sont la réponse, « calmée » quand le dernier date d'au moins GROUP_MS. */
+ *  - sinon les messages des autres membres sont la réponse, « calmée » quand le dernier date d'au moins GROUP_MS.
+ *  Attente qui en remplace une autre (since) : la réponse arrivée ENTRE les deux envois de la session n'a été remise à
+ *  personne, elle compte aussi — sauf si l'utilisateur y a répondu lui-même entre-temps. */
 export function judge(w: Wait, messages: GraphMessage[], meId: string, sessionSent: ReadonlySet<string>, now: number): Verdict {
   const after = messages
-    .filter((m) => m.id !== w.messageId && (m.messageType ?? 'message') === 'message' && !m.deletedDateTime && Date.parse(m.createdDateTime) > w.sentAt)
+    .filter((m) => m.id !== w.messageId && (m.messageType ?? 'message') === 'message' && !m.deletedDateTime && Date.parse(m.createdDateTime) > Math.min(w.since ?? w.sentAt, w.sentAt))
     .sort((a, b) => Date.parse(a.createdDateTime) - Date.parse(b.createdDateTime));
   const replies: Reply[] = [];
   for (const m of after) {
@@ -275,6 +279,7 @@ export function judge(w: Wait, messages: GraphMessage[], meId: string, sessionSe
     const at = Date.parse(m.createdDateTime);
     if (uid === meId) {
       if (sessionSent.has(m.id)) continue; // une session (celle-ci ou une autre) : D9 se règle à l'enregistrement
+      if (at <= w.sentAt) { replies.length = 0; continue; } // avant notre envoi : il a répondu lui-même à ce qui précède
       return { kind: 'taken-over', at };
     }
     const html = m.body?.content ?? '';
@@ -1300,6 +1305,8 @@ export function validationCommand(dir: string, argv: string[], env: Record<strin
 }
 
 /** Hook : enregistre l'attente, remplace les attentes vivantes de la MÊME session dans le MÊME chat (D9).
+ *  L'attente remplacée n'a pas remis sa réponse (pas encore calmée, session occupée, ou pas encore vue par une passe) :
+ *  la nouvelle la reprend (since). Un « sans réponse attendue » ne remplace pas une attente dont la réponse reste à remettre.
  *  Un message envoyé peu après un réveil de relance EST la relance : la chaîne continue (1er envoi, compteur). */
 export function record(dir: string, hook: unknown, now: number, opts: { mail?: boolean } = {}): Wait | null {
   const w0 = waitFromHook(hook, now) ?? (opts.mail ? mailWaitFromHook(hook, now) : null);
@@ -1310,7 +1317,9 @@ export function record(dir: string, hook: unknown, now: number, opts: { mail?: b
   if (w.channel === 'mail') { saveWait(dir, w); writeSummary(dir, now); return w; }
   for (const o of loadWaits(dir)) {
     if (o.sessionId === w.sessionId && o.chatId === w.chatId && LIVE.has(o.status) && o.messageId !== w.messageId) {
+      if (w.status !== 'open' && o.status === 'replied') continue;
       saveWait(dir, { ...o, status: 'superseded', closedAt: now });
+      if (w.status === 'open') w = { ...w, since: Math.min(w.since ?? w.sentAt, o.since ?? o.sentAt) };
       if (o.status === 'open' && o.lastRemindAt && now - o.lastRemindAt < CHAIN_MS && w.status === 'open') {
         w = { ...w, firstSentAt: o.firstSentAt ?? o.sentAt, reminders: o.reminders ?? 0, lastRemindAt: o.lastRemindAt, chatLabel: o.chatLabel ?? null };
       }
