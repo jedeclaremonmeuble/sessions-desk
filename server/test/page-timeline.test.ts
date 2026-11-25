@@ -64,6 +64,12 @@ describe('guideOf : où on en est, quoi faire', () => {
     expect(fns.guideOf({ running: true, phase: 'dev', todo: todo('pr', '🚀 PR à valider') })).toMatchObject({ look: 'busy', who: '🤖 Le lanceur travaille' });
     expect(fns.guideOf({ closed: true, running: true, todo: todo('go', '▶') }).who).toBe('🏁 Demande close');
   });
+  test('feu vert donné d’ici à l’instant : chez le lanceur, même si la vue n’a pas encore changé d’étape', () => {
+    expect(fns.guideOf({ goGiven: true, ball: 'user' })).toMatchObject({ look: 'busy', who: '⏳ Feu vert donné — chez le lanceur' });
+    // Une carte ou un autre « à toi » (PR, refus) reste annoncé ; un run parti passe devant.
+    expect(fns.guideOf({ goGiven: true, todo: todo('pr', '🚀 PR à valider') }).look).toBe('ask');
+    expect(fns.guideOf({ goGiven: true, running: true, phase: 'dev' }).who).toBe('🤖 Le lanceur travaille');
+  });
   test('carte répondue qu’aucun run n’a suivie : chez le lanceur d’abord, puis « restée sans suite » avec la décision rappelée', () => {
     const decided = (state: string, effect = '') => ({ state, effect, when: '21/11 15:54', text: 'Suivi → Clore en doublon de HD-222222' });
     // Pas encore lue : ce n'est plus « à toi », même si la liste porte encore la pastille de l'étape.

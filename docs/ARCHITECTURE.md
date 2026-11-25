@@ -184,6 +184,9 @@ latest one. Only `look` differs: "waits for the user" colours the latest run onl
 request it keeps, older than the window included, and keeps the requests that wait for the user (`waitingOn: actor`,
 stage entered less than `WAIT_KEEP_MS` ago, 7 days) even when their last run left the window. Without the parameter
 (the runs list of the 🤖 screen) the answer holds the runs of the window only. Each form has its own 15 s cache entry.
+For a minute after an accepted order or card answer (`Launcher.expectChange`) an entry is kept 2 s only: the launcher
+writes what follows (the `go` run, the new stage) a few seconds after its command has answered. Meanwhile the page
+holds a go-ahead it just gave (`goHeld`): no "your turn", no go-ahead button, until a new run of the request shows.
 
 **Chaining settings.** The launcher has four settings that decide what runs by itself between two stages (`triage`,
 `devMode`, `recetteMode`, `reworkMode` of its `state.json`, returned as such by the view). The 🤖 screen draws the
@@ -272,13 +275,20 @@ operation runs `tmux` or `ps` without a shell (`Exec`, replaced by a fake in `tm
   reads `-o pid=,ppid=` as one header). An argument that ends with `;` is a command separator for tmux:
   `literalArg` escapes it. A process is `claude` by its executable name or by the first word of its command line:
   the executable of a native install is a version file.
-- **Not done yet.** `wt` (opening a tab) refuses with a message: `actions.ts` still builds Windows Terminal command
-  lines, the next step is an operation that takes a folder and a command. `toast`, `foregroundTitle` and
-  `idleSeconds` answer without doing anything; `focus` selects the window and the pane in tmux but does not bring
-  the terminal to the front.
+- **Opening a tab.** `Actions.posix` (`actions.ts`, from the platform) picks between the two ways: on Windows the
+  `wt` operation and a PowerShell command, elsewhere the `tabs` operation (tmux driver only) and an `sh` script.
+  `#posixTab` writes the script to a file under the state folder (`new-session-prompts/<id>.sh`, which deletes
+  itself when it starts) and asks for a window that runs `<user's shell> -lic "sh <file>; exec <shell> -l"`: the
+  login shell gives the user's `PATH` even when the server started with a bare one, and stays open afterwards, as
+  `pwsh -NoExit` does. `tabs` passes the program and its arguments to `tmux new-window` as they are, with no shell
+  in between; with no tmux server it creates a detached session named `sessions-desk`. A folder containing `;` is
+  refused on Windows only. `wt` refuses on tmux.
+- **Not done yet.** `toast`, `foregroundTitle` and `idleSeconds` answer without doing anything; `focus` selects the
+  window and the pane in tmux but does not bring the terminal to the front.
 - **Elsewhere outside Windows.** `dataDir` (`config.ts`) gives the data folder (`~/Library/Application Support`,
   or XDG); `%LOCALAPPDATA%` in the config file expands to it. `registerFocusProtocol` (registry) is skipped;
-  `SIGTERM` stops the server cleanly. The scripts of `server/watchdog` and `server/scripts/*.ps1` have no
+  `SIGTERM` stops the server cleanly. The launch folder of a conversation is read from its transcript whether the
+  path is a Windows or a POSIX one (`CWD_RX`, `splitPathParent`). The scripts of `server/watchdog` and `server/scripts/*.ps1` have no
   counterpart yet.
 
 ## Ports and instances
@@ -339,7 +349,7 @@ a safe first look.
 - `npm test` builds the driver once (`global-setup.ts`; `SD_DRIVER_EXE` uses a prebuilt one), then runs vitest,
   **one file at a time**. Windows only; CI runs on `windows-latest`.
 - `npm run test:tmux` runs the `tmux-*.test.ts` files, the only ones meant to pass outside Windows so far; the
-  `tmux` job of CI runs them on `macos-latest` and `ubuntu-latest`. `tmux-live.test.ts` needs a real tmux and is
+  `tmux` job of CI runs them on `macos-latest` and `ubuntu-latest`. `tmux-tabs.test.ts` covers what opening a tab asks of the driver. `tmux-live.test.ts` needs a real tmux and is
   skipped without one (Windows): its test consoles are `test/fake-console.mjs` run under the name `claude` in a tmux
   server of their own (`TmuxBench`, `tmux-helpers.ts`, socket `sd-test-…`), never the user's. It also starts the
   whole server on a throw-away profile and that tmux.
