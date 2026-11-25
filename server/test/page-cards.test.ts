@@ -12,7 +12,7 @@ function grab(name: string): string {
   return m[0];
 }
 const cardFr = js.match(/\nconst CARD_FR = \{.*\};\n/)![0];
-type Fns = { shownRuns: (r: unknown[] | null, c: unknown[] | null, s: number) => { hd: string; at: number }[]; withCards: (i: unknown[], c: unknown[]) => Record<string, unknown>[];
+type Fns = { shownRuns: (r: unknown[] | null, c: unknown[] | null, s: number, sel?: string | null) => { hd: string; at: number }[]; withCards: (i: unknown[], c: unknown[]) => Record<string, unknown>[];
   cardForm: (c: unknown) => { title: string; neighbours: number; questions: { id: string; open: boolean; multi: boolean; required: boolean; options: { id: string; recommended: boolean }[] }[] };
   cardAnswers: (c: unknown, p: unknown, o: unknown) => { answers?: unknown[]; missing?: string[]; error?: string };
   cardAnsweredText: (hd: string, missing: string[], j: unknown) => string;
@@ -48,6 +48,15 @@ describe('liste : une demande dont une carte attend', () => {
     expect(hds([{ hd: '42' }, { hd: 43 }])).toEqual(['42@10', '42@20', '43@150', '43@30', '45@5', '46@8', '46@3']);
     expect(hds([])).toEqual(['43@150', '43@30', '45@5', '46@8', '46@3']);
     expect(fns.shownRuns(null, null, 100)).toEqual([]);
+  });
+  test('shownRuns : la demande que le lanceur a en main (livraison demandée la veille) et celle qui est ouverte restent', () => {
+    // 50 : PR de la veille dont la livraison vient d'être demandée — plus de « à toi », le lanceur a la main.
+    // 51 : rien n'est attendu, mais elle est ouverte dans le détail. 52 : ni l'un ni l'autre.
+    const runs = [{ hd: '50', at: 9, view: { todo: null, ball: 'launcher' } }, { hd: '50', at: 2 }, { hd: '51', at: 5, view: { todo: null, ball: 'none' } }, { hd: '52', at: 5, view: { todo: null, ball: 'done' } }];
+    const hds = (sel: string | null): string[] => fns.shownRuns(runs, [], 100, sel).map((r) => r.hd + '@' + r.at);
+    expect(hds(null)).toEqual(['50@9', '50@2']);
+    expect(hds('hd:51')).toEqual(['50@9', '50@2', '51@5']);
+    expect(hds('une-session')).toEqual(['50@9', '50@2']);
   });
   test('withCards : cartes posées sur la ligne, couleur « attend ta décision » sauf run en cours', () => {
     const items = [{ key: 'hd:42', look: 'done', run: { hd: '42', running: false } }, { key: 'hd:43', look: 'busy', run: { hd: 43, running: true } }, { key: 'hd:44', look: 'idle', run: { hd: '44' } }];
@@ -107,6 +116,13 @@ describe('la demande ouverte ne quitte pas la liste sous l’utilisateur', () =>
     expect(r.items[1]!.cards).toBeUndefined();
     expect(r.items[1]!.look).toBe('idle');
     expect(keep([other], r.held, 'hd:42').items).toHaveLength(2);   // relectures suivantes : toujours là
+  });
+  test('la copie gardée date : elle ne propose plus aucun geste, le reste de sa vue est gardé', () => {
+    const pr = { key: 'hd:42', look: 'ask', todo: { kind: 'pr' }, run: { hd: '42', running: false, view: { stage: 'pr-awaiting-approval', orders: ['merge', 'review'], abandon: true, standing: true, band: { kind: 'pr-open' } } } };
+    const kept = keep([other], pr, 'hd:42').items[1]! as typeof pr;
+    expect(kept.run.view).toEqual({ stage: 'pr-awaiting-approval', orders: [], abandon: false, standing: false, band: { kind: 'pr-open' } });
+    expect(kept.todo).toBeUndefined();
+    expect(pr.run.view.orders).toEqual(['merge', 'review']);   // la copie d'origine n'est pas modifiée
   });
   test('le run suivant arrive : c’est lui qui est affiché', () => {
     const go = { key: 'hd:42', run: { hd: '42', running: true }, look: 'busy' };

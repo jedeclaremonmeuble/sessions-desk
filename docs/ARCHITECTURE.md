@@ -393,7 +393,8 @@ list (`runGroup`), so the screen and the list cannot disagree. Under them, the c
 stages of a request with who triggers each, a sentence saying where a request waits for the user with the current
 settings (`chainSummary`), and a switch per setting, confirmed with what the choice changes (`MODE_FR`). The detail's
 header uses the same settings to say what follows the user's action without them (`chainAfter`). The list keeps a request that waits for the user past
-midnight (`shownRuns`), with all its runs. "Set aside" (`mosaicDismiss`, the same browser-side store as the mosaic)
+midnight (`shownRuns`), with all its runs; so does a request the launcher has in hand (`view.ball`) and the one open
+in the detail, which therefore always shows the view the server just sent. "Set aside" (`mosaicDismiss`, the same browser-side store as the mosaic)
 takes a request out of the list and the mosaic until something changes; the 🤖 screen keeps it, folded, with "Put
 back" (`runGroup().aside`). The launcher's own status (health, errors, runs) comes below.
 
