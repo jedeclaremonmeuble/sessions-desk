@@ -1407,12 +1407,21 @@ function gitBlock(it) {
 }
 
 // ── Environnement de test de la branche (module « environments » : data.environments ; serveur : environments.ts) ──
-// Les environnements dont la branche est celle de la session : état git lu, pas un HEAD détaché, session de ce poste
-// (le relevé est celui de ce poste). PURE (testée).
+// Ce que la session déclare utiliser (un emplacement ou un nom d'environnement, et ce qu'elle y teste) ; null sans
+// déclaration ou pour une session d'un autre poste. PURE (testée).
+function envUse(it, envs) {
+  if (!it || it.machine || !it.sessionId || !envs || !Array.isArray(envs.uses)) return null;
+  return envs.uses.find(u => u.session === it.sessionId) || null;
+}
+// Les environnements de la session : celui qu'elle déclare (par son nom, sinon par son emplacement) et ceux dont la
+// branche est la sienne (état git lu, pas un HEAD détaché). Session de ce poste seulement : le relevé est celui de ce
+// poste. PURE (testée).
 function envsOf(it, envs) {
-  const b = it && !it.machine && it.git && it.git.branch;
-  if (!b || b === '(detached)' || !envs || !Array.isArray(envs.list)) return [];
-  return envs.list.filter(e => e.branch === b);
+  if (!it || it.machine || !envs || !Array.isArray(envs.list)) return [];
+  const b = it.git && it.git.branch, u = envUse(it, envs);
+  const mine = e => !!b && b !== '(detached)' && e.branch === b;
+  const used = e => !!u && (u.environment ? e.name === u.environment : !!u.slot && e.slot === u.slot);
+  return envs.list.filter(e => used(e) || mine(e));
 }
 // Échéance d'un environnement : ce qu'on en dit et sa couleur (dépassée : rouge ; moins de 24 h : orange). null sans
 // date. PURE (testée).
@@ -1423,7 +1432,7 @@ function envExpiry(e, now) {
   return { level: left < 24 * 3600e3 ? 'pending' : 'ok', text: T('expire dans ' + ago(left), 'expires in ' + ago(left)) };
 }
 function envBlock(it) {
-  const ev = data.environments, list = envsOf(it, ev); if (!list.length) return null;
+  const ev = data.environments, list = envsOf(it, ev), use = envUse(it, ev); if (!list.length && !use) return null;
   const box = el('div', 'envbox');
   for (const e of list) {
     const line = el('div', 'gl');
@@ -1441,6 +1450,18 @@ function envBlock(it) {
     if (e.updatedAt) parts.push(T('déployé il y a ' + ago(data.now - e.updatedAt), 'deployed ' + ago(data.now - e.updatedAt) + ' ago'));
     if (ev.at) parts.push(T('lu il y a ' + ago(data.now - ev.at), 'read ' + ago(data.now - ev.at) + ' ago'));
     l2.textContent = parts.join(' · '); box.append(l2);
+  }
+  if (use) {
+    if (!list.length) {
+      const line = el('div', 'gl'); line.append(el('span', 'gw', '🧪 ' + (use.environment || 'slot ' + use.slot)));
+      const t = el('span', 'tag ko', T('absent du relevé', 'not in the reading')); t.title = T('La session déclare cet environnement, mais le dernier relevé ne le contient pas (démonté, expiré, ou relevé pas encore fait)', 'The session declares this environment, but the last reading does not hold it (taken down, expired, or no reading yet)'); line.append(t);
+      box.append(line);
+    }
+    if (use.note) {
+      const line = el('div', 'gl'); line.textContent = '🎯 ' + use.note;
+      line.title = T('Ce que la session dit tester, déclaré il y a ', 'What the session says it tests, declared ') + ago(data.now - use.at) + T('', ' ago');
+      box.append(line);
+    }
   }
   return box;
 }
