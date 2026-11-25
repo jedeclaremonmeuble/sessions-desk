@@ -5,6 +5,13 @@ on:
   push:
     branches: [main]
 
+# A new push to a pull request cancels the run of the push before it: only the last one says whether the pull
+# request is green, and the others would hold the runners meanwhile. On main every push keeps its run (the group
+# is then the commit), so a red main is always traced to the commit that broke it.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 # Where the jobs run. By default on GitHub's runners. A repository whose Actions minutes are counted (a private one)
 # can send them to its own runners instead, with repository variables that hold a runner label:
 # RUNNER_WINDOWS for the Windows job, RUNNER_LINUX for the Linux ones, RUNNER_MACOS for the macOS one.
