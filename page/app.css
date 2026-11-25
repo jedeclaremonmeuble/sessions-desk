@@ -578,6 +578,16 @@ pre.diff .add { color:var(--busy); } pre.diff .del { color:var(--waiting); } pre
 .guide { margin:10px 0 6px; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-left:5px solid var(--c); border-radius:8px; }
 .guide .gw { font-weight:700; font-size:17px; color:var(--c); } .guide .gt { margin-top:3px; } .guide .gs { margin-top:4px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
 .guide.idle .gw { color:var(--ink); }
+.guide .gn { color:var(--mute); }
+/* Enchaînements du lanceur (écran 🤖) : les étapes d'une demande, chacune colorée par qui la déclenche. */
+.chain { display:flex; flex-wrap:wrap; gap:6px; align-items:stretch; margin:8px 0; }
+.chain .ch-arr { align-self:center; color:var(--mute); }
+.ch-step { flex:1 1 150px; max-width:230px; min-width:140px; background:var(--card); border:1px solid var(--line); border-top:4px solid var(--c); border-radius:8px; padding:7px 10px; }
+.ch-step.auto { --c:var(--busy); } .ch-step.cond { --c:var(--shell); } .ch-step.you { --c:var(--ask); } .ch-step.off { --c:var(--idle); }
+.ch-step .ch-l { font-weight:600; } .ch-step .ch-w { color:var(--c); font-weight:600; font-size:calc(12px * var(--subk, 1)); }
+.ch-step .ch-n { color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin-top:3px; } .ch-step.off .ch-l { color:var(--mute); }
+.ch-step .ch-sw { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; } .ch-step .ch-sw .quick { font-size:calc(11px * var(--subk, 1)); padding:1px 7px; }
+.ch-step .ch-sw .quick.on { border-color:var(--c); color:var(--c); font-weight:600; opacity:1; }
 .tl-filter { margin:0 0 8px; } .tl-filter .quick.on { border-color:var(--shell); color:var(--shell); }
 .tl { --c:var(--line); position:relative; margin:0 0 8px; max-width:1100px; }
 .tl-day { margin:10px 0 4px; color:var(--mute); font-size:calc(11px * var(--subk, 1)); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
