@@ -2701,7 +2701,8 @@ function renderLauncher() {
 // que la liste (runGroup : un par demande, avec son « à toi ») — l'écran et la liste ne peuvent pas se contredire.
 // inboxOf est PURE (testée : server/test/page-inbox.test.ts) : éléments de la liste → { mine, moving, rest }. Qui a la
 // main vient de la vue du serveur (run.view.ball) ; la page y ajoute ce qu'elle seule sait : le « à toi » des cartes
-// (it.todo) et le sujet repris dans une session (it.carried).
+// (it.todo), le sujet repris dans une session (it.carried) et la carte répondue que le lanceur n'a pas encore lue
+// (it.answered) : elle lui rend la main, même sur une demande en production.
 const TODO_ORDER = ['question', 'refused', 'pr', 'go', 'close', 'manual', 'other'];
 function inboxOf(items, now) {
   const mine = [], moving = [], rest = [];
@@ -2712,7 +2713,7 @@ function inboxOf(items, now) {
     if (it.todo) mine.push({ ...row, kind: TODO_ORDER.includes(it.todo.kind) ? it.todo.kind : 'other', pill: it.todo.text });
     else if (r.running) moving.push({ ...row, kind: 'running', since: r.at || now });
     else if (it.carried) moving.push({ ...row, kind: 'session', pill: it.carried.text });
-    else if (v.ball === 'launcher') moving.push({ ...row, kind: w && w.dropped ? 'ordered' : 'launcher' });
+    else if (v.ball === 'launcher' || it.answered) moving.push({ ...row, kind: w && w.dropped ? 'ordered' : 'launcher' });
     else rest.push({ ...row, kind: v.ball === 'done' ? 'done' : v.ball === 'other' ? 'other' : 'none' });
   }
   mine.sort((a, b) => TODO_ORDER.indexOf(a.kind) - TODO_ORDER.indexOf(b.kind) || a.since - b.since);
@@ -3067,9 +3068,10 @@ const runGroup = () => {
     if (todo && todo.kind === 'resumed') return { ...it, carried: todo };
     // Carte répondue qu'aucun run n'a suivie : tant que le lanceur ne l'a pas lue, ce n'est plus « à toi » ; restée
     // sans suite, la pastille le dit au lieu de redemander de décider.
-    const dt = todo && todo.kind !== 'refused' ? decidedTodo(it) : null;
-    if (dt && dt.state === 'pending') return it;
-    if (dt) return { ...it, todo: { ...todo, text: T('👉 Réponse sans suite', '👉 Answer not followed') }, look: it.look === 'waiting' ? it.look : 'ask' };
+    // Sans « à toi » (demande en production…), la réponse pas encore lue la remet chez le lanceur (`answered`).
+    const dt = !todo || todo.kind !== 'refused' ? decidedTodo(it) : null;
+    if (dt && dt.state === 'pending') return { ...it, answered: true };
+    if (dt && todo) return { ...it, todo: { ...todo, text: T('👉 Réponse sans suite', '👉 Answer not followed') }, look: it.look === 'waiting' ? it.look : 'ask' };
     return todo ?{ ...it, todo, look: it.look === 'waiting' ? it.look : 'ask' } : it;
   });
   // Demande ÉCARTÉE (« Écarter » : mosaïque, écran des demandes) et inchangée depuis : elle ne tient dans la liste que
@@ -4538,7 +4540,7 @@ function deliveryState(band, stage, pr, pend, kinds) {
     '✅ Delivery requested' + (pend.at ? ' at ' + hhmm(pend.at) : '') + ' — order taken, waiting for the launcher (next pass) · PR' + (pr ? ' #' + pr : '') + ' not in production yet') };
   const n = pr ? ' #' + pr : '', not = T('⏳ Pas encore en production — ', '⏳ Not in production yet — '), none = T('⛔ Rien en production — ', '⛔ Nothing in production — ');
   const text = {
-    'in-production': T('🚀 En production — livrée et déployée, plus rien à faire ici', '🚀 In production — shipped and deployed, nothing left to do here'),
+    'in-production': T('🚀 En production — livrée et déployée', '🚀 In production — shipped and deployed'),
     'deploying': not + T('PR' + n + ' mergée, déploiement en cours', 'PR' + n + ' merged, deploying'),
     'delivering': not + T('livraison de la PR' + n + ' en cours', 'PR' + n + ' delivery in progress'),
     'deploy-failed': T('⚠️ Pas en production — PR' + n + ' mergée, mais le déploiement a échoué', '⚠️ Not in production — PR' + n + ' merged, but the deployment failed'),
@@ -4812,9 +4814,13 @@ function decisionTodo(d, next, hd) {
 // toujours — la suite EST décidée. Feu vert, clôture, geste manuel : tant que le lanceur n'a pas lu la réponse
 // (`pending`), elle tient toujours — il va reprendre la demande avec elle, et « Feu vert attendu » au-dessus d'un
 // arbitrage tout juste rendu faisait croire qu'il restait un clic à donner. Restée sans suite (`unapplied`) :
-// seulement si la carte dit ce qu'elle attend. → 'pending' | 'unapplied' | null. PURE (testée, idem).
+// seulement si la carte dit ce qu'elle attend. Étape sans « à toi » (`kind` absent : demande en production, close côté
+// lanceur…) : la réponse que le lanceur n'a pas encore lue tient aussi — elle RÉACTIVE la demande, et « Terminée, plus
+// rien à faire ici » au-dessus d'un arbitrage tout juste rendu disait le contraire. → 'pending' | 'unapplied' | null.
+// PURE (testée, idem).
 function decidedHolds(kind, dec) {
   if (!dec) return null;
+  if (!kind) return dec.state === 'pending' ? 'pending' : null;
   return kind === 'other' || ((dec.effect || dec.state === 'pending') && ['go', 'manual', 'close'].includes(kind)) ? dec.state : null;
 }
 // Les AUTRES demandes qu'une décision cite (option qui en vise une, ou « HD-… » dans le choix ou la précision), trois
@@ -4850,7 +4856,7 @@ function decidedState(it) {
 function decidedTodo(it) {
   if (!answeredFor(it.run.hd).length || (it.cards && it.cards.length) || it.run.running) return null;
   const t = decidedState(it).todo, v = viewOf(it).todo;
-  return t && v && decidedHolds(v.kind, t) ? t : null;
+  return t && decidedHolds(v ? v.kind : null, t) ? t : null;
 }
 // Ce dont dépend le bloc : il se redessine quand la réponse change, quand un run en part (ici ou sur une demande
 // citée), et chaque minute tant qu'on attend.
