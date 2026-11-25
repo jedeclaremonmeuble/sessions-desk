@@ -1363,6 +1363,16 @@ const closable = it => {
   if (g.nFiles || (g.upstream && g.ahead)) return false;
   return prMerged(it) || !!(g.upstream && g.merged);
 };
+// « ✓ peut se fermer », suivi de ce que la fermeture automatique en fera (état `autoClose`, réglage du même nom) :
+// l'heure prévue, ou pourquoi le serveur la laisse ouverte. Pure.
+function closableLabel(plan, now) {
+  const base = T('✓ peut se fermer', '✓ can be closed');
+  if (!plan) return base;
+  if (plan.why) return base + T(' · pas fermée seule : ', ' · not closed by itself: ') + plan.why;
+  if (!plan.at) return base;
+  return base + (plan.at > now ? T(' · fermeture auto dans ' + ago(plan.at - now), ' · closes by itself in ' + ago(plan.at - now)) : T(' · fermeture auto imminente', ' · closing by itself shortly'));
+}
+const closableText = it => closableLabel(data && data.autoClose && it.sessionId ? data.autoClose[it.sessionId] : null, data ? data.now : 0);
 const plural = (n, one, many) => n + ' ' + (n > 1 ? many : one);
 const gitOpen = new Set();          // sessions dont la liste des fichiers est dépliée (survit aux rafraîchissements)
 // Lien « relire le diff » d'une session ouverte dont l'état git est lu (vue ?view=review) ; null sinon.
@@ -1380,13 +1390,13 @@ function gitBlock(it) {
   if (!g) { line.append(el('span', null, T('Changements : ' + (it.gitDir ? 'pas encore lus (' + short(it.gitDir) + ')' : 'dossier inconnu') + ' · ', 'Changes: ' + (it.gitDir ? 'not read yet (' + short(it.gitDir) + ')' : 'unknown folder') + ' · ')), refresh); box.append(line); return box; }
   if (!g.worktree) {
     line.append(el('span', 'gw', T('pas de worktree', 'no worktree')), T(' · aucun worktree existant dans ses dernières commandes (jamais créé, ou déjà purgé) : elle travaille dans la copie principale, partagée — ses changements n\'y sont pas isolables', ' · no existing worktree in its recent commands (never created, or already removed): it works in the main, shared checkout — its changes cannot be isolated there'));
-    if (closable(it)) { const t = el('span', 'tag merged', T('✓ peut se fermer', '✓ can be closed')); t.title = T('Inactive et PR mergée', 'Idle and PR merged'); line.append(t); }
+    if (closable(it)) { const t = el('span', 'tag merged', closableText(it)); t.title = T('Inactive et PR mergée', 'Idle and PR merged'); line.append(t); }
     const rv = rvLink(it); if (rv) line.append(' · ', rv);
     box.append(line); return box;
   }
   const w = el('span', 'gw', 'worktree ' + g.top.split('\\').pop()); w.title = g.top + T('\nDéduit des dernières commandes de la session', '\nInferred from the session\'s recent commands'); line.append(w);
   line.append(' · ' + (g.branch && g.branch !== '(detached)' ? T('branche ', 'branch ') + g.branch : T('HEAD détaché', 'detached HEAD')));
-  if (closable(it)) { const t = el('span', 'tag merged', T('✓ peut se fermer', '✓ can be closed')); t.title = T('Inactive, rien à commiter ni à pousser, ' + (prMerged(it) ? 'PR mergée' : 'branche intégrée à ' + g.base), 'Idle, nothing to commit or push, ' + (prMerged(it) ? 'PR merged' : 'branch merged into ' + g.base)); line.append(t); }
+  if (closable(it)) { const t = el('span', 'tag merged', closableText(it)); t.title = T('Inactive, rien à commiter ni à pousser, ' + (prMerged(it) ? 'PR mergée' : 'branche intégrée à ' + g.base), 'Idle, nothing to commit or push, ' + (prMerged(it) ? 'PR merged' : 'branch merged into ' + g.base)); line.append(t); }
   line.append(el('span', 'tag ' + (g.nFiles ? 'ko' : 'ok'), g.nFiles ? plural(g.nFiles, T('fichier non commité', 'uncommitted file'), T('fichiers non commités', 'uncommitted files')) : T('rien à commiter', 'nothing to commit')));
   if (g.upstream) { if (g.ahead) line.append(el('span', 'tag pending', plural(g.ahead, T('commit non poussé', 'unpushed commit'), T('commits non poussés', 'unpushed commits')))); else line.append(el('span', 'tag ok', T('tout est poussé', 'everything pushed'))); }
   else if (g.branch && g.branch !== '(detached)') line.append(el('span', 'tag pending', T('branche jamais poussée', 'branch never pushed')));
@@ -1594,7 +1604,7 @@ function idlePanel() {
     const cb = el('input'); cb.type = 'checkbox'; cb.checked = idleChecked(it); cb.onclick = e => e.stopPropagation();
     cb.onchange = () => { idlePick.set(it.key, cb.checked); renderDetail(true); };
     const risk = idleRisk(it);
-    const nx = el('span', 'nx', (risk.length ? '⚠ ' + risk.join(' · ') : (closable(it) ? T('✓ peut se fermer', '✓ can be closed') : T('rien en cours d’isolable', 'no isolated work in progress'))));
+    const nx = el('span', 'nx', (risk.length ? '⚠ ' + risk.join(' · ') : (closable(it) ? closableText(it) : T('rien en cours d’isolable', 'no isolated work in progress'))));
     d.append(cb, el('span', 'when', T('inactive ', 'idle ') + ago(data.now - it.since)), el('span', 'nt', label(it)), nx);
     d.title = T('Sélectionner la session', 'Select the session'); d.onclick = () => select(it.key, true); box.append(d);
   }
@@ -1718,7 +1728,7 @@ function renderBoard(force) {
       const m = el('div', 'bm');
       if (c.hd) m.append(el('span', 'tag', c.hd));
       if (c.pr) { const a = prLink(it); if (a) m.append(a); prTags(it).forEach(x => m.append(x)); const dt = deployTag(it); if (dt) m.append(dt); }
-      if (closable(it)) m.append(el('span', 'tag merged', T('✓ peut se fermer', '✓ can be closed')));
+      if (closable(it)) m.append(el('span', 'tag merged', closableText(it)));
       card.append(m);
       const open = c.items.filter(i => i.kind === 'open').length;
       card.append(el('div', 'bs', (open ? plural(open, T('session ouverte', 'open session'), T('sessions ouvertes', 'open sessions')) : T('fermée', 'closed')) + (c.items.length > open && open ? T(' · ' + (c.items.length - open) + ' fermée(s)', ' · ' + (c.items.length - open) + ' closed') : '') + ' · ' + LABEL[it.state] + ' · ' + T('il y a ' + ago(data.now - c.at), ago(data.now - c.at) + ' ago')));
@@ -5694,7 +5704,7 @@ function renderList() {
       if (it.hidden) tt.append(el('span', 'tag hid', T('masquée', 'hidden')));
       if (it.machine) tt.append(machineTag(it));
       const age = el('span', 'age'); if (it.model) age.append(modelBadge(it.model, true)); r.append(el('span', 'dot'), tt, age); if (it.tokens) age.append(ctxGauge(it.tokens, true), ' · '); age.append((sortMode === 'created' ? T('créée il y a ' + ago(data.now - createdOf(it)), 'created ' + ago(data.now - createdOf(it)) + ' ago') : ago(data.now - it.since)));
-      const merged = (closable(it) ? T('✓ peut se fermer · ', '✓ can be closed · ') : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
+      const merged = (closable(it) ? closableText(it) + ' · ' : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
       const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : LABEL[it.state] + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
       if (isLive(it) && it.state === 'busy') sub.replaceChildren(merged, spinVerb(it), it.lastPrompt ? ' · ' + it.lastPrompt : '');
       r.append(todoPill(sub, it));

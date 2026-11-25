@@ -11,6 +11,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AutoLaunch } from './auto-launch.ts';
+import type { AutoClose } from './auto-close.ts';
 import { claudeArgsOk, loadSettings, type Modules, type Settings, type TagVocab, type UiConfig } from './modules.ts';
 import type { Starter } from './commands.ts';
 
@@ -46,6 +47,8 @@ export interface Config {
   tagVocab: TagVocab;
   /** Propositions de prompt lancées sans clic (`autoLaunch` de config.json, auto-launch.ts). */
   autoLaunch: AutoLaunch;
+  /** Sessions qui peuvent se fermer, fermées sans clic (`autoClose` de config.json, auto-close.ts). */
+  autoClose: AutoClose;
   /** Dossiers toujours proposés (et acceptés) par « Nouvelle session » — `newSession.folders` de config.json. */
   newFolders: string[];
   /** Amorces du formulaire « Nouvelle session » — `newSession.starters` de config.json. null : celle par défaut. */
@@ -92,7 +95,7 @@ export function restartKeys(s: Settings): Record<string, string> {
 export function applySettings(cfg: Config, s: Settings): void {
   if (s.error) { cfg.configError = s.error; cfg.configErrorKept = true; return; }
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
-  cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch;
+  cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose;
   cfg.modules = { ...cfg.modules, tickets: s.modules.tickets, team: s.modules.team, events: s.modules.events };
   if (cfg.modules.launcher && s.modules.launcher) cfg.modules.launcher = { ...cfg.modules.launcher, abandonReasons: s.modules.launcher.abandonReasons };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
@@ -180,6 +183,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
     ui: settings.ui,
     tagVocab: settings.tagVocab,
     autoLaunch: settings.autoLaunch,
+    autoClose: settings.autoClose,
     newFolders: settings.newFolders,
     newStarters: settings.newStarters,
     peers: settings.peers,

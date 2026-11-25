@@ -149,6 +149,9 @@
     ],
     "afterSeconds": 20
   },
+  "autoClose": {
+    "afterMinutes": 30
+  },
   "tagger": {
     "domains": [
       "Billing",
