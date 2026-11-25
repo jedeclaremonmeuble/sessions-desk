@@ -569,9 +569,11 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   body:not(.mdetail) #mbar, body:not(.mdetail) main { display:none; }
   body.mdetail aside { display:none; }
   body.finding:not(.mdetail) #mfind { display:block; margin:4px 12px 6px; padding:9px 12px; text-align:left; color:var(--shell); border-color:var(--shell); }
-  /* Barre latérale : cibles tactiles de 44 px quelle que soit la densité choisie, 7 par ligne sur un téléphone de 360 px. */
+  /* Barre latérale : cibles tactiles de 44 px de haut quelle que soit la densité choisie. Les huit boutons du premier
+     niveau tiennent TOUJOURS sur une ligne : la largeur minimale d'une colonne ne dépasse jamais un huitième de la barre
+     (37 px de large à 360 px d'écran, 32 px à 320 px) ; au-delà de 40 px, les boutons s'alignent comme sur ordinateur. */
   .sidehead { padding:12px 12px 6px; padding-top:max(12px, env(safe-area-inset-top)); }
-  .tools { --tbw:40px; gap:8px; } .tools > button { height:44px; font-size:18px; } .tools > #newbtn { font-size:22px; } #more > button { min-height:44px; } .statusline { min-height:32px; }
+  .tools { grid-template-columns:repeat(auto-fill, minmax(min(40px, calc((100% - 43px) / 8)), 1fr)); gap:6px; } .tools > button { height:44px; font-size:18px; } .tools > #newbtn { font-size:22px; } #more > button { min-height:44px; } .statusline { min-height:32px; }
   .row-s { padding:10px 10px; } .row-s .age, .row-s .sub { font-size:calc(12px * var(--subk, 1)); }
   .grp { padding:14px 8px 6px; }
   /* Champs à 16 px : sous cette taille, Safari iOS zoome la page au focus. */
