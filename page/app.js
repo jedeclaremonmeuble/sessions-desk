@@ -1973,6 +1973,16 @@ function railCounts(items) {
   for (const it of items || []) { const s = it && it.state; if (s === 'waiting' || s === 'ask' || s === 'done') n.todo++; else if (s === 'busy' || s === 'shell') n.work++; else if (s === 'idle') n.idle++; }
   return n;
 }
+// Ordre des groupes de la liste. Mosaïque ouverte ailleurs : « À traiter » descend juste sous « Inactives » (à défaut,
+// sous « Au travail ») ; les autres groupes gardent leur ordre. PURE (testée : server/test/rail-page.test.ts).
+function listGroups(groups, mosaic) {
+  const todo = mosaic ? groups.find(g => g.key === 'todo') : null;
+  if (!todo) return groups;
+  const rest = groups.filter(g => g !== todo);
+  const after = Math.max(rest.findIndex(g => g.key === 'idle'), rest.findIndex(g => g.key === 'work'));
+  return after < 0 ? groups : rest.slice(0, after + 1).concat(todo, rest.slice(after + 1));
+}
+let mosaicTodoOpen = false;   // « À traiter » déplié à la main pendant qu'une mosaïque est ouverte ailleurs
 let railOver = null, railPeek = false, railSig = null;   // railOver : { rail, when } — le choix à la main et la situation où il a été fait
 const mosaicElsewhere = () => { const now = Date.now(); for (const [w, at] of winMosaics) if (now - at >= 7000) winMosaics.delete(w); return winMosaics.size > 0; };
 function setPeek(on) { railPeek = !!on && document.body.classList.contains('rail'); document.body.classList.toggle('peek', railPeek); }
@@ -5302,7 +5312,11 @@ function renderList() {
       }
     }
   }
-  for (const g of groupList()) {
+  // Mosaïque ouverte dans une autre fenêtre : elle montre déjà ce qui attend. « À traiter » passe sous « Inactives » et se
+  // replie (son compteur reste) ; un clic sur son titre le déplie, jusqu'à ce que la mosaïque se ferme.
+  const mosaicSeen = mosaicElsewhere(); if (!mosaicSeen) mosaicTodoOpen = false;
+  for (const g of listGroups(groupList(), mosaicSeen)) {
+    const mosaicFold = mosaicSeen && g.key === 'todo';
     // 🤖 et automates : « à toi » (runTodo) tout en haut, puis en cours (runs, passes et autres claude -p), puis du plus
     // récent au plus ancien.
     const live = it => it.kind === 'run' ? it.run.running : it.kind === 'pass' ? it.running : isLive(it);
@@ -5313,7 +5327,7 @@ function renderList() {
       : byTime ? (a, b) => (mine(b) - mine(a)) || (live(b) - live(a)) || (b.at || b.since) - (a.at || a.since)
       : (a, b) => (b.fav - a.fav) || (g.asc ? (TODO.indexOf(a.state) - TODO.indexOf(b.state) || a.since - b.since) : b.since - a.since));
     if (!rows.length && (g.key !== 'todo' || expandAll) && !(g.auto && !expandAll)) continue;   // « À traiter » et les automates restent visibles même vides
-    const isCollapsed = !expandAll && collapsed.has(g.key);
+    const isCollapsed = !expandAll && (mosaicFold ? !mosaicTodoOpen : collapsed.has(g.key));
     // 🤖 replié : on garde sous les yeux ce qui compte — en cours, en échec, PR qui attend l'utilisateur.
     const urgent = g.key === 'auto' ? rows.filter(it => live(it) || it.look === 'waiting' || it.look === 'ask') : g.auto ? rows.filter(it => live(it) || it.look === 'waiting') : [];
     const head = el('div', 'grp'); head.dataset.key = 'g:' + g.key;
@@ -5336,6 +5350,10 @@ function renderList() {
       }
     }
     head.onclick = () => { collapsed.has(g.key) ? collapsed.delete(g.key) : collapsed.add(g.key); localStorage.setItem('cc.collapsed', JSON.stringify([...collapsed])); renderList(); };
+    if (mosaicFold) {   // ce pli-là n'est pas un réglage : il ne touche pas aux groupes repliés gardés dans le navigateur
+      head.onclick = () => { mosaicTodoOpen = !mosaicTodoOpen; renderList(); };
+      head.title = T('La mosaïque ouverte dans une autre fenêtre montre déjà ces sessions.', 'The mosaic open in another window already shows these sessions.') + (isCollapsed ? T(' Clic : les afficher ici aussi.', ' Click: show them here too.') : '');
+    }
     list.append(head);
     if (isCollapsed && !urgent.length) continue;
     if (!rows.length && g.auto) continue;

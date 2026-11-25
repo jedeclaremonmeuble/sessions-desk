@@ -13,6 +13,26 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 }
 const railWanted = extract('railWanted', 'over, present');
 const railCounts = extract('railCounts', 'items');
+const listGroups = extract('listGroups', 'groups, mosaic');
+const keys = (groups: { key: string }[]) => groups.map((g) => g.key).join(' ');
+const G = ['todo', 'work', 'teams', 'idle', 'auto', 'closed'].map((key) => ({ key }));
+
+describe('ordre des groupes de la liste', () => {
+  test('sans mosaïque ailleurs : l’ordre habituel, la même liste', () => {
+    expect(listGroups(G, false)).toBe(G);
+  });
+  test('mosaïque ouverte ailleurs : « À traiter » descend juste sous « Inactives », le reste garde son ordre', () => {
+    expect(keys(listGroups(G, true))).toBe('work teams idle todo auto closed');
+    expect(keys(G)).toBe('todo work teams idle auto closed');   // la liste d'origine n'est pas modifiée
+  });
+  test('groupes manquants : sous « Au travail » à défaut d’« Inactives » ; inchangé sans l’un ni l’autre, ou sans « À traiter »', () => {
+    expect(keys(listGroups(G.filter((g) => g.key !== 'idle'), true))).toBe('work todo teams auto closed');
+    const bare = G.filter((g) => g.key !== 'idle' && g.key !== 'work');
+    expect(listGroups(bare, true)).toBe(bare);
+    const noTodo = G.filter((g) => g.key !== 'todo');
+    expect(listGroups(noTodo, true)).toBe(noTodo);
+  });
+});
 
 describe('colonne réduite', () => {
   test('sans choix à la main : réduite quand une mosaïque est ouverte ailleurs, entière sinon', () => {
