@@ -1,0 +1,53 @@
+---
+name: sessions-desk
+description: Work with the other Claude Code sessions open on this machine, through Sessions Desk — list them, read what one last answered, send one a message, wait for one to finish, or ask one a question and get its reply. Use when the user asks to check on, coordinate with, hand something to or get an answer from another session ("ask the session that works on X", "what did the other session conclude?", "tell session Y to rebase", "wait until Z is done"). Do NOT use to start a new session, and never to answer a permission dialog in another session.
+---
+
+# Sessions Desk: talk to the other sessions
+
+The other sessions are ordinary Claude Code sessions in their own terminal tabs. One command reaches them, through
+the Sessions Desk server running on this machine:
+
+```
+node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
+```
+
+| Command | What it does |
+|---|---|
+| `list` | Open sessions: id, state, title, folder. Add `--json` for a script. |
+| `read <session>` | The last reply of a session, in full. `--screen` shows its terminal screen instead. |
+| `send <session> <message…>` | Types a message into a session and returns at once. |
+| `wait <session> [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working; prints its state. |
+| `ask <session> <message…> [--timeout <s>]` | Sends, waits for the session's turn to end, prints its reply. |
+
+`<session>` is the start of its id (as `list` prints it), its pid, or a piece of its title when only one session
+matches. States: `working`, `blocked` (a dialog is waiting for the person), `idle` (ready for a message).
+
+Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out · `4` the session is blocked.
+
+## Rules
+
+- **Find the session first** with `list`; never guess an id. If several sessions could be meant, ask the user.
+- **Your message arrives marked** with this session's title, so the other session and the user know who wrote it.
+  Write it as a complete request: the other session has none of your context. Say what you need back.
+- **You cannot answer a dialog for the user.** A `blocked` session waits on a permission prompt or a question that
+  only the person can answer: tell the user which session is blocked and stop. Nothing here sends keys.
+- **A message to a working session is queued** by Claude Code and read when its turn allows. Prefer `wait` first
+  when your message depends on what it is doing.
+- **A timeout does not prove nothing was sent.** After exit code `3`, `read` the session before sending again, or
+  `wait` again; do not resend the same message blindly.
+- **One exchange, then report.** Do not start a back-and-forth between sessions on your own, and do not message a
+  session the user did not point at. Summarise for the user what you asked and what came back.
+- A slash command cannot be launched in another session: every message starts with the mark.
+
+## Examples
+
+```
+node "$HOME/.claude/skills/sessions-desk/sd.ts" list
+node "$HOME/.claude/skills/sessions-desk/sd.ts" read 3f2a91c0
+node "$HOME/.claude/skills/sessions-desk/sd.ts" ask 3f2a91c0 "Which endpoint did you rename, and is it merged? Reply in two lines." --timeout 300
+node "$HOME/.claude/skills/sessions-desk/sd.ts" wait 3f2a91c0 --until idle --timeout 900
+```
+
+If the command says Sessions Desk does not answer, the server is not running on this machine (or on another port:
+`--port <n>`, or the `SD_PORT` environment variable). Tell the user; do not try to start it.

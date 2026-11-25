@@ -54,6 +54,16 @@ done" `Stop` hook to `~/.claude/settings.json`), `build-driver.ts` (`npm run bui
 `restart-idle-sessions.ps1`. `server/watchdog/`: install, deploy and auto-update scripts (PowerShell), with their own
 tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
 
+## The sessions' command (`server/src/sd.ts`, `skills/sessions-desk/`)
+
+`sd` is a client of the HTTP API, run by a session to reach another one (list, read, send, wait, ask). It adds no
+route. The file imports nothing from the repository: `npm run install-skill` copies it as is, with `SKILL.md`, to
+`~/.claude/skills/sessions-desk`. What it types starts with a mark and the sender's title (`wrap`); the server knows
+the same mark (`FROM_SESSION_MARK` in `quiet.ts`) and does not mark the receiver's unread reply as seen for it
+(`Actions.send`). `ask` waits on `/api/state`: it first requires the session to have moved since the send (status,
+or `statusSince`), so that a state from before the message cannot end the wait, then returns when it is idle — or
+blocked, which it reports instead of answering. It never calls `/api/keys`.
+
 ## Where a session's status comes from
 
 1. **Open sessions** are the files `~/.claude/sessions/<pid>.json` that Claude Code writes, kept only if a `claude`

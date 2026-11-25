@@ -11,6 +11,13 @@ import { netTrim } from './util.ts';
 export const RELANCE_MARK = '🔔 Relance ';
 const PASTED_RX = /^<pasted_content[^>]*>\s*/;
 
+/** Début de la ligne qu'une session tape dans une autre par la commande `sd` (src/sd.ts, même texte : ce fichier-là
+ *  se copie seul dans la skill et n'importe rien). Suivi du titre et du début d'identifiant de l'expéditrice. */
+export const FROM_SESSION_MARK = '📨 Session ';
+/** Le texte vient-il d'une autre session ? Ce n'est pas la personne : il ne marque pas « vue » une réponse qu'elle n'a
+ *  pas encore lue. Ce n'est pas non plus une relance : le tour qu'il déclenche compte comme une nouveauté. */
+export function isFromSession(text: string): boolean { return netTrim(text).replace(PASTED_RX, '').startsWith(FROM_SESSION_MARK + '«') || netTrim(text).replace(PASTED_RX, '').startsWith(FROM_SESSION_MARK + '('); }
+
 /** Le texte est-il une relance du veilleur ? (Claude Code enveloppe parfois une longue ligne collée.) */
 export function isRelance(text: string): boolean { return netTrim(text).replace(PASTED_RX, '').startsWith(RELANCE_MARK); }
 

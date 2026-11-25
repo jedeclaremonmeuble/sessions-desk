@@ -14,7 +14,8 @@
     "test:tmux": "vitest run test/tmux-",
     "check-config": "node scripts/check-config.ts",
     "init-config": "node scripts/init-config.ts",
-    "install-hook": "node scripts/install-hook.ts"
+    "install-hook": "node scripts/install-hook.ts",
+    "install-skill": "node scripts/install-skill.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.5",
