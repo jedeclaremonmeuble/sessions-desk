@@ -108,6 +108,10 @@ read their screen and conversation, and lets you answer them — from one browse
   non-empty prompt, in which case the comments stay; queued by Claude Code while the session works. With several
   sessions open in the folder, you choose which one receives it; with none, "Copy" puts the file on the clipboard.
   Nothing is posted to the pull request.
+- **A second opinion before merging** — a session with an open pull request gets a "Have the PR reviewed by a fresh
+  session" button. It opens the new-session form prefilled, in the same folder: a blank session, which has not seen
+  the conversation that wrote the code, reads the pull request and reports findings by severity and a verdict. It
+  is told to change, push and post nothing. Nothing is launched before you click "Launch".
 - **Context size** — a gauge per session, orange then red past absolute token thresholds, and a one-click handoff
   to a fresh session (automatic per session if you tick it): see [Context handoff](#context-handoff).
 - **Find** — full-text search across conversations, favourites, hide, tags.

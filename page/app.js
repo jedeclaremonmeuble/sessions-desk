@@ -6621,6 +6621,27 @@ const primary = it => { touchRecent(it.key); if (it.kind === 'pass' || it.kind =
 // ── BOUTONS D'ACTION SELON L'ÉTAT. actionsFor est PURE (testée) : ce que la session ou le run permet MAINTENANT.
 // Règles : une action qui n'a pas de sens dans cet état est ABSENTE ; une action qui en aura plus tard est GRISÉE avec sa
 // raison en infobulle ; il y a UNE seule action principale. ctx : { noTab, canWrite, remote }.
+// Relecture d'une PR par une session NEUVE : elle n'a pas écrit le code, elle le lit sans le récit de celle qui l'a fait.
+// freshReview est PURE (testée par server/test/fresh-review-page.test.ts) : la session → le formulaire « Nouvelle
+// session » prérempli ({ title, prompt, tags, note }), ou null sans PR ouverte. Rien n'est lancé : on relit, on lance.
+function freshReview(it) {
+  if (!it || !it.pr || (it.prInfo && it.prInfo.state !== 'OPEN')) return null;
+  const n = it.pr, what = it.title || it.name || '', branch = it.git && it.git.branch ? it.git.branch : '';
+  const prompt = T(
+    'Relis la pull request #' + n + ' de ce dépôt avec un regard neuf : tu n’as pas participé à son écriture.' + (what ? '\nSujet : ' + what + '.' : '') + (branch ? '\nBranche : ' + branch + '.' : '') + '\n\n'
+    + '1. Lis sa description et son diff complet (`gh pr view ' + n + '`, `gh pr diff ' + n + '`), puis le code autour de ce qui change.\n'
+    + '2. Cherche les bugs, les régressions, les cas que les tests ne couvrent pas et les écarts avec les règles du dépôt (CLAUDE.md).\n'
+    + '3. Vérifie ce que tu peux vérifier (lire, lancer les tests) au lieu de le supposer.\n\n'
+    + 'Ne modifie aucun fichier, ne pousse rien, ne commente pas la pull request. Rends-moi une liste de constats classés par gravité, chacun avec le fichier, la ligne et un scénario concret, puis ton avis : prête à merger, ou non et pourquoi.',
+    'Review pull request #' + n + ' of this repository with fresh eyes: you took no part in writing it.' + (what ? '\nSubject: ' + what + '.' : '') + (branch ? '\nBranch: ' + branch + '.' : '') + '\n\n'
+    + '1. Read its description and its whole diff (`gh pr view ' + n + '`, `gh pr diff ' + n + '`), then the code around what changes.\n'
+    + '2. Look for bugs, regressions, cases the tests do not cover and departures from the repository’s rules (CLAUDE.md).\n'
+    + '3. Check what you can check (read, run the tests) instead of assuming it.\n\n'
+    + 'Change no file, push nothing, do not comment on the pull request. Give me a list of findings sorted by severity, each with the file, the line and a concrete scenario, then your verdict: ready to merge, or not and why.');
+  return { title: T('Relecture de la PR #' + n, 'Review of PR #' + n), prompt, tags: (it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8),
+    note: T('Premier message d’une session neuve, qui relira la PR #' + n + ' sans avoir vu la conversation qui l’a écrite : relis-le, ajuste-le, puis « Lancer ». Elle s’ouvre dans le dossier de la session d’origine et ne doit rien y modifier.',
+      'First message of a fresh session, which will review PR #' + n + ' without having seen the conversation that wrote it: read it, adjust it, then "Launch". It opens in the folder of the original session and must change nothing there.') };
+}
 const WRITE_ACTIONS = new Set(['focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'transfer']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
@@ -6647,6 +6668,8 @@ function actionsFor(it, ctx) {
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
     fav();
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
+    // PR ouverte (ou d'état pas encore lu) : la faire relire par une session qui n'a pas écrit le code.
+    if (it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
     add('close', T('✕ Fermer la session', '✕ Close the session'), T('Quitte la session (/exit) ; la conversation reste reprenable  ( x )', 'Quits the session (/exit); the conversation can still be reopened  ( x )'));
     add('relaunch', T('↻ Fermer et rouvrir', '↻ Close and reopen'), T('Ferme la session (/exit) et la reprend aussitôt dans un nouvel onglet (claude --resume) ; la conversation est conservée', 'Closes the session (/exit) and resumes it right away in a new tab (claude --resume); the conversation is kept'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
@@ -6677,6 +6700,7 @@ const ACTION_RUN = {
   interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), transfer: it => transfer(it),
+  freshReview: it => { const p = freshReview(it); if (p) openNew(null, p, (it.git && it.git.top) || it.cwd); else say(T('cette session n’a pas de PR ouverte', 'this session has no open PR')); },
 };
 // Barre d'actions persistante : posée dans `holder` (hors de l'en-tête reconstruit toutes les 2 s) et refaite SEULEMENT
 // quand la liste change (actions, libellés, principale, grisées) — le survol, l'infobulle et le focus restent.
