@@ -1,7 +1,11 @@
 // Module « environments » : lecture de la sortie de la commande du poste (injectée, rien n'est lancé), réglage, et
 // cadence de la sonde.
-import { describe, expect, test } from 'vitest';
-import { EnvironmentsProbe, parseEnvironments, readEnvironments, type EnvRunner } from '../src/environments.ts';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { EnvironmentsProbe, parseEnvironments, readEnvironments, readUse, readUses, type EnvRunner } from '../src/environments.ts';
+import { useEnvironment } from '../scripts/use-environment.ts';
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const MIN = 60_000;
 const env = (o: Record<string, unknown> = {}) => ({ name: 'br-ma-branche', branch: 'feat/ma-branche', slot: 3, owner: 'alex',
@@ -48,7 +52,7 @@ describe('sonde', () => {
   const mod = { command: ['outil', 'liste'], everyMinutes: 5 };
   test('la commande déclarée est lancée telle quelle ; son relevé est daté', async () => {
     const calls: string[][] = []; const p = new EnvironmentsProbe(mod, async (c) => { calls.push(c); return JSON.stringify([env()]); });
-    expect(p.view()).toEqual({ at: null, error: false, list: [] });
+    expect(p.view()).toEqual({ at: null, error: false, list: [], uses: [] });
     await p.pass(NOW);
     expect(calls).toEqual([['outil', 'liste']]);
     expect(p.view()).toMatchObject({ at: NOW, error: false, list: [{ name: 'br-ma-branche', slot: '3' }] });
@@ -60,7 +64,7 @@ describe('sonde', () => {
     out = 'pas du json'; await p.pass(NOW + 10 * MIN);
     expect(p.view()).toMatchObject({ at: NOW, error: true });
     out = '[]'; await p.pass(NOW + 15 * MIN);
-    expect(p.view()).toEqual({ at: NOW + 15 * MIN, error: false, list: [] });
+    expect(p.view()).toEqual({ at: NOW + 15 * MIN, error: false, list: [], uses: [] });
   });
   test('une passe par période, jamais deux à la fois', async () => {
     let n = 0; let release = (): void => {};
@@ -71,5 +75,41 @@ describe('sonde', () => {
     release(); await new Promise((r) => setTimeout(r, 5));
     p.maybeRun(NOW + 4 * MIN); expect(n).toBe(1);                     // moins d'une période après le début de la passe
     p.maybeRun(NOW + 5 * MIN); expect(n).toBe(2);
+  });
+});
+
+describe('déclaration d\'une session', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sd-env-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const SID = '11111111-2222-3333-4444-555555555555';
+
+  test('un emplacement ou un nom, et une note ; rien sans l\'un des deux', () => {
+    expect(readUse('{"slot":5,"note":"rappel par la touche 1,\\nsur le portail"}', SID, NOW)).toEqual({ session: SID, slot: '5', environment: '', note: 'rappel par la touche 1, sur le portail', at: NOW });
+    expect(readUse('{"environment":"br-ma-branche"}', SID, NOW)).toMatchObject({ slot: '', environment: 'br-ma-branche', note: '' });
+    for (const raw of ['{"note":"sans environnement"}', '[]', 'pas du json', '']) expect(readUse(raw, SID, NOW)).toBeNull();
+  });
+  test('le script écrit le fichier de la session, le dossier le rend, --clear le retire', async () => {
+    expect(await readUses(join(dir, 'absent'))).toEqual([]);
+    expect(useEnvironment(['--slot', '5', '--note', 'rappel par la touche 1', '--dir', dir], { CLAUDE_CODE_SESSION_ID: SID }).code).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, SID + '.json'), 'utf8'))).toEqual({ slot: '5', note: 'rappel par la touche 1' });
+    writeFileSync(join(dir, 'notes.txt'), 'autre chose'); writeFileSync(join(dir, 'court.json'), '{"slot":"1"}');
+    expect(await readUses(dir)).toMatchObject([{ session: SID, slot: '5', note: 'rappel par la touche 1' }]);
+    expect(useEnvironment(['--clear', '--dir', dir], { CLAUDE_CODE_SESSION_ID: SID }).code).toBe(0);
+    expect(await readUses(dir)).toEqual([]);
+  });
+  test('sans session ou sans environnement : refusé, rien n\'est écrit', async () => {
+    expect(useEnvironment(['--slot', '5', '--dir', dir], {}).code).toBe(2);
+    expect(useEnvironment(['--slot', '5', '--dir', dir], { CLAUDE_CODE_SESSION_ID: '..\\ailleurs' }).code).toBe(2);
+    expect(useEnvironment(['--note', 'seule', '--dir', dir], { CLAUDE_CODE_SESSION_ID: SID }).code).toBe(2);
+    expect(await readUses(dir)).toEqual([]);
+  });
+  test('la sonde relit le dossier toutes les dix secondes, et un relevé ne les efface pas', async () => {
+    const p = new EnvironmentsProbe({ command: ['outil'], everyMinutes: 5 }, async () => '[]', dir);
+    useEnvironment(['--environment', 'br-ma-branche', '--dir', dir], { CLAUDE_CODE_SESSION_ID: SID });
+    await p.readUses(); await p.pass(NOW);
+    expect(p.view()).toMatchObject({ at: NOW, list: [], uses: [{ session: SID, environment: 'br-ma-branche' }] });
+    useEnvironment(['--clear', '--dir', dir], { CLAUDE_CODE_SESSION_ID: SID });
+    p.maybeRun(NOW); p.maybeRun(NOW + 5_000); await new Promise((r) => setTimeout(r, 50));
+    expect(p.view().uses).toEqual([]);
   });
 });
