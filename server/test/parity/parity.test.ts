@@ -202,8 +202,13 @@ describe.each(KINDS)('serveur %s', (kind) => {
     resetState(fx);
     const t = Date.now();
     s = await startServer(kind, fx);
-    state = await waitState(s, (st) => st);
+    await waitState(s, (st) => st);
     (globalThis as any)[`startMs_${kind}`] = Date.now() - t;
+    // Le premier état peut partir avant que les transcripts et l'historique soient lus : une lecture qui ne répond
+    // pas en 100 ms est remise au tour suivant (slowfs.ts), ce qui arrive sur un poste chargé même sans disque lent.
+    // Les essais lisent donc un état COMPLET : chaque session a son titre (son transcript est lu), les prompts sont là
+    // (historique lu) et la session d'avant le redémarrage est proposée (son transcript est lu aussi).
+    state = await waitState(s, (st) => st.sessions.length > 0 && st.sessions.every((x: any) => x.title) && st.sessions.some((x: any) => x.prompts?.length) && st.reboot?.sessions?.[0]?.title ? st : null, 60000);
   }, 120000);
   afterAll(async () => { await s?.stop(); });
 
@@ -299,7 +304,10 @@ describe.each(KINDS)('serveur %s', (kind) => {
 
   describe('fermées, dossiers', () => {
     test('fermées : titrées seulement, la plus récente d\'abord, moins de 14 jours', async () => {
-      const c = (await call(s, '/api/closed')).json();
+      // Une session fermée n'est listée qu'une fois son transcript lu (elle n'a pas de titre avant) : même remarque
+      // que pour le premier état, la liste se redemande jusqu'à être complète.
+      let c: any;
+      for (const end = Date.now() + 30000; ;) { c = (await call(s, '/api/closed')).json(); if (c.closed?.length >= 2 || Date.now() > end) break; await sleep(300); }
       expect(c.days).toBe(14);
       expect(c.closed.map((x: any) => x.sessionId)).toEqual([fx.ids.H, fx.ids.I]);
       expect(c.closed[0].prompts.map((p: any) => p.text)).toEqual(['reprise de H']);
