@@ -71,7 +71,7 @@ const DEFAULT_DELAYS = { notifyAfterSeconds: 15, notifyDoneAfterMinutes: 3, clos
 // ───────────── rechargement à chaud ─────────────
 // config.json modifié pendant que le serveur tourne : ce qui est relu à chaque usage s'applique tout de suite (affichage,
 // coût des modèles, seuils du quota, raccourcis, délais, options de claude, dossiers de « Nouvelle session », motif des
-// tickets, vocabulaire des tags). Ce qui est monté au démarrage (tâches de fond, routes, relais) ne change qu'au prochain :
+// tickets, membres de l'équipe, vocabulaire des tags). Ce qui est monté au démarrage (tâches de fond, routes, relais) ne change qu'au prochain :
 // la page le dit, réglage par réglage. Le surveillant Teams et l'étiqueteur relisent le fichier à chaque passe.
 
 /** Réglages montés au démarrage : modifiés, ils attendent un redémarrage. */
@@ -90,7 +90,7 @@ export function applySettings(cfg: Config, s: Settings): void {
   if (s.error) { cfg.configError = s.error; cfg.configErrorKept = true; return; }
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
   cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch;
-  cfg.modules = { ...cfg.modules, tickets: s.modules.tickets };
+  cfg.modules = { ...cfg.modules, tickets: s.modules.tickets, team: s.modules.team };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
   if (!cfg.pinned.notifyAfterSeconds) cfg.notifyAfterSeconds = s.delays.notifyAfterSeconds ?? DEFAULT_DELAYS.notifyAfterSeconds;
   if (!cfg.pinned.notifyDoneAfterMinutes) cfg.notifyDoneAfterMinutes = s.delays.notifyDoneAfterMinutes ?? DEFAULT_DELAYS.notifyDoneAfterMinutes;

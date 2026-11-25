@@ -342,6 +342,51 @@
             }
           }
         },
+        "team": {
+          "description": "Colleagues who run this server on their own machine, on the same tailnet: a subject can be handed over to them, and only they can drop one in this machine's inbox.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "members"
+          ],
+          "properties": {
+            "members": {
+              "type": "array",
+              "maxItems": 30,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "login",
+                  "machine"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Shown in the page.",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "login": {
+                    "type": "string",
+                    "description": "Their Tailscale login: what `tailscale serve` attests when they drop a transfer here.",
+                    "pattern": "^\\s*[^\\s@\"<>]{1,64}@[A-Za-z0-9]([A-Za-z0-9.-]{0,180}[A-Za-z0-9])?\\s*$"
+                  },
+                  "machine": {
+                    "type": "string",
+                    "description": "Name of their machine on the tailnet: where a transfer is sent.",
+                    "pattern": "^\\s*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\s*$"
+                  }
+                }
+              }
+            },
+            "receive": {
+              "type": "boolean",
+              "description": "false: this machine sends transfers but accepts none (default true)."
+            }
+          }
+        },
         "automations": {
           "type": "array",
           "items": {

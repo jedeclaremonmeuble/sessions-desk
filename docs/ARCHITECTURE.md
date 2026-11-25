@@ -36,6 +36,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note (the `handoff` skill, found in the session's command list from `commands.ts`; refused when it is not installed), a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
 | Reading | `transcript.ts`, `indicators.ts`, `mcp.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts`, `explain.ts` | Conversation view, a session's indicators (time worked, subagents, files written and pull requests created, MCP servers), full-text index, image preview, files a message names (open or download, from the session's folder, scratchpads and the page's attachments, plus the absolute paths the session itself wrote or named), attachments, "nothing new" turns, the "waits for the user?" judge, where a session's status comes from ("Why this status?") |
 | Git | `gitpr.ts`, `worktrees.ts`, `review.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests; every worktree of the machine's repositories (found from the folders of `newSession.folders` and of sessions), read in a detached pass started by the main loop after `watch.tick`, classified by `worktreeState` (pure), removed by `/api/worktree-remove` after the server checks everything again (`REMOTE_NEVER`). A session's worktree comes from its transcript (`workCites` in `state.ts`): its current folder, files it writes, a `cd` or a `git -C` that changes the repository; a worktree it only names, reads or removes does not count |
+| Team handover | `team.ts` | Module `team`: hand a subject over to a colleague's machine. Sending (`Transfers`) follows the handoff: the session writes a note with the `handoff` skill, then the package (note, title, tags, repository, branch, commit — never the conversation) is posted server to server, detached from the loop. Receiving (`Inbox`): `POST /api/team/offer` is **the only route open to someone other than the owner** — handled in `#handle` before the owner rule, allowed by `offerAccess` (pure: module on, server-to-server call, Tailscale login of a declared member, a server allowed to write). It stores a file and runs nothing; accepting opens a fresh session on the note in an offered folder (`REMOTE_NEVER`). Carried by the state (`team`) |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
 | Machine vitals | `vitals.ts` | Free commit memory, disk, RAM, CPU and the heaviest processes, shown under the quota (`ui.vitals` thresholds); light reading every 15 s, system reading (Windows) by a detached PowerShell every 60 s, never awaited by the state loop |
@@ -205,7 +206,9 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
     POSTs from the owner's own remote origin.
   - `REMOTE_NEVER` — never through the relay, even for the owner (stop, hook, config edit…).
   - `HEADLESS_REFUSED` — actions that make no sense on a `claude -p` run with no terminal.
-  - `LAUNCHER_ROUTES`, `TEAMS_ROUTES`, `AUTOMATION_ROUTES`, `DEPLOYMENT_ROUTES` — 404 when the module is off.
+  - `LAUNCHER_ROUTES`, `TEAMS_ROUTES`, `AUTOMATION_ROUTES`, `DEPLOYMENT_ROUTES`, `TEAM_ROUTES` — 404 when the module is off.
+  - `TEAM_OFFER` (`/api/team/offer`) — in none of the sets: a colleague's server calls it, not a page. Its own access
+    rule is `offerAccess` (`team.ts`); with the module off it falls under the owner rule like any unknown route.
   - `PEER_GET` / `PEER_POST` in `peers.ts` — the closed list relayed to other machines.
 - Every action checks the `Origin`; `Sec-Fetch-Site: cross-site|same-site` is refused. `server/test/security.test.ts`
   covers the access matrix: extend it with the route.
@@ -245,7 +248,8 @@ a safe first look.
 
 - `~/.claude/state/` — server state: `sessions-dashboard-seen.json`, `-favs.json`, `-hidden.json`, `-notifs.jsonl`,
   `-status*.jsonl`, `-stale.jsonl`, `-deployments.json`, `-launcher-given.jsonl` (orders and card answers given from
-  the page), `sessions-new-drafts.json`, `sessions-ask-verdicts.json`, and
+  the page), `sessions-new-drafts.json`, `sessions-ask-verdicts.json`, `sessions-dashboard-team-out.json` with `team-out/`
+  (transfers sent and their notes), `team-inbox/` (transfers received), and
   `session-tags/` (written by the tagger). Suffixed `-<port>` off 8765.
 - `~/.claude/sessions-desk/config.json` — the machine's settings (read, watched, edited from the page with backups).
 - `%TEMP%\sessions-desk-node-<port>.perf.log`, `%TEMP%\sessions-desk-node-watchdog.log` — performance and deploy logs.

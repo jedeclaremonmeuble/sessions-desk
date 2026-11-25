@@ -40,6 +40,15 @@
         "me/my-app"
       ]
     },
+    "team": {
+      "members": [
+        {
+          "name": "Alex",
+          "login": "alex@example.com",
+          "machine": "alex-pc"
+        }
+      ]
+    },
     "automations": [
       {
         "id": "cleanup",
