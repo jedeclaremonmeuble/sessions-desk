@@ -1,7 +1,8 @@
 # sessions-desk — working rules
 
-This repository is public. Everything written here — files, pull-request titles and descriptions, commit
-messages, comments — is readable by anyone.
+This repository is private on GitHub: only people invited to it can read or clone it. It is written to be
+published, so the rules below still hold: write everything here — files, pull-request titles and descriptions,
+commit messages, comments — as if anyone could read it.
 
 - **No internal references.** No name of a colleague or customer, no real ticket number, no company or internal
   tool name, no path from someone's machine, no internal document. The `garde` CI job checks files and the
