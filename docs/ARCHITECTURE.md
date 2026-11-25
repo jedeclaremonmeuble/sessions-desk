@@ -343,7 +343,9 @@ A mosaic also says it is open (`mosaic`, every tick, and when it stops). While o
 page folds its list column into a narrow rail (`applyRail`, `body.rail`): unfold, new session, search and one counter
 per state. The `«` / `»` button overrides this by hand until the situation changes (a mosaic opens or closes), then
 the automatic rule takes over again. From the rail, the search, a counter or `/` bring the whole column back over the
-detail (`body.peek`) until a session or a screen is opened. Never on a narrow screen. `railWanted` and `railCounts`
+detail (`body.peek`) until a session or a screen is opened. In that column, "To handle" then sits under "Idle"
+(`listGroups`, pure) and is folded, its counter kept; a click on its title unfolds it until the mosaic closes, without
+touching the folded groups stored in the browser. Never on a narrow screen. `railWanted` and `railCounts`
 are pure (`rail-page.test.ts`).
 
 The state carries only the end of a session's last reply (900 characters). "Whole message" on a tile reads
