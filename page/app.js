@@ -60,7 +60,7 @@ function applyStaticText() {
   set('chatsbtn', 'title', "Conversations Teams : tous tes chats actifs, ceux où c'est à toi de répondre, ceux à voir  ( m )", 'Teams conversations: all your active chats, the ones waiting for your reply, the ones to look at  ( m )');
   set('wtbtn', 'title', 'Worktrees du poste : ce qui est en cours, ce qui est livré et peut être supprimé  ( w )', 'Worktrees on this machine: what is in progress, what is delivered and can be removed  ( w )');
   set('deploybtn', 'title', 'Déploiements : ce que la production porte, ce qui attend d’y partir, ce qui vient d’y arriver  ( y )', 'Deployments: what production runs, what awaits deployment, what just arrived  ( y )');
-  set('launchbtn', 'title', 'Lanceur (diagnostic auto) : runs en cours, tickets qui attendent, runs récents  ( l )', 'Launcher (automatic diagnosis): running runs, waiting tickets, recent runs  ( l )');
+  set('launchbtn', 'title', 'Demandes du lanceur : ce qui t’attend, ce qu’il travaille, ce que tu as répondu ; puis son état et ses runs  ( l )', 'Launcher requests: what waits for you, what it works on, what you answered; then its status and runs  ( l )');
   set('mosbtn', 'title', 'Mosaïque : tout ce qui t’attend, en tuiles — à poser sur un autre écran  ( g )', 'Mosaic: everything waiting for you, as tiles — put it on another screen  ( g )');
   set('boardbtn', 'title', 'Tableau par projet : à cadrer → en cours → en recette → à merger → livré  ( t )', 'Board by project: to scope → in progress → in review → to merge → shipped  ( t )');
   set('bcbtn', 'title', 'Écrire le même message à plusieurs sessions', 'Send the same message to several sessions');
@@ -1564,14 +1564,21 @@ const RUN_SEEN_KEY = 'cc.runSeen';
 const runSeenRead = () => { try { const o = JSON.parse(localStorage.getItem(RUN_SEEN_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
 // Écarter la tuile ; seules restent notées les demandes encore « à toi » (le reste ne sert plus).
 function mosaicDismiss(it) {
-  const seen = runSeenRead(), live = new Set(allItems().filter(x => x.kind === 'run' && x.todo).map(x => x.key)), keep = {};
+  const seen = runSeenRead(), live = new Set(allItems().concat(runGroup().aside).filter(x => x.kind === 'run' && x.todo).map(x => x.key)), keep = {};
   for (const k of Object.keys(seen)) if (live.has(k)) keep[k] = seen[k];
   keep[it.key] = runSeenSig(it);
   try { localStorage.setItem(RUN_SEEN_KEY, JSON.stringify(keep)); } catch {}
-  if (mosaicMode && data) renderMosaic();
+  runSeenChanged();
 }
+// Remettre une demande écartée parmi celles qui t'attendent.
+function runUndismiss(it) {
+  const seen = runSeenRead(); delete seen[it.key];
+  try { localStorage.setItem(RUN_SEEN_KEY, JSON.stringify(seen)); } catch {}
+  runSeenChanged();
+}
+function runSeenChanged() { if (!data) return; if (mosaicMode) renderMosaic(); else { renderList(); if (launchMode) renderLauncher(); } }
 // Écartée dans une autre fenêtre (la mosaïque sur l'autre écran) : la retirer ici aussi.
-addEventListener('storage', e => { if (e.key === RUN_SEEN_KEY && mosaicMode && data) renderMosaic(); });
+addEventListener('storage', e => { if (e.key === RUN_SEEN_KEY) runSeenChanged(); });
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
 function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
@@ -2313,14 +2320,17 @@ function renderChats() {
 // runs récents par phase avec leurs fichiers (texte brut / captures) et la conversation à rouvrir. Rafraîchi toutes les 10 s. ──
 let launchMode = false, launchData = null, launchHours = 48, launchTimer = null, launchView = null, launchViewText = null, launchFilter = '';
 const STAGE_FR = { 'pr-awaiting-approval':T('PR en attente de validation', 'PR awaiting approval'), 'pr-review':T('le lanceur travaille la PR', 'launcher working on the PR'), 'delivering':T('livraison en cours', 'delivery in progress'), 'deploying':T('en déploiement', 'deploying'), 'dev-failed':T('dev en échec', 'dev failed'), 'diagnosis-held':T('diagnostic posé', 'diagnosis posted'),
-  'in-production':T('en production', 'in production'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped'), 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR fermée', 'PR closed') };
+  'in-production':T('en production', 'in production'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped'), 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR fermée', 'PR closed'),
+  'diagnosing':T('diagnostic en cours', 'diagnosis in progress'), 'diagnosis-failed':T('diagnostic en échec', 'diagnosis failed'), 'dev-queued':T('dev en file', 'dev queued'), 'dev-running':T('dev en cours', 'dev in progress'),
+  'deploy-failed':T('déploiement en échec', 'deployment failed'), 'deploy-unknown':T('pas vue en production', 'not seen in production'), 'rollback-requested':T('retour arrière demandé', 'rollback requested'), 'reverting':T('retour arrière en cours', 'rollback in progress') };
 const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge' };
 function openLauncher() { if (launcherOff()) return; deployMode = false; wtMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
   clearInterval(launchTimer); launchTimer = setInterval(loadLauncher, 10000); renderList(); renderDetail(true); loadLauncher(); }
 function closeLauncher() { launchMode = false; deployMode = false; setPane(false); clearInterval(launchTimer); renderDetail(true); }
 async function loadLauncher() {
   if (!launchMode) { clearInterval(launchTimer); return; }
-  try { launchData = await (await fetch('/api/launcher?hours=' + launchHours, { cache:'no-store' })).json(); if (launchMode) renderLauncher(); } catch { say(T('lanceur illisible', 'could not read the launcher')); }
+  // Les demandes (en tête de l'écran) viennent des mêmes données que la liste : relues avec lui.
+  try { const [l] = await Promise.all([fetch('/api/launcher?hours=' + launchHours, { cache:'no-store' }).then(r => r.json()), loadRuns()]); launchData = l; if (launchMode) renderLauncher(); } catch { say(T('lanceur illisible', 'could not read the launcher')); }
 }
 async function viewLaunchFile(dir, name) {
   const key = dir + '/' + name; if (launchView === key) { launchView = null; launchViewText = null; return renderLauncher(); }
@@ -2340,10 +2350,13 @@ let versOpen = false;   // détail des versions de production déplié
 function renderLauncher() {
   const main = $('main'); const L = launchData; detailKey = '__launch__';
   const keepScroll = main.scrollTop; main.replaceChildren();
-  main.append(el('div', 'dtitle', T('Lanceur — diagnostic automatique', 'Launcher — automatic diagnosis')));
+  main.append(el('div', 'dtitle', T('Demandes du lanceur', 'Launcher requests')));
   if (!L) { main.append(el('div', 'meta', T('chargement…', 'loading…'))); return; }
   if (!L.present) { main.append(el('div', 'empty', T('Lanceur absent de ce poste.', 'No launcher on this machine.'))); return; }
-  main.append(el('div', 'meta', T('Modes : triage ' + L.triage + ' · dev ' + L.devMode + ' · recette ' + L.recetteMode + ' · reprise ' + L.reworkMode + ' · coût des runs affichés : ' + L.cost.toLocaleString(LOCALE) + ' $', 'Modes: triage ' + L.triage + ' · dev ' + L.devMode + ' · testing ' + L.recetteMode + ' · rework ' + L.reworkMode + ' · cost of the runs shown: $' + L.cost.toLocaleString('en-GB'))));
+  // D'abord les DEMANDES, rangées par qui a la main ; l'état du lanceur lui-même (santé, erreurs, runs) vient après.
+  inboxSection(main);
+  main.append(el('h2', 'ibx-h', T('🤖 État du lanceur', '🤖 Launcher status')));
+  main.append(el('div', 'meta', T('Modes :triage ' + L.triage + ' · dev ' + L.devMode + ' · recette ' + L.recetteMode + ' · reprise ' + L.reworkMode + ' · coût des runs affichés : ' + L.cost.toLocaleString(LOCALE) + ' $', 'Modes: triage ' + L.triage + ' · dev ' + L.devMode + ' · testing ' + L.recetteMode + ' · rework ' + L.reworkMode + ' · cost of the runs shown: $' + L.cost.toLocaleString('en-GB'))));
   // Santé
   const hb = L.heartbeat ? L.now - L.heartbeat : null;
   const tiles = el('div', 'tiles');
@@ -2443,6 +2456,154 @@ function renderLauncher() {
   main.scrollTop = keepScroll;
 }
 
+// ── DEMANDES du lanceur rangées par « qui a la main », en tête de l'écran 🤖 : ce qui t'attend (par geste attendu, la
+// plus ancienne attente d'abord), ce que le lanceur travaille, ce que tu as répondu, et le reste. Les mêmes éléments
+// que la liste (runGroup : un par demande, avec son « à toi ») — l'écran et la liste ne peuvent pas se contredire.
+// inboxOf est PURE (testée : server/test/page-inbox.test.ts) : éléments de la liste → { mine, moving, rest }. Qui a la
+// main vient de la vue du serveur (run.view.ball) ; la page y ajoute ce qu'elle seule sait : le « à toi » des cartes
+// (it.todo) et le sujet repris dans une session (it.carried).
+const TODO_ORDER = ['question', 'refused', 'pr', 'go', 'close', 'manual', 'other'];
+function inboxOf(items, now) {
+  const mine = [], moving = [], rest = [];
+  for (const it of items || []) {
+    if (!it || it.kind !== 'run' || !it.run) continue;
+    const r = it.run, v = r.view || {}, w = it.wait || null;
+    const row = { it, hd: String(r.hd), since: (w && w.since) || it.since || r.at || now, why: String((w && w.detail) || r.detail || '') };
+    if (it.todo) mine.push({ ...row, kind: TODO_ORDER.includes(it.todo.kind) ? it.todo.kind : 'other', pill: it.todo.text });
+    else if (r.running) moving.push({ ...row, kind: 'running', since: r.at || now });
+    else if (it.carried) moving.push({ ...row, kind: 'session', pill: it.carried.text });
+    else if (v.ball === 'launcher') moving.push({ ...row, kind: w && w.dropped ? 'ordered' : 'launcher' });
+    else rest.push({ ...row, kind: v.ball === 'done' ? 'done' : v.ball === 'other' ? 'other' : 'none' });
+  }
+  mine.sort((a, b) => TODO_ORDER.indexOf(a.kind) - TODO_ORDER.indexOf(b.kind) || a.since - b.since);
+  moving.sort((a, b) => b.since - a.since); rest.sort((a, b) => b.since - a.since);
+  return { mine, moving, rest };
+}
+// Ce que tu as RÉPONDU : les ordres et les réponses aux cartes passés par cette page (journal du serveur, `given` de
+// /api/launcher), plus ce qui se lit dans les runs quand l'ordre est venu d'ailleurs (carte du ticket, GitHub) : un
+// run `go`, `merge` ou `abandon` est la trace d'un feu vert, d'une livraison ou d'un abandon. Un run qui suit de près
+// un ordre du journal est le même geste : il n'est pas répété. givenRows est PURE (testée : server/test/page-inbox.test.ts) :
+// la plus récente d'abord, 7 jours au plus.
+const GIVEN_RUN = { go: ['go', 'answer', 'decide'], merge: ['merge'], abandon: ['abandon', 'close'] };
+function givenRows(given, runs, now) {
+  const out = [];
+  for (const e of given || []) if (e && e.hd && e.at && e.order) out.push({ at: e.at, hd: String(e.hd), order: String(e.order), value: e.value || '', text: e.text || '', adopt: !!e.adopt, answers: Array.isArray(e.answers) ? e.answers : null, said: e.said || '', src: 'page' });
+  const page = out.slice();
+  for (const r of runs || []) {
+    const same = r && GIVEN_RUN[r.phase]; if (!same) continue;
+    const hd = String(r.hd);
+    if (page.some(x => x.hd === hd && same.includes(x.order) && r.at >= x.at - 60000 && r.at - x.at < 30 * 60000)) continue;
+    out.push({ at: r.at, hd, order: r.phase, value: '', text: '', adopt: false, answers: null, said: String(r.detail || ''), src: 'run' });
+  }
+  return out.filter(x => now - x.at < 7 * 86400000).sort((a, b) => b.at - a.at);
+}
+const GIVEN_FR = { go:T('▶ Feu vert donné', '▶ Go-ahead given'), merge:T('🚀 Livraison demandée', '🚀 Delivery requested'), review:T('🔎 Relecture demandée', '🔎 Review requested'), rework:T('🔁 Reprise demandée', '🔁 Rework requested'),
+  'recette-skip':T('⏭ Recette sautée', '⏭ Testing skipped'), abandon:T('🗑️ Sujet abandonné', '🗑️ Subject dropped'), close:T('✔ Demande close sans correctif', '✔ Request closed without a fix'),
+  verdict:T('⚖️ Verdict du diagnostic', '⚖️ Diagnosis verdict'), decide:T('✅ Décision donnée', '✅ Decision given'), answer:T('💬 Carte répondue', '💬 Card answered') };
+// Une réponse en deux morceaux : le geste, puis ce qui a été dit avec lui (choix, valeur, texte libre). PURE (testée, idem).
+function givenLine(x) {
+  const more = x.order === 'answer'
+    ? (x.answers || []).map(a => (a.q || '?') + ' → ' + [(a.picked || []).join(', '), a.other ? '« ' + a.other + ' »' : ''].filter(Boolean).join(' — ')).join(' ; ')
+    : [x.value, x.adopt ? T('commits ajoutés relus', 'added commits reviewed') : '', x.text ? '« ' + x.text + ' »' : ''].filter(Boolean).join(' · ');
+  return { head: GIVEN_FR[x.order] || x.order, more };
+}
+// Où en est la demande MAINTENANT, en quelques mots (à droite d'une réponse donnée : « → maintenant : … »).
+function requestNow(it) {
+  if (!it || !it.run) return '';
+  const r = it.run, v = viewOf(it);
+  if (abandonedOf(r.hd)) return T('demande close', 'request closed');
+  if (r.running) return '⏳ ' + (RUN_FR[r.phase] || r.phase) + T(' en cours', ' running');
+  if (it.todo || it.carried) return (it.todo || it.carried).text;
+  if (it.wait && it.wait.dropped) return T('⏳ ordre déposé, le lanceur le prend à sa prochaine passe', '⏳ order filed, the launcher takes it on its next pass');
+  return STAGE_FR[v.stage] || v.stage || it.outcome || '';
+}
+// Ouvrir le détail d'une demande SUR un geste : le formulaire de l'ordre est déjà déplié (confirmation de livraison,
+// consigne du feu vert, mot de clôture) — rien ne part sans le bouton du formulaire.
+function openRunWith(it, order) {
+  orderUi = { key: it.key, open: order, text: order === 'close' ? CLOSE_WORD : '', busy: false, result: null, diff: null };
+  if (launchMode) closeLauncher();
+  runPick.delete(it.key); select(it.key, true);
+  setTimeout(() => { const o = $('orders'); if (o && o.scrollIntoView) o.scrollIntoView({ block:'center' }); }, 80);
+}
+const TODO_GROUP_FR = { question:T('❓ Questions pour toi', '❓ Questions for you'), refused:T('⚠ Livraisons refusées', '⚠ Refused deliveries'), pr:T('🚀 PR à valider', '🚀 PRs to approve'), go:T('▶ Feux verts attendus', '▶ Go-aheads awaited'),
+  close:T('✔ Rien à corriger — à clore', '✔ Nothing to fix — to close'), manual:T('🔧 Gestes manuels à faire', '🔧 Manual actions needed'), other:T('👉 Suite à décider', '👉 Next step to decide') };
+const QUICK_FR = { merge:T('🚀 Livrer…', '🚀 Ship…'), go:T('▶ Feu vert…', '▶ Go-ahead…'), close:T('✔ Clore…', '✔ Close…') };
+function inboxRow(x, now, aside) {
+  const it = x.it, r = it.run, mine = !!it.todo;
+  const c = el('div', 'irow ' + (aside ? 'idle' : x.kind === 'refused' ? 'waiting' : mine ? 'ask' : it.look || 'idle'));
+  const txt = el('div', 'it'), h = el('div', 'ih');
+  if (x.pill) h.append(el('span', 'todo ' + x.kind, x.pill));
+  h.append(el('span', 'ix', 'HD-' + r.hd + (r.title ? ' — ' + r.title : '')),
+    el('span', 'iw', mine ? T('attend depuis ' + ago(now - x.since), 'waiting for ' + ago(now - x.since)) : r.running ? T('depuis ' + ago(now - x.since), 'for ' + ago(now - x.since)) : T('il y a ' + ago(now - x.since), ago(now - x.since) + ' ago')));
+  txt.append(h);
+  // Ce que le lanceur dit de l'attente, puis le chemin parcouru ; un run en cours : ce qu'il fait maintenant.
+  const why = it.wait && it.wait.detail ? String(it.wait.detail) : '';
+  const sub = el('div', 'id', r.running ? runSub(it) : [why, it.runCount > 1 ? phaseChain(it.phases) : RUN_FR[r.phase] || r.phase, plural(it.runCount || 1, 'run', 'runs') + (it.costTotal != null ? ' · ' + money(it.costTotal) : '')].filter(Boolean).join(' · '));
+  const a = prLink(it); if (a) { a.onclick = e => e.stopPropagation(); sub.append(' · ', a); }
+  txt.append(sub); c.append(txt);
+  const acts = el('div', 'ia');
+  // Le geste attendu, à un clic : il ouvre le détail sur son formulaire (jamais un ordre parti depuis la liste).
+  const quick = !mine || aside || (it.cards && it.cards.length) ? null : { pr:'merge', go:'go', close:'close' }[x.kind];
+  if (quick && canWrite && viewOf(it).orders.includes(quick)) { const b = el('button', 'primary', QUICK_FR[quick]); b.onclick = e => { e.stopPropagation(); openRunWith(it, quick); }; acts.append(b); }
+  if (mine) {
+    const b = el('button', 'quick', aside ? T('Remettre', 'Put back') : T('Écarter', 'Set aside'));
+    b.title = aside ? T('Remettre cette demande parmi celles qui t’attendent', 'Put this request back among those waiting for you')
+      : T('La retirer de ce qui t’attend (liste, mosaïque) sans toucher à la demande : ni ordre au lanceur, ni message au demandeur. Elle revient dès que quelque chose change.', 'Remove it from what waits for you (list, mosaic) without touching the request: no order to the launcher, no message to the requester. It comes back as soon as something changes.');
+    b.onclick = e => { e.stopPropagation(); aside ? runUndismiss(it) : mosaicDismiss(it); }; acts.append(b);
+  }
+  if (acts.firstChild) c.append(acts);
+  c.title = T('Ouvrir la demande', 'Open the request'); c.onclick = () => openRun(r.hd);
+  return c;
+}
+function inboxSection(main) {
+  if (!data || !runData) return;
+  const now = Date.now(), items = allItems().filter(it => it.kind === 'run'), box = inboxOf(items, now), aside = inboxOf(runGroup().aside, now).mine;
+  const given = givenRows(runData.given, runData.runs, now), byHd = new Map(items.map(it => [String(it.run.hd), it]));
+  const tiles = el('div', 'tiles');
+  const tile = (look, n, text, id) => { const t = el('button', 'tile ' + look + (n ? '' : ' zero')); t.type = 'button'; t.append(el('b', null, n), el('span', null, text)); t.onclick = () => { const s = document.getElementById(id); if (s) { if (s.tagName === 'DETAILS') s.open = true; s.scrollIntoView({ block:'start' }); } }; tiles.append(t); };
+  tile('ask', box.mine.length, T('à toi', 'for you'), 'ibx-mine'); tile('busy', box.moving.length, T('chez le lanceur', 'with the launcher'), 'ibx-moving');
+  tile('done', given.length, T('réponses données (7 j)', 'answers given (7 d)'), 'ibx-given'); tile('idle', box.rest.length + aside.length, T('écartées ou sans suite', 'set aside or no follow-up'), 'ibx-rest');
+  main.append(tiles);
+  const hm = el('h2', 'ibx-h', T('👉 À toi — ', '👉 For you — ') + box.mine.length); hm.id = 'ibx-mine'; main.append(hm);
+  if (!box.mine.length) main.append(el('div', 'empty', T('Rien ne t’attend chez le lanceur.', 'Nothing is waiting for you at the launcher.')));
+  for (const k of TODO_ORDER) {
+    const rows = box.mine.filter(x => x.kind === k); if (!rows.length) continue;
+    main.append(el('div', 'isub', TODO_GROUP_FR[k] + ' — ' + rows.length));
+    for (const x of rows) main.append(inboxRow(x, now));
+  }
+  const hv = el('h2', 'ibx-h', T('🤖 Chez le lanceur — ', '🤖 With the launcher — ') + box.moving.length); hv.id = 'ibx-moving'; main.append(hv);
+  if (!box.moving.length) main.append(el('div', 'empty', T('Aucune demande en cours de traitement.', 'No request being worked on.')));
+  for (const x of box.moving) main.append(inboxRow(x, now));
+  const hg = el('h2', 'ibx-h', T('✅ Tes réponses — 7 derniers jours — ', '✅ Your answers — last 7 days — ') + given.length); hg.id = 'ibx-given'; main.append(hg);
+  if (!given.length) main.append(el('div', 'empty', T('Aucun ordre ni réponse donnés.', 'No order or answer given.')));
+  const grow = x => {
+    const it = byHd.get(x.hd), l = givenLine(x), run = (runData.runs || []).find(r => String(r.hd) === x.hd), title = (it && it.run.title) || (run && run.title) || '';
+    // Demande sortie de la liste (livrée hier, close) : son étape se lit encore sur son dernier run.
+    const d = el('div', 'notif done'), state = requestNow(it) || (run && run.view && (STAGE_FR[run.view.stage] || run.view.stage)) || '';
+    d.append(el('span', 'dot'), el('span', 'when', new Date(x.at).toLocaleString(LOCALE, { weekday:'short', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })),
+      el('span', 'nt', l.head + ' · HD-' + x.hd + (title ? ' — ' + title : '')));
+    if (l.more) d.append(el('span', 'nx', l.more));
+    if (state) d.append(el('span', 'nx', T('→ maintenant : ', '→ now: ') + state));
+    if (x.src === 'run') d.title = T('Vu dans les runs du lanceur (ordre donné ailleurs que depuis cette page)', 'Seen in the launcher runs (order given elsewhere than from this page)');
+    if (it) d.onclick = () => openRun(x.hd); else d.style.cursor = 'default';
+    return d;
+  };
+  if (given.length) {
+    const g = el('div', 'notifs'); for (const x of given.slice(0, 6)) g.append(grow(x)); main.append(g);
+    if (given.length > 6) {
+      const more = el('details', 'ibx-more'); more.open = inboxOpen.given; more.ontoggle = () => { inboxOpen.given = more.open; };
+      more.append(el('summary', null, T(plural(given.length - 6, 'réponse plus ancienne', 'réponses plus anciennes'), plural(given.length - 6, 'earlier answer', 'earlier answers'))));
+      const g2 = el('div', 'notifs'); for (const x of given.slice(6)) g2.append(grow(x)); more.append(g2); main.append(more);
+    }
+  }
+  const dr = el('details', 'ibx-more'); dr.id = 'ibx-rest'; dr.open = inboxOpen.rest; dr.ontoggle = () => { inboxOpen.rest = dr.open; };
+  dr.append(el('summary', null, T('Écartées — ' + aside.length + ' · sans rien d’attendu (livrées, closes, sans suite) — ' + box.rest.length, 'Set aside — ' + aside.length + ' · nothing awaited (shipped, closed, no follow-up) — ' + box.rest.length)));
+  for (const x of aside) dr.append(inboxRow(x, now, true));
+  for (const x of box.rest) dr.append(inboxRow(x, now));
+  main.append(dr);
+}
+const inboxOpen = { given: false, rest: false };   // sections dépliées : gardées d'un rafraîchissement à l'autre
+
 // ── Runs du lanceur DANS LA LISTE (groupe 🤖) : une ligne par DEMANDE (runsByHd, plus bas) regroupant ses runs du jour (depuis minuit) et tout run en cours, avec le
 // détail d'une session manuelle (conversation, fichiers, coût, PR). Lecture seule. Source : /api/launcher?hours=24, relu
 // toutes les 30 s page visible (le serveur garde 15 s en cache) — aucune route nouvelle.
@@ -2522,7 +2683,7 @@ const launcherOff = () => !!(data && data.modules && !data.modules.launcher);
 async function loadRuns() {
   if (launcherOff()) { runData = null; return; }
   if (document.visibilityState === 'hidden' && runData) return;
-  try { const r = await (await fetch('/api/launcher?hours=24', { cache:'no-store' })).json(); runData = r && r.present ? r : null; runsRead = true; if (data) { renderList(); renderDetail(); } } catch {}
+  try { const r = await (await fetch('/api/launcher?hours=24&requests=1', { cache:'no-store' })).json(); runData = r && r.present ? r : null; runsRead = true; if (data) { renderList(); renderDetail(); } } catch {}
   runsRead = true;
   if (pendingRun && data && runData) { const hd = pendingRun; pendingRun = null; openRun(hd); }
 }
@@ -2530,7 +2691,8 @@ async function loadRuns() {
 // à défaut (run d'avant minuit), la vue 🤖.
 let pendingRun = new URLSearchParams(location.search).get('run');
 function openRun(hd) {
-  const it = allItems().filter(i => i.kind === 'run' && String(i.run.hd) === String(hd)).sort((a, b) => b.at - a.at)[0];
+  const it = allItems().filter(i => i.kind === 'run' && String(i.run.hd) === String(hd)).sort((a, b) => b.at - a.at)[0]
+    || runGroup().aside.find(i => String(i.run.hd) === String(hd));   // écartée : la sélectionner la ramène dans la liste
   if (!it) { openLauncher(); return; }
   if (launchMode) closeLauncher();
   runPick.delete(it.key);
@@ -2538,20 +2700,23 @@ function openRun(hd) {
 }
 const runGroup = () => {
   const runs = runData ? runData.runs : [], waiting = runData ? runData.waiting : [], open = data ? data.sessions : [], cards = cardsOn() ? runData.cards || [] : [];
-  const g = launcherGroup(runs, waiting, open, midnight());
-  // Une carte qui attend garde sa demande dans la liste, même si son dernier run date d'avant minuit.
-  const old = cardRuns(runs, cards, midnight()), g2 = old.length ? launcherGroup(old, waiting, open, 0) : { items: [] };
+  // Les demandes VIVANTES, chacune avec tous ses runs connus : ce qui t'attend ne quitte pas la liste à minuit.
+  const g = launcherGroup(shownRuns(runs, cards, midnight()), waiting, open, 0);
   // « À toi » : la ligne prend la couleur « attend ta décision » (un échec garde la sienne) ; rien sur un sujet abandonné.
-  const marked = withCards(runsByHd(g.items.concat(g2.items)), cards).map(it => {
+  const marked = withCards(runsByHd(g.items), cards).map(it => {
     const todo = abandonedOf(it.run.hd) ? null : !it.run.running && abandonRefusedOf(it) ? { kind:'refused', text:T('⚠ Abandon refusé', '⚠ Drop refused') }
       : runTodo(it, goHeldFor(goHeld, it.run.hd, headDirOf(it)));
     // Reprise en session : ce n'est plus « à toi » ICI (ni couleur, ni compte, ni tableau) — la pastille le dit (`carried`).
     if (todo && todo.kind === 'resumed') return { ...it, carried: todo };
     return todo ? { ...it, todo, look: it.look === 'waiting' ? it.look : 'ask' } : it;
   });
-  const k = keepSelectedRun(marked, heldRun, selected);
+  // Demande ÉCARTÉE (« Écarter » : mosaïque, écran des demandes) et inchangée depuis : elle ne tient dans la liste que
+  // par son « à toi » — sans run du jour, ni run en cours, ni carte, elle la quitte. L'écran 🤖 la garde, repliée (`aside`).
+  const seen = runSeenRead(), today = midnight();
+  const aside = marked.filter(it => it.todo && it.key !== selected && seen[it.key] === runSeenSig(it) && !it.run.running && !(it.cards && it.cards.length) && !(it.runs || [it]).some(x => x.run.at >= today));
+  const k = keepSelectedRun(aside.length ? marked.filter(it => !aside.includes(it)) : marked, heldRun, selected);
   heldRun = k.held;
-  return { items: k.items, absorbed: g.absorbed };
+  return { items: k.items, absorbed: g.absorbed, aside };
 };
 // La demande OUVERTE dans le détail ne quitte pas la liste sous l'utilisateur. Une demande dont le dernier run date
 // d'avant minuit n'y tient que par sa carte : la carte répondue (ou le feu vert donné), elle en sortait, la sélection
@@ -3486,7 +3651,7 @@ function fillDevRecap(it) {
 // (étiqueteur de sessions, automates divers) sont comptés à part — sinon l'étiqueteur passait pour un run en cours.
 function autoTitle(base, rows) {
   const runs = rows.filter(it => it.kind === 'run'), nAuto = rows.length - runs.length;
-  const parts = runs.length ? [runs.filter(it => it.run.running).length + T(' en cours', ' running'), runs.length + T(' HD aujourd’hui', ' HD today')] : [];
+  const parts = runs.length ? [runs.filter(it => it.run.running).length + T(' en cours', ' running'), plural(runs.length, T('demande', 'request'), T('demandes', 'requests'))] : [];
   const mine = runs.filter(it => it.todo).length;
   if (mine) parts.unshift('👉 ' + mine + T(' à toi', ' for you'));
   if (nAuto) parts.push(nAuto + (nAuto > 1 ? T(' automates', ' automations') : T(' automate', ' automation')));
@@ -3629,12 +3794,15 @@ function renderDecision(box, it, d) {
 // ticket, c'est un clic de l'opérateur sur la carte. cardRuns, withCards, cardForm et cardAnswers sont PURES
 // (testées par server/test/page-cards.test.ts).
 const CARD_FR = { arbitrage:T('⚖️ Question pour toi', '⚖️ Question for you'), question:T('❓ Question pour toi', '❓ Question for you'), validation:T('✅ Validation — lancer le développement ?', '✅ Validation — start the development?'), cadrage:T('📐 Ouvrir un cadrage ?', '📐 Open a scoping?'), doc:T('📝 Mémoire de domaine', '📝 Domain memory') };
-// Le DERNIER run d'une demande dont une carte attend, quand il est antérieur à `since` (minuit) : la liste ne garde
-// que les runs du jour, et la carte se traite depuis le détail d'un run.
-function cardRuns(runs, cards, since) {
-  const hds = new Set((cards || []).map(c => String(c.hd))), latest = new Map();
-  for (const r of runs || []) { const k = String(r.hd); if (hds.has(k) && (!latest.has(k) || latest.get(k).at < r.at)) latest.set(k, r); }
-  return [...latest.values()].filter(r => !r.running && !(r.at >= since));
+// Les runs que la liste montre : ceux des demandes VIVANTES — un run en cours, un run depuis `since` (minuit), une carte
+// qui attend, ou un « à toi » du lanceur sur son dernier run — et alors TOUS les runs connus de la demande : sa
+// chronologie ne commence pas à minuit. Avant, seuls les runs du jour restaient : une PR à valider depuis la veille
+// quittait la liste (et ne s'ouvrait plus) alors qu'elle attendait toujours. PURE (testée : server/test/page-cards.test.ts).
+function shownRuns(runs, cards, since) {
+  const carded = new Set((cards || []).map(c => String(c.hd))), latest = new Map(), keep = new Set();
+  for (const r of runs || []) { const k = String(r.hd); if (!latest.has(k) || latest.get(k).at < r.at) latest.set(k, r); if (r.running || r.at >= since) keep.add(k); }
+  for (const [k, r] of latest) if (carded.has(k) || (r.view && r.view.todo)) keep.add(k);
+  return (runs || []).filter(r => keep.has(String(r.hd)));
 }
 // Éléments de la liste (un par demande) → les mêmes, avec leurs cartes ; une demande qui a une carte et ne travaille
 // pas « attend ta décision » (couleur ask, groupe « À traiter »).
@@ -4354,7 +4522,7 @@ function renderList() {
     const gTitle = g.key === 'auto' ? autoTitle(g.title, rows) : g.auto ? g.title + (autoGroupTitle(g.auto) ? ' — ' + autoGroupTitle(g.auto) : '') : g.title;
     head.append(el('span', 'car', isCollapsed ? '▸' : '▾'), el('span', null, gTitle + (g.key === 'closed' && closedData.days ? T(' · ' + closedData.days + ' j', ' · ' + closedData.days + ' d') : '')), el('span', 'n', rows.length));
     if (g.auto) head.title = T('Passes du jour qui ont agi ou échoué, et la passe en cours. Les passes sans effet sont comptées ici sans ligne. Replié : seulement en cours et en échec.', "Today's passes that acted or failed, and the running pass. Passes with no effect are counted here without a row. Collapsed: only running and failed.") + (g.auto.last ? T('\nDernière passe : ', '\nLast pass: ') + g.auto.last.summary : '');
-    if (g.key === 'auto') head.title = T('Runs du lanceur depuis minuit et tout run en cours, plus les autres claude -p. « 👉 à toi » : les demandes qui attendent ton feu vert, ta validation ou ta réponse. Replié : seulement en cours, en échec et à toi. L’historique long est dans la vue 🤖 ( l ).', 'Launcher runs since midnight and any running run, plus the other claude -p. "👉 for you": the requests waiting for your go-ahead, your approval or your answer. Collapsed: only running, failed and for you. The long history is in the 🤖 view ( l ).');
+    if (g.key === 'auto') head.title = T('Demandes du lanceur : celles qui t’attendent (jusqu’à 7 jours), celles qui ont tourné depuis minuit et tout run en cours, plus les autres claude -p. « 👉 à toi » : les demandes qui attendent ton feu vert, ta validation ou ta réponse. Replié : seulement en cours, en échec et à toi. L’historique long est dans la vue 🤖 ( l ).', 'Launcher requests: those waiting for you (up to 7 days), those that ran since midnight and any running run, plus the other claude -p. "👉 for you": the requests waiting for your go-ahead, your approval or your answer. Collapsed: only running, failed and for you. The long history is in the 🤖 view ( l ).');
     if (g.key === 'todo' && rows.some(it => it.state === 'done' || it.state === 'ask')) {
       const all = el('a', null, T('tout marquer vu', 'mark all seen')); all.href = '#'; all.style.textTransform = 'none'; all.style.letterSpacing = '0'; all.style.fontWeight = '400';
       all.onclick = async e => { e.preventDefault(); e.stopPropagation(); try { await post('/api/ack?all=1'); say(T('sessions terminées marquées comme vues', 'finished sessions marked as seen')); tick(); } catch {} };
@@ -4434,6 +4602,7 @@ function renderList() {
   }
   if (!flat.length && expandAll) list.append(el('div', 'grp', favOnly && !tokens.length ? T('Aucun favori — touche f sur une session', 'No favourites — press f on a session') : T('Aucun résultat', 'No results')));
   morphChildren($('list'), list);
+  { const n = launcherOff() ? 0 : allItems().filter(it => it.kind === 'run' && it.todo).length, b = $('launchn'); if (b) b.textContent = badgeText(n); }
   const unread = data.notifs.filter(nf => nf.at > Number(localStorage.getItem('cc.notifSeen') || 0)).length; $('belln').textContent = badgeText(unread);
   const todo = allItems().filter(it => TODO.includes(it.state)).length;
   document.title = (todo ? '(' + todo + ') ' : '') + appTitle(T('Sessions Claude Code', 'Claude Code sessions'), location.hostname);

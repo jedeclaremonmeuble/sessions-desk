@@ -159,11 +159,22 @@ published yet; `settled`), and everything else follows. Each run of `/api/launch
 | `todo` | What the request expects from the user (the "your turn" pill), question cards aside |
 | `look` | The colour of the row |
 | `band` | The delivery band: its colour and which case it states |
+| `ball` | Who has the ball: `user` (the view carries a `todo`), `launcher` (run running or unsettled, order filed, or a stage where the launcher names itself as awaited), `other`, `done` (in production, or closed), `none` |
 
 The view is the **request's**: an older run picked in the run strip gets the same orders and the same band as the
 latest one. Only `look` differs: "waits for the user" colours the latest run only.
 
 **Unknown stage**: shown as written, no order, no "drop the subject", a neutral band; the server logs it once.
+
+**Whole requests.** `/api/launcher?requests=1` (what the page's list reads, `hours=24`) returns every run of each
+request it keeps, older than the window included, and keeps the requests that wait for the user (`waitingOn: actor`,
+stage entered less than `WAIT_KEEP_MS` ago, 7 days) even when their last run left the window. Without the parameter
+(the runs list of the 🤖 screen) the answer holds the runs of the window only. Each form has its own 15 s cache entry.
+
+**What the user gave.** Every order the launcher accepted and every card answered from the page is appended to
+`sessions-dashboard-launcher-given.jsonl` (`Launcher.noteGiven`, bounded by `givenEntry`); the view returns the last
+7 days as `given`. Orders given elsewhere (the ticket's card, the code host) are not in it: the page reads them from
+the `go`, `merge` and `abandon` runs (`givenRows`).
 
 **What stays in the page**: every label, in both languages (`STAGE_FR`, `ORDER_FR`, the words of the band); the
 question cards and the go-ahead filters that depend on them or on what was just clicked (`goHeldFor`); the open form;
@@ -224,7 +235,8 @@ a safe first look.
 ## Files written outside the repository
 
 - `~/.claude/state/` — server state: `sessions-dashboard-seen.json`, `-favs.json`, `-hidden.json`, `-notifs.jsonl`,
-  `-status*.jsonl`, `-stale.jsonl`, `-deployments.json`, `sessions-new-drafts.json`, `sessions-ask-verdicts.json`, and
+  `-status*.jsonl`, `-stale.jsonl`, `-deployments.json`, `-launcher-given.jsonl` (orders and card answers given from
+  the page), `sessions-new-drafts.json`, `sessions-ask-verdicts.json`, and
   `session-tags/` (written by the tagger). Suffixed `-<port>` off 8765.
 - `~/.claude/sessions-desk/config.json` — the machine's settings (read, watched, edited from the page with backups).
 - `%TEMP%\sessions-desk-node-<port>.perf.log`, `%TEMP%\sessions-desk-node-watchdog.log` — performance and deploy logs.
@@ -323,6 +335,15 @@ or named) is a link, the others stay plain names. In the column the list is draw
 Its prompt list follows the view: the last prompts of `history.jsonl` beside the screen; beside the conversation, an
 outline of the loaded conversation (`promptOutline`), each entry scrolling the history to its message (`data-ci`,
 the rank of the message in `conv.items`).
+
+The 🤖 screen opens on the **requests** (`inboxSection`), sorted by who has the ball (`inboxOf`, pure): what waits for
+the user, grouped by the expected action, oldest wait first, each row with its action one click away (it opens the
+detail on the order's form, `openRunWith`; nothing is sent from the row); what the launcher works on; what the user
+answered (`givenRows`) with where the request stands now; then the rest, folded. It is built from the items of the
+list (`runGroup`), so the screen and the list cannot disagree. The list keeps a request that waits for the user past
+midnight (`shownRuns`), with all its runs. "Set aside" (`mosaicDismiss`, the same browser-side store as the mosaic)
+takes a request out of the list and the mosaic until something changes; the 🤖 screen keeps it, folded, with "Put
+back" (`runGroup().aside`). The launcher's own status (health, errors, runs) comes below.
 
 The detail of a launcher request shows, under the run strip and whatever run is displayed, what was developed
 (`fillDevRecap`): the pull-request description the last finished development run wrote (`pr.md`, else the copy a

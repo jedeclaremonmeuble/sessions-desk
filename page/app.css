@@ -367,6 +367,17 @@ body.mosaic #mtitle { font-weight:600; }
 /* À distance avec écriture : « Afficher l'onglet » ouvrirait l'onglet sur le PC, pas sur le téléphone. */
 .remote:not(.ro) .sidehead h1::after { content:' · à distance'; color:var(--shell); font-size:calc(12px * var(--subk, 1)); font-weight:600; }
 /* Lanceur (🤖). */
+/* Demandes du lanceur (en tête de l'écran 🤖) : une carte par demande, colorée par qui a la main. */
+.tools #launchn.badge { background:var(--ask); }
+h2.ibx-h { margin-top:22px; scroll-margin-top:12px; } .isub { margin:12px 0 4px; font-weight:600; font-size:calc(13px * var(--subk, 1)); }
+.irow { display:flex; gap:6px 14px; align-items:center; flex-wrap:wrap; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:6px; padding:7px 12px; margin:0 0 6px; cursor:pointer; }
+.irow .it { flex:1 1 320px; min-width:0; } .irow .ia { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.irow:hover { border-color:var(--mute); border-left-color:var(--c); }
+.irow .ih { display:flex; gap:8px; align-items:baseline; } .irow .ih .todo { flex:none; white-space:nowrap; } .irow .ix { flex:1 1 auto; min-width:0; font-weight:600; overflow-wrap:anywhere; }
+@media (max-width: 820px) { .irow .ih { flex-wrap:wrap; } .irow .ix { flex-basis:100%; } }
+.irow .iw { flex:none; color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.irow .id { color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin-top:3px; overflow-wrap:anywhere; } .irow .id.why { color:var(--ink); font-size:13px; }
+details.ibx-more { margin:8px 0; } details.ibx-more > summary { cursor:pointer; color:var(--mute); margin-bottom:6px; width:max-content; max-width:100%; }
 .tag.dep-live { color:var(--done); } .tag.dep-rolling { color:var(--busy); } .tag.dep-pending { color:var(--ask); }
 .lfilter { width:100%; max-width:520px; margin:0 0 8px; padding:6px 10px; font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; }
 .lruns { display:flex; flex-direction:column; gap:6px; }

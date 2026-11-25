@@ -10,6 +10,34 @@ const view = (o: Partial<ViewInput>) => requestView({ stage: null, wait: null, p
 const orders = (phase: string, stage: string | null, wait: ViewWait | null = null) => view({ phase, stage, wait }).orders;
 const todo = (o: Partial<ViewInput>) => view(o).todo?.kind ?? null;
 
+describe('qui a la main', () => {
+  const ball = (o: Partial<ViewInput>) => view(o).ball;
+  test('l’utilisateur dès que la vue porte un « à toi »', () => {
+    expect(ball({ phase: 'relecture', stage: 'pr-awaiting-approval', wait: { stage: 'pr-awaiting-approval', waitingOn: 'actor', prNumber: 42 } })).toBe('user');
+    expect(ball({ stage: 'diagnosis-held', waitingOn: 'actor' })).toBe('user');
+    expect(ball({ phase: 'dev', stage: 'dev-abandoned', waitingOn: 'actor' })).toBe('user');
+  });
+  test('le lanceur : run en cours ou pas soldé, ordre déposé, étape où il se dit attendu', () => {
+    expect(ball({ stage: 'diagnosis-held', waitingOn: 'actor', running: true })).toBe('launcher');
+    expect(ball({ stage: 'diagnosis-held', waitingOn: 'actor', outcome: 'running' })).toBe('launcher');
+    expect(ball({ phase: 'relecture', stage: 'pr-awaiting-approval', wait: { stage: 'delivering', waitingOn: 'runner', prNumber: 42, dropped: 'merge' } })).toBe('launcher');
+    expect(ball({ phase: 'dev', stage: 'dev-running', wait: { stage: 'dev-running', waitingOn: 'runner' } })).toBe('launcher');
+    expect(ball({ phase: 'merge', stage: 'deploying', wait: { stage: 'deploying', waitingOn: 'runner', prNumber: 42 } })).toBe('launcher');
+  });
+  test('plus personne : en production, ou demande que le lanceur dit close', () => {
+    expect(ball({ phase: 'production', stage: 'in-production', waitingOn: 'recap' })).toBe('done');
+    expect(ball({ phase: 'production', stage: 'in-production' })).toBe('done');
+    expect(ball({ stage: 'diagnosis-held', waitingOn: 'recap' })).toBe('done');
+  });
+  test('quelqu’un d’autre quand le lanceur nomme un tiers ; rien d’attendu sinon', () => {
+    expect(ball({ stage: 'diagnosing', wait: { stage: 'diagnosing', waitingOn: 'requester' } })).toBe('other');
+    expect(ball({ stage: 'diagnosis-skipped', waitingOn: 'actor' })).toBe('none');
+    expect(ball({ stage: null })).toBe('none');
+    // Feu vert déjà donné (run go) : plus de « à toi », et le lanceur ne se dit pas encore attendu.
+    expect(ball({ phase: 'go', stage: 'diagnosis-held', waitingOn: 'actor', outcome: null })).toBe('none');
+  });
+});
+
 describe('gestes proposés selon l’étape et la phase du run', () => {
   test('livraison demandée, en cours, faite ou défaite (PR mergée) : plus aucun geste de livraison ni feu vert, quel que soit le run affiché', () => {
     for (const stage of ['delivering', 'deploying', 'in-production', 'deploy-failed', 'deploy-unknown', 'rollback-requested', 'reverting']) {

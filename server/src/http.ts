@@ -732,7 +732,7 @@ export class Server {
         case '/api/reboot-dismiss': this.d.clearReboot(); body = '{"ok":true}'; break;
         case '/api/relay/restart': body = JSON.stringify(await this.restartRelay()); break;
         case '/api/test-launcher-alerts': if (this.cfg.noBackground) body = JSON.stringify({ alerts: await this.launcher.alerts({}) }); else { status = 404; body = '{}'; } break;
-        case '/api/launcher': { let h = parseIntZero(q.get('hours')); if (h <= 0) h = 48; body = JSON.stringify(await this.launcher.view(Math.min(24 * 30, h))); break; }
+        case '/api/launcher': { let h = parseIntZero(q.get('hours')); if (h <= 0) h = 48; body = JSON.stringify(await this.launcher.view(Math.min(24 * 30, h), q.get('requests') === '1')); break; }
         case '/api/launcher/hd': body = JSON.stringify(await lookupHd(q.get('hd') ?? '', process.env, this.cfg.modules.launcher)); break;
         case '/api/launcher/delivery-diff': body = JSON.stringify(await lookupDeliveryDiff(q.get('hd') ?? '', process.env, this.cfg.modules.launcher)); break;
         case '/api/launcher/cards': body = JSON.stringify(await lookupCards(q.get('hd') ?? '', process.env, this.cfg.modules.launcher)); break;
@@ -870,7 +870,7 @@ export class Server {
           const done = await runLauncherOrder(j, process.env, this.cfg.modules.launcher);
           body = JSON.stringify(done);
           // Ordre accepté : retenu même si le lanceur reprend son fichier avant la vue suivante (Launcher.noteOrder).
-          if (done.ok === true) this.launcher.noteOrder(psString(pget(j, 'hd')), psString(pget(j, 'order')));
+          if (done.ok === true) { this.launcher.noteOrder(psString(pget(j, 'hd')), psString(pget(j, 'order'))); this.launcher.noteGiven(j, done); }
           this.launcher.invalidate();
           break;
         }
@@ -878,6 +878,7 @@ export class Server {
           const j = await payload();
           if (!isObjBody(j)) { status = 400; body = '{}'; break; }
           const r = await answerCard(j, process.env, this.cfg.modules.launcher);
+          if (r.ok === true) this.launcher.noteGiven(j, r);
           if (r.ok === true || r.gone) { this.launcher.cards.drop(String((j as Record<string, unknown>).hd), String((j as Record<string, unknown>).card)); forgetHd(String((j as Record<string, unknown>).hd)); this.launcher.invalidate(); }
           body = JSON.stringify(r);
           break;

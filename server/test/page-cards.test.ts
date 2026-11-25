@@ -1,4 +1,4 @@
-// Panneau des cartes de questions dans la page : fonctions PURES d'app.js (cardRuns, withCards, cardForm, cardAnswers),
+// Panneau des cartes de questions dans la page : fonctions PURES d'app.js (shownRuns, withCards, cardForm, cardAnswers),
 // extraites du fichier servi — la page n'est pas un module.
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -12,15 +12,15 @@ function grab(name: string): string {
   return m[0];
 }
 const cardFr = js.match(/\nconst CARD_FR = \{.*\};\n/)![0];
-type Fns = { cardRuns: (r: unknown[], c: unknown[], s: number) => { hd: string; at: number }[]; withCards: (i: unknown[], c: unknown[]) => Record<string, unknown>[];
+type Fns = { shownRuns: (r: unknown[] | null, c: unknown[] | null, s: number) => { hd: string; at: number }[]; withCards: (i: unknown[], c: unknown[]) => Record<string, unknown>[];
   cardForm: (c: unknown) => { title: string; neighbours: number; questions: { id: string; open: boolean; multi: boolean; required: boolean; options: { id: string; recommended: boolean }[] }[] };
   cardAnswers: (c: unknown, p: unknown, o: unknown) => { answers?: unknown[]; missing?: string[]; error?: string };
   cardAnsweredText: (hd: string, missing: string[], j: unknown) => string;
   cardDecision: (c: unknown) => { id: string; title: string; at: number; by: string; lines: { header: string; picked: string[]; other: string }[] };
   afterDecision: (at: number, runs: unknown[], hold: unknown, now: number) => { kind: string; run?: { dir: string }; hold?: string } | null };
 const decidedFr = js.match(/\nconst DECIDED_FR = \{.*\};\n/)![0];
-const fns = new Function(cardFr + decidedFr + ['cardRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision'].map(grab).join('\n')
-  + '\nreturn { cardRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision };')() as Fns;
+const fns = new Function(cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision'].map(grab).join('\n')
+  + '\nreturn { shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision };')() as Fns;
 
 describe('après « Envoyer les réponses »', () => {
   test('cardAnsweredText : ce que l’orchestrateur a fait de la réponse, sinon la phrase d’avant', () => {
@@ -38,11 +38,16 @@ const arbitrage = { id: 7, hd: '42', kind: 'arbitrage', flavor: 'arbitrage', nei
 const validation = { id: 9, hd: '43', kind: 'validation', flavor: 'validation', questions: [choice, decision] };
 
 describe('liste : une demande dont une carte attend', () => {
-  test('cardRuns : le dernier run d’avant minuit d’une demande à carte, jamais un run du jour ni en cours', () => {
-    const runs = [{ hd: '42', at: 10 }, { hd: '42', at: 20 }, { hd: '43', at: 150 }, { hd: '43', at: 30 }, { hd: '44', at: 5 }, { hd: '45', at: 5, running: true }];
-    const cards = [{ hd: '42' }, { hd: 43 }, { hd: '45' }];
-    expect(fns.cardRuns(runs, cards, 100)).toEqual([{ hd: '42', at: 20 }]);
-    expect(fns.cardRuns(runs, [], 100)).toEqual([]);
+  test('shownRuns : tous les runs des demandes vivantes — run du jour, run en cours, carte qui attend, ou « à toi » du lanceur', () => {
+    const todo = { view: { todo: { kind: 'pr' } } };
+    const runs = [{ hd: '42', at: 10 }, { hd: '42', at: 20 }, { hd: '43', at: 150 }, { hd: '43', at: 30 }, { hd: '44', at: 5 }, { hd: '45', at: 5, running: true },
+      { hd: '46', at: 8, ...todo }, { hd: '46', at: 3 }, { hd: '47', at: 4, ...todo }, { hd: '47', at: 9, view: { todo: null } }];
+    const hds = (cards: unknown[]): string[] => fns.shownRuns(runs, cards, 100).map((r) => r.hd + '@' + r.at);
+    // 42 : carte, dernier run d'avant minuit. 43 : run du jour ⇒ son run d'avant aussi. 45 : en cours. 46 : « à toi » sur son
+    // dernier run. 44 : rien. 47 : le « à toi » d'un run plus ancien ne compte plus.
+    expect(hds([{ hd: '42' }, { hd: 43 }])).toEqual(['42@10', '42@20', '43@150', '43@30', '45@5', '46@8', '46@3']);
+    expect(hds([])).toEqual(['43@150', '43@30', '45@5', '46@8', '46@3']);
+    expect(fns.shownRuns(null, null, 100)).toEqual([]);
   });
   test('withCards : cartes posées sur la ligne, couleur « attend ta décision » sauf run en cours', () => {
     const items = [{ key: 'hd:42', look: 'done', run: { hd: '42', running: false } }, { key: 'hd:43', look: 'busy', run: { hd: 43, running: true } }, { key: 'hd:44', look: 'idle', run: { hd: '44' } }];
