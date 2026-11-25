@@ -36,6 +36,10 @@ read their screen and conversation, and lets you answer them — from one browse
   screen is read again at the click, and nothing is sent if the dialog is no longer the one shown. Showing a tile marks
   nothing as read: "Seen" on the tile or opening the session does.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
+- **Why this status?** — a foldable block in the sheet of an open session says where its state comes from: what
+  Claude Code's session file says, whether the turn-end hook or the last screen read corrected a stale "working"
+  (with the screen line that settled it), why it is unread or not, and what the page rules and the small model say
+  about "waiting for your decision". Nothing is read again to answer: it shows what the server knew at that moment.
 - **Indicators** — in the header of a session: the time it worked (sum of its finished turns, their number, the
   longest one) and the subagents it started, each with its type, duration, tool uses, context size and model, and
   whether it is still running. What Claude Code only shows in its terminal.
@@ -326,7 +330,7 @@ screen or a conversation, reply, answer a dialog, mark as seen. Sessions of anot
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
   browser. Closing, restarting or starting a session, and attaching a file, are not relayed — do them on that
   machine's own page.
-- A machine that is off or asleep shows as one "unreachable" line; the rest of the list is unaffected.
+- A machine that is off or asleep simply has no session in the list; they come back as soon as it answers.
 - Keep the machines on close versions: a peer running an older server may not know a relayed route.
 
 ### Optional modules

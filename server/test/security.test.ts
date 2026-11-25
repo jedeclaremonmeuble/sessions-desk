@@ -41,6 +41,14 @@ describe('routes des worktrees (worktrees.ts)', () => {
   });
 });
 
+describe('explication du statut (explain.ts)', () => {
+  test('lecture seule : lisible à distance comme l’écran, jamais une action', () => {
+    expect(REMOTE_OK.has('/api/explain')).toBe(true);
+    expect(ACTIONS.has('/api/explain')).toBe(false);
+    expect(REMOTE_NEVER.has('/api/explain')).toBe(false);
+  });
+});
+
 describe('corps de requête', () => {
   const req = (chunks: Buffer[]): IncomingMessage => Readable.from(chunks) as unknown as IncomingMessage;
   test('lu en entier jusqu\'à la limite', async () => {

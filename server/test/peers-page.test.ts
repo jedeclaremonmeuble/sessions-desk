@@ -8,12 +8,12 @@ import { describe, expect, test } from 'vitest';
 const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
 const grab = (re: RegExp, name: string): string => { const m = js.match(re); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
 const src = grab(/\nconst isLive = .*\n/, 'isLive') + grab(/\nconst sx = .*\n/, 'sx') + grab(/\nconst cmdKey = .*\n/, 'cmdKey')
-  + grab(/\nfunction peerItems\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerItems') + grab(/\nconst peersDown = .*\n/, 'peersDown') + grab(/\nfunction peerPage\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerPage')
+  + grab(/\nfunction peerItems\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerItems') + grab(/\nfunction badgeText\([^)]*\) \{[\s\S]*?\n\}\n/, 'badgeText') + grab(/\nfunction peerPage\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerPage')
   + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + grab(/\nfunction actionsFor\([^)]*\) \{[\s\S]*?\n\}\n/, 'actionsFor');
 type Item = Record<string, unknown>;
-const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, peersDown, peerPage, actionsFor };')() as {
+const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, actionsFor };')() as {
   isLive: (it: unknown) => boolean; sx: (it: unknown, path: string) => string; cmdKey: (it: unknown) => string | number;
-  peerItems: (peers: unknown, localIds: Set<string>) => Item[]; peersDown: (peers: unknown) => Item[]; peerPage: (self: unknown, it: unknown) => string | null;
+  peerItems: (peers: unknown, localIds: Set<string>) => Item[]; badgeText: (n: number) => string; peerPage: (self: unknown, it: unknown) => string | null;
   actionsFor: (it: object, ctx?: object) => { id: string; primary: boolean }[];
 };
 
@@ -35,9 +35,11 @@ describe('éléments de la liste', () => {
     expect(page.peerItems([{ name: 'maison', ok: false, sessions: [{ pid: 1, sessionId: A }] }], new Set())).toEqual([]);
     for (const p of [undefined, null, [], [null], [{ name: 'x', ok: true }]]) expect(page.peerItems(p, new Set())).toEqual([]);
   });
-  test('postes injoignables : ceux-là seuls', () => {
-    expect(page.peersDown(peers).map((p) => p.name)).toEqual(['maison']);
-    expect(page.peersDown(undefined)).toEqual([]);
+});
+
+describe('pastilles de la barre d’outils', () => {
+  test('rien à zéro, le nombre ensuite, « 99+ » au-delà', () => {
+    expect([0, 1, 60, 99, 100, 1234].map((n) => page.badgeText(n))).toEqual(['', '1', '60', '99', '99+', '99+']);
   });
 });
 
