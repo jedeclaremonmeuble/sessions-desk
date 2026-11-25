@@ -5,14 +5,22 @@ on:
   push:
     branches: [main]
 
+# Where the jobs run. By default on GitHub's runners. A repository whose Actions minutes are counted (a private one)
+# can send them to its own runners instead, with two repository variables that hold a runner label:
+# RUNNER_WINDOWS for the Windows job, RUNNER_LINUX for the Linux ones. The macOS job always runs on GitHub's.
+# Do not set them on a repository that takes pull requests from people you do not know: a pull request runs its
+# code on those machines.
 jobs:
   tests:
     # Windows only: the driver uses the Win32 console API and Windows Terminal.
-    runs-on: windows-latest
+    runs-on: ${{ vars.RUNNER_WINDOWS || 'windows-latest' }}
     timeout-minutes: 25
     defaults:
       run:
         working-directory: server
+        # cmd, not PowerShell: on a runner of your own, PowerShell loads the profile of the account it runs under,
+        # and a profile written for a terminal can keep the step from ending.
+        shell: cmd
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,7 +39,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RUNNER_LINUX || 'ubuntu-latest') || matrix.os }}
     timeout-minutes: 10
     defaults:
       run:
@@ -53,7 +61,7 @@ jobs:
 
   garde:
     # No internal reference in what is published: files, pull-request title, secrets.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +86,7 @@ jobs:
     # git fetch (no GitHub API, no rate limit), so they can check every few minutes and never deploy a red main.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [tests, garde]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: write
