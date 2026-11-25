@@ -476,11 +476,13 @@ function renderVitals() {
 }
 // ── Ligne de signaux, sous les signes vitaux : ce qui se surveille HORS des sessions, une case chacun — ce que
 // surveille un automate (`health` de /api/automations : la santé de la production, par exemple), l'état de déploiement
-// (module « deployments »), les exécutions GitHub Actions des dépôts suivis (data.workflows, serveur : workflows.ts).
-// Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt.
-// signalsView est PURE (testée : server/test/signals-page.test.ts) : (automates, déploiement, exécutions, maintenant)
-// → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
-function signalsView(autos, dep, flows, now) {
+// (module « deployments »), les exécutions GitHub Actions des dépôts suivis (data.workflows, serveur : workflows.ts),
+// la connexion des outils en ligne de commande du poste (data.connections, serveur : connections.ts).
+// Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt ; sur un outil, il copie la commande
+// de connexion déclarée.
+// signalsView est PURE (testée : server/test/signals-page.test.ts) : (automates, déploiement, exécutions, maintenant,
+// connexions) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
+function signalsView(autos, dep, flows, now, conns) {
   const cells = [], SIGNAL_STALE = 5 * 60000;
   const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
   const read = at => T('relevé il y a ', 'read ') + since(now - at) + T('', ' ago');
@@ -514,6 +516,19 @@ function signalsView(autos, dep, flows, now) {
       level: never ? (r.error ? 'ask' : 'idle') : red.length ? 'waiting' : r.main.some(w => w.state === 'ok') ? 'busy' : 'idle',
       go: { url: (red[0] && red[0].url) || r.url || null } });
   }
+  // Un outil en ligne de commande : vert connecté, rouge à reconnecter, orange quand sa commande ne se lance pas.
+  for (const c of (conns && conns.list) || []) {
+    const never = c.state == null, lost = c.state === 'down', gone = c.state === 'missing';
+    const tip = [c.label + T(' : ', ': ') + (never ? T('pas encore vérifié', 'not checked yet') : lost ? T('à reconnecter', 'sign-in needed') : gone ? T('commande introuvable', 'command not found') : T('connecté', 'signed in'))
+      + (c.detail ? ' — ' + c.detail : '') + (c.at != null ? ' — ' + T('vérifié il y a ', 'checked ') + since(now - c.at) + T('', ' ago') : '')];
+    if (lost && c.since != null) tip.push(T('Déconnecté depuis ', 'Signed out for ') + since(now - c.since));
+    if (gone) tip.push(T('La commande `check` de cet outil n’a pas pu être lancée. Sous Windows, un outil qui est un script (.cmd, .ps1) se déclare avec son interpréteur : "cmd", "/c", …', 'The `check` command of this tool could not be started. On Windows, a tool that is a script (.cmd, .ps1) is declared with its interpreter: "cmd", "/c", …'));
+    if (c.error) tip.push(T('Dernière vérification sans réponse : l’état affiché est celui d’avant.', 'The last check did not answer: the state shown is the previous one.'));
+    if (c.login) tip.push(T('Clic : copier « ' + c.login + ' »', 'Click: copy "' + c.login + '"'));
+    cells.push({ key: 'conn:' + c.id, icon: c.icon || '🔑', label: c.label, stale: !!c.error, tip: tip.join('\n'),
+      big: never ? '…' : lost ? T('à reconnecter', 'sign in') : gone ? T('introuvable', 'not found') : '✓',
+      level: never ? 'idle' : lost ? 'waiting' : gone ? 'ask' : 'busy', go: { copy: c.login || '' } });
+  }
   return cells.length ? { cells } : null;
 }
 function signalsNow() {
@@ -524,18 +539,19 @@ function signalsNow() {
     dep = { label: D.label, at: D.at, error: D.error, big: p.big, late: p.level === 'ask', lines: p.lines, pending: D.listed ? D.pending.length : 0,
       settled: D.components.length > 0 && D.components.every(c => c.rolledOut && c.pending === 0) };
   }
-  return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now());
+  return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), data && data.connections);
 }
 function renderSignals() {
   const box = $('signals'); if (!box) return;
   const v = signalsNow();
-  const sig = v ? v.cells.map(c => [c.key, c.icon, c.label, c.big, c.level, c.stale, c.tip, c.go.url || ''].join('\u0001')).join('\u0002') : '';
+  const sig = v ? v.cells.map(c => [c.key, c.icon, c.label, c.big, c.level, c.stale, c.tip, c.go.url || '', c.go.copy || ''].join('\u0001')).join('\u0002') : '';
   if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.replaceChildren();
   if (!v) return;
   for (const c of v.cells) {
     const b = el('button', 'scell ' + c.level + (c.stale ? ' stale' : '')); b.type = 'button'; b.title = c.tip;
     b.append(c.icon + ' ' + c.label + ' ', el('b', null, c.big));
-    b.onclick = () => { if (c.go.pass) openPass(c.go.pass); else if (c.go.view === 'deploys') openDeploys(); else if (c.go.url) window.open(c.go.url, '_blank', 'noopener'); };
+    b.onclick = () => { if (c.go.pass) openPass(c.go.pass); else if (c.go.view === 'deploys') openDeploys(); else if (c.go.url) window.open(c.go.url, '_blank', 'noopener');
+      else if (c.go.copy) navigator.clipboard.writeText(c.go.copy).then(() => say(T('commande copiée : ', 'command copied: ') + c.go.copy), () => say(T('copie refusée par le navigateur', 'copy refused by the browser'))); };
     box.append(b);
   }
 }
@@ -7637,10 +7653,10 @@ function renderOverview() {
   else {
     const box = el('div', 'notifs');
     for (const nf of data.notifs.slice().reverse().slice(0, 30)) {
-      const d = el('div', 'notif ' + (nf.kind === 'waiting' || nf.kind === 'automation' || nf.kind === 'event' ? 'waiting' : nf.kind === 'launcher' ? 'ask' : 'done'));
+      const d = el('div', 'notif ' + (nf.kind === 'waiting' || nf.kind === 'automation' || nf.kind === 'event' || nf.kind === 'connection' ? 'waiting' : nf.kind === 'launcher' ? 'ask' : 'done'));
       d.append(el('span', 'dot'), el('span', 'when', new Date(nf.at).toLocaleString(LOCALE)), el('span', 'nt', (nf.kind === 'launcher' ? '🤖 ' : '') + nf.title), el('span', 'nx', nf.text));
-      d.title = nf.pass ? T('Ouvrir cette passe', 'Open this pass') : nf.hd ? T('Ouvrir le dernier run de HD-', 'Open the last run of HD-') + nf.hd : nf.kind === 'launcher' ? T('Ouvrir la vue Lanceur', 'Open the Launcher view') : T('Sélectionner la session', 'Select the session');
-      d.onclick = () => { if (nf.pass) openPass(nf.pass); else if (nf.hd) openRun(nf.hd); else if (nf.kind === 'launcher') openLauncher(); else if (byKey(nf.sessionId)) select(nf.sessionId, true); else say(T('cette session n\'est plus listée', 'this session is no longer listed')); };
+      d.title = nf.pass ? T('Ouvrir cette passe', 'Open this pass') : nf.hd ? T('Ouvrir le dernier run de HD-', 'Open the last run of HD-') + nf.hd : nf.kind === 'launcher' ? T('Ouvrir la vue Lanceur', 'Open the Launcher view') : nf.kind === 'connection' ? '' : T('Sélectionner la session', 'Select the session');
+      d.onclick = () => { if (nf.pass) openPass(nf.pass); else if (nf.hd) openRun(nf.hd); else if (nf.kind === 'launcher') openLauncher(); else if (nf.kind === 'connection') return; else if (byKey(nf.sessionId)) select(nf.sessionId, true); else say(T('cette session n\'est plus listée', 'this session is no longer listed')); };
       box.append(d);
     }
     body.append(box);

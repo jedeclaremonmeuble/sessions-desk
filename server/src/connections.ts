@@ -1,0 +1,146 @@
+// MODULE « connections » — les outils en ligne de commande du poste sont-ils connectés ? Une session qui appelle un
+// nuage, un hébergeur de code ou un registre par sa ligne de commande échoue quand la connexion a expiré : la page le
+// dit avant, une case par outil dans la ligne de signaux (signalsView).
+// Le serveur ne connaît aucun outil : chaque entrée de la configuration donne la commande qui répond à la question.
+//   "modules": { "connections": [
+//     { "id": "nuage", "label": "Nuage", "icon": "☁", "check": ["nuage", "account", "show"], "login": "nuage login", "everyMinutes": 10 } ] }
+//
+// CONTRAT de `check` — lancée SANS shell, 30 s au plus, rien sur son entrée :
+// - code de sortie 0 : connecté ; la première ligne non vide de sa sortie est montrée (le compte, par exemple) ;
+// - autre code : à reconnecter ; la dernière ligne non vide de sa sortie d'erreur est montrée ;
+// - programme introuvable ou que le système refuse de lancer : dit comme tel (ce n'est pas une connexion perdue).
+//   Sous Windows, un outil qui est un script (`.cmd`, `.ps1`) se déclare avec son interpréteur : ["cmd", "/c", "nuage", …] ;
+// - délai dépassé : l'état précédent reste, marqué `error`.
+// `login` n'est jamais lancée par le serveur : c'est le texte que la page propose de copier.
+//
+// Une vérification par `everyMinutes` (10 par défaut) tant que l'outil est connecté, une par minute sinon : la case
+// repasse au vert peu après la reconnexion. Les vérifications dues passent l'une après l'autre, dans une passe
+// détachée : la boucle d'état n'attend rien. Le réglage se relit à chaud (la liste est donnée à chaque appel).
+import { execFile } from 'node:child_process';
+
+const TIMEOUT_MS = 30_000, RETRY_MS = 60_000;
+export const MAX_CONNECTIONS = 12, DEFAULT_EVERY_MIN = 10;
+
+export interface ConnectionDef { id: string; label: string; icon: string; check: string[]; login: string; everyMinutes: number }
+export type ConnState = 'ok' | 'down' | 'missing';
+/** Ce que la page reçoit pour un outil (`/api/state.connections.list`). */
+export interface ConnectionView {
+  id: string; label: string; icon: string; login: string;
+  /** null : pas encore vérifié. */
+  state: ConnState | null;
+  /** Ce que la commande a dit : le compte quand elle réussit, la raison quand elle échoue. */
+  detail: string;
+  /** Dernière vérification aboutie ; `since` : depuis quand l'état est celui-là. */
+  at: number | null; since: number | null;
+  /** La dernière vérification n'a pas abouti (délai dépassé) : ce qui précède date de `at`. */
+  error: boolean;
+}
+export interface ConnectionsView { list: ConnectionView[] }
+
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : null);
+const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\r\n]+/g, ' ').trim().slice(0, max) : '');
+const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const okCommand = (c: unknown): c is string[] => Array.isArray(c) && c.length > 0 && c.length <= 20
+  && c.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 400 && !/[\r\n]/.test(a)) && (c[0] as string).trim() !== '';
+
+/** `modules.connections` : une liste d'entrées (12 au plus). Une entrée sans identifiant simple ou sans commande
+ *  valable est ignorée, un identifiant en double aussi, sans éteindre les autres. */
+export function parseConnections(v: unknown): ConnectionDef[] {
+  if (!Array.isArray(v)) return [];
+  const out: ConnectionDef[] = [], seen = new Set<string>();
+  for (const x of v) {
+    const o = obj(x); const id = typeof o?.id === 'string' ? o.id : '';
+    if (!o || !ID.test(id) || seen.has(id) || !okCommand(o.check)) continue;
+    seen.add(id);
+    const e = o.everyMinutes;
+    out.push({ id, label: text(o.label, 40) || id, icon: text(o.icon, 8), check: o.check, login: text(o.login, 200),
+      everyMinutes: typeof e === 'number' && Number.isFinite(e) && e >= 1 && e <= 1440 ? e : DEFAULT_EVERY_MIN });
+    if (out.length >= MAX_CONNECTIONS) break;
+  }
+  return out;
+}
+
+/** Ce qu'une vérification a donné. `code` : le code de sortie ; null si le programme n'a pas pu être lancé ou n'a pas
+ *  fini (`missing` : introuvable ; `timeout` : délai dépassé). */
+export interface CheckResult { code: number | null; missing: boolean; timeout: boolean; stdout: string; stderr: string }
+export type CheckRunner = (command: string[]) => Promise<CheckResult>;
+const runner: CheckRunner = (command) => new Promise((ok) => {
+  const none = { code: null, missing: false, timeout: false, stdout: '', stderr: '' };
+  try {
+    const p = execFile(command[0]!, command.slice(1), { windowsHide: true, timeout: TIMEOUT_MS, maxBuffer: 1 << 20, encoding: 'utf8' }, (err, stdout, stderr) => {
+      const out = { stdout: String(stdout ?? ''), stderr: String(stderr ?? '') };
+      if (!err) return ok({ ...none, ...out, code: 0 });
+      const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: unknown };
+      if (typeof e.code === 'number') return ok({ ...none, ...out, code: e.code });
+      // Tué au délai ou sortie trop longue : pas de réponse. Autre code texte (ENOENT, EINVAL, EACCES) : pas lancé.
+      if (e.killed || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' || typeof e.code !== 'string') return ok({ ...none, ...out, timeout: true });
+      ok({ ...none, missing: true, stderr: e.code });
+    });
+    p.stdin?.on('error', () => { /* commande qui ne lit pas son entrée */ });
+    p.stdin?.end();
+  } catch (e) { ok({ ...none, missing: true, stderr: String((e as NodeJS.ErrnoException).code ?? '') }); }   // refusé avant le lancement (un script sans son interpréteur)
+});
+
+/** Une adresse dans un message d'erreur peut porter un identifiant : on ne garde que l'hôte et le chemin. */
+const scrub = (s: string): string => s.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, '$1').replace(/(https?:\/\/[^\s?#]+)[?#]\S*/gi, '$1');
+const lines = (s: string): string[] => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+/** Pur : l'état que donne une vérification, et ce qu'elle en dit ; null si elle n'a pas abouti (délai dépassé). */
+export function readCheck(r: CheckResult): { state: ConnState; detail: string } | null {
+  if (r.missing) return { state: 'missing', detail: (lines(r.stderr)[0] ?? '').slice(0, 40) };
+  if (r.timeout || r.code === null) return null;
+  if (r.code === 0) return { state: 'ok', detail: scrub(lines(r.stdout)[0] ?? '').slice(0, 80) };
+  return { state: 'down', detail: scrub(lines(r.stderr).pop() ?? '').slice(0, 200) || `exit ${r.code}` };
+}
+
+interface Kept { key: string; state: ConnState | null; detail: string; at: number | null; since: number | null; error: boolean; asked: number }
+
+export class ConnectionsProbe {
+  readonly #run: CheckRunner;
+  /** Un outil vient de perdre sa connexion (il était connecté à la vérification d'avant). */
+  readonly #lost: (def: ConnectionDef, detail: string) => void;
+  #kept = new Map<string, Kept>();
+  #running = false;
+
+  constructor(lost: (def: ConnectionDef, detail: string) => void = () => undefined, run: CheckRunner = runner) { this.#lost = lost; this.#run = run; }
+
+  /** L'état d'une entrée ; une commande changée dans la configuration repart de zéro. */
+  #of(def: ConnectionDef): Kept {
+    const key = JSON.stringify(def.check); let k = this.#kept.get(def.id);
+    if (!k || k.key !== key) { k = { key, state: null, detail: '', at: null, since: null, error: false, asked: 0 }; this.#kept.set(def.id, k); }
+    return k;
+  }
+
+  view(defs: ConnectionDef[]): ConnectionsView {
+    return { list: defs.map((d) => { const k = this.#of(d); return { id: d.id, label: d.label, icon: d.icon, login: d.login, state: k.state, detail: k.detail, at: k.at, since: k.since, error: k.error }; }) };
+  }
+
+  /** Pur pour l'essentiel : les entrées dont la vérification est due. */
+  due(defs: ConnectionDef[], now: number): ConnectionDef[] {
+    return defs.filter((d) => { const k = this.#of(d); return !k.asked || now - k.asked >= (k.state === 'ok' ? d.everyMinutes * 60_000 : RETRY_MS); });
+  }
+
+  /** Appelée par la boucle d'état : une passe détachée pour ce qui est dû, jamais deux à la fois, ne lève jamais. */
+  maybeRun(defs: ConnectionDef[], now: number): void {
+    if (this.#running) return;
+    for (const id of this.#kept.keys()) if (!defs.some((d) => d.id === id)) this.#kept.delete(id);   // entrée retirée de la configuration
+    const due = this.due(defs, now); if (!due.length) return;
+    this.#running = true;
+    void this.pass(due, now).catch(() => { /* une passe manquée garde les états précédents */ }).finally(() => { this.#running = false; });
+  }
+
+  /** Une passe : chaque entrée l'une après l'autre. `clock` date la fin de chaque vérification. */
+  async pass(defs: ConnectionDef[], now: number, clock: () => number = () => Date.now()): Promise<void> {
+    for (const d of defs) {
+      const k = this.#of(d); k.asked = now;
+      let r: CheckResult; try { r = await this.#run(d.check); } catch { r = { code: null, missing: false, timeout: true, stdout: '', stderr: '' }; }
+      if (this.#kept.get(d.id) !== k) continue;   // retirée ou changée pendant la vérification
+      const got = readCheck(r); if (!got) { k.error = true; continue; }
+      const at = clock(), was = k.state;
+      k.error = false; k.at = at; k.detail = got.detail;
+      if (was !== got.state) { k.state = got.state; k.since = at; }
+      if (was === 'ok' && got.state === 'down') try { this.#lost(d, got.detail); } catch { /* le signalement ne casse rien */ }
+    }
+  }
+}

@@ -376,7 +376,8 @@
                     "team",
                     "deploy",
                     "automation",
-                    "launcher"
+                    "launcher",
+                    "connection"
                   ]
                 }
               },
@@ -389,6 +390,57 @@
                   "maxLength": 400
                 },
                 "maxItems": 20
+              }
+            }
+          }
+        },
+        "connections": {
+          "description": "Command-line tools of this machine whose sign-in is checked: one cell each in the signals line (signed in, sign-in needed, command not found), and a notification when a tool loses its sign-in.",
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "check"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Short name of the entry, unique in the list.",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+              },
+              "label": {
+                "type": "string",
+                "description": "Name shown in the page (default: the id).",
+                "maxLength": 40
+              },
+              "icon": {
+                "type": "string",
+                "description": "Shown before the label (default 🔑).",
+                "maxLength": 8
+              },
+              "check": {
+                "type": "array",
+                "description": "The program, then its arguments. Run without a shell, 30 s at most. Exit code 0: signed in, and the first line it prints is shown; any other code: sign-in needed. On Windows, a tool that is a script is declared with its interpreter: \"cmd\", \"/c\", …",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 400
+                },
+                "maxItems": 20
+              },
+              "login": {
+                "type": "string",
+                "description": "The command that signs in again. Never run by the server: a click on the cell copies it.",
+                "maxLength": 200
+              },
+              "everyMinutes": {
+                "type": "number",
+                "description": "Minutes between two checks while the tool is signed in (default 10). A tool that is not is checked every minute.",
+                "minimum": 1,
+                "maximum": 1440
               }
             }
           }

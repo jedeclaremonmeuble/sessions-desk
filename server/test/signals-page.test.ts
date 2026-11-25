@@ -1,14 +1,15 @@
 // Page : la ligne de signaux sous les signes vitaux (signalsView, PURE, extraite de app.js et exécutée seule) — ce que
-// surveille un automate, l'état de déploiement, les exécutions GitHub Actions des dépôts suivis.
+// surveille un automate, l'état de déploiement, les exécutions GitHub Actions des dépôts suivis, la connexion des
+// outils en ligne de commande.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
 
 const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
-const m = /\nfunction signalsView\(autos, dep, flows, now\) \{[\s\S]*?\n\}\n/.exec(js);
+const m = /\nfunction signalsView\(autos, dep, flows, now, conns\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('signalsView introuvable dans la page');
-const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number) => { cells: any[] } | null;
+const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown) => { cells: any[] } | null;
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const MIN = 60000;
 const auto = (health: Record<string, unknown> | null, o: Record<string, unknown> = {}) => ({ id: 'sante', label: 'Santé prod', icon: '🩺', everyMinutes: 60,
@@ -17,6 +18,7 @@ const dep = (o: Record<string, unknown> = {}) => ({ label: 'MonAppli', at: NOW -
   lines: [{ name: 'api', sha: '49fc299b3f', text: 'à jour' }], ...o });
 const wf = (o: Record<string, unknown> = {}) => ({ workflow: 'tests', branch: 'main', title: 'fix: une chose (#12)', at: NOW - 10 * MIN, url: 'https://github.com/moi/appli/actions/runs/1', state: 'ok', running: false, ...o });
 const repo = (o: Record<string, unknown> = {}) => ({ repo: 'moi/appli', at: NOW - MIN, error: false, branch: 'main', url: 'https://github.com/moi/appli/actions', main: [wf()], running: 0, active: [], failed: [], ...o });
+const conn = (o: Record<string, unknown> = {}) => ({ id: 'nuage', label: 'Nuage', icon: '☁', login: 'nuage login', state: 'ok', detail: 'alex@example.com', at: NOW - 4 * MIN, since: NOW - 60 * MIN, error: false, ...o });
 const one = (autos: unknown, d: unknown, flows: unknown) => signalsView(autos, d, flows, NOW)!.cells[0];
 
 describe('ligne de signaux', () => {
@@ -76,7 +78,31 @@ describe('ligne de signaux', () => {
     expect(one(null, null, { repos: [repo({ at: NOW - 6 * MIN })] }).stale).toBe(true);
   });
 
-  test('ordre des cases : santé, déploiement, dépôts', () => {
-    expect(signalsView([auto({})], dep(), { repos: [repo(), repo({ repo: 'moi/outils' })] }, NOW)!.cells.map((c) => c.key)).toEqual(['health:sante', 'deploy', 'flow:moi/appli', 'flow:moi/outils']);
+  test('ordre des cases : santé, déploiement, dépôts, outils', () => {
+    expect(signalsView([auto({})], dep(), { repos: [repo(), repo({ repo: 'moi/outils' })] }, NOW, { list: [conn()] })!.cells.map((c) => c.key)).toEqual(['health:sante', 'deploy', 'flow:moi/appli', 'flow:moi/outils', 'conn:nuage']);
+  });
+
+  test('outil connecté : vert, le compte au survol ; un clic copie la commande de connexion déclarée', () => {
+    const c = signalsView(null, null, null, NOW, { list: [conn()] })!.cells[0];
+    expect(c).toMatchObject({ key: 'conn:nuage', icon: '☁', label: 'Nuage', big: '✓', level: 'busy', stale: false, go: { copy: 'nuage login' } });
+    expect(c.tip.split('\n')).toEqual(['Nuage : connecté — alex@example.com — vérifié il y a 4 min', 'Clic : copier « nuage login »']);
+    expect(signalsView(null, null, null, NOW, { list: [conn({ icon: '', login: '' })] })!.cells[0]).toMatchObject({ icon: '🔑', go: { copy: '' } });
+  });
+
+  test('outil à reconnecter : rouge, avec ce que la commande a dit et depuis quand', () => {
+    const c = signalsView(null, null, null, NOW, { list: [conn({ state: 'down', detail: 'ERROR: run the login command', since: NOW - 3 * 60 * MIN, at: NOW - MIN })] })!.cells[0];
+    expect(c).toMatchObject({ big: 'à reconnecter', level: 'waiting' });
+    expect(c.tip.split('\n')).toEqual(['Nuage : à reconnecter — ERROR: run the login command — vérifié il y a 1 min', 'Déconnecté depuis 3 h', 'Clic : copier « nuage login »']);
+  });
+
+  test('outil jamais vérifié, commande introuvable, vérification sans réponse', () => {
+    const cell = (o: Record<string, unknown>) => signalsView(null, null, null, NOW, { list: [conn(o)] })!.cells[0];
+    expect(cell({ state: null, detail: '', at: null, since: null })).toMatchObject({ big: '…', level: 'idle', stale: false });
+    const gone = cell({ state: 'missing', detail: 'ENOENT' });
+    expect(gone).toMatchObject({ big: 'introuvable', level: 'ask' });
+    expect(gone.tip).toContain('"cmd", "/c"');
+    const late = cell({ error: true });
+    expect(late).toMatchObject({ big: '✓', stale: true });
+    expect(late.tip).toContain('sans réponse');
   });
 });
