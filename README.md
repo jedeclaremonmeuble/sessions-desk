@@ -94,7 +94,9 @@ read their screen and conversation, and lets you answer them — from one browse
   works in the folder. Last turn is read from the session's transcript, not from git: a file changed by a shell
   command (a formatter, generated code) is not there, and several edits of one file are shown one after the other,
   each with the line numbers of its moment, not merged. It relies on a transcript format Claude Code does not
-  document; the other scopes do not. The file list gives added and removed lines; a file's diff is read when you open it (`j` / `k` next and
+  document; the other scopes do not. A session started in the main checkout often works in a worktree it created
+  next to it: Last turn then names the worktrees the turn wrote in, one click reviews there, and that session stays
+  the one the last turn is read from and the comments are sent to. The file list gives added and removed lines; a file's diff is read when you open it (`j` / `k` next and
   previous change, `J` / `K` file, `u` switches scope). Read-only: the server runs git read commands only, with no
   external diff driver, and never stages, commits or posts anything. A secrets file (`.env`, keys, certificates) is
   named but never shown; a binary file, or a diff past 2 MB or 50,000 lines, is not shown either. No syntax

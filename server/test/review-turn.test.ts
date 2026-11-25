@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Review } from '../src/review.ts';
-import { editOf, insideRel, lastTurnStart, readLastTurn, turnFiles, turnUnified } from '../src/review-turn.ts';
+import { editOf, elsewhere, insideRel, lastTurnStart, readLastTurn, turnFiles, turnUnified } from '../src/review-turn.ts';
 
 const T0 = Date.parse('2026-11-20T10:00:00.000Z');
 const at = (s: number): string => new Date(T0 + s * 1000).toISOString();
@@ -58,6 +58,14 @@ describe('diff par fichier', () => {
     expect(r.files.map((f) => [f.path, f.status, f.add, f.del, f.edits])).toEqual([['a.md', 'A', 1, 0, 1], ['src/b.ts', 'A', 2, 1, 2]]);
     expect(r.files[1]!.text).toBe('@@ -0,0 +1,1 @@\n+x\n@@ -1,1 +1,1 @@\n-x\n+y\n');
     expect(insideRel(dir, dir)).toBeNull(); expect(insideRel(dir, 'relatif.ts')).toBeNull();
+    expect(r.outsidePaths).toEqual([p('..', 'ailleurs', 'n.md')]);
+  });
+  test('écrit ailleurs : par worktree connu, du plus écrit au moins écrit ; un chemin sans worktree est laissé', () => {
+    const locate = (abs: string): string | null => (/wt-a/.test(abs) ? 'C:\\code\\wt-a' : /WT-B/i.test(abs) ? 'C:\\code\\wt-b' : null);
+    expect(elsewhere(['C:\\code\\wt-b\\x.ts', 'C:\\code\\wt-a\\src\\a.ts', 'C:\\temp\\note.md', 'C:\\code\\wt-a\\b.ts', 'C:\\code\\WT-B\\y.ts', 'C:\\code\\wt-a\\c.ts'], locate))
+      .toEqual([{ dir: 'C:\\code\\wt-a', files: 3 }, { dir: 'C:\\code\\wt-b', files: 2 }]);
+    expect(elsewhere([], locate)).toEqual([]);
+    expect(elsewhere(Array.from({ length: 30 }, (_, i) => `d${i}`), (x) => x)).toHaveLength(10);
   });
 });
 
@@ -84,7 +92,10 @@ describe('sur un transcript jetable', () => {
     const review = new Review(), opt = { transcript: file };
     const l = await review.list(dir, 'last-turn', opt);
     expect(l.error).toBeUndefined();
-    expect(l.turn).toEqual({ at: T0 + 10_000, prompt: 'corrige le total', outside: 1, edits: 5 });
+    expect(l.turn).toEqual({ at: T0 + 10_000, prompt: 'corrige le total', outside: 1, edits: 5, elsewhere: [] });
+    // Avec un repère de worktrees : le fichier écrit hors du dossier est rattaché au sien.
+    const away = await new Review().list(dir, 'last-turn', { transcript: file, locate: (abs) => (abs.startsWith(root) ? root : null) });
+    expect(away.turn!.elsewhere).toEqual([{ dir: root, files: 1 }]);
     expect(l.files.map((f) => [f.path, f.status, f.add, f.del, f.secret])).toEqual([['.env', 'A', 1, 0, true], ['sous-agent.ts', 'A', 1, 0, false], ['total.ts', 'M', 2, 1, false]]);
     expect((await review.file(dir, 'last-turn', 'total.ts', opt)).text).toBe('@@ -3,2 +3,2 @@\n x\n-1\n+2\n@@ -8,1 +8,2 @@\n y\n+3\n');
     expect((await review.file(dir, 'last-turn', '.env', opt)).error).toMatch(/secrets/);

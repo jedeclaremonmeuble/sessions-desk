@@ -79,15 +79,24 @@ export function insideRel(dir: string, abs: string): string | null {
 }
 
 /** Regroupe les écritures par fichier du dossier `dir` (ordre du temps) ; `outside` : fichiers écrits ailleurs. */
-export function turnFiles(edits: TurnEdit[], dir: string): { files: TurnFile[]; outside: number } {
-  const by = new Map<string, TurnEdit[]>(), out = new Set<string>();
+export function turnFiles(edits: TurnEdit[], dir: string): { files: TurnFile[]; outside: number; outsidePaths: string[] } {
+  const by = new Map<string, TurnEdit[]>(), out = new Map<string, string>();
   for (const e of [...edits].sort((a, b) => a.at - b.at)) {
     const rel = insideRel(dir, e.path);
-    if (rel === null) { out.add(e.path.toLowerCase()); continue; }
+    if (rel === null) { out.set(e.path.toLowerCase(), e.path); continue; }
     (by.get(rel) ?? by.set(rel, []).get(rel)!).push(e);
   }
   const files = [...by].map(([path, es]) => ({ path, ...turnUnified(es) })).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { files, outside: out.size };
+  return { files, outside: out.size, outsidePaths: [...out.values()] };
+}
+
+/** Où le tour a écrit hors du dossier relu : par worktree connu (`locate` rend sa racine, ou null), le nombre de
+ *  fichiers ; du plus écrit au moins écrit, 10 au plus. Une session lancée dans la copie principale travaille souvent
+ *  dans un worktree qu'elle a créé à côté : c'est là qu'est son tour. */
+export function elsewhere(paths: string[], locate: (abs: string) => string | null): Array<{ dir: string; files: number }> {
+  const by = new Map<string, { dir: string; files: number }>();
+  for (const p of paths) { const d = locate(p); if (!d) continue; const k = d.toLowerCase(), c = by.get(k); if (c) c.files++; else by.set(k, { dir: d, files: 1 }); }
+  return [...by.values()].sort((a, b) => b.files - a.files || (a.dir < b.dir ? -1 : 1)).slice(0, 10);
 }
 
 const CHUNK = 4 * 1024 * 1024, MAX_SUB = 32 * 1024 * 1024;

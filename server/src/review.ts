@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { secretPath } from './files.ts';
 import { run } from './gitpr.ts';
 import { T } from './i18n.ts';
-import { readLastTurn, turnFiles } from './review-turn.ts';
+import { elsewhere, readLastTurn, turnFiles } from './review-turn.ts';
 import { nowMs } from './util.ts';
 
 export const SCOPES = ['branch', 'uncommitted', 'commits', 'last-turn'] as const;
@@ -52,12 +52,16 @@ export interface ReviewList {
   /** Périmètre `commits` : les commits de la branche (du plus récent au plus ancien) et la plage montrée. */
   commits?: Commit[]; c1?: string | null; c2?: string | null;
   /** Périmètre `last-turn` : début du tour, début du message reçu, fichiers écrits hors du dossier, écritures lues. */
-  turn?: { at: number; prompt: string; outside: number; edits: number } | null;
+  turn?: { at: number; prompt: string; outside: number; edits: number; elsewhere: Array<{ dir: string; files: number }> } | null;
   error?: string;
 }
 export interface Commit { sha: string; at: number; subject: string }
 /** Ce que les périmètres `commits` (plage) et `last-turn` (transcript de la session) demandent en plus. */
-export interface ReviewOpt { c1?: string | null; c2?: string | null; transcript?: string | null }
+export interface ReviewOpt {
+  c1?: string | null; c2?: string | null; transcript?: string | null;
+  /** Racine du worktree connu qui contient ce chemin absolu, ou null (dernier tour : où il a écrit ailleurs). */
+  locate?: (abs: string) => string | null;
+}
 export const MAX_COMMITS = 200;
 export const isSha = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s);
 /** `git log --format=%H%x09%ct%x09%s` → commits. */
@@ -137,7 +141,7 @@ export class Review {
   list(dir: string, scope: Scope, opt: ReviewOpt = {}): Promise<ReviewList> {
     const k = this.#key(dir, scope, opt), c = this.#lists.get(k), now = nowMs();
     if (c && now - c.at < LIST_TTL_MS) return c.list;
-    const list = (scope === 'last-turn' ? this.#turn(dir, opt.transcript ?? null, k) : this.#list(dir, scope, opt)).catch((e): ReviewList => ({ ...this.#empty(dir, scope), error: (e as Error).message }));
+    const list = (scope === 'last-turn' ? this.#turn(dir, opt.transcript ?? null, k, opt.locate) : this.#list(dir, scope, opt)).catch((e): ReviewList => ({ ...this.#empty(dir, scope), error: (e as Error).message }));
     this.#lists.set(k, { at: now, list });
     if (this.#lists.size > 50) { const old = this.#lists.keys().next().value!; this.#lists.delete(old); this.#turnTexts.delete(old); }
     return list;
@@ -147,16 +151,16 @@ export class Review {
   }
 
   /** Dernier tour : les écritures lues dans le transcript, rangées par fichier du dossier. */
-  async #turn(dir: string, transcript: string | null, key: string): Promise<ReviewList> {
+  async #turn(dir: string, transcript: string | null, key: string, locate?: (abs: string) => string | null): Promise<ReviewList> {
     const out: ReviewList = { ...this.#empty(dir, 'last-turn'), turn: null };
     if (!transcript) return { ...out, error: T('aucune session : le dernier tour se lit dans le transcript d’une session', 'no session: the last turn is read from a session’s transcript') };
     const t = await readLastTurn(transcript);
     if (!t.start) return { ...out, error: T('aucun message reçu dans ce transcript', 'no message received in this transcript') };
-    const { files, outside } = turnFiles(t.edits, dir), texts = new Map<string, string>();
+    const { files, outside, outsidePaths } = turnFiles(t.edits, dir), texts = new Map<string, string>();
     for (const f of files) texts.set(f.path, f.text);
     this.#turnTexts.set(key, texts);
     let add = 0, del = 0; for (const f of files) { add += f.add; del += f.del; }
-    return { ...out, turn: { at: t.start.at, prompt: t.start.prompt, outside, edits: t.edits.length }, add, del, hidden: Math.max(0, files.length - MAX_LIST),
+    return { ...out, turn: { at: t.start.at, prompt: t.start.prompt, outside, edits: t.edits.length, elsewhere: locate ? elsewhere(outsidePaths, locate) : [] }, add, del, hidden: Math.max(0, files.length - MAX_LIST),
       files: files.slice(0, MAX_LIST).map((f) => ({ path: f.path, old: null, status: f.status, add: f.add, del: f.del, binary: false, secret: secretPath(f.path) })) };
   }
   #empty(dir: string, scope: Scope): ReviewList { return { dir, scope, branch: null, head: null, base: null, from: null, files: [], hidden: 0, add: 0, del: 0 }; }

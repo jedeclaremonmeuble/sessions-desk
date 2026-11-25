@@ -3441,13 +3441,18 @@ const RV_STATUS = () => ({ A: T('ajouté', 'added'), M: T('modifié', 'modified'
 const rvSameDir = (a, b) => String(a || '').replace(/\//g, '\\').toLowerCase() === String(b || '').replace(/\//g, '\\').toLowerCase();
 // Sessions ouvertes de ce dossier (cibles possibles de l'envoi), puis celle qu'on retient : celle choisie, sinon
 // celle d'où l'on vient si elle y travaille, sinon la première.
-const rvSessions = () => allItems().filter(it => it.kind === 'open' && !it.headless && it.git && rvSameDir(it.git.top, rvDir));
+// La session d'où l'on vient en fait partie même si son dossier git est ailleurs : lancée dans la copie principale,
+// elle travaille souvent dans un worktree qu'elle a créé à côté — c'est elle qu'on relit et à elle qu'on répond.
+const rvSessions = () => allItems().filter(it => it.kind === 'open' && !it.headless && ((it.git && rvSameDir(it.git.top, rvDir)) || (rvFrom && rvFrom.sel === it.key)));
 const rvTargetItem = () => { const l = rvSessions(); return l.find(it => it.key === rvTarget) || l.find(it => rvFrom && it.key === rvFrom.sel) || l[0] || null; };
 // Session de ce dossier : celle d'où l'on vient si elle y travaille, sinon la première session ouverte du dossier.
-const rvSession = () => { const ok = it => it && it.kind === 'open' && it.git && rvSameDir(it.git.top, rvDir); const src = rvFrom && rvFrom.sel && byKey(rvFrom.sel); return ok(src) ? src : allItems().find(ok) || null; };
+const rvSession = () => rvTargetItem();
 function openReview(dir, from) {
   if (!dir) { select(null); return; }
   findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; clearInterval(wtTimer);
+  // La session d'origine survit au rechargement de la page (même onglet, même dossier).
+  if (from && from.sel) { try { sessionStorage.setItem('sd.rv.from', JSON.stringify({ dir, sel: from.sel })); } catch {} }
+  else if (!from) { try { const f = JSON.parse(sessionStorage.getItem('sd.rv.from') || 'null'); if (f && f.sel && rvSameDir(f.dir, dir)) from = { sel: f.sel }; } catch {} }
   if (!reviewMode || !rvSameDir(dir, rvDir)) { rvList = null; rvFile = null; rvDiff = null; rvAll = false; rvFrom = from || null; rvSel = null; rvEdit = null; rvTarget = null; rvC1 = null; rvC2 = null; }
   selected = null; sessionStorage.removeItem('cc.sel'); reviewMode = true; rvDir = dir; setPane(true); rvLoadNotes();
   renderList(); renderDetail(true); if (!rvList) loadReview();
@@ -3515,7 +3520,7 @@ function rvEsc() { if (rvEdit || rvSel) { rvEdit = null; rvSel = null; renderDet
 // fichier affiché, gardé tel qu'il était connu pour les autres.
 function rvBuild() {
   const L = rvList || {}, it = rvTargetItem();
-  return rvMarkdown({ dir: rvDir, branch: L.branch || (it && it.git.branch) || '', base: L.base || (it && it.git.base) || '', from: L.from || '', head: L.head || '' }, rvNotes, RV_WORDS());
+  return rvMarkdown({ dir: rvDir, branch: L.branch || '', base: L.base || '', from: L.from || '', head: L.head || '' }, rvNotes, RV_WORDS());
 }
 async function rvCopy() {
   if (!rvNotes.length) return;
@@ -3587,7 +3592,7 @@ function renderReview() {
   const keepFiles = $('rvfiles') ? $('rvfiles').scrollTop : 0, keepDiff = $('rvdiff') ? $('rvdiff').scrollTop : 0;
   main.replaceChildren();
   const head = el('div', 'rvhead');
-  head.append(el('div', 'dtitle', T('Relecture — ', 'Review — ') + ((L && L.branch) || (it && it.git.branch) || short(rvDir) || rvDir)));
+  head.append(el('div', 'dtitle', T('Relecture — ', 'Review — ') + ((L && L.branch) || short(rvDir) || rvDir)));
   const close = el('button', null, T('✕ Fermer', '✕ Close')); close.type = 'button'; close.onclick = closeReview; head.append(close);
   main.append(head);
   const meta = el('div', 'meta rvmeta'); meta.title = rvDir;
@@ -3614,6 +3619,7 @@ function renderReview() {
     if (L.turn.outside) sum.append(T(' · ' + plural(L.turn.outside, 'fichier écrit', 'fichiers écrits') + ' hors de ce dossier', ' · ' + plural(L.turn.outside, 'file written', 'files written') + ' outside this folder'));
   }
   if (rvScope === 'commits' && L.base) sum.append(T(' · branche depuis ', ' · branch since ') + L.base.replace('origin/', ''));
+  const away = (rvScope === 'last-turn' && L.turn && L.turn.elsewhere) || [];
   if (rvScope === 'branch' && L.base) sum.append(T(' · depuis ', ' · since ') + L.base.replace('origin/', '') + ' (' + String(L.from || '').slice(0, 7) + ') → ' + (L.head || ''));
   if (L.hidden) sum.append(T(' · ' + L.hidden + ' fichiers non listés (500 au plus)', ' · ' + L.hidden + ' files not listed (500 max)'));
   main.append(sum);
@@ -3629,6 +3635,11 @@ function renderReview() {
     const clr = el('button', 'danger', T('Tout effacer', 'Clear all')); clr.type = 'button';
     clr.onclick = async () => { if (await ask(T('Effacer ' + plural(rvNotes.length, 'commentaire non envoyé', 'commentaires non envoyés') + ' ?', 'Clear ' + plural(rvNotes.length, 'unsent comment', 'unsent comments') + '?'), T('Effacer', 'Clear'), true)) { rvNotes = []; rvSaveNotes(); rvEdit = null; renderDetail(true); } };
     bar.append(send, cp, clr); main.append(bar);
+  }
+  if (away.length) {
+    const w = el('div', 'meta rvwarn rvaway'); w.append(T('Ce tour a écrit dans ', 'This turn wrote in '));
+    away.forEach((e, i) => { const a = el('a', null, (short(e.dir) || e.dir) + ' (' + plural(e.files, T('fichier', 'file'), T('fichiers', 'files')) + ')'); a.href = routeUrl({ view: 'review', dir: e.dir }); a.title = e.dir; a.onclick = ev => { ev.preventDefault(); openReview(e.dir, rvFrom); }; if (i) w.append(', '); w.append(a); });
+    w.append(T(' — clique pour relire là.', ' — click to review there.')); main.append(w);
   }
   if (rvScope === 'last-turn') main.append(el('div', 'meta rvwarn', T('⚠ Seulement ce que Claude a écrit par ses outils (Edit, Write) : un fichier modifié par une commande shell n’y figure pas. Les modifications d’un même fichier se suivent dans l’ordre où elles ont été faites, avec les numéros de ligne du moment. « Actualiser » relit le tour.',
     '⚠ Only what Claude wrote with its tools (Edit, Write): a file changed by a shell command is not here. The edits of one file follow each other in the order they were made, with the line numbers of that moment. "Refresh" reads the turn again.')));

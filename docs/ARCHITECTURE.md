@@ -440,7 +440,10 @@ own commits, never a revision typed by the caller), kept 3 s, then the unified d
 that list. The `last-turn` scope does not ask git (`review-turn.ts`): it reads the end of the session's transcript,
 in growing chunks, back to the last `user` line that is not a tool result, then every `toolUseResult` after it that
 carries a `structuredPatch` (Edit) or the `content` of a created file (Write), subagents included, and writes them
-as a unified diff per file — one edit after the other, since the original file is no longer recorded for an edit. Git runs with `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`: nothing is locked and a
+as a unified diff per file — one edit after the other, since the original file is no longer recorded for an edit.
+Files written outside the reviewed folder are attributed to the worktree that holds them (`Worktrees.containing`,
+`turn.elsewhere`): the page links to a review of that worktree and keeps the session it came from (`rvFrom`) as the
+one whose transcript is read and who receives the comments, even though its own git folder is elsewhere. Git runs with `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`: nothing is locked and a
 repository's configuration cannot make the server start a program. The folder is accepted only if the worktree scan
 knows it (`Worktrees.known`) or if it is the top folder of a session's git state (`gitState`). The page parses the
 diff itself (`rvParse`, pure) and does not poll: the reader keeps their place, "Refresh" reads again.

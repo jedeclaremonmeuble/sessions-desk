@@ -137,6 +137,10 @@ sert quand aucune session n'est ouverte dans le dossier. Avec plusieurs sessions
 - **Commits** : seuls les commits de la branche se choisissent (200 au plus) ; la plage est remise dans l'ordre par
   le serveur. Un commentaire posé sur une plage ne vaut que pour elle, et le fichier de relecture la cite.
 - `indicators.ts` n'a pas été touché : la lecture du tour part de la fin du transcript, à la demande.
+- **Constaté en service le jour même** : une session lancée dans la copie principale écrit dans un worktree qu'elle
+  crée à côté ; « dernier tour », ouvert depuis elle, relisait donc la copie principale et ne montrait rien. Corrigé :
+  la vue nomme les worktrees relevés où le tour a écrit, un clic y ouvre la relecture, et la session d'origine reste
+  celle dont on lit le tour et à qui partent les commentaires.
 
 ## 5. Risques et ce qu'on ne fera pas
 
