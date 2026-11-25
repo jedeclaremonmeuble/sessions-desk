@@ -27,7 +27,7 @@ import { reloadConfig, type Config } from './config.ts';
 import { checkConfig, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { startGitRefresh } from './gitpr.ts';
 import { answerCard, lookupCards } from './cards.ts';
-import { forgetHd, Launcher, lookupDeliveryDiff, lookupHd, runLauncherOrder } from './launcher.ts';
+import { forgetHd, Launcher, lookupDeliveryDiff, lookupHd, runLauncherMode, runLauncherOrder } from './launcher.ts';
 import { parkedQuestions, type Parked } from './parked.ts';
 import { promptDraft } from './prompt.ts';
 import { Search } from './search.ts';
@@ -65,13 +65,13 @@ const PAGE: Record<string, [string, string]> = {
 };
 const JSON_TYPE = 'application/json; charset=utf-8';
 export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
-export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove']);
+export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
-export const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove']);
+export const ACTIONS = new Set(['/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
-const LAUNCHER_ROUTES = new Set(['/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
+const LAUNCHER_ROUTES = new Set(['/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/order']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
@@ -898,6 +898,13 @@ export class Server {
           body = JSON.stringify(done);
           // Ordre accepté : retenu même si le lanceur reprend son fichier avant la vue suivante (Launcher.noteOrder).
           if (done.ok === true) { this.launcher.noteOrder(psString(pget(j, 'hd')), psString(pget(j, 'order'))); this.launcher.noteGiven(j, done); }
+          this.launcher.invalidate();
+          break;
+        }
+        case '/api/launcher/mode': {                     // réglage d'enchaînement du lanceur (ce qui part seul) : jamais à distance
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          body = JSON.stringify(await runLauncherMode(j, process.env, this.cfg.modules.launcher));
           this.launcher.invalidate();
           break;
         }

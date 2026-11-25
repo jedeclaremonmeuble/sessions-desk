@@ -67,6 +67,10 @@ function applyStaticText() {
   set('newbtn', 'title', 'Lancer une nouvelle session  ( + )', 'Start a new session  ( + )');
   set('cfgbtn', 'title', 'Configuration du poste (config.json)', 'Configuration of this machine (config.json)');
   set('dispbtn', 'title', 'Affichage : taille du texte, thème, densité (ce navigateur)', 'Display: text size, theme, density (this browser)');
+  set('morebtn', 'title', 'Autres écrans et réglages', 'Other screens and settings');
+  set('lb-boardbtn', '', 'Tableau par projet', 'Board by project'); set('lb-wtbtn', '', 'Worktrees du poste', 'Worktrees on this machine');
+  set('lb-deploybtn', '', 'Déploiements', 'Deployments'); set('lb-bcbtn', '', 'Message à plusieurs sessions', 'Message to several sessions');
+  set('lb-dispbtn', '', 'Affichage', 'Display'); set('lb-cfgbtn', '', 'Configuration du poste', 'Configuration of this machine');
   set('cfgcheck', '', 'Vérifier', 'Check'); set('cfgsave', '', 'Enregistrer', 'Save'); set('cfgclose', '', 'Fermer', 'Close');
   set('cfgtitle', '', 'Configuration du poste', 'Configuration of this machine');
   set('mfind', 'title', 'Afficher les passages trouvés dans les conversations', 'Show the matches found in conversations');
@@ -75,9 +79,9 @@ function applyStaticText() {
   set('mback', null, '← Sessions', '← Sessions');
 }
 applyStaticText();
-// Bascule de langue toujours visible, en tête de la colonne des sessions : 🌐 + la langue VERS laquelle on bascule.
+// Bascule de langue, dans le menu « ⋯ » : 🌐 + la langue VERS laquelle on bascule, écrite dans cette langue.
 { const b = document.getElementById('langtop');
-  if (b) { b.textContent = LANG === 'fr' ? '🌐 EN' : '🌐 FR'; b.title = LANG === 'fr' ? 'Afficher la page en anglais (English)' : 'Show the page in French (Français)'; b.onclick = () => setLanguage(LANG === 'fr' ? 'en' : 'fr'); } }
+  if (b) { b.querySelector('.lb').textContent = LANG === 'fr' ? 'English' : 'Français'; b.title = LANG === 'fr' ? 'Afficher la page en anglais (English)' : 'Show the page in French (Français)'; b.onclick = () => setLanguage(LANG === 'fr' ? 'en' : 'fr'); } }
 
 // AFFICHAGE (bouton Aa) : réglages propres à CE navigateur, gardés dans localStorage comme le tri ou la langue.
 // Taille globale = zoom de la page ; texte secondaire = --subk (toute taille de 12,5px ou moins dans app.css) ;
@@ -145,6 +149,17 @@ function renderDisplayPanel() {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
     // Un autre onglet a changé les réglages : les reprendre ici aussi.
     addEventListener('storage', e => { if (e.key === DISPLAY_KEY) { display = displayPrefs(e.newValue); applyDisplay(); if (!box.hidden) renderDisplayPanel(); } });
+  } }
+
+// Menu « ⋯ » de la barre d'outils : ouvert au clic, fermé par un clic ailleurs, par Échap, et dès qu'une de ses lignes
+// est choisie (en capture : certaines lignes arrêtent la propagation de leur clic).
+{ const btn = document.getElementById('morebtn'), box = document.getElementById('more'), disp = document.getElementById('disp');
+  const show = on => { box.hidden = !on; btn.setAttribute('aria-expanded', String(on)); };
+  if (btn && box) {
+    btn.onclick = e => { e.stopPropagation(); if (disp && !disp.hidden) { disp.hidden = true; document.getElementById('dispbtn')?.setAttribute('aria-expanded', 'false'); } show(box.hidden); };
+    box.addEventListener('click', e => { if (e.target.closest('button')) show(false); }, true);
+    document.addEventListener('click', e => { if (!box.hidden && !e.composedPath().some(n => n === box || n === btn)) show(false); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
   } }
 
 const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), closed:T('fermée', 'closed') };
@@ -466,8 +481,7 @@ function signalsView(autos, dep, flows, now) {
   }
   return cells.length ? { cells } : null;
 }
-function renderSignals() {
-  const box = $('signals'); if (!box) return;
+function signalsNow() {
   const D = !deploysOff() && deployData && deployData.present ? deployData : null;
   let dep = null;
   if (D) {
@@ -475,7 +489,11 @@ function renderSignals() {
     dep = { label: D.label, at: D.at, error: D.error, big: p.big, late: p.level === 'ask', lines: p.lines, pending: D.listed ? D.pending.length : 0,
       settled: D.components.length > 0 && D.components.every(c => c.rolledOut && c.pending === 0) };
   }
-  const v = signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now());
+  return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now());
+}
+function renderSignals() {
+  const box = $('signals'); if (!box) return;
+  const v = signalsNow();
   const sig = v ? v.cells.map(c => [c.key, c.icon, c.label, c.big, c.level, c.stale, c.tip, c.go.url || ''].join('\u0001')).join('\u0002') : '';
   if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.replaceChildren();
   if (!v) return;
@@ -486,6 +504,40 @@ function renderSignals() {
     box.append(b);
   }
 }
+// ── Ligne d'état de la colonne : quota, poste et signaux résumés en UNE ligne ; le détail (les trois bandeaux) se déplie
+// au clic (gardé dans ce navigateur). Repliée, la ligne dit le quota du compte connecté et, en couleur, tout ce qui a
+// franchi un seuil : rien d'anormal ne reste caché. statusChips est PURE (testée : server/test/status-page.test.ts) :
+// (quotas mesurés, mode dégradé des propositions, signes vitaux, signaux) → pastilles { b, text, level, tip }.
+function statusChips(qs, sm, vit, sig) {
+  const out = [], alert = l => l === 'ask' || l === 'waiting' ? l : '';
+  const mine = (qs || []).some(v => v.active) ? qs.filter(v => v.active) : qs || [];
+  for (const v of mine) {
+    out.push({ b: Math.round(v.pct) + ' %', text: mine.length > 1 ? v.alias.split('@')[0] : T('semaine', 'week'), level: alert(v.level), tip: T('Quota hebdomadaire Claude', 'Claude weekly quota') });
+    for (const m of v.models || []) out.push({ b: Math.round(m.pct) + ' %', text: m.name, level: alert(m.level), tip: T('Quota hebdomadaire propre au modèle ', 'Weekly quota of the model ') + m.name });
+    if (v.resetIn) out.push({ b: '', text: '↻ ' + v.resetIn, level: v.fullAt ? 'ask' : '', tip: v.fullAt ? T('Quota plein avant la remise', 'Quota full before the reset') : T('Remise du quota', 'Quota reset') });
+  }
+  if (sm) out.push({ b: '💡', text: T('mode dégradé', 'degraded mode'), level: alert(sm.level), tip: sm.tip });
+  for (const c of (vit && vit.cells) || []) if (alert(c.level)) out.push({ b: c.big, text: c.label, level: c.level, tip: c.tip });
+  for (const c of (sig && sig.cells) || []) if (alert(c.level)) out.push({ b: c.big, text: c.icon + ' ' + c.label, level: c.level, tip: c.tip });
+  if (!out.length && ((vit && vit.cells.length) || (sig && sig.cells.length))) out.push({ b: '', text: T('poste et signaux : rien à signaler', 'machine and signals: all clear'), level: '', tip: '' });
+  return out;
+}
+const STATUS_KEY = 'sd.status';
+let statusOpen = (() => { try { return localStorage.getItem(STATUS_KEY) === 'open'; } catch { return false; } })();
+function renderStatus() {
+  const line = $('statusline'), more = $('statusmore'); if (!line || !more) return;
+  const now = Date.now(), qs = quotas().filter(v => v.ok).map(v => ({ ...v, resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }));
+  const chips = statusChips(qs, suggestionMode(data && data.quota, data && data.promptSuggestion, now), vitalsView(data && data.vitals, ui().vitals, now), signalsNow());
+  const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip].join('\u0001')).join('\u0002');
+  if (line.dataset.sig === sig) return; line.dataset.sig = sig;
+  line.hidden = !chips.length; more.hidden = !chips.length || !statusOpen; line.setAttribute('aria-expanded', String(statusOpen));
+  line.title = statusOpen ? T('Replier le quota, l’état du poste et les signaux', 'Fold the quota, the machine state and the signals') : T('Déplier le détail : quota, état du poste, signaux', 'Unfold the details: quota, machine state, signals');
+  line.replaceChildren(el('span', 'car', statusOpen ? '▾' : '▸'));
+  if (statusOpen) { line.append(el('span', 'stc', T('Quota, poste et signaux', 'Quota, machine and signals'))); return; }
+  for (const c of chips) { const s = el('span', 'stc' + (c.level ? ' ' + c.level : '')); if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; line.append(s); }
+}
+{ const line = document.getElementById('statusline');
+  if (line) line.onclick = () => { statusOpen = !statusOpen; try { if (statusOpen) localStorage.setItem(STATUS_KEY, 'open'); else localStorage.removeItem(STATUS_KEY); } catch {} renderStatus(); }; }
 function renderQuota() {
   const box = $('quota'); if (!box) return;
   const all = quotas(), vs = all.filter(v => v.ok);
@@ -2426,8 +2478,9 @@ function renderLauncher() {
   if (!L.present) { main.append(el('div', 'empty', T('Lanceur absent de ce poste.', 'No launcher on this machine.'))); return; }
   // D'abord les DEMANDES, rangées par qui a la main ; l'état du lanceur lui-même (santé, erreurs, runs) vient après.
   inboxSection(main);
+  chainSection(main, L);
   main.append(el('h2', 'ibx-h', T('🤖 État du lanceur', '🤖 Launcher status')));
-  main.append(el('div', 'meta', T('Modes :triage ' + L.triage + ' · dev ' + L.devMode + ' · recette ' + L.recetteMode + ' · reprise ' + L.reworkMode + ' · coût des runs affichés : ' + L.cost.toLocaleString(LOCALE) + ' $', 'Modes: triage ' + L.triage + ' · dev ' + L.devMode + ' · testing ' + L.recetteMode + ' · rework ' + L.reworkMode + ' · cost of the runs shown: $' + L.cost.toLocaleString('en-GB'))));
+  main.append(el('div', 'meta', T('Coût des runs affichés : ' + L.cost.toLocaleString(LOCALE) + ' $', 'Cost of the runs shown: $' + L.cost.toLocaleString('en-GB'))));
   // Santé
   const hb = L.heartbeat ? L.now - L.heartbeat : null;
   const tiles = el('div', 'tiles');
@@ -2674,6 +2727,118 @@ function inboxSection(main) {
   main.append(dr);
 }
 const inboxOpen = { given: false, rest: false };   // sections dépliées : gardées d'un rafraîchissement à l'autre
+
+// ── ENCHAÎNEMENTS du lanceur (écran 🤖) : ce qui part SEUL d'une étape à la suivante, et où une demande t'attend. Le
+// lanceur a quatre réglages (tri des réponses, développement, recette, reprise), lus dans son état ; ils n'étaient
+// qu'une ligne de codes (« triage shadow · dev pr… ») que rien n'expliquait ni ne permettait de changer d'ici. La page
+// dit ce que chacun enchaîne, et le change par la commande du lanceur (POST /api/launcher/mode, jamais à distance).
+// chainOf est PURE (testée : server/test/page-chain.test.ts) : réglages → les étapes d'une demande, dans l'ordre.
+//   who : 'auto' (part seul) · 'cond' (seul sous conditions, sinon t'attend) · 'you' (t'attend) · 'off' (ne se fait pas)
+//   mode, value : le réglage du lanceur qui gouverne l'étape, et sa valeur (absente : celle par défaut, éteint).
+function chainOf(m) {
+  const dev = (m && m.devMode) || 'off', rec = (m && m.recetteMode) || 'off', rew = (m && m.reworkMode) || 'off', tri = (m && m.triage) || 'off', on = dev !== 'off';
+  return [
+    { key:'triage', icon:'🧹', label:T('Tri des réponses', 'Reply triage'), who: tri === 'on' ? 'auto' : 'off', mode:'triage', value: tri,
+      note: tri === 'on' ? T('une réponse sans élément nouveau ne relance rien', 'a reply with nothing new restarts nothing') : tri === 'shadow' ? T('à blanc : le tri est noté, mais chaque réponse relance un diagnostic', 'dry run: the verdict is recorded, but every reply restarts a diagnosis') : T('éteint : chaque réponse relance un diagnostic', 'off: every reply restarts a diagnosis') },
+    { key:'diagnosis', icon:'🔍', label:T('Diagnostic', 'Diagnosis'), who:'auto', note:T('part seul à l’arrivée d’une demande ou d’une réponse', 'starts by itself when a request or a reply arrives') },
+    { key:'go', icon:'▶', label:T('Feu vert', 'Go-ahead'), who: on ? 'cond' : 'you',
+      note: on ? T('seul quand le diagnostic conclut « correctif simple » ; sinon il t’attend', 'by itself when the diagnosis concludes "simple fix"; otherwise it waits for you') : T('il t’attend — et rien ne part tant que le développement est éteint', 'it waits for you — and nothing starts while development is off') },
+    { key:'dev', icon:'🛠️', label:T('Développement', 'Development'), who: on ? 'auto' : 'off', mode:'dev', value: dev,
+      note: on ? T('ouvre une PR, jamais mergée sans relecture', 'opens a PR, never merged without a review') : T('éteint : aucun correctif automatique', 'off: no automatic fix') },
+    { key:'review', icon:'🔎', label:T('Relecture', 'Review'), who: on ? 'auto' : 'off', note:T('chaque PR ouverte par le lanceur est relue', 'every PR the launcher opens is reviewed') },
+    { key:'testing', icon:'🖥️', label:T('Recette', 'Testing'), who: rec === 'on' ? 'auto' : 'off', mode:'recette', value: rec,
+      note: rec === 'on' ? T('à l’écran, pour une PR qui touche un écran (captures en note)', 'on screen, for a PR that touches a screen (screenshots in a note)') : T('éteinte : aucune recette à l’écran', 'off: no on-screen testing') },
+    { key:'rework', icon:'🔁', label:T('Reprise', 'Rework'), who: rew === 'on' ? 'auto' : 'you', mode:'rework', value: rew,
+      note: rew === 'on' ? T('seule après une relecture « à reprendre » ou une recette KO', 'by itself after a "needs rework" review or failed testing') : T('elle t’attend : « Reprendre la PR »', 'it waits for you: "Rework the PR"') },
+    { key:'delivery', icon:'🚀', label:T('Livraison', 'Delivery'), who: dev === 'merge' ? 'auto' : dev === 'relu' ? 'cond' : 'you',
+      note: dev === 'merge' ? T('seule dès que build et tests sont verts, sans relecture', 'by itself as soon as build and tests are green, with no review')
+        : dev === 'relu' ? T('seule pour un correctif « simple » couvert par un test, relu ✅ (et recette ✅) ; sinon elle t’attend', 'by itself for a "simple" fix covered by a test, reviewed ✅ (and tested ✅); otherwise it waits for you')
+        : T('elle t’attend : « Livrer la PR »', 'it waits for you: "Ship the PR"') },
+    { key:'production', icon:'🏁', label:T('Production', 'Production'), who:'auto', note:T('rebase, contrôles rejoués, merge, puis déploiement suivi jusqu’au bout', 'rebase, checks replayed, merge, then the deployment followed to the end') },
+  ];
+}
+// Où une demande t'attend avec ces réglages, en une phrase. PURE (testée, idem).
+function chainSummary(steps) {
+  const mine = (steps || []).filter(s => s.who === 'you').map(s => s.label), cond = (steps || []).filter(s => s.who === 'cond').map(s => s.label);
+  if (!mine.length && !cond.length) return T('Avec ces réglages, une demande va de bout en bout sans toi.', 'With these settings, a request goes from end to end without you.');
+  return T('Avec ces réglages, une demande t’attend ', 'With these settings, a request waits for you ')
+    + [mine.length ? T('à : ', 'at: ') + mine.join(', ') : '', cond.length ? T('parfois à : ', 'sometimes at: ') + cond.join(', ') : ''].filter(Boolean).join(T(' ; ', '; ')) + '.';
+}
+// Ce qui s'enchaîne SANS TOI après ton geste, d'après les réglages. PURE (testée, idem) : '' quand rien à annoncer.
+function chainAfter(kind, m) {
+  const rec = m && m.recetteMode === 'on', rew = m && m.reworkMode === 'on';
+  if (kind === 'go') return T('développement → relecture', 'development → review') + (rec ? T(' → recette à l’écran si la PR touche un écran', ' → on-screen testing if the PR touches a screen') : '')
+    + (rew ? T(' (reprise automatique si l’une d’elles la refuse)', ' (automatic rework if one of them rejects it)') : '') + T(', puis la PR revient vers toi pour la livraison', ', then the PR comes back to you for delivery');
+  if (kind === 'pr') return T('rebase, contrôles rejoués (20 à 40 min), merge, déploiement — jusqu’en production', 'rebase, checks replayed (20 to 40 min), merge, deployment — all the way to production');
+  return '';
+}
+const WHO_FR = { auto:T('🤖 seul', '🤖 by itself'), cond:T('🤖 ou ✋ selon le cas', '🤖 or ✋ depending'), you:T('✋ t’attend', '✋ waits for you'), off:T('⏸ éteint', '⏸ off') };
+// Valeurs d'un réglage : leur nom, et ce que le choisir change (dit avant de confirmer).
+const MODE_FR = {
+  triage: { off:[T('éteint', 'off'), T('chaque réponse d’un demandeur relance un diagnostic.', 'every reply from a requester restarts a diagnosis.')],
+    shadow:[T('à blanc', 'dry run'), T('le tri est noté pour être jugé, sans rien changer : chaque réponse relance encore un diagnostic.', 'the triage verdict is recorded to be judged, changing nothing: every reply still restarts a diagnosis.')],
+    on:[T('allumé', 'on'), T('une réponse sans élément nouveau (un merci, un accusé de réception) ne relance plus de diagnostic.', 'a reply with nothing new (a thank-you, an acknowledgement) no longer restarts a diagnosis.')] },
+  dev: { off:[T('éteint', 'off'), T('plus aucun correctif automatique ne part, même après un feu vert.', 'no automatic fix starts any more, even after a go-ahead.')],
+    pr:[T('PR à valider', 'PR to approve'), T('chaque PR ouverte par le lanceur attend ta validation avant d’être livrée.', 'every PR the launcher opens waits for your approval before it ships.')],
+    relu:[T('livraison seule si relue ✅', 'ships alone if reviewed ✅'), T('une PR relue ✅ part SEULE en production quand le correctif était « simple », couvert par un test et que sa recette est ✅ — seulement les PR ouvertes à partir de maintenant. Les autres attendent toujours ta validation.', 'a PR reviewed ✅ ships to production BY ITSELF when the fix was "simple", covered by a test and its testing is ✅ — only for the PRs opened from now on. The others still wait for your approval.')],
+    merge:[T('merge sans relecture', 'merge without review'), ''] },
+  recette: { off:[T('éteinte', 'off'), T('plus de recette à l’écran : la relecture part sans elle.', 'no more on-screen testing: the review starts without it.')],
+    on:[T('allumée', 'on'), T('une PR qui touche un écran est déployée sur l’environnement de dev et recettée à l’écran avant sa relecture ; un verdict autre que ✅ retient une livraison seule.', 'a PR that touches a screen is deployed to the dev environment and tested on screen before its review; a verdict other than ✅ holds back an unattended delivery.')] },
+  rework: { off:[T('éteinte', 'off'), T('après une relecture « à reprendre » ou une recette KO, la PR t’attend.', 'after a "needs rework" review or failed testing, the PR waits for you.')],
+    on:[T('allumée', 'on'), T('après une relecture « à reprendre » ou une recette KO, le lanceur reprend la PR lui-même, puis la fait relire.', 'after a "needs rework" review or failed testing, the launcher reworks the PR itself, then has it reviewed.')] },
+};
+const MODE_VALUES = { triage:['off', 'shadow', 'on'], dev:['off', 'pr', 'relu'], recette:['off', 'on'], rework:['off', 'on'] };
+let chainUi = { open: null, busy: false, result: null };   // open : { mode, value } à confirmer
+async function sendMode(mode, value) {
+  if (!canWrite || REMOTE || chainUi.busy) return;
+  chainUi.busy = true; chainUi.result = null; renderLauncher();
+  let res;
+  try {
+    const r = await fetch('/api/launcher/mode', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ key: mode, value }) });
+    const j = await r.json().catch(() => ({}));
+    res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('réglage refusé (' + r.status + ')', 'setting refused (' + r.status + ')')) } : { ok: true, text: '✅ ' + (j.message || T('réglage changé', 'setting changed')) };
+  } catch { res = { ok: false, text: T('⛔ lanceur injoignable', '⛔ launcher unreachable') }; }
+  chainUi = { open: res.ok ? null : chainUi.open, busy: false, result: res };
+  say(res.text.split('\n')[0]);
+  await loadLauncher(); if (launchMode) renderLauncher();
+}
+function chainSection(main, L) {
+  const steps = chainOf(L), can = canWrite && !REMOTE;
+  main.append(el('h2', 'ibx-h', T('⚙️ Enchaînements — ce qui part seul', '⚙️ Chaining — what runs by itself')));
+  main.append(el('div', 'meta', chainSummary(steps)));
+  const row = el('div', 'chain');
+  steps.forEach((s, i) => {
+    if (i) row.append(el('span', 'ch-arr', '→'));
+    const c = el('div', 'ch-step ' + s.who);
+    c.append(el('div', 'ch-l', s.icon + ' ' + s.label), el('div', 'ch-w', WHO_FR[s.who]), el('div', 'ch-n', s.note));
+    if (s.mode) {
+      const vals = MODE_VALUES[s.mode].includes(s.value) ? MODE_VALUES[s.mode] : MODE_VALUES[s.mode].concat(s.value), sw = el('div', 'ch-sw');
+      for (const v of vals) {
+        const cur = v === s.value, b = el('button', 'quick' + (cur ? ' on' : ''), (MODE_FR[s.mode][v] || [v])[0]);
+        b.disabled = cur || !can || chainUi.busy || !MODE_VALUES[s.mode].includes(v);
+        b.title = cur ? T('Réglage actuel', 'Current setting') : !can ? T('Se change depuis le poste lui-même, écriture permise', 'Changed from the machine itself, with write allowed') : (MODE_FR[s.mode][v] || ['', ''])[1];
+        b.onclick = () => { chainUi = { open: { mode: s.mode, value: v, label: s.label }, busy: false, result: null }; renderLauncher(); };
+        sw.append(b);
+      }
+      c.append(sw);
+    }
+    row.append(c);
+  });
+  main.append(row);
+  const o = chainUi.open;
+  if (o) {
+    const f = el('div', 'orderform confirm'), names = MODE_FR[o.mode];
+    f.append(el('div', null, T('⚙️ ' + o.label + ' → « ' + names[o.value][0] + ' » : ', '⚙️ ' + o.label + ' → "' + names[o.value][0] + '": ') + names[o.value][1]));
+    const ok = el('button', 'primary', T('Confirmer le réglage', 'Confirm the setting')); ok.disabled = chainUi.busy; ok.onclick = () => sendMode(o.mode, o.value);
+    const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { chainUi = { open: null, busy: false, result: null }; renderLauncher(); };
+    const a = el('div', 'actions'); a.append(ok, cancel);
+    f.append(a, el('div', 'hint', T('Commande du lanceur « ' + o.mode + ' ' + o.value + ' » — elle vaut pour toutes les demandes, à partir de sa prochaine passe.', 'Launcher command "' + o.mode + ' ' + o.value + '" — it applies to every request, from its next pass on.')));
+    main.append(f);
+  }
+  if (chainUi.busy) main.append(el('div', 'meta', T('Réglage en cours de transmission au lanceur…', 'Sending the setting to the launcher…')));
+  else if (chainUi.result) main.append(el('pre', 'orderres ' + (chainUi.result.ok ? 'ok' : 'ko'), chainUi.result.text));
+  if (!can) main.append(el('div', 'meta', T('Les réglages se changent depuis le poste lui-même (jamais à distance), écriture permise.', 'The settings are changed from the machine itself (never remotely), with write allowed.')));
+}
 
 // ── Runs du lanceur DANS LA LISTE (groupe 🤖) : une ligne par DEMANDE (runsByHd, plus bas) regroupant ses runs du jour (depuis minuit) et tout run en cours, avec le
 // détail d'une session manuelle (conversation, fichiers, coût, PR). Lecture seule. Source : /api/launcher?hours=24, relu
@@ -3615,15 +3780,16 @@ function guideOf(g) {
   if (g.todo) {
     const text = {
       question: T('Réponds à la carte ci-dessous : le lanceur lit ta réponse à sa prochaine passe et reprend la demande.', 'Answer the card below: the launcher reads your answer on its next pass and takes the request up again.'),
-      go: g.cards ? T('Décide sur la carte ci-dessous. « Lancer » met le correctif en file : développement, relecture, puis la PR revient vers toi pour la livraison.', 'Decide on the card below. "Start" queues the fix: development, review, then the PR comes back to you for delivery.')
-        : T('Donne le feu vert (avec une consigne au besoin) : le correctif part en file — développement, relecture, puis la PR revient vers toi pour la livraison. Sinon, abandonne le sujet.', 'Give the go-ahead (with an instruction if needed): the fix is queued — development, review, then the PR comes back to you for delivery. Otherwise, drop the subject.'),
-      pr: T('Valide la PR' + pr + '. « Livrer » la mène jusqu’à la production sans autre intervention (rebase, contrôles rejoués, merge, déploiement) ; sinon fais-la relire ou reprendre.', 'Approve PR' + pr + '. "Ship" takes it to production with no further action (rebase, checks replayed, merge, deployment); otherwise have it reviewed or reworked.'),
+      go: g.cards ? T('Décide sur la carte ci-dessous : « Lancer » met le correctif en file.', 'Decide on the card below: "Start" queues the fix.')
+        : T('Donne le feu vert (avec une consigne au besoin) pour mettre le correctif en file ; sinon, abandonne le sujet.', 'Give the go-ahead (with an instruction if needed) to queue the fix; otherwise, drop the subject.'),
+      pr: T('Valide la PR' + pr + ' : « Livrer » la mène jusqu’à la production sans autre intervention ; sinon fais-la relire ou reprendre.', 'Approve PR' + pr + ': "Ship" takes it to production with no further action; otherwise have it reviewed or reworked.'),
       refused: T('La livraison de la PR' + pr + ' a été refusée : les gestes proposés sont ceux qui lèvent ce refus.', 'The delivery of PR' + pr + ' was refused: the orders offered are the ones that clear this refusal.'),
       close: T('Le diagnostic conclut qu’il n’y a rien à corriger : clos la demande, ton mot prévient le demandeur.', 'The diagnosis concludes there is nothing to fix: close the request, your note tells the requester.'),
       manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. Une fois fait, « Abandonner le sujet » clôt la demande et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. Once done, "Drop the subject" closes the request and your note tells the requester.'),
       other: T('Décide de la suite : relancer un correctif, reprendre le sujet dans une session, ou abandonner.', 'Decide what comes next: start a fix again, take the subject over in a session, or drop it.'),
     }[g.todo.kind] || '';
-    return { look: g.todo.kind === 'refused' ? 'waiting' : 'ask', who: T('👉 À toi — ', '👉 Your turn — ') + String(g.todo.text || '').replace(/^\S+\s+/, ''), text };
+    const next = g.modes ? chainAfter(g.todo.kind, g.modes) : '';
+    return { look: g.todo.kind === 'refused' ? 'waiting' : 'ask', who: T('👉 À toi — ', '👉 Your turn — ') + String(g.todo.text || '').replace(/^\S+\s+/, ''), text, ...(next ? { next } : {}) };
   }
   if (g.carried) return { look:'idle', who:T('↪ Reprise dans une session', '↪ Taken over in a session'), text:T('La suite se joue dans la session ouverte : c’est elle qui se signale quand elle t’attend.', 'What follows happens in the open session: it flags itself when it waits for you.') };
   if (g.dropped) return { look:'busy', who:T('⏳ Ordre déposé', '⏳ Order filed'), text:T('Le lanceur le prend à sa prochaine passe (une à deux minutes) : rien à refaire.', 'The launcher takes it on its next pass (one to two minutes): nothing to redo.') };
@@ -3772,8 +3938,9 @@ function renderRunDetail(it, force) {
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'), STAGE_FR[vw.stage] || vw.stage || T('sans étape', 'no stage'));
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
-  { const g = guideOf({ todo: req.todo || null, cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null });
+  { const g = guideOf({ todo: req.todo || null, cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null, modes: runData });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
+    if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
     if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
     head.append(box); }
   { const ds = abandonedOf(r.hd) ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
@@ -4639,9 +4806,11 @@ function relayTitle(r) {
   return T('Accès distant coupé', 'Remote access down') + ' :\n· ' + r.problems.join('\n· ') + (r.fix ? '\n' + T('À lancer : ', 'Run: ') + r.fix : '') + '\n' + T('Clic : relancer le relais', 'Click: restart the relay');
 }
 function renderRelay(r) {
-  const b = $('relaybtn');
+  // Coupé : dit en tête de colonne, en rouge. Prêt : une ligne du menu « ⋯ », rien en tête.
+  const b = $('relaybtn'), k = $('relayok'), ok = !REMOTE && !!r && r.ok;
+  if (k) { k.hidden = !ok; if (ok) { k.disabled = relayBusy || !canWrite; k.title = relayTitle(r); k.querySelector('.lb').textContent = relayBusy ? '…' : T('Accès distant prêt', 'Remote access ready'); } }
   if (REMOTE || !r) { b.hidden = true; return; }
-  b.hidden = false; b.disabled = relayBusy || !canWrite;
+  b.hidden = r.ok && !relayBusy; b.disabled = relayBusy || !canWrite;
   b.classList.toggle('ko', !r.ok);
   b.textContent = relayBusy ? '📡 …' : r.ok ? '📡' : '📡 ' + T('accès distant coupé', 'remote access down');
   b.title = relayTitle(r);
@@ -4659,7 +4828,7 @@ async function restartRelay() {
   } catch { say(T('échec de la demande', 'request failed')); }
   relayBusy = false; renderRelay(data && data.server && data.server.relay);
 }
-$('relaybtn').addEventListener('click', restartRelay);
+$('relaybtn').addEventListener('click', restartRelay); $('relayok').addEventListener('click', restartRelay);
 
 // « Lancée mais rien ne tourne » : bandeau en tête de liste, jusqu'à ce que la session démarre (il part alors seul) ou
 // qu'on l'écarte. Cause probable : question d'approbation du dossier (dossier non approuvé, worktree neuf), sinon
@@ -4767,6 +4936,7 @@ function renderList() {
   const items = allItems().filter(it => (!favOnly || it.fav) && (!it.hidden || tokens.some(t => !isStateToken(t))) && tokens.every(t => tagMatch(it, t) ?? it.hay.includes(t)));
   $('favonly').className = favOnly ? 'on' : '';
   $('sortbtn').className = sortMode === 'created' ? 'on' : '';
+  $('lb-sortbtn').textContent = sortMode === 'created' ? T('Tri : date de création', 'Sort: creation date') : T('Tri : dernière activité', 'Sort: last activity');
   $('sortbtn').title = sortMode === 'created' ? T('Trié par date de création (la plus récente d’abord) — clic : par dernière activité', 'Sorted by creation date (newest first) — click: by last activity') : T('Trié par dernière activité — clic : par date de création', 'Sorted by last activity — click: by creation date');
   const expandAll = tokens.length || favOnly;     // recherche ou filtre favoris : on cherche aussi dans les groupes repliés
   const list = el('div'); flat = [];   // construite hors du document, reportée sur #list à la fin (morphChildren)
@@ -6213,6 +6383,7 @@ function renderDetail(force) {
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode);
   document.body.classList.toggle('mosaic', mosaicMode); winAnnounce();
   $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('wtbtn').classList.toggle('on', wtMode); $('chatsbtn').classList.toggle('on', chatsMode);
+  $('morebtn').classList.toggle('on', bcMode || boardMode || deployMode || wtMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
   const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : wtMode ? T('Worktrees', 'Worktrees') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
@@ -7512,7 +7683,7 @@ async function tick() {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose();
-    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); }
+    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
     if (pendingRun && runData) { const hd = pendingRun; pendingRun = null; openRun(hd); }   // ?run= : runs arrivés avant l'état

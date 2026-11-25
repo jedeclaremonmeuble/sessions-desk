@@ -41,6 +41,17 @@ describe('routes des worktrees (worktrees.ts)', () => {
   });
 });
 
+describe('réglages d’enchaînement du lanceur', () => {
+  test('changer ce qui part seul est une action, jamais à distance — même pour le propriétaire', () => {
+    expect(ACTIONS.has('/api/launcher/mode')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/launcher/mode')).toBe(true);
+    expect(REMOTE_OK.has('/api/launcher/mode')).toBe(false);
+    // Les ordres sur UNE demande, eux, restent permis au propriétaire à distance.
+    expect(ACTIONS.has('/api/launcher/order')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/launcher/order')).toBe(false);
+  });
+});
+
 describe('explication du statut (explain.ts)', () => {
   test('lecture seule : lisible à distance comme l’écran, jamais une action', () => {
     expect(REMOTE_OK.has('/api/explain')).toBe(true);

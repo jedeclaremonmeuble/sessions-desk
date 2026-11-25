@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import type { Dashboard } from '../src/state.ts';
-import { GIVEN_FILE_MAX, Launcher, WAIT_KEEP_MS, givenEntry } from '../src/launcher.ts';
+import { GIVEN_FILE_MAX, LAUNCHER_MODES, Launcher, WAIT_KEEP_MS, givenEntry, modeArgs, runLauncherMode } from '../src/launcher.ts';
 
 const stamp = (ms: number): string => { const d = new Date(ms), p = (n: number): string => String(n).padStart(2, '0');
   return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`; };
@@ -67,6 +67,25 @@ describe('vue du lanceur : demandes entières', () => {
     const text = readFileSync(launcher.givenFile, 'utf8');
     expect(text.length).toBeLessThan(GIVEN_FILE_MAX / 2);
     expect(JSON.parse(text.trim().split(/\r?\n/).pop()!)).toMatchObject({ hd: '222222', order: 'review' });
+  });
+});
+
+describe('réglages d’enchaînement : la commande du lanceur', () => {
+  test('modeArgs : une clé et une valeur de la liste fermée, rien d’autre', () => {
+    expect(modeArgs({ key: 'dev', value: 'relu' })).toEqual(['dev', 'relu']);
+    expect(modeArgs({ key: 'recette', value: 'off' })).toEqual(['recette', 'off']);
+    expect(modeArgs({ key: 'rework', value: 'on' })).toEqual(['rework', 'on']);
+    expect(modeArgs({ key: 'triage', value: 'shadow' })).toEqual(['triage', 'shadow']);
+    // Le merge sans relecture ne se règle pas depuis la page ; ni une commande qui n'est pas un réglage, ni une option.
+    for (const j of [{ key: 'dev', value: 'merge' }, { key: 'merge', value: '111111' }, { key: 'recette', value: 'skip' }, { key: 'dev', value: '--help' },
+      { key: 'constructor', value: 'on' }, { key: 'dev' }, { key: 'dev', value: ['pr'] }, { key: 7, value: 'on' }, null, [], 'dev pr'])
+      expect(modeArgs(j), JSON.stringify(j)).toBeNull();
+    expect(Object.keys(LAUNCHER_MODES).sort()).toEqual(['dev', 'recette', 'rework', 'triage']);
+  });
+  test('runLauncherMode : refus sans appeler la commande quand la demande est invalide ou le lanceur non configuré', async () => {
+    expect(await runLauncherMode({ key: 'dev', value: 'merge' }, {}, { cli: 'x', python: 'python' })).toHaveProperty('error');
+    expect(await runLauncherMode({ key: 'dev', value: 'pr' }, {}, { cli: '', python: 'python' })).toHaveProperty('error');
+    expect(await runLauncherMode({ key: 'dev', value: 'pr' }, {}, { cli: 'Z:\\absent\\orchestrateur.py', python: 'python' })).toHaveProperty('error');
   });
 });
 

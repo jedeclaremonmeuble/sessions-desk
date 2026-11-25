@@ -172,6 +172,14 @@ request it keeps, older than the window included, and keeps the requests that wa
 stage entered less than `WAIT_KEEP_MS` ago, 7 days) even when their last run left the window. Without the parameter
 (the runs list of the 🤖 screen) the answer holds the runs of the window only. Each form has its own 15 s cache entry.
 
+**Chaining settings.** The launcher has four settings that decide what runs by itself between two stages (`triage`,
+`devMode`, `recetteMode`, `reworkMode` of its `state.json`, returned as such by the view). The 🤖 screen draws the
+stages of a request from them (`chainOf`, pure: for each stage, by itself, under conditions, waits for the user, or
+off) and can change one: `POST /api/launcher/mode` `{ key, value }` types the launcher's own command (`dev relu`,
+`recette on`…) from a closed list (`LAUNCHER_MODES`, `modeArgs`). The route is an action and is in `REMOTE_NEVER`: it
+changes what ships without the user, for every request. Merging without a review (`dev merge`) is shown when it is
+the current value but cannot be chosen from the page.
+
 **What the user gave.** Every order the launcher accepted and every card answered from the page is appended to
 `sessions-dashboard-launcher-given.jsonl` (`Launcher.noteGiven`, bounded by `givenEntry`); the view returns the last
 7 days as `given`. Orders given elsewhere (the ticket's card, the code host) are not in it: the page reads them from
@@ -296,6 +304,12 @@ model · prompt suggestion · action buttons (`actionsFor`, pure) · search · n
 dialogs, menus and parked questions · full conversation and its Markdown · link with the server (disconnects,
 restarts, reload after a hot page swap) · copy on select.
 
+The quota banner, the vitals and the signals line are folded into one **status line** (`#statusline`, `renderStatus`):
+the quota of the signed-in account and, in colour, whatever crossed a threshold; a click unfolds the three (kept in
+the browser, `sd.status`). `statusChips` (pure, `status-page.test.ts`) decides what the folded line says. The toolbar
+keeps the daily buttons; the other screens and settings, the language, the relay when it is up and the version are
+rows of its `⋯` menu (`#more`), where each row carries its name.
+
 The **signals line** (`#signals`, under the vitals) is drawn by `renderSignals` from three sources the page already
 holds: `health` of each automation (`/api/automations`: the value of the history-line key an automation declares
 with `health`, sorted by its lists — `healthOf` in `automations.ts`), the deployment reading (`/api/deployments`,
@@ -347,7 +361,10 @@ The 🤖 screen opens on the **requests** (`inboxSection`), sorted by who has th
 the user, grouped by the expected action, oldest wait first, each row with its action one click away (it opens the
 detail on the order's form, `openRunWith`; nothing is sent from the row); what the launcher works on; what the user
 answered (`givenRows`) with where the request stands now; then the rest, folded. It is built from the items of the
-list (`runGroup`), so the screen and the list cannot disagree. The list keeps a request that waits for the user past
+list (`runGroup`), so the screen and the list cannot disagree. Under them, the chaining panel (`chainSection`): the
+stages of a request with who triggers each, a sentence saying where a request waits for the user with the current
+settings (`chainSummary`), and a switch per setting, confirmed with what the choice changes (`MODE_FR`). The detail's
+header uses the same settings to say what follows the user's action without them (`chainAfter`). The list keeps a request that waits for the user past
 midnight (`shownRuns`), with all its runs. "Set aside" (`mosaicDismiss`, the same browser-side store as the mosaic)
 takes a request out of the list and the mosaic until something changes; the 🤖 screen keeps it, folded, with "Put
 back" (`runGroup().aside`). The launcher's own status (health, errors, runs) comes below.
