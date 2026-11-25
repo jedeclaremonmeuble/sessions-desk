@@ -125,6 +125,10 @@ export class AskJudge {
     if (e.fails < 3 && e.nextTry <= this.now() && !this.queue.some((q) => q.key === key)) { this.queue.push({ key, reply, lastPrompt }); this.pump(); }
     return null;
   }
+  /** Verdict déjà rendu pour cette fin de message, sans rien demander au modèle (explication du statut, explain.ts). */
+  peek(sessionId: string, reply: string | null): AskVerdict | null {
+    return reply && reply.trim() ? this.entries.get(askKey(sessionId, reply))?.verdict ?? null : null;
+  }
   private pump(): void {
     const max = this.opts.maxConcurrent ?? 2;
     while (this.running < max && this.queue.length) {

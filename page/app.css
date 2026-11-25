@@ -738,3 +738,4 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 /* Fichiers et livrables : une ligne par fichier écrit, le nom d'abord. */
 .twaits.outs .tw.outf { color:var(--ink); overflow-wrap:anywhere; } .twaits.outs .tw.outf > a { color:inherit; }
 .twaits.indic.outs[open] { max-height:30vh; overflow-y:auto; }
+.twaits.indic.why .tw { color:var(--ink); white-space:normal; overflow-wrap:anywhere; } .twaits.indic.why .tw b { font-weight:600; color:var(--mute); }

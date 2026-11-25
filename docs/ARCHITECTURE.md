@@ -34,7 +34,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Background loop | `watch.ts` | Every 2 s, page open or not: notifications, "seen" from the foreground tab, git and PR refresh, module alerts |
 | Actions | `actions.ts`, `commands.ts`, `prompt.ts`, `queued.ts`, `parked.ts`, `drafts.ts` | Send, keys, interrupt (Esc, only while the screen shows the turn), focus, close, relaunch, new session; the `/` menu and its guard; what sits in a session's prompt |
 | Context handoff | `handoff.ts` | Context thresholds (`ui.context`); a session too large writes a handoff note (the `handoff` skill, found in the session's command list from `commands.ts`; refused when it is not installed), a fresh session opens on it, the old one closes. Advanced by the main server's loop after `watch.tick`, never in a request; the `/exit` wait is detached |
-| Reading | `transcript.ts`, `indicators.ts`, `mcp.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts` | Conversation view, a session's indicators (time worked, subagents, files written and pull requests created, MCP servers), full-text index, image preview, files a message names (open or download, from the session's folder, scratchpads and the page's attachments, plus the absolute paths the session itself wrote or named), attachments, "nothing new" turns, the "waits for the user?" judge |
+| Reading | `transcript.ts`, `indicators.ts`, `mcp.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts`, `explain.ts` | Conversation view, a session's indicators (time worked, subagents, files written and pull requests created, MCP servers), full-text index, image preview, files a message names (open or download, from the session's folder, scratchpads and the page's attachments, plus the absolute paths the session itself wrote or named), attachments, "nothing new" turns, the "waits for the user?" judge, where a session's status comes from ("Why this status?") |
 | Git | `gitpr.ts`, `worktrees.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests; every worktree of the machine's repositories (found from the folders of `newSession.folders` and of sessions), read in a detached pass started by the main loop after `watch.tick`, classified by `worktreeState` (pure), removed by `/api/worktree-remove` after the server checks everything again (`REMOTE_NEVER`). A session's worktree comes from its transcript (`workCites` in `state.ts`): its current folder, files it writes, a `cd` or a `git -C` that changes the repository; a worktree it only names, reads or removes does not count |
 | Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
@@ -112,6 +112,14 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
    `/mcp reconnect all` for a lost or failed server, and tells to run `/mcp` in the session for one needing sign-in
    (a reconnect does not sign in). Claude Code writes these lines only at the start of a turn, and only when they
    change: the state is the one of the last turn start where it changed.
+10. **Why this status?** (`explain.ts`, `/api/explain?pid=`) — not in the state: asked by the page for the open
+   session whose "Why this status?" block is unfolded (at most every 3 s while it stays open). `explainStatus` (pure) arranges
+   what the server already holds: the session file, the last Stop hook, the last screen read `busyFix` made for that
+   session (`screenChk`, which keeps whether the screen was readable and the line that showed the turn running,
+   `busyProof`), the "seen" mark and `quiet`, and the judge's verdict if it is there (`AskJudge.peek`, which never
+   calls the model). It reads no screen and no transcript, and uses the thresholds of `busyFix` (exported by
+   `explain.ts`): what was not observed is returned as absent, never guessed. The page adds what only it computes
+   — its `asks()` heuristic and the dialog it reads on the screen — and turns the whole into lines (`whyLines`, pure).
 
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.
@@ -168,7 +176,7 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
 ## The HTTP server (`http.ts`)
 
 - **Two paths.** The *front* answers at once from snapshots: the page files, `/api/ping`, `/api/state` and
-  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/transcript`, `/api/indicators`, `/api/image`, `/api/upload`,
+  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/explain`, `/api/transcript`, `/api/indicators`, `/api/image`, `/api/upload`,
   `/api/hook`. **Everything else goes through a queue handled one request at a time**, between two state computations,
   never during one. A slow handler there delays every action: keep it short or detach it.
 - **Route sets at the top of the file** decide access. When you add a route, decide for each set:
