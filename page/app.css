@@ -22,8 +22,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 #host { color:var(--shell); font-size:calc(11px * var(--subk, 1)); font-weight:600; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:all; }
 #live { color:var(--mute); font-size:calc(11px * var(--subk, 1)); margin-left:auto; text-align:right; } #live.down { color:var(--waiting); font-weight:600; }
 /* Santé du relais d'accès distant : discret quand il va, voyant (et cliquable pour le relancer) quand il manque. */
-.relaybtn { flex:none; font-size:calc(11px * var(--subk, 1)); padding:1px 6px; line-height:18px; align-self:center; margin-left:6px; opacity:.55; }
-.relaybtn.ko { opacity:1; color:var(--waiting); border-color:var(--waiting); font-weight:600; }
+.relaybtn { flex:none; font-size:calc(11px * var(--subk, 1)); padding:1px 6px; line-height:18px; align-self:center; margin-left:6px; color:var(--waiting); border-color:var(--waiting); font-weight:600; }
 /* La recherche prend toute sa ligne, les boutons dessous : à côté de 8 boutons, elle était écrasée en carré vide. */
 .qrow { position:relative; display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
 /* ── Barre d'outils ── Une grille de boutons tous de la même taille, alignés en colonnes d'une ligne à l'autre : la
@@ -45,7 +44,26 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .tools > #newbtn { background:var(--ink); color:var(--bg); border-color:var(--ink); font-weight:700; font-size:19px; }
 .tools > #newbtn:hover { background:var(--ink); color:var(--bg); opacity:.85; }
 .tools > #newbtn.on { background:var(--shell); border-color:var(--shell); color:var(--card); }
-.tools > #dispbtn { font-size:13px; font-weight:600; }
+/* Menu « ⋯ » : les écrans et réglages qu'on n'ouvre pas tous les jours, une ligne chacun AVEC son nom (un glyphe seul ne
+   se devine pas), la langue, l'accès distant quand il va, la version. */
+.more { position:absolute; top:calc(100% + 6px); right:0; z-index:44; width:min(290px, calc(100vw / var(--zoom, 1) - 28px)); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px; box-shadow:0 6px 24px rgba(0,0,0,.22); display:flex; flex-direction:column; gap:1px; max-height:calc(100vh / var(--zoom, 1) - 180px); overflow-y:auto; }
+.more[hidden] { display:none; }
+.more > button { display:flex; align-items:center; gap:10px; width:100%; padding:7px 9px; border:0; border-radius:6px; background:none; color:var(--ink); text-align:left; }
+.more > button[hidden] { display:none; }
+.more > button:hover, .more > button:focus-visible { background:var(--sel); }
+.more > button.on { color:var(--shell); background:color-mix(in srgb, var(--shell) 14%, var(--card)); }
+.more > button:hover .ic, .more > button.on .ic { filter:none; }
+.more .mi { flex:none; width:22px; text-align:center; color:var(--mute); font-weight:600; } .more > button.on .mi { color:inherit; }
+.more .lb { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.more .kb { flex:none; min-width:18px; padding:0 5px; border:1px solid var(--line); border-radius:4px; color:var(--mute); font:11px/16px "Cascadia Mono", Consolas, ui-monospace, monospace; text-align:center; }
+.more hr { width:100%; border:0; border-top:1px solid var(--line); margin:4px 0; }
+.more .mfoot { padding:4px 9px 2px; } .more .mfoot:has(#ver[hidden]) { display:none; }
+/* Ligne d'état : quota, poste et signaux en UNE ligne ; ce qui a franchi un seuil y est dit en couleur. Un clic déplie le détail. */
+.statusline { all:unset; box-sizing:border-box; display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px; width:100%; margin-top:8px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); cursor:pointer; }
+.statusline[hidden] { display:none; } .statusline:hover { color:var(--ink); } .statusline:focus-visible { outline:1px solid var(--mute); outline-offset:3px; border-radius:3px; }
+.statusline .car { flex:none; width:8px; } .statusline .stc { white-space:nowrap; } .statusline .stc b { color:var(--ink); font-weight:600; font-variant-numeric:tabular-nums; }
+.statusline .stc.ask, .statusline .stc.ask b { color:var(--ask); } .statusline .stc.waiting, .statusline .stc.waiting b { color:var(--waiting); }
+#statusmore[hidden] { display:none; }
 .notif { display:grid; grid-template-columns:14px 150px minmax(0, 1fr); gap:2px 8px; padding:8px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; cursor:pointer; }
 .notif:hover { border-color:var(--mute); } .notif .when { color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .notif .nt { font-weight:600; } .notif .nx { grid-column:3; color:var(--mute); font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
 .notifs { display:flex; flex-direction:column; gap:6px; } .tok { font-variant-numeric:tabular-nums; } .tools > #favonly.on { color:var(--fav); border-color:var(--fav); background:color-mix(in srgb, var(--fav) 14%, var(--card)); } .star { color:var(--fav); }
@@ -528,7 +546,7 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   body.finding:not(.mdetail) #mfind { display:block; margin:4px 12px 6px; padding:9px 12px; text-align:left; color:var(--shell); border-color:var(--shell); }
   /* Barre latérale : cibles tactiles de 44 px quelle que soit la densité choisie, 7 par ligne sur un téléphone de 360 px. */
   .sidehead { padding:12px 12px 6px; padding-top:max(12px, env(safe-area-inset-top)); }
-  .tools { --tbw:40px; gap:8px; } .tools > button { height:44px; font-size:18px; } .tools > #newbtn { font-size:22px; } .tools > #dispbtn { font-size:15px; }
+  .tools { --tbw:40px; gap:8px; } .tools > button { height:44px; font-size:18px; } .tools > #newbtn { font-size:22px; } .more > button { min-height:44px; } .statusline { min-height:32px; }
   .row-s { padding:10px 10px; } .row-s .age, .row-s .sub { font-size:calc(12px * var(--subk, 1)); }
   .grp { padding:14px 8px 6px; }
   /* Champs à 16 px : sous cette taille, Safari iOS zoome la page au focus. */
@@ -668,7 +686,6 @@ body.ro .crow .cb button { display:none; }
 
 /* Bascule de langue (vue d'ensemble) */
 .langsw { float:right; margin-top:-30px; font-size:calc(12px * var(--subk, 1)); padding:3px 10px; font-weight:600; }
-.langtop { flex:none; font-size:calc(11px * var(--subk, 1)); font-weight:600; padding:1px 7px; line-height:18px; align-self:center; }
 /* Choix en cours sur ce fil : les boutons des messages restent visibles, pour en retenir plusieurs. */
 .crow.picking .cmsg .who button.tos { opacity:1; } .cmsg.anchor .who button.tos { color:var(--ask); border-color:var(--ask); }
 
