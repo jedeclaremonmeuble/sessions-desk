@@ -684,6 +684,7 @@ export class Launcher {
     const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
       versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned, abandonRefused,
       given: this.#given(now), standing, cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
+      abandonReasons: this.d.cfg.modules.launcher?.abandonReasons ?? [],
       cost: roundHalfEven(runs.reduce((t, r) => t + (Number(r.costUsd ?? 0) || 0), 0), 2),
       triage: st?.triage ?? null, devMode: st?.devMode ?? null, recetteMode: st?.recetteMode ?? null, reworkMode: st?.reworkMode ?? null };
     if (gen === this.#gen) {

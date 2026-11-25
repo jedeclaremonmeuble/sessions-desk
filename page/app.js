@@ -4970,6 +4970,18 @@ function renderOrders(it) {
     const f = el('div', 'orderform confirm');
     f.append(el('div', null, T('🗑️ Abandonner HD-' + hd + ' : le sujet n’a plus d’intérêt. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close « Abandonné ».',
       '🗑️ Drop HD-' + hd + ': the subject is no longer worth pursuing. The requester is told with your note, the questions still open are closed and the request is closed as "Dropped".')));
+    // Motifs tout faits (modules.launcher.abandonReasons) : un clic remplit le mot, qui reste modifiable avant l'envoi.
+    const reasons = (runData && Array.isArray(runData.abandonReasons)) ? runData.abandonReasons : [];
+    if (reasons.length) {
+      const chips = el('div', 'actions');
+      chips.append(el('span', 'meta', T('Motif :', 'Reason:')));
+      for (const r of reasons) {
+        const c = el('button', 'quick' + (orderUi.text === r ? ' primary' : ''), r.length > 60 ? r.slice(0, 57) + '…' : r); c.title = r; c.disabled = orderUi.busy;
+        c.onclick = () => { orderUi.text = r; renderOrders(it); };
+        chips.append(c);
+      }
+      f.append(chips);
+    }
     const ta = el('textarea'); ta.value = orderUi.text; ta.maxLength = 2000; ta.rows = 3;
     ta.placeholder = T('Mot pour le demandeur (obligatoire) — ex. « Le réglage a été corrigé à la main entre-temps, il n’y a plus rien à faire. »', 'Note to the requester (required) — e.g. "The setting was fixed by hand in the meantime, nothing is left to do."');
     const ok = el('button', 'primary', T('Abandonner et prévenir le demandeur', 'Drop and tell the requester')); ok.disabled = orderUi.busy || !orderUi.text.trim();
