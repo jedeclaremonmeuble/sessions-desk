@@ -289,8 +289,14 @@ operation runs `tmux` or `ps` without a shell (`Exec`, replaced by a fake in `tm
 - **Elsewhere outside Windows.** `dataDir` (`config.ts`) gives the data folder (`~/Library/Application Support`,
   or XDG); `%LOCALAPPDATA%` in the config file expands to it. `registerFocusProtocol` (registry) is skipped;
   `SIGTERM` stops the server cleanly. The launch folder of a conversation is read from its transcript whether the
-  path is a Windows or a POSIX one (`CWD_RX`, `splitPathParent`). The scripts of `server/watchdog` and `server/scripts/*.ps1` have no
-  counterpart yet.
+  path is a Windows or a POSIX one (`CWD_RX`, `splitPathParent`).
+- **Install and update on macOS.** `server/scripts/macos-service.ts` (`npm run service`) stands in for
+  `server/watchdog`, much smaller: a launchd agent runs the server from the clone (no run copy) with `KeepAlive`,
+  and a second one runs `runUpdate` at a fixed interval. `updateDecision` and `updatePlan` (pure) are the rules of
+  `Get-UpdateDecision` and `Get-DeployPlan` that still apply; the target is always `deploy/green`. A restart that
+  leaves the server silent resets the clone to the previous commit (it was checked clean, with no local commit) and
+  records the commit as failed. `macos-service.test.ts` runs the pass on throw-away git repositories on every
+  system and, on macOS, loads a real agent under a test name on a test port. Never start it on 8765 from a test.
 
 ## Ports and instances
 
@@ -349,8 +355,10 @@ a safe first look.
 
 - `npm test` builds the driver once (`global-setup.ts`; `SD_DRIVER_EXE` uses a prebuilt one), then runs vitest,
   **one file at a time**. Windows only; CI runs on `windows-latest`.
-- `npm run test:tmux` runs the `tmux-*.test.ts` files, the only ones meant to pass outside Windows so far; the
-  `tmux` job of CI runs them on `macos-latest` and `ubuntu-latest`. `tmux-tabs.test.ts` covers what opening a tab asks of the driver. `tmux-live.test.ts` needs a real tmux and is
+- `npm run test:tmux` runs the `tmux-*.test.ts` and `macos-*.test.ts` files, the only ones meant to pass outside Windows so far; the
+  `tmux` job of CI runs them on `ubuntu-latest` for every pull request, and `macos.yml` on `macos-latest` for `main`
+  and for the pull requests that touch the files it lists (that runner is expensive: add a file there when only
+  macOS can prove it). `tmux-tabs.test.ts` covers what opening a tab asks of the driver. `tmux-live.test.ts` needs a real tmux and is
   skipped without one (Windows): its test consoles are `test/fake-console.mjs` run under the name `claude` in a tmux
   server of their own (`TmuxBench`, `tmux-helpers.ts`, socket `sd-test-…`), never the user's. It also starts the
   whole server on a throw-away profile and that tmux.

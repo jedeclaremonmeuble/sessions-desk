@@ -14,7 +14,7 @@ concurrency:
 
 # Where the jobs run. By default on GitHub's runners. A repository whose Actions minutes are counted (a private one)
 # can send them to its own runners instead, with repository variables that hold a runner label:
-# RUNNER_WINDOWS for the Windows job, RUNNER_LINUX for the Linux ones, RUNNER_MACOS for the macOS one.
+# RUNNER_WINDOWS for the Windows job, RUNNER_LINUX for the Linux ones, RUNNER_MACOS for the macOS one (macos.yml).
 # RUNNER_MACOS also takes the value "none": the macOS job is then left out, for a repository that has neither
 # minutes nor a Mac to give it. Delete the variable to get the job back on GitHub's runners.
 # Do not set them on a repository that takes pull requests from people you do not know: a pull request runs its
@@ -43,13 +43,9 @@ jobs:
       - run: npm test
 
   tmux:
-    # macOS and Linux: the tmux driver and the server on it, against a real tmux. Not the whole suite yet.
-    strategy:
-      fail-fast: false
-      matrix:
-        # The names stay those of GitHub's runners, whatever machine takes the job: they are the names of the checks.
-        os: ${{ fromJSON(vars.RUNNER_MACOS == 'none' && '["ubuntu-latest"]' || '["macos-latest", "ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RUNNER_LINUX || 'ubuntu-latest') || (vars.RUNNER_MACOS || 'macos-latest') }}
+    # Linux: the tmux driver and the server on it, against a real tmux. Not the whole suite yet. The same tests
+    # run on macOS from macos.yml, less often (that runner is expensive).
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-latest' }}
     timeout-minutes: 10
     defaults:
       run:
@@ -61,9 +57,7 @@ jobs:
           node-version: 22
       - name: tmux
         run: |
-          if ! command -v tmux >/dev/null; then
-            if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update -qq && sudo apt-get install -y -qq tmux; fi
-          fi
+          command -v tmux >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq tmux; }
           tmux -V
       - run: npm ci
       - run: npm run typecheck

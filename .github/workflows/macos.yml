@@ -1,0 +1,45 @@
+name: macos
+
+# The macOS runner costs ten times a Linux one: it runs on main, on demand, and on the pull requests that touch
+# what only macOS can prove (the tmux driver, opening tabs, the launchd install). The same tests run on Linux for
+# every pull request (`tmux` job of tests.yml), except the launchd ones.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/macos.yml
+      - server/package.json
+      - server/package-lock.json
+      - server/scripts/macos-service.ts
+      - server/src/actions.ts
+      - server/src/config.ts
+      - server/src/driver.ts
+      - server/src/driver-tmux.ts
+      - server/src/main.ts
+      - server/test/fake-console.mjs
+      - server/test/macos-*
+      - server/test/tmux-*
+
+jobs:
+  tmux-macos:
+    # RUNNER_MACOS, a repository variable: a runner of your own, or "none" to leave this job out (see tests.yml).
+    if: vars.RUNNER_MACOS != 'none'
+    runs-on: ${{ vars.RUNNER_MACOS || 'macos-latest' }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: tmux
+        run: |
+          command -v tmux >/dev/null || brew install tmux
+          tmux -V
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:tmux
