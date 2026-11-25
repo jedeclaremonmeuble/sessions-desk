@@ -1,10 +1,11 @@
 // Équipe : la route de dépôt d'un transfert, sur un serveur Node réel (port de test, profil factice). C'est la SEULE
 // route ouverte à un autre que le propriétaire du poste : ce fichier vérifie qu'elle n'ouvre rien d'autre.
 import { readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { gzipSync } from 'node:zlib';
-import { ACTIONS, REMOTE_NEVER, REMOTE_OK, TEAM_HISTORY, TEAM_OFFER, TEAM_ROUTES } from '../src/http.ts';
+import { ACTIONS, MAX_BODY, REMOTE_NEVER, REMOTE_OK, TEAM_HISTORY, TEAM_OFFER, TEAM_ROUTES } from '../src/http.ts';
 import { buildFixture, call, post, sleep, startServer, TS_ORIGIN, TS_OWNER, type Fixture, type Srv } from './parity/harness.ts';
 
 const ALEX = 'alex@example.com', INTRUS = 'intrus@example.com';
@@ -27,6 +28,18 @@ afterAll(async () => { await s?.stop(); fx?.cleanup(); });
 const from = (login: string | null, body: string, o: { peer?: boolean; origin?: string; method?: string; path?: string } = {}) =>
   call(s, o.path ?? TEAM_OFFER, { method: o.method ?? 'POST', ...(o.method === 'GET' ? {} : { body }), origin: o.origin ?? null,
     headers: { ...(login ? { 'tailscale-user-login': login } : {}), ...(o.peer === false ? {} : { 'x-sd-peer': '1' }), 'x-forwarded-for': '100.64.0.2' } });
+/** Dépôt d'un paquet ANNONCÉ à `bytes` octets, dont le corps n'est pas envoyé : le serveur juge sur la longueur annoncée.
+ *  Envoyer le corps ferait dépendre le test de l'instant : le serveur répond 413 puis coupe sans attendre la fin du corps,
+ *  et le client qui écrit encore voit la coupure (ECONNRESET) au lieu de la réponse. Ici il n'écrit rien : il lit le 413. */
+const announced = (login: string, bytes: number): Promise<number> => new Promise((ok, ko) => {
+  const rq = request({ host: '127.0.0.1', port: s.port, path: TEAM_OFFER, method: 'POST', timeout: 30000,
+    headers: { host: `localhost:${s.port}`, 'content-type': 'application/json; charset=utf-8', 'content-length': String(bytes),
+      'tailscale-user-login': login, 'x-sd-peer': '1', 'x-forwarded-for': '100.64.0.2' } }, (res) => {
+    res.resume(); res.on('end', () => { rq.destroy(); ok(res.statusCode ?? 0); });
+  });
+  rq.on('timeout', () => rq.destroy(new Error('délai dépassé'))); rq.on('error', ko);
+  rq.flushHeaders();
+});
 type Row = { id: string; from: string; state: string; history?: boolean; historyBytes?: number };
 const inbox = async (): Promise<Row[]> => (await call(s, '/api/state')).json().team.inbox;
 /** L'état servi est un instantané (recalculé chaque seconde, et juste après une action) : on attend qu'il dise `ok`. */
@@ -76,6 +89,8 @@ describe('dépôt d’un transfert', () => {
     // ou voit la coupure pendant qu'il envoie encore : les deux disent le refus, et rien n'est entré dans la boîte.
     const big = await from(ALEX, offer(C, { note: 'x'.repeat(1024 * 1024 + 10) })).then((r) => r.code, (e: NodeJS.ErrnoException) => e.code);
     expect([413, 'ECONNRESET', 'EPIPE', 'ECONNABORTED']).toContain(big);
+    // Longueur annoncée seule, sans corps : plus de course avec la coupure, le serveur doit répondre 413.
+    expect(await announced(ALEX, MAX_BODY + 1)).toBe(413);
     expect((await inbox()).map((i) => i.id)).toEqual([B]);
   });
   test('être membre n’ouvre RIEN d’autre : ni lecture, ni action, ni la boîte elle-même', async () => {
