@@ -388,10 +388,10 @@ the browser, `sd.status`). `statusChips` (pure, `status-page.test.ts`) decides w
 keeps the daily buttons; the other screens and settings, the language, the relay when it is up and the version are
 rows of its `⋯` menu (`#more`), where each row carries its name.
 
-The **signals line** (`#signals`, under the vitals) is drawn by `renderSignals` from four sources the page already
+The **signals line** (`#signals`, under the vitals) is drawn by `renderSignals` from five sources the page already
 holds: `health` of each automation (`/api/automations`: the value of the history-line key an automation declares
 with `health`, sorted by its lists — `healthOf` in `automations.ts`), the deployment reading (`/api/deployments`,
-through `versionsView`), `workflows` and `connections` of the state. `signalsView` (pure, `signals-page.test.ts`) turns them into
+through `versionsView`), `workflows` and `connections` of the state, and `mcpDown` of the live sessions (one 🔌 cell for all of them, grouped by server: an MCP server's sign-in has no command to ask, only sessions tell). `signalsView` (pure, `signals-page.test.ts`) turns them into
 cells; a new signal is a new source there, not a new line in the header.
 
 The page polls `/api/state` every 2 s; the state carries the server's boot id and a fingerprint of the page files,

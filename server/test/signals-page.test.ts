@@ -1,15 +1,15 @@
 // Page : la ligne de signaux sous les signes vitaux (signalsView, PURE, extraite de app.js et exécutée seule) — ce que
 // surveille un automate, l'état de déploiement, les exécutions GitHub Actions des dépôts suivis, la connexion des
-// outils en ligne de commande.
+// outils en ligne de commande, les serveurs MCP tombés dans les sessions.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
 
 const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
-const m = /\nfunction signalsView\(autos, dep, flows, now, conns\) \{[\s\S]*?\n\}\n/.exec(js);
+const m = /\nfunction signalsView\(autos, dep, flows, now, conns, mcp\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('signalsView introuvable dans la page');
-const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown) => { cells: any[] } | null;
+const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown, mcp?: unknown) => { cells: any[] } | null;
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const MIN = 60000;
 const auto = (health: Record<string, unknown> | null, o: Record<string, unknown> = {}) => ({ id: 'sante', label: 'Santé prod', icon: '🩺', everyMinutes: 60,
@@ -93,6 +93,29 @@ describe('ligne de signaux', () => {
     const c = signalsView(null, null, null, NOW, { list: [conn({ state: 'down', detail: 'ERROR: run the login command', since: NOW - 3 * 60 * MIN, at: NOW - MIN })] })!.cells[0];
     expect(c).toMatchObject({ big: 'à reconnecter', level: 'waiting' });
     expect(c.tip.split('\n')).toEqual(['Nuage : à reconnecter — ERROR: run the login command — vérifié il y a 1 min', 'Déconnecté depuis 3 h', 'Clic : ouvrir un terminal sur « nuage login » (à distance : la copier)']);
+  });
+
+  test('serveurs MCP tombés : une seule case, orange, après les outils ; un clic ouvre la première session touchée', () => {
+    const sess = (key: string, label: string, down: string[]) => ({ key, label, down });
+    expect(signalsView(null, null, null, NOW, null, [])).toBeNull();
+    expect(signalsView(null, null, null, NOW, null, [sess('a', 'Panier', [])])).toBeNull();
+    const one = signalsView(null, null, null, NOW, { list: [conn()] }, [sess('a', 'Refonte du panier', ['claude.ai Supervision'])])!.cells;
+    expect(one.map((c) => c.key)).toEqual(['conn:nuage', 'mcp']);
+    expect(one[1]).toMatchObject({ icon: '🔌', label: 'MCP', big: 'Supervision', level: 'ask', stale: false, go: { session: 'a' } });
+    expect(one[1].tip.split('\n')[1]).toBe('Supervision — Refonte du panier');
+  });
+
+  test('serveurs MCP tombés : le même dans plusieurs sessions est compté ; plusieurs serveurs, le plus répandu d’abord', () => {
+    const sess = (key: string, label: string, down: string[]) => ({ key, label, down });
+    const same = signalsView(null, null, null, NOW, null, [sess('a', 'Panier', ['claude.ai Supervision']), sess('b', 'Facture', ['claude.ai Supervision'])])!.cells[0];
+    expect(same).toMatchObject({ big: 'Supervision ×2', go: { session: 'a' } });
+    expect(same.tip.split('\n')[1]).toBe('Supervision — 2 sessions : Panier, Facture');
+    const many = signalsView(null, null, null, NOW, null, [sess('a', 'Panier', ['plugin:demo:data', 'claude.ai Agenda']), sess('b', 'Facture', ['claude.ai Supervision', 'plugin:demo:data'])])!.cells[0];
+    expect(many).toMatchObject({ big: '3 à reconnecter', go: { session: 'a' } });
+    expect(many.tip.split('\n').slice(1, 4)).toEqual(['plugin:demo:data — 2 sessions : Panier, Facture', 'Agenda — Panier', 'Supervision — Facture']);
+    expect(many.tip).toContain('Clic : ouvrir « Panier »');
+    const crowd = signalsView(null, null, null, NOW, null, ['a', 'b', 'c', 'd', 'e'].map((k) => sess(k, 'S' + k, ['crm-demo'])))!.cells[0];
+    expect(crowd.tip.split('\n')[1]).toBe('crm-demo — 5 sessions : Sa, Sb, Sc, Sd…');
   });
 
   test('outil jamais vérifié, commande introuvable, vérification sans réponse', () => {
