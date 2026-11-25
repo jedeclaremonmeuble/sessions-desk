@@ -353,7 +353,10 @@ action expected (a question to answer, a pull request to approve, a go-ahead, a 
 first, each with its action one click away; what the orchestrator is working on; what you answered over the last
 7 days and where each of those requests stands now; then the rest. A request that waits for you stays in the list
 for 7 days, not only until midnight; "Set aside" takes it out of the list and the mosaic until something changes.
-The orchestrator's own status (health, errors, runs) comes below.
+Then a chaining panel draws the stages of a request (triage, diagnosis, go-ahead, development, review, testing,
+rework, delivery, production), says for each whether it runs by itself or waits for you with the orchestrator's
+current settings, and lets you switch a setting after a confirmation that states what it changes — from the
+machine itself only, never remotely. The orchestrator's own status (health, errors, runs) comes below.
 
 A request's detail starts with one sentence saying who has the ball and what to do, then the orders (the expected
 one stands out), then a single timeline, newest first: its runs, what you answered and the ticket's exchanges, with

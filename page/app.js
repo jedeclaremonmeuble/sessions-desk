@@ -2417,8 +2417,9 @@ function renderLauncher() {
   if (!L.present) { main.append(el('div', 'empty', T('Lanceur absent de ce poste.', 'No launcher on this machine.'))); return; }
   // D'abord les DEMANDES, rangées par qui a la main ; l'état du lanceur lui-même (santé, erreurs, runs) vient après.
   inboxSection(main);
+  chainSection(main, L);
   main.append(el('h2', 'ibx-h', T('🤖 État du lanceur', '🤖 Launcher status')));
-  main.append(el('div', 'meta', T('Modes :triage ' + L.triage + ' · dev ' + L.devMode + ' · recette ' + L.recetteMode + ' · reprise ' + L.reworkMode + ' · coût des runs affichés : ' + L.cost.toLocaleString(LOCALE) + ' $', 'Modes: triage ' + L.triage + ' · dev ' + L.devMode + ' · testing ' + L.recetteMode + ' · rework ' + L.reworkMode + ' · cost of the runs shown: $' + L.cost.toLocaleString('en-GB'))));
+  main.append(el('div', 'meta', T('Coût des runs affichés : ' + L.cost.toLocaleString(LOCALE) + ' $', 'Cost of the runs shown: $' + L.cost.toLocaleString('en-GB'))));
   // Santé
   const hb = L.heartbeat ? L.now - L.heartbeat : null;
   const tiles = el('div', 'tiles');
@@ -2665,6 +2666,118 @@ function inboxSection(main) {
   main.append(dr);
 }
 const inboxOpen = { given: false, rest: false };   // sections dépliées : gardées d'un rafraîchissement à l'autre
+
+// ── ENCHAÎNEMENTS du lanceur (écran 🤖) : ce qui part SEUL d'une étape à la suivante, et où une demande t'attend. Le
+// lanceur a quatre réglages (tri des réponses, développement, recette, reprise), lus dans son état ; ils n'étaient
+// qu'une ligne de codes (« triage shadow · dev pr… ») que rien n'expliquait ni ne permettait de changer d'ici. La page
+// dit ce que chacun enchaîne, et le change par la commande du lanceur (POST /api/launcher/mode, jamais à distance).
+// chainOf est PURE (testée : server/test/page-chain.test.ts) : réglages → les étapes d'une demande, dans l'ordre.
+//   who : 'auto' (part seul) · 'cond' (seul sous conditions, sinon t'attend) · 'you' (t'attend) · 'off' (ne se fait pas)
+//   mode, value : le réglage du lanceur qui gouverne l'étape, et sa valeur (absente : celle par défaut, éteint).
+function chainOf(m) {
+  const dev = (m && m.devMode) || 'off', rec = (m && m.recetteMode) || 'off', rew = (m && m.reworkMode) || 'off', tri = (m && m.triage) || 'off', on = dev !== 'off';
+  return [
+    { key:'triage', icon:'🧹', label:T('Tri des réponses', 'Reply triage'), who: tri === 'on' ? 'auto' : 'off', mode:'triage', value: tri,
+      note: tri === 'on' ? T('une réponse sans élément nouveau ne relance rien', 'a reply with nothing new restarts nothing') : tri === 'shadow' ? T('à blanc : le tri est noté, mais chaque réponse relance un diagnostic', 'dry run: the verdict is recorded, but every reply restarts a diagnosis') : T('éteint : chaque réponse relance un diagnostic', 'off: every reply restarts a diagnosis') },
+    { key:'diagnosis', icon:'🔍', label:T('Diagnostic', 'Diagnosis'), who:'auto', note:T('part seul à l’arrivée d’une demande ou d’une réponse', 'starts by itself when a request or a reply arrives') },
+    { key:'go', icon:'▶', label:T('Feu vert', 'Go-ahead'), who: on ? 'cond' : 'you',
+      note: on ? T('seul quand le diagnostic conclut « correctif simple » ; sinon il t’attend', 'by itself when the diagnosis concludes "simple fix"; otherwise it waits for you') : T('il t’attend — et rien ne part tant que le développement est éteint', 'it waits for you — and nothing starts while development is off') },
+    { key:'dev', icon:'🛠️', label:T('Développement', 'Development'), who: on ? 'auto' : 'off', mode:'dev', value: dev,
+      note: on ? T('ouvre une PR, jamais mergée sans relecture', 'opens a PR, never merged without a review') : T('éteint : aucun correctif automatique', 'off: no automatic fix') },
+    { key:'review', icon:'🔎', label:T('Relecture', 'Review'), who: on ? 'auto' : 'off', note:T('chaque PR ouverte par le lanceur est relue', 'every PR the launcher opens is reviewed') },
+    { key:'testing', icon:'🖥️', label:T('Recette', 'Testing'), who: rec === 'on' ? 'auto' : 'off', mode:'recette', value: rec,
+      note: rec === 'on' ? T('à l’écran, pour une PR qui touche un écran (captures en note)', 'on screen, for a PR that touches a screen (screenshots in a note)') : T('éteinte : aucune recette à l’écran', 'off: no on-screen testing') },
+    { key:'rework', icon:'🔁', label:T('Reprise', 'Rework'), who: rew === 'on' ? 'auto' : 'you', mode:'rework', value: rew,
+      note: rew === 'on' ? T('seule après une relecture « à reprendre » ou une recette KO', 'by itself after a "needs rework" review or failed testing') : T('elle t’attend : « Reprendre la PR »', 'it waits for you: "Rework the PR"') },
+    { key:'delivery', icon:'🚀', label:T('Livraison', 'Delivery'), who: dev === 'merge' ? 'auto' : dev === 'relu' ? 'cond' : 'you',
+      note: dev === 'merge' ? T('seule dès que build et tests sont verts, sans relecture', 'by itself as soon as build and tests are green, with no review')
+        : dev === 'relu' ? T('seule pour un correctif « simple » couvert par un test, relu ✅ (et recette ✅) ; sinon elle t’attend', 'by itself for a "simple" fix covered by a test, reviewed ✅ (and tested ✅); otherwise it waits for you')
+        : T('elle t’attend : « Livrer la PR »', 'it waits for you: "Ship the PR"') },
+    { key:'production', icon:'🏁', label:T('Production', 'Production'), who:'auto', note:T('rebase, contrôles rejoués, merge, puis déploiement suivi jusqu’au bout', 'rebase, checks replayed, merge, then the deployment followed to the end') },
+  ];
+}
+// Où une demande t'attend avec ces réglages, en une phrase. PURE (testée, idem).
+function chainSummary(steps) {
+  const mine = (steps || []).filter(s => s.who === 'you').map(s => s.label), cond = (steps || []).filter(s => s.who === 'cond').map(s => s.label);
+  if (!mine.length && !cond.length) return T('Avec ces réglages, une demande va de bout en bout sans toi.', 'With these settings, a request goes from end to end without you.');
+  return T('Avec ces réglages, une demande t’attend ', 'With these settings, a request waits for you ')
+    + [mine.length ? T('à : ', 'at: ') + mine.join(', ') : '', cond.length ? T('parfois à : ', 'sometimes at: ') + cond.join(', ') : ''].filter(Boolean).join(T(' ; ', '; ')) + '.';
+}
+// Ce qui s'enchaîne SANS TOI après ton geste, d'après les réglages. PURE (testée, idem) : '' quand rien à annoncer.
+function chainAfter(kind, m) {
+  const rec = m && m.recetteMode === 'on', rew = m && m.reworkMode === 'on';
+  if (kind === 'go') return T('développement → relecture', 'development → review') + (rec ? T(' → recette à l’écran si la PR touche un écran', ' → on-screen testing if the PR touches a screen') : '')
+    + (rew ? T(' (reprise automatique si l’une d’elles la refuse)', ' (automatic rework if one of them rejects it)') : '') + T(', puis la PR revient vers toi pour la livraison', ', then the PR comes back to you for delivery');
+  if (kind === 'pr') return T('rebase, contrôles rejoués (20 à 40 min), merge, déploiement — jusqu’en production', 'rebase, checks replayed (20 to 40 min), merge, deployment — all the way to production');
+  return '';
+}
+const WHO_FR = { auto:T('🤖 seul', '🤖 by itself'), cond:T('🤖 ou ✋ selon le cas', '🤖 or ✋ depending'), you:T('✋ t’attend', '✋ waits for you'), off:T('⏸ éteint', '⏸ off') };
+// Valeurs d'un réglage : leur nom, et ce que le choisir change (dit avant de confirmer).
+const MODE_FR = {
+  triage: { off:[T('éteint', 'off'), T('chaque réponse d’un demandeur relance un diagnostic.', 'every reply from a requester restarts a diagnosis.')],
+    shadow:[T('à blanc', 'dry run'), T('le tri est noté pour être jugé, sans rien changer : chaque réponse relance encore un diagnostic.', 'the triage verdict is recorded to be judged, changing nothing: every reply still restarts a diagnosis.')],
+    on:[T('allumé', 'on'), T('une réponse sans élément nouveau (un merci, un accusé de réception) ne relance plus de diagnostic.', 'a reply with nothing new (a thank-you, an acknowledgement) no longer restarts a diagnosis.')] },
+  dev: { off:[T('éteint', 'off'), T('plus aucun correctif automatique ne part, même après un feu vert.', 'no automatic fix starts any more, even after a go-ahead.')],
+    pr:[T('PR à valider', 'PR to approve'), T('chaque PR ouverte par le lanceur attend ta validation avant d’être livrée.', 'every PR the launcher opens waits for your approval before it ships.')],
+    relu:[T('livraison seule si relue ✅', 'ships alone if reviewed ✅'), T('une PR relue ✅ part SEULE en production quand le correctif était « simple », couvert par un test et que sa recette est ✅ — seulement les PR ouvertes à partir de maintenant. Les autres attendent toujours ta validation.', 'a PR reviewed ✅ ships to production BY ITSELF when the fix was "simple", covered by a test and its testing is ✅ — only for the PRs opened from now on. The others still wait for your approval.')],
+    merge:[T('merge sans relecture', 'merge without review'), ''] },
+  recette: { off:[T('éteinte', 'off'), T('plus de recette à l’écran : la relecture part sans elle.', 'no more on-screen testing: the review starts without it.')],
+    on:[T('allumée', 'on'), T('une PR qui touche un écran est déployée sur l’environnement de dev et recettée à l’écran avant sa relecture ; un verdict autre que ✅ retient une livraison seule.', 'a PR that touches a screen is deployed to the dev environment and tested on screen before its review; a verdict other than ✅ holds back an unattended delivery.')] },
+  rework: { off:[T('éteinte', 'off'), T('après une relecture « à reprendre » ou une recette KO, la PR t’attend.', 'after a "needs rework" review or failed testing, the PR waits for you.')],
+    on:[T('allumée', 'on'), T('après une relecture « à reprendre » ou une recette KO, le lanceur reprend la PR lui-même, puis la fait relire.', 'after a "needs rework" review or failed testing, the launcher reworks the PR itself, then has it reviewed.')] },
+};
+const MODE_VALUES = { triage:['off', 'shadow', 'on'], dev:['off', 'pr', 'relu'], recette:['off', 'on'], rework:['off', 'on'] };
+let chainUi = { open: null, busy: false, result: null };   // open : { mode, value } à confirmer
+async function sendMode(mode, value) {
+  if (!canWrite || REMOTE || chainUi.busy) return;
+  chainUi.busy = true; chainUi.result = null; renderLauncher();
+  let res;
+  try {
+    const r = await fetch('/api/launcher/mode', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ key: mode, value }) });
+    const j = await r.json().catch(() => ({}));
+    res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('réglage refusé (' + r.status + ')', 'setting refused (' + r.status + ')')) } : { ok: true, text: '✅ ' + (j.message || T('réglage changé', 'setting changed')) };
+  } catch { res = { ok: false, text: T('⛔ lanceur injoignable', '⛔ launcher unreachable') }; }
+  chainUi = { open: res.ok ? null : chainUi.open, busy: false, result: res };
+  say(res.text.split('\n')[0]);
+  await loadLauncher(); if (launchMode) renderLauncher();
+}
+function chainSection(main, L) {
+  const steps = chainOf(L), can = canWrite && !REMOTE;
+  main.append(el('h2', 'ibx-h', T('⚙️ Enchaînements — ce qui part seul', '⚙️ Chaining — what runs by itself')));
+  main.append(el('div', 'meta', chainSummary(steps)));
+  const row = el('div', 'chain');
+  steps.forEach((s, i) => {
+    if (i) row.append(el('span', 'ch-arr', '→'));
+    const c = el('div', 'ch-step ' + s.who);
+    c.append(el('div', 'ch-l', s.icon + ' ' + s.label), el('div', 'ch-w', WHO_FR[s.who]), el('div', 'ch-n', s.note));
+    if (s.mode) {
+      const vals = MODE_VALUES[s.mode].includes(s.value) ? MODE_VALUES[s.mode] : MODE_VALUES[s.mode].concat(s.value), sw = el('div', 'ch-sw');
+      for (const v of vals) {
+        const cur = v === s.value, b = el('button', 'quick' + (cur ? ' on' : ''), (MODE_FR[s.mode][v] || [v])[0]);
+        b.disabled = cur || !can || chainUi.busy || !MODE_VALUES[s.mode].includes(v);
+        b.title = cur ? T('Réglage actuel', 'Current setting') : !can ? T('Se change depuis le poste lui-même, écriture permise', 'Changed from the machine itself, with write allowed') : (MODE_FR[s.mode][v] || ['', ''])[1];
+        b.onclick = () => { chainUi = { open: { mode: s.mode, value: v, label: s.label }, busy: false, result: null }; renderLauncher(); };
+        sw.append(b);
+      }
+      c.append(sw);
+    }
+    row.append(c);
+  });
+  main.append(row);
+  const o = chainUi.open;
+  if (o) {
+    const f = el('div', 'orderform confirm'), names = MODE_FR[o.mode];
+    f.append(el('div', null, T('⚙️ ' + o.label + ' → « ' + names[o.value][0] + ' » : ', '⚙️ ' + o.label + ' → "' + names[o.value][0] + '": ') + names[o.value][1]));
+    const ok = el('button', 'primary', T('Confirmer le réglage', 'Confirm the setting')); ok.disabled = chainUi.busy; ok.onclick = () => sendMode(o.mode, o.value);
+    const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { chainUi = { open: null, busy: false, result: null }; renderLauncher(); };
+    const a = el('div', 'actions'); a.append(ok, cancel);
+    f.append(a, el('div', 'hint', T('Commande du lanceur « ' + o.mode + ' ' + o.value + ' » — elle vaut pour toutes les demandes, à partir de sa prochaine passe.', 'Launcher command "' + o.mode + ' ' + o.value + '" — it applies to every request, from its next pass on.')));
+    main.append(f);
+  }
+  if (chainUi.busy) main.append(el('div', 'meta', T('Réglage en cours de transmission au lanceur…', 'Sending the setting to the launcher…')));
+  else if (chainUi.result) main.append(el('pre', 'orderres ' + (chainUi.result.ok ? 'ok' : 'ko'), chainUi.result.text));
+  if (!can) main.append(el('div', 'meta', T('Les réglages se changent depuis le poste lui-même (jamais à distance), écriture permise.', 'The settings are changed from the machine itself (never remotely), with write allowed.')));
+}
 
 // ── Runs du lanceur DANS LA LISTE (groupe 🤖) : une ligne par DEMANDE (runsByHd, plus bas) regroupant ses runs du jour (depuis minuit) et tout run en cours, avec le
 // détail d'une session manuelle (conversation, fichiers, coût, PR). Lecture seule. Source : /api/launcher?hours=24, relu
@@ -3462,15 +3575,16 @@ function guideOf(g) {
   if (g.todo) {
     const text = {
       question: T('Réponds à la carte ci-dessous : le lanceur lit ta réponse à sa prochaine passe et reprend la demande.', 'Answer the card below: the launcher reads your answer on its next pass and takes the request up again.'),
-      go: g.cards ? T('Décide sur la carte ci-dessous. « Lancer » met le correctif en file : développement, relecture, puis la PR revient vers toi pour la livraison.', 'Decide on the card below. "Start" queues the fix: development, review, then the PR comes back to you for delivery.')
-        : T('Donne le feu vert (avec une consigne au besoin) : le correctif part en file — développement, relecture, puis la PR revient vers toi pour la livraison. Sinon, abandonne le sujet.', 'Give the go-ahead (with an instruction if needed): the fix is queued — development, review, then the PR comes back to you for delivery. Otherwise, drop the subject.'),
-      pr: T('Valide la PR' + pr + '. « Livrer » la mène jusqu’à la production sans autre intervention (rebase, contrôles rejoués, merge, déploiement) ; sinon fais-la relire ou reprendre.', 'Approve PR' + pr + '. "Ship" takes it to production with no further action (rebase, checks replayed, merge, deployment); otherwise have it reviewed or reworked.'),
+      go: g.cards ? T('Décide sur la carte ci-dessous : « Lancer » met le correctif en file.', 'Decide on the card below: "Start" queues the fix.')
+        : T('Donne le feu vert (avec une consigne au besoin) pour mettre le correctif en file ; sinon, abandonne le sujet.', 'Give the go-ahead (with an instruction if needed) to queue the fix; otherwise, drop the subject.'),
+      pr: T('Valide la PR' + pr + ' : « Livrer » la mène jusqu’à la production sans autre intervention ; sinon fais-la relire ou reprendre.', 'Approve PR' + pr + ': "Ship" takes it to production with no further action; otherwise have it reviewed or reworked.'),
       refused: T('La livraison de la PR' + pr + ' a été refusée : les gestes proposés sont ceux qui lèvent ce refus.', 'The delivery of PR' + pr + ' was refused: the orders offered are the ones that clear this refusal.'),
       close: T('Le diagnostic conclut qu’il n’y a rien à corriger : clos la demande, ton mot prévient le demandeur.', 'The diagnosis concludes there is nothing to fix: close the request, your note tells the requester.'),
       manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. Une fois fait, « Abandonner le sujet » clôt la demande et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. Once done, "Drop the subject" closes the request and your note tells the requester.'),
       other: T('Décide de la suite : relancer un correctif, reprendre le sujet dans une session, ou abandonner.', 'Decide what comes next: start a fix again, take the subject over in a session, or drop it.'),
     }[g.todo.kind] || '';
-    return { look: g.todo.kind === 'refused' ? 'waiting' : 'ask', who: T('👉 À toi — ', '👉 Your turn — ') + String(g.todo.text || '').replace(/^\S+\s+/, ''), text };
+    const next = g.modes ? chainAfter(g.todo.kind, g.modes) : '';
+    return { look: g.todo.kind === 'refused' ? 'waiting' : 'ask', who: T('👉 À toi — ', '👉 Your turn — ') + String(g.todo.text || '').replace(/^\S+\s+/, ''), text, ...(next ? { next } : {}) };
   }
   if (g.carried) return { look:'idle', who:T('↪ Reprise dans une session', '↪ Taken over in a session'), text:T('La suite se joue dans la session ouverte : c’est elle qui se signale quand elle t’attend.', 'What follows happens in the open session: it flags itself when it waits for you.') };
   if (g.dropped) return { look:'busy', who:T('⏳ Ordre déposé', '⏳ Order filed'), text:T('Le lanceur le prend à sa prochaine passe (une à deux minutes) : rien à refaire.', 'The launcher takes it on its next pass (one to two minutes): nothing to redo.') };
@@ -3619,8 +3733,9 @@ function renderRunDetail(it, force) {
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'), STAGE_FR[vw.stage] || vw.stage || T('sans étape', 'no stage'));
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
-  { const g = guideOf({ todo: req.todo || null, cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null });
+  { const g = guideOf({ todo: req.todo || null, cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null, modes: runData });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
+    if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
     if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
     head.append(box); }
   { const ds = abandonedOf(r.hd) ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }

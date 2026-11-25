@@ -155,9 +155,27 @@ export function orderArgs(j: unknown): string[] | null {
 /** L'étape publiée d'une demande, telle que le lanceur l'écrit (texte JSON) ; vide : aucune. */
 const stageRaw = (stages: Obj | null, hd: string): string => (stages && stages[hd] !== undefined && stages[hd] !== null ? String(stages[hd]) : '');
 
+/** Réglages d'ENCHAÎNEMENT du lanceur que la page peut changer (ce qui part seul, ce qui attend l'utilisateur), et
+ *  leurs valeurs. Chaque clé est une commande du lanceur (`dev relu`, `recette on`…). `dev merge` (une PR mergée sans
+ *  relecture ni validation) n'en fait pas partie : il se règle à la main, sur le poste. */
+export const LAUNCHER_MODES: Readonly<Record<string, readonly string[]>> = { dev: ['off', 'pr', 'relu'], recette: ['off', 'on'], rework: ['off', 'on'], triage: ['off', 'shadow', 'on'] };
+/** Arguments de la commande d'un réglage : `{ key, value }` de la liste fermée, sinon null. PURE. */
+export function modeArgs(j: unknown): string[] | null {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+  const key = (j as Obj).key, value = (j as Obj).value;
+  if (typeof key !== 'string' || typeof value !== 'string' || !Object.hasOwn(LAUNCHER_MODES, key)) return null;
+  return LAUNCHER_MODES[key]!.includes(value) ? [key, value] : null;
+}
+/** Change un réglage d'enchaînement : { ok, message } (ce que le lanceur dit du réglage) ou { error }. */
+export function runLauncherMode(j: unknown, env: NodeJS.ProcessEnv = process.env, mod: { cli: string; python: string } | null = null): Promise<Obj> {
+  return runLauncherCli(modeArgs(j), env, mod);
+}
+
 /** Invoke-LauncherOrder : { ok, message } ou { error } (1re ligne de la commande, qui dit le refus). */
 export function runLauncherOrder(j: unknown, env: NodeJS.ProcessEnv = process.env, mod: { cli: string; python: string } | null = null): Promise<Obj> {
-  const args = orderArgs(j);
+  return runLauncherCli(orderArgs(j), env, mod);
+}
+function runLauncherCli(args: string[] | null, env: NodeJS.ProcessEnv, mod: { cli: string; python: string } | null): Promise<Obj> {
   if (!args) return Promise.resolve({ error: T('demande invalide', 'invalid request') });
   const cli = env.SD_LAUNCHER_CLI || mod?.cli || '';
   if (!cli) return Promise.resolve({ error: T('commande du lanceur non configurée (modules.launcher.cli)', 'launcher command not configured (modules.launcher.cli)') });
