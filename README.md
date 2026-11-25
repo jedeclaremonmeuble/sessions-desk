@@ -129,8 +129,8 @@ reply tracking, ticket references, an account usage banner, and the passes of yo
   for the scripts in `server/watchdog` (`winget install Microsoft.PowerShell`); Windows PowerShell 5.1 does not run them.
 - Optional: `git` and the GitHub CLI `gh` (branch and pull-request state), Tailscale (phone access).
 
-macOS and Linux are not supported: reading a session's screen and typing into it rely on the Windows console API
-and on Windows Terminal.
+On macOS and Linux the server runs too, as a preview with fewer features: see
+[macOS and Linux (preview)](#macos-and-linux-preview).
 
 ## Install
 
@@ -176,13 +176,48 @@ Nothing is written when the hook is already there; otherwise the current file is
 `settings.json.bak-install-hook-<date>`. An unreadable file is never touched. `--port` targets another port,
 `--settings` another file. The hook applies to Claude Code sessions started afterwards.
 
+## macOS and Linux (preview)
+
+Outside Windows, nothing lets a program read another terminal's screen or type into it. Sessions Desk therefore
+drives the sessions that run inside [tmux](https://github.com/tmux/tmux): it reads a pane with `capture-pane` and
+types with `send-keys`. No .NET, no driver to build: the tmux driver is part of the Node server.
+
+Requirements: Claude Code, Node.js 22.18 or later, `tmux` (`brew install tmux`), optionally `git`, `gh` and Tailscale
+(`tailscale` on the `PATH`, or `tailscaleExe` in the config file).
+
+```sh
+git clone <this repository>
+cd sessions-desk/server
+npm ci
+node src/main.ts --port 8765   # then open http://localhost:8765/
+```
+
+Start each session in a tmux window (`tmux new-window claude`, or `claude` typed in a tmux pane). `--tmux-socket
+<name>` points the server at another tmux server (`tmux -L <name>`).
+
+What works today: the list of sessions and their status, conversations, search, the screen of a session, sending a
+message, answering a dialog or a menu, interrupting a turn, closing a session, git and pull-request state. A session
+started outside tmux is listed with its conversation and status, but its screen cannot be read and nothing can be
+sent to it.
+
+Not there yet:
+
+- opening a tab from the page: new session, reopening or relaunching a session, context handoff and team handover;
+- notifications, bringing the terminal to the front, "seen" from the tab in the foreground, showing a file in the
+  Finder, the system part of the machine vitals;
+- starting at logon and updating by itself (the scripts of `server/watchdog` are PowerShell);
+- the Teams watcher, which stores its token with a Windows API.
+
+This preview is checked by the tests only, on GitHub's macOS and Linux runners, against a real tmux. Nobody has run
+it yet on a Mac with real Claude Code sessions: expect rough edges, and please report them.
+
 ## How it works
 
 - **Server** (`server/`, Node.js, no runtime dependency) — reads `~/.claude` (session files, transcripts,
   history), serves the page and the JSON API.
 - **Driver** (`driver/`, .NET) — a resident helper the server talks to over stdin/stdout. It attaches to a
   session's console to read its screen or type into it, focuses the right Windows Terminal tab, opens tabs and
-  shows notifications.
+  shows notifications. On macOS and Linux its place is taken by a tmux driver inside the server.
 - **Page** — plain JavaScript, no framework, no build step.
 
 Sessions Desk does not use the Claude API and never sees your credentials. It drives the same terminal sessions
@@ -656,6 +691,9 @@ cd server
 npm run typecheck
 npm test          # builds the driver, then runs the tests against throw-away test consoles
 ```
+
+The whole suite runs on Windows only. On macOS and Linux, `npm run test:tmux` runs the tests of the tmux driver,
+against a tmux server of its own.
 
 ### Try it without touching your sessions
 

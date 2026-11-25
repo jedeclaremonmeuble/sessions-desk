@@ -8,7 +8,7 @@ import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config } from './config.ts';
-import type { DriverClient } from './driver.ts';
+import type { Driver } from './driver.ts';
 import { modulesView } from './modules.ts';
 import { lastNewsAt } from './quiet.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
@@ -187,7 +187,7 @@ export function withDeclaredFolders(recent: { path: string; last: number; count:
 
 export class Dashboard {
   readonly cfg: Config;
-  readonly driver: DriverClient;
+  readonly driver: Driver;
   /** Fins de tour du hook « Stop » (sessionId → ms) — Front.Stops. */
   readonly stops = new Map<string, number>();
   readonly metaCache = new Map<string, Meta>();
@@ -228,7 +228,7 @@ export class Dashboard {
   /** Lancements de nouvelles sessions surveillés jusqu'au démarrage de la session (launch-watch.ts). */
   readonly launches: LaunchWatch;
 
-  constructor(cfg: Config, driver: DriverClient) {
+  constructor(cfg: Config, driver: Driver) {
     this.cfg = cfg;
     this.driver = driver;
     // [Environment]::TickCount64 : millisecondes depuis le démarrage de Windows.

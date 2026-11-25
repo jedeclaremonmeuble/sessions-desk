@@ -25,6 +25,32 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  tmux:
+    # macOS and Linux: the tmux driver and the server on it, against a real tmux. Not the whole suite yet.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: tmux
+        run: |
+          if ! command -v tmux >/dev/null; then
+            if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update -qq && sudo apt-get install -y -qq tmux; fi
+          fi
+          tmux -V
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:tmux
+
   garde:
     # No internal reference in what is published: files, pull-request title, secrets.
     runs-on: ubuntu-latest

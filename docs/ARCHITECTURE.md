@@ -16,7 +16,8 @@ the publication rules.
 - **Server** — Node.js 22.18+, TypeScript run directly (type stripping, no build), **no runtime dependency**. Keep it
   that way: `package.json` has dev dependencies only (typescript, vitest).
 - **Driver** — a resident .NET 10 process started by the server. Everything that needs the Win32 console API or
-  Windows Terminal lives there, and nothing else.
+  Windows Terminal lives there, and nothing else. Outside Windows the server uses the tmux driver instead
+  (`server/src/driver-tmux.ts`, see "The driver").
 - **Page** — `page/index.html`, `app.js`, `app.css`. Plain JavaScript, no framework, no build step, no module system:
   one script whose functions are globals. Beside them, the icons (`favicon.svg`, `icon-192.png`, `icon-512.png`,
   `apple-touch-icon.png`, drawn from the SVG) and `manifest.webmanifest`; every page file is listed in `PAGE`
@@ -37,7 +38,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Reading | `transcript.ts`, `indicators.ts`, `mcp.ts`, `search.ts`, `image.ts`, `files.ts`, `upload.ts`, `quiet.ts`, `asks-judge.ts`, `explain.ts` | Conversation view, a session's indicators (time worked, subagents, files written and pull requests created, MCP servers), full-text index, image preview, files a message names (open or download, from the session's folder, scratchpads and the page's attachments, plus the absolute paths the session itself wrote or named), attachments, "nothing new" turns, the "waits for the user?" judge, where a session's status comes from ("Why this status?") |
 | Git | `gitpr.ts`, `worktrees.ts`, `review.ts` | Branch, dirty files, pull-request state (`gh`), cached outside requests; every worktree of the machine's repositories (found from the folders of `newSession.folders` and of sessions), read in a detached pass started by the main loop after `watch.tick`, classified by `worktreeState` (pure), removed by `/api/worktree-remove` after the server checks everything again (`REMOTE_NEVER`). A session's worktree comes from its transcript (`workCites` in `state.ts`): its current folder, files it writes, a `cd` or a `git -C` that changes the repository; a worktree it only names, reads or removes does not count |
 | Team handover | `team.ts` | Module `team`: hand a subject over to a colleague's machine. Sending (`Transfers`) follows the handoff: the session writes a note with the `handoff` skill, then the package (note, title, tags, repository, branch, commit) is posted server to server, detached from the loop; when the sender attaches the conversation, the transcript follows gzipped in a second request (`/api/team/history`), and a failure there leaves the transfer `sent` with a reserve. Receiving (`Inbox`): `POST /api/team/offer` is **the only route open to someone other than the owner** — handled in `#handle` before the owner rule, allowed by `offerAccess` (pure: module on, server-to-server call, Tailscale login of a declared member, a server allowed to write). It stores a file and runs nothing; `/api/team/history` has the same rule plus "a transfer this member dropped, which announced a conversation", and streams its body to disk under two caps (compressed, decompressed). Accepting (`REMOTE_NEVER`) files an attached conversation under `~/.claude/projects/<folder>/` (`installHistory`, never over an existing one), then opens a fresh session on the note, or the whole conversation with `--resume … --fork-session`, in an offered folder. Carried by the state (`team`) |
-| Driver client | `driver.ts` | Starts, times out, kills and restarts the driver |
+| Driver client | `driver.ts`, `driver-tmux.ts` | `Driver`: what the server asks of a driver. `DriverClient` starts, times out, kills and restarts the .NET driver (Windows); `TmuxDriver` does the same operations with `tmux` and `ps` (macOS, Linux). `main.ts` picks one from the platform |
 | Remote | `relay.ts`, `peers.ts` | `tailscale serve` relay health and identity; other machines of the same owner |
 | Machine vitals | `vitals.ts` | Free commit memory, disk, RAM, CPU and the heaviest processes, shown under the quota (`ui.vitals` thresholds); light reading every 15 s, system reading (Windows) by a detached PowerShell every 60 s, never awaited by the state loop |
 | Workflow runs | `workflows.ts` | Module `workflows`: the GitHub Actions runs of the repositories of `modules.workflows.repos`, read with `gh` (default branch once, then two `gh run list` per repository) in a detached pass every minute, never awaited by the state loop; `repoView` (pure) says what a repository shows. Carried by the state (`workflows`), no route of its own |
@@ -244,6 +245,32 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
   `driver-protocol.test.ts` or `driver-console.test.ts`.
 - `--fake-console` turns the driver into a **test console**: a fake session the tests type into and read from.
 
+### The tmux driver (macOS, Linux)
+
+`TmuxDriver` (`driver-tmux.ts`) answers the same `call(op, args)` as `DriverClient`, in the server process: each
+operation runs `tmux` or `ps` without a shell (`Exec`, replaced by a fake in `tmux-driver.test.ts`).
+
+- **Which pane.** The pane of a session is the one whose terminal (`#{pane_tty}`) is the terminal of the `claude`
+  process (`ps -o tty=`). No pane — a session started outside tmux, tmux not running — reads as an unreadable
+  console: `read` and `suggestion` give `null`, `send` and `sendKeys` give 2, as for a closed console on Windows.
+- **Same contract as `ConScreen`.** Same return codes, same "empty prompt" rule (cursor right after `❯`,
+  `promptEmpty`), same suggestion reading (`suggestionOf`), same pauses between two writes, kept per pane. The
+  cursor and the screen come from one `tmux` command, so that they describe the same instant. Writes to one pane are
+  queued (`#locked`); reads are not.
+- **Traps.** `tmux -u` always: started at logon, the server has no locale and tmux would print `_` for every
+  non-ASCII character. `ps` runs with `LC_ALL=C` (its dates are parsed) and with one `-o` per column (BSD `ps`
+  reads `-o pid=,ppid=` as one header). An argument that ends with `;` is a command separator for tmux:
+  `literalArg` escapes it. A process is `claude` by its executable name or by the first word of its command line:
+  the executable of a native install is a version file.
+- **Not done yet.** `wt` (opening a tab) refuses with a message: `actions.ts` still builds Windows Terminal command
+  lines, the next step is an operation that takes a folder and a command. `toast`, `foregroundTitle` and
+  `idleSeconds` answer without doing anything; `focus` selects the window and the pane in tmux but does not bring
+  the terminal to the front.
+- **Elsewhere outside Windows.** `dataDir` (`config.ts`) gives the data folder (`~/Library/Application Support`,
+  or XDG); `%LOCALAPPDATA%` in the config file expands to it. `registerFocusProtocol` (registry) is skipped;
+  `SIGTERM` stops the server cleanly. The scripts of `server/watchdog` and `server/scripts/*.ps1` have no
+  counterpart yet.
+
 ## Ports and instances
 
 | Port | Role |
@@ -301,6 +328,11 @@ a safe first look.
 
 - `npm test` builds the driver once (`global-setup.ts`; `SD_DRIVER_EXE` uses a prebuilt one), then runs vitest,
   **one file at a time**. Windows only; CI runs on `windows-latest`.
+- `npm run test:tmux` runs the `tmux-*.test.ts` files, the only ones meant to pass outside Windows so far; the
+  `tmux` job of CI runs them on `macos-latest` and `ubuntu-latest`. `tmux-live.test.ts` needs a real tmux and is
+  skipped without one (Windows): its test consoles are `test/fake-console.mjs` run under the name `claude` in a tmux
+  server of their own (`TmuxBench`, `tmux-helpers.ts`, socket `sd-test-…`), never the user's. It also starts the
+  whole server on a throw-away profile and that tmux.
 - **No test touches a real session or the real `~/.claude`.** Tests that need sessions open test consoles
   (`TestConsole` in `helpers.ts`, the driver in `--fake-console`). Tests that need a server use
   `parity/harness.ts`: `buildFixture()` makes a throw-away profile and `startServer()` runs the real server on it
@@ -458,7 +490,7 @@ behaviour. Do not "fix" such a quirk without checking the tests and the page. Th
 
 ## Shipping
 
-- Branch, pull request, CI (`tests` on Windows, `garde` = guard + gitleaks). The guard also checks the pull-request
+- Branch, pull request, CI (`tests` on Windows, `tmux` on macOS and Linux, `garde` = guard + gitleaks). The guard also checks the pull-request
   title; the description and commits are the author's responsibility.
 - Deployment to a machine is `server/watchdog/Deploy.ps1` from a clean, pushed clone (README, "Running it at
   logon"). **A machine with `Auto-Update.ps1` installed deploys `main` by itself once its checks are green**: a merge is

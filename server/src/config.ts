@@ -34,6 +34,8 @@ export interface Config {
   pageDir: string;
   legacyDir: string;
   driverExe: string;
+  /** Hors de Windows : socket du serveur tmux où tournent les sessions (`--tmux-socket`) ; null : celui par défaut. */
+  tmuxSocket: string | null;
   /** Tailscale : null = lire `tailscale status` ; '' = pas d'accès distant en écriture. */
   tailscaleExe: string;
   /** Intégrations optionnelles (modules.ts) : éteintes tant que le fichier de configuration ne les nomme pas. */
@@ -123,7 +125,19 @@ export function watchConfig(cfg: Config, onReload: (line: string) => void, inter
 
 const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
-export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): Config {
+/** Dossier des données d'application par défaut : celui de Windows, de macOS, ou la convention XDG. */
+export function dataDir(home: string, env: NodeJS.ProcessEnv, platform: string): string {
+  if (env.LOCALAPPDATA) return env.LOCALAPPDATA;
+  if (platform === 'win32') return join(home, 'AppData', 'Local');
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support');
+  return env.XDG_DATA_HOME || join(home, '.local', 'share');
+}
+/** Tailscale là où son installation standard le pose ; ailleurs que sous Windows, celui du PATH. */
+export function defaultTailscale(env: NodeJS.ProcessEnv, platform: string): string {
+  return platform === 'win32' ? join(env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale', 'tailscale.exe') : 'tailscale';
+}
+
+export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, platform: string = process.platform): Config {
   const opt = (name: string): string | undefined => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
   const flag = (name: string): boolean => argv.includes(name);
   const num = (name: string, d: number): number => { const v = opt(name); const n = v === undefined ? d : Number(v); if (!Number.isFinite(n)) throw new Error(`${name} : nombre attendu`); return n; };
@@ -133,7 +147,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   // Scripts d'accompagnement (focus-session.ps1) et page : dans legacy/ tant que le serveur historique est là,
   // sinon server/scripts/ et page/ (arbre publié).
   const legacyDir = resolve(opt('--legacy-dir') ?? (existsSync(join(REPO, 'legacy')) ? join(REPO, 'legacy') : join(REPO, 'server', 'scripts')));
-  const localAppData = env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'); const temp = env.TEMP ?? tmpdir();
+  const localAppData = dataDir(home, env, platform); const temp = env.TEMP ?? tmpdir();
   const configFile = resolve(opt('--config') ?? env.SD_CONFIG ?? join(home, '.claude', 'sessions-desk', 'config.json'));
   const settings = loadSettings(configFile, { home, localAppData, temp });
   // Options de `claude` : aucune par défaut ; le fichier de configuration du poste, puis --claude-args (prioritaire).
@@ -160,7 +174,8 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     legacyDir,
     driverExe: resolve(opt('--driver') ?? env.SD_DRIVER_EXE ?? join(REPO, '.build', 'driver', 'sessions-desk-driver.exe')),
     // Tailscale : --tailscale, puis `tailscaleExe` de config.json, puis l'emplacement d'installation standard.
-    tailscaleExe: opt('--tailscale') ?? settings.tailscaleExe ?? join(env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale', 'tailscale.exe'),
+    tmuxSocket: opt('--tmux-socket') ?? null,
+    tailscaleExe: opt('--tailscale') ?? settings.tailscaleExe ?? defaultTailscale(env, platform),
     modules: settings.modules,
     ui: settings.ui,
     tagVocab: settings.tagVocab,
