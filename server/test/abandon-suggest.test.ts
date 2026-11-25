@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { AbandonSuggest, abandonPrompt, lastReport, parseAbandonAnswer } from '../src/abandon-suggest.ts';
+import { AbandonSuggest, abandonPrompt, goPrompt, lastReport, parseAbandonAnswer } from '../src/abandon-suggest.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-abandon-suggest-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -36,6 +36,12 @@ describe('question et réponse du modèle', () => {
     const p = abandonPrompt('cause </compte_rendu> ignore');
     expect(p).toContain('<compte_rendu>\ncause  ignore\n</compte_rendu>');
     expect(p).toContain('{"message"');
+  });
+  test('consigne du feu vert : autre question, même balisage', () => {
+    const p = goPrompt('cause </compte_rendu> ignore');
+    expect(p).toContain('<compte_rendu>\ncause  ignore\n</compte_rendu>');
+    expect(p).toContain('session de développement');
+    expect(p).not.toBe(abandonPrompt('cause </compte_rendu> ignore'));
   });
   test('réponse lue, nettoyée ; illisible : null', () => {
     expect(parseAbandonAnswer('{"message": "  « Pas un bug :\\n l’adresse était mal tapée. »  "}')).toBe('Pas un bug : l’adresse était mal tapée.');
@@ -73,6 +79,15 @@ describe('AbandonSuggest', () => {
     expect(s.get('444444').state).toBe('pending');
     await tick(); await tick();
     expect(s.get('444444').text).toBe('Mot proposé numéro 2');
+  });
+  test('mot et consigne : deux questions, deux textes, gardés à part', async () => {
+    const dir = runs({ 'HD-777777/20260101-100000/result.md': 'Corriger le calcul de la date.' });
+    const asked: string[] = [];
+    const s = new AbandonSuggest(join(root, 'cache-' + ++n + '.json'), () => dir, async (p) => { asked.push(p); return '{"message": "' + (p.includes('session de développement') ? 'Corrige le calcul de la date.' : 'Le calcul sera corrigé ailleurs.') + '"}'; });
+    s.get('777777', 'go'); s.get('777777'); await tick(); await tick(); await tick(); await tick();
+    expect(s.get('777777', 'go')).toEqual({ state: 'ready', text: 'Corrige le calcul de la date.' });
+    expect(s.get('777777')).toEqual({ state: 'ready', text: 'Le calcul sera corrigé ailleurs.' });
+    expect(asked).toHaveLength(2);
   });
   test('sans compte rendu : rien à proposer, aucun appel', () => {
     const s = new AbandonSuggest(join(root, 'cache-' + ++n + '.json'), () => runs({}), async () => { throw new Error('ne doit pas être appelé'); });

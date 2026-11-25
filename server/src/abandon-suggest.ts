@@ -6,12 +6,17 @@
 // le texte est gardé en mémoire et sur disque, clé = demande + empreinte du compte rendu (un nouveau run le refait).
 // Appel asynchrone, un seul à la fois : la route répond tout de suite (« en cours ») et la page redemande.
 // Serveur en écriture seulement, hors --no-background (tests) ; SD_ABANDON_SUGGEST=0 l'éteint.
+//
+// Seconde sorte, `go` : la CONSIGNE du feu vert, pour la session de développement — le correctif que le compte rendu
+// recommande, dit en tête. Même compte rendu, même cache (clé distincte), autre question (goPrompt).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const ABANDON_PROMPT_VERSION = 1;
 export type SuggestState = 'off' | 'none' | 'pending' | 'ready' | 'failed';
+/** `word` : mot au demandeur (abandon, clôture) ; `go` : consigne du feu vert. */
+export type SuggestKind = 'word' | 'go';
 export interface Suggestion { state: SuggestState; text?: string }
 
 /** Question posée au modèle. Pure : testée. */
@@ -28,6 +33,26 @@ export function abandonPrompt(report: string): string {
     'dis la cause en clair et, s\'il y en a une, ce que le demandeur peut faire ou conseiller. N\'invente rien.',
     'Le message est fait de phrases complètes, jamais un mot-clé ni une catégorie (« Doublon », « Arbitrage » ne suffisent pas).',
     'Réponds UNIQUEMENT par une ligne JSON : {"message": "<les une ou deux phrases>"}',
+    '',
+    '<compte_rendu>',
+    report.replace(/<\/?compte_rendu>/gi, ''),
+    '</compte_rendu>',
+  ].join('\n');
+}
+
+/** Question posée au modèle pour la consigne du feu vert. Pure : testée. */
+export function goPrompt(report: string): string {
+  return [
+    'Le diagnostic d\'une demande de support technique conclut à un correctif de code, et le feu vert va être donné : une',
+    'session de développement va écrire ce correctif. Entre les balises <compte_rendu>, le compte rendu de ce diagnostic.',
+    'La session le lira aussi ; ta consigne, placée en tête, lui dit le correctif à faire.',
+    'Écris cette consigne : le correctif que le compte rendu recommande, ce qu\'il faut changer et où.',
+    'Règles : en français ; une à trois phrases à l\'impératif, tutoiement (« corrige », jamais « corrigez »), 400 caractères au plus ; pas de formule de politesse ni de mise en forme ;',
+    'si le compte rendu propose plusieurs options, reprends celle qu\'il recommande ; s\'il n\'en recommande aucune, la plus simple et la plus sûre ;',
+    'les noms de fichiers, de classes ou de méthodes que cite le compte rendu sont bienvenus, n\'en invente aucun ;',
+    'n\'ajoute ni test, ni livraison, ni relecture : la session les fait déjà. N\'invente rien.',
+    'La consigne est faite de phrases complètes, jamais un mot-clé.',
+    'Réponds UNIQUEMENT par une ligne JSON : {"message": "<la consigne>"}',
     '',
     '<compte_rendu>',
     report.replace(/<\/?compte_rendu>/gi, ''),
@@ -65,10 +90,11 @@ export function lastReport(runsDir: string, hd: string): string | null {
 }
 
 interface Entry { text?: string; fails: number; nextTry: number; running?: boolean }
+const PROMPTS: Record<SuggestKind, (report: string) => string> = { word: abandonPrompt, go: goPrompt };
 
 export class AbandonSuggest {
   #entries = new Map<string, Entry>();
-  #queue: { key: string; report: string }[] = [];
+  #queue: { key: string; report: string; kind: SuggestKind }[] = [];
   #running = false;
   #file: string; #runs: () => string;
   #ask: (prompt: string) => Promise<string | undefined>;
@@ -80,17 +106,17 @@ export class AbandonSuggest {
       for (const [k, text] of Object.entries(j)) if (typeof text === 'string') this.#entries.set(k, { text, fails: 0, nextTry: 0 });
     } catch { /* pas encore de fichier */ }
   }
-  /** Le mot proposé pour cette demande ; s'il n'est pas encore là, la question part en arrière-plan. */
-  get(hd: string): Suggestion {
+  /** Le texte proposé pour cette demande ; s'il n'est pas encore là, la question part en arrière-plan. */
+  get(hd: string, kind: SuggestKind = 'word'): Suggestion {
     const report = lastReport(this.#runs(), hd);
     if (!report) return { state: 'none' };
-    const key = hd + ':' + createHash('sha1').update(ABANDON_PROMPT_VERSION + '\n' + report).digest('hex').slice(0, 16);
+    const key = hd + (kind === 'go' ? ':go' : '') + ':' + createHash('sha1').update(ABANDON_PROMPT_VERSION + '\n' + report).digest('hex').slice(0, 16);
     let e = this.#entries.get(key);
     if (e?.text) return { state: 'ready', text: e.text };
     if (!e) { e = { fails: 0, nextTry: 0 }; this.#entries.set(key, e); }
     if (e.running || this.#queue.some((q) => q.key === key)) return { state: 'pending' };
     if (e.fails >= 3 || e.nextTry > this.#now()) return { state: 'failed' };
-    this.#queue.push({ key, report }); this.#pump();
+    this.#queue.push({ key, report, kind }); this.#pump();
     return { state: 'pending' };
   }
   #pump(): void {
@@ -98,7 +124,7 @@ export class AbandonSuggest {
     const job = this.#queue.shift(); if (!job) return;
     const e = this.#entries.get(job.key); if (!e) { this.#pump(); return; }
     this.#running = true; e.running = true;
-    this.#ask(abandonPrompt(job.report)).then((out) => parseAbandonAnswer(out), () => null).then((text) => {
+    this.#ask(PROMPTS[job.kind](job.report)).then((out) => parseAbandonAnswer(out), () => null).then((text) => {
       e.running = false;
       if (text) { e.text = text; this.#save(); }
       else { e.fails++; e.nextTry = this.#now() + 2 * 60000; }   // échec (quota, réseau) : réessai dans 2 min, 3 fois au plus
