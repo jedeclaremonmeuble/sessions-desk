@@ -4809,11 +4809,13 @@ function decisionTodo(d, next, hd) {
   return { state: next.kind === 'pending' ? 'pending' : 'unapplied', effect: eff ? eff.effect : '', line: eff ? eff.line : null };
 }
 // Cette réponse sans suite remplace-t-elle le « à toi » de l'étape (`kind` : celui de la vue) ? « Suite à décider » :
-// toujours — la suite EST décidée. Feu vert, clôture, geste manuel : seulement si la carte dit ce qu'elle attend.
-// → 'pending' | 'unapplied' | null. PURE (testée, idem).
+// toujours — la suite EST décidée. Feu vert, clôture, geste manuel : tant que le lanceur n'a pas lu la réponse
+// (`pending`), elle tient toujours — il va reprendre la demande avec elle, et « Feu vert attendu » au-dessus d'un
+// arbitrage tout juste rendu faisait croire qu'il restait un clic à donner. Restée sans suite (`unapplied`) :
+// seulement si la carte dit ce qu'elle attend. → 'pending' | 'unapplied' | null. PURE (testée, idem).
 function decidedHolds(kind, dec) {
   if (!dec) return null;
-  return kind === 'other' || (dec.effect && ['go', 'manual', 'close'].includes(kind)) ? dec.state : null;
+  return kind === 'other' || ((dec.effect || dec.state === 'pending') && ['go', 'manual', 'close'].includes(kind)) ? dec.state : null;
 }
 // Les AUTRES demandes qu'une décision cite (option qui en vise une, ou « HD-… » dans le choix ou la précision), trois
 // au plus : « relancer le développement sur l'autre demande » se suit là-bas, pas ici. PURE (testée, idem).
@@ -5110,7 +5112,9 @@ function renderOrders(it) {
   const cards = cardsFor(hd);
   const dec = cardsOn() || view.held ? null : decisionOf(hd);
   // Une décision en attente remplace le go nu : « Lancer » de la carte part avec ses choix et laisse la trace.
-  const list = view.orders.filter(o => !((dec || cards.some(c => c.kind === 'validation') || goHeldFor(goHeld, hd, headDirOf(it))) && o === 'go'));
+  // Réponse à une carte que le lanceur n'a pas encore lue : un go donné maintenant partirait sans elle.
+  const answerPending = (decidedTodo(it.picked && byKey(it.key) || it) || {}).state === 'pending';
+  const list = view.orders.filter(o => !((dec || answerPending || cards.some(c => c.kind === 'validation') || goHeldFor(goHeld, hd, headDirOf(it))) && o === 'go'));
   if (view.abandon) list.push('abandon');
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
   if (!list.length && !dec && !cards.length && !noToken) return;
