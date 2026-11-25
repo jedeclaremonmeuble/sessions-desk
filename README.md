@@ -85,6 +85,15 @@ read their screen and conversation, and lets you answer them — from one browse
   never remotely. **Remove the N delivered** (in the *to clean up* and *all* filters) asks for every removable
   worktree at once: the server queues them and removes them one after the other, each checked again when its turn
   comes; a refusal does not stop the next ones.
+- **Diff review** — what a branch changed, file by file, without leaving the page (address `?view=review&dir=…`):
+  "review the diff" in the git block of an open session (key `v`), or "Review the diff" on a line of the worktrees
+  view, even with no session open there. Two scopes: **Branch**, what the branch committed since it left the main
+  branch (`origin/master`, else `origin/main`) — what its pull request carries — and **Uncommitted**, new files
+  included. The file list gives added and removed lines; a file's diff is read when you open it (`j` / `k` next and
+  previous change, `J` / `K` file, `u` switches scope). Read-only: the server runs git read commands only, with no
+  external diff driver, and never stages, commits or posts anything. A secrets file (`.env`, keys, certificates) is
+  named but never shown; a binary file, or a diff past 2 MB or 50,000 lines, is not shown either. No syntax
+  colouring. Only the root of a worktree the server has read, or of the repository of a session, can be reviewed.
 - **Context size** — a gauge per session, orange then red past absolute token thresholds, and a one-click handoff
   to a fresh session (automatic per session if you tick it): see [Context handoff](#context-handoff).
 - **Find** — full-text search across conversations, favourites, hide, tags.
@@ -522,7 +531,8 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `h` screen /
 conversation · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
-`c` copy the command that resumes it · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees.
+`c` copy the command that resumes it · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees ·
+`v` review the diff of the selected session.
 
 ## Phone access
 

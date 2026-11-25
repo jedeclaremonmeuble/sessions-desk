@@ -15,13 +15,14 @@ import { relayHealth, tailscaleIdentity, tailscaleServePort, type RelayHealth } 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer as createTcpServer, connect, type Server as TcpServer, type Socket } from 'node:net';
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { Automations } from './automations.ts';
 import { Deployments } from './deployments.ts';
 import { Worktrees } from './worktrees.ts';
+import { isScope, relPathOk, Review } from './review.ts';
 import { reloadConfig, type Config } from './config.ts';
 import { checkConfig, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { startGitRefresh } from './gitpr.ts';
@@ -35,7 +36,7 @@ import { readTranscript } from './transcript.ts';
 import { IndicatorReader, resolveCited } from './indicators.ts';
 import { upload } from './upload.ts';
 import { readImage } from './image.ts';
-import { fileHeaders, MAX_NAMES, parseHints, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
+import { fileHeaders, fileNameOk, MAX_NAMES, parseHints, pathKey, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
 import { addContent, exists, GUID, ieq, nowMs, psArray, psIntZero, psString, psTruthy, readJson, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
 import { Handoffs, type Job } from './handoff.ts';
@@ -63,7 +64,7 @@ const PAGE: Record<string, [string, string]> = {
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
 };
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/explain', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
@@ -156,6 +157,7 @@ export class Server {
   readonly automations: Automations;
   readonly deployments: Deployments;
   readonly worktrees: Worktrees;
+  readonly review = new Review();
   readonly search: Search;
   readonly actions: Actions;
   readonly watch: Watch;
@@ -435,6 +437,7 @@ export class Server {
           if (ex) json(res, 200, ex); else json(res, 400, '{}');
           return;
         }
+        case '/api/review': case '/api/review/file': await this.#review(url, res, path === '/api/review/file'); return;
         case '/api/screen': {
           const pid = tryParseUInt(url.searchParams.get('pid'));
           if (pid === null || !exists(join(this.d.sessionsDir, `${pid}.json`))) { json(res, 400, '{}'); return; }
@@ -554,6 +557,25 @@ export class Server {
       json(res, 200, { ...ind, cited: resolveCited(ind.cited, ind.files, find), mcp: this.d.mcpView(id, f) });
     }
     catch (e) { json(res, 500, { error: T(`indicateurs illisibles : ${(e as Error).message}`, `indicators unreadable: ${(e as Error).message}`) }); }
+  }
+
+  /** Relecture du diff (review.ts) : `dir` est la racine d'un worktree relevé ou du dépôt d'une session connue —
+   *  jamais un dossier quelconque du poste. Lecture seule, hors de la file des actions (git peut prendre du temps). */
+  async #review(url: URL, res: ServerResponse, one: boolean): Promise<void> {
+    const q = url.searchParams, raw = q.get('dir') ?? '', scope = q.get('scope') ?? 'branch';
+    if (!isScope(scope)) { json(res, 400, { error: T('périmètre inconnu', 'unknown scope') }); return; }
+    let dir: string | null = null;
+    if (fileNameOk(raw) && isAbsolute(raw)) {
+      dir = this.worktrees.known(raw);
+      if (!dir) { const k = pathKey(raw); for (const g of Object.values(this.d.gitState)) if (g?.top && pathKey(g.top) === k) { dir = g.top; break; } }
+    }
+    if (!dir) { json(res, 404, { error: T('dossier inconnu : ni un worktree relevé, ni le dépôt d’une session', 'unknown folder: neither a worktree read by the server nor a session’s repository') }); return; }
+    try {
+      if (!one) { json(res, 200, await this.review.list(dir, scope)); return; }
+      const file = q.get('file') ?? '';
+      if (!relPathOk(file)) { json(res, 400, { error: T('fichier invalide', 'invalid file') }); return; }
+      json(res, 200, await this.review.file(dir, scope, file));
+    } catch (e) { json(res, 500, { error: T(`relecture en échec : ${(e as Error).message}`, `review failed: ${(e as Error).message}`) }); }
   }
 
   /** Dossiers où chercher un fichier cité par la session `id` (files.ts) ; null si l'identifiant est invalide. */

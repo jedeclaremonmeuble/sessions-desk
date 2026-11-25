@@ -28,8 +28,15 @@ const repo = (name: string, branch: string): string => {
   const dir = join(root, name); mkdirSync(dir, { recursive: true });
   const git = (...a: string[]): void => { execFileSync('git', ['-C', dir, ...a], { stdio: 'ignore', windowsHide: true }); };
   git('init', '-q', '-b', 'main'); git('config', 'user.email', 'demo@example.com'); git('config', 'user.name', 'demo'); git('config', 'commit.gpgsign', 'false');
-  writeFileSync(join(dir, 'README.md'), `# ${name}\n`); git('add', '.'); git('commit', '-q', '-m', 'initial commit');
-  git('checkout', '-q', '-b', branch); writeFileSync(join(dir, 'CHANGES.md'), 'wip\n');
+  writeFileSync(join(dir, 'README.md'), `# ${name}\n`);
+  writeFileSync(join(dir, 'total.js'), 'export function total(items) {\n  let sum = 0;\n  for (const i of items) sum += i.price;\n  return sum;\n}\n');
+  git('add', '.'); git('commit', '-q', '-m', 'initial commit');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');   // a main branch to compare with (diff review), without a remote
+  git('checkout', '-q', '-b', branch);
+  writeFileSync(join(dir, 'total.js'), 'export function total(items, taxRate = 0) {\n  let sum = 0;\n  for (const i of items) sum += i.price * (i.quantity ?? 1);\n  return Math.round(sum * (1 + taxRate) * 100) / 100;\n}\n');
+  writeFileSync(join(dir, 'total.test.js'), "import { total } from './total.js';\n\nconsole.assert(total([{ price: 2, quantity: 3 }]) === 6);\n");
+  git('add', '.'); git('commit', '-q', '-m', `${branch}: quantities and tax`);
+  writeFileSync(join(dir, 'CHANGES.md'), 'wip\n');
   return dir;
 };
 const shop = repo('acme-shop', 'feat/dark-mode');
