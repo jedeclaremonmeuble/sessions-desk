@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Review } from '../src/review.ts';
-import { editOf, elsewhere, insideRel, lastTurnStart, readLastTurn, turnFiles, turnUnified } from '../src/review-turn.ts';
+import { editOf, elsewhere, insideRel, lastTurnStart, ownerRoot, readLastTurn, turnFiles, turnUnified } from '../src/review-turn.ts';
 
 const T0 = Date.parse('2026-11-20T10:00:00.000Z');
 const at = (s: number): string => new Date(T0 + s * 1000).toISOString();
@@ -66,6 +66,17 @@ describe('diff par fichier', () => {
       .toEqual([{ dir: 'C:\\code\\wt-a', files: 3 }, { dir: 'C:\\code\\wt-b', files: 2 }]);
     expect(elsewhere([], locate)).toEqual([]);
     expect(elsewhere(Array.from({ length: 30 }, (_, i) => `d${i}`), (x) => x)).toHaveLength(10);
+  });
+  test('worktree qui tient vraiment le fichier : ni fichier disparu, ni autre dépôt en chemin', () => {
+    const top = process.platform === 'win32' ? 'C:\\code' : '/code', p = (...n: string[]): string => join(top, ...n);
+    const containing = (abs: string): string | null => (insideRel(top, abs) !== null ? top : null);
+    const disk = new Set([p('a', 'x.ts'), p('wt-neuf', '.git'), p('wt-neuf', 'src', 'y.ts'), join(top, '..', 'autre', 'z.ts')]);
+    const exists = (f: string): boolean => disk.has(f);
+    expect(ownerRoot(p('a', 'x.ts'), containing, exists)).toBe(top);                       // dans le worktree, rien en chemin
+    expect(ownerRoot(p('wt-parti', 'x.ts'), containing, exists)).toBeNull();               // worktree supprimé : fichier disparu
+    expect(ownerRoot(p('wt-neuf', 'src', 'y.ts'), containing, exists)).toBeNull();         // un autre worktree, pas encore relevé
+    expect(ownerRoot(join(top, '..', 'autre', 'z.ts'), containing, exists)).toBeNull();    // dans aucun worktree relevé
+    expect(ownerRoot('relatif.ts', containing, () => true)).toBeNull();
   });
 });
 
