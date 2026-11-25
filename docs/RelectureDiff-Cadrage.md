@@ -5,7 +5,9 @@
   ses remarques dans la session.
 - Date : 25/11/2026. **Le lot 1 est fait** (`server/src/review.ts`, `page/app.js` section « Relecture du diff »,
   `server/test/review.test.ts`, `server/test/review-page.test.ts`). **Le lot 2 aussi** (même section de la page,
-  « commentaires » ; `server/test/review-comments-page.test.ts`). Le lot 3 n'est pas codé.
+  « commentaires » ; `server/test/review-comments-page.test.ts`). **Le lot 3 aussi** (`server/src/review-turn.ts`,
+  périmètres `commits` et `last-turn` de `review.ts` ; `server/test/review-turn.test.ts`,
+  `server/test/review-scopes-page.test.ts`). Tout le cadrage est fait.
 - Inspiration : les panneaux de relecture de diff des multiplexeurs de terminaux pour agents (diff à côté de l'agent,
   commentaires par ligne envoyés d'un coup).
 - Voisins : `docs/ARCHITECTURE.md` (sections « Where a session's status comes from », « The HTTP server », « The
@@ -122,6 +124,19 @@ sert quand aucune session n'est ouverte dans le dossier. Avec plusieurs sessions
 - Page : deux onglets de plus ; « Dernier tour » porte l'avertissement de D2 et se vide quand un tour commence.
 - Recette : un tour qui modifie deux fois le même fichier ; un tour sans écriture ; un transcript dont une ligne est
   illisible (ignorée, jamais fatale).
+
+### Ce que le lot 3 a mesuré et retenu (25/11/2026)
+
+- **Le fichier d'origine n'est plus gardé pour une modification** (`originalFile` vide, `contentNotInModelContext`) :
+  seul le patch l'est. Plusieurs modifications d'un même fichier dans un tour ne peuvent donc pas être fusionnées en
+  un diff : elles sont montrées l'une après l'autre, chacune avec les numéros de ligne du moment. La vue le dit.
+- **Le tour commence au dernier message reçu** (dernière ligne `user` qui n'est ni un résultat d'outil, ni une ligne
+  interne, ni celle d'un sous-agent), pas à une ligne `turn_duration` : celle-ci ne s'écrit qu'en fin de tour.
+- **Les sous-agents comptent** : leurs écritures datées d'après le début du tour sont lues dans leurs transcripts.
+- **Pas de relecture automatique** : « Actualiser » relit le tour ; la vue ne se vide pas seule quand un tour commence.
+- **Commits** : seuls les commits de la branche se choisissent (200 au plus) ; la plage est remise dans l'ordre par
+  le serveur. Un commentaire posé sur une plage ne vaut que pour elle, et le fichier de relecture la cite.
+- `indicators.ts` n'a pas été touché : la lecture du tour part de la fin du transcript, à la demande.
 
 ## 5. Risques et ce qu'on ne fera pas
 

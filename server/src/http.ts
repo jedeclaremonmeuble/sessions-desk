@@ -22,7 +22,7 @@ import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { Automations } from './automations.ts';
 import { Deployments } from './deployments.ts';
 import { Worktrees } from './worktrees.ts';
-import { isScope, relPathOk, Review } from './review.ts';
+import { isScope, isSha, relPathOk, Review, type ReviewOpt } from './review.ts';
 import { reloadConfig, type Config } from './config.ts';
 import { checkConfig, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { startGitRefresh } from './gitpr.ts';
@@ -606,11 +606,20 @@ export class Server {
       if (!dir) { const k = pathKey(raw); for (const g of Object.values(this.d.gitState)) if (g?.top && pathKey(g.top) === k) { dir = g.top; break; } }
     }
     if (!dir) { json(res, 404, { error: T('dossier inconnu : ni un worktree relevé, ni le dépôt d’une session', 'unknown folder: neither a worktree read by the server nor a session’s repository') }); return; }
+    // Périmètre « commits » : la plage (c1, c2) ; « dernier tour » : la session (id) dont on lit le transcript.
+    const opt: ReviewOpt = {};
+    if (scope === 'commits') { for (const k of ['c1', 'c2'] as const) { const v = q.get(k); if (v !== null && v !== '' && !isSha(v)) { json(res, 400, { error: T('commit invalide', 'invalid commit') }); return; } opt[k] = v || null; } }
+    if (scope === 'last-turn') {
+      const id = (q.get('id') ?? '').trim().toLowerCase();
+      if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
+      opt.transcript = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
+      if (!opt.transcript || !exists(opt.transcript)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
+    }
     try {
-      if (!one) { json(res, 200, await this.review.list(dir, scope)); return; }
+      if (!one) { json(res, 200, await this.review.list(dir, scope, opt)); return; }
       const file = q.get('file') ?? '';
       if (!relPathOk(file)) { json(res, 400, { error: T('fichier invalide', 'invalid file') }); return; }
-      json(res, 200, await this.review.file(dir, scope, file));
+      json(res, 200, await this.review.file(dir, scope, file, opt));
     } catch (e) { json(res, 500, { error: T(`relecture en échec : ${(e as Error).message}`, `review failed: ${(e as Error).message}`) }); }
   }
 

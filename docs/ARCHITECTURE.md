@@ -433,8 +433,12 @@ two keystrokes lives in the driver (`Gap` in `ConScreen.cs`), taken before a wri
 The diff review (`?view=review&dir=…`, `renderReview`) is the only view with a target in its address: the root of a
 worktree or of a session's repository. `review.ts` answers two front routes, outside the action queue: the list of
 changed files for a scope (`branch`: `git diff <merge-base> HEAD` against `origin/master`, else `origin/main`;
-`uncommitted`: `git diff HEAD` plus untracked files), kept 3 s, then the unified diff of one file, which must be in
-that list. Git runs with `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`: nothing is locked and a
+`uncommitted`: `git diff HEAD` plus untracked files; `commits`: `git diff <c1>^ <c2>`, both taken from the branch's
+own commits, never a revision typed by the caller), kept 3 s, then the unified diff of one file, which must be in
+that list. The `last-turn` scope does not ask git (`review-turn.ts`): it reads the end of the session's transcript,
+in growing chunks, back to the last `user` line that is not a tool result, then every `toolUseResult` after it that
+carries a `structuredPatch` (Edit) or the `content` of a created file (Write), subagents included, and writes them
+as a unified diff per file — one edit after the other, since the original file is no longer recorded for an edit. Git runs with `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`: nothing is locked and a
 repository's configuration cannot make the server start a program. The folder is accepted only if the worktree scan
 knows it (`Worktrees.known`) or if it is the top folder of a session's git state (`gitState`). The page parses the
 diff itself (`rvParse`, pure) and does not poll: the reader keeps their place, "Refresh" reads again.

@@ -132,6 +132,7 @@ describe.runIf(KINDS.includes('ps') && KINDS.includes('node'))('PS = Node (même
     // Relecture du diff : un dossier qui n'est ni un worktree relevé ni le dépôt d'une session n'est jamais lu.
     ['GET', '/api/review?dir=C%3A%5CWindows', null], ['GET', '/api/review?dir=C%3A%5CWindows', null, remoteH], ['POST', '/api/review?dir=C%3A%5CWindows', 'self'],
     ['GET', '/api/review?dir=..%5C..&scope=branch', null], ['GET', '/api/review?dir=C%3A%5CWindows&scope=tout', null], ['GET', '/api/review?dir=%5C%5Cserveur%5Cpartage', null],
+    ['GET', '/api/review?dir=C%3A%5CWindows&scope=commits&c1=HEAD', null], ['GET', '/api/review?dir=C%3A%5CWindows&scope=last-turn&id=abc', null], ['GET', '/api/review?dir=C%3A%5CWindows&scope=last-turn', null, remoteH],
     ['GET', '/api/review/file?dir=C%3A%5CWindows&file=win.ini', null], ['GET', '/api/review/file?dir=C%3A%5CWindows&file=..%5Cwin.ini', null, ownerH],
     ['GET', '/api/worktrees', null], ['GET', '/api/worktrees', null, remoteH], ['POST', '/api/worktrees', 'self'], ['GET', '/api/worktree-remove', null],
     ['POST', '/api/worktree-remove', null], ['POST', '/api/worktree-remove', 'self'], ['POST', '/api/worktree-remove', 'http://evil.example'], ['POST', '/api/worktree-remove', TS_ORIGIN, ownerH],

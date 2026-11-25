@@ -2,7 +2,11 @@
 // d'ouvrir un éditeur ou la pull request. Deux périmètres :
 //  - `branch` : tout ce que la branche a commité depuis son point de départ sur la branche principale
 //    (`git diff <merge-base> HEAD`) — ce que porte sa pull request ;
-//  - `uncommitted` : ce qui n'est pas encore commité (`git diff HEAD`) et les fichiers nouveaux non suivis.
+//  - `uncommitted` : ce qui n'est pas encore commité (`git diff HEAD`) et les fichiers nouveaux non suivis ;
+//  - `commits` : un commit de la branche, ou une plage de commits qui se suivent (`git diff <ancien>^ <récent>`) ;
+//    seuls les commits de la branche (ceux de `branch`) se choisissent ;
+//  - `last-turn` : ce que la session a écrit par ses outils depuis le dernier message reçu, lu dans son transcript
+//    (review-turn.ts) — git n'y est pour rien.
 // LECTURE SEULE : que des commandes git de lecture, avec `--no-optional-locks` (aucun verrou d'index pris), sans
 // pilote de diff externe ni conversion de texte (`--no-ext-diff`, `--no-textconv` : la configuration d'un dépôt ne
 // fait jamais lancer de programme ici). Rien n'est indexé, commité ni publié.
@@ -14,9 +18,10 @@ import { join } from 'node:path';
 import { secretPath } from './files.ts';
 import { run } from './gitpr.ts';
 import { T } from './i18n.ts';
+import { readLastTurn, turnFiles } from './review-turn.ts';
 import { nowMs } from './util.ts';
 
-export const SCOPES = ['branch', 'uncommitted'] as const;
+export const SCOPES = ['branch', 'uncommitted', 'commits', 'last-turn'] as const;
 export type Scope = typeof SCOPES[number];
 export const isScope = (s: unknown): s is Scope => (SCOPES as readonly string[]).includes(s as string);
 /** Fichiers listés au plus ; le reste est compté (`hidden`). */
@@ -44,7 +49,31 @@ export interface ReviewList {
   /** Branche principale de comparaison et commit de départ (périmètre `branch`). */
   base: string | null; from: string | null;
   files: ReviewFile[]; hidden: number; add: number; del: number;
+  /** Périmètre `commits` : les commits de la branche (du plus récent au plus ancien) et la plage montrée. */
+  commits?: Commit[]; c1?: string | null; c2?: string | null;
+  /** Périmètre `last-turn` : début du tour, début du message reçu, fichiers écrits hors du dossier, écritures lues. */
+  turn?: { at: number; prompt: string; outside: number; edits: number } | null;
   error?: string;
+}
+export interface Commit { sha: string; at: number; subject: string }
+/** Ce que les périmètres `commits` (plage) et `last-turn` (transcript de la session) demandent en plus. */
+export interface ReviewOpt { c1?: string | null; c2?: string | null; transcript?: string | null }
+export const MAX_COMMITS = 200;
+export const isSha = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s);
+/** `git log --format=%H%x09%ct%x09%s` → commits. */
+export function parseLog(out: string): Commit[] {
+  const r: Commit[] = [];
+  for (const l of out.split(/\r?\n/)) { const m = /^([0-9a-f]{40})\t(\d+)\t(.*)$/.exec(l); if (m) r.push({ sha: m[1]!, at: Number(m[2]) * 1000, subject: m[3]! }); }
+  return r;
+}
+/** La plage à montrer : les deux commits demandés s'ils sont de la branche (remis dans l'ordre), sinon le plus récent
+ *  seul. `c1` est le plus ancien, `c2` le plus récent ; null sans commit. */
+export function pickRange(commits: Commit[], c1: string | null | undefined, c2: string | null | undefined): { c1: string; c2: string } | null {
+  if (!commits.length) return null;
+  const at = (x: string | null | undefined): number => (isSha(x) ? commits.findIndex((c) => c.sha === x) : -1);
+  let i = at(c1), j = at(c2);
+  if (i < 0 && j < 0) i = j = 0; else if (i < 0) i = j; else if (j < 0) j = i;
+  return { c1: commits[Math.max(i, j)]!.sha, c2: commits[Math.min(i, j)]!.sha };
 }
 export interface ReviewDiff { path: string; old: string | null; status: FileStatus; text: string; error?: string }
 
@@ -100,26 +129,45 @@ const line1 = (s: string): string | null => s.split(/\r?\n/)[0]?.trim() || null;
 export class Review {
   #git: Git;
   #lists = new Map<string, { at: number; list: Promise<ReviewList> }>();
+  /** Diffs du dernier tour, par clé de liste puis par fichier : le transcript n'est lu qu'une fois par liste. */
+  #turnTexts = new Map<string, Map<string, string>>();
   constructor(git: Git = realGit) { this.#git = git; }
 
   /** Liste des fichiers changés de `dir` (racine d'un dépôt ou d'un worktree) ; gardée 3 s : ouvrir un fichier la relit. */
-  list(dir: string, scope: Scope): Promise<ReviewList> {
-    const k = `${dir.toLowerCase()}|${scope}`, c = this.#lists.get(k), now = nowMs();
+  list(dir: string, scope: Scope, opt: ReviewOpt = {}): Promise<ReviewList> {
+    const k = this.#key(dir, scope, opt), c = this.#lists.get(k), now = nowMs();
     if (c && now - c.at < LIST_TTL_MS) return c.list;
-    const list = this.#list(dir, scope).catch((e): ReviewList => ({ ...this.#empty(dir, scope), error: (e as Error).message }));
+    const list = (scope === 'last-turn' ? this.#turn(dir, opt.transcript ?? null, k) : this.#list(dir, scope, opt)).catch((e): ReviewList => ({ ...this.#empty(dir, scope), error: (e as Error).message }));
     this.#lists.set(k, { at: now, list });
-    if (this.#lists.size > 50) this.#lists.delete(this.#lists.keys().next().value!);
+    if (this.#lists.size > 50) { const old = this.#lists.keys().next().value!; this.#lists.delete(old); this.#turnTexts.delete(old); }
     return list;
+  }
+  #key(dir: string, scope: Scope, opt: ReviewOpt): string {
+    return `${dir.toLowerCase()}|${scope}|${scope === 'commits' ? `${opt.c1 ?? ''}|${opt.c2 ?? ''}` : scope === 'last-turn' ? (opt.transcript ?? '').toLowerCase() : ''}`;
+  }
+
+  /** Dernier tour : les écritures lues dans le transcript, rangées par fichier du dossier. */
+  async #turn(dir: string, transcript: string | null, key: string): Promise<ReviewList> {
+    const out: ReviewList = { ...this.#empty(dir, 'last-turn'), turn: null };
+    if (!transcript) return { ...out, error: T('aucune session : le dernier tour se lit dans le transcript d’une session', 'no session: the last turn is read from a session’s transcript') };
+    const t = await readLastTurn(transcript);
+    if (!t.start) return { ...out, error: T('aucun message reçu dans ce transcript', 'no message received in this transcript') };
+    const { files, outside } = turnFiles(t.edits, dir), texts = new Map<string, string>();
+    for (const f of files) texts.set(f.path, f.text);
+    this.#turnTexts.set(key, texts);
+    let add = 0, del = 0; for (const f of files) { add += f.add; del += f.del; }
+    return { ...out, turn: { at: t.start.at, prompt: t.start.prompt, outside, edits: t.edits.length }, add, del, hidden: Math.max(0, files.length - MAX_LIST),
+      files: files.slice(0, MAX_LIST).map((f) => ({ path: f.path, old: null, status: f.status, add: f.add, del: f.del, binary: false, secret: secretPath(f.path) })) };
   }
   #empty(dir: string, scope: Scope): ReviewList { return { dir, scope, branch: null, head: null, base: null, from: null, files: [], hidden: 0, add: 0, del: 0 }; }
 
-  async #list(dir: string, scope: Scope): Promise<ReviewList> {
+  async #list(dir: string, scope: Scope, opt: ReviewOpt): Promise<ReviewList> {
     const g = this.#git, out = this.#empty(dir, scope);
     const [head, branch] = await Promise.all([g(dir, ['rev-parse', '--short', 'HEAD']), g(dir, ['symbolic-ref', '-q', '--short', 'HEAD'])]);
     if (head.code !== 0) return { ...out, error: T('pas un dépôt git, ou dépôt sans commit', 'not a git repository, or a repository with no commit') };
     out.head = line1(head.out); out.branch = branch.code === 0 ? line1(branch.out) : null;
     let from = 'HEAD';
-    if (scope === 'branch') {
+    if (scope === 'branch' || scope === 'commits') {
       // Même règle que l'état git des sessions (gitpr.ts) : origin/master, sinon origin/main.
       for (const b of ['origin/master', 'origin/main']) if ((await g(dir, ['rev-parse', '--verify', '-q', b])).code === 0) { out.base = b; break; }
       if (!out.base) return { ...out, error: T('branche principale inconnue (ni origin/master ni origin/main)', 'main branch unknown (neither origin/master nor origin/main)') };
@@ -128,7 +176,15 @@ export class Review {
       if (!sha) return { ...out, error: T(`aucun commit commun avec ${out.base}`, `no common commit with ${out.base}`) };
       from = sha; out.from = sha;
     }
-    const range = scope === 'branch' ? [from, 'HEAD'] : ['HEAD'];
+    if (scope === 'commits') {
+      const log = await g(dir, ['log', `--max-count=${MAX_COMMITS}`, '--format=%H%x09%ct%x09%s', `${from}..HEAD`]);
+      if (log.code !== 0) return { ...out, error: T('lecture des commits en échec', 'reading the commits failed') };
+      out.commits = parseLog(log.out);
+      const r = pickRange(out.commits, opt.c1, opt.c2);
+      out.c1 = r?.c1 ?? null; out.c2 = r?.c2 ?? null;
+      if (!r) return out;                                   // aucun commit sur la branche : rien à montrer
+    }
+    const range = scope === 'commits' ? [`${out.c1}^`, out.c2!] : scope === 'branch' ? [from, 'HEAD'] : ['HEAD'];
     const [ns, nu, un] = await Promise.all([
       g(dir, ['diff', '--name-status', '-z', ...DIFF, ...range]),
       g(dir, ['diff', '--numstat', '-z', ...DIFF, ...range]),
@@ -139,21 +195,26 @@ export class Review {
   }
 
   /** Diff unifié d'un fichier de la liste. Les refus sont des réponses (`error`), jamais des exceptions. */
-  async file(dir: string, scope: Scope, path: string): Promise<ReviewDiff> {
-    const l = await this.list(dir, scope), f = l.files.find((x) => x.path === path);
+  async file(dir: string, scope: Scope, path: string, opt: ReviewOpt = {}): Promise<ReviewDiff> {
+    const l = await this.list(dir, scope, opt), f = l.files.find((x) => x.path === path);
     const no = (error: string): ReviewDiff => ({ path, old: f?.old ?? null, status: f?.status ?? 'M', text: '', error });
     if (l.error) return no(l.error);
     if (!f || !relPathOk(path)) return no(T('fichier absent de la liste des changements', 'file not in the list of changes'));
     if (f.secret) return no(T('fichier de secrets : jamais montré', 'secrets file: never shown'));
     if (f.binary) return no(T('fichier binaire : pas de diff', 'binary file: no diff'));
     let r: { code: number; out: string };
-    if (f.status === '?') {
+    if (scope === 'last-turn') {
+      const text = this.#turnTexts.get(this.#key(dir, scope, opt))?.get(path);
+      if (text === undefined) return no(T('dernier tour relu entre-temps : actualise', 'last turn read again meanwhile: refresh'));
+      r = { code: 0, out: text };
+    } else if (f.status === '?') {
       try { if (statSync(join(dir, path)).size > MAX_DIFF_BYTES) return no(T('fichier trop gros pour être montré (2 Mo au plus)', 'file too large to show (2 MB max)')); } catch { return no(T('fichier introuvable', 'file not found')); }
       r = await this.#git(dir, ['diff', '--no-index', ...DIFF, '--', '/dev/null', path]);
       if (r.code !== 0 && r.code !== 1) return no(T('lecture du diff en échec', 'reading the diff failed'));
     } else {
       if (scope === 'branch' && !l.from) return no(T('point de départ de la branche introuvable', 'starting point of the branch not found'));
-      const range = scope === 'branch' ? [l.from!, 'HEAD'] : ['HEAD'];
+      if (scope === 'commits' && (!l.c1 || !l.c2)) return no(T('aucun commit choisi', 'no commit chosen'));
+      const range = scope === 'commits' ? [`${l.c1}^`, l.c2!] : scope === 'branch' ? [l.from!, 'HEAD'] : ['HEAD'];
       r = await this.#git(dir, ['diff', ...DIFF, ...range, '--', ...(f.old ? [f.old] : []), path]);
       if (r.code !== 0) return no(T('lecture du diff en échec (délai dépassé ou diff trop gros)', 'reading the diff failed (timeout or diff too large)'));
     }

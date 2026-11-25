@@ -126,7 +126,9 @@ for (const d of demos) {
     mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, `// ${rel}
 `);
     for (let k = 0; k < writes; k++) lines.push({ parentUuid: 'p', type: 'user', message: { role: 'user', content: [{ tool_use_id: `toolu_w${n}x${k}`, type: 'tool_result', content: 'ok' }] }, timestamp: at(d.ageMin + 12 - n * 3 - k),
-      toolUseResult: created && k === 0 ? { type: 'create', filePath: file, content: '', structuredPatch: [], originalFile: null } : { filePath: file, oldString: 'a', newString: 'b', structuredPatch: [] } });
+      // The content of a created file and the patch of an edit: what the "Last turn" scope of the diff review reads.
+      toolUseResult: created && k === 0 ? { type: 'create', filePath: file, content: `// ${rel}\n// draft\n`, structuredPatch: [], originalFile: null }
+        : { filePath: file, oldString: 'a', newString: 'b', structuredPatch: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [`-// ${rel}`, `+// ${rel} (step ${k + 1})`, ' // draft'] }] } });
   }
   for (const rel of d.names ?? []) { const file = isAbsolute(rel) ? rel : join(d.cwd, ...rel.split('/')); mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, `${rel}\n`); }
   if (d.mcpLost) lines.push({ parentUuid: null, isSidechain: false, type: 'attachment', timestamp: at(29), attachment: { type: 'deferred_tools_delta', addedNames: [],

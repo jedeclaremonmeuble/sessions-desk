@@ -3297,8 +3297,10 @@ function renderWorktrees() {
 
 // ── Relecture du diff (?view=review&dir=…, touche v) : ce qu'une branche a changé, pour le relire sans quitter la page.
 // Ouverte depuis une session (bloc git du détail) ou depuis une ligne de l'écran Worktrees, même sans session dedans.
-// Deux périmètres : « Branche » (commité depuis la branche principale — ce que porte la pull request) et « Non
-// commité ». Le serveur donne d'abord la liste des fichiers (/api/review), puis le diff d'un fichier quand on l'ouvre
+// Quatre périmètres : « Branche » (commité depuis la branche principale — ce que porte la pull request), « Non
+// commité », « Commits » (un commit de la branche, ou une plage) et « Dernier tour » (ce que la session a écrit par
+// ses outils depuis le dernier message reçu, lu dans son transcript : offert quand une session travaille dans le
+// dossier ; les modifications y sont montrées l'une après l'autre, et ce qu'une commande shell a changé n'y est pas). Le serveur donne d'abord la liste des fichiers (/api/review), puis le diff d'un fichier quand on l'ouvre
 // (/api/review/file) : lecture seule, rien n'est modifié dans le dépôt (server/src/review.ts). Pas de relecture
 // automatique : on garde sa place dans le diff ; « Actualiser » relit.
 // COMMENTAIRES : un clic sur un numéro de ligne la sélectionne (Maj+clic étend, dans un même bloc), « Commenter »
@@ -3309,6 +3311,7 @@ function renderWorktrees() {
 // Refusé : rien n'est perdu, les commentaires restent. La page ne publie rien sur la pull request.
 let reviewMode = false, rvDir = null, rvFrom = null, rvScope = 'branch', rvList = null, rvFile = null, rvDiff = null, rvSeq = 0, rvAll = false;
 let rvNotes = [], rvSel = null, rvEdit = null, rvTarget = null, rvSending = false;
+let rvC1 = null, rvC2 = null;                                   // périmètre « commits » : plage choisie (c1 le plus ancien)
 const RV_MAX_ROWS = 3000;
 // rvParse est PURE (testée par server/test/review-page.test.ts) : le diff unifié d'un fichier → ses lignes, chacune
 // avec son type ('h' en-tête de bloc, 'c' contexte, 'a' ajout, 'd' retrait, 'm' remarque de git) et ses numéros dans
@@ -3367,7 +3370,7 @@ function rvMarkdown(meta, notes, W) {
   const out = ['# ' + W.title + ' — ' + (meta.branch || meta.dir), '', W.folder + ' : `' + meta.dir + '`'];
   if (meta.prefix) out.push('', meta.prefix);
   out.push('', W.legend);
-  for (const scope of ['branch', 'uncommitted']) {
+  for (const scope of ['branch', 'uncommitted', 'commits', 'last-turn']) {
     const ns = notes.filter(c => c.scope === scope); if (!ns.length) continue;
     out.push('', '## ' + W[scope] + (scope === 'branch' && meta.base ? ' (' + meta.base + ' ' + String(meta.from || '').slice(0, 7) + ' → ' + (meta.head || '') + ')' : ''));
     for (const file of [...new Set(ns.map(c => c.file))].sort()) {
@@ -3375,13 +3378,14 @@ function rvMarkdown(meta, notes, W) {
       const line = c => (c.n !== null && c.n !== undefined ? c.n : c.o) || 0;
       for (const c of ns.filter(x => x.file === file).sort((x, y) => line(x) - line(y))) {
         const fence = '`'.repeat(Math.max(3, ...(c.code || []).map(l => ((l.match(/`+/g) || []).reduce((m, r) => Math.max(m, r.length), 0)) + 1)));
-        out.push('', '**' + W.lines + ' ' + rvLines(c) + '**' + (c.stale ? ' — ' + W.stale : ''), '', fence + 'diff', ...(c.code || []), fence, '', String(c.text || '').trim());
+        out.push('', '**' + W.lines + ' ' + rvLines(c) + '**' + (c.ctx ? ' (' + c.ctx + ')' : '') + (c.stale ? ' — ' + W.stale : ''), '', fence + 'diff', ...(c.code || []), fence, '', String(c.text || '').trim());
       }
     }
   }
   return out.join('\n') + '\n';
 }
 const RV_WORDS = () => ({ title: T('Relecture', 'Review'), folder: T('Dossier', 'Folder'), branch: T('Périmètre : branche', 'Scope: branch'), uncommitted: T('Périmètre : non commité', 'Scope: uncommitted'),
+  commits: T('Périmètre : commits', 'Scope: commits'), 'last-turn': T('Périmètre : dernier tour (les numéros de ligne sont ceux du moment de chaque modification)', 'Scope: last turn (line numbers are those at the time of each edit)'),
   lines: T('Lignes', 'Lines'), stale: T('périmé : ces lignes ont changé depuis le commentaire', 'stale: these lines changed since the comment'),
   legend: T('Chaque commentaire porte sur les lignes citées (numéros du nouveau fichier ; « −7 » : ligne 7 de l’ancien fichier, supprimée). « + » ligne ajoutée, « - » ligne retirée.',
             'Each comment is about the quoted lines (numbers of the new file; "−7": line 7 of the old file, deleted). "+" added line, "-" removed line.') });
@@ -3399,7 +3403,7 @@ const rvSession = () => { const ok = it => it && it.kind === 'open' && it.git &&
 function openReview(dir, from) {
   if (!dir) { select(null); return; }
   findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; clearInterval(wtTimer);
-  if (!reviewMode || !rvSameDir(dir, rvDir)) { rvList = null; rvFile = null; rvDiff = null; rvAll = false; rvFrom = from || null; rvSel = null; rvEdit = null; rvTarget = null; }
+  if (!reviewMode || !rvSameDir(dir, rvDir)) { rvList = null; rvFile = null; rvDiff = null; rvAll = false; rvFrom = from || null; rvSel = null; rvEdit = null; rvTarget = null; rvC1 = null; rvC2 = null; }
   selected = null; sessionStorage.removeItem('cc.sel'); reviewMode = true; rvDir = dir; setPane(true); rvLoadNotes();
   renderList(); renderDetail(true); if (!rvList) loadReview();
 }
@@ -3410,22 +3414,37 @@ function closeReview() {
 async function loadReview() {
   const seq = ++rvSeq, dir = rvDir, scope = rvScope;
   let L;
-  try { L = await (await fetch('/api/review?dir=' + encodeURIComponent(dir) + '&scope=' + scope, { cache:'no-store' })).json(); }
+  try { L = await (await fetch('/api/review?dir=' + encodeURIComponent(dir) + '&scope=' + scope + rvExtra(), { cache:'no-store' })).json(); }
   catch { L = { error: T('serveur injoignable', 'server unreachable') }; }
   if (seq !== rvSeq || !reviewMode) return;
   rvList = { files: [], hidden: 0, add: 0, del: 0, ...L };
+  if (scope === 'commits') { rvC1 = rvList.c1 || null; rvC2 = rvList.c2 || null; }   // la plage que le serveur a retenue
   rvFile = rvPick(rvList.files, rvFile); rvDiff = null; rvAll = false; renderDetail(true);
   if (rvFile) loadReviewFile(rvFile);
 }
 async function loadReviewFile(path) {
   const seq = ++rvSeq; rvFile = path; rvDiff = null; rvAll = false; rvSel = null; rvEdit = null; renderDetail(true);
   let D;
-  try { D = await (await fetch('/api/review/file?dir=' + encodeURIComponent(rvDir) + '&scope=' + rvScope + '&file=' + encodeURIComponent(path), { cache:'no-store' })).json(); }
+  try { D = await (await fetch('/api/review/file?dir=' + encodeURIComponent(rvDir) + '&scope=' + rvScope + rvExtra() + '&file=' + encodeURIComponent(path), { cache:'no-store' })).json(); }
   catch { D = { error: T('serveur injoignable', 'server unreachable') }; }
   if (seq !== rvSeq || !reviewMode) return;
   rvDiff = { path, rows: D.error ? [] : rvParse(D.text), error: D.error || null }; renderDetail(true);
   const box = $('rvdiff'); if (box) box.scrollTop = 0;
 }
+// Ce que le périmètre demande en plus : la plage de commits, ou la session dont on lit le dernier tour.
+function rvExtra() {
+  if (rvScope === 'commits') return (rvC1 ? '&c1=' + rvC1 : '') + (rvC2 ? '&c2=' + rvC2 : '');
+  if (rvScope === 'last-turn') { const it = rvTargetItem(); return '&id=' + encodeURIComponent(it ? it.sessionId : ''); }
+  return '';
+}
+// rvCtx est PURE (testée) : la plage de commits d'une liste, en clair (« abc1234 » ou « abc1234 → def5678 ») ; '' hors
+// du périmètre « commits ». Un commentaire la garde : il ne vaut que pour cette plage.
+function rvCtx(L) {
+  if (!L || L.scope !== 'commits' || !L.c1 || !L.c2) return '';
+  const a = String(L.c1).slice(0, 7), b = String(L.c2).slice(0, 7);
+  return a === b ? a : a + ' → ' + b;
+}
+function rvSetRange(c1, c2) { rvC1 = c1; rvC2 = c2; rvList = null; rvFile = null; rvDiff = null; rvSel = null; rvEdit = null; renderDetail(true); loadReview(); }
 function rvSetScope(s) { if (s === rvScope) return; rvScope = s; rvList = null; rvFile = null; rvDiff = null; rvSel = null; rvEdit = null; renderDetail(true); loadReview(); }
 // ── commentaires ──
 function rvPickLine(i, extend) {
@@ -3441,7 +3460,7 @@ function rvSaveComment() {
   if (!rvEdit) return; const text = String(rvEdit.text || '').trim();
   if (!text) { say(T('commentaire vide', 'empty comment')); return; }
   if (rvEdit.id) { const c = rvNotes.find(x => x.id === rvEdit.id); if (c) c.text = text; }
-  else { const an = rvSel && rvDiff && rvAnchor(rvDiff.rows, rvSel.a, rvSel.b); if (!an) return; rvNotes.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), scope: rvScope, file: rvFile, ...an, text }); }
+  else { const an = rvSel && rvDiff && rvAnchor(rvDiff.rows, rvSel.a, rvSel.b); if (!an) return; const ctx = rvCtx(rvList); rvNotes.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), scope: rvScope, file: rvFile, ...(ctx ? { ctx } : {}), ...an, text }); }
   rvSaveNotes(); rvEdit = null; rvSel = null; renderDetail(true);
 }
 function rvDropComment(id) { rvNotes = rvNotes.filter(c => c.id !== id); rvSaveNotes(); if (rvEdit && rvEdit.id === id) rvEdit = null; renderDetail(true); }
@@ -3532,7 +3551,10 @@ function renderReview() {
   main.append(meta);
   const tabs = el('div', 'rvtabs');
   for (const [k, txt, tip] of [['branch', T('Branche', 'Branch'), T('Ce que la branche a commité depuis la branche principale : ce que porte sa pull request', 'What the branch committed since the main branch: what its pull request carries')],
-    ['uncommitted', T('Non commité', 'Uncommitted'), T('Ce qui n’est pas encore commité, fichiers nouveaux compris  ( u )', 'What is not committed yet, new files included  ( u )')]]) {
+    ['uncommitted', T('Non commité', 'Uncommitted'), T('Ce qui n’est pas encore commité, fichiers nouveaux compris  ( u )', 'What is not committed yet, new files included  ( u )')],
+    ['commits', T('Commits', 'Commits'), T('Un commit de la branche, ou une plage de commits qui se suivent', 'One commit of the branch, or a range of consecutive commits')],
+    ['last-turn', T('Dernier tour', 'Last turn'), T('Ce que la session a écrit par ses outils depuis ton dernier message', 'What the session wrote with its tools since your last message')]]) {
+    if (k === 'last-turn' && !rvTargetItem() && rvScope !== k) continue;                // sans session dans le dossier : pas de tour à lire
     const b = el('button', rvScope === k ? 'on' : null, txt); b.type = 'button'; b.title = tip; b.onclick = () => rvSetScope(k); tabs.append(b);
   }
   const re = el('button', null, T('Actualiser', 'Refresh')); re.type = 'button'; re.onclick = () => { rvList = null; renderDetail(true); loadReview(); }; tabs.append(re);
@@ -3541,6 +3563,12 @@ function renderReview() {
   if (L.error) { main.append(el('div', 'empty', '⛔ ' + L.error)); return; }
   const sum = el('div', 'meta');
   sum.append(plural(L.files.length + (L.hidden || 0), T('fichier', 'file'), T('fichiers', 'files')) + ' · ', el('span', 'rvadd', '+' + L.add), ' ', el('span', 'rvdel', '−' + L.del));
+  if (rvScope === 'last-turn' && L.turn) {
+    const it = rvTargetItem();
+    sum.append(T(' · depuis le message de ', ' · since the message of ') + new Date(L.turn.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) + (L.turn.prompt ? ' « ' + L.turn.prompt + ' »' : '') + (it ? ' — ' + label(it) : ''));
+    if (L.turn.outside) sum.append(T(' · ' + plural(L.turn.outside, 'fichier écrit', 'fichiers écrits') + ' hors de ce dossier', ' · ' + plural(L.turn.outside, 'file written', 'files written') + ' outside this folder'));
+  }
+  if (rvScope === 'commits' && L.base) sum.append(T(' · branche depuis ', ' · branch since ') + L.base.replace('origin/', ''));
   if (rvScope === 'branch' && L.base) sum.append(T(' · depuis ', ' · since ') + L.base.replace('origin/', '') + ' (' + String(L.from || '').slice(0, 7) + ') → ' + (L.head || ''));
   if (L.hidden) sum.append(T(' · ' + L.hidden + ' fichiers non listés (500 au plus)', ' · ' + L.hidden + ' files not listed (500 max)'));
   main.append(sum);
@@ -3557,14 +3585,29 @@ function renderReview() {
     clr.onclick = async () => { if (await ask(T('Effacer ' + plural(rvNotes.length, 'commentaire non envoyé', 'commentaires non envoyés') + ' ?', 'Clear ' + plural(rvNotes.length, 'unsent comment', 'unsent comments') + '?'), T('Effacer', 'Clear'), true)) { rvNotes = []; rvSaveNotes(); rvEdit = null; renderDetail(true); } };
     bar.append(send, cp, clr); main.append(bar);
   }
-  if (!L.files.length) { main.append(el('div', 'empty', rvScope === 'branch' ? T('rien de commité sur cette branche depuis la branche principale', 'nothing committed on this branch since the main branch') : T('rien à commiter', 'nothing to commit'))); return; }
+  if (rvScope === 'last-turn') main.append(el('div', 'meta rvwarn', T('⚠ Seulement ce que Claude a écrit par ses outils (Edit, Write) : un fichier modifié par une commande shell n’y figure pas. Les modifications d’un même fichier se suivent dans l’ordre où elles ont été faites, avec les numéros de ligne du moment. « Actualiser » relit le tour.',
+    '⚠ Only what Claude wrote with its tools (Edit, Write): a file changed by a shell command is not here. The edits of one file follow each other in the order they were made, with the line numbers of that moment. "Refresh" reads the turn again.')));
+  if (rvScope === 'commits' && (L.commits || []).length) {
+    const cs = L.commits, pick = el('div', 'rvpick'), when = c => new Date(c.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+    const sel = cur => { const x = el('select'); for (const c of cs) { const o = el('option', null, c.sha.slice(0, 7) + ' · ' + when(c) + ' · ' + (c.subject.length > 70 ? c.subject.slice(0, 69) + '…' : c.subject)); o.value = c.sha; o.selected = c.sha === cur; x.append(o); } return x; };
+    const a = sel(L.c1), b = sel(L.c2);
+    a.title = T('Premier commit de la plage (le plus ancien)', 'First commit of the range (the oldest)'); b.title = T('Dernier commit de la plage (le plus récent)', 'Last commit of the range (the newest)');
+    a.onchange = () => rvSetRange(a.value, L.c2); b.onchange = () => rvSetRange(L.c1, b.value);
+    const one = el('button', null, T('Un seul commit', 'One commit only')); one.type = 'button'; one.hidden = L.c1 === L.c2; one.onclick = () => rvSetRange(L.c2, L.c2);
+    pick.append(T('du ', 'from '), a, T(' au ', ' to '), b, one);
+    if (cs.length >= 200) pick.append(el('span', 'meta', T(' 200 commits les plus récents', ' 200 most recent commits')));
+    main.append(pick);
+  }
+  if (!L.files.length) { main.append(el('div', 'empty', rvScope === 'branch' ? T('rien de commité sur cette branche depuis la branche principale', 'nothing committed on this branch since the main branch')
+    : rvScope === 'commits' ? ((L.commits || []).length ? T('ce commit ne change aucun fichier', 'this commit changes no file') : T('aucun commit sur cette branche depuis la branche principale', 'no commit on this branch since the main branch'))
+    : rvScope === 'last-turn' ? T('aucune écriture par les outils depuis le dernier message', 'nothing written by the tools since the last message') : T('rien à commiter', 'nothing to commit'))); return; }
   const body = el('div', 'rvbody'), files = el('div', 'rvfiles'); files.id = 'rvfiles';
   for (const f of L.files) {
     const r = el('button', 'rvf' + (f.path === rvFile ? ' on' : '')); r.type = 'button'; r.title = (f.old ? f.old + ' → ' : '') + f.path + ' — ' + (labels[f.status] || f.status);
     const i = f.path.lastIndexOf('/'), name = el('span', 'rvn'); if (i >= 0) name.append(el('span', 'rvp', f.path.slice(0, i + 1))); name.append(f.path.slice(i + 1));
     const st = el('span', 'rvs s' + (f.status === '?' ? 'N' : f.status), f.status), nb = el('span', 'rvc');
     if (f.secret) nb.append('🔒'); else if (f.binary) nb.append(T('binaire', 'binary')); else if (f.add !== null) nb.append(el('span', 'rvadd', '+' + f.add), ' ', el('span', 'rvdel', '−' + f.del));
-    const nc = rvNotes.filter(c => c.scope === rvScope && c.file === f.path).length; if (nc) nb.prepend(el('span', 'rvnc', '💬' + nc), ' ');
+    const nc = rvNotes.filter(c => c.scope === rvScope && c.file === f.path && (c.ctx || '') === rvCtx(L)).length; if (nc) nb.prepend(el('span', 'rvnc', '💬' + nc), ' ');
     r.append(st, name, nb); r.onclick = () => loadReviewFile(f.path); files.append(r);
   }
   const diff = el('div', 'rvdiff'); diff.id = 'rvdiff';
@@ -3576,7 +3619,7 @@ function renderReview() {
   else {
     const rows = rvAll ? rvDiff.rows : rvDiff.rows.slice(0, RV_MAX_ROWS), code = el('div', 'rvcode');
     // Commentaires de ce fichier : placés sous leur dernière ligne, ou en tête s'ils sont périmés.
-    const mine = rvNotes.filter(c => c.scope === rvScope && c.file === rvFile), after = new Map(); let dirty = false;
+    const mine = rvNotes.filter(c => c.scope === rvScope && c.file === rvFile && (c.ctx || '') === rvCtx(L)), after = new Map(); let dirty = false;
     for (const c of mine) { const at = rvLocate(c, rvDiff.rows), stale = !at; if (!!c.stale !== stale) { c.stale = stale; dirty = true; } if (at) (after.get(at.to) || after.set(at.to, []).get(at.to)).push(c); }
     if (dirty) rvSaveNotes();
     for (const c of mine.filter(x => x.stale)) diff.append(rvEdit && rvEdit.id === c.id ? rvEditor() : rvCommentBox(c, true));
