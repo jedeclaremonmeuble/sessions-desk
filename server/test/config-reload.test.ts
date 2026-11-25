@@ -56,6 +56,19 @@ describe('reloadConfig', () => {
     reloadConfig(cfg);
     expect(cfg.configRestart).toEqual([]);
   });
+  test('motifs d’abandon du lanceur : appliqués sans redémarrage, le reste du lanceur attend', () => {
+    const { cfg, write } = boot({ modules: { launcher: { root: 'C:\\lanceur', abandonReasons: ['Doublon'] } } });
+    expect(cfg.modules.launcher?.abandonReasons).toEqual(['Doublon']);
+    write({ modules: { launcher: { root: 'C:\\lanceur', abandonReasons: ['Doublon', 'Plus d’actualité'] } } });
+    expect(reloadConfig(cfg)).toBe('config.json relu');
+    expect(cfg.modules.launcher?.abandonReasons).toEqual(['Doublon', 'Plus d’actualité']);
+    expect(cfg.configRestart).toEqual([]);
+    write({ modules: { launcher: { root: 'C:\\autre', abandonReasons: [] } } });
+    reloadConfig(cfg);
+    expect(cfg.configRestart).toEqual(['modules.launcher']);
+    expect(cfg.modules.launcher?.root).toBe('C:\\lanceur');
+    expect(cfg.modules.launcher?.abandonReasons).toEqual([]);
+  });
   test('devenu illisible : on le dit, et les réglages en service restent', () => {
     const { cfg, write } = boot({ ui: { quota: { warn: 60, alert: 70 } }, modules: { tickets: { pattern: 'ABC-\\d{4}' } } });
     write('{ "ui": ');
