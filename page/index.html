@@ -30,19 +30,19 @@
       <div id="quota"></div>
       <div id="vitals"></div>
       <div id="cfgerr" class="cfgerr" role="alert" hidden></div>
-      <div class="qrow">
+      <div class="qrow tools">
         <input id="q" type="search" placeholder="Rechercher…  ( / )" title="Titre, prompt, numéro de PR, dossier, identifiant" autocomplete="off" spellcheck="false">
+        <button id="newbtn" title="Lancer une nouvelle session  ( + )">+</button>
         <button id="favonly" title="N'afficher que les favoris">★</button>
         <button id="sortbtn" title="Ordre dans chaque groupe : dernière activité ou date de création">⇅</button>
-        <button id="bell" title="Notifications récentes">🔔<span id="belln"></span></button>
-        <button id="chatsbtn" title="Conversations Teams : tous tes chats actifs, ceux où c'est à toi de répondre, ceux à voir  ( m )" hidden>💬<span id="chatsn"></span></button>
-        <button id="launchbtn" title="Lanceur (diagnostic auto) : runs en cours, tickets qui attendent, runs récents  ( l )">🤖</button>
-        <button id="deploybtn" title="Déploiements : ce que la production porte, ce qui attend d'y partir, ce qui vient d'y arriver  ( y )" hidden>🚀</button>
-        <button id="wtbtn" title="Worktrees du poste : ce qui est en cours, ce qui est livré et peut être supprimé  ( w )">🌿</button>
+        <button id="bell" title="Notifications récentes"><span class="ic">🔔</span><span id="belln" class="badge"></span></button>
+        <button id="chatsbtn" title="Conversations Teams : tous tes chats actifs, ceux où c'est à toi de répondre, ceux à voir  ( m )" hidden><span class="ic">💬</span><span id="chatsn" class="badge"></span></button>
+        <button id="launchbtn" title="Lanceur (diagnostic auto) : runs en cours, tickets qui attendent, runs récents  ( l )"><span class="ic">🤖</span></button>
+        <button id="deploybtn" title="Déploiements : ce que la production porte, ce qui attend d'y partir, ce qui vient d'y arriver  ( y )" hidden><span class="ic">🚀</span></button>
+        <button id="wtbtn" title="Worktrees du poste : ce qui est en cours, ce qui est livré et peut être supprimé  ( w )"><span class="ic">🌿</span></button>
         <button id="boardbtn" title="Tableau par projet : à cadrer → en cours → en recette → à merger → livré  ( t )">▦</button>
         <button id="mosbtn" title="Mosaïque : tout ce qui t'attend, en tuiles — à poser sur un autre écran  ( g )">⊞</button>
         <button id="bcbtn" title="Écrire le même message à plusieurs sessions">✉</button>
-        <button id="newbtn" title="Lancer une nouvelle session  ( + )">+</button>
         <button id="dispbtn" title="Affichage : taille du texte, thème, densité (ce navigateur)" aria-expanded="false" aria-controls="disp">Aa</button>
         <button id="cfgbtn" title="Configuration du poste (config.json)" hidden>⚙</button>
         <div id="disp" role="dialog" hidden></div>
