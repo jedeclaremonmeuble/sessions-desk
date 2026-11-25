@@ -627,6 +627,7 @@ export class Server {
       const id = (q.get('id') ?? '').trim().toLowerCase();
       if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
       opt.transcript = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
+      opt.locate = (abs) => this.worktrees.containing(abs);
       if (!opt.transcript || !exists(opt.transcript)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
     }
     try {

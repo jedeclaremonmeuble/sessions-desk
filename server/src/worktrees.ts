@@ -322,6 +322,13 @@ export class Worktrees {
     return null;
   }
 
+  /** Racine du worktree relevé qui contient `path` (le plus profond s'ils sont imbriqués), ou null. */
+  containing(path: string): string | null {
+    let best: string | null = null;
+    for (const repo of this.#repos.values()) for (const e of repo.entries) if (!e.bare && e.prunable === null && inside(path, e.path) && (best === null || e.path.length > best.length)) best = e.path;
+    return best;
+  }
+
   /** « Supprimer » : contrôles immédiats ici (erreur rendue tout de suite), le reste en tâche détachée. */
   remove(path: string, head: string): string | null {
     if (!path || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(head)) return T('worktree ou commit invalide', 'invalid worktree or commit');
