@@ -480,9 +480,12 @@ function renderVitals() {
 // la connexion des outils en ligne de commande du poste (data.connections, serveur : connections.ts).
 // Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt ; sur un outil, il ouvre un terminal
 // sur la commande de connexion déclarée (à distance ou en lecture seule : il la copie).
+// Dernière case : les serveurs MCP tombés en cours de session (`mcpDown` de chaque session ouverte), tous réunis — la
+// connexion d'un serveur MCP n'a pas de commande à interroger, seules les sessions la disent. Un clic ouvre la
+// première session touchée.
 // signalsView est PURE (testée : server/test/signals-page.test.ts) : (automates, déploiement, exécutions, maintenant,
-// connexions) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
-function signalsView(autos, dep, flows, now, conns) {
+// connexions, sessions aux serveurs MCP tombés [{ key, label, down }]) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
+function signalsView(autos, dep, flows, now, conns, mcp) {
   const cells = [], SIGNAL_STALE = 5 * 60000;
   const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
   const read = at => T('relevé il y a ', 'read ') + since(now - at) + T('', ' ago');
@@ -529,6 +532,19 @@ function signalsView(autos, dep, flows, now, conns) {
       big: never ? '…' : lost ? T('à reconnecter', 'sign in') : gone ? T('introuvable', 'not found') : '✓',
       level: never ? 'idle' : lost ? 'waiting' : gone ? 'ask' : 'busy', go: { copy: c.login || '', login: c.login ? c.id : '' } });
   }
+  // Serveurs MCP à reconnecter : par serveur, les sessions où il est tombé ; le plus répandu d'abord.
+  const byServer = new Map();
+  for (const s of mcp || []) for (const name of s.down || []) { if (!byServer.has(name)) byServer.set(name, []); byServer.get(name).push(s); }
+  if (byServer.size) {
+    const short = name => String(name).replace(/^claude\.ai /, '');
+    const servers = [...byServer].sort((a, b) => b[1].length - a[1].length || short(a[0]).localeCompare(short(b[0])));
+    const [first, firstIn] = servers[0], n = firstIn.length;
+    const tip = [T('Serveurs MCP à reconnecter, connectés plus tôt dans ces sessions :', 'MCP servers to reconnect, connected earlier in these sessions:')];
+    for (const [name, list] of servers) tip.push(short(name) + ' — ' + (list.length > 1 ? list.length + T(' sessions : ', ' sessions: ') : '') + list.slice(0, 4).map(s => s.label).join(', ') + (list.length > 4 ? '…' : ''));
+    tip.push('', T('État du dernier début de tour de chaque session. Clic : ouvrir « ' + firstIn[0].label + ' » ; son détail propose de reconnecter (/mcp reconnect all), ou /mcp pour un serveur à authentifier.', 'State as of each session’s last turn start. Click: open "' + firstIn[0].label + '"; its detail offers to reconnect (/mcp reconnect all), or /mcp for a server that needs signing in.'));
+    cells.push({ key: 'mcp', icon: '🔌', label: 'MCP', stale: false, level: 'ask', tip: tip.join('\n'), go: { session: firstIn[0].key },
+      big: servers.length === 1 ? short(first) + (n > 1 ? ' ×' + n : '') : servers.length + T(' à reconnecter', ' to reconnect') });
+  }
   return cells.length ? { cells } : null;
 }
 function signalsNow() {
@@ -539,7 +555,8 @@ function signalsNow() {
     dep = { label: D.label, at: D.at, error: D.error, big: p.big, late: p.level === 'ask', lines: p.lines, pending: D.listed ? D.pending.length : 0,
       settled: D.components.length > 0 && D.components.every(c => c.rolledOut && c.pending === 0) };
   }
-  return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), data && data.connections);
+  return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), data && data.connections,
+    allItems().filter(it => isLive(it) && Array.isArray(it.mcpDown) && it.mcpDown.length).map(it => ({ key: it.key, label: label(it), down: it.mcpDown })));
 }
 // Terminal ouvert sur la commande de connexion d'un outil, sur CE poste (serveur : /api/connections/login).
 async function openLogin(id, cmd) {
@@ -549,13 +566,14 @@ async function openLogin(id, cmd) {
 function renderSignals() {
   const box = $('signals'); if (!box) return;
   const v = signalsNow();
-  const sig = v ? v.cells.map(c => [c.key, c.icon, c.label, c.big, c.level, c.stale, c.tip, c.go.url || '', c.go.copy || ''].join('\u0001')).join('\u0002') : '';
+  const sig = v ? v.cells.map(c => [c.key, c.icon, c.label, c.big, c.level, c.stale, c.tip, c.go.url || '', c.go.copy || '', c.go.session || ''].join('\u0001')).join('\u0002') : '';
   if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.replaceChildren();
   if (!v) return;
   for (const c of v.cells) {
     const b = el('button', 'scell ' + c.level + (c.stale ? ' stale' : '')); b.type = 'button'; b.title = c.tip;
     b.append(c.icon + ' ' + c.label + ' ', el('b', null, c.big));
     b.onclick = () => { if (c.go.pass) openPass(c.go.pass); else if (c.go.view === 'deploys') openDeploys(); else if (c.go.url) window.open(c.go.url, '_blank', 'noopener');
+      else if (c.go.session) { if (byKey(c.go.session)) select(c.go.session, true); }
       else if (c.go.login && !REMOTE && canWrite) void openLogin(c.go.login, c.go.copy);
       else if (c.go.copy) navigator.clipboard.writeText(c.go.copy).then(() => say(T('commande copiée : ', 'command copied: ') + c.go.copy), () => say(T('copie refusée par le navigateur', 'copy refused by the browser'))); };
     box.append(b);
