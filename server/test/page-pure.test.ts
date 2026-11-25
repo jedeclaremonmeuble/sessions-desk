@@ -843,3 +843,29 @@ describe('passTopic', () => {
     expect(topic.passTopic!(list('- ' + 'mot '.repeat(40)), 0, src).title).toBe('Rapport — ' + 'mot '.repeat(40).trim().slice(0, 70) + '…');
   });
 });
+
+// ───── Motif d'abandon tiré du diagnostic : pré-remplissage du mot ─────
+const aiPrefill = load(grab('aiPrefill'), ['aiPrefill']).aiPrefill!;
+
+describe('aiPrefill', () => {
+  const ready = { state: 'ready', text: 'Corrigé à la main entre-temps.', filled: false };
+  const open = { open: 'abandon', text: '' };
+
+  test('mot vide, formulaire ouvert : le motif le remplit', () => {
+    expect(aiPrefill(ready, open)).toBe('Corrigé à la main entre-temps.');
+    expect(aiPrefill(ready, { open: 'abandon', text: '  \n' })).toBe('Corrigé à la main entre-temps.');
+  });
+  test('mot déjà tapé ou choisi : décidé, rien n’est écrasé', () => {
+    expect(aiPrefill(ready, { open: 'abandon', text: 'Doublon' })).toBe('');
+  });
+  test('déjà pré-rempli une fois : plus jamais, même vidé', () => {
+    expect(aiPrefill({ ...ready, filled: true }, open)).toBeNull();
+  });
+  test('motif pas prêt ou formulaire fermé : pas encore', () => {
+    expect(aiPrefill({ ...ready, state: 'pending', text: '' }, open)).toBeNull();
+    expect(aiPrefill({ ...ready, state: 'failed' }, open)).toBeNull();
+    expect(aiPrefill({ ...ready, text: '' }, open)).toBeNull();
+    expect(aiPrefill(ready, { open: 'close', text: '' })).toBeNull();
+    expect(aiPrefill(ready, { open: null, text: '' })).toBeNull();
+  });
+});
