@@ -35,6 +35,13 @@ export interface DriverOps {
 }
 export type DriverOp = keyof DriverOps;
 
+/** Ce que le serveur attend d'un pilote : celui de Windows (DriverClient, process .NET) ou celui de tmux (driver-tmux.ts). */
+export interface Driver {
+  call<K extends DriverOp>(op: K, args: DriverOps[K]['args'], timeoutMs?: number): Promise<DriverOps[K]['result']>;
+  call(op: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
+  close(): void;
+}
+
 /** Délais maximum par opération (ms). sendKeys : jusqu'à 20 éléments × 500 ms ; focus : 12 × 200 ms + UI Automation. */
 export const DEFAULT_TIMEOUTS: Record<string, number> = {
   ping: 5_000, title: 5_000, foregroundTitle: 5_000, idleSeconds: 5_000, read: 5_000, suggestion: 5_000,
@@ -57,7 +64,7 @@ export interface DriverOptions {
 
 interface Pending { op: string; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
 
-export class DriverClient {
+export class DriverClient implements Driver {
   #proc: ChildProcess | null = null;
   #pending = new Map<number, Pending>();
   #nextId = 1;

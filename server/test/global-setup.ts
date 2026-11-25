@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs';
 import { DRIVER_EXE, REPO } from './helpers.ts';
 
 export default function setup(): void {
+  // Le pilote .NET n'existe que pour Windows ; ailleurs le pilote est tmux, écrit en Node (driver-tmux.ts).
+  if (process.platform !== 'win32') return;
   if (process.env.SD_DRIVER_EXE) {
     if (!existsSync(process.env.SD_DRIVER_EXE)) throw new Error(`SD_DRIVER_EXE introuvable : ${process.env.SD_DRIVER_EXE}`);
     return;

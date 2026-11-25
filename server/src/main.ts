@@ -1,12 +1,13 @@
 // Point d'entrée du serveur.
 //
-//   node server/src/main.ts [--port 8767] [--allow-write] [--no-background] [--primary] [--driver <exe>]
+//   node server/src/main.ts [--port 8767] [--allow-write] [--no-background] [--primary] [--driver <exe>] [--tmux-socket <nom>]
 //
 // Sur 8765 : rôle « primary », écriture permise (le serveur du poste).
 // Ailleurs (défaut, 8767 + relais 8768) : à côté du principal, lecture seule, sans notification ni tâche de fond partagée.
 import { join } from 'node:path';
 import { parseArgs, watchConfig } from './config.ts';
-import { DriverClient } from './driver.ts';
+import { DriverClient, type Driver } from './driver.ts';
+import { TmuxDriver } from './driver-tmux.ts';
 import { Server } from './http.ts';
 import { Dashboard } from './state.ts';
 import { purgeUploads } from './upload.ts';
@@ -24,11 +25,14 @@ export async function start(argv: string[]): Promise<Server> {
   const stall = startStallWatch(perf);
   traceSyncOps();   // chaque gel désigne l'appel synchrone en cours (fichier lu, programme lancé)
   const reads = startReadGuard({ file: perf });   // une ouverture de fichier qui traîne ne fige plus le serveur
-  const driver = new DriverClient({ exe: cfg.driverExe, log: (l) => process.stderr.write(l + '\n') });
+  // Windows : le pilote .NET (API console Win32, Windows Terminal). Ailleurs : tmux, piloté d'ici (driver-tmux.ts).
+  const driver: Driver = process.platform === 'win32'
+    ? new DriverClient({ exe: cfg.driverExe, log: (l) => process.stderr.write(l + '\n') })
+    : new TmuxDriver(cfg.tmuxSocket ? { socket: cfg.tmuxSocket } : {});
   const d = new Dashboard(cfg, driver);
   const srv = new Server(d);
   step('préparation');
-  if (!cfg.noBackground && cfg.primary) { try { await registerFocusProtocol(cfg.legacyDir); } catch { /* idem */ } }
+  if (!cfg.noBackground && cfg.primary && process.platform === 'win32') { try { await registerFocusProtocol(cfg.legacyDir); } catch { /* idem */ } }
   step('protocole');
   await srv.checkRelay(true);   // identité Tailscale : relue ensuite par la boucle tant qu'elle manque (relay.ts)
   step('identité');
@@ -43,7 +47,7 @@ export async function start(argv: string[]): Promise<Server> {
   const unwatch = watchConfig(cfg, (line) => process.stdout.write(`${line}
 `));
   srv.onStop = () => { unwatch(); void stall.stop(); void reads.stop(); driver.close(); process.exit(0); };
-  for (const sig of ['SIGINT', 'SIGBREAK'] as const) process.once(sig, () => { void srv.shutdown(); });   // Ctrl+C / Ctrl+Pause : arrêt propre
+  for (const sig of ['SIGINT', 'SIGBREAK', ...(process.platform === 'win32' ? [] : ['SIGTERM'])] as NodeJS.Signals[]) process.once(sig, () => { void srv.shutdown(); });   // Ctrl+C / Ctrl+Pause, et l'arrêt demandé par le système hors de Windows : arrêt propre
   srv.loop().catch((e) => { srv.logError(`boucle : ${(e as Error).message}`); process.exit(1); });
   return srv;
 }
