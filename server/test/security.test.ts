@@ -31,6 +31,14 @@ describe('relais : Host d\'origine', () => {
   });
 });
 
+describe('connexion d’un outil (connections.ts)', () => {
+  test('ouvrir un terminal sur la commande de connexion : une action, jamais à distance', () => {
+    expect(ACTIONS.has('/api/connections/login')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/connections/login')).toBe(true);
+    expect(REMOTE_OK.has('/api/connections/login')).toBe(false);
+  });
+});
+
 describe('routes des worktrees (worktrees.ts)', () => {
   test('la liste se lit à distance ; supprimer est une action, jamais à distance', () => {
     expect(REMOTE_OK.has('/api/worktrees')).toBe(true);

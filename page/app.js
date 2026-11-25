@@ -478,8 +478,8 @@ function renderVitals() {
 // surveille un automate (`health` de /api/automations : la santé de la production, par exemple), l'état de déploiement
 // (module « deployments »), les exécutions GitHub Actions des dépôts suivis (data.workflows, serveur : workflows.ts),
 // la connexion des outils en ligne de commande du poste (data.connections, serveur : connections.ts).
-// Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt ; sur un outil, il copie la commande
-// de connexion déclarée.
+// Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt ; sur un outil, il ouvre un terminal
+// sur la commande de connexion déclarée (à distance ou en lecture seule : il la copie).
 // signalsView est PURE (testée : server/test/signals-page.test.ts) : (automates, déploiement, exécutions, maintenant,
 // connexions) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
 function signalsView(autos, dep, flows, now, conns) {
@@ -524,10 +524,10 @@ function signalsView(autos, dep, flows, now, conns) {
     if (lost && c.since != null) tip.push(T('Déconnecté depuis ', 'Signed out for ') + since(now - c.since));
     if (gone) tip.push(T('La commande `check` de cet outil n’a pas pu être lancée. Sous Windows, un outil qui est un script (.cmd, .ps1) se déclare avec son interpréteur : "cmd", "/c", …', 'The `check` command of this tool could not be started. On Windows, a tool that is a script (.cmd, .ps1) is declared with its interpreter: "cmd", "/c", …'));
     if (c.error) tip.push(T('Dernière vérification sans réponse : l’état affiché est celui d’avant.', 'The last check did not answer: the state shown is the previous one.'));
-    if (c.login) tip.push(T('Clic : copier « ' + c.login + ' »', 'Click: copy "' + c.login + '"'));
+    if (c.login) tip.push(T('Clic : ouvrir un terminal sur « ' + c.login + ' » (à distance : la copier)', 'Click: open a terminal on "' + c.login + '" (remotely: copy it)'));
     cells.push({ key: 'conn:' + c.id, icon: c.icon || '🔑', label: c.label, stale: !!c.error, tip: tip.join('\n'),
       big: never ? '…' : lost ? T('à reconnecter', 'sign in') : gone ? T('introuvable', 'not found') : '✓',
-      level: never ? 'idle' : lost ? 'waiting' : gone ? 'ask' : 'busy', go: { copy: c.login || '' } });
+      level: never ? 'idle' : lost ? 'waiting' : gone ? 'ask' : 'busy', go: { copy: c.login || '', login: c.login ? c.id : '' } });
   }
   return cells.length ? { cells } : null;
 }
@@ -541,6 +541,11 @@ function signalsNow() {
   }
   return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), data && data.connections);
 }
+// Terminal ouvert sur la commande de connexion d'un outil, sur CE poste (serveur : /api/connections/login).
+async function openLogin(id, cmd) {
+  try { const r = await post('/api/connections/login?id=' + encodeURIComponent(id)); say(r.error || T('terminal ouvert sur « ' + cmd + ' »', 'terminal opened on "' + cmd + '"')); }
+  catch { say(T('échec de la demande', 'request failed')); }
+}
 function renderSignals() {
   const box = $('signals'); if (!box) return;
   const v = signalsNow();
@@ -551,6 +556,7 @@ function renderSignals() {
     const b = el('button', 'scell ' + c.level + (c.stale ? ' stale' : '')); b.type = 'button'; b.title = c.tip;
     b.append(c.icon + ' ' + c.label + ' ', el('b', null, c.big));
     b.onclick = () => { if (c.go.pass) openPass(c.go.pass); else if (c.go.view === 'deploys') openDeploys(); else if (c.go.url) window.open(c.go.url, '_blank', 'noopener');
+      else if (c.go.login && !REMOTE && canWrite) void openLogin(c.go.login, c.go.copy);
       else if (c.go.copy) navigator.clipboard.writeText(c.go.copy).then(() => say(T('commande copiée : ', 'command copied: ') + c.go.copy), () => say(T('copie refusée par le navigateur', 'copy refused by the browser'))); };
     box.append(b);
   }

@@ -563,7 +563,7 @@ knows no tool: each entry gives the command that answers "am I signed in?".
 | `id` | Short name, unique in the list (lowercase letters, digits, `-`) |
 | `label`, `icon` | What the cell shows (default: the id, 🔑) |
 | `check` | The program, then its arguments. Run without a shell, 30 s at most, nothing on its standard input |
-| `login` | The command that signs in again. The server never runs it: a click on the cell copies it, and the notification quotes it |
+| `login` | The command that signs in again, as you would type it in a terminal. A click on the cell opens a terminal tab on it, on this machine only; through the tailnet or on a read-only server, the click copies it. The notification quotes it |
 | `everyMinutes` | Minutes between two checks while the tool is signed in (default 10, from 1 to 1440) |
 
 What `check` answers is read from its exit code:
@@ -668,7 +668,7 @@ each: what an automation with `health` watches (🩺 by default, or its icon), t
 number of runs in progress on any branch), and one cell per tool of the `connections` module (🔑 by default: `✓`
 signed in, "sign in" in red, "not found" in orange). Green, orange and red mean the same as elsewhere; a reading that got old
 is dimmed. Hovering a cell gives the detail, a click opens it: the pass, the deployments view, the failed run or the
-repository's Actions page; on a tool, it copies the sign-in command you declared. A module that is off has no cell; with none, the line is not shown.
+repository's Actions page; on a tool, it opens a terminal on the sign-in command you declared. A module that is off has no cell; with none, the line is not shown.
 
 For the main branch of a repository, the state of a workflow comes from its latest *conclusive* run of the last 14
 days: a cancelled or skipped run says nothing, a run in progress neither. A failure on another branch never turns
