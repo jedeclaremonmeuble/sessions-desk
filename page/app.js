@@ -3058,7 +3058,7 @@ function openRun(hd) {
 const runGroup = () => {
   const runs = runData ? runData.runs : [], waiting = runData ? runData.waiting : [], open = data ? data.sessions : [], cards = cardsOn() ? runData.cards || [] : [];
   // Les demandes VIVANTES, chacune avec tous ses runs connus : ce qui t'attend ne quitte pas la liste à minuit.
-  const g = launcherGroup(shownRuns(runs, cards, midnight()), waiting, open, 0);
+  const g = launcherGroup(shownRuns(runs, cards, midnight(), selected), waiting, open, 0);
   // « À toi » : la ligne prend la couleur « attend ta décision » (un échec garde la sienne) ; rien sur un sujet abandonné.
   const marked = withCards(runsByHd(g.items), cards).map(it => {
     const todo = abandonedOf(it.run.hd) ? null : !it.run.running && abandonRefusedOf(it) ? { kind:'refused', text:T('⚠ Abandon refusé', '⚠ Drop refused') }
@@ -3079,14 +3079,16 @@ const runGroup = () => {
 // d'avant minuit n'y tient que par sa carte : la carte répondue (ou le feu vert donné), elle en sortait, la sélection
 // tombait et la page revenait à la vue d'ensemble, le temps que le run suivant apparaisse. On garde la dernière copie
 // vue de la demande sélectionnée (sans ses cartes, déjà traitées) jusqu'à ce que le lanceur la renvoie ou qu'on en
-// sélectionne une autre. PURE (testée par server/test/page-cards.test.ts).
+// sélectionne une autre. Cette copie date : elle ne propose plus AUCUN geste (ordres, abandon, consigne) — elle offrait
+// « Livrer la PR » sur une PR dont la livraison venait d'être demandée. PURE (testée par server/test/page-cards.test.ts).
 function keepSelectedRun(items, held, sel) {
   if (!sel || !String(sel).startsWith('hd:')) return { items, held: null };
   const cur = items.find(i => i.key === sel);
   if (cur) return { items, held: cur };
   if (!held || held.key !== sel) return { items, held: null };
   const { cards, todo, ...rest } = held;
-  const kept = { ...rest, look: rest.run && rest.run.running ? rest.look : 'idle' };
+  const run = rest.run && rest.run.view ? { ...rest.run, view: { ...rest.run.view, orders: [], abandon: false, standing: false } } : rest.run;
+  const kept = { ...rest, run, look: run && run.running ? rest.look : 'idle' };
   return { items: items.concat(kept), held: kept };
 }
 // ── « À toi » : ce que la demande attend de l'UTILISATEUR, dit en clair sur sa ligne. Un diagnostic posé qui attend le
@@ -4608,11 +4610,15 @@ const CARD_FR = { arbitrage:T('⚖️ Question pour toi', '⚖️ Question for y
 // Les runs que la liste montre : ceux des demandes VIVANTES — un run en cours, un run depuis `since` (minuit), une carte
 // qui attend, ou un « à toi » du lanceur sur son dernier run — et alors TOUS les runs connus de la demande : sa
 // chronologie ne commence pas à minuit. Avant, seuls les runs du jour restaient : une PR à valider depuis la veille
-// quittait la liste (et ne s'ouvrait plus) alors qu'elle attendait toujours. PURE (testée : server/test/page-cards.test.ts).
-function shownRuns(runs, cards, since) {
+// quittait la liste (et ne s'ouvrait plus) alors qu'elle attendait toujours. Vivante aussi : la demande que le lanceur
+// a en main (ordre déposé, livraison en cours — `view.ball`), et celle qui est OUVERTE dans le détail (`sel`, sa clé
+// `hd:<n>`). Sans cela, « Livrer la PR » sur une PR de la veille retirait le « à toi », donc la demande, de la liste :
+// le détail retombait sur sa copie d'avant l'ordre (keepSelectedRun) et reproposait la livraison jusqu'au run `merge`.
+// PURE (testée : server/test/page-cards.test.ts).
+function shownRuns(runs, cards, since, sel) {
   const carded = new Set((cards || []).map(c => String(c.hd))), latest = new Map(), keep = new Set();
   for (const r of runs || []) { const k = String(r.hd); if (!latest.has(k) || latest.get(k).at < r.at) latest.set(k, r); if (r.running || r.at >= since) keep.add(k); }
-  for (const [k, r] of latest) if (carded.has(k) || (r.view && r.view.todo)) keep.add(k);
+  for (const [k, r] of latest) if (carded.has(k) || 'hd:' + k === sel || (r.view && (r.view.todo || r.view.ball === 'launcher'))) keep.add(k);
   return (runs || []).filter(r => keep.has(String(r.hd)));
 }
 // Éléments de la liste (un par demande) → les mêmes, avec leurs cartes ; une demande qui a une carte et ne travaille
