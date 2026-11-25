@@ -17,6 +17,7 @@ import { activeAccount, markActiveAccount, readClaudeUsage, promptSuggestionSett
 import { isProbeCwd } from './usage-probe.ts';
 import { AskJudge, claudeAskAsync } from './asks-judge.ts';
 import { T } from './i18n.ts';
+import { explainStatus, HOOK_SETTLE_MS, IDLE_CONFIRM_MS, SCREEN_AFTER_MS, type StatusExplain } from './explain.ts';
 import { Drafts } from './drafts.ts';
 import { ClaudeJson, claudeJsonPath, TrustReader } from './trust.ts';
 import { McpConfigReader, McpScan, mcpDown, mcpServers, type McpView } from './mcp.ts';
@@ -202,7 +203,8 @@ export class Dashboard {
   notifs: Record<string, unknown>[] = [];
   prState: Record<string, PrInfo> = {};
   gitState: Record<string, GitInfo> = {};
-  screenChk = new Map<string, { mark: number; at: number; idleSince: number; logged: boolean; hookRead: boolean; spin?: Spin | null }>();
+  /** Dernière lecture d'écran d'un « busy » à vérifier. `read` et `proof` : ce que cette lecture a vu (explain.ts). */
+  screenChk = new Map<string, { mark: number; at: number; idleSince: number; logged: boolean; hookRead: boolean; spin?: Spin | null; read?: 'ok' | 'unreadable'; proof?: string | null }>();
   sugCache = new Map<string, { mark: number; at: number; text: string | null }>();
   openSeen = new Map<string, number>();
   openSaved = 0;
@@ -509,6 +511,15 @@ export class Dashboard {
     const tail = l.slice(-20).join('\n');
     return !(/esc to interrupt/i.test(foot) || /^\s*\S\s+\S+…\s*\(\d/im.test(tail));
   }
+  /** La ligne de l'écran qui dit que le tour est en cours (pied « esc to interrupt », sinon ligne d'activité), coupée
+   *  à 200 caractères ; null si l'écran est calme ou illisible. Même règle que screenIdle : '' quand l'écran est jugé
+   *  occupé sans qu'une ligne seule le montre. Sert à l'explication du statut (explain.ts). */
+  static busyProof(text: string | null): string | null {
+    if (!text || Dashboard.screenIdle(text)) return null;
+    const l = text.split('\n').filter((x) => netTrim(x) && !/^\s*─+\s*$/.test(x));
+    const hit = l.slice(-6).find((x) => /esc to interrupt/i.test(x)) ?? l.slice(-20).find((x) => /^\s*\S\s+\S+…\s*\(\d/i.test(x));
+    return hit ? netTrim(hit).slice(0, 200) : '';
+  }
   /** Ligne d'activité de Claude Code (« ✻ Pondering… (12s · ↓ 1.2k tokens · esc to interrupt) ») : le verbe et les
    *  tokens du tour, pour que la page anime « au travail » comme le terminal. Null si l'écran n'en montre pas. */
   static screenSpin(text: string | null): Spin | null {
@@ -532,8 +543,8 @@ export class Dashboard {
     const key = String(s.pid); const mark = Number(s.statusUpdatedAt) || 0;
     if (!ieq(psString(s.status), 'busy')) { this.screenChk.delete(key); return null; }
     const stop = this.stops.get(psString(s.sessionId)) ?? 0;
-    const hooked = stop > mark && now - stop >= 1500;
-    if (!hooked && now - mark < 30000) { this.screenChk.delete(key); return null; }
+    const hooked = stop > mark && now - stop >= HOOK_SETTLE_MS;
+    if (!hooked && now - mark < SCREEN_AFTER_MS) { this.screenChk.delete(key); return null; }
     let c = this.screenChk.get(key);
     if (!c || c.mark !== mark) { c = { mark, at: 0, idleSince: 0, logged: false, hookRead: false }; this.screenChk.set(key, c); }
     if (now - c.at >= 3000 || (hooked && !c.hookRead)) {
@@ -542,9 +553,10 @@ export class Dashboard {
       try { t = await this.driver.call('read', { pid: Number(s.pid) }); } catch { /* console illisible */ }
       const idle = !t ? hooked : Dashboard.screenIdle(t);
       c.spin = idle ? null : Dashboard.screenSpin(t);
+      c.read = t ? 'ok' : 'unreadable'; c.proof = idle ? null : Dashboard.busyProof(t);
       if (!idle) c.idleSince = 0; else if (!c.idleSince) c.idleSince = now;
     }
-    if (!c.idleSince || (!hooked && now - c.idleSince < 3000)) return null;
+    if (!c.idleSince || (!hooked && now - c.idleSince < IDLE_CONFIRM_MS)) return null;
     const via = hooked ? 'hook' : 'screen';
     if (!c.logged) {
       c.logged = true;
@@ -554,6 +566,18 @@ export class Dashboard {
       }
     }
     return { since: hooked ? stop : c.idleSince, via };
+  }
+  /** « Pourquoi ce statut ? » d'une session ouverte (`/api/explain`, explain.ts) : ce que le serveur sait à cet instant.
+   *  Ne lit que le petit fichier de session : ni écran, ni transcript, ni appel au juge. null : fichier absent ou illisible. */
+  explain(pid: number): StatusExplain | null {
+    const s = readJson(join(this.sessionsDir, `${pid}.json`)) as Record<string, unknown> | undefined;
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+    const sid = psString(s.sessionId), m = this.metaCache.get(sid) ?? null;
+    const known = Boolean(m && m.len >= 0);
+    return explainStatus({
+      now: nowMs(), file: s, stop: this.stops.get(sid) ?? 0, chk: this.screenChk.get(String(pid)) ?? null, seen: this.seen.get(sid) ?? 0,
+      quiet: m?.quiet ?? null, known, reply: m?.reply ?? null, judge: Boolean(this.askJudge), verdict: this.askJudge?.peek(sid, m?.reply ?? null) ?? null,
+    });
   }
   /** Get-CachedSuggestion */
   async cachedSuggestion(s: Record<string, unknown>, status: string, now: number, budget: { n: number }): Promise<string | null> {

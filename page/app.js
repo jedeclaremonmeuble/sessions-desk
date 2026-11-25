@@ -781,6 +781,102 @@ function indicDraw(it) {
   }
 }
 
+// ── Pourquoi ce statut ? (/api/explain, serveur : explain.ts) ──
+// L'état d'une session est déduit de plusieurs sources (fichier de session de Claude Code, hook de fin de tour, écran,
+// transcript, petit modèle) : ce bloc de la fiche dit laquelle a tranché. Lu à l'ouverture du bloc, puis toutes les 3 s
+// tant qu'il reste ouvert, et à chaque changement de statut. Le serveur ne relit rien pour répondre : il rend ce qu'il
+// sait déjà. La page ajoute ce qu'elle seule calcule : son heuristique `asks()` et le dialogue lu à l'écran.
+// Les lignes de l'explication, { k: titre, v: texte }. `c` : { now, label (état affiché), heur (asks), offer (offers),
+// dialog (question ou menu lu à l'écran, ou null), screen (la page a-t-elle lu l'écran ?) }. Pure (testée).
+function whyLines(ex, c) {
+  const A = t => ago(Math.max(0, c.now - t)), out = [], add = (k, v) => out.push({ k, v });
+  const f = ex.file || {}, b = ex.busy, hk = ex.hook || {};
+  add(T('Affiché', 'Shown'), '« ' + c.label + ' »');
+  add(T('Fichier de session', 'Session file'), (f.status ? T('statut « ' + f.status + ' »', 'status "' + f.status + '"') : T('statut inconnu', 'status unknown'))
+    + (f.waitingFor ? T(' · attend : ', ' · waiting for: ') + f.waitingFor : '')
+    + (f.updatedAt ? T(' · depuis ' + A(f.updatedAt), ' · for ' + A(f.updatedAt)) : T(' · date inconnue', ' · date unknown')));
+  if (ex.headless) add(T('Terminal', 'Terminal'), T('session sans terminal (claude -p) : ni lecture d’écran ni correction, le fichier fait foi', 'session with no terminal (claude -p): no screen read and no correction, the file is the source'));
+  else if (hk.stopAt) add(T('Hook de fin de tour', 'Turn-end hook'), T('reçu il y a ' + A(hk.stopAt), 'received ' + A(hk.stopAt) + ' ago')
+    + (hk.afterStatus ? T(', après le dernier changement de statut', ', after the last status change') : T(', avant le dernier changement de statut : il ne compte pas', ', before the last status change: it does not count')));
+  else add(T('Hook de fin de tour', 'Turn-end hook'), T('aucun reçu pour cette session depuis le démarrage du serveur', 'none received for this session since the server started'));
+  if (b) {
+    const s = b.screen, quietScr = T('ni « esc to interrupt » ni ligne d’activité', 'neither "esc to interrupt" nor an activity line');
+    const scr = !s ? '' : s.read === 'unreadable' ? T('écran illisible à la lecture d’il y a ' + A(s.at), 'screen unreadable at the read ' + A(s.at) + ' ago')
+      : T('écran lu il y a ' + A(s.at), 'screen read ' + A(s.at) + ' ago');
+    let v;
+    if (b.check === 'early') v = T('aucune : « busy » depuis moins de 30 s et pas de hook de fin de tour, l’écran n’est pas encore vérifié', 'none: "busy" for less than 30 s and no turn-end hook, the screen is not checked yet');
+    else if (b.check === 'pending') v = T('à vérifier (' + (b.hooked ? 'hook reçu' : '« busy » depuis plus de 30 s') + '), lecture d’écran pas encore faite', 'to check (' + (b.hooked ? 'hook received' : '"busy" for more than 30 s') + '), screen not read yet');
+    else if (b.check === 'busy') v = T('aucune : ', 'none: ') + scr + (s && s.read === 'unreadable' ? T(', et pas de hook : le fichier fait foi', ', and no hook: the file is the source')
+      : T(', le tour est en cours', ', the turn is running') + (s && s.proof ? ' — « ' + s.proof + ' »' : '')) + (b.hooked ? T(' (malgré le hook)', ' (despite the hook)') : '');
+    else if (b.check === 'confirm') v = T('en cours : ' + scr + ', calme depuis ' + A(s.idleSince) + ' (' + quietScr + ') ; corrigé au bout de 3 s', 'in progress: ' + scr + ', quiet for ' + A(s.idleSince) + ' (' + quietScr + '); corrected after 3 s');
+    else if (ex.fix && ex.fix.via === 'hook') v = T('« busy » corrigé en « au repos » par le hook de fin de tour ; ', '"busy" corrected to "idle" by the turn-end hook; ')
+      + (s && s.read === 'unreadable' ? T('écran illisible, le hook fait foi', 'screen unreadable, the hook is the source') : scr + ' : ' + quietScr);
+    else v = T('« busy » corrigé en « au repos » d’après l’écran : ' + scr + ', calme depuis ' + A(s.idleSince) + ' (' + quietScr + ')', '"busy" corrected to "idle" from the screen: ' + scr + ', quiet for ' + A(s.idleSince) + ' (' + quietScr + ')');
+    add(T('Correction', 'Correction'), v);
+  } else if (!ex.headless) add(T('Correction', 'Correction'), T('aucune : le statut du fichier est repris tel quel', 'none: the status of the file is taken as is'));
+  const d = ex.done;
+  if (d) {
+    const end = d.quiet ? T('derniers tours sans nouveauté (' + d.quiet.why + ') écartés ; dernier tour utile ', 'last turns with nothing new (' + d.quiet.why + ') set aside; last useful turn ')
+      + (d.quiet.at ? T('fini il y a ' + A(d.quiet.at), 'ended ' + A(d.quiet.at) + ' ago') : T('hors de la partie lue du transcript', 'outside the part of the transcript that was read'))
+      : T('tour fini il y a ' + A(d.turnEnd), 'turn ended ' + A(d.turnEnd) + ' ago');
+    add(T('À relire ?', 'To review?'), end + ' ; ' + (d.seenAt ? T('vue il y a ' + A(d.seenAt), 'seen ' + A(d.seenAt) + ' ago') : T('jamais marquée vue', 'never marked seen'))
+      + (d.value ? T(' → non lue', ' → unread') : T(' → déjà vue', ' → already seen'))
+      + (d.known ? '' : T(' (transcript pas encore lu par le serveur : tours sans nouveauté inconnus)', ' (transcript not read by the server yet: turns with nothing new unknown)')));
+  }
+  const a = ex.ask;
+  if (a) {
+    const vd = a.verdict, offer = a.offer || c.offer;
+    const judge = !a.judge ? T('inactif sur ce serveur', 'off on this server')
+      : vd ? (vd.v ? T('oui', 'yes') : T('non', 'no')) + (vd.why ? ' — ' + vd.why : '') + T(' (rendu il y a ' + A(vd.at) + ')', ' (given ' + A(vd.at) + ' ago)')
+      : a.hasReply ? T('verdict pas encore rendu, ou appel en échec', 'no verdict yet, or the call failed') : T('aucun message à juger', 'no message to judge');
+    add(T('Attend ta décision ?', 'Waiting for your decision?'), T('règles de la page sur la fin du message : ', 'page rules on the end of the message: ') + (c.heur ? T('oui', 'yes') : T('non', 'no'))
+      + (offer ? T(' (offre en fin de message)', ' (offer at the end of the message)') : '') + T(' ; petit modèle : ', '; small model: ') + judge
+      + (c.heur || (vd && vd.v) ? T(' → oui', ' → yes') : T(' → non', ' → no')));
+  }
+  if (c.dialog) add(T('Écran', 'Screen'), T('dialogue ou menu lu à l’écran : « ', 'dialog or menu read on the screen: "') + c.dialog + T(' »', '"'));
+  else if (f.status === 'waiting' && !ex.headless) add(T('Écran', 'Screen'), c.screen ? T('bloquée d’après le fichier, mais aucun dialogue ni menu reconnu à l’écran', 'blocked according to the file, but no dialog or menu recognised on the screen') : T('écran pas encore lu par la page', 'screen not read by the page yet'));
+  return out;
+}
+let why = { key: null, at: 0, sig: null, data: null, busy: false, err: null };
+function whyLoad(it) {
+  if (!it.pid) return;
+  const key = (it.machine || '') + '|' + it.pid, sig = it.status + '|' + it.since + '|' + !!it.done, now = Date.now();
+  if (why.key !== key) why = { key, at: 0, sig: null, data: null, busy: false, err: null };
+  if (why.busy || (why.sig === sig && now - why.at < 3000)) return;
+  const mine = why; mine.busy = true; mine.sig = sig;
+  fetch(sx(it, '/api/explain?pid=' + encodeURIComponent(it.pid)), { cache:'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+    mine.at = Date.now(); mine.busy = false;
+    if (d && d.file) { mine.data = d; mine.err = null; } else mine.err = T('explication indisponible (session fermée, ou serveur plus ancien)', 'explanation unavailable (session closed, or older server)');
+    if (why === mine) whyDraw(it, true);
+  }).catch(() => { mine.at = Date.now(); mine.busy = false; });
+}
+// Question ou menu que la page lit sur l'écran de la session du détail (mêmes règles que renderDialog), en une ligne.
+function whyDialog(it) {
+  if (!lastScreen || selected !== it.key) return null;
+  const one = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const d = parseDialog(lastScreen);
+  if (d && (it.status === 'waiting' || d.foot)) return one(d.q) || one(d.opts.map(o => o.label).join(' / ')) || one(d.foot);
+  const m = it.status === 'waiting' ? parseKeyMenu(lastScreen) : null;
+  return m ? one(m.body.split('\n').find(x => x.trim())) || one(m.foot) : null;
+}
+// Remplit le bloc #whybox de la fiche (créé par renderDetail). `drawn` : appelé à l'arrivée d'une réponse, ne relance pas de lecture.
+function whyDraw(it, drawn) {
+  const box = $('whybox'); if (!box) return;
+  const ex = why.key === (it.machine || '') + '|' + it.pid ? why.data : null;
+  box.replaceChildren();
+  const sm = el('summary', 'vh', '🔎 ' + T('Pourquoi ce statut ?', 'Why this status?'));
+  sm.title = T('Ce qui donne son état à cette session : le fichier de session de Claude Code, le hook de fin de tour, la dernière lecture d’écran, la marque « vu » et le petit modèle. Rien n’est relu pour répondre : c’est ce que le serveur savait à l’instant de la demande.', 'What gives this session its state: Claude Code’s session file, the turn-end hook, the last screen read, the "seen" mark and the small model. Nothing is read again to answer: it is what the server knew when asked.');
+  box.open = localStorage.getItem('cc.why') === '1';
+  box.ontoggle = () => { localStorage.setItem('cc.why', box.open ? '1' : '0'); if (box.open) whyDraw(it); };
+  box.append(sm);
+  if (!box.open) return;
+  if (!ex) box.append(el('div', 'tw tx', why.err || T('lecture…', 'reading…')));
+  else for (const r of whyLines(ex, { now: ex.at, label: LABEL[it.state] || it.state, heur: asks(it.reply), offer: offers(it.reply), dialog: whyDialog(it), screen: lastScreen != null && selected === it.key })) {
+    const l = el('div', 'tw'); l.append(el('b', null, r.k + T(' : ', ': ')), r.v); box.append(l);
+  }
+  if (!drawn) whyLoad(it);
+}
+
 // ── Fichiers et livrables d'une session (mêmes indicateurs : /api/indicators) ──
 // Ce que les outils de la session et de ses sous-agents ont réellement écrit (Write et Edit réussis) et les pull
 // requests qu'elle a créées. Un fichier écrit par une commande du terminal n'y est pas : le transcript ne le dit pas.
@@ -5812,6 +5908,8 @@ function renderDetail(force) {
     const mb = el('details', 'twaits indic mcp'); mb.id = 'mcpbox'; mb.hidden = true; fiche.append(mb);
     indicDraw(it); mcpDraw(it); indicLoad(it);
   }
+  // « Pourquoi ce statut ? » : d'où vient l'état affiché (whyDraw), pour une session ouverte.
+  if (isLive(it) && it.pid) { const wb = el('details', 'twaits indic why'); wb.id = 'whybox'; fiche.append(wb); whyDraw(it); }
   if (it.kind === 'open') fiche.append(gitBlock(it));
   // Fichiers et livrables : leur section de la colonne, sinon un bloc dépliable de l'en-tête.
   if (it.sessionId) {

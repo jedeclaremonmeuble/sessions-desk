@@ -14,7 +14,7 @@ import { T } from './i18n.ts';
 export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MAX_PEERS = 8;
 /** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
-export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators']);
+export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain']);
 export const PEER_POST = new Set(['send', 'keys', 'ack']);
 /** En-tête posé sur tout appel fait à un pair : un serveur ne relaie jamais une demande venue d'un autre serveur. */
 export const PEER_HEADER = 'x-sd-peer';

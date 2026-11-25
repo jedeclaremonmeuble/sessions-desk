@@ -124,6 +124,7 @@ describe.runIf(KINDS.includes('ps') && KINDS.includes('node'))('PS = Node (même
     ['GET', '/api/launcher/hd?hd=abc', null], ['GET', '/api/launcher/hd?hd=0', null, remoteH], ['POST', '/api/launcher/hd?hd=1', 'self'],
     ['GET', '/api/launcher/delivery-diff?hd=abc', null], ['GET', '/api/launcher/delivery-diff?hd=0', null, remoteH], ['POST', '/api/launcher/delivery-diff?hd=1', 'self'],
     ['GET', '/api/files?id=abc&names=a.js', null], ['GET', '/api/files?id=abc', null, remoteH], ['GET', '/api/files?id=abc', null, ownerH], ['POST', '/api/files?id=abc', 'self'],
+    ['GET', '/api/explain?pid=abc', null], ['GET', '/api/explain?pid=999999', null, remoteH], ['POST', '/api/explain?pid=1', 'self'],
     ['GET', '/api/indicators?id=abc', null], ['GET', '/api/indicators?id=00000000-0000-0000-0000-000000000000', null, remoteH], ['POST', '/api/indicators?id=abc', 'self'],
     ['GET', '/api/file?id=abc&name=a.js', null], ['GET', '/api/file?id=abc&name=a.js', null, remoteH], ['GET', '/api/file?id=00000000-0000-4000-8000-000000000000&name=C%3A%5CWindows%5Cwin.ini', null],
     ['GET', '/api/reveal?id=abc&name=a.js', null], ['POST', '/api/reveal?id=abc&name=a.js', null], ['POST', '/api/reveal?id=abc&name=a.js', 'self'],
@@ -309,6 +310,18 @@ describe.each(KINDS)('serveur %s', (kind) => {
       const r = (await call(s, `/api/screen?pid=${fx.pids.B}`)).json();
       expect(r.text).toContain('Console de test du pilote'); expect(r.suggestion).toBe('ouvre la PR et lance la CI');
       expect((await call(s, '/api/screen?pid=1')).code).toBe(400);
+    });
+    test('pourquoi ce statut : ce que dit la fiche, sans rien relire ; pid sans fiche ⇒ 400', async () => {
+      const d = (await call(s, `/api/explain?pid=${fx.pids.D}`)).json();
+      expect(d.file).toMatchObject({ status: 'waiting', waitingFor: 'permission' });
+      expect(d.shown.status).toBe('waiting'); expect(d.busy).toBeNull(); expect(d.fix).toBeNull(); expect(d.done).toBeNull(); expect(d.ask).toBeNull();
+      const a = (await call(s, `/api/explain?pid=${fx.pids.A}`)).json();
+      expect(a.file.status).toBe('idle'); expect(a.headless).toBe(false);
+      expect(typeof a.done.value).toBe('boolean'); expect(a.done.turnEnd).toBe(a.file.updatedAt);
+      expect(a.ask.judge).toBe(false);   // --no-background : pas de juge sur un serveur de test
+      expect((await call(s, `/api/explain?pid=${fx.pids.G}`)).json().headless).toBe(true);
+      expect((await call(s, '/api/explain?pid=1')).code).toBe(400);
+      expect((await call(s, '/api/explain?pid=abc')).code).toBe(400);
     });
     test('conversation : identifiant invalide ⇒ 400, inconnu ⇒ 404 ; rendu filtré', async () => {
       expect((await call(s, '/api/transcript?id=..%5C..%5Csettings')).code).toBe(400);
