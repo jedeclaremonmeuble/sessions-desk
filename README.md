@@ -212,11 +212,53 @@ Not there yet:
 
 - notifications, bringing the terminal to the front, "seen" from the tab in the foreground, showing a file in the
   Finder, the system part of the machine vitals;
-- starting at logon and updating by itself (the scripts of `server/watchdog` are PowerShell);
 - the Teams watcher, which stores its token with a Windows API.
 
-This preview is checked by the tests only, on GitHub's macOS and Linux runners, against a real tmux. Nobody has run
-it yet on a Mac with real Claude Code sessions: expect rough edges, and please report them.
+### Starting at logon and staying up to date (macOS)
+
+```sh
+cd sessions-desk/server
+npm run service -- install                  # starts the server at logon, on port 8765
+npm run service -- install --auto-update    # same, and follows main once its checks are green
+npm run service -- status
+npm run service -- update --dry-run         # tells what an update pass would do
+npm run service -- uninstall
+```
+
+`install` writes a launchd agent (`~/Library/LaunchAgents/sessions-desk.server.plist`) that runs the server **of
+this clone** at logon and starts it again if it exits. The agent gets the `PATH` of the terminal that ran `install`,
+so that `tmux`, `git`, `gh` and `claude` are found as they are there: run `install` again after moving Node (a new
+version under a version manager) or the clone. `--port` picks another port. Logs go to
+`~/Library/Logs/sessions-desk/`.
+
+With `--auto-update`, a second agent runs an update pass every 5 minutes (`--every <minutes>`, 2 at least): it
+fetches, fast-forwards the clone to the `deploy/green` branch (see [Keeping machines up to date](#keeping-machines-up-to-date))
+and restarts the server when its code changed; when only `page/` changed nothing is restarted and open pages reload
+themselves. It does nothing, and says why, when the clone is not on `main`, has local changes or commits, or is
+already past `deploy/green`. When the restarted server does not answer within a minute, the clone goes back to the
+previous commit, the server is restarted, and that version is not tried again. The last decision is in
+`~/Library/Application Support/sessions-desk/auto-update.json`. As on Windows, turn it on only for a repository
+where you alone can push to `main`.
+
+Unlike on Windows, the server runs from the clone itself, not from a copy: keep a clone for that use only. A server
+that is alive but frozen is not detected, and the tagger and the Teams watcher are not installed.
+
+macOS may ask once whether `node` can access a folder (Documents, Desktop, an external disk) when a session lives
+there: the server reads files from that folder.
+
+### What has been checked
+
+This preview is checked by the tests only, on GitHub's macOS and Linux runners: against a real tmux, and against a
+real launchd agent on macOS (loaded under a test name, it starts the server, launchd restarts it when it is killed).
+**Nobody has run it yet on a Mac with real Claude Code sessions.** The first things to look at there:
+
+- open sessions show up in the list (a native Claude Code install must be recognised as `claude` among the
+  processes), with the right status;
+- the screen of a session reads correctly, a message sent from the page arrives, a dialog can be answered;
+- "New session" and reopening a closed session open a tmux window in which `claude` starts;
+- after `npm run service -- install`, the page answers after a logout and login, and `tmux` is found by the server.
+
+Please report what does not work.
 
 ## Sessions that talk to each other
 
