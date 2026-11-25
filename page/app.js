@@ -5179,6 +5179,7 @@ function renderOrders(it) {
     // En tête, le motif tiré du diagnostic par un petit modèle (abandonAiChip), demandé à l'ouverture du formulaire.
     const reasons = (runData && Array.isArray(runData.abandonReasons)) ? runData.abandonReasons : [];
     startAbandonAi(it, hd);
+    prefillAbandonAi();   // motif déjà là (gardé du serveur) : le mot part pré-rempli dès l'ouverture
     const ai = abandonAiChip(it);
     // Réponse restée sans suite : ce qui a été décidé s'offre comme mot, ligne par ligne (la carte ne dit pas toujours laquelle clôt).
     if (dd) {
@@ -5296,11 +5297,26 @@ function adoptForm(it, hd, pr) {
 // Mot d'abandon tiré du diagnostic (server/src/abandon-suggest.ts) : demandé une fois par demande à l'ouverture du
 // formulaire, puis toutes les 3 s tant que le modèle tourne (2 min au plus). La puce se repeint seule, sans redessiner
 // le formulaire : le mot en cours de frappe garde le focus.
-let abandonAi = { hd: null, it: null, state: null, text: '', since: 0 };
+let abandonAi = { hd: null, it: null, state: null, text: '', since: 0, filled: false };
+// Le motif ✨ pré-remplit le mot dès qu'il arrive, formulaire ouvert, une fois par demande, et seulement si le mot
+// est encore vide : ce que tu as tapé ou choisi n'est jamais écrasé, et un mot vidé exprès ne se remplit plus.
+// Rend null (pas encore : motif absent ou formulaire fermé), '' (décidé, rien à remplir) ou le mot à poser.
+function aiPrefill(ai, ui) {
+  if (ai.filled || ai.state !== 'ready' || !ai.text || ui.open !== 'abandon') return null;
+  return ui.text.trim() ? '' : ai.text;
+}
+/** Applique aiPrefill ; vrai si le mot vient d'être pré-rempli. */
+function prefillAbandonAi() {
+  const t = aiPrefill(abandonAi, orderUi);
+  if (t === null) return false;
+  abandonAi.filled = true;
+  if (!t) return false;
+  orderUi.text = t; return true;
+}
 function startAbandonAi(it, hd) {
   abandonAi.it = it;
   if (abandonAi.hd === hd && !(abandonAi.state === 'failed' && Date.now() - abandonAi.since > 120000)) return;
-  abandonAi = { hd, it, state: 'pending', text: '', since: Date.now() };
+  abandonAi = { hd, it, state: 'pending', text: '', since: Date.now(), filled: abandonAi.hd === hd && abandonAi.filled };
   pollAbandonAi(hd);
 }
 async function pollAbandonAi(hd) {
@@ -5309,6 +5325,10 @@ async function pollAbandonAi(hd) {
   const st = j && ['off', 'none', 'pending', 'ready', 'failed'].includes(j.state) ? j.state : 'failed';
   abandonAi.state = st === 'pending' && Date.now() - abandonAi.since > 120000 ? 'failed' : st;
   abandonAi.text = (j && typeof j.text === 'string' && j.text) || '';
+  // Pré-rempli dans le champ en place (le focus reste où il est) ; son « input » réactive le bouton d'envoi.
+  const filled = prefillAbandonAi(), ta = filled && $('abandon-ai') ? $('abandon-ai').closest('.orderform')?.querySelector('textarea') : null;
+  if (ta) { ta.value = orderUi.text; ta.dispatchEvent(new Event('input')); }
+  else if (filled && abandonAi.it) renderOrders(abandonAi.it);
   const old = $('abandon-ai'), chip = abandonAiChip(abandonAi.it);
   // Rien à proposer et aucun motif tout fait : la ligne « Motif : » part avec la puce.
   if (old && !chip && old.parentElement && old.parentElement.children.length <= 2) old.parentElement.remove();
