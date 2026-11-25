@@ -17,7 +17,7 @@ import { relayHealth, tailscaleIdentity, tailscaleServePort, type RelayHealth } 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer as createTcpServer, connect, type Server as TcpServer, type Socket } from 'node:net';
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
@@ -234,7 +234,7 @@ export class Server {
     this.usageProbe = this.cfg.modules.quota?.probe && this.cfg.primary && !this.cfg.noBackground ? new UsageProbe(this.cfg) : null;
     this.vitals = this.cfg.noBackground ? null : new VitalsProbe();
     this.workflows = this.cfg.noBackground || !this.cfg.modules.workflows ? null : new WorkflowsProbe(this.cfg.modules.workflows.repos);
-    this.environments = this.cfg.noBackground || !this.cfg.modules.environments ? null : new EnvironmentsProbe(this.cfg.modules.environments);
+    this.environments = this.cfg.noBackground || !this.cfg.modules.environments ? null : new EnvironmentsProbe(this.cfg.modules.environments, undefined, join(dirname(this.cfg.configFile), 'environments'));
     // Module « events » : le réglage se relit à chaud (cfg.modules.events), l'objet existe donc toujours hors tests.
     if (!this.cfg.noBackground) {
       this.watch.events = new EventCommands((label, why) => this.watch.note('event', T(`Commande d’événement « ${label} » en échec`, `Event command “${label}” failed`), why));

@@ -554,6 +554,20 @@ red once passed. Times are ISO dates or epoch seconds; `links` keeps http(s) add
 A command that fails or prints something else leaves the last reading in place, flagged. The server knows nothing
 about where the environments live: the command is yours (a script around your cluster or cloud command line).
 
+A session can also say which environment it uses and what it tests there, whatever branch its worktree is on. It
+writes one small file, named after its session id, in the `environments` folder beside the configuration file:
+
+```
+npm run use-environment -- --slot 3 --note "sign-up form, on the customer site"   # in server/
+npm run use-environment -- --environment br-my-branch
+npm run use-environment -- --clear
+```
+
+The session is the one of `CLAUDE_CODE_SESSION_ID` (or `--session <id>`). The file holds `slot` or `environment`
+(the name, which wins when both are given) and a free `note`; the sheet shows the environment within ten seconds,
+with the note under it (🎯). An environment declared but missing from the last reading is flagged. Tell your
+sessions to run the command where they learn how to set an environment up (a `CLAUDE.md`, a skill).
+
 Its screen (`🤖`, key `l`) opens on the requests, sorted by who has the ball: what waits for you, grouped by the
 action expected (a question to answer, a pull request to approve, a go-ahead, a request to close…), oldest wait
 first, each with its action one click away; what the orchestrator is working on; what you answered over the last
