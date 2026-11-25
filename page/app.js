@@ -4147,7 +4147,7 @@ function guideOf(g) {
       pr: T('Valide la PR' + pr + ' : « Livrer » la mène jusqu’à la production sans autre intervention ; sinon fais-la relire ou reprendre.', 'Approve PR' + pr + ': "Ship" takes it to production with no further action; otherwise have it reviewed or reworked.'),
       refused: T('La livraison de la PR' + pr + ' a été refusée : les gestes proposés sont ceux qui lèvent ce refus.', 'The delivery of PR' + pr + ' was refused: the orders offered are the ones that clear this refusal.'),
       close: T('Le diagnostic conclut qu’il n’y a rien à corriger : clos la demande, ton mot prévient le demandeur.', 'The diagnosis concludes there is nothing to fix: close the request, your note tells the requester.'),
-      manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. Une fois fait, « Abandonner le sujet » clôt la demande et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. Once done, "Drop the subject" closes the request and your note tells the requester.'),
+      manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. Une fois fait, « Geste fait — clore la demande » la clôt et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. Once done, "Action done — close the request" closes it and your note tells the requester.'),
       other: T('Décide de la suite : relancer un correctif, reprendre le sujet dans une session, ou abandonner.', 'Decide what comes next: start a fix again, take the subject over in a session, or drop it.'),
     }[g.todo.kind] || '';
     const next = g.modes ? chainAfter(g.todo.kind, g.modes, !!g.armed) : '';
@@ -4924,6 +4924,7 @@ async function sendCard(it, card) {
   if (orderUi.key !== key) return;
   orderUi.result = res; renderOrders(it); setTimeout(loadRuns, 3000);
 }
+const DONE_BY_HAND = T('✔ Geste fait — clore la demande', '✔ Action done — close the request');
 const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
   abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), close:T('✔ Clore la demande', '✔ Close the request'),
   adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
@@ -5114,8 +5115,8 @@ function renderOrders(it) {
   box.append(el('h2', null, T('Piloter HD-' + hd, 'Control HD-' + hd)));
   // Sujet repris dans une session : la suite s'y joue. On le dit avant les ordres, qui restent ceux du lanceur.
   if (it.carried) {
-    const n = el('div', 'meta', T('↪ Le sujet est repris dans une session ouverte : la suite s’y joue, et c’est elle qui se signale quand elle t’attend. Les ordres ci-dessous restent ceux du lanceur' + (view.abandon ? ' — « Abandonner le sujet » sert aussi à clore la demande une fois le geste fait (ton mot prévient le demandeur).' : '.'),
-      '↪ The subject is taken over in an open session: what follows happens there, and the session flags itself when it waits for you. The orders below remain the launcher’s' + (view.abandon ? ' — "Drop the subject" also closes the request once the action is done (your note tells the requester).' : '.')) + ' ');
+    const n = el('div', 'meta', T('↪ Le sujet est repris dans une session ouverte : la suite s’y joue, et c’est elle qui se signale quand elle t’attend. Les ordres ci-dessous restent ceux du lanceur' + (view.abandon && view.conclusion === 'manual' ? ' — « Geste fait — clore la demande » clôt la demande une fois le geste fait (ton mot prévient le demandeur).' : view.abandon ? ' — « Abandonner le sujet » sert aussi à clore la demande une fois le geste fait (ton mot prévient le demandeur).' : '.'),
+      '↪ The subject is taken over in an open session: what follows happens there, and the session flags itself when it waits for you. The orders below remain the launcher’s' + (view.abandon && view.conclusion === 'manual' ? ' — "Action done — close the request" closes the request once the action is done (your note tells the requester).' : view.abandon ? ' — "Drop the subject" also closes the request once the action is done (your note tells the requester).' : '.')) + ' ');
     const b = el('button', 'quick', T('Voir la session', 'View the session')); b.onclick = () => select(it.carried.sid, true); n.append(b);
     box.append(n);
   }
@@ -5123,13 +5124,16 @@ function renderOrders(it) {
   if (noToken) box.append(el('div', 'meta', T('Ce run a posé des questions : pour y répondre ici, range le jeton des cartes sur ce poste. En attendant, elles se traitent dans le ticket.', 'This run asked questions: to answer them here, store the cards token on this machine. Meanwhile, they are handled in the ticket.')));
   if (dec) renderDecision(box, it, dec);
   const row = el('div', 'actions');
+  // Geste à faire à la main : une fois fait, la clôture est le même ordre « abandon » (le lanceur n'en a pas d'autre),
+  // mais elle se dit pour ce qu'elle est — « abandonner » ne se lisait pas comme « c'est fait ».
+  const byHand = view.conclusion === 'manual';
   // Le geste que la demande attend (son « à toi ») ressort : après un refus, c'est le premier proposé.
   const req = it.picked && byKey(it.key) || it, want = req.todo;
   // Réponse restée sans suite : le geste qu'elle attendait ressort, et son texte s'y propose (mot au demandeur, consigne).
   const dt = decidedTodo(req), dd = dt && dt.state === 'unapplied' ? decidedState(req).all[0] : null;
   const fill = dd ? { abandon: dt.effect === 'close' ? decidedText(dt.line) : '', go: dt.effect === 'go' ? decidedText(dt.line) : '' } : {};
   const lead = dd && dt.effect === 'close' ? (list.includes('close') ? 'close' : 'abandon') : dd && dt.effect === 'go' ? 'go'
-    : !want ? null : { pr:'merge', go:'go', close:'close' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
+    : !want ? null : { pr:'merge', go:'go', close:'close', manual:'abandon' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
   for (const o of list) {
     if (o === 'verdict') {
       row.append(el('span', 'meta', T('Verdict du diagnostic :', 'Diagnosis verdict:')));
@@ -5138,7 +5142,7 @@ function renderOrders(it) {
     }
     // Le diagnostic ne conclut pas à un correctif de code : le feu vert reste possible (il peut se tromper), dit comme tel.
     const label = o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual') ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway')
-      : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : ORDER_FR[o];
+      : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : o === 'abandon' && byHand ? DONE_BY_HAND : ORDER_FR[o];
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
     b.onclick = () => o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
@@ -5173,7 +5177,9 @@ function renderOrders(it) {
   } else if (open === 'abandon') {
     // Le mot est obligatoire : il prévient le demandeur (mention dans la note) et sert de motif à l'abandon.
     const f = el('div', 'orderform confirm');
-    f.append(el('div', null, T('🗑️ Abandonner HD-' + hd + ' : le sujet n’a plus d’intérêt. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close « Abandonné ».',
+    f.append(el('div', null, byHand ? T('✔ Clore HD-' + hd + ' : le geste est fait à la main. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close (issue « Abandonné », motif = ton mot).',
+      '✔ Close HD-' + hd + ': the action is done by hand. The requester is told with your note, the questions still open are closed and the request is closed (outcome "Dropped", reason = your note).')
+      : T('🗑️ Abandonner HD-' + hd + ' : le sujet n’a plus d’intérêt. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close « Abandonné ».',
       '🗑️ Drop HD-' + hd + ': the subject is no longer worth pursuing. The requester is told with your note, the questions still open are closed and the request is closed as "Dropped".')));
     // Motifs tout faits (modules.launcher.abandonReasons) : un clic remplit le mot, qui reste modifiable avant l'envoi.
     // En tête, le motif tiré du diagnostic par un petit modèle (abandonAiChip), demandé à l'ouverture du formulaire.
@@ -5205,7 +5211,7 @@ function renderOrders(it) {
     }
     const ta = el('textarea'); ta.value = orderUi.text; ta.maxLength = 2000; ta.rows = 3;
     ta.placeholder = T('Mot pour le demandeur (obligatoire) — ex. « Le réglage a été corrigé à la main entre-temps, il n’y a plus rien à faire. »', 'Note to the requester (required) — e.g. "The setting was fixed by hand in the meantime, nothing is left to do."');
-    const ok = el('button', 'primary', T('Abandonner et prévenir le demandeur', 'Drop and tell the requester')); ok.disabled = orderUi.busy || !orderUi.text.trim();
+    const ok = el('button', 'primary', byHand ? T('Clore et prévenir le demandeur', 'Close and tell the requester') : T('Abandonner et prévenir le demandeur', 'Drop and tell the requester')); ok.disabled = orderUi.busy || !orderUi.text.trim();
     ta.oninput = () => { orderUi.text = ta.value; ok.disabled = orderUi.busy || !ta.value.trim(); };
     ok.onclick = () => sendOrder(it, { order: 'abandon', text: orderUi.text });
     const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { orderUi.open = null; renderOrders(it); };
