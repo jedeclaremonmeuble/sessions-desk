@@ -4,6 +4,8 @@ import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { CardsFeed } from './cards.ts';
+import { AbandonSuggest } from './abandon-suggest.ts';
+import { claudeAskAsync } from './asks-judge.ts';
 import type { Dashboard } from './state.ts';
 import { launchMs, readClaudeUsage, readUsageRaw, roundHalfEven } from './usage.ts';
 import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, readTail, readText, setContent, setContentAtomic, splitPathParent } from './util.ts';
@@ -325,6 +327,8 @@ export class Launcher {
   readonly enabled: boolean;
   /** Cartes de questions adressées à l'opérateur (cards.ts) ; éteint sans `cardsApi`. */
   readonly cards: CardsFeed;
+  /** Mot d'abandon proposé par un petit modèle à partir du dernier compte rendu (abandon-suggest.ts) ; null : éteint. */
+  readonly suggest: AbandonSuggest | null;
   readonly #runRe: RegExp;
   readonly #busyRe: RegExp;
   /** Vue gardée 15 s, PAR FENÊTRE (heures) : la page en demande deux en alternance — 24 h pour la liste, 48 h ou 7 jours
@@ -362,6 +366,10 @@ export class Launcher {
     this.cards = new CardsFeed(mod, process.env, () => this.invalidate());
     this.root = mod?.root ?? join(d.cfg.temp, 'sessions-desk-sans-lanceur');
     this.runs = join(this.root, 'runs');
+    this.suggest = mod && d.cfg.allowWrite && !d.cfg.noBackground && process.env.SD_ABANDON_SUGGEST !== '0'
+      ? new AbandonSuggest(d.sf(`sessions-dashboard-abandon-suggest${d.cfg.suffix}.json`), () => this.runs,
+        claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_ABANDON_MODEL ?? process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5'))
+      : null;
     // Un run en cours se reconnaît à sa ligne de commande : <dossier du lanceur>\runs\HD-<n>\<horodatage>…
     const base = basename(this.root).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     this.#runRe = new RegExp('\\\\' + base + '(\\\\runs\\\\HD-\\d+\\\\\\d{8}-\\d{6}[^\\\\"\\s]*)', 'i');
