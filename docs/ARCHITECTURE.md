@@ -406,6 +406,17 @@ changes, follows: the orders (the one the request waits for stands out), the **t
 (`fillRequest`), what was developed, then the run shown — its cost, its banner, "Resume in a tab", its files and its
 conversation.
 
+**An answered card no run followed.** The stage alone would keep saying "your turn — decide what comes next" after
+the user has decided on a card. `decisionTodo` (pure) reads the latest answered card and what followed it
+(`afterDecision`): under an hour with no run, the launcher has not read it yet (`pending` — no "your turn", in the
+list as in the header); past that, the answer went `unapplied`. `decidedHolds` says when this replaces the stage's
+"your turn": always for "next step to decide", and for a go-ahead, a closing or a manual action only when the card
+states what its options expect (`effect` on an option: `close`, `go`, `none`; `hd` when it bears on another request —
+see `cards.ts`). The header then recalls the decision, the order it expected stands out, and its text is offered in
+the form (note to the requester, instruction of the go-ahead, first message of the session). Requests the answer
+cites (`decisionRefs`: an option's `hd`, or `HD-…` in the text) are followed too: their first run since the answer
+shows under the decision (`decisionElsewhere`).
+
 The timeline (`renderTimeline`) is one vertical thread, newest first: the request's runs (a click shows that run
 below), what the user answered from the page (`given`), and the request's exchanges (`hdExchangeRows`), with the time
 that passed between two rows when it exceeds 30 minutes. `requestTimeline` (pure) merges the three; a `go` run that

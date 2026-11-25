@@ -408,6 +408,12 @@ describe('devAbandonedPrompt', () => {
     expect(parts[2]).toBe('Hors de ma consigne, n’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.');
     expect(parts[3]).toMatch(/^Ma consigne pour la suite \(.*\) : $/);
   });
+  test('carte déjà répondue et restée sans suite : la session part de ce qui est décidé', () => {
+    const parts = devAbandonedPrompt('111111', null, '', '21/11 15:54 — Suivi → Clore\n en doublon de HD-222222').split('\n\n');
+    expect(parts).toHaveLength(5);
+    expect(parts[2]).toBe('J’ai déjà répondu à la carte du lanceur (21/11 15:54 — Suivi → Clore en doublon de HD-222222), et aucun run n’a suivi cette réponse : elle reste à appliquer.');
+    expect(parts[4]).toMatch(/^Ma consigne pour la suite/);
+  });
   test('sans raison ni dossier, raison trop longue', () => {
     const p = devAbandonedPrompt('111111', null, '').split('\n\n');
     expect(p[0]).toBe('Le développement automatique de la demande HD-111111 a été abandonné par le lanceur.');
