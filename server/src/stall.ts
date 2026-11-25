@@ -117,6 +117,13 @@ export function traceSyncOps(): void {
   syncBuiltinESMExports();
 }
 
+// ───────────── ce que le serveur relève sur lui-même (self.ts) ─────────────
+let lastBeat = 0, lagMax = 0;
+/** Pire retard de la boucle d'événements depuis l'appel précédent, en ms (0 sans guetteur) ; remis à zéro. */
+export function takeLoopLag(): number { const v = lagMax; lagMax = 0; return Math.max(0, Math.round(v)); }
+/** Une ligne dans la trace de performance du serveur ; rien sans guetteur démarré (tests, scripts). */
+export function perfNote(msg: string): void { if (slowFile !== null) perfLine(slowFile, msg); }
+
 function rotate(file: string): void {
   try { if (statSync(file).size > 1 << 20) renameSync(file, file + '.old'); } catch { /* absent */ }
 }
@@ -162,7 +169,9 @@ export function startStallWatch(file: string, o: { thresholdMs?: number; everyMs
   slowFile = file; slowMs = o.slowOpMs ?? 500;
   const beatMs = o.beatMs ?? 250;
   beat[0] = Date.now();
-  const t = setInterval(() => { beat[0] = Date.now(); }, beatMs); t.unref();
+  lastBeat = 0; lagMax = 0;
+  // Le retard d'un battement sur son échéance est le temps où la boucle n'a rien pu servir (self.ts le relève).
+  const t = setInterval(() => { const n = Date.now(); if (lastBeat) lagMax = Math.max(lagMax, n - lastBeat - beatMs); lastBeat = n; beat[0] = n; }, beatMs); t.unref();
   // Le verdict est injecté dans le worker depuis sa source : une seule définition des seuils.
   const w = new Worker(`const verdict = ${stallVerdict.toString()};\n${WORKER}`, {
     eval: true,

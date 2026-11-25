@@ -446,6 +446,21 @@ function vitalsView(v, levels, now) {
   cells.push({ key: 'ram', big: ramPct + ' %', label: T('mém. vive', 'RAM'), level: ramPct >= 95 ? 'waiting' : ramPct >= 85 ? 'ask' : 'idle',
     tip: T('Mémoire vive utilisée : ', 'RAM in use: ') + ramPct + T(' % — ', '% — ') + gb(v.ram.freeGb) + T(' libres sur ', ' free of ') + gb(v.ram.totalGb) });
   if (v.cpu != null) cells.push({ key: 'cpu', big: v.cpu + ' %', label: T('proc.', 'CPU'), level: v.cpu >= 95 ? 'ask' : 'idle', tip: T('Charge du processeur : ', 'CPU load: ') + v.cpu + ' %' });
+  // Le serveur lui-même (v.self, serveur : self.ts) : sa mémoire — réservée auprès du système quand elle est connue,
+  // sinon résidente —, orange à 2 Go, rouge à 4 Go ; orange aussi quand sa boucle a pris 2 s de retard en 5 min.
+  if (v.self) {
+    const s = v.self, m = s.commitMb != null ? s.commitMb : s.rssMb, mo = n => n >= 1024 ? gb(n / 1024) : Math.round(n).toLocaleString(LOCALE) + T(' Mo', ' MB');
+    const heavy = m >= 4096 ? 'waiting' : m >= 2048 ? 'ask' : 'idle', frozen = heavy === 'idle' && s.lagMs >= 2000;
+    const sec = (s.lagMs / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 1 }) + ' s', mn = Math.max(0, Math.floor((s.at - s.startedAt) / 60000));
+    const up = mn < 60 ? mn + ' min' : mn < 1440 ? Math.floor(mn / 60) + ' h ' + String(mn % 60).padStart(2, '0') : Math.floor(mn / 1440) + T(' j ', ' d ') + Math.floor(mn % 1440 / 60) + ' h';
+    cells.push({ key: 'self', big: frozen ? sec : mo(m), label: frozen ? T('serveur figé', 'server stalled') : T('serveur', 'server'), level: frozen ? 'ask' : heavy,
+      tip: T('Sessions Desk lui-même, démarré depuis ', 'Sessions Desk itself, up for ') + up + T(' : ', ': ')
+        + (s.commitMb != null ? mo(s.commitMb) + T(' réservés, ', ' reserved, ') : '') + mo(s.rssMb) + T(' en mémoire vive', ' in RAM')
+        + (s.growthMb != null ? T(' ; sur la dernière heure : ', '; over the last hour: ') + (s.growthMb >= 0 ? '+' : '−') + mo(Math.abs(s.growthMb)) + '/h' : '')
+        + '\n  ' + T('tas JavaScript ', 'JavaScript heap ') + mo(s.heapMb) + T(' sur ', ' of ') + mo(s.heapTotalMb) + T(' · tampons ', ' · buffers ') + mo(s.buffersMb)
+        + (s.kept ? T(' · lectures gardées : ', ' · kept reads: ') + s.kept.files + T(' fichiers, ', ' files, ') + mo(s.kept.mb) : '')
+        + '\n  ' + (s.cpu != null ? T('processeur : ', 'CPU: ') + s.cpu + T(' % d\'un cœur · ', '% of one core · ') : '') + T('boucle : ', 'event loop: ') + sec + T(' de retard au pire en 5 min', ' late at worst in 5 min') });
+  }
   const procs = (v.procs || []).slice(0, 5).map(p => p.name + ' ×' + p.count + ' — ' + gb(p.gb));
   return { cells, stale: now - v.at > VITALS_STALE, procs,
     tip: cells.map(c => c.tip).join('\n') + (procs.length ? '\n\n' + T('Processus qui réservent le plus de mémoire :', 'Processes reserving the most memory:') + '\n' + procs.join('\n') : '') };
@@ -453,7 +468,7 @@ function vitalsView(v, levels, now) {
 function renderVitals() {
   const box = $('vitals'); if (!box) return;
   const v = vitalsView(data && data.vitals, ui().vitals, Date.now());
-  const sig = v ? v.cells.map(c => c.key + c.big + c.level).join('|') + '|' + v.stale + '|' + v.procs.join(',') : '';
+  const sig = v ? v.cells.map(c => c.key + c.big + c.level).join('|') + '|' + v.stale + '|' + v.tip : '';
   if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.replaceChildren();
   if (!v) return;
   box.className = v.stale ? 'stale' : ''; box.title = v.tip + (v.stale ? '\n\n' + T('Relevé ancien : le serveur ne mesure plus.', 'Old reading: the server is no longer measuring.') : '');

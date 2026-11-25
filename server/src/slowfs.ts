@@ -87,6 +87,15 @@ function keep(key: string, r: ReadResult | null): void {
 }
 function log(msg: string): void { if (logFile) perfLine(logFile, msg); }
 
+/** Ce que la garde retient en mémoire : les valeurs précédentes des fichiers relus (self.ts) ; null garde éteinte. */
+export function guardStats(): { files: number; bytes: number } | null {
+  if (!slots) return null;
+  let bytes = 0;
+  for (const r of kept.values()) if (r) bytes += r.buf.byteLength;
+  for (const r of late.values()) if (r) bytes += r.buf.byteLength;
+  return { files: kept.size + late.size, bytes };
+}
+
 /** Prend la réponse d'un fil dont le drapeau est levé ; null si elle n'est pas là. */
 function take(s: Slot): { id: number; r: ReadResult | null } | null {
   if (Atomics.load(s.flag, 0) !== 1) return null;
