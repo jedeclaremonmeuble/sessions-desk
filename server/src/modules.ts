@@ -66,11 +66,15 @@
 //   porte une clé `pass` au format commun ; `runs` = dossier de ses passes (fichiers servis, passe en cours) ;
 //   `cli` + `orders` = « Lancer maintenant ». Un automate mal décrit est ignoré, sans éteindre les autres.
 //
-// - deployments : `{ "file": … }` — relevé de déploiement d'une application, tenu par un collecteur du poste
-//   (deployments.ts) : composants en production, commits en attente, arrivées en production.
+//   `health` (facultatif) : l'automate SURVEILLE quelque chose et sa passe dit comment ça va —
+//   { "field": "level", "ok": ["calme"], "warn": ["degrade"], "error": ["incident"] } : `field` nomme une clé de la
+//   ligne d'historique (hors `pass`), les listes rangent ses valeurs. La page en fait une case de sa ligne de signaux.
 //
 // - deployments : `{ "file": … }` — relevé de déploiement d'une application, tenu par un collecteur du poste
 //   (deployments.ts) : composants en production, commits en attente, arrivées en production.
+//
+// - workflows : `{ "repos": ["moi/appli"] }` — exécutions GitHub Actions de ces dépôts, lues par `gh` (workflows.ts) :
+//   une case par dépôt dans la ligne de signaux.
 //
 // Fichier absent, illisible ou module mal décrit ⇒ module éteint : jamais une erreur au démarrage.
 import { readFileSync } from 'node:fs';
@@ -80,6 +84,7 @@ import { parseShortcuts, parseStarters, type Shortcut, type Starter } from './co
 import { describe, validate } from './schema.ts';
 import { parseAutoLaunch, type AutoLaunch } from './auto-launch.ts';
 import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './handoff.ts';
+import { parseWorkflowRepos } from './workflows.ts';
 
 export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string }
 /** Ce que la page affiche et qui dépend du poste : préfixe de chemin à ne pas répéter, adresses des PR et des tickets. */
@@ -111,6 +116,8 @@ export const DEFAULT_MODELS: readonly ModelCost[] = Object.freeze([
 export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', ticketUrl: '', ticketLabel: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null };
 /** Ordre « Lancer maintenant » d'un automate : `python <cli> <args…>`. `confirm` non vide ⇒ la page demande avant. */
 export interface AutomationOrder { id: string; label: string; args: string[]; confirm: string }
+/** Ce qu'un automate dit de ce qu'il surveille : `field` = clé de la ligne d'historique, les listes = ses valeurs. */
+export interface AutomationHealth { field: string; ok: string[]; warn: string[]; error: string[] }
 export interface AutomationDef {
   id: string; label: string; icon: string;
   history: string;              // historique JSONL (une ligne par passe, clé `pass`)
@@ -118,6 +125,7 @@ export interface AutomationDef {
   cli: string; python: string;  // commande des ordres ('' : pas d'ordre)
   everyMinutes: number | null;  // période de la tâche planifiée : « prochaine passe » sur la carte
   orders: AutomationOrder[];
+  health: AutomationHealth | null;
 }
 export interface Modules {
   launcher: LauncherModule | null;
@@ -126,12 +134,13 @@ export interface Modules {
   quota: { file: string; probe?: boolean } | null;
   automations: AutomationDef[];
   deployments: { file: string } | null;
+  workflows: { repos: string[] } | null;
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null };
+export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, workflows: null };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments });
+  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, workflows: !!m.workflows });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -158,6 +167,13 @@ function orderArgs(v: unknown): string[] | null {
   if (!Array.isArray(v) || v.length > 20) return null;
   return v.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 200 && !/[\r\n"]/.test(a)) ? v as string[] : null;
 }
+/** `health` d'un automate : une clé simple et au moins une valeur rangée (10 par liste, 40 caractères) ; sinon null. */
+export function parseHealth(v: unknown): AutomationHealth | null {
+  const h = obj(v); if (!h || typeof h.field !== 'string' || !/^[A-Za-z_][\w-]{0,39}$/.test(h.field) || h.field === 'pass') return null;
+  const list = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 40).slice(0, 10) : []);
+  const out = { field: h.field, ok: list(h.ok), warn: list(h.warn), error: list(h.error) };
+  return out.ok.length + out.warn.length + out.error.length ? out : null;
+}
 /** Un automate n'est gardé que bien décrit (id, libellé, historique en chemin absolu) ; ses ordres, que s'il a une commande. */
 export function parseAutomations(v: unknown, env: PathEnv): AutomationDef[] {
   if (!Array.isArray(v)) return [];
@@ -178,7 +194,7 @@ export function parseAutomations(v: unknown, env: PathEnv): AutomationDef[] {
     }
     const every = typeof a.everyMinutes === 'number' && Number.isFinite(a.everyMinutes) && a.everyMinutes >= 1 && a.everyMinutes <= 7 * 24 * 60 ? a.everyMinutes : null;
     out.push({ id, label, icon: text(a.icon, 8), history, runs: absPath(a.runs, env), cli,
-      python: typeof a.python === 'string' && a.python.trim() ? a.python.trim() : 'python', everyMinutes: every, orders });
+      python: typeof a.python === 'string' && a.python.trim() ? a.python.trim() : 'python', everyMinutes: every, orders, health: parseHealth(a.health) });
   }
   return out;
 }
@@ -197,6 +213,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   if (q && q.source === 'usage-probe') out.quota = { file: join(env.localAppData, 'sessions-desk', 'usage-probe.json'), probe: true };
   else { const file = q ? absPath(q.file, env) : ''; if (file) out.quota = { file }; }
   const dep = absPath(obj(m.deployments)?.file, env); if (dep) out.deployments = { file: dep };
+  const repos = parseWorkflowRepos(m.workflows); if (repos) out.workflows = { repos };
   return out;
 }
 

@@ -184,7 +184,11 @@ writeFileSync(join(claude, 'state', `sessions-dashboard-deployments-${PORT}.json
   pending: waiting.map((c) => ({ ...c, at: (c.at as number) * 1000 })),
   recent: [['1f2e3d4c5b', 'feat: saved carts', 127, 95], ['9a8b7c6d5e', 'fix: search pagination', 126, 260], ['3e4f5a6b7c', 'docs: API changelog', 124, 1500]]
     .map(([sha, title, pr, min]) => ({ sha, title: `${title} (#${pr})`, pr, at: t0 - (min as number) * 60000 - 20 * 60000, components: [], deployedAt: t0 - (min as number) * 60000 })) }));
-writeFileSync(join(root, 'config.json'), JSON.stringify({ modules: { quota: { file: join(root, 'usage.json') }, deployments: { file: join(root, 'deployments.json') } } }));
+// Ligne de signaux : un automate qui surveille la production (clé `state` de sa ligne, rangée par `health`).
+writeFileSync(join(root, 'health.jsonl'), [[185, 'calm', 'baseline, nothing new'], [125, 'degraded', '1 new error on checkout'], [65, 'degraded', 'checkout error still there'], [5, 'calm', 'back to baseline']]
+  .map(([min, state, summary]) => { const startedAt = new Date(t0 - (min as number) * 60000).toISOString(); return JSON.stringify({ startedAt, state, pass: { v: 1, status: 'ok', level: 'ok', summary, startedAt, minutes: 2, quiet: false, dryRun: false } }); }).join('\n') + '\n');
+writeFileSync(join(root, 'config.json'), JSON.stringify({ modules: { quota: { file: join(root, 'usage.json') }, deployments: { file: join(root, 'deployments.json') },
+  automations: [{ id: 'prod-health', label: 'Prod health', icon: '🩺', everyMinutes: 60, history: join(root, 'health.jsonl'), health: { field: 'state', ok: ['calm'], warn: ['degraded'], error: ['incident'] } }] } }));
 
 const env = { ...process.env, USERPROFILE: home, LOCALAPPDATA: lad };
 const server = spawn(process.execPath, [join(REPO, 'server', 'src', 'main.ts'), '--port', String(PORT), '--no-background', '--allow-write',

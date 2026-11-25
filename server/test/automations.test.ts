@@ -25,7 +25,7 @@ const iso = (ms: number): string => new Date(ms).toISOString().replace(/\.\d+Z$/
 function line(at: number, pass: Record<string, unknown> | null, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({ startedAt: iso(at), outcome: 'done', level: 'calme', ...extra, ...(pass ? { pass: { v: 1, startedAt: iso(at), status: 'ok', level: 'ok', summary: 'résumé', minutes: 1, runDir: null, sessionId: null, costUsd: null, files: [], quiet: false, dryRun: false, ...pass } } : {}) });
 }
-const def = (o: Partial<AutomationDef> = {}): AutomationDef => ({ id: 'menage', label: 'Ménage', icon: '🧹', history: join(dir, 'h.jsonl'), runs: join(dir, 'runs'), cli: '', python: 'python', everyMinutes: 60, orders: [], ...o });
+const def = (o: Partial<AutomationDef> = {}): AutomationDef => ({ id: 'menage', label: 'Ménage', icon: '🧹', history: join(dir, 'h.jsonl'), runs: join(dir, 'runs'), cli: '', python: 'python', everyMinutes: 60, orders: [], health: null, ...o });
 
 describe('configuration', () => {
   test('absente : module éteint ; un automate mal décrit est ignoré sans éteindre les autres', () => {
@@ -43,7 +43,7 @@ describe('configuration', () => {
     expect(list.map((a) => a.id)).toEqual(['rapport', 'sans-cli']);
     expect(list[0]).toEqual({ id: 'rapport', label: 'Rapport', icon: '📊', history: 'C:\\Users\\moi\\AppData\\Local\\s\\history.jsonl', runs: 'C:\\Users\\moi\\AppData\\Local\\s\\runs',
       cli: 'C:\\s\\run.py', python: 'python', everyMinutes: 60,
-      orders: [{ id: 'blanc', label: 'À blanc', args: ['run', '--dry-run'], confirm: '' }, { id: 'vrai', label: 'Publier', args: ['run'], confirm: 'Publier ?' }] });
+      orders: [{ id: 'blanc', label: 'À blanc', args: ['run', '--dry-run'], confirm: '' }, { id: 'vrai', label: 'Publier', args: ['run'], confirm: 'Publier ?' }], health: null });
     expect(list[1]).toMatchObject({ runs: '', cli: '', orders: [], everyMinutes: null });     // sans commande : aucun ordre
     expect(modulesView(parseModules({ modules: { automations: list } }, env)).automations).toBe(true);
   });
@@ -110,13 +110,32 @@ describe('vue d\'un automate', () => {
     expect(v.running).toEqual({ run: 'a', sessionId: 's', pid: 7, at: NOW });
     expect(v.passes.map((p) => p.summary)).toEqual(['conflit']);
   });
+  test('santé de ce que l\'automate surveille : la clé déclarée de la ligne, rangée par ses listes ; la dernière passe qui la dit', () => {
+    const health = { field: 'level', ok: ['calme'], warn: ['degrade'], error: ['incident'] };
+    const of = (at: number, level: unknown, pass: Record<string, unknown> | null = {}) => passOf(JSON.parse(line(at, pass, { level })), health)!;
+    expect(of(NOW, 'calme').health).toEqual({ level: 'ok', label: 'calme' });
+    expect(of(NOW, 'degrade').health).toEqual({ level: 'warn', label: 'degrade' });
+    expect(of(NOW, 'incident', null).health).toEqual({ level: 'error', label: 'incident' });      // ligne sans clé `pass` : lue quand même
+    expect(of(NOW, 'inédit').health).toEqual({ level: 'unknown', label: 'inédit' });               // valeur non rangée : montrée telle quelle
+    expect(of(NOW, 3).health).toBeNull();
+    expect(passOf(JSON.parse(line(NOW, {})))!.health).toBeNull();                                  // automate sans `health` : rien n'est lu
+    const seen = [of(MIDNIGHT + 1 * H, 'degrade', { summary: 'dégradé' }), of(MIDNIGHT + 2 * H, 'calme', { summary: 'à blanc', dryRun: true, status: 'dry-run', runDir: 'C:\\r\\runs\\b' }), of(MIDNIGHT + 3 * H, null, { status: 'failed' })];
+    expect(automationView(def({ health }), seen, true, null, MIDNIGHT, NOW).health).toEqual({ level: 'ok', label: 'calme', at: MIDNIGHT + 2 * H, run: 'b', summary: 'à blanc', dryRun: true });
+    expect(automationView(def(), seen, true, null, MIDNIGHT, NOW).health).toBeNull();
+    expect(automationView(def({ health }), passes, true, null, MIDNIGHT, NOW).health).toBeNull();   // aucune passe ne la dit
+  });
+  test('`health` mal décrit : ignoré, l\'automate reste', () => {
+    const one = (health: unknown) => parseModules({ modules: { automations: [{ id: 'a', label: 'A', history: 'C:\\h.jsonl', health }] } }, env).automations[0]!.health;
+    expect(one({ field: 'level', ok: ['calme'], warn: 'degrade', error: ['incident', 7, ''] })).toEqual({ field: 'level', ok: ['calme'], warn: [], error: ['incident'] });
+    for (const bad of [null, 'level', { field: 'level' }, { field: 'pass', ok: ['ok'] }, { field: 'a b', ok: ['x'] }, { ok: ['x'] }]) expect(one(bad)).toBeNull();
+  });
   test('historique absent : vue vide, sans erreur', () => {
     expect(automationView(def(), [], false, null, MIDNIGHT, NOW)).toMatchObject({ present: false, passes: [], last: null, next: null, week: { count: 0, costUsd: null } });
   });
 });
 
 describe('prochaine passe', () => {
-  const P = (at: number): Pass => ({ run: String(at), at, level: 'ok', status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, runDir: null });
+  const P = (at: number): Pass => ({ run: String(at), at, level: 'ok', status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, runDir: null });
   test('à l\'heure habituelle de la tâche, même après une passe lancée à la main', () => {
     const hourly = [0, 1, 2, 3].map((h) => P(MIDNIGHT + h * H + 15000)).concat(P(MIDNIGHT + 3 * H + 36 * 60000));
     expect(nextPass(hourly, 60, MIDNIGHT + 3 * H + 40 * 60000)).toBe(MIDNIGHT + 4 * H);
@@ -147,7 +166,7 @@ describe('passe en cours', () => {
 });
 
 describe('notifications : échecs seulement', () => {
-  const P = (at: number, level: string): Pass => ({ run: String(at), at, level, status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, runDir: null });
+  const P = (at: number, level: string): Pass => ({ run: String(at), at, level, status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, runDir: null });
   test('toute passe en erreur ; la 2e alerte d\'affilée une seule fois ; rien avant le point de départ', () => {
     const ps = [P(1, 'error'), P(2, 'warn'), P(3, 'warn'), P(4, 'warn'), P(5, 'ok'), P(6, 'warn'), P(7, 'error'), P(8, 'warn')];
     expect(passAlerts(ps, 0).map((p) => p.at)).toEqual([1, 3, 7]);

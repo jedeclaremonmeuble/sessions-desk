@@ -273,7 +273,7 @@ absent, without turning off the rest; the page lists those settings above the se
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `newSession`,
 `autoLaunch`, `modules.tickets` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
-`modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `tailscaleExe` or `peers` waits for the next start, and the
+`modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `modules.workflows`, `tailscaleExe` or `peers` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
 watcher read the file again at each pass.
@@ -282,7 +282,7 @@ The ⚙ button of the page opens the file in an editor, **from this machine only
 for the owner). The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `peers`, `newSession.folders`, `autoLaunch`, `modules.launcher`, `modules.automations`, `modules.quota.file`,
-`modules.deployments`,
+`modules.deployments`, `modules.workflows`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -337,8 +337,9 @@ screen or a conversation, reply, answer a dialog, mark as seen. Sessions of anot
 | `teams` | Sessions that wait for a Microsoft Teams reply or an Outlook email reply (opt-in `"mail": true`), with reminders; and a per-conversation view (💬) of all your active Teams chats — yours to answer, to look at, up to date — whether or not a session follows them, with full messages and an optional reply box that posts in your name on your click, and a way to hand a thread over to a session that then receives what follows (an open one, or a new one whose folder and model you choose; reply is opt-in `"reply": true`; the view itself is opt-in `"conversations": { "enabled": true }`) | `enabled`, plus the watcher's settings: `reminders`, `ownerName`, `mail`, `markRead`, `inbound` (`enabled`, `cwd`, `domains`), `export` (`command`, `ticketPattern`), `conversations` (`enabled`, `mute`, `reply`), `calendar` |
 | `tickets` | The "current subject" of a session, from ticket references in your prompts | `pattern`: a regular expression |
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
-| `automations` | Your scheduled scripts (cleanups, reports…): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`) |
+| `automations` | Your scheduled scripts (cleanups, reports…): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`) · `health` (what the script watches, see below) |
 | `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, and a notification when it reaches production | `file`: the JSON reading a collector of yours keeps up to date (format below) |
+| `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with |
 
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
 own folder layout and is unlikely to fit yours unchanged.
@@ -355,6 +356,26 @@ The `automations` module reads one key per history line, written by your script:
 health of the pass itself and drives notifications (every `error`, a second `warn` in a row); `quiet` passes get no
 row, only a count in the group header; `files` are the only files of `runDir` the page may open, and `runDir` must be
 under `runs`. A running `claude -p` whose command line cites a folder under `runs` is shown as the running pass.
+
+An automation that *watches* something can say how that thing is doing: declare `"health": { "field": "state",
+"ok": ["calm"], "warn": ["degraded"], "error": ["incident"] }` on it, where `field` names a key your script writes on
+each history line (beside `pass`, not inside it) and the lists sort its values. The latest pass that carries the key
+gives a cell of the signals line (a value no list sorts is shown as written, uncoloured).
+
+#### The signals line
+
+Under the account usage and the machine vitals, one compact line says what is watched outside the sessions, one cell
+each: what an automation with `health` watches (🩺 by default, or its icon), the deployment state of the
+`deployments` module (🚀: up to date, commits pending, late), and one cell per repository of the `workflows` module
+(⚙: `✓` when every workflow of the main branch last concluded green, `✗` with the workflow that failed, `⏳` with the
+number of runs in progress on any branch). Green, orange and red mean the same as elsewhere; a reading that got old
+is dimmed. Hovering a cell gives the detail, a click opens it: the pass, the deployments view, the failed run or the
+repository's Actions page. A module that is off has no cell; with none, the line is not shown.
+
+For the main branch of a repository, the state of a workflow comes from its latest *conclusive* run of the last 14
+days: a cancelled or skipped run says nothing, a run in progress neither. A failure on another branch never turns
+the cell red: it is listed on hover while it is the latest run of that workflow on that branch, for 24 hours. The
+server asks GitHub once a minute (two `gh run list` per repository), outside the request path.
 
 The `deployments` module queries neither a repository nor a host: it reads a file your own collector (a scheduled
 script, an orchestrator) rewrites every few minutes. Times are epoch seconds or ISO dates:

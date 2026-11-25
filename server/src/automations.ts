@@ -13,12 +13,17 @@
 // Le reste de la ligne appartient à l'automate et n'est pas lu. Une ligne sans `pass` compte comme une passe
 // silencieuse « issue inconnue ».
 //
+// SANTÉ DE CE QUI EST SURVEILLÉ. Un automate déclaré avec `health` (modules.ts) dit, à chaque passe, comment va ce
+// qu'il surveille : la clé nommée (`field`) de la ligne, hors `pass`, rangée en ok / warn / error par ses listes ;
+// une valeur qu'aucune liste ne range est montrée telle quelle (`unknown`). La vue porte la dernière passe qui en dit
+// une (`health`), passe à blanc comprise : elle a mesuré comme une autre.
+//
 // PASSE EN COURS. Une session `claude -p` dont la ligne de commande cite un dossier sous `runs` est la passe en cours
 // de cet automate : la page l'affiche dans son groupe (conversation en direct) et la retire de la liste des sessions.
 import { spawn } from 'node:child_process';
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
-import type { AutomationDef } from './modules.ts';
+import type { AutomationDef, AutomationHealth } from './modules.ts';
 import type { Dashboard } from './state.ts';
 import { nowMs } from './util.ts';
 import { T } from './i18n.ts';
@@ -39,23 +44,34 @@ export interface Pass {
   status: string; level: string; summary: string;
   minutes: number | null; costUsd: number | null; sessionId: string | null;
   files: string[]; quiet: boolean; dryRun: boolean;
+  health: PassHealth | null;    // ce que la passe dit de ce qu'elle surveille (automate déclaré avec `health`)
   runDir: string | null;        // gardé côté serveur (fichiers) ; jamais envoyé à la page
 }
+export interface PassHealth { level: 'ok' | 'warn' | 'error' | 'unknown'; label: string }
 export interface RunningPass { run: string; runDir: string; sessionId: string; pid: number; at: number }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 const SID = /^[0-9a-f-]{36}$/i;
 
+/** La valeur de la clé `health.field` d'une ligne, rangée par les listes de l'automate ; null si la ligne ne la porte pas. */
+export function healthOf(line: Record<string, unknown>, h: AutomationHealth | null | undefined): PassHealth | null {
+  const v = h ? line[h.field] : null;
+  if (!h || typeof v !== 'string' || !v.trim()) return null;
+  const label = v.trim().slice(0, 40);
+  return { level: h.error.includes(label) ? 'error' : h.warn.includes(label) ? 'warn' : h.ok.includes(label) ? 'ok' : 'unknown', label };
+}
+
 /** Une ligne d'historique → passe ; null si elle n'est pas datée (illisible ou sans heure de début). Pure. */
-export function passOf(line: unknown): Pass | null {
+export function passOf(line: unknown, healthDef: AutomationHealth | null = null): Pass | null {
   if (!line || typeof line !== 'object' || Array.isArray(line)) return null;
   const l = line as Record<string, unknown>;
   const p = l.pass && typeof l.pass === 'object' && !Array.isArray(l.pass) ? l.pass as Record<string, unknown> : null;
   const started = str(p?.startedAt) ?? str(l.startedAt) ?? str(l.at);
   const at = started ? Date.parse(started) : NaN;
   if (!Number.isFinite(at)) return null;
-  if (!p) return { run: started!, at, status: 'unknown', level: 'ok', summary: 'issue inconnue (ligne sans clé « pass »)', minutes: null, costUsd: null, sessionId: null, files: [], quiet: true, dryRun: false, runDir: null };
+  const health = healthOf(l, healthDef);
+  if (!p) return { run: started!, at, status: 'unknown', level: 'ok', summary: 'issue inconnue (ligne sans clé « pass »)', minutes: null, costUsd: null, sessionId: null, files: [], quiet: true, dryRun: false, health, runDir: null };
   const runDir = str(p.runDir);
   const status = typeof p.status === 'string' && STATUSES.has(p.status) ? p.status : 'unknown';
   const level = typeof p.level === 'string' && LEVELS.has(p.level) ? p.level : status === 'failed' || status === 'rejected' ? 'error' : 'ok';
@@ -65,7 +81,7 @@ export function passOf(line: unknown): Pass | null {
     run: runDir ? basename(runDir) : started!, at, status, level,
     summary: typeof p.summary === 'string' && p.summary.trim() ? p.summary.trim().slice(0, 300) : status === 'unknown' ? 'issue inconnue' : status,
     minutes: num(p.minutes), costUsd: num(p.costUsd), sessionId: sessionId && SID.test(sessionId) ? sessionId.toLowerCase() : null,
-    files, quiet: p.quiet === true, dryRun: p.dryRun === true, runDir,
+    files, quiet: p.quiet === true, dryRun: p.dryRun === true, health, runDir,
   };
 }
 /** Un nom de fichier seul : ni séparateur, ni « . » / « .. », ni lecteur. */
@@ -80,10 +96,11 @@ export const plainName = (n: string): boolean => n.length > 0 && n.length <= 120
 export class HistoryTail {
   readonly file: string;
   readonly keepMs: number;
+  readonly health: AutomationHealth | null;
   passes: Pass[] = [];
   #size = -1; #mtime = 0; #offset = 0; #ino = 0;
 
-  constructor(file: string, keepMs = KEEP_MS) { this.file = file; this.keepMs = keepMs; }
+  constructor(file: string, keepMs = KEEP_MS, health: AutomationHealth | null = null) { this.file = file; this.keepMs = keepMs; this.health = health; }
 
   get present(): boolean { return this.#size >= 0; }
 
@@ -124,7 +141,7 @@ export class HistoryTail {
         rest = buf.subarray(0, start);
         const lines = buf.subarray(start).toString('utf8').split('\n');
         for (let i = lines.length - 1; i >= 0; i--) {
-          const p = parseLine(lines[i]!); if (!p) continue;
+          const p = parseLine(lines[i]!, this.health); if (!p) continue;
           if (p.at < cut) { done = true; break; }
           found.push(p);
         }
@@ -140,14 +157,14 @@ export class HistoryTail {
     try {
       const b = Buffer.alloc(size - this.#offset); readSync(fd, b, 0, b.length, this.#offset);
       const k = b.lastIndexOf(10); if (k < 0) return;
-      for (const l of b.subarray(0, k).toString('utf8').split('\n')) { const p = parseLine(l); if (p) this.passes.push(p); }
+      for (const l of b.subarray(0, k).toString('utf8').split('\n')) { const p = parseLine(l, this.health); if (p) this.passes.push(p); }
       this.#offset += k + 1;
     } finally { closeSync(fd); }
   }
 }
-function parseLine(l: string): Pass | null {
+function parseLine(l: string, health: AutomationHealth | null): Pass | null {
   const t = l.trim(); if (!t) return null;
-  try { return passOf(JSON.parse(t)); } catch { return null; }
+  try { return passOf(JSON.parse(t), health); } catch { return null; }
 }
 
 /**
@@ -216,7 +233,10 @@ export function automationView(d: AutomationDef, passes: Pass[], present: boolea
   const costs = week.filter((p) => p.costUsd !== null);
   const last = passes.length ? passes[passes.length - 1]! : null;
   const fails = week.filter((p) => p.level === 'error');
+  const seen = d.health ? passes.findLast((p) => p.health) : undefined;
   return {
+    // Ce que l'automate surveille, d'après sa dernière passe qui le dit (null : automate sans `health`, ou rien dit en 8 jours).
+    health: seen ? { ...seen.health!, at: seen.at, run: seen.run, summary: seen.summary, dryRun: seen.dryRun } : null,
     id: d.id, label: d.label, icon: d.icon, everyMinutes: d.everyMinutes, present, files: !!d.runs,
     orders: d.orders.map((o) => ({ id: o.id, label: o.label, confirm: o.confirm })),
     running: running ? { run: running.run, sessionId: running.sessionId, pid: running.pid, at: running.at } : null,
@@ -246,7 +266,7 @@ export class Automations {
 
   constructor(d: Dashboard) {
     this.d = d; this.defs = d.cfg.modules.automations;
-    for (const a of this.defs) this.#tails.set(a.id, new HistoryTail(a.history));
+    for (const a of this.defs) this.#tails.set(a.id, new HistoryTail(a.history, KEEP_MS, a.health));
   }
   get enabled(): boolean { return this.defs.length > 0; }
 

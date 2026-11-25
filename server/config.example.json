@@ -35,6 +35,11 @@
     "deployments": {
       "file": "%LOCALAPPDATA%\\my-collector\\deployments.json"
     },
+    "workflows": {
+      "repos": [
+        "me/my-app"
+      ]
+    },
     "automations": [
       {
         "id": "cleanup",
@@ -62,7 +67,19 @@
             ],
             "confirm": "Run a real cleanup now?"
           }
-        ]
+        ],
+        "health": {
+          "field": "state",
+          "ok": [
+            "calm"
+          ],
+          "warn": [
+            "degraded"
+          ],
+          "error": [
+            "incident"
+          ]
+        }
       }
     ]
   },
