@@ -745,6 +745,13 @@ antivirus, overloaded machine), not running our code. A stall also names the syn
 it began (a file being read, a program being started), or says that none was; a synchronous call that takes more
 than 500 ms has its own line (`appel lent`), even when it stays under the stall threshold.
 
+The server also measures itself. On the machine vitals line of the page, the `server` cell shows the memory it
+reserves (resident memory outside Windows), orange from 2 GB and red from 4 GB, and turns into `server stalled` when
+its event loop ran 2 s late or more in the last 5 minutes. Its tooltip gives the uptime, the growth over the last
+hour, the JavaScript heap, the buffers, what the reader threads keep, the CPU of the process and the worst
+event-loop delay. The same figures are written to the trace every 5 minutes (`serveur : …`), so that what happened
+before a restart can still be read afterwards, next to the stalls and slow reads of the same period.
+
 Opening a file can wait for seconds when the antivirus is saturated, and the files the server reads every second are
 the ones other processes keep rewriting. The files read to compute the state are therefore opened by reader threads,
 and the server waits at most 100 ms for them: past that, a small state file keeps its previous content and a

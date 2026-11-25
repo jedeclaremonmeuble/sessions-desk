@@ -9,7 +9,7 @@ import { VitalsProbe, cpuPct, parseSystemSample, type SystemRunner } from '../sr
 describe('relevé système', () => {
   test('mémoire engageable en Go, processus regroupés', () => {
     const s = parseSystemSample(JSON.stringify({ free: 92 * 1024 ** 2, total: 167 * 1024 ** 2, procs: [{ n: 'claude', c: 46, b: 32.6 * 1024 ** 3 }, { n: 'pwsh', c: 224, b: 12.5 * 1024 ** 3 }] }));
-    expect(s).toEqual({ commit: { freeGb: 92, totalGb: 167 }, procs: [{ name: 'claude', count: 46, gb: 32.6 }, { name: 'pwsh', count: 224, gb: 12.5 }] });
+    expect(s).toEqual({ commit: { freeGb: 92, totalGb: 167 }, procs: [{ name: 'claude', count: 46, gb: 32.6 }, { name: 'pwsh', count: 224, gb: 12.5 }], selfMb: null });
   });
 
   test('un seul processus : rendu sans tableau par ConvertTo-Json', () => {
@@ -20,7 +20,7 @@ describe('relevé système', () => {
     expect(parseSystemSample('pas du json')).toBeNull();
     expect(parseSystemSample('[]')).toBeNull();
     expect(parseSystemSample('{"free":"x","total":10}')).toBeNull();
-    expect(parseSystemSample('{"free":20,"total":10,"procs":[{"n":"a","c":1,"b":0}]}')).toEqual({ commit: null, procs: [{ name: 'a', count: 1, gb: 0 }] });   // libre > total : mesure incohérente
+    expect(parseSystemSample('{"free":20,"total":10,"procs":[{"n":"a","c":1,"b":0}]}')).toEqual({ commit: null, procs: [{ name: 'a', count: 1, gb: 0 }], selfMb: null });   // libre > total : mesure incohérente
     expect(parseSystemSample('{"free":1,"total":2,"procs":[{"n":"","c":1,"b":1},{"c":1,"b":1},null]}')!.procs).toEqual([]);
   });
 });
