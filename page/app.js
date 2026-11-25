@@ -2611,7 +2611,7 @@ function inboxOf(items, now) {
 const GIVEN_RUN = { go: ['go', 'answer', 'decide'], merge: ['merge'], abandon: ['abandon', 'close'] };
 function givenRows(given, runs, now) {
   const out = [];
-  for (const e of given || []) if (e && e.hd && e.at && e.order) out.push({ at: e.at, hd: String(e.hd), order: String(e.order), value: e.value || '', text: e.text || '', adopt: !!e.adopt, answers: Array.isArray(e.answers) ? e.answers : null, said: e.said || '', src: 'page' });
+  for (const e of given || []) if (e && e.hd && e.at && e.order) out.push({ at: e.at, hd: String(e.hd), order: String(e.order), value: e.value || '', text: e.text || '', adopt: !!e.adopt, answers: Array.isArray(e.answers) ? e.answers : null, said: e.said || '', src: 'page', ...(e.auto ? { auto: true } : {}) });
   const page = out.slice();
   for (const r of runs || []) {
     const same = r && GIVEN_RUN[r.phase]; if (!same) continue;
@@ -2629,7 +2629,7 @@ function givenLine(x) {
   const more = x.order === 'answer'
     ? (x.answers || []).map(a => (a.q || '?') + ' → ' + [(a.picked || []).join(', '), a.other ? '« ' + a.other + ' »' : ''].filter(Boolean).join(' — ')).join(' ; ')
     : [x.value, x.adopt ? T('commits ajoutés relus', 'added commits reviewed') : '', x.text ? '« ' + x.text + ' »' : ''].filter(Boolean).join(' · ');
-  return { head: GIVEN_FR[x.order] || x.order, more };
+  return { head: x.auto ? T('🤖 Livraison lancée par ta consigne', '🤖 Delivery started by your standing order') : GIVEN_FR[x.order] || x.order, more };
 }
 // Où en est la demande MAINTENANT, en quelques mots (à droite d'une réponse donnée : « → maintenant : … »).
 function requestNow(it) {
@@ -2657,6 +2657,7 @@ function inboxRow(x, now, aside) {
   const c = el('div', 'irow ' + (aside ? 'idle' : x.kind === 'refused' ? 'waiting' : mine ? 'ask' : it.look || 'idle'));
   const txt = el('div', 'it'), h = el('div', 'ih');
   if (x.pill) h.append(el('span', 'todo ' + x.kind, x.pill));
+  { const s = standingOf(r.hd); if (s && (s.state === 'armed' || s.state === 'firing')) { const t = el('span', 'todo resumed', T('🤖 livraison seule', '🤖 ships unattended')); t.title = standingText(s).text; h.append(t); } }
   h.append(el('span', 'ix', 'HD-' + r.hd + (r.title ? ' — ' + r.title : '')),
     el('span', 'iw', mine ? T('attend depuis ' + ago(now - x.since), 'waiting for ' + ago(now - x.since)) : r.running ? T('depuis ' + ago(now - x.since), 'for ' + ago(now - x.since)) : T('il y a ' + ago(now - x.since), ago(now - x.since) + ' ago')));
   txt.append(h);
@@ -2765,10 +2766,11 @@ function chainSummary(steps) {
     + [mine.length ? T('à : ', 'at: ') + mine.join(', ') : '', cond.length ? T('parfois à : ', 'sometimes at: ') + cond.join(', ') : ''].filter(Boolean).join(T(' ; ', '; ')) + '.';
 }
 // Ce qui s'enchaîne SANS TOI après ton geste, d'après les réglages. PURE (testée, idem) : '' quand rien à annoncer.
-function chainAfter(kind, m) {
+function chainAfter(kind, m, armed) {
   const rec = m && m.recetteMode === 'on', rew = m && m.reworkMode === 'on';
   if (kind === 'go') return T('développement → relecture', 'development → review') + (rec ? T(' → recette à l’écran si la PR touche un écran', ' → on-screen testing if the PR touches a screen') : '')
-    + (rew ? T(' (reprise automatique si l’une d’elles la refuse)', ' (automatic rework if one of them rejects it)') : '') + T(', puis la PR revient vers toi pour la livraison', ', then the PR comes back to you for delivery');
+    + (rew ? T(' (reprise automatique si l’une d’elles la refuse)', ' (automatic rework if one of them rejects it)') : '') + (armed ? T(', puis livraison seule si tout est ✅ (ta consigne) — sinon la PR revient vers toi', ', then unattended delivery if everything is ✅ (your standing order) — otherwise the PR comes back to you')
+      : T(', puis la PR revient vers toi pour la livraison', ', then the PR comes back to you for delivery'));
   if (kind === 'pr') return T('rebase, contrôles rejoués (20 à 40 min), merge, déploiement — jusqu’en production', 'rebase, checks replayed (20 to 40 min), merge, deployment — all the way to production');
   return '';
 }
@@ -2825,6 +2827,9 @@ function chainSection(main, L) {
     row.append(c);
   });
   main.append(row);
+  { const n = ((runData && runData.standing) || []).filter(x => x.state === 'armed').length;
+    main.append(el('div', 'meta', T('Demande par demande : « 🤖 Livrer seule dès que relue ✅ », dans le détail d’une demande ou au moment du feu vert, la livre sans autre clic quelle que soit la valeur du réglage ci-dessus — ', 'Request by request: "🤖 Ship unattended once reviewed ✅", in a request’s detail or when giving the go-ahead, ships it with no further click whatever the setting above — ')
+      + (n ? T(plural(n, 'consigne posée', 'consignes posées'), plural(n, 'standing order set', 'standing orders set')) : T('aucune consigne posée', 'no standing order set')) + '.')); }
   const o = chainUi.open;
   if (o) {
     const f = el('div', 'orderform confirm'), names = MODE_FR[o.mode];
@@ -3788,7 +3793,7 @@ function guideOf(g) {
       manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. Une fois fait, « Abandonner le sujet » clôt la demande et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. Once done, "Drop the subject" closes the request and your note tells the requester.'),
       other: T('Décide de la suite : relancer un correctif, reprendre le sujet dans une session, ou abandonner.', 'Decide what comes next: start a fix again, take the subject over in a session, or drop it.'),
     }[g.todo.kind] || '';
-    const next = g.modes ? chainAfter(g.todo.kind, g.modes) : '';
+    const next = g.modes ? chainAfter(g.todo.kind, g.modes, !!g.armed) : '';
     return { look: g.todo.kind === 'refused' ? 'waiting' : 'ask', who: T('👉 À toi — ', '👉 Your turn — ') + String(g.todo.text || '').replace(/^\S+\s+/, ''), text, ...(next ? { next } : {}) };
   }
   if (g.carried) return { look:'idle', who:T('↪ Reprise dans une session', '↪ Taken over in a session'), text:T('La suite se joue dans la session ouverte : c’est elle qui se signale quand elle t’attend.', 'What follows happens in the open session: it flags itself when it waits for you.') };
@@ -3924,7 +3929,7 @@ function renderRunDetail(it, force) {
   // le bloc « Piloter » doit suivre quand même — sinon « Livrer la PR » reste offert alors que la livraison tourne.
   // Jamais sous les doigts : ni ordre en cours, ni saisie ; un formulaire ouvert ne cède qu'à la livraison.
   { const vw = viewOf(it), stg = vw.stage, ob = $('orders');
-    const sig = stg + '|' + vw.run + '|' + vw.held + '|' + vw.orders.join(',') + '|' + !!(it.wait && it.wait.dropped) + '|' + (stg === 'delivering' ? Math.floor(Date.now() / 60000) : '') + '|' + cardsOn() + '|' + decidedSig(it);
+    const sig = stg + '|' + vw.run + '|' + vw.held + '|' + vw.orders.join(',') + '|' + !!(it.wait && it.wait.dropped) + '|' + (stg === 'delivering' ? Math.floor(Date.now() / 60000) : '') + '|' + cardsOn() + '|' + decidedSig(it) + '|' + standingSig(r.hd);
     if (ob && orderUi.key === it.key && orderUi.sig !== sig && !orderUi.busy && !ob.contains(document.activeElement) && (!orderUi.open || stg === 'delivering')) {
       const first = orderUi.sig === undefined; orderUi.sig = sig;
       if (!first) { if (stg === 'delivering') orderUi.open = null; renderOrders(it); }
@@ -3938,7 +3943,7 @@ function renderRunDetail(it, force) {
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'), STAGE_FR[vw.stage] || vw.stage || T('sans étape', 'no stage'));
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
-  { const g = guideOf({ todo: req.todo || null, cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null, modes: runData });
+  { const g = guideOf({ todo: req.todo || null, cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed' });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
     if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
@@ -4549,13 +4554,81 @@ function diffHeadline(d, refusalKind) {
   return d.rewritten ? T('⚠️ La PR a été réécrite (rebase ou force-push) depuis les contrôles : c’est TOUTE la PR qui est à relire — ' + what + '.', '⚠️ The PR was rewritten (rebase or force-push) since the checks: the WHOLE PR needs a review — ' + what + '.')
     : T('Arrivé sur la PR après les contrôles du lanceur, lu par personne : ' + what + '.', 'Added to the PR after the launcher checks, read by nobody: ' + what + '.');
 }
-let orderUi = { key: null, open: null, text: '', busy: false, result: null, diff: null };
+// ── CONSIGNE DE LIVRAISON d'une demande : « livre-la seule dès que sa PR est relue ✅ ». Posée ICI, demande par demande
+// (au feu vert, ou plus tard) ; le serveur principal la suit et tape lui-même l'ordre de livraison quand la dernière
+// relecture — et la recette s'il y en a une — concluent ✅ sur le dernier état de la PR (server/src/launcher-view.ts :
+// standingStep). Une livraison refusée, une PR qui change ou deux semaines sans suite la retirent d'office.
+// standingText est PURE (testée : server/test/page-chain.test.ts) : consigne (`standing` de /api/launcher) → { look, text }.
+const STANDING_WAIT_FR = { 'no-pr':T('que la PR soit ouverte et à valider', 'the PR to be open and awaiting approval'), working:T('que le lanceur ait fini de travailler la PR', 'the launcher to be done working on the PR'),
+  review:T('une relecture ✅ du dernier état de la PR', 'a ✅ review of the PR’s latest state'), testing:T('une recette ✅ du dernier état de la PR', 'a ✅ testing of the PR’s latest state') };
+const STANDING_DROP_FR = { expired:T('posée depuis plus de deux semaines sans suite', 'set more than two weeks ago with no follow-up'), closed:T('la demande est close', 'the request is closed'),
+  delivered:T('la PR est livrée ou en livraison par une autre voie', 'the PR is shipped or shipping by another path'), dead:T('le développement est mort ou la PR fermée', 'the development is dead or the PR closed'),
+  refused:T('une livraison a été refusée : la suite demande ta décision', 'a delivery was refused: what follows needs your decision'), 'pr-changed':T('la demande porte une autre PR que celle de la consigne', 'the request carries another PR than the one the order was set on') };
+function standingText(s) {
+  if (!s) return null;
+  const when = s.at ? new Date(s.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
+  if (s.state === 'armed') return { look:'armed', text:T('🤖 Consigne posée le ' + when + ' : la PR sera livrée seule, sans autre clic. Elle attend ', '🤖 Standing order set on ' + when + ': the PR will ship by itself, with no further click. It waits for ')
+    + (STANDING_WAIT_FR[s.why] || STANDING_WAIT_FR['no-pr']) + '.' };
+  if (s.state === 'firing') return { look:'armed', text:T('🤖 Consigne : la PR est prête, l’ordre de livraison part…', '🤖 Standing order: the PR is ready, the delivery order is being sent…') };
+  if (s.state === 'fired') return { look:'fired', text:T('🤖 Livraison lancée par ta consigne', '🤖 Delivery started by your standing order') + (s.doneAt ? T(' à ', ' at ') + hhmm(s.doneAt) : '') + (s.message ? ' — ' + s.message : '') + '.' };
+  if (s.state === 'refused') return { look:'refused', text:T('⚠ Ta consigne a demandé la livraison, le lanceur l’a refusée : ', '⚠ Your standing order asked for the delivery, the launcher refused it: ') + (s.message || '?') + T(' Elle ne sera pas retentée seule.', ' It will not be retried unattended.') };
+  return { look:'refused', text:T('⚠ Consigne de livraison retirée d’office : ', '⚠ Standing delivery order removed: ') + (STANDING_DROP_FR[s.why] || s.why || '?') + '.' };
+}
+const standingOf = hd => ((runData && runData.standing) || []).find(x => String(x.hd) === String(hd)) || null;
+const standingSig = hd => { const s = standingOf(hd); return s ? [s.state, s.why, s.at, s.doneAt].join(':') : ''; };
+async function sendStanding(it, on) {
+  if (!canWrite || orderUi.busy) return false;
+  const key = it.key, hd = String(it.run.hd); orderUi.busy = true; renderOrders(it);
+  let res;
+  try {
+    const r = await fetch('/api/launcher/standing', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, on }) });
+    const j = await r.json().catch(() => ({}));
+    res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('consigne refusée (' + r.status + ')', 'standing order refused (' + r.status + ')')) }
+      : { ok: true, text: on ? T('✅ Consigne posée : HD-' + hd + ' sera livrée seule dès que sa PR est relue ✅.', '✅ Standing order set: HD-' + hd + ' will ship by itself once its PR is reviewed ✅.') : T('✅ Consigne retirée : la livraison de HD-' + hd + ' t’attend de nouveau.', '✅ Standing order removed: the delivery of HD-' + hd + ' waits for you again.') };
+  } catch { res = { ok: false, text: T('⛔ serveur injoignable', '⛔ server unreachable') }; }
+  await loadRuns();
+  if (orderUi.key !== key) return res.ok;
+  orderUi.busy = false; if (res.ok && orderUi.open === 'standing') orderUi.open = null;
+  // Posée dans la foulée d'un feu vert : le message du feu vert reste, la consigne s'y ajoute.
+  orderUi.result = orderUi.result && orderUi.result.ok && res.ok && on && orderUi.result.order === 'go' ? { ...orderUi.result, text: orderUi.result.text + '\n' + res.text } : { ...res, order: 'standing', at: Date.now() };
+  say(res.text.split('\n')[0]); renderOrders(it);
+  return res.ok;
+}
+// En tête du bloc « Piloter », même pendant un run : la consigne posée et ce qu'elle attend, ou le bouton qui la pose
+// tant qu'un correctif est en route (feu vert à donner, dev ou relecture en cours, PR à valider).
+function renderStanding(box, it) {
+  const req = (it.picked && byKey(it.key)) || it, hd = String(it.run.hd), s = standingOf(hd), t = standingText(s);
+  if (t) {
+    const b = el('div', 'banner standing ' + t.look, t.text + ' ');
+    if (canWrite) { const x = el('button', 'quick', s.state === 'armed' ? T('Retirer la consigne', 'Remove the standing order') : T('Effacer', 'Clear')); x.disabled = orderUi.busy || s.state === 'firing'; x.onclick = () => sendStanding(it, false); b.append(x); }
+    box.append(b);
+    return;
+  }
+  const v = viewOf(req), want = (req.todo && ['go', 'pr'].includes(req.todo.kind)) || v.ball === 'launcher' || !!req.run.running;
+  if (!v.standing || !want || !canWrite || abandonedOf(hd) || orderUi.open === 'go') return;
+  if (orderUi.open === 'standing') {
+    const f = el('div', 'orderform confirm');
+    f.append(el('div', null, T('🤖 Livrer HD-' + hd + ' seule : sa PR partira en PRODUCTION sans autre clic (rebase, contrôles rejoués, merge, déploiement) dès que sa dernière relecture conclut ✅ — et sa recette aussi, s’il y en a une — sur le dernier état de la PR.',
+      '🤖 Ship HD-' + hd + ' unattended: its PR will go to PRODUCTION with no further click (rebase, checks replayed, merge, deployment) as soon as its latest review concludes ✅ — and its testing too, if there is one — on the PR’s latest state.')));
+    f.append(el('div', 'meta', T('La consigne ne vaut que pour cette demande. Elle tombe d’elle-même si une livraison est refusée, si la demande change de PR, si le développement échoue, ou au bout de deux semaines ; tu peux la retirer à tout moment.',
+      'The order applies to this request only. It lapses by itself if a delivery is refused, if the request changes PR, if the development fails, or after two weeks; you can remove it at any time.')));
+    const ok = el('button', 'primary', T('Poser la consigne', 'Set the standing order')); ok.disabled = orderUi.busy; ok.onclick = () => sendStanding(it, true);
+    const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { orderUi.open = null; renderOrders(it); };
+    const a = el('div', 'actions'); a.append(ok, cancel); f.append(a); box.append(f);
+    return;
+  }
+  const a = el('div', 'actions standing-off'), b = el('button', 'quick', T('🤖 Livrer seule dès que relue ✅…', '🤖 Ship unattended once reviewed ✅…'));
+  b.title = T('Poser une consigne sur CETTE demande : sa PR sera livrée sans autre clic dès qu’elle est relue ✅ (et recettée ✅)', 'Set a standing order on THIS request: its PR ships with no further click once reviewed ✅ (and tested ✅)');
+  b.disabled = orderUi.busy; b.onclick = () => { orderUi.open = 'standing'; renderOrders(it); };
+  a.append(b); box.append(a);
+}
+let orderUi = { key: null, open: null, text: '', busy: false, result: null, diff: null, arm: false };
 // Mot proposé au demandeur quand on clôt une demande où il n'y a rien à corriger (il se corrige avant l'envoi).
 const CLOSE_WORD = T('Rien à corriger côté outil : la note de diagnostic ci-dessus explique la cause. Je clos la demande ; réécris ici si le problème revient.', 'Nothing to fix in the tool: the diagnosis note above explains the cause. I am closing the request; write here again if the problem comes back.');
 function renderOrders(it) {
   const box = $('orders'); if (!box) return;
   const r = it.run, hd = String(r.hd);
-  if (orderUi.key !== it.key) orderUi = { key: it.key, open: null, text: '', busy: false, result: null, diff: null };
+  if (orderUi.key !== it.key) orderUi = { key: it.key, open: null, text: '', busy: false, result: null, diff: null, arm: false };
   // Le mot proposé pour la clôture ne doit pas devenir la consigne d'un feu vert ou le mot d'un abandon.
   if (orderUi.open !== 'close' && orderUi.text === CLOSE_WORD) orderUi.text = '';
   box.replaceChildren();
@@ -4573,13 +4646,14 @@ function renderOrders(it) {
     box.append(el('div', 'banner delivering', '⏳ ' + (wait.detail || T('ordre déposé, pas encore pris par le lanceur', 'order filed, not yet taken by the launcher'))
       + (since ? T(' (à ' + hhmm(since) + ')', ' (at ' + hhmm(since) + ')') : '') + (wait.taken ? '.' : T(' — il le prend à sa prochaine passe.', ' — it takes it on its next pass.'))));
   }
+  renderStanding(box, it);
   renderDecided(box, it);
   // Les cartes répondues se lisent dans le ticket : relues même quand aucune n'attend plus.
   if (cardsOn()) refreshCards(it, hd);
   // Run en cours : rien à piloter. Pas encore soldé par le lanceur (l'étape publiée est celle d'AVANT lui) : aucun geste
   // — la vue n'en porte pas, le serveur bornant ce cas à une heure pour qu'un run planté ne confisque pas les ordres —,
   // mais ses cartes de questions restent : la pastille de la ligne les annonce.
-  if (r.running) return;
+  if (r.running) { if (orderUi.result && orderUi.result.order === 'standing') box.append(el('pre', 'orderres ' + (orderUi.result.ok ? 'ok' : 'ko'), orderUi.result.text)); return; }
   // Sujet abandonné : la demande est close — on le dit, et plus aucun ordre n'est proposé.
   const gone = abandonedOf(hd);
   if (gone) {
@@ -4651,6 +4725,11 @@ function renderOrders(it) {
     const v = open.startsWith('verdict:') ? open.slice(8) : null;
     const go = el('button', 'primary', v ? T('Noter « ' + v + ' »', 'Record "' + { ok:'ok', partiel:'partial', faux:'wrong' }[v] + '"') : T('Envoyer le feu vert', 'Send the go-ahead')); go.disabled = orderUi.busy;
     go.onclick = () => sendOrder(it, v ? { order: 'verdict', value: v, text: orderUi.text } : { order: 'go', text: orderUi.text });
+    if (!v && view.standing && !standingOf(hd)) {
+      const lab = el('label', 'armbox'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !!orderUi.arm; cb.onchange = () => { orderUi.arm = cb.checked; };
+      lab.append(cb, T(' puis livrer seule dès que la PR est relue ✅ (et recettée ✅) — sans autre clic, pour cette demande seulement', ' then ship unattended once the PR is reviewed ✅ (and tested ✅) — with no further click, for this request only'));
+      f.append(lab);
+    }
     const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { orderUi.open = null; renderOrders(it); };
     const a = el('div', 'actions'); a.append(go, cancel);
     f.append(ta, a, el('div', 'hint', v ? T('Ordre « verdict ' + hd + ' ' + v + ' » — noté à la prochaine passe.', 'Order "verdict ' + hd + ' ' + v + '" — recorded on the next pass.') : T('Ordre « go ' + hd + ' » — correctif en file, toujours en PR à relire (jamais de merge automatique).', 'Order "go ' + hd + '" — fix queued, always as a PR to review (never an automatic merge).')));
@@ -4761,7 +4840,9 @@ async function sendOrder(it, o) {
     res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('ordre refusé (' + r.status + ')', 'order refused (' + r.status + ')')) } : { ok: true, text: '✅ ' + (j.message || T('ordre transmis', 'order sent')) };
   } catch { res = { ok: false, text: T('⛔ lanceur injoignable', '⛔ launcher unreachable') }; }
   if (orderUi.key !== key) return;
-  orderUi.busy = false; orderUi.result = { ...res, order: o.order, at: Date.now() }; if (res.ok) { orderUi.open = null; orderUi.text = ''; }
+  const arm = res.ok && o.order === 'go' && orderUi.arm;
+  orderUi.busy = false; orderUi.result = { ...res, order: o.order, at: Date.now() }; if (res.ok) { orderUi.open = null; orderUi.text = ''; orderUi.arm = false; }
+  if (arm) await sendStanding(it, true);
   say(res.text.split('\n')[0]);
   renderOrders(it);
   // L'ordre accepté est DÉPOSÉ : le lanceur le prend à sa passe suivante, une à deux minutes plus tard (une livraison

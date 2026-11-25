@@ -597,6 +597,9 @@ pre.diff .add { color:var(--busy); } pre.diff .del { color:var(--waiting); } pre
 .guide .gw { font-weight:700; font-size:17px; color:var(--c); } .guide .gt { margin-top:3px; } .guide .gs { margin-top:4px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
 .guide.idle .gw { color:var(--ink); }
 .guide .gn { color:var(--mute); }
+/* Consigne de livraison d'une demande : posée (bleu), partie (vert), refusée ou retirée (rouge). */
+.banner.standing { border-style:solid; color:var(--ink); margin:0 0 10px; border-left:4px solid var(--c); } .banner.standing.armed { --c:var(--shell); } .banner.standing.fired { --c:var(--busy); } .banner.standing.refused { --c:var(--waiting); }
+.orders .actions.standing-off { margin:0 0 8px; } .armbox { display:block; margin:6px 0; cursor:pointer; }
 /* Enchaînements du lanceur (écran 🤖) : les étapes d'une demande, chacune colorée par qui la déclenche. */
 .chain { display:flex; flex-wrap:wrap; gap:6px; align-items:stretch; margin:8px 0; }
 .chain .ch-arr { align-self:center; color:var(--mute); }

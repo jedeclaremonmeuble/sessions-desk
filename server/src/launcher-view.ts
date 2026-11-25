@@ -147,6 +147,8 @@ export type RequestView = {
    *  en production, ou demande close) ; `none` : rien n'est attendu de personne. La page y ajoute ce qu'elle seule
    *  sait (cartes de questions, sujet repris dans une session). */
   ball: Ball;
+  /** La consigne « livrer seule dès que relue ✅ » peut être posée sur cette demande (standingOffered). */
+  standing: boolean;
 };
 export type Ball = 'user' | 'launcher' | 'other' | 'done' | 'none';
 
@@ -246,7 +248,57 @@ export function requestView(i: ViewInput): RequestView {
   const on = str(w?.waitingOn) || str(i.waitingOn);
   const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : kind && BAND_LOOK[kind] === 'prod' ? 'done'
     : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : on && on !== 'actor' ? 'other' : 'none';
-  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null, conclusion, fixKinds, ball };
+  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null, conclusion, fixKinds, ball,
+    standing: standingOffered(i.stage, w) && str(i.waitingOn) !== 'recap' };
+}
+
+// ── CONSIGNE DE LIVRAISON d'une demande : « livre-la seule dès que sa PR est relue ✅ ». Posée par l'utilisateur sur UNE
+// demande (jamais un réglage global), elle fait de sessions-desk celui qui tape l'ordre de livraison à sa place. La
+// décision est ici, pure : elle ne lit que ce que le lanceur publie (étape, attente, verdicts de ses runs) et ne tire
+// qu'une fois. Tout ce qui n'est pas « prête, relue ✅, jamais refusée » attend ou retire la consigne.
+/** Consigne posée : quand, et sur quelle PR (null : pas encore de PR — elle se lie à la première vue). */
+export type Standing = { hd: string; at: number; pr: number | null };
+/** Ce qu'il faut faire d'une consigne : livrer maintenant, attendre (et pourquoi), ou la retirer (et pourquoi). */
+export type StandingStep = { act: 'fire' } | { act: 'wait'; why: 'no-pr' | 'working' | 'review' | 'testing' } | { act: 'drop'; why: 'expired' | 'closed' | 'delivered' | 'dead' | 'refused' | 'pr-changed' };
+/** Un run de la demande, tel que la vue le porte. */
+export type StandingRun = { phase: string; at: number; running?: unknown; outcome?: unknown; verdict?: unknown };
+/** Une consigne sans suite s'éteint au bout de ce temps : on ne livre pas sur un oui vieux de deux semaines. */
+export const STANDING_KEEP_MS = 14 * 86400000;
+/** Runs qui changent le code de la PR : une relecture ou une recette antérieure ne vaut plus pour ce qui a suivi. */
+const CODE_PHASES = ['dev', 'reprise', 'conflit'];
+const okVerdict = (r: StandingRun | undefined): boolean => !!r && !r.running && str(r.verdict).toLowerCase() === 'ok' && !KO.test(str(r.outcome));
+/** `runs` : tous les runs de la demande ; `stage`, `wait` : comme pour requestView ; `closed` : sujet abandonné ou clos. */
+export function standingStep(o: Standing, i: { stage: string | null; wait: ViewWait | null; runs: StandingRun[]; closed: boolean; now: number }): StandingStep {
+  if (i.closed) return { act: 'drop', why: 'closed' };
+  if (i.now - o.at > STANDING_KEEP_MS) return { act: 'drop', why: 'expired' };
+  const w = i.wait, stage = (w && typeof w.stage === 'string' && w.stage ? w.stage : i.stage) || null, family = specOf(stage)?.orders ?? null;
+  if (family === 'delivery') return { act: 'drop', why: 'delivered' };     // livrée ou en livraison par une autre voie
+  if (family === 'dead') return { act: 'drop', why: 'dead' };              // dev mort, PR fermée : plus rien à livrer
+  if (family !== 'pr' || !w) return { act: 'wait', why: 'no-pr' };
+  // Une livraison déjà refusée ne se retente jamais seule : la suite demande un humain.
+  if (w.refusalKind) return { act: 'drop', why: 'refused' };
+  const pr = Number(w.prNumber) || null;
+  if (!pr) return { act: 'wait', why: 'no-pr' };
+  if (o.pr && o.pr !== pr) return { act: 'drop', why: 'pr-changed' };
+  if (w.dropped || w.waitingOn !== 'actor') return { act: 'wait', why: 'working' };
+  const runs = i.runs.slice().sort((a, b) => b.at - a.at);
+  if (runs.some((r) => r.running || /^running$/i.test(str(r.outcome)))) return { act: 'wait', why: 'working' };
+  // Depuis le dernier run qui a changé le code : la dernière relecture doit conclure ✅, et la dernière recette aussi
+  // s'il y en a eu une. Sans run de code connu, rien ne prouve ce qui a été relu : on attend.
+  const code = runs.findIndex((r) => CODE_PHASES.includes(r.phase));
+  if (code < 0) return { act: 'wait', why: 'review' };
+  const since = runs.slice(0, code);
+  if (!okVerdict(since.find((r) => r.phase === 'relecture'))) return { act: 'wait', why: 'review' };
+  const tested = since.find((r) => r.phase === 'recette');
+  if (tested && !okVerdict(tested)) return { act: 'wait', why: 'testing' };
+  return { act: 'fire' };
+}
+/** La consigne peut-elle être POSÉE sur cette demande ? Tant qu'un correctif peut encore arriver à une PR à valider :
+ *  pas une fois livrée ou en livraison, ni dev mort, ni livraison refusée, ni étape inconnue. */
+export function standingOffered(stage: string | null, wait: ViewWait | null): boolean {
+  const s = (wait && typeof wait.stage === 'string' && wait.stage ? wait.stage : stage) || null, family = specOf(s)?.orders ?? null;
+  if (s && !isStage(s)) return false;
+  return family !== 'delivery' && family !== 'dead' && !(wait && wait.refusalKind);
 }
 
 /** Ordre DÉPOSÉ auprès du lanceur et pas encore pris. Ses commandes `merge`, `review`, `recette skip`, `recette` et
