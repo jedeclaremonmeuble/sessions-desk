@@ -3361,57 +3361,146 @@ function pendingDelivery(runs, wait) {
 // L'attente de la DEMANDE : celle du run affiché, sinon celle du run qui la porte (un run plus ancien choisi dans la
 // frise n'en a pas — le dernier run seul la tient).
 const requestWait = it => it.wait || ((it.runs || []).find(x => x.wait) || {}).wait || null;
-// Frise des runs de la demande, dans l'ordre chronologique (de gauche à droite, comme on la raconte) : un clic
-// affiche ce run (fichiers, conversation). Chaque pastille dit son verdict en clair ; le code brut est en infobulle.
-// En bout de frise, la livraison demandée et pas encore prise (pendingDelivery). Posée sous les échanges de la demande
-// et refaite seule quand elle change : le corps du détail n'est reconstruit qu'au changement de run.
-let stripSig = null;
-function renderRunStrip(it) {
-  const at = $('hdx'), r = it.run; if (!at || !it.runs) return;
-  const pend = pendingDelivery(it.runs, requestWait(it));
-  const sig = JSON.stringify([r.dir, pend, it.costTotal, it.runs.map(x => [x.run.dir, x.run.running, x.run.outcome, x.run.verdict, x.run.minutes, x.run.costUsd])]);
-  if (sig === stripSig) return;
-  stripSig = sig;
-  at.parentNode.querySelectorAll('.rs-part').forEach(n => n.remove());
-  if (it.runs.length < 2 && !pend) return;
-  const parts = [el('h2', 'rs-part', T('Runs de HD-' + r.hd, 'Runs of HD-' + r.hd) + ' (' + it.runs.length + ' run' + (it.runs.length > 1 ? 's' : '') + (it.costTotal != null ? ' · ' + money(it.costTotal) : '') + ')')];
-  const sp = runSpan(it.runs, Date.now());
+// ── CHRONOLOGIE d'une demande : UN fil, du plus récent au plus ancien — ses runs, ce que tu as répondu depuis la page,
+// et les échanges de la demande (notes, réponses, messages Teams). Avant : une frise de runs à l'horizontale d'un côté,
+// les échanges repliés de l'autre, et nulle part ce que l'utilisateur avait répondu.
+// requestTimeline est PURE (testée : server/test/page-timeline.test.ts).
+//   runs      : les runs de la demande ({ dir, at, phase, running, minutes })
+//   given     : ce que l'utilisateur a donné pour elle (givenRows, déjà filtré sur la demande)
+//   exchanges : ses échanges, tels que le serveur les donne ({ id, date, author, text… })
+// → lignes { kind: 'run' | 'given' | 'msg', at, end, gap, … }, la plus récente d'abord. `gap` : le temps écoulé depuis la
+// fin de l'événement précédent quand il dépasse TL_GAP_MS — l'attente se lit entre deux lignes.
+const TL_GAP_MS = 30 * 60000;
+function requestTimeline(runs, given, exchanges, now) {
+  const ev = [], mine = (given || []).filter(g => g && g.src === 'page');
+  for (const r of runs || []) {
+    if (!r || !r.at) continue;
+    // Run `go` qui suit un feu vert donné d'ici : le même geste, déjà dit par la réponse.
+    if (r.phase === 'go' && mine.some(g => ['go', 'answer', 'decide'].includes(g.order) && r.at >= g.at - 60000 && r.at - g.at < 30 * 60000)) continue;
+    ev.push({ kind:'run', at: r.at, end: r.running ? now : r.at + Math.round((r.minutes || 0) * 60000), run: r });
+  }
+  for (const g of mine) ev.push({ kind:'given', at: g.at, end: g.at, given: g });
+  for (const x of exchanges || []) {
+    const t = x && x.date ? Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(x.date) ? x.date : x.date + 'Z') : NaN;
+    if (t) ev.push({ kind:'msg', at: t, end: t, msg: x });
+  }
+  ev.sort((a, b) => a.at - b.at);
+  let prev = null;
+  for (const e of ev) { e.gap = prev && e.at - prev.end >= TL_GAP_MS ? e.at - prev.end : 0; prev = e; }
+  return ev.reverse();
+}
+// ── OÙ ON EN EST, et quoi faire : la phrase en tête du détail. Le « à toi » et « qui a la main » viennent de la vue
+// (serveur) et de la liste ; ici, les mots. guideOf est PURE (testée : server/test/page-timeline.test.ts) :
+// g = { todo, cards, carried, running, phase, dropped, ball, closed, pr } → { look, who, text }.
+function guideOf(g) {
+  const pr = g.pr ? ' #' + g.pr : '';
+  if (g.closed) return { look:'idle', who:T('🏁 Demande close', '🏁 Request closed'), text:T('Plus rien à faire ici.', 'Nothing left to do here.') };
+  if (g.running) return { look:'busy', who:T('🤖 Le lanceur travaille', '🤖 The launcher is working'),
+    text:T('Run « ' + g.phase + ' » en cours : rien à faire pour l’instant, les gestes reviennent quand il a fini.', '"' + g.phase + '" run in progress: nothing to do for now, the orders come back when it is over.') };
+  if (g.todo) {
+    const text = {
+      question: T('Réponds à la carte ci-dessous : le lanceur lit ta réponse à sa prochaine passe et reprend la demande.', 'Answer the card below: the launcher reads your answer on its next pass and takes the request up again.'),
+      go: g.cards ? T('Décide sur la carte ci-dessous. « Lancer » met le correctif en file : développement, relecture, puis la PR revient vers toi pour la livraison.', 'Decide on the card below. "Start" queues the fix: development, review, then the PR comes back to you for delivery.')
+        : T('Donne le feu vert (avec une consigne au besoin) : le correctif part en file — développement, relecture, puis la PR revient vers toi pour la livraison. Sinon, abandonne le sujet.', 'Give the go-ahead (with an instruction if needed): the fix is queued — development, review, then the PR comes back to you for delivery. Otherwise, drop the subject.'),
+      pr: T('Valide la PR' + pr + '. « Livrer » la mène jusqu’à la production sans autre intervention (rebase, contrôles rejoués, merge, déploiement) ; sinon fais-la relire ou reprendre.', 'Approve PR' + pr + '. "Ship" takes it to production with no further action (rebase, checks replayed, merge, deployment); otherwise have it reviewed or reworked.'),
+      refused: T('La livraison de la PR' + pr + ' a été refusée : les gestes proposés sont ceux qui lèvent ce refus.', 'The delivery of PR' + pr + ' was refused: the orders offered are the ones that clear this refusal.'),
+      close: T('Le diagnostic conclut qu’il n’y a rien à corriger : clos la demande, ton mot prévient le demandeur.', 'The diagnosis concludes there is nothing to fix: close the request, your note tells the requester.'),
+      manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. Une fois fait, « Abandonner le sujet » clôt la demande et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. Once done, "Drop the subject" closes the request and your note tells the requester.'),
+      other: T('Décide de la suite : relancer un correctif, reprendre le sujet dans une session, ou abandonner.', 'Decide what comes next: start a fix again, take the subject over in a session, or drop it.'),
+    }[g.todo.kind] || '';
+    return { look: g.todo.kind === 'refused' ? 'waiting' : 'ask', who: T('👉 À toi — ', '👉 Your turn — ') + String(g.todo.text || '').replace(/^\S+\s+/, ''), text };
+  }
+  if (g.carried) return { look:'idle', who:T('↪ Reprise dans une session', '↪ Taken over in a session'), text:T('La suite se joue dans la session ouverte : c’est elle qui se signale quand elle t’attend.', 'What follows happens in the open session: it flags itself when it waits for you.') };
+  if (g.dropped) return { look:'busy', who:T('⏳ Ordre déposé', '⏳ Order filed'), text:T('Le lanceur le prend à sa prochaine passe (une à deux minutes) : rien à refaire.', 'The launcher takes it on its next pass (one to two minutes): nothing to redo.') };
+  if (g.ball === 'launcher') return { look:'busy', who:T('🤖 Chez le lanceur', '🤖 With the launcher'), text:T('Il a la main : rien à faire, il revient vers toi dès qu’une décision est nécessaire.', 'It has the ball: nothing to do, it comes back to you as soon as a decision is needed.') };
+  if (g.ball === 'done') return { look:'done', who:T('🏁 Terminée', '🏁 Done'), text:T('Plus rien à faire ici.', 'Nothing left to do here.') };
+  if (g.ball === 'other') return { look:'idle', who:T('⏳ En attente de quelqu’un d’autre', '⏳ Waiting for someone else'), text:T('Rien n’est attendu de toi pour l’instant.', 'Nothing is expected from you for now.') };
+  return { look:'idle', who:T('Rien n’est attendu de toi', 'Nothing is expected from you'), text:T('Les gestes ci-dessous restent possibles.', 'The orders below remain available.') };
+}
+const TL_KINDS = ['all', 'run', 'given', 'msg'], TL_SHOWN = 14;
+let tlSig = null, tlAll = false, tlFilter = (() => { try { const v = localStorage.getItem('sd-tl-filter'); return TL_KINDS.includes(v) ? v : 'all'; } catch { return 'all'; } })();
+const tlOpen = new Set();   // échanges dépliés (leur identifiant) : gardés d'un redessin à l'autre
+const tlDay = t => new Date(t).toLocaleDateString(LOCALE, { weekday:'short', day:'2-digit', month:'2-digit' });
+// Redessinée seule quand elle change (runs, réponses, échanges, run affiché, filtre) : le corps du détail n'est
+// reconstruit qu'au changement de run, et un échange déplié ne se referme pas sous les yeux.
+function renderTimeline(it) {
+  const box = $('tl'), r = it.run; if (!box) return;
+  const hd = String(r.hd), c = hdInfo[hd], h = c && c.value, ex = h && Array.isArray(h.exchanges) ? h.exchanges : [], runs = it.runs || [it];
+  const given = givenRows(runData && runData.given, null, Date.now()).filter(g => g.hd === hd);
+  const pend = pendingDelivery(it.runs, requestWait(it)), live = runs.some(x => x.run.running);
+  const sig = JSON.stringify([r.dir, tlFilter, tlAll, [...tlOpen], pend, it.costTotal, runs.map(x => [x.run.dir, x.run.running, x.run.outcome, x.run.verdict, x.run.minutes, x.run.costUsd]),
+    given.map(g => g.at), ex.length, ex.length ? ex[ex.length - 1].id : 0, live ? Math.floor(Date.now() / 60000) : 0]);
+  if (sig === tlSig) return;
+  tlSig = sig; box.replaceChildren();
+  const now = Date.now(), byDir = new Map(runs.map(x => [x.run.dir, x]));
+  const all = requestTimeline(runs.map(x => x.run), given, ex, now), count = k => all.filter(e => e.kind === k).length;
+  const rows = tlFilter === 'all' ? all : requestTimeline(tlFilter === 'run' ? runs.map(x => x.run) : [], tlFilter === 'given' ? given : [], tlFilter === 'msg' ? ex : [], now);
+  box.append(el('h2', null, T('Chronologie de HD-' + hd, 'Timeline of HD-' + hd) + ' (' + plural(runs.length, 'run', 'runs') + (it.costTotal != null ? ' · ' + money(it.costTotal) : '') + ')'));
+  const sp = runSpan(runs, now);
   if (sp) {
-    const line = el('div', 'rspan rs-part', dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' au total', ' in all')) + T(', dont ', ': ')
-      + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting')
-      + T(' — cliquer sur un run pour l’afficher ci-dessous', ' — click a run to show it below'));
+    const line = el('div', 'rspan', dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' au total', ' in all')) + T(', dont ', ': ')
+      + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting') + T(' — le plus récent en haut ; cliquer sur un run pour l’afficher plus bas', ' — newest first; click a run to show it further down'));
     line.title = T('Travail : la somme des durées des runs. Attente : le temps entre deux runs (feu vert, file du lanceur, déploiement).',
       'Work: the runs’ durations added up. Waiting: the time between two runs (go-ahead, launcher queue, deployment).');
-    parts.push(line);
+    box.append(line);
   }
-  const fr = el('div', 'lf runs-hd rs-part');
-  const headDir = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir;     // le run que reprend la ligne
-  [...it.runs].sort((a, b) => a.run.at - b.run.at).forEach((x, i) => {
-    const xr = x.run, rv = runVerdict(xr);
-    if (i) fr.append(el('span', 'rarr', '→'));
-    const b = el('button', 'quick ' + (rv.look || x.look) + (xr.dir === r.dir ? ' on' : ''),
-      // named : le verdict nomme déjà l'étape (« ▶ feu vert donné ») ; « — » : rien à dire, la pastille n'en parle pas.
-      [hhmm(xr.at), rv.named ? null : RUN_FR[xr.phase] || xr.phase, rv.text === '—' ? null : rv.icon + ' ' + rv.text,
-       xr.minutes != null ? Math.round(xr.minutes) + ' min' : null, xr.costUsd != null ? money(xr.costUsd) : null].filter(Boolean).join(' · '));
-    b.title = (xr.dir === r.dir ? T('Run affiché ci-dessous', 'Run shown below') : T('Cliquer pour afficher ce run', 'Click to show this run'))
-      + (xr.running ? '' : T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'));
-    b.onclick = () => { if (xr.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, xr.dir); runFile = null; renderDetail(true); };
-    fr.append(b);
-  });
+  const FILTER_FR = { all:T('Tout', 'All'), run:T('Runs', 'Runs'), given:T('Tes réponses', 'Your answers'), msg:T('Échanges', 'Exchanges') };
+  const bar = el('div', 'lf tl-filter');
+  for (const k of TL_KINDS) {
+    const n = k === 'all' ? all.length : count(k); if (k !== 'all' && !n) continue;
+    const b = el('button', 'quick' + (tlFilter === k ? ' on' : ''), FILTER_FR[k] + ' · ' + n);
+    b.onclick = () => { tlFilter = k; tlAll = false; try { localStorage.setItem('sd-tl-filter', k); } catch {} renderTimeline(it); };
+    bar.append(b);
+  }
+  if (bar.children.length > 2) box.append(bar);
+  const list = el('div', 'tl');
   if (pend) {
-    fr.append(el('span', 'rarr', '→'));
-    const p = el('span', 'quick pend', [pend.at ? hhmm(pend.at) : null, T('livraison', 'delivery'), T('⏳ demandée', '⏳ requested')].filter(Boolean).join(' · '));
-    p.title = T('Livraison demandée : le lanceur la prend à sa prochaine passe, son run apparaîtra ici.', 'Delivery requested: the launcher takes it on its next pass, its run will show here.');
-    fr.append(p);
+    const p = el('div', 'tl-row pend'); p.append(el('span', 'tl-when', pend.at ? hhmm(pend.at) : ''), el('span', 'tl-dot'),
+      el('span', 'tl-what', T('🚀 Livraison demandée — ⏳ le lanceur la prend à sa prochaine passe, son run apparaîtra ici.', '🚀 Delivery requested — ⏳ the launcher takes it on its next pass, its run will show here.')));
+    list.append(p);
   }
-  parts.push(fr);
-  at.after(...parts);
+  const headDir = (runs.find(i => i.run.running) || runs[0]).run.dir;     // le run que reprend la ligne
+  let day = null;
+  for (const e of tlAll ? rows : rows.slice(0, TL_SHOWN)) {
+    const d = tlDay(e.at); if (d !== day) { day = d; list.append(el('div', 'tl-day', d)); }
+    const row = el('div', 'tl-row ' + e.kind), what = el('span', 'tl-what');
+    if (e.kind === 'run') {
+      const xr = e.run, x = byDir.get(xr.dir), rv = runVerdict(xr), shown = xr.dir === r.dir;
+      row.className += ' ' + (rv.look || (x && x.look) || 'idle') + (shown ? ' on' : '');
+      what.append(el('b', null, rv.named ? rv.icon + ' ' + rv.text : RUN_FR[xr.phase] || xr.phase),
+        ' ' + [rv.named || rv.text === '—' ? null : rv.icon + ' ' + rv.text, xr.minutes != null ? Math.round(xr.minutes) + ' min' : null, xr.costUsd != null ? money(xr.costUsd) : null].filter(Boolean).join(' · '));
+      if (shown) what.append(el('span', 'tag cl', T('affiché plus bas', 'shown below')));
+      row.title = (shown ? T('Run affiché plus bas', 'Run shown below') : T('Cliquer pour afficher ce run (fichiers, conversation)', 'Click to show this run (files, conversation)'))
+        + (xr.running ? '' : T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'));
+      row.onclick = () => { if (xr.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, xr.dir); runFile = null; renderDetail(true); };
+    } else if (e.kind === 'given') {
+      const l = givenLine(e.given);
+      what.append(el('b', null, T('Toi · ', 'You · ') + l.head)); if (l.more) what.append(' — ' + l.more);
+      if (e.given.said) what.append(el('div', 'tl-sub', T('Le lanceur : ', 'The launcher: ') + e.given.said));
+    } else {
+      const m = hdExchangeRows([e.msg])[0], id = String(e.msg.id), open = tlOpen.has(id), text = m.text || '';
+      if (m.mine) row.className += ' mine';
+      what.append(el('b', null, m.head.split(' · ').slice(1).join(' · ')));
+      if (text) what.append(el('div', 'tl-text' + (open ? ' open' : ''), open ? text : text.replace(/\s*\n\s*/g, ' · ').slice(0, 400)));
+      if (text.length > 220 || text.includes('\n')) { row.className += ' more'; row.title = open ? T('Cliquer pour replier', 'Click to fold') : T('Cliquer pour lire en entier', 'Click to read in full'); row.onclick = () => { if (String(getSelection())) return; open ? tlOpen.delete(id) : tlOpen.add(id); renderTimeline(it); }; }
+    }
+    row.prepend(el('span', 'tl-when', hhmm(e.at)), el('span', 'tl-dot'));
+    row.append(what); list.append(row);
+    if (e.gap) list.append(el('div', 'tl-gap', '⏳ ' + dur(Math.round(e.gap / 60000))));
+  }
+  box.append(list);
+  if (!tlAll && rows.length > TL_SHOWN) {
+    const b = el('button', 'quick', T('Voir toute la chronologie (' + (rows.length - TL_SHOWN) + ' de plus)', 'Show the whole timeline (' + (rows.length - TL_SHOWN) + ' more)'));
+    b.onclick = () => { tlAll = true; renderTimeline(it); }; box.append(b);
+  }
 }
-// Détail d'un run : en-tête (statut, modèle, coût, tours, PR), fichiers du run, conversation (suivie en direct pendant le run).
+// Détail d'une DEMANDE du lanceur, du plus utile au plus détaillé : où on en est et quoi faire (en-tête), les gestes,
+// la chronologie, la demande elle-même, ce qui a été développé, puis le run affiché (fichiers, conversation — suivie
+// en direct pendant le run).
 function renderRunDetail(it, force) {
   const main = $('main'), r = it.run;
   // Clé de détail = demande + run : le corps se reconstruit quand la demande passe au run suivant ou qu'on en choisit
-  // un autre dans la frise.
+  // un autre dans la chronologie.
   const dk = it.key + '|' + r.dir;
   // Résultat constaté (report.json / verdict.json) ; sa PR complète celle de la demande quand le lanceur ne la
   // donnait plus (étape scriptée hors attente : pas de `waiting`, donc pas de PR — l'en-tête n'avait aucun lien).
@@ -3422,15 +3511,19 @@ function renderRunDetail(it, force) {
     // Changement de run : sa note s'ouvre d'office (sauf fichier déjà choisi dans ce run).
     if (detailKey !== dk && !(runFile && runFile.startsWith(r.dir + '/'))) { const n = !r.running && runNote(r.phase, r.files); if (n) openRunFile(it, n, true); else { runFile = null; runFileText = null; } }
     detailKey = dk; main.replaceChildren();
-    const head = el('div'); head.id = 'head'; const acts = el('div'); acts.id = 'dacts'; const body = el('div'); body.id = 'body'; main.append(head, acts, body);
+    const head = el('div'); head.id = 'head'; const acts = el('div'); acts.id = 'dacts'; const body = el('div'); body.id = 'body'; main.append(head, body);
     if (res) body.append(resultCard(res));
     // Bloc « Piloter » dans le CORPS (reconstruit au changement de run seulement) : la consigne en cours de frappe ne
     // doit pas être effacée par le rafraîchissement de l'en-tête, toutes les 2 s.
     const ob = el('div', 'orders'); ob.id = 'orders'; body.append(ob); renderOrders(it);
     const hx = el('div'); hx.id = 'hdx'; body.append(hx); hdxSig = null;
-    stripSig = null; renderRunStrip(it);
-    // Sous la frise (posée juste après #hdx) : ce qui a été développé, quel que soit le run affiché.
+    const tl = el('div'); tl.id = 'tl'; body.append(tl); tlSig = null; tlAll = false; renderTimeline(it);
+    const hr = el('div'); hr.id = 'hdr'; body.append(hr); hdrSig = null;
+    // Ce qui a été développé, quel que soit le run affiché.
     const dx = el('div'); dx.id = 'devx'; body.append(dx); devxSig = null;
+    // Le RUN affiché : ce qu'il a coûté, ses fichiers, sa conversation, et ce qu'on peut en faire (la reprendre dans un onglet).
+    body.append(el('h2', null, T('Run affiché — ', 'Run shown — ') + (RUN_FR[r.phase] || r.phase) + T(' du ', ' of ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })));
+    const rh = el('div'); rh.id = 'runhead'; body.append(rh, acts);
     if (r.files && r.files.length) {
       body.append(el('h2', null, T('Fichiers du run', 'Run files')));
       const fl = el('div', 'lf');
@@ -3455,22 +3548,20 @@ function renderRunDetail(it, force) {
       const first = orderUi.sig === undefined; orderUi.sig = sig;
       if (!first) { if (stg === 'delivering') orderUi.open = null; renderOrders(it); }
     } }
-  renderRunStrip(it);
+  renderTimeline(it);
+  // EN-TÊTE (redessiné toutes les 2 s) : la demande, où elle en est, et ce qui est attendu — rien du run affiché.
   const head = $('head'); head.replaceChildren(); head.className = it.look;
-  head.append(el('div', 'dtitle', it.title));
-  const chip = el('span', 'chip'); chip.append(el('span', 'dot'), (r.running ? T('travaille · depuis ' + ago(Date.now() - r.at), 'working · for ' + ago(Date.now() - r.at)) : (it.outcome || T('terminé', 'done')) + T(' · il y a ' + ago(Date.now() - it.since), ' · ' + ago(Date.now() - it.since) + ' ago')));
-  if (it.wait && STAGE_FR[it.wait.stage]) chip.append(el('span', 'tag cl', STAGE_FR[it.wait.stage]));
+  // Run plus ancien choisi dans la chronologie : le « à toi », les cartes et le run en cours restent ceux de la DEMANDE.
+  const vw = viewOf(it), wait = requestWait(it), withPr = it.pr ? it : (it.runs || []).find(x => x.pr) || it, req = (it.picked && byKey(it.key)) || it;
+  head.append(el('div', 'dtitle', 'HD-' + r.hd + (r.title ? ' — ' + r.title : '')));
+  const chip = el('span', 'chip'); chip.append(el('span', 'dot'), STAGE_FR[vw.stage] || vw.stage || T('sans étape', 'no stage'));
   head.append(chip);
-  if ((it.todo || it.carried) && !it.picked) { const p = it.todo || it.carried; head.append(el('span', 'todo ' + p.kind, p.text)); }
-  if (it.model) head.append(modelBadge(it.model));
-  if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
-  { const withPr = it.pr ? it : (it.runs || []).find(x => x.pr), ds = abandonedOf(r.hd) ? null : deliveryState(viewOf(it).band, viewOf(it).stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, requestWait(it)), viewOf(it).fixKinds); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
-  const meta = el('div', 'meta', [T('🤖 lanceur · ', '🤖 launcher · ') + (RUN_FR[r.phase] || r.phase), T('lancé le ', 'started ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
-    r.minutes != null ? Math.round(r.minutes) + ' min' : null, r.turns ? r.turns + T(' tours', ' turns') : null, r.costUsd != null ? (Math.round(r.costUsd * 100) / 100).toLocaleString(LOCALE) + ' $' : null,
-    it.pid ? 'pid ' + it.pid : null, it.sessionId].filter(Boolean).join(' · '));
-  const a = prLink(it); if (a) meta.append(' · ', a);
-  head.append(meta);
-  if (r.detail) head.append(el('div', 'meta', r.detail));
+  { const a = prLink(withPr); if (a) head.append(' ', a); }
+  { const g = guideOf({ todo: req.todo || null, cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null });
+    const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
+    if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
+    head.append(box); }
+  { const ds = abandonedOf(r.hd) ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   { const lv = r.running ? runLiveLine(r.live, Date.now()) : null;
     if (lv) {
       const box = el('div', 'runlive' + (lv.stale ? ' stale' : ''));
@@ -3480,13 +3571,34 @@ function renderRunDetail(it, force) {
       box.append(el('div', 'rl-sub', [lv.tools, lv.moved].filter(Boolean).join(' · ')));
       head.append(box);
     } }
-  if (it.wait && it.wait.detail) head.append(el('div', 'meta', T('Demande : ', 'Request: ') + it.wait.detail));
-  head.append(hdBlock(r.hd));
   fillExchanges(String(r.hd));
+  fillRequest(String(r.hd));
   fillDevRecap(it);
+  // LE RUN AFFICHÉ (plus bas, sous la chronologie) : son état, ce qu'il a coûté, sa conversation à reprendre.
+  const rh = $('runhead');
+  if (rh) {
+    rh.replaceChildren();
+    const rc = el('span', 'chip ' + it.look); rc.append(el('span', 'dot'), (r.running ? T('travaille · depuis ' + ago(Date.now() - r.at), 'working · for ' + ago(Date.now() - r.at)) : (it.outcome || T('terminé', 'done')) + T(' · il y a ' + ago(Date.now() - it.since), ' · ' + ago(Date.now() - it.since) + ' ago')));
+    rh.append(rc);
+    if (it.model) rh.append(modelBadge(it.model));
+    if (it.tokens) rh.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
+    rh.append(el('div', 'meta', [T('🤖 lanceur · ', '🤖 launcher · ') + (RUN_FR[r.phase] || r.phase), T('lancé le ', 'started ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
+      r.minutes != null ? Math.round(r.minutes) + ' min' : null, r.turns ? r.turns + T(' tours', ' turns') : null, r.costUsd != null ? (Math.round(r.costUsd * 100) / 100).toLocaleString(LOCALE) + ' $' : null,
+      it.pid ? 'pid ' + it.pid : null, it.sessionId].filter(Boolean).join(' · ')));
+    if (r.detail) rh.append(el('div', 'meta', r.detail));
+    rh.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId), vw.run === 'unsettled', !!r.cwdGone, !!it.resumed)));
+    if (runRefusal && runRefusal.sid === (r.sessionId || it.sessionId) && !r.running && Date.now() - runRefusal.at < 60000) rh.append(el('pre', 'orderres ko', T('⛔ Conversation non rouverte : ', '⛔ Conversation not reopened: ') + runRefusal.text));
+  }
   actionBar($('dacts'), it, actionsFor(it, actionCtx(it)));
-  head.append(el('div', 'banner', runBanner(!!r.running, !!(it.sessionId || r.sessionId), viewOf(it).run === 'unsettled', !!r.cwdGone, !!it.resumed)));
-  if (runRefusal && runRefusal.sid === (r.sessionId || it.sessionId) && !r.running && Date.now() - runRefusal.at < 60000) head.append(el('pre', 'orderres ko', T('⛔ Conversation non rouverte : ', '⛔ Conversation not reopened: ') + runRefusal.text));
+}
+// La demande elle-même (qui, quand, type, description entière), sous la chronologie : redessinée seulement quand sa
+// lecture change — dans l'en-tête, refait toutes les 2 s, sa description perdait le défilement et la sélection.
+let hdrSig = null;
+function fillRequest(hd) {
+  const box = $('hdr'); if (!box) return;
+  const h = hdWant(hd), sig = hd + '|' + JSON.stringify(h ? [h.error, h.status, h.assignee, h.priority, (h.description || '').length, h.title] : null);
+  if (sig === hdrSig) return;
+  hdrSig = sig; box.replaceChildren(el('h2', null, T('La demande', 'The request')), hdBox(hd, h));
 }
 // La DEMANDE derrière un run (en-tête du détail) : demandeur, date, type, statut, assigné, client, liens Teams et
 // de tickets, description entière — lue par GET /api/launcher/hd (commande de lecture des tickets du lanceur), gardée
@@ -3531,10 +3643,9 @@ function hdBox(hd, h) {
   if (h.description) { const d = el('div', 'hdd', h.description); d.title = T('Description de la demande', 'Request description'); box.append(d); }
   return box;
 }
-// Les ÉCHANGES de la demande (notes internes, réponses, messages Teams), le plus RÉCENT en haut (le serveur les donne
-// du plus ancien au plus récent) : ce qui vient d'arriver se lit sans dérouler tout le fil, et sans ouvrir le ticket. Dans le CORPS (#hdx), redessiné seulement quand le fil change — l'en-tête, redessiné toutes
-// les 2 s, perdrait la lecture et la sélection. Replié ou déplié : on garde le dernier choix. hdExchangeRows est PURE
-// (testée : server/test/page-pure.test.ts).
+// Les ÉCHANGES de la demande (notes internes, réponses, messages Teams) : ils se lisent dans la chronologie
+// (renderTimeline), mêlés aux runs et aux réponses de l'utilisateur. hdExchangeRows met un échange en forme (du plus
+// récent au plus ancien ; le serveur les donne dans l'autre sens) — PURE (testée : server/test/page-pure.test.ts).
 const HD_TYPE_FR = { InternalNote:T('note interne', 'internal note'), PublicResponse:T('réponse', 'reply') };
 function hdExchangeRows(list) {
   return (Array.isArray(list) ? list : []).map(x => {
@@ -3559,14 +3670,11 @@ function hdValidations(all, hd) {
     }
   return out.sort((a, b) => a.at - b.at);
 }
-let hdxOpen = (() => { try { return localStorage.getItem('sd-hdx-open') === '1'; } catch { return false; } })();
 let hdxSig = null;
 function fillExchanges(hd) {
   const box = $('hdx'); if (!box) return;
-  const c = hdInfo[hd], h = c && c.value, list = h && Array.isArray(h.exchanges) ? h.exchanges : null;
   const vals = hdValidations(data && data.teams && data.teams.validations, hd);
-  const sig = hd + '|' + (list ? list.length + ':' + (list.length ? list[list.length - 1].id + ':' + list[list.length - 1].text.length : '') : h && h.error ? 'err' : 'wait')
-    + '|' + vals.map(i => i.sessionId + i.q + i.state + i.at + (i.withdrawn ? 'w' : '') + (i.exported || '')).join(',');
+  const sig = hd + '|' + vals.map(i => i.sessionId + i.q + i.state + i.at + (i.withdrawn ? 'w' : '') + (i.exported || '')).join(',');
   if (sig === hdxSig) return;
   hdxSig = sig; box.replaceChildren();
   if (vals.length) {
@@ -3583,17 +3691,6 @@ function fillExchanges(hd) {
     }
     box.append(vb);
   }
-  if (!list || !list.length) return;
-  const d = el('details', 'hdx'); d.open = hdxOpen;
-  d.ontoggle = () => { hdxOpen = d.open; try { localStorage.setItem('sd-hdx-open', hdxOpen ? '1' : '0'); } catch {} };
-  d.append(el('summary', null, T('💬 Échanges de HD-' + hd + ' (' + list.length + ')', '💬 HD-' + hd + ' exchanges (' + list.length + ')')));
-  for (const r of hdExchangeRows(list)) {
-    const m = el('div', 'hdxm' + (r.mine ? ' mine' : ''));
-    m.append(el('div', 'hdxh', r.head));
-    if (r.text) m.append(el('div', 'hdxt', r.text));
-    d.append(m);
-  }
-  box.append(d);
 }
 // ── Ce qui a été DÉVELOPPÉ pour la demande, lisible quel que soit le run affiché (relecture, recette, livraison…) : la
 // description de la PR telle que le run de développement l'a écrite (pr.md), et le compte rendu de sa session
@@ -4139,6 +4236,8 @@ function renderOrders(it) {
   if (noToken) box.append(el('div', 'meta', T('Ce run a posé des questions : pour y répondre ici, range le jeton des cartes sur ce poste. En attendant, elles se traitent dans le ticket.', 'This run asked questions: to answer them here, store the cards token on this machine. Meanwhile, they are handled in the ticket.')));
   if (dec) renderDecision(box, it, dec);
   const row = el('div', 'actions');
+  // Le geste que la demande attend (son « à toi ») ressort : après un refus, c'est le premier proposé.
+  const want = (it.picked && byKey(it.key) || it).todo, lead = !want ? null : { pr:'merge', go:'go', close:'close' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
   for (const o of list) {
     if (o === 'verdict') {
       row.append(el('span', 'meta', T('Verdict du diagnostic :', 'Diagnosis verdict:')));
@@ -4148,7 +4247,7 @@ function renderOrders(it) {
     // Le diagnostic ne conclut pas à un correctif de code : le feu vert reste possible (il peut se tromper), dit comme tel.
     const label = o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual') ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway')
       : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : ORDER_FR[o];
-    const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : null, label); b.disabled = orderUi.busy;
+    const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
     b.onclick = () => o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
       : o === 'session' && stage === 'dev-abandoned' ? openNew(null, { title: 'Suite du dev abandonné de HD-' + hd,

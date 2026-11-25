@@ -1,0 +1,76 @@
+// Détail d'une demande du lanceur : la chronologie (runs, réponses de l'utilisateur, échanges) et la phrase d'en-tête
+// « où on en est, quoi faire ». Fonctions PURES d'app.js, extraites du fichier servi — la page n'est pas un module.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, test } from 'vitest';
+
+const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+function grab(name: string): string {
+  const m = js.match(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n'));
+  if (!m) throw new Error(name + ' introuvable dans la page');
+  return m[0];
+}
+type Ev = { kind: string; at: number; end: number; gap: number; run?: { phase: string }; given?: { order: string }; msg?: { id: number } };
+type Guide = { look: string; who: string; text: string };
+type Fns = { requestTimeline: (runs: unknown[] | null, given: unknown[] | null, exchanges: unknown[] | null, now: number) => Ev[]; guideOf: (g: Record<string, unknown>) => Guide };
+const T = (fr: string): string => fr;
+const fns = new Function('T', 'const TL_GAP_MS = 30 * 60000;\n' + ['requestTimeline', 'guideOf'].map(grab).join('\n') + '\nreturn { requestTimeline, guideOf };')(T) as Fns;
+
+const NOW = Date.UTC(2026, 10, 25, 9, 0, 0), MIN = 60000, HOUR = 60 * MIN;
+
+describe('requestTimeline : un seul fil, le plus récent d’abord', () => {
+  test('runs, réponses données d’ici et échanges se mêlent par date', () => {
+    const ev = fns.requestTimeline(
+      [{ dir: 'a', at: NOW - 5 * HOUR, phase: 'diagnostic', minutes: 6 }, { dir: 'b', at: NOW - 2 * HOUR, phase: 'dev', minutes: 14 }],
+      [{ at: NOW - 3 * HOUR, hd: '1', order: 'go', src: 'page' }, { at: NOW - 4 * HOUR, hd: '1', order: 'merge', src: 'run' }],
+      [{ id: 7, date: '2026-11-25T07:30:00', text: 'merci' }, { id: 8, date: '2026-11-25T04:10:00Z', text: 'note' }, { id: 9, text: 'sans date' }], NOW);
+    expect(ev.map((e) => e.kind + ':' + (e.run?.phase ?? e.given?.order ?? e.msg?.id))).toEqual(['msg:7', 'run:dev', 'given:go', 'msg:8', 'run:diagnostic']);
+    // Fin d'un run = début + durée ; une réponse ou un échange n'en a pas.
+    expect(ev[1]).toMatchObject({ at: NOW - 2 * HOUR, end: NOW - 2 * HOUR + 14 * MIN });
+    expect(ev[2]).toMatchObject({ at: NOW - 3 * HOUR, end: NOW - 3 * HOUR });
+  });
+  test('gap : le temps écoulé depuis la FIN de l’événement précédent, au-delà de 30 min seulement', () => {
+    const ev = fns.requestTimeline(
+      [{ dir: 'a', at: NOW - 5 * HOUR, phase: 'diagnostic', minutes: 10 }, { dir: 'b', at: NOW - 5 * HOUR + 25 * MIN, phase: 'suite', minutes: 5 }, { dir: 'c', at: NOW - HOUR, phase: 'dev', running: true }], [], [], NOW);
+    expect(ev.map((e) => [e.run!.phase, e.gap])).toEqual([['dev', 4 * HOUR - 30 * MIN], ['suite', 0], ['diagnostic', 0]]);
+    // Run en cours : il dure jusqu'à maintenant.
+    expect(ev[0]!.end).toBe(NOW);
+  });
+  test('le run go qui suit un feu vert donné d’ici (ordre, carte, décision) n’est pas répété ; un go venu d’ailleurs reste', () => {
+    const runs = [{ dir: 'g', at: NOW - 2 * HOUR + 2 * MIN, phase: 'go' }, { dir: 'd', at: NOW - HOUR, phase: 'dev' }];
+    for (const order of ['go', 'answer', 'decide'])
+      expect(fns.requestTimeline(runs, [{ at: NOW - 2 * HOUR, order, src: 'page' }], [], NOW).map((e) => e.kind), order).toEqual(['run', 'given']);
+    expect(fns.requestTimeline(runs, [{ at: NOW - 2 * HOUR, order: 'review', src: 'page' }], [], NOW).map((e) => e.kind)).toEqual(['run', 'run', 'given']);
+    expect(fns.requestTimeline(runs, [], [], NOW).map((e) => e.run!.phase)).toEqual(['dev', 'go']);
+    expect(fns.requestTimeline(null, null, null, NOW)).toEqual([]);
+  });
+});
+
+describe('guideOf : où on en est, quoi faire', () => {
+  const todo = (kind: string, text: string) => ({ kind, text });
+  test('à toi : le geste attendu, dit sans son émoji de pastille', () => {
+    const g = fns.guideOf({ todo: todo('pr', '🚀 PR à valider'), pr: 42, ball: 'user' });
+    expect(g).toMatchObject({ look: 'ask', who: '👉 À toi — PR à valider' });
+    expect(g.text).toContain('PR #42');
+    expect(fns.guideOf({ todo: todo('refused', '⚠ Livraison refusée'), pr: 42 }).look).toBe('waiting');
+    for (const k of ['question', 'go', 'close', 'manual', 'other']) expect(fns.guideOf({ todo: todo(k, '▶ x') }).text.length, k).toBeGreaterThan(20);
+    // Feu vert porté par une carte : la décision se prend sur la carte.
+    expect(fns.guideOf({ todo: todo('go', '▶ Feu vert à donner'), cards: 1 }).text).toContain('carte');
+    expect(fns.guideOf({ todo: todo('go', '▶ Feu vert attendu'), cards: 0 }).text).toContain('feu vert');
+    // « À toi » d'une sorte que cette version ne connaît pas : dit quand même, sans phrase.
+    expect(fns.guideOf({ todo: todo('neuf', '✳ Autre chose') })).toEqual({ look: 'ask', who: '👉 À toi — Autre chose', text: '' });
+  });
+  test('un run en cours ou une demande close passent avant tout', () => {
+    expect(fns.guideOf({ running: true, phase: 'dev', todo: todo('pr', '🚀 PR à valider') })).toMatchObject({ look: 'busy', who: '🤖 Le lanceur travaille' });
+    expect(fns.guideOf({ closed: true, running: true, todo: todo('go', '▶') }).who).toBe('🏁 Demande close');
+  });
+  test('sans « à toi » : session qui a repris, ordre déposé, puis qui a la main', () => {
+    expect(fns.guideOf({ carried: true, ball: 'user' }).who).toBe('↪ Reprise dans une session');
+    expect(fns.guideOf({ dropped: true, ball: 'launcher' }).who).toBe('⏳ Ordre déposé');
+    expect(fns.guideOf({ ball: 'launcher' })).toMatchObject({ look: 'busy', who: '🤖 Chez le lanceur' });
+    expect(fns.guideOf({ ball: 'done' })).toMatchObject({ look: 'done', who: '🏁 Terminée' });
+    expect(fns.guideOf({ ball: 'other' }).look).toBe('idle');
+    expect(fns.guideOf({ ball: 'none' }).who).toBe('Rien n’est attendu de toi');
+    expect(fns.guideOf({}).who).toBe('Rien n’est attendu de toi');
+  });
+});
