@@ -67,6 +67,10 @@ function applyStaticText() {
   set('newbtn', 'title', 'Lancer une nouvelle session  ( + )', 'Start a new session  ( + )');
   set('cfgbtn', 'title', 'Configuration du poste (config.json)', 'Configuration of this machine (config.json)');
   set('dispbtn', 'title', 'Affichage : taille du texte, thème, densité (ce navigateur)', 'Display: text size, theme, density (this browser)');
+  set('morebtn', 'title', 'Autres écrans et réglages', 'Other screens and settings');
+  set('lb-boardbtn', '', 'Tableau par projet', 'Board by project'); set('lb-wtbtn', '', 'Worktrees du poste', 'Worktrees on this machine');
+  set('lb-deploybtn', '', 'Déploiements', 'Deployments'); set('lb-bcbtn', '', 'Message à plusieurs sessions', 'Message to several sessions');
+  set('lb-dispbtn', '', 'Affichage', 'Display'); set('lb-cfgbtn', '', 'Configuration du poste', 'Configuration of this machine');
   set('cfgcheck', '', 'Vérifier', 'Check'); set('cfgsave', '', 'Enregistrer', 'Save'); set('cfgclose', '', 'Fermer', 'Close');
   set('cfgtitle', '', 'Configuration du poste', 'Configuration of this machine');
   set('mfind', 'title', 'Afficher les passages trouvés dans les conversations', 'Show the matches found in conversations');
@@ -75,9 +79,9 @@ function applyStaticText() {
   set('mback', null, '← Sessions', '← Sessions');
 }
 applyStaticText();
-// Bascule de langue toujours visible, en tête de la colonne des sessions : 🌐 + la langue VERS laquelle on bascule.
+// Bascule de langue, dans le menu « ⋯ » : 🌐 + la langue VERS laquelle on bascule, écrite dans cette langue.
 { const b = document.getElementById('langtop');
-  if (b) { b.textContent = LANG === 'fr' ? '🌐 EN' : '🌐 FR'; b.title = LANG === 'fr' ? 'Afficher la page en anglais (English)' : 'Show the page in French (Français)'; b.onclick = () => setLanguage(LANG === 'fr' ? 'en' : 'fr'); } }
+  if (b) { b.querySelector('.lb').textContent = LANG === 'fr' ? 'English' : 'Français'; b.title = LANG === 'fr' ? 'Afficher la page en anglais (English)' : 'Show the page in French (Français)'; b.onclick = () => setLanguage(LANG === 'fr' ? 'en' : 'fr'); } }
 
 // AFFICHAGE (bouton Aa) : réglages propres à CE navigateur, gardés dans localStorage comme le tri ou la langue.
 // Taille globale = zoom de la page ; texte secondaire = --subk (toute taille de 12,5px ou moins dans app.css) ;
@@ -145,6 +149,17 @@ function renderDisplayPanel() {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
     // Un autre onglet a changé les réglages : les reprendre ici aussi.
     addEventListener('storage', e => { if (e.key === DISPLAY_KEY) { display = displayPrefs(e.newValue); applyDisplay(); if (!box.hidden) renderDisplayPanel(); } });
+  } }
+
+// Menu « ⋯ » de la barre d'outils : ouvert au clic, fermé par un clic ailleurs, par Échap, et dès qu'une de ses lignes
+// est choisie (en capture : certaines lignes arrêtent la propagation de leur clic).
+{ const btn = document.getElementById('morebtn'), box = document.getElementById('more'), disp = document.getElementById('disp');
+  const show = on => { box.hidden = !on; btn.setAttribute('aria-expanded', String(on)); };
+  if (btn && box) {
+    btn.onclick = e => { e.stopPropagation(); if (disp && !disp.hidden) { disp.hidden = true; document.getElementById('dispbtn')?.setAttribute('aria-expanded', 'false'); } show(box.hidden); };
+    box.addEventListener('click', e => { if (e.target.closest('button')) show(false); }, true);
+    document.addEventListener('click', e => { if (!box.hidden && !e.composedPath().some(n => n === box || n === btn)) show(false); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
   } }
 
 const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), closed:T('fermée', 'closed') };
@@ -466,8 +481,7 @@ function signalsView(autos, dep, flows, now) {
   }
   return cells.length ? { cells } : null;
 }
-function renderSignals() {
-  const box = $('signals'); if (!box) return;
+function signalsNow() {
   const D = !deploysOff() && deployData && deployData.present ? deployData : null;
   let dep = null;
   if (D) {
@@ -475,7 +489,11 @@ function renderSignals() {
     dep = { label: D.label, at: D.at, error: D.error, big: p.big, late: p.level === 'ask', lines: p.lines, pending: D.listed ? D.pending.length : 0,
       settled: D.components.length > 0 && D.components.every(c => c.rolledOut && c.pending === 0) };
   }
-  const v = signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now());
+  return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now());
+}
+function renderSignals() {
+  const box = $('signals'); if (!box) return;
+  const v = signalsNow();
   const sig = v ? v.cells.map(c => [c.key, c.icon, c.label, c.big, c.level, c.stale, c.tip, c.go.url || ''].join('\u0001')).join('\u0002') : '';
   if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.replaceChildren();
   if (!v) return;
@@ -486,6 +504,40 @@ function renderSignals() {
     box.append(b);
   }
 }
+// ── Ligne d'état de la colonne : quota, poste et signaux résumés en UNE ligne ; le détail (les trois bandeaux) se déplie
+// au clic (gardé dans ce navigateur). Repliée, la ligne dit le quota du compte connecté et, en couleur, tout ce qui a
+// franchi un seuil : rien d'anormal ne reste caché. statusChips est PURE (testée : server/test/status-page.test.ts) :
+// (quotas mesurés, mode dégradé des propositions, signes vitaux, signaux) → pastilles { b, text, level, tip }.
+function statusChips(qs, sm, vit, sig) {
+  const out = [], alert = l => l === 'ask' || l === 'waiting' ? l : '';
+  const mine = (qs || []).some(v => v.active) ? qs.filter(v => v.active) : qs || [];
+  for (const v of mine) {
+    out.push({ b: Math.round(v.pct) + ' %', text: mine.length > 1 ? v.alias.split('@')[0] : T('semaine', 'week'), level: alert(v.level), tip: T('Quota hebdomadaire Claude', 'Claude weekly quota') });
+    for (const m of v.models || []) out.push({ b: Math.round(m.pct) + ' %', text: m.name, level: alert(m.level), tip: T('Quota hebdomadaire propre au modèle ', 'Weekly quota of the model ') + m.name });
+    if (v.resetIn) out.push({ b: '', text: '↻ ' + v.resetIn, level: v.fullAt ? 'ask' : '', tip: v.fullAt ? T('Quota plein avant la remise', 'Quota full before the reset') : T('Remise du quota', 'Quota reset') });
+  }
+  if (sm) out.push({ b: '💡', text: T('mode dégradé', 'degraded mode'), level: alert(sm.level), tip: sm.tip });
+  for (const c of (vit && vit.cells) || []) if (alert(c.level)) out.push({ b: c.big, text: c.label, level: c.level, tip: c.tip });
+  for (const c of (sig && sig.cells) || []) if (alert(c.level)) out.push({ b: c.big, text: c.icon + ' ' + c.label, level: c.level, tip: c.tip });
+  if (!out.length && ((vit && vit.cells.length) || (sig && sig.cells.length))) out.push({ b: '', text: T('poste et signaux : rien à signaler', 'machine and signals: all clear'), level: '', tip: '' });
+  return out;
+}
+const STATUS_KEY = 'sd.status';
+let statusOpen = (() => { try { return localStorage.getItem(STATUS_KEY) === 'open'; } catch { return false; } })();
+function renderStatus() {
+  const line = $('statusline'), more = $('statusmore'); if (!line || !more) return;
+  const now = Date.now(), qs = quotas().filter(v => v.ok).map(v => ({ ...v, resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }));
+  const chips = statusChips(qs, suggestionMode(data && data.quota, data && data.promptSuggestion, now), vitalsView(data && data.vitals, ui().vitals, now), signalsNow());
+  const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip].join('\u0001')).join('\u0002');
+  if (line.dataset.sig === sig) return; line.dataset.sig = sig;
+  line.hidden = !chips.length; more.hidden = !chips.length || !statusOpen; line.setAttribute('aria-expanded', String(statusOpen));
+  line.title = statusOpen ? T('Replier le quota, l’état du poste et les signaux', 'Fold the quota, the machine state and the signals') : T('Déplier le détail : quota, état du poste, signaux', 'Unfold the details: quota, machine state, signals');
+  line.replaceChildren(el('span', 'car', statusOpen ? '▾' : '▸'));
+  if (statusOpen) { line.append(el('span', 'stc', T('Quota, poste et signaux', 'Quota, machine and signals'))); return; }
+  for (const c of chips) { const s = el('span', 'stc' + (c.level ? ' ' + c.level : '')); if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; line.append(s); }
+}
+{ const line = document.getElementById('statusline');
+  if (line) line.onclick = () => { statusOpen = !statusOpen; try { if (statusOpen) localStorage.setItem(STATUS_KEY, 'open'); else localStorage.removeItem(STATUS_KEY); } catch {} renderStatus(); }; }
 function renderQuota() {
   const box = $('quota'); if (!box) return;
   const all = quotas(), vs = all.filter(v => v.ok);
@@ -4601,9 +4653,11 @@ function relayTitle(r) {
   return T('Accès distant coupé', 'Remote access down') + ' :\n· ' + r.problems.join('\n· ') + (r.fix ? '\n' + T('À lancer : ', 'Run: ') + r.fix : '') + '\n' + T('Clic : relancer le relais', 'Click: restart the relay');
 }
 function renderRelay(r) {
-  const b = $('relaybtn');
+  // Coupé : dit en tête de colonne, en rouge. Prêt : une ligne du menu « ⋯ », rien en tête.
+  const b = $('relaybtn'), k = $('relayok'), ok = !REMOTE && !!r && r.ok;
+  if (k) { k.hidden = !ok; if (ok) { k.disabled = relayBusy || !canWrite; k.title = relayTitle(r); k.querySelector('.lb').textContent = relayBusy ? '…' : T('Accès distant prêt', 'Remote access ready'); } }
   if (REMOTE || !r) { b.hidden = true; return; }
-  b.hidden = false; b.disabled = relayBusy || !canWrite;
+  b.hidden = r.ok && !relayBusy; b.disabled = relayBusy || !canWrite;
   b.classList.toggle('ko', !r.ok);
   b.textContent = relayBusy ? '📡 …' : r.ok ? '📡' : '📡 ' + T('accès distant coupé', 'remote access down');
   b.title = relayTitle(r);
@@ -4621,7 +4675,7 @@ async function restartRelay() {
   } catch { say(T('échec de la demande', 'request failed')); }
   relayBusy = false; renderRelay(data && data.server && data.server.relay);
 }
-$('relaybtn').addEventListener('click', restartRelay);
+$('relaybtn').addEventListener('click', restartRelay); $('relayok').addEventListener('click', restartRelay);
 
 // « Lancée mais rien ne tourne » : bandeau en tête de liste, jusqu'à ce que la session démarre (il part alors seul) ou
 // qu'on l'écarte. Cause probable : question d'approbation du dossier (dossier non approuvé, worktree neuf), sinon
@@ -4729,6 +4783,7 @@ function renderList() {
   const items = allItems().filter(it => (!favOnly || it.fav) && (!it.hidden || tokens.some(t => !isStateToken(t))) && tokens.every(t => tagMatch(it, t) ?? it.hay.includes(t)));
   $('favonly').className = favOnly ? 'on' : '';
   $('sortbtn').className = sortMode === 'created' ? 'on' : '';
+  $('lb-sortbtn').textContent = sortMode === 'created' ? T('Tri : date de création', 'Sort: creation date') : T('Tri : dernière activité', 'Sort: last activity');
   $('sortbtn').title = sortMode === 'created' ? T('Trié par date de création (la plus récente d’abord) — clic : par dernière activité', 'Sorted by creation date (newest first) — click: by last activity') : T('Trié par dernière activité — clic : par date de création', 'Sorted by last activity — click: by creation date');
   const expandAll = tokens.length || favOnly;     // recherche ou filtre favoris : on cherche aussi dans les groupes repliés
   const list = el('div'); flat = [];   // construite hors du document, reportée sur #list à la fin (morphChildren)
@@ -6172,6 +6227,7 @@ function renderDetail(force) {
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode);
   document.body.classList.toggle('mosaic', mosaicMode); winAnnounce();
   $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('wtbtn').classList.toggle('on', wtMode); $('chatsbtn').classList.toggle('on', chatsMode);
+  $('morebtn').classList.toggle('on', bcMode || boardMode || deployMode || wtMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
   const mt = mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : wtMode ? T('Worktrees', 'Worktrees') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
@@ -7470,7 +7526,7 @@ async function tick() {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose();
-    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); }
+    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
     if (pendingRun && runData) { const hd = pendingRun; pendingRun = null; openRun(hd); }   // ?run= : runs arrivés avant l'état

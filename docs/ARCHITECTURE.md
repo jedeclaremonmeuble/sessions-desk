@@ -304,6 +304,12 @@ model · prompt suggestion · action buttons (`actionsFor`, pure) · search · n
 dialogs, menus and parked questions · full conversation and its Markdown · link with the server (disconnects,
 restarts, reload after a hot page swap) · copy on select.
 
+The quota banner, the vitals and the signals line are folded into one **status line** (`#statusline`, `renderStatus`):
+the quota of the signed-in account and, in colour, whatever crossed a threshold; a click unfolds the three (kept in
+the browser, `sd.status`). `statusChips` (pure, `status-page.test.ts`) decides what the folded line says. The toolbar
+keeps the daily buttons; the other screens and settings, the language, the relay when it is up and the version are
+rows of its `⋯` menu (`#more`), where each row carries its name.
+
 The **signals line** (`#signals`, under the vitals) is drawn by `renderSignals` from three sources the page already
 holds: `health` of each automation (`/api/automations`: the value of the history-line key an automation declares
 with `health`, sorted by its lists — `healthOf` in `automations.ts`), the deployment reading (`/api/deployments`,
