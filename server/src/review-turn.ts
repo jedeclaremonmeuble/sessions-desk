@@ -8,8 +8,9 @@
 // même fichier sont montrées L'UNE APRÈS L'AUTRE, chacune avec les numéros de ligne du moment, pas fusionnées.
 // Le tour commence à la dernière ligne « user » qui n'est ni un résultat d'outil, ni une ligne interne, ni celle d'un
 // sous-agent. Format non documenté : une ligne illisible est ignorée, jamais fatale ; rien de lu ⇒ liste vide.
+import { existsSync } from 'node:fs';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 
 export interface Hunk { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }
 export interface TurnEdit { path: string; at: number; created: boolean; hunks: Hunk[] }
@@ -88,6 +89,17 @@ export function turnFiles(edits: TurnEdit[], dir: string): { files: TurnFile[]; 
   }
   const files = [...by].map(([path, es]) => ({ path, ...turnUnified(es) })).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return { files, outside: out.size, outsidePaths: [...out.values()] };
+}
+
+/** Le worktree relevé qui tient VRAIMENT ce fichier : `containing` rend la racine connue la plus profonde, mais elle
+ *  ne suffit pas quand un dépôt en contient d'autres (un dépôt à la racine du dossier des sources). On écarte donc un
+ *  fichier qui n'existe plus (son worktree a été supprimé) et un fichier séparé de cette racine par un autre dépôt
+ *  ou worktree (un `.git` en chemin) que le relevé ne connaît pas encore. */
+export function ownerRoot(abs: string, containing: (abs: string) => string | null, exists: (p: string) => boolean = existsSync): string | null {
+  if (!isAbsolute(abs) || !exists(abs)) return null;
+  const top = containing(abs); if (!top) return null;
+  for (let d = dirname(abs), i = 0; i < 64 && insideRel(top, d) !== null; d = dirname(d), i++) if (exists(join(d, '.git'))) return null;
+  return top;
 }
 
 /** Où le tour a écrit hors du dossier relu : par worktree connu (`locate` rend sa racine, ou null), le nombre de

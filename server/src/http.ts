@@ -24,6 +24,7 @@ import { Automations } from './automations.ts';
 import { Deployments } from './deployments.ts';
 import { Worktrees } from './worktrees.ts';
 import { isScope, isSha, relPathOk, Review, type ReviewOpt } from './review.ts';
+import { ownerRoot } from './review-turn.ts';
 import { reloadConfig, type Config } from './config.ts';
 import { checkConfig, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { startGitRefresh } from './gitpr.ts';
@@ -627,7 +628,7 @@ export class Server {
       const id = (q.get('id') ?? '').trim().toLowerCase();
       if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
       opt.transcript = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
-      opt.locate = (abs) => this.worktrees.containing(abs);
+      opt.locate = (abs) => ownerRoot(abs, (p) => this.worktrees.containing(p));
       if (!opt.transcript || !exists(opt.transcript)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
     }
     try {
