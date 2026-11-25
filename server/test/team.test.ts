@@ -1,13 +1,15 @@
 // Équipe (src/team.ts) : le réglage, qui peut déposer un transfert, le paquet, quand une session peut être transférée,
 // et le déroulé complet — note écrite, paquet envoyé, reçu dans la boîte d'un autre poste — avec de faux postes.
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { PROTECTED } from '../src/config-edit.ts';
 import { modulesView, parseModules } from '../src/modules.ts';
 import type { Session } from '../src/state.ts';
-import { acceptPrompt, cannotSend, cleanRepo, Inbox, MAX_NOTE_BYTES, MAX_PENDING, membersView, nextStep, offerAccess, parseOffer, parseTeam, Transfers, transferPrompt, type Item, type Member, type Offer, type OfferCaller, type Transfer } from '../src/team.ts';
+import { acceptPrompt, cannotSend, cleanRepo, fullPrompt, Inbox, installHistory, MAX_HISTORY_GZ, MAX_NOTE_BYTES, MAX_PENDING, membersView, nextStep, offerAccess, parseOffer, parseTeam, projectDir, Transfers, transferPrompt, type Item, type Member, type Offer, type OfferCaller, type Transfer } from '../src/team.ts';
 
 const NOW = 1_800_000_000_000;
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
@@ -19,7 +21,7 @@ const ALEX: Member = { name: 'Alex', login: 'alex@example.com', machine: 'alex-p
 const team = { members: [ALEX], receive: true };
 const NOTE = '# Passation\n\n' + 'Le travail en est là, voici ce qui reste à faire. '.repeat(10);
 const offer = (o: Partial<Offer> = {}): Offer => ({ v: 1, id: B, title: 'Chantier A', note: NOTE, message: 'bon courage', sessionId: A,
-  repo: 'https://git.example.com/moi/appli.git', branch: 'feat/x', commit: 'abcdef1234567890', ahead: 0, dirty: 0, tags: [{ axis: 'domaine', v: 'Facturation' }], sentAt: NOW, ...o });
+  repo: 'https://git.example.com/moi/appli.git', branch: 'feat/x', commit: 'abcdef1234567890', ahead: 0, dirty: 0, tags: [{ axis: 'domaine', v: 'Facturation' }], history: false, sentAt: NOW, ...o });
 const sess = (o: Record<string, unknown> = {}): Session => ({
   pid: 101, sessionId: A, title: 'Chantier A', status: 'idle', headless: false, gitDir: '', git: null,
   statusSince: NOW - 60_000, cwd: 'C:\\code\\depot', ...o,
@@ -75,7 +77,7 @@ describe('qui peut déposer un transfert', () => {
 describe('le paquet', () => {
   test('bien formé : gardé, borné, sans champ inattendu', () => {
     const o = parseOffer({ ...offer(), intrus: 'x', title: 'a\nb' + 'x'.repeat(400), commit: 'ABC', tags: [{ axis: 'domaine', v: 'F' }, { axis: '', v: 'x' }, 3] }) as Offer;
-    expect(Object.keys(o).sort()).toEqual(['ahead', 'branch', 'commit', 'dirty', 'id', 'message', 'note', 'repo', 'sentAt', 'sessionId', 'tags', 'title', 'v']);
+    expect(Object.keys(o).sort()).toEqual(['ahead', 'branch', 'commit', 'dirty', 'history', 'id', 'message', 'note', 'repo', 'sentAt', 'sessionId', 'tags', 'title', 'v']);
     expect(o.title).toHaveLength(200); expect(o.title).not.toMatch(/[\r\n]/);
     expect(o.commit).toBe(''); expect(o.tags).toEqual([{ axis: 'domaine', v: 'F' }]);
   });
@@ -157,7 +159,7 @@ describe('boîte de réception', () => {
     expect(readdirSync(d)).not.toContain(`${id(0)}.json`);
   });
   test('premier message de la session ouverte : la note, où en est le travail, les réserves, le mot', () => {
-    const it: Item = { ...offer({ ahead: 2, dirty: 1 }), from: 'Alex', receivedAt: NOW, state: 'new', stateAt: NOW, session: null };
+    const it: Item = { ...offer({ ahead: 2, dirty: 1 }), from: 'Alex', receivedAt: NOW, state: 'new', stateAt: NOW, session: null, historyBytes: 0 };
     const p = acceptPrompt(it, 'C:\\state\\team-inbox\\b.md');
     for (const s of ['Alex', 'C:\\state\\team-inbox\\b.md', 'feat/x', 'abcdef123456', 'https://git.example.com/moi/appli.git', '2 commit', 'bon courage', 'attends mon accord']) expect(p).toContain(s);
     expect(acceptPrompt({ ...it, ahead: 0, dirty: 0, repo: '', branch: '', commit: '', message: '' }, 'f.md')).not.toMatch(/Attention|Son mot|Le travail en est là/);
@@ -236,5 +238,122 @@ describe('déroulé complet', () => {
     const after = w.mk();
     expect(after.jobs[0]).toMatchObject({ stage: 'failed', note: expect.stringMatching(/redémarré/) });
     expect(after.tick([sess({ statusSince: Date.now() + 1000 })])).toHaveLength(0);
+  });
+});
+
+describe('conversation complète jointe', () => {
+  const LINES = [{ type: 'user', sessionId: A, message: { role: 'user', content: 'bonjour' } }, { type: 'assistant', sessionId: A, message: { role: 'assistant', content: [{ type: 'text', text: 'réponse' }] } }];
+  const TRANSCRIPT = LINES.map((l) => JSON.stringify(l)).join('\n') + '\n';
+  const gz = (text: string): Buffer => gzipSync(Buffer.from(text));
+  const put = (box: Inbox, m: Member, id: string, body: Buffer, length = body.length) => box.receiveHistory(m, id, Readable.from([body]), length);
+  const SAM: Member = { name: 'Sam', login: 'sam@example.com', machine: 'sam-pc' };
+
+  test('reçue : décompressée sur disque, annoncée dans la vue, relue au redémarrage', async () => {
+    const d = join(dir, 'hist-1'); const box = new Inbox(d);
+    box.receive(ALEX, offer({ history: true }), NOW);
+    expect(box.view()[0]).toMatchObject({ history: true, historyBytes: 0 });
+    expect(await put(box, ALEX, B, gz(TRANSCRIPT))).toEqual({ status: 200, body: { ok: true } });
+    expect(readFileSync(box.historyFile(box.get(B)!), 'utf8')).toBe(TRANSCRIPT);
+    expect(box.view()[0]!.historyBytes).toBe(Buffer.byteLength(TRANSCRIPT));
+    expect(await put(box, ALEX, B, gz('autre chose'))).toEqual({ status: 200, body: { ok: true, known: true } });
+    expect(new Inbox(d).get(B)!.historyBytes).toBe(Buffer.byteLength(TRANSCRIPT));
+    expect(readdirSync(d).some((n) => n.endsWith('.part'))).toBe(false);
+  });
+  test('refusée : autre membre, transfert inconnu, pas annoncée, sans longueur, trop grosse, pas du gzip, pas une conversation', async () => {
+    const d = join(dir, 'hist-2'); const box = new Inbox(d);
+    box.receive(ALEX, offer({ history: true }), NOW);
+    box.receive(ALEX, offer({ id: A, history: false }), NOW);
+    expect((await put(box, SAM, B, gz(TRANSCRIPT))).status).toBe(404);        // le transfert d'un autre
+    expect((await put(box, ALEX, '33333333-3333-4333-8333-333333333333', gz(TRANSCRIPT))).status).toBe(404);
+    expect((await put(box, ALEX, A, gz(TRANSCRIPT))).status).toBe(409);       // n'a annoncé aucune conversation
+    expect((await put(box, ALEX, B, gz(TRANSCRIPT), NaN)).status).toBe(411);
+    expect((await put(box, ALEX, B, gz(TRANSCRIPT), MAX_HISTORY_GZ + 1)).status).toBe(413);
+    expect((await put(box, ALEX, B, Buffer.from('pas du gzip'))).status).toBe(400);
+    expect((await put(box, ALEX, B, gz('du texte, pas une ligne JSON\n'))).status).toBe(400);
+    expect((await put(box, ALEX, B, gz('[1,2,3]\n'))).status).toBe(400);
+    expect(box.get(B)!.historyBytes).toBe(0);
+    expect(readdirSync(d).filter((n) => n.includes('.jsonl'))).toEqual([]);   // rien n'est gardé d'un envoi refusé
+  });
+  test('transfert traité : la conversation quitte la boîte, et n’est plus attendue', async () => {
+    const box = new Inbox(join(dir, 'hist-3'));
+    box.receive(ALEX, offer({ history: true }), NOW);
+    await put(box, ALEX, B, gz(TRANSCRIPT));
+    const it = box.get(B)!, f = box.historyFile(it);
+    box.mark(it, 'dismissed', null, NOW);
+    expect(existsSync(f)).toBe(false); expect(it.historyBytes).toBe(0);
+    expect((await put(box, ALEX, B, gz(TRANSCRIPT))).status).toBe(409);
+  });
+  test('rangée parmi les conversations du poste : sous le dossier de lancement, jamais par-dessus une existante', () => {
+    expect(projectDir('C:\\code\\mon_depot.v2')).toBe('C--code-mon-depot-v2');
+    const src = join(dir, 'src.jsonl'), projects = join(dir, 'projects'); writeFileSync(src, TRANSCRIPT);
+    const dest = installHistory(src, projects, 'C:\\code\\depot', A, null);
+    expect(dest).toBe(join(projects, 'C--code-depot', `${A}.jsonl`)); expect(readFileSync(dest, 'utf8')).toBe(TRANSCRIPT);
+    // Déjà là (trouvée ailleurs) : c'est elle qui sert, rien n'est copié.
+    expect(installHistory(src, projects, 'C:\\code\\autre', A, dest)).toBe(dest);
+    expect(existsSync(join(projects, 'C--code-autre'))).toBe(false);
+    // Déjà là sans qu'on l'ait vue : la copie refuse d'écraser.
+    writeFileSync(dest, 'à moi');
+    expect(() => installHistory(src, projects, 'C:\\code\\depot', A, null)).toThrow();
+    expect(readFileSync(dest, 'utf8')).toBe('à moi');
+    expect(() => installHistory(src, projects, 'C:\\code\\depot', '..\\..\\x', null)).toThrow();
+  });
+  test('premiers messages : la note dit où est la conversation ; la reprise complète dit qu’on a changé de poste', () => {
+    const it: Item = { ...offer({ history: true, ahead: 1, dirty: 0 }), from: 'Alex', receivedAt: NOW, state: 'new', stateAt: NOW, session: null, historyBytes: 10 };
+    expect(acceptPrompt(it, 'n.md', true)).toContain(`claude --resume ${A} --fork-session`);
+    expect(acceptPrompt(it, 'n.md')).not.toContain('--resume');
+    const p = fullPrompt(it, 'C:\\state\\team-inbox\\b.md');
+    for (const s of ['Alex', 'autre poste', 'C:\\state\\team-inbox\\b.md', 'feat/x', '1 commit', 'bon courage', 'attends mon accord']) expect(p).toContain(s);
+  });
+
+  function world(name: string, o: { historyStatus?: number; noTranscript?: boolean } = {}) {
+    const state = join(dir, name), sent: string[] = [], urls: string[] = [];
+    const theirs = new Inbox(join(dir, name + '-theirs')); const me: Member = { name: 'Moi', login: 'moi@example.com', machine: 'mon-pc' };
+    mkdirSync(state, { recursive: true }); const transcript = join(state, 'conv.jsonl'); writeFileSync(transcript, TRANSCRIPT);
+    const t = new Transfers({
+      sf: (n) => join(state, n), team: () => team, selfOrigin: () => 'https://mon-pc.example.ts.net',
+      send: async (_pid, text) => { sent.push(text); return null; }, commands: () => ['/handoff'], handingOff: () => false, tags: () => [], newId: () => B,
+      transcript: () => (o.noTranscript ? null : transcript),
+      git: async () => ({ repo: '', branch: '', commit: '' }),
+      fetch: async (url, init) => {
+        urls.push(url);
+        if (url.includes('/api/team/history')) {
+          if (o.historyStatus) return new Response(JSON.stringify({ error: 'refusée là-bas' }), { status: o.historyStatus });
+          const body = init.body as Buffer;
+          const r = await theirs.receiveHistory(me, new URL(url).searchParams.get('id')!, Readable.from([body]), Number((init.headers as Record<string, string>)['content-length']));
+          return new Response(JSON.stringify(r.body), { status: r.status });
+        }
+        const r = theirs.receive(me, JSON.parse(String(init.body)), NOW);
+        return new Response(JSON.stringify(r.body), { status: r.status });
+      },
+    });
+    const run = async (history: boolean): Promise<Transfer> => {
+      await t.start(sess(), 'Alex', '', false, history);
+      writeFileSync(/fichier (\S+\.md)/.exec(sent[0]!)![1]!, NOTE);
+      await Promise.all(t.tick([sess({ statusSince: Date.now() + 1000 })]));
+      return t.jobs[0]!;
+    };
+    return { state, urls, theirs, run };
+  }
+  test('jointe : la note part, puis la conversation ; elle arrive entière chez le collègue', async () => {
+    const w = world('hist-ok');
+    expect(await w.run(true)).toMatchObject({ stage: 'sent', note: null, history: true });
+    expect(w.urls).toEqual(['https://alex-pc.example.ts.net/api/team/offer', `https://alex-pc.example.ts.net/api/team/history?id=${B}`]);
+    const it = w.theirs.get(B)!;
+    expect(it).toMatchObject({ history: true, historyBytes: Buffer.byteLength(TRANSCRIPT) });
+    expect(readFileSync(w.theirs.historyFile(it), 'utf8')).toBe(TRANSCRIPT);
+    expect(readdirSync(join(w.state, 'team-out')).filter((n) => n.endsWith('.gz'))).toEqual([]);   // l'archive ne reste pas
+  });
+  test('pas jointe : une seule requête, rien n’est annoncé', async () => {
+    const w = world('hist-sans');
+    expect(await w.run(false)).toMatchObject({ stage: 'sent', note: null });
+    expect(w.urls).toHaveLength(1); expect(w.theirs.get(B)).toMatchObject({ history: false, historyBytes: 0 });
+  });
+  test('conversation refusée en face ou introuvable ici : le transfert est parti quand même, avec la réserve', async () => {
+    const refused = world('hist-refus', { historyStatus: 413 });
+    expect(await refused.run(true)).toMatchObject({ stage: 'sent', note: expect.stringMatching(/conversation non jointe : refusée là-bas/) });
+    expect(refused.theirs.get(B)).toMatchObject({ history: true, historyBytes: 0 });
+    const lost = world('hist-perdu', { noTranscript: true });
+    expect(await lost.run(true)).toMatchObject({ stage: 'sent', note: expect.stringMatching(/transcript introuvable/) });
+    expect(lost.urls).toHaveLength(1); expect(lost.theirs.get(B)!.history).toBe(false);   // rien d'annoncé qu'on ne peut pas tenir
   });
 });
