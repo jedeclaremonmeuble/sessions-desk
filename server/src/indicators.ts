@@ -53,7 +53,9 @@ export interface PrOut { number: number; url: string; at: number | null }
 export interface Indicators {
   workedMs: number; turns: number; longestMs: number; agents: AgentRun[]; agentsHidden: number;
   /** Les plus récents d'abord ; `filesHidden` plus anciens non listés. */
-  files: FileOut[]; filesHidden: number; prs: PrOut[];
+  files: FileOut[]; filesHidden: number;
+  /** Les plus récentes d'abord (date de création, sinon numéro). */
+  prs: PrOut[];
   /** Candidats du plus récent au plus ancien (`path` null) ; /api/indicators ne rend que ceux qui existent. */
   cited: CitedFile[];
 }
@@ -200,12 +202,12 @@ export function resolveCited(cands: CitedFile[], written: FileOut[], resolve: (n
   return out;
 }
 
-/** Les relevés réunis (session et sous-agents) : fichiers du plus récent au plus ancien, pull requests par numéro. PURE. */
+/** Les relevés réunis (session et sous-agents) : fichiers et pull requests du plus récent au plus ancien. PURE. */
 export function mergeOutputs(scans: Array<Pick<OutScan, 'files' | 'prs'>>): { files: FileOut[]; filesHidden: number; prs: PrOut[] } {
   const all = newOuts();
   for (const s of scans) { for (const f of s.files.values()) addFile(all, f); for (const p of s.prs.values()) addPr(all, p); }
   const files = [...all.files.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.path.localeCompare(b.path));
-  return { files: files.slice(0, MAX_FILES), filesHidden: Math.max(0, files.length - MAX_FILES), prs: [...all.prs.values()].sort((a, b) => a.number - b.number || a.url.localeCompare(b.url)) };
+  return { files: files.slice(0, MAX_FILES), filesHidden: Math.max(0, files.length - MAX_FILES), prs: [...all.prs.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || b.number - a.number || a.url.localeCompare(b.url)) };
 }
 
 const num = (s: string, key: string): number => { const m = new RegExp(`"${key}":(\\d+)`).exec(s); return m ? Number(m[1]) : 0; };

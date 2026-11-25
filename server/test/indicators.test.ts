@@ -82,6 +82,12 @@ describe('fichiers et livrables', () => {
       expect(got.prs.map((p) => p.number)).toEqual([128]);
     }
   });
+  test('pull requests : les plus récentes en premier, puis par numéro décroissant', () => {
+    const u = (n: number) => `https://github.com/acme/shop/pull/${n}`, prs = new Map([
+      [u(10), { number: 10, url: u(10), at: 300 }], [u(12), { number: 12, url: u(12), at: 100 }],
+      [u(11), { number: 11, url: u(11), at: 300 }], [u(9), { number: 9, url: u(9), at: null }]]);
+    expect(mergeOutputs([{ files: new Map(), prs }]).prs.map((p) => p.number)).toEqual([11, 10, 12, 9]);
+  });
   test('au-delà de la limite, les plus anciens sont seulement comptés', () => {
     const acc = newOuts();
     scanOutputs(Buffer.from(Array.from({ length: MAX_FILES + 3 }, (_, i) => edited(new Date(Date.parse(T1) + i * 1000).toISOString(), `C:\\work\\shop\\f${i}.ts`)).join('')), 0, acc, true);
