@@ -64,6 +64,22 @@ describe('guideOf : où on en est, quoi faire', () => {
     expect(fns.guideOf({ running: true, phase: 'dev', todo: todo('pr', '🚀 PR à valider') })).toMatchObject({ look: 'busy', who: '🤖 Le lanceur travaille' });
     expect(fns.guideOf({ closed: true, running: true, todo: todo('go', '▶') }).who).toBe('🏁 Demande close');
   });
+  test('carte répondue qu’aucun run n’a suivie : chez le lanceur d’abord, puis « restée sans suite » avec la décision rappelée', () => {
+    const decided = (state: string, effect = '') => ({ state, effect, when: '21/11 15:54', text: 'Suivi → Clore en doublon de HD-222222' });
+    // Pas encore lue : ce n'est plus « à toi », même si la liste porte encore la pastille de l'étape.
+    expect(fns.guideOf({ decided: decided('pending'), ball: 'user' })).toMatchObject({ look: 'busy', who: '⏳ Réponse donnée — chez le lanceur' });
+    expect(fns.guideOf({ decided: decided('pending'), todo: todo('other', '👉 dev abandonné') }).look).toBe('busy');
+    const g = fns.guideOf({ decided: decided('unapplied'), todo: todo('other', '👉 Réponse sans suite') });
+    expect(g).toMatchObject({ look: 'ask', who: '👉 À toi — ta réponse du 21/11 15:54 est restée sans suite' });
+    expect(g.text).toContain('« Suivi → Clore en doublon de HD-222222 »');
+    expect(g.text).not.toContain('Décide de la suite');
+    // La carte dit ce qu'elle attendait : le geste qui reste est nommé.
+    expect(fns.guideOf({ decided: decided('unapplied', 'close'), todo: todo('other', '👉 x') }).text).toContain('n’a pas été close');
+    expect(fns.guideOf({ decided: decided('unapplied', 'go'), todo: todo('go', '▶ x') }).text).toContain('feu vert');
+    // Un run en cours, une demande close passent toujours devant.
+    expect(fns.guideOf({ decided: decided('unapplied'), running: true, phase: 'dev' }).who).toBe('🤖 Le lanceur travaille');
+    expect(fns.guideOf({ decided: decided('pending'), closed: true }).who).toBe('🏁 Demande close');
+  });
   test('sans « à toi » : session qui a repris, ordre déposé, puis qui a la main', () => {
     expect(fns.guideOf({ carried: true, ball: 'user' }).who).toBe('↪ Reprise dans une session');
     expect(fns.guideOf({ dropped: true, ball: 'launcher' }).who).toBe('⏳ Ordre déposé');

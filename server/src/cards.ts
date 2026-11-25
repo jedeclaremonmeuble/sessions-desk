@@ -7,6 +7,10 @@
 // `answered` (facultatif) : les cartes déjà répondues du ticket, de la plus récente à la plus ancienne — une carte, plus
 // `answers` (celles de `answer`), `answeredAt` et `answeredBy`. La page y lit la décision rendue ; sans lui, elle ne
 // montre que la réponse envoyée d'ici, jusqu'au rechargement.
+// Une option peut dire ce que la CHOISIR attend de la demande (facultatif) : `effect` — `close` (la clore), `go` (y
+// lancer un correctif), `none` (rien) — et `hd`, la demande visée quand ce n'est pas celle de la carte. La page s'en
+// sert quand aucun run n'a suivi la réponse : elle dit le geste qui reste et le prépare (decisionTodo, page/app.js),
+// au lieu de redemander de décider. Ce serveur relaie les cartes telles quelles.
 // Chaque commande répond par UNE ligne JSON (la dernière de sa sortie). La vérité d'une carte est le ticket : la
 // commande le relit, et relit encore juste avant de répondre.
 import { execFile } from 'node:child_process';

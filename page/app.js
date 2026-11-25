@@ -3065,7 +3065,12 @@ const runGroup = () => {
       : runTodo(it, goHeldFor(goHeld, it.run.hd, headDirOf(it)));
     // Reprise en session : ce n'est plus « à toi » ICI (ni couleur, ni compte, ni tableau) — la pastille le dit (`carried`).
     if (todo && todo.kind === 'resumed') return { ...it, carried: todo };
-    return todo ? { ...it, todo, look: it.look === 'waiting' ? it.look : 'ask' } : it;
+    // Carte répondue qu'aucun run n'a suivie : tant que le lanceur ne l'a pas lue, ce n'est plus « à toi » ; restée
+    // sans suite, la pastille le dit au lieu de redemander de décider.
+    const dt = todo && todo.kind !== 'refused' ? decidedTodo(it) : null;
+    if (dt && dt.state === 'pending') return it;
+    if (dt) return { ...it, todo: { ...todo, text: T('👉 Réponse sans suite', '👉 Answer not followed') }, look: it.look === 'waiting' ? it.look : 'ask' };
+    return todo ?{ ...it, todo, look: it.look === 'waiting' ? it.look : 'ask' } : it;
   });
   // Demande ÉCARTÉE (« Écarter » : mosaïque, écran des demandes) et inchangée depuis : elle ne tient dans la liste que
   // par son « à toi » — sans run du jour, ni run en cours, ni carte, elle la quitte. L'écran 🤖 la garde, repliée (`aside`).
@@ -4111,6 +4116,18 @@ function guideOf(g) {
   if (g.closed) return { look:'idle', who:T('🏁 Demande close', '🏁 Request closed'), text:T('Plus rien à faire ici.', 'Nothing left to do here.') };
   if (g.running) return { look:'busy', who:T('🤖 Le lanceur travaille', '🤖 The launcher is working'),
     text:T('Run « ' + g.phase + ' » en cours : rien à faire pour l’instant, les gestes reviennent quand il a fini.', '"' + g.phase + '" run in progress: nothing to do for now, the orders come back when it is over.') };
+  // Réponse donnée à une carte, qu'aucun run n'a encore suivie (`decided` : { state, effect, when, text }, posé par la
+  // page quand elle tient lieu de « à toi ») : le lanceur va la lire ; une heure après, elle est restée lettre morte —
+  // on rappelle ce qui a été décidé et le geste qui reste, au lieu de redemander de décider.
+  if (g.decided && g.decided.state === 'pending') return { look:'busy', who:T('⏳ Réponse donnée — chez le lanceur', '⏳ Answer given — with the launcher'),
+    text:T('Il lit ta réponse à sa prochaine passe et reprend la demande : rien à refaire d’ici là.', 'It reads your answer on its next pass and takes the request up again: nothing to redo until then.') };
+  if (g.decided && g.todo) {
+    const said = T('Tu as déjà répondu : « ' + g.decided.text + ' ». ', 'You already answered: "' + g.decided.text + '". ');
+    return { look:'ask', who:T('👉 À toi — ta réponse' + (g.decided.when ? ' du ' + g.decided.when : '') + ' est restée sans suite', '👉 Your turn — your answer' + (g.decided.when ? ' of ' + g.decided.when : '') + ' was not followed'),
+      text: said + (g.decided.effect === 'close' ? T('La demande n’a pas été close : le geste mis en avant ci-dessous la clôt, ta réponse y est reprise comme mot au demandeur.', 'The request was not closed: the highlighted order below closes it, with your answer taken up as the note to the requester.')
+        : g.decided.effect === 'go' ? T('Aucun correctif n’est parti : donne le feu vert ci-dessous, ta réponse y est reprise en consigne.', 'No fix started: give the go-ahead below, with your answer taken up as the instruction.')
+        : T('Le lanceur n’a lancé aucun run depuis : s’il reste un geste, il est ci-dessous, ta réponse y est proposée.', 'The launcher started no run since: if an action remains, it is below, with your answer offered there.')) };
+  }
   if (g.todo) {
     const text = {
       question: T('Réponds à la carte ci-dessous : le lanceur lit ta réponse à sa prochaine passe et reprend la demande.', 'Answer the card below: the launcher reads your answer on its next pass and takes the request up again.'),
@@ -4272,7 +4289,8 @@ function renderRunDetail(it, force) {
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'), STAGE_FR[vw.stage] || vw.stage || T('sans étape', 'no stage'));
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
-  { const g = guideOf({ todo: req.todo || null, cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed' });
+  { const dt = decidedTodo(req), dd = dt ? decidedState(req).all[0] : null;
+    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, closed: !!abandonedOf(r.hd), pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed' });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
     if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
@@ -4633,7 +4651,10 @@ function cardForm(card) {
   return {
     id: String(card.id), title: CARD_FR[card.flavor] || CARD_FR[card.kind] || T('Question pour toi', 'Question for you'), neighbours: Number(card.neighbours) || 0,
     questions: qs.map(q => {
-      const options = (Array.isArray(q.options) ? q.options : []).map(o => ({ id: String(o.id), label: String(o.label || o.id), description: String(o.description || ''), recommended: !!o.recommended }));
+      // `effect` (facultatif) : ce que CHOISIR l'option attend de la demande — la clore, y lancer un correctif, ou rien —
+      // et `hd` la demande visée quand ce n'est pas celle de la carte. Sans eux, la page ne lit pas un libellé.
+      const options = (Array.isArray(q.options) ? q.options : []).map(o => ({ id: String(o.id), label: String(o.label || o.id), description: String(o.description || ''), recommended: !!o.recommended,
+        ...(['close', 'go', 'none'].includes(o.effect) ? { effect: o.effect } : {}), ...(/^[1-9]\d{0,8}$/.test(String(o.hd == null ? '' : o.hd)) ? { hd: String(o.hd) } : {}) }));
       options.sort((a, b) => (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0));
       return { id: String(q.id), header: String(q.header || q.id), question: String(q.question || ''), multi: !!q.multiSelect, open: !options.length, options,
         required: card.kind === 'validation' && String(q.id) === 'decision' };
@@ -4743,9 +4764,10 @@ function cardDecision(card) {
   const lines = [];
   for (const q of f.questions) {
     const a = by.get(q.id); if (!a) continue;
-    const picked = (Array.isArray(a.selected) ? a.selected : []).map(v => { const o = q.options.find(x => x.id === String(v)); return o ? o.label : String(v); });
+    const chosen = (Array.isArray(a.selected) ? a.selected : []).map(v => q.options.find(x => x.id === String(v)) || { label: String(v) });
+    const picked = chosen.map(o => o.label), effects = chosen.filter(o => o.effect).map(o => ({ effect: o.effect, hd: o.hd || '' }));
     const other = String(a.other || '').trim();
-    if (picked.length || other) lines.push({ header: q.header, picked, other });
+    if (picked.length || other) lines.push({ header: q.header, picked, other, ...(effects.length ? { effects } : {}) });
   }
   const at = card.answeredAt ? Date.parse(String(card.answeredAt).replace(/Z?$/, 'Z')) : 0;
   return { id: f.id, title: DECIDED_FR[card.flavor] || DECIDED_FR[card.kind] || T('✔ Réponse donnée', '✔ Answer given'), at: at || 0, by: String(card.answeredBy || ''), lines };
@@ -4760,6 +4782,42 @@ function afterDecision(at, runs, hold, now) {
   if (now - at > 3600000) return { kind: 'none' };
   return { kind: 'pending', hold: hold && hold.message && now - hold.at < 180000 ? String(hold.message) : '' };
 }
+// Une réponse qu'AUCUN run n'a suivie → ce qu'elle laisse à faire sur la demande `hd`, ou null (un run l'a suivie :
+// l'étape fait foi ; ou la réponse n'attendait rien — options d'effet `none`). `pending` : le lanceur ne l'a pas encore
+// lue ; `unapplied` : une heure sans suite. `effect` : ce que les options choisies attendent de CETTE demande (`close`
+// avant `go`), '' quand la carte ne le dit pas ; `line` : la ligne qui le porte. Sans cela, une demande arbitrée
+// redemandait « décide de la suite » comme si rien n'avait été répondu. PURE (testée : server/test/page-cards.test.ts).
+function decisionTodo(d, next, hd) {
+  if (!d || !next || (next.kind !== 'pending' && next.kind !== 'none')) return null;
+  const own = [];
+  for (const l of d.lines || []) for (const e of l.effects || []) if (!e.hd || e.hd === String(hd)) own.push({ effect: e.effect, line: l });
+  const eff = own.find(e => e.effect === 'close') || own.find(e => e.effect === 'go') || null;
+  if (!eff && own.length) return null;
+  return { state: next.kind === 'pending' ? 'pending' : 'unapplied', effect: eff ? eff.effect : '', line: eff ? eff.line : null };
+}
+// Cette réponse sans suite remplace-t-elle le « à toi » de l'étape (`kind` : celui de la vue) ? « Suite à décider » :
+// toujours — la suite EST décidée. Feu vert, clôture, geste manuel : seulement si la carte dit ce qu'elle attend.
+// → 'pending' | 'unapplied' | null. PURE (testée, idem).
+function decidedHolds(kind, dec) {
+  if (!dec) return null;
+  return kind === 'other' || (dec.effect && ['go', 'manual', 'close'].includes(kind)) ? dec.state : null;
+}
+// Les AUTRES demandes qu'une décision cite (option qui en vise une, ou « HD-… » dans le choix ou la précision), trois
+// au plus : « relancer le développement sur l'autre demande » se suit là-bas, pas ici. PURE (testée, idem).
+function decisionRefs(d, hd) {
+  const out = [], add = v => { const s = String(v || ''); if (s && s !== String(hd) && !out.includes(s) && out.length < 3) out.push(s); };
+  for (const l of (d && d.lines) || []) {
+    for (const e of l.effects || []) add(e.hd);
+    for (const m of (l.picked.join(' ') + ' ' + l.other).matchAll(/\bHD-([1-9]\d{0,8})\b/g)) add(m[1]);
+  }
+  return out;
+}
+// Pour chaque demande citée, son premier run parti depuis la réponse (null : aucun). `runs` : tous les runs connus,
+// { hd, dir, at, running, phase }. PURE (testée, idem).
+function decisionElsewhere(at, refs, runs) {
+  if (!at) return [];
+  return (refs || []).map(hd => ({ hd, run: (runs || []).filter(r => r && String(r.hd) === hd && r.at >= at - 60000).sort((a, b) => a.at - b.at)[0] || null }));
+}
 // Cartes répondues par demande, de la plus récente à la plus ancienne : celles du ticket (refreshCards), et en
 // attendant sa relecture celle qu'on vient d'envoyer d'ici.
 const answeredCards = new Map();
@@ -4767,35 +4825,62 @@ const answeredFor = hd => answeredCards.get(String(hd)) || [];
 const requestRuns = it => (it.runs || [it]).map(x => ({ dir: x.run.dir, at: x.run.at, running: !!x.run.running, phase: x.run.phase, outcome: x.outcome || '' }));
 const launcherHold = () => ((runData && runData.errors) || []).find(e => e.kind === 'lastWait') || null;
 function decidedState(it) {
-  const d = answeredFor(it.run.hd).map(cardDecision).filter(x => x.lines.length);
-  return { all: d, next: d.length ? afterDecision(d[0].at, requestRuns(it), launcherHold(), Date.now()) : null };
+  const hd = String(it.run.hd), d = answeredFor(hd).map(cardDecision).filter(x => x.lines.length);
+  if (!d.length) return { all: d, next: null, todo: null, elsewhere: [] };
+  const next = afterDecision(d[0].at, requestRuns(it), launcherHold(), Date.now());
+  return { all: d, next, todo: abandonedOf(hd) ? null : decisionTodo(d[0], next, hd), elsewhere: decisionElsewhere(d[0].at, decisionRefs(d[0], hd), runData && runData.runs) };
 }
-// Ce dont dépend le bloc : il se redessine quand la réponse change, quand un run en part, et chaque minute tant qu'on attend.
+// La réponse sans suite qui tient lieu de « à toi » pour cette demande (decidedHolds), ou null. Une carte qui attend
+// passe devant : c'est elle qu'il faut répondre.
+function decidedTodo(it) {
+  if (!answeredFor(it.run.hd).length || (it.cards && it.cards.length) || it.run.running) return null;
+  const t = decidedState(it).todo, v = viewOf(it).todo;
+  return t && v && decidedHolds(v.kind, t) ? t : null;
+}
+// Ce dont dépend le bloc : il se redessine quand la réponse change, quand un run en part (ici ou sur une demande
+// citée), et chaque minute tant qu'on attend.
 function decidedSig(it) {
   const s = decidedState(it), n = s.next;
-  return s.all.map(d => d.id + ':' + d.at).join(',') + '|' + (n ? n.kind + (n.run ? n.run.dir : '') + (n.kind === 'pending' || n.kind === 'running' ? Math.floor(Date.now() / 60000) : '') : '');
+  return s.all.map(d => d.id + ':' + d.at).join(',') + '|' + (n ? n.kind + (n.run ? n.run.dir : '') + (n.kind === 'pending' || n.kind === 'running' ? Math.floor(Date.now() / 60000) : '') : '')
+    + '|' + s.elsewhere.map(e => e.hd + ':' + (e.run ? e.run.dir + (e.run.running ? '+' : '') : '')).join(',');
 }
 const decidedText = l => l.picked.join(', ') + (l.other ? (l.picked.length ? ' — ' : '') + '« ' + l.other + ' »' : '');
+const decidedWhen = at => at ? new Date(at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
+// La décision en une phrase, pour le bandeau et la consigne d'une session : « Suivi → Clore en doublon ; … ».
+const decidedSummary = d => d.lines.map(l => l.header + ' → ' + decidedText(l)).join(' ; ');
 // La réponse donnée et ce qui l'a suivie, en tête du bloc « Piloter » : sans elle, la carte répondue disparaissait et
 // rien ne disait ni ce qui avait été décidé, ni si le lanceur l'avait repris.
 function renderDecided(box, it) {
-  const { all, next } = decidedState(it);
+  const { all, next, todo, elsewhere } = decidedState(it);
   if (!all.length) return;
   const d = all[0], now = Date.now(), c = el('div', 'banner decided');
-  c.append(el('div', 'dh', d.title + (d.at ? ' · ' + new Date(d.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '') + (d.by ? T(' · par ', ' · by ') + d.by : '')));
+  c.append(el('div', 'dh', d.title + (d.at ? ' · ' + decidedWhen(d.at) : '') + (d.by ? T(' · par ', ' · by ') + d.by : '')));
   for (const l of d.lines) { const row = el('div', 'dl'); row.append(el('b', null, l.header), ' → ' + decidedText(l)); c.append(row); }
   if (next) {
     const ph = next.run ? RUN_FR[next.run.phase] || next.run.phase : '';
     const txt = next.kind === 'running' ? T('▶ Depuis cette réponse : run « ' + ph + ' » en cours depuis ' + ago(now - next.run.at) + '.', '▶ Since this answer: "' + ph + '" run in progress for ' + ago(now - next.run.at) + '.')
       : next.kind === 'done' ? T('✔ Depuis cette réponse : run « ' + ph + ' » parti à ' + hhmm(next.run.at) + ', terminé' + (next.run.outcome ? ' (' + next.run.outcome + ')' : '') + '.', '✔ Since this answer: "' + ph + '" run started at ' + hhmm(next.run.at) + ', over' + (next.run.outcome ? ' (' + next.run.outcome + ')' : '') + '.')
       : next.kind === 'pending' ? T('⏳ Pas encore reprise par le lanceur : il relit la demande à sa prochaine passe, et le run qui en part apparaîtra ici.', '⏳ Not yet taken by the launcher: it reads the request again on its next pass, and the run it starts will show here.') + (next.hold ? T(' Il dit attendre : ', ' It says it is waiting: ') + next.hold : '')
-      : T('Aucun run n’a suivi cette réponse.', 'No run followed this answer.');
+      // La carte dit ce qu'elle attendait : on dit ce qui manque, au lieu d'un constat neutre sous un « à toi ».
+      : todo && todo.effect === 'close' ? T('⚠ Aucun run n’a suivi cette réponse et la demande n’est pas close : il reste à la clore, ci-dessous.', '⚠ No run followed this answer and the request is not closed: it remains to close it, below.')
+      : todo && todo.effect === 'go' ? T('⚠ Aucun run n’a suivi cette réponse : le correctif n’est pas parti, il reste à donner le feu vert ci-dessous.', '⚠ No run followed this answer: the fix did not start, the go-ahead remains to be given below.')
+      : T('Aucun run n’a suivi cette réponse sur cette demande.', 'No run followed this answer on this request.');
     const n = el('div', 'dn', txt);
     if (next.run && next.run.dir !== it.run.dir && it.runs) {
       const b = el('button', 'quick', T('Voir ce run', 'See this run'));
       b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (next.run.dir === head) runPick.delete(it.key); else runPick.set(it.key, next.run.dir); runFile = null; renderDetail(true); };
       n.append(' ', b);
     }
+    c.append(n);
+  }
+  // La réponse renvoie à une autre demande : sa suite se lit là-bas. « Rien non plus » ne se dit qu'une fois l'heure passée.
+  for (const e of elsewhere) {
+    if (!e.run && !(next && next.kind === 'none')) continue;
+    const ph = e.run ? RUN_FR[e.run.phase] || e.run.phase : '';
+    const n = el('div', 'dn', !e.run ? T('Aucun run non plus sur HD-' + e.hd + ' depuis cette réponse.', 'No run on HD-' + e.hd + ' either since this answer.')
+      : e.run.running ? T('↪ Sur HD-' + e.hd + ' depuis cette réponse : run « ' + ph + ' » en cours depuis ' + ago(now - e.run.at) + '.', '↪ On HD-' + e.hd + ' since this answer: "' + ph + '" run in progress for ' + ago(now - e.run.at) + '.')
+      : T('↪ Sur HD-' + e.hd + ' depuis cette réponse : run « ' + ph + ' » parti le ' + decidedWhen(e.run.at) + '.', '↪ On HD-' + e.hd + ' since this answer: "' + ph + '" run started on ' + decidedWhen(e.run.at) + '.'));
+    if (e.run) { const b = el('button', 'quick', T('Voir HD-' + e.hd, 'See HD-' + e.hd)); b.onclick = () => openRun(e.hd); n.append(' ', b); }
     c.append(n);
   }
   if (all.length > 1) {
@@ -4866,10 +4951,12 @@ function devResumePrompt(hd, runDir, reason) {
 // Premier message de la session qui prend la suite d'un DEV ABANDONNÉ (PURE, testée : server/test/page-pure.test.ts) : ce que le
 // lanceur a dit, le dossier de son run, et une dernière ligne à compléter — la consigne (« c'est réglé à la main, préviens
 // le demandeur »). Laissée vide, la session fait le point et propose la suite.
-function devAbandonedPrompt(hd, runDir, reason) {
-  const why = String(reason || '').replace(/\s+/g, ' ').trim();
+function devAbandonedPrompt(hd, runDir, reason, decided) {
+  const why = String(reason || '').replace(/\s+/g, ' ').trim(), said = String(decided || '').replace(/\s+/g, ' ').trim();
   return ['Le développement automatique de la demande HD-' + hd + ' a été abandonné par le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
     'Lis d’abord la demande' + (runDir ? ' et le dossier « ' + runDir + ' » des runs du lanceur (brief, résultat du dev)' : '') + ' pour savoir où il s’est arrêté et pourquoi.',
+    // Carte répondue restée sans suite : la session part de ce qui est DÉJÀ décidé, au lieu de le redemander.
+    ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + '), et aucun run n’a suivi cette réponse : elle reste à appliquer.'] : []),
     'Hors de ma consigne, n’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.',
     'Ma consigne pour la suite (si rien ne suit, dis-moi où en est la demande et propose la suite) : '].join('\n\n');
 }
@@ -5026,7 +5113,12 @@ function renderOrders(it) {
   if (dec) renderDecision(box, it, dec);
   const row = el('div', 'actions');
   // Le geste que la demande attend (son « à toi ») ressort : après un refus, c'est le premier proposé.
-  const want = (it.picked && byKey(it.key) || it).todo, lead = !want ? null : { pr:'merge', go:'go', close:'close' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
+  const req = it.picked && byKey(it.key) || it, want = req.todo;
+  // Réponse restée sans suite : le geste qu'elle attendait ressort, et son texte s'y propose (mot au demandeur, consigne).
+  const dt = decidedTodo(req), dd = dt && dt.state === 'unapplied' ? decidedState(req).all[0] : null;
+  const fill = dd ? { abandon: dt.effect === 'close' ? decidedText(dt.line) : '', go: dt.effect === 'go' ? decidedText(dt.line) : '' } : {};
+  const lead = dd && dt.effect === 'close' ? (list.includes('close') ? 'close' : 'abandon') : dd && dt.effect === 'go' ? 'go'
+    : !want ? null : { pr:'merge', go:'go', close:'close' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
   for (const o of list) {
     if (o === 'verdict') {
       row.append(el('span', 'meta', T('Verdict du diagnostic :', 'Diagnosis verdict:')));
@@ -5040,12 +5132,12 @@ function renderOrders(it) {
     b.onclick = () => o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
       : o === 'session' && stage === 'dev-abandoned' ? openNew(null, { title: 'Suite du dev abandonné de HD-' + hd,
-        prompt: devAbandonedPrompt(hd, r.dir, r.detail), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] })
+        prompt: devAbandonedPrompt(hd, r.dir, r.detail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] })
       : o === 'session' ? openNew(null, { title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] })
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
       : o === 'close' ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && !orderUi.text.trim() ? CLOSE_WORD : orderUi.text, renderOrders(it))
-      : (o === 'go' || o === 'merge' || o === 'retry' || o === 'abandon') ? (orderUi.open = orderUi.open === o ? null : o, renderOrders(it)) : sendOrder(it, { order: o });
+      : (o === 'go' || o === 'merge' || o === 'retry' || o === 'abandon') ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && fill[o] && !orderUi.text.trim() ? fill[o] : orderUi.text, renderOrders(it)) : sendOrder(it, { order: o });
     row.append(b);
   }
   box.append(row);
@@ -5077,6 +5169,17 @@ function renderOrders(it) {
     const reasons = (runData && Array.isArray(runData.abandonReasons)) ? runData.abandonReasons : [];
     startAbandonAi(it, hd);
     const ai = abandonAiChip(it);
+    // Réponse restée sans suite : ce qui a été décidé s'offre comme mot, ligne par ligne (la carte ne dit pas toujours laquelle clôt).
+    if (dd) {
+      const mine = el('div', 'actions');
+      mine.append(el('span', 'meta', T('Ta réponse :', 'Your answer:')));
+      for (const l of dd.lines) {
+        const t = decidedText(l), c = el('button', 'quick' + (orderUi.text === t ? ' primary' : ''), t.length > 60 ? t.slice(0, 57) + '…' : t); c.title = l.header + ' → ' + t; c.disabled = orderUi.busy;
+        c.onclick = () => { orderUi.text = t; renderOrders(it); };
+        mine.append(c);
+      }
+      f.append(mine);
+    }
     if (reasons.length || ai) {
       const chips = el('div', 'actions');
       chips.append(el('span', 'meta', T('Motif :', 'Reason:')));

@@ -17,10 +17,14 @@ type Fns = { shownRuns: (r: unknown[] | null, c: unknown[] | null, s: number, se
   cardAnswers: (c: unknown, p: unknown, o: unknown) => { answers?: unknown[]; missing?: string[]; error?: string };
   cardAnsweredText: (hd: string, missing: string[], j: unknown) => string;
   cardDecision: (c: unknown) => { id: string; title: string; at: number; by: string; lines: { header: string; picked: string[]; other: string }[] };
-  afterDecision: (at: number, runs: unknown[], hold: unknown, now: number) => { kind: string; run?: { dir: string }; hold?: string } | null };
+  afterDecision: (at: number, runs: unknown[], hold: unknown, now: number) => { kind: string; run?: { dir: string }; hold?: string } | null;
+  decisionTodo: (d: unknown, next: unknown, hd: string) => { state: string; effect: string; line: { header: string } | null } | null;
+  decidedHolds: (kind: string | null, dec: unknown) => string | null;
+  decisionRefs: (d: unknown, hd: string) => string[];
+  decisionElsewhere: (at: number, refs: string[], runs: unknown[] | null) => { hd: string; run: { dir: string } | null }[] };
 const decidedFr = js.match(/\nconst DECIDED_FR = \{.*\};\n/)![0];
-const fns = new Function(cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision'].map(grab).join('\n')
-  + '\nreturn { shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision };')() as Fns;
+const fns = new Function(cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere'].map(grab).join('\n')
+  + '\nreturn { shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere };')() as Fns;
 
 describe('après « Envoyer les réponses »', () => {
   test('cardAnsweredText : ce que l’orchestrateur a fait de la réponse, sinon la phrase d’avant', () => {
@@ -163,5 +167,64 @@ describe('carte répondue : la décision reste à l’écran', () => {
     expect(fns.afterDecision(at, [], { message: 'mémoire basse', at: at - 600000 }, at + 120000)).toEqual({ kind: 'pending', hold: '' });
     expect(fns.afterDecision(at, [], null, at + 3700000)).toEqual({ kind: 'none' });
     expect(fns.afterDecision(0, [], null, at)).toBeNull();
+  });
+});
+
+// Arbitrage rendu sur une demande dont le dev est abandonné : « relancer sur l'autre demande, clore celle-ci en doublon ».
+// Aucun run ne suit ICI : la page ne doit ni redemander de décider, ni ignorer ce qui se passe sur l'autre demande.
+describe('réponse qu’aucun run n’a suivie', () => {
+  const suivi = { id: 'suivi', header: 'Suivi de HD-111111', question: 'Qu’en faire ?', options: [{ id: 'doublon', label: 'Clore en doublon de HD-222222', effect: 'close' }, { id: 'garder', label: 'Garder ouverte', effect: 'none' }] };
+  const correctif = { id: 'correctif', header: 'Correctif', question: 'Où ?', options: [{ id: 'relancer', label: 'Relancer le développement', effect: 'go', hd: 222222 }, { id: 'ici', label: 'Corriger ici', effect: 'go' }, { id: 'x', label: 'X', effect: 'efface-tout', hd: 'abc' }] };
+  const card = { id: 7, hd: '111111', kind: 'arbitrage', flavor: 'arbitrage', questions: [correctif, suivi], answeredAt: '2026-11-21T14:54:00' };
+  const answered = (a: unknown[]) => fns.cardDecision({ ...card, answers: a });
+  const plain = fns.cardDecision({ ...arbitrage, answeredAt: '2026-11-21T14:54:00', answers: [{ questionId: 'q', selected: ['b'], other: 'voir HD-333333 et HD-42' }] });
+  test('cardForm, cardDecision : l’effet d’une option et la demande qu’elle vise, quand la carte les dit', () => {
+    const o = fns.cardForm(card).questions[0]!.options as Record<string, unknown>[];
+    expect(o.map((x) => [x.id, x.effect, x.hd])).toEqual([['relancer', 'go', '222222'], ['ici', 'go', undefined], ['x', undefined, undefined]]);
+    expect(answered([{ questionId: 'correctif', selected: ['relancer'] }, { questionId: 'suivi', selected: ['doublon'] }]).lines).toEqual([
+      { header: 'Correctif', picked: ['Relancer le développement'], other: '', effects: [{ effect: 'go', hd: '222222' }] },
+      { header: 'Suivi de HD-111111', picked: ['Clore en doublon de HD-222222'], other: '', effects: [{ effect: 'close', hd: '' }] }]);
+  });
+  test('decisionTodo : en attente du lanceur, puis sans suite — avec ce que la carte attendait de CETTE demande', () => {
+    const d = answered([{ questionId: 'correctif', selected: ['relancer'] }, { questionId: 'suivi', selected: ['doublon'] }]);
+    expect(fns.decisionTodo(d, { kind: 'pending', hold: '' }, '111111')).toMatchObject({ state: 'pending', effect: 'close' });
+    // Le correctif vise l'autre demande : ici, il reste à clore.
+    expect(fns.decisionTodo(d, { kind: 'none' }, '111111')).toMatchObject({ state: 'unapplied', effect: 'close', line: { header: 'Suivi de HD-111111' } });
+    expect(fns.decisionTodo(answered([{ questionId: 'correctif', selected: ['ici'] }]), { kind: 'none' }, '111111')).toMatchObject({ effect: 'go', line: { header: 'Correctif' } });
+    // Carte qui ne dit rien de ses effets : sans suite, mais on ne sait pas quel geste reste.
+    expect(fns.decisionTodo(plain, { kind: 'none' }, '42')).toEqual({ state: 'unapplied', effect: '', line: null });
+    // Un effet qui ne vise que l'autre demande ne dit rien de celle-ci.
+    expect(fns.decisionTodo(answered([{ questionId: 'correctif', selected: ['relancer'] }]), { kind: 'none' }, '111111')).toEqual({ state: 'unapplied', effect: '', line: null });
+  });
+  test('decisionTodo : rien à dire quand un run a suivi, ou quand la réponse n’attendait rien', () => {
+    const d = answered([{ questionId: 'suivi', selected: ['doublon'] }]);
+    expect(fns.decisionTodo(d, { kind: 'done', run: { dir: 'a' } }, '111111')).toBeNull();
+    expect(fns.decisionTodo(d, { kind: 'running', run: { dir: 'a' } }, '111111')).toBeNull();
+    expect(fns.decisionTodo(d, null, '111111')).toBeNull();
+    expect(fns.decisionTodo(null, { kind: 'none' }, '111111')).toBeNull();
+    expect(fns.decisionTodo(answered([{ questionId: 'suivi', selected: ['garder'] }]), { kind: 'none' }, '111111')).toBeNull();
+    expect(fns.decisionTodo(answered([{ questionId: 'suivi', selected: ['garder'] }]), { kind: 'pending' }, '111111')).toBeNull();
+  });
+  test('decidedHolds : « suite à décider » toujours ; feu vert, clôture, geste manuel seulement si la carte dit son effet ; jamais une PR', () => {
+    const dec = (effect: string, state = 'unapplied') => ({ state, effect });
+    expect(fns.decidedHolds('other', dec(''))).toBe('unapplied');
+    expect(fns.decidedHolds('other', dec('', 'pending'))).toBe('pending');
+    for (const k of ['go', 'manual', 'close']) { expect(fns.decidedHolds(k, dec('')), k).toBeNull(); expect(fns.decidedHolds(k, dec('close')), k).toBe('unapplied'); }
+    for (const k of ['pr', 'refused', null]) expect(fns.decidedHolds(k, dec('close')), String(k)).toBeNull();
+    expect(fns.decidedHolds('other', null)).toBeNull();
+  });
+  test('decisionRefs : les autres demandes citées — option qui en vise une, ou « HD-… » dans le texte —, sans celle de la carte', () => {
+    const d = answered([{ questionId: 'correctif', selected: ['relancer'] }, { questionId: 'suivi', selected: ['doublon'], other: 'comme HD-111111' }]);
+    expect(fns.decisionRefs(d, '111111')).toEqual(['222222']);
+    expect(fns.decisionRefs(plain, '42')).toEqual(['333333']);
+    expect(fns.decisionRefs({ lines: [{ header: 'x', picked: [], other: 'HD-1 HD-2 HD-3 HD-4 HD-0 HD-1' }] }, '9')).toEqual(['1', '2', '3']);
+    expect(fns.decisionRefs(null, '42')).toEqual([]);
+  });
+  test('decisionElsewhere : le premier run de chaque demande citée parti depuis la réponse', () => {
+    const runs = [{ hd: '222222', dir: 'c', at: 9000000 }, { hd: 222222, dir: 'b', at: 5000000 }, { hd: '222222', dir: 'a', at: 1000 }, { hd: '111111', dir: 'z', at: 6000000 }];
+    expect(fns.decisionElsewhere(4000000, ['222222', '333333'], runs)).toEqual([{ hd: '222222', run: runs[1] }, { hd: '333333', run: null }]);
+    expect(fns.decisionElsewhere(9500000, ['222222'], runs)).toEqual([{ hd: '222222', run: null }]);
+    expect(fns.decisionElsewhere(4000000, ['222222'], null)).toEqual([{ hd: '222222', run: null }]);
+    expect(fns.decisionElsewhere(0, ['222222'], runs)).toEqual([]);
   });
 });
