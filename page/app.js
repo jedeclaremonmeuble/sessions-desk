@@ -901,11 +901,12 @@ function indicLoad(it) {
   if (!it.sessionId) return;
   const key = (it.machine || '') + '|' + it.sessionId, now = Date.now();
   if (indic.key !== key) indic = { key, at: 0, since: null, data: null, busy: false };
-  if (indic.busy || (indic.since === it.since && now - indic.at < (it.state === 'busy' ? 5000 : 30000))) return;
+  const asked = !!recapAsk && recapAsk.key === key && now < recapAsk.until;   // résumé demandé : relu sans attendre
+  if (indic.busy || (indic.since === it.since && now - indic.at < (asked ? 2000 : it.state === 'busy' ? 5000 : 30000))) return;
   const mine = indic; mine.busy = true; mine.since = it.since;
   fetch(sx(it, '/api/indicators?id=' + encodeURIComponent(it.sessionId)), { cache:'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
     mine.at = Date.now(); mine.busy = false;
-    if (d && !d.error) { mine.data = d; if (indic === mine) { indicDraw(it); mcpDraw(it); outsDraw(it); ctxSync(); } }
+    if (d && !d.error) { mine.data = d; if (indic === mine) { indicDraw(it); mcpDraw(it); outsDraw(it); recapDraw(it); ctxSync(); } }
   }).catch(() => { mine.at = Date.now(); mine.busy = false; });
 }
 // Remplit le bloc #indic de l'en-tête (créé par renderDetail) ; caché tant qu'il n'y a ni tour terminé ni sous-agent.
@@ -1089,6 +1090,60 @@ function outsDraw(it) {
   });
   if (ind.filesHidden) box.append(el('div', 'tx', T(ind.filesHidden + ' plus anciens non listés', ind.filesHidden + ' older ones not listed')));
   if (!col) { if (outsScroll.key !== key) outsScroll = { key, top: 0 }; box.scrollTop = outsScroll.top; box.onscroll = () => { outsScroll.top = box.scrollTop; }; }
+}
+
+// ── Résumé d'une session (mêmes indicateurs : /api/indicators → recaps) ──
+// Claude Code résume la session en une ou deux phrases (où elle en est, ce qui vient ensuite) quand on y revient
+// après une absence, ou à la demande (« /recap »), et l'écrit dans le transcript. La page montre le dernier, garde
+// les précédents repliés, et « Résumer maintenant » envoie /recap : le résumé revient par le même chemin.
+// Les résumés à montrer, du plus récent au plus ancien. Pure (testée : server/test/indicators.test.ts).
+function recapRows(ind) {
+  return (ind && Array.isArray(ind.recaps) ? ind.recaps : []).filter(r => r && typeof r.text === 'string' && r.text.trim()).map(r => ({ text: r.text.trim(), at: r.at || null }));
+}
+// Un résumé demandé depuis la page est-il encore attendu ? `ask` : { key, n, until } noté au clic, `n` étant le
+// nombre de résumés écrits à ce moment. Faux dès qu'un résumé de plus est là, ou passé le délai. Pure (testée).
+function recapWaiting(ask, key, total, now) {
+  return !!ask && ask.key === key && now < ask.until && total <= ask.n;
+}
+let recapAsk = null, recapOld = { key: null, open: false };
+// Remplit #recap (créé par renderDetail) : une section de la colonne « Contexte », un bloc dépliable dans l'en-tête.
+// Redessiné seulement quand il change : un résumé précédent déplié le reste.
+function recapDraw(it) {
+  const box = $('recap'); if (!box) return;
+  const key = (it.machine || '') + '|' + it.sessionId, ind = indic.key === key ? indic.data : null, col = box.tagName !== 'DETAILS';
+  const rows = recapRows(ind), hidden = (ind && ind.recapsHidden) || 0, total = rows.length + hidden;
+  const canAsk = canWrite && isLive(it) && !it.headless && !!it.pid, wait = recapWaiting(recapAsk, key, total, Date.now());
+  if (recapAsk && recapAsk.key === key && !wait) recapAsk = null;
+  const sig = JSON.stringify([key, rows, hidden, canAsk, wait]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig; box.hidden = !rows.length && !canAsk; box.replaceChildren(); if (box.hidden) return;
+  if (!col) {
+    const sm = el('summary', 'vh', '📝 ' + T('Résumé', 'Summary') + (rows[0] && rows[0].at ? ' · ' + convWhen(rows[0].at) : ''));
+    sm.title = T('Résumé de la session écrit par Claude Code : au retour après une absence, ou à la demande (/recap).', 'Summary of the session written by Claude Code: on coming back after an absence, or on request (/recap).');
+    box.open = localStorage.getItem('cc.recap') !== '0';
+    box.ontoggle = () => localStorage.setItem('cc.recap', box.open ? '1' : '0');
+    box.append(sm);
+  }
+  const line = r => { const l = el('div', 'tw rc', r.text); if (r.at) l.title = new Date(r.at).toLocaleString(LOCALE); return l; };
+  if (rows[0]) { box.append(line(rows[0])); if (col && rows[0].at) box.append(el('div', 'tx', convWhen(rows[0].at))); }
+  else box.append(el('div', 'tx', T('Aucun résumé pour l’instant : Claude Code en écrit un quand on revient à la session après une absence, ou à la demande.', 'No summary yet: Claude Code writes one when you come back to the session after an absence, or on request.')));
+  if (canAsk) {
+    const b = el('button', null, wait ? T('⏳ résumé demandé…', '⏳ summary requested…') : T('📝 Résumer maintenant', '📝 Sum up now')); b.type = 'button'; b.disabled = wait;
+    b.title = T('Envoie « /recap » à la session (mis en file si elle travaille) : Claude Code écrit un résumé d’une ou deux phrases, affiché ici dès qu’il est prêt', 'Sends "/recap" to the session (queued if it is working): Claude Code writes a summary of a sentence or two, shown here as soon as it is ready');
+    b.onclick = async e => {
+      e.preventDefault();
+      if (await sendShortcut(it, '/recap')) { recapAsk = { key, n: total, until: Date.now() + 120000 }; const cur = byKey(it.key) || it; recapDraw(cur); indicLoad(cur); }
+    };
+    const l = el('div'); l.append(el('span', 'twb')); l.firstChild.append(b); box.append(l);
+  }
+  if (rows.length > 1) {
+    const d = el('details', 'rcold'), n = rows.length - 1 + hidden;
+    d.append(el('summary', 'tx', n + (n > 1 ? T(' précédents', ' earlier ones') : T(' précédent', ' earlier one'))));
+    for (const r of rows.slice(1)) { d.append(el('div', 'tx', r.at ? convWhen(r.at) : '—'), line(r)); }
+    if (hidden) d.append(el('div', 'tx', T(hidden + ' plus anciens non listés', hidden + ' older ones not listed')));
+    d.open = recapOld.key === key && recapOld.open; d.ontoggle = () => { recapOld = { key, open: d.open }; };
+    box.append(d);
+  }
 }
 
 // ── Serveurs MCP d'une session (/api/indicators → mcp, serveur : mcp.ts) ──
@@ -6542,12 +6597,15 @@ async function sendShortcut(it, command) {
   if (sending) return;
   if (link.down) return say(T('serveur injoignable', 'server unreachable'));
   if (!await slashConfirm(command, cmdKey(it), '« ' + label(it) + ' »')) return;
+  let sent = false;   // rendu à l'appelant : la commande est partie (ou mise en file)
   sending = true; say(T('envoi de ' + command + ' à « ' + label(it) + ' »…', 'sending ' + command + ' to "' + label(it) + '"…'));
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: command, force: true }) })).json();
     say(r.error ? T('non envoyé : ', 'not sent: ') + r.error : T(command + (it.status === 'busy' ? ' mis en file pour « ' : ' envoyé à « ') + label(it) + ' »', command + (it.status === 'busy' ? ' queued for "' : ' sent to "') + label(it) + '"'));
+    sent = !r.error;
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; tick();
+  return sent;
 }
 // MODÈLE POUR CETTE SESSION SEULEMENT. « /model <nom> » change aussi le réglage par défaut des prochaines sessions ;
 // le serveur rejoue donc le menu /model du terminal (curseur sur le modèle, touche « s ») en relisant l'écran à chaque
@@ -7283,9 +7341,10 @@ function renderDetail(force) {
       const cw = el('div', 'ctxsess'); cw.id = 'ctxwait';
       const wt = el('span', null, T('En attente', 'Waiting for')), wn = el('span'); wn.id = 'ctxwn'; wt.append(wn);
       const pt = el('span', null, T('Derniers prompts', 'Recent prompts')); pt.id = 'ctxpt';
+      const cr = el('div', 'ctxsess'); cr.id = 'ctxrecap';
       const cf = el('div', 'ctxsess'); cf.id = 'ctxfiles';
       const ft = el('span', null, T('Fichiers et livrables', 'Files and deliverables')), fn = el('span'); fn.id = 'ctxfn'; ft.append(fn);
-      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('session', T('Session', 'Session'), cs), ctxSection('files', ft, cf), ctxSection('prompts', pt, pr));
+      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', T('Résumé', 'Summary'), cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('files', ft, cf), ctxSection('prompts', pt, pr));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -7393,6 +7452,13 @@ function renderDetail(force) {
   if (isLive(it) && it.pid) { const wb = el('details', 'twaits indic why'); wb.id = 'whybox'; fiche.append(wb); whyDraw(it); }
   if (it.kind === 'open') fiche.append(gitBlock(it));
   { const eb = it.kind === 'open' && data.environments ? envBlock(it) : null; if (eb) fiche.append(eb); }
+  // Résumé de la session : sa section de la colonne, sinon un bloc dépliable de l'en-tête.
+  if (it.sessionId) {
+    const cr = $('ctxrecap'); let rb = cr && cr.firstElementChild;
+    if (side && cr) { if (!rb) { rb = el('div', 'twaits recap'); rb.id = 'recap'; rb.hidden = true; cr.append(rb); } }
+    else { if (cr) cr.replaceChildren(); rb = el('details', 'twaits indic recap'); rb.id = 'recap'; rb.hidden = true; head.append(rb); }
+    recapDraw(it);
+  }
   // Fichiers et livrables : leur section de la colonne, sinon un bloc dépliable de l'en-tête.
   if (it.sessionId) {
     const cf = $('ctxfiles'); let ob = cf && cf.firstElementChild;
@@ -7441,7 +7507,7 @@ function ctxSection(name, title, content) {
 const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };
 // Une section disparaît quand elle n'a rien à montrer (contenu dans l'en-tête, rien d'attendu, indicateurs pas encore lus).
 function ctxSync() {
-  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
+  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
 }
 // Combien de choses sont attendues, pour le titre de la section « En attente » : messages en file, réveils programmés,
 // demande Teams entrante, réponses de collègues pas encore arrivées, validations attendues. Une réponse arrivée ou une

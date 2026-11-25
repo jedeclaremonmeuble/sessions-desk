@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { agentRun, citedNames, IndicatorReader, MAX_FILES, mergeOutputs, newCited, newOuts, resolveCited, scanCited, scanOutputs, scanTurns, type TurnScan } from '../src/indicators.ts';
+import { agentRun, citedNames, IndicatorReader, MAX_FILES, MAX_RECAPS, mergeOutputs, newCited, newOuts, newRecaps, resolveCited, scanCited, scanOutputs, scanRecaps, scanTurns, type TurnScan } from '../src/indicators.ts';
 import { PAGE_DIR } from './helpers.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-indicateurs-'));
@@ -130,6 +130,43 @@ describe('fichiers cités', () => {
   });
 });
 
+describe('résumés de la session', () => {
+  // Ligne telle que Claude Code l'écrit : le texte, puis l'heure.
+  const recap = (at: string, content: string): string => JSON.stringify({ parentUuid: 'x', isSidechain: false, type: 'system', subtype: 'away_summary', content, timestamp: at, uuid: 'u', isMeta: false, sessionId: SID }) + '\n';
+  const scan = (text: string) => { const acc = newRecaps(); scanRecaps(Buffer.from(text), 0, acc, true); return acc; };
+
+  test('texte et heure, le plus récent en dernier, sans la mention des réglages', () => {
+    expect(scan(said('a') + recap(T1, 'Objectif : corriger l\'export « ventes ».\nProchaine étape : ton go. (turn off recaps in /config)') + turn(1000) + recap(T2, 'La PR #128 est mergée.')).recaps)
+      .toEqual([{ text: 'Objectif : corriger l\'export « ventes ».\nProchaine étape : ton go.', at: Date.parse(T1) }, { text: 'La PR #128 est mergée.', at: Date.parse(T2) }]);
+  });
+  test('la même ligne citée dans un message ne compte pas, un texte vide non plus', () => {
+    expect(scan(said(recap(T1, 'cité')) + recap(T2, '  ') + recap(T3, 'vrai')).recaps).toEqual([{ text: 'vrai', at: Date.parse(T3) }]);
+  });
+  test('tampon coupé n\'importe où : rien de perdu, rien en double', () => {
+    const whole = Buffer.from(said('a') + recap(T1, 'premier "cité"') + said('b') + recap(T2, 'second'));
+    for (let cutAt = 1; cutAt < whole.length; cutAt += 3) {
+      const acc = newRecaps();
+      const next = scanRecaps(whole.subarray(0, cutAt), 0, acc);
+      expect(next).toBeLessThanOrEqual(cutAt);
+      scanRecaps(whole.subarray(next), next, acc, true);
+      expect(acc.recaps.map((r) => r.text), `coupe à ${cutAt}`).toEqual(['premier "cité"', 'second']);
+    }
+  });
+  test('au-delà de la limite, les plus anciens sont seulement comptés', () => {
+    const acc = scan(Array.from({ length: MAX_RECAPS + 3 }, (_, i) => recap(T1, 'résumé ' + i)).join(''));
+    expect(acc.recaps).toHaveLength(MAX_RECAPS); expect(acc.dropped).toBe(3);
+    expect(acc.recaps[0]!.text).toBe('résumé 3'); expect(acc.recaps.at(-1)!.text).toBe('résumé ' + (MAX_RECAPS + 2));
+  });
+  test('lecture d\'une session : du plus récent au plus ancien, seule la suite est relue', async () => {
+    const f = join(dir, 'recaps.jsonl'), r = new IndicatorReader();
+    writeFileSync(f, said('a') + recap(T1, 'un'));
+    expect((await r.read(SID, f)).recaps).toEqual([{ text: 'un', at: Date.parse(T1) }]);
+    appendFileSync(f, turn(500) + recap(T2, 'deux'));
+    expect(await r.read(SID, f)).toMatchObject({ recaps: [{ text: 'deux' }, { text: 'un' }], recapsHidden: 0 });
+    expect((await r.read(SID, f)).recaps).toHaveLength(2);
+  });
+});
+
 describe('un sous-agent', () => {
   const line = (o: Record<string, unknown>): string => JSON.stringify({ parentUuid: 'p', isSidechain: true, agentId: 'a1', ...o }) + '\n';
   const use = (id: string, usage: Record<string, number>): string => line({
@@ -164,7 +201,7 @@ describe('lecture d\'une session', () => {
   test('sans sous-agent, puis le transcript grandit : seule la suite est relue', async () => {
     writeFileSync(file, said('a') + turn(1000));
     const r = new IndicatorReader();
-    expect(await r.read(SID, file)).toEqual({ workedMs: 1000, turns: 1, longestMs: 1000, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [], cited: [] });
+    expect(await r.read(SID, file)).toEqual({ workedMs: 1000, turns: 1, longestMs: 1000, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [], cited: [], recaps: [], recapsHidden: 0 });
     appendFileSync(file, said('b') + turn(2500));
     expect(await r.read(SID, file)).toMatchObject({ workedMs: 3500, turns: 2, longestMs: 2500 });
     expect(await r.read(SID, file)).toMatchObject({ workedMs: 3500, turns: 2 });
@@ -212,14 +249,14 @@ describe('lecture d\'une session', () => {
     expect(r.known('autre').size).toBe(0);
   });
   test('transcript absent : zéro, sans erreur', async () => {
-    expect(await new IndicatorReader().read(SID, join(dir, 'absent.jsonl'))).toEqual({ workedMs: 0, turns: 0, longestMs: 0, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [], cited: [] });
+    expect(await new IndicatorReader().read(SID, join(dir, 'absent.jsonl'))).toEqual({ workedMs: 0, turns: 0, longestMs: 0, agents: [], agentsHidden: 0, files: [], filesHidden: 0, prs: [], cited: [], recaps: [], recapsHidden: 0 });
   });
 });
 
 describe('page : ce qui s\'affiche', () => {
   const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const names = ['indicDur', 'agentState', 'agentLine', 'indicSummary', 'outName', 'outNote', 'outRows', 'outsSummary'];
+  const names = ['indicDur', 'agentState', 'agentLine', 'indicSummary', 'outName', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
   const NOW = Date.UTC(2026, 10, 20, 9, 0), MIN = 60_000;
   const agent = (o: Record<string, unknown> = {}) => ({ id: 'a1', type: 'Explore', description: 'Chercher', model: 'claude-haiku-5-5', background: false, finished: true, depth: 1, startedAt: NOW - 10 * MIN, lastAt: NOW - 10 * MIN + 64_000, tools: 8, tokens: 91_000, ...o });
@@ -265,5 +302,17 @@ describe('page : ce qui s\'affiche', () => {
     expect(page.outRows!({ files: [{ path: 'C:\\w\\a.ts', created: true, edits: 2, at: 30 }, { path: 'C:\\w\\b.ts', created: false, edits: 1, at: 10 }], cited: [{ name: 'docs/note.md', path: 'C:\\w\\docs\\note.md', at: 20 }, { name: 'x.md', path: null, at: 40 }] }))
       .toEqual([{ path: 'C:\\w\\a.ts', name: 'C:\\w\\a.ts', created: true, edits: 2, at: 30 }, { path: 'C:\\w\\docs\\note.md', name: 'docs/note.md', at: 20, cited: true }, { path: 'C:\\w\\b.ts', name: 'C:\\w\\b.ts', created: false, edits: 1, at: 10 }]);
     expect(page.outRows!({})).toEqual([]);
+  });
+  test('résumés : ceux qui ont un texte, dans l\'ordre reçu', () => {
+    expect(page.recapRows!({ recaps: [{ text: ' La PR est mergée. ', at: 20 }, { text: '', at: 15 }, null, { text: 'Diagnostic posé.' }] })).toEqual([{ text: 'La PR est mergée.', at: 20 }, { text: 'Diagnostic posé.', at: null }]);
+    expect(page.recapRows!({})).toEqual([]); expect(page.recapRows!(null)).toEqual([]);
+  });
+  test('résumé demandé : attendu jusqu\'à un résumé de plus, ou jusqu\'au délai', () => {
+    const ask = { key: '|s1', n: 2, until: 1000 };
+    expect(page.recapWaiting!(ask, '|s1', 2, 500)).toBe(true);
+    expect(page.recapWaiting!(ask, '|s1', 3, 500)).toBe(false);    // le résumé est arrivé
+    expect(page.recapWaiting!(ask, '|s1', 2, 1000)).toBe(false);   // délai passé
+    expect(page.recapWaiting!(ask, '|s2', 2, 500)).toBe(false);    // une autre session
+    expect(page.recapWaiting!(null, '|s1', 0, 0)).toBe(false);
   });
 });

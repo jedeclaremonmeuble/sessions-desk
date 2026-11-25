@@ -104,6 +104,9 @@ blocked, which it reports instead of answering. It never calls `/api/keys`.
    wrote or named (`IndicatorReader.known`) are served wherever they are — another worktree, an export left
    elsewhere — once its indicators have been read; the refusals of `files.ts` (secrets, `.git`, network shares,
    20 MB) still apply. A relative name is still looked for in the session's folders only.
+   Last, the session's summaries (`scanRecaps`): the `away_summary` lines Claude Code writes when it sums the session
+   up in a sentence or two, by itself when the user comes back after an absence or on `/recap`. The last 20, newest
+   first; the hint Claude Code appends to its first ones ("turn off recaps in /config") is dropped.
 9. **MCP servers** (`mcp.ts`) — replayed from the whole transcript, incrementally, during the same read as the
    scheduled tasks (`McpScan` taps `ScheduleScan`: one read per transcript; a transcript the loop stops reading for
    10 minutes is forgotten by both). Lines read: `deferred_tools_delta` (tools `mcp__<server>__<tool>` added and
@@ -433,6 +436,10 @@ folded with the `◧` button). What the session waits for (queued messages, sche
 expected answers, business validations) and its sheet (time worked, subagents, git) are drawn there when the column
 sits beside the history (`ctxSide`), in the header otherwise (column folded, narrow window, session without a
 terminal); the same blocks are built once, only their host changes.
+Its "summary" section (`recapDraw`) shows the last summary Claude Code wrote for the session, from the indicators,
+with the earlier ones folded; "Sum up now" sends `/recap` like a shortcut button, then the indicators are read every
+2 s until one more summary is there (`recapWaiting`, 2 minutes at most). Nothing is stored by the server: the
+transcript is the history, so a closed session keeps its summaries.
 Its "files and deliverables" section (`outsDraw`) lists the files the session wrote and the pull requests it
 created, from the indicators; a file that `/api/files` finds (in the session's folders, or anywhere for an absolute path the session wrote
 or named) is a link, the others stay plain names. In the column the list is drawn again only when it changes, so that it keeps its scroll position.
