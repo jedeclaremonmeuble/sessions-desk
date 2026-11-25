@@ -72,7 +72,10 @@ describe('dépôt d’un transfert', () => {
   test('paquet mal formé : 400 ; trop gros : 413', async () => {
     expect((await from(ALEX, '{"v":1}')).code).toBe(400);
     expect((await from(ALEX, 'pas du json')).code).toBe(400);
-    expect((await from(ALEX, offer(C, { note: 'x'.repeat(1024 * 1024 + 10) }))).code).toBe(413);
+    // Corps au-delà de 1 Mo : refusé sans être lu, puis la connexion est coupée. Selon l'instant, le client lit le 413
+    // ou voit la coupure pendant qu'il envoie encore : les deux disent le refus, et rien n'est entré dans la boîte.
+    const big = await from(ALEX, offer(C, { note: 'x'.repeat(1024 * 1024 + 10) })).then((r) => r.code, (e: NodeJS.ErrnoException) => e.code);
+    expect([413, 'ECONNRESET', 'EPIPE', 'ECONNABORTED']).toContain(big);
     expect((await inbox()).map((i) => i.id)).toEqual([B]);
   });
   test('être membre n’ouvre RIEN d’autre : ni lecture, ni action, ni la boîte elle-même', async () => {
