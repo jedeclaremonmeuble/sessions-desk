@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 import type { Dashboard } from '../src/state.ts';
-import { Launcher, runOfDir, runSessionTitle } from '../src/launcher.ts';
+import { Launcher, ORDER_HOT_MS, ORDER_HOT_TTL_MS, runOfDir, runSessionTitle } from '../src/launcher.ts';
 
 describe('vue du lanceur : cache et ordre', () => {
   const root = mkdtempSync(join(tmpdir(), 'sd-lanceur-'));
@@ -28,6 +28,25 @@ describe('vue du lanceur : cache et ordre', () => {
     expect(await seen()).toBe('pr-awaiting-approval');
     launcher.invalidate();
     expect(await seen()).toBe('delivering');
+  });
+  test('après un ordre accepté, la vue relue trop tôt n’est gardée que 2 s : le lanceur écrit la suite après avoir répondu', async () => {
+    const t0 = Date.now(), clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(t0);
+      stage('pr-awaiting-approval'); launcher.expectChange();
+      expect(await seen()).toBe('pr-awaiting-approval');          // la page relit aussitôt : encore l'étape d'avant
+      stage('delivering');                                  // le lanceur publie, 3 s après sa réponse
+      clock.mockReturnValue(t0 + 1000);
+      expect(await seen()).toBe('pr-awaiting-approval');
+      clock.mockReturnValue(t0 + ORDER_HOT_TTL_MS + 1);
+      expect(await seen()).toBe('delivering');
+      // Passé ORDER_HOT_MS, le cache de 15 s reprend.
+      clock.mockReturnValue(t0 + ORDER_HOT_MS + 1); launcher.invalidate();
+      expect(await seen()).toBe('delivering');
+      stage('pr-review');
+      clock.mockReturnValue(t0 + ORDER_HOT_MS + 10000);
+      expect(await seen()).toBe('delivering');
+    } finally { clock.mockRestore(); launcher.invalidate(); }
   });
   test('une vue commencée avant l’ordre ne remet pas l’ancienne étape en cache', async () => {
     stage('pr-awaiting-approval'); launcher.invalidate();

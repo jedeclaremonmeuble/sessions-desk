@@ -288,6 +288,8 @@ export function lookupHd(hd: string, env: NodeJS.ProcessEnv = process.env, mod: 
 /** Vue « demandes entières » : une demande qui attend l'utilisateur depuis moins longtemps que cela garde tous ses runs
  *  dans la vue, quelle que soit la fenêtre demandée — sinon elle quittait la liste à minuit, sa PR toujours à valider. */
 export const WAIT_KEEP_MS = 7 * 86400000;
+/** Après un ordre accepté (Launcher.expectChange) : durée pendant laquelle la vue ne se garde que ORDER_HOT_TTL_MS. */
+export const ORDER_HOT_MS = 60000, ORDER_HOT_TTL_MS = 2000;
 /** Journal de ce que l'utilisateur a DONNÉ depuis la page (ordres acceptés, cartes répondues) : durée et nombre gardés
  *  dans la vue, taille au-delà de laquelle le fichier est raccourci. */
 export const GIVEN_KEEP_MS = 7 * 86400000, GIVEN_MAX = 200, GIVEN_FILE_MAX = 512 * 1024;
@@ -388,6 +390,11 @@ export class Launcher {
    *  l'ordre : elle répond, mais ne remplit plus le cache — sinon la page gardait « PR à valider » et « Livrer la PR »
    *  jusqu'à 15 s après une livraison demandée. */
   invalidate(): void { this.#gen++; this.#cache.clear(); }
+  /** Un ordre ou une réponse vient d'être accepté : le lanceur n'écrit ce qui en découle (run `go`, nouvelle étape)
+   *  que quelques secondes APRÈS avoir répondu. La vue relue aussitôt par la page est donc encore celle d'avant, et
+   *  le cache de 15 s la resservait d'autant : pendant ORDER_HOT_MS, une vue ne se garde que ORDER_HOT_TTL_MS. */
+  expectChange(): void { this.#hotUntil = nowMs() + ORDER_HOT_MS; this.invalidate(); }
+  #hotUntil = 0;
   /** Un ordre vient d'être passé d'ici (la commande a répondu) : le lanceur peut reprendre son fichier dans la seconde,
    *  avant toute vue — on le retient donc sans l'avoir vu, avec l'étape publiée à cet instant. */
   noteOrder(hd: string, order: string): void {
@@ -534,7 +541,7 @@ export class Launcher {
     if (!isDir(this.runs)) return { present: false };
     const ck = `${hours}|${whole ? 1 : 0}`;
     const hit = this.#cache.get(ck);
-    if (hit && nowMs() - hit.at < 15000) return hit.value;
+    if (hit && nowMs() - hit.at < (nowMs() < this.#hotUntil ? ORDER_HOT_TTL_MS : 15000)) return hit.value;
     const now = nowMs(), gen = this.#gen;
     const st = readJson(join(this.root, 'state.json')) as Obj | undefined;
     const stagesRoot = readJson(join(this.root, 'stages.json')) as Obj | undefined;
