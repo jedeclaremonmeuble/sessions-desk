@@ -45,8 +45,21 @@ test('gel par CALCUL puis gel par ATTENTE : vus du fil de travail, avec la phase
   const log = read(f);
   expect(log).toMatch(/boucle figée depuis \d+ ms \(phase état\)/);
   expect(log).toMatch(/boucle toujours figée depuis \d+ ms \(phase état\)/);   // un gel qui dure est re-signalé
-  expect(log).toMatch(/débloquée après \d+ ms \(phase état\) : CPU \d+ ms sur \d+ ms, le serveur calculait/);
-  expect(log).toMatch(/débloquée après \d+ ms \(phase index\) : CPU \d+ ms sur \d+ ms, le serveur attendait/);
+  // Le verdict écrit est celui de stallVerdict sur le CPU et la durée écrits à côté : la mesure et le verdict vont ensemble.
+  const end = (p: string): { cpu: number; wall: number; verdict: string } => {
+    const m = new RegExp(`débloquée après \\d+ ms \\(phase ${p}\\) : CPU (\\d+) ms sur (\\d+) ms, (.*?) ; au début du gel`).exec(log);
+    if (!m) throw new Error(`pas de ligne « débloquée » pour la phase ${p} :\n${log}`);
+    return { cpu: Number(m[1]), wall: Number(m[2]), verdict: m[3]! };
+  };
+  const calc = end('état'), wait = end('index');
+  expect(calc.verdict).toBe(stallVerdict(calc.wall, calc.cpu));
+  expect(wait.verdict).toBe(stallVerdict(wait.wall, wait.cpu));
+  // Gel par calcul : du CPU a été consommé, ce n'est jamais « attendait ». Sur une machine chargée, la boucle de calcul
+  // n'obtient pas un cœur entier et le verdict peut être « mêlés » (vu en intégration continue : CPU 921 ms sur 1571 ms) ;
+  // les seuils eux-mêmes sont vérifiés plus haut, sur des nombres. Gel par attente : aucun CPU, toujours « attendait ».
+  expect(calc.verdict).not.toMatch(/attendait/);
+  expect(wait.verdict).toMatch(/attendait/);
+  expect(calc.cpu / calc.wall).toBeGreaterThan(wait.cpu / wait.wall + 0.2);
   // La fenêtre de mesure du CPU couvre TOUT le gel : un repère pris pendant le gel la raccourcirait.
   for (const m of log.matchAll(/débloquée après (\d+) ms .* sur (\d+) ms/g)) expect(Number(m[2])).toBeGreaterThanOrEqual(Number(m[1]) * 0.9);
 }, 20000);
