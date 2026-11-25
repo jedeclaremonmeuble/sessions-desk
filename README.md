@@ -326,7 +326,7 @@ screen or a conversation, reply, answer a dialog, mark as seen. Sessions of anot
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
   browser. Closing, restarting or starting a session, and attaching a file, are not relayed — do them on that
   machine's own page.
-- A machine that is off or asleep shows as one "unreachable" line; the rest of the list is unaffected.
+- A machine that is off or asleep simply has no session in the list; they come back as soon as it answers.
 - Keep the machines on close versions: a peer running an older server may not know a relayed route.
 
 ### Optional modules

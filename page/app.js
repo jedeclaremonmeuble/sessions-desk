@@ -544,7 +544,6 @@ function peerItems(peers, localIds) {
   return out;
 }
 /** Postes configurés qui ne répondent pas : une ligne chacun en tête de liste. */
-const peersDown = peers => (peers || []).filter(p => p && !p.ok);
 /** Page du poste qui porte la session (pour ce qui ne se fait que là-bas) ; null si l'adresse de ce poste est inconnue. */
 function peerPage(selfUrl, it) {
   const m = /^https:\/\/[^./]+\.([^/]+)$/.exec(selfUrl || '');
@@ -1985,10 +1984,14 @@ function placeTiles(box, next) {
 // sert pas : le veilleur marque lu ce qu'une session a traité. Lue par /api/teams-conversations, relue toutes les 30 s
 // et dès que le veilleur a refait sa liste ; les compteurs du bouton viennent de l'état (data.teams.conversations).
 let chatsMode = false, chatsData = null, chatsTimer = null;
+/** Texte d'une pastille de la barre d'outils : rien à zéro, « 99+ » au-delà (la pastille reste de la taille du coin). */
+function badgeText(n) {
+  return n > 99 ? '99+' : n > 0 ? String(n) : '';
+}
 const chatsOff = () => !(data && data.teams && data.teams.conversations);
 function chatsBadge() {
   const c = data && data.teams && data.teams.conversations, b = $('chatsbtn'); b.hidden = !c; if (!c) return;
-  const n = c.reply + c.unseen; $('chatsn').textContent = n ? String(n) : '';
+  const n = c.reply + c.unseen; $('chatsn').textContent = badgeText(n);
   if (chatsMode && chatsData && chatsData.at !== c.at) loadChats();   // le veilleur vient de refaire sa liste
 }
 function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
@@ -4195,12 +4198,6 @@ function renderList() {
   }
   // Nouvelle session lancée il y a plus d'une minute sans qu'aucune session n'ait démarré (serveur : launch-watch.ts).
   for (const l of data.launches || []) list.append(launchBanner(l));
-  // Autres postes injoignables (éteints, en veille) : dit en tête, sans rien bloquer — leurs sessions reviennent seules.
-  for (const p of peersDown(data.peers)) {
-    const b = el('div', 'rbanner peerdown', '🖧 ' + p.name + T(' — poste injoignable', ' — machine unreachable') + (p.at ? T(' · vu il y a ', ' · seen ') + ago(data.now - p.at) + T('', ' ago') : ''));
-    b.title = (p.error || T('pas encore lu', 'not read yet')) + T('\nSes sessions réapparaissent dès qu’il répond.', '\nIts sessions come back as soon as it answers.');
-    b.style.cursor = 'default'; list.append(b);
-  }
   // Brouillons de nouvelle session : en tête, avant tout. Recherche : seulement ceux qui correspondent ; filtre favoris : aucun.
   const drafts = favOnly ? [] : (data.drafts || []).filter(d => tokens.every(t => norm(draftHay(d)).includes(t)));
   if (drafts.length) {
@@ -4341,7 +4338,7 @@ function renderList() {
   }
   if (!flat.length && expandAll) list.append(el('div', 'grp', favOnly && !tokens.length ? T('Aucun favori — touche f sur une session', 'No favourites — press f on a session') : T('Aucun résultat', 'No results')));
   morphChildren($('list'), list);
-  const unread = data.notifs.filter(nf => nf.at > Number(localStorage.getItem('cc.notifSeen') || 0)).length; $('belln').textContent = unread ? unread : '';
+  const unread = data.notifs.filter(nf => nf.at > Number(localStorage.getItem('cc.notifSeen') || 0)).length; $('belln').textContent = badgeText(unread);
   const todo = allItems().filter(it => TODO.includes(it.state)).length;
   document.title = (todo ? '(' + todo + ') ' : '') + appTitle(T('Sessions Claude Code', 'Claude Code sessions'), location.hostname);
   showFaviconBadge(todo > 0);
