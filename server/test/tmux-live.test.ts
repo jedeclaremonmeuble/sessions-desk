@@ -2,12 +2,13 @@
 // dans un serveur tmux à part. Sauté là où tmux n'existe pas (Windows). Jamais sur une vraie session.
 // Puis le serveur entier sur ce même tmux : une session listée, lue, et à laquelle on écrit.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { FocusCode, SendCode } from '../src/driver.ts';
 import { TmuxDriver } from '../src/driver-tmux.ts';
+import { shQuote } from '../src/actions.ts';
 import { REPO } from './helpers.ts';
 import { reservePorts, portOf } from './parity/harness.ts';
 import { HAS_TMUX, TmuxBench, type TmuxConsole } from './tmux-helpers.ts';
@@ -97,6 +98,14 @@ describe.skipIf(!HAS_TMUX)('pilote tmux, vrai tmux', () => {
     expect(await c.call('send', { pid: process.pid, line: 'x' })).toBe(SendCode.Inaccessible);
   });
 
+  test('tabs : une fenêtre de plus, dans le dossier demandé, qui lance le programme donné tel quel', async () => {
+    const out = join(bench.root, 'fenetre.txt'); const before = bench.tmux('list-windows', '-t', 'test').trim().split('\n').length;
+    expect(await c.call('tabs', { tabs: [{ cwd: bench.root, argv: ['sh', '-c', `printf '%s' "$1" > ${shQuote(out)}; sleep 20`, 'sh', 'un; deux;'] }] })).toEqual({ opened: 1 });
+    for (let i = 0; i < 50 && !existsSync(out); i++) await sleep(100);
+    expect(readFileSync(out, 'utf8')).toBe('un; deux;');
+    expect(bench.tmux('list-windows', '-t', 'test').trim().split('\n')).toHaveLength(before + 1);
+  });
+
   test('console fermée : read → null, send → 2', async () => {
     const o = await bench.open('empty');
     o.close();
@@ -107,7 +116,9 @@ describe.skipIf(!HAS_TMUX)('pilote tmux, vrai tmux', () => {
 
   // ───── le serveur entier, sur un profil jetable et ce tmux ─────
   describe('serveur', () => {
-    const ID = 'aaaaaaaa-0000-4000-8000-0000000000a1';
+    const ID = 'aaaaaaaa-0000-4000-8000-0000000000a1', CLOSED = 'cccccccc-0000-4000-8000-0000000000c3';
+    let launched = ''; let work = '';
+    const launches = (): string => existsSync(launched) ? readFileSync(launched, 'utf8') : '';
     let proc: ChildProcess; let base: string; let release: () => void; let s: TmuxConsole; let stderr = '';
     const get = async (path: string): Promise<{ code: number; json: any }> => { const r = await fetch(base + path); return { code: r.status, json: await r.json().catch(() => null) }; };
 
@@ -115,7 +126,7 @@ describe.skipIf(!HAS_TMUX)('pilote tmux, vrai tmux', () => {
       release = await reservePorts();
       const port = portOf('node'); base = `http://localhost:${port}`;
       s = await bench.open('empty', { ttl: 300 });
-      const home = join(bench.root, 'home'); const claude = join(home, '.claude'); const work = join(bench.root, 'work');
+      const home = join(bench.root, 'home'); const claude = join(home, '.claude'); work = join(bench.root, 'work');
       for (const d of [join(claude, 'sessions'), join(claude, 'projects', work.replace(/[^A-Za-z0-9]/g, '-')), join(claude, 'state'), work]) mkdirSync(d, { recursive: true });
       const now = Date.now();
       writeFileSync(join(claude, 'sessions', `${s.pid}.json`), JSON.stringify({ pid: s.pid, sessionId: ID, cwd: work, startedAt: now - 60_000, version: '2.1.327',
@@ -124,9 +135,18 @@ describe.skipIf(!HAS_TMUX)('pilote tmux, vrai tmux', () => {
       writeFileSync(join(claude, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'bbbbbbbb-0000-4000-8000-0000000000b2', status: 'idle', cwd: work }));
       writeFileSync(join(claude, 'projects', work.replace(/[^A-Za-z0-9]/g, '-'), `${ID}.jsonl`),
         `${JSON.stringify({ parentUuid: null, type: 'user', cwd: work, message: { role: 'user', content: 'bonjour' }, timestamp: new Date(now - 50_000).toISOString() })}\n${JSON.stringify({ type: 'ai-title', aiTitle: 'Session dans tmux' })}\n`);
-      writeFileSync(join(bench.root, 'config.json'), '{}');
+      // Une conversation fermée, à rouvrir.
+      writeFileSync(join(claude, 'projects', work.replace(/[^A-Za-z0-9]/g, '-'), `${CLOSED}.jsonl`),
+        `${JSON.stringify({ parentUuid: null, type: 'user', cwd: work, message: { role: 'user', content: 'hier' }, timestamp: new Date(now - 3_600_000).toISOString() })}\n${JSON.stringify({ type: 'ai-title', aiTitle: 'Session fermée' })}\n`);
+      writeFileSync(join(bench.root, 'config.json'), JSON.stringify({ newSession: { folders: [work] } }));
+      // Faux `claude` (il note son dossier et ses arguments, puis sort) et faux shell de l'utilisateur, qui le met sur
+      // le PATH : le serveur lance `<shell> -lic '<commande>'`, puis `<shell> -l` reste ouvert dans la fenêtre.
+      const bin = join(bench.root, 'bin'); mkdirSync(bin); launched = join(bench.root, 'lancements.txt');
+      writeFileSync(join(bin, 'claude'), `#!/bin/sh\nprintf '%s|%s\\n' "$PWD" "$*" >> ${shQuote(launched)}\n`, { mode: 0o755 });
+      const userShell = join(bin, 'usersh');
+      writeFileSync(userShell, `#!/bin/sh\nPATH=${shQuote(bin)}:$PATH; export PATH\nif [ "$1" = "-lic" ]; then exec /bin/sh -c "$2"; fi\nexec /bin/sh\n`, { mode: 0o755 });
       proc = spawn(process.execPath, [join(REPO, 'server', 'src', 'main.ts'), '--port', String(port), '--no-background', '--allow-write', '--tailscale', '', '--config', join(bench.root, 'config.json'), '--tmux-socket', bench.socket],
-        { env: { ...process.env, USERPROFILE: home, HOME: home, LOCALAPPDATA: join(home, 'data'), TEMP: bench.root }, stdio: ['ignore', 'ignore', 'pipe'] });
+        { env: { ...process.env, USERPROFILE: home, HOME: home, LOCALAPPDATA: join(home, 'data'), TEMP: bench.root, SHELL: userShell }, stdio: ['ignore', 'ignore', 'pipe'] });
       proc.stderr!.on('data', (b: Buffer) => { stderr += b.toString('utf8'); });
       for (let i = 0; i < 120; i++) {
         if (proc.exitCode !== null) throw new Error(`serveur arrêté au démarrage (code ${proc.exitCode}) : ${stderr}`);
@@ -161,6 +181,22 @@ describe.skipIf(!HAS_TMUX)('pilote tmux, vrai tmux', () => {
       expect(await r.json()).toEqual({ error: null });
       await sleep(300);
       expect(s.typed()).toBe('bonjour depuis la page\r');
+    });
+
+    const action = async (path: string, body?: unknown): Promise<any> => (await fetch(base + path, { method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: body === undefined ? '' : JSON.stringify(body) })).json();
+
+    test('/api/reopen : la conversation fermée reprend dans une nouvelle fenêtre tmux, dans son dossier', async () => {
+      expect(await action(`/api/reopen?id=${CLOSED}`)).toEqual({ error: null });
+      for (let i = 0; i < 50 && !launches().includes(CLOSED); i++) await sleep(100);
+      expect(launches()).toMatch(new RegExp(`work\\|--resume ${CLOSED}\\n`));
+      expect(await action(`/api/reopen?id=${CLOSED}`)).toEqual({ error: 'réouverture déjà en cours' });
+    });
+
+    test('/api/new : une session neuve, son premier message passé tel quel', async () => {
+      const prompt = 'corrige "ça" ; puis $HOME et l\'été';
+      expect((await action('/api/new', { cwd: work, prompt, model: 'opus', branch: '' })).error).toBeNull();
+      for (let i = 0; i < 50 && !launches().includes('--model opus'); i++) await sleep(100);
+      expect(launches()).toMatch(/work\|--model opus --session-id [0-9a-f-]{36} corrige "ça" ; puis \$HOME et l'été\n/);
     });
   });
 });

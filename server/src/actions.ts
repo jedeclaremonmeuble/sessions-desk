@@ -3,6 +3,7 @@
 // Elles passent toutes par la FILE unique (voir http.ts) : une à la fois, comme la boucle PowerShell.
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { run } from './gitpr.ts';
 import { draftHolds, promptDraft } from './prompt.ts';
@@ -30,7 +31,21 @@ export const SHELL_RESUME: Record<string, (cwd: string, resume: string) => strin
   pwsh: (cwd, resume) => `Set-Location -LiteralPath '${cwd.replace(/'/g, "''")}'; ${resume}`,
   powershell: (cwd, resume) => `Set-Location -LiteralPath '${cwd.replace(/'/g, "''")}'; ${resume}`,
   cmd: (cwd, resume) => `cd /d "${cwd}" && ${resume}`,
+  zsh: (cwd, resume) => `cd ${shQuote(cwd)} && ${resume}`,
+  bash: (cwd, resume) => `cd ${shQuote(cwd)} && ${resume}`,
+  sh: (cwd, resume) => `cd ${shQuote(cwd)} && ${resume}`,
+  dash: (cwd, resume) => `cd ${shQuote(cwd)} && ${resume}`,
+  fish: (cwd, resume) => `cd ${shQuote(cwd)} && ${resume}`,
 };
+/** Les shells de Windows parmi ceux de SHELL_RESUME ; les autres sont ceux de macOS et de Linux. */
+const WINDOWS_SHELLS = new Set(['pwsh', 'powershell', 'cmd']);
+/** Texte entre apostrophes pour un shell POSIX : seule l'apostrophe est à fermer, échapper, rouvrir. */
+export function shQuote(s: string): string { return `'${s.replace(/'/g, `'\\''`)}'`; }
+/** Le shell de l'utilisateur, hors de Windows : celui de l'environnement, sinon celui de son compte. */
+function userShell(): string {
+  if (process.env.SHELL) return process.env.SHELL;
+  try { return userInfo().shell || '/bin/sh'; } catch { return '/bin/sh'; }
+}
 
 /** Nettoyage d'une ligne envoyée : ni saut de ligne, ni tabulation, ni caractère de contrôle. */
 export function cleanLine(text: string): string { return text.replace(/[\r\n\t]+/g, ' ').replace(/[\x00-\x1f\x7f]/g, ''); }
@@ -79,6 +94,13 @@ export class Actions {
   readonly d: Dashboard;
   readonly commands: Commands;
   constructor(d: Dashboard) { this.d = d; this.commands = new Commands(d.cfg?.claude ?? ''); }
+  /** Hors de Windows : un onglet est une fenêtre tmux (opération `tabs` du pilote) et ce qui s'y lance est un script
+   *  sh. Sous Windows : un onglet Windows Terminal (opération `wt`) et une commande PowerShell. */
+  posix = process.platform !== 'win32';
+  /** Shell qui lance les sessions hors de Windows (voir #openPosix). */
+  shell = userShell();
+  /** « ; » dans un dossier : refusé sous Windows seulement (il couperait la ligne de commande de Windows Terminal). */
+  #semi(p: string): boolean { return !this.posix && p.includes(';'); }
   get sentLog(): string { return this.d.sf('sessions-dashboard-sent.jsonl'); }
   async session(pid: number): Promise<Session | undefined> { return (await this.d.openSessions()).find((s) => Number(s.pid) === pid); }
 
@@ -333,7 +355,7 @@ export class Actions {
     const m = this.d.meta(sess.sessionId);
     if (!m.path) return T('aucun transcript : la session ne pourrait pas être reprise', 'no transcript: the session could not be resumed');
     if (!m.cwd || !isDir(m.cwd)) return T('dossier de lancement introuvable', 'launch folder not found');
-    if (m.cwd.includes(';')) return semicolonRefused();      // AVANT de fermer : la session ne pourrait pas être rouverte
+    if (this.#semi(m.cwd)) return semicolonRefused();      // AVANT de fermer : la session ne pourrait pas être rouverte
     const was = alive(pid);
     let code = 2; try { code = await this.d.driver.call('send', { pid, line: '/exit' }); } catch { /* idem */ }
     if (code === 5) return notEmpty();
@@ -359,7 +381,7 @@ export class Actions {
     const relaunched: { title: string | null; sameTab: boolean }[] = []; const skipped: { title: string | null; why: string }[] = [];
     const parents = new Map<number, number>(); const shells = new Map<number, string>();
     try { for (const p of await this.d.driver.call('procs', { name: 'claude', commandLine: true }) as { pid: number; parent?: number }[]) if (p.parent) parents.set(p.pid, p.parent); } catch { /* sans parent connu : nouvel onglet */ }
-    for (const name of Object.keys(SHELL_RESUME)) {
+    for (const name of Object.keys(SHELL_RESUME).filter((n) => WINDOWS_SHELLS.has(n) !== this.posix)) {
       try { for (const p of await this.d.driver.call('procs', { name }) as { pid: number }[]) shells.set(p.pid, name); } catch { /* idem */ }
     }
     const log = (s: Session, pid: number, code: number, result: string): void => {
@@ -382,7 +404,7 @@ export class Actions {
       if (!m.path) { skip(T('aucun transcript : elle ne pourrait pas être reprise', 'no transcript: it could not be resumed')); continue; }
       if (!m.cwd || !isDir(m.cwd)) { skip(T('dossier de lancement introuvable', 'launch folder not found')); continue; }
       const par = parents.get(pid); const kind = par === undefined ? undefined : shells.get(par);
-      if (!kind && m.cwd.includes(';')) { skip(semicolonRefused()); continue; }
+      if (!kind && this.#semi(m.cwd)) { skip(semicolonRefused()); continue; }
       if (!alive(pid)) { skip(T('process introuvable', 'process not found')); continue; }
       let code = 2; try { code = await this.d.driver.call('send', { pid, line: '/exit' }); } catch { /* idem */ }
       if (code !== 0) { skip(code === 5 ? notEmpty() : T('console de la session inaccessible', 'session console unreachable')); continue; }
@@ -407,11 +429,11 @@ export class Actions {
         let code = 2; try { code = await this.d.driver.call('sendKeys', { pid: o.shell, items: [o.line, '\u0001Enter'] }); } catch { /* idem */ }
         if (code === 0) { o.sameTab = true; typed.push(o); continue; }
       }
-      if (o.cwd.includes(';')) { skipped.push({ title: o.s.title, why: T('fermée, non reprise : ' + SEMICOLON_REFUSED, 'closed, not resumed: ' + semicolonRefused()) }); log(o.s, o.pid, 2, 'fermée, non reprise'); continue; }
+      if (this.#semi(o.cwd)) { skipped.push({ title: o.s.title, why: T('fermée, non reprise : ' + SEMICOLON_REFUSED, 'closed, not resumed: ' + semicolonRefused()) }); log(o.s, o.pid, 2, 'fermée, non reprise'); continue; }
       tabs.push(o);
     }
     if (tabs.length) {
-      try { await this.wt('-w 0 ' + tabs.map((o) => this.resumeTab(o.s.sessionId, o.cwd)).join(' ; ')); typed.push(...tabs); }
+      try { await this.#openResumes(tabs.map((o) => ({ id: o.s.sessionId, cwd: o.cwd }))); typed.push(...tabs); }
       catch { for (const o of tabs) { skipped.push({ title: o.s.title, why: T('fermée, non reprise : nouvel onglet impossible (elle est dans « Fermées »)', 'closed, not resumed: could not open a new tab (it is in "Closed")') }); log(o.s, o.pid, 2, 'fermée, non reprise'); } }
     }
 
@@ -436,6 +458,21 @@ export class Actions {
 
   resumeTab(id: string, cwd: string): string { return `nt -d "${cwd}" pwsh -NoExit -Command "claude ${this.d.cfg.claudeArgs} --resume ${id}"`; }
   async wt(args: string): Promise<void> { await this.d.driver.call('wt', { args }); }
+  /** Un onglet par conversation à reprendre, en UN appel au pilote. */
+  async #openResumes(list: { id: string; cwd: string }[]): Promise<void> {
+    if (!this.posix) { await this.wt('-w 0 ' + list.map((o) => this.resumeTab(o.id, o.cwd)).join(' ; ')); return; }
+    await this.d.driver.call('tabs', { tabs: list.map((o) => this.#posixTab(o.cwd, `claude ${this.d.cfg.claudeArgs} --resume ${o.id}`)) });
+  }
+  /** Fenêtre tmux qui lance un script sh, hors de Windows. Le script est écrit dans un fichier (rien à échapper dans
+   *  une ligne de commande) qui s'efface en démarrant. Il est lancé par le shell de l'utilisateur, ouvert comme à sa
+   *  connexion (`-lic`) : `claude` s'y trouve comme dans son terminal, même si le serveur a démarré avec un PATH réduit.
+   *  Le même shell reste ensuite ouvert dans la fenêtre : une erreur de lancement se lit, comme avec `pwsh -NoExit`. */
+  #posixTab(cwd: string, script: string): { cwd: string; argv: string[] } {
+    const pd = this.d.sf('new-session-prompts'); mkdirSync(pd, { recursive: true });
+    const file = join(pd, `${randomUUID()}.sh`);
+    writeFileSync(file, `#!/bin/sh\nrm -f "$0"\n${script}\n`, { encoding: 'utf8', mode: 0o700 });
+    return { cwd, argv: [this.shell, '-lic', `sh ${shQuote(file)}; exec ${shQuote(this.shell)} -l`] };
+  }
 
   /** Réouvertures lancées (sessionId → ms) dont la session n'est pas encore listée. Une session met quelques secondes à
    *  apparaître après son onglet : sans ce relevé, deux demandes rapprochées (suivi Teams avec deux attentes sur la même
@@ -458,25 +495,25 @@ export class Actions {
     const m = this.d.meta(id);
     if (!m.path) return T('transcript introuvable', 'transcript not found');
     if (!m.cwd || !isDir(m.cwd)) return T('dossier de lancement introuvable', 'launch folder not found');
-    if (m.cwd.includes(';')) return semicolonRefused();
+    if (this.#semi(m.cwd)) return semicolonRefused();
     this.reopening.set(id, now);
-    try { await this.wt(`-w 0 ${this.resumeTab(id, m.cwd)}`); } catch (e) { this.reopening.delete(id); throw e; }
+    try { await this.#openResumes([{ id, cwd: m.cwd }]); } catch (e) { this.reopening.delete(id); throw e; }
     return null;
   }
   /** Invoke-ReopenMany : UN seul appel à Windows Terminal, un onglet par session. */
   async reopenMany(ids: unknown): Promise<Record<string, unknown>> {
     const open = new Set((await this.d.openSessions()).map((s) => s.sessionId)), now = Date.now();
-    const tabs: string[] = [], ids2: string[] = []; let skipped = 0;
+    const tabs: { id: string; cwd: string }[] = [], ids2: string[] = []; let skipped = 0;
     for (const raw of psArray(ids).slice(0, 40)) {
       const id = psString(raw);
       if (!GUID.test(id) || ids2.includes(id) || this.#reopenBlocked(id, open, now)) { skipped++; continue; }
       const m = this.d.meta(id);
-      if (!m.path || !m.cwd || !isDir(m.cwd) || m.cwd.includes(';')) { skipped++; continue; }
-      tabs.push(this.resumeTab(id, m.cwd)); ids2.push(id);
+      if (!m.path || !m.cwd || !isDir(m.cwd) || this.#semi(m.cwd)) { skipped++; continue; }
+      tabs.push({ id, cwd: m.cwd }); ids2.push(id);
     }
     if (!tabs.length) return { error: T('aucune session à rouvrir', 'no session to reopen'), opened: 0, skipped };
     for (const id of ids2) this.reopening.set(id, now);
-    try { await this.wt('-w 0 ' + tabs.join(' ; ')); } catch (e) { for (const id of ids2) this.reopening.delete(id); throw e; }
+    try { await this.#openResumes(tabs); } catch (e) { for (const id of ids2) this.reopening.delete(id); throw e; }
     return { error: null, opened: tabs.length, skipped };
   }
 
@@ -542,15 +579,19 @@ export class Actions {
       if (!/^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*){0,2}$/i.test(branch) || branch.length > 80 || /\.\.|\.lock$|\/$/i.test(branch))
         return T('nom de branche invalide (minuscules, chiffres, . _ - et /, ex. feat/hd-123456-x)', 'invalid branch name (lowercase, digits, . _ - and /, e.g. feat/hd-123456-x)');
       const r = await run('git', ['-C', dir.path, 'rev-parse', '--show-toplevel']);
-      const top = r.out.trim().replace(/\//g, '\\');
+      const top = this.posix ? r.out.trim() : r.out.trim().replace(/\//g, '\\');
       if (r.code !== 0 || !top) return T("ce dossier n'est pas dans un dépôt git", 'this folder is not in a git repository');
       if ((await run('git', ['-C', top, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`])).code === 0) return T(`la branche ${branch} existe déjà`, `branch ${branch} already exists`);
       const wt = join(top, '.claude', 'worktrees', branch.split('/').at(-1)!);
       if (existsSync(wt)) return T(`le dossier ${wt} existe déjà`, `folder ${wt} already exists`);
-      let rel = dir.path.slice(Math.min(top.length, dir.path.length)).replace(/^\\+/, '');
+      let rel = dir.path.slice(Math.min(top.length, dir.path.length)).replace(/^[\\/]+/, '');
       if (!dir.path.toLowerCase().startsWith(top.toLowerCase())) rel = '';
       const q = (s: string): string => "'" + s.replace(/'/g, "''") + "'";
-      prelude = `Write-Host 'Worktree neuf : ${branch.replace(/'/g, "''")} sur origin/master…' -ForegroundColor Cyan; `
+      if (this.posix) prelude = `echo ${shQuote(`Worktree neuf : ${branch} sur origin/master…`)}\n`
+        + `git -C ${shQuote(top)} fetch origin master\n`
+        + `git -C ${shQuote(top)} worktree add -b ${shQuote(branch)} ${shQuote(wt)} origin/master || { echo 'Échec de la création du worktree : session non lancée.'; exit 1; }\n`
+        + `cd ${shQuote(join(wt, rel))} || exit 1\n`;
+      else prelude = `Write-Host 'Worktree neuf : ${branch.replace(/'/g, "''")} sur origin/master…' -ForegroundColor Cyan; `
         + `git -C ${q(top)} fetch origin master; `
         + `git -C ${q(top)} worktree add -b ${q(branch)} ${q(wt)} origin/master; `
         + "if ($LASTEXITCODE) { Write-Host 'Échec de la création du worktree : session non lancée.' -ForegroundColor Red; return }; "
@@ -562,7 +603,7 @@ export class Actions {
     // neuf (branche demandée) n'est jamais approuvé d'avance : l'onglet posera la question et la page le dit (app.js,
     // trustHint) — refuser rendrait les branches neuves inutilisables.
     if (!branch && this.d.trusted?.(dir.path) === false) { const [fr, en] = UNTRUSTED_REFUSED(dir.path); return T(fr, en); }
-    if (startDir.includes(';')) return semicolonRefused();
+    if (this.#semi(startDir)) return semicolonRefused();
     let cmd =`claude ${this.d.cfg.claudeArgs}`;
     if (model) cmd += ` --model ${model}`;
     if (forkFrom) cmd += ` --resume ${forkFrom} --fork-session`;
@@ -585,10 +626,12 @@ export class Actions {
     const pd = this.d.sf('new-session-prompts'); mkdirSync(pd, { recursive: true });
     const file = join(pd, `${randomUUID()}.txt`);
     writeFileSync(file, p, 'utf8');
+    if (this.posix) return `p=$(cat ${shQuote(file)}); rm -f ${shQuote(file)}\n${cmd} "$p"`;
     const lit = file.replace(/'/g, "''");
     return `$p = [IO.File]::ReadAllText('${lit}'); Remove-Item -LiteralPath '${lit}'; ${cmd} $p`;
   }
   async #openTab(startDir: string, script: string): Promise<void> {
+    if (this.posix) { await this.d.driver.call('tabs', { tabs: [this.#posixTab(startDir, script)] }); return; }
     const b64 = Buffer.from(script, 'utf16le').toString('base64');
     await this.wt(`-w 0 nt -d "${startDir}" pwsh -NoExit -EncodedCommand ${b64}`);
   }
@@ -601,13 +644,13 @@ export class Actions {
   async startFresh(cwd: string, prompt: string, sid: string, name: string | null = null, model: string | null = null): Promise<string | null> {
     if (!GUID.test(sid)) return T('identifiant de session invalide', 'invalid session id');
     if (!cwd || !isDir(cwd)) return T('dossier de lancement introuvable', 'launch folder not found');
-    if (cwd.includes(';') || cwd.includes('"')) return semicolonRefused();
+    if (!this.posix && (cwd.includes(';') || cwd.includes('"'))) return semicolonRefused();
     if (this.d.trusted?.(cwd) === false) { const [fr, en] = UNTRUSTED_REFUSED(cwd); return T(fr, en); }
     if (name !== null && (!name.trim() || name.length > 200 || /[\u0000-\u001f\u007f"]/.test(name))) return T('nom de session invalide', 'invalid session name');
     if (model !== null && !/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{0,60}$/.test(model)) return T('modèle invalide', 'invalid model');
     // Chaîne PowerShell entre apostrophes : seules les apostrophes sont à doubler, droites ET typographiques
     // (PowerShell lit ‘ ’ ‚ ‛ comme des apostrophes).
-    const named = name ? ` --name '${name.replace(/['‘’‚‛]/g, (q) => q + q)}'` : '';
+    const named = !name ? '' : this.posix ? ` --name ${shQuote(name)}` : ` --name '${name.replace(/['‘’‚‛]/g, (q) => q + q)}'`;
     await this.#openTab(cwd, this.#withPrompt(`claude ${this.d.cfg.claudeArgs} --session-id ${sid}${model ? ` --model ${model}` : ''}${named}`, prompt));
     try { this.d.launches?.record({ cwd, worktree: false, prompt: prompt.trim(), sid }); } catch { /* surveillance seulement */ }
     return null;

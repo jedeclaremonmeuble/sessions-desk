@@ -161,8 +161,9 @@ export function psToInt(text: string): number {
 /** [int]"0$p" */
 export function psIntZero(v: unknown): number { return psToInt('0' + psString(v)); }
 
-/** Split-Path -Parent d'un chemin Windows. */
+/** Split-Path -Parent d'un chemin Windows ; d'un chemin POSIX (« /a/b »), son dossier parent, '' une fois à la racine. */
 export function splitPathParent(p: string): string {
+  if (p.startsWith('/')) { const t = p.replace(/\/+$/, ''); const i = t.lastIndexOf('/'); return i <= 0 ? '' : t.slice(0, i); }
   if (/^[A-Za-z]:\\?$/.test(p)) return '';
   const t = p.replace(/\\+$/, '');
   const i = t.lastIndexOf('\\');

@@ -93,7 +93,8 @@ export function workCites(line: string): string {
 }
 const MODEL_RX = /"model":"(claude-[A-Za-z0-9.\-\[\]]+)"/i;
 const RECETTE_RX = /dev-deploy\.yml|branch-env\.yml|"skill":"(dev-deploy|deploy-dev|branch-env|brenv)"/i;
-const CWD_RX = /"cwd":"([A-Za-z]:(?:[^"\\]|\\\\)*)"/i;
+// Chemin absolu de Windows (« C:\… ») ou POSIX (« /… », macOS et Linux).
+const CWD_RX = /"cwd":"((?:[A-Za-z]:|\/)(?:[^"\\]|\\\\)*)"/i;
 
 /** Ordre de Get-ChildItem sur NTFS : noms comparés en majuscules. */
 export function ntfsSort(names: string[]): string[] {

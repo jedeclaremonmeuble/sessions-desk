@@ -9,8 +9,11 @@
 // Mêmes valeurs de retour que ConScreen (SendCode, FocusCode), mêmes pauses entre deux frappes (Ink lit une rafale
 // comme un collage) : 200 ms après une touche, 500 ms après un texte, attendues AVANT l'écriture suivante.
 //
-// Pas encore faits ici : ouvrir un onglet (`wt`), notifier (`toast`), dire quel onglet est au premier plan
-// (`foregroundTitle`, `idleSeconds`). Voir docs/ARCHITECTURE.md, « The driver ».
+// Un onglet est une fenêtre tmux (`tabs`), ouverte dans la session tmux la plus récente ; sans serveur tmux, dans
+// une session détachée nommée « sessions-desk » (`tmux attach -t sessions-desk`). L'opération `wt` (ligne de commande
+// de Windows Terminal) n'a pas de sens ici.
+//
+// Pas encore faits ici : notifier (`toast`), dire quel onglet est au premier plan (`foregroundTitle`, `idleSeconds`). Voir docs/ARCHITECTURE.md, « The driver ».
 import { execFile } from 'node:child_process';
 import { DriverError, FocusCode, SendCode, type Driver } from './driver.ts';
 
@@ -50,7 +53,9 @@ const leaf = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 /** Le process porte-t-il ce nom ? Par son exécutable, ou par le premier mot de sa ligne de commande : sous macOS
  *  l'exécutable d'une installation native est un fichier de version, lancé sous le nom `claude`. */
 export function procNamed(name: string, comm: string, args: string | undefined): boolean {
-  return leaf(comm) === name || (args !== undefined && leaf(args.split(' ')[0]!) === name);
+  // Un shell de connexion s'appelle « -zsh ».
+  const is = (p: string): boolean => leaf(p).replace(/^-/, '') === name;
+  return is(comm) || (args !== undefined && is(args.split(' ')[0]!));
 }
 
 export interface Pane { id: string; tty: string; title: string }
@@ -156,7 +161,8 @@ export class TmuxDriver implements Driver {
       case 'foregroundTitle': return null;
       case 'idleSeconds': return Number.MAX_SAFE_INTEGER;
       case 'toast': return true;
-      case 'wt': throw new DriverError("ouvrir un onglet n'est pas encore possible avec tmux", 'op');
+      case 'tabs': return this.#tabs(args.tabs);
+      case 'wt': throw new DriverError("ligne de commande de Windows Terminal : sans objet avec tmux (opération tabs)", 'op');
     }
     throw new DriverError(`opération inconnue : ${op}`, 'op');
   }
@@ -244,6 +250,23 @@ export class TmuxDriver implements Driver {
     if (!p) return FocusCode.Inaccessible;
     const r = await this.#tmux('select-window', '-t', p.id, ';', 'select-pane', '-t', p.id);
     return r.code === 0 ? FocusCode.Ok : FocusCode.TabNotFound;
+  }
+
+  /** Une fenêtre tmux par élément. Programme et arguments passés tels quels (pas de shell entre tmux et eux). */
+  async #tabs(list: unknown): Promise<{ opened: number }> {
+    if (!Array.isArray(list) || !list.length) throw new DriverError('tabs manquant', 'op');
+    const tabs = list.map((t) => {
+      const o = (t ?? {}) as { cwd?: unknown; argv?: unknown };
+      if (typeof o.cwd !== 'string' || !o.cwd || !Array.isArray(o.argv) || !o.argv.length || !o.argv.every((a) => typeof a === 'string')) throw new DriverError('tabs : dossier et programme attendus', 'op');
+      return { cwd: o.cwd, argv: o.argv as string[] };
+    });
+    for (const t of tabs) {
+      const run = ['-c', literalArg(t.cwd), '--', ...t.argv.map(literalArg)];
+      if ((await this.#tmux('new-window', ...run)).code === 0) continue;
+      // Aucun serveur tmux (ou aucune session) : une session détachée, que les fenêtres suivantes rejoignent.
+      if ((await this.#tmux('new-session', '-d', '-s', 'sessions-desk', ...run)).code !== 0) throw new DriverError('tmux : fenêtre non ouverte (tmux est-il installé ?)', 'op');
+    }
+    return { opened: tabs.length };
   }
 
   async #procs(name: string, commandLine: boolean): Promise<unknown[]> {
