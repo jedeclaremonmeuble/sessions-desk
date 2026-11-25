@@ -43,6 +43,9 @@ read their screen and conversation, and lets you answer them — from one browse
 - **Indicators** — in the header of a session: the time it worked (sum of its finished turns, their number, the
   longest one) and the subagents it started, each with its type, duration, tool uses, context size and model, and
   whether it is still running. What Claude Code only shows in its terminal.
+- **Summary** — the sentence or two Claude Code writes about a session when you come back to it (where it stands,
+  what comes next), with the earlier ones folded; "Sum up now" asks for one (`/recap`). Read from the transcript, so
+  a closed session keeps its summaries.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,
   send the same message to several sessions.

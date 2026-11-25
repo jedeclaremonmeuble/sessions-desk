@@ -57,6 +57,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/model', fr: 'Changer de modèle', en: 'Switch model', a: '[nom]', d: 'bare', p: true, i: true },
   { n: '/permissions', fr: 'Règles d’autorisation des outils', en: 'Tool permission rules', d: 'always' },
   { n: '/plugin', fr: 'Plugins', en: 'Plugins', a: '[list|install|enable|disable]', d: 'bare' },
+  { n: '/recap', fr: 'Résumer la session en une ou deux phrases', en: 'Sum up the session in a sentence or two' },
   { n: '/rename', fr: 'Renommer la session', en: 'Rename the session', a: '<nom>' },
   { n: '/resume', fr: 'Reprendre une autre conversation', en: 'Resume another conversation', a: '[nom|id]', d: 'bare', r: true },
   { n: '/review', fr: 'Relire le code modifié', en: 'Review the changed code' },

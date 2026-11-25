@@ -11,6 +11,8 @@
 //    `docs/note.md` »), comme la page en fait des liens dans la conversation. Ce ne sont que des candidats : le
 //    serveur ne garde que ceux qui désignent un fichier de la session (files.ts, mêmes dossiers que /api/files),
 //    ou un fichier cité par son chemin absolu, où qu'il soit.
+//  - résumés : les lignes `away_summary` que Claude Code écrit quand il résume la session, de lui-même au retour
+//    de la personne ou à la demande (« /recap ») : une ou deux phrases — où en est la session, ce qui vient ensuite.
 // Lecture hors de la boucle (asynchrone, par tranches) et gardée en mémoire : le transcript n'est relu qu'à partir de
 // l'octet déjà lu, un sous-agent seulement quand son fichier a changé. Format non documenté de Claude Code : une
 // ligne illisible est ignorée, jamais fatale.
@@ -58,7 +60,11 @@ export interface Indicators {
   prs: PrOut[];
   /** Candidats du plus récent au plus ancien (`path` null) ; /api/indicators ne rend que ceux qui existent. */
   cited: CitedFile[];
+  /** Résumés écrits par Claude Code, du plus récent au plus ancien ; `recapsHidden` plus anciens non listés. */
+  recaps: Recap[]; recapsHidden: number;
 }
+/** Résumé de la session écrit par Claude Code (ligne `away_summary`). */
+export interface Recap { text: string; at: number | null }
 
 const NEEDLE = Buffer.from('"subtype":"turn_duration","durationMs":');
 const CHUNK = 4 * 1024 * 1024;
@@ -189,6 +195,47 @@ export function scanCited(buf: Buffer, base: number, acc: CitedScan, whole = fal
   }
   return base + (whole ? buf.length : Math.max(i, buf.lastIndexOf(10) + 1));
 }
+export interface RecapScan { offset: number; recaps: Recap[]; dropped: number }
+export const newRecaps = (): RecapScan => ({ offset: 0, recaps: [], dropped: 0 });
+/** Résumés listés par /api/indicators ; au-delà, les plus anciens sont seulement comptés. */
+export const MAX_RECAPS = 20;
+const RECAP = Buffer.from('"subtype":"away_summary","content":"');
+/** Ce que Claude Code ajoute à ses premiers résumés, et qui ne dit rien de la session. */
+const RECAP_HINT = /\s*\(turn off recaps in \/config\)\s*$/;
+/** Relève dans `buf` (lu à l'octet `base`) les résumés de la session, le plus récent en dernier, et renvoie l'octet
+ *  d'où reprendre. Mêmes règles de reprise que scanOutputs ; le même texte cité dans un message (guillemets
+ *  échappés) ne compte pas. PURE. */
+export function scanRecaps(buf: Buffer, base: number, acc: RecapScan, whole = false): number {
+  let i = 0;
+  for (;;) {
+    const at = buf.indexOf(RECAP, i);
+    if (at < 0) break;
+    const start = buf.lastIndexOf(10, at) + 1;
+    let end = buf.indexOf(10, at);
+    if (end < 0) {
+      if (!whole && buf.length < CHUNK) return base + Math.max(i, start);   // ligne pas finie : relue en entier
+      end = buf.length;
+    }
+    const from = at + RECAP.length;
+    let j = from;
+    while (j < end && buf[j] !== 34) j += buf[j] === 92 ? 2 : 1;
+    if (j < end && j - from <= 40_000) {
+      let text: unknown = null;
+      try { text = JSON.parse(`"${buf.toString('utf8', from, j)}"`); } catch { /* texte illisible */ }
+      const t = typeof text === 'string' ? text.replace(RECAP_HINT, '').trim() : '';
+      if (t) {
+        // L'heure du résumé : après son texte, sinon avant.
+        const tail = /"timestamp":"([^"]+)"/.exec(buf.toString('latin1', j, Math.min(end, j + 400)));
+        const lead = tail ? null : buf.toString('latin1', Math.max(start, at - 400), at), lI = lead ? lead.lastIndexOf('"timestamp":"') : -1;
+        acc.recaps.push({ text: t.slice(0, 4000), at: when(tail ? tail[1] : lI >= 0 ? /"timestamp":"([^"]+)"/.exec(lead!.slice(lI, lI + 80))?.[1] : undefined) });
+        if (acc.recaps.length > MAX_RECAPS) { acc.recaps.shift(); acc.dropped++; }
+      }
+    }
+    i = Math.min(buf.length, end + 1);
+  }
+  return base + (whole ? buf.length : Math.max(i, buf.lastIndexOf(10) + 1));
+}
+
 /** Fichiers cités à montrer : parmi les candidats (du plus récent au plus ancien), ceux que `resolve` trouve, sans
  *  ceux que la session a écrits (déjà listés) ni deux noms du même fichier. PURE. */
 export function resolveCited(cands: CitedFile[], written: FileOut[], resolve: (name: string) => string | null, max = MAX_FILES): CitedFile[] {
@@ -238,6 +285,7 @@ export function agentRun(id: string, text: string, meta: unknown): AgentRun {
 interface TurnCache extends TurnScan { path: string }
 interface OutCache extends OutScan { path: string }
 interface CitedCache extends CitedScan { path: string }
+interface RecapCache extends RecapScan { path: string }
 interface AgentCache { sig: string; run: AgentRun; outs: OutScan }
 
 /** Lecteur gardé par le serveur : une entrée par session demandée, les plus anciennes oubliées. */
@@ -246,6 +294,7 @@ export class IndicatorReader {
   #agents = new Map<string, AgentCache>();
   #outs = new Map<string, OutCache>();
   #cited = new Map<string, CitedCache>();
+  #recaps = new Map<string, RecapCache>();
   #known = new Map<string, Set<string>>();
 
   /** Chemins absolus (pathKey) que la session `id` a écrits ou cités, d'après sa dernière lecture ; vide avant elle.
@@ -267,13 +316,14 @@ export class IndicatorReader {
     const t = await this.#turnsOf(id, transcript);
     const o = await this.#outsOf(id, transcript);
     const cited = [...(await this.#citedOf(id, transcript)).cited.values()].reverse().slice(0, MAX_CITED);
+    const rc = await this.#recapsOf(id, transcript);
     const { agents, hidden, outs } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
     const merged = mergeOutputs([o, ...outs]);
     const known = new Set<string>();
     for (const p of [...merged.files.map((x) => x.path), ...cited.map((c) => c.name)]) if (isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p)) known.add(pathKey(p));
     this.#known.delete(id); this.#known.set(id, known);
     for (const k of [...this.#known.keys()].slice(0, Math.max(0, this.#known.size - 300))) this.#known.delete(k);
-    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited };
+    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped };
   }
 
   async #turnsOf(id: string, path: string): Promise<TurnScan> {
@@ -312,6 +362,19 @@ export class IndicatorReader {
     if (size - c.offset <= TEXT.length) return c;
     const acc = c;
     await this.#scan(path, size, acc, (buf, base) => scanCited(buf, base, acc));
+    return c;
+  }
+
+  async #recapsOf(id: string, path: string): Promise<RecapScan> {
+    let c = this.#recaps.get(id);
+    let size = 0;
+    try { size = (await stat(path)).size; } catch { return c ?? newRecaps(); }
+    if (!c || c.path !== path || size < c.offset) c = { path, ...newRecaps() };
+    this.#recaps.delete(id); this.#recaps.set(id, c);
+    for (const k of [...this.#recaps.keys()].slice(0, Math.max(0, this.#recaps.size - 300))) this.#recaps.delete(k);
+    if (size - c.offset <= RECAP.length) return c;
+    const acc = c;
+    await this.#scan(path, size, acc, (buf, base) => scanRecaps(buf, base, acc));
     return c;
   }
 

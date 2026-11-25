@@ -61,7 +61,9 @@ interface Demo { id: string; cwd: string; title: string; status: 'idle' | 'busy'
   names?: string[];
   agents?: { type: string; description: string; model: string; startMin: number; minutes: number; tools: number; background?: boolean; running?: boolean }[];
   /** Serveurs MCP tombés pendant la session (mcp.ts) : leurs outils sont retirés au début de son dernier tour. */
-  mcpLost?: string[] }
+  mcpLost?: string[];
+  /** Summaries Claude Code wrote for the session (`away_summary` lines): minutes ago, text. */
+  recaps?: [number, string][] }
 const id = (n: number): string => `${String(n).repeat(8)}-0000-4000-8000-00000000000${n}`;
 const demos: Demo[] = [
   { id: id(1), cwd: api, title: 'Search endpoint is slow on large catalogs', status: 'waiting', ageMin: 1, model: 'claude-opus-5-5',
@@ -74,7 +76,9 @@ const demos: Demo[] = [
     screen: { mode: 'suggestion', suggestion: 'merge the PR once the checks are green' },
     talk: [['add a dark mode toggle to the settings page, follow the system theme by default', 'Done. The toggle has three states (system, light, dark) and is saved per user. I also fixed two hard-coded colors in the header that ignored the theme.\n\nPull request **#128** is open, checks are green.']],
     wrote: [['src/settings/ThemeToggle.tsx', true, 2], ['src/settings/theme.ts', true, 1], ['src/header/Header.css', false, 2]],
-    pr: 128, prompts: ['add a dark mode toggle to the settings page, follow the system theme by default', 'open the PR'], mcpLost: ['claude.ai Microsoft 365'] },
+    pr: 128, prompts: ['add a dark mode toggle to the settings page, follow the system theme by default', 'open the PR'], mcpLost: ['claude.ai Microsoft 365'],
+    recaps: [[21, 'Goal: a dark mode toggle on the settings page that follows the system theme by default. The toggle and its storage are written; the header still has two hard-coded colors to fix.'],
+      [2, 'The dark mode toggle is done and pull request #128 is open with green checks. Next step: your go-ahead to merge it.']] },
   { id: id(3), cwd: shop, title: 'Flaky checkout test on CI', status: 'busy', ageMin: 0, model: 'claude-sonnet-5-5',
     screen: { mode: 'empty', text: WORKING('Reproducing', 42) },
     talk: [['the checkout e2e test fails one run out of five on CI, make it reliable', 'Running the test 50 times in a loop to reproduce the failure…']],
@@ -89,7 +93,8 @@ const demos: Demo[] = [
     screen: { mode: 'empty' },
     talk: [['upgrade the API to Node 22 and fix whatever breaks', 'Upgraded to Node 22. Two changes were needed: the `url.parse` calls now use `new URL()`, and the test runner config moved to `node:test`. All 412 tests pass, the run is in `reports/node22-tests.txt`.\n\nPull request **#131** is merged. The upgrade notes for the other teams are in `' + join(docs, 'upgrade-node22.md') + '`.']],
     names: ['reports/node22-tests.txt', join(docs, 'upgrade-node22.md')],
-    pr: 131, merged: true, prompts: ['upgrade the API to Node 22 and fix whatever breaks'] },
+    pr: 131, merged: true, prompts: ['upgrade the API to Node 22 and fix whatever breaks'],
+    recaps: [[25, 'The API runs on Node 22 and pull request #131 is merged; all 412 tests pass. Nothing is left to do here, the upgrade notes for the other teams are written.']] },
 ];
 
 const consoles: TestConsole[] = [];
@@ -142,6 +147,7 @@ for (const d of demos) {
   }
   // Indicateurs : un tour terminé par échange (le tour d'une session au travail ne l'est pas), et des sous-agents.
   d.talk.slice(0, d.status === 'busy' ? -1 : undefined).forEach((_, i) => lines.push({ parentUuid: 'p', isSidechain: false, type: 'system', subtype: 'turn_duration', durationMs: 312_000 + i * 95_000 + d.ageMin * 1000, timestamp: at(d.ageMin) }));
+  for (const [min, content] of d.recaps ?? []) lines.push({ parentUuid: 'p', isSidechain: false, type: 'system', subtype: 'away_summary', content, timestamp: at(min), uuid: 'r', isMeta: false });
   writeFileSync(join(proj, `${d.id}.jsonl`), jl(...lines));
   for (const [n, a] of (d.agents ?? []).entries()) {
     const sub = join(proj, d.id, 'subagents'); mkdirSync(sub, { recursive: true });
