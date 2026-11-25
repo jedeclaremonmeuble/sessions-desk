@@ -348,6 +348,51 @@
             }
           }
         },
+        "events": {
+          "description": "Commands of this machine run when the server notifies (a session waits for an answer, a long turn is done…), to be told elsewhere than on the desktop. Each command gets the event as JSON on its standard input and in SD_EVENT_* variables (format in the README).",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "command"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "description": "Name shown when the command fails (default: the program's name).",
+                "maxLength": 40
+              },
+              "on": {
+                "type": "array",
+                "description": "The kinds of event that run the command. Absent or empty: all of them.",
+                "items": {
+                  "enum": [
+                    "waiting",
+                    "done",
+                    "launch",
+                    "handoff",
+                    "team",
+                    "deploy",
+                    "automation",
+                    "launcher"
+                  ]
+                }
+              },
+              "command": {
+                "type": "array",
+                "description": "The program, then its arguments. Run without a shell, 30 s at most.",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 400
+                },
+                "maxItems": 20
+              }
+            }
+          }
+        },
         "environments": {
           "description": "Test environments set up per branch, read from the output of a command of this machine: the sheet of a session shows the one of its branch (slot, addresses, expiry).",
           "type": "object",
