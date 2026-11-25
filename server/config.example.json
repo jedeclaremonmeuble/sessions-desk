@@ -45,6 +45,19 @@
         "me/my-app"
       ]
     },
+    "events": [
+      {
+        "label": "Phone",
+        "on": [
+          "waiting",
+          "done"
+        ],
+        "command": [
+          "node",
+          "C:\\tools\\notify-phone.mjs"
+        ]
+      }
+    ],
     "environments": {
       "command": [
         "node",

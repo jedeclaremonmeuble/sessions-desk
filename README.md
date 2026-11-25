@@ -374,7 +374,7 @@ checks the file the server reads, or the one given after `--`. The server reads 
 absent, without turning off the rest; the page lists those settings above the session list.
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `newSession`,
-`autoLaunch`, `modules.tickets` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
+`autoLaunch`, `modules.tickets`, `modules.events` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
 `modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `modules.workflows`, `modules.environments`, `tailscaleExe` or `peers` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
@@ -384,7 +384,7 @@ The ⚙ button of the page opens the file in an editor, **from this machine only
 for the owner). The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `peers`, `newSession.folders`, `autoLaunch`, `modules.launcher`, `modules.automations`, `modules.quota.file`,
-`modules.deployments`, `modules.workflows`, `modules.team`, `modules.environments`,
+`modules.deployments`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.events`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -486,8 +486,53 @@ machine itself, never remotely.
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with |
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
 
+| `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
+
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
 own folder layout and is unlikely to fit yours unchanged.
+
+### Commands on events
+
+With `modules.events`, the server runs your command each time it notifies, at the same moments as the desktop
+notification and with the same delays (`delays.notifyAfterSeconds`, `delays.notifyDoneAfterMinutes`):
+
+```json
+"events": [ { "label": "Phone", "on": ["waiting", "done"], "command": ["node", "C:\\tools\\notify-phone.mjs"] } ]
+```
+
+| `on` | When |
+|---|---|
+| `waiting` | A session has been waiting for an answer (a question, a permission) for `notifyAfterSeconds` |
+| `done` | A turn longer than `notifyDoneAfterMinutes` is done |
+| `launch` | A new session was asked for and nothing runs |
+| `handoff` | A context handoff is done, or failed |
+| `team` | A subject was handed over to a colleague, or one arrived |
+| `deploy`, `automation`, `launcher` | The alerts of those modules |
+
+Without `on`, the command runs for all of them. It is run without a shell, once per event, 30 s at most, four at a
+time at most (the rest of a burst is dropped). It gets the event as JSON on its standard input:
+
+```json
+{ "kind": "waiting", "at": 1795453394000, "title": "Cart rework is waiting for an answer", "text": "…",
+  "sessionId": "…", "url": "http://localhost:8765/?sel=…", "remoteUrl": "https://my-pc.example.ts.net/?sel=…",
+  "machine": "my-pc" }
+```
+
+and in its environment: `SD_EVENT_KIND`, `SD_EVENT_TITLE`, `SD_EVENT_TEXT`, `SD_EVENT_SESSION_ID` and `SD_EVENT_URL`
+(the remote address when [phone access](#phone-access) is on, the local one otherwise). Never in its arguments.
+The server knows nothing about where the message goes; the command is yours. For instance, to a notification
+service that takes a plain HTTP request:
+
+```js
+// notify-phone.mjs — the address and its secret come from the environment, never from this file
+const e = JSON.parse(await new Response(process.stdin).text());
+const r = await fetch(process.env.NOTIFY_URL, { method: 'POST', headers: { Title: encodeURIComponent(e.title), Click: e.remoteUrl ?? e.url }, body: e.text });
+if (!r.ok) { console.error(`HTTP ${r.status}`); process.exit(1); }
+```
+
+A command that fails (exit code, timeout, program not found) shows up once in the page's recent notifications, with
+the last line it wrote on its error output; the next success clears it. `text` holds the last lines a session
+wrote: what your command sends leaves your machine with them.
 
 ### Test environments per branch
 

@@ -10,6 +10,7 @@ import { UsageProbe } from './usage-probe.ts';
 import { VitalsProbe } from './vitals.ts';
 import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
+import { EventCommands } from './events.ts';
 import { activeAccountUuid } from './usage.ts';
 import { PEER_GET, PEER_HEADER, PEER_POST, Peers, peerRoute } from './peers.ts';
 import { relayHealth, tailscaleIdentity, tailscaleServePort, type RelayHealth } from './relay.ts';
@@ -234,6 +235,11 @@ export class Server {
     this.vitals = this.cfg.noBackground ? null : new VitalsProbe();
     this.workflows = this.cfg.noBackground || !this.cfg.modules.workflows ? null : new WorkflowsProbe(this.cfg.modules.workflows.repos);
     this.environments = this.cfg.noBackground || !this.cfg.modules.environments ? null : new EnvironmentsProbe(this.cfg.modules.environments);
+    // Module « events » : le réglage se relit à chaud (cfg.modules.events), l'objet existe donc toujours hors tests.
+    if (!this.cfg.noBackground) {
+      this.watch.events = new EventCommands((label, why) => this.watch.note('event', T(`Commande d’événement « ${label} » en échec`, `Event command “${label}” failed`), why));
+      this.watch.remoteOrigin = () => this.remoteOrigin;
+    }
     this.uploadDir = join(this.cfg.claude, `uploads${this.cfg.suffix}`);
     this.peers = new Peers(this.cfg.primary ? this.cfg.peers : [], () => this.remoteOrigin);
   }

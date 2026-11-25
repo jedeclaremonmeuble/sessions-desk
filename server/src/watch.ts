@@ -14,6 +14,8 @@ import { roundHalfEven } from './usage.ts';
 import { probableCause } from './launch-watch.ts';
 import { autoLaunchDue, autoLaunchKey } from './auto-launch.ts';
 import { T } from './i18n.ts';
+import { hostname } from 'node:os';
+import type { EventCommands } from './events.ts';
 
 export class Watch {
   readonly d: Dashboard;
@@ -28,6 +30,10 @@ export class Watch {
   #prRunning = false;
   #gitAsked = 0;
   #teamsAlerted = new Set<string>();
+  /** Module « events » : commandes du poste lancées à chaque notification (posé par le serveur HTTP ; null : rien). */
+  events: EventCommands | null = null;
+  /** Adresse distante du poste (relais), pour le lien que reçoit une commande d'événement. */
+  remoteOrigin: () => string | null = () => null;
   /** Propositions déjà lancées sans clic (autoLaunchKey → heure) : une fois par tour, réussie ou non. */
   #autoDone = new Map<string, number>();
   /** Envoi d'une proposition (Actions.send, relue à l'écran juste avant) : rend l'erreur, null si partie. */
@@ -43,7 +49,16 @@ export class Watch {
     this.#keep({ at: nowMs(), kind, sessionId: session.sessionId, title, text, ...(hd ? { hd } : {}), ...(pass ? { pass } : {}) });
     const launch = pass ? `${this.d.cfg.url}?pass=${encodeURIComponent(pass)}` : hd ? `${this.d.cfg.url}?run=${hd}` : kind === 'launcher' ? `${this.d.cfg.url}?view=launcher` : kind === 'launch' || kind === 'handoff' ? this.d.cfg.url : `cc-focus://${session.pid}`;
     this.d.driver.call('toast', { title, text, launch }).catch(() => undefined);
+    const entries = this.d.cfg.modules.events;
+    if (this.events && entries.length) {
+      // Le lien de la page (pas cc-focus://, qui n'ouvre rien ailleurs que sur ce poste).
+      const q = pass ? `?pass=${encodeURIComponent(pass)}` : hd ? `?run=${hd}` : kind === 'launcher' ? '?view=launcher' : session.sessionId ? `?sel=${encodeURIComponent(session.sessionId)}` : '';
+      const remote = this.remoteOrigin();
+      this.events.emit(entries, { kind, at: nowMs(), title, text, sessionId: session.sessionId, url: this.d.cfg.url + q, remoteUrl: remote ? `${remote.replace(/\/+$/, '')}/${q}` : null, machine: hostname() });
+    }
   }
+  /** Une ligne dans les notifications de la page, sans toast et sans commande d'événement (échec d'une de ces commandes). */
+  note(kind: string, title: string, text: string): void { this.#keep({ at: nowMs(), kind, sessionId: null, title, text }); }
   /** Gardée pour la page (mémoire + fichier), sans toast. */
   #keep(e: { at: number; kind: string; sessionId: string | null; title: string; text: string }): void {
     this.d.notifs.push(e); while (this.d.notifs.length > 200) this.d.notifs.shift();

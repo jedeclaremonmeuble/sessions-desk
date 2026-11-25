@@ -82,6 +82,8 @@
 //   tourner ce serveur sur leur poste, sur le même tailnet : un sujet peut leur être transféré, et eux seuls peuvent en
 //   déposer un ici (team.ts).
 //
+// - events : `[{ "label": "Téléphone", "on": ["waiting", "done"], "command": ["node", "C:\outils\prevenir.mjs"] }]` —
+//   commandes du poste lancées quand le serveur notifie (events.ts), pour prévenir ailleurs que sur le bureau.
 // - environments : `{ "command": ["node", "C:\outils\environnements.mjs"], "everyMinutes": 5 }` — environnements de test
 //   montés par branche, lus sur la sortie d'une commande du poste (environments.ts) : la fiche d'une session montre celui
 //   de sa branche (emplacement, adresses, expiration).
@@ -97,6 +99,7 @@ import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './hando
 import { parseWorkflowRepos } from './workflows.ts';
 import { parseTeam, type TeamModule } from './team.ts';
 import { parseEnvironments, type EnvironmentsModule } from './environments.ts';
+import { parseEvents, type EventEntry } from './events.ts';
 
 export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string; abandonReasons: string[] }
 /** Motifs d'abandon : textes non vides, sans doublon, 500 caractères et 20 motifs au plus. */
@@ -162,12 +165,14 @@ export interface Modules {
   team: TeamModule | null;
   /** Environnements de test par branche, lus sur la sortie d'une commande du poste (environments.ts). */
   environments: EnvironmentsModule | null;
+  /** Commandes du poste lancées quand le serveur notifie (events.ts) ; liste vide : module éteint. */
+  events: EventEntry[];
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, workflows: null, team: null, environments: null };
+export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, workflows: null, team: null, environments: null, events: [] };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments });
+  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, events: m.events.length > 0 });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -243,6 +248,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   const repos = parseWorkflowRepos(m.workflows); if (repos) out.workflows = { repos };
   out.team = parseTeam(m.team);
   out.environments = parseEnvironments(m.environments);
+  out.events = parseEvents(m.events);
   return out;
 }
 
