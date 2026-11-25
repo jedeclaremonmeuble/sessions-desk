@@ -24,7 +24,7 @@ const TIMEOUT_MS = 30_000;
 export const MAX_ENTRIES = 8, MAX_RUNNING = 4;
 /** Les sortes de notification du serveur (`Watch.notify`). `event` — l'échec d'une de ces commandes — n'en fait pas
  *  partie : une commande en échec ne se relance pas elle-même. */
-export const KINDS = ['waiting', 'done', 'launch', 'handoff', 'team', 'deploy', 'automation', 'launcher'] as const;
+export const KINDS = ['waiting', 'done', 'launch', 'handoff', 'team', 'deploy', 'automation', 'launcher', 'connection'] as const;
 export type EventKind = (typeof KINDS)[number];
 
 export interface EventEntry { label: string; on: EventKind[]; command: string[] }

@@ -1,0 +1,132 @@
+// Module « connections » : réglage, lecture d'une vérification (résultat injecté, rien n'est lancé), rythme des
+// vérifications, signalement d'une connexion perdue, relecture à chaud — puis une vraie commande, lancée sans shell.
+import { describe, expect, test } from 'vitest';
+import { ConnectionsProbe, MAX_CONNECTIONS, parseConnections, readCheck, type CheckResult, type CheckRunner, type ConnectionDef } from '../src/connections.ts';
+import { PROTECTED } from '../src/config-edit.ts';
+import { applySettings, RESTART_KEYS } from '../src/config.ts';
+
+const NOW = Date.UTC(2026, 10, 20, 14, 0), MIN = 60_000;
+const res = (o: Partial<CheckResult> = {}): CheckResult => ({ code: 0, missing: false, timeout: false, stdout: '', stderr: '', ...o });
+const def = (o: Partial<ConnectionDef> = {}): ConnectionDef => ({ id: 'nuage', label: 'Nuage', icon: '☁', check: ['nuage', 'account', 'show'], login: 'nuage login', everyMinutes: 10, ...o });
+
+describe('réglage', () => {
+  test('une entrée : identifiant, commande, et le reste par défaut', () => {
+    expect(parseConnections([{ id: 'nuage', check: ['nuage', 'account', 'show'] }])).toEqual([{ id: 'nuage', label: 'nuage', icon: '', check: ['nuage', 'account', 'show'], login: '', everyMinutes: 10 }]);
+    expect(parseConnections([{ id: 'nuage', label: ' Nuage\nde test ', icon: '☁', check: ['cmd', '/c', 'nuage'], login: 'nuage login', everyMinutes: 30 }]))
+      .toEqual([{ id: 'nuage', label: 'Nuage de test', icon: '☁', check: ['cmd', '/c', 'nuage'], login: 'nuage login', everyMinutes: 30 }]);
+  });
+  test('entrée mal décrite ou en double : ignorée, sans éteindre les autres', () => {
+    const bad = [{ id: 'Nuage', check: ['x'] }, { id: 'a', check: 'nuage account show' }, { id: 'b', check: [] }, { id: 'c', check: ['x\ny'] }, { check: ['x'] }, 'nuage', null];
+    expect(parseConnections([...bad, { id: 'ok', check: ['x'] }, { id: 'ok', check: ['y'] }]).map((c) => c.check)).toEqual([['x']]);
+    expect(parseConnections({ id: 'ok', check: ['x'] })).toEqual([]);
+    expect(parseConnections([{ id: 'ok', check: ['x'], everyMinutes: 0 }])[0]!.everyMinutes).toBe(10);
+    expect(parseConnections(Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, check: ['x'] })))).toHaveLength(MAX_CONNECTIONS);
+  });
+  test('lance un programme : protégé de l’éditeur de la page ; relu à chaud, sans redémarrage', () => {
+    expect(PROTECTED).toContain('modules.connections');
+    expect(RESTART_KEYS).not.toContain('modules.connections');
+    const cfg = { modules: { connections: [] }, pinned: {}, bootKeys: {} } as never as Parameters<typeof applySettings>[0];
+    const list = [def()];
+    applySettings(cfg, { error: null, warnings: [], ui: {}, modules: { tickets: null, team: null, events: [], connections: list }, delays: {}, peers: [] } as never);
+    expect(cfg.modules.connections).toBe(list);
+  });
+});
+
+describe('lecture d’une vérification', () => {
+  test('code 0 : connecté, la première ligne de la sortie', () => {
+    expect(readCheck(res({ stdout: '\r\n  alex@example.com \r\nautre ligne\r\n' }))).toEqual({ state: 'ok', detail: 'alex@example.com' });
+    expect(readCheck(res())).toEqual({ state: 'ok', detail: '' });
+  });
+  test('autre code : à reconnecter, la dernière ligne de la sortie d’erreur, sans identifiant d’adresse', () => {
+    expect(readCheck(res({ code: 1, stderr: 'WARNING: bavardage\nERROR: run the login command\n' }))).toEqual({ state: 'down', detail: 'ERROR: run the login command' });
+    expect(readCheck(res({ code: 4 }))).toEqual({ state: 'down', detail: 'exit 4' });
+    expect(readCheck(res({ code: 1, stderr: 'refused by https://alex:secret@depot.example.com/x?token=abc' }))!.detail).toBe('refused by https://depot.example.com/x');
+  });
+  test('programme introuvable : dit comme tel ; délai dépassé : pas de réponse', () => {
+    expect(readCheck(res({ code: null, missing: true, stderr: 'ENOENT' }))).toEqual({ state: 'missing', detail: 'ENOENT' });
+    expect(readCheck(res({ code: null, timeout: true }))).toBeNull();
+  });
+});
+
+describe('sonde', () => {
+  const probe = (answers: () => CheckResult, lost: string[] = []) => {
+    const ran: string[] = [];
+    const p = new ConnectionsProbe((d, detail) => lost.push(`${d.id}: ${detail}`), async (c) => { ran.push(c.join(' ')); return answers(); });
+    return { p, ran };
+  };
+
+  test('jamais vérifié, puis l’état, daté ; `since` ne bouge que quand l’état change', async () => {
+    let r = res({ stdout: 'alex@example.com' }); const { p } = probe(() => r);
+    expect(p.view([def()]).list).toEqual([{ id: 'nuage', label: 'Nuage', icon: '☁', login: 'nuage login', state: null, detail: '', at: null, since: null, error: false }]);
+    await p.pass([def()], NOW, () => NOW + 1);
+    expect(p.view([def()]).list[0]).toMatchObject({ state: 'ok', detail: 'alex@example.com', at: NOW + 1, since: NOW + 1, error: false });
+    await p.pass([def()], NOW + 10 * MIN, () => NOW + 10 * MIN);
+    expect(p.view([def()]).list[0]).toMatchObject({ state: 'ok', at: NOW + 10 * MIN, since: NOW + 1 });
+    r = res({ code: 1, stderr: 'expired' }); await p.pass([def()], NOW + 20 * MIN, () => NOW + 20 * MIN);
+    expect(p.view([def()]).list[0]).toMatchObject({ state: 'down', detail: 'expired', at: NOW + 20 * MIN, since: NOW + 20 * MIN });
+  });
+
+  test('connexion perdue : signalée une fois, pas pour un outil déjà déconnecté à la première vérification', async () => {
+    const lost: string[] = []; let r = res({ code: 1, stderr: 'expired' }); const { p } = probe(() => r, lost);
+    await p.pass([def()], NOW); expect(lost).toEqual([]);                       // déconnecté dès le départ : la case suffit
+    r = res(); await p.pass([def()], NOW + MIN);
+    r = res({ code: 1, stderr: 'expired' }); await p.pass([def()], NOW + 2 * MIN); await p.pass([def()], NOW + 3 * MIN);
+    expect(lost).toEqual(['nuage: expired']);
+    r = res({ code: null, missing: true }); await p.pass([def()], NOW + 4 * MIN);
+    expect(lost).toHaveLength(1);                                                // une commande introuvable n'est pas une connexion perdue
+  });
+
+  test('vérification sans réponse : l’état d’avant reste, marqué ; la suivante l’efface', async () => {
+    let r = res({ stdout: 'alex@example.com' }); const lost: string[] = []; const { p } = probe(() => r, lost);
+    await p.pass([def()], NOW, () => NOW);
+    r = res({ code: null, timeout: true }); await p.pass([def()], NOW + 10 * MIN, () => NOW + 10 * MIN);
+    expect(p.view([def()]).list[0]).toMatchObject({ state: 'ok', detail: 'alex@example.com', at: NOW, error: true });
+    r = res(); await p.pass([def()], NOW + 11 * MIN, () => NOW + 11 * MIN);
+    expect(p.view([def()]).list[0]).toMatchObject({ state: 'ok', at: NOW + 11 * MIN, error: false });
+    expect(lost).toEqual([]);
+  });
+
+  test('rythme : une vérification par période tant que c’est connecté, une par minute sinon', async () => {
+    let r = res(); const { p } = probe(() => r); const defs = [def()];
+    expect(p.due(defs, NOW)).toHaveLength(1);                                    // jamais vérifié : tout de suite
+    await p.pass(defs, NOW);
+    expect(p.due(defs, NOW + 9 * MIN)).toHaveLength(0);
+    expect(p.due(defs, NOW + 10 * MIN)).toHaveLength(1);
+    r = res({ code: 1 }); await p.pass(defs, NOW + 10 * MIN);
+    expect(p.due(defs, NOW + 10 * MIN + 59_000)).toHaveLength(0);
+    expect(p.due(defs, NOW + 11 * MIN)).toHaveLength(1);                         // déconnecté : on guette la reconnexion
+  });
+
+  test('jamais deux passes à la fois ; chaque outil à son tour', async () => {
+    let release = (): void => {}; const ran: string[] = [];
+    const slow: CheckRunner = (c) => new Promise((ok) => { ran.push(c[0]!); release = () => ok(res()); });
+    const p = new ConnectionsProbe(() => undefined, slow); const defs = [def(), def({ id: 'depot', check: ['depot', 'auth', 'status'] })];
+    p.maybeRun(defs, NOW); p.maybeRun(defs, NOW + 5 * MIN);
+    expect(ran).toEqual(['nuage']);
+    release(); await new Promise((r) => setTimeout(r, 5));
+    expect(ran).toEqual(['nuage', 'depot']);
+    release(); await new Promise((r) => setTimeout(r, 5));
+    p.maybeRun(defs, NOW + MIN); expect(ran).toHaveLength(2);                    // tous deux connectés : rien avant la période
+  });
+
+  test('configuration relue : une commande changée repart de zéro, une entrée retirée est oubliée', async () => {
+    const { p, ran } = probe(() => res({ stdout: 'alex@example.com' }));
+    await p.pass([def()], NOW);
+    const changed = def({ check: ['nuage', 'token'] });
+    expect(p.view([changed]).list[0]).toMatchObject({ state: null, at: null });
+    p.maybeRun([changed], NOW + MIN); await new Promise((r) => setTimeout(r, 5));
+    expect(ran).toEqual(['nuage account show', 'nuage token']);
+    p.maybeRun([], NOW + 2 * MIN);
+    expect(p.view([]).list).toEqual([]);
+    expect(p.view([changed]).list[0]!.state).toBeNull();
+  });
+});
+
+describe('vraie commande, sans shell', () => {
+  const real = async (check: string[]) => { const p = new ConnectionsProbe(); await p.pass([def({ check })], NOW); return p.view([def({ check })]).list[0]!; };
+  test('code de sortie et sorties lus ; programme absent', async () => {
+    expect(await real([process.execPath, '-e', 'console.log("alex@example.com")'])).toMatchObject({ state: 'ok', detail: 'alex@example.com' });
+    expect(await real([process.execPath, '-e', 'console.error("ERROR: run the login command"); process.exit(3)'])).toMatchObject({ state: 'down', detail: 'ERROR: run the login command' });
+    expect(await real(['sd-programme-qui-n-existe-pas'])).toMatchObject({ state: 'missing', detail: 'ENOENT' });
+  });
+});

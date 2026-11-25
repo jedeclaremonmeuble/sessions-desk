@@ -58,6 +58,20 @@
         ]
       }
     ],
+    "connections": [
+      {
+        "id": "code-host",
+        "label": "GitHub",
+        "icon": "🐙",
+        "check": [
+          "gh",
+          "auth",
+          "status"
+        ],
+        "login": "gh auth login",
+        "everyMinutes": 15
+      }
+    ],
     "environments": {
       "command": [
         "node",

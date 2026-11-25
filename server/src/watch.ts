@@ -49,7 +49,7 @@ export class Watch {
   notify(kind: string, session: { sessionId: string | null; pid: number }, title: string, text: string, hd?: string, pass?: string): void {
     // hd : le clic ouvre le dernier run ; pass (« automate:passe ») : le clic ouvre la passe d'un automate
     this.#keep({ at: nowMs(), kind, sessionId: session.sessionId, title, text, ...(hd ? { hd } : {}), ...(pass ? { pass } : {}) });
-    const launch = pass ? `${this.d.cfg.url}?pass=${encodeURIComponent(pass)}` : hd ? `${this.d.cfg.url}?run=${hd}` : kind === 'launcher' ? `${this.d.cfg.url}?view=launcher` : kind === 'launch' || kind === 'handoff' ? this.d.cfg.url : `cc-focus://${session.pid}`;
+    const launch = pass ? `${this.d.cfg.url}?pass=${encodeURIComponent(pass)}` : hd ? `${this.d.cfg.url}?run=${hd}` : kind === 'launcher' ? `${this.d.cfg.url}?view=launcher` : kind === 'launch' || kind === 'handoff' || kind === 'connection' ? this.d.cfg.url : `cc-focus://${session.pid}`;
     this.d.driver.call('toast', { title, text, launch }).catch(() => undefined);
     const entries = this.d.cfg.modules.events;
     if (this.events && entries.length) {

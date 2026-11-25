@@ -381,7 +381,7 @@ checks the file the server reads, or the one given after `--`. The server reads 
 absent, without turning off the rest; the page lists those settings above the session list.
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `newSession`,
-`autoLaunch`, `autoClose`, `modules.tickets`, `modules.events` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
+`autoLaunch`, `autoClose`, `modules.tickets`, `modules.events`, `modules.connections` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
 `modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `modules.workflows`, `modules.environments`, `tailscaleExe` or `peers` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
@@ -391,7 +391,7 @@ The ⚙ button of the page opens the file in an editor, **from this machine only
 for the owner). The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `peers`, `newSession.folders`, `autoLaunch`, `modules.launcher`, `modules.automations`, `modules.quota.file`,
-`modules.deployments`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.events`,
+`modules.deployments`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.events`, `modules.connections`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -495,6 +495,7 @@ machine itself, never remotely.
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
 
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
+| `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
 
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
 own folder layout and is unlikely to fit yours unchanged.
@@ -516,6 +517,7 @@ notification and with the same delays (`delays.notifyAfterSeconds`, `delays.noti
 | `handoff` | A context handoff is done, or failed |
 | `team` | A subject was handed over to a colleague, or one arrived |
 | `deploy`, `automation`, `launcher` | The alerts of those modules |
+| `connection` | A command-line tool lost its sign-in (`connections` module) |
 
 Without `on`, the command runs for all of them. It is run without a shell, once per event, 30 s at most, four at a
 time at most (the rest of a burst is dropped). It gets the event as JSON on its standard input:
@@ -541,6 +543,49 @@ if (!r.ok) { console.error(`HTTP ${r.status}`); process.exit(1); }
 A command that fails (exit code, timeout, program not found) shows up once in the page's recent notifications, with
 the last line it wrote on its error output; the next success clears it. `text` holds the last lines a session
 wrote: what your command sends leaves your machine with them.
+
+### Sign-in of command-line tools
+
+A session that calls a cloud, a code host or a registry through its command line fails when that tool's sign-in has
+expired, often in the middle of a long turn. With `modules.connections`, the page says so beforehand. The server
+knows no tool: each entry gives the command that answers "am I signed in?".
+
+```json
+"connections": [
+  { "id": "code-host", "label": "GitHub", "icon": "🐙", "check": ["gh", "auth", "status"], "login": "gh auth login" },
+  { "id": "cloud", "label": "Azure", "icon": "☁", "check": ["cmd", "/c", "az", "account", "get-access-token", "-o", "none"],
+    "login": "az login", "everyMinutes": 15 }
+]
+```
+
+| Key | Meaning |
+|---|---|
+| `id` | Short name, unique in the list (lowercase letters, digits, `-`) |
+| `label`, `icon` | What the cell shows (default: the id, 🔑) |
+| `check` | The program, then its arguments. Run without a shell, 30 s at most, nothing on its standard input |
+| `login` | The command that signs in again. The server never runs it: a click on the cell copies it, and the notification quotes it |
+| `everyMinutes` | Minutes between two checks while the tool is signed in (default 10, from 1 to 1440) |
+
+What `check` answers is read from its exit code:
+
+| Result | Cell |
+|---|---|
+| Exit code 0 | Green `✓`; the first line it printed (an account name, an expiry…) is in the tooltip |
+| Any other exit code | Red "sign in"; the last line of its error output is in the tooltip |
+| The program cannot be started | Orange "not found": a wrong path, not a lost sign-in |
+| No answer within 30 s | The previous state stays, dimmed |
+
+Pick a command that really asks the service, or at least checks that the stored credentials still work: one that
+only prints the account kept on disk stays green after the sign-in has expired. Most tools have one (`auth status`,
+`get-access-token`, `sts get-caller-identity`, `auth print-access-token`…). On Windows a tool installed as a script
+(`.cmd`, `.ps1`) cannot be started without its interpreter: declare `"cmd", "/c", "<tool>", …`. Anything more
+involved — two accounts, a tenant to compare — goes in a small script of yours that exits 0 or not.
+
+A tool that is signed in is checked every `everyMinutes`; one that is not, every minute, so that its cell turns green
+shortly after you signed in again. A tool that was signed in at the previous check and no longer is raises a
+notification (and the `connection` [event](#commands-on-events)); one that is already signed out when the server
+starts only colours its cell. Folded, the status line shows every tool that needs attention. The setting applies
+without a restart.
 
 ### Test environments per branch
 
@@ -620,9 +665,10 @@ Under the account usage and the machine vitals, one compact line says what is wa
 each: what an automation with `health` watches (🩺 by default, or its icon), the deployment state of the
 `deployments` module (🚀: up to date, commits pending, late), and one cell per repository of the `workflows` module
 (⚙: `✓` when every workflow of the main branch last concluded green, `✗` with the workflow that failed, `⏳` with the
-number of runs in progress on any branch). Green, orange and red mean the same as elsewhere; a reading that got old
+number of runs in progress on any branch), and one cell per tool of the `connections` module (🔑 by default: `✓`
+signed in, "sign in" in red, "not found" in orange). Green, orange and red mean the same as elsewhere; a reading that got old
 is dimmed. Hovering a cell gives the detail, a click opens it: the pass, the deployments view, the failed run or the
-repository's Actions page. A module that is off has no cell; with none, the line is not shown.
+repository's Actions page; on a tool, it copies the sign-in command you declared. A module that is off has no cell; with none, the line is not shown.
 
 For the main branch of a repository, the state of a workflow comes from its latest *conclusive* run of the last 14
 days: a cancelled or skipped run says nothing, a run in progress neither. A failure on another branch never turns
