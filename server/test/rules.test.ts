@@ -155,6 +155,8 @@ describe('pièces jointes', () => {
     expect(cleanName('Réponse du client.eml', 'message/rfc822')).toBe('Reponse_du_client.eml');
     expect(cleanName('message', 'message/rfc822')).toBe('message.eml');
     expect(cleanName('message', 'application/vnd.ms-outlook')).toBe('message.msg');
+    expect(cleanName('Compte rendu.DOCX', null)).toBe('Compte_rendu.docx');
+    expect(cleanName('suivi', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).toBe('suivi.xlsx');
     expect(cleanName('x'.repeat(70) + '.txt', null)).toBe('x'.repeat(60) + '.txt');
   });
   test('Uri.UnescapeDataString : décode ce qui est décodable, sans lever', () => {

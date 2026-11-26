@@ -601,6 +601,17 @@ describe.each(KINDS)('serveur %s', (kind) => {
       const m = await up('Relance.msg', msg, 'application/vnd.ms-outlook'); expect(m.code).toBe(200);
       expect(readFileSync(m.json().path as string).equals(msg)).toBe(true);
     });
+    test('un document Word ou un classeur Excel (.docx, .xlsx) est accepté, écrit tel quel ; les anciens .doc et .xls restent refusés', async () => {
+      const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(64, 7)]);
+      for (const [n, t, clean] of [['Compte rendu.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Compte_rendu.docx'],
+        ['Suivi 2026.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Suivi_2026.xlsx'], ['autre.XLSX', 'application/octet-stream', 'autre.xlsx']]) {
+        const r = await up(n!, zip, t); expect(r.code, n).toBe(200);
+        const p = r.json().path as string;
+        expect(p.endsWith('-' + clean), n).toBe(true);
+        expect(readFileSync(p).equals(zip), n).toBe(true);
+      }
+      for (const n of ['a.doc', 'a.xls', 'a.docm', 'a.xlsm']) expect((await up(n, zip, 'application/octet-stream')).code, n).toBe(415);
+    });
     test('noms piégés restent dans uploads ; types refusés ⇒ 415 ; vide ⇒ 400 ; > 20 Mo ⇒ 413', async () => {
       for (const n of ['..\\..\\..\\settings.json', '../../evil.md', 'C:\\Windows\\win.ini.txt', '....png']) {
         const r = await up(n, Buffer.from('{}'), 'application/json');
