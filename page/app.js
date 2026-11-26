@@ -4362,7 +4362,7 @@ function guideOf(g) {
       pr: T('Valide la PR' + pr + ' : « Livrer » la mène jusqu’à la production sans autre intervention ; sinon fais-la relire ou reprendre.', 'Approve PR' + pr + ': "Ship" takes it to production with no further action; otherwise have it reviewed or reworked.'),
       refused: T('La livraison de la PR' + pr + ' a été refusée : les gestes proposés sont ceux qui lèvent ce refus.', 'The delivery of PR' + pr + ' was refused: the orders offered are the ones that clear this refusal.'),
       close: T('Le diagnostic conclut qu’il n’y a rien à corriger : clos la demande, ton mot prévient le demandeur.', 'The diagnosis concludes there is nothing to fix: close the request, your note tells the requester.'),
-      manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. Une fois fait, « Geste fait — clore la demande » la clôt et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. Once done, "Action done — close the request" closes it and your note tells the requester.'),
+      manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. S’il revient à quelqu’un d’autre, « Confier le geste à quelqu’un » ouvre une session qui lui prépare le message. Une fois fait, « Geste fait — clore la demande » la clôt et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. If it is someone else’s to do, "Hand the action to someone" opens a session that drafts the message to them. Once done, "Action done — close the request" closes it and your note tells the requester.'),
       other: T('Décide de la suite : relancer un correctif, reprendre le sujet dans une session, ou abandonner.', 'Decide what comes next: start a fix again, take the subject over in a session, or drop it.'),
     }[g.todo.kind] || '';
     const next = g.modes ? chainAfter(g.todo.kind, g.modes, !!g.armed) : '';
@@ -5143,7 +5143,7 @@ const DONE_BY_HAND = T('✔ Geste fait — clore la demande', '✔ Action done �
 const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
   abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), close:T('✔ Clore la demande', '✔ Close the request'),
   adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
-  resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session') };
+  resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session'), delegate:T('🤝 Confier le geste à quelqu’un', '🤝 Hand the action to someone') };
 // Livraison refusée : la NATURE du refus, publiée par le lanceur (stages.json → waiting.refusalKind), remplace « Livrer
 // la PR » par la suite qui a un sens (adopt, retry, session, resolved) — choisie par le serveur avec les autres gestes.
 // « resolved » se dit selon le refus (PURE, testée : server/test/page-pure.test.ts) : conflit résolu, ou PR corrigée
@@ -5186,6 +5186,18 @@ function devAbandonedPrompt(hd, runDir, reason, decided) {
     ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + '), et aucun run n’a suivi cette réponse : elle reste à appliquer.'] : []),
     'Hors de ma consigne, n’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.',
     'Ma consigne pour la suite (si rien ne suit, dis-moi où en est la demande et propose la suite) : '].join('\n\n');
+}
+// Premier message de la session à qui l'on CONFIE UN GESTE MANUEL (PURE, testée : server/test/page-pure.test.ts) : le diagnostic
+// conclut à un geste à la main qui revient à quelqu'un d'autre (autre équipe, prestataire). La session lit la demande,
+// prépare le message à cette personne et le montre — rien ne part sans le go de l'humain. La dernière ligne est à
+// compléter : à qui, et par quel canal.
+function manualHandoffPrompt(hd, runDir, decided) {
+  const said = String(decided || '').replace(/\s+/g, ' ').trim();
+  return ['Le diagnostic de la demande HD-' + hd + ' conclut à un geste à faire à la main (réglage, donnée, cause extérieure), pas à un correctif de code — et ce geste revient à quelqu’un d’autre que moi.',
+    'Lis d’abord la demande et sa note de diagnostic' + (runDir ? ', ainsi que le dossier « ' + runDir + ' » des runs du lanceur' : '') + ', pour savoir quel geste est attendu, sur quoi et pourquoi. Vérifie ce que tu peux vérifier avant de le reprendre à ton compte.',
+    ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + ').'] : []),
+    'Prépare le message à envoyer à cette personne : le constat, un exemple qu’elle peut vérifier, ce qui lui est demandé en questions numérotées, et ce que tu n’as pas pu vérifier. Montre-le-moi d’abord : n’écris à personne, ne clos rien et ne modifie rien sans mon go.',
+    'À qui confier le geste, et par quel canal : '].join('\n\n');
 }
 // Ce que dit l'en-tête du bloc de relecture (PURE, testée : server/test/page-pure.test.ts) : commits ajoutés, ou PR réécrite (rebase,
 // force-push) dont il faut tout relire, ou rien à relire (la PR porte de nouveau la tête contrôlée). Refus pour conflit et
@@ -5326,6 +5338,8 @@ function renderOrders(it) {
   // Réponse à une carte que le lanceur n'a pas encore lue : un go donné maintenant partirait sans elle.
   const answerPending = (decidedTodo(it.picked && byKey(it.key) || it) || {}).state === 'pending';
   const list = view.orders.filter(o => !((dec || answerPending || cards.some(c => c.kind === 'validation') || goHeldFor(goHeld, hd, headDirOf(it))) && o === 'go'));
+  // Geste manuel qui revient à quelqu'un d'autre : une session prépare le message à cette personne (manualHandoffPrompt).
+  if (view.conclusion === 'manual' && view.abandon && !it.carried) list.push('delegate');
   if (view.abandon) list.push('abandon');
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
   if (!list.length && !dec && !cards.length && !noToken) return;
@@ -5365,6 +5379,8 @@ function renderOrders(it) {
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
       : o === 'session' && stage === 'dev-abandoned' ? openNew(null, { title: 'Suite du dev abandonné de HD-' + hd,
         prompt: devAbandonedPrompt(hd, r.dir, r.detail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] })
+      : o === 'delegate' ? openNew(null, { title: 'Confier le geste de HD-' + hd,
+        prompt: manualHandoffPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'geste-confie' }] })
       : o === 'session' ? openNew(null, { title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] })
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)

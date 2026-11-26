@@ -422,6 +422,25 @@ describe('devAbandonedPrompt', () => {
   });
 });
 
+describe('manualHandoffPrompt', () => {
+  const manualHandoffPrompt = load(grab('manualHandoffPrompt'), ['manualHandoffPrompt']).manualHandoffPrompt!;
+  test('le geste revient à quelqu’un d’autre : lire, préparer le message, rien sans go, et le destinataire à compléter', () => {
+    const parts = manualHandoffPrompt('111111', 'HD-111111\\20261118-090000-diagnostic', '').split('\n\n');
+    expect(parts).toHaveLength(4);
+    expect(parts[0]).toContain('HD-111111 conclut à un geste à faire à la main');
+    expect(parts[0]).toContain('revient à quelqu’un d’autre que moi');
+    expect(parts[1]).toContain('le dossier « HD-111111\\20261118-090000-diagnostic » des runs du lanceur');
+    expect(parts[2]).toContain('n’écris à personne, ne clos rien et ne modifie rien sans mon go');
+    expect(parts[3]).toBe('À qui confier le geste, et par quel canal : ');
+  });
+  test('carte déjà répondue : la session part de ce qui est décidé ; sans dossier de run', () => {
+    const parts = manualHandoffPrompt('111111', null, '21/11 15:54 — Suite → Demander\n la correction').split('\n\n');
+    expect(parts).toHaveLength(5);
+    expect(parts[1]).toMatch(/^Lis d’abord la demande et sa note de diagnostic, pour savoir/);
+    expect(parts[2]).toBe('J’ai déjà répondu à la carte du lanceur (21/11 15:54 — Suite → Demander la correction).');
+  });
+});
+
 describe('devResumePrompt', () => {
   const devResumePrompt = load(grab('devResumePrompt'), ['devResumePrompt']).devResumePrompt!;
   test('la demande, ce que le lanceur a dit, le dossier du run et la règle du go', () => {
