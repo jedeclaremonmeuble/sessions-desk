@@ -40,6 +40,9 @@
     "deployments": {
       "file": "%LOCALAPPDATA%\\my-collector\\deployments.json"
     },
+    "gestures": {
+      "file": "~\\.claude\\state\\gestures.jsonl"
+    },
     "workflows": {
       "repos": [
         "me/my-app"

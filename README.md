@@ -382,7 +382,7 @@ absent, without turning off the rest; the page lists those settings above the se
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `newSession`,
 `autoLaunch`, `autoClose`, `modules.tickets`, `modules.events`, `modules.connections` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
-`modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `modules.workflows`, `modules.environments`, `tailscaleExe` or `peers` waits for the next start, and the
+`modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.environments`, `tailscaleExe` or `peers` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
 watcher read the file again at each pass.
@@ -391,7 +391,7 @@ The ⚙ button of the page opens the file in an editor, **from this machine only
 for the owner). The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `peers`, `newSession.folders`, `autoLaunch`, `modules.launcher`, `modules.automations`, `modules.quota.file`,
-`modules.deployments`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.events`, `modules.connections`,
+`modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.events`, `modules.connections`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -490,6 +490,7 @@ machine itself, never remotely.
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
 | `automations` | Your scheduled scripts (cleanups, reports…): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`) · `health` (what the script watches, see below) |
 | `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, and a notification when it reaches production | `file`: the JSON reading a collector of yours keeps up to date (format below) |
+| `gestures` | On a session's card, the engaging gestures it made in the last 24 hours (merge, deploy, send a message…) that you did not ask for, and those a tool of yours refused — see [Gestures journal](#gestures-journal) | `file`: the journal a tool of yours writes, one JSON line per gesture |
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with |
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
@@ -888,3 +889,27 @@ text needs both.
 ## License
 
 [MIT](LICENSE).
+
+## Gestures journal
+
+The `gestures` module shows, on each session's card, what that session did that commits you — merging a pull
+request, deploying, sending a message — when you had not just asked for it, and what was refused to it. Sessions Desk
+observes nothing itself: it reads a journal that a tool of your own writes (a hook of your sessions, a script), one
+JSON line per gesture, newest last:
+
+```json
+{ "at": "2026-01-15T09:30:00.000Z", "session": "<session id>", "gesture": "merge", "go": false, "outcome": "fait", "detail": "gh pr merge 123 --squash" }
+```
+
+| Key | Meaning |
+|---|---|
+| `at` | ISO date or epoch milliseconds. A line without it is ignored |
+| `session` | The id of the session that made the gesture |
+| `gesture` | A short name of your choice (40 characters kept). A line without it is ignored |
+| `go` | `true`: you had just asked for it. `false`: the session did it on its own |
+| `outcome` | `"fait"` (done), `"erreur"` (failed) or `"refusé"` (your tool stopped it) |
+| `detail` | Free text shown on hover, 240 characters kept. Mask secrets before writing it: the server does not |
+
+The card lists the gestures of the last 24 hours, newest first, and leaves out those done at your request that
+succeeded. Only the end of the file is read (512 KiB); rotating it is up to the tool that writes it. The journal is
+served to this machine only, never through the tailnet.

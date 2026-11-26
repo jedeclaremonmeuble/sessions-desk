@@ -329,6 +329,20 @@
             }
           }
         },
+        "gestures": {
+          "description": "Journal of the engaging gestures of the sessions (merge, deploy, send a message…), written by a tool of yours: what a session did on its own, what was refused.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "file"
+          ],
+          "properties": {
+            "file": {
+              "$ref": "#/$defs/path",
+              "description": "The journal: one JSON line per gesture (format in the README)."
+            }
+          }
+        },
         "workflows": {
           "description": "GitHub Actions runs of these repositories, read with `gh`: one cell per repository in the signals line.",
           "type": "object",
