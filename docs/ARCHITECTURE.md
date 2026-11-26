@@ -108,8 +108,9 @@ is given — they then post `/api/reopen` (the page's button), wait until the se
    wrote or named (`IndicatorReader.known`) are served wherever they are — another worktree, an export left
    elsewhere — once its indicators have been read; the refusals of `files.ts` (secrets, `.git`, network shares,
    20 MB) still apply. A relative name is still looked for in the session's folders only.
-   Last, the session's summaries (`scanRecaps`): the `away_summary` lines Claude Code writes when it sums the session
-   up in a sentence or two, by itself when the user comes back after an absence or on `/recap`. The last 20, newest
+   Last, the session's summaries (`scanRecaps`): what Claude Code writes when it sums the session up in a sentence
+   or two. Two shapes: an `away_summary` line when it does so by itself, as the user comes back after an absence, and
+   the output of a local command (`local_command` line whose `commandRun` is `recap`) on `/recap`. The last 20, newest
    first; the hint Claude Code appends to its first ones ("turn off recaps in /config") is dropped.
 9. **MCP servers** (`mcp.ts`) — replayed from the whole transcript, incrementally, during the same read as the
    scheduled tasks (`McpScan` taps `ScheduleScan`: one read per transcript; a transcript the loop stops reading for

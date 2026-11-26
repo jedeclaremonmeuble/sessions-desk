@@ -11,8 +11,9 @@
 //    `docs/note.md` »), comme la page en fait des liens dans la conversation. Ce ne sont que des candidats : le
 //    serveur ne garde que ceux qui désignent un fichier de la session (files.ts, mêmes dossiers que /api/files),
 //    ou un fichier cité par son chemin absolu, où qu'il soit.
-//  - résumés : les lignes `away_summary` que Claude Code écrit quand il résume la session, de lui-même au retour
-//    de la personne ou à la demande (« /recap ») : une ou deux phrases — où en est la session, ce qui vient ensuite.
+//  - résumés : ce que Claude Code écrit quand il résume la session en une ou deux phrases (où elle en est, ce qui
+//    vient ensuite) : une ligne `away_summary` de lui-même au retour de la personne, la sortie de la commande
+//    locale à la demande (« /recap »).
 // Lecture hors de la boucle (asynchrone, par tranches) et gardée en mémoire : le transcript n'est relu qu'à partir de
 // l'octet déjà lu, un sous-agent seulement quand son fichier a changé. Format non documenté de Claude Code : une
 // ligne illisible est ignorée, jamais fatale.
@@ -200,15 +201,21 @@ export const newRecaps = (): RecapScan => ({ offset: 0, recaps: [], dropped: 0 }
 /** Résumés listés par /api/indicators ; au-delà, les plus anciens sont seulement comptés. */
 export const MAX_RECAPS = 20;
 const RECAP = Buffer.from('"subtype":"away_summary","content":"');
+// Un résumé demandé (« /recap ») est écrit comme la sortie d'une commande locale, pas comme une ligne `away_summary`.
+const RECAP_CMD = Buffer.from('"subtype":"local_command","content":"<local-command-stdout>');
+const RECAP_RUN = '"commandRun":{"command":"recap"';
 /** Ce que Claude Code ajoute à ses premiers résumés, et qui ne dit rien de la session. */
 const RECAP_HINT = /\s*\(turn off recaps in \/config\)\s*$/;
 /** Relève dans `buf` (lu à l'octet `base`) les résumés de la session, le plus récent en dernier, et renvoie l'octet
  *  d'où reprendre. Mêmes règles de reprise que scanOutputs ; le même texte cité dans un message (guillemets
  *  échappés) ne compte pas. PURE. */
 export function scanRecaps(buf: Buffer, base: number, acc: RecapScan, whole = false): number {
-  let i = 0;
+  let i = 0, a = -2, b = -2;
   for (;;) {
-    const at = buf.indexOf(RECAP, i);
+    // Les deux formes, dans l'ordre du fichier ; chacune n'est recherchée que quand la précédente est dépassée.
+    if (a !== -1 && a < i) a = buf.indexOf(RECAP, i);
+    if (b !== -1 && b < i) b = buf.indexOf(RECAP_CMD, i);
+    const cmd = b >= 0 && (a < 0 || b < a), at = cmd ? b : a;
     if (at < 0) break;
     const start = buf.lastIndexOf(10, at) + 1;
     let end = buf.indexOf(10, at);
@@ -216,13 +223,14 @@ export function scanRecaps(buf: Buffer, base: number, acc: RecapScan, whole = fa
       if (!whole && buf.length < CHUNK) return base + Math.max(i, start);   // ligne pas finie : relue en entier
       end = buf.length;
     }
-    const from = at + RECAP.length;
+    const from = at + (cmd ? RECAP_CMD : RECAP).length;
     let j = from;
     while (j < end && buf[j] !== 34) j += buf[j] === 92 ? 2 : 1;
-    if (j < end && j - from <= 40_000) {
+    // Une sortie de commande n'est un résumé que si la commande est « /recap ».
+    if (j < end && j - from <= 40_000 && (!cmd || buf.toString('latin1', j, Math.min(end, j + 2000)).includes(RECAP_RUN))) {
       let text: unknown = null;
       try { text = JSON.parse(`"${buf.toString('utf8', from, j)}"`); } catch { /* texte illisible */ }
-      const t = typeof text === 'string' ? text.replace(RECAP_HINT, '').trim() : '';
+      const t = typeof text === 'string' ? (cmd ? text.replace(/<\/local-command-stdout>\s*$/, '') : text).replace(RECAP_HINT, '').trim() : '';
       if (t) {
         // L'heure du résumé : après son texte, sinon avant.
         const tail = /"timestamp":"([^"]+)"/.exec(buf.toString('latin1', j, Math.min(end, j + 400)));
