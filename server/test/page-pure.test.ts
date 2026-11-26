@@ -535,6 +535,15 @@ describe('mdInline', () => {
     expect(mdInline('voir https://example.com/b.')).toEqual([t('voir '), { k: 'a', href: 'https://example.com/b', c: [t('https://example.com/b')] }, t('.')]);
     expect(mdInline('xhttps://example.com')).toEqual([t('xhttps://example.com')]);
   });
+
+  test('une adresse entre accents graves est un lien, le reste du code ne l’est pas', () => {
+    const codeUrl = load(grab('codeUrl'), ['codeUrl']).codeUrl!;
+    expect(codeUrl('https://portal-br7.example.com')).toBe('https://portal-br7.example.com');
+    expect(codeUrl(' http://localhost:3000/a?b=(c)&d=1 ')).toBe('http://localhost:3000/a?b=(c)&d=1');
+    expect(codeUrl('http://[::1]:8851/')).toBe('http://[::1]:8851/');
+    for (const s of ['portal-br7.example.com', 'localhost:3000', 'curl https://example.com', 'https://example.com puis', 'javascript:alert(1)', 'file:///c:/x', 'https://', 'https://<hôte>/api', 'https://$HOST/api', '', null])
+      expect(codeUrl(s)).toBe('');
+  });
 });
 
 describe('mdBlocks', () => {
