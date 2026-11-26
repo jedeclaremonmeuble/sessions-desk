@@ -17,7 +17,7 @@ import { PEER_GET, PEER_HEADER, PEER_POST, Peers, peerRoute } from './peers.ts';
 import { relayHealth, tailscaleIdentity, tailscaleServePort, type RelayHealth } from './relay.ts';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer as createTcpServer, connect, type Server as TcpServer, type Socket } from 'node:net';
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
@@ -51,7 +51,7 @@ import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from 
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { applyAction, conversationThread, conversationsView, linkConversation, markConversationSeen, unlinkConversation } from './teams-watcher.ts';
+import { applyAction, conversationThread, conversationsView, linkConversation, markConversationSeen, moveSession, unlinkConversation } from './teams-watcher.ts';
 
 /** Identifiant de CE démarrage du serveur : la page sait ainsi qu'il a redémarré, même entre deux lectures. */
 const BOOT = `${Date.now().toString(36)}-${process.pid}`;
@@ -224,6 +224,7 @@ export class Server {
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
       launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model), close: (pid) => this.actions.close(pid, false),
       copyTags: (from, to) => { for (const t of d.sessionTags(from) ?? []) d.setTag(to, t.axis, t.v, true); },
+      follow: (from, to) => this.#handoffFollow(from, to),
       commands: (cwd) => this.actions.commands.list(cwd).map((c) => c.name),
       levels: () => this.cfg.ui.context, newId: () => randomUUID(), notify: (j) => this.#handoffNotify(j),
     });
@@ -254,6 +255,24 @@ export class Server {
   }
 
   /** Passation finie ou ratée : notification (le clic ouvre la page). */
+  /** Passation : ce que le poste tient sous l'identifiant de l'ancienne session suit la neuve. Chaque report est
+   *  indépendant : l'échec de l'un est journalisé et n'empêche ni les autres ni la fermeture de l'ancienne.
+   *  - favori ;
+   *  - environnement de test déclaré (module `environments` : `environments/<id>.json` à côté de la configuration) ;
+   *  - module `teams` : fils confiés, réponses attendues, demandes entrantes, validations métier (moveSession).
+   *  Ne suivent pas, parce que relus du transcript de chaque session : la pull request liée et le worktree de travail. */
+  #handoffFollow(from: string, to: string): void {
+    const step = (what: string, f: () => void): void => { try { f(); } catch (e) { this.logError(`passation, ${what} : ${(e as Error).message}`); } };
+    step('favori', () => { this.d.reloadFavs(); if (this.d.favs.has(from)) this.d.setFav(to, true); });
+    if (this.cfg.modules.environments) step('environnement', () => {
+      const dir = join(dirname(this.cfg.configFile), 'environments'), old = join(dir, `${from}.json`), next = join(dir, `${to}.json`);
+      if (GUID.test(from) && GUID.test(to) && exists(old) && !exists(next)) renameSync(old, next);
+    });
+    if (this.cfg.modules.teams) step('Teams', () => {
+      const r = moveSession(this.d.sf('teams-waits'), from, to, nowMs());
+      if (typeof r === 'string') throw new Error(r);
+    });
+  }
   #handoffNotify(j: Job): void {
     const label = j.title ?? j.from.slice(0, 8);
     if (j.stage === 'done') this.watch.notify('handoff', { sessionId: j.to, pid: 0 }, T(`${label} : passation faite`, `${label}: handoff done`),
