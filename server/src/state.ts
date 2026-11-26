@@ -26,7 +26,7 @@ import {
   addContent, fileStamp, GUID, ieq, imatch, isDir, isFile, leaf, mtimeMs, netTrim, nowMs, parent, psString, readJson, readTail,
   readTailSoft, setContent, setContentAtomic, splitPathParent, transcriptCreatedAt,
 } from './util.ts';
-import { cleanLink, inheritJson, parseInherit, type Inherited, type PrLink } from './pr-inherit.ts';
+import { cleanLink, cleanWt, inheritJson, parseInherit, type Inherited } from './pr-inherit.ts';
 
 /** Titre d'une session après une ligne ai-title / custom-title du transcript. Le titre posé à la main (`custom`,
  *  le dernier lu) l'emporte toujours sur le titre généré, quel que soit l'ordre des lignes. Pure. */
@@ -204,7 +204,7 @@ export class Dashboard {
   hidden = new Set<string>();
   notifs: Record<string, unknown>[] = [];
   prState: Record<string, PrInfo> = {};
-  /** PR héritée d'une session qui a passé la main (pr-inherit.ts) : le défaut d'une session dont le transcript n'en lie pas. */
+  /** PR et worktree hérités d'une session qui a passé la main (pr-inherit.ts) : le défaut d'une session dont le transcript ne dit rien. */
   prInherit = new Map<string, Inherited>();
   gitState: Record<string, GitInfo> = {};
   /** Dernière lecture d'écran d'un « busy » à vérifier. `read` et `proof` : ce que cette lecture a vu (explain.ts). */
@@ -374,7 +374,7 @@ export class Dashboard {
   }
   meta(id: string, knownPath?: string | null): Meta {
     let c = this.metaCache.get(id);
-    if (!c) { const h = this.prInherit.get(id); c = { path: null, len: -1, title: null, pr: h?.pr ?? null, prUrl: h?.prUrl ?? null, cwd: null, reply: null, tokens: null, model: null, wt: null, recette: false, quiet: null, createdAt: null, queued: [] }; this.metaCache.set(id, c); }
+    if (!c) { const h = this.prInherit.get(id); c = { path: null, len: -1, title: null, pr: h?.pr ?? null, prUrl: h?.prUrl ?? null, cwd: null, reply: null, tokens: null, model: null, wt: h?.wt && isDir(h.wt) ? h.wt : null, recette: false, quiet: null, createdAt: null, queued: [] }; this.metaCache.set(id, c); }
     if (!c.path && knownPath) c.path = knownPath;
     if (!c.path) { c.path = this.findTranscript(id); if (!c.path) return c; }
     if (c.createdAt == null) c.createdAt = transcriptCreatedAt(c.path);
@@ -498,26 +498,29 @@ export class Dashboard {
     if (j && typeof j === 'object') this.prState = j as Record<string, PrInfo>;
   }
   get prInheritFile(): string { return this.sf('sessions-dashboard-pr-inherit.json'); }
-  /** Relu quand le fichier change ; une session déjà connue sans PR prend celle dont elle hérite. */
+  /** Relu quand le fichier change ; une session déjà connue sans PR, ou sans worktree, prend ce dont elle hérite. */
   reloadPrInherit(force = false): void {
     if (!this.#changed(this.prInheritFile, force)) return;
     this.prInherit = parseInherit(readJson(this.prInheritFile), nowMs());
     for (const [id, l] of this.prInherit) this.#applyInherit(id, l);
   }
-  #applyInherit(id: string, l: PrLink): void {
-    const c = this.metaCache.get(id);
-    if (c && c.pr == null && !c.prUrl) { c.pr = l.pr; c.prUrl = l.prUrl; }
+  #applyInherit(id: string, l: Omit<Inherited, 'at'>): void {
+    const c = this.metaCache.get(id); if (!c) return;
+    if (c.pr == null && !c.prUrl) { c.pr = l.pr; c.prUrl = l.prUrl; }
+    if (!c.wt && l.wt && isDir(l.wt)) c.wt = l.wt;
   }
-  /** Passation de contexte : la session `to` hérite de la PR de `from` (celle de son transcript, ou celle dont elle
-   *  héritait déjà). Rend vrai si une PR a été notée. */
+  /** Passation de contexte : la session `to` hérite de la PR et du worktree de travail de `from` (ceux de son
+   *  transcript, ou ceux dont elle héritait déjà ; un worktree supprimé ne se transmet pas). Rend vrai si quelque
+   *  chose a été noté. */
   inheritPr(from: string, to: string): boolean {
     if (!GUID.test(to)) return false;
-    const m = this.meta(from), link = cleanLink(m.pr, m.prUrl);
-    if (!link) return false;
+    const m = this.meta(from), link = cleanLink(m.pr, m.prUrl), wt0 = cleanWt(m.wt), wt = wt0 && isDir(wt0) ? wt0 : null;
+    if (!link && !wt) return false;
+    const l = { pr: link?.pr ?? null, prUrl: link?.prUrl ?? null, wt };
     this.reloadPrInherit();
-    this.prInherit.set(to, { ...link, at: nowMs() });
+    this.prInherit.set(to, { ...l, at: nowMs() });
     setContent(this.prInheritFile, inheritJson(this.prInherit)); this.#changed(this.prInheritFile, true);
-    this.#applyInherit(to, link);
+    this.#applyInherit(to, l);
     return true;
   }
   prInfo(url: string | null): PrInfo | null { return url ? this.prState[url] ?? null : null; }
