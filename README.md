@@ -365,14 +365,15 @@ The first time `claude` starts interactively in a folder, Claude Code asks "Do y
 — even with `--dangerously-skip-permissions`. Until someone answers in the terminal tab, the session writes no
 transcript and no session file, so the page cannot see it: it looks as if nothing was launched.
 
-The server reads (never writes) `projects[<folder>].hasTrustDialogAccepted` from Claude Code's `.claude.json`. The
-check is on the **exact** folder: a trusted parent folder does not cover a sub-folder that is itself a git
-repository, so no trust is inferred from a parent. Then:
+The server reads (never writes) `projects[<folder>].hasTrustDialogAccepted` from Claude Code's `.claude.json`, and
+applies Claude Code's own rule: a folder is trusted when it, or a parent **up to its git root**, is trusted, or when
+its git root is a linked worktree of a trusted main repository. A trusted parent does not cover a sub-folder that is
+itself a git repository. Then:
 
 - the new-session form flags untrusted folders (⚠ in the list, and a warning under it);
 - launching in an untrusted folder is refused, with what to do: run `claude` once in that folder and accept;
-- with a new branch, the fresh worktree is never trusted in advance, so the launch is not refused — the form warns
-  that the tab will ask the question;
+- with a new branch, the launch is never refused: the fresh worktree is trusted only through its main repository,
+  which the form does not check, so it warns that the tab may ask the question;
 - if `.claude.json` cannot be read, the status is unknown and nothing is refused.
 
 ### Launched but nothing running
