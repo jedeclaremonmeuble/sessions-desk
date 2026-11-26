@@ -22,7 +22,8 @@ export async function start(argv: string[]): Promise<Server> {
   step('modules');
   const cfg = parseArgs(argv);
   const perf = join(cfg.temp, `sessions-desk-node-${cfg.port}.perf.log`);
-  const stall = startStallWatch(perf);
+  // Vitalité (stall.ts) : lue par le guetteur du poste avant d'arrêter un serveur muet — il épargne celui qui attend le disque.
+  const stall = startStallWatch(perf, { aliveFile: join(cfg.temp, `sessions-desk-node-${cfg.port}.alive.json`) });
   traceSyncOps();   // chaque gel désigne l'appel synchrone en cours (fichier lu, programme lancé)
   const reads = startReadGuard({ file: perf });   // une ouverture de fichier qui traîne ne fige plus le serveur
   // Windows : le pilote .NET (API console Win32, Windows Terminal). Ailleurs : tmux, piloté d'ici (driver-tmux.ts).
@@ -41,7 +42,7 @@ export async function start(argv: string[]): Promise<Server> {
   await srv.listen();
   step('écoute');
   process.stdout.write(`Suivi des sessions (Node) : ${cfg.url}  ${cfg.allowWrite ? 'écriture permise' : 'LECTURE SEULE'}${cfg.primary ? '' : ', à côté du serveur principal'}\n`);
-  if (!cfg.noBackground) srv.search.warm();
+  if (!cfg.noBackground) void srv.search.warm();
   // Fin du démarrage : le premier état calculé (la page attend /api/state, pas seulement le ping).
   void srv.firstState.then(() => { step('1er état'); const c = process.cpuUsage(); perfLine(perf, startupLine(steps, performance.now(), (c.user + c.system) / 1000)); });
   const unwatch = watchConfig(cfg, (line) => process.stdout.write(`${line}

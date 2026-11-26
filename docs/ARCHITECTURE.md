@@ -327,6 +327,16 @@ a safe first look.
   `session-tags/` (written by the tagger). Suffixed `-<port>` off 8765.
 - `~/.claude/sessions-desk/config.json` — the machine's settings (read, watched, edited from the page with backups).
 - `%TEMP%\sessions-desk-node-<port>.perf.log`, `%TEMP%\sessions-desk-node-watchdog.log` — performance and deploy logs.
+- `%TEMP%\sessions-desk-node-<port>.alive.json` — vitality, rewritten every 5 s by the stall worker of `stall.ts` (a
+  thread of its own, so it keeps writing while the event loop is frozen): pid, how long the loop has been frozen, and
+  whether it is computing. Before stopping a server that does not answer `/api/ping`, the watchdog reads it and
+  spares a server whose worker is alive and which is *waiting* (disk, antivirus), for up to `-SlowGraceMinutes`
+  (15) counted from the first time it spared it (`.spared`). A silent worker, another pid, or a loop computing for
+  more than 5 minutes is stopped as before. Without this, a saturated disk made the watchdog stop a server that was
+  still starting, and the next one started over on the same disk, again and again.
+- **Startup and the loop never walk every transcript synchronously.** There are thousands of them; on a saturated disk
+  each `stat` can wait a second. `listTranscripts` (`state.ts`) lists them asynchronously (closed sessions, search
+  indexer), `Search.warm` reads the index asynchronously, and `findTranscript` remembers a miss for 5 s.
 - `%LOCALAPPDATA%\sessions-desk\` — deployed copy `node-<port>` (previous one in `.previous`), usage probe folder,
   auto-update decision.
 

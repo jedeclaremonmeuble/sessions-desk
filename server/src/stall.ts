@@ -137,9 +137,21 @@ const opLen = new Int32Array(w.sab, 12, 1); const opAt = new Float64Array(w.sab,
 const op = (now) => { const n = Atomics.load(opLen, 0); return n > 0 ? 'appel en cours depuis ' + Math.round(now - opAt[0]) + ' ms : ' + Buffer.from(opText.slice(0, n)).toString('utf8') : 'aucun appel synchrone suivi en cours'; };
 const log = (m) => { try { fs.appendFileSync(w.file, new Date().toISOString().slice(0, 19) + ' ' + m + '\\r\\n', 'utf8'); } catch {} };
 const ms = (u) => (u.user + u.system) / 1000;
-let okCpu = process.cpuUsage(), okAt = Date.now(), stall = null;
+let okCpu = process.cpuUsage(), okAt = Date.now(), stall = null, aliveAt = 0;
+// Vitalité : ce fil écrit même pendant un gel. Le guetteur du poste la lit avant d'arrêter un serveur qui ne répond
+// plus : un serveur qui ATTEND (disque, antivirus) est épargné, un serveur dont ce fil s'est tu ou qui CALCULE sans
+// fin ne l'est pas. Écriture atomique (fichier temporaire puis renommage) : jamais lue à moitié.
+const alive = (now, age) => {
+  if (!w.alive || now - aliveAt < w.aliveMs) return;
+  aliveAt = now;
+  const frozen = stall ? now - stall.from : 0, wall = stall ? now - stall.cpuAt : 0;
+  const cpuMs = stall ? ms(process.cpuUsage(stall.cpu)) : 0;
+  const v = { pid: process.pid, at: now, startedAt: w.startedAt, beatAgeMs: age, frozenMs: frozen, computing: !!stall && wall > 0 && cpuMs / wall >= 0.6, phase: stall ? stall.phase : null };
+  try { fs.writeFileSync(w.alive + '.tmp', JSON.stringify(v)); fs.renameSync(w.alive + '.tmp', w.alive); } catch {}
+};
 setInterval(() => {
   const now = Date.now(), age = now - beat[0];
+  alive(now, age);
   if (!stall) {
     // Repère CPU pris seulement sur un battement FRAIS : sous le seuil, un gel peut déjà avoir commencé, et un repère
     // pris pendant le gel en sous-compterait la durée et le CPU (vu en production : « CPU 563 ms sur 1016 ms » pour 2,7 s).
@@ -164,7 +176,7 @@ setInterval(() => {
 export interface StallWatch { stop(): Promise<void> }
 
 /** Démarre le battement (fil principal) et le guetteur (fil de travail). Ne retient jamais le process. */
-export function startStallWatch(file: string, o: { thresholdMs?: number; everyMs?: number; beatMs?: number; repeatMs?: number; slowOpMs?: number } = {}): StallWatch {
+export function startStallWatch(file: string, o: { thresholdMs?: number; everyMs?: number; beatMs?: number; repeatMs?: number; slowOpMs?: number; aliveFile?: string; aliveMs?: number } = {}): StallWatch {
   rotate(file);
   slowFile = file; slowMs = o.slowOpMs ?? 500;
   const beatMs = o.beatMs ?? 250;
@@ -175,7 +187,8 @@ export function startStallWatch(file: string, o: { thresholdMs?: number; everyMs
   // Le verdict est injecté dans le worker depuis sa source : une seule définition des seuils.
   const w = new Worker(`const verdict = ${stallVerdict.toString()};\n${WORKER}`, {
     eval: true,
-    workerData: { sab, file, phases: [...PHASES], threshold: o.thresholdMs ?? 2000, freshMs: 2 * beatMs, everyMs: o.everyMs ?? 500, repeatMs: o.repeatMs ?? 60_000 },
+    workerData: { sab, file, phases: [...PHASES], threshold: o.thresholdMs ?? 2000, freshMs: 2 * beatMs, everyMs: o.everyMs ?? 500, repeatMs: o.repeatMs ?? 60_000,
+      alive: o.aliveFile ?? null, aliveMs: o.aliveMs ?? 5000, startedAt: Date.now() - Math.round(performance.now()) },
   });
   w.unref();
   w.on('error', () => undefined);

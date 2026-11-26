@@ -64,6 +64,23 @@ test('gel par CALCUL puis gel par ATTENTE : vus du fil de travail, avec la phase
   for (const m of log.matchAll(/débloquée après (\d+) ms .* sur (\d+) ms/g)) expect(Number(m[2])).toBeGreaterThanOrEqual(Number(m[1]) * 0.9);
 }, 20000);
 
+test('vitalité : écrite par le fil de travail PENDANT un gel par attente (pid, durée du gel, phase, pas de calcul)', async () => {
+  const f = join(dir, 'v.perf.log'), alive = join(dir, 'v.alive.json');
+  const w = startStallWatch(f, { thresholdMs: 300, everyMs: 50, beatMs: 50, aliveFile: alive, aliveMs: 100 });
+  const at = (): { pid: number; at: number; frozenMs: number; computing: boolean; phase: string | null } | null => { try { return JSON.parse(read(alive)); } catch { return null; } };
+  try {
+    await until(() => at() !== null);
+    expect(at()).toMatchObject({ pid: process.pid, frozenMs: 0, computing: false, phase: null });
+    setPhase('recherche'); const before = Date.now(); asleep(1200);
+    // Lu juste après le gel : le fichier a été réécrit pendant que le fil principal dormait.
+    const v = at()!;
+    expect(v.at).toBeGreaterThan(before + 600);
+    expect(v.frozenMs).toBeGreaterThan(300);
+    expect(v.phase).toBe('recherche');
+    expect(v.computing).toBe(false);
+  } finally { await w.stop(); }
+}, 20000);
+
 test('gel dans un appel synchrone suivi : le gel désigne l\'appel et son fichier ; hors appel, il le dit', async () => {
   const f = join(dir, 'c.perf.log');
   const w = startStallWatch(f, { thresholdMs: 500, everyMs: 100, beatMs: 50, slowOpMs: 300 });
