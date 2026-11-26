@@ -613,6 +613,20 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   /* Pas de clavier : les raccourcis du menu « ⋯ » ne servent pas ; la langue y est déjà. */
   #more .kb, .langsw { display:none; }
   .row-s .sug .sgo { padding:0 12px; }
+  /* Écrans lanceur, conversations Teams et déploiements. Rien n'y élargit la page : une cellule de tableau, un nom de
+     fichier ou une commande entre accents graves passent à la ligne. */
+  .tablewrap table, .tablewrap tbody, .tablewrap tr, .tablewrap td { display:block; } .tablewrap tr:has(> th) { display:none; }   /* une ligne = un bloc, sans en-tête de colonnes */
+  .tablewrap tr { padding:6px 0; border-bottom:1px solid var(--line); } .tablewrap tr:last-child { border-bottom:0; }
+  .tablewrap td { white-space:normal; overflow-wrap:anywhere; border:0; padding:1px 10px; } .tablewrap td:first-child { color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .tablewrap td:empty { display:none; }
+  .md code, .md .mdlitx { white-space:pre-wrap; overflow-wrap:anywhere; }
+  /* Enchaînements du lanceur : deux étapes par ligne, dans l'ordre de lecture ; les flèches ne tiennent pas. */
+  .chain .ch-arr { display:none; } .chain .ch-step { flex:1 1 calc(50% - 6px); min-width:0; max-width:none; }
+  /* Fichiers d'un run : une ligne qui défile au doigt, au lieu de trois rangées de boutons par run. */
+  .lrun .lf { flex-wrap:nowrap; overflow-x:auto; margin-left:0; padding-bottom:2px; scrollbar-width:none; } .lrun .lf .quick { flex:none; min-height:30px; }
+  /* Conversation Teams : qui, quand et le message d'abord, les gestes dessous ; le titre d'un groupe au-dessus de sa
+     légende. */
+  #main .crow { display:flex; flex-direction:column; align-items:stretch; } #main .crow .cb { order:9; flex-wrap:wrap; white-space:normal; margin-top:6px; }   /* #main : la règle de base vient plus bas dans la feuille */
+  .chats .chead { flex-direction:column; gap:0; }
   body.mdetail aside { display:none; }
   body.finding:not(.mdetail) #mfind { display:block; margin:4px 12px 6px; padding:9px 12px; text-align:left; color:var(--shell); border-color:var(--shell); }
   /* Barre latérale : cibles tactiles de 44 px de haut quelle que soit la densité choisie. Les huit boutons du premier
