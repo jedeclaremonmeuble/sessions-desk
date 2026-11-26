@@ -554,7 +554,8 @@ folder (`rvPlacePick`, pure; a place picked by hand is kept for the session in t
 between them. A session started in a shared worktree or in the main checkout usually works in a worktree it creates
 next to it: its git folder alone showed an empty diff, or another session's branch. When a written file has no known
 worktree, the worktree lists are read again once (`Worktrees.freshen`), since the background pass only lists every
-five minutes. A pull request whose branch no worktree carries any more (merged and cleaned up) is still a place,
+five minutes. A session whose git state is not read yet still opens the review, on its places alone
+(`openReviewFor` in the page). A pull request whose branch no worktree carries any more (merged and cleaned up) is still a place,
 `gone`: `/api/review?dir=<main folder of its repository>&pr=<number>` reads it from the repository's git objects,
 `branch` and `commits` scopes only. Its head and base commits are the ones the pull-request scan recorded
 (`Worktrees.prOf`, from `gh pr list`), never a commit given by the caller; the start is the merge base with the

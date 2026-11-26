@@ -1583,17 +1583,19 @@ const plural = (n, one, many) => n + ' ' + (n > 1 ? many : one);
 const gitOpen = new Set();          // sessions dont la liste des fichiers est dépliée (survit aux rafraîchissements)
 // Lien « relire le diff » d'une session ouverte dont l'état git est lu (vue ?view=review) ; null sinon.
 function rvLink(it) {
-  const g = it.git; if (it.kind !== 'open' || !g || !g.top) return null;
-  const rv = el('a', null, T('relire le diff', 'review the diff')); rv.href = routeUrl({ view: 'review', dir: g.top });
-  rv.title = T('Ce que la branche a changé, fichier par fichier  ( v )', 'What the branch changed, file by file  ( v )');
-  rv.onclick = e => { e.preventDefault(); openReview(g.top, { sel: it.key }, true); }; return rv;
+  if (it.kind !== 'open') return null;
+  const top = it.git && it.git.top;
+  const rv = el('a', null, T('relire le diff', 'review the diff')); rv.href = top ? routeUrl({ view: 'review', dir: top }) : '#';
+  rv.title = top ? T('Ce que la branche a changé, fichier par fichier  ( v )', 'What the branch changed, file by file  ( v )')
+    : T('État git pas encore lu : la relecture s’ouvre là où la session a écrit, ou sur sa pull request  ( v )', 'Git state not read yet: the review opens where the session wrote, or on its pull request  ( v )');
+  rv.onclick = e => { e.preventDefault(); openReviewFor(it); }; return rv;
 }
 function gitBlock(it) {
   const box = el('div', 'gitbox'), g = it.git;
   const line = el('div', 'gl');
   const refresh = el('a', null, T('actualiser', 'refresh')); refresh.href = '#';
   refresh.onclick = async e => { e.preventDefault(); try { await post('/api/git-refresh?pid=' + it.pid); say(T('lecture de l\'état git…', 'reading git status…')); } catch { say(T('échec de la demande', 'request failed')); } };
-  if (!g) { line.append(el('span', null, T('Changements : ' + (it.gitDir ? 'pas encore lus (' + short(it.gitDir) + ')' : 'dossier inconnu') + ' · ', 'Changes: ' + (it.gitDir ? 'not read yet (' + short(it.gitDir) + ')' : 'unknown folder') + ' · ')), refresh); box.append(line); return box; }
+  if (!g) { line.append(el('span', null, T('Changements : ' + (it.gitDir ? 'pas encore lus (' + short(it.gitDir) + ')' : 'dossier inconnu') + ' · ', 'Changes: ' + (it.gitDir ? 'not read yet (' + short(it.gitDir) + ')' : 'unknown folder') + ' · ')), refresh); const rv0 = rvLink(it); if (rv0) line.append(' · ', rv0); box.append(line); return box; }
   if (!g.worktree) {
     line.append(el('span', 'gw', T('pas de worktree', 'no worktree')), T(' · aucun worktree existant dans ses dernières commandes (jamais créé, ou déjà purgé) : elle travaille dans la copie principale, partagée — ses changements n\'y sont pas isolables', ' · no existing worktree in its recent commands (never created, or already removed): it works in the main, shared checkout — its changes cannot be isolated there'));
     if (closable(it)) { const t = el('span', 'tag merged', closableText(it)); t.title = T('Inactive et PR mergée', 'Idle and PR merged'); line.append(t); }
@@ -3769,10 +3771,26 @@ function openReview(dir, from, pick, pr) {
   renderList(); renderDetail(true); if (!rvList) loadReview();
   if (sess && sess.kind === 'open' && !rvPlaces) loadPlaces(sess, false);
 }
+// Relecture depuis une session (lien, touche v, palette). État git lu : son dossier git, puis ses lieux. Pas encore lu,
+// ou dossier hors de tout dépôt : ses lieux d'abord — là où elle a écrit, sa pull request — et rien si elle n'en a pas.
+async function openReviewFor(it) {
+  const top = it.git && it.git.top;
+  if (top) { openReview(top, { sel: it.key }, true); return; }
+  const P = await rvFetchPlaces(it);
+  let stored = null; try { stored = sessionStorage.getItem('sd.rv.place.' + it.key); } catch {}
+  const pl = rvPlacePick(P, stored);
+  if (!pl) { say(T('relecture : aucun lieu connu pour cette session — ni fichier écrit dans un worktree relevé, ni pull request, ni état git lu', 'review: no known place for this session — no file written in a known worktree, no pull request, no git state read')); return; }
+  rvPlaces = P; rvPlacesFor = it.key;
+  openReview(pl.dir, { sel: it.key }, false, pl.gone ? pl.pr : null);
+}
+// Sans état git lu, le dossier git supposé de la session (it.gitDir) sert de dossier de départ : le serveur ne le
+// garde que s'il est un worktree relevé.
+async function rvFetchPlaces(it) {
+  try { const r = await fetch('/api/review/places?id=' + encodeURIComponent(it.sessionId) + '&dir=' + encodeURIComponent((it.git && it.git.top) || it.gitDir || ''), { cache:'no-store' }); return r.ok ? await r.json() : null; } catch { return null; }
+}
 // Lieux de la session d'origine. `pick` : ouvrir ensuite le lieu retenu (rvPlacePick) ; sinon seulement la rangée.
 async function loadPlaces(it, pick) {
-  const seq = ++rvPlacesSeq; let P = null;
-  try { const r = await fetch('/api/review/places?id=' + encodeURIComponent(it.sessionId) + '&dir=' + encodeURIComponent((it.git && it.git.top) || ''), { cache:'no-store' }); P = r.ok ? await r.json() : null; } catch {}
+  const seq = ++rvPlacesSeq; const P = await rvFetchPlaces(it);
   if (seq !== rvPlacesSeq || !reviewMode || !rvFrom || rvFrom.sel !== it.key) return;
   rvPlaces = P; rvPlacesFor = it.key;
   if (!pick) { renderDetail(true); return; }
@@ -9113,7 +9131,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'l') { launchMode ? closeLauncher() : openLauncher(); }
   else if (e.key === 'y') { deployMode ? closeDeploys() : openDeploys(); }
   else if (e.key === 'w') { wtMode ? closeWorktrees() : openWorktrees(); }
-  else if (e.key === 'v') { const it = selected && byKey(selected); if (reviewMode) closeReview(); else if (it && it.kind === 'open' && it.git && it.git.top) openReview(it.git.top, { sel: it.key }, true); else say(T('relecture : ouvre d’abord une session dont l’état git est lu', 'review: first open a session whose git state is read')); }
+  else if (e.key === 'v') { const it = selected && byKey(selected); if (reviewMode) closeReview(); else if (it && it.kind === 'open') openReviewFor(it); else say(T('relecture : ouvre d’abord une session', 'review: open a session first')); }
   else if (e.key === 'm') { chatsMode ? closeChats() : openChats(); }
 });
 // ── Palette « Aller à » (Ctrl+K) ──
@@ -9161,7 +9179,7 @@ function palEntries() {
   if (!chatsOff()) view('💬', T('Conversations Teams', 'Teams conversations'), 'm', () => openChats(), 'teams chats conversations');
   view('✉', T('Message à plusieurs sessions', 'Message to several sessions'), '', () => openBc(), 'message groupe broadcast several plusieurs');
   view('🔔', T('Notifications récentes', 'Recent notifications'), '', () => $('bell').click(), 'notifications recentes recent cloche bell accueil home');
-  { const it = selected && byKey(selected); if (it && it.kind === 'open' && it.git && it.git.top) view('±', T('Relire le diff de la session ouverte', 'Review the diff of the open session'), 'v', () => openReview(it.git.top, { sel: it.key }, true), 'review relecture diff'); }
+  { const it = selected && byKey(selected); if (it && it.kind === 'open') view('±', T('Relire le diff de la session ouverte', 'Review the diff of the open session'), 'v', () => openReviewFor(it), 'review relecture diff'); }
   if (!REMOTE) view('⚙', T('Configuration du poste', 'Configuration of this machine'), '', () => { void openCfg(); }, 'config configuration reglages settings');
   for (const r of (palWt && palWt.repos) || []) for (const w of r.worktrees || []) {
     if (w.main) continue;
