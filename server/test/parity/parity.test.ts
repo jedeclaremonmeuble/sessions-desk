@@ -596,6 +596,10 @@ describe.each(KINDS)('serveur %s', (kind) => {
       expect(readFileSync(p).equals(eml)).toBe(true);
       // Le navigateur n'annonce pas toujours de type pour un .eml : l'extension suffit.
       expect((await up('autre.eml', eml, 'application/octet-stream')).code).toBe(200);
+      // Message Outlook (.msg) : binaire, écrit tel quel.
+      const msg = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(64)]);
+      const m = await up('Relance.msg', msg, 'application/vnd.ms-outlook'); expect(m.code).toBe(200);
+      expect(readFileSync(m.json().path as string).equals(msg)).toBe(true);
     });
     test('noms piégés restent dans uploads ; types refusés ⇒ 415 ; vide ⇒ 400 ; > 20 Mo ⇒ 413', async () => {
       for (const n of ['..\\..\\..\\settings.json', '../../evil.md', 'C:\\Windows\\win.ini.txt', '....png']) {
