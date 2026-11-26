@@ -15,6 +15,88 @@ read their screen and conversation, and lets you answer them — from one browse
 
 ## What it does
 
+Everything the page does, one line each. The section after this one gives the detail, and the links lead to the
+longer explanations.
+
+**See where every session stands**
+
+| | |
+|---|---|
+| **One list** | Every open session with its status (working, waiting for an answer, done and unread), title, folder, branch, pull request, model and its relative cost, context size |
+| **Status line** | The usage of the signed-in account, the machine's vitals and the signals (deployments, CI runs, sign-in of command-line tools) folded into one line that turns to colour past a threshold |
+| **Mosaic** (`g`) | Everything that waits for you as tiles, made for a second screen; a dialog is answered and a reply typed from the tile |
+| **Board** (`t`) | One card per pull request (or ticket, or session), in the most advanced column: to scope → in progress → in review → to merge → shipped |
+| **Worktrees** (`w`) | Every git worktree of your repositories: branch, uncommitted and unpushed work, pull request, session; delivered ones are removed from there, each checked again by the server |
+| **Read** | The live terminal screen of a session, or its full conversation rendered from the transcript |
+| **Why this status?** | Where a session's state comes from: the session file, the turn-end hook, the last screen read |
+| **Indicators and summary** | Time worked, turns, subagents with their cost; the sentence or two Claude Code writes about where the session stands |
+| **Notifications** | A desktop notification when a session waits for an answer or ends a long turn; the click brings its tab to the front |
+
+**Answer and drive**
+
+| | |
+|---|---|
+| **Answer** | Type a reply, press a key, take the suggested prompt, queue a message while the session works, send one message to several sessions |
+| **Dialogs and terminal menus** | A permission request or a question is answered from the page; a menu left open in the terminal is driven with a key pad, phone included |
+| **Slash commands** | The `/` menu of the session's own commands, with a warning on those that cannot be undone; ready-made buttons for the frequent ones |
+| **Model for one session** | Switch the model of a running session without touching the default |
+| **Interrupt** | Stop the current turn, like Esc in the terminal, only while the screen shows the turn running |
+| **Start, fork, reopen, close** | A new session in a folder or a fresh worktree, with starters and drafts of the first message; a fork; reopening a closed one; closing in one go those whose work is merged |
+| **Attach files** | Drag and drop, paste or pick; the session receives the path |
+| **Go to** (`Ctrl+K`) | One field to jump to a session, a pull request, a worktree or a screen by name |
+| **Find** (`/`) | Full-text search across conversations; favourites, hidden sessions, [tags](#tags) |
+| **[Keyboard shortcuts](#keyboard-shortcuts)** | One key per screen and per frequent action |
+
+**Review and hand over**
+
+| | |
+|---|---|
+| **Diff review** (`v`) | What a branch changed, file by file, in four scopes (branch, uncommitted, commits, last turn); comments on lines are sent back to the session in one go |
+| **A second opinion before merging** | A blank session, which has not seen the conversation that wrote the code, reviews the pull request and gives a verdict |
+| **[Context handoff](#context-handoff)** | A gauge of each session's context; past the threshold, a fresh session takes over from a handoff note, on one click or by itself |
+| **[Sessions that talk to each other](#sessions-that-talk-to-each-other)** | A command and a skill for one session to list the others, read their last reply, message them and wait for them |
+| **[Team handover](#team-handover)** | Hand a subject over to a colleague's machine, and receive theirs in an inbox |
+
+**Away from the desk, and when something goes wrong**
+
+| | |
+|---|---|
+| **[Phone access](#phone-access)** | Read and answer over your own Tailscale network |
+| **[Several machines](#several-machines)** | The sessions of your other machines in the same list |
+| **[Commands on events](#commands-on-events)** | A command of yours runs when the server notifies, so that a phone is told with the page closed |
+| **[Launched but nothing running](#launched-but-nothing-running)** | A launch that produced no session is flagged, with its probable cause |
+| **[Folder trust](#folder-trust)** | A folder Claude Code has not trusted yet is flagged before the launch, instead of a session stuck unseen on the question |
+| **After a restart of the machine** | The sessions that were open are offered for reopening in one go |
+| **Without a click** | If you set them: suggestions launched by themselves (`autoLaunch`), merged sessions closed by themselves (`autoClose`) |
+
+**Around it**
+
+| | |
+|---|---|
+| **[Configuration](#configuration)** | One JSON file with its schema, read again while the server runs, editable from the page on the machine itself |
+| **Display** | Text size, theme and density per browser; the page is in English or French |
+| **[At logon](#running-it-at-logon) and [up to date](#keeping-machines-up-to-date)** | A scheduled task starts the server and restarts it if it stops answering; another follows the main branch once its checks are green |
+| **[macOS and Linux](#macos-and-linux-preview)** | A preview that drives sessions running inside tmux |
+
+**[Optional modules](#optional-modules)**, all off by default:
+
+| | |
+|---|---|
+| `launcher` | The runs of an external orchestrator that launches headless sessions: its requests, questions, files and orders |
+| `teams` | Sessions that wait for a Microsoft Teams or email reply, with reminders, and a view of your active conversations |
+| `tickets` | The current subject of a session, from the ticket references in your prompts |
+| `quota` | [Account usage](#account-usage): the 5-hour window and the week, with a projection to the reset |
+| `automations` | The passes of your own scheduled scripts: summary, files, live conversation, failures |
+| `deployments` | What production runs, what awaits deployment, and which sessions' pull requests have arrived |
+| `workflows` | The GitHub Actions runs of the repositories you follow |
+| `connections` | [Whether the command-line tools](#sign-in-of-command-line-tools) your sessions rely on are still signed in |
+| `environments` | The [test environment](#test-environments-per-branch) set up for a session's branch |
+| `gestures` | The [engaging gestures](#gestures-journal) a session made that you did not ask for |
+| `team` | [Team handover](#team-handover) |
+| `events` | [Commands on events](#commands-on-events) |
+
+## Features in detail
+
 - **One list for all sessions** — status (working, waiting for an answer, done and unread), title, folder, git
   branch, pull request, model, token count. Notifications when a session finishes or waits.
 - **Mosaic** — everything that waits for you as tiles on a full window (`⊞`, key `g`, address `?view=mosaic`):
@@ -123,9 +205,7 @@ read their screen and conversation, and lets you answer them — from one browse
 - **Display** — "Display" in the `⋯` menu of the sidebar sets the text size, the size of the small grey text, the theme (system, light,
   dark) and the density. Kept in each browser, like the sort order; nothing is written on the machine.
 
-Optional modules, all off by default: an external orchestrator that launches headless sessions, Microsoft Teams
-reply tracking, ticket references, an account usage banner, and the passes of your own scheduled scripts. See
-[Optional modules](#optional-modules).
+The optional modules, all off by default, are described under [Optional modules](#optional-modules).
 
 ## Requirements
 
@@ -504,7 +584,6 @@ machine itself, never remotely.
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with |
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
-
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
 | `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
 
