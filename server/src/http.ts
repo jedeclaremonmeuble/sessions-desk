@@ -28,6 +28,7 @@ import { Gestures } from './gestures.ts';
 import { Worktrees } from './worktrees.ts';
 import { isScope, isSha, relPathOk, Review, type ReviewOpt } from './review.ts';
 import { ownerRoot } from './review-turn.ts';
+import { sessionPlaces } from './review-places.ts';
 import { reloadConfig, type Config } from './config.ts';
 import { checkConfig, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { startGitRefresh } from './gitpr.ts';
@@ -70,7 +71,7 @@ const PAGE: Record<string, [string, string]> = {
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
 };
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
@@ -529,6 +530,7 @@ export class Server {
           return;
         }
         case '/api/review': case '/api/review/file': await this.#review(url, res, path === '/api/review/file'); return;
+        case '/api/review/places': await this.#places(url, res); return;
         case '/api/screen': {
           const pid = tryParseUInt(url.searchParams.get('pid'));
           if (pid === null || !exists(join(this.d.sessionsDir, `${pid}.json`))) { json(res, 400, '{}'); return; }
@@ -655,11 +657,7 @@ export class Server {
   async #review(url: URL, res: ServerResponse, one: boolean): Promise<void> {
     const q = url.searchParams, raw = q.get('dir') ?? '', scope = q.get('scope') ?? 'branch';
     if (!isScope(scope)) { json(res, 400, { error: T('périmètre inconnu', 'unknown scope') }); return; }
-    let dir: string | null = null;
-    if (fileNameOk(raw) && isAbsolute(raw)) {
-      dir = this.worktrees.known(raw);
-      if (!dir) { const k = pathKey(raw); for (const g of Object.values(this.d.gitState)) if (g?.top && pathKey(g.top) === k) { dir = g.top; break; } }
-    }
+    const dir = this.#reviewDir(raw);
     if (!dir) { json(res, 404, { error: T('dossier inconnu : ni un worktree relevé, ni le dépôt d’une session', 'unknown folder: neither a worktree read by the server nor a session’s repository') }); return; }
     // Périmètre « commits » : la plage (c1, c2) ; « dernier tour » : la session (id) dont on lit le transcript.
     const opt: ReviewOpt = {};
@@ -677,6 +675,35 @@ export class Server {
       if (!relPathOk(file)) { json(res, 400, { error: T('fichier invalide', 'invalid file') }); return; }
       json(res, 200, await this.review.file(dir, scope, file, opt));
     } catch (e) { json(res, 500, { error: T(`relecture en échec : ${(e as Error).message}`, `review failed: ${(e as Error).message}`) }); }
+  }
+
+  /** Dossier qu'on accepte de relire : la racine d'un worktree relevé, ou le dépôt d'une session connue ; null sinon. */
+  #reviewDir(raw: string): string | null {
+    if (!fileNameOk(raw) || !isAbsolute(raw)) return null;
+    const known = this.worktrees.known(raw);
+    if (known) return known;
+    const k = pathKey(raw);
+    for (const g of Object.values(this.d.gitState)) if (g?.top && pathKey(g.top) === k) return g.top;
+    return null;
+  }
+
+  /** `/api/review/places?id=…&dir=…` : les lieux où la session `id` a travaillé (review-places.ts) — worktrees relevés
+   *  où elle a écrit, worktree de sa pull request, et son dossier git (`dir`, facultatif, accepté comme pour
+   *  /api/review). Lecture seule, hors de la file des actions ; ne rend que des racines que /api/review accepte. */
+  async #places(url: URL, res: ServerResponse): Promise<void> {
+    const id = (url.searchParams.get('id') ?? '').trim().toLowerCase();
+    if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
+    const meta = this.d.metaCache.get(id), f = meta?.path ?? this.d.findTranscript(id);
+    if (!f || !exists(f)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
+    try {
+      const files = await this.#indicatorReader.written(id, f), home = this.#reviewDir(url.searchParams.get('dir') ?? '');
+      const locate = (abs: string): string | null => ownerRoot(abs, (p) => this.worktrees.containing(p));
+      const read = (): ReturnType<typeof sessionPlaces> => sessionPlaces({ files, locate, home, prDir: meta?.prUrl ? this.worktrees.ofPr(meta.prUrl) : null, pr: meta?.pr ?? null, branchOf: (d) => this.worktrees.branchOf(d) });
+      let r = read();
+      // Un fichier sans worktree connu : peut-être un worktree créé depuis le dernier relevé — on relit les listes, une fois.
+      if (r.outside) { await this.worktrees.freshen(); r = read(); }
+      json(res, 200, r);
+    } catch (e) { json(res, 500, { error: T(`lieux illisibles : ${(e as Error).message}`, `places unreadable: ${(e as Error).message}`) }); }
   }
 
   /** Dossiers où chercher un fichier cité par la session `id` (files.ts) ; null si l'identifiant est invalide. */

@@ -236,7 +236,7 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
 ## The HTTP server (`http.ts`)
 
 - **Two paths.** The *front* answers at once from snapshots: the page files, `/api/ping`, `/api/state` and
-  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/explain`, `/api/review`, `/api/review/file`, `/api/transcript`, `/api/indicators`, `/api/image`, `/api/upload`,
+  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/explain`, `/api/review`, `/api/review/file`, `/api/review/places`, `/api/transcript`, `/api/indicators`, `/api/image`, `/api/upload`,
   `/api/hook`. **Everything else goes through a queue handled one request at a time**, between two state computations,
   never during one. A slow handler there delays every action: keep it short or detach it.
 - **Route sets at the top of the file** decide access. When you add a route, decide for each set:
@@ -543,7 +543,16 @@ carries a `structuredPatch` (Edit) or the `content` of a created file (Write), s
 as a unified diff per file — one edit after the other, since the original file is no longer recorded for an edit.
 Files written outside the reviewed folder are attributed to the worktree that holds them (`Worktrees.containing`,
 `turn.elsewhere`): the page links to a review of that worktree and keeps the session it came from (`rvFrom`) as the
-one whose transcript is read and who receives the comments, even though its own git folder is elsewhere. Git runs with `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`: nothing is locked and a
+one whose transcript is read and who receives the comments, even though its own git folder is elsewhere.
+Opened from a session (link, `v`, palette), the view first asks for that session's *places* (`/api/review/places`,
+`review-places.ts`, pure): the scanned worktrees holding files it wrote over its whole life (`IndicatorReader.written`,
+not capped like the list the page shows), the worktree whose branch carries its pull request (`Worktrees.ofPr`), and
+its own git folder, last. It opens in the pull request's worktree if known, else where it wrote last, else in its git
+folder (`rvPlacePick`, pure; a place picked by hand is kept for the session in the tab), and a row of places switches
+between them. A session started in a shared worktree or in the main checkout usually works in a worktree it creates
+next to it: its git folder alone showed an empty diff, or another session's branch. When a written file has no known
+worktree, the worktree lists are read again once (`Worktrees.freshen`), since the background pass only lists every
+five minutes. Git runs with `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`: nothing is locked and a
 repository's configuration cannot make the server start a program. The folder is accepted only if the worktree scan
 knows it (`Worktrees.known`) or if it is the top folder of a session's git state (`gitState`). The page parses the
 diff itself (`rvParse`, pure) and does not poll: the reader keeps their place, "Refresh" reads again.

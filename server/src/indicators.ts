@@ -250,11 +250,11 @@ export function resolveCited(cands: CitedFile[], written: FileOut[], resolve: (n
 }
 
 /** Les relevés réunis (session et sous-agents) : fichiers et pull requests du plus récent au plus ancien. PURE. */
-export function mergeOutputs(scans: Array<Pick<OutScan, 'files' | 'prs'>>): { files: FileOut[]; filesHidden: number; prs: PrOut[] } {
+export function mergeOutputs(scans: Array<Pick<OutScan, 'files' | 'prs'>>, max = MAX_FILES): { files: FileOut[]; filesHidden: number; prs: PrOut[] } {
   const all = newOuts();
   for (const s of scans) { for (const f of s.files.values()) addFile(all, f); for (const p of s.prs.values()) addPr(all, p); }
   const files = [...all.files.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.path.localeCompare(b.path));
-  return { files: files.slice(0, MAX_FILES), filesHidden: Math.max(0, files.length - MAX_FILES), prs: [...all.prs.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || b.number - a.number || a.url.localeCompare(b.url)) };
+  return { files: files.slice(0, max), filesHidden: Math.max(0, files.length - max), prs: [...all.prs.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || b.number - a.number || a.url.localeCompare(b.url)) };
 }
 
 const num = (s: string, key: string): number => { const m = new RegExp(`"${key}":(\\d+)`).exec(s); return m ? Number(m[1]) : 0; };
@@ -296,6 +296,8 @@ export class IndicatorReader {
   #cited = new Map<string, CitedCache>();
   #recaps = new Map<string, RecapCache>();
   #known = new Map<string, Set<string>>();
+  /** Tous les fichiers écrits par la session et ses sous-agents, d'après sa dernière lecture (sans le plafond de la page). */
+  #written = new Map<string, FileOut[]>();
 
   /** Chemins absolus (pathKey) que la session `id` a écrits ou cités, d'après sa dernière lecture ; vide avant elle.
    *  files.ts sert ces fichiers même hors des dossiers de la session. */
@@ -312,13 +314,23 @@ export class IndicatorReader {
     return p;
   }
 
+  /** Tous les fichiers que la session et ses sous-agents ont écrits, du plus récent au plus ancien, sans plafond
+   *  (lieux de la relecture, review-places.ts). Passe par `read` : une seule lecture du transcript à la fois. */
+  async written(id: string, transcript: string): Promise<FileOut[]> {
+    await this.read(id, transcript);
+    return this.#written.get(id) ?? [];
+  }
+
   async #read(id: string, transcript: string): Promise<Indicators> {
     const t = await this.#turnsOf(id, transcript);
     const o = await this.#outsOf(id, transcript);
     const cited = [...(await this.#citedOf(id, transcript)).cited.values()].reverse().slice(0, MAX_CITED);
     const rc = await this.#recapsOf(id, transcript);
     const { agents, hidden, outs } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
-    const merged = mergeOutputs([o, ...outs]);
+    const whole = mergeOutputs([o, ...outs], Infinity);
+    const merged = { ...whole, files: whole.files.slice(0, MAX_FILES), filesHidden: Math.max(0, whole.files.length - MAX_FILES) };
+    this.#written.delete(id); this.#written.set(id, whole.files);
+    for (const k of [...this.#written.keys()].slice(0, Math.max(0, this.#written.size - 300))) this.#written.delete(k);
     const known = new Set<string>();
     for (const p of [...merged.files.map((x) => x.path), ...cited.map((c) => c.name)]) if (isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p)) known.add(pathKey(p));
     this.#known.delete(id); this.#known.set(id, known);

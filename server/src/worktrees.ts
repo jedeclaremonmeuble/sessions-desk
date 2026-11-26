@@ -329,6 +329,24 @@ export class Worktrees {
     return best;
   }
 
+  /** Worktree relevé dont la branche porte la pull request `url` (lieux de la relecture), ou null. */
+  ofPr(url: string): string | null {
+    for (const repo of this.#repos.values()) for (const e of repo.entries) if (!e.bare && e.prunable === null && e.branch && repo.prs?.get(e.branch)?.url === url) return e.path;
+    return null;
+  }
+
+  /** Branche d'un worktree relevé ; null : tête détachée, ou dossier inconnu. */
+  branchOf(path: string): string | null {
+    for (const repo of this.#repos.values()) for (const e of repo.entries) if (inside(e.path, path) && inside(path, e.path)) return e.branch;
+    return null;
+  }
+
+  /** Relit la liste des worktrees des dépôts connus quand elle a plus de `minAge` ms : un worktree créé à l'instant
+   *  par une session n'attend pas la passe suivante (5 min). Rien d'autre n'est relu. */
+  async freshen(minAge = 20e3): Promise<void> {
+    for (const repo of this.#repos.values()) if (nowMs() - repo.listedAt >= minAge) await this.#list(repo);
+  }
+
   /** « Supprimer » : contrôles immédiats ici (erreur rendue tout de suite), le reste en tâche détachée. */
   remove(path: string, head: string): string | null {
     if (!path || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(head)) return T('worktree ou commit invalide', 'invalid worktree or commit');
