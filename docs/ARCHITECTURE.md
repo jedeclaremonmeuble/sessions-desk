@@ -394,6 +394,10 @@ with `health`, sorted by its lists — `healthOf` in `automations.ts`), the depl
 through `versionsView`), `workflows` and `connections` of the state, and `mcpDown` of the live sessions (one 🔌 cell for all of them, grouped by server: an MCP server's sign-in has no command to ask, only sessions tell). `signalsView` (pure, `signals-page.test.ts`) turns them into
 cells; a new signal is a new source there, not a new line in the header.
 
+A click on a line of the recent notifications (`notifClick`, pure, `notif-click-page.test.ts`) shows the session; one closed
+since is reopened first (`/api/reopen`), except for a line about what the server did by itself (kind `auto`) and on a
+read-only page.
+
 The page polls `/api/state` every 2 s; the state carries the server's boot id and a fingerprint of the page files,
 so the page reloads itself after a restart or a hot page swap by `Deploy.ps1`.
 
