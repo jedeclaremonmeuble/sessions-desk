@@ -25,6 +25,8 @@ import { T } from './i18n.ts';
 import { leaf, nowMs, psString } from './util.ts';
 import { splitN } from './search.ts';
 
+const isSha = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s);
+
 /** Une entrée de `git worktree list --porcelain`. */
 export interface WtEntry {
   path: string; head: string | null; branch: string | null; detached: boolean; bare: boolean;
@@ -45,7 +47,11 @@ export interface WtGit {
   /** Fichiers ignorés par git que `git worktree remove` effacerait et qui ne se régénèrent pas (`.env`…) : les 3 premiers. */
   ignored: string[]; nIgnored: number;
 }
-export interface WtPr { number: number; url: string; state: string; draft: boolean; headRefName: string; headRefOid: string }
+export interface WtPr {
+  number: number; url: string; state: string; draft: boolean; headRefName: string; headRefOid: string;
+  /** Branche visée et son commit au moment de la PR (relecture d'une PR sans worktree) ; absents d'un relevé ancien. */
+  base?: string; baseOid?: string;
+}
 export interface WtSession { sessionId: string; pid: number; title: string | null; status: string }
 export type WtStateName = 'main' | 'gone' | 'unknown' | 'active' | 'dirty' | 'unpushed' | 'pr-open' | 'delivered' | 'abandoned' | 'stale' | 'idle';
 export interface WtState { state: WtStateName; removable: boolean; why: string }
@@ -157,7 +163,11 @@ function exec(cmd: string, args: string[], cwd: string, timeout: number): Promis
   });
 }
 
-interface Repo { common: string; main: string; base: string | null; entries: WtEntry[]; listedAt: number; prs: Map<string, WtPr> | null; prsAt: number }
+interface Repo {
+  common: string; main: string; base: string | null; entries: WtEntry[]; listedAt: number; prs: Map<string, WtPr> | null; prsAt: number;
+  /** Toutes les PR relevées, par numéro (`prs` ne garde que la plus récente de chaque branche). */
+  byNum: Map<number, WtPr>;
+}
 interface Removal { path: string; at: number; state: 'queued' | 'running' | 'done' | 'error'; error: string | null }
 
 export class Worktrees {
@@ -211,7 +221,7 @@ export class Worktrees {
       this.#common.set(k, { at: now, common });
     }
     const commons = new Set([...this.#common.values()].map((c) => c.common).filter(Boolean));
-    for (const common of commons) if (!this.#repos.has(common.toLowerCase())) this.#repos.set(common.toLowerCase(), { common, main: '', base: null, entries: [], listedAt: 0, prs: null, prsAt: 0 });
+    for (const common of commons) if (!this.#repos.has(common.toLowerCase())) this.#repos.set(common.toLowerCase(), { common, main: '', base: null, entries: [], listedAt: 0, prs: null, prsAt: 0, byNum: new Map() });
     for (const repo of this.#repos.values()) {
       if (nowMs() - repo.listedAt >= LIST_EVERY) await this.#list(repo);
       if (this.d.cfg.primary && repo.main && nowMs() - repo.prsAt >= PR_EVERY) await this.#prs(repo);
@@ -245,15 +255,21 @@ export class Worktrees {
   async #prs(repo: Repo): Promise<void> {
     repo.prsAt = nowMs();
     // gh lit le dépôt du dossier courant : lancé DANS le dossier principal.
-    const r2 = await exec('gh', ['pr', 'list', '--state', 'all', '--limit', '500', '--json', 'number,url,state,isDraft,headRefName,headRefOid'], repo.main, 60000);
+    const r2 = await exec('gh', ['pr', 'list', '--state', 'all', '--limit', '500', '--json', 'number,url,state,isDraft,headRefName,headRefOid,baseRefName,baseRefOid'], repo.main, 60000);
     if (r2.code !== 0) return;
-    let list: { number: number; url: string; state: string; isDraft: boolean; headRefName: string; headRefOid: string }[];
+    let list: { number: number; url: string; state: string; isDraft: boolean; headRefName: string; headRefOid: string; baseRefName?: string; baseRefOid?: string }[];
     try { list = JSON.parse(r2.out); } catch { return; }
     if (!Array.isArray(list)) return;
     // Plus récente d'abord (ordre de gh) : une branche reprise après une PR fermée garde sa dernière PR.
-    const prs = new Map<string, WtPr>();
-    for (const p of list) if (p && typeof p.headRefName === 'string' && !prs.has(p.headRefName)) prs.set(p.headRefName, { number: Number(p.number), url: String(p.url), state: String(p.state).toUpperCase(), draft: Boolean(p.isDraft), headRefName: p.headRefName, headRefOid: String(p.headRefOid ?? '') });
-    repo.prs = prs;
+    const prs = new Map<string, WtPr>(), byNum = new Map<number, WtPr>();
+    for (const p of list) {
+      if (!p || typeof p.headRefName !== 'string') continue;
+      const pr: WtPr = { number: Number(p.number), url: String(p.url), state: String(p.state).toUpperCase(), draft: Boolean(p.isDraft), headRefName: p.headRefName, headRefOid: String(p.headRefOid ?? ''),
+        ...(typeof p.baseRefName === 'string' && p.baseRefName ? { base: p.baseRefName } : {}), ...(typeof p.baseRefOid === 'string' && p.baseRefOid ? { baseOid: p.baseRefOid } : {}) };
+      if (!prs.has(p.headRefName)) prs.set(p.headRefName, pr);
+      if (Number.isInteger(pr.number) && !byNum.has(pr.number)) byNum.set(pr.number, pr);
+    }
+    repo.prs = prs; repo.byNum = byNum;
   }
 
   /** État git d'un worktree : status, avance sur la branche principale, intégration, dernier commit. */
@@ -333,6 +349,24 @@ export class Worktrees {
   /** Worktree relevé dont la branche porte la pull request `url` (lieux de la relecture), ou null. */
   ofPr(url: string): string | null {
     for (const repo of this.#repos.values()) for (const e of repo.entries) if (!e.bare && e.prunable === null && e.branch && repo.prs?.get(e.branch)?.url === url) return e.path;
+    return null;
+  }
+
+  /** La pull request `url`, relevée dans un dépôt connu mais dont aucun worktree ne porte la branche (mergée et
+   *  nettoyée, le plus souvent) : le dossier principal de son dépôt, son numéro et sa branche ; null sinon. */
+  prGone(url: string): { dir: string; number: number; branch: string } | null {
+    for (const repo of this.#repos.values()) for (const pr of repo.byNum.values()) if (pr.url === url && repo.main && isSha(pr.headRefOid)) return { dir: repo.main, number: pr.number, branch: pr.headRefName };
+    return null;
+  }
+
+  /** La pull request n° `number` du dépôt dont `dir` est le dossier principal : ses commits de tête et de base, tels
+   *  que relevés par `gh` — jamais un commit donné par l'appelant ; null si le dépôt ou la PR sont inconnus. */
+  prOf(dir: string, number: number): { number: number; head: string; baseOid: string | null; branch: string } | null {
+    for (const repo of this.#repos.values()) {
+      if (!repo.main || !inside(repo.main, dir) || !inside(dir, repo.main)) continue;
+      const pr = repo.byNum.get(number);
+      return pr && isSha(pr.headRefOid) ? { number: pr.number, head: pr.headRefOid, baseOid: pr.baseOid && isSha(pr.baseOid) ? pr.baseOid : null, branch: pr.headRefName } : null;
+    }
     return null;
   }
 

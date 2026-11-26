@@ -553,7 +553,13 @@ folder (`rvPlacePick`, pure; a place picked by hand is kept for the session in t
 between them. A session started in a shared worktree or in the main checkout usually works in a worktree it creates
 next to it: its git folder alone showed an empty diff, or another session's branch. When a written file has no known
 worktree, the worktree lists are read again once (`Worktrees.freshen`), since the background pass only lists every
-five minutes. Git runs with `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`: nothing is locked and a
+five minutes. A pull request whose branch no worktree carries any more (merged and cleaned up) is still a place,
+`gone`: `/api/review?dir=<main folder of its repository>&pr=<number>` reads it from the repository's git objects,
+`branch` and `commits` scopes only. Its head and base commits are the ones the pull-request scan recorded
+(`Worktrees.prOf`, from `gh pr list`), never a commit given by the caller; the start is the merge base with the
+recorded base commit, else with the main branch — a pull request merged with a merge commit has its head *inside* the
+main branch, which no longer says where it started. No network: when the head commit is not in the local repository
+the view says so. Git runs with `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`: nothing is locked and a
 repository's configuration cannot make the server start a program. The folder is accepted only if the worktree scan
 knows it (`Worktrees.known`) or if it is the top folder of a session's git state (`gitState`). The page parses the
 diff itself (`rvParse`, pure) and does not poll: the reader keeps their place, "Refresh" reads again.

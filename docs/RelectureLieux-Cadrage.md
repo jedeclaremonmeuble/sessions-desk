@@ -5,7 +5,8 @@
   lancement : « 0 fichier, rien de commité sur cette branche », alors que la pull request est affichée juste au-dessus.
 - Date : 26/11/2026. **Le lot 1 est fait** (`server/src/review-places.ts`, route `/api/review/places`, `page/app.js`
   section « Relecture du diff », « lieux de la session » ; `server/test/review-places.test.ts`,
-  `server/test/review-places-page.test.ts`). Les lots 2 et 3 ne sont pas codés.
+  `server/test/review-places-page.test.ts`). **Le lot 2 aussi** (`opt.head` dans `server/src/review.ts`,
+  `Worktrees.prOf` et `prGone`, lieu « gone » ; `server/test/review-pr.test.ts`). Le lot 3 n'est pas codé.
 - Voisins : le cadrage de la relecture du diff, dans `docs/` (ses trois lots sont faits) ; `docs/ARCHITECTURE.md`
   (« Where a session's status comes from ») ; `server/src/review.ts`, `server/src/review-turn.ts`,
   `server/src/worktrees.ts`, `server/src/state.ts` (`workCites`, choix du worktree de travail),
@@ -141,6 +142,19 @@ Retenu au lot 1 (26/11/2026) :
 - Recette : PR mergée en squash dont la branche locale est supprimée ; PR dont le commit de tête est absent ; dépôt
   sans `gh` (aucune PR connue : le lieu n'est pas offert).
 - Valeur : les 11 sessions sur 27 dont la PR n'a plus de worktree.
+
+Retenu au lot 2 (26/11/2026) :
+
+- **Aucune route nouvelle** : `/api/review` et `/api/review/file` prennent `pr=<numéro>`, `dir` étant alors le dossier
+  principal du dépôt. Les commits viennent du relevé des PR (`gh pr list`, 500 dernières, toutes les 10 min) : une PR
+  plus ancienne, ou ouverte depuis moins de 10 minutes, n'est pas encore un lieu.
+- **Le départ** est le commit commun avec la base relevée de la PR (`baseRefOid`), à défaut avec la branche
+  principale : une PR intégrée par un commit de fusion a sa tête dans la branche principale.
+- **Rang du lieu** : après une écriture encore sur le disque, avant le dossier git de la session. Il ne s'offre que
+  si aucun worktree ne porte la branche de la PR.
+- Les commentaires d'une PR relue ainsi sont rangés à part (dossier + numéro) et ne partent qu'à la session
+  d'origine ; le fichier de relecture dit que la PR n'a plus de worktree sur le poste.
+- Le relevé des PR ne tourne que sur le serveur principal : l'instance en lecture seule n'offre pas ce lieu.
 
 ### Lot 3 — le dossier git de la session
 

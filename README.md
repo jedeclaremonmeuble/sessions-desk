@@ -51,7 +51,7 @@ longer explanations.
 
 | | |
 |---|---|
-| **Diff review** (`v`) | What a branch changed, file by file, in four scopes (branch, uncommitted, commits, last turn); it opens in the worktree where the session really worked, even when that is not the folder it was started in; comments on lines are sent back to the session in one go |
+| **Diff review** (`v`) | What a branch changed, file by file, in four scopes (branch, uncommitted, commits, last turn); it opens in the worktree where the session really worked, even when that is not the folder it was started in, and still reads a pull request whose worktree is gone; comments on lines are sent back to the session in one go |
 | **A second opinion before merging** | A blank session, which has not seen the conversation that wrote the code, reviews the pull request and gives a verdict |
 | **[Context handoff](#context-handoff)** | A gauge of each session's context; past the threshold, a fresh session takes over from a handoff note, on one click or by itself |
 | **[Sessions that talk to each other](#sessions-that-talk-to-each-other)** | A command and a skill for one session to list the others, read their last reply, message them and wait for them |
