@@ -1179,11 +1179,15 @@ function outsDraw(it) {
     box.ontoggle = () => localStorage.setItem('cc.outs', box.open ? '1' : '0');
     box.append(sm);
   }
+  // Les pull requests : des pastilles sur une ligne (la date de création au survol), pour laisser la place aux fichiers.
+  const pl = el('div', 'outprs');
   for (const p of prs) {
     if (!/^https?:\/\//.test(p.url)) continue;
-    const l = el('div', 'tw outf'), a = el('a', null, '🔀 PR #' + p.number); a.href = p.url; a.target = '_blank'; a.rel = 'noopener'; a.title = p.url;
-    l.append(a); if (p.at) l.append(el('span', 'tx', T(' · créée ', ' · created ') + convWhen(p.at))); box.append(l);
+    const a = el('a', 'outpr', '🔀 #' + p.number); a.href = p.url; a.target = '_blank'; a.rel = 'noopener';
+    a.title = 'PR #' + p.number + (p.at ? T(' · créée ', ' · created ') + convWhen(p.at) : '') + '\n' + p.url;
+    pl.append(a);
   }
+  if (pl.childElementCount) box.append(pl);
   withFiles(it, '', () => {
     for (const x of files) {
       const l = el('div', 'tw outf'), note = [outNote(x), x.at ? convWhen(x.at) : null].filter(Boolean).join(' · ');
@@ -1209,9 +1213,22 @@ function recapRows(ind) {
 function recapWaiting(ask, key, total, now) {
   return !!ask && ask.key === key && now < ask.until && total <= ask.n;
 }
-let recapAsk = null, recapOld = { key: null, open: false };
+let recapAsk = null, recapOld = { key: null, open: false }, recapFull = { key: null, text: null };
+// Dans la colonne, un résumé long est coupé à quelques lignes (app.css : .rc.clamp) ; « tout lire » le déplie sur
+// place, et le reste tant que ce résumé est le dernier. Le bouton n'apparaît que si le texte dépasse : mesuré à
+// chaque changement de taille (largeur de la colonne, section dépliée).
+function recapClamp(box, l, key, text) {
+  const t = el('button', 'rcmore'); t.type = 'button';
+  const set = on => { l.classList.toggle('clamp', !on); t.textContent = on ? T('réduire ▴', 'show less ▴') : T('tout lire ▾', 'read all ▾'); };
+  const full = recapFull.key === key && recapFull.text === text;
+  set(full); t.hidden = !full;
+  t.onclick = () => { const on = l.classList.contains('clamp'); recapFull = on ? { key, text } : { key: null, text: null }; set(on); };
+  box.append(t);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (l.classList.contains('clamp')) t.hidden = l.scrollHeight <= l.clientHeight + 1; }).observe(l);
+}
 // Remplit #recap (créé par renderDetail) : une section de la colonne « Contexte », un bloc dépliable dans l'en-tête.
-// Redessiné seulement quand il change : un résumé précédent déplié le reste.
+// Redessiné seulement quand il change : un résumé précédent déplié le reste. Dans la colonne, la date et le bouton
+// « Résumer » sont sur la ligne du titre de la section (#ctxrn, #ctxa-recap) : un résumé long ne les pousse pas hors de vue.
 function recapDraw(it) {
   const box = $('recap'); if (!box) return;
   const key = (it.machine || '') + '|' + it.sessionId, ind = indic.key === key ? indic.data : null, col = box.tagName !== 'DETAILS';
@@ -1220,6 +1237,8 @@ function recapDraw(it) {
   if (recapAsk && recapAsk.key === key && !wait) recapAsk = null;
   const sig = JSON.stringify([key, rows, hidden, canAsk, wait]);
   if (box.dataset.sig === sig) return;
+  const slot = col ? $('ctxa-recap') : null, when = col ? $('ctxrn') : null;
+  if (slot) slot.replaceChildren(); if (when) when.textContent = rows[0] && rows[0].at ? ' · ' + convWhen(rows[0].at) : '';
   box.dataset.sig = sig; box.hidden = !rows.length && !canAsk; box.replaceChildren(); if (box.hidden) return;
   if (!col) {
     const sm = el('summary', 'vh', '📝 ' + T('Résumé', 'Summary') + (rows[0] && rows[0].at ? ' · ' + convWhen(rows[0].at) : ''));
@@ -1229,16 +1248,16 @@ function recapDraw(it) {
     box.append(sm);
   }
   const line = r => { const l = el('div', 'tw rc', r.text); if (r.at) l.title = new Date(r.at).toLocaleString(LOCALE); return l; };
-  if (rows[0]) { box.append(line(rows[0])); if (col && rows[0].at) box.append(el('div', 'tx', convWhen(rows[0].at))); }
+  if (rows[0]) { const l = line(rows[0]); box.append(l); if (col) recapClamp(box, l, key, rows[0].text); }
   else box.append(el('div', 'tx', T('Aucun résumé pour l’instant : Claude Code en écrit un quand on revient à la session après une absence, ou à la demande.', 'No summary yet: Claude Code writes one when you come back to the session after an absence, or on request.')));
   if (canAsk) {
-    const b = el('button', null, wait ? T('⏳ résumé demandé…', '⏳ summary requested…') : T('📝 Résumer maintenant', '📝 Sum up now')); b.type = 'button'; b.disabled = wait;
+    const b = el('button', null, wait ? (slot ? T('⏳ demandé…', '⏳ requested…') : T('⏳ résumé demandé…', '⏳ summary requested…')) : slot ? T('↻ Résumer', '↻ Sum up') : T('📝 Résumer maintenant', '📝 Sum up now')); b.type = 'button'; b.disabled = wait;
     b.title = T('Envoie « /recap » à la session (mis en file si elle travaille) : Claude Code écrit un résumé d’une ou deux phrases, affiché ici dès qu’il est prêt', 'Sends "/recap" to the session (queued if it is working): Claude Code writes a summary of a sentence or two, shown here as soon as it is ready');
     b.onclick = async e => {
       e.preventDefault();
       if (await sendShortcut(it, '/recap')) { recapAsk = { key, n: total, until: Date.now() + 120000 }; const cur = byKey(it.key) || it; recapDraw(cur); indicLoad(cur); }
     };
-    const l = el('div'); l.append(el('span', 'twb')); l.firstChild.append(b); box.append(l);
+    if (slot) slot.append(b); else { const l = el('div'); l.append(el('span', 'twb')); l.firstChild.append(b); box.append(l); }
   }
   if (rows.length > 1) {
     const d = el('details', 'rcold'), n = rows.length - 1 + hidden;
@@ -1286,8 +1305,17 @@ function mcpSummary(servers) {
   if (bad.length) parts.push('⚠ ' + bad.map(s => mcpShort(s.name) + ' ' + mcpStatusText(s)).join(', '));
   const on = n('connected'); parts.push(on + (on > 1 ? T(' connectés', ' connected') : T(' connecté', ' connected')));
   if (n('pending')) parts.push(n('pending') + T(' en connexion', ' connecting'));
-  if (n('needs-auth')) parts.push(n('needs-auth') + T(' à authentifier', ' need sign-in'));
+  // Un ou deux serveurs à authentifier : nommés, pour ne pas avoir à déplier la liste.
+  const auth = l.filter(s => s.status === 'needs-auth' && !mcpBad(s));
+  if (auth.length) parts.push(auth.length > 2 ? auth.length + T(' à authentifier', ' need sign-in')
+    : '🔑 ' + auth.map(s => mcpShort(s.name)).join(', ') + (auth.length > 1 ? T(' à authentifier', ' need sign-in') : T(' à authentifier', ' needs sign-in')));
   return '🔌 MCP · ' + parts.join(' · ');
+}
+// Les serveurs connectés d'un groupe, à la suite du nom du groupe (le détail de chacun est au survol) ; '' s'il n'y en a pas.
+// Pure (testée).
+function mcpOkLine(servers) {
+  const ok = (servers || []).filter(s => s.status === 'connected' && !mcpBad(s));
+  return ok.length ? '✔ ' + ok.map(s => s.name).join(' · ') : '';
 }
 // Pastille d'une session dont un serveur MCP est tombé (état : it.mcpDown) ; '' sinon. Pure (testée).
 function mcpDownTag(down) {
@@ -1329,7 +1357,11 @@ function mcpDraw(it) {
     if (g.group === 'user' && m.files && m.files.user) h.title = m.files.user;
     if (g.group === 'project' && m.files && m.files.project) h.title = m.files.project;
     box.append(h);
-    for (const s of g.servers) { const l = el('div', 'tw ms ' + s.status + (mcpBad(s) ? ' alert' : ''), mcpLine(s)); if (s.error) l.title = s.error; box.append(l); }
+    // Les serveurs connectés tiennent sur la ligne du groupe (le détail de chacun au survol) ; ceux qui demandent
+    // un geste ont chacun leur ligne.
+    const okLine = mcpOkLine(g.servers), ok = s => s.status === 'connected' && !mcpBad(s);
+    if (okLine) { const l = el('span', 'ms connected', okLine); l.title = g.servers.filter(ok).map(mcpLine).join('\n'); h.append(' ', l); }
+    for (const s of g.servers.filter(s => !ok(s))) { const l = el('div', 'tw ms ' + s.status + (mcpBad(s) ? ' alert' : ''), mcpLine(s)); if (s.error) l.title = s.error; box.append(l); }
   }
 }
 
@@ -7537,9 +7569,10 @@ function renderDetail(force) {
       const wt = el('span', null, T('En attente', 'Waiting for')), wn = el('span'); wn.id = 'ctxwn'; wt.append(wn);
       const pt = el('span', null, T('Derniers prompts', 'Recent prompts')); pt.id = 'ctxpt';
       const cr = el('div', 'ctxsess'); cr.id = 'ctxrecap';
+      const rt = el('span', null, T('Résumé', 'Summary')), rn = el('span'); rn.id = 'ctxrn'; rt.append(rn);
       const cf = el('div', 'ctxsess'); cf.id = 'ctxfiles';
       const ft = el('span', null, T('Fichiers et livrables', 'Files and deliverables')), fn = el('span'); fn.id = 'ctxfn'; ft.append(fn);
-      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', T('Résumé', 'Summary'), cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('files', ft, cf), ctxSection('prompts', pt, pr));
+      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('files', ft, cf), ctxSection('prompts', pt, pr));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -7693,11 +7726,12 @@ function renderDetail(force) {
   renderPromptsOnly(it);
 }
 // Colonne « Contexte » : une section repliable (titre cliquable) ; repli retenu pour toutes les sessions (cc.ctx.<nom>).
+// À droite du titre, #ctxa-<nom> reçoit les boutons de la section : ils restent visibles quand son contenu est long.
 function ctxSection(name, title, content) {
-  const s = el('div', 'ctxsec'), h = el('button', 'ctxh'); s.id = 'ctxs-' + name; h.type = 'button'; h.append(title);
+  const s = el('div', 'ctxsec'), hr = el('div', 'ctxhr'), h = el('button', 'ctxh'), a = el('span', 'ctxa'); s.id = 'ctxs-' + name; h.type = 'button'; h.append(title); a.id = 'ctxa-' + name;
   s.classList.toggle('shut', localStorage.getItem('cc.ctx.' + name) === '0');
   h.onclick = () => localStorage.setItem('cc.ctx.' + name, s.classList.toggle('shut') ? '0' : '1');
-  s.append(h, content); return s;
+  hr.append(h, a); s.append(hr, content); return s;
 }
 // Vrai quand la colonne est affichée À CÔTÉ de l'historique (ni repliée, ni empilée dessous faute de largeur).
 const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };

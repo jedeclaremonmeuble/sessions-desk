@@ -126,8 +126,9 @@ longer explanations.
   longest one) and the subagents it started, each with its type, duration, tool uses, context size and model, and
   whether it is still running. What Claude Code only shows in its terminal.
 - **Summary** — the sentence or two Claude Code writes about a session when you come back to it (where it stands,
-  what comes next), with the earlier ones folded; "Sum up now" asks for one (`/recap`). Read from the transcript, so
-  a closed session keeps its summaries.
+  what comes next), with the earlier ones folded; "Sum up", on the title line of the section, asks for one (`/recap`). A long
+  summary is cut to a few lines, "read all" unfolds it. Read from the transcript, so a closed session keeps its
+  summaries.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,
   send the same message to several sessions.

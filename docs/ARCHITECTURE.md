@@ -444,8 +444,12 @@ folded with the `◧` button). What the session waits for (queued messages, sche
 expected answers, business validations) and its sheet (time worked, subagents, git) are drawn there when the column
 sits beside the history (`ctxSide`), in the header otherwise (column folded, narrow window, session without a
 terminal); the same blocks are built once, only their host changes.
+What is read in one go (waits, summary, sheet) keeps its height in the column; the two lists (files, prompts) share
+what is left and scroll, and the column itself scrolls only when the first ones leave the lists less than their
+minimum. A section's buttons go in the slot on its title line (`#ctxa-<name>`), so long content never hides them.
 Its "summary" section (`recapDraw`) shows the last summary Claude Code wrote for the session, from the indicators,
-with the earlier ones folded; "Sum up now" sends `/recap` like a shortcut button, then the indicators are read every
+cut to a few lines with "read all" when it is long (`recapClamp`), with the earlier ones folded; "Sum up" on the
+title line ("Sum up now" in the header) sends `/recap` like a shortcut button, then the indicators are read every
 2 s until one more summary is there (`recapWaiting`, 2 minutes at most). Nothing is stored by the server: the
 transcript is the history, so a closed session keeps its summaries.
 On a narrow screen (820 px and less, the `@media` block of `app.css`) the detail is built for reading the answer and
