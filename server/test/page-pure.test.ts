@@ -608,6 +608,25 @@ describe('mdInline', () => {
     const s = 'a https://example.com/b… c\nhttps://example.com/d';
     expect(screenParts(s).map((p: { t: string }) => p.t).join('')).toBe(s);
   });
+
+  test('écran du terminal : la police se réduit pour que la console tienne, jamais sous 9 px', () => {
+    const screenFit = load(grab('screenFit'), ['screenFit']).screenFit!;
+    const line = (n: number) => 'x'.repeat(n), CW = 7;   // 7 px par caractère à 12 px
+    // La console tient : 12 px, rien à couper.
+    expect(screenFit(line(100) + '\n' + line(40), 700, CW)).toEqual({ size: 12, cols: 0 });
+    expect(screenFit(line(60), 2000, CW)).toEqual({ size: 12, cols: 0 });
+    // Plus large que le panneau : la police descend juste assez, et la ligne la plus longue tient.
+    const f = screenFit('court\n' + line(120), 700, CW);
+    expect(f).toEqual({ size: 10, cols: 0 });
+    expect(120 * CW * f.size / 12).toBeLessThanOrEqual(700);
+    const g = screenFit(line(133), 700, CW);
+    expect(g.size).toBe(9); expect(g.cols).toBe(0); expect(133 * CW * g.size / 12).toBeLessThanOrEqual(700);
+    // Trop large même à 9 px : on s'arrête à 9, les lignes se replient à ce qui tient.
+    expect(screenFit(line(200), 700, CW)).toEqual({ size: 9, cols: 133 });
+    // Rien à mesurer (écran vide, panneau masqué, police pas encore mesurée) : la taille normale.
+    for (const a of [['', 700, CW], [null, 700, CW], [line(200), 0, CW], [line(200), 700, 0]] as const)
+      expect(screenFit(...a)).toEqual({ size: 12, cols: 0 });
+  });
 });
 
 describe('mdBlocks', () => {

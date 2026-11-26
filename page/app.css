@@ -213,8 +213,10 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
 button { font:inherit; padding:6px 14px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); cursor:pointer; }
 button:hover { border-color:var(--mute); } button.primary { background:var(--ink); color:var(--bg); border-color:var(--ink); }
 kbd { font:11px ui-monospace, Consolas, monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 5px; background:var(--card); }
-pre#screen { margin:0; padding:12px 14px; background:#161616; color:#d9d6cf; border-radius:8px; overflow:auto; max-height:var(--paneh);
-             font:12px/1.25 "Cascadia Mono", Consolas, ui-monospace, monospace; white-space:pre; }
+/* Jamais de défilement horizontal : la page réduit la police pour que la largeur de la console tienne (drawScreen),
+   et les lignes se replient si elle ne tient pas à 9 px. Gouttière fixe : la barre verticale ne change pas la largeur. */
+pre#screen { margin:0; padding:12px 14px; background:#161616; color:#d9d6cf; border-radius:8px; overflow-x:hidden; overflow-y:auto; scrollbar-gutter:stable; max-height:var(--paneh);
+             font:12px/1.25 "Cascadia Mono", Consolas, ui-monospace, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
 pre#screen a { color:inherit; text-decoration:underline dotted; text-underline-offset:2px; } pre#screen a:hover { text-decoration-style:solid; }
 .prompts { display:flex; flex-direction:column; gap:6px; }
 /* Dialogue en attente (question à choix, permission) : répondre depuis la page. */
