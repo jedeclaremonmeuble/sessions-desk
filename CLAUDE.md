@@ -46,8 +46,15 @@ protocol, tests, and the traps below in more detail.
 ## Shipping without asking
 
 The owner of this repository gives a standing go-ahead for the whole chain below. Do not ask for confirmation at
-each step, and do not stop after opening the pull request: a finished change is a merged, deployed and cleaned-up
-change. This go-ahead covers this repository only.
+each step, and do not stop after opening the pull request: a finished change is a merged, deployed, checked on the
+running page and cleaned-up change. This go-ahead covers this repository only.
+
+It covers every kind of change to the files of this repository: code, tests, README, documentation, demo assets.
+None of them needs a go-ahead of its own; the pull request is the record.
+
+**An approved plan runs to its end.** When the user approved a plan, a list or a series of lots, carry out every
+item, each one through the chain below, without asking between items. Stop on an item only if it raises a question
+the plan left open; say which, and go on with the items that do not depend on it.
 
 1. **Pull request.** Work in a worktree of your own, one per piece of work, never in the main checkout. When the
    change is done and `npm run typecheck` and `npm test` pass in `server/`: commit, push, open the pull request.
@@ -58,14 +65,27 @@ change. This go-ahead covers this repository only.
 3. **Follow the release.** After the merge, watch the `tests` run of `main` until its `green` job has moved
    `deploy/green` to your commit (`git fetch`, then `git merge-base --is-ancestor <commit> origin/deploy/green`).
    If `main` turns red because of your change, fix it or revert it straight away, by the same chain.
-4. **Clean up.** Once `deploy/green` holds the commit, remove the worktree and the branch (local and remote) of
+4. **See it work on this machine.** A machine with `Auto-Update.ps1` installed deploys the commit by itself a few
+   minutes after `deploy/green` moved (last decision in `%LOCALAPPDATA%\sessions-desk\auto-update.txt`). If it is
+   not installed, or did not take the commit, run `server/watchdog/Deploy.ps1` yourself as the README describes.
+   Then check the change where it shows: the running page, or the route it touches. Look, do not act on a real
+   session to test. A change with nothing to see on a running server skips this step.
+5. **Clean up.** Once `deploy/green` holds the commit, remove the worktree and the branch (local and remote) of
    that pull request, without asking. Only what this session created, and only with proof: the pull request is
    `MERGED` and its head commit is the tip of the worktree, the working tree is clean, no process runs inside.
    `git worktree remove` without `--force`. The merge is a squash, so `git branch -d` refuses: `git branch -D`
    is fine once that proof holds.
 
+**The machine's configuration.** When the work needs it or the user asked for it, edit
+`~/.claude/sessions-desk/config.json` without asking: copy the file next to itself first (`config.json.bak-<date>`),
+then validate it (`server/scripts/check-config.ts`) and restart only if a `restartKeys` setting changed. A
+`PROTECTED` setting (it runs a program or widens access) still needs the user's go-ahead.
+
 Stop and ask instead when:
 
 - going green would mean skipping, weakening or deleting a test, or a check fails for a reason outside the change;
+- the change loosens a check (`.github/workflows`, `guard.mjs`, the secret scan) or edits this section;
 - the user said in this session to wait, or the pull request is not one this session opened;
-- a worktree or a branch is not provably yours and merged: leave it and report it.
+- a worktree or a branch is not provably yours and merged: leave it and report it;
+- the step writes to a person (chat, email) or changes the repository itself on GitHub: settings, visibility,
+  name, releases.
