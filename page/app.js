@@ -6549,7 +6549,8 @@ function fillAttach(bar) {
   }
   const pick = el('input'); pick.type = 'file'; pick.multiple = true; pick.accept = ATT_ACCEPT; pick.hidden = true;
   pick.onchange = () => { for (const f of pick.files) uploadFile(key, f); pick.value = ''; };
-  const b = el('button', 'quick', T('📎 Joindre', '📎 Attach')); b.type = 'button'; b.title = T('Joindre une capture ou un fichier — ou glisse-le sur la page, ou colle une capture (Ctrl+V)', 'Attach a screenshot or a file — or drag it onto the page, or paste a screenshot (Ctrl+V)');
+  // .bl : le nom du bouton, masqué dans la zone de réponse d'un écran étroit (app.css).
+  const b = el('button', 'quick', '📎'); b.append(el('span', 'bl', T(' Joindre', ' Attach'))); b.setAttribute('aria-label', T('Joindre', 'Attach')); b.type = 'button'; b.title = T('Joindre une capture ou un fichier — ou glisse-le sur la page, ou colle une capture (Ctrl+V)', 'Attach a screenshot or a file — or drag it onto the page, or paste a screenshot (Ctrl+V)');
   b.onclick = () => pick.click();
   bar.append(b, pick);
   if (!attList(key).length) bar.append(el('span', 'ahint', T('glisser un fichier ou coller une capture (Ctrl+V)', 'drag a file or paste a screenshot (Ctrl+V)')));
@@ -6766,6 +6767,11 @@ async function sendReply(force = false) {
 // zone de réponse vide, ou la touche p) la recopie dans la zone de réponse pour l'ajuster avant d'envoyer.
 // PROPOSITION DE REPLI (suggestionOf) : même boîte, marquée 💭 ; « Envoyer » la tape comme une réponse ordinaire.
 let suggestion = null, suggestKey = null;
+// « ✎ Modifier » : le pictogramme seul sur écran étroit (.wl), son nom reste lu par les lecteurs d'écran.
+function suggestEdit() {
+  const ed = el('button', null, '✎'); ed.append(el('span', 'wl', T(' Modifier', ' Edit'))); ed.setAttribute('aria-label', T('Modifier', 'Edit'));
+  ed.title = T('Recopie la proposition dans la zone de réponse  ( p )', 'Copies the suggestion into the reply box  ( p )'); ed.onclick = () => fillSuggestion(); return ed;
+}
 function renderSuggest(it, s) {
   const box = $('suggest'); if (!box) return;
   const p = canWrite && (it.status === 'idle' || it.status === 'shell') ? suggestionOf(byKey(it.key) || it, s) : null;
@@ -6780,8 +6786,8 @@ function renderSuggest(it, s) {
   if (p.guessed) {
     const go = el('button', 'primary', T('▶ Envoyer', '▶ Send')); go.title = T('Tape cette réponse dans la session et l’envoie', 'Types this reply into the session and sends it');
     go.onclick = () => launchSuggestion(it, s, true);
-    const ed = el('button', null, T('✎ Modifier', '✎ Edit')); ed.title = T('Recopie la proposition dans la zone de réponse  ( p )', 'Copies the suggestion into the reply box  ( p )'); ed.onclick = () => fillSuggestion();
-    const lab = el('span', 'slabel', T('💭 Réponse probable', '💭 Likely reply')); lab.title = GUESS_TIP();
+    const ed = suggestEdit();
+    const lab = el('span', 'slabel', '💭'); lab.append(el('span', 'wl', T(' Réponse probable', ' Likely reply'))); lab.title = GUESS_TIP();
     box.append(lab, el('span', 'stext', s), go, ed);
     return;
   }
@@ -6789,8 +6795,8 @@ function renderSuggest(it, s) {
   const go = el('button', 'primary', T('▶ Lancer', '▶ Launch'));
   go.title = cut ? T('Accepte la proposition dans le terminal (Tab puis Entrée) : c’est son texte complet qui part, pas la version coupée', 'Accepts the suggestion in the terminal (Tab then Enter): its full text is sent, not the cut-off version') : T('Tape cette proposition dans la session et l’envoie (revérifiée à l’écran juste avant)', 'Types this suggestion into the session and sends it (checked again on screen just before)');
   go.onclick = () => launchSuggestion(it, s);
-  const ed = el('button', null, T('✎ Modifier', '✎ Edit')); ed.title = T('Recopie la proposition dans la zone de réponse  ( p )', 'Copies the suggestion into the reply box  ( p )'); ed.onclick = () => fillSuggestion();
-  box.append(el('span', 'slabel', T('💡 Proposition de Claude Code', '💡 Claude Code suggestion')), el('span', 'stext', s), go, ed);
+  const ed = suggestEdit(), lab = el('span', 'slabel', '💡'); lab.append(el('span', 'wl', T(' Proposition de Claude Code', ' Claude Code suggestion')));
+  box.append(lab, el('span', 'stext', s), go, ed);
   if (cut) box.append(el('div', 'hint', T('Coupée à l’écran (…) : « Lancer » envoie son texte complet, que la page ne peut pas lire ; « Modifier » pour la réécrire.', 'Cut off on screen (…): "Launch" sends its full text, which the page cannot read; "Edit" to rewrite it.')));
 }
 function fillSuggestion() {
@@ -7441,15 +7447,17 @@ function renderDetail(force) {
       const pre = el('pre', null, '…'); pre.id = 'screen';
       // Deux vues du même panneau : l'écran (ce que le terminal affiche encore) ou la conversation complète (transcript).
       const vh = el('h2', 'viewtabs');
-      for (const [v, t, h] of [['screen', T('Écran du terminal', 'Terminal screen'), T('En direct, lecture seule : seulement ce que le terminal affiche encore', 'Live, read-only: only what the terminal still shows')], ['conv', T('Conversation complète', 'Full conversation'), T('Tout l’historique de la session, relu dans son transcript — défile jusqu’au premier message  ( h )', 'The whole session history, read from its transcript — scrolls back to the first message  ( h )')]]) {
-        const b = el('button', 'vtab', t); b.dataset.view = v; b.title = h; b.onclick = () => setConvView(v); vh.append(b);
+      for (const [v, t, h] of [['screen', [T('Écran', 'Screen'), T(' du terminal', ' of the terminal')], T('En direct, lecture seule : seulement ce que le terminal affiche encore', 'Live, read-only: only what the terminal still shows')], ['conv', [T('Conversation', 'Conversation'), T(' complète', ', in full')], T('Tout l’historique de la session, relu dans son transcript — défile jusqu’au premier message  ( h )', 'The whole session history, read from its transcript — scrolls back to the first message  ( h )')]]) {
+        const b = el('button', 'vtab', t[0]);   // .wl : la fin du libellé, masquée sur écran étroit
+        b.append(el('span', 'wl', t[1])); b.dataset.view = v; b.title = h; b.onclick = () => setConvView(v); vh.append(b);
       }
       // Colonne « Contexte » repliable : repliée, l'historique prend toute la largeur et la fiche de la session
       // revient dans l'en-tête (retenu : cc.prompts).
       const ptg = el('button', 'ptoggle', T('◧ contexte', '◧ context'));
       const showPrompts = on => { split.classList.toggle('noprompts', !on); ptg.classList.toggle('shown', on); ptg.title = on ? T('Replier la colonne de contexte (fiche de la session, prompts) : l’historique prend toute la largeur', 'Fold the context column (session sheet, prompts): the history takes the full width') : T('Afficher la colonne de contexte : fiche de la session et prompts', 'Show the context column: session sheet and prompts'); };
       ptg.onclick = () => { const on = split.classList.contains('noprompts'); localStorage.setItem('cc.prompts', on ? '1' : '0'); showPrompts(on); renderDetail(); };
-      showPrompts(localStorage.getItem('cc.prompts') !== '0'); vh.append(ptg);
+      // Téléphone : colonne repliée tant qu'on ne l'a pas demandée — l'historique remplit l'écran entre l'en-tête et la zone de réponse.
+      { const pv = localStorage.getItem('cc.prompts'); showPrompts(pv === null ? !NARROW.matches : pv !== '0'); } vh.append(ptg);
       const cs = el('div', 'ctxsess'); cs.id = 'ctxsess';
       const cw = el('div', 'ctxsess'); cw.id = 'ctxwait';
       const wt = el('span', null, T('En attente', 'Waiting for')), wn = el('span'); wn.id = 'ctxwn'; wt.append(wn);
@@ -7488,7 +7496,8 @@ function renderDetail(force) {
   const hrow = el('div', 'hrow'), dtags = tagChips(it, 'dtags'); if (dtags) hrow.append(dtags);
   const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); const dt = deployTag(it); if (dt) pr.append(dt); hrow.append(pr); }
   const more = localStorage.getItem('cc.headmore') === '1'; head.classList.toggle('more', more);
-  const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : T('▸ détails', '▸ details')); dt.href = '#';
+  // Écran étroit : « détails » replie aussi la fiche (indicateurs, MCP, git, résumé, fichiers — voir app.css), d'où son nom.
+  const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : NARROW.matches ? T('▸ fiche et détails', '▸ sheet and details') : T('▸ détails', '▸ details')); dt.href = '#';
   dt.title = more ? T('Replier le chemin, le pid, l’identifiant et le dernier commit', 'Fold the path, pid, id and last commit') : T('Chemin, pid, identifiant de session, version, dernier commit', 'Path, pid, session id, version, last commit');
   dt.onclick = e => { e.preventDefault(); localStorage.setItem('cc.headmore', more ? '0' : '1'); renderDetail(); };
   hrow.append(dt); head.append(hrow, meta);
@@ -7497,7 +7506,9 @@ function renderDetail(force) {
   // l'en-tête (colonne repliée, zone étroite, session sans terminal).
   const cs = $('ctxsess'), cw = $('ctxwait'), side = !!cs && !!cw && ctxSide(), wait = side ? cw : head, fiche = side ? cs : head;
   if (cs) cs.replaceChildren(); if (cw) cw.replaceChildren();
-  const dq = side ? it.queued || [] : [];   // hors colonne, les messages en file restent en tête des derniers prompts
+  // Hors colonne, les messages en file restent en tête des derniers prompts — sauf colonne repliée : ils seraient masqués avec elle.
+  const folded = !!cs && !!cs.closest('.split.noprompts');
+  const dq = side || folded ? it.queued || [] : [];
   if (dq.length) wait.append(queuedBlock(dq));
   const dsch = it.kind === 'open' ? schedOf(it) : [];
   if (dsch.length) {
@@ -7600,8 +7611,11 @@ function renderDetail(force) {
     // comme s'il avait été tapé dans le terminal pendant le tour.
     const queue = it.status === 'busy', can = it.status === 'idle' || it.status === 'shell' || queue;
     inp.disabled = $('sendbtn').disabled = !can || sending;
+    $('compose').classList.toggle('dlgwait', it.status === 'waiting');   // téléphone : zone masquée, la réponse se donne dans le dialogue au-dessus
+    const tiny = NARROW.matches;   // pas de clavier : ni raccourcis ni touches dans le texte d'invite, qui tient sur une ligne
     $('sendbtn').textContent = queue ? T('Mettre en file', 'Queue') : T('Envoyer', 'Send');
-    inp.placeholder = queue ? T('La session travaille : ton message sera mis en file  ( r )  — Entrée pour l’ajouter · Maj+Entrée : à la ligne', 'The session is working: your message will be queued  ( r )  — Enter to add it · Shift+Enter: new line')
+    inp.placeholder = tiny ? (queue ? T('Message à mettre en file…', 'Message to queue…') : can ? T('Répondre…', 'Reply…') : T('Pas d’invite libre', 'No free prompt'))
+      : queue ? T('La session travaille : ton message sera mis en file  ( r )  — Entrée pour l’ajouter · Maj+Entrée : à la ligne', 'The session is working: your message will be queued  ( r )  — Enter to add it · Shift+Enter: new line')
       : can ? (suggestKey === it.key && suggestion ? T('Tab : reprendre la proposition ci-dessus · ', 'Tab: take the suggestion above · ') : '') + T('Répondre à cette session…  ( r )  — Entrée pour envoyer · Maj+Entrée : à la ligne', 'Reply to this session…  ( r )  — Enter to send · Shift+Enter: new line')
       : T('Réponse impossible : la session ' + (it.status === 'waiting' ? 'attend la réponse à un dialogue — réponds-y dans le panneau au-dessus (dialogue ou menu) ou dans son onglet' : 'n’a pas d’invite libre'), 'Cannot reply: the session ' + (it.status === 'waiting' ? 'is waiting for the answer to a dialog — answer it in the panel above (dialog or menu) or in its tab' : 'has no free prompt'));
     $('sendhint').textContent = queue ? T('Tapé dans l’invite de la session pendant qu’elle travaille : Claude Code le met en file et le prend dès qu’il peut (comme dans le terminal). Seulement si son invite est vide — les retours à la ligne y deviennent des espaces.', 'Typed into the session prompt while it works: Claude Code queues it and takes it as soon as it can (as in the terminal). Only if its prompt is empty — line breaks become spaces.')
@@ -8060,6 +8074,10 @@ function convPane() {
   bar.append(lb, end, st);
   const list = el('div', 'convlist', '…'); list.id = 'convlist';
   let raf = 0; list.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; outlineMark(); }); }, { passive: true });
+  // Le fil rempli jusqu'à la zone de réponse rétrécit quand elle grandit (proposition, texte sur plusieurs lignes, clavier
+  // du téléphone) : lu jusqu'au bout, il reste sur son dernier message au lieu de le laisser passer dessous.
+  let pinned = true; list.addEventListener('scroll', () => { pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 60; }, { passive: true });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (pinned) list.scrollTop = list.scrollHeight; }).observe(list);
   w.append(bar, list); return w;
 }
 function setConvView(v) {

@@ -441,6 +441,12 @@ Its "summary" section (`recapDraw`) shows the last summary Claude Code wrote for
 with the earlier ones folded; "Sum up now" sends `/recap` like a shortcut button, then the indicators are read every
 2 s until one more summary is there (`recapWaiting`, 2 minutes at most). Nothing is stored by the server: the
 transcript is the history, so a closed session keeps its summaries.
+On a narrow screen (820 px and less, the `@media` block of `app.css`) the detail is built for reading the answer and
+replying: the context column starts folded (`cc.prompts` unset), so the history fills the height between the header
+and the reply box and is the only thing that scrolls; the sheet is folded with "details" (`#head:not(.more)`), what
+the session waits for stays visible; the reply box is hidden while the session is blocked on a dialog
+(`#compose.dlgwait`), which is answered in the panel above. Labels too long for a phone end with a `.wl` span, hidden
+there.
 Its "files and deliverables" section (`outsDraw`) lists the files the session wrote and the pull requests it
 created, from the indicators; a file that `/api/files` finds (in the session's folders, or anywhere for an absolute path the session wrote
 or named) is a link, the others stay plain names. In the column the list is drawn again only when it changes, so that it keeps its scroll position.
