@@ -334,15 +334,16 @@ time). The main server then:
    the old session last used (`--model`, with the 1M window kept when its context was past 200k tokens) rather than
    the default one; the tags of the old session are copied;
 3. once the new session is listed, moves to it what the machine keeps under the old session's id — its favourite
-   mark, the test environment it declared (module `environments`) and, with the `teams` module, the threads
+   mark, its pull request (the badge, its state and the deployment alerts tied to it, until the fresh session links
+   one of its own), the test environment it declared (module `environments`) and, with the `teams` module, the threads
    entrusted to it, the replies it waits for (Teams and email), its incoming request and its business validations
    with their evidence: the next reply goes to the fresh session instead of reopening the old conversation. A launcher
    request taken over in the old session reads as taken over in the fresh one;
 4. closes the old one with `/exit` — never forced: a draft in its prompt leaves it open, and the page says so. Its
    conversation stays reopenable from "Closed".
 
-Not carried over, because each session's transcript is where they are read from: the pull request linked to the
-session and the worktree it works in. The fresh session gets them back once it works on them.
+Not carried over, because it is read from each session's transcript: the worktree it works in. The fresh session
+gets it back once it works there.
 
 Each step has a time limit (20 min for the note, 2 min for the new session to show up); past it the handoff is
 marked failed, and a notification is raised when a handoff ends either way. The two sessions link to each other in
