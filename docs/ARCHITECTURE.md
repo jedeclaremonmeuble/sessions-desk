@@ -66,7 +66,10 @@ route. The file imports nothing from the repository: `npm run install-skill` cop
 the same mark (`FROM_SESSION_MARK` in `quiet.ts`) and does not mark the receiver's unread reply as seen for it
 (`Actions.send`). `ask` waits on `/api/state`: it first requires the session to have moved since the send (status,
 or `statusSince`), so that a state from before the message cannot end the wait, then returns when it is idle — or
-blocked, which it reports instead of answering. It never calls `/api/keys`.
+blocked, which it reports instead of answering. It never calls `/api/keys`. When no open session matches, the target is looked for among the closed
+ones (`/api/closed`, `pickClosed`): `read` prints its last reply; `send` and `ask` name it and stop, unless `--reopen`
+is given — they then post `/api/reopen` (the page's button), wait until the session is listed and has stayed idle for
+8 s (`waitOpen`: it shows up before it has finished loading its conversation), and send.
 
 ## Where a session's status comes from
 
@@ -393,6 +396,10 @@ holds: `health` of each automation (`/api/automations`: the value of the history
 with `health`, sorted by its lists — `healthOf` in `automations.ts`), the deployment reading (`/api/deployments`,
 through `versionsView`), `workflows` and `connections` of the state, and `mcpDown` of the live sessions (one 🔌 cell for all of them, grouped by server: an MCP server's sign-in has no command to ask, only sessions tell). `signalsView` (pure, `signals-page.test.ts`) turns them into
 cells; a new signal is a new source there, not a new line in the header.
+
+A click on a line of the recent notifications (`notifClick`, pure, `notif-click-page.test.ts`) shows the session; one closed
+since is reopened first (`/api/reopen`), except for a line about what the server did by itself (kind `auto`) and on a
+read-only page.
 
 The page polls `/api/state` every 2 s; the state carries the server's boot id and a fingerprint of the page files,
 so the page reloads itself after a restart or a hot page swap by `Deploy.ps1`.
