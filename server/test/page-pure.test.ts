@@ -919,6 +919,15 @@ describe('amorces « branche neuve » (newSession.starters, newBranch)', () => {
     expect(branchProposal!('/flux\n\n  Écran d’export\nsuite', '/flux')).toBe('feat/ecran-d-export');
     expect(branchProposal!('/flux', '/flux')).toBe('');
     expect(branchProposal!('/flux  « ! »', '/flux')).toBe('');
+    // Les arguments d'office de l'amorce ne sont pas le sujet.
+    expect(branchProposal!('/flux --depth minimal Écran d’export', '/flux', '--depth minimal')).toBe('feat/ecran-d-export');
+    expect(branchProposal!('/flux --depth minimal ', '/flux', '--depth minimal')).toBe('');
+  });
+  test('arguments d’office : posés après la commande, devant le sujet déjà tapé', () => {
+    const { withCommand } = load(grab('withCommand'), ['withCommand']);
+    expect(withCommand!('refonte', '/flux', [], '--depth minimal')).toBe('/flux --depth minimal refonte');
+    expect(withCommand!('', '/flux', [], '--depth minimal')).toBe('/flux --depth minimal ');
+    expect(withCommand!('/flux --depth standard x', '/flux', [], '--depth minimal')).toBe('/flux --depth standard x');   // déjà en tête : rien n'est réécrit
     expect(branchProposal!('/flux ' + 'anticonstitutionnellement '.repeat(4), '/flux')).toBe('feat/anticonstitutionnellement');
   });
 });

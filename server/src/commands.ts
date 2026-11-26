@@ -312,8 +312,9 @@ export function parseShortcuts(v: unknown): Shortcut[] | null {
  *  trouvé sous « /plugin:nom ») ou « /plugin:nom » exact. La page ne montre le bouton que si la commande existe sur
  *  le poste. `hint` : précision de l'infobulle. `newBranch` : la commande vient du DÉPÔT et la session doit partir d'une
  *  branche neuve — le bouton n'est montré que si la branche de base du dépôt choisi la contient (branch-commands.ts),
- *  et le lancement exige un nom de branche. */
-export interface Starter { label: string; command: string; hint: string; newBranch?: true }
+ *  et le lancement exige un nom de branche. `args` : arguments posés d'office après la commande (des options par
+ *  défaut du flux de travail), que la personne peut retoucher avant de lancer. */
+export interface Starter { label: string; command: string; hint: string; newBranch?: true; args?: string }
 export const defaultStarters = (): Starter[] => [
   { label: T('📐 Cadrage', '📐 Scoping'), command: '/grill-with-docs',
     hint: T('la session mène un entretien pour préciser le sujet et écrit les décisions (ADR, glossaire) au fil de l’eau', 'the session runs an interview to sharpen the subject and writes the decisions (ADRs, glossary) as it goes') },
@@ -327,7 +328,7 @@ export function parseStarters(v: unknown): Starter[] | null {
     if (!e || typeof e !== 'object') continue;
     const o = e as Record<string, unknown>; const txt = (x: unknown, n: number): string => (typeof x === 'string' ? x.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, n) : '');
     const command = txt(o.command, 80), label = txt(o.label, 40);
-    if (label && /^\/[^\s/]+$/.test(command) && !out.some((s) => s.command === command)) out.push({ label, command, hint: txt(o.hint, 300), ...(o.newBranch === true ? { newBranch: true as const } : {}) });
+    if (label && /^\/[^\s/]+$/.test(command) && !out.some((s) => s.command === command)) { const args = txt(o.args, 200); out.push({ label, command, hint: txt(o.hint, 300), ...(o.newBranch === true ? { newBranch: true as const } : {}), ...(args ? { args } : {}) }); }
   }
   return out;
 }

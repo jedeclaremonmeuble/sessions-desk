@@ -7323,21 +7323,23 @@ function branchStarter(text, shown) {
   return shown.find(s => s.needsBranch && (t === s.cmd || t.startsWith(s.cmd + ' ') || t.startsWith(s.cmd + '\n'))) || null;
 }
 // Nom de branche proposé d'après le sujet tapé après la commande : « feat/ » + ses premiers mots (sans accents,
-// 5 mots et 40 caractères au plus). Sujet vide : ''.
-function branchProposal(text, cmd) {
-  const subject = text.replace(/^\s+/, '').slice(cmd.length).split('\n').find(l => l.trim()) || '';
+// 5 mots et 40 caractères au plus) ; les arguments d'office de l'amorce n'en font pas partie. Sujet vide : ''.
+function branchProposal(text, cmd, args = '') {
+  let rest = text.replace(/^\s+/, '').slice(cmd.length).replace(/^ +/, '');
+  if (args && rest.startsWith(args)) rest = rest.slice(args.length);
+  const subject = rest.split('\n').find(l => l.trim()) || '';
   const words = subject.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
   let slug = '';
   for (const w of words.slice(0, 5)) { if ((slug + '-' + w).length > 40) break; slug = slug ? slug + '-' + w : w.slice(0, 40); }
   return slug ? 'feat/' + slug : '';
 }
 // `others` : commandes des autres amorces — celle déjà en tête est remplacée, pas empilée.
-function withCommand(text, cmd, others = []) {
+function withCommand(text, cmd, others = [], args = '') {
   const has = (t, c) => t === c || t.startsWith(c + ' ') || t.startsWith(c + '\n');
   let t = text.replace(/^\s+/, '');
   if (has(t, cmd)) return t;
   const old = others.find(c => has(t, c)); if (old) t = t.slice(old.length).replace(/^ +/, '');
-  return cmd + ' ' + t;
+  return cmd + ' ' + (args ? args + ' ' : '') + t;
 }
 // Une session dérivée repart du même sujet : ses domaine / outil / fonction sont proposés (retirables d'un clic).
 const forkTags = fork => fork && fork.tags ? fork.tags.filter(t => TAG_EDITABLE.includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8) : [];
@@ -7409,7 +7411,7 @@ function renderNew() {
         const b = el('button', null, s.label); b.type = 'button';
         b.title = T('Commence le premier message par ' + s.cmd + (s.hint ? ' : ' + s.hint : '') + '. Tape le sujet à la suite.', 'Starts the first message with ' + s.cmd + (s.hint ? ': ' + s.hint : '') + '. Type the subject after it.')
           + (s.needsBranch ? T('\nLa commande vient du dépôt : la session part d’une branche neuve (nom proposé au lancement).', '\nThe command comes from the repository: the session starts on a new branch (name proposed at launch).') : '');
-        b.onclick = () => { pr.value = withCommand(pr.value, s.cmd, found.map(x => x.cmd)); pr.focus(); pr.setSelectionRange(pr.value.length, pr.value.length); };
+        b.onclick = () => { pr.value = withCommand(pr.value, s.cmd, found.map(x => x.cmd), s.args || ''); pr.focus(); pr.setSelectionRange(pr.value.length, pr.value.length); };
         startBox.append(b);
       }
       startBox.hidden = !found.length;
@@ -7538,7 +7540,7 @@ async function launchNew() {
   // Amorce « branche neuve » sans branche : on propose un nom d'après le sujet, à relire avant de relancer.
   const needs = br && !br.value.trim() ? branchStarter(pr.value, newStarters) : null;
   if (needs) {
-    br.value = branchProposal(pr.value, needs.cmd); br.focus(); trustHint();
+    br.value = branchProposal(pr.value, needs.cmd, needs.args || ''); br.focus(); trustHint();
     return say(br.value ? T(needs.cmd + ' part d’une branche neuve : nom proposé « ' + br.value + ' » — ajuste-le puis relance', needs.cmd + ' starts on a new branch: proposed name "' + br.value + '" — adjust it, then launch again')
       : T(needs.cmd + ' part d’une branche neuve : donne-lui un nom', needs.cmd + ' starts on a new branch: give it a name'));
   }

@@ -34,6 +34,8 @@ describe('amorce en tête du message', () => {
   test('option lue de la configuration, absente sinon', () => {
     expect(starters).toEqual([{ label: 'Flux', command: '/flux', hint: '', newBranch: true }, { label: 'Revue', command: '/revue', hint: '' }]);
     expect(parseStarters([{ label: 'Flux', command: '/flux', newBranch: 'oui' }])).toEqual([{ label: 'Flux', command: '/flux', hint: '' }]);
+    expect(parseStarters([{ label: 'Flux', command: '/flux', args: ' --depth minimal\n--review none ' }, { label: 'Vide', command: '/vide', args: ' ' }, { label: 'Nombre', command: '/n', args: 3 }]))
+      .toEqual([{ label: 'Flux', command: '/flux', hint: '', args: '--depth minimal --review none' }, { label: 'Vide', command: '/vide', hint: '' }, { label: 'Nombre', command: '/n', hint: '' }]);
   });
   test('seule une amorce « branche neuve » qui ouvre le message compte', () => {
     expect(branchStarterOf('/flux refonte', starters)?.command).toBe('/flux');

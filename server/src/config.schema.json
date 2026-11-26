@@ -952,6 +952,11 @@
                 "type": "string",
                 "maxLength": 300
               },
+              "args": {
+                "type": "string",
+                "description": "Arguments put after the command by the button (default options of the workflow); editable before launching.",
+                "maxLength": 200
+              },
               "newBranch": {
                 "type": "boolean",
                 "description": "The command comes from the repository: the button shows when the base branch of the chosen folder's repository has it, and the session starts on a new branch."
