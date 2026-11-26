@@ -91,6 +91,8 @@ describe('fichiers et livrables', () => {
   test('au-delà de la limite, les plus anciens sont seulement comptés', () => {
     const acc = newOuts();
     scanOutputs(Buffer.from(Array.from({ length: MAX_FILES + 3 }, (_, i) => edited(new Date(Date.parse(T1) + i * 1000).toISOString(), `C:\\work\\shop\\f${i}.ts`)).join('')), 0, acc, true);
+    // Sans plafond (lieux de la relecture) : tous.
+    expect([mergeOutputs([acc], Infinity).files.length, mergeOutputs([acc], Infinity).filesHidden]).toEqual([MAX_FILES + 3, 0]);
     const got = mergeOutputs([acc]);
     expect([got.files.length, got.filesHidden, got.files[0]!.path]).toEqual([MAX_FILES, 3, `C:\\work\\shop\\f${MAX_FILES + 2}.ts`]);
   });
@@ -238,6 +240,8 @@ describe('lecture d\'une session', () => {
     appendFileSync(file, edited('2026-11-20T09:20:00.000Z', NOTE));
     const two = await r.read(SID, file);
     expect(two.files.map((x) => [x.path, x.edits])).toEqual([[NOTE, 2], [APP, 2]]);
+    // `written` : les mêmes fichiers, sans le plafond de la page, par la même lecture.
+    expect((await r.written(SID, file)).map((x) => [x.path, x.edits])).toEqual([[NOTE, 2], [APP, 2]]);
     expect((await r.read(SID, file)).files).toEqual(two.files);
   });
   test('chemins absolus écrits ou cités par la session : connus après lecture, pas les noms relatifs', async () => {

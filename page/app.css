@@ -925,6 +925,8 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 .rvmeta a { color:inherit; }
 .rvtabs { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0 6px; }
 .rvtabs button.on { background:var(--sel); font-weight:600; }
+.rvplaces { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px; }
+.rvplaces button.on { background:var(--sel); font-weight:600; }
 .rvadd { color:light-dark(#1a7f37, #3fb950); } .rvdel { color:light-dark(#cf222e, #f85149); }
 .rvbody { display:grid; grid-template-columns:minmax(200px, 300px) minmax(0, 1fr); gap:12px; margin-top:8px; height:calc(100vh - 250px); min-height:320px; }
 .rvfiles, .rvdiff { overflow:auto; background:var(--card); border:1px solid var(--line); border-radius:8px; }

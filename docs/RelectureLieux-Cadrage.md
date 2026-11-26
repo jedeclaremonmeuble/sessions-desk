@@ -3,7 +3,9 @@
 - **Sans ticket.** Origine : une session lancée dans un worktree partagé a fait sa modification dans un autre worktree,
   qu'elle a créé à côté, et y a ouvert sa pull request. « Relire le diff », ouvert depuis elle, montre le dossier de
   lancement : « 0 fichier, rien de commité sur cette branche », alors que la pull request est affichée juste au-dessus.
-- Date : 26/11/2026. **Rien n'est codé.**
+- Date : 26/11/2026. **Le lot 1 est fait** (`server/src/review-places.ts`, route `/api/review/places`, `page/app.js`
+  section « Relecture du diff », « lieux de la session » ; `server/test/review-places.test.ts`,
+  `server/test/review-places-page.test.ts`). Les lots 2 et 3 ne sont pas codés.
 - Voisins : le cadrage de la relecture du diff, dans `docs/` (ses trois lots sont faits) ; `docs/ARCHITECTURE.md`
   (« Where a session's status comes from ») ; `server/src/review.ts`, `server/src/review-turn.ts`,
   `server/src/worktrees.ts`, `server/src/state.ts` (`workCites`, choix du worktree de travail),
@@ -116,6 +118,19 @@ Aucun réglage nouveau et aucune migration. Chaque lot : une pull request, `npm 
   principale partagée qui n'y a rien écrit ; un fichier écrit dans un worktree depuis supprimé ; une session sans
   aucune écriture (comportement d'aujourd'hui).
 - Valeur seule : le cas d'origine et les 10 sessions sur 27 dont le travail est ailleurs sur le poste.
+
+Retenu au lot 1 (26/11/2026) :
+
+- La page passe son dossier git à la route (`dir`), accepté comme pour `/api/review` ; la route ne rend que des
+  racines que `/api/review` accepte.
+- Les écritures viennent de la lecture des indicateurs, sans son plafond de 100 fichiers (`IndicatorReader.written`).
+- Un fichier écrit puis supprimé ne compte pas (`ownerRoot` exige qu'il existe) : un worktree dont tous les fichiers
+  écrits ont disparu n'est offert que s'il porte la pull request.
+- Le bandeau « ce tour a écrit dans… » de « Dernier tour » reste quand la rangée des lieux n'est pas affichée
+  (relecture ouverte depuis l'écran Worktrees, ou un seul lieu).
+- L'avertissement « la branche montrée ici n'est peut-être pas la sienne » s'affiche dans le dossier git de la
+  session quand elle n'y a rien écrit et qu'elle a un autre lieu, ou que d'autres sessions ouvertes le partagent.
+- La recette sur le profil de démonstration n'est pas faite : contrôle sur le serveur en service après déploiement.
 
 ### Lot 2 — une pull request sans worktree
 

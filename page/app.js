@@ -1586,7 +1586,7 @@ function rvLink(it) {
   const g = it.git; if (it.kind !== 'open' || !g || !g.top) return null;
   const rv = el('a', null, T('relire le diff', 'review the diff')); rv.href = routeUrl({ view: 'review', dir: g.top });
   rv.title = T('Ce que la branche a changé, fichier par fichier  ( v )', 'What the branch changed, file by file  ( v )');
-  rv.onclick = e => { e.preventDefault(); openReview(g.top, { sel: it.key }); }; return rv;
+  rv.onclick = e => { e.preventDefault(); openReview(g.top, { sel: it.key }, true); }; return rv;
 }
 function gitBlock(it) {
   const box = el('div', 'gitbox'), g = it.git;
@@ -3635,6 +3635,31 @@ function renderWorktrees() {
 let reviewMode = false, rvDir = null, rvFrom = null, rvScope = 'branch', rvList = null, rvFile = null, rvDiff = null, rvSeq = 0, rvAll = false;
 let rvNotes = [], rvSel = null, rvEdit = null, rvTarget = null, rvSending = false;
 let rvC1 = null, rvC2 = null;                                   // périmètre « commits » : plage choisie (c1 le plus ancien)
+// LIEUX DE LA SESSION (/api/review/places, server/src/review-places.ts) : une session lancée dans un worktree partagé
+// ou dans la copie principale écrit souvent dans un worktree qu'elle crée à côté. Ouverte depuis une session (lien,
+// touche v, palette), la relecture demande donc d'abord ses lieux — worktrees où elle a écrit, worktree de sa pull
+// request, son dossier git — et s'ouvre dans celui que le serveur propose ; une rangée permet de passer de l'un à
+// l'autre. Un lieu choisi à la main est gardé pour la session, dans l'onglet. La session d'origine (rvFrom) reste
+// celle dont on lit le tour et à qui partent les commentaires.
+let rvPlaces = null, rvPlacesFor = null, rvPlacesSeq = 0;
+// rvPlacePick est PURE (testée par server/test/review-places-page.test.ts) : le lieu à ouvrir — celui choisi à la
+// main s'il est encore offert, sinon celui que le serveur propose, sinon le dossier demandé.
+function rvPlacePick(P, stored, dir) {
+  const ps = (P && P.places) || [], n = s => String(s || '').replace(/\//g, '\\').toLowerCase();
+  const has = d => (d ? ps.find(p => n(p.dir) === n(d)) : null);
+  const p = has(stored) || has(P && P.open);
+  return p ? p.dir : dir;
+}
+// rvPlaceWhy est PURE (testée) : pourquoi ce lieu est offert, en clair. W : les libellés dans la langue de la page.
+function rvPlaceWhy(p, W) {
+  const out = [];
+  if (p.files) out.push(W.wrote(p.files));
+  if (p.pr) out.push(W.pr(p.pr));
+  if (p.home) out.push(W.home);
+  return out.join(' · ');
+}
+const RV_PLACE_WORDS = () => ({ wrote: n => T('la session y a écrit ' + plural(n, 'fichier', 'fichiers'), 'the session wrote ' + plural(n, 'file', 'files') + ' there'),
+  pr: n => T('branche de la PR #' + n, 'branch of PR #' + n), home: T('dossier git de la session', 'the session’s git folder') });
 const RV_MAX_ROWS = 3000;
 // rvParse est PURE (testée par server/test/review-page.test.ts) : le diff unifié d'un fichier → ses lignes, chacune
 // avec son type ('h' en-tête de bloc, 'c' contexte, 'a' ajout, 'd' retrait, 'm' remarque de git) et ses numéros dans
@@ -3725,7 +3750,7 @@ const rvSessions = () => allItems().filter(it => it.kind === 'open' && !it.headl
 const rvTargetItem = () => { const l = rvSessions(); return l.find(it => it.key === rvTarget) || l.find(it => rvFrom && it.key === rvFrom.sel) || l[0] || null; };
 // Session de ce dossier : celle d'où l'on vient si elle y travaille, sinon la première session ouverte du dossier.
 const rvSession = () => rvTargetItem();
-function openReview(dir, from) {
+function openReview(dir, from, pick) {
   if (!dir) { select(null); return; }
   findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; clearInterval(wtTimer);
   // La session d'origine survit au rechargement de la page (même onglet, même dossier).
@@ -3733,7 +3758,29 @@ function openReview(dir, from) {
   else if (!from) { try { const f = JSON.parse(sessionStorage.getItem('sd.rv.from') || 'null'); if (f && f.sel && rvSameDir(f.dir, dir)) from = { sel: f.sel }; } catch {} }
   if (!reviewMode || !rvSameDir(dir, rvDir)) { rvList = null; rvFile = null; rvDiff = null; rvAll = false; rvFrom = from || null; rvSel = null; rvEdit = null; rvTarget = null; rvC1 = null; rvC2 = null; }
   selected = null; sessionStorage.removeItem('cc.sel'); reviewMode = true; rvDir = dir; setPane(true); rvLoadNotes();
+  const sess = rvFrom && rvFrom.sel ? byKey(rvFrom.sel) : null;
+  if (!sess || rvPlacesFor !== sess.key) { rvPlaces = null; rvPlacesFor = null; rvPlacesSeq++; }
+  // Depuis une session : ses lieux d'abord, le diff ensuite, dans le lieu retenu (pas de premier écran vide).
+  if (pick && sess && sess.kind === 'open') { rvList = null; renderList(); renderDetail(true); loadPlaces(sess, true); return; }
   renderList(); renderDetail(true); if (!rvList) loadReview();
+  if (sess && sess.kind === 'open' && !rvPlaces) loadPlaces(sess, false);
+}
+// Lieux de la session d'origine. `pick` : ouvrir ensuite le lieu retenu (rvPlacePick) ; sinon seulement la rangée.
+async function loadPlaces(it, pick) {
+  const seq = ++rvPlacesSeq; let P = null;
+  try { const r = await fetch('/api/review/places?id=' + encodeURIComponent(it.sessionId) + '&dir=' + encodeURIComponent((it.git && it.git.top) || ''), { cache:'no-store' }); P = r.ok ? await r.json() : null; } catch {}
+  if (seq !== rvPlacesSeq || !reviewMode || !rvFrom || rvFrom.sel !== it.key) return;
+  rvPlaces = P; rvPlacesFor = it.key;
+  if (!pick) { renderDetail(true); return; }
+  let stored = null; try { stored = sessionStorage.getItem('sd.rv.place.' + it.key); } catch {}
+  const dir = rvPlacePick(P, stored, rvDir);
+  if (rvSameDir(dir, rvDir)) loadReview(); else openReview(dir, { sel: it.key });
+}
+// Un lieu choisi dans la rangée : gardé pour la session (onglet), puis relu.
+function rvGoPlace(dir) {
+  const sel = rvFrom && rvFrom.sel;
+  if (sel) { try { sessionStorage.setItem('sd.rv.place.' + sel, dir); } catch {} }
+  openReview(dir, rvFrom);
 }
 function closeReview() {
   const from = rvFrom; reviewMode = false; rvFrom = null; rvSeq++; setPane(false);
@@ -3877,6 +3924,20 @@ function renderReview() {
   meta.append(short(rvDir) || rvDir);
   if (it) { const a = el('a', null, '→ ' + label(it)); a.href = routeUrl({ sel: it.key }); a.onclick = e => { e.preventDefault(); select(it.key, true); }; meta.append(' · ', a); const pr = prLink(it); if (pr) meta.append(' · ', pr); }
   main.append(meta);
+  const places = (rvFrom && rvFrom.sel && rvPlacesFor === rvFrom.sel && rvPlaces && rvPlaces.places) || [], here = places.find(p => rvSameDir(p.dir, rvDir));
+  if (places.length > 1) {
+    const row = el('div', 'rvplaces'), W = RV_PLACE_WORDS(); row.append(el('span', 'meta', T('Lieux de la session :', 'Places of the session:')));
+    for (const p of places) {
+      const b = el('button', rvSameDir(p.dir, rvDir) ? 'on' : null, (short(p.dir) || p.dir) + (p.branch ? ' · ' + p.branch : '')); b.type = 'button';
+      b.title = p.dir + '\n' + rvPlaceWhy(p, W); b.onclick = () => rvGoPlace(p.dir); row.append(b);
+    }
+    main.append(row);
+  }
+  if (here && (places.length > 1 || here.pr)) main.append(el('div', 'meta', T('Ce lieu : ', 'This place: ') + rvPlaceWhy(here, RV_PLACE_WORDS())));
+  // Dossier git de la session où elle n'a rien écrit, alors qu'elle a travaillé ailleurs ou que d'autres sessions le
+  // partagent : la branche qu'on y lit n'est pas forcément la sienne.
+  if (here && here.home && !here.files && !here.pr && (places.length > 1 || allItems().filter(x => x.kind === 'open' && x.git && rvSameDir(x.git.top, rvDir)).length > 1))
+    main.append(el('div', 'meta rvwarn', T('⚠ Cette session n’a écrit aucun fichier dans ce dossier par ses outils : la branche montrée ici n’est peut-être pas la sienne.', '⚠ This session wrote no file in this folder with its tools: the branch shown here may not be its own.')));
   const tabs = el('div', 'rvtabs');
   for (const [k, txt, tip] of [['branch', T('Branche', 'Branch'), T('Ce que la branche a commité depuis la branche principale : ce que porte sa pull request', 'What the branch committed since the main branch: what its pull request carries')],
     ['uncommitted', T('Non commité', 'Uncommitted'), T('Ce qui n’est pas encore commité, fichiers nouveaux compris  ( u )', 'What is not committed yet, new files included  ( u )')],
@@ -3885,7 +3946,7 @@ function renderReview() {
     if (k === 'last-turn' && !rvTargetItem() && rvScope !== k) continue;                // sans session dans le dossier : pas de tour à lire
     const b = el('button', rvScope === k ? 'on' : null, txt); b.type = 'button'; b.title = tip; b.onclick = () => rvSetScope(k); tabs.append(b);
   }
-  const re = el('button', null, T('Actualiser', 'Refresh')); re.type = 'button'; re.onclick = () => { rvList = null; renderDetail(true); loadReview(); }; tabs.append(re);
+  const re = el('button', null, T('Actualiser', 'Refresh')); re.type = 'button'; re.onclick = () => { rvList = null; renderDetail(true); loadReview(); const s = rvFrom && rvFrom.sel ? byKey(rvFrom.sel) : null; if (s && s.kind === 'open') loadPlaces(s, false); }; tabs.append(re);
   main.append(tabs);
   if (!L) { main.append(el('div', 'meta', T('lecture du diff…', 'reading the diff…'))); return; }
   if (L.error) { main.append(el('div', 'empty', '⛔ ' + L.error)); return; }
@@ -3914,7 +3975,7 @@ function renderReview() {
     clr.onclick = async () => { if (await ask(T('Effacer ' + plural(rvNotes.length, 'commentaire non envoyé', 'commentaires non envoyés') + ' ?', 'Clear ' + plural(rvNotes.length, 'unsent comment', 'unsent comments') + '?'), T('Effacer', 'Clear'), true)) { rvNotes = []; rvSaveNotes(); rvEdit = null; renderDetail(true); } };
     bar.append(send, cp, clr); main.append(bar);
   }
-  if (away.length) {
+  if (away.length && places.length <= 1) {
     const w = el('div', 'meta rvwarn rvaway'); w.append(T('Ce tour a écrit dans ', 'This turn wrote in '));
     away.forEach((e, i) => { const a = el('a', null, (short(e.dir) || e.dir) + ' (' + plural(e.files, T('fichier', 'file'), T('fichiers', 'files')) + ')'); a.href = routeUrl({ view: 'review', dir: e.dir }); a.title = e.dir; a.onclick = ev => { ev.preventDefault(); openReview(e.dir, rvFrom); }; if (i) w.append(', '); w.append(a); });
     w.append(T(' — clique pour relire là.', ' — click to review there.')); main.append(w);
@@ -8958,7 +9019,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'l') { launchMode ? closeLauncher() : openLauncher(); }
   else if (e.key === 'y') { deployMode ? closeDeploys() : openDeploys(); }
   else if (e.key === 'w') { wtMode ? closeWorktrees() : openWorktrees(); }
-  else if (e.key === 'v') { const it = selected && byKey(selected); if (reviewMode) closeReview(); else if (it && it.kind === 'open' && it.git && it.git.top) openReview(it.git.top, { sel: it.key }); else say(T('relecture : ouvre d’abord une session dont l’état git est lu', 'review: first open a session whose git state is read')); }
+  else if (e.key === 'v') { const it = selected && byKey(selected); if (reviewMode) closeReview(); else if (it && it.kind === 'open' && it.git && it.git.top) openReview(it.git.top, { sel: it.key }, true); else say(T('relecture : ouvre d’abord une session dont l’état git est lu', 'review: first open a session whose git state is read')); }
   else if (e.key === 'm') { chatsMode ? closeChats() : openChats(); }
 });
 // ── Palette « Aller à » (Ctrl+K) ──
@@ -9006,7 +9067,7 @@ function palEntries() {
   if (!chatsOff()) view('💬', T('Conversations Teams', 'Teams conversations'), 'm', () => openChats(), 'teams chats conversations');
   view('✉', T('Message à plusieurs sessions', 'Message to several sessions'), '', () => openBc(), 'message groupe broadcast several plusieurs');
   view('🔔', T('Notifications récentes', 'Recent notifications'), '', () => $('bell').click(), 'notifications recentes recent cloche bell accueil home');
-  { const it = selected && byKey(selected); if (it && it.kind === 'open' && it.git && it.git.top) view('±', T('Relire le diff de la session ouverte', 'Review the diff of the open session'), 'v', () => openReview(it.git.top, { sel: it.key }), 'review relecture diff'); }
+  { const it = selected && byKey(selected); if (it && it.kind === 'open' && it.git && it.git.top) view('±', T('Relire le diff de la session ouverte', 'Review the diff of the open session'), 'v', () => openReview(it.git.top, { sel: it.key }, true), 'review relecture diff'); }
   if (!REMOTE) view('⚙', T('Configuration du poste', 'Configuration of this machine'), '', () => { void openCfg(); }, 'config configuration reglages settings');
   for (const r of (palWt && palWt.repos) || []) for (const w of r.worktrees || []) {
     if (w.main) continue;
