@@ -1,7 +1,7 @@
 // Autres postes du propriétaire (peers.ts) : lecture de leur état et relais, sans réseau — `fetch` est remplacé.
 import { describe, expect, test } from 'vitest';
 import { loadSettings } from '../src/modules.ts';
-import { PEER_GET, PEER_HEADER, PEER_POST, Peers, parsePeers, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
+import { PEER_GET, PEER_HEADER, PEER_POST, Peers, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
 
 const SELF = 'https://bureau.example.ts.net';
 type Call = { url: string; init: RequestInit };
@@ -59,12 +59,52 @@ describe('sessions d’un pair', () => {
   });
 });
 
+describe('le poste d’un pair', () => {
+  const A = 'aaaaaaaa-0000-4000-8000-000000000001', B = 'bbbbbbbb-0000-4000-8000-000000000002', Z = 'zzzzzzzz-0000-4000-8000-000000000009';
+  const state = {
+    now: 10_000,
+    quota: [{ uuid: 'u1', alias: 'moi@example.com', weeklyPct: 44, active: true }, 'x', null],
+    promptSuggestion: { forced: false, since: null },
+    vitals: { at: 9_000, ram: { freeGb: 8, totalGb: 32 }, procs: Array.from({ length: 9 }, (_, i) => ({ name: 'p' + i, count: 1, gb: 1 })) },
+    ui: { vitals: { diskWarnGb: 20 }, prUrl: 'https://example.com/pr/' },
+    server: { boot: 'b', page: 'p', version: '0.1.300', commit: 'abc', relay: { url: 'https://portable.example.ts.net' } },
+    teams: { at: 1, enabled: true, reminders: false, sessions: { [A]: [{ status: 'open' }], [Z]: [{ status: 'open' }] }, inbound: { [Z]: {} }, validations: { [A]: { total: 1 } }, conversations: { chats: ['privé'] } },
+    autoClose: { [A]: { at: 20_000 }, [Z]: { why: 'x' } },
+    handoffs: { auto: [A, Z, 3], jobs: [{ from: Z, to: A, at: 1 }, { from: Z, to: Z, at: 2 }, null] },
+    notifs: [{ text: 'privé' }], favs: [A], hidden: [], drafts: ['privé'], team: { inbox: [] },
+  };
+  test('quota, signes vitaux, seuils, version ; les dates ramenées à l’horloge d’ici', () => {
+    const h = peerHost(state, new Set([A, B]), 10_250)!;
+    expect(h.quota).toEqual([{ uuid: 'u1', alias: 'moi@example.com', weeklyPct: 44, active: true }]);
+    expect(h.promptSuggestion).toEqual({ forced: false, since: null });
+    expect(h.vitals).toMatchObject({ at: 9_250, ram: { freeGb: 8, totalGb: 32 } });
+    expect((h.vitals as { procs: unknown[] }).procs).toHaveLength(5);
+    expect(h.vitalsLevels).toEqual({ diskWarnGb: 20 });
+    expect(h.server).toEqual({ version: '0.1.300', commit: 'abc' });
+  });
+  test('tables par session : seulement les sessions gardées', () => {
+    const h = peerHost(state, new Set([A, B]), 10_000)!;
+    expect(h.teams).toEqual({ enabled: true, reminders: false, sessions: { [A]: [{ status: 'open' }] }, inbound: {}, validations: { [A]: { total: 1 } } });
+    expect(h.autoClose).toEqual({ [A]: { at: 20_000 } });
+    expect(h.handoffs).toEqual({ auto: [A], jobs: [{ from: Z, to: A, at: 1 }] });
+  });
+  test('liste fermée : le reste de l’état d’un pair n’arrive pas à la page', () => {
+    const h = peerHost(state, new Set([A]), 10_000)!;
+    expect(Object.keys(h).sort()).toEqual(['autoClose', 'handoffs', 'promptSuggestion', 'quota', 'server', 'teams', 'vitals', 'vitalsLevels']);
+    expect(JSON.stringify(h)).not.toContain('privé');
+  });
+  test('état pauvre ou illisible', () => {
+    expect(peerHost({ now: 1, sessions: [] }, new Set(), 1)).toEqual({ autoClose: {} });
+    for (const st of [null, 'x', []]) expect(peerHost(st, new Set(), 1)).toBeNull();
+  });
+});
+
 describe('lecture de l’état des pairs', () => {
   test('sans page qui regarde : aucun appel', async () => {
     const { peers, calls } = make(['portable'], () => answer({ now: Date.now(), sessions: [] }));
     await Promise.all(peers.tick(Date.now()));
     expect(calls).toEqual([]);
-    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: null, sessions: [] }]);
+    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: null, sessions: [], host: null }]);
   });
   test('une page regarde : l’état est lu, avec l’en-tête de serveur à serveur', async () => {
     const { peers, calls } = make(['portable'], () => answer({ now: Date.now(), sessions: [session()] }));
@@ -77,6 +117,15 @@ describe('lecture de l’état des pairs', () => {
     expect(v[0]).toMatchObject({ name: 'portable', ok: true, error: null });
     expect(v[0]!.sessions).toHaveLength(1);
     expect(v[0]!.sessions[0]).toMatchObject({ machine: 'portable', pid: 4242 });
+    expect(v[0]!.host).toEqual({ autoClose: {} });
+  });
+  test('le poste suit ses sessions : lu avec elles, retiré quand le pair ne répond plus', async () => {
+    const sid = session().sessionId;
+    const { peers } = make(['portable'], () => answer({ now: Date.now(), sessions: [session()], quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], autoClose: { [sid]: { why: 'question non lue' }, autre: {} } }));
+    const now = Date.now(); peers.touch(now);
+    await Promise.all(peers.tick(now));
+    expect(peers.view(Date.now())[0]!.host).toEqual({ quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], autoClose: { [sid]: { why: 'question non lue' } } });
+    expect(peers.view(Date.now() + 11_000)[0]!.host).toBeNull();
   });
   test('rythme : pas deux lectures en moins de 2 s, et plus rien 20 s après la dernière page', async () => {
     const { peers, calls } = make(['portable'], () => answer({ now: Date.now(), sessions: [] }));
@@ -92,7 +141,7 @@ describe('lecture de l’état des pairs', () => {
     const { peers } = make(['portable'], () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); });
     const now = Date.now(); peers.touch(now);
     await Promise.all(peers.tick(now));
-    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: 'ENOTFOUND', sessions: [] }]);
+    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: 'ENOTFOUND', sessions: [], host: null }]);
   });
   test('pair qui refuse (autre propriétaire) : 403 dit, aucune session', async () => {
     const { peers } = make(['portable'], () => answer({ error: 'non' }, 403));

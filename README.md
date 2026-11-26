@@ -526,6 +526,10 @@ then reads the session list of its peers while a page is open, and relays a clos
 screen or a conversation, reply, answer a dialog, mark as seen. Sessions of another machine carry a 🖧 badge; type
 `poste:laptop` in the search box (or click the badge) to show one machine only.
 
+- The detail of such a session shows what its own machine read: git state, scheduled tasks, pending Teams replies
+  and validations, automatic close. A 🖧 line gives the machine itself: the account signed in there with its weekly
+  quota (the one that session uses, which may not be the quota of the banner), whatever crossed a threshold among
+  its vitals, and its server version. All of it is read-only from here.
 - Nothing is copied: transcripts, favourites and tags stay on the machine that runs the session.
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
   browser. Closing, restarting or starting a session, and attaching a file, are not relayed — do them on that
