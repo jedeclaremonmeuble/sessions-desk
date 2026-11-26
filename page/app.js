@@ -7189,6 +7189,7 @@ function renderFind() {
 // toute sa conversation (claude --resume <id> --fork-session, nouvel identifiant, la source n'est pas touchée).
 // newPrefill : formulaire prérempli par une autre vue ({ title, prompt, tags, note? }) — « Reprendre en session » d'une livraison
 // refusée, « ＋ » d'une entrée d'un message de passe (`note` : le bandeau qui dit d'où vient le message). Rien n'est lancé : on relit, on modifie, on choisit le dossier, puis « Lancer ».
+let newStarters = [], loadStarters = () => {};   // amorces montrées pour le dossier choisi, et leur relecture
 let newMode = false, launching = false, newFork = null, newPrefill = null, newCwd = null;   // newCwd : dossier imposé (« + Session ici » d'un worktree)
 function openNew(fork = null, prefill = null, cwd = null) { newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
@@ -7304,13 +7305,41 @@ function starterCommand(names, command) {
   if (names.includes(command)) return command;
   return command.includes(':') ? null : names.find(n => n.endsWith(':' + command.slice(1))) || null;
 }
+// Amorces montrées pour le dossier choisi. `names` : commandes de ce dossier ; `onBase` : commandes des amorces
+// « branche neuve » présentes sur la branche de base du dépôt. Une telle amorce est montrée dès que l'une des deux la
+// connaît ; `needsBranch` : le dossier ne l'a pas, la session doit partir d'une branche neuve.
+function startersShown(starters, names, onBase) {
+  const out = [];
+  for (const s of starters) {
+    const here = starterCommand(names, s.command);
+    if (here) out.push({ ...s, cmd: here, needsBranch: false });
+    else if (s.newBranch && onBase.includes(s.command)) out.push({ ...s, cmd: s.command, needsBranch: true });
+  }
+  return out;
+}
+// Amorce qui exige une branche neuve et dont la commande ouvre le premier message ; sinon null.
+function branchStarter(text, shown) {
+  const t = text.replace(/^\s+/, '');
+  return shown.find(s => s.needsBranch && (t === s.cmd || t.startsWith(s.cmd + ' ') || t.startsWith(s.cmd + '\n'))) || null;
+}
+// Nom de branche proposé d'après le sujet tapé après la commande : « feat/ » + ses premiers mots (sans accents,
+// 5 mots et 40 caractères au plus) ; les arguments d'office de l'amorce n'en font pas partie. Sujet vide : ''.
+function branchProposal(text, cmd, args = '') {
+  let rest = text.replace(/^\s+/, '').slice(cmd.length).replace(/^ +/, '');
+  if (args && rest.startsWith(args)) rest = rest.slice(args.length);
+  const subject = rest.split('\n').find(l => l.trim()) || '';
+  const words = subject.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
+  let slug = '';
+  for (const w of words.slice(0, 5)) { if ((slug + '-' + w).length > 40) break; slug = slug ? slug + '-' + w : w.slice(0, 40); }
+  return slug ? 'feat/' + slug : '';
+}
 // `others` : commandes des autres amorces — celle déjà en tête est remplacée, pas empilée.
-function withCommand(text, cmd, others = []) {
+function withCommand(text, cmd, others = [], args = '') {
   const has = (t, c) => t === c || t.startsWith(c + ' ') || t.startsWith(c + '\n');
   let t = text.replace(/^\s+/, '');
   if (has(t, cmd)) return t;
   const old = others.find(c => has(t, c)); if (old) t = t.slice(old.length).replace(/^ +/, '');
-  return cmd + ' ' + t;
+  return cmd + ' ' + (args ? args + ' ' : '') + t;
 }
 // Une session dérivée repart du même sujet : ses domaine / outil / fonction sont proposés (retirables d'un clic).
 const forkTags = fork => fork && fork.tags ? fork.tags.filter(t => TAG_EDITABLE.includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8) : [];
@@ -7370,17 +7399,25 @@ function renderNew() {
   pr.placeholder = T('Facultatif — ex. « /cadrage HD-123456 » ou « regarde pourquoi … »', 'Optional — e.g. "/code-review" or "look at why …"');
   // Amorces : un bouton par commande présente sur le poste (/api/commands sans session : commandes + amorces).
   const startBox = el('div', 'hint nf-starters'); startBox.hidden = true;
-  fetch('/api/commands', { cache:'no-store' }).then(r => r.json()).then(r => {
-    const names = (r.commands || []).map(c => c.name);
-    const found = (r.starters || []).map(s => ({ ...s, cmd: starterCommand(names, s.command) })).filter(s => s.cmd);
-    for (const s of found) {
-      const b = el('button', null, s.label); b.type = 'button';
-      b.title = T('Commence le premier message par ' + s.cmd + (s.hint ? ' : ' + s.hint : '') + '. Tape le sujet à la suite.', 'Starts the first message with ' + s.cmd + (s.hint ? ': ' + s.hint : '') + '. Type the subject after it.');
-      b.onclick = () => { pr.value = withCommand(pr.value, s.cmd, found.map(x => x.cmd)); pr.focus(); pr.setSelectionRange(pr.value.length, pr.value.length); };
-      startBox.append(b);
-    }
-    startBox.hidden = !found.length;
-  }).catch(() => {});
+  // Relues à chaque changement de dossier (?cwd=) : une amorce « branche neuve » dépend du dépôt choisi.
+  newStarters = [];
+  loadStarters = () => {
+    const dir = cwd.disabled ? '' : cwd.value;
+    fetch('/api/commands' + (dir ? '?cwd=' + encodeURIComponent(dir) : ''), { cache:'no-store' }).then(r => r.json()).then(r => {
+      if (!newMode || !startBox.isConnected || (cwd.disabled ? '' : cwd.value) !== dir) return;
+      const found = startersShown(r.starters || [], (r.commands || []).map(c => c.name), r.branchStarters || []);
+      newStarters = found; startBox.replaceChildren();
+      for (const s of found) {
+        const b = el('button', null, s.label); b.type = 'button';
+        b.title = T('Commence le premier message par ' + s.cmd + (s.hint ? ' : ' + s.hint : '') + '. Tape le sujet à la suite.', 'Starts the first message with ' + s.cmd + (s.hint ? ': ' + s.hint : '') + '. Type the subject after it.')
+          + (s.needsBranch ? T('\nLa commande vient du dépôt : la session part d’une branche neuve (nom proposé au lancement).', '\nThe command comes from the repository: the session starts on a new branch (name proposed at launch).') : '');
+        b.onclick = () => { pr.value = withCommand(pr.value, s.cmd, found.map(x => x.cmd), s.args || ''); pr.focus(); pr.setSelectionRange(pr.value.length, pr.value.length); };
+        startBox.append(b);
+      }
+      startBox.hidden = !found.length;
+    }).catch(() => {});
+  };
+  loadStarters();
   // Modèle : un groupe de boutons (un seul actif) plutôt qu'une liste ; « Autre… » ouvre la saisie libre pour un
   // identifiant complet (ex. claude-opus-5-5[1m]). Le champ #nf-model reste la valeur envoyée par launchNew.
   const mo = el('input'); mo.id = 'nf-model'; mo.autocomplete = 'off'; mo.spellcheck = false;
@@ -7462,7 +7499,7 @@ function renderNew() {
       if (d.branchUntrusted) o.dataset.branchUntrusted = '1';
       o.title = d.path + (d.declared ? T('\nDéclaré dans config.json (newSession.folders)', '\nDeclared in config.json (newSession.folders)') : '') + (d.untrusted ? '\n' + untrustedHint() : ''); cwd.append(o);
     }
-    cwd.onchange = () => trustHint();
+    cwd.onchange = () => { trustHint(); loadStarters(); };
     // Worktree choisi dans l'écran 🌿 sans être dans la liste : ajouté en tête (le serveur le reconnaît, worktrees.ts).
     if (newCwd && ![...cwd.options].some(o => o.value.toLowerCase() === newCwd.replace(/\\+$/, '').toLowerCase())) {
       const wt = wtData && (wtData.repos || []).flatMap(r => r.worktrees || []).find(w => w.path.toLowerCase() === newCwd.toLowerCase());
@@ -7475,7 +7512,7 @@ function renderNew() {
     if (same) cwd.value = same.value;
     else if (draft && draft.cwd) say(T('le dossier du brouillon n’est plus proposé (' + (short(draft.cwd) || draft.cwd) + ') : choisis-en un autre', 'the draft’s folder is no longer offered (' + (short(draft.cwd) || draft.cwd) + '): choose another one'));
     else if (last && [...cwd.options].some(o => o.value === last)) cwd.value = last;
-    cwd.disabled = false; trustHint();
+    cwd.disabled = false; trustHint(); loadStarters();
   }).catch(() => { cwd.replaceChildren(el('option', null, T('liste des dossiers indisponible', 'folder list unavailable'))); });
 }
 // Approbation des dossiers par Claude Code (/api/folders → untrusted ; serveur : trust.ts). Une session lancée dans un
@@ -7500,6 +7537,13 @@ async function launchNew() {
   // Premier message : passé par fichier au lancement (pas tapé) — les retours à la ligne y sont gardés, pièces en fin.
   const refs = withAttachments('new', ''), prompt = [pr.value.trim(), refs].filter(Boolean).join('\n\n');
   if (!addNewTag()) return;          // un tag tapé mais pas encore validé part avec la session — ou bloque s'il est invalide
+  // Amorce « branche neuve » sans branche : on propose un nom d'après le sujet, à relire avant de relancer.
+  const needs = br && !br.value.trim() ? branchStarter(pr.value, newStarters) : null;
+  if (needs) {
+    br.value = branchProposal(pr.value, needs.cmd, needs.args || ''); br.focus(); trustHint();
+    return say(br.value ? T(needs.cmd + ' part d’une branche neuve : nom proposé « ' + br.value + ' » — ajuste-le puis relance', needs.cmd + ' starts on a new branch: proposed name "' + br.value + '" — adjust it, then launch again')
+      : T(needs.cmd + ' part d’une branche neuve : donne-lui un nom', needs.cmd + ' starts on a new branch: give it a name'));
+  }
   launching = true; $('nf-go').disabled = true; say(T('lancement d’une nouvelle session…', 'starting a new session…'));
   try {
     const r = await (await fetch('/api/new', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ cwd: cwd.value, prompt, model: mo.value.trim(), branch: br.value.trim(), forkFrom: newFork ? newFork.sessionId : '', tags: newTags, draftId: newPrefill && newPrefill.draft ? newPrefill.draft.id : '' }) })).json();
