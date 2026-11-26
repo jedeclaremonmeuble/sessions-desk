@@ -261,14 +261,15 @@ export class Server {
   /** Passation : ce que le poste tient sous l'identifiant de l'ancienne session suit la neuve. Chaque report est
    *  indépendant : l'échec de l'un est journalisé et n'empêche ni les autres ni la fermeture de l'ancienne.
    *  - favori ;
-   *  - pull request liée : notée comme défaut de la session neuve, tant que son transcript n'en lie pas (pr-inherit.ts) ;
+   *  - pull request liée et worktree de travail : notés comme défauts de la session neuve, tant que son transcript
+   *    n'en dit rien (pr-inherit.ts) ;
    *  - environnement de test déclaré (module `environments` : `environments/<id>.json` à côté de la configuration) ;
    *  - module `teams` : fils confiés, réponses attendues, demandes entrantes, validations métier (moveSession).
-   *  Ne suit pas, parce que relu du transcript de chaque session : le worktree de travail. */
+   *  Un nouveau rangement par session a sa ligne ici. */
   #handoffFollow(from: string, to: string): void {
     const step = (what: string, f: () => void): void => { try { f(); } catch (e) { this.logError(`passation, ${what} : ${(e as Error).message}`); } };
     step('favori', () => { this.d.reloadFavs(); if (this.d.favs.has(from)) this.d.setFav(to, true); });
-    step('pull request', () => { this.d.inheritPr(from, to); });
+    step('pull request et worktree', () => { this.d.inheritPr(from, to); });
     if (this.cfg.modules.environments) step('environnement', () => {
       const dir = join(dirname(this.cfg.configFile), 'environments'), old = join(dir, `${from}.json`), next = join(dir, `${to}.json`);
       if (GUID.test(from) && GUID.test(to) && exists(old) && !exists(next)) renameSync(old, next);
