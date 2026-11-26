@@ -9,10 +9,10 @@ import { trimChars } from './util.ts';
 import { T } from './i18n.ts';
 
 export const MAX_UPLOAD = 20 * 1024 * 1024;
-const UPLOAD_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.pdf', '.txt', '.log', '.csv', '.json', '.md']);
+const UPLOAD_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.pdf', '.txt', '.log', '.csv', '.json', '.md', '.eml']);
 const EXT_OF_TYPE: Record<string, string> = {
   'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'image/bmp': '.bmp',
-  'application/pdf': '.pdf', 'text/plain': '.txt', 'text/csv': '.csv', 'application/json': '.json', 'text/markdown': '.md',
+  'application/pdf': '.pdf', 'text/plain': '.txt', 'text/csv': '.csv', 'application/json': '.json', 'text/markdown': '.md', 'message/rfc822': '.eml',
 };
 
 /** Uri.UnescapeDataString : décode ce qui est décodable, laisse le reste tel quel (ne lève jamais). */
@@ -68,7 +68,7 @@ export async function upload(req: IncomingMessage, uploadDir: string | null): Pr
   if (len > MAX_UPLOAD) { req.resume(); return { status: 413, body: { error: T('fichier trop gros (20 Mo au plus)', 'file too large (20 MB max)') } }; }
   const fn = req.headers['x-file-name'];
   const name = cleanName(Array.isArray(fn) ? fn.join(',') : fn, req.headers['content-type']);
-  if (!UPLOAD_EXT.has(extension(name).toLowerCase())) { req.resume(); return { status: 415, body: { error: T('type de fichier refusé (images, pdf, txt, log, csv, json, md)', 'file type refused (images, pdf, txt, log, csv, json, md)') } }; }
+  if (!UPLOAD_EXT.has(extension(name).toLowerCase())) { req.resume(); return { status: 415, body: { error: T('type de fichier refusé (images, pdf, txt, log, csv, json, md, eml)', 'file type refused (images, pdf, txt, log, csv, json, md, eml)') } }; }
   const root = resolve(uploadDir).replace(/\\+$/, '') + '\\';
   const dir = join(root, localDay());
   const file = resolve(dir, randomBytes(4).toString('hex') + '-' + name);
