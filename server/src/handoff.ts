@@ -11,8 +11,10 @@
 //                     neuf s'ouvre dans le même dossier, identifiant choisi d'avance, premier message « lis la note et
 //                     reprends », nommé du titre de la session d'origine (`--name`), sur son modèle (`--model`) ;
 //                     ses tags sont recopiés ;
-//   3. « starting » : la session neuve apparaît dans la liste ⇒ l'ancienne est fermée (/exit, jamais forcée : un
-//                     brouillon ou une tâche programmée la laisse ouverte, et c'est dit) ;
+//   3. « starting » : la session neuve apparaît dans la liste ⇒ ce qui tenait à l'identifiant de l'ancienne la suit
+//                     (`follow` : favori, environnement de test déclaré, fils Teams confiés, réponses attendues,
+//                     validations métier), puis l'ancienne est fermée (/exit, jamais forcée : un brouillon ou une
+//                     tâche programmée la laisse ouverte, et c'est dit) ;
 //   4. « done » / « failed » : gardé 7 jours, pour que la page relie l'ancienne et la neuve.
 //
 // Déclenchement : le bouton de la page, ou SEUL sur une session où l'utilisateur a coché « passation auto » — au repos
@@ -167,6 +169,9 @@ export interface HandoffDeps {
   /** /exit, jamais forcé (Actions.close). */
   close(pid: number): Promise<Record<string, unknown>>;
   copyTags(from: string, to: string): void;
+  /** La session neuve est apparue : ce qui tenait à l'identifiant de l'ancienne la suit (favori, environnement de test
+   *  déclaré, fils Teams, réponses attendues, validations métier — voir Server.#handoffFollow). */
+  follow(from: string, to: string): void;
   levels(): ContextLevels;
   newId(): string;
   /** Passation finie ou ratée : notification. */
@@ -229,6 +234,8 @@ export class Handoffs {
         // /exit attend la sortie (jusqu'à 10 s) : hors de la boucle, qui sert aussi les requêtes.
         this.#set(j, 'closing'); this.#closing = true;
         if (this.auto.has(j.from)) { this.auto.delete(j.from); this.auto.add(j.to); }
+        // Avant la fermeture : une réponse arrivée ensuite ne doit plus rouvrir l'ancienne.
+        try { this.deps.follow(j.from, j.to); } catch { /* la passation continue */ }
         void this.deps.close(step.pid)
           .then((r) => this.#set(j, 'done', r.error ? T(`ancienne session laissée ouverte : ${psString(r.error)}`, `old session left open: ${psString(r.error)}`) : null))
           .catch((e: Error) => this.#set(j, 'done', e.message))

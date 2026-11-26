@@ -127,6 +127,7 @@ describe('Handoffs : déroulé complet', () => {
       close: async (pid) => { calls.push(['close', pid]); return { error: null }; },
       commands: (cwd) => { calls.push(['commands', cwd]); return commands; },
       copyTags: (from, to) => { calls.push(['tags', from, to]); },
+      follow: (from, to) => { calls.push(['follow', from, to]); if (sub === 'e') throw new Error('disque plein'); },
       levels: () => DEFAULT_CONTEXT, newId: () => B, notify: (j) => { calls.push(['notify', j.stage]); },
     });
     return { h, calls };
@@ -152,11 +153,26 @@ describe('Handoffs : déroulé complet', () => {
     await h.tick([sess({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
     await settle();
     expect(calls.filter((c) => c[0] === 'close')).toEqual([['close', 101]]);
+    // Ce qui tenait à l'ancienne session suit la neuve, une fois, avant la fermeture.
+    expect(calls.filter((c) => c[0] === 'follow' || c[0] === 'close').map((c) => c[0])).toEqual(['follow', 'close']);
+    expect(calls.find((c) => c[0] === 'follow')).toEqual(['follow', A, B]);
     expect(j.stage).toBe('done');
     expect(h.view().auto).toEqual([B]);
     expect(JSON.stringify(h.view())).not.toContain(j.file);   // la page ne reçoit pas le chemin
     // Relue d'un serveur redémarré : même état.
     expect(make('a').h.jobs.map((x) => x.stage)).toEqual(['done']);
+  });
+
+  test('un report qui échoue n’empêche pas de fermer l’ancienne session', async () => {
+    const { h, calls } = make('e');
+    expect(await h.start(sess())).toBeNull();
+    const j = h.jobs[0]!;
+    writeFileSync(j.file, '# Passation\n' + 'x'.repeat(300));
+    await h.tick([sess({ statusSince: Date.now() + 1 })]);
+    await h.tick([sess({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
+    await settle();
+    expect(calls.filter((c) => c[0] === 'follow' || c[0] === 'close').map((c) => c[0])).toEqual(['follow', 'close']);
+    expect(j.stage).toBe('done');
   });
 
   test('passation automatique au rouge ; ratée à l’envoi : notée, notifiée, jamais retentée seule', async () => {

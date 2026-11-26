@@ -222,7 +222,7 @@ const ktok = n => n == null ? '' : n < 1000 ? String(n) : Math.round(n / 1000) +
 // ── CONTEXTE D'UNE SESSION : jauge à seuils ABSOLUS (ui.context, en tokens), pas en % de la fenêtre — sa taille (200k
 // ou 1M) n'est écrite dans aucun fichier lu par le serveur, et le modèle perd le fil avec la taille absolue. Orange dès
 // `warn`, rouge dès `alert` : la page propose alors de passer la main à une session neuve (handoff.ts).
-// ctxLevel et handoffOf sont PURES (testées).
+// ctxLevel, handoffOf et handoffHeir sont PURES (testées).
 const CTX_DEFAULT = { warn: 150000, alert: 300000 };
 function ctxLevel(tokens, lv) {
   const c = lv && lv.warn && lv.alert ? lv : CTX_DEFAULT, t = Number(tokens) || 0;
@@ -244,6 +244,18 @@ function handoffOf(sid, h) {
   const jobs = Array.isArray(h.jobs) ? h.jobs : [];
   const out = jobs.filter(j => j.from === sid).sort((a, b) => b.at - a.at)[0] || null;
   return { out, in: jobs.find(j => j.to === sid) || null, auto: Array.isArray(h.auto) && h.auto.includes(sid) };
+}
+// La session qui continue `sid` après ses passations abouties (A → B → C rend C) ; null si elle n'a pas passé la main.
+// Une passation compte dès que la session neuve est apparue (fermeture en cours, ou faite). PURE (testée).
+function handoffHeir(sid, h) {
+  const jobs = h && Array.isArray(h.jobs) ? h.jobs : [];
+  let cur = sid, heir = null;
+  for (let i = 0; cur && i < 20; i++) {
+    const j = jobs.filter(x => x.from === cur && (x.stage === 'done' || x.stage === 'closing')).sort((a, b) => b.at - a.at)[0];
+    if (!j || !j.to || j.to === sid) break;
+    heir = cur = j.to;
+  }
+  return heir;
 }
 // Transferts d'équipe d'une session (data.team, team.ts) : le dernier parti d'elle, et celui dont elle est née.
 function teamOf(sid, team) {
@@ -3240,6 +3252,13 @@ const runGroup = () => {
   const runs = runData ? runData.runs : [], waiting = runData ? runData.waiting : [], open = data ? data.sessions : [], cards = cardsOn() ? runData.cards || [] : [];
   // Les demandes VIVANTES, chacune avec tous ses runs connus : ce qui t'attend ne quitte pas la liste à minuit.
   const g = launcherGroup(shownRuns(runs, cards, midnight(), selected), waiting, open, 0);
+  // Conversation d'un run reprise en session, puis passée à une session neuve (passation de contexte) : c'est la
+  // neuve, encore ouverte, qui porte la suite — la demande ne redevient pas « à toi ».
+  for (const x of g.items) {
+    if (x.resumed || x.run.running || !x.run.sessionId) continue;
+    const heir = handoffHeir(x.run.sessionId, data && data.handoffs);
+    if (heir && (open || []).some(s => !s.headless && s.sessionId === heir)) x.resumed = heir;
+  }
   // « À toi » : la ligne prend la couleur « attend ta décision » (un échec garde la sienne) ; rien sur un sujet abandonné.
   const marked = withCards(runsByHd(g.items), cards).map(it => {
     const todo = abandonedOf(it.run.hd) ? null : !it.run.running && abandonRefusedOf(it) ? { kind:'refused', text:T('⚠ Abandon refusé', '⚠ Drop refused') }

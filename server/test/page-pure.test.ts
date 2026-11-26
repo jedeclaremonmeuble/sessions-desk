@@ -745,7 +745,24 @@ describe('displayPrefs', () => {
 });
 
 // ───── Contexte d'une session et passations ─────
-const ctx = load(grabConst('CTX_DEFAULT') + grab('ctxLevel') + grab('handoffOf'), ['ctxLevel', 'handoffOf']);
+const ctx = load(grabConst('CTX_DEFAULT') + grab('ctxLevel') + grab('handoffOf') + grab('handoffHeir'), ['ctxLevel', 'handoffOf', 'handoffHeir']);
+
+describe('handoffHeir', () => {
+  const jobs = [{ from: 'a', to: 'b', at: 1, stage: 'done' }, { from: 'b', to: 'c', at: 2, stage: 'closing' }, { from: 'c', to: 'd', at: 3, stage: 'failed' }, { from: 'x', to: 'y', at: 1, stage: 'writing' }];
+  test('la session qui continue : la dernière de la chaîne des passations abouties', () => {
+    expect(ctx.handoffHeir!('a', { jobs })).toBe('c');
+    expect(ctx.handoffHeir!('b', { jobs })).toBe('c');
+  });
+  test('pas de passation aboutie (ratée, en cours d’écriture, aucune, état absent) : null', () => {
+    expect(ctx.handoffHeir!('c', { jobs })).toBeNull();
+    expect(ctx.handoffHeir!('x', { jobs })).toBeNull();
+    expect(ctx.handoffHeir!('z', { jobs })).toBeNull();
+    expect(ctx.handoffHeir!('a', null)).toBeNull();
+  });
+  test('boucle dans l’état : s’arrête', () => {
+    expect(ctx.handoffHeir!('a', { jobs: [{ from: 'a', to: 'b', at: 1, stage: 'done' }, { from: 'b', to: 'a', at: 2, stage: 'done' }] })).toBe('b');
+  });
+});
 
 describe('ctxLevel', () => {
   test('seuils absolus, inclus ; seuils absents ou incomplets : 150k / 300k', () => {

@@ -58,6 +58,7 @@
 //   _links.json                   fils confiés : chat → session, dernier message remis, consigne de l'utilisateur (jamais de texte de message)
 //   _conv-seen.json               pointages « Vu » de l'utilisateur par chat — écrit par les boutons de la page seulement
 //   _read.json                    fils à marquer lus, rejoués 30 min après un échec (ids de chat seulement)
+//   _moved.json                   passations de contexte récentes (ancienne session → neuve), rejouées 10 min (moveSession)
 //   _token.dpapi                  jeton de rafraîchissement chiffré par DPAPI (utilisateur Windows) — jamais en clair
 //   _watcher.log                  une ligne JSON par passe (jamais de jeton, jamais de texte de message)
 // Fichier autonome (aucun import local) : -Deploy le copie tel quel dans ~/.claude/scripts/teams-watcher/.
@@ -821,6 +822,8 @@ export const saveWait = (dir: string, w: Wait) => writeAtomic(waitFile(dir, w), 
 /** Écriture par la passe : abandonnée si un clic de la page (ou le hook) a modifié l'attente entre-temps — le clic gagne. */
 function saveFromPass(dir: string, before: Wait, w: Wait): boolean {
   const cur = readJson<Wait>(waitFile(dir, w));
+  // Fichier parti pendant la passe : l'attente a suivi une session neuve (moveSession) — ne pas la recréer sous l'ancienne.
+  if (!cur && !existsSync(waitFile(dir, w))) return false;
   if (cur && ((cur.userActionAt ?? 0) !== (before.userActionAt ?? 0) || cur.status !== before.status)) return false;
   saveWait(dir, w); return true;
 }
@@ -1281,6 +1284,99 @@ export function validationSummaries(vdir: string, waits: Wait[] = [], now = Date
   }
   return out;
 }
+// ─────────────── passation de contexte : la session neuve reprend ce qui tenait à l'ancienne ───────────────
+// Une session qui passe la main (handoff.ts du serveur) est fermée et une session neuve, d'un autre identifiant, la
+// continue. Tout ce qui est rattaché ici à l'ancien identifiant la suit : fils confiés, attentes (les remises aussi :
+// elles disent ce que la session a déjà reçu), demandes entrantes, validations métier avec leurs preuves et leurs
+// recopies. Sans cela, la réponse suivante rouvrait l'ancienne conversation, celle au contexte trop gros.
+// Une passe en cours a lu l'état d'avant et peut le réécrire : le déplacement est noté dans _moved.json et rejoué au
+// début des passes suivantes, pendant MOVE_REPLAY_MS seulement — au-delà, une ancienne session restée ouverte garde ce
+// qu'elle envoie elle-même.
+export const MOVE_REPLAY_MS = 10 * 60_000;
+interface MoveState { v: 1; moves: { from: string; to: string; at: number }[] }
+export interface MoveResult { links: number; waits: number; inbound: number; validations: number }
+const movesFile = (dir: string) => join(dir, '_moved.json');
+const moved = (r: MoveResult) => r.links + r.waits + r.inbound + r.validations;
+
+function moveOnce(dir: string, from: string, to: string): MoveResult {
+  const res: MoveResult = { links: 0, waits: 0, inbound: 0, validations: 0 };
+  const ls = readJson<LinkState>(linksFile(dir));
+  if (ls?.chats) {
+    for (const [chatId, l] of Object.entries(ls.chats)) {
+      if (l.sessionId !== from) continue;
+      const { reopenedAt: _r, ...rest } = l;
+      ls.chats[chatId] = { ...rest, sessionId: to, lastError: null }; res.links++;
+    }
+    if (res.links) writeAtomic(linksFile(dir), JSON.stringify(ls));
+  }
+  let names: string[] = []; try { names = readdirSync(dir); } catch { /* dossier absent */ }
+  for (const n of names) {
+    if (n.startsWith('_') || !n.endsWith('.json')) continue;
+    const w = readJson<Wait>(join(dir, n));
+    if (!w || w.v !== 1 || w.sessionId !== from) continue;
+    const { reopenedAt: _r, reopens: _n, ...rest } = w;
+    saveWait(dir, { ...rest, sessionId: to, lastError: null });
+    if (n !== basename(waitFile(dir, { sessionId: to, messageId: w.messageId }))) rmSync(join(dir, n), { force: true });
+    res.waits++;
+  }
+  const inFile = join(dir, '_inbound.json');
+  const inb = readJson<InboundState>(inFile);
+  if (inb?.chats) {
+    for (const c of Object.values(inb.chats)) if (c.sessionId === from) { c.sessionId = to; c.lastError = null; res.inbound++; }
+    if (res.inbound) writeAtomic(inFile, JSON.stringify(inb, null, 1));
+  }
+  // Validations : les événements changent de session (une question attendue par l'ancienne se tranche dans la neuve) ;
+  // chaque événement, chaque preuve une seule fois, pour qu'un rejeu ne double rien.
+  const vdir = validationsDir(dir);
+  const lines = <T>(rows: T[]) => (rows.length ? rows.map((r) => JSON.stringify(r)).join('\n') + '\n' : '');
+  const evOld = join(vdir, `${from}.jsonl`), evNew = join(vdir, `${to}.jsonl`);
+  if (existsSync(evOld)) {
+    const cur = readJsonl<ValEvent>(evNew), known = new Set(cur.map((e) => e.evt));
+    const add = readJsonl<ValEvent>(evOld).filter((e) => e && e.v === 1 && !known.has(e.evt)).map((e) => ({ ...e, sessionId: to }));
+    if (add.length) writeAtomic(evNew, lines([...add, ...cur]));
+    rmSync(evOld, { force: true }); res.validations += add.length;
+  }
+  const pfOld = join(vdir, `${from}.evidence.jsonl`), pfNew = join(vdir, `${to}.evidence.jsonl`);
+  if (existsSync(pfOld)) {
+    const cur = readJsonl<Evidence>(pfNew), known = new Set(cur.map((e) => e.messageId));
+    const add = readJsonl<Evidence>(pfOld).filter((e) => e && e.v === 1 && !known.has(e.messageId));
+    if (add.length) writeAtomic(pfNew, lines([...add, ...cur]));
+    rmSync(pfOld, { force: true });
+  }
+  const exOld = join(vdir, `${from}.exports.json`), exNew = join(vdir, `${to}.exports.json`);
+  if (existsSync(exOld)) {
+    writeAtomic(exNew, JSON.stringify({ ...(readJson<ExportState>(exOld) ?? {}), ...(readJson<ExportState>(exNew) ?? {}) }, null, 1));
+    rmSync(exOld, { force: true });
+  }
+  return res;
+}
+/** Passation faite : ce qui était rattaché à la session `from` suit la session `to`. Appelée par le serveur quand la
+ *  session neuve est apparue. Rend ce qui a été déplacé, ou l'erreur. Ne crée pas le dossier : veilleur jamais lancé,
+ *  rien à déplacer. */
+export function moveSession(dir: string, from: string, to: string, now: number): MoveResult | string {
+  if (!safeSid(from) || !safeSid(to) || from === to) return T('identifiant de session invalide', 'invalid session id');
+  if (!existsSync(dir)) return { links: 0, waits: 0, inbound: 0, validations: 0 };
+  const st = readJson<MoveState>(movesFile(dir));
+  const moves = (st?.v === 1 && Array.isArray(st.moves) ? st.moves : []).filter((m) => now - m.at < MOVE_REPLAY_MS);
+  writeAtomic(movesFile(dir), JSON.stringify({ v: 1, moves: [...moves, { from, to, at: now }] } satisfies MoveState));
+  const res = moveOnce(dir, from, to);
+  if (moved(res)) writeSummary(dir, now);
+  return res;
+}
+/** Début d'une passe : rejoue les passations récentes, dans l'ordre (A → B puis B → C), et oublie les autres. Rend le
+ *  nombre d'éléments repris. */
+export function replayMoves(dir: string, now: number): number {
+  const st = readJson<MoveState>(movesFile(dir));
+  if (!st) return 0;
+  const moves = (st.v === 1 && Array.isArray(st.moves) ? st.moves : []).filter((m) => m && safeSid(m.from) && safeSid(m.to) && m.from !== m.to && now - m.at < MOVE_REPLAY_MS);
+  let n = 0;
+  for (const m of [...moves].sort((a, b) => a.at - b.at)) n += moved(moveOnce(dir, m.from, m.to));
+  if (!moves.length) rmSync(movesFile(dir), { force: true });
+  else if (moves.length !== st.moves?.length) writeAtomic(movesFile(dir), JSON.stringify({ v: 1, moves } satisfies MoveState));
+  if (n) writeSummary(dir, now);
+  return n;
+}
+
 /** `validation record|withdraw|list` : renvoie [code de sortie, texte à afficher]. */
 export function validationCommand(dir: string, argv: string[], env: Record<string, string | undefined>, now: number, evt: string): [number, string] {
   const sub = argv[0] ?? '';
@@ -2111,6 +2207,8 @@ async function main(argv: string[]): Promise<number> {
     const preview = dryRun && hours > 0;
     // L'aperçu force la lecture des demandes entrantes même éteintes : il n'ouvre et n'écrit rien.
     const passCfg = preview ? { ...cfg, inbound: { ...cfg.inbound, enabled: true } } : cfg;
+    // Passations récentes : ce qu'une passe précédente aurait réécrit sous l'ancienne session suit la neuve.
+    if (!dryRun) replayMoves(dir, t0);
     const r0 = await runPass(dir, passCfg, { dryRun, selfCmd: `node "${self}"`, ...(preview ? { previewSince: t0 - hours * 3_600_000 } : {}) });
     // Recopie des validations : indépendante de Graph (elle tourne même jeton absent).
     const ex = cfg.export && Array.isArray(cfg.export.command) && cfg.export.command.length && cfg.export.ticketPattern ? runExports(dir, cfg.export, Date.now(), dryRun) : null;
