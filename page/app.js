@@ -898,10 +898,62 @@ function valsFoldSig(items) {
 }
 const VALS_FOLD_KEY = 'sd.valsFolded';
 let valsFolded = (() => { try { const o = JSON.parse(localStorage.getItem(VALS_FOLD_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } })();
-function valsBlock(key, items, head) {
+// Le fil trié pour la lecture en grand : à traiter d'abord (attendue, à préciser, réponse non qualifiée, sans
+// réponse), tranchées ensuite, retirées en dernier ; l'ordre reçu est gardé dans chaque groupe, les groupes vides
+// sont omis. Pure (testée : server/test/page-pure.test.ts).
+function valGroups(items) {
+  const g = [[], [], []];
+  for (const i of Array.isArray(items) ? items : []) if (i) g[i.withdrawn || i.state === 'retiree' ? 2 : i.state === 'tranchee' ? 1 : 0].push(i);
+  return [['todo', T('À traiter', 'To handle')], ['done', T('Tranchées', 'Settled')], ['gone', T('Retirées', 'Withdrawn')]]
+    .map(([key, label], n) => ({ key, label, items: g[n] })).filter(x => x.items.length);
+}
+// Une question du fil. Dans la colonne (`full` faux) elle est compacte : sa ligne d'état et la question sur deux
+// lignes ; un clic la déplie (réserve, citation, session). Les questions dépliées le restent d'un rendu à l'autre :
+// le bloc est reconstruit à chaque rafraîchissement.
+const valsOpen = new Set();
+function valRow(i, full, sess) {
+  const id = (i.sessionId || '') + ':' + i.q;
+  const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.decision === 'refuse' || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre') + (full ? '' : ' fold' + (valsOpen.has(id) ? ' open' : '')), validationLine(i, data.now));
+  l.append(el('div', 'tx vq', i.question));
+  if (i.reserve) l.append(el('div', 'tx vx', T('Réserve : ', 'Reservation: ') + i.reserve));
+  if (i.quote) l.append(el('div', 'tx vx q', T('« ' + i.quote + ' »', '"' + i.quote + '"')));
+  if (sess) { const s = data.sessions.find(x => x.sessionId === i.sessionId); l.append(el('div', 'tx vx', T('Session : ', 'Session: ') + (s ? label(s) : String(i.sessionId || '?').slice(0, 8)))); }
+  if (!full) {
+    l.title = T('Cliquer pour déplier ou replier cette question', 'Click to unfold or fold this question');
+    l.onclick = () => {
+      if (String(getSelection()) !== '') return;   // une sélection de texte n'est pas un clic
+      if (valsOpen.has(id)) valsOpen.delete(id); else valsOpen.add(id);
+      l.classList.toggle('open', valsOpen.has(id));
+    };
+  }
+  return l;
+}
+// Le fil en grand, dans une boîte large : la colonne est étroite et bornée en hauteur. Figé à l'ouverture pour ne
+// pas sauter sous les yeux ; « Rafraîchir » relit les validations du moment (`get`).
+function valsDialog(head, get, sess) {
+  formDialog('teamdlg wide valsdlg', (d, end) => {
+    const title = el('div', 'askq', head), at = el('span', 'askbody'), body = el('div', 'vbody twaits');
+    const fill = () => {
+      body.replaceChildren(); at.textContent = T('lu à ', 'read at ') + hhmm(Date.now());
+      const groups = valGroups(get());
+      for (const g of groups) { body.append(el('div', 'vg', g.label + ' · ' + g.items.length)); for (const i of g.items) body.append(valRow(i, true, sess)); }
+      if (!groups.length) body.append(el('div', 'tx', T('Plus aucune question.', 'No question left.')));
+    };
+    const again = el('button', '', T('Rafraîchir', 'Refresh')), close = el('button', 'primary', T('Fermer', 'Close'));
+    again.onclick = fill; close.onclick = () => end(null);
+    const btns = el('div', 'askbtns'); btns.append(at, again, close);
+    fill(); d.append(title, body, btns);
+  });
+}
+// `get` rend les validations du moment (pour « Rafraîchir » dans la boîte) ; `sess` nomme la session de chaque question.
+function valsBlock(key, items, head, get, sess) {
   const sig = valsFoldSig(items), d = el('details', 'twaits vals');
   d.open = valsFolded[key] !== sig;
-  d.append(el('summary', 'vh', head));
+  const sum = el('summary', 'vh', head), big = el('button', 'vexp', '⤢');
+  big.title = T('Lire le fil en grand', 'Read the thread in a large view');
+  big.onclick = e => { e.preventDefault(); e.stopPropagation(); valsDialog(head, get || (() => items), sess); };
+  sum.append(big); d.append(sum);
+  for (const i of items) d.append(valRow(i, false, sess));
   d.ontoggle = () => {
     if (d.open === (valsFolded[key] !== sig)) return;
     if (d.open) delete valsFolded[key]; else { delete valsFolded[key]; valsFolded[key] = sig; }
@@ -4627,16 +4679,8 @@ function fillExchanges(hd) {
   hdxSig = sig; box.replaceChildren();
   if (vals.length) {
     const live = vals.filter(i => !i.withdrawn).length;
-    const vb = valsBlock('hd:' + hd, vals, T('Validations métier de HD-' + hd + ' (' + live + ') · une validation n’est pas un go', 'Business validations of HD-' + hd + ' (' + live + ') · a validation is not a go'));
-    for (const i of vals) {
-      const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.decision === 'refuse' || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre'), validationLine(i, data.now));
-      l.append(el('div', 'tx', i.question));
-      if (i.reserve) l.append(el('div', 'tx', T('Réserve : ', 'Reservation: ') + i.reserve));
-      if (i.quote) l.append(el('div', 'tx q', T('« ' + i.quote + ' »', '"' + i.quote + '"')));
-      const s = data.sessions.find(x => x.sessionId === i.sessionId);
-      l.append(el('div', 'tx', T('Session : ', 'Session: ') + (s ? label(s) : i.sessionId.slice(0, 8))));
-      vb.append(l);
-    }
+    const vb = valsBlock('hd:' + hd, vals, T('Validations métier de HD-' + hd + ' (' + live + ') · une validation n’est pas un go', 'Business validations of HD-' + hd + ' (' + live + ') · a validation is not a go'),
+      () => hdValidations(data && data.teams && data.teams.validations, hd), true);
     box.append(vb);
   }
 }
@@ -7556,14 +7600,8 @@ function renderDetail(force) {
   }
   const dvals = validationsOf(it);
   if (dvals && dvals.items.length) {
-    const box = valsBlock('s:' + it.sessionId, dvals.items, T('Validations métier — ' + (validationBadge(dvals) || 'aucune en cours') + ' · une validation n’est pas un go', 'Business validations — ' + (validationBadge(dvals) || 'none pending') + ' · a validation is not a go'));
-    for (const i of dvals.items) {
-      const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.decision === 'refuse' || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre'), validationLine(i, data.now));
-      l.append(el('div', 'tx', i.question));
-      if (i.reserve) l.append(el('div', 'tx', T('Réserve : ', 'Reservation: ') + i.reserve));
-      if (i.quote) l.append(el('div', 'tx q', T('« ' + i.quote + ' »', '"' + i.quote + '"')));
-      box.append(l);
-    }
+    const box = valsBlock('s:' + it.sessionId, dvals.items, T('Validations métier — ' + (validationBadge(dvals) || 'aucune en cours') + ' · une validation n’est pas un go', 'Business validations — ' + (validationBadge(dvals) || 'none pending') + ' · a validation is not a go'),
+      () => { const v = validationsOf(it); return v ? v.items : []; });
     wait.append(box);
   }
   { const n = $('ctxwn'); if (n) { const k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals }) : 0; n.textContent = k ? ' · ' + k : ''; } }

@@ -717,6 +717,24 @@ describe('valsFoldSig', () => {
   });
 });
 
+const valGroups = load(grab('valGroups'), ['valGroups']).valGroups!;
+
+describe('valGroups', () => {
+  const q = (n: string, more: object) => ({ sessionId: 's1', q: n, ...more });
+  const keys = (items: unknown) => valGroups(items).map((g: { key: string; items: { q: string }[] }) => g.key + ':' + g.items.map((i) => i.q).join(','));
+  test('à traiter d’abord, tranchées ensuite, retirées en dernier, dans l’ordre reçu', () => {
+    const items = [q('Q1', { state: 'tranchee', decision: 'valide' }), q('Q2', { state: 'attendue' }), q('Q3', { state: 'tranchee', decision: 'valide', withdrawn: true }),
+      q('Q4', { state: 'a-preciser', decision: 'a-preciser' }), q('Q5', { state: 'non-qualifiee' }), q('Q6', { state: 'tranchee', decision: 'refuse' }), q('Q7', { state: 'sans-reponse' })];
+    expect(keys(items)).toEqual(['todo:Q2,Q4,Q5,Q7', 'done:Q1,Q6', 'gone:Q3']);
+    expect(valGroups(items).map((g: { label: string }) => g.label)).toEqual(['À traiter', 'Tranchées', 'Retirées']);
+  });
+  test('un groupe vide est omis ; rien de lisible ⇒ aucun groupe', () => {
+    expect(keys([q('Q1', { state: 'tranchee' })])).toEqual(['done:Q1']);
+    expect(keys([q('Q1', { state: 'retiree' }), null])).toEqual(['gone:Q1']);
+    expect(valGroups(null)).toEqual([]);
+  });
+});
+
 // ───── Réglages d'affichage (bouton Aa) ─────
 const disp = load(grabConst('DISPLAY_STEPS') + grabConst('DISPLAY_DEFAULT') + grab('displayPrefs'), ['displayPrefs', 'DISPLAY_DEFAULT']);
 const displayPrefs = disp.displayPrefs!;
