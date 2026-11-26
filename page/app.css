@@ -627,6 +627,13 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
      légende. */
   #main .crow { display:flex; flex-direction:column; align-items:stretch; } #main .crow .cb { order:9; flex-wrap:wrap; white-space:normal; margin-top:6px; }   /* #main : la règle de base vient plus bas dans la feuille */
   .chats .chead { flex-direction:column; gap:0; }
+  /* Formulaires de ces écrans. « Confier » un fil : chaque liste et la consigne sur leur ligne, à la largeur de
+     l'écran (la liste des sessions élargissait la page) ; la case et les deux boutons restent ensemble. Réponse à un
+     chat : l'aide sous les boutons. */
+  #main .cpick select, #main .cpick input[type=text] { flex:1 1 100%; max-width:none; min-width:0; box-sizing:border-box; }
+  .creply .rb { flex-wrap:wrap; } .creply .rb .tx { flex-basis:100%; }
+  /* Ordres d'une demande du lanceur : le verdict du diagnostic sur sa ligne, ses trois réponses à leur taille. */
+  .orders .actions > .vlabel { flex-basis:100%; margin:4px 0 0; } .orders .actions > button.vd { flex:0 0 auto; }
   body.mdetail aside { display:none; }
   body.finding:not(.mdetail) #mfind { display:block; margin:4px 12px 6px; padding:9px 12px; text-align:left; color:var(--shell); border-color:var(--shell); }
   /* Barre latérale : cibles tactiles de 44 px de haut quelle que soit la densité choisie. Les huit boutons du premier
