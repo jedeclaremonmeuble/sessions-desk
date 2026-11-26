@@ -7874,14 +7874,14 @@ function queuedBlock(queued) {
   return box;
 }
 // Sommaire de la conversation : une entrée par message que quelqu'un a écrit à la session (toi, un collage, un
-// message relayé), dans l'ordre du fil. `origin` : la provenance d'un message (convOrigin). Pure (testée :
+// message relayé, une autre session), dans l'ordre du fil. `origin` : la provenance d'un message (convOrigin). Pure (testée :
 // server/test/prompt-outline-page.test.ts).
 function promptOutline(items, origin) {
   const out = [];
   (items || []).forEach((m, i) => {
     if (!m || m.r !== 'user') return;
-    const og = origin(m) || {}; if (og.cls !== '' && og.cls !== 'paste' && og.cls !== 'relay') return;
-    const raw = og.cls === 'relay' ? og.who : og.text != null ? og.text : m.t;
+    const og = origin(m) || {}; if (og.cls !== '' && og.cls !== 'paste' && og.cls !== 'relay' && og.cls !== 'ses') return;
+    const raw = og.cls === 'relay' ? og.who : og.cls === 'ses' ? og.who + ' : ' + (og.text || '') : og.text != null ? og.text : m.t;
     const text = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim(); if (!text) return;
     out.push({ i, at: m.at || null, kind: og.cls || 'you', text: text.length > 160 ? text.slice(0, 160) + '…' : text });
   });
@@ -8807,10 +8807,28 @@ function relayMsg(t) {
   if (own) msgs.unshift(own);
   return { title, ctx, msgs, rest };
 }
+// Message tapé par une AUTRE SESSION du poste (commande `sd`, sd.ts : « 📨 Session « titre » (début d'identifiant) :
+// texte », le tout sur une ligne). Claude Code en range souvent une partie dans un bloc <pasted_content> (coupé au
+// milieu d'un mot) : on recolle. Une énumération « 1. … 2. … » écrite à la suite retrouve ses lignes. PURE (testée) :
+// renvoie { title, id, text, parts: [{ n, text }] } (n = 0 : texte courant, sinon le numéro du point) ou null.
+function sesMsg(t) {
+  t = String(t == null ? '' : t).replace(/\n*<\/?pasted_content\b[^>]*>\n*/g, '').trim();
+  const x = /^📨 Session (?:« (.*?) » \(([^()\s]{1,8})\)|\(unknown\)) : ([\s\S]*)$/u.exec(t); if (!x) return null;
+  const text = x[3].trim(), cuts = [];
+  for (const m of text.matchAll(/(?<=^|\s)(\d{1,2})\. (?=\S)/g)) if (+m[1] === cuts.length + 1) cuts.push([m.index, m.index + m[0].length]);
+  const parts = [];
+  if (cuts.length < 2) parts.push({ n: 0, text });
+  else {
+    const intro = text.slice(0, cuts[0][0]).trim(); if (intro) parts.push({ n: 0, text: intro });
+    cuts.forEach((c, i) => parts.push({ n: i + 1, text: text.slice(c[1], i + 1 < cuts.length ? cuts[i + 1][0] : text.length).trim() }));
+  }
+  return { title: x[1] || '', id: x[2] || '', text, parts };
+}
 function convOrigin(m, phase) {
   if (m.r === 'assistant') return phase ? { cls: 'agent ag-' + (AGENT_KIND[phase] || 'other'), who: '🤖 ' + (AGENT_FR[phase] || T('Agent du lanceur · ', 'Launcher agent · ') + phase) } : { cls: '', who: 'Claude' };
   const t = String(m.t == null ? '' : m.t).trim(); let x;
   if (m.o !== 'sdk' && m.o !== 'task' && (x = relayMsg(t))) return { cls: 'relay', who: x.title, relay: x };
+  if (m.o !== 'sdk' && m.o !== 'task' && (x = sesMsg(t))) return { cls: 'ses', who: '📨 ' + (x.title ? 'Session « ' + x.title + ' »' : T('Autre session', 'Another session')), text: x.text, ses: x };
   if (m.o === 'task' || /^<task-notification>[\s\S]*<\/task-notification>$/.test(t)) {
     const unesc = v => v.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     const st = /<status>([^<]*)<\/status>/.exec(t); x = /<summary>([\s\S]*?)<\/summary>/.exec(t);
@@ -8840,6 +8858,7 @@ function convItem(m) {
   }
   const d = el('div', 'cm ' + m.r + (og.cls ? ' ' + og.cls : ''));
   if (og.relay) { relayDraw(d, og, when, m.t); return d; }
+  if (og.ses) { sesDraw(d, og, when, m.t); return d; }
   const sess = conv && { sessionId: conv.id, machine: conv.machine }, tx = og.text != null ? og.text : m.t;
   d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? withFiles(sess, m.t, () => { mdTopicSrc = convTopicSrc(); try { return mdRender(m); } finally { mdTopicSrc = null; } }) : withFiles(sess, tx, () => attachText(tx)));
   const imgs = convImages(og.text != null ? og.text : m.t); if (imgs) d.append(imgs);
@@ -8860,6 +8879,26 @@ function relayDraw(d, og, when, raw) {
   }
   const imgs = convImages(r.msgs.map(g => g.text).join(' ')); if (imgs) d.append(imgs);
   if (r.rest) { const k = el('details', 'rrest'); k.append(el('summary', null, T('Consigne transmise à Claude', 'Instructions passed to Claude')), el('pre', null, r.rest)); d.append(k); }
+  const k = el('details', 'rrest'); k.append(el('summary', null, T('Texte brut', 'Raw text')), el('pre', null, raw)); d.append(k);
+}
+// Carte d'un message venu d'une autre session : la session qui écrit en titre (un clic l'affiche quand la page la
+// connaît), son texte sans les balises de collage, une énumération en liste ; le texte brut reste à un clic.
+function sesDraw(d, og, when, raw) {
+  const s = og.ses, w = el('div', 'who'), from = s.id ? allItems().find(it => it.sessionId && it.sessionId.startsWith(s.id)) : null;
+  if (from) {
+    const a = el('a', null, og.who); a.href = routeUrl({ sel: from.key }); a.title = T('Afficher cette session', 'Show this session') + ' (' + s.id + ')';
+    a.onclick = e => { e.preventDefault(); select(from.key, true); }; w.append(a);
+  } else { w.append(og.who); if (s.id) w.title = 'Session ' + s.id + T(' : introuvable dans la liste', ': not in the list'); }
+  w.append(when); d.append(w, el('div', 'sctx', T('↪ écrit par une autre session, pas par toi', '↪ written by another session, not by you')));
+  const sess = conv && { sessionId: conv.id, machine: conv.machine };
+  let ol = null;
+  for (const p of s.parts) {
+    const tx = withFiles(sess, s.text, () => attachText(p.text));
+    if (!p.n) { ol = null; d.append(tx); continue; }
+    if (!ol) { ol = el('ol', 'slist'); d.append(ol); }
+    const li = el('li'); li.value = p.n; li.append(tx); ol.append(li);
+  }
+  const imgs = convImages(s.text); if (imgs) d.append(imgs);
   const k = el('details', 'rrest'); k.append(el('summary', null, T('Texte brut', 'Raw text')), el('pre', null, raw)); d.append(k);
 }
 function drawConv(toBottom, keepTop) {
