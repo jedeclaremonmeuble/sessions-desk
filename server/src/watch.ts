@@ -98,7 +98,7 @@ export class Watch {
     const rule = this.d.cfg.autoClose, close = this.close;
     if (!close || !rule?.enabled) { this.closeView = {}; return; }
     const held = this.d.cfg.modules.teams ? teamsHolding(this.d.teamsWaits()) : new Set<string>();
-    const plan = autoClosePlan(st.sessions, rule, Actions.closable, held, new Map([...this.#closeRefused].map(([k, v]) => [k, v.why])), st.now);
+    const plan = autoClosePlan(st.sessions, rule, Actions.closable, held, new Map([...this.#closeRefused].map(([k, v]) => [k, v.why])), this.d.seen, st.now);
     this.closeView = Object.fromEntries(plan.map((p) => [p.session.sessionId, p.why !== null ? { why: p.why } : { at: p.at! }]));
     const due = plan.find((p) => p.due);
     if (!due || this.#closing) return;
