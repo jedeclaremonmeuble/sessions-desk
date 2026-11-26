@@ -80,17 +80,44 @@ export function shellWorkDirs(cmd: string): string[] {
 }
 /** Une ligne de transcript (message de l'agent) → les dossiers où il travaille, en JSON (pour WT_RX, qui lit du JSON). */
 export function workCites(line: string): string {
+  const p = workCiteParts(line), out = [...p.cwd, ...p.tools];
+  return out.length ? JSON.stringify(out) : '';
+}
+/** Les mêmes dossiers, en deux parts : le dossier courant du message (`cwd`), et ce que ses OUTILS disent (`tools` :
+ *  fichier écrit, cd, git -C qui change le dépôt). Le dossier courant est sur chaque ligne, que l'agent y travaille
+ *  ou non : c'est la part faible (pickWorkWt). */
+export function workCiteParts(line: string): { cwd: string[]; tools: string[] } {
+  const out = { cwd: [] as string[], tools: [] as string[] };
   let j: { cwd?: unknown; message?: { content?: unknown } };
-  try { j = JSON.parse(line) as typeof j; } catch { return ''; }
-  const out: string[] = [];
-  if (typeof j.cwd === 'string') out.push(j.cwd);
+  try { j = JSON.parse(line) as typeof j; } catch { return out; }
+  if (typeof j.cwd === 'string') out.cwd.push(j.cwd);
   const content = j.message?.content;
   if (Array.isArray(content)) for (const b of content as { type?: unknown; name?: unknown; input?: Record<string, unknown> }[]) {
     if (!b || b.type !== 'tool_use' || !b.input || typeof b.name !== 'string') continue;
-    if (EDIT_TOOLS.has(b.name)) { const p = b.input.file_path ?? b.input.notebook_path; if (typeof p === 'string') out.push(p); }
-    else if (SHELL_TOOLS.has(b.name) && typeof b.input.command === 'string') out.push(...shellWorkDirs(b.input.command));
+    if (EDIT_TOOLS.has(b.name)) { const p = b.input.file_path ?? b.input.notebook_path; if (typeof p === 'string') out.tools.push(p); }
+    else if (SHELL_TOOLS.has(b.name) && typeof b.input.command === 'string') out.tools.push(...shellWorkDirs(b.input.command));
   }
-  return out.length ? JSON.stringify(out) : '';
+  return out;
+}
+/** Nombre de messages lus pour choisir le worktree de travail. */
+export const WORK_MSGS = 10;
+/** Worktree de travail d'une session (PURE). `msgs` : ses messages du plus récent au plus ancien, chacun avec les
+ *  worktrees ENCORE PRÉSENTS qu'il cite. Parmi les WORK_MSGS derniers messages dont un OUTIL travaille dans un
+ *  worktree : le plus récent cité dans au moins 2 messages, à défaut le plus récent cité. Le dossier courant ne
+ *  départage que si aucun outil n'en cite : une session lancée dans un worktree partagé, qui écrit dans un autre,
+ *  est rattachée à celui où elle écrit — son dossier courant, lui, est sur chaque ligne. */
+export function pickWorkWt(msgs: { cwd: string[]; tools: string[] }[]): string | null {
+  const pick = (part: 'cwd' | 'tools'): string | null => {
+    const cnt = new Map<string, number>(); const order: string[] = []; let n = 0;
+    for (const m of msgs) {
+      const inLine = new Set(m[part]);
+      if (!inLine.size) continue;
+      if (++n > WORK_MSGS) break;
+      for (const p of inLine) { cnt.set(p, 1 + (cnt.get(p) ?? 0)); if (!order.includes(p)) order.push(p); }
+    }
+    return order.length ? order.find((p) => (cnt.get(p) ?? 0) >= 2) ?? order[0]! : null;
+  };
+  return pick('tools') ?? pick('cwd');
 }
 const MODEL_RX = /"model":"(claude-[A-Za-z0-9.\-\[\]]+)"/i;
 const RECETTE_RX = /dev-deploy\.yml|branch-env\.yml|"skill":"(dev-deploy|deploy-dev|branch-env|brenv)"/i;
@@ -196,6 +223,8 @@ export class Dashboard {
   /** Worktree connu du poste (worktrees.ts) : son chemin, ou null. Posé par le serveur HTTP ; un dossier ainsi
    *  reconnu peut recevoir une nouvelle session sans être dans la liste des dossiers proposés. */
   knownWorktree: ((path: string) => string | null) | null = null;
+  /** Worktree relevé dont la branche porte une pull request, et si elle est encore ouverte (worktrees.ts) ; branché par http.ts. */
+  prWorktree: ((url: string) => { dir: string; open: boolean } | null) | null = null;
   readonly wtExists = new Set<string>();
   prompts = new Map<string, Prompt[]>();
   histLen = -1;
@@ -414,23 +443,32 @@ export class Dashboard {
         }
       }
     }
-    // Worktree de travail : parmi les 10 derniers messages qui TRAVAILLENT dans un worktree encore présent (workCites :
-    // dossier courant, fichier écrit, cd, git -C qui change le dépôt), le plus RÉCENT cité dans au moins 2 messages ; à
-    // défaut, le plus récent cité. Un worktree seulement nommé, lu ou supprimé ne compte pas.
-    const cnt = new Map<string, number>(); const order: string[] = []; let n = 0;
-    for (let i = wtLines.length - 1; i >= 0 && n < 10; i--) {
-      const inLine = new Set<string>();
-      for (const m of workCites(wtLines[i]!).matchAll(WT_RX)) {
+    // Worktree de travail (pickWorkWt) : parmi les derniers messages dont un outil TRAVAILLE dans un worktree encore
+    // présent (fichier écrit, cd, git -C qui change le dépôt), le plus RÉCENT cité dans au moins 2 messages ; à défaut,
+    // le plus récent cité ; le dossier courant ne départage que si aucun outil n'en cite. Un worktree seulement nommé,
+    // lu ou supprimé ne compte pas. Passé les WORK_MSGS messages du dossier courant, seules les lignes d'outil sont
+    // encore analysées : l'écriture ailleurs peut être loin derrière les derniers messages.
+    const present = (cites: string[]): string[] => {
+      const out: string[] = [];
+      if (cites.length) for (const m of JSON.stringify(cites).matchAll(WT_RX)) {
         const drive = m[1] ?? m[2] ?? '';
         const p = drive.toUpperCase() + ':' + (m[3] ?? '').replace(/\\\\|\//g, '\\') + '\\.claude\\worktrees\\' + m[4];
         if (!this.wtExists.has(p)) { if (isDir(p) || isFile(p)) this.wtExists.add(p); else continue; }
-        inLine.add(p);
+        if (!out.includes(p)) out.push(p);
       }
-      if (!inLine.size) continue;
-      n++;
-      for (const p of inLine) { cnt.set(p, 1 + (cnt.get(p) ?? 0)); if (!order.includes(p)) order.push(p); }
+      return out;
+    };
+    const msgs: { cwd: string[]; tools: string[] }[] = []; let nCwd = 0, nTools = 0;
+    for (let i = wtLines.length - 1; i >= 0 && nTools < WORK_MSGS; i--) {
+      const l = wtLines[i]!;
+      if (nCwd >= WORK_MSGS && !l.includes('"type":"tool_use"')) continue;
+      const parts = workCiteParts(l), cwd = nCwd < WORK_MSGS ? present(parts.cwd) : [], tools = present(parts.tools);
+      if (cwd.length) nCwd++;
+      if (tools.length) nTools++;
+      if (cwd.length || tools.length) msgs.push({ cwd, tools });
     }
-    if (order.length) c.wt = order.find((p) => (cnt.get(p) ?? 0) >= 2) ?? order[0]!;
+    const work = pickWorkWt(msgs);
+    if (work) c.wt = work;
     // Taille du contexte = entrée + cache lu + cache écrit du dernier appel au modèle.
     if (usageLine) {
       const u = usageLine.slice(usageLine.indexOf('"usage"')); let t = 0;
@@ -530,8 +568,14 @@ export class Dashboard {
     const j = readJson(this.gitFile);
     if (j && typeof j === 'object') this.gitState = j as Record<string, GitInfo>;
   }
-  /** Get-GitDir */
-  static gitDir(m: Meta, s: Record<string, unknown>): string { return m.wt || m.cwd || psString(s.cwd); }
+  /** Get-GitDir : le dossier git d'une session (bloc git du détail, écran Worktrees). Il SUIT SA PULL REQUEST : le
+   *  worktree dont la branche la porte, tant qu'elle est ouverte — où que la session ait été lancée. PR intégrée ou
+   *  fermée : le worktree où la session travaille maintenant l'emporte, celui de la PR ne vaut qu'à défaut. Sans PR
+   *  relevée (worktrees.ts) : le worktree de travail, puis le dossier de lancement. */
+  static gitDir(m: Meta, s: Record<string, unknown>, pr: { dir: string; open: boolean } | null = null): string {
+    if (pr && (pr.open || !m.wt)) return pr.dir;
+    return m.wt || m.cwd || psString(s.cwd);
+  }
 
   // ───── statut busy périmé, proposition ─────
   /** Test-ScreenIdle */
@@ -662,7 +706,7 @@ export class Dashboard {
       const fix = headless ? null : await this.busyFix(s, now);
       if (fix) { status = 'idle'; since = fix.since; stale = fix.via; }
       const sug = headless ? null : await this.cachedSuggestion(s, status ?? '', now, budget);
-      const gd = Dashboard.gitDir(m, s);
+      const gd = Dashboard.gitDir(m, s, m.prUrl ? this.prWorktree?.(m.prUrl) ?? null : null);
       const mcwd = psString(s.cwd) || null;
       const down = m.path && !headless ? mcpDown(this.mcpScan.fold(m.path, m.len, mcwd), this.#mcpConfig.read(mcwd)) : [];
       out.push({

@@ -6,7 +6,8 @@
 - Date : 26/11/2026. **Le lot 1 est fait** (`server/src/review-places.ts`, route `/api/review/places`, `page/app.js`
   section « Relecture du diff », « lieux de la session » ; `server/test/review-places.test.ts`,
   `server/test/review-places-page.test.ts`). **Le lot 2 aussi** (`opt.head` dans `server/src/review.ts`,
-  `Worktrees.prOf` et `prGone`, lieu « gone » ; `server/test/review-pr.test.ts`). Le lot 3 n'est pas codé.
+  `Worktrees.prOf` et `prGone`, lieu « gone » ; `server/test/review-pr.test.ts`). **Le lot 3 aussi** (`pickWorkWt` et `Dashboard.gitDir` dans
+  `server/src/state.ts`, `Worktrees.prPlace`, `sessionUses`).
 - Voisins : le cadrage de la relecture du diff, dans `docs/` (ses trois lots sont faits) ; `docs/ARCHITECTURE.md`
   (« Where a session's status comes from ») ; `server/src/review.ts`, `server/src/review-turn.ts`,
   `server/src/worktrees.ts`, `server/src/state.ts` (`workCites`, choix du worktree de travail),
@@ -165,6 +166,21 @@ Retenu au lot 2 (26/11/2026) :
 - Recette : une session de lancement partagé n'est plus comptée dans ce worktree dès qu'elle écrit ailleurs, et le
   worktree où elle écrit devient « occupé » (non supprimable tant qu'elle est ouverte).
 
+Retenu au lot 3 (26/11/2026) :
+
+- **Question 2 tranchée : le bloc git suit la pull request.** Le dossier git d'une session est le worktree dont la
+  branche porte sa PR tant qu'elle est ouverte, où que la session ait été lancée et quel que soit son chemin. PR
+  intégrée ou fermée : le worktree où la session travaille maintenant l'emporte, celui de la PR ne vaut qu'à défaut.
+  Sans PR relevée : le worktree de travail, puis le dossier de lancement.
+- **Worktree de travail** : le dossier courant, écrit sur chaque ligne du transcript, ne départage plus que si aucun
+  outil ne cite de worktree. Les messages d'outil sont cherchés au-delà des 10 derniers messages. Mesuré avant
+  livraison sur 62 sessions ouvertes : 1 seule change par cette règle ; les autres cas passent par la PR.
+- **Protection plus large, pas déplacée** : le worktree où une session a été lancée reste « occupé » et refusé à la
+  suppression tant qu'elle est ouverte, même si elle n'y est plus comptée ; celui où elle travaille l'est aussi.
+- **Tests de parité** : aucun cas figé ne change (le cas existant cite son worktree par ses outils).
+- Reste hors de portée : une session sans PR qui écrit dans un worktree hors de `.claude/worktrees` garde son
+  dossier de lancement pour dossier git ; la relecture, elle, y va déjà par ses lieux (lot 1).
+
 ## 5. Risques et ce qu'on ne fera pas
 
 - **Format du transcript non documenté** : si les écritures ne se lisent plus, la rangée retombe sur la pull request et
@@ -185,5 +201,5 @@ Toutes au propriétaire du dépôt ; aucune ne bloque le lot 1.
 
 1. **Le lien « relire le diff » doit-il s'afficher pour une session sans état git lu mais avec des lieux connus ?**
    Aujourd'hui il demande `it.git.top`. Change la condition d'affichage du lien et de la touche `v`.
-2. **Lot 3 : le bloc git du détail doit-il suivre le lieu le plus récent, ou celui de la PR ?** Change ce que montrent
-   les compteurs d'une session qui écrit dans deux worktrees.
+2. ~~Lot 3 : le bloc git du détail doit-il suivre le lieu le plus récent, ou celui de la PR ?~~ Tranché le
+   26/11/2026 : celui de la PR (voir « Retenu au lot 3 »).

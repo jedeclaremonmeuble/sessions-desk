@@ -88,6 +88,20 @@ describe('Dashboard.inheritPr', () => {
     expect(board().inheritPr(W3, '99999999-9999-4999-8999-999999999999')).toBe(false);
   });
 
+  test('lancée dans un worktree partagé, elle écrit dans un autre : rattachée à celui où elle écrit', () => {
+    const S1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', S2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const wt = (name: string) => join(root, 'depot', '.claude', 'worktrees', name);
+    mkdirSync(wt('lancement'), { recursive: true }); mkdirSync(wt('chantier-c'), { recursive: true });
+    // Le dossier courant (lancement) est sur chaque ligne ; un seul message écrit, dans un autre worktree, loin derrière.
+    const say = line({ parentUuid: 'p', type: 'assistant', cwd: wt('lancement'), message: { content: [{ type: 'text', text: 'je lis' }] } });
+    const write = line({ parentUuid: 'p', type: 'assistant', cwd: wt('lancement'), message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: join(wt('chantier-c'), 'a.ts') } }] } });
+    writeFileSync(join(proj, `${S1}.jsonl`), say + write + say.repeat(30));
+    expect(board().meta(S1).wt?.toLowerCase()).toBe(wt('chantier-c').toLowerCase());
+    // Sans écriture ailleurs : le dossier courant départage, comme avant.
+    writeFileSync(join(proj, `${S2}.jsonl`), say.repeat(3));
+    expect(board().meta(S2).wt?.toLowerCase()).toBe(wt('lancement').toLowerCase());
+  });
+
   test('ancienne session sans PR, ou identifiant douteux : rien de noté', () => {
     const d = board();
     const lone = '44444444-4444-4444-8444-444444444444', next = '55555555-5555-4555-8555-555555555555';
