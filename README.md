@@ -577,7 +577,7 @@ machine itself, never remotely.
 | Module | What it turns on | Settings |
 |---|---|---|
 | `launcher` | A view of runs started by an external orchestrator (headless sessions), their files, alerts and orders | `root`: the orchestrator's data folder · `cli`: the command that receives orders · `ticketApi`: the command that reads a ticket · `cardsApi`: the command that lists and answers the question cards the orchestrator addresses to you (`pending`, `cards <ticket>`, `answer <ticket> <card> --answers-file <file>`, one JSON line each; it alone holds the ticket system's address and token; an option may carry `effect` — `close`, `go` or `none`: what choosing it expects of the request — and `hd`, the request it bears on when not the card's, so that an answer no run followed shows the action still owed instead of asking you to decide again) · `python` · `abandonReasons`: up to 20 ready-made reasons offered when you drop a subject — a click fills the note to the requester, which you can still edit; applied without a restart. When the drop form opens, a small model (Haiku by default, `SD_ABANDON_MODEL`; `SD_ABANDON_SUGGEST=0` turns it off) also drafts a ✨ reason from the request's last diagnosis report; the go-ahead form likewise gets a ✨ instruction for the development session. Each fills its empty field as soon as it arrives |
-| `teams` | Sessions that wait for a Microsoft Teams reply or an Outlook email reply (opt-in `"mail": true`), with reminders; and a per-conversation view (💬) of all your active Teams chats — yours to answer, to look at, up to date — whether or not a session follows them, with full messages and an optional reply box that posts in your name on your click, and a way to hand a thread over to a session that then receives what follows (an open one, or a new one whose folder and model you choose; reply is opt-in `"reply": true`; the view itself is opt-in `"conversations": { "enabled": true }`) | `enabled`, plus the watcher's settings: `reminders`, `ownerName`, `mail`, `markRead`, `inbound` (`enabled`, `cwd`, `domains`), `export` (`command`, `ticketPattern`), `conversations` (`enabled`, `mute`, `reply`), `calendar` |
+| `teams` | Sessions that wait for a Microsoft Teams reply or an Outlook email reply (opt-in `"mail": true`), with reminders; and a per-conversation view (💬) of all your active Teams chats — yours to answer, to look at, up to date — whether or not a session follows them, with full messages and an optional reply box that posts in your name on your click, and a way to hand a thread over to a session that then receives what follows (an open one, or a new one whose folder and model you choose; reply is opt-in `"reply": true`; the view itself is opt-in `"conversations": { "enabled": true }`) | `enabled`, plus the watcher's settings: `reminders`, `ownerName`, `mail`, `markRead`, `inbound` (`enabled`, `cwd`, `domains`), `export` (`command`, `ticketPattern`), `ticketWatch` (see "Replies written on a ticket" below), `conversations` (`enabled`, `mute`, `reply`), `calendar` |
 | `tickets` | The "current subject" of a session, from ticket references in your prompts | `pattern`: a regular expression |
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
 | `automations` | Your scheduled scripts (cleanups, reports…): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`) · `health` (what the script watches, see below) |
@@ -591,6 +591,39 @@ machine itself, never remotely.
 
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
 own folder layout and is unlikely to fit yours unchanged.
+
+### Replies written on a ticket
+
+A session that asks a colleague something in a **note of a ticket** gets its answer as another note on that ticket,
+not in Teams. With `ticketWatch` in the `teams` module, the watcher opens a wait on the ticket, reads its notes with a
+command of yours, and hands the session every note someone else wrote after the question — like a Teams reply, with
+the same reminder to record a business decision (`validation record --channel ticket`). It needs no Microsoft
+sign-in. Off by default.
+
+```json
+"teams": {
+  "enabled": true,
+  "ticketWatch": {
+    "command": ["python", "C:/tools/tickets.py", "notes"],
+    "ticketPattern": "ABC-(\\d+)",
+    "everyMinutes": 10,
+    "tools": [{ "name": "mcp__tickets__add_note", "when": { "dryRun": false }, "bodyPattern": "data-mention" }]
+  }
+}
+```
+
+- **A wait opens** in one of three ways: a successful call of a tool listed in `tools` (the ticket is the first value
+  of the tool's input that is a reference; `when` lists input values the call must carry, `bodyPattern` what the note
+  must contain — without it every note opens a wait, unless it says "sans réponse attendue"); `validation expect …
+  --ticket <reference>`, for a question posted another way; or `node teams-watcher.ts ticket-wait <reference>`.
+  After changing `tools`, run `node teams-watcher.ts install-hook` again (a deployment does it).
+- **`command`** receives the ticket id (group 1 of `ticketPattern`) as its last argument and prints
+  `{ "title": "…", "notes": [{ "id": "…", "at": "2026-01-15T10:30:00+01:00", "from": "Camille Martin", "text": "…",
+  "own": false, "auto": false }] }` — `at` in milliseconds or as an ISO date, `html` instead of `text` if you prefer,
+  `own` for a note written by you or in your name, `auto` for an automatic note that is never an answer. It alone
+  holds the ticket system's address and token. A ticket is read every `everyMinutes` (10 by default, 2 at least).
+- **No automatic reminder**: a reminder on a ticket would be one more note that notifies people. Without an answer you
+  are alerted the next working day; "Remind now" on the page wakes the session, which writes the follow-up note.
 
 ### Commands on events
 
