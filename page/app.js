@@ -2794,8 +2794,27 @@ async function openRunConversation(r) {
   if (!await ask(T('Rouvrir la conversation du run ' + (PHASE_FR[r.phase] || r.phase) + ' de HD-' + r.hd + ' dans un nouvel onglet (claude --resume) ?\n\nPour l’inspecter ou la questionner. Le lanceur ne la reprend pas : ce que tu y fais ne change pas son run.', 'Reopen the conversation of the ' + (PHASE_FR[r.phase] || r.phase) + ' run of HD-' + r.hd + ' in a new tab (claude --resume)?\n\nTo inspect or question it. The launcher does not resume it: what you do there does not change its run.'), T('Rouvrir', 'Reopen'))) return;
   // Le refus reste sous les boutons du run (runRefusal) : la ligne d'état, en haut de page, ne le garde que 5 s.
   let err = null;
-  try { const x = await post('/api/reopen?id=' + r.sessionId); err = x.error || null; say(err ? T('refusé : ', 'refused: ') + err : T('onglet ouvert — la session apparaît dans quelques secondes', 'tab opened — the session appears in a few seconds')); } catch { err = T('échec de la demande', 'request failed'); say(err); }
-  runRefusal = err ? { sid: r.sessionId, text: err, at: Date.now() } : null; renderDetail(true);
+  try { const x = await post('/api/reopen?id=' + r.sessionId); err = x.error || null; say(err ? T('refusé : ', 'refused: ') + err : T('onglet ouvert — la session s’affiche ici dès qu’elle est listée', 'tab opened — the session shows here as soon as it is listed')); } catch { err = T('échec de la demande', 'request failed'); say(err); }
+  runRefusal = err ? { sid: r.sessionId, text: err, at: Date.now() } : null;
+  runOpening = err ? null : { sid: r.sessionId, from: whereNow(), until: Date.now() + 90000 };
+  renderDetail(true);
+}
+// Conversation d'un run rouverte dans un onglet : la session ouverte est un AUTRE élément de la liste que la demande
+// (clé = son identifiant, pas `hd:<n>`). La page l'affiche d'elle-même dès que l'état la liste, au lieu de laisser
+// la chercher par son numéro — sauf si l'on est allé voir ailleurs entre-temps (`from`), ou passé 90 s.
+// runOpenStep est PURE (testée : server/test/run-open-page.test.ts) : 'show', 'wait' ou 'drop'.
+let runOpening = null;   // { sid, from, until }
+const whereNow = () => launchMode ? '🤖' : selected && !mosaicMode && !boardMode ? 'sel:' + selected : null;
+function runOpenStep(w, sessions, where, now) {
+  if (!w) return 'wait';
+  if (!w.from || w.from !== where || now > w.until) return 'drop';
+  return (sessions || []).some(s => !s.headless && s.sessionId === w.sid) ? 'show' : 'wait';
+}
+function followRunOpen() {
+  const w = runOpening, a = runOpenStep(w, data && data.sessions, whereNow(), Date.now());
+  if (a === 'wait') return;
+  runOpening = null;
+  if (a === 'show') select(w.sid, true);
 }
 let runRefusal = null;   // dernier refus de « Reprendre dans un onglet » : { sid, text, at }, affiché une minute dans le détail de ce run
 let versOpen = false;   // détail des versions de production déplié
@@ -6942,6 +6961,21 @@ const ACTION_RUN = {
 };
 // Barre d'actions persistante : posée dans `holder` (hors de l'en-tête reconstruit toutes les 2 s) et refaite SEULEMENT
 // quand la liste change (actions, libellés, principale, grisées) — le survol, l'infobulle et le focus restent.
+// Bandeau du détail sur UNE ligne (zone large) : quand le nom, l'état et les actions n'y tiennent pas, l'état passe sur
+// une deuxième ligne (classe « two » : la mise en page des zones étroites) au lieu d'être rogné sans rien dire — derrière
+// un titre long, le dossier, le modèle et le contexte disparaissaient. Mesuré sur une ligne, à chaque tour.
+// stickTwo est PURE (testée : server/test/run-open-page.test.ts) : une fois sur deux lignes, on y reste tant qu'il ne
+// reste pas 60 px de marge — le verbe et les compteurs de l'état changent de largeur à chaque tour.
+function stickTwo(need, room, was) { return need > room - (was ? 60 : 0); }
+function fitStick() {
+  const st = $('dstick'); if (!st) return;
+  const was = st.classList.contains('two'); st.classList.remove('two');
+  const t = st.querySelector('.dtitle'), s = st.querySelector('.sline'), a = $('dacts');
+  if (NARROW.matches || !t || !s) return;
+  const cs = getComputedStyle(st); if (cs.flexWrap !== 'nowrap') return;   // zone étroite : déjà sur deux lignes
+  const room = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), gap = parseFloat(cs.columnGap) || 0;
+  st.classList.toggle('two', stickTwo(t.scrollWidth + s.scrollWidth + (a ? a.offsetWidth : 0) + 2 * gap, room, was));
+}
 function actionBar(holder, it, list) {
   if (!holder) return;
   const narrow = NARROW.matches;
@@ -7628,10 +7662,10 @@ function renderDetail(force) {
   ctxSync();
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
-    actionBar($('dacts'), it, actionsFor(it, actionCtx(it)));
+    actionBar($('dacts'), it, actionsFor(it, actionCtx(it))); fitStick();
     return renderPromptsOnly(it);
   }
-  actionBar($('dacts'), it, actionsFor({ ...it, resumeCmd: resumeCmd(it) }, actionCtx(it)));
+  actionBar($('dacts'), it, actionsFor({ ...it, resumeCmd: resumeCmd(it) }, actionCtx(it))); fitStick();
   if (it.kind === 'peer') {
     const b = el('div', 'banner', T('Session du poste « ' + it.machine + ' » : d’ici tu la lis et tu lui réponds. Afficher son onglet, la fermer, la relancer ou joindre un fichier se fait sur ', 'Session on machine "' + it.machine + '": from here you read it and reply to it. Showing its tab, closing it, restarting it or attaching a file is done on '));
     const u = peerPage(data.server && data.server.relay && data.server.relay.url, it);
@@ -8806,7 +8840,7 @@ async function tick() {
   try {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
-    followClose();
+    followClose(); followRunOpen();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu

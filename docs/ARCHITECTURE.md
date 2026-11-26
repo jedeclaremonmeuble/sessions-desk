@@ -480,7 +480,14 @@ who has the ball and what to do (`guideOf`, pure: the words for the view's `todo
 knows — cards, a subject taken over in a session), and the delivery band. The body, rebuilt only when the run shown
 changes, follows: the orders (the one the request waits for stands out), the **timeline**, the request itself
 (`fillRequest`), what was developed, then the run shown — its cost, its banner, "Resume in a tab", its files and its
-conversation.
+conversation. "Resume in a tab" opens a session that is another item of the list than the request (its key is the
+session id, not `hd:<n>`): the page shows it by itself once the state lists it (`runOpenStep`, pure), unless the user
+went elsewhere meanwhile or 90 s passed.
+
+The sticky header of a session's detail (`#dstick`) holds the name, the state line (state, folder, model, context) and
+the actions on one line when the area is wide. When they do not fit — a long title — `fitStick` moves the state line
+to a second line (class `two`, the layout of narrower areas) instead of letting it be clipped; `stickTwo` (pure) decides,
+with some slack so that the line does not flip at each tick.
 
 **An answered card no run followed.** The stage alone would keep saying "your turn — decide what comes next" after
 the user has decided on a card. `decisionTodo` (pure) reads the latest answered card and what followed it

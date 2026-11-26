@@ -201,6 +201,9 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
 #dstick .dtitle { flex:0 1 auto; min-width:0; margin:0; font-size:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #dstick .sline { flex:0 3 auto; min-width:0; overflow:hidden; display:flex; align-items:center; gap:6px; white-space:nowrap; }
 @container (max-width: 1200px) { #dstick { flex-wrap:wrap; } #dstick #dacts { order:1; } #dstick .sline { order:2; flex:1 1 100%; } }
+/* Zone large où tout ne tient pas sur une ligne (titre long) : même mise en page, posée par la page (fitStick). Le nom
+   part d'une largeur nulle et prend la place libre : les actions restent sur sa ligne. */
+#dstick.two { flex-wrap:wrap; } #dstick.two .dtitle { flex:1 1 0; } #dstick.two #dacts { order:1; } #dstick.two .sline { order:2; flex:1 1 100%; }
 .hcwd { flex:0 0 auto; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
 .dtitle { font-size:20px; font-weight:600; margin:0 0 4px; overflow-wrap:anywhere; }
 .chip { display:inline-flex; align-items:center; gap:6px; color:var(--c); font-weight:600; }
