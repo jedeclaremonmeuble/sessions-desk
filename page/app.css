@@ -182,7 +182,7 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
 .ampop { position:absolute; right:0; top:calc(100% + 4px); z-index:30; display:flex; flex-direction:column; gap:2px; min-width:220px; padding:4px;
   background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); }
 .ampop[hidden] { display:none; } .ampop button { text-align:left; border-color:transparent; background:none; white-space:nowrap; }
-.ampop button:hover:not(:disabled) { background:var(--line); }
+.ampop button:hover:not(:disabled) { background:var(--line); } .ampop button.primary { color:var(--ink); font-weight:600; }   /* action principale rangée dans le menu (écran étroit) */
 /* En-tête condensé : tags, PR et « détails » sur une ligne ; chemin, pid, identifiant, version et dernier commit
    repliés tant que « détails » n'est pas ouvert (cc.headmore). */
 #head .hrow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin-top:4px; } #head .hrow .dtags { margin-top:0; }
@@ -578,6 +578,12 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
      (trois au plus). Session bloquée sur un dialogue : rien à y taper, la zone laisse la place au dialogue. */
   #compose textarea.parea { flex:1 1 calc(100% - 60px); min-width:0; } #compose .attach .bl { display:none; } #compose .attach:has(.achip) { flex-basis:100%; }
   #compose.dlgwait { display:none; }
+  /* Une seule ligne : trombone, saisie, Envoyer, « ⋯ ». Les réponses toutes faites (go, oui, non, continue) se
+     déplient avec « ⋯ », comme les raccourcis et le modèle — sauf s'il n'y a pas de « ⋯ » (session d'un autre poste). */
+  #compose textarea.parea { flex:1 1 60px; } #compose .sendbox > button.primary { flex:none; }
+  #compose:not(.more) .sendbox:has(> .moretg:not([hidden])) > .quick:not(.moretg) { display:none; }
+  #compose.more .sendbox::before { content:''; order:2; flex-basis:100%; }   /* dépliées : sur leur propre ligne */
+  #compose .sendbox > .quick:not(.moretg) { order:3; } #compose .cextra { order:4; }
   #compose .suggest { padding:6px 10px; } #compose .suggest .stext { flex:1 1 0; min-width:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; } #compose .suggest button { flex:none; }
   /* Fiche de la session (indicateurs, MCP, « pourquoi ce statut », git, environnements, résumé, fichiers) : repliée
      avec « détails », pour que la réponse de la session soit à l'écran dès l'ouverture. Ce qui est attendu (messages
@@ -614,8 +620,10 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   .dtitle { font-size:18px; }
   /* Téléphone : le nom est déjà dans la barre du haut, le bandeau collant ne garde que l'état. */
   #dstick .dtitle { display:none; } #dstick { padding-bottom:4px; } #dstick .sline { flex-wrap:wrap; white-space:normal; }
-  #dstick { flex-wrap:wrap; } #dstick #dacts { order:0; margin-left:0; flex:1 1 100%; } #dstick .sline { order:0; } #dstick #dacts .actions { flex-wrap:wrap; }
-  .actions button { flex:1 1 auto; }
+  /* L'état à gauche, les actions à droite sur la même ligne : il n'en reste qu'une ou deux en vue (actionBar), à
+     leur taille, le reste est dans « ⋯ ». */
+  #dstick { flex-wrap:nowrap; align-items:flex-start; } #dstick .sline { order:0; flex:1 1 0; } #dstick #dacts { order:1; margin-left:auto; flex:0 0 auto; }
+  .actions button { flex:1 1 auto; } #dstick #dacts .actions button { flex:none; }
   .sendbox input, .sendbox textarea { min-width:0; flex-basis:100%; } .sendbox > button.primary { flex:1; }
   .suggest .stext, .dlg .row input, .dlg .row textarea { min-width:0; flex-basis:100%; }
   .reply { max-height:50vh; }
