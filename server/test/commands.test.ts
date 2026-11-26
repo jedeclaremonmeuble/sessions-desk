@@ -98,6 +98,22 @@ describe('liste d\'une session', () => {
     expect(by('/clear')).toMatchObject({ risky: true, dialog: '' });
     expect(by('/permissions').dialog).toBe('always');
   });
+  test('intégrées : celles de la documentation de Claude Code, chaque nom une seule fois', () => {
+    const list = new Commands(claude, root).list(cwd), n = list.map((c) => c.name);
+    expect(n).toEqual(expect.arrayContaining(['/reload-plugins', '/reload-skills', '/plan', '/diff', '/goal', '/theme', '/release-notes', '/verify']));
+    expect(new Set(n).size).toBe(n.length);
+    for (const c of list) expect(c.name).toMatch(/^\/[a-z][a-z0-9:-]*$/);
+    expect(list.filter((c) => !c.desc)).toEqual([]);
+  });
+  test('autre nom d’une intégrée : mêmes avertissements, renvoi au nom principal, après les noms principaux', () => {
+    const list = new Commands(claude, root).list(cwd), by = (n: string) => list.find((c) => c.name === n)!;
+    expect(by('/quit')).toMatchObject({ desc: 'Comme /exit', risky: true, source: 'builtin' });
+    expect(by('/reset')).toMatchObject({ desc: 'Comme /clear', risky: true, args: '[nom]' });
+    expect(by('/settings')).toMatchObject({ dialog: 'bare', persist: true });
+    expect(by('/cost')).toMatchObject({ desc: 'Comme /usage', dialog: 'always', immediate: true });
+    expect(list.indexOf(by('/quit'))).toBeGreaterThan(list.indexOf(by('/workflows')));
+    expect(new Commands(claude, root).check('/undo', cwd, false, true)?.error).toMatch(/refusée en message groupé/);
+  });
 });
 
 describe('garde d\'un envoi', () => {
