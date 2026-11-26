@@ -5,7 +5,10 @@
 // Une session « ✓ peut se fermer » (Actions.closable : au repos, rien à commiter ni à pousser, PR mergée ou branche
 // intégrée, aucune tâche programmée) garde son process, et sa mémoire, tant que personne ne la ferme. Avec ce réglage
 // le serveur principal la ferme seul, comme le bouton de la page (/exit ; la conversation reste reprenable depuis
-// « Fermées »), une fois au repos depuis `afterMinutes`. Il la laisse ouverte, et la page dit pourquoi, quand :
+// « Fermées »), une fois au repos depuis `afterMinutes`. Le délai repart de la dernière LECTURE (marque « vu » : clic
+// sur la session ou sa tuile, « Vu », son onglet au premier plan) : sans cela, ouvrir une question restée non lue plus
+// longtemps que le délai la fermait dans les deux secondes, sous les yeux de qui venait la lire.
+// Il la laisse ouverte, et la page dit pourquoi, quand :
 //   - son dernier message n'a pas été lu et pose une question (ou le juge n'a pas encore rendu son verdict) ;
 //   - elle attend une réponse Teams ;
 //   - une fermeture a déjà été refusée à ce tour (invite non vide…) : jamais retentée avant le tour suivant.
@@ -46,9 +49,10 @@ export function teamsHolding(summary: unknown): Set<string> {
 export interface ClosePlan { session: Session; at: number | null; why: string | null; due: boolean }
 
 /** Le sort de chaque session qui peut se fermer (`closable` : la règle de la page, Actions.closable), dans l'ordre des
- *  sessions. `held` : celles qui attendent une réponse Teams ; `failed` : refus de fermeture par autoCloseKey. Pure. */
+ *  sessions. `held` : celles qui attendent une réponse Teams ; `failed` : refus de fermeture par autoCloseKey ;
+ *  `seen` : dernière lecture de chaque session (marque « vu »), d'où le délai repart. Pure. */
 export function autoClosePlan(sessions: readonly Session[], rule: AutoClose, closable: (s: Session) => boolean,
-    held: ReadonlySet<string>, failed: ReadonlyMap<string, string>, now: number): ClosePlan[] {
+    held: ReadonlySet<string>, failed: ReadonlyMap<string, string>, seen: ReadonlyMap<string, number>, now: number): ClosePlan[] {
   if (!rule.enabled) return [];
   const out: ClosePlan[] = [];
   for (const s of sessions) {
@@ -58,7 +62,7 @@ export function autoClosePlan(sessions: readonly Session[], rule: AutoClose, clo
     if (refused !== undefined) { stay(refused); continue; }
     if (held.has(s.sessionId)) { stay(T('attend une réponse Teams', 'awaits a Teams reply')); continue; }
     if (s.done && 'askVerdict' in s && (!s.askVerdict || (s.askVerdict as { v?: boolean }).v)) { stay(T('question non lue', 'unread question')); continue; }
-    const since = Number(s.statusSince || 0), at = since + rule.afterMinutes * 60_000;
+    const since = Number(s.statusSince || 0), at = Math.max(since, Number(seen.get(s.sessionId) || 0)) + rule.afterMinutes * 60_000;
     out.push({ session: s, at, why: null, due: now >= at && Number(s.git?.at || 0) > since });
   }
   return out;
