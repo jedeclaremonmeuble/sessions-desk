@@ -814,6 +814,16 @@ export class Dashboard {
     files.sort((a, b) => b.mtime - a.mtime);
     this.closedScan.files = files.slice(0, 600);
   }
+  /** La session fermée la plus récente qui porte cette PR, parmi celles de « Fermées » (liste tenue par `closed`,
+   *  que la boucle d'état relit toutes les 15 s) ; `open` : les sessions ouvertes, à sauter. null : aucune. */
+  closedWithPr(prUrl: string, open: ReadonlySet<string>): { sessionId: string; title: string } | null {
+    for (const f of this.closedScan.files) {
+      if (open.has(f.id)) continue;
+      const m = this.meta(f.id, f.path);
+      if (m.title && m.prUrl === prUrl) return { sessionId: f.id, title: m.title };
+    }
+    return null;
+  }
   async closed(): Promise<Record<string, unknown>> {
     this.updatePrompts();
     this.rescanClosed();

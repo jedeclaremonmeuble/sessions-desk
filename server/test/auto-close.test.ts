@@ -19,7 +19,7 @@ const sess = (o: Partial<Session> & Record<string, unknown> = {}): Session => ({
   statusSince: NOW - 40 * MIN, reply: null, name: null, cwd: null, ...o,
 }) as Session;
 const rule = parseAutoClose({ autoClose: { afterMinutes: 30 } });
-const plan = (list: Session[], held = new Set<string>(), failed = new Map<string, string>(), r = rule, seen = new Map<string, number>()) =>
+const plan = (list: Session[], held = new Map<string, 'open' | 'replied'>(), failed = new Map<string, string>(), r = rule, seen = new Map<string, number>()) =>
   autoClosePlan(list, r, Actions.closable, held, failed, seen, NOW).map((p) => ({ id: p.session.sessionId, at: p.at, why: p.why, due: p.due }));
 
 describe('parseAutoClose', () => {
@@ -39,8 +39,12 @@ describe('parseAutoClose', () => {
 describe('teamsHolding', () => {
   test('seules les sessions avec une attente ouverte', () => {
     const sum = { sessions: { [SID]: [{ status: 'answered' }, { status: 'open' }], [SID2]: [{ status: 'answered' }], x: 3 } };
-    expect([...teamsHolding(sum)]).toEqual([SID]);
+    expect([...teamsHolding(sum)]).toEqual([[SID, 'open']]);
     expect(teamsHolding(null).size).toBe(0);
+  });
+  test('réponse arrivée, pas encore remise à la session : retenue aussi, et dite avant l’attente ouverte', () => {
+    const sum = { sessions: { [SID]: [{ status: 'replied' }], [SID2]: [{ status: 'open' }, { status: 'replied' }] } };
+    expect([...teamsHolding(sum)]).toEqual([[SID, 'replied'], [SID2, 'replied']]);
   });
 });
 
@@ -83,7 +87,8 @@ describe('autoClosePlan', () => {
     expect(read(NOW - 50 * MIN)).toEqual({ id: SID, at: NOW - 10 * MIN, why: null, due: true });
   });
   test('attente Teams : laissée ouverte', () => {
-    expect(plan([sess()], new Set([SID]))).toEqual([{ id: SID, at: null, why: 'attend une réponse Teams', due: false }]);
+    expect(plan([sess()], new Map([[SID, 'open']]))).toEqual([{ id: SID, at: null, why: 'attend une réponse Teams', due: false }]);
+    expect(plan([sess()], new Map([[SID, 'replied']]))).toEqual([{ id: SID, at: null, why: 'réponse Teams à lui remettre', due: false }]);
   });
   test('fermeture refusée à ce tour : laissée ouverte avec la raison ; tour suivant : de nouveau', () => {
     const failed = new Map([[autoCloseKey(sess()), 'invite non vide']]);

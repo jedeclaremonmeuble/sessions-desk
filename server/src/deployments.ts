@@ -164,17 +164,22 @@ export class Deployments {
   }
 
   /** Commits arrivés en production depuis le dernier appel dont la PR est celle d'une session ouverte : une
-   *  notification chacun, une seule fois (boucle de surveillance du serveur principal). */
-  alerts(sessions: { sessionId: string; pid: unknown; prUrl?: unknown; title?: unknown; name?: unknown }[], now = nowMs()): { session: { sessionId: string; pid: number }; title: string; text: string }[] {
+   *  notification chacun, une seule fois (boucle de surveillance du serveur principal). Aucune session ouverte sur
+   *  la PR : `closed` donne la dernière session FERMÉE qui la portait (pid 0 : le clic ouvre la page sur elle) — une
+   *  session dont la PR est mergée est justement celle qui se ferme avant la mise en production. */
+  alerts(sessions: { sessionId: string; pid: unknown; prUrl?: unknown; title?: unknown; name?: unknown }[], now = nowMs(),
+      closed?: (prUrl: string, open: ReadonlySet<string>) => { sessionId: string; title: string } | null): { session: { sessionId: string; pid: number }; title: string; text: string }[] {
     const r = this.refresh(now); const arrived = this.#arrived; this.#arrived = [];
     if (!r || !arrived.length) return [];
     const out: { session: { sessionId: string; pid: number }; title: string; text: string }[] = [];
     for (const c of arrived) {
       const url = prUrlOf(r.repo, this.d.cfg.ui.prUrl, c.pr); if (!url) continue;
-      for (const s of sessions) {
-        if (s.prUrl !== url) continue;
-        out.push({ session: { sessionId: s.sessionId, pid: Number(s.pid) }, title: `🚀 PR #${c.pr} ${T('en production', 'in production')}${r.label ? ` (${r.label})` : ''}`, text: `${psString(s.title ?? s.name)} — ${c.title || c.sha}` });
-      }
+      const title = `🚀 PR #${c.pr} ${T('en production', 'in production')}${r.label ? ` (${r.label})` : ''}`;
+      const mine = sessions.filter((s) => s.prUrl === url);
+      for (const s of mine) out.push({ session: { sessionId: s.sessionId, pid: Number(s.pid) }, title, text: `${psString(s.title ?? s.name)} — ${c.title || c.sha}` });
+      if (mine.length || !closed) continue;
+      const was = closed(url, new Set(sessions.map((s) => s.sessionId)));
+      if (was) out.push({ session: { sessionId: was.sessionId, pid: 0 }, title, text: `${was.title} ${T('(session fermée)', '(closed session)')} — ${c.title || c.sha}` });
     }
     return out;
   }
