@@ -7,11 +7,18 @@
 // dossier de configuration quand CLAUDE_CONFIG_DIR le déplace, sinon celui du dossier personnel — comme usage.ts).
 // Les clés s'y trouvent sous les deux formes `C:\a\b` et `C:/a/b`, casse sans importance.
 //
-// ⚠ Pas d'héritage : l'approbation se lit sur le dossier EXACT où `claude` démarre. Observé : un dossier parent
-// approuvé n'évite pas la question dans un sous-dossier qui est lui-même un dépôt git. Faute de règle documentée, on
-// ne déduit rien d'un parent — un worktree neuf n'est donc jamais approuvé d'avance (actions.ts : avertir, pas refuser).
+// ⚠ Héritage : la règle est celle de Claude Code (lue dans la 2.1.332, fonction de décision de la question), pas
+// « le dossier exact ». Un dossier est approuvé quand l'un de ceux-ci porte l'approbation :
+//   1. le dossier lui-même ou l'un de ses parents, en remontant JUSQU'À la racine git du dossier, pas au-delà (sans
+//      dépôt git : jusqu'à la racine du disque). Un sous-dossier qui est lui-même un dépôt git n'hérite donc pas d'un
+//      parent approuvé — c'est le cas où la question se pose malgré le parent ;
+//   2. le dépôt PRINCIPAL quand la racine git est un worktree lié : un worktree d'un dépôt approuvé ne pose pas la
+//      question, ni ses sous-dossiers.
+// Dans le doute (worktree dont les renvois ne se recoupent pas, fichier illisible), on ne déduit rien : non approuvé,
+// donc on prévient au lieu de lancer dans le vide.
 
-import { dirname, join } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileStamp, readJson } from './util.ts';
 
 /** Forme de comparaison : barres obliques, sans barre finale, en minuscules (`C:\A\` → `c:/a`, `C:\` → `c:`). */
@@ -31,10 +38,60 @@ export function trustedRoots(raw: unknown): string[] {
   return [...out];
 }
 
-/** Le dossier EXACT est-il approuvé ? Un parent approuvé ne compte pas (voir en tête). */
-export function isTrusted(path: string, roots: readonly string[]): boolean {
+/** Où un dossier se trouve pour git : sa racine (le premier parent qui porte `.git`), et le dépôt principal quand
+ *  cette racine est un worktree lié. `null` : pas de dépôt, ou pas un worktree lié reconnu. */
+export interface GitPlace { root: string | null; main: string | null }
+
+/** Ce que la recherche lit du disque (remplacé dans les tests). */
+export interface TrustFs { kind: (p: string) => 'dir' | 'file' | null; read: (p: string) => string | null }
+const diskFs: TrustFs = {
+  kind: (p) => { try { const s = statSync(p, { throwIfNoEntry: false }); return s ? (s.isDirectory() ? 'dir' : s.isFile() ? 'file' : null) : null; } catch { return null; } },
+  read: (p) => { try { return readFileSync(p, 'utf8'); } catch { return null; } },
+};
+
+/** Dépôt principal d'un worktree lié (`.git` est un fichier « gitdir: … ») : le dossier d'administration doit renvoyer
+ *  à ce worktree (`gitdir`) et nommer le `.git` commun (`commondir`). Un renvoi qui ne se recoupe pas (sous-module,
+ *  fichier forgé) ne désigne aucun dépôt principal. */
+function mainOfWorktree(root: string, fs: TrustFs): string | null {
+  const m = /^gitdir:\s*(.+)$/m.exec(fs.read(join(root, '.git')) ?? '');
+  if (!m) return null;
+  const admin = resolve(root, m[1]!.trim());
+  const back = fs.read(join(admin, 'gitdir')), common = fs.read(join(admin, 'commondir'));
+  if (back === null || common === null || !back.trim() || !common.trim()) return null;
+  if (trustKey(resolve(admin, back.trim())) !== trustKey(join(root, '.git'))) return null;
+  const commonDir = resolve(admin, common.trim());
+  if (basename(commonDir).toLowerCase() !== '.git' || fs.kind(commonDir) !== 'dir') return null;
+  const main = dirname(commonDir);
+  return trustKey(main) === trustKey(root) ? null : main;
+}
+
+/** Racine git et dépôt principal d'un dossier, lus du disque (quelques `stat`, aucun processus). */
+export function gitPlace(path: string, fs: TrustFs = diskFs): GitPlace {
+  let d = resolve(path);
+  for (;;) {
+    const k = fs.kind(join(d, '.git'));
+    if (k) return { root: d, main: k === 'file' ? mainOfWorktree(d, fs) : null };
+    const up = dirname(d);
+    if (up === d) return { root: null, main: null };
+    d = up;
+  }
+}
+
+/** Le dossier est-il approuvé, selon la règle de Claude Code (en tête) ? Pure : `place` vient de `gitPlace`. */
+export function isTrusted(path: string, roots: readonly string[], place: GitPlace = { root: null, main: null }): boolean {
   const p = trustKey(path);
-  return p !== '' && roots.includes(p);
+  if (p === '') return false;
+  if (place.main !== null && roots.includes(trustKey(place.main))) return true;
+  const stop = place.root === null ? null : trustKey(place.root);
+  // Racine git qui ne contient pas le dossier (chemin d'un autre système, lecture incohérente) : le dossier exact seul.
+  if (stop !== null && p !== stop && !p.startsWith(stop + '/')) return roots.includes(p);
+  for (let g = p; ;) {
+    if (roots.includes(g)) return true;
+    if (g === stop) return false;
+    const i = g.lastIndexOf('/');
+    if (i < 0) return false;
+    g = g.slice(0, i);
+  }
 }
 
 /** Emplacement de `.claude.json` pour un dossier de configuration `claudeDir` (~/.claude) : dedans s'il y est, sinon à
@@ -73,23 +130,44 @@ export class ClaudeJson {
   }
 }
 
+/** Durée de vie d'un emplacement git lu : un worktree créé ou retiré se voit au plus tard après ce délai. */
+const PLACE_TTL_MS = 30_000;
+
 /** Lecture tenue à jour (chemin + date + taille du fichier). Claude Code réécrit souvent ce fichier : une lecture qui
  *  tombe pendant l'écriture (JSON incomplet) garde le dernier état lu. `null` : jamais lu — statut INCONNU, que
  *  l'appelant ne doit pas traiter comme « non approuvé » (on ne bloque pas un lancement sur notre propre incapacité à
  *  lire). */
 export class TrustReader {
   #raw: unknown = undefined; #roots: string[] | null = null;
+  /** Emplacements git déjà lus : la vue des worktrees interroge des centaines de dossiers à chaque requête. */
+  #places = new Map<string, { at: number; place: GitPlace }>();
   readonly src: ClaudeJson;
-  /** `src` : le contenu de `.claude.json` tenu à jour (partagé avec mcp.ts), ou le chemin du fichier. */
-  constructor(src: ClaudeJson | (() => string)) { this.src = typeof src === 'function' ? new ClaudeJson(src) : src; }
+  readonly place: (path: string) => GitPlace;
+  /** `src` : le contenu de `.claude.json` tenu à jour (partagé avec mcp.ts), ou le chemin du fichier. `place` : la
+   *  lecture de l'emplacement git (le disque, sauf dans les tests). */
+  constructor(src: ClaudeJson | (() => string), place: (path: string) => GitPlace = gitPlace) {
+    this.src = typeof src === 'function' ? new ClaudeJson(src) : src; this.place = place;
+  }
   roots(): string[] | null {
     const raw = this.src.read();
     if (raw !== this.#raw) { this.#raw = raw; this.#roots = raw === undefined ? null : trustedRoots(raw); }
     return this.#roots;
   }
+  #placeOf(path: string): GitPlace {
+    const k = trustKey(path), now = Date.now(), hit = this.#places.get(k);
+    if (hit && now - hit.at < PLACE_TTL_MS) return hit.place;
+    if (this.#places.size > 4000) this.#places.clear();
+    let place: GitPlace;
+    // Lecture en échec : on s'arrête au dossier lui-même (aucun héritage), au lieu de remonter sans borne.
+    try { place = this.place(path); } catch { place = { root: path, main: null }; }
+    this.#places.set(k, { at: now, place });
+    return place;
+  }
   /** true / false ; null si le fichier n'a jamais pu être lu. */
   trusted(path: string): boolean | null {
     const r = this.roots();
-    return r === null ? null : isTrusted(path, r);
+    if (r === null) return null;
+    if (r.includes(trustKey(path))) return true;
+    return isTrusted(path, r, this.#placeOf(path));
   }
 }

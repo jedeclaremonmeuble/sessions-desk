@@ -1,5 +1,6 @@
-// Approbation des dossiers par Claude Code (trust.ts) : lue dans `.claude.json`, sur le dossier EXACT, et le lancement
-// d'une nouvelle session refusé dans un dossier non approuvé — sauf branche neuve (worktree jamais approuvé d'avance).
+// Approbation des dossiers par Claude Code (trust.ts) : lue dans `.claude.json` avec la règle de Claude Code (le dossier
+// ou un parent jusqu'à sa racine git, ou le dépôt principal d'un worktree lié), et le lancement d'une nouvelle session
+// refusé dans un dossier non approuvé — sauf branche neuve.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
 import { withDeclaredFolders } from '../src/state.ts';
-import { claudeJsonPath, isTrusted, TrustReader, trustedRoots, trustKey } from '../src/trust.ts';
+import { claudeJsonPath, gitPlace, isTrusted, TrustReader, trustedRoots, trustKey } from '../src/trust.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-trust-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -34,31 +35,102 @@ describe('lecture de .claude.json', () => {
   });
 });
 
-describe('dossier approuvé : chemin EXACT, sans héritage', () => {
+describe('dossier approuvé : la règle de Claude Code', () => {
   const roots = trustedRoots({ projects: {
     'C:\\code': { hasTrustDialogAccepted: true },
     'C:/code/depot/backend': { hasTrustDialogAccepted: true },
     'C:\\code\\.claude\\worktrees\\essai': { hasTrustDialogAccepted: true },
   } });
+  const repo = (root: string, main: string | null = null): { root: string; main: string | null } => ({ root, main });
   test('le dossier lui-même, quelle que soit la forme ou la casse', () => {
-    expect(isTrusted('C:\\code', roots)).toBe(true);
-    expect(isTrusted('c:/CODE/', roots)).toBe(true);
-    expect(isTrusted('C:\\Code\\Depot\\Backend', roots)).toBe(true);
+    expect(isTrusted('C:\\code', roots, repo('C:\\code'))).toBe(true);
+    expect(isTrusted('c:/CODE/', roots, repo('C:\\code'))).toBe(true);
+    expect(isTrusted('C:\\Code\\Depot\\Backend', roots, repo('C:\\code\\depot'))).toBe(true);
   });
-  test('un parent approuvé ne couvre pas un sous-dossier (Claude Code pose la question)', () => {
-    expect(isTrusted('C:\\code\\outil', roots)).toBe(false);
-    expect(isTrusted('C:\\code\\depot', roots)).toBe(false);
-    expect(isTrusted('C:\\code\\depot\\backend\\Api', roots)).toBe(false);
+  test('un parent approuvé couvre ses sous-dossiers jusqu’à la racine git', () => {
+    expect(isTrusted('C:\\code\\outil\\src', roots, repo('C:\\code'))).toBe(true);
+    expect(isTrusted('C:\\code\\depot\\backend\\Api', roots, repo('C:\\code\\depot'))).toBe(true);
   });
-  test('worktree : chacun s’approuve pour lui-même — un worktree neuf ne l’est jamais d’avance', () => {
-    expect(isTrusted('C:\\code\\.claude\\worktrees\\essai', roots)).toBe(true);
-    expect(isTrusted('C:\\code\\.claude\\worktrees\\neuf', roots)).toBe(false);
-    expect(isTrusted('C:\\code\\.claude\\worktrees\\essai\\depot\\backend', roots)).toBe(false);
+  test('un sous-dossier qui est lui-même un dépôt git n’hérite pas d’un parent (Claude Code pose la question)', () => {
+    expect(isTrusted('C:\\code\\outil', roots, repo('C:\\code\\outil'))).toBe(false);
+    expect(isTrusted('C:\\code\\outil\\src', roots, repo('C:\\code\\outil'))).toBe(false);
+    expect(isTrusted('C:\\code\\depot', roots, repo('C:\\code\\depot'))).toBe(false);
+  });
+  test('worktree lié : approuvé par son dépôt principal, sous-dossiers compris', () => {
+    expect(isTrusted('C:\\code\\.claude\\worktrees\\neuf', roots, repo('C:\\code\\.claude\\worktrees\\neuf', 'C:\\code'))).toBe(true);
+    expect(isTrusted('C:\\code\\.claude\\worktrees\\neuf\\depot\\backend', roots, repo('C:\\code\\.claude\\worktrees\\neuf', 'C:\\code'))).toBe(true);
+    expect(isTrusted('D:\\wt\\neuf\\src', roots, repo('D:\\wt\\neuf', 'C:\\Code\\'))).toBe(true);
+  });
+  test('worktree lié d’un dépôt non approuvé : seule sa propre approbation compte', () => {
+    expect(isTrusted('D:\\wt\\autre', roots, repo('D:\\wt\\autre', 'D:\\depot'))).toBe(false);
+    expect(isTrusted('C:\\code\\.claude\\worktrees\\essai\\src', roots, repo('C:\\code\\.claude\\worktrees\\essai', 'D:\\depot'))).toBe(true);
+  });
+  test('worktree non reconnu (pas de dépôt principal) : pas d’héritage au-delà de sa racine', () => {
+    expect(isTrusted('C:\\code\\.claude\\worktrees\\neuf', roots, repo('C:\\code\\.claude\\worktrees\\neuf'))).toBe(false);
+  });
+  test('hors dépôt git : un parent approuvé suffit, jusqu’à la racine du disque', () => {
+    expect(isTrusted('C:\\code\\notes\\2026', roots)).toBe(true);
+    expect(isTrusted('C:\\ailleurs\\notes', roots)).toBe(false);
+    expect(isTrusted('/home/moi/notes', trustedRoots({ projects: { '/home/moi': { hasTrustDialogAccepted: true } } }))).toBe(true);
+  });
+  test('racine git qui ne contient pas le dossier : le dossier exact seul', () => {
+    expect(isTrusted('C:\\code\\outil', roots, repo('D:\\autre'))).toBe(false);
+    expect(isTrusted('C:\\code', roots, repo('D:\\autre'))).toBe(true);
   });
   test('préfixe de nom sans séparateur : jamais confondu', () => {
     expect(isTrusted('C:\\codex', roots)).toBe(false);
+    expect(isTrusted('C:\\code\\depot\\backend2', roots, repo('C:\\code\\depot'))).toBe(false);
   });
   test('chemin vide : non approuvé', () => { expect(isTrusted('', roots)).toBe(false); });
+});
+
+describe('emplacement git lu du disque', () => {
+  const base = join(dir, 'git'); mkdirSync(base);
+  const main = join(base, 'principal'); mkdirSync(join(main, 'app', 'src'), { recursive: true });
+  const git = (cwd: string, ...args: string[]): void => { execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { stdio: 'ignore' }); };
+  execFileSync('git', ['init', '-q', main]);
+  writeFileSync(join(main, 'app', 'src', 'a.txt'), 'a');
+  git(main, 'add', '-A'); git(main, 'commit', '-q', '-m', 'init');
+  const wt = join(main, '.claude', 'worktrees', 'essai');
+  git(main, 'worktree', 'add', '-q', '-b', 'essai', wt);
+  const nested = join(main, 'outil'); mkdirSync(nested); execFileSync('git', ['init', '-q', nested]);
+  const hors = join(base, 'hors-depot', 'notes'); mkdirSync(hors, { recursive: true });
+  const same = (a: string | null, b: string): void => { expect(a === null ? null : trustKey(a)).toBe(trustKey(b)); };
+
+  test('dépôt ordinaire : sa racine, pas de dépôt principal', () => {
+    const p = gitPlace(join(main, 'app', 'src')); same(p.root, main); expect(p.main).toBeNull();
+  });
+  test('worktree lié : sa racine et le dépôt principal, depuis un sous-dossier aussi', () => {
+    for (const d of [wt, join(wt, 'app', 'src')]) { const p = gitPlace(d); same(p.root, wt); same(p.main, main); }
+  });
+  test('dépôt imbriqué : sa propre racine', () => {
+    const p = gitPlace(nested); same(p.root, nested); expect(p.main).toBeNull();
+  });
+  test('fichier .git qui ne renvoie pas à un worktree (renvoi forgé, contenu quelconque) : aucun dépôt principal', () => {
+    const faux = join(base, 'faux'); mkdirSync(faux);
+    writeFileSync(join(faux, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'essai')}\n`);
+    const p = gitPlace(faux); same(p.root, faux); expect(p.main).toBeNull();
+    const vide = join(base, 'vide'); mkdirSync(vide); writeFileSync(join(vide, '.git'), 'autre chose');
+    expect(gitPlace(vide).main).toBeNull();
+  });
+  test('de bout en bout : le dépôt principal approuvé couvre son worktree, pas le dépôt imbriqué', () => {
+    const f = join(base, 'claude.json');
+    writeFileSync(f, JSON.stringify({ projects: { [main.replace(/\\/g, '/')]: { hasTrustDialogAccepted: true } } }));
+    const r = new TrustReader(() => f);
+    expect(r.trusted(main)).toBe(true);
+    expect(r.trusted(join(main, 'app', 'src'))).toBe(true);
+    expect(r.trusted(wt)).toBe(true);
+    expect(r.trusted(join(wt, 'app', 'src'))).toBe(true);
+    expect(r.trusted(nested)).toBe(false);
+    expect(r.trusted(hors)).toBe(false);
+  });
+  test('l’emplacement git est lu une fois par dossier, pas à chaque question', () => {
+    const f = join(base, 'claude2.json'); writeFileSync(f, JSON.stringify({ projects: { 'C:\\x': { hasTrustDialogAccepted: true } } }));
+    let n = 0; const r = new TrustReader(() => f, () => { n++; return { root: null, main: null }; });
+    r.trusted('C:\\y'); r.trusted('C:\\y'); r.trusted('c:/y/');
+    expect(n).toBe(1);
+    r.trusted('C:\\x'); expect(n).toBe(1);
+  });
 });
 
 describe('emplacement et relecture du fichier', () => {
