@@ -479,7 +479,7 @@ describe('diffHeadline', () => {
 });
 
 // ───── Markdown des messages de Claude ─────
-const md = load(grab('mdBoldEnd') + grab('mdInline') + grab('mdBlocks'), ['mdInline', 'mdBlocks']);
+const md = load(grab('hostAt') + grab('mdBoldEnd') + grab('mdInline') + grab('mdBlocks'), ['mdInline', 'mdBlocks', 'hostAt']);
 const mdInline = md.mdInline!, mdBlocks = md.mdBlocks!;
 const t = (s: string) => ({ k: 't', t: s });
 
@@ -536,17 +536,47 @@ describe('mdInline', () => {
     expect(mdInline('xhttps://example.com')).toEqual([t('xhttps://example.com')]);
   });
 
+  test('nom d’hôte sans « https:// » : extension connue, ou localhost et adresse IP avec leur port', () => {
+    const hostAt = md.hostAt!;
+    expect(hostAt('portal-br7.example.com dans Chrome')).toEqual({ len: 22, href: 'https://portal-br7.example.com' });
+    expect(hostAt('example.com.')).toEqual({ len: 11, href: 'https://example.com' });
+    expect(hostAt('example.fr:8443/a/b).')).toEqual({ len: 19, href: 'https://example.fr:8443/a/b' });
+    expect(hostAt('example.org/wiki/A_(b), puis')).toEqual({ len: 22, href: 'https://example.org/wiki/A_(b)' });
+    expect(hostAt('localhost:3000')).toEqual({ len: 14, href: 'http://localhost:3000' });
+    expect(hostAt('127.0.0.1:8851/api/state')).toEqual({ len: 24, href: 'http://127.0.0.1:8851/api/state' });
+    for (const s of ['app.js', 'config.json', 'README.md', 'console.info', 'this.app', 'localhost', '1.2.3.4', 'example.com.bak', 'example.community', 'java.io.Reader',
+      'Example.com', 'nom.example.com@example.org', 'example', '.com', '', null])
+      expect(hostAt(s)).toBe(null);
+  });
+
+  test('nom d’hôte dans le texte d’un message : un lien, sauf dans une adresse de courriel ou un chemin', () => {
+    const a = (s: string, href: string) => ({ k: 'a', href, auto: true, c: [t(s)] });
+    expect(mdInline('ouvre portal.example.com, puis localhost:3000.')).toEqual([t('ouvre '), a('portal.example.com', 'https://portal.example.com'), t(', puis '), a('localhost:3000', 'http://localhost:3000'), t('.')]);
+    expect(mdInline('**example.com**')).toEqual([{ k: 'b', c: [a('example.com', 'https://example.com')] }]);
+    for (const s of ['écrire à nom@example.com', 'dans docs/example.com', 'le fichier app.js', 'C:\\x\\example.com', 'x.example.community'])
+      expect(mdInline(s)).toEqual([t(s)]);
+    const mdPlain = load(grab('mdPlain'), ['mdPlain']).mdPlain!;
+    expect(mdPlain(mdInline('voir example.com/a et [doc](https://example.com/b)'))).toBe('voir example.com/a et doc (https://example.com/b)');
+  });
+
   test('une adresse entre accents graves est un lien, le reste du code ne l’est pas', () => {
-    const codeUrl = load(grab('codeUrl'), ['codeUrl']).codeUrl!;
+    const codeUrl = load(grab('hostAt') + grab('codeUrl'), ['codeUrl']).codeUrl!;
     expect(codeUrl('https://portal-br7.example.com')).toBe('https://portal-br7.example.com');
     expect(codeUrl(' http://localhost:3000/a?b=(c)&d=1 ')).toBe('http://localhost:3000/a?b=(c)&d=1');
     expect(codeUrl('http://[::1]:8851/')).toBe('http://[::1]:8851/');
-    for (const s of ['portal-br7.example.com', 'localhost:3000', 'curl https://example.com', 'https://example.com puis', 'javascript:alert(1)', 'file:///c:/x', 'https://', 'https://<hôte>/api', 'https://$HOST/api', '', null])
+    expect(codeUrl('portal-br7.example.com')).toBe('https://portal-br7.example.com');
+    expect(codeUrl('localhost:3000')).toBe('http://localhost:3000');
+    expect(codeUrl('example.com/a/b.html?x=1')).toBe('https://example.com/a/b.html?x=1');
+    for (const s of ['app.js', 'server/src/http.ts', 'example.com puis', 'localhost', 'curl https://example.com', 'https://example.com puis', 'javascript:alert(1)', 'file:///c:/x', 'https://', 'https://<hôte>/api', 'https://$HOST/api', '', null])
       expect(codeUrl(s)).toBe('');
   });
 
   test('écran du terminal : les adresses deviennent des liens, le texte autour est rendu tel quel', () => {
-    const screenParts = load(grab('screenParts'), ['screenParts']).screenParts!;
+    const screenParts = load(grab('hostAt') + grab('screenParts'), ['screenParts']).screenParts!;
+    expect(screenParts('● Ajoute portal-br7.example.com, puis localhost:3000/x. │'))
+      .toEqual([{ t: '● Ajoute ' }, { t: 'portal-br7.example.com', href: 'https://portal-br7.example.com' }, { t: ', puis ' }, { t: 'localhost:3000/x', href: 'http://localhost:3000/x' }, { t: '. │' }]);
+    for (const s of ['page/app.js et config.json', 'écrire à nom@example.com', 'version 1.2.3.4', 'docs/example.com'])
+      expect(screenParts(s)).toEqual([{ t: s }]);
     const u = (s: string) => ({ t: s, href: s }), x = (s: string) => ({ t: s });
     expect(screenParts('● Ouvre https://example.com/a?b=1.\n  puis (https://example.com/c) │'))
       .toEqual([x('● Ouvre '), u('https://example.com/a?b=1'), x('.\n  puis ('), u('https://example.com/c'), x(') │')]);

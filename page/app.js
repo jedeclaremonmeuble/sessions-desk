@@ -8133,7 +8133,11 @@ const screenText = t => NARROW.matches ? t.replace(/[─━═▔▁]{24,}/g, m 
 function screenParts(text) {
   const s = String(text == null ? '' : text), out = []; let at = 0;
   const push = (t, href) => { if (t) out.push(href ? { t, href } : { t }); };
-  for (const m of s.matchAll(/https?:\/\/[A-Za-z0-9[][^\s<>"`│┃|]*/g)) {
+  for (const m of s.matchAll(/https?:\/\/[A-Za-z0-9[][^\s<>"`│┃|]*|(?<![\w@\/\\.:-])[a-z0-9][a-z0-9-]*[.:][^\s<>"`│┃|]*/g)) {
+    if (!/^https?:\/\/[A-Za-z0-9[]/.test(m[0])) {                // nom d'hôte sans « https:// »
+      const h = hostAt(m[0]); if (!h) continue;
+      push(s.slice(at, m.index)); push(m[0].slice(0, h.len), h.href); at = m.index + h.len; continue;
+    }
     if (m.index > 0 && /\w/.test(s[m.index - 1])) continue;
     let u = m[0].replace(/[.,;:!?'»*…]+$/, '');
     while (/[)\]]$/.test(u) && u.split(u.endsWith(')') ? ')' : ']').length > u.split(u.endsWith(')') ? '(' : '[').length) u = u.slice(0, -1).replace(/[.,;:!?'»*…]+$/, '');
@@ -8243,6 +8247,10 @@ function mdInline(s) {
     if (c === 'h' && !/\w$/.test(buf) && (m = /^https?:\/\/[^\s<>()`"]+/.exec(r))) {
       const url = m[0].replace(/[.,;:!?'»*]+$/, ''); flush(); out.push({ k:'a', href:url, c:[{ k:'t', t:url }] }); i += url.length; continue;
     }
+    // Nom d'hôte sans « https:// » (hostAt) : `auto` dit que le texte du lien est l'adresse telle qu'elle est écrite.
+    if (c >= '0' && c <= 'z' && /[a-z0-9]/.test(c) && !/[\w@\/\\.:-]$/.test(buf) && (m = hostAt(r))) {
+      flush(); out.push({ k:'a', href:m.href, auto:true, c:[{ k:'t', t:r.slice(0, m.len) }] }); i += m.len; continue;
+    }
     buf += c; i++;
   }
   flush(); return out;
@@ -8295,7 +8303,27 @@ function mdBlocks(text) {
 // Rend l'adresse, sinon ''. Claude écrit souvent une adresse entre accents graves : elle doit rester cliquable.
 function codeUrl(s) {
   s = String(s == null ? '' : s).trim();
-  return s.length <= 2000 && /^https?:\/\/[^\s<>"`]+$/i.test(s) && /^https?:\/\/[A-Za-z0-9[]/i.test(s) ? s : '';
+  if (s.length > 2000) return '';
+  if (/^https?:\/\/[^\s<>"`]+$/i.test(s) && /^https?:\/\/[A-Za-z0-9[]/i.test(s)) return s;
+  const h = hostAt(s);                                // nom d'hôte sans « https:// »
+  return h && h.len === s.length ? h.href : '';
+}
+// PURE (testée : server/test/page-pure.test.ts) : `s` commence-t-il par un nom d'hôte écrit sans « https:// » ?
+// Rend { len, href } — la longueur de ce qui devient un lien et son adresse — sinon null. Un nom d'hôte, ici : des
+// labels en minuscules terminés par une extension de la liste (courte exprès : ni « app.js », ni « config.json », ni
+// « console.info », ni « this.app » ne doivent devenir des liens), avec port et chemin s'il y en a ; ou `localhost` et
+// une adresse IP, toujours avec leur port (« 1.2.3.4 » seul est le plus souvent un numéro de version), en http.
+// La ponctuation qui suit n'en fait pas partie. Ce qui précède (« @ », « / », une lettre…) est l'affaire de l'appelant.
+function hostAt(s) {
+  s = String(s == null ? '' : s);
+  const m = /^(?:((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|fr|net|org|io|dev|ai|eu|uk|de|es|nl|ch|ca|cloud)(?::\d{2,5})?)|((?:localhost|\d{1,3}(?:\.\d{1,3}){3}):\d{2,5}))(?![\w@\\-]|\.\w)(\/[^\s<>"`│┃|]*)?/.exec(s);
+  if (!m) return null;
+  let u = m[0];
+  if (m[3]) {
+    u = u.replace(/[.,;:!?'»*…]+$/, '');
+    while (/[)\]]$/.test(u) && u.split(u.endsWith(')') ? ')' : ']').length > u.split(u.endsWith(')') ? '(' : '[').length) u = u.slice(0, -1).replace(/[.,;:!?'»*…]+$/, '');
+  }
+  return { len: u.length, href: (m[2] ? 'http://' : 'https://') + u };
 }
 function mdInlineNodes(parent, toks) {
   for (const t of toks) {
@@ -8305,6 +8333,7 @@ function mdInlineNodes(parent, toks) {
       if (u) { const a = el('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = u; a.append(el('code', null, t.t)); parent.append(a); }
       else parent.append(mdFiles && fileRef(t.t) ? fileCode(t.t) : el('code', null, t.t));
     }
+    else if (t.k === 'a' && parent.closest && parent.closest('a')) mdInlineNodes(parent, t.c);   // pas de lien dans un lien
     else if (t.k === 'a') { const a = el('a'); a.href = t.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = t.href; const f = mdFiles; mdFiles = null; try { parent.append(mdInlineNodes(a, t.c)); } finally { mdFiles = f; } }
     else parent.append(mdInlineNodes(el(t.k === 'b' ? 'strong' : t.k === 'i' ? 'em' : 'del'), t.c));
   }
@@ -8338,7 +8367,7 @@ function mdPlain(toks) {
   for (const t of toks || []) {
     if (t.k === 't') s += t.t;
     else if (t.k === 'code') s += '`' + t.t + '`';
-    else if (t.k === 'a') { const x = mdPlain(t.c); s += x === t.href ? x : x + ' (' + t.href + ')'; }
+    else if (t.k === 'a') { const x = mdPlain(t.c); s += x === t.href || t.auto ? x : x + ' (' + t.href + ')'; }
     else s += mdPlain(t.c);
   }
   return s;
