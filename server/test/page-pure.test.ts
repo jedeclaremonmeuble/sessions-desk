@@ -544,6 +544,21 @@ describe('mdInline', () => {
     for (const s of ['portal-br7.example.com', 'localhost:3000', 'curl https://example.com', 'https://example.com puis', 'javascript:alert(1)', 'file:///c:/x', 'https://', 'https://<hôte>/api', 'https://$HOST/api', '', null])
       expect(codeUrl(s)).toBe('');
   });
+
+  test('écran du terminal : les adresses deviennent des liens, le texte autour est rendu tel quel', () => {
+    const screenParts = load(grab('screenParts'), ['screenParts']).screenParts!;
+    const u = (s: string) => ({ t: s, href: s }), x = (s: string) => ({ t: s });
+    expect(screenParts('● Ouvre https://example.com/a?b=1.\n  puis (https://example.com/c) │'))
+      .toEqual([x('● Ouvre '), u('https://example.com/a?b=1'), x('.\n  puis ('), u('https://example.com/c'), x(') │')]);
+    expect(screenParts('https://example.com/wiki/A_(b), http://[::1]:8851/x')).toEqual([u('https://example.com/wiki/A_(b)'), x(', '), u('http://[::1]:8851/x')]);
+    expect(screenParts('│ https://example.com/x│')).toEqual([x('│ '), u('https://example.com/x'), x('│')]);
+    for (const s of ['rien ici', 'xhttps://example.com', 'https://', 'https://<hôte>/a', 'javascript:alert(1)'])
+      expect(screenParts(s)).toEqual([x(s)]);
+    expect(screenParts('')).toEqual([]);
+    expect(screenParts(null)).toEqual([]);
+    const s = 'a https://example.com/b… c\nhttps://example.com/d';
+    expect(screenParts(s).map((p: { t: string }) => p.t).join('')).toBe(s);
+  });
 });
 
 describe('mdBlocks', () => {
