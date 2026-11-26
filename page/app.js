@@ -7667,6 +7667,7 @@ function renderDetail(force) {
     if (term) {
       const split = el('div', 'split'), ct = el('div', 'cterm'), cp = el('div', 'cprompts');
       const pre = el('pre', null, '…'); pre.id = 'screen';
+      if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (lastScreen != null && pre.clientWidth && +pre.dataset.w !== pre.clientWidth && !String(getSelection())) drawScreen(pre, lastScreen); }).observe(pre);
       // Deux vues du même panneau : l'écran (ce que le terminal affiche encore) ou la conversation complète (transcript).
       const vh = el('h2', 'viewtabs');
       for (const [v, t, h] of [['screen', [T('Écran', 'Screen'), T(' du terminal', ' of the terminal')], T('En direct, lecture seule : seulement ce que le terminal affiche encore', 'Live, read-only: only what the terminal still shows')], ['conv', [T('Conversation', 'Conversation'), T(' complète', ', in full')], T('Tout l’historique de la session, relu dans son transcript — défile jusqu’au premier message  ( h )', 'The whole session history, read from its transcript — scrolls back to the first message  ( h )')]]) {
@@ -8287,8 +8288,40 @@ let conv = null;   // { key, id, items, start, end, more, busy, err } — celle 
 const convTools = () => localStorage.getItem('cc.convtools') !== '0';
 // Sans choix mémorisé : la conversation sur téléphone (l'écran du terminal y est peu lisible), l'écran ailleurs.
 const convView = () => { const v = localStorage.getItem('cc.view'); return v === 'conv' || v === 'screen' ? v : NARROW.matches ? 'conv' : 'screen'; };
-// Écran étroit : les filets du terminal (─── sur toute la largeur) replieraient en plusieurs lignes : raccourcis.
-const screenText = t => NARROW.matches ? t.replace(/[─━═▔▁]{24,}/g, m => m.slice(0, 24)) : t;
+// Les filets du terminal (─── sur toute la largeur) replieraient en plusieurs lignes : raccourcis à 24 caractères sur
+// écran étroit, à `cols` colonnes quand la console reste plus large que le panneau (screenFit).
+const screenText = (t, cols) => { const n = NARROW.matches ? 24 : cols; return n ? t.replace(/[─━═▔▁]{24,}/g, m => m.slice(0, n)) : t; };
+// PURE (testée : server/test/page-pure.test.ts) : la taille de police qui fait tenir la ligne la plus longue de
+// l'écran (la largeur de la console : ses lignes sont complétées d'espaces) dans `avail` px, sachant qu'un caractère
+// mesure `cw` px à 12 px. Jamais plus de 12 px, jamais moins de 9 : en dessous l'écran serait illisible, les lignes
+// se replient alors et `cols` dit combien de colonnes tiennent (0 : tout tient). Jamais de défilement horizontal.
+function screenFit(text, avail, cw) {
+  const MAX = 12, MIN = 9;
+  const cols = String(text == null ? '' : text).split('\n').reduce((n, l) => Math.max(n, l.length), 0);
+  if (!(cols > 0) || !(avail > 0) || !(cw > 0)) return { size: MAX, cols: 0 };
+  const size = Math.max(MIN, Math.min(MAX, Math.floor(avail * MAX / (cols * cw) * 20) / 20));
+  const fit = Math.floor(avail * MAX / (cw * size));
+  return { size, cols: fit < cols ? fit : 0 };
+}
+// Largeur d'un caractère de l'écran à 12 px, mesurée une fois dans sa police (à chasse fixe).
+let screenCw = 0;
+function screenCharW(pre) {
+  const s = el('span', null, 'x'.repeat(100)); s.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font-size:12px';
+  pre.append(s); const w = s.offsetWidth / 100; s.remove(); return w;
+}
+// Dessine l'écran à la taille qui tient dans le panneau ; rappelée quand sa largeur change (fenêtre, colonne de
+// contexte, poignée). Écran étroit : taille et repli de la feuille de style.
+function drawScreen(pre, text) {
+  let cols = 0;
+  if (NARROW.matches) pre.style.fontSize = '';
+  else if (pre.clientWidth) {
+    const cs = getComputedStyle(pre), avail = pre.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 1;
+    const f = screenFit(text, avail, screenCw || (screenCw = screenCharW(pre)));
+    pre.style.fontSize = f.size + 'px'; cols = f.cols;
+  }
+  pre.dataset.w = String(pre.clientWidth);
+  pre.replaceChildren(...screenNodes(screenText(text, cols))); pre.scrollTop = pre.scrollHeight;
+}
 // PURE (testée : server/test/page-pure.test.ts) : le texte de l'écran découpé en morceaux, { t } pour du texte et
 // { t, href } pour une adresse web, à dessiner en lien (clic, Ctrl+clic). La ponctuation qui suit l'adresse n'en fait
 // pas partie, ni une parenthèse fermante sans son ouvrante. Une adresse coupée par le bord de l'écran reste coupée.
@@ -8937,7 +8970,7 @@ async function refreshScreen() {
     if (selected !== it.key || seq < screenShown) return;
     screenShown = seq;
     const text = r.text == null ? T('(écran illisible : la session n\'est pas dans une console accessible)', '(screen unreadable: the session is not in an accessible console)') : r.text;
-    if (text !== lastScreen && !String(getSelection())) { lastScreen = text; pre.replaceChildren(...screenNodes(screenText(text))); pre.scrollTop = pre.scrollHeight; }
+    if (text !== lastScreen && !String(getSelection())) { lastScreen = text; drawScreen(pre, text); }
     renderDialog(it, r.text || '', r.draft, r.parked || null);
     if (keying) lockDialog();
     renderSuggest(it, r.suggestion || null);
