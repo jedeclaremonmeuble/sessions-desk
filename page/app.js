@@ -1526,6 +1526,44 @@ function gitBlock(it) {
   return box;
 }
 
+// ── Gestes de la session (module « gestures » : /api/gestures, relu toutes les 60 s ; serveur : gestures.ts) ──
+// Ce qu'une session a fait d'engageant dans les dernières 24 h (merger, déployer, envoyer…), lu dans le journal d'un
+// outil du poste : fait d'elle-même, fait sur demande, ou refusé par l'outil.
+let gestData = null, gestAsked = false;
+const gesturesOff = () => !(data && data.modules && data.modules.gestures);
+async function loadGestures() {
+  if (gesturesOff()) { gestData = null; return; }
+  if (document.visibilityState === 'hidden' && gestData) return;
+  gestAsked = true;
+  try { const r = await fetch('/api/gestures', { cache:'no-store' }); gestData = r.ok ? await r.json() : null; if (data) renderDetail(); } catch {}
+}
+// Les gestes d'une session de ce poste, du plus récent au plus ancien ; ceux faits sur demande et réussis sont
+// laissés de côté : la liste dit ce que la personne n'a pas vu passer. PURE (testée).
+function gesturesOf(it, G) {
+  if (!it || it.machine || !it.sessionId || !G || !Array.isArray(G.entries)) return [];
+  return G.entries.filter(g => g.session === it.sessionId && !(g.go && g.outcome === 'fait'));
+}
+// Ce qu'on dit d'un geste, et sa couleur. PURE (testée).
+function gestureTag(g) {
+  if (g.outcome === 'refusé') return { level: 'ko', text: T('refusé sans demande', 'refused, not asked for') };
+  if (g.outcome === 'erreur') return { level: 'pending', text: g.go ? T('en échec', 'failed') : T('seule, en échec', 'on its own, failed') };
+  return { level: 'ok', text: T('fait seule', 'done on its own') };
+}
+function gestBlock(it) {
+  const list = gesturesOf(it, gestData); if (!list.length) return null;
+  const box = el('div', 'envbox gestbox');
+  for (const g of list.slice(0, 6)) {
+    const line = el('div', 'gl'), x = gestureTag(g);
+    line.append(el('span', 'gw', '🤝 ' + g.gesture));
+    line.append(el('span', 'tag ' + x.level, x.text));
+    line.append(' · ' + T('il y a ' + ago(data.now - g.at), ago(data.now - g.at) + ' ago'));
+    if (g.detail) line.title = g.detail;
+    box.append(line);
+  }
+  if (list.length > 6) { const more = el('div', 'gl gl2'); more.textContent = T('et ' + (list.length - 6) + ' autres dans les dernières 24 h', 'and ' + (list.length - 6) + ' more in the last 24 h'); box.append(more); }
+  return box;
+}
+
 // ── Environnement de test de la branche (module « environments » : data.environments ; serveur : environments.ts) ──
 // Ce que la session déclare utiliser (un emplacement ou un nom d'environnement, et ce qu'elle y teste) ; null sans
 // déclaration ou pour une session d'un autre poste. PURE (testée).
@@ -7508,6 +7546,7 @@ function renderDetail(force) {
   if (isLive(it) && it.pid) { const wb = el('details', 'twaits indic why'); wb.id = 'whybox'; fiche.append(wb); whyDraw(it); }
   if (it.kind === 'open') fiche.append(gitBlock(it));
   { const eb = it.kind === 'open' && data.environments ? envBlock(it) : null; if (eb) fiche.append(eb); }
+  { const gb = gestData ? gestBlock(it) : null; if (gb) fiche.append(gb); }
   // Résumé de la session : sa section de la colonne, sinon un bloc dépliable de l'en-tête.
   if (it.sessionId) {
     const cr = $('ctxrecap'); let rb = cr && cr.firstElementChild;
@@ -8634,6 +8673,7 @@ async function tick() {
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
     if (pendingRun && runData) { const hd = pendingRun; pendingRun = null; openRun(hd); }   // ?run= : runs arrivés avant l'état
     if (!deployAsked && !deploysOff()) loadDeploys();
+    if (!gestAsked && !gesturesOff()) loadGestures();
     if (!autoAsked && !automationsOff()) loadAutomations();                               // module annoncé par l'état : première lecture
     live.className = ''; if (!notice) live.textContent = T('à jour · ', 'up to date · ') + new Date().toLocaleTimeString(LOCALE);
   } catch (e) {
@@ -8873,4 +8913,5 @@ $('sortbtn').onclick = () => { sortMode = sortMode === 'created' ? 'activity' : 
   else if (selected && r.sel) setPane(true); }                                    // lien direct : on arrive sur la session
 tick(); loadClosed(); loadRuns(); setInterval(() => { if (!ticking) tick(); else if (link.down) drawLink(); }, 2000); setInterval(loadClosed, 30000); runTimer = setInterval(loadRuns, 30000); setInterval(loadAutomations, 30000); setInterval(loadDeploys, 30000);
 setInterval(() => { for (const m of document.querySelectorAll('.spinm[data-since]')) m.textContent = spinMeta(m); }, 1000);   // chrono « au travail »
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (!ticking) tick(); loadRuns(); loadAutomations(); loadDeploys(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (!ticking) tick(); loadRuns(); loadAutomations(); loadDeploys(); loadGestures(); } });
+setInterval(loadGestures, 60000);

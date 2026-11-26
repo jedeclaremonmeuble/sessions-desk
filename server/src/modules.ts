@@ -77,6 +77,9 @@
 // - deployments : `{ "file": … }` — relevé de déploiement d'une application, tenu par un collecteur du poste
 //   (deployments.ts) : composants en production, commits en attente, arrivées en production.
 //
+// - gestures : `{ "file": … }` — journal des gestes engageants des sessions (merger, déployer, envoyer…), tenu par
+//   un outil du poste (gestures.ts) : ce qu'une session a fait d'elle-même, ce qui lui a été refusé.
+//
 // - workflows : `{ "repos": ["moi/appli"] }` — exécutions GitHub Actions de ces dépôts, lues par `gh` (workflows.ts) :
 //   une case par dépôt dans la ligne de signaux.
 //
@@ -167,6 +170,8 @@ export interface Modules {
   quota: { file: string; probe?: boolean } | null;
   automations: AutomationDef[];
   deployments: { file: string } | null;
+  /** Journal des gestes engageants des sessions, tenu par un outil du poste (gestures.ts). */
+  gestures: { file: string } | null;
   workflows: { repos: string[] } | null;
   /** Collègues à qui transférer un sujet, et qui peuvent en déposer un ici (team.ts). */
   team: TeamModule | null;
@@ -177,11 +182,11 @@ export interface Modules {
   /** Outils en ligne de commande dont la connexion est vérifiée (connections.ts) ; liste vide : module éteint. */
   connections: ConnectionDef[];
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, workflows: null, team: null, environments: null, events: [], connections: [] };
+export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, events: [], connections: [] };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, events: m.events.length > 0, connections: m.connections.length > 0 });
+  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, events: m.events.length > 0, connections: m.connections.length > 0 });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -254,6 +259,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   if (q && q.source === 'usage-probe') out.quota = { file: join(env.localAppData, 'sessions-desk', 'usage-probe.json'), probe: true };
   else { const file = q ? absPath(q.file, env) : ''; if (file) out.quota = { file }; }
   const dep = absPath(obj(m.deployments)?.file, env); if (dep) out.deployments = { file: dep };
+  const ges = absPath(obj(m.gestures)?.file, env); if (ges) out.gestures = { file: ges };
   const repos = parseWorkflowRepos(m.workflows); if (repos) out.workflows = { repos };
   out.team = parseTeam(m.team);
   out.environments = parseEnvironments(m.environments);

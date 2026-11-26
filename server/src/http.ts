@@ -24,6 +24,7 @@ import { Actions } from './actions.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { Automations } from './automations.ts';
 import { Deployments } from './deployments.ts';
+import { Gestures } from './gestures.ts';
 import { Worktrees } from './worktrees.ts';
 import { isScope, isSha, relPathOk, Review, type ReviewOpt } from './review.ts';
 import { ownerRoot } from './review-turn.ts';
@@ -80,6 +81,7 @@ const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher'
 const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/order']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
+const GESTURE_ROUTES = new Set(['/api/gestures']);
 export const CONNECTION_ROUTES = new Set(['/api/connections/login']);
 /** Module « team » (team.ts). Le dépôt d'un collègue, `/api/team/offer`, est traité à part, avant la règle du propriétaire. */
 export const TEAM_ROUTES = new Set(['/api/team/item', '/api/team/send', '/api/team/accept', '/api/team/dismiss']);
@@ -167,6 +169,7 @@ export class Server {
   readonly launcher: Launcher;
   readonly automations: Automations;
   readonly deployments: Deployments;
+  readonly gestures: Gestures;
   readonly worktrees: Worktrees;
   readonly review = new Review();
   readonly search: Search;
@@ -218,7 +221,7 @@ export class Server {
 
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
-    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); this.search = new Search(d); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
+    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); this.search = new Search(d); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.handoffs = new Handoffs({
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
@@ -786,7 +789,7 @@ export class Server {
       const payload = async (): Promise<unknown> => parseBody(raw);
       const headless = knownPid && HEADLESS_REFUSED.has(path) && (await this.d.openSessions()).some((s) => Number(s.pid) === target && s.headless);
       if (headless) { status = 409; body = JSON.stringify({ code: 4, error: T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher') }); }
-      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
+      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.gestures.enabled && GESTURE_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
       else switch (path) {
         case '/api/state': body = this.#stateJson(await this.d.state(), nowMs()); break;
         case '/api/closed': body = JSON.stringify(await this.d.closed()); break;
@@ -898,6 +901,7 @@ export class Server {
           body = JSON.stringify(await this.automations.view(Number.isFinite(s0) && s0 > 0 ? Math.max(s0, now - 8 * 24 * 3600e3) : now - 24 * 3600e3));
           break;
         }
+        case '/api/gestures': body = JSON.stringify(this.gestures.view()); break;   // journal des gestes des sessions (module « gestures »)
         case '/api/deployments': body = JSON.stringify(this.deployments.view()); break;   // relevé de déploiement (module « deployments »)
         case '/api/worktrees': body = JSON.stringify(this.worktrees.view()); break;        // worktrees du poste (worktrees.ts)
         case '/api/worktree-remove': {                    // « Supprimer » un worktree livré : revérifié, puis git worktree remove sans --force

@@ -80,12 +80,12 @@ const DEFAULT_DELAYS = { notifyAfterSeconds: 15, notifyDoneAfterMinutes: 3, clos
 // la page le dit, réglage par réglage. Le surveillant Teams et l'étiqueteur relisent le fichier à chaque passe.
 
 /** Réglages montés au démarrage : modifiés, ils attendent un redémarrage. */
-export const RESTART_KEYS = ['modules.launcher', 'modules.teams', 'modules.quota', 'modules.automations', 'modules.deployments', 'modules.workflows', 'modules.environments', 'tailscaleExe', 'peers'] as const;
+export const RESTART_KEYS = ['modules.launcher', 'modules.teams', 'modules.quota', 'modules.automations', 'modules.deployments', 'modules.gestures', 'modules.workflows', 'modules.environments', 'tailscaleExe', 'peers'] as const;
 export function restartKeys(s: Settings): Record<string, string> {
   const v: Record<(typeof RESTART_KEYS)[number], unknown> = {
     // Les motifs d'abandon s'appliquent à chaud (applySettings) : les changer ne demande pas de redémarrage.
     'modules.launcher': s.modules.launcher && { ...s.modules.launcher, abandonReasons: undefined }, 'modules.teams': s.modules.teams, 'modules.quota': s.modules.quota,
-    'modules.automations': s.modules.automations, 'modules.deployments': s.modules.deployments, 'modules.workflows': s.modules.workflows, 'modules.environments': s.modules.environments, tailscaleExe: s.tailscaleExe ?? null, peers: s.peers,
+    'modules.automations': s.modules.automations, 'modules.deployments': s.modules.deployments, 'modules.gestures': s.modules.gestures, 'modules.workflows': s.modules.workflows, 'modules.environments': s.modules.environments, tailscaleExe: s.tailscaleExe ?? null, peers: s.peers,
   };
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, JSON.stringify(x ?? null)]));
 }
