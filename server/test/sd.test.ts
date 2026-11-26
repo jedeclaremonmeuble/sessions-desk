@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { lastReply, parseArgs, pick, row, SESSION_MARK, stateOf, waitFor, wrap, type Sess } from '../src/sd.ts';
+import { lastReply, NO_OPEN, parseArgs, pick, pickClosed, row, SESSION_MARK, stateOf, waitFor, waitOpen, wrap, type Sess } from '../src/sd.ts';
 import { FROM_SESSION_MARK, isFromSession, isRelance } from '../src/quiet.ts';
 import { FILES, installSkill, uninstallSkill } from '../scripts/install-skill.ts';
 
@@ -12,6 +12,46 @@ const s = (pid: number, id: string, title: string, status = 'idle', more: Partia
 const A = s(101, 'aaaa1111-0000-4000-8000-000000000001', 'Refonte du panier'), B = s(102, 'bbbb2222-0000-4000-8000-000000000002', 'Tests du panier', 'busy'),
   C = s(103, 'cccc3333-0000-4000-8000-000000000003', 'Notes de version', 'waiting'), H = s(104, 'dddd4444-0000-4000-8000-000000000004', 'Passe planifiée', 'busy', { headless: true });
 const ALL = [A, B, C, H];
+
+describe('session fermée', () => {
+  const closed = [s(0, 'eeee5555-0000-4000-8000-000000000005', 'Refonte du panier, lot 1'), s(0, 'ffff6666-0000-4000-8000-000000000006', 'Refonte du panier, lot 2'), s(0, 'abcd7777-0000-4000-8000-000000000007', 'Export des commandes')];
+  test('--reopen : avec send ou ask seulement, où qu’il soit écrit', () => {
+    expect(parseArgs(['send', 'aaaa', 'bonjour'])).toMatchObject({ reopen: false });
+    expect(parseArgs(['send', 'aaaa', 'bonjour', '--reopen'])).toMatchObject({ reopen: true, text: 'bonjour' });
+    expect(parseArgs(['ask', '--reopen', 'aaaa', 'où en es-tu ?'])).toMatchObject({ reopen: true, target: 'aaaa', text: 'où en es-tu ?' });
+    for (const bad of [['read', 'aaaa', '--reopen'], ['wait', 'aaaa', '--reopen'], ['list', '--reopen']]) expect(typeof parseArgs(bad), bad.join(' ')).toBe('string');
+  });
+  test('cherchée seulement quand aucune session ouverte ne correspond', () => {
+    expect(String(pick(ALL, 'export', null)).startsWith(NO_OPEN)).toBe(true);
+    expect(String(pick(ALL, 'panier', null)).startsWith(NO_OPEN)).toBe(false);   // deux ouvertes : ambigu, pas « aucune »
+  });
+  test('par le début de l’identifiant ou un morceau du titre ; sans pid, dite fermée', () => {
+    expect(pickClosed(closed, 'abcd')).toMatchObject({ sessionId: closed[2]!.sessionId, pid: 0, status: 'closed' });
+    expect(pickClosed(closed, 'EXPORT')).toMatchObject({ sessionId: closed[2]!.sessionId });
+    expect(pickClosed(closed, 'facturation')).toBeNull();
+    expect(pickClosed(closed, '0')).toBeNull();   // un pid ne désigne pas une session fermée
+  });
+  test('plusieurs fermées : refus qui les nomme', () => {
+    const r = pickClosed(closed, 'refonte');
+    expect(r).toContain('2 closed sessions'); expect(r).toContain('eeee5555'); expect(r).toContain('ffff6666');
+  });
+  test('rouverte : prête une fois listée et au repos sans interruption', async () => {
+    let t = 0; const now = () => t, sleep = async (ms: number) => { t += ms; };
+    // Pas encore listée, puis au repos, un sursaut d'activité (elle recharge sa conversation), puis au repos pour de bon.
+    const seq: (Sess | null)[] = [null, null, s(201, 'abcd7777-0000-4000-8000-000000000007', 'Export', 'idle'), s(201, 'abcd7777-0000-4000-8000-000000000007', 'Export', 'busy')];
+    const idle = s(201, 'abcd7777-0000-4000-8000-000000000007', 'Export', 'idle');
+    let i = 0;
+    const r = await waitOpen(async () => (i < seq.length ? seq[i++]! : idle), { timeoutMs: 60_000, settleMs: 3000, everyMs: 1000 }, sleep, now);
+    expect(r).toEqual({ end: 'ready', session: idle });
+    expect(t).toBe(7000);   // 4 s avant le vrai repos, puis 3 s de repos continu
+  });
+  test('rouverte mais jamais prête : délai dépassé, avec le dernier état vu', async () => {
+    let t = 0; const now = () => t, sleep = async (ms: number) => { t += ms; };
+    expect(await waitOpen(async () => null, { timeoutMs: 5000, everyMs: 1000 }, sleep, now)).toEqual({ end: 'timeout', state: null });
+    t = 0;
+    expect(await waitOpen(async () => s(201, 'x', 'Export', 'waiting'), { timeoutMs: 5000, everyMs: 1000 }, sleep, now)).toEqual({ end: 'timeout', state: 'blocked' });
+  });
+});
 
 describe('ligne de commande', () => {
   test('commandes, options, port par défaut et SD_PORT', () => {

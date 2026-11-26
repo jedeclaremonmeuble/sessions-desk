@@ -4,9 +4,14 @@
 //
 //   sd list                              les sessions ouvertes : identifiant, état, titre, dossier
 //   sd read <session> [--screen]         sa dernière réponse en entier (ou l'écran de son terminal)
-//   sd send <session> <message…>         lui taper un message
+//   sd send <session> <message…> [--reopen]   lui taper un message
 //   sd wait <session> [--until idle|blocked|any] [--timeout <s>]
-//   sd ask  <session> <message…> [--timeout <s>]   envoyer, attendre la fin de son tour, afficher sa réponse
+//   sd ask  <session> <message…> [--timeout <s>] [--reopen]   envoyer, attendre la fin de son tour, afficher sa réponse
+//
+// SESSION FERMÉE : quand aucune session ouverte ne correspond, la cible est cherchée parmi les sessions fermées
+// (/api/closed). `read` la lit telle quelle. `send` et `ask` la nomment et s'arrêtent ; avec `--reopen` ils la
+// rouvrent d'abord dans un nouvel onglet (/api/reopen, comme le bouton de la page), attendent qu'elle soit prête, puis
+// envoient. La réouverture n'est jamais implicite : un titre approximatif ne relance pas un process.
 //
 // <session> : son pid, le début de son identifiant (4 caractères au moins) ou un morceau de son titre (un seul
 // résultat). États : working (au travail), blocked (un dialogue attend la personne), idle (prête).
@@ -26,31 +31,34 @@ import { pathToFileURL } from 'node:url';
  *  « vue » la réponse que la personne n'a pas encore lue). */
 export const SESSION_MARK = '📨 Session ';
 
-export interface Sess { pid: number; sessionId: string; title?: string | null; name?: string | null; status?: string | null; cwd?: string | null; headless?: boolean; statusSince?: number | null }
+export interface Sess { pid: number; sessionId: string; title?: string | null; name?: string | null; status?: string | null; cwd?: string | null; headless?: boolean; statusSince?: number | null; /** Session fermée (/api/closed) : dernière activité. */ lastActivity?: number | null }
 export type State = 'working' | 'blocked' | 'idle';
-export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'help'; target: string; text: string; screen: boolean; json: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'help'; target: string; text: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
 export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
 
   sd list                               open sessions: id, state, title, folder
   sd read <session> [--screen]          its last reply in full (or its terminal screen)
-  sd send <session> <message…>          type a message into it
+  sd send <session> <message…> [--reopen]   type a message into it
   sd wait <session> [--until idle|blocked|any] [--timeout <seconds>]
-  sd ask  <session> <message…> [--timeout <seconds>]   send, wait for its turn to end, print its reply
+  sd ask  <session> <message…> [--timeout <seconds>] [--reopen]   send, wait for its turn to end, print its reply
 
 <session>: its pid, the start of its id (4 characters or more), or a piece of its title (one match only).
 States: working, blocked (a dialog waits for the person), idle (ready).
+A closed session: read works as is; send and ask name it and stop, unless --reopen is given — it is then reopened
+in a new tab first.
 Options: --json (list, read), --port <n> (default: SD_PORT, else 8765). Default timeout: 600 s.
 Exit codes: 0 done · 1 refused or error · 2 bad command · 3 timed out · 4 the session is blocked.`;
 
 /** Ligne de commande → demande ; une erreur d'écriture est un texte. */
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = {}): Args | string {
-  const a: Args = { cmd: 'help', target: '', text: '', screen: false, json: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
+  const a: Args = { cmd: 'help', target: '', text: '', screen: false, json: false, reopen: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
     if (x === '--screen') a.screen = true;
     else if (x === '--json') a.json = true;
+    else if (x === '--reopen') a.reopen = true;
     else if (x === '--help' || x === '-h') return { ...a, cmd: 'help' };
     else if (x === '--until' || x === '--timeout' || x === '--port') {
       const v = argv[++i];
@@ -66,6 +74,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   if (cmd === undefined || cmd === 'help') return a;
   if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask') return `unknown command ${cmd}`;
   a.cmd = cmd;
+  if (a.reopen && cmd !== 'send' && cmd !== 'ask') return '--reopen: with send or ask only';
   if (cmd === 'list') return rest.length ? 'list takes no argument' : a;
   a.target = rest.shift() ?? '';
   if (!a.target) return `${cmd}: which session?`;
@@ -81,6 +90,18 @@ export function stateOf(s: Pick<Sess, 'status'>): State {
 }
 export const titleOf = (s: Sess): string => String(s.title || s.name || '').replace(/\s+/g, ' ').trim() || '(untitled)';
 
+/** Début du refus de `pick` quand aucune session ouverte ne correspond : la cible est alors cherchée parmi les fermées. */
+export const NO_OPEN = 'no open session matches';
+/** La session FERMÉE que `ref` désigne (début de l'identifiant, ou morceau du titre) ; null : aucune ; un texte :
+ *  plusieurs. Jamais par pid : une session fermée n'en a plus. */
+export function pickClosed(closed: Sess[], ref: string): Sess | string | null {
+  const r = ref.trim().toLowerCase();
+  let hit: Sess[] = /^[0-9a-f-]{4,36}$/.test(r) ? closed.filter((s) => s.sessionId.toLowerCase().startsWith(r)) : [];
+  if (!hit.length) hit = closed.filter((s) => titleOf(s).toLowerCase().includes(r));
+  if (!hit.length) return null;
+  if (hit.length > 1) return `no open session matches "${ref}", and it matches ${hit.length} closed sessions: ${hit.slice(0, 6).map((s) => `${s.sessionId.slice(0, 8)} "${titleOf(s)}"`).join(', ')} — use the id`;
+  return { ...hit[0]!, pid: 0, status: 'closed' };
+}
 /** La session que `ref` désigne parmi les sessions ouvertes (jamais une session sans terminal, jamais soi-même). */
 export function pick(sessions: Sess[], ref: string, self: string | null): Sess | string {
   const open = sessions.filter((s) => !s.headless), r = ref.trim().toLowerCase();
@@ -88,7 +109,7 @@ export function pick(sessions: Sess[], ref: string, self: string | null): Sess |
   let hit: Sess[] = /^\d+$/.test(r) ? open.filter((s) => String(s.pid) === r) : [];
   if (!hit.length && /^[0-9a-f-]{4,36}$/.test(r)) hit = open.filter((s) => s.sessionId.toLowerCase().startsWith(r));
   if (!hit.length) hit = open.filter((s) => titleOf(s).toLowerCase().includes(r));
-  if (!hit.length) return `no open session matches "${ref}" (sd list)`;
+  if (!hit.length) return `${NO_OPEN} "${ref}" (sd list)`;
   if (hit.length > 1) return `"${ref}" matches ${hit.length} sessions: ${hit.slice(0, 6).map((s) => `${s.sessionId.slice(0, 8)} "${titleOf(s)}"`).join(', ')} — use the id`;
   if (self && hit[0]!.sessionId.toLowerCase() === self.toLowerCase()) return 'that is this very session';
   return hit[0]!;
@@ -137,6 +158,22 @@ export async function waitFor(get: () => Promise<Sess | null>, opt: { until: 'id
   }
 }
 
+export type OpenEnd = { end: 'ready'; session: Sess } | { end: 'timeout'; state: State | null };
+/** Attend qu'une session qu'on vient de rouvrir soit PRÊTE : listée, et au repos sans interruption depuis `settleMs`
+ *  (elle apparaît avant d'avoir fini de recharger sa conversation ; un message tapé trop tôt se perdrait). */
+export async function waitOpen(get: () => Promise<Sess | null>, opt: { timeoutMs: number; settleMs?: number; everyMs?: number },
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), now: () => number = Date.now): Promise<OpenEnd> {
+  const t0 = now(), every = opt.everyMs ?? 1500, settle = opt.settleMs ?? 8000;
+  let idleAt: number | null = null, last: State | null = null;
+  for (;;) {
+    const s = await get();
+    last = s ? stateOf(s) : null;
+    if (s && last === 'idle') { idleAt ??= now(); if (now() - idleAt >= settle) return { end: 'ready', session: s }; } else idleAt = null;
+    if (now() - t0 >= opt.timeoutMs) return { end: 'timeout', state: last };
+    await sleep(every);
+  }
+}
+
 // ── exécution ──
 async function main(argv: string[]): Promise<number> {
   const a = parseArgs(argv, process.env);
@@ -160,16 +197,36 @@ async function main(argv: string[]): Promise<number> {
     else for (const s of open) say(row(s) + (self && s.sessionId === self ? '  (this session)' : ''));
     return 0;
   }
-  const t = pick(sessions, a.target, a.cmd === 'read' ? null : self);
-  if (typeof t === 'string') { err(`sd: ${t}`); return 1; }
+  const found = pick(sessions, a.target, a.cmd === 'read' ? null : self);
+  let t: Sess, closed = false;
+  if (typeof found !== 'string') t = found;
+  else {
+    // Aucune session ouverte : la cible est peut-être fermée.
+    const was = found.startsWith(NO_OPEN) ? pickClosed((((await api('/api/closed').catch(() => ({}))).closed ?? []) as Sess[]), a.target) : null;
+    if (was === null) { err(`sd: ${found}`); return 1; }
+    if (typeof was === 'string') { err(`sd: ${was}`); return 1; }
+    t = was; closed = true;
+  }
   const fresh = async (): Promise<Sess | null> => (((await api('/api/state')).sessions ?? []) as Sess[]).find((s) => s.sessionId === t.sessionId) ?? null;
+  const stateNow = (): string => (closed ? 'closed' : stateOf(t));
+  if (closed && a.cmd === 'wait') { err(`sd: the session is closed (${t.sessionId.slice(0, 8)} "${titleOf(t)}")`); return 1; }
+  if (closed && a.cmd === 'read' && a.screen) { err(`sd: ${t.sessionId.slice(0, 8)} "${titleOf(t)}" is closed: it has no screen (sd read without --screen prints its last reply)`); return 1; }
+  if (closed && (a.cmd === 'send' || a.cmd === 'ask')) {
+    const what = `${t.sessionId.slice(0, 8)} "${titleOf(t)}"`;
+    if (!a.reopen) { err(`sd: not sent — ${what} is closed${t.lastActivity ? ` (last active ${new Date(t.lastActivity).toISOString().slice(0, 16).replace('T', ' ')} UTC)` : ''}. Add --reopen to reopen it in a new tab and send; do it only if this is the session the user pointed at`); return 1; }
+    const r = await api('/api/reopen?id=' + t.sessionId, {});
+    if (r.error) { err(`sd: not reopened — ${r.error}`); return 1; }
+    const o = await waitOpen(fresh, { timeoutMs: 120_000 });
+    if (o.end === 'timeout') { err(`sd: ${what} was reopened but is not ready after 120 s (state: ${o.state ?? 'not listed yet'}) — nothing was sent; send again once it is idle (sd list)`); return o.state === 'blocked' ? 4 : 3; }
+    t = o.session; closed = false;
+  }
   const reply = async (): Promise<string> => lastReply(((await api('/api/transcript?id=' + t.sessionId)).items ?? []) as Item[]);
   if (a.cmd === 'read') {
     if (a.screen) { const s = await api('/api/screen?pid=' + t.pid); say(a.json ? JSON.stringify({ id: t.sessionId, state: stateOf(t), screen: s.text ?? null }) : String(s.text ?? '(screen unreadable)')); return 0; }
     const items = ((await api('/api/transcript?id=' + t.sessionId)).items ?? []) as Item[];
     const now = lastReply(items), text = now || lastReply(items, false), old = !now && !!text;   // en plein tour : la réponse du tour d'avant, dite comme telle
-    say(a.json ? JSON.stringify({ id: t.sessionId, state: stateOf(t), title: titleOf(t), reply: text, previousTurn: old })
-      : `[${t.sessionId.slice(0, 8)} "${titleOf(t)}" — ${stateOf(t)}${old ? ' — nothing written since its last message yet: this is the reply of the previous turn' : ''}]\n${text || '(no reply yet)'}`);
+    say(a.json ? JSON.stringify({ id: t.sessionId, state: stateNow(), title: titleOf(t), reply: text, previousTurn: old })
+      : `[${t.sessionId.slice(0, 8)} "${titleOf(t)}" — ${stateNow()}${old ? ' — nothing written since its last message yet: this is the reply of the previous turn' : ''}]\n${text || '(no reply yet)'}`);
     return 0;
   }
   if (a.cmd === 'wait') {
