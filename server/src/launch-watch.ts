@@ -67,9 +67,10 @@ export function matchLaunches(launches: readonly Launch[], observed: readonly Ob
 /** En retard : toujours en attente au-delà de LATE_MS. */
 export const isLate = (l: Launch, now: number): boolean => l.state === 'pending' && now - l.at > LATE_MS;
 
-/** Cause probable, dite à l'utilisateur. `trusted` : approbation du dossier (trust.ts), null si inconnue. */
+/** Cause probable, dite à l'utilisateur. `trusted` : approbation du dossier de lancement (trust.ts), null si inconnue.
+ *  Un worktree neuf se juge comme un autre dossier : approuvé par son dépôt principal, il ne pose pas la question. */
 export function probableCause(l: Launch, trusted: boolean | null): { trust: boolean; text: string } {
-  if (l.worktree || trusted === false) return { trust: true, text: T(
+  if (trusted === false) return { trust: true, text: T(
     'probablement bloquée sur la question d’approbation du dossier (« Do you trust the files in this folder? ») : répondez dans l’onglet',
     'probably waiting on the folder trust question ("Do you trust the files in this folder?"): answer in the tab') };
   return { trust: false, text: T(
@@ -158,7 +159,7 @@ export class LaunchWatch {
   view(trusted: (p: string) => boolean | null): { id: string; at: number; cwd: string; prompt: string; worktree: boolean; trust: boolean; cause: string }[] {
     const now = this.now();
     return this.list().filter((l) => isLate(l, now)).sort((a, b) => b.at - a.at).map((l) => {
-      const c = probableCause(l, l.worktree ? false : trusted(l.cwd));
+      const c = probableCause(l, trusted(l.cwd));
       return { id: l.id, at: l.at, cwd: l.cwd, prompt: l.prompt, worktree: l.worktree, trust: c.trust, cause: c.text };
     });
   }

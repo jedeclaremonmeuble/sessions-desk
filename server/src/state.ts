@@ -174,7 +174,7 @@ export function loadVocab(tagsDir?: string, fallback: { domaines: string[]; outi
 }
 
 /** Dossier proposé par « Nouvelle session » ; `declared` : écrit dans `newSession.folders` de config.json. */
-export interface NewFolder { path: string; last: number; count: number; declared?: true; untrusted?: true }
+export interface NewFolder { path: string; last: number; count: number; declared?: true; untrusted?: true; branchUntrusted?: true }
 /** Fusionne les dossiers récents et les dossiers déclarés : un déclaré déjà récent garde sa place (et sa date),
  *  un déclaré sans session récente vient après les récents, dans l'ordre du fichier. Un dossier disparu n'est
  *  jamais proposé. */
@@ -862,9 +862,12 @@ export class Dashboard {
     }
     for (const s of await this.openSessions()) add(s.cwd, nowMs());
     return withDeclaredFolders([...by.values()], this.cfg.newFolders ?? [], isDir)
-      .map((f) => (this.trusted(f.path) === false ? { ...f, untrusted: true as const } : f));
+      .map((f) => (this.trusted(f.path) === false ? { ...f, untrusted: true as const } : f))
+      .map((f) => (this.branchTrusted(f.path) === false ? { ...f, branchUntrusted: true as const } : f));
   }
 
   /** Le dossier est-il approuvé par Claude Code (lui ou un parent) ? null : configuration de Claude Code illisible. */
   trusted(path: string): boolean | null { return this.#trust.trusted(path); }
+  /** Un worktree neuf créé depuis ce dossier (branche neuve) serait-il approuvé ? null : inconnu. */
+  branchTrusted(path: string): boolean | null { return this.#trust.newWorktreeTrusted(path); }
 }

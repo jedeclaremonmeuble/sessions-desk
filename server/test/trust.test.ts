@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
 import { withDeclaredFolders } from '../src/state.ts';
-import { claudeJsonPath, gitPlace, isTrusted, TrustReader, trustedRoots, trustKey } from '../src/trust.ts';
+import { claudeJsonPath, gitPlace, isNewWorktreeTrusted, isTrusted, TrustReader, trustedRoots, trustKey } from '../src/trust.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-trust-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -123,6 +123,26 @@ describe('emplacement git lu du disque', () => {
     expect(r.trusted(join(wt, 'app', 'src'))).toBe(true);
     expect(r.trusted(nested)).toBe(false);
     expect(r.trusted(hors)).toBe(false);
+  });
+  test('branche neuve : le worktree à créer n’est approuvé que par le dépôt principal', () => {
+    const f = join(base, 'claude3.json');
+    writeFileSync(f, JSON.stringify({ projects: { [main.replace(/\\/g, '/')]: { hasTrustDialogAccepted: true } } }));
+    const r = new TrustReader(() => f);
+    expect(r.newWorktreeTrusted(main)).toBe(true);
+    expect(r.newWorktreeTrusted(join(main, 'app', 'src'))).toBe(true);
+    expect(r.newWorktreeTrusted(join(wt, 'app', 'src'))).toBe(true);     // depuis un worktree lié : même dépôt principal
+    expect(r.newWorktreeTrusted(nested)).toBe(false);                    // dépôt imbriqué : son propre dépôt principal
+    // Le worktree approuvé à lui seul ne couvre pas le worktree suivant.
+    writeFileSync(f, JSON.stringify({ projects: { [wt.replace(/\\/g, '/')]: { hasTrustDialogAccepted: true }, pad: {} } }));
+    expect(r.trusted(wt)).toBe(true);
+    expect(r.newWorktreeTrusted(wt)).toBe(false);
+    expect(new TrustReader(() => join(base, 'absent.json')).newWorktreeTrusted(main)).toBeNull();
+  });
+  test('branche neuve hors de tout dépôt git : inconnu, rien à annoncer', () => {
+    expect(isNewWorktreeTrusted(['c:/code'], { root: null, main: null })).toBeNull();
+    expect(isNewWorktreeTrusted(['c:/code'], { root: 'C:\\code\\wt', main: 'C:\\code' })).toBe(true);
+    expect(isNewWorktreeTrusted(['c:/code/wt'], { root: 'C:\\code\\wt', main: 'C:\\code' })).toBe(false);
+    expect(isNewWorktreeTrusted(['c:'], { root: 'C:\\code', main: null })).toBe(false);          // parent approuvé : ne compte pas
   });
   test('l’emplacement git est lu une fois par dossier, pas à chaque question', () => {
     const f = join(base, 'claude2.json'); writeFileSync(f, JSON.stringify({ projects: { 'C:\\x': { hasTrustDialogAccepted: true } } }));

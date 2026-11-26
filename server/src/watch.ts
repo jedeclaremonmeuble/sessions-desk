@@ -149,7 +149,7 @@ export class Watch {
     // « Lancée mais rien ne tourne » (launch-watch.ts) : une notification par lancement, la page garde le bandeau.
     try {
       for (const l of this.d.launches.takeAlerts()) {
-        const c = probableCause(l, l.worktree ? false : this.d.trusted(l.cwd));
+        const c = probableCause(l, this.d.trusted(l.cwd));
         this.notify('launch', { sessionId: null, pid: 0 }, T('Nouvelle session : rien ne tourne', 'New session: nothing is running'), `${leaf(l.cwd) || l.cwd} — ${c.text}`);
       }
     } catch { /* idem */ }

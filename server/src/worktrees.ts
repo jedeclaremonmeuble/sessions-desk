@@ -306,7 +306,8 @@ export class Worktrees {
         const s = worktreeState({ entry: e, git, pr, sessions, nested: this.#nested(e, repo) }, now);
         return { path: e.path, branch: e.branch, head: e.head, detached: e.detached, locked: e.locked, prunable: e.prunable, main: e.main, git,
           pr: pr ? { number: pr.number, url: pr.url, state: pr.state, draft: pr.draft } : null, sessions,
-          ...(!e.main && e.prunable === null && this.d.trusted?.(e.path) === false ? { untrusted: true } : {}), ...s };
+          ...(!e.main && e.prunable === null && this.d.trusted?.(e.path) === false ? { untrusted: true } : {}),
+          ...(e.prunable === null && this.d.branchTrusted?.(e.path) === false ? { branchUntrusted: true } : {}), ...s };
       }),
     })).sort((a, b) => a.name.localeCompare(b.name));
     // Hors du serveur principal, aucune passe (les worktrees seraient lus deux fois) : la page renvoie au principal.
