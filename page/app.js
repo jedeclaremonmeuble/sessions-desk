@@ -867,7 +867,7 @@ async function openTagEdit(it, anchor) {
 // Validations métier (teams-watcher.ts) : ce que le métier a tranché, qualifié par la session, avec sa
 // preuve. Pures et autonomes. Une validation métier n'est jamais un go.
 const VAL_FR = { valide:T('validé', 'approved'), 'valide-reserve':T('validé sous réserve', 'approved with reservations'), refuse:T('refusé', 'refused'), 'a-preciser':T('à préciser', 'to clarify') };
-const VAL_CH = { teams:'Teams', mail:'email', inbound:T('demande Teams', 'Teams request'), relayed:T('rapportée, sans écrit', 'reported, not in writing') };
+const VAL_CH = { teams:'Teams', mail:'email', inbound:T('demande Teams', 'Teams request'), ticket:T('note sur le ticket', 'ticket note'), relayed:T('rapportée, sans écrit', 'reported, not in writing') };
 function validationBadge(v) {
   if (!v || !v.total) return null;
   const ok = v.settled - v.refused, pl = (n, one, many) => n + ' ' + (n > 1 ? many : one);

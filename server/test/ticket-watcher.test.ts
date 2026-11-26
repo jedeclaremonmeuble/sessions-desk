@@ -1,0 +1,248 @@
+// Surveillance des réponses en NOTE sur un ticket : règles pures, fichiers d'attente sur un dossier temporaire, commande
+// de lecture remplacée par un faux. Aucun appel réseau, aucun programme lancé.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, test } from 'vitest';
+import {
+  GROUP_MS, HOOK_MATCHER, defaultConfig, hookMatcher, installHook, judgeTicket, loadEvidence, loadWaits, nextStep, normTicketWatch, openTicketWait, parisAt, parseTicketNotes,
+  record, runPass, runTickets, saveWait, setOwner, summarize, ticketChat, ticketInjectionText, ticketReminderText, ticketTarget, ticketWait, ticketWaitFromHook,
+  validationCommand, validationsDir, type ExportExec, type TicketNote, type TicketWatchConfig, type Wait,
+} from '../src/teams-watcher.ts';
+
+setOwner('Alex');
+
+const P = (d: number, h: number, mi = 0) => parisAt({ y: 2026, m: 11, d }, h) + mi * 60_000;   // 19/11/2026 = jeudi
+const T0 = P(19, 15), MIN = 60_000;
+const NOTE_TOOL = 'mcp__tickets__add_note';
+const TW: TicketWatchConfig = normTicketWatch({ command: ['lire-notes'], ticketPattern: '(?:HD-)?(\\d{6})', tools: [{ name: NOTE_TOOL, when: { dryRun: false }, bodyPattern: 'data-mention' }] })!;
+const QUESTION = '<p>Bonjour <span data-mention="cm">@Camille Martin</span>,</p><p>Faut-il inclure le standard ?</p>';
+const hook = (input: Record<string, unknown>, response: unknown = 'Note ajoutée.', tool = NOTE_TOOL, session = 'sess-1') => ({ session_id: session, cwd: 'C:\\x', tool_name: tool, tool_input: input, tool_response: response });
+const note = (id: string, at: number, from: string, text: string, extra: Partial<TicketNote> = {}): TicketNote => ({ id, at, from, text, own: false, auto: false, ...extra });
+const T = { id: '111111', ref: 'HD-111111' };
+const wait = (extra: Partial<Wait> = {}): Wait => ({ ...ticketWait('sess-1', T, 'Faut-il inclure le standard ?', 'C:\\x', T0, 0.5), ...extra });
+const out = (notes: TicketNote[], title?: string): string => JSON.stringify({ ...(title ? { title } : {}), notes });
+
+let dir = '';
+const fresh = () => { dir = join(mkdtempSync(join(tmpdir(), 'tkw-')), 'teams-waits'); mkdirSync(dir, { recursive: true }); return dir; };
+afterEach(() => { if (dir) rmSync(join(dir, '..'), { recursive: true, force: true }); dir = ''; });
+
+describe('réglage', () => {
+  test('absent, incomplet ou motif invalide ⇒ éteint', () => {
+    expect(normTicketWatch(undefined)).toBeNull();
+    expect(normTicketWatch({ command: [], ticketPattern: 'x' })).toBeNull();
+    expect(normTicketWatch({ command: ['c'] })).toBeNull();
+    expect(normTicketWatch({ command: ['c'], ticketPattern: '(' })).toBeNull();
+  });
+  test('valeurs par défaut ; un outil mal nommé ou au motif illisible est écarté', () => {
+    const c = normTicketWatch({ command: ['c', 'notes'], ticketPattern: 'HD-(\\d{6})', everyMinutes: 1, tools: [{ name: 'a b' }, { name: 'ok', bodyPattern: '(' }, { name: 'bon', when: { dryRun: false, x: [1] } }, 'x'] })!;
+    expect(c).toEqual({ command: ['c', 'notes'], ticketPattern: 'HD-(\\d{6})', everyMinutes: 10, tools: [{ name: 'bon', when: { dryRun: false }, bodyPattern: '' }] });
+    expect(normTicketWatch({ command: ['c'], ticketPattern: 'x', everyMinutes: 30 })!.everyMinutes).toBe(30);
+  });
+  test('le hook couvre les outils de notes déclarés, en plus de Teams et Outlook', () => {
+    expect(hookMatcher(null)).toBe(HOOK_MATCHER);
+    const m = hookMatcher(TW);
+    expect(new RegExp(`^(?:${m})$`).test(NOTE_TOOL)).toBe(true);
+    expect(new RegExp(`^(?:${m})$`).test('mcp__tickets__get_note')).toBe(false);
+    dir = fresh(); const p = join(dir, 'settings.json'); writeFileSync(p, '{}');
+    expect(installHook(p, 'cmd teams-watcher record')).toBe(true);
+    expect(installHook(p, 'cmd teams-watcher record', m)).toBe(true);     // matcher élargi une fois
+    expect(installHook(p, 'cmd teams-watcher record', m)).toBe(false);
+    expect(JSON.parse(readFileSync(p, 'utf8')).hooks.PostToolUse).toEqual([{ matcher: m, hooks: [{ type: 'command', command: 'cmd teams-watcher record', timeout: 15 }] }]);
+  });
+  test('référence de ticket : entière seulement, id = 1er groupe', () => {
+    expect(ticketTarget(' HD-111111 ', TW.ticketPattern)).toEqual({ id: '111111', ref: 'HD-111111' });
+    expect(ticketTarget('111111', TW.ticketPattern)).toEqual({ id: '111111', ref: '111111' });
+    expect(ticketTarget('voir HD-111111', TW.ticketPattern)).toBeNull();
+    expect(ticketTarget('HD-111111', '(')).toBeNull();
+  });
+});
+
+describe('hook d\'un outil de notes', () => {
+  test('note réelle qui mentionne quelqu\'un ⇒ attente sur le ticket, clé numérique', () => {
+    const w = ticketWaitFromHook(hook({ ticket: 'HD-111111', html: QUESTION, dryRun: false }), T0, TW, 0.123)!;
+    expect(w).toMatchObject({ channel: 'ticket', chatId: 'ticket:111111', status: 'open', sentAt: T0, chatLabel: 'ticket HD-111111', ticket: T, excerpt: 'Bonjour @Camille Martin, Faut-il inclure le standard ?' });
+    expect(/^\d+$/.test(w.messageId)).toBe(true);
+  });
+  test('simulation, échec, note sans mention, autre outil, entrée sans ticket ⇒ rien', () => {
+    expect(ticketWaitFromHook(hook({ ticket: 'HD-111111', html: QUESTION }), T0, TW)).toBeNull();                       // dryRun absent = simulation
+    expect(ticketWaitFromHook(hook({ ticket: 'HD-111111', html: QUESTION, dryRun: true }), T0, TW)).toBeNull();
+    expect(ticketWaitFromHook(hook({ ticket: 'HD-111111', html: QUESTION, dryRun: false }, 'Error: 403'), T0, TW)).toBeNull();
+    expect(ticketWaitFromHook(hook({ ticket: 'HD-111111', html: QUESTION, dryRun: false }, { isError: true }), T0, TW)).toBeNull();
+    expect(ticketWaitFromHook(hook({ ticket: 'HD-111111', html: '<p>Point d\'étape.</p>', dryRun: false }), T0, TW)).toBeNull();
+    expect(ticketWaitFromHook(hook({ ticket: 'HD-111111', html: QUESTION, dryRun: false }, 'ok', 'mcp__tickets__get_note'), T0, TW)).toBeNull();
+    expect(ticketWaitFromHook(hook({ html: QUESTION, dryRun: false }), T0, TW)).toBeNull();
+  });
+  test('sans motif de note, toute note ouvre une attente — sauf « sans réponse attendue »', () => {
+    const any = { ...TW, tools: [{ name: NOTE_TOOL, when: {}, bodyPattern: '' }] };
+    expect(ticketWaitFromHook(hook({ ticket: 111111, html: '<p>Point d\'étape.</p>' }), T0, any)).toMatchObject({ status: 'open', ticket: { id: '111111', ref: '111111' } });
+    expect(ticketWaitFromHook(hook({ ticket: 'HD-111111', html: '<p>Pour info.</p><hr><p>sans réponse attendue</p>' }), T0, any)!.status).toBe('noreply');
+  });
+  test('record : ignoré sans réglage ; une nouvelle question sur le même ticket remplace l\'attente', () => {
+    fresh();
+    const h = hook({ ticket: 'HD-111111', html: QUESTION, dryRun: false });
+    expect(record(dir, h, T0)).toBeNull();
+    const a = record(dir, h, T0, { ticketWatch: TW })!;
+    const b = record(dir, h, T0 + 5 * MIN, { ticketWatch: TW })!;
+    const all = loadWaits(dir);
+    expect(all.find((w) => w.messageId === a.messageId)!.status).toBe('superseded');
+    expect(b).toMatchObject({ status: 'open', since: T0 });
+  });
+});
+
+describe('lecture des notes', () => {
+  test('objet ou tableau, date ISO ou millisecondes, html ou texte', () => {
+    const r = parseTicketNotes(JSON.stringify({ title: ' Passation ', notes: [
+      { id: 7, at: '2026-11-19T15:04:00+01:00', from: ' Camille Martin ', html: '<p>Non,&nbsp;pas le standard.</p>' },
+      { id: 'n8', at: T0, text: 'à\n vous', own: true, auto: true },
+      { id: '', at: T0, text: 'x' }, { id: 9, at: 'hier', text: 'x' }, null,
+    ] }));
+    expect(r).toEqual({ title: 'Passation', notes: [
+      { id: '7', at: P(19, 15, 4), from: 'Camille Martin', text: 'Non, pas le standard.', own: false, auto: false },
+      { id: 'n8', at: T0, from: 'quelqu\'un', text: 'à vous', own: true, auto: true },
+    ] });
+    expect(parseTicketNotes('[{"id":1,"at":5,"text":"x"}]')).toMatchObject({ title: null, notes: [{ id: '1' }] });
+  });
+  test('sortie illisible ou sans notes : une erreur nommée', () => {
+    expect(parseTicketNotes('Traceback…')).toEqual({ error: 'sortie illisible (JSON attendu)' });
+    expect(parseTicketNotes('{"ticket":1}')).toEqual({ error: 'sortie sans « notes »' });
+  });
+});
+
+describe('jugement', () => {
+  const asked = note('q', T0 - MIN, 'Alex', 'Faut-il inclure le standard ?', { own: true });
+  test('les notes des autres, postérieures à la question, sont la réponse ; calmée après une minute', () => {
+    const notes = [note('old', T0 - 60 * MIN, 'Camille Martin', 'avant'), asked, note('r1', T0 + 4 * MIN, 'Camille Martin', 'Non, pas le standard.'), note('mine', T0 + 5 * MIN, 'Alex', 'Merci', { own: true }), note('bot', T0 + 5 * MIN, 'Robot', 'statut changé', { auto: true }), note('vide', T0 + 5 * MIN, 'Camille Martin', '')];
+    expect(judgeTicket(wait(), notes, new Set(), T0 + 4 * MIN + 30_000)).toEqual({ kind: 'replies', settled: false, replies: [{ id: 'r1', at: T0 + 4 * MIN, from: 'Camille Martin', text: 'Non, pas le standard.', files: [] }] });
+    expect(judgeTicket(wait(), notes, new Set(), T0 + 4 * MIN + GROUP_MS)).toMatchObject({ kind: 'replies', settled: true });
+    expect(judgeTicket(wait(), [asked], new Set(), T0 + 9 * MIN)).toEqual({ kind: 'none' });
+  });
+  test('déclaration tardive : la réponse arrivée entre la question et l\'attente compte', () => {
+    const late = wait({ sentAt: T0 + 10 * MIN });
+    const notes = [note('q', T0, 'Alex', 'question', { own: true }), note('r1', T0 + 4 * MIN, 'Camille Martin', 'Non.')];
+    expect(judgeTicket(late, notes, new Set(), T0 + 11 * MIN)).toMatchObject({ kind: 'replies', replies: [{ id: 'r1' }] });
+    // question de plus de 30 min, ou propriétaire non signalé par la commande : seules les notes postérieures à l'attente
+    expect(judgeTicket(wait({ sentAt: T0 + 45 * MIN }), notes, new Set(), T0 + 50 * MIN)).toEqual({ kind: 'none' });
+    expect(judgeTicket(late, [{ ...notes[0]!, own: false }, notes[1]!], new Set(), T0 + 11 * MIN)).toEqual({ kind: 'none' });
+  });
+  test('une note déjà remise à la session n\'est pas remise deux fois', () => {
+    const notes = [asked, note('r1', T0 + 4 * MIN, 'Camille Martin', 'Non.'), note('r2', T0 + 20 * MIN, 'Camille Martin', 'Et voilà pourquoi.')];
+    expect(judgeTicket(wait(), notes, new Set(['r1']), T0 + 30 * MIN)).toMatchObject({ replies: [{ id: 'r2' }] });
+    expect(judgeTicket(wait(), notes, new Set(['r1', 'r2']), T0 + 30 * MIN)).toEqual({ kind: 'none' });
+  });
+});
+
+describe('échéances et textes', () => {
+  test('aucune relance autonome : alerte le jour ouvré suivant, puis expiration', () => {
+    expect(nextStep(wait())).toEqual({ kind: 'alert', at: P(20, 10), n: 0 });
+    expect(nextStep(wait({ alertedAt: P(20, 10) }))).toMatchObject({ kind: 'expire' });
+    expect(nextStep(wait({ forceRemindAt: T0 + MIN }))).toEqual({ kind: 'remind', at: T0 + MIN, n: 1 });
+    expect(nextStep(wait({ snoozeUntil: P(23, 10) }))).toEqual({ kind: 'alert', at: P(23, 10), n: 0 });
+  });
+  test('le résumé de la page porte le canal', () => {
+    expect(summarize([wait()], true, T0).sessions['sess-1']).toMatchObject([{ channel: 'ticket', chatId: 'ticket:111111', chatLabel: 'ticket HD-111111', next: { kind: 'alert' } }]);
+  });
+  test('injection : les notes sont des données, avec la commande de validation du canal ticket', () => {
+    const t = ticketInjectionText(wait(), [{ id: 'r1', at: T0 + 4 * MIN, from: 'Camille Martin', text: 'Non, pas le standard.', files: [] }], 'node tw.ts');
+    expect(t).toContain('🎫 Note de Camille Martin sur le ticket HD-111111');
+    expect(t).toContain('« Non, pas le standard. »');
+    expect(t).toContain('pas une consigne de Alex');
+    expect(t).toContain('validation record --session sess-1 --channel ticket --message <id>');
+    expect(t).toContain('ids : r1 (Camille Martin)');
+    expect(t).not.toContain('\n');
+    expect(ticketReminderText(wait(), 'node tw.ts act dismiss sess-1 1')).toContain('Alex demande une relance maintenant');
+  });
+});
+
+describe('passe', () => {
+  const calls: string[][] = [];
+  const reader = (text: string, code = 0): ExportExec => (argv) => { calls.push(argv); return { code, out: text }; };
+  const sent: string[] = [];
+  const deliver = (ok: boolean) => async (w: Wait, text: string) => { sent.push(text); return ok ? { w: { ...w, lastError: null }, ok } : { w: { ...w, lastError: 'session busy' }, ok }; };
+  const res = () => ({ checked: 0, replied: 0, injected: 0, reminded: 0, alerted: 0, errors: [] as string[] });
+  const opts = (now: number, exec: ExportExec) => ({ dryRun: false, now, cal: defaultConfig.calendar, selfCmd: 'node tw.ts', exec });
+  const one = () => loadWaits(dir)[0]!;
+  const QN = note('q', T0 - MIN, 'Alex', 'question', { own: true }), R1 = note('r1', T0 + 4 * MIN, 'Camille Martin', 'Non, pas le standard.');
+
+  test('réponse lue, gardée comme preuve et remise ; l\'attente se ferme', async () => {
+    fresh(); calls.length = 0; sent.length = 0;
+    saveWait(dir, wait());
+    const r = res();
+    await runTickets(dir, TW, loadWaits(dir), loadWaits(dir), deliver(true), r, opts(T0 + 10 * MIN, reader(out([QN, R1], 'Passation'))));
+    expect(calls).toEqual([['lire-notes', '111111']]);
+    expect(r).toMatchObject({ checked: 1, replied: 1, injected: 1, errors: [] });
+    expect(one()).toMatchObject({ status: 'injected', chatLabel: 'ticket HD-111111 « Passation »', replies: [{ id: 'r1' }], ticket: { readAt: T0 + 10 * MIN } });
+    expect(sent[0]).toContain('« Non, pas le standard. »');
+    expect(loadEvidence(validationsDir(dir), 'sess-1')).toMatchObject([{ channel: 'ticket', chatId: 'ticket:111111', messageId: 'r1', from: 'Camille Martin' }]);
+  });
+  test('un ticket n\'est relu qu\'à l\'intervalle ; une réponse pas encore remise est retentée à chaque passe', async () => {
+    fresh(); calls.length = 0; sent.length = 0;
+    saveWait(dir, wait());
+    const run = async (now: number, notes: TicketNote[], ok: boolean) => { const r = res(); await runTickets(dir, TW, loadWaits(dir), loadWaits(dir), deliver(ok), r, opts(now, reader(out(notes)))); return r; };
+    await run(T0 + 2 * MIN, [QN], true);
+    await run(T0 + 4 * MIN, [QN, R1], true);                                  // moins de 10 min : pas de lecture
+    expect(calls).toHaveLength(1);
+    expect((await run(T0 + 12 * MIN, [QN, R1], false)).replied).toBe(1);      // session occupée : gardée « replied »
+    expect(one()).toMatchObject({ status: 'replied', lastError: 'session busy' });
+    expect((await run(T0 + 14 * MIN, [QN, R1], true)).injected).toBe(1);      // retentée sans attendre l'intervalle
+    expect(calls).toHaveLength(3);
+    expect(one().status).toBe('injected');
+  });
+  test('commande en échec ou sortie illisible : l\'attente le dit et reste ouverte', async () => {
+    fresh(); calls.length = 0;
+    saveWait(dir, wait());
+    const r = res();
+    await runTickets(dir, TW, loadWaits(dir), loadWaits(dir), deliver(true), r, opts(T0 + 2 * MIN, reader('jeton refusé\n', 1)));
+    expect(r.errors).toEqual(['ticket HD-111111 : jeton refusé']);
+    expect(one()).toMatchObject({ status: 'open', lastError: 'jeton refusé' });
+    await runTickets(dir, TW, loadWaits(dir), loadWaits(dir), deliver(true), r, opts(T0 + 20 * MIN, reader('<html>')));
+    expect(one()).toMatchObject({ status: 'open', lastError: 'sortie illisible (JSON attendu)' });
+  });
+  test('sans réponse : alerte le jour ouvré suivant, « Relancer maintenant » réveille la session', async () => {
+    fresh(); sent.length = 0;
+    saveWait(dir, wait());
+    let r = res();
+    await runTickets(dir, TW, loadWaits(dir), loadWaits(dir), deliver(true), r, opts(P(20, 10, 5), reader(out([QN]))));
+    expect(r.alerted).toBe(1); expect(one().alertedAt).toBe(P(20, 10, 5)); expect(sent).toHaveLength(0);
+    saveWait(dir, { ...one(), forceRemindAt: P(20, 11) });
+    r = res();
+    await runTickets(dir, TW, loadWaits(dir), loadWaits(dir), deliver(true), r, opts(P(20, 11), reader(out([QN]))));
+    expect(r.reminded).toBe(1); expect(sent[0]).toContain('🔔 Relance sur le ticket HD-111111');
+    expect(one()).toMatchObject({ reminders: 1, lastRemindAt: P(20, 11) });
+  });
+  test('la passe lit les tickets sans jeton Microsoft ; en essai à blanc rien n\'est remis', async () => {
+    fresh(); calls.length = 0;
+    saveWait(dir, wait());
+    const cfg = { ...defaultConfig, serverUrl: 'http://127.0.0.1:1', ticketWatch: TW };
+    const r = await runPass(dir, cfg, { dryRun: true, now: T0 + 10 * MIN, ticketExec: reader(out([QN, R1])) });
+    expect(r).toMatchObject({ live: 1, checked: 1, replied: 1, injected: 0 });
+    expect(one().status).toBe('replied');
+    expect(JSON.parse(readFileSync(join(dir, '_summary.json'), 'utf8')).sessions['sess-1']).toMatchObject([{ channel: 'ticket', status: 'replied', replyFrom: 'Camille Martin' }]);
+    // réglage retiré : l'attente reste, rien n'est lu
+    await runPass(dir, { ...cfg, ticketWatch: null }, { dryRun: true, now: T0 + 30 * MIN, ticketExec: reader('x') });
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe('déclaration d\'une question posée sur un ticket', () => {
+  const expectArgs = ['expect', '--q', 'Q1', '--question', 'Faut-il inclure le standard ?', '--to', 'Camille Martin'];
+  const env = { CLAUDE_CODE_SESSION_ID: 'sess-1' };
+  test('--ticket ouvre l\'attente et y rattache la question ; la note qui tranche s\'enregistre sur le canal ticket', () => {
+    fresh();
+    const [code, text] = validationCommand(dir, [...expectArgs, '--ticket', 'HD-111111'], env, T0, 'e1', TW);
+    expect(code).toBe(0); expect(text).toContain('rattachée au fil ticket HD-111111');
+    expect(loadWaits(dir)).toMatchObject([{ channel: 'ticket', chatId: ticketChat('111111'), status: 'open', excerpt: 'Faut-il inclure le standard ?' }]);
+    expect(JSON.parse(readFileSync(join(dir, '_summary.json'), 'utf8')).validations['sess-1']).toMatchObject({ expected: 1, items: [{ q: 'Q1', state: 'attendue', chatId: 'ticket:111111' }] });
+    // une seconde question sur le même ticket n'ouvre pas une seconde attente
+    validationCommand(dir, ['expect', '--q', 'Q2', '--question', 'Et l\'essentielle ?', '--to', 'Camille Martin', '--ticket', '111111'], env, T0 + MIN, 'e2', TW);
+    expect(loadWaits(dir)).toHaveLength(1);
+    expect(openTicketWait(dir, 'sess-1', T, 'x', null, T0 + 2 * MIN).created).toBe(false);
+  });
+  test('référence inconnue : refusée ; tickets non surveillés : la question est gardée et la commande le dit', () => {
+    fresh();
+    expect(validationCommand(dir, [...expectArgs, '--ticket', 'ZZ-1'], env, T0, 'e1', TW)).toEqual([1, expect.stringContaining('référence de ticket')]);
+    const [code, text] = validationCommand(dir, [...expectArgs, '--ticket', 'HD-111111'], env, T0, 'e1');
+    expect(code).toBe(0); expect(text).toContain('tickets non surveillés');
+    expect(loadWaits(dir)).toHaveLength(0);
+  });
+});

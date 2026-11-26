@@ -245,6 +245,65 @@
                 "ticketPattern"
               ]
             },
+            "ticketWatch": {
+              "description": "Watch the notes of a ticket a session asked a question on.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 400
+                  },
+                  "description": "Command that reads the notes of a ticket: it gets the id as last argument and prints JSON, e.g. [\"python\", \"C:/tools/tickets.py\", \"notes\"].",
+                  "maxItems": 20
+                },
+                "ticketPattern": {
+                  "type": "string",
+                  "description": "Ticket reference; group 1 is the id passed to the command.",
+                  "format": "regex"
+                },
+                "everyMinutes": {
+                  "type": "integer",
+                  "description": "A watched ticket is read again at this interval (10 by default).",
+                  "minimum": 2,
+                  "maximum": 1440
+                },
+                "tools": {
+                  "type": "array",
+                  "description": "Note tools whose successful call opens a wait on the ticket named in their input.",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "description": "Tool name as Claude Code writes it, e.g. mcp__tickets__add_note.",
+                        "pattern": "^[\\w-]{1,200}$"
+                      },
+                      "when": {
+                        "type": "object",
+                        "description": "Input values the call must carry, e.g. { \"dryRun\": false } for a tool that simulates by default."
+                      },
+                      "bodyPattern": {
+                        "type": "string",
+                        "description": "The note must match it to open a wait (e.g. the markup of a mention); absent, every note does.",
+                        "format": "regex"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "command",
+                "ticketPattern"
+              ]
+            },
             "conversations": {
               "type": "object",
               "additionalProperties": false,
