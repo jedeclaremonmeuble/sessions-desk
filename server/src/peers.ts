@@ -6,6 +6,10 @@
 // de routes : lire un écran, une conversation ; répondre. Fermer, relancer, lancer une session ne sont pas relayés —
 // et le pair applique de toute façon ses propres refus à distance.
 //
+// De l'état d'un pair, on garde ses sessions et ce qui les éclaire (`peerHost`) : le quota du compte connecté LÀ-BAS
+// (c'est lui que ses sessions consomment), ses signes vitaux, sa version, et les tables par session — attentes et
+// validations Teams, fermeture automatique, passations. Tout cela se LIT d'ici ; rien ne s'y commande.
+//
 // Rien n'est recopié : favoris, tags, transcripts restent sur le poste qui porte la session. Un pair injoignable
 // (éteint, en veille) est un état normal : il est dit, il ne ralentit rien (lectures en parallèle, hors de la boucle).
 import { T } from './i18n.ts';
@@ -71,6 +75,42 @@ export function peerSessions(name: string, state: unknown, now: number): Record<
   return out;
 }
 
+const obj = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
+/** D'une table tenue par identifiant de session, les seules entrées des sessions gardées. */
+function own(v: unknown, ids: Set<string>): Record<string, unknown> {
+  const o = obj(v), out: Record<string, unknown> = {};
+  if (o) for (const k of Object.keys(o)) if (ids.has(k)) out[k] = o[k];
+  return out;
+}
+const MAX_ACCOUNTS = 8;
+
+/** Ce qu'on garde de l'état d'un pair en plus de ses sessions : le poste (quota du compte connecté là-bas, signes
+ *  vitaux et leurs seuils, version du serveur) et, pour les sessions gardées (`ids`) seulement, ce que son état range
+ *  par identifiant de session. Liste fermée de clés : le reste de l'état d'un pair n'arrive pas à la page. null : état
+ *  illisible. */
+export function peerHost(state: unknown, ids: Set<string>, now: number): Record<string, unknown> | null {
+  const st = obj(state); if (!st) return null;
+  const skew = typeof st.now === 'number' && Number.isFinite(st.now) ? now - st.now : 0;
+  const out: Record<string, unknown> = {};
+  if (Array.isArray(st.quota)) out.quota = st.quota.filter((q) => obj(q) !== null).slice(0, MAX_ACCOUNTS);
+  if (obj(st.promptSuggestion)) out.promptSuggestion = st.promptSuggestion;
+  const v = obj(st.vitals);
+  if (v) out.vitals = { ...v, procs: Array.isArray(v.procs) ? v.procs.slice(0, 5) : [], ...(typeof v.at === 'number' ? { at: v.at + skew } : {}) };
+  const ui = obj(st.ui);
+  if (ui && obj(ui.vitals)) out.vitalsLevels = ui.vitals;
+  const sv = obj(st.server);
+  if (sv) out.server = { version: typeof sv.version === 'string' ? sv.version : null, commit: typeof sv.commit === 'string' ? sv.commit : null };
+  const t = obj(st.teams);
+  if (t) out.teams = { enabled: t.enabled, reminders: t.reminders, sessions: own(t.sessions, ids), inbound: own(t.inbound, ids), validations: own(t.validations, ids) };
+  out.autoClose = own(st.autoClose, ids);
+  const h = obj(st.handoffs);
+  if (h) out.handoffs = {
+    auto: (Array.isArray(h.auto) ? h.auto : []).filter((x) => typeof x === 'string' && ids.has(x)),
+    jobs: (Array.isArray(h.jobs) ? h.jobs : []).filter((j) => { const o = obj(j); return !!o && (ids.has(o.from as string) || ids.has(o.to as string)); }),
+  };
+  return out;
+}
+
 export interface PeerView {
   name: string;
   /** Lu il y a moins de 10 s. */
@@ -79,10 +119,12 @@ export interface PeerView {
   at: number;
   error: string | null;
   sessions: Record<string, unknown>[];
+  /** Le poste et ce qu'il range par session (`peerHost`) ; null tant qu'il n'est pas lu. */
+  host: Record<string, unknown> | null;
 }
 export interface Forwarded { status: number; type: string; body: Buffer }
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
-interface Slot { at: number; error: string | null; sessions: Record<string, unknown>[]; tried: number; busy: boolean }
+interface Slot { at: number; error: string | null; sessions: Record<string, unknown>[]; host: Record<string, unknown> | null; tried: number; busy: boolean }
 
 export class Peers {
   readonly names: string[];
@@ -93,7 +135,7 @@ export class Peers {
 
   constructor(names: string[], selfOrigin: () => string | null, fetchFn: FetchFn = (u, i) => fetch(u, i)) {
     this.names = names; this.#self = selfOrigin; this.#fetch = fetchFn;
-    for (const n of names) this.#slots.set(n, { at: 0, error: null, sessions: [], tried: 0, busy: false });
+    for (const n of names) this.#slots.set(n, { at: 0, error: null, sessions: [], host: null, tried: 0, busy: false });
   }
   get enabled(): boolean { return this.names.length > 0; }
   has(name: string): boolean { return this.#slots.has(name); }
@@ -118,15 +160,16 @@ export class Peers {
     try {
       const r = await this.#fetch(`${origin}/api/state`, { headers: { [PEER_HEADER]: '1' }, signal: AbortSignal.timeout(POLL_TIMEOUT_MS), redirect: 'error' });
       if (!r.ok) { s.error = r.status === 403 ? T('accès refusé par ce poste (403)', 'access refused by that machine (403)') : T(`réponse ${r.status}`, `answer ${r.status}`); s.sessions = []; return; }
-      const now = Date.now();
-      s.sessions = peerSessions(name, await r.json(), now); s.at = now; s.error = null;
+      const now = Date.now(), st: unknown = await r.json();
+      s.sessions = peerSessions(name, st, now); s.host = peerHost(st, new Set(s.sessions.map((x) => x.sessionId as string)), now);
+      s.at = now; s.error = null;
     } catch (e) { s.error = unreachable(e); s.sessions = []; }
   }
 
   view(now: number): PeerView[] {
     return this.names.map((name) => {
       const s = this.#slots.get(name)!; const ok = s.at > 0 && now - s.at <= FRESH_MS && s.error === null;
-      return { name, ok, at: s.at, error: ok ? null : s.error, sessions: ok ? s.sessions : [] };
+      return { name, ok, at: s.at, error: ok ? null : s.error, sessions: ok ? s.sessions : [], host: ok ? s.host : null };
     });
   }
 

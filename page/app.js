@@ -751,6 +751,54 @@ function peerPage(selfUrl, it) {
   return m && it && it.machine ? 'https://' + it.machine + '.' + m[1] + '/?sel=' + encodeURIComponent(it.sessionId) : null;
 }
 
+// Ce que la page lit pour une session : l'état d'ici, ou ce que le serveur garde de l'état de SON poste (`host` du
+// pair, serveur : peers.ts — quota, signes vitaux, version, tables par session). Poste pas lu : rien. PURE (testée).
+function hostOf(it, d) {
+  if (!it || !it.machine) return d || {};
+  const p = ((d && d.peers) || []).find(p => p && p.name === it.machine);
+  return (p && p.host) || {};
+}
+// Le poste d'une session d'ailleurs, dans sa fiche : le quota du compte connecté LÀ-BAS (c'est lui qu'elle consomme,
+// pas celui du bandeau), ce qui y franchit un seuil, puis ses signes vitaux et sa version. hostRows est PURE (testée) :
+// (quotas du poste [quotaView + uuid, plan, resetIn], mode dégradé, signes vitaux [vitalsView], version là-bas,
+// version d'ici, comptes connectés ici) → { parts: [{ text, level, tip }], sub: [texte] } ; `level` vide : texte simple.
+function hostRows(qs, sm, vit, ver, here, mine) {
+  const parts = [], sub = [], tag = l => l === 'waiting' ? 'ko' : l === 'ask' ? 'pending' : 'ok';
+  const all = qs || [], act = all.some(v => v.active) ? all.filter(v => v.active) : all;
+  for (const v of act) {
+    const same = (mine || []).includes(v.uuid || v.alias);
+    parts.push({ text: T('compte ', 'account ') + (v.alias.split('@')[0] || '?') + (v.plan ? ' · ' + v.plan : ''), level: '',
+      tip: v.alias + (same ? T(' — le compte connecté sur ce poste-ci aussi : même quota', ' — also the account signed in on this machine: same quota') : (mine || []).length ? T(' — un autre compte que celui de ce poste-ci : son quota est à part', ' — another account than this machine’s: its quota is separate') : '') });
+    if (!v.ok) { parts.push({ text: T('quota pas encore mesuré', 'quota not measured yet'), level: 'pending', tip: v.status || '' }); continue; }
+    parts.push({ text: Math.round(v.pct) + T(' % semaine', '% week'), level: v.expired ? 'draft' : tag(v.level), tip: v.expired ? T('Relevé d’avant la remise du quota', 'Reading from before the quota reset') : T('Quota hebdomadaire du compte connecté sur ce poste', 'Weekly quota of the account signed in on that machine') });
+    for (const m of v.models || []) parts.push({ text: Math.round(m.pct) + ' % ' + m.name, level: tag(m.level), tip: T('Quota hebdomadaire propre au modèle ', 'Weekly quota of the model ') + m.name });
+    if (v.fiveHour) parts.push({ text: Math.round(v.fiveHour.pct) + T(' % sur 5 h', '% over 5 h'), level: tag(v.fiveHour.pct >= 90 ? 'waiting' : v.fiveHour.pct >= 75 ? 'ask' : ''), tip: T('Fenêtre de 5 heures', '5-hour window') });
+    if (v.resetIn) parts.push({ text: '↻ ' + v.resetIn, level: v.fullAt ? 'pending' : '', tip: v.fullAt ? T('Quota plein avant la remise', 'Quota full before the reset') : T('Remise du quota', 'Quota reset') });
+    if (v.stale && !v.expired) parts.push({ text: T('relevé ancien', 'old reading'), level: 'draft', tip: T('Relevé de plus de 30 minutes, ou dernière tentative en échec', 'Reading older than 30 minutes, or last attempt failed') });
+  }
+  if (!act.length) sub.push(T('quota non relevé sur ce poste', 'quota not read on that machine'));
+  if (sm) parts.push({ text: T('💡 mode dégradé', '💡 degraded mode'), level: tag(sm.level), tip: sm.tip });
+  for (const c of (vit && vit.cells) || []) {
+    if (c.level === 'ask' || c.level === 'waiting') parts.push({ text: c.big + ' ' + c.label, level: tag(c.level), tip: c.tip });
+    else sub.push(c.big + ' ' + c.label);
+  }
+  if (vit && vit.stale) sub.push(T('signes vitaux anciens', 'old vitals'));
+  if (ver) sub.push('Sessions Desk v' + ver + (here && here !== ver ? T(' (ici v' + here + ')', ' (here v' + here + ')') : ''));
+  return { parts, sub };
+}
+function hostBlock(it) {
+  const h = hostOf(it, data), now = Date.now();
+  const qs = (h.quota || []).map(q => { const v = quotaView(q, now); return { ...v, uuid: q.uuid || '', plan: q.plan ? PLAN_FR(q.plan) : '', resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }; });
+  const vit = vitalsView(h.vitals, h.vitalsLevels, now);
+  const r = hostRows(qs, suggestionMode(h.quota, h.promptSuggestion, now), vit, h.server && h.server.version, data.server && data.server.version, ((data && data.quota) || []).filter(q => q.active).map(q => q.uuid || q.alias));
+  const box = el('div', 'gitbox hostbox'), line = el('div', 'gl');
+  const w = el('span', 'gw', '🖧 ' + it.machine); w.title = T('Le poste qui porte cette session : son compte, son quota, son état', 'The machine that runs this session: its account, its quota, its state'); line.append(w);
+  for (const p of r.parts) { const x = p.level ? el('span', 'tag ' + p.level, p.text) : el('span', null, ' · ' + p.text); if (p.tip) x.title = p.tip; line.append(x); }
+  box.append(line);
+  if (r.sub.length) { const l2 = el('div', 'gl gl2', r.sub.join(' · ')); if (vit) l2.title = vit.tip; box.append(l2); }
+  return box;
+}
+
 function allItems() {
   if (!data) return [];
   const rg = runGroup();          // runs du lanceur : la session headless d'un run en cours est absorbée par lui
@@ -962,7 +1010,7 @@ function valsBlock(key, items, head, get, sess) {
   };
   return d;
 }
-const validationsOf = it => (data && data.teams && data.teams.validations && it.sessionId && data.teams.validations[it.sessionId]) || null;
+const validationsOf = it => { const t = hostOf(it, data).teams; return (t && t.validations && it.sessionId && t.validations[it.sessionId]) || null; };
 
 // ── Indicateurs d'une session : temps de travail et sous-agents (/api/indicators, serveur : indicators.ts) ──
 // Ce que le terminal de Claude Code est seul à montrer (« Worked for 5m 12s », « Done (8 tool uses · 91k tokens · 1m 4s) »).
@@ -1398,11 +1446,11 @@ async function teamsWaitAction(it, w, action) {
 function teamsHeld(state, waits) {
   return ['done', 'idle', 'closed'].includes(state) && (waits || []).some(w => w.status === 'open');
 }
-const teamsWaitsOf = it => (data && data.teams && data.teams.sessions && it.sessionId && data.teams.sessions[it.sessionId]) || [];
+const teamsWaitsOf = it => { const t = hostOf(it, data).teams; return (t && t.sessions && it.sessionId && t.sessions[it.sessionId]) || []; };
 // Demande Teams ENTRANTE : la session a été ouverte par le veilleur pour un message reçu en direct. Elle
 // propose une réponse ; l'envoi au collègue est un geste de l'utilisateur, en deux clics (le rendu repart toutes les 2 s :
 // l'armement vit ici, pas dans le bouton).
-const teamsInboundOf = it => (data && data.teams && data.teams.inbound && it.sessionId && data.teams.inbound[it.sessionId]) || null;
+const teamsInboundOf = it => { const t = hostOf(it, data).teams; return (t && t.inbound && it.sessionId && t.inbound[it.sessionId]) || null; };
 let inboundArmed = { id: null, at: 0 };
 const inboundIsArmed = it => inboundArmed.id === it.sessionId && Date.now() - inboundArmed.at < 6000;
 function teamsInboundOrder(inb) {
@@ -1578,7 +1626,10 @@ function closableLabel(plan, now) {
   if (!plan.at) return base;
   return base + (plan.at > now ? T(' · fermeture auto dans ' + ago(plan.at - now), ' · closes by itself in ' + ago(plan.at - now)) : T(' · fermeture auto imminente', ' · closing by itself shortly'));
 }
-const closableText = it => closableLabel(data && data.autoClose && it.sessionId ? data.autoClose[it.sessionId] : null, data ? data.now : 0);
+const closableText = it => { const ac = hostOf(it, data).autoClose; return closableLabel(ac && it.sessionId ? ac[it.sessionId] : null, data ? data.now : 0); };
+// « Peut se fermer » dit dans la fiche d'une session d'ailleurs aussi : même règle, lue seulement — `closable` reste
+// réservée aux sessions d'ici, c'est elle qui autorise les fermetures.
+const closableShown = it => closable(it && it.kind === 'peer' ? { ...it, kind: 'open' } : it);
 const plural = (n, one, many) => n + ' ' + (n > 1 ? many : one);
 const gitOpen = new Set();          // sessions dont la liste des fichiers est dépliée (survit aux rafraîchissements)
 // Lien « relire le diff » d'une session ouverte dont l'état git est lu (vue ?view=review) ; null sinon.
@@ -1593,18 +1644,19 @@ function rvLink(it) {
 function gitBlock(it) {
   const box = el('div', 'gitbox'), g = it.git;
   const line = el('div', 'gl');
-  const refresh = el('a', null, T('actualiser', 'refresh')); refresh.href = '#';
-  refresh.onclick = async e => { e.preventDefault(); try { await post('/api/git-refresh?pid=' + it.pid); say(T('lecture de l\'état git…', 'reading git status…')); } catch { say(T('échec de la demande', 'request failed')); } };
+  // Session d'un autre poste : l'état git est celui que SON serveur a lu ; il ne se relit pas d'ici.
+  const refresh = it.machine ? el('span', null, T('sur ' + it.machine, 'on ' + it.machine)) : el('a', null, T('actualiser', 'refresh')); if (!it.machine) refresh.href = '#';
+  if (!it.machine) refresh.onclick = async e => { e.preventDefault(); try { await post('/api/git-refresh?pid=' + it.pid); say(T('lecture de l\'état git…', 'reading git status…')); } catch { say(T('échec de la demande', 'request failed')); } };
   if (!g) { line.append(el('span', null, T('Changements : ' + (it.gitDir ? 'pas encore lus (' + short(it.gitDir) + ')' : 'dossier inconnu') + ' · ', 'Changes: ' + (it.gitDir ? 'not read yet (' + short(it.gitDir) + ')' : 'unknown folder') + ' · ')), refresh); const rv0 = rvLink(it); if (rv0) line.append(' · ', rv0); box.append(line); return box; }
   if (!g.worktree) {
     line.append(el('span', 'gw', T('pas de worktree', 'no worktree')), T(' · aucun worktree existant dans ses dernières commandes (jamais créé, ou déjà purgé) : elle travaille dans la copie principale, partagée — ses changements n\'y sont pas isolables', ' · no existing worktree in its recent commands (never created, or already removed): it works in the main, shared checkout — its changes cannot be isolated there'));
-    if (closable(it)) { const t = el('span', 'tag merged', closableText(it)); t.title = T('Inactive et PR mergée', 'Idle and PR merged'); line.append(t); }
+    if (closableShown(it)) { const t = el('span', 'tag merged', closableText(it)); t.title = T('Inactive et PR mergée', 'Idle and PR merged'); line.append(t); }
     const rv = rvLink(it); if (rv) line.append(' · ', rv);
     box.append(line); return box;
   }
-  const w = el('span', 'gw', 'worktree ' + g.top.split('\\').pop()); w.title = g.top + T('\nDéduit des dernières commandes de la session', '\nInferred from the session\'s recent commands'); line.append(w);
+  const w = el('span', 'gw', 'worktree ' + g.top.split(/[\\/]/).pop()); w.title = g.top + T('\nDéduit des dernières commandes de la session', '\nInferred from the session\'s recent commands'); line.append(w);
   line.append(' · ' + (g.branch && g.branch !== '(detached)' ? T('branche ', 'branch ') + g.branch : T('HEAD détaché', 'detached HEAD')));
-  if (closable(it)) { const t = el('span', 'tag merged', closableText(it)); t.title = T('Inactive, rien à commiter ni à pousser, ' + (prMerged(it) ? 'PR mergée' : 'branche intégrée à ' + g.base), 'Idle, nothing to commit or push, ' + (prMerged(it) ? 'PR merged' : 'branch merged into ' + g.base)); line.append(t); }
+  if (closableShown(it)) { const t = el('span', 'tag merged', closableText(it)); t.title = T('Inactive, rien à commiter ni à pousser, ' + (prMerged(it) ? 'PR mergée' : 'branche intégrée à ' + g.base), 'Idle, nothing to commit or push, ' + (prMerged(it) ? 'PR merged' : 'branch merged into ' + g.base)); line.append(t); }
   line.append(el('span', 'tag ' + (g.nFiles ? 'ko' : 'ok'), g.nFiles ? plural(g.nFiles, T('fichier non commité', 'uncommitted file'), T('fichiers non commités', 'uncommitted files')) : T('rien à commiter', 'nothing to commit')));
   if (g.upstream) { if (g.ahead) line.append(el('span', 'tag pending', plural(g.ahead, T('commit non poussé', 'unpushed commit'), T('commits non poussés', 'unpushed commits')))); else line.append(el('span', 'tag ok', T('tout est poussé', 'everything pushed'))); }
   else if (g.branch && g.branch !== '(detached)') line.append(el('span', 'tag pending', T('branche jamais poussée', 'branch never pushed')));
@@ -6056,8 +6108,8 @@ function renderList() {
       if (inb) { const x = el('span', 'tw inb', T('📥 demande Teams de ' + (inb.chatLabel || inb.from), '📥 Teams request from ' + (inb.chatLabel || inb.from))); x.title = T('Session ouverte automatiquement pour un message reçu en direct sur Teams : elle propose une réponse, rien ne part sans toi', 'Session opened automatically for a direct message received on Teams: it suggests a reply, nothing is sent without you'); r.append(x); }
       const tws = teamsWaitsOf(it);
       if (tws.length) {
-        const tw = el('span', 'tw' + (tws.some(w => w.status === 'replied') ? ' rep' : tws.some(w => w.alertedAt) ? ' alert' : ''), teamsWaitLine(tws[0], data.now, data.teams.reminders) + (tws.length > 1 ? ' · +' + (tws.length - 1) : ''));
-        tw.title = tws.map(w => teamsWaitLine(w, data.now, data.teams.reminders) + T('\n  « ' + w.excerpt + ' »', '\n  "' + w.excerpt + '"')).join('\n');
+        const tw = el('span', 'tw' + (tws.some(w => w.status === 'replied') ? ' rep' : tws.some(w => w.alertedAt) ? ' alert' : ''), teamsWaitLine(tws[0], data.now, hostOf(it, data).teams.reminders) + (tws.length > 1 ? ' · +' + (tws.length - 1) : ''));
+        tw.title = tws.map(w => teamsWaitLine(w, data.now, hostOf(it, data).teams.reminders) + T('\n  « ' + w.excerpt + ' »', '\n  "' + w.excerpt + '"')).join('\n');
         r.append(tw);
       }
       const sch = isLive(it) ? schedOf(it) : [];
@@ -6448,7 +6500,7 @@ async function toggleHandoffAuto(it) {
 const HANDOFF_STAGE = { writing: ['la session écrit sa note de passation…', 'the session is writing its handoff note…'], starting: ['note écrite ; ouverture de la session neuve…', 'note written; opening the fresh session…'], closing: ['session neuve ouverte ; fermeture de celle-ci…', 'fresh session open; closing this one…'] };
 // Bandeau du détail : d'où vient la session, où en est sa passation, et au rouge, le geste à faire.
 function handoffBlock(it) {
-  const h = handoffOf(it.sessionId, data.handoffs), box = el('div', 'handoff');
+  const h = handoffOf(it.sessionId, hostOf(it, data).handoffs), box = el('div', 'handoff');
   const go = (sid, text) => { const a = el('a', null, text); a.href = '#'; a.onclick = e => { e.preventDefault(); if (byKey(sid)) select(sid, true); else say(T('session pas encore dans la liste', 'session not in the list yet')); }; return a; };
   const line = (cls, ...parts) => { const l = el('div', 'hl ' + cls); l.append(...parts); box.append(l); return l; };
   const when = at => new Date(at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
@@ -6459,7 +6511,7 @@ function handoffBlock(it) {
   else if (o && o.stage === 'done') line('done', T('⇢ Suite dans une session neuve : ', '⇢ Continued in a fresh session: '), go(o.to, T('l’afficher', 'show it')), o.note ? ' — ' + o.note : '');
   else if (o && o.stage === 'failed') line('bad', T('✕ Passation ratée : ', '✕ Handoff failed: ') + (o.note || '?') + (o.auto ? T(' — pas de nouvel essai automatique ; « Passer la main » la relance', ' — no automatic retry; "Hand over" tries again') : ''));
   const lv = ctxLevels();
-  if (h.auto && it.kind === 'open' && !running && !handoffOffer(it)) line('auto', T('⟳ Passation automatique au-delà de ' + ktok(lv.alert) + ' de contexte', '⟳ Automatic handoff past ' + ktok(lv.alert) + ' of context'));
+  if (h.auto && isLive(it) && !running && !handoffOffer(it)) line('auto', T('⟳ Passation automatique au-delà de ' + ktok(lv.alert) + ' de contexte', '⟳ Automatic handoff past ' + ktok(lv.alert) + ' of context'));
   return box.childNodes.length ? box : null;
 }
 // ── TRANSFERT À UN COLLÈGUE (module « team », team.ts) : la session écrit une note, le serveur l'envoie au poste du
@@ -7722,7 +7774,7 @@ function renderDetail(force) {
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'));
   if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : ''));
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
-  if (it.kind === 'open' && schedOf(it).length) { const t = el('span', 'tag sched', '⏰ ' + schedOf(it).map(j => j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?').join(', ')); t.title = schedList(it); chip.append(t); }
+  if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', '⏰ ' + schedOf(it).map(j => j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?').join(', ')); t.title = schedList(it); chip.append(t); }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
@@ -7752,7 +7804,7 @@ function renderDetail(force) {
   const folded = !!cs && !!cs.closest('.split.noprompts');
   const dq = side || folded ? it.queued || [] : [];
   if (dq.length) wait.append(queuedBlock(dq));
-  const dsch = it.kind === 'open' ? schedOf(it) : [];
+  const dsch = isLive(it) ? schedOf(it) : [];
   if (dsch.length) {
     const box = el('div', 'twaits sched');
     for (const j of dsch) {
@@ -7776,11 +7828,12 @@ function renderDetail(force) {
   }
   const dtws = teamsWaitsOf(it);
   if (dtws.length) {
-    const box = el('div', 'twaits');
+    const box = el('div', 'twaits'), ht = hostOf(it, data).teams, far = !!it.machine;   // session d'ailleurs : les attentes se lisent, elles se pilotent sur son poste
     for (const w of dtws) {
-      const l = el('div', 'tw' + (w.status === 'replied' ? ' rep' : w.alertedAt ? ' alert' : ''), teamsWaitLine(w, data.now, data.teams.reminders)); l.append(el('span', 'tx', T(' — « ' + w.excerpt + ' »', ' — "' + w.excerpt + '"')));
+      const l = el('div', 'tw' + (w.status === 'replied' ? ' rep' : w.alertedAt ? ' alert' : ''), teamsWaitLine(w, data.now, ht.reminders)); l.append(el('span', 'tx', T(' — « ' + w.excerpt + ' »', ' — "' + w.excerpt + '"')));
       const bs = el('span', 'twb');
       const b = (txt, action, tip) => { const x = el('button', null, txt); x.title = tip; x.onclick = () => teamsWaitAction(it, w, action); bs.append(x); };
+      if (far) { box.append(l); continue; }
       if (w.status === 'open') {
         b(T('Relancer maintenant', 'Remind now'), 'remind', T('La session écrit tout de suite une relance courte dans le chat (envoi autonome), même hors calendrier', 'The session writes a short reminder in the chat right away (sent on its own), even outside the schedule'));
         b(T('Repousser', 'Snooze'), 'snooze', T('Pas de relance avant le prochain jour ouvré à 10 h', 'No reminder before the next working day at 10 am'));
@@ -7788,8 +7841,8 @@ function renderDetail(force) {
       b(T('Ne plus attendre', 'Stop waiting'), 'dismiss', T('Ferme l’attente : plus de relance, et une réponse éventuelle ne sera pas transmise', 'Closes the wait: no more reminders, and any reply will not be passed on'));
       l.append(bs); box.append(l);
     }
-    if (!data.teams.enabled) box.append(el('div', 'tx', T('Surveillance éteinte : aucune réponse ne sera lue tant que « node teams-watcher.ts login » n’a pas été fait.', 'Watching is off: no reply will be read until "node teams-watcher.ts login" has been run.')));
-    else if (!data.teams.reminders) box.append(el('div', 'tx', T('Relances automatiques éteintes (modules.teams de config.json) : seul « Relancer maintenant » écrit au collègue.', 'Automatic reminders are off (modules.teams in config.json): only "Remind now" writes to your colleague.')));
+    if (!ht.enabled) box.append(el('div', 'tx', T('Surveillance éteinte : aucune réponse ne sera lue tant que « node teams-watcher.ts login » n’a pas été fait.', 'Watching is off: no reply will be read until "node teams-watcher.ts login" has been run.')));
+    else if (!ht.reminders && !far) box.append(el('div', 'tx', T('Relances automatiques éteintes (modules.teams de config.json) : seul « Relancer maintenant » écrit au collègue.', 'Automatic reminders are off (modules.teams in config.json): only "Remind now" writes to your colleague.')));
     wait.append(box);
   }
   const dvals = validationsOf(it);
@@ -7810,7 +7863,8 @@ function renderDetail(force) {
   }
   // « Pourquoi ce statut ? » : d'où vient l'état affiché (whyDraw), pour une session ouverte.
   if (isLive(it) && it.pid) { const wb = el('details', 'twaits indic why'); wb.id = 'whybox'; fiche.append(wb); whyDraw(it); }
-  if (it.kind === 'open') fiche.append(gitBlock(it));
+  if (it.kind === 'peer') fiche.append(hostBlock(it));
+  if (isLive(it)) fiche.append(gitBlock(it));
   { const eb = it.kind === 'open' && data.environments ? envBlock(it) : null; if (eb) fiche.append(eb); }
   { const gb = gestData ? gestBlock(it) : null; if (gb) fiche.append(gb); }
   // Résumé de la session : sa section de la colonne, sinon un bloc dépliable de l'en-tête.
@@ -7835,7 +7889,7 @@ function renderDetail(force) {
   }
   actionBar($('dacts'), it, actionsFor({ ...it, resumeCmd: resumeCmd(it) }, actionCtx(it))); fitStick();
   if (it.kind === 'peer') {
-    const b = el('div', 'banner', T('Session du poste « ' + it.machine + ' » : d’ici tu la lis et tu lui réponds. Afficher son onglet, la fermer, la relancer ou joindre un fichier se fait sur ', 'Session on machine "' + it.machine + '": from here you read it and reply to it. Showing its tab, closing it, restarting it or attaching a file is done on '));
+    const b = el('div', 'banner', T('Session du poste « ' + it.machine + ' » : d’ici tu la lis et tu lui réponds ; son état git, ses attentes et le quota de son poste sont ceux lus là-bas. Afficher son onglet, la fermer, la relancer ou joindre un fichier se fait sur ', 'Session on machine "' + it.machine + '": from here you read it and reply to it; its git state, what it waits for and its machine’s quota are those read there. Showing its tab, closing it, restarting it or attaching a file is done on '));
     const u = peerPage(data.server && data.server.relay && data.server.relay.url, it);
     if (u) { const a = el('a', null, T('la page de ce poste', 'that machine’s page')); a.href = u; a.target = '_blank'; a.rel = 'noopener'; b.append(a, '.'); } else b.append(T('la page de ce poste.', 'that machine’s page.'));
     head.append(b);

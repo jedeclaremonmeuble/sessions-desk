@@ -8,13 +8,16 @@ import { describe, expect, test } from 'vitest';
 const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
 const grab = (re: RegExp, name: string): string => { const m = js.match(re); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
 const src = grab(/\nconst isLive = .*\n/, 'isLive') + grab(/\nconst sx = .*\n/, 'sx') + grab(/\nconst cmdKey = .*\n/, 'cmdKey')
+  + grab(/\nfunction hostOf\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostOf') + grab(/\nfunction hostRows\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostRows')
   + grab(/\nfunction peerItems\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerItems') + grab(/\nfunction badgeText\([^)]*\) \{[\s\S]*?\n\}\n/, 'badgeText') + grab(/\nfunction peerPage\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerPage')
   + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + grab(/\nfunction actionsFor\([^)]*\) \{[\s\S]*?\n\}\n/, 'actionsFor');
 type Item = Record<string, unknown>;
-const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, actionsFor };')() as {
+const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, actionsFor, hostOf, hostRows };')() as {
   isLive: (it: unknown) => boolean; sx: (it: unknown, path: string) => string; cmdKey: (it: unknown) => string | number;
   peerItems: (peers: unknown, localIds: Set<string>) => Item[]; badgeText: (n: number) => string; peerPage: (self: unknown, it: unknown) => string | null;
   actionsFor: (it: object, ctx?: object) => { id: string; primary: boolean }[];
+  hostOf: (it: unknown, d: unknown) => Record<string, unknown>;
+  hostRows: (qs: unknown, sm: unknown, vit: unknown, ver: unknown, here: unknown, mine: unknown) => { parts: { text: string; level: string; tip: string }[]; sub: string[] };
 };
 
 const A = 'aaaaaaaa-0000-4000-8000-000000000001', B = 'bbbbbbbb-0000-4000-8000-000000000002';
@@ -65,6 +68,57 @@ describe('chemins d’API', () => {
   });
 });
 
+describe('le poste d’une session d’ailleurs', () => {
+  const host = { quota: [{ alias: 'moi@example.com' }], teams: { sessions: { [A]: [{ status: 'open' }] } } };
+  const d = { quota: [{ alias: 'ici@example.com' }], peers: [{ name: 'portable', ok: true, host }, { name: 'maison', ok: false, host: null }, null] };
+  test('session d’ici : l’état d’ici ; session d’ailleurs : ce que le serveur garde de son poste', () => {
+    expect(page.hostOf({ kind: 'open', sessionId: A }, d)).toBe(d);
+    expect(page.hostOf({ kind: 'peer', machine: 'portable', sessionId: A }, d)).toBe(host);
+  });
+  test('poste pas lu, inconnu, ou état absent : rien, jamais l’état d’ici', () => {
+    for (const m of ['maison', 'inconnu']) expect(page.hostOf({ kind: 'peer', machine: m }, d)).toEqual({});
+    expect(page.hostOf({ kind: 'peer', machine: 'portable' }, null)).toEqual({});
+    expect(page.hostOf(null, null)).toEqual({});
+  });
+  test('les tables par session (Teams, validations, fermeture auto, passations) se lisent par le poste de la session', () => {
+    for (const f of ['validationsOf', 'teamsWaitsOf', 'teamsInboundOf']) expect(js, f).toMatch(new RegExp(`\\nconst ${f} = it => \\{ const t = hostOf\\(it, data\\)\\.teams;`));
+    expect(js).toMatch(/\nconst closableText = it => \{ const ac = hostOf\(it, data\)\.autoClose;/);
+    expect(js).toMatch(/const h = handoffOf\(it\.sessionId, hostOf\(it, data\)\.handoffs\)/);
+  });
+
+  const q = (over: object = {}) => ({ alias: 'moi@example.com', uuid: 'u1', plan: 'Max 20x', active: true, ok: true, pct: 44.4, level: 'busy', models: [], resetIn: '4 j', ...over });
+  const brief = (r: { parts: { text: string; level: string }[] }) => r.parts.map((p) => [p.text, p.level]);
+  test('le compte connecté là-bas, son quota, ses limites par modèle, la remise', () => {
+    const r = page.hostRows([q({ models: [{ name: 'Opus', pct: 91, level: 'waiting' }] }), q({ alias: 'autre@example.com', uuid: 'u2', active: false, pct: 99, level: 'waiting' })], null, null, null, null, []);
+    expect(brief(r)).toEqual([['compte moi · Max 20x', ''], ['44 % semaine', 'ok'], ['91 % Opus', 'ko'], ['↻ 4 j', '']]);
+    expect(r.sub).toEqual([]);
+  });
+  test('même compte qu’ici ou non : dit dans l’infobulle', () => {
+    expect(page.hostRows([q()], null, null, null, null, ['u1']).parts[0]!.tip).toContain('même quota');
+    expect(page.hostRows([q()], null, null, null, null, ['u9']).parts[0]!.tip).toContain('un autre compte');
+    expect(page.hostRows([q()], null, null, null, null, []).parts[0]!.tip).toBe('moi@example.com');
+  });
+  test('seuils franchis, quota plein avant la remise, relevé périmé ou absent', () => {
+    expect(brief(page.hostRows([q({ pct: 80, level: 'ask', fullAt: 1 })], null, null, null, null, []))).toEqual([['compte moi · Max 20x', ''], ['80 % semaine', 'pending'], ['↻ 4 j', 'pending']]);
+    expect(brief(page.hostRows([q({ expired: true, stale: true, resetIn: '' })], null, null, null, null, []))).toEqual([['compte moi · Max 20x', ''], ['44 % semaine', 'draft']]);
+    expect(brief(page.hostRows([q({ stale: true })], null, null, null, null, [])).pop()).toEqual(['relevé ancien', 'draft']);
+    expect(brief(page.hostRows([q({ ok: false, status: 'pending', plan: '' })], null, null, null, null, []))).toEqual([['compte moi', ''], ['quota pas encore mesuré', 'pending']]);
+    expect(page.hostRows([], null, null, null, null, [])).toEqual({ parts: [], sub: ['quota non relevé sur ce poste'] });
+    expect(page.hostRows(undefined, null, null, null, null, undefined).sub).toEqual(['quota non relevé sur ce poste']);
+  });
+  test('aucun compte marqué connecté : tous les comptes relevés', () => {
+    const r = page.hostRows([q({ active: false }), q({ alias: 'autre@example.com', active: false, pct: 10 })], null, null, null, null, []);
+    expect(r.parts.filter((p) => p.text.startsWith('compte ')).map((p) => p.text)).toEqual(['compte moi · Max 20x', 'compte autre · Max 20x']);
+  });
+  test('mode dégradé, signes vitaux (en couleur seulement au-delà d’un seuil), version', () => {
+    const vit = { stale: false, cells: [{ big: '9 Go', label: 'disque', level: 'waiting', tip: 'd' }, { big: '63 %', label: 'mém. vive', level: 'idle', tip: 'm' }] };
+    const r = page.hostRows([q({ resetIn: '' })], { level: 'ask', text: 'x', tip: 'pourquoi' }, vit, '0.1.300', '0.1.317', []);
+    expect(brief(r).slice(2)).toEqual([['💡 mode dégradé', 'pending'], ['9 Go disque', 'ko']]);
+    expect(r.sub).toEqual(['63 % mém. vive', 'Sessions Desk v0.1.300 (ici v0.1.317)']);
+    expect(page.hostRows([q()], null, { stale: true, cells: [] }, '0.1.317', '0.1.317', []).sub).toEqual(['signes vitaux anciens', 'Sessions Desk v0.1.317']);
+  });
+});
+
 describe('gestes', () => {
   test('lisible et répondable comme une session ouverte', () => {
     expect(page.isLive({ kind: 'peer' })).toBe(true);
@@ -84,6 +138,13 @@ describe('gestes', () => {
     expect(js).toMatch(/\nfunction restartPlan\(items\) \{[\s\S]{0,120}?if \(it\.kind !== 'open' \|\|/);
     for (const f of ['openTab', 'interrupt', 'relaunch', 'closeSession']) expect(js, f).toMatch(new RegExp(`\\nasync function ${f}\\(it\\) \\{\\n  if \\(!it \\|\\| it\\.kind !== 'open'\\) return;`));
     expect(js).toMatch(/if \(!it \|\| it\.kind !== 'open' \|\| sending\) return;\n  if \(link\.down\)[^\n]*\n  sending = true; say\(T\('« ' \+ label\(it\) \+ ' » : passage sur /);   // modèle de la session
+  });
+  test('ce qui se LIT d’une session d’ailleurs ne se commande pas d’ici : ni relecture git, ni relance Teams', () => {
+    expect(js).toMatch(/const refresh = it\.machine \? el\('span', null, T\('sur ' \+ it\.machine/);
+    expect(js).toMatch(/if \(!it\.machine\) refresh\.onclick = /);
+    expect(js).toMatch(/if \(far\) \{ box\.append\(l\); continue; \}\n      if \(w\.status === 'open'\) \{\n        b\(T\('Relancer maintenant'/);
+    expect(js).toMatch(/\nconst closableShown = it => closable\(it && it\.kind === 'peer' \? \{ \.\.\.it, kind: 'open' \} : it\);/);
+    expect([...js.matchAll(/closableShown\(it\)/g)]).toHaveLength(2);   // les deux lignes du bloc git, rien qui ferme
   });
   test('aucun appel par pid ne part hors du relais pour une session lisible d’ailleurs', () => {
     // Lecture d'écran, envois, touches : tous passent par sx(). Les seuls /api/…?pid= restants visent des sessions « open ».
