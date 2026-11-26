@@ -6481,7 +6481,7 @@ async function toggleFav(it) {
 // Le fichier part au serveur dès qu'il est déposé (/api/upload, écrit sous ~/.claude/uploads) ; le message envoyé porte
 // son CHEMIN (« Capture : "C:\…\x.png" »), que Claude Code lit avec son outil Read. Une seule zone visible à la fois
 // (réponse à une session, premier message d'une nouvelle session, message groupé) : c'est elle qui reçoit. ──
-const ATT_MAX = 20 * 1024 * 1024, ATT_ACCEPT = 'image/*,.pdf,.txt,.log,.csv,.json,.md';
+const ATT_MAX = 20 * 1024 * 1024, ATT_ACCEPT = 'image/*,.pdf,.txt,.log,.csv,.json,.md,.eml,.msg';
 const attachSets = {};                                   // zone ('reply:<clé>', 'new', 'bc') -> pièces, survit aux re-rendus
 const attList = key => attachSets[key] || (attachSets[key] = []);
 const attBusy = key => attList(key).some(a => !a.path);

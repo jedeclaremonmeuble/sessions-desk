@@ -152,6 +152,9 @@ describe('pièces jointes', () => {
     expect(cleanName('..\\..\\..\\settings.json', 'application/json')).toBe('settings.json');
     expect(cleanName('....png', 'application/json')).toBe('png.json');
     expect(cleanName('a.JPEG', null)).toBe('a.jpg');
+    expect(cleanName('Réponse du client.eml', 'message/rfc822')).toBe('Reponse_du_client.eml');
+    expect(cleanName('message', 'message/rfc822')).toBe('message.eml');
+    expect(cleanName('message', 'application/vnd.ms-outlook')).toBe('message.msg');
     expect(cleanName('x'.repeat(70) + '.txt', null)).toBe('x'.repeat(60) + '.txt');
   });
   test('Uri.UnescapeDataString : décode ce qui est décodable, sans lever', () => {
