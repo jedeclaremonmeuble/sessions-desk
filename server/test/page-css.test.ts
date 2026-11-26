@@ -26,3 +26,12 @@ test('aucune règle ne part de la classe d\'état « more » seule', () => {
   expect(sels.filter(s => /^\.more(?![\w-])/.test(s))).toEqual([]);
   expect(sels.some(s => s === '#more')).toBe(true);
 });
+
+// Écran étroit : la liste OU le détail. « main:has(> #compose) { display:flex } » (un id dans :has) pèse plus que
+// « body:not(.mdetail) main » : le détail d'une session restée sélectionnée s'affichait sous la liste, les deux
+// coupés en deux. La règle qui masque le détail doit donc viser l'id.
+test('écran étroit : le détail est masqué par son id, pas par le nom de la balise', () => {
+  const sels = selectors();
+  expect(sels).toContain('body:not(.mdetail) #main');
+  expect(sels.filter(s => /^body:not\(\.mdetail\) main\b/.test(s))).toEqual([]);
+});

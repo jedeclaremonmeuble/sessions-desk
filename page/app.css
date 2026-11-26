@@ -565,8 +565,40 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   #mtitle { min-width:0; flex:1; font-weight:600; color:var(--ink); } #mtitle .t { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
   #mtitle .dot { flex:none; }
   main { --mp-t:14px; --mp-x:14px; --mp-b:calc(32px + env(safe-area-inset-bottom)); flex:1; min-height:0; padding:var(--mp-t) var(--mp-x) var(--mp-b); }
-  #compose textarea.parea { flex-basis:100%; } #compose .attach { order:2; }
-  body:not(.mdetail) #mbar, body:not(.mdetail) main { display:none; }
+  /* #main et non main : « main:has(> #compose) » (display:flex) l'emportait, et le détail d'une session restée
+     sélectionnée s'affichait SOUS la liste, les deux coupés en deux. */
+  body:not(.mdetail) #mbar, body:not(.mdetail) #main { display:none; }
+  /* Nom de l'écran dans la barre du haut : du texte, pas une pastille. */
+  #mtitle.chip { border:0; padding:0; background:none; cursor:default; font-size:15px; line-height:1.3; }
+  /* État de la session : une pastille trop longue (serveur MCP perdu, réveils) passe à la ligne au lieu de sortir de l'écran. */
+  #dstick .sline > .chip { max-width:100%; flex-wrap:wrap; white-space:normal; border-radius:12px; }
+  /* Fin d'un libellé qui ne tient pas sur un téléphone (« Écran du terminal » → « Écran »). */
+  .wl { display:none; }
+  /* Zone de réponse : trombone et saisie sur une ligne, les boutons dessous ; la proposition tient sur une ligne
+     (trois au plus). Session bloquée sur un dialogue : rien à y taper, la zone laisse la place au dialogue. */
+  #compose textarea.parea { flex:1 1 calc(100% - 60px); min-width:0; } #compose .attach .bl { display:none; } #compose .attach:has(.achip) { flex-basis:100%; }
+  #compose.dlgwait { display:none; }
+  #compose .suggest { padding:6px 10px; } #compose .suggest .stext { flex:1 1 0; min-width:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; } #compose .suggest button { flex:none; }
+  /* Fiche de la session (indicateurs, MCP, « pourquoi ce statut », git, environnements, résumé, fichiers) : repliée
+     avec « détails », pour que la réponse de la session soit à l'écran dès l'ouverture. Ce qui est attendu (messages
+     en file, réveils, Teams, validations) reste visible. */
+  #head:not(.more) :is(#indic, #mcpbox, #whybox, .gitbox, .envbox, #recap, #outs) { display:none; }
+  #head .hmore { padding:8px 6px; font-size:14px; } .twaits.indic > summary.vh { padding:6px 0; }
+  /* Onglets de vue sur une ligne. */
+  h2.viewtabs { flex-wrap:nowrap; margin:12px 0 8px; text-transform:none; letter-spacing:0; font-size:14px; } .viewtabs .vtab, .viewtabs .ptoggle { white-space:nowrap; padding:2px 12px; }
+  /* Hauteur des panneaux qui défilent quand la page défile aussi (colonne de contexte dépliée, session fermée) :
+     jamais plus haute que ce que l'écran montre entre les bandeaux. */
+  main { --paneh:max(280px, calc(100dvh / var(--zoom, 1) - 190px)); } main:has(> #compose) { --paneh:max(240px, calc(100dvh / var(--zoom, 1) - 330px)); }
+  /* Colonne de contexte repliée (le cas par défaut ici) : l'historique remplit la place entre l'en-tête et la zone de
+     réponse, et lui seul défile — même règle que sur zone large, plus haut. */
+  main:has(> #compose) > #body:has(> .split.noprompts) { flex:1 1 0; display:flex; flex-direction:column; }
+  #body:has(> .split.noprompts) > * { flex:none; } #body > .split.noprompts { flex:1 1 0; min-height:260px; margin-bottom:8px; }
+  .split.noprompts > .cterm { flex:1 1 0; display:flex; flex-direction:column; min-height:0; } .split.noprompts > .cterm > * { flex:none; }
+  .split.noprompts > .cterm > pre#screen, .split.noprompts > .cterm > #conv { flex:1 1 0; min-height:0; max-height:none; }
+  .split.noprompts > .cterm > #conv:not([hidden]) { display:flex; flex-direction:column; } .split.noprompts #conv > .convlist { flex:1 1 0; min-height:0; max-height:none; }
+  /* Pas de clavier : les raccourcis du menu « ⋯ » ne servent pas ; la langue y est déjà. */
+  #more .kb, .langsw { display:none; }
+  .row-s .sug .sgo { padding:0 12px; }
   body.mdetail aside { display:none; }
   body.finding:not(.mdetail) #mfind { display:block; margin:4px 12px 6px; padding:9px 12px; text-align:left; color:var(--shell); border-color:var(--shell); }
   /* Barre latérale : cibles tactiles de 44 px de haut quelle que soit la densité choisie. Les huit boutons du premier
