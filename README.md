@@ -105,8 +105,8 @@ longer explanations.
   launcher requests that are your turn and Teams conversations to reply to (their last message unfolds the same
   way) when those modules are on. A launcher tile shows, read-only, what the detail's header says: where the
   delivery stands and what the diagnosis concluded, the questions and options of its cards, the request (who asked,
-  type, priority, start of the description) and the note of its run, which scrolls in the tile; orders to the
-  launcher stay in the detail. "Dismiss" takes a launcher request off the mosaic without touching the request
+  type, priority, start of the description); the note of its run and the orders to the launcher stay in the
+  detail. "Dismiss" takes a launcher request off the mosaic without touching the request
   (no order, no closing) until it changes: a new run, a new stage or a new card brings it back; it is remembered
   by the browser, in all its windows. Made for a
   window on a second screen ("↗ In a window", or Shift+click on `⊞`): a click on a tile then opens the session
