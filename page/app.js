@@ -3642,24 +3642,26 @@ let rvC1 = null, rvC2 = null;                                   // périmètre �
 // l'autre. Un lieu choisi à la main est gardé pour la session, dans l'onglet. La session d'origine (rvFrom) reste
 // celle dont on lit le tour et à qui partent les commentaires.
 let rvPlaces = null, rvPlacesFor = null, rvPlacesSeq = 0;
+// PULL REQUEST SANS WORKTREE (lieu « gone ») : rvPr est son numéro, rvDir le dossier principal de son dépôt. Le
+// serveur la lit dans les objets git (&pr=…) : « Branche » et « Commits » seulement, ni fichier de travail ni tour.
+let rvPr = null;
 // rvPlacePick est PURE (testée par server/test/review-places-page.test.ts) : le lieu à ouvrir — celui choisi à la
-// main s'il est encore offert, sinon celui que le serveur propose, sinon le dossier demandé.
-function rvPlacePick(P, stored, dir) {
-  const ps = (P && P.places) || [], n = s => String(s || '').replace(/\//g, '\\').toLowerCase();
-  const has = d => (d ? ps.find(p => n(p.dir) === n(d)) : null);
-  const p = has(stored) || has(P && P.open);
-  return p ? p.dir : dir;
+// main (son identifiant) s'il est encore offert, sinon celui que le serveur propose ; null : rester où l'on est.
+function rvPlacePick(P, stored) {
+  const ps = (P && P.places) || [];
+  const has = id => (id ? ps.find(p => p.id === id) : null);
+  return has(stored) || has(P && P.open) || null;
 }
 // rvPlaceWhy est PURE (testée) : pourquoi ce lieu est offert, en clair. W : les libellés dans la langue de la page.
 function rvPlaceWhy(p, W) {
   const out = [];
   if (p.files) out.push(W.wrote(p.files));
-  if (p.pr) out.push(W.pr(p.pr));
+  if (p.pr) out.push(p.gone ? W.gone(p.pr) : W.pr(p.pr));
   if (p.home) out.push(W.home);
   return out.join(' · ');
 }
 const RV_PLACE_WORDS = () => ({ wrote: n => T('la session y a écrit ' + plural(n, 'fichier', 'fichiers'), 'the session wrote ' + plural(n, 'file', 'files') + ' there'),
-  pr: n => T('branche de la PR #' + n, 'branch of PR #' + n), home: T('dossier git de la session', 'the session’s git folder') });
+  pr: n => T('branche de la PR #' + n, 'branch of PR #' + n), gone: n => T('PR #' + n + ' sans worktree sur ce poste : lue dans le dépôt', 'PR #' + n + ' with no worktree on this machine: read from the repository'), home: T('dossier git de la session', 'the session’s git folder') });
 const RV_MAX_ROWS = 3000;
 // rvParse est PURE (testée par server/test/review-page.test.ts) : le diff unifié d'un fichier → ses lignes, chacune
 // avec son type ('h' en-tête de bloc, 'c' contexte, 'a' ajout, 'd' retrait, 'm' remarque de git) et ses numéros dans
@@ -3737,7 +3739,7 @@ const RV_WORDS = () => ({ title: T('Relecture', 'Review'), folder: T('Dossier', 
   lines: T('Lignes', 'Lines'), stale: T('périmé : ces lignes ont changé depuis le commentaire', 'stale: these lines changed since the comment'),
   legend: T('Chaque commentaire porte sur les lignes citées (numéros du nouveau fichier ; « −7 » : ligne 7 de l’ancien fichier, supprimée). « + » ligne ajoutée, « - » ligne retirée.',
             'Each comment is about the quoted lines (numbers of the new file; "−7": line 7 of the old file, deleted). "+" added line, "-" removed line.') });
-const rvStoreKey = dir => 'sd.rv.' + String(dir || '').replace(/\//g, '\\').toLowerCase();
+const rvStoreKey = dir => 'sd.rv.' + String(dir || '').replace(/\//g, '\\').toLowerCase() + (rvPr ? '#pr' + rvPr : '');
 function rvLoadNotes() { try { const a = JSON.parse(localStorage.getItem(rvStoreKey(rvDir)) || '[]'); rvNotes = Array.isArray(a) ? a.filter(c => c && c.file && Array.isArray(c.code)) : []; } catch { rvNotes = []; } }
 function rvSaveNotes() { try { if (rvNotes.length) localStorage.setItem(rvStoreKey(rvDir), JSON.stringify(rvNotes)); else localStorage.removeItem(rvStoreKey(rvDir)); } catch {} }
 const RV_STATUS = () => ({ A: T('ajouté', 'added'), M: T('modifié', 'modified'), D: T('supprimé', 'deleted'), R: T('renommé', 'renamed'), C: T('copié', 'copied'), T: T('type changé', 'type changed'), U: T('conflit', 'conflict'), '?': T('nouveau, non suivi', 'new, untracked') });
@@ -3746,18 +3748,20 @@ const rvSameDir = (a, b) => String(a || '').replace(/\//g, '\\').toLowerCase() =
 // celle d'où l'on vient si elle y travaille, sinon la première.
 // La session d'où l'on vient en fait partie même si son dossier git est ailleurs : lancée dans la copie principale,
 // elle travaille souvent dans un worktree qu'elle a créé à côté — c'est elle qu'on relit et à elle qu'on répond.
-const rvSessions = () => allItems().filter(it => it.kind === 'open' && !it.headless && ((it.git && rvSameDir(it.git.top, rvDir)) || (rvFrom && rvFrom.sel === it.key)));
+const rvSessions = () => allItems().filter(it => it.kind === 'open' && !it.headless && ((!rvPr && it.git && rvSameDir(it.git.top, rvDir)) || (rvFrom && rvFrom.sel === it.key)));
 const rvTargetItem = () => { const l = rvSessions(); return l.find(it => it.key === rvTarget) || l.find(it => rvFrom && it.key === rvFrom.sel) || l[0] || null; };
 // Session de ce dossier : celle d'où l'on vient si elle y travaille, sinon la première session ouverte du dossier.
 const rvSession = () => rvTargetItem();
-function openReview(dir, from, pick) {
+function openReview(dir, from, pick, pr) {
   if (!dir) { select(null); return; }
   findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; chatsMode = false; clearInterval(wtTimer);
   // La session d'origine survit au rechargement de la page (même onglet, même dossier).
   if (from && from.sel) { try { sessionStorage.setItem('sd.rv.from', JSON.stringify({ dir, sel: from.sel })); } catch {} }
   else if (!from) { try { const f = JSON.parse(sessionStorage.getItem('sd.rv.from') || 'null'); if (f && f.sel && rvSameDir(f.dir, dir)) from = { sel: f.sel }; } catch {} }
-  if (!reviewMode || !rvSameDir(dir, rvDir)) { rvList = null; rvFile = null; rvDiff = null; rvAll = false; rvFrom = from || null; rvSel = null; rvEdit = null; rvTarget = null; rvC1 = null; rvC2 = null; }
-  selected = null; sessionStorage.removeItem('cc.sel'); reviewMode = true; rvDir = dir; setPane(true); rvLoadNotes();
+  pr = pr || null;
+  if (!reviewMode || !rvSameDir(dir, rvDir) || pr !== rvPr) { rvList = null; rvFile = null; rvDiff = null; rvAll = false; rvFrom = from || null; rvSel = null; rvEdit = null; rvTarget = null; rvC1 = null; rvC2 = null; }
+  selected = null; sessionStorage.removeItem('cc.sel'); reviewMode = true; rvDir = dir; rvPr = pr; setPane(true); rvLoadNotes();
+  if (rvPr && rvScope !== 'branch' && rvScope !== 'commits') rvScope = 'branch';
   const sess = rvFrom && rvFrom.sel ? byKey(rvFrom.sel) : null;
   if (!sess || rvPlacesFor !== sess.key) { rvPlaces = null; rvPlacesFor = null; rvPlacesSeq++; }
   // Depuis une session : ses lieux d'abord, le diff ensuite, dans le lieu retenu (pas de premier écran vide).
@@ -3773,14 +3777,16 @@ async function loadPlaces(it, pick) {
   rvPlaces = P; rvPlacesFor = it.key;
   if (!pick) { renderDetail(true); return; }
   let stored = null; try { stored = sessionStorage.getItem('sd.rv.place.' + it.key); } catch {}
-  const dir = rvPlacePick(P, stored, rvDir);
-  if (rvSameDir(dir, rvDir)) loadReview(); else openReview(dir, { sel: it.key });
+  const pl = rvPlacePick(P, stored);
+  if (!pl || rvPlaceHere(pl)) loadReview(); else openReview(pl.dir, { sel: it.key }, false, pl.gone ? pl.pr : null);
 }
+// Ce lieu est-il celui qu'on relit ? Même dossier, et même pull request s'il est sans worktree.
+const rvPlaceHere = pl => rvSameDir(pl.dir, rvDir) && (pl.gone ? pl.pr : null) === rvPr;
 // Un lieu choisi dans la rangée : gardé pour la session (onglet), puis relu.
-function rvGoPlace(dir) {
+function rvGoPlace(pl) {
   const sel = rvFrom && rvFrom.sel;
-  if (sel) { try { sessionStorage.setItem('sd.rv.place.' + sel, dir); } catch {} }
-  openReview(dir, rvFrom);
+  if (sel) { try { sessionStorage.setItem('sd.rv.place.' + sel, pl.id); } catch {} }
+  openReview(pl.dir, rvFrom, false, pl.gone ? pl.pr : null);
 }
 function closeReview() {
   const from = rvFrom; reviewMode = false; rvFrom = null; rvSeq++; setPane(false);
@@ -3808,9 +3814,10 @@ async function loadReviewFile(path) {
 }
 // Ce que le périmètre demande en plus : la plage de commits, ou la session dont on lit le dernier tour.
 function rvExtra() {
-  if (rvScope === 'commits') return (rvC1 ? '&c1=' + rvC1 : '') + (rvC2 ? '&c2=' + rvC2 : '');
-  if (rvScope === 'last-turn') { const it = rvTargetItem(); return '&id=' + encodeURIComponent(it ? it.sessionId : ''); }
-  return '';
+  const pr = rvPr ? '&pr=' + rvPr : '';
+  if (rvScope === 'commits') return pr + (rvC1 ? '&c1=' + rvC1 : '') + (rvC2 ? '&c2=' + rvC2 : '');
+  if (rvScope === 'last-turn') { const it = rvTargetItem(); return pr + '&id=' + encodeURIComponent(it ? it.sessionId : ''); }
+  return pr;
 }
 // rvCtx est PURE (testée) : la plage de commits d'une liste, en clair (« abc1234 » ou « abc1234 → def5678 ») ; '' hors
 // du périmètre « commits ». Un commentaire la garde : il ne vaut que pour cette plage.
@@ -3820,7 +3827,7 @@ function rvCtx(L) {
   return a === b ? a : a + ' → ' + b;
 }
 function rvSetRange(c1, c2) { rvC1 = c1; rvC2 = c2; rvList = null; rvFile = null; rvDiff = null; rvSel = null; rvEdit = null; renderDetail(true); loadReview(); }
-function rvSetScope(s) { if (s === rvScope) return; rvScope = s; rvList = null; rvFile = null; rvDiff = null; rvSel = null; rvEdit = null; renderDetail(true); loadReview(); }
+function rvSetScope(s) { if (s === rvScope || (rvPr && s !== 'branch' && s !== 'commits')) return; rvScope = s; rvList = null; rvFile = null; rvDiff = null; rvSel = null; rvEdit = null; renderDetail(true); loadReview(); }
 // ── commentaires ──
 function rvPickLine(i, extend) {
   const r = rvDiff && rvDiff.rows[i]; if (!r || r.t === 'h' || r.t === 'm') return;
@@ -3845,7 +3852,7 @@ function rvEsc() { if (rvEdit || rvSel) { rvEdit = null; rvSel = null; renderDet
 // fichier affiché, gardé tel qu'il était connu pour les autres.
 function rvBuild() {
   const L = rvList || {}, it = rvTargetItem();
-  return rvMarkdown({ dir: rvDir, branch: L.branch || '', base: L.base || '', from: L.from || '', head: L.head || '' }, rvNotes, RV_WORDS());
+  return rvMarkdown({ dir: rvDir + (rvPr ? T(' — PR #' + rvPr + ', sans worktree sur ce poste', ' — PR #' + rvPr + ', no worktree on this machine') : ''), branch: L.branch || '', base: L.base || '', from: L.from || '', head: L.head || '' }, rvNotes, RV_WORDS());
 }
 async function rvCopy() {
   if (!rvNotes.length) return;
@@ -3921,15 +3928,15 @@ function renderReview() {
   const close = el('button', null, T('✕ Fermer', '✕ Close')); close.type = 'button'; close.onclick = closeReview; head.append(close);
   main.append(head);
   const meta = el('div', 'meta rvmeta'); meta.title = rvDir;
-  meta.append(short(rvDir) || rvDir);
+  meta.append((rvPr ? T('PR #' + rvPr + ' · sans worktree, lue dans ', 'PR #' + rvPr + ' · no worktree, read from ') : '') + (short(rvDir) || rvDir));
   if (it) { const a = el('a', null, '→ ' + label(it)); a.href = routeUrl({ sel: it.key }); a.onclick = e => { e.preventDefault(); select(it.key, true); }; meta.append(' · ', a); const pr = prLink(it); if (pr) meta.append(' · ', pr); }
   main.append(meta);
-  const places = (rvFrom && rvFrom.sel && rvPlacesFor === rvFrom.sel && rvPlaces && rvPlaces.places) || [], here = places.find(p => rvSameDir(p.dir, rvDir));
+  const places = (rvFrom && rvFrom.sel && rvPlacesFor === rvFrom.sel && rvPlaces && rvPlaces.places) || [], here = places.find(rvPlaceHere);
   if (places.length > 1) {
     const row = el('div', 'rvplaces'), W = RV_PLACE_WORDS(); row.append(el('span', 'meta', T('Lieux de la session :', 'Places of the session:')));
     for (const p of places) {
-      const b = el('button', rvSameDir(p.dir, rvDir) ? 'on' : null, (short(p.dir) || p.dir) + (p.branch ? ' · ' + p.branch : '')); b.type = 'button';
-      b.title = p.dir + '\n' + rvPlaceWhy(p, W); b.onclick = () => rvGoPlace(p.dir); row.append(b);
+      const b = el('button', rvPlaceHere(p) ? 'on' : null, (p.gone ? 'PR #' + p.pr : short(p.dir) || p.dir) + (p.branch ? ' · ' + p.branch : '')); b.type = 'button';
+      b.title = p.dir + '\n' + rvPlaceWhy(p, W); b.onclick = () => rvGoPlace(p); row.append(b);
     }
     main.append(row);
   }
@@ -3943,6 +3950,7 @@ function renderReview() {
     ['uncommitted', T('Non commité', 'Uncommitted'), T('Ce qui n’est pas encore commité, fichiers nouveaux compris  ( u )', 'What is not committed yet, new files included  ( u )')],
     ['commits', T('Commits', 'Commits'), T('Un commit de la branche, ou une plage de commits qui se suivent', 'One commit of the branch, or a range of consecutive commits')],
     ['last-turn', T('Dernier tour', 'Last turn'), T('Ce que la session a écrit par ses outils depuis ton dernier message', 'What the session wrote with its tools since your last message')]]) {
+    if (rvPr && k !== 'branch' && k !== 'commits') continue;                             // pull request sans worktree : ni fichier de travail ni tour
     if (k === 'last-turn' && !rvTargetItem() && rvScope !== k) continue;                // sans session dans le dossier : pas de tour à lire
     const b = el('button', rvScope === k ? 'on' : null, txt); b.type = 'button'; b.title = tip; b.onclick = () => rvSetScope(k); tabs.append(b);
   }
@@ -6211,13 +6219,13 @@ function routeUrl(r) {
   const p = new URLSearchParams();
   if (r.view) p.set('view', r.view);
   if (r.view === 'find' && r.q) p.set('q', r.q);
-  if (r.view === 'review' && r.dir) p.set('dir', r.dir);
+  if (r.view === 'review' && r.dir) { p.set('dir', r.dir); if (r.pr) p.set('pr', String(r.pr)); }
   if (!r.view && r.sel) p.set('sel', r.sel);
   const s = p.toString(); return s ? '?' + s : '';
 }
 function routeParse(search) {
   const p = new URLSearchParams(search), v = p.get('view');
-  if (v === 'review' && p.get('dir')) return { view: v, dir: p.get('dir') };
+  if (v === 'review' && p.get('dir')) return /^[1-9]\d{0,8}$/.test(p.get('pr') || '') ? { view: v, dir: p.get('dir'), pr: Number(p.get('pr')) } : { view: v, dir: p.get('dir') };
   if (v && ['board', 'launcher', 'deploys', 'worktrees', 'chats', 'new', 'bc', 'find', 'mosaic'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
   return p.get('sel') ? { sel: p.get('sel') } : {};
 }
@@ -6235,7 +6243,7 @@ function navStep(st, stack, url, replace) {
 let navStack = (() => { try { return JSON.parse(sessionStorage.getItem('sd.nav') || '[]'); } catch { return []; } })();
 let navApplying = false, navReplace = false, navBacking = false, pendingRoute = null;
 function routeNow() {
-  if (reviewMode) return { view: 'review', dir: rvDir || '' };
+  if (reviewMode) return rvPr ? { view: 'review', dir: rvDir || '', pr: rvPr } : { view: 'review', dir: rvDir || '' };
   const v = mosaicMode ? 'mosaic' : launchMode ? 'launcher' : deployMode ? 'deploys' : wtMode ? 'worktrees' : chatsMode ? 'chats' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
   return v ? { view: v, q: v === 'find' ? findQ : '' } : { sel: selected || '' };
 }
@@ -6252,7 +6260,7 @@ function applyRoute(r) {
   navApplying = true;
   try {
     if (r.view === 'launcher') openLauncher(); else if (r.view === 'deploys') openDeploys(); else if (r.view === 'worktrees') openWorktrees(); else if (r.view === 'chats') openChats(); else if (r.view === 'board') openBoard();
-    else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic(); else if (r.view === 'review') openReview(r.dir);
+    else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic(); else if (r.view === 'review') openReview(r.dir, undefined, false, r.pr);
     else if (r.view === 'find') { $('q').value = r.q; renderList(); if (r.q) runFind(r.q); }
     else select(r.sel || null);
   } finally { navApplying = false; }

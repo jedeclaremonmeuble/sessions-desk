@@ -7,6 +7,12 @@
 //    seuls les commits de la branche (ceux de `branch`) se choisissent ;
 //  - `last-turn` : ce que la session a écrit par ses outils depuis le dernier message reçu, lu dans son transcript
 //    (review-turn.ts) — git n'y est pour rien.
+// UNE PULL REQUEST SANS WORKTREE (mergée et nettoyée) se relit depuis les objets git du dépôt : `opt.head` est son
+// commit de tête, tel que `gh` l'a relevé (worktrees.ts, jamais un commit donné par l'appelant), `dir` le dossier
+// principal du dépôt. Périmètres `branch` et `commits` seulement — il n'y a ni fichier de travail ni session dedans.
+// Le départ est le commit commun avec la base relevée de la PR (`opt.baseOid`), à défaut avec la branche principale :
+// une PR intégrée par un commit de fusion a sa tête DANS la branche principale, qui ne dit donc plus où elle a commencé.
+// Aucun réseau : si le commit de tête n'est pas dans le dépôt local, la vue le dit.
 // LECTURE SEULE : que des commandes git de lecture, avec `--no-optional-locks` (aucun verrou d'index pris), sans
 // pilote de diff externe ni conversion de texte (`--no-ext-diff`, `--no-textconv` : la configuration d'un dépôt ne
 // fait jamais lancer de programme ici). Rien n'est indexé, commité ni publié.
@@ -59,6 +65,8 @@ export interface Commit { sha: string; at: number; subject: string }
 /** Ce que les périmètres `commits` (plage) et `last-turn` (transcript de la session) demandent en plus. */
 export interface ReviewOpt {
   c1?: string | null; c2?: string | null; transcript?: string | null;
+  /** Pull request sans worktree : commit de tête, commit de base et branche relevés par `gh`. */
+  head?: string | null; baseOid?: string | null; branch?: string | null;
   /** Racine du worktree connu qui contient ce chemin absolu, ou null (dernier tour : où il a écrit ailleurs). */
   locate?: (abs: string) => string | null;
 }
@@ -147,7 +155,7 @@ export class Review {
     return list;
   }
   #key(dir: string, scope: Scope, opt: ReviewOpt): string {
-    return `${dir.toLowerCase()}|${scope}|${scope === 'commits' ? `${opt.c1 ?? ''}|${opt.c2 ?? ''}` : scope === 'last-turn' ? (opt.transcript ?? '').toLowerCase() : ''}`;
+    return `${dir.toLowerCase()}|${opt.head ?? ''}|${opt.baseOid ?? ''}|${scope}|${scope === 'commits' ? `${opt.c1 ?? ''}|${opt.c2 ?? ''}` : scope === 'last-turn' ? (opt.transcript ?? '').toLowerCase() : ''}`;
   }
 
   /** Dernier tour : les écritures lues dans le transcript, rangées par fichier du dossier. */
@@ -167,28 +175,42 @@ export class Review {
 
   async #list(dir: string, scope: Scope, opt: ReviewOpt): Promise<ReviewList> {
     const g = this.#git, out = this.#empty(dir, scope);
-    const [head, branch] = await Promise.all([g(dir, ['rev-parse', '--short', 'HEAD']), g(dir, ['symbolic-ref', '-q', '--short', 'HEAD'])]);
-    if (head.code !== 0) return { ...out, error: T('pas un dépôt git, ou dépôt sans commit', 'not a git repository, or a repository with no commit') };
-    out.head = line1(head.out); out.branch = branch.code === 0 ? line1(branch.out) : null;
+    // H : ce qu'on relit — le dossier de travail (HEAD), ou le commit de tête d'une pull request sans worktree.
+    const H = opt.head ?? 'HEAD';
+    if (opt.head) {
+      if (scope !== 'branch' && scope !== 'commits') return { ...out, error: T('pull request sans worktree : seuls « Branche » et « Commits » se relisent', 'pull request with no worktree: only "Branch" and "Commits" can be reviewed') };
+      const head = await g(dir, ['rev-parse', '--short', '--verify', '-q', `${opt.head}^{commit}`]);
+      if (head.code !== 0 || !line1(head.out)) return { ...out, error: T('le commit de tête de cette pull request n’est pas dans le dépôt local : ouvre la pull request', 'the head commit of this pull request is not in the local repository: open the pull request') };
+      out.head = line1(head.out); out.branch = opt.branch ?? null;
+    } else {
+      const [head, branch] = await Promise.all([g(dir, ['rev-parse', '--short', 'HEAD']), g(dir, ['symbolic-ref', '-q', '--short', 'HEAD'])]);
+      if (head.code !== 0) return { ...out, error: T('pas un dépôt git, ou dépôt sans commit', 'not a git repository, or a repository with no commit') };
+      out.head = line1(head.out); out.branch = branch.code === 0 ? line1(branch.out) : null;
+    }
     let from = 'HEAD';
     if (scope === 'branch' || scope === 'commits') {
       // Même règle que l'état git des sessions (gitpr.ts) : origin/master, sinon origin/main.
       for (const b of ['origin/master', 'origin/main']) if ((await g(dir, ['rev-parse', '--verify', '-q', b])).code === 0) { out.base = b; break; }
-      if (!out.base) return { ...out, error: T('branche principale inconnue (ni origin/master ni origin/main)', 'main branch unknown (neither origin/master nor origin/main)') };
-      const mb = await g(dir, ['merge-base', 'HEAD', out.base]);
-      const sha = mb.code === 0 ? line1(mb.out) : null;
+      // La base relevée de la pull request d'abord, si elle est dans le dépôt local.
+      let sha: string | null = null;
+      if (opt.head && opt.baseOid && (await g(dir, ['rev-parse', '--verify', '-q', `${opt.baseOid}^{commit}`])).code === 0) { const mb = await g(dir, ['merge-base', H, opt.baseOid]); sha = mb.code === 0 ? line1(mb.out) : null; }
+      if (!sha) {
+        if (!out.base) return { ...out, error: T('branche principale inconnue (ni origin/master ni origin/main)', 'main branch unknown (neither origin/master nor origin/main)') };
+        const mb = await g(dir, ['merge-base', H, out.base]);
+        sha = mb.code === 0 ? line1(mb.out) : null;
+      }
       if (!sha) return { ...out, error: T(`aucun commit commun avec ${out.base}`, `no common commit with ${out.base}`) };
       from = sha; out.from = sha;
     }
     if (scope === 'commits') {
-      const log = await g(dir, ['log', `--max-count=${MAX_COMMITS}`, '--format=%H%x09%ct%x09%s', `${from}..HEAD`]);
+      const log = await g(dir, ['log', `--max-count=${MAX_COMMITS}`, '--format=%H%x09%ct%x09%s', `${from}..${H}`]);
       if (log.code !== 0) return { ...out, error: T('lecture des commits en échec', 'reading the commits failed') };
       out.commits = parseLog(log.out);
       const r = pickRange(out.commits, opt.c1, opt.c2);
       out.c1 = r?.c1 ?? null; out.c2 = r?.c2 ?? null;
       if (!r) return out;                                   // aucun commit sur la branche : rien à montrer
     }
-    const range = scope === 'commits' ? [`${out.c1}^`, out.c2!] : scope === 'branch' ? [from, 'HEAD'] : ['HEAD'];
+    const range = scope === 'commits' ? [`${out.c1}^`, out.c2!] : scope === 'branch' ? [from, H] : ['HEAD'];
     const [ns, nu, un] = await Promise.all([
       g(dir, ['diff', '--name-status', '-z', ...DIFF, ...range]),
       g(dir, ['diff', '--numstat', '-z', ...DIFF, ...range]),
@@ -218,7 +240,7 @@ export class Review {
     } else {
       if (scope === 'branch' && !l.from) return no(T('point de départ de la branche introuvable', 'starting point of the branch not found'));
       if (scope === 'commits' && (!l.c1 || !l.c2)) return no(T('aucun commit choisi', 'no commit chosen'));
-      const range = scope === 'commits' ? [`${l.c1}^`, l.c2!] : scope === 'branch' ? [l.from!, 'HEAD'] : ['HEAD'];
+      const range = scope === 'commits' ? [`${l.c1}^`, l.c2!] : scope === 'branch' ? [l.from!, opt.head ?? 'HEAD'] : ['HEAD'];
       r = await this.#git(dir, ['diff', ...DIFF, ...range, '--', ...(f.old ? [f.old] : []), path]);
       if (r.code !== 0) return no(T('lecture du diff en échec (délai dépassé ou diff trop gros)', 'reading the diff failed (timeout or diff too large)'));
     }

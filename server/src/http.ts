@@ -661,6 +661,15 @@ export class Server {
     if (!dir) { json(res, 404, { error: T('dossier inconnu : ni un worktree relevé, ni le dépôt d’une session', 'unknown folder: neither a worktree read by the server nor a session’s repository') }); return; }
     // Périmètre « commits » : la plage (c1, c2) ; « dernier tour » : la session (id) dont on lit le transcript.
     const opt: ReviewOpt = {};
+    // `pr` : une pull request sans worktree, lue dans les objets git — `dir` est alors le dossier principal de son
+    // dépôt, et ses commits sont ceux que le relevé des PR connaît (worktrees.ts), jamais ceux de l'appelant.
+    const prRaw = q.get('pr');
+    if (prRaw !== null) {
+      const n = /^[1-9]\d{0,8}$/.test(prRaw) ? Number(prRaw) : 0, pr = n ? this.worktrees.prOf(dir, n) : null;
+      if (!pr) { json(res, 404, { error: T('pull request inconnue de ce dépôt', 'pull request unknown in this repository') }); return; }
+      if (scope !== 'branch' && scope !== 'commits') { json(res, 400, { error: T('pull request sans worktree : seuls « Branche » et « Commits » se relisent', 'pull request with no worktree: only "Branch" and "Commits" can be reviewed') }); return; }
+      opt.head = pr.head; opt.baseOid = pr.baseOid; opt.branch = pr.branch;
+    }
     if (scope === 'commits') { for (const k of ['c1', 'c2'] as const) { const v = q.get(k); if (v !== null && v !== '' && !isSha(v)) { json(res, 400, { error: T('commit invalide', 'invalid commit') }); return; } opt[k] = v || null; } }
     if (scope === 'last-turn') {
       const id = (q.get('id') ?? '').trim().toLowerCase();
@@ -698,7 +707,7 @@ export class Server {
     try {
       const files = await this.#indicatorReader.written(id, f), home = this.#reviewDir(url.searchParams.get('dir') ?? '');
       const locate = (abs: string): string | null => ownerRoot(abs, (p) => this.worktrees.containing(p));
-      const read = (): ReturnType<typeof sessionPlaces> => sessionPlaces({ files, locate, home, prDir: meta?.prUrl ? this.worktrees.ofPr(meta.prUrl) : null, pr: meta?.pr ?? null, branchOf: (d) => this.worktrees.branchOf(d) });
+      const read = (): ReturnType<typeof sessionPlaces> => sessionPlaces({ files, locate, home, prDir: meta?.prUrl ? this.worktrees.ofPr(meta.prUrl) : null, pr: meta?.pr ?? null, prGone: meta?.prUrl ? this.worktrees.prGone(meta.prUrl) : null, branchOf: (d) => this.worktrees.branchOf(d) });
       let r = read();
       // Un fichier sans worktree connu : peut-être un worktree créé depuis le dernier relevé — on relit les listes, une fois.
       if (r.outside) { await this.worktrees.freshen(); r = read(); }
