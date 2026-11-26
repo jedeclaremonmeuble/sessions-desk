@@ -6856,6 +6856,20 @@ async function launchSuggestion(it, text, guessed) {
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; tick();
 }
+// Ce que fait le clic sur une ligne des notifications. Une session FERMÉE depuis (fermeture automatique, le plus
+// souvent) est rouverte, puis affichée : la notification dit qu'elle attend quelque chose, et il fallait sinon la
+// retrouver dans « Fermées ». Pas pour ce que le serveur a fait seul (`auto` : « fermée automatiquement »…) — ce clic
+// sert à regarder, pas à défaire — ni en lecture seule : la session est alors seulement affichée, si elle est listée.
+// PURE (testée : server/test/notif-click-page.test.ts). `it` : l'élément de la liste qui porte cette session, ou null.
+function notifClick(nf, it, write) {
+  if (nf.pass) return 'pass';
+  if (nf.hd) return 'run';
+  if (nf.kind === 'launcher') return 'launcher';
+  if (nf.kind === 'connection' || !nf.sessionId) return 'none';
+  if (it && it.kind !== 'closed') return 'select';
+  if (write && nf.kind !== 'auto') return 'reopen';
+  return it ? 'select' : 'gone';
+}
 async function reopen(it) {
   say(T('réouverture de « ' + label(it) + ' »…', 'reopening "' + label(it) + '"…'));
   try { const r = await post('/api/reopen?id=' + it.sessionId); say(r.error ? T('refusé : ', 'refused: ') + r.error : T('nouvel onglet ouvert — la session apparaît dans quelques secondes', 'new tab opened — the session appears in a few seconds')); }
@@ -7809,8 +7823,16 @@ function renderOverview() {
     for (const nf of data.notifs.slice().reverse().slice(0, 30)) {
       const d = el('div', 'notif ' + (nf.kind === 'waiting' || nf.kind === 'automation' || nf.kind === 'event' || nf.kind === 'connection' ? 'waiting' : nf.kind === 'launcher' ? 'ask' : 'done'));
       d.append(el('span', 'dot'), el('span', 'when', new Date(nf.at).toLocaleString(LOCALE)), el('span', 'nt', (nf.kind === 'launcher' ? '🤖 ' : '') + nf.title), el('span', 'nx', nf.text));
-      d.title = nf.pass ? T('Ouvrir cette passe', 'Open this pass') : nf.hd ? T('Ouvrir le dernier run de HD-', 'Open the last run of HD-') + nf.hd : nf.kind === 'launcher' ? T('Ouvrir la vue Lanceur', 'Open the Launcher view') : nf.kind === 'connection' ? '' : T('Sélectionner la session', 'Select the session');
-      d.onclick = () => { if (nf.pass) openPass(nf.pass); else if (nf.hd) openRun(nf.hd); else if (nf.kind === 'launcher') openLauncher(); else if (nf.kind === 'connection') return; else if (byKey(nf.sessionId)) select(nf.sessionId, true); else say(T('cette session n\'est plus listée', 'this session is no longer listed')); };
+      const does = notifClick(nf, nf.sessionId ? byKey(nf.sessionId) : null, canWrite);
+      d.title = { pass: T('Ouvrir cette passe', 'Open this pass'), run: T('Ouvrir le dernier run de HD-', 'Open the last run of HD-') + nf.hd, launcher: T('Ouvrir la vue Lanceur', 'Open the Launcher view'), none: '',
+        select: T('Sélectionner la session', 'Select the session'), reopen: T('Session fermée : la rouvrir dans un nouvel onglet et l’afficher', 'Closed session: reopen it in a new tab and show it'), gone: T('Cette session n’est plus listée', 'This session is no longer listed') }[does];
+      d.onclick = () => {
+        const it = nf.sessionId ? byKey(nf.sessionId) : null, act = notifClick(nf, it, canWrite);   // relu au clic : la session a pu se fermer depuis le dessin
+        if (act === 'pass') openPass(nf.pass); else if (act === 'run') openRun(nf.hd); else if (act === 'launcher') openLauncher();
+        else if (act === 'select') select(nf.sessionId, true);
+        else if (act === 'reopen') { if (it) select(nf.sessionId, true); void reopen(it || { sessionId: nf.sessionId, title: nf.title }); }
+        else if (act === 'gone') say(T('cette session n\'est plus listée', 'this session is no longer listed'));
+      };
       box.append(d);
     }
     body.append(box);
