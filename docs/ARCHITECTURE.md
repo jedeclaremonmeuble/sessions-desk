@@ -422,10 +422,10 @@ are pure (`rail-page.test.ts`).
 The state carries only the end of a session's last reply (900 characters). "Whole message" on a tile reads
 `/api/transcript` once and keeps the last text that ends like the part shown (`mosaicWhole`).
 
-A launcher tile adds two reads to what the state carries: the request (`/api/launcher/hd`, the detail's 5 min cache,
-`hdWant`) and the note of the run (`/api/launcher/file`, once per note, `mosaicNoteOf` picks it). `mosaicRunReads`
-starts one of each at a time; every answer redraws the mosaic, which asks for the next. A tile is rebuilt only when
-`mosaicRunSig` changes, so the note's frame is not reloaded on the 2 s tick.
+A launcher tile adds one read to what the state carries: the request (`/api/launcher/hd`, the detail's 5 min cache,
+`hdWant`). `mosaicRunReads` starts one at a time; every answer redraws the mosaic, which asks for the next. A tile is
+rebuilt only when `mosaicRunSig` changes. The note of the run is not on the tile (it filled it): it is read in the
+detail.
 
 A file name in a `code` span of a message (`fileRef`) becomes a link once `/api/files` says the session has it: in
 its working folder, its scratchpad, or the scratchpad of a session the message names by the first 8 characters of its

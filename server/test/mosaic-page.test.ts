@@ -21,9 +21,6 @@ const routeUrl = extract('routeUrl', 'r');
 const runSeenSig = extract('runSeenSig', 'it');
 // mosaicUnseen appelle runSeenSig : les deux dans la même portée.
 const mosaicUnseen = new Function('runSeenSig', `${js.match(/\nfunction mosaicUnseen\(items, seen\) \{[\s\S]*?\n\}\n/)![0]}; return mosaicUnseen;`)(runSeenSig) as (items: unknown, seen: unknown) => any[];
-// mosaicNoteOf appelle runNote : les deux dans la même portée.
-const runNote = extract('runNote', 'phase, files');
-const mosaicNoteOf = new Function('runNote', `${js.match(/\nfunction mosaicNoteOf\(it\) \{[\s\S]*?\n\}\n/)![0]}; return mosaicNoteOf;`)(runNote) as (it: unknown) => any;
 const mosaicCardRows = extract('mosaicCardRows', 'form');
 
 const NOW = 100_000;
@@ -389,22 +386,7 @@ describe('mosaicBrokenInfo : une tuile qui échoue garde un nom, une couleur et 
   });
 });
 
-describe('tuile d’une demande du lanceur : note et cartes', () => {
-  const r = (dir: string, phase: string, files: string[], o: Record<string, unknown> = {}) => ({ run: { dir, phase, files: files.map((name) => ({ name, size: 1 })), ...o } });
-  test('la note du run que reprend la tuile', () => {
-    const head = r('d2', 'diagnostic', ['note.html', 'devnote.html']);
-    expect(mosaicNoteOf({ ...head, runs: [head, r('d1', 'diagnostic', ['note.html'])] })).toEqual({ dir: 'd2', name: 'devnote.html', phase: 'diagnostic' });
-    expect(mosaicNoteOf(r('p', 'production', ['note.html', 'resolution.html']))).toEqual({ dir: 'p', name: 'resolution.html', phase: 'production' });
-  });
-  test('un run sans note (go, réveil) : celle du run fini le plus récent qui en a une', () => {
-    const go = r('d3', 'go', ['prompt.txt']), live = r('d4', 'dev', ['note.html'], { running: true }), diag = r('d1', 'diagnostic', ['note.html']);
-    expect(mosaicNoteOf({ ...go, runs: [live, go, diag] })).toEqual({ dir: 'd1', name: 'note.html', phase: 'diagnostic' });
-  });
-  test('aucune note : rien', () => {
-    expect(mosaicNoteOf(r('d', 'go', []))).toBeNull();
-    expect(mosaicNoteOf({ run: { dir: 'd', phase: 'diagnostic' } })).toBeNull();
-    expect(mosaicNoteOf(null)).toBeNull();
-  });
+describe('tuile d’une demande du lanceur : cartes', () => {
   test('cartes : la question posée (à défaut son intitulé) et ses options, la recommandée marquée', () => {
     const form = { questions: [
       { header: 'Portée', question: 'Corriger aussi les anciens tickets ?', options: [{ label: 'Oui', recommended: true }, { label: 'Non', recommended: false }] },
