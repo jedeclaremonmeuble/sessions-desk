@@ -8270,10 +8270,20 @@ function mdBlocks(text) {
   return out;
 }
 // ── fin de l'analyse markdown ──
+// PURE (testée : server/test/page-pure.test.ts) : le texte d'un `code` est-il une adresse web, et rien d'autre ?
+// Rend l'adresse, sinon ''. Claude écrit souvent une adresse entre accents graves : elle doit rester cliquable.
+function codeUrl(s) {
+  s = String(s == null ? '' : s).trim();
+  return s.length <= 2000 && /^https?:\/\/[^\s<>"`]+$/i.test(s) && /^https?:\/\/[A-Za-z0-9[]/i.test(s) ? s : '';
+}
 function mdInlineNodes(parent, toks) {
   for (const t of toks) {
     if (t.k === 't') parent.append(t.t);
-    else if (t.k === 'code') parent.append(mdFiles && fileRef(t.t) ? fileCode(t.t) : el('code', null, t.t));
+    else if (t.k === 'code') {
+      const u = codeUrl(t.t);                         // une adresse entre accents graves reste un lien (clic, Ctrl+clic)
+      if (u) { const a = el('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = u; a.append(el('code', null, t.t)); parent.append(a); }
+      else parent.append(mdFiles && fileRef(t.t) ? fileCode(t.t) : el('code', null, t.t));
+    }
     else if (t.k === 'a') { const a = el('a'); a.href = t.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = t.href; const f = mdFiles; mdFiles = null; try { parent.append(mdInlineNodes(a, t.c)); } finally { mdFiles = f; } }
     else parent.append(mdInlineNodes(el(t.k === 'b' ? 'strong' : t.k === 'i' ? 'em' : 'del'), t.c));
   }
