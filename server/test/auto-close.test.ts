@@ -19,8 +19,8 @@ const sess = (o: Partial<Session> & Record<string, unknown> = {}): Session => ({
   statusSince: NOW - 40 * MIN, reply: null, name: null, cwd: null, ...o,
 }) as Session;
 const rule = parseAutoClose({ autoClose: { afterMinutes: 30 } });
-const plan = (list: Session[], held = new Set<string>(), failed = new Map<string, string>(), r = rule) =>
-  autoClosePlan(list, r, Actions.closable, held, failed, NOW).map((p) => ({ id: p.session.sessionId, at: p.at, why: p.why, due: p.due }));
+const plan = (list: Session[], held = new Set<string>(), failed = new Map<string, string>(), r = rule, seen = new Map<string, number>()) =>
+  autoClosePlan(list, r, Actions.closable, held, failed, seen, NOW).map((p) => ({ id: p.session.sessionId, at: p.at, why: p.why, due: p.due }));
 
 describe('parseAutoClose', () => {
   test('absente ou mal formée : éteinte', () => {
@@ -75,6 +75,13 @@ describe('autoClosePlan', () => {
   test('non lu sans question, question déjà lue, ou pas de juge : à fermer', () => {
     for (const o of [{ done: true, askVerdict: { v: false } }, { done: false, askVerdict: { v: true } }, { done: true }]) expect(plan([sess(o)])[0]!.due).toBe(true);
   });
+  test('question lue à l’instant, après plus que le délai au repos : le délai repart de la lecture', () => {
+    const read = (at: number) => plan([sess({ done: false, askVerdict: { v: true } })], undefined, undefined, undefined, new Map([[SID, at]]))[0];
+    expect(read(NOW - 2000)).toEqual({ id: SID, at: NOW - 2000 + 30 * MIN, why: null, due: false });
+    expect(read(NOW - 31 * MIN)!.due).toBe(true);
+    // Lue AVANT la fin du tour (une lecture d'un tour d'avant) : le repos compte, comme sans lecture.
+    expect(read(NOW - 50 * MIN)).toEqual({ id: SID, at: NOW - 10 * MIN, why: null, due: true });
+  });
   test('attente Teams : laissée ouverte', () => {
     expect(plan([sess()], new Set([SID]))).toEqual([{ id: SID, at: null, why: 'attend une réponse Teams', due: false }]);
   });
@@ -92,7 +99,7 @@ describe('Watch : fermeture sans clic', () => {
     cfg: { primary, autoClose, autoLaunch: { suggestions: [], afterSeconds: 20 }, notifyAfterSeconds: 0, notifyDoneAfterMinutes: 0, modules: {}, url: 'http://localhost:1/' },
     notifs: [] as { kind: string; title: string; text: string }[], metaCache: new Map(), gitState: {}, stops: new Map(),
     readPrState() { /* rien */ }, launches: { takeAlerts: () => [] }, sf: (n: string) => join(dir, n), teamsWaits: () => null,
-    driver: { call: async (op: string) => (op === 'idleSeconds' ? 9999 : null) }, setSeen() { /* rien */ },
+    driver: { call: async (op: string) => (op === 'idleSeconds' ? 9999 : null) }, setSeen() { /* rien */ }, seen: new Map<string, number>(),
   });
   const settle = (): Promise<void> => new Promise((ok) => setTimeout(ok, 10));
   const two = (): Session[] => [sess(), sess({ pid: 102, sessionId: SID2, title: 'Chantier B' })];
@@ -110,6 +117,16 @@ describe('Watch : fermeture sans clic', () => {
     expect(d.notifs[0]!.text).toContain('PR mergée');
     await w.tick({ now: NOW, sessions: [two()[1]!] });
     expect(closed).toEqual([101, 102]);
+  });
+
+  test('session lue à l’instant (marque « vu ») : pas fermée, l’heure prévue repart de la lecture', async () => {
+    const d = fake(); let n = 0;
+    d.seen.set(SID, NOW - 2000);
+    const w = new Watch(d as never, { enabled: false } as never);
+    w.close = async () => { n++; return { error: null }; };
+    await w.tick({ now: NOW, sessions: [sess()] }); await settle();
+    expect(n).toBe(0);
+    expect(w.closeView).toEqual({ [SID]: { at: NOW - 2000 + 30 * MIN } });
   });
 
   test('refusée : notée avec la raison, plus retentée à ce tour, dite à la page', async () => {
