@@ -5391,8 +5391,8 @@ function renderOrders(it) {
     : !want ? null : { pr:'merge', go:'go', close:'close', manual:'abandon' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
   for (const o of list) {
     if (o === 'verdict') {
-      row.append(el('span', 'meta', T('Verdict du diagnostic :', 'Diagnosis verdict:')));
-      for (const v of ['ok', 'partiel', 'faux']) { const b = el('button', orderUi.open === 'verdict:' + v ? 'primary' : null, T(v, { ok:'ok', partiel:'partial', faux:'wrong' }[v])); b.disabled = orderUi.busy; b.onclick = () => { orderUi.open = orderUi.open === 'verdict:' + v ? null : 'verdict:' + v; renderOrders(it); }; row.append(b); }
+      row.append(el('span', 'meta vlabel', T('Verdict du diagnostic :', 'Diagnosis verdict:')));   // .vlabel, .vd : sur leur propre ligne en écran étroit
+      for (const v of ['ok', 'partiel', 'faux']) { const b = el('button', 'vd' + (orderUi.open === 'verdict:' + v ? ' primary' : ''), T(v, { ok:'ok', partiel:'partial', faux:'wrong' }[v])); b.disabled = orderUi.busy; b.onclick = () => { orderUi.open = orderUi.open === 'verdict:' + v ? null : 'verdict:' + v; renderOrders(it); }; row.append(b); }
       continue;
     }
     // Le diagnostic ne conclut pas à un correctif de code : le feu vert reste possible (il peut se tromper), dit comme tel.
