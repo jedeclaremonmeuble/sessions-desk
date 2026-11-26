@@ -197,9 +197,11 @@ Retenu au lot 3 (26/11/2026) :
 
 ## 6. Questions ouvertes
 
-Toutes au propriétaire du dépôt ; aucune ne bloque le lot 1.
+Toutes tranchées.
 
-1. **Le lien « relire le diff » doit-il s'afficher pour une session sans état git lu mais avec des lieux connus ?**
-   Aujourd'hui il demande `it.git.top`. Change la condition d'affichage du lien et de la touche `v`.
+1. ~~Le lien « relire le diff » doit-il s'afficher pour une session sans état git lu mais avec des lieux connus ?~~
+   Tranché le 26/11/2026 : oui. Le lien, la touche `v` et la palette s'offrent pour toute session ouverte ; sans
+   état git lu, la page demande d'abord les lieux de la session et ouvre celui que le serveur propose, ou dit
+   qu'aucun lieu n'est connu (`openReviewFor` dans `page/app.js`).
 2. ~~Lot 3 : le bloc git du détail doit-il suivre le lieu le plus récent, ou celui de la PR ?~~ Tranché le
    26/11/2026 : celui de la PR (voir « Retenu au lot 3 »).
