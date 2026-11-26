@@ -4,9 +4,9 @@ A local dashboard for people who run many [Claude Code](https://claude.com/claud
 Windows machine. It lists every open session, shows which ones are working, waiting for you or finished, lets you
 read their screen and conversation, and lets you answer them — from one browser tab, or from your phone.
 
-![Sessions Desk: one session waiting on a permission dialog, one finished with its pull request, one at work](docs/demo.gif)
+![Sessions Desk: a session waiting on a permission dialog, a finished one with its pull request and its conversation, the diff review with a comment on a line, the go-to palette, a session at work, the mosaic and the board](docs/demo.gif)
 
-<sub>Recorded on the demo profile (`npm run demo`, made-up sessions).</sub>
+<sub>A permission dialog answered from the page · a finished session, its pull request and its conversation · the diff review and a comment on a line · the go-to palette (`Ctrl+K`) · a session at work · the mosaic · the board. Recorded on the demo profile (`npm run demo`, made-up sessions).</sub>
 
 > **Status: shared as-is.** This is a tool one team built for its own daily use and published in the hope it is
 > useful. There is no support and no compatibility promise. Issues are welcome; they may not get an answer.
