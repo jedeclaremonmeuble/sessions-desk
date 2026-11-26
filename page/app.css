@@ -111,7 +111,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .valsdlg .vg { color:var(--mute); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; } .valsdlg .vg:not(:first-child) { margin-top:8px; }
 .valsdlg .askbtns { align-items:center; } .valsdlg .askbtns > .askbody { margin-right:auto; font-size:12px; }
 .twaits.indic { border-left:2px solid var(--line); padding-left:8px; } .twaits.indic > summary.vh { cursor:pointer; color:var(--mute); } .twaits.indic.none > summary.vh { cursor:default; list-style:none; } .twaits.indic.none > summary.vh::-webkit-details-marker { display:none; }
-.twaits.mcp > summary.vh.bad { color:var(--waiting); font-weight:600; } .twaits.mcp .tx.mg { margin-top:4px; font-weight:600; }
+.twaits.mcp > summary.vh.bad { color:var(--waiting); font-weight:600; } .twaits.mcp .tx.mg { margin-top:4px; font-weight:600; } .twaits.mcp .tx.mg > .ms { color:var(--ink); font-weight:400; overflow-wrap:anywhere; }
 .twaits.mcp .tw.ms { color:var(--ink); padding-left:8px; } .twaits.mcp .tw.ms.failed, .twaits.mcp .tw.ms.lost, .twaits.mcp .tw.ms.alert { color:var(--waiting); font-weight:600; }
 .twaits.mcp .tw.ms.pending, .twaits.mcp .tw.ms.needs-auth { color:var(--ask); } .twaits.mcp .tw.ms.disabled, .twaits.mcp .tw.ms.removed, .twaits.mcp .tw.ms.absent { color:var(--mute); }
 .tw.mcpdown, .tag.mcpdown { color:var(--waiting); font-weight:600; }
@@ -236,15 +236,14 @@ main { container-type:inline-size; }
 .vrz { flex:0 0 8px; align-self:stretch; cursor:col-resize; position:relative; touch-action:none; }
 .vrz::after { content:''; position:absolute; left:3px; top:34px; bottom:0; width:2px; border-radius:1px; background:transparent; }
 .vrz:hover::after, .vrz.drag::after { background:var(--mute); }
-/* Colonne « Contexte » : des sections repliables (ce qui est attendu, fiche de la session, prompts). À côté de
-   l'historique, elle a sa hauteur : les attentes et la fiche gardent leur taille (bornée), la liste des prompts
-   prend le reste et défile. */
-.split > .cprompts { display:flex; flex-direction:column; max-height:calc(var(--paneh) + 52px); }
-/* Les sections rétrécissent pour tenir dans la colonne : sans cela leur somme (attentes, fiche, fichiers : 30vh
-   chacune) dépasse la colonne, toute la zone de détail défile en plus des listes, et les prompts sortent de l'écran. */
-.split > .cprompts { overflow:hidden; }
-.ctxsec { flex:0 1 auto; min-height:0; display:flex; flex-direction:column; } .ctxsec[hidden] { display:none; }
-.ctxsec > .ctxh { flex:none; } .ctxsec > .ctxsess { flex:0 1 auto; min-height:0; }
+/* Colonne « Contexte » : des sections repliables (ce qui est attendu, résumé, fiche de la session, fichiers,
+   prompts). À côté de l'historique, elle a sa hauteur. Ce qui se lit d'un coup (attentes, résumé, fiche) garde sa
+   taille ; les deux listes (fichiers, prompts) se partagent le reste et défilent chacune. Si les premières ne
+   laissent même pas leur minimum aux listes, c'est la colonne entière qui défile, pas la page. */
+.split > .cprompts { display:flex; flex-direction:column; max-height:calc(var(--paneh) + 52px); overflow-x:hidden; overflow-y:auto; }
+.ctxsec { flex:none; min-height:0; display:flex; flex-direction:column; } .ctxsec[hidden] { display:none; }
+.ctxsec > .ctxhr { flex:none; } .ctxsec > .ctxsess { flex:0 1 auto; min-height:0; }
+#ctxs-files:not(.shut) { flex:0 1 auto; min-height:min(96px, 20%); }
 .ctxsec:last-child:not(.shut) { flex:1 1 auto; min-height:min(160px, 30%); }
 /* Zone large : l'historique et la colonne remplissent exactement la place entre l'en-tête et la zone de réponse,
    au lieu d'une hauteur estimée (--paneh) qui débordait dès que l'en-tête, les tags ou la proposition prenaient
@@ -260,11 +259,13 @@ main { container-type:inline-size; }
   #conv > .convlist { flex:1 1 0; min-height:0; max-height:none; }
   .split > .cprompts { max-height:none; }
 }
-.ctxh { align-self:flex-start; margin:14px 0 8px; padding:0; border:0; background:none; color:var(--mute); font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
-.ctxsec:first-child > .ctxh, .ctxsec[hidden] + .ctxsec > .ctxh { margin-top:22px; }
-.ctxh::before { content:'▾ '; } .ctxsec.shut > .ctxh::before { content:'▸ '; } .ctxh:hover { color:var(--ink); }
-.ctxsec.shut > :not(.ctxh) { display:none; }
-.ctxsess { max-height:30vh; overflow-y:auto; padding-right:4px; } .ctxsess > * + * { margin-top:8px; } .ctxsess > :first-child { margin-top:0; }
+.ctxhr { display:flex; align-items:baseline; gap:8px; margin:14px 0 8px; }
+.ctxa { flex:none; margin-left:auto; display:inline-flex; gap:4px; } .ctxa button { font-size:calc(11px * var(--subk, 1)); padding:1px 6px; } body.ro .ctxa { display:none; }
+.ctxh { flex:0 1 auto; min-width:0; text-align:left; margin:0; padding:0; border:0; background:none; color:var(--mute); font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+.ctxsec:first-child > .ctxhr, .ctxsec[hidden] + .ctxsec > .ctxhr { margin-top:22px; }
+.ctxh::before { content:'▾ '; } .ctxsec.shut .ctxh::before { content:'▸ '; } .ctxh:hover { color:var(--ink); }
+.ctxsec.shut > :not(.ctxhr) { display:none; }
+.ctxsess { max-height:30vh; overflow-y:auto; padding-right:4px; } #ctxrecap, #ctxsess { max-height:none; overflow-y:visible; } .ctxsess > * + * { margin-top:8px; } .ctxsess > :first-child { margin-top:0; }
 .twaits.queued .tw { color:var(--ink); font-weight:600; } .twaits.queued .tx { white-space:pre-wrap; overflow-wrap:anywhere; }
 .ctxsess .twb { margin-left:0; flex-wrap:wrap; } .ctxsess .tw > .twb { display:flex; margin-top:2px; }
 .split .prompts { flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:4px; }
@@ -910,8 +911,12 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 /* Fichiers et livrables : une ligne par fichier écrit, le nom d'abord. */
 /* Résumé de la session (écrit par Claude Code) : le dernier en clair, les précédents repliés et estompés. */
 .twaits.recap .tw.rc { color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.45; }
+.twaits.recap .tw.rc.clamp { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:8; overflow:hidden; }
+.twaits.recap .rcmore { align-self:flex-start; padding:0; border:0; background:none; color:var(--mute); font:inherit; cursor:pointer; } .twaits.recap .rcmore:hover { color:var(--ink); }
 .twaits.recap .rcold { margin-top:4px; } .twaits.recap .rcold > summary { cursor:pointer; } .twaits.recap .rcold .tw.rc { color:var(--mute); margin-bottom:6px; }
 .twaits.outs .tw.outf { color:var(--ink); overflow-wrap:anywhere; } .twaits.outs .tw.outf > a { color:inherit; }
+.twaits.outs .outprs { display:flex; flex-wrap:wrap; gap:4px 6px; margin-bottom:2px; }
+.twaits.outs .outpr { padding:0 7px; border:1px solid var(--line); border-radius:10px; color:var(--ink); text-decoration:none; white-space:nowrap; } .twaits.outs .outpr:hover { border-color:var(--mute); }
 .twaits.indic.outs[open] { max-height:30vh; overflow-y:auto; }
 .twaits.indic.why .tw { color:var(--ink); white-space:normal; overflow-wrap:anywhere; } .twaits.indic.why .tw b { font-weight:600; color:var(--mute); }
 

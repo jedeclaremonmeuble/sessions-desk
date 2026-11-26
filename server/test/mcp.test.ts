@@ -341,7 +341,7 @@ describe('page : ce qui s\'affiche', () => {
   const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const cutFn = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
   const cutConst = (name: string): string => { const m = new RegExp(`\\nconst ${name} = [^\\n]*\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const consts = ['MCP_ORDER', 'mcpBad', 'mcpShort'], fns = ['mcpStatusText', 'mcpLine', 'mcpGroups', 'mcpSummary', 'mcpDownTag', 'mcpFix'];
+  const consts = ['MCP_ORDER', 'mcpBad', 'mcpShort'], fns = ['mcpStatusText', 'mcpLine', 'mcpGroups', 'mcpSummary', 'mcpOkLine', 'mcpDownTag', 'mcpFix'];
   const page = new Function('LOCALE', [...consts.map(cutConst), ...fns.map(cutFn)].join('\n') + `\nreturn { ${fns.join(', ')} };`)('fr-FR') as Record<string, (...a: any[]) => any>;
   const srv = (o: Record<string, unknown>) => ({ name: 'crm-demo', group: 'user', status: 'connected', tools: 30, error: null, lostAt: null, alert: false, ...o });
 
@@ -358,13 +358,21 @@ describe('page : ce qui s\'affiche', () => {
     expect(g.map((x: { label: string; servers: { name: string }[] }) => x.label + ':' + x.servers.map((s) => s.name).join(','))).toEqual(['Local:c', 'claude.ai:a', 'Plugins:b,d']);
   });
   test('résumé : les serveurs tombés d\'abord', () => {
-    expect(page.mcpSummary!([srv({}), srv({ name: 'x' }), srv({ name: 'p', status: 'needs-auth' })])).toBe('🔌 MCP · 2 connectés · 1 à authentifier');
+    // un ou deux serveurs à authentifier sont nommés ; au-delà, leur nombre
+    expect(page.mcpSummary!([srv({}), srv({ name: 'x' }), srv({ name: 'p', status: 'needs-auth' })])).toBe('🔌 MCP · 2 connectés · 🔑 p à authentifier');
+    expect(page.mcpSummary!([srv({}), srv({ name: 'p', status: 'needs-auth' }), srv({ name: 'claude.ai Agenda', status: 'needs-auth' })])).toBe('🔌 MCP · 1 connecté · 🔑 p, Agenda à authentifier');
+    expect(page.mcpSummary!([srv({}), ...['p', 'q', 'r'].map((name) => srv({ name, status: 'needs-auth' }))])).toBe('🔌 MCP · 1 connecté · 3 à authentifier');
     expect(page.mcpSummary!([srv({}), srv({ name: M365, status: 'lost', alert: true }), srv({ name: 'q', status: 'pending' })])).toBe('🔌 MCP · ⚠ Microsoft 365 déconnecté · 1 connecté · 1 en connexion');
     // un serveur cité dans « ⚠ » ne compte pas deux fois
     expect(page.mcpSummary!([srv({}), srv({ name: 'claude.ai Calendrier', status: 'needs-auth', alert: true }), srv({ name: 'p', status: 'needs-auth' })]))
-      .toBe('🔌 MCP · ⚠ Calendrier à authentifier · 1 connecté · 1 à authentifier');
+      .toBe('🔌 MCP · ⚠ Calendrier à authentifier · 1 connecté · 🔑 p à authentifier');
     expect(page.mcpStatusText!(srv({ status: 'removed' }))).toBe('retiré');
     expect(page.mcpLine!(srv({ name: M365, status: 'removed', tools: 0, why: 'account' }))).toBe('◌ claude.ai Microsoft 365 · retiré · compte changé');
+  });
+  test('les serveurs connectés d\'un groupe tiennent sur une ligne', () => {
+    expect(page.mcpOkLine!([srv({}), srv({ name: 'p', status: 'needs-auth' }), srv({ name: M365 })])).toBe('✔ crm-demo · claude.ai Microsoft 365');
+    expect(page.mcpOkLine!([srv({ status: 'failed' }), srv({ name: 'p', status: 'pending' })])).toBe('');
+    expect(page.mcpOkLine!(undefined)).toBe('');
   });
   test('que proposer : reconnecter (déconnecté, en échec), ou se connecter de nouveau au service (à authentifier)', () => {
     expect(page.mcpFix!([srv({}), srv({ name: M365, status: 'lost', alert: true })])).toEqual({ reconnect: true, signIn: [] });
