@@ -152,6 +152,25 @@ describe('résumés de la session', () => {
       expect(acc.recaps.map((r) => r.text), `coupe à ${cutAt}`).toEqual(['premier "cité"', 'second']);
     }
   });
+  // Un résumé demandé par « /recap » : la sortie d'une commande locale, telle que Claude Code l'écrit.
+  const local = (at: string, command: string, out: string): string => JSON.stringify({ parentUuid: 'x', isSidechain: false, type: 'system', subtype: 'local_command',
+    content: `<local-command-stdout>${out}</local-command-stdout>`, level: 'info', timestamp: at, uuid: 'u', isMeta: false, commandRun: { command, args: '' }, sessionId: SID }) + '\n';
+  test('un résumé demandé (/recap) compte, à sa place parmi les autres ; la sortie d\'une autre commande non', () => {
+    expect(scan(recap(T1, 'au retour') + local(T2, 'recap', 'Objectif : livrer "l\'export".\nProchaine action : ton go.') + local(T3, 'cost', 'Total : 3 $') + recap(T3, 'dernier')).recaps)
+      .toEqual([{ text: 'au retour', at: Date.parse(T1) }, { text: 'Objectif : livrer "l\'export".\nProchaine action : ton go.', at: Date.parse(T2) }, { text: 'dernier', at: Date.parse(T3) }]);
+  });
+  test('un résumé demandé cité dans un message ne compte pas, une sortie vide non plus', () => {
+    expect(scan(said(local(T1, 'recap', 'cité')) + local(T2, 'recap', ' ') + local(T3, 'recap', 'vrai')).recaps).toEqual([{ text: 'vrai', at: Date.parse(T3) }]);
+  });
+  test('résumé demandé, tampon coupé n\'importe où : rien de perdu, rien en double', () => {
+    const whole = Buffer.from(local(T1, 'recap', 'premier') + said('b') + recap(T2, 'second') + local(T3, 'recap', 'troisième'));
+    for (let cutAt = 1; cutAt < whole.length; cutAt += 3) {
+      const acc = newRecaps();
+      const next = scanRecaps(whole.subarray(0, cutAt), 0, acc);
+      scanRecaps(whole.subarray(next), next, acc, true);
+      expect(acc.recaps.map((r) => r.text), `coupe à ${cutAt}`).toEqual(['premier', 'second', 'troisième']);
+    }
+  });
   test('au-delà de la limite, les plus anciens sont seulement comptés', () => {
     const acc = scan(Array.from({ length: MAX_RECAPS + 3 }, (_, i) => recap(T1, 'résumé ' + i)).join(''));
     expect(acc.recaps).toHaveLength(MAX_RECAPS); expect(acc.dropped).toBe(3);
