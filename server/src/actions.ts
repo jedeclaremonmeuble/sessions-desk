@@ -12,7 +12,8 @@ import { checkTag, Dashboard, type Session } from './state.ts';
 import type { Scheduled } from './scheduled.ts';
 import { addContent, GUID, ieq, isDir, netTrim, nowMs, psArray, psIntZero, psString, sleep } from './util.ts';
 import { T } from './i18n.ts';
-import { commandOf, Commands } from './commands.ts';
+import { commandOf, Commands, defaultStarters } from './commands.ts';
+import { branchStarterOf } from './branch-commands.ts';
 import { UNTRUSTED_REFUSED } from './trust.ts';
 
 const KEY_NAMES = ['Enter', 'Esc', 'Up', 'Down', 'Left', 'Right', 'Tab', 'ShiftTab', 'Space', 'Backspace'];
@@ -575,6 +576,10 @@ export class Actions {
       }
     }
     const branch = branchRaw.trim(); let prelude = ''; let startDir = dir.path; let launchDir = dir.path;
+    // Amorce « branche neuve » (newSession.starters) : sa commande vient de la branche de base du dépôt, pas du dossier
+    // tel qu'il est. Sans branche, on ne lance que si le dossier choisi la contient déjà (un worktree de ce sujet).
+    const needs = branch ? null : branchStarterOf(prompt, this.d.cfg.newStarters ?? defaultStarters());
+    if (needs && !this.commands.list(dir.path).some((c) => c.name === needs.command)) return T(`${needs.command} demande une branche neuve : donnez-lui un nom`, `${needs.command} needs a new branch: give it a name`);
     if (branch) {
       if (!/^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*){0,2}$/i.test(branch) || branch.length > 80 || /\.\.|\.lock$|\/$/i.test(branch))
         return T('nom de branche invalide (minuscules, chiffres, . _ - et /, ex. feat/hd-123456-x)', 'invalid branch name (lowercase, digits, . _ - and /, e.g. feat/hd-123456-x)');

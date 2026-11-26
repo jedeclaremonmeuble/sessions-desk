@@ -44,6 +44,9 @@
 // - newSession.starters : boutons du même formulaire qui posent une commande (un skill) en tête du premier message —
 //   [{ "label": "📐 Cadrage", "command": "/grill-with-docs", "hint": "" }], 8 au plus ; un bouton n'est montré que si sa
 //   commande existe sur le poste. Absente : l'amorce par défaut (commands.ts). Liste vide : aucun bouton.
+//   `"newBranch": true` : la commande vient du dépôt (un flux de travail qu'il installe dans son `.claude`) — le bouton
+//   est montré quand la branche de base du dépôt choisi la contient, et la session part d'une branche neuve
+//   (branch-commands.ts).
 //
 // - ui.models : coût relatif de chaque modèle, pour que la page dise d'un coup d'œil qu'une session coûte plus cher.
 //   `match` = morceau de l'identifiant du modèle (« fable », « claude-opus-5-5 » ; la première entrée qui correspond

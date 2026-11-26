@@ -951,6 +951,10 @@
               "hint": {
                 "type": "string",
                 "maxLength": 300
+              },
+              "newBranch": {
+                "type": "boolean",
+                "description": "The command comes from the repository: the button shows when the base branch of the chosen folder's repository has it, and the session starts on a new branch."
               }
             },
             "required": [
@@ -958,7 +962,7 @@
               "command"
             ]
           },
-          "description": "Buttons of New session that start the first message with a command (a skill); shown only when the command exists on the machine; [] = none.",
+          "description": "Buttons of New session that start the first message with a command (a skill); shown only when the command exists on the machine, or in the chosen repository for a newBranch starter; [] = none.",
           "maxItems": 8
         }
       }

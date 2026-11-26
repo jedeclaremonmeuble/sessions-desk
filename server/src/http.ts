@@ -22,6 +22,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
+import { BranchCommands } from './branch-commands.ts';
 import { Automations } from './automations.ts';
 import { Deployments } from './deployments.ts';
 import { Gestures } from './gestures.ts';
@@ -175,6 +176,8 @@ export class Server {
   readonly review = new Review();
   readonly search: Search;
   readonly actions: Actions;
+  /** Commandes de projet présentes sur la branche de base d'un dossier (amorces « branche neuve »). */
+  readonly branchCommands = new BranchCommands();
   readonly watch: Watch;
   /** Passations de contexte (handoff.ts) : avancées par la boucle du serveur principal. */
   readonly handoffs: Handoffs;
@@ -1003,7 +1006,14 @@ export class Server {
         }
         case '/api/commands': {                           // menu « / » de la zone de réponse : commandes de la session (ou du poste, sans pid) + raccourcis + amorces de « Nouvelle session »
           const s = knownPid ? (await this.d.openSessions()).find((x) => Number(x.pid) === target) : undefined;
-          body = JSON.stringify({ commands: this.actions.commands.list(psString(s?.cwd)), shortcuts: this.cfg.ui.shortcuts ?? defaultShortcuts(), starters: this.cfg.newStarters ?? defaultStarters() });
+          const starters = this.cfg.newStarters ?? defaultStarters();
+          // Formulaire « Nouvelle session » (?cwd=<dossier proposé>, sans pid) : amorces « branche neuve » dont la
+          // commande existe sur la branche de base de ce dossier (branch-commands.ts).
+          const want = knownPid ? '' : (q.get('cwd') ?? '').replace(/[\/]+$/, '');
+          const dir = want && starters.some((x) => x.newBranch) ? (await this.d.newFolders()).find((f) => f.path.toLowerCase() === want.toLowerCase()) : undefined;
+          const branchStarters = dir ? await this.branchCommands.present(dir.path, starters.filter((x) => x.newBranch).map((x) => x.command)) : [];
+          // `commands` : celles du dossier choisi quand il est donné — une amorce dont la commande y est déjà se lance sans branche.
+          body = JSON.stringify({ commands: this.actions.commands.list(dir ? dir.path : psString(s?.cwd)), shortcuts: this.cfg.ui.shortcuts ?? defaultShortcuts(), starters, branchStarters });
           break;
         }
         case '/api/folders': body = JSON.stringify({ folders: await this.d.newFolders() }); break;

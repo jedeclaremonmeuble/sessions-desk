@@ -897,6 +897,32 @@ describe('icône d\'onglet à pastille (faviconBadged)', () => {
 });
 
 // ───── Amorces du formulaire « Nouvelle session » ─────
+describe('amorces « branche neuve » (newSession.starters, newBranch)', () => {
+  const { startersShown, branchStarter, branchProposal } = load(grab('starterCommand') + grab('startersShown') + grab('branchStarter') + grab('branchProposal'), ['startersShown', 'branchStarter', 'branchProposal']);
+  const flux = { label: 'Flux', command: '/flux', newBranch: true }, revue = { label: 'Revue', command: '/revue' };
+  test('montrée quand le dossier ou la branche de base a la commande ; branche exigée si le dossier ne l’a pas', () => {
+    expect(startersShown!([flux, revue], ['/revue'], ['/flux'])).toEqual([{ ...flux, cmd: '/flux', needsBranch: true }, { ...revue, cmd: '/revue', needsBranch: false }]);
+    expect(startersShown!([flux], ['/flux'], ['/flux'])).toEqual([{ ...flux, cmd: '/flux', needsBranch: false }]);
+    expect(startersShown!([flux, revue], [], [])).toEqual([]);
+    expect(startersShown!([revue], [], ['/revue'])).toEqual([]);        // sans `newBranch`, la branche de base ne compte pas
+  });
+  test('amorce qui exige une branche : seulement en tête du message', () => {
+    const shown = startersShown!([flux, revue], ['/revue'], ['/flux']);
+    expect(branchStarter!('/flux refonte', shown).cmd).toBe('/flux');
+    expect(branchStarter!(' /flux\nsuite', shown).cmd).toBe('/flux');
+    expect(branchStarter!('/revue tout', shown)).toBeNull();
+    expect(branchStarter!('parle de /flux', shown)).toBeNull();
+    expect(branchStarter!('/flux x', startersShown!([flux], ['/flux'], []))).toBeNull();
+  });
+  test('nom proposé : les premiers mots du sujet, sans accents, 5 mots et 40 caractères au plus', () => {
+    expect(branchProposal!('/flux Restreindre les notes internes à un droit dédié', '/flux')).toBe('feat/restreindre-les-notes-internes-a');
+    expect(branchProposal!('/flux\n\n  Écran d’export\nsuite', '/flux')).toBe('feat/ecran-d-export');
+    expect(branchProposal!('/flux', '/flux')).toBe('');
+    expect(branchProposal!('/flux  « ! »', '/flux')).toBe('');
+    expect(branchProposal!('/flux ' + 'anticonstitutionnellement '.repeat(4), '/flux')).toBe('feat/anticonstitutionnellement');
+  });
+});
+
 describe('amorces au lancement (newSession.starters)', () => {
   const { starterCommand, withCommand } = load(grab('starterCommand') + grab('withCommand'), ['starterCommand', 'withCommand']);
   test('commande : le nom tel quel, sinon celui d’un plugin ; absente : null', () => {
