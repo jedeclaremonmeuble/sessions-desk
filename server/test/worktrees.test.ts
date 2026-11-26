@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { findReparse, inside, parseWorktreeList, regenerable, STALE_MS, Worktrees, worktreeState, type WtEntry, type WtGit } from '../src/worktrees.ts';
+import { findReparse, inside, parseWorktreeList, regenerable, sessionUses, STALE_MS, Worktrees, worktreeState, type WtEntry, type WtGit } from '../src/worktrees.ts';
 
 const NOW = 1_800_000_000_000;
 const entry = (o: Partial<WtEntry> = {}): WtEntry => ({ path: 'C:\\depot\\wt', head: 'a'.repeat(40), branch: 'feat/x', detached: false, bare: false, locked: null, prunable: null, main: false, ...o });
@@ -42,6 +42,17 @@ describe('classement d’un worktree', () => {
     expect(st({ entry: entry(), git: git({ merged: true }), pr: null, sessions: [S] }).state).toBe('active');
     expect(st({ entry: entry(), git: null, pr: null, sessions: [] }).state).toBe('unknown');
     expect(st({ entry: entry(), git: git({ merged: true, nFiles: 3 }), pr: null, sessions: [] })).toMatchObject({ state: 'dirty', removable: false });
+  });
+  test('une session lancée dedans, qui travaille ailleurs : occupé, jamais supprimable', () => {
+    const r = st({ entry: entry(), git: git({ merged: true }), pr: null, sessions: [], launched: 1 });
+    expect(r).toMatchObject({ state: 'active', removable: false }); expect(r.why).toMatch(/lancée dedans/);
+    expect(st({ entry: entry(), git: git({ merged: true }), pr: null, sessions: [], launched: 2 }).why).toMatch(/2 sessions lancées/);
+    expect(st({ entry: entry({ main: true }), git: git(), pr: null, sessions: [], launched: 1 }).state).toBe('main');
+    // Dossier git OU dossier de lancement dans le worktree : la session le tient.
+    expect(sessionUses({ gitDir: 'C:\\depot\\wt\\src', cwd: 'C:\\ailleurs' }, 'C:\\depot\\wt')).toBe(true);
+    expect(sessionUses({ gitDir: 'C:\\ailleurs', cwd: 'C:\\depot\\wt' }, 'C:\\depot\\wt')).toBe(true);
+    expect(sessionUses({ gitDir: 'C:\\ailleurs', cwd: 'C:\\depot\\wt2' }, 'C:\\depot\\wt')).toBe(false);
+    expect(sessionUses({ gitDir: '', cwd: null }, 'C:\\depot\\wt')).toBe(false);
   });
   test('livré : contenu dans la branche principale, ou tête exacte d’une PR mergée (squash)', () => {
     expect(st({ entry: entry(), git: git({ merged: true }), pr: null, sessions: [] })).toMatchObject({ state: 'delivered', removable: true });
@@ -101,6 +112,7 @@ describe('dépôt jetable : passe et suppression', () => {
     g(main, 'worktree', 'add', '-q', '-b', 'avance', wt('avance'), 'origin/main');
     writeFileSync(join(wt('avance'), 'c.txt'), 'c'); g(wt('avance'), 'add', '.'); g(wt('avance'), 'commit', '-qm', 'c');
     g(main, 'worktree', 'add', '-q', '-b', 'ouvert', wt('ouvert'), 'origin/main');
+    g(main, 'worktree', 'add', '-q', '-b', 'lance', wt('lance'), 'origin/main');
     g(main, 'worktree', 'add', '-q', '-b', 'lien', wt('lien'), 'origin/main');
     mkdirSync(join(root, 'cible')); writeFileSync(join(root, 'cible', 'garde.txt'), 'x');
     symlinkSync(join(root, 'cible'), join(wt('lien'), 'node_modules'), 'junction');
@@ -130,6 +142,21 @@ describe('dépôt jetable : passe et suppression', () => {
     expect(one(join(wt('parent'), '.claude', 'worktrees', 'enfant'))).toMatchObject({ state: 'delivered', removable: true });
     expect(w.known(wt('livre').toUpperCase())).toBe(one(wt('livre')).path);
     expect(w.known(join(root, 'inconnu'))).toBeNull();
+  });
+
+  test('session lancée dans un worktree, qui travaille dans un autre : comptée où elle travaille, le lancement reste tenu', async () => {
+    const base = sessions, why = (p: string): string => (one(p) as unknown as { why: string }).why;
+    expect(one(wt('lance'))).toMatchObject({ state: 'delivered', removable: true });
+    sessions = [...base, { pid: 8, sessionId: '22222222-2222-4222-8222-222222222222', title: 'ailleurs', status: 'idle', gitDir: wt('neuf'), cwd: wt('lance') }];
+    await w.refresh(sessions as never);
+    expect(one(wt('neuf'))).toMatchObject({ state: 'active' }); expect(one(wt('neuf')).sessions).toHaveLength(1);
+    expect(one(wt('lance'))).toMatchObject({ state: 'active', removable: false, sessions: [] }); expect(why(wt('lance'))).toMatch(/lancée dedans/);
+    expect(w.remove(wt('lance'), one(wt('lance')).head)).toBeNull();
+    expect((await done(wt('lance'))).error).toMatch(/ouverte ou a été lancée dedans/);
+    expect(existsSync(wt('lance'))).toBe(true);
+    sessions = base; await w.refresh(sessions as never);
+    expect(one(wt('lance'))).toMatchObject({ state: 'delivered', removable: true });
+    expect(one(wt('neuf'))).toMatchObject({ state: 'idle', sessions: [] });
   });
 
   test('refus immédiats : commit invalide, worktree inconnu', () => {

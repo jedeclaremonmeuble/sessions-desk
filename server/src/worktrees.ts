@@ -96,13 +96,22 @@ export function delivered(git: WtGit | null, pr: WtPr | null, head: string | nul
   return !!pr && pr.state === 'MERGED' && !!head && pr.headRefOid === head;
 }
 
+/** Une session tient-elle ce dossier ? Son dossier git (où elle travaille) OU son dossier de lancement (dossier courant
+ *  de son terminal) est dedans : aucun des deux ne se supprime sous elle. */
+export function sessionUses(s: { gitDir?: unknown; cwd?: unknown }, path: string): boolean {
+  return [s.gitDir, s.cwd].some((d) => { const p = psString(d); return !!p && inside(p, path); });
+}
+
 /** Classement d'un worktree, du plus urgent au plus calme ; `removable` : la page offre « Supprimer ». */
-export function worktreeState(w: { entry: WtEntry; git: WtGit | null; pr: WtPr | null; sessions: WtSession[]; nested?: number }, now: number): WtState {
+export function worktreeState(w: { entry: WtEntry; git: WtGit | null; pr: WtPr | null; sessions: WtSession[]; nested?: number; launched?: number }, now: number): WtState {
   const e = w.entry, g = w.git;
   const no = (state: WtStateName, why: string): WtState => ({ state, removable: false, why });
   if (e.main || e.bare) return no('main', T('dossier principal du dépôt', 'main folder of the repository'));
   if (e.prunable !== null) return no('gone', T('dossier disparu (git worktree prune)', 'folder gone (git worktree prune)'));
   if (w.sessions.length) return no('active', w.sessions.length > 1 ? T(`${w.sessions.length} sessions ouvertes dedans`, `${w.sessions.length} sessions open in it`) : T('une session ouverte dedans', 'a session open in it'));
+  // Lancée ici, elle travaille ailleurs (son dossier git suit sa pull request ou ses écritures) : son terminal a
+  // toujours ce dossier pour dossier courant.
+  if (w.launched) return no('active', w.launched > 1 ? T(`${w.launched} sessions lancées dedans, qui travaillent ailleurs`, `${w.launched} sessions started in it, working elsewhere`) : T('une session lancée dedans, qui travaille ailleurs', 'a session started in it, working elsewhere'));
   if (!g) return no('unknown', T('pas encore lu', 'not read yet'));
   if (g.nFiles > 0) return no('dirty', T(`${g.nFiles} fichier(s) non commité(s)`, `${g.nFiles} uncommitted file(s)`));
   const done = delivered(g, w.pr, e.head);
@@ -299,11 +308,12 @@ export class Worktrees {
     return g;
   }
 
-  #sessionsIn(path: string, repo: Repo): WtSession[] {
+  #sessionsIn(path: string, repo: Repo, launch = false): WtSession[] {
     // Un worktree peut être SOUS le dossier principal (.claude\worktrees\x) : une session n'appartient qu'au plus profond.
+    // `launch` : les sessions LANCÉES dans ce worktree (dossier courant de leur terminal), où qu'elles travaillent.
     const all = repo.entries.map((e) => e.path);
     return this.#sessions.filter((s) => {
-      const p = psString(s.gitDir || s.cwd);
+      const p = psString(launch ? s.cwd : s.gitDir || s.cwd);
       if (!inside(p, path)) return false;
       return !all.some((o) => o.length > path.length && inside(o, path) && inside(p, o));
     }).map((s) => ({ sessionId: s.sessionId, pid: Number(s.pid), title: s.title ?? (psString(s.name) || null), status: s.status }));
@@ -319,7 +329,8 @@ export class Worktrees {
         const git = this.#git.get(e.path.toLowerCase()) ?? null;
         const pr = (e.branch && repo.prs?.get(e.branch)) || null;
         const sessions = this.#sessionsIn(e.path, repo);
-        const s = worktreeState({ entry: e, git, pr, sessions, nested: this.#nested(e, repo) }, now);
+        const launched = sessions.length ? 0 : this.#sessionsIn(e.path, repo, true).length;
+        const s = worktreeState({ entry: e, git, pr, sessions, nested: this.#nested(e, repo), launched }, now);
         return { path: e.path, branch: e.branch, head: e.head, detached: e.detached, locked: e.locked, prunable: e.prunable, main: e.main, git,
           pr: pr ? { number: pr.number, url: pr.url, state: pr.state, draft: pr.draft } : null, sessions,
           ...(!e.main && e.prunable === null && this.d.trusted?.(e.path) === false ? { untrusted: true } : {}),
@@ -349,6 +360,16 @@ export class Worktrees {
   /** Worktree relevé dont la branche porte la pull request `url` (lieux de la relecture), ou null. */
   ofPr(url: string): string | null {
     for (const repo of this.#repos.values()) for (const e of repo.entries) if (!e.bare && e.prunable === null && e.branch && repo.prs?.get(e.branch)?.url === url) return e.path;
+    return null;
+  }
+
+  /** Le même worktree, et si la pull request est encore ouverte : le dossier git d'une session suit sa pull request
+   *  (Dashboard.gitDir). */
+  prPlace(url: string): { dir: string; open: boolean } | null {
+    for (const repo of this.#repos.values()) for (const e of repo.entries) {
+      const pr = !e.bare && e.prunable === null && e.branch ? repo.prs?.get(e.branch) : null;
+      if (pr && pr.url === url) return { dir: e.path, open: pr.state === 'OPEN' };
+    }
     return null;
   }
 
@@ -409,8 +430,8 @@ export class Worktrees {
     if (e.prunable !== null) return T('dossier déjà disparu : git worktree prune', 'folder already gone: git worktree prune');
     if (e.locked !== null) return T('worktree verrouillé', 'worktree locked') + (e.locked ? ` (${e.locked})` : '');
     if (e.head !== head) return T('le worktree a changé depuis l’affichage : relis-le', 'the worktree changed since it was shown: look again');
-    const open = (await this.d.openSessions()).filter((s) => inside(psString(s.gitDir || s.cwd), e.path));
-    if (open.length) return T('une session est ouverte dedans', 'a session is open in it');
+    const open = (await this.d.openSessions()).filter((s) => sessionUses(s, e.path));
+    if (open.length) return T('une session est ouverte ou a été lancée dedans', 'a session is open or was started in it');
     const g = await this.readGit(e.path, repo.base);
     if (!g) return T('état git illisible', 'git state unreadable');
     this.#git.set(e.path.toLowerCase(), g);
@@ -424,7 +445,7 @@ export class Worktrees {
     const rp = await findReparse(e.path);
     if (rp) return T(`jonction ou lien dans le dossier (${rp}) : à retirer à la main d’abord`, `junction or link in the folder (${rp}): remove it by hand first`);
     // Le parcours a pu durer : une session ouverte entre-temps compte encore.
-    if ((await this.d.openSessions()).some((s) => inside(psString(s.gitDir || s.cwd), e.path))) return T('une session est ouverte dedans', 'a session is open in it');
+    if ((await this.d.openSessions()).some((s) => sessionUses(s, e.path))) return T('une session est ouverte ou a été lancée dedans', 'a session is open or was started in it');
     // Un programme qui a son dossier courant ou un fichier ouvert dedans empêche de renommer le dossier.
     const probe = `${e.path}.sd-check-${process.pid}`;
     try { renameSync(e.path, probe); } catch { return T('un programme utilise ce dossier (serveur, terminal, éditeur…) : ferme-le d’abord', 'a program is using this folder (server, terminal, editor…): close it first'); }
