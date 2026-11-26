@@ -600,8 +600,9 @@ export class Actions {
     }
     // Dossier non approuvé par Claude Code : la session resterait bloquée en silence sur la question d'approbation
     // (trust.ts). Seul « non approuvé » refuse ; un statut inconnu (configuration illisible) laisse lancer. Un worktree
-    // neuf (branche demandée) n'est approuvé que par son dépôt principal, qu'on ne vérifie pas ici : l'onglet peut poser
-    // la question et la page le dit (app.js, trustHint) — refuser rendrait les branches neuves inutilisables.
+    // neuf (branche demandée) n'est approuvé que par son dépôt principal : quand celui-ci ne l'est pas, l'onglet pose
+    // la question et la page le dit d'avance (branchUntrusted, app.js trustHint) — refuser rendrait les branches neuves
+    // inutilisables.
     if (!branch && this.d.trusted?.(dir.path) === false) { const [fr, en] = UNTRUSTED_REFUSED(dir.path); return T(fr, en); }
     if (this.#semi(startDir)) return semicolonRefused();
     let cmd =`claude ${this.d.cfg.claudeArgs}`;

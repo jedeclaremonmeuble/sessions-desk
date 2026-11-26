@@ -7451,6 +7451,7 @@ function renderNew() {
       const warn = d.untrusted ? '   ·   ⚠ ' + T('non approuvé dans Claude Code', 'not trusted in Claude Code') : '';
       const o = el('option', null, (d.declared ? '★ ' : '') + (short(d.path) || d.path) + info + warn); o.value = d.path;
       if (d.untrusted) o.dataset.untrusted = '1';
+      if (d.branchUntrusted) o.dataset.branchUntrusted = '1';
       o.title = d.path + (d.declared ? T('\nDéclaré dans config.json (newSession.folders)', '\nDeclared in config.json (newSession.folders)') : '') + (d.untrusted ? '\n' + untrustedHint() : ''); cwd.append(o);
     }
     cwd.onchange = () => trustHint();
@@ -7458,7 +7459,7 @@ function renderNew() {
     if (newCwd && ![...cwd.options].some(o => o.value.toLowerCase() === newCwd.replace(/\\+$/, '').toLowerCase())) {
       const wt = wtData && (wtData.repos || []).flatMap(r => r.worktrees || []).find(w => w.path.toLowerCase() === newCwd.toLowerCase());
       const o = el('option', null, '🌿 ' + (short(newCwd) || newCwd) + (wt && wt.untrusted ? '   ·   ⚠ ' + T('non approuvé dans Claude Code', 'not trusted in Claude Code') : '')); o.value = newCwd;
-      o.title = newCwd + (wt && wt.untrusted ? '\n' + untrustedHint() : ''); if (wt && wt.untrusted) o.dataset.untrusted = '1'; cwd.prepend(o);
+      o.title = newCwd + (wt && wt.untrusted ? '\n' + untrustedHint() : ''); if (wt && wt.untrusted) o.dataset.untrusted = '1'; if (wt && wt.branchUntrusted) o.dataset.branchUntrusted = '1'; cwd.prepend(o);
     }
     if (!cwd.options.length) { cwd.append(el('option', null, T('aucun dossier récent trouvé', 'no recent folder found'))); return; }
     const from = newCwd || (draft && draft.cwd ? draft.cwd : fork && fork.cwd ? fork.cwd : '');
@@ -7471,15 +7472,17 @@ function renderNew() {
 }
 // Approbation des dossiers par Claude Code (/api/folders → untrusted ; serveur : trust.ts). Une session lancée dans un
 // dossier non approuvé attendrait, sans rien montrer ici, la question « Do you trust the files in this folder? ». Sans
-// branche, le serveur refuse ; avec une branche neuve, le worktree créé n'est jamais approuvé d'avance : on prévient
-// que l'onglet posera la question.
+// branche, le serveur refuse ; avec une branche neuve, le worktree créé n'est approuvé que par son dépôt principal :
+// on ne prévient que l'onglet posera la question que si ce dépôt ne l'est pas (branchUntrusted).
 function untrustedHint() { return T('⚠ Dossier non approuvé dans Claude Code : une session lancée ici resterait bloquée sur la question d’approbation, sans rien afficher sur cette page. Lance une fois « claude » dans ce dossier et accepte, ou choisis un dossier approuvé.', '⚠ Folder not trusted in Claude Code: a session started here would wait on the trust question, showing nothing on this page. Run “claude” once in this folder and accept, or choose a trusted folder.'); }
+function trustHintText(branch, untrusted, branchUntrusted) {
+  if (branch) return branchUntrusted ? T('⚠ Branche neuve : le dépôt principal n’est pas approuvé dans Claude Code, qui demandera donc d’approuver le worktree créé — réponds dans l’onglet, sinon la session reste bloquée sans apparaître ici.', '⚠ New branch: the main repository is not trusted in Claude Code, which will therefore ask to trust the new worktree — answer in the tab, or the session stays stuck without showing up here.') : '';
+  return untrusted ? untrustedHint() : '';
+}
 function trustHint() {
   const h = $('nf-trust'), cwd = $('nf-cwd'), br = $('nf-branch'); if (!h || !cwd) return;
   const o = cwd.selectedOptions && cwd.selectedOptions[0];
-  const text = br && br.value.trim()
-    ? T('⚠ Branche neuve : Claude Code demandera d’approuver le worktree créé — réponds dans l’onglet, sinon la session reste bloquée sans apparaître ici.', '⚠ New branch: Claude Code will ask to trust the new worktree — answer in the tab, or the session stays stuck without showing up here.')
-    : o && o.dataset.untrusted ? untrustedHint() : '';
+  const text = trustHintText(!!(br && br.value.trim()), !!(o && o.dataset.untrusted), !!(o && o.dataset.branchUntrusted));
   h.hidden = !text; h.textContent = text;
 }
 async function launchNew() {

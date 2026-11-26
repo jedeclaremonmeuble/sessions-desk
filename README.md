@@ -373,7 +373,7 @@ itself a git repository. Then:
 - the new-session form flags untrusted folders (⚠ in the list, and a warning under it);
 - launching in an untrusted folder is refused, with what to do: run `claude` once in that folder and accept;
 - with a new branch, the launch is never refused: the fresh worktree is trusted only through its main repository,
-  which the form does not check, so it warns that the tab may ask the question;
+  so the form warns that the tab will ask the question only when that repository is not trusted;
 - if `.claude.json` cannot be read, the status is unknown and nothing is refused.
 
 ### Launched but nothing running
@@ -394,7 +394,8 @@ Each refresh, a pending launch is matched against the session files in `~/.claud
 
 After about a minute with no match, the page shows a banner at the top of the list with the folder, time, start
 of the message and probable cause, and one notification is sent. The cause is "probably waiting on the folder
-trust question: answer in the tab" for an untrusted folder or a new worktree; otherwise it is "check the tab". The
+trust question: answer in the tab" for an untrusted folder (a new worktree of an untrusted repository included);
+otherwise it is "check the tab". The
 banner goes away by itself when the session starts, or can be dismissed. Records older than 24 hours are dropped.
 Nothing is ever typed into the tab, and Claude Code's configuration is never written.
 

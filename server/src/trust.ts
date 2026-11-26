@@ -94,6 +94,13 @@ export function isTrusted(path: string, roots: readonly string[], place: GitPlac
   }
 }
 
+/** Un worktree NEUF du dépôt de ce dossier serait-il approuvé ? Il n'a aucune approbation à lui : seule celle du dépôt
+ *  principal compte (règle 2 en tête). `null` : pas de dépôt git, donc pas de worktree à créer. */
+export function isNewWorktreeTrusted(roots: readonly string[], place: GitPlace): boolean | null {
+  const main = place.main ?? place.root;
+  return main === null ? null : roots.includes(trustKey(main));
+}
+
 /** Emplacement de `.claude.json` pour un dossier de configuration `claudeDir` (~/.claude) : dedans s'il y est, sinon à
  *  côté. */
 export function claudeJsonPath(claudeDir: string, exists: (f: string) => boolean): string {
@@ -169,5 +176,11 @@ export class TrustReader {
     if (r === null) return null;
     if (r.includes(trustKey(path))) return true;
     return isTrusted(path, r, this.#placeOf(path));
+  }
+  /** Une branche neuve créée depuis ce dossier (worktree neuf de son dépôt) serait-elle approuvée ? null : inconnu
+   *  (fichier jamais lu, ou dossier hors de tout dépôt git). */
+  newWorktreeTrusted(path: string): boolean | null {
+    const r = this.roots();
+    return r === null ? null : isNewWorktreeTrusted(r, this.#placeOf(path));
   }
 }

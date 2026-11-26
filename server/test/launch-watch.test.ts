@@ -64,9 +64,11 @@ describe('fenêtre et cause', () => {
     expect(isLate(L({}), T0 + LATE_MS + 1)).toBe(true);
     expect(isLate(L({ state: 'started' }), T0 + 10 * LATE_MS)).toBe(false);
   });
-  test('dossier non approuvé ou worktree neuf : question d’approbation ; sinon, regarder l’onglet', () => {
+  test('dossier non approuvé : question d’approbation ; sinon, regarder l’onglet — worktree neuf compris', () => {
     expect(probableCause(L({}), false).trust).toBe(true);
-    expect(probableCause(L({ worktree: true }), null).trust).toBe(true);
+    expect(probableCause(L({ worktree: true }), false).trust).toBe(true);
+    expect(probableCause(L({ worktree: true }), true).trust).toBe(false);
+    expect(probableCause(L({ worktree: true }), null).trust).toBe(false);
     expect(probableCause(L({}), true)).toMatchObject({ trust: false });
     expect(probableCause(L({}), null).trust).toBe(false);
     expect(probableCause(L({}), false).text).toContain('répondez dans l’onglet');
