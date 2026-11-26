@@ -8127,6 +8127,27 @@ const convTools = () => localStorage.getItem('cc.convtools') !== '0';
 const convView = () => { const v = localStorage.getItem('cc.view'); return v === 'conv' || v === 'screen' ? v : NARROW.matches ? 'conv' : 'screen'; };
 // Écran étroit : les filets du terminal (─── sur toute la largeur) replieraient en plusieurs lignes : raccourcis.
 const screenText = t => NARROW.matches ? t.replace(/[─━═▔▁]{24,}/g, m => m.slice(0, 24)) : t;
+// PURE (testée : server/test/page-pure.test.ts) : le texte de l'écran découpé en morceaux, { t } pour du texte et
+// { t, href } pour une adresse web, à dessiner en lien (clic, Ctrl+clic). La ponctuation qui suit l'adresse n'en fait
+// pas partie, ni une parenthèse fermante sans son ouvrante. Une adresse coupée par le bord de l'écran reste coupée.
+function screenParts(text) {
+  const s = String(text == null ? '' : text), out = []; let at = 0;
+  const push = (t, href) => { if (t) out.push(href ? { t, href } : { t }); };
+  for (const m of s.matchAll(/https?:\/\/[A-Za-z0-9[][^\s<>"`│┃|]*/g)) {
+    if (m.index > 0 && /\w/.test(s[m.index - 1])) continue;
+    let u = m[0].replace(/[.,;:!?'»*…]+$/, '');
+    while (/[)\]]$/.test(u) && u.split(u.endsWith(')') ? ')' : ']').length > u.split(u.endsWith(')') ? '(' : '[').length) u = u.slice(0, -1).replace(/[.,;:!?'»*…]+$/, '');
+    push(s.slice(at, m.index)); push(u, u); at = m.index + u.length;
+  }
+  push(s.slice(at));
+  return out;
+}
+function screenNodes(text) {
+  return screenParts(text).map(p => {
+    if (!p.href) return p.t;
+    const a = el('a', null, p.t); a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a;
+  });
+}
 function convPane() {
   const w = el('div', 'conv'); w.id = 'conv';
   const bar = el('div', 'convbar');
@@ -8686,7 +8707,7 @@ async function refreshScreen() {
     if (selected !== it.key || seq < screenShown) return;
     screenShown = seq;
     const text = r.text == null ? T('(écran illisible : la session n\'est pas dans une console accessible)', '(screen unreadable: the session is not in an accessible console)') : r.text;
-    if (text !== lastScreen && !String(getSelection())) { lastScreen = text; pre.textContent = screenText(text); pre.scrollTop = pre.scrollHeight; }
+    if (text !== lastScreen && !String(getSelection())) { lastScreen = text; pre.replaceChildren(...screenNodes(screenText(text))); pre.scrollTop = pre.scrollHeight; }
     renderDialog(it, r.text || '', r.draft, r.parked || null);
     if (keying) lockDialog();
     renderSuggest(it, r.suggestion || null);
