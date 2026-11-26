@@ -32,7 +32,7 @@ export async function start(argv: string[]): Promise<Server> {
   const d = new Dashboard(cfg, driver);
   const srv = new Server(d);
   step('préparation');
-  if (!cfg.noBackground && cfg.primary && process.platform === 'win32') { try { await registerFocusProtocol(cfg.legacyDir); } catch { /* idem */ } }
+  if (!cfg.noBackground && cfg.primary && process.platform === 'win32') { try { await registerFocusProtocol(cfg.legacyDir, cfg.url); } catch { /* idem */ } }
   step('protocole');
   await srv.checkRelay(true);   // identité Tailscale : relue ensuite par la boucle tant qu'elle manque (relay.ts)
   step('identité');

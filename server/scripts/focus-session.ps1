@@ -7,14 +7,31 @@
   SetConsoleTitle) : l'onglet qui affiche ce marqueur est le bon. On le sélectionne par UI
   Automation, on passe la fenêtre au premier plan, puis on remet le titre d'origine.
   Codes de sortie : 0 ok · 2 console inaccessible · 3 onglet introuvable.
+  Au clic sur une notification, si l'onglet n'est pas montré (session fermée depuis, onglet introuvable) et que
+  l'adresse porte l'identifiant de la session, la page de suivi est ouverte sur cette session : fermée, elle s'y
+  affiche avec de quoi la rouvrir.
 #>
 param([int]$TargetPid, [switch]$NoActivate,
-      # Forme « cc-focus://<pid> » : c'est ce que reçoit le script au clic sur une notification.
-      [string]$Uri)
+      # Forme « cc-focus://<pid> » ou « cc-focus://<pid>/<id de session> » : c'est ce que reçoit le script au clic
+      # sur une notification.
+      [string]$Uri,
+      # Adresse de la page de suivi (posée par le serveur à l'enregistrement du protocole).
+      [string]$Page,
+      # Écrit l'adresse qui serait ouverte au lieu de l'ouvrir (tests).
+      [switch]$PrintOnly)
 
 $ErrorActionPreference = 'Stop'
-if ($Uri -match '^cc-focus:/*(\d{1,9})/?$') { $TargetPid = [int]$Matches[1] }
-if ($TargetPid -le 0) { exit 2 }
+$SessionId = ''
+if ($Uri -match '^cc-focus:/*(\d{1,9})(?:/([0-9a-fA-F-]{36}))?/?$') { $TargetPid = [int]$Matches[1]; if ($Matches[2]) { $SessionId = $Matches[2] } }
+# Repli : la page, sur la session. Seulement au clic sur une notification qui nomme la session.
+function Exit-OnPage([int]$Code) {
+    if ($Uri -and $SessionId -and $Page -match '^https?://') {
+        $url = $Page.TrimEnd('/') + '/?sel=' + $SessionId
+        if ($PrintOnly) { Write-Output $url } else { try { Start-Process $url } catch {} }
+    }
+    exit $Code
+}
+if ($TargetPid -le 0) { Exit-OnPage 2 }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System; using System.Text; using System.Runtime.InteropServices;
@@ -38,7 +55,7 @@ public static class ConTitle {
     }
 }
 '@
-if (-not [ConTitle]::Attach([uint32]$TargetPid)) { exit 2 }
+if (-not [ConTitle]::Attach([uint32]$TargetPid)) { Exit-OnPage 2 }
 
 $old = [ConTitle]::Get()
 $marker = "cc-focus-$TargetPid-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
@@ -101,4 +118,5 @@ try {
 if ($Uri -and $code -eq 0) {
     try { $null = Invoke-RestMethod "http://localhost:8765/api/ack?pid=$TargetPid" -Method Post -Headers @{ Origin = 'http://localhost:8765' } -TimeoutSec 3 } catch {}
 }
+if ($code -ne 0) { Exit-OnPage $code }
 exit $code

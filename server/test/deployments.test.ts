@@ -205,6 +205,30 @@ describe('Deployments', () => {
     expect(a).toEqual([{ session: { sessionId: 's1', pid: 11 }, title: '🚀 PR #101 en production (Produit)', text: 'Sujet 101 — fix: sujet 101 (#101)' }]);
     expect(dep.alerts(sessions, MS + 6 * MIN)).toEqual([]);
   });
+  test('alerte : aucune session ouverte sur la PR — la dernière session fermée qui la portait, sans process', () => {
+    const { dep, write } = fake();
+    const url = 'https://github.com/exemple/produit/pull/101';
+    const asked: [string, string[]][] = [];
+    const closed = (u: string, open: ReadonlySet<string>) => { asked.push([u, [...open]]); return u === url ? { sessionId: 'c1', title: 'Sujet 101' } : null; };
+    const open = [{ sessionId: 's3', pid: 13, prUrl: null, title: 'Sans PR' }];
+    write(file());
+    expect(dep.alerts(open, MS, closed)).toEqual([]);
+    write(file({ at: T0 + 300, pending: [] }));
+    expect(dep.alerts(open, MS + 5 * MIN, closed)).toEqual([{ session: { sessionId: 'c1', pid: 0 }, title: '🚀 PR #101 en production (Produit)', text: 'Sujet 101 (session fermée) — fix: sujet 101 (#101)' }]);
+    expect(asked.filter(([u]) => u === url)).toEqual([[url, ['s3']]]);
+    expect(dep.alerts(open, MS + 6 * MIN, closed)).toEqual([]);
+  });
+  test('alerte : une session ouverte porte la PR — les fermées ne sont pas consultées pour elle', () => {
+    const { dep, write } = fake();
+    const url = 'https://github.com/exemple/produit/pull/101';
+    const asked: string[] = [];
+    write(file());
+    dep.alerts([], MS);
+    write(file({ at: T0 + 300, pending: [] }));
+    const a = dep.alerts([{ sessionId: 's1', pid: 11, prUrl: url, title: 'Sujet 101' }], MS + 5 * MIN, (u) => { asked.push(u); return { sessionId: 'c1', title: 'Fermée' }; });
+    expect(a.filter((x) => x.title.includes('#101')).map((x) => x.session)).toEqual([{ sessionId: 's1', pid: 11 }]);
+    expect(asked).not.toContain(url);
+  });
   test('alerte : une arrivée vue par la page (view) attend la boucle de surveillance', () => {
     const { dep, write } = fake();
     write(file());

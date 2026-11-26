@@ -49,8 +49,7 @@ export class Watch {
   notify(kind: string, session: { sessionId: string | null; pid: number }, title: string, text: string, hd?: string, pass?: string): void {
     // hd : le clic ouvre le dernier run ; pass (« automate:passe ») : le clic ouvre la passe d'un automate
     this.#keep({ at: nowMs(), kind, sessionId: session.sessionId, title, text, ...(hd ? { hd } : {}), ...(pass ? { pass } : {}) });
-    const launch = pass ? `${this.d.cfg.url}?pass=${encodeURIComponent(pass)}` : hd ? `${this.d.cfg.url}?run=${hd}` : kind === 'launcher' ? `${this.d.cfg.url}?view=launcher` : kind === 'launch' || kind === 'handoff' || kind === 'connection' ? this.d.cfg.url : `cc-focus://${session.pid}`;
-    this.d.driver.call('toast', { title, text, launch }).catch(() => undefined);
+    this.d.driver.call('toast', { title, text, launch: toastLaunch(this.d.cfg.url, kind, session, hd, pass) }).catch(() => undefined);
     const entries = this.d.cfg.modules.events;
     if (this.events && entries.length) {
       // Le lien de la page (pas cc-focus://, qui n'ouvre rien ailleurs que sur ce poste).
@@ -97,7 +96,7 @@ export class Watch {
     for (const [k, v] of this.#closeRefused) if (st.now - v.at > 24 * 3600e3) this.#closeRefused.delete(k);
     const rule = this.d.cfg.autoClose, close = this.close;
     if (!close || !rule?.enabled) { this.closeView = {}; return; }
-    const held = this.d.cfg.modules.teams ? teamsHolding(this.d.teamsWaits()) : new Set<string>();
+    const held = this.d.cfg.modules.teams ? teamsHolding(this.d.teamsWaits()) : new Map<string, 'open' | 'replied'>();
     const plan = autoClosePlan(st.sessions, rule, Actions.closable, held, new Map([...this.#closeRefused].map(([k, v]) => [k, v.why])), this.d.seen, st.now);
     this.closeView = Object.fromEntries(plan.map((p) => [p.session.sessionId, p.why !== null ? { why: p.why } : { at: p.at! }]));
     const due = plan.find((p) => p.due);
@@ -163,8 +162,9 @@ export class Watch {
         this.notify('automation', { sessionId: pass.sessionId, pid: 0 }, `${def.icon ? def.icon + ' ' : ''}${def.label} : ${what}`, pass.summary, undefined, `${def.id}:${pass.run}`);
       }
     } catch { /* idem */ }
-    // PR d'une session ouverte arrivée en production (module « deployments ») : le clic ramène à la session.
-    if (this.deployments?.enabled) try { for (const a of this.deployments.alerts(st.sessions, st.now)) this.notify('deploy', a.session, a.title, a.text); } catch { /* idem */ }
+    // PR arrivée en production (module « deployments ») : le clic ramène à la session ; sans session ouverte sur cette
+    // PR, à la dernière fermée qui la portait (cas courant : PR mergée, la session a pu se fermer avant la production).
+    if (this.deployments?.enabled) try { for (const a of this.deployments.alerts(st.sessions, st.now, (url, open) => this.d.closedWithPr(url, open))) this.notify('deploy', a.session, a.title, a.text); } catch { /* idem */ }
     if (cfg.modules.teams) try { for (const a of teamsAlertsDue(this.d.teamsWaits(), this.#teamsAlerted, st)) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }
     try { await this.#seenFromForeground(st.sessions); } catch { /* idem */ }
     try { await this.#autoLaunch(st); } catch { /* idem */ }
@@ -217,13 +217,27 @@ export function teamsAlertsDue(summary: unknown, alerted: Set<string>, st: { now
   return out;
 }
 
-/** Register-FocusProtocol : le clic sur un toast ouvre cc-focus://<pid>, branché sur focus-session.ps1. */
-export function registerFocusProtocol(legacyDir: string): Promise<void> {
+/** Ce qu'ouvre le clic sur un toast : la page (passe, run, lanceur, accueil), ou l'onglet de la session par
+ *  `cc-focus://<pid>/<id de session>` — l'identifiant sert quand la session s'est fermée depuis : focus-session.ps1
+ *  ouvre alors la page sur elle. Sans process (session déjà fermée) : la page, directement. Pure. */
+export function toastLaunch(url: string, kind: string, session: { sessionId: string | null; pid: number }, hd?: string, pass?: string): string {
+  if (pass) return `${url}?pass=${encodeURIComponent(pass)}`;
+  if (hd) return `${url}?run=${hd}`;
+  if (kind === 'launcher') return `${url}?view=launcher`;
+  if (kind === 'launch' || kind === 'handoff' || kind === 'connection') return url;
+  const sid = session.sessionId && /^[0-9a-f-]{36}$/i.test(session.sessionId) ? session.sessionId : null;
+  if (!(session.pid > 0)) return sid ? `${url}?sel=${sid}` : url;
+  return `cc-focus://${session.pid}${sid ? '/' + sid : ''}`;
+}
+
+/** Register-FocusProtocol : le clic sur un toast ouvre cc-focus://<pid>/<id de session>, branché sur focus-session.ps1 ;
+ *  `page` : l'adresse de la page, que le script ouvre sur la session quand son onglet n'existe plus. */
+export function registerFocusProtocol(legacyDir: string, page: string): Promise<void> {
   const reg = (args: string[]): Promise<void> => new Promise((ok) => { execFile('reg.exe', args, { windowsHide: true }, () => ok()); });
   return new Promise<string>((ok) => execFile('where.exe', ['pwsh'], { windowsHide: true }, (_e, out) => ok(String(out ?? '').split(/\r?\n/)[0]!.trim() || 'pwsh')))
     .then(async (pwsh) => {
       const key = 'HKCU\\Software\\Classes\\cc-focus';
-      const cmd = `"${pwsh}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${join(legacyDir, 'focus-session.ps1')}" -Uri "%1"`;
+      const cmd = `"${pwsh}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${join(legacyDir, 'focus-session.ps1')}" -Uri "%1" -Page "${page}"`;
       await reg(['add', key, '/ve', '/d', 'URL:Session Claude Code', '/f']);
       await reg(['add', key, '/v', 'URL Protocol', '/d', '', '/f']);
       await reg(['add', `${key}\\shell\\open\\command`, '/ve', '/d', cmd, '/f']);
