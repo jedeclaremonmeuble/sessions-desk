@@ -16,9 +16,9 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
 |---|---|
 | `list` | Open sessions: id, state, title, folder. Add `--json` for a script. |
 | `read <session>` | The last reply of a session, in full. `--screen` shows its terminal screen instead. |
-| `send <session> <message…>` | Types a message into a session and returns at once. |
+| `send <session> <message…> [--reopen]` | Types a message into a session and returns at once. |
 | `wait <session> [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working; prints its state. |
-| `ask <session> <message…> [--timeout <s>]` | Sends, waits for the session's turn to end, prints its reply. |
+| `ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply. |
 
 `<session>` is the start of its id (as `list` prints it), its pid, or a piece of its title when only one session
 matches. States: `working`, `blocked` (a dialog is waiting for the person), `idle` (ready for a message).
@@ -32,6 +32,10 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   Write it as a complete request: the other session has none of your context. Say what you need back.
 - **You cannot answer a dialog for the user.** A `blocked` session waits on a permission prompt or a question that
   only the person can answer: tell the user which session is blocked and stop. Nothing here sends keys.
+- **A closed session is not reopened for you.** `list` shows open sessions only. When the session you name is
+  closed, `read` still prints its last reply, and `send` or `ask` stop and name it. Add `--reopen` only when it
+  is the session the user pointed at: it opens a new terminal tab on that conversation, waits until it is ready
+  (up to two minutes), then sends. Tell the user you reopened it.
 - **A message to a working session is queued** by Claude Code and read when its turn allows. Prefer `wait` first
   when your message depends on what it is doing.
 - **A timeout does not prove nothing was sent.** After exit code `3`, `read` the session before sending again, or

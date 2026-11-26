@@ -238,9 +238,12 @@ npm run install-skill   # in server/: copies the skill and the command to ~/.cla
 |---|---|
 | `sd list` | Open sessions: id, state (`working`, `blocked`, `idle`), title, folder |
 | `sd read <session> [--screen]` | The last reply of a session in full, or its terminal screen |
-| `sd send <session> <message…>` | Types a message into a session |
+| `sd send <session> <message…> [--reopen]` | Types a message into a session |
 | `sd wait <session> [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working |
-| `sd ask <session> <message…> [--timeout <s>]` | Sends, waits for the session's turn to end, prints its reply |
+| `sd ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply |
+
+A closed session can still be read. `send` and `ask` name it and stop; with `--reopen` they reopen it in a new tab
+first, wait until it is ready, then send.
 
 A session is named by its pid, the start of its id or a piece of its title. From then on you can say "ask the
 session that works on the search endpoint whether it is merged" in any session started afterwards.
