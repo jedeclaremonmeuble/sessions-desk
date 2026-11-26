@@ -6908,7 +6908,8 @@ const ACTION_RUN = {
 // quand la liste change (actions, libellés, principale, grisées) — le survol, l'infobulle et le focus restent.
 function actionBar(holder, it, list) {
   if (!holder) return;
-  const sig = it.key + '|' + list.map(a => [a.id, a.label, a.title, a.primary ? 1 : 0, a.disabled ? 1 : 0, a.why || ''].join('~')).join('|');
+  const narrow = NARROW.matches;
+  const sig = it.key + '|' + (narrow ? 'n' : 'w') + '|' + list.map(a => [a.id, a.label, a.title, a.primary ? 1 : 0, a.disabled ? 1 : 0, a.why || ''].join('~')).join('|');
   if (holder.dataset.sig === sig) return;
   holder.dataset.sig = sig;
   const key = it.key, box = el('div', 'actions');
@@ -6923,7 +6924,10 @@ function actionBar(holder, it, list) {
   };
   // En vue : l'action principale et les gestes de tous les jours (onglet, fermer, rouvrir, reprendre) ; le reste
   // dans le menu « ⋯ », sauf s'il n'y en a qu'une (un menu pour un seul bouton ne fait rien gagner).
-  const inMenu = list.filter(a => !a.primary && !ACTIONS_IN_VIEW.has(a.id)), shown = inMenu.length > 1 ? list.filter(a => !inMenu.includes(a)) : list;
+  // Écran étroit : seuls restent en vue « Interrompre » et l'action principale quand elle sert depuis un téléphone
+  // (rouvrir, reprendre — pas « Afficher l'onglet », qui agit sur l'écran du poste) ; le reste est dans « ⋯ ».
+  const inView = a => narrow ? a.id === 'interrupt' || (a.primary && a.id !== 'focus') : a.primary || ACTIONS_IN_VIEW.has(a.id);
+  const inMenu = list.filter(a => !inView(a)), shown = inMenu.length > 1 ? list.filter(a => !inMenu.includes(a)) : list;
   for (const a of shown) box.append(button(a));
   if (shown !== list) {
     const wrap = el('span', 'amenu'), tg = el('button', 'amtg', '⋯'), pop = el('div', 'ampop');
@@ -7614,7 +7618,7 @@ function renderDetail(force) {
     $('compose').classList.toggle('dlgwait', it.status === 'waiting');   // téléphone : zone masquée, la réponse se donne dans le dialogue au-dessus
     const tiny = NARROW.matches;   // pas de clavier : ni raccourcis ni touches dans le texte d'invite, qui tient sur une ligne
     $('sendbtn').textContent = queue ? T('Mettre en file', 'Queue') : T('Envoyer', 'Send');
-    inp.placeholder = tiny ? (queue ? T('Message à mettre en file…', 'Message to queue…') : can ? T('Répondre…', 'Reply…') : T('Pas d’invite libre', 'No free prompt'))
+    inp.placeholder = tiny ? (queue ? T('Message…', 'Message…') : can ? T('Répondre…', 'Reply…') : T('Pas d’invite libre', 'No free prompt'))
       : queue ? T('La session travaille : ton message sera mis en file  ( r )  — Entrée pour l’ajouter · Maj+Entrée : à la ligne', 'The session is working: your message will be queued  ( r )  — Enter to add it · Shift+Enter: new line')
       : can ? (suggestKey === it.key && suggestion ? T('Tab : reprendre la proposition ci-dessus · ', 'Tab: take the suggestion above · ') : '') + T('Répondre à cette session…  ( r )  — Entrée pour envoyer · Maj+Entrée : à la ligne', 'Reply to this session…  ( r )  — Enter to send · Shift+Enter: new line')
       : T('Réponse impossible : la session ' + (it.status === 'waiting' ? 'attend la réponse à un dialogue — réponds-y dans le panneau au-dessus (dialogue ou menu) ou dans son onglet' : 'n’a pas d’invite libre'), 'Cannot reply: the session ' + (it.status === 'waiting' ? 'is waiting for the answer to a dialog — answer it in the panel above (dialog or menu) or in its tab' : 'has no free prompt'));
