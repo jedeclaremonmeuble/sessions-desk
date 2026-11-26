@@ -8,9 +8,10 @@ import { transcriptLine, type Item } from '../src/transcript.ts';
 const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
 const part = (re: RegExp): string => { const m = js.match(re); if (!m) throw new Error(re + ' introuvable dans la page'); return m[0]; };
 type Relay = { title: string; ctx: string; msgs: { at: string; from: string; text: string; files: string; mark: boolean }[]; rest: string };
-type Origin = { cls: string; who: string; text?: string; err?: boolean; relay?: Relay };
+type Ses = { title: string; id: string; text: string; parts: { n: number; text: string }[] };
+type Origin = { cls: string; who: string; text?: string; err?: boolean; relay?: Relay; ses?: Ses };
 const convOrigin = new Function(part(/\nconst AGENT_FR = \{[\s\S]*?\};\n/) + part(/\nconst AGENT_KIND = \{.*\};\n/)
-  + part(/\nfunction relayMsg\([^)]*\) \{[\s\S]*?\n\}\n/) + part(/\nfunction convOrigin\([^)]*\) \{[\s\S]*?\n\}\n/) + '\nreturn convOrigin;')() as (m: Partial<Item>, phase: string | null) => Origin;
+  + part(/\nfunction relayMsg\([^)]*\) \{[\s\S]*?\n\}\n/) + part(/\nfunction sesMsg\([^)]*\) \{[\s\S]*?\n\}\n/) + part(/\nfunction convOrigin\([^)]*\) \{[\s\S]*?\n\}\n/) + '\nreturn convOrigin;')() as (m: Partial<Item>, phase: string | null) => Origin;
 
 const line = (o: Record<string, unknown>): Item[] => { const out: Item[] = []; transcriptLine(JSON.stringify(o), out); return out; };
 const NOTIF = '<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>\n<summary>Background command "a &amp;&amp; b" completed (exit code 0)</summary>\n</task-notification>';
@@ -55,6 +56,41 @@ describe('page : libellé et couleur selon la provenance', () => {
     expect(convOrigin({ r: 'user', t: 'regarde :\n<pasted_content id="a1">x</pasted_content>' }, null)).toEqual({ cls: '', who: 'Toi' });
     expect(convOrigin({ r: 'user', t: '<pasted_content id="a">x</pasted_content> et <pasted_content id="b">y</pasted_content>' }, null)).toEqual({ cls: '', who: 'Toi' });
     expect(convOrigin({ r: 'user', t: '<pasted_content id="a">\nx\n</pasted_content id="a">' }, null)).toEqual({ cls: 'paste', who: '📋 Collé dans la session', text: 'x' });
+  });
+});
+
+describe('page : message tapé par une autre session (commande sd)', () => {
+  const HEAD = '📨 Session « Refonte du panier » (aaaa1111) : ';
+  test('la session qui écrit en titre, son texte sans la marque', () => {
+    const o = convOrigin({ r: 'user', t: HEAD + 'où en es-tu ?' }, null);
+    expect(o.cls).toBe('ses');
+    expect(o.who).toBe('📨 Session « Refonte du panier »');
+    expect(o.text).toBe('où en es-tu ?');
+    expect(o.ses).toEqual({ title: 'Refonte du panier', id: 'aaaa1111', text: 'où en es-tu ?', parts: [{ n: 0, text: 'où en es-tu ?' }] });
+  });
+  test('coupé par Claude Code en deux blocs collés, au milieu d’un mot : recollé, balises retirées', () => {
+    const t = '<pasted_content id="476a">\n' + HEAD + 'les options --le\n</pasted_content id="476a">\n\n\n<pasted_content id="476a">\narnings off et --review none.\n</pasted_content id="476a">';
+    const o = convOrigin({ r: 'user', t }, null);
+    expect(o.who).toBe('📨 Session « Refonte du panier »');
+    expect(o.text).toBe('les options --learnings off et --review none.');
+  });
+  test('énumération écrite à la suite : un point par ligne, l’introduction à part', () => {
+    const o = convOrigin({ r: 'user', t: HEAD + 'Voici les leviers (12/18, 2 à 3 Go) : 1. Construction automatique. 2. Approbation du plan (fichier org.md). 3. Profondeur : --depth minimal.' }, null);
+    expect(o.ses!.parts).toEqual([
+      { n: 0, text: 'Voici les leviers (12/18, 2 à 3 Go) :' },
+      { n: 1, text: 'Construction automatique.' },
+      { n: 2, text: 'Approbation du plan (fichier org.md).' },
+      { n: 3, text: 'Profondeur : --depth minimal.' },
+    ]);
+    // Un seul numéro, ou des numéros qui ne se suivent pas : pas une énumération.
+    expect(convOrigin({ r: 'user', t: HEAD + 'il en reste 1. Rien d’autre' }, null).ses!.parts).toHaveLength(1);
+    expect(convOrigin({ r: 'user', t: HEAD + 'le lot 3. puis le lot 7. terminé' }, null).ses!.parts).toHaveLength(1);
+  });
+  test('expéditrice inconnue ; ce que la personne tape et une consigne de lancement n’en sont pas', () => {
+    expect(convOrigin({ r: 'user', t: '📨 Session (unknown) : x' }, null)).toMatchObject({ cls: 'ses', who: '📨 Autre session', text: 'x' });
+    expect(convOrigin({ r: 'user', t: '📨 un message de la personne' }, null)).toEqual({ cls: '', who: 'Toi' });
+    expect(convOrigin({ r: 'user', t: 'regarde : ' + HEAD + 'x' }, null).cls).toBe('');
+    expect(convOrigin({ r: 'user', t: HEAD + 'x', o: 'sdk' }, null).cls).toBe('auto');
   });
 });
 

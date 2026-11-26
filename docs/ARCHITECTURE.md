@@ -64,7 +64,8 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
 route. The file imports nothing from the repository: `npm run install-skill` copies it as is, with `SKILL.md`, to
 `~/.claude/skills/sessions-desk`. What it types starts with a mark and the sender's title (`wrap`); the server knows
 the same mark (`FROM_SESSION_MARK` in `quiet.ts`) and does not mark the receiver's unread reply as seen for it
-(`Actions.send`). `ask` waits on `/api/state`: it first requires the session to have moved since the send (status,
+(`Actions.send`). The page knows it too (`sesMsg` in `page/app.js`, pure): in the conversation such a message is a
+card of its own, headed by the sending session (a link to it when the page lists it), not "You". `ask` waits on `/api/state`: it first requires the session to have moved since the send (status,
 or `statusSince`), so that a state from before the message cannot end the wait, then returns when it is idle — or
 blocked, which it reports instead of answering. It never calls `/api/keys`. When no open session matches, the target is looked for among the closed
 ones (`/api/closed`, `pickClosed`): `read` prints its last reply; `send` and `ask` name it and stop, unless `--reopen`
