@@ -4,8 +4,9 @@
 // Chaque fonction garde le nom de son original en commentaire ; les règles invisibles (ordre, troncatures,
 // caches) sont couvertes par les tests de parité (test/parity/).
 import { readdirSync, rmSync, statSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import { uptime } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config } from './config.ts';
 import type { Driver } from './driver.ts';
@@ -129,6 +130,34 @@ export function ntfsSort(names: string[]): string[] {
   return names.sort((a, b) => { const x = a.toUpperCase(), y = b.toUpperCase(); return x < y ? -1 : x > y ? 1 : 0; });
 }
 function listDir(dir: string): string[] { try { return ntfsSort(readdirSync(dir)); } catch { return []; } }
+
+/** `f` sur chaque élément, `n` à la fois au plus. */
+async function eachLimit<T>(items: readonly T[], n: number, f: (x: T, i: number) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (next < items.length) { const k = next++; await f(items[k]!, k); } }));
+}
+
+export interface TranscriptFile { id: string; path: string; size: number; mtime: number }
+/** Toutes les conversations du poste (<projets>/<dossier>/<id>.jsonl) modifiées depuis `since`, dans l'ordre de
+ *  listDir. Lectures ASYNCHRONES, `parallel` à la fois : il y en a des milliers, et sur un disque saturé chaque stat
+ *  synchrone peut attendre une seconde — la boucle, donc le ping, restait figée le temps du parcours. */
+export async function listTranscripts(projectsDir: string, since = 0, parallel = 8): Promise<TranscriptFile[]> {
+  let dirs: string[]; try { dirs = ntfsSort(await readdir(projectsDir)); } catch { return []; }
+  const perDir: string[][] = dirs.map(() => []);
+  await eachLimit(dirs, parallel, async (d, i) => {
+    let names: string[]; try { names = ntfsSort(await readdir(join(projectsDir, d))); } catch { return; }   // fichier, ou disparu
+    perDir[i] = names.filter((n) => n.toLowerCase().endsWith('.jsonl')).map((n) => join(projectsDir, d, n));
+  });
+  const paths = perDir.flat();
+  const found: (TranscriptFile | null)[] = paths.map(() => null);
+  await eachLimit(paths, parallel, async (p, i) => {
+    try {
+      const st = await stat(p);
+      if (st.isFile() && st.mtimeMs >= since) found[i] = { id: basename(p).slice(0, -6), path: p, size: st.size, mtime: st.mtimeMs };
+    } catch { /* disparu */ }
+  });
+  return found.filter((f): f is TranscriptFile => f !== null);
+}
 
 export interface SessionTag { axis: string; v: string; src: string }
 const TAG_AXES = new Set(['origine', 'domaine', 'outil', 'fonction', 'hd']);
@@ -394,11 +423,20 @@ export class Dashboard {
   }
 
   // ───── Get-SessionMeta ─────
+  /** Sessions sans conversation sur le disque : date du dernier parcours vain. Une session ouverte dont le
+   *  transcript n'existe pas (encore) coûtait un stat PAR dossier de projets à chaque tour d'état — des centaines. */
+  #noTranscript = new Map<string, number>();
   findTranscript(id: string): string | null {
+    const known = this.closedScan.files.find((f) => f.id === id);
+    if (known && isFile(known.path)) return known.path;
+    const miss = this.#noTranscript.get(id);
+    if (miss !== undefined && nowMs() - miss < 5000) return null;   // court : une session neuve écrit son transcript au 1er message
     for (const d of listDir(this.projectsDir)) {
       const p = join(this.projectsDir, d, id + '.jsonl');
-      if (isFile(p)) return p;
+      if (isFile(p)) { this.#noTranscript.delete(id); return p; }
     }
+    if (this.#noTranscript.size > 500) this.#noTranscript.clear();
+    this.#noTranscript.set(id, nowMs());
     return null;
   }
   meta(id: string, knownPath?: string | null): Meta {
@@ -842,22 +880,12 @@ export class Dashboard {
   }
 
   // ───── Get-Closed ─────
-  rescanClosed(): void {
+  /** Parcours en ASYNCHRONE (listTranscripts) : la boucle continue de servir pendant qu'il attend le disque. */
+  async rescanClosed(): Promise<void> {
     if (nowMs() - this.closedScan.at < 30000) return;
     this.closedScan.at = nowMs();
     const since = nowMs() - this.cfg.closedDays * 86400000;
-    const files: { id: string; path: string; mtime: number }[] = [];
-    for (const d of listDir(this.projectsDir)) {
-      const dir = join(this.projectsDir, d);
-      if (!isDir(dir)) continue;
-      for (const f of listDir(dir)) {
-        if (!f.toLowerCase().endsWith('.jsonl')) continue;
-        const p = join(dir, f);
-        let st; try { st = statSync(p); } catch { continue; }
-        if (!st.isFile() || st.mtimeMs < since) continue;
-        files.push({ id: f.slice(0, -6), path: p, mtime: st.mtimeMs });
-      }
-    }
+    const files = (await listTranscripts(this.projectsDir, since)).map((f) => ({ id: f.id, path: f.path, mtime: f.mtime }));
     files.sort((a, b) => b.mtime - a.mtime);
     this.closedScan.files = files.slice(0, 600);
   }
@@ -873,7 +901,7 @@ export class Dashboard {
   }
   async closed(): Promise<Record<string, unknown>> {
     this.updatePrompts();
-    this.rescanClosed();
+    await this.rescanClosed();
     const openIds = new Set((await this.openSessions()).map((s) => s.sessionId));
     const list: Record<string, unknown>[] = [];
     for (const f of this.closedScan.files) {

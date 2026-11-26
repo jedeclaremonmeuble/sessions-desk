@@ -3,10 +3,11 @@
 // <id>.norm en minuscules sans accents, manifest.json). C'est le serveur principal qui le tient : l'indexeur ne
 // tourne qu'en rôle « primary ».
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Dashboard } from './state.ts';
 import { setPhase } from './stall.ts';
-import { ntfsSort } from './state.ts';
+import { listTranscripts, ntfsSort } from './state.ts';
 import { imatch, leaf, mtimeMs, netTrim, nowMs, parent, readJson, setContent, stripBom } from './util.ts';
 
 /** ConvertTo-SearchNorm */
@@ -77,8 +78,28 @@ export class Search {
     hits.sort((a, b) => b.at - a.at);
     return hits;
   }
-  /** Warm : tout l'index en mémoire au démarrage, sinon la première recherche prend ~20 s. */
-  warm(): void { setTimeout(() => { setPhase('recherche'); try { this.searchDir(['\u0001']); } catch { /* idem */ } }, 0); }
+  /** Warm : tout l'index en mémoire au démarrage, sinon la première recherche prend ~20 s. Lectures ASYNCHRONES :
+   *  sur un disque saturé (antivirus, purge), relire les milliers de .norm d'un bloc figeait la boucle plus d'une
+   *  minute, le guetteur du poste arrêtait le serveur, et le suivant recommençait — sans jamais finir. */
+  warm(): Promise<void> { return this.warmAsync().then(() => undefined, () => undefined); }
+  async warmAsync(): Promise<number> {
+    let names: string[]; try { names = ntfsSort(await readdir(this.dir)); } catch { return 0; }
+    let n = 0;
+    for (const name of names) {
+      if (!name.toLowerCase().endsWith('.norm')) continue;
+      const full = join(this.dir, name);
+      try {
+        const st = await stat(full);
+        const c = this.#cache.get(full);
+        if (c && c.len === st.size) continue;   // déjà lu par une recherche entre-temps
+        const text = stripBom(await readFile(full, 'utf8'));
+        this.#cache.set(full, { len: st.size, text }); n++;
+      } catch { /* disparu ou illisible : relu à la première recherche */ }
+    }
+    return n;
+  }
+  /** Taille du cache (tests). */
+  get cached(): number { return this.#cache.size; }
 
   /** Find-InConversations */
   find(query: string): Record<string, unknown> {
@@ -144,15 +165,9 @@ export class Search {
     const deadline = nowMs() + 5 * 60000;
     const save = (): void => { setContent(manFile + '.tmp', JSON.stringify(man)); renameSync(manFile + '.tmp', manFile); };
     const files: { path: string; size: number; mtime: number; id: string }[] = [];
-    let dirs: string[] = []; try { dirs = readdirSync(this.d.projectsDir); } catch { /* idem */ }
-    for (const d of dirs) {
-      const dir = join(this.d.projectsDir, d);
-      let names: string[]; try { names = readdirSync(dir); } catch { continue; }
-      for (const n of names) {
-        if (!n.toLowerCase().endsWith('.jsonl')) continue;
-        try { const st = statSync(join(dir, n)); if (st.isFile()) files.push({ path: join(dir, n), size: st.size, mtime: st.mtimeMs, id: n.slice(0, -6) }); } catch { /* disparu */ }
-      }
-    }
+    // Listage ASYNCHRONE (toutes les conversations du poste, chaque minute) : sur un disque lent, des milliers de
+    // stat synchrones figeaient la boucle — le ping ne répondait plus.
+    for (const f of await listTranscripts(this.d.projectsDir)) files.push({ path: f.path, size: f.size, mtime: f.mtime, id: f.id });
     files.sort((a, b) => b.mtime - a.mtime);
     let n = 0;
     for (const f of files) {
@@ -194,7 +209,7 @@ export class Search {
       else if (o.length) { appendFileSync(txt, lines(o), 'utf8'); appendFileSync(nrm, lines(nn), 'utf8'); }
       man[f.path] = { id: f.id, offset: off + last + 1 };
       if (++n % 100 === 0) save();
-      if (n % 20 === 0) await new Promise((r) => setImmediate(r));    // ne pas monopoliser la boucle d'événements
+      await new Promise((r) => setImmediate(r));    // ne pas monopoliser la boucle : un fichier lu peut avoir attendu le disque
     }
     save();
   }
