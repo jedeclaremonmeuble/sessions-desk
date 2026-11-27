@@ -18,7 +18,17 @@ const CONCLUSIONS: readonly string[] = ['fix', 'manual', 'none'];
 /** Où en est le run affiché : process vivant ; noté `running` par le lanceur sans résultat publié ; soldé. */
 export type RunState = 'running' | 'unsettled' | 'settled';
 /** Ce que la demande attend de l'utilisateur (pastille « à toi »), hors cartes de questions (ajoutées par la page). */
-export type Todo = { kind: 'pr' | 'refused' | 'go' | 'close' | 'manual' | 'other'; stage: string };
+export type Todo = { kind: 'pr' | 'refused' | 'go' | 'close' | 'manual' | 'send' | 'other'; stage: string };
+/** Question posée à un COLLÈGUE par le dernier diagnostic, publiée par le lanceur à côté de l'étape : à qui (`referent`),
+ *  sur quel sujet, et par quel canal — `card` : la question est partie, sa réponse relance le lanceur ; `teams` : elle
+ *  est rédigée, il reste à l'utilisateur à l'envoyer. */
+export type Ask = { referent: string; subject: string; channel: 'card' | 'teams' };
+/** L'attente publiée, réduite à ce qu'on affiche : texte borné, canal connu. null : rien, ou forme inattendue. */
+export function askOf(v: unknown): Ask | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>, referent = str(o.referent).trim().slice(0, 80), subject = str(o.subject).trim().slice(0, 60);
+  return referent && (o.channel === 'card' || o.channel === 'teams') ? { referent, subject, channel: o.channel } : null;
+}
 /** Couleur de la ligne d'un run : en cours · échec · attend l'utilisateur · réussi · neutre. */
 export type Look = 'busy' | 'waiting' | 'ask' | 'done' | 'idle';
 /** Bandeau « où en est la livraison » : sa couleur (propre au bandeau) et ce qu'il dit — la page a les libellés. */
@@ -118,6 +128,8 @@ export type ViewInput = {
   phase: string; running: boolean; outcome: unknown; verdict?: unknown; at: number; latest?: boolean;
   /** Conclusion du diagnostic et ses types (`fixKinds`), tels que le lanceur les publie avec l'étape ; absents : inconnus. */
   conclusion?: unknown; fixKinds?: unknown;
+  /** Question posée à un collègue (`Ask`), telle que le lanceur la publie avec l'étape ; absente : personne n'est attendu. */
+  ask?: unknown;
   /** Qui l'étape attend d'après le lanceur (stages.json), même là où aucune attente n'est publiée. `recap` : plus
    *  personne — sujet abandonné, ou demande traitée dans l'outil de tickets hors du lanceur : rien n'est « à toi ». */
   waitingOn?: unknown;
@@ -142,6 +154,8 @@ export type RequestView = {
   conclusion: Conclusion | null;
   /** Les types annoncés par la note (`none`, `external`, `config`…), pour les mots du bandeau. */
   fixKinds: string[];
+  /** La demande attend la réponse d'un collègue, seulement à une étape qui porte une conclusion ; null : personne. */
+  ask: Ask | null;
   /** Qui a la main : l'utilisateur (`user` : la vue porte un « à toi ») ; le lanceur (`launcher` : run en cours ou pas
    *  soldé, ordre déposé, ou étape où il se dit lui-même attendu) ; quelqu'un d'autre (`other`) ; plus personne (`done` :
    *  en production, ou demande close) ; `none` : rien n'est attendu de personne. La page y ajoute ce qu'elle seule
@@ -231,9 +245,14 @@ export function requestView(i: ViewInput): RequestView {
   // demande dont le go est déjà pris ou le correctif en route ne se clôt pas d'ici.
   const closable = conclusion === 'none' && orders.includes('go');
   if (closable) orders = ['close', ...orders];
+  // Une question attend un collègue : « feu vert attendu » dirait le contraire de ce qui a été décidé. Le feu vert
+  // reste OFFERT (la décision peut être revue), il n'est plus ce que la demande attend. Question partie par carte :
+  // rien n'est « à toi ». Question à envoyer : c'est le geste qui reste.
+  const ask = spec?.concludes ? askOf(i.ask) : null;
   let todo: Todo | null = null;
   if (run === 'settled' && stage && str(i.waitingOn) !== 'recap') {
     if (spec?.todo === 'pr') todo = { kind: w && w.refusalKind ? 'refused' : 'pr', stage };
+    else if (spec?.todo === 'go' && ask && base.includes('go')) todo = ask.channel === 'teams' ? { kind: 'send', stage } : null;
     // Feu vert : seulement si le détail PROPOSE l'ordre — une demande restée « diagnostic posé » après une étape
     // `doc`, ou dont le go est déjà pris (run `go`), n'offre pas le bouton : la pastille annonçait un geste impossible.
     else if (spec?.todo === 'go') todo = base.includes('go') ? { kind: conclusion === 'none' ? 'close' : conclusion === 'manual' ? 'manual' : 'go', stage } : null;
@@ -247,8 +266,8 @@ export function requestView(i: ViewInput): RequestView {
   // Qui est attendu d'après le lanceur : sur l'attente publiée d'abord (un ordre déposé y met le lanceur), sinon sur l'étape.
   const on = str(w?.waitingOn) || str(i.waitingOn);
   const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : kind && BAND_LOOK[kind] === 'prod' ? 'done'
-    : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : on && on !== 'actor' ? 'other' : 'none';
-  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null, conclusion, fixKinds, ball,
+    : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : ask || (on && on !== 'actor') ? 'other' : 'none';
+  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null, conclusion, fixKinds, ask, ball,
     standing: standingOffered(i.stage, w) && str(i.waitingOn) !== 'recap' };
 }
 

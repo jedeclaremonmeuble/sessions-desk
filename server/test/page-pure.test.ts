@@ -316,6 +316,11 @@ describe('runTodo', () => {
     expect(runTodo(it({ kind: 'close', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'close', text: '✔ Rien à corriger — à clore' });
     expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'manual', text: '🔧 Geste manuel à faire' });
     expect(runTodo(it({ kind: 'close', stage: 'diagnosis-held' }), true)).toBeNull();
+    // Question rédigée pour un collègue, pas encore partie : la pastille dit à qui l'envoyer.
+    const send = { kind: 'send', stage: 'diagnosis-held' }, ask = { referent: 'Alex Martin', subject: 'Facturation', channel: 'teams' };
+    expect(runTodo(it(send, { view: { todo: send, ask } }), false)).toEqual({ kind: 'send', text: '✉️ Question à envoyer à Alex Martin' });
+    expect(runTodo(it(send), false)).toEqual({ kind: 'send', text: '✉️ Question à envoyer' });
+    expect(runTodo(it(send, { view: { todo: send, ask } }), true)).toBeNull();
     expect(runTodo(it({ kind: 'other', stage: 'dev-failed' }), false)).toEqual({ kind: 'other', text: '👉 dev en échec' });
     // Étape sans libellé : dite telle quelle.
     expect(runTodo(it({ kind: 'other', stage: 'etape-nouvelle' }), false)).toEqual({ kind: 'other', text: '👉 etape-nouvelle' });
