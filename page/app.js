@@ -8923,11 +8923,14 @@ function hostAt(s) {
 }
 function mdInlineNodes(parent, toks) {
   for (const t of toks) {
-    if (t.k === 't') parent.append(t.t);
+    const inLink = !!(parent.closest && parent.closest('a'));   // pas de lien dans un lien
+    if (t.k === 't') { if (inLink) parent.append(t.t); else sesRefNodes(parent, t.t, false); }
     else if (t.k === 'code') {
       const u = codeUrl(t.t);                         // une adresse entre accents graves reste un lien (clic, Ctrl+clic)
       if (u) { const a = el('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = u; a.append(el('code', null, t.t)); parent.append(a); }
-      else parent.append(mdFiles && fileRef(t.t) ? fileCode(t.t) : el('code', null, t.t));
+      else if (mdFiles && fileRef(t.t)) parent.append(fileCode(t.t));
+      else if (!inLink && /^[0-9a-f]{8}(?:-[0-9a-f-]{27})?$/.test(t.t.trim())) sesRefNodes(parent, t.t, true);   // `dc52de12` : une session citée
+      else parent.append(el('code', null, t.t));
     }
     else if (t.k === 'a' && parent.closest && parent.closest('a')) mdInlineNodes(parent, t.c);   // pas de lien dans un lien
     else if (t.k === 'a') { const a = el('a'); a.href = t.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = t.href; const f = mdFiles; mdFiles = null; try { parent.append(mdInlineNodes(a, t.c)); } finally { mdFiles = f; } }
@@ -9094,6 +9097,48 @@ function sessionHints(text) {
   const out = [];
   for (const m of String(text == null ? '' : text).matchAll(/(?<![0-9A-Za-z])([0-9a-f]{8})(?![0-9A-Za-z])/g)) if (!out.includes(m[1]) && out.length < 4) out.push(m[1]);
   return out;
+}
+// ── Sessions citées ──
+// Claude écrit « C'est la session dc52de12 — « titre » » : quand ce début d'identifiant (ou l'identifiant entier) est
+// celui d'une session que la page liste — ouverte, fermée récemment, d'un autre poste — il devient un lien qui
+// l'affiche. Rien n'est rouvert d'ici : une session fermée s'affiche avec ses propres boutons.
+// PURE (testée : server/test/session-files.test.ts) : texte -> morceaux, du texte ou { id, t } (id : les 8 premiers
+// caractères, t : le texte du lien). `known(id8)` rend l'identifiant entier de la session connue, sinon rien ; un
+// identifiant entier qui n'est pas le sien ne donne aucun lien.
+function sesRefParts(text, known) {
+  const s = String(text == null ? '' : text), out = []; let at = 0;
+  for (const m of s.matchAll(/(?<![0-9A-Za-z])([0-9a-f]{8})(-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?(?![0-9A-Za-z])/g)) {
+    const full = known(m[1]); if (!full || (m[2] && m[0] !== full)) continue;
+    if (m.index > at) out.push(s.slice(at, m.index));
+    out.push({ id: m[1], t: m[0] }); at = m.index + m[0].length;
+  }
+  if (at < s.length || !out.length) out.push(s.slice(at));
+  return out;
+}
+// Les sessions listées, par début d'identifiant ; refait quand l'état ou la liste des fermées change. Une session
+// ouverte passe avant une fermée (ordre d'allItems).
+let sesIdx = { d: null, c: null, m: new Map() };
+function sesIndex() {
+  if (sesIdx.d !== data || sesIdx.c !== closedData) {
+    const m = new Map();
+    for (const it of allItems()) if (it.sessionId && it.sessionId.length >= 8 && !m.has(it.sessionId.slice(0, 8))) m.set(it.sessionId.slice(0, 8), it);
+    sesIdx = { d: data, c: closedData, m };
+  }
+  return sesIdx.m;
+}
+// Pose `text` dans `parent`, les sessions citées en liens ; `code` : le texte était entre accents graves. La session
+// dont on lit le message (mdFiles) ne se cite pas elle-même.
+function sesRefNodes(parent, text, code) {
+  const wrap = t => code ? el('code', null, t) : t;
+  if (!/[0-9a-f]{8}/.test(text)) { parent.append(wrap(text)); return; }
+  const idx = sesIndex(), self = mdFiles ? mdFiles.id : conv ? conv.id : null;
+  for (const p of sesRefParts(text, id => { const it = idx.get(id); return it && it.sessionId !== self ? it.sessionId : null; })) {
+    if (typeof p === 'string') { parent.append(wrap(p)); continue; }
+    const it = idx.get(p.id), a = el('a', 'mdses'); a.href = routeUrl({ sel: it.key });
+    a.title = T('Afficher la session « ', 'Show the session "') + label(it) + T(' »', '"') + (it.kind === 'closed' ? T(' (fermée)', ' (closed)') : it.kind === 'peer' ? ' (🖧 ' + (it.machine || '') + ')' : '');
+    a.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); e.stopPropagation(); select(it.key, true); };   // tuile de la mosaïque : le clic n'ouvre pas la session de la tuile
+    a.append(wrap(p.t)); parent.append(a);
+  }
 }
 let mdFiles = null;                                   // pendant un rendu : { id, machine, hints } de la session
 const fileHits = new Map(), fileMeta = new Map();     // clé -> chemin trouvé ('' : rien) ; clé -> { f, name }

@@ -476,6 +476,11 @@ sandbox`; never a secrets file, nothing under `.git`, nothing outside those fold
 On the machine itself (not remotely, not for another machine's file), 📂 posts `/api/reveal`, an action in
 `REMOTE_NEVER`: the same resolution, then `explorer.exe /select,"<path>"`, not waited for.
 
+A session id in a message Claude wrote — its first 8 characters, or the whole id, in plain text or in a `code`
+span — becomes a link that shows that session when the page lists it: open, closed recently, or on another machine
+(`sesRefParts`, pure, `session-files.test.ts`; `sesIndex` keeps the listed sessions by id prefix and is rebuilt when
+the state changes). Nothing is reopened from there, and the session being read does not link to itself.
+
 A message sent from the page carries its attachments by path only (`Texte collé (40 lignes) : "C:\…\x.txt"`, see
 `withAttachments`). In a typed message, that path becomes the same link (`attachParts`): `/api/file` also serves an
 absolute path under `~/.claude/uploads<suffix>/<day>/<file>`, and nothing else under `~/.claude`.
