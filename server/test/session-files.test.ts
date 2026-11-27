@@ -11,7 +11,8 @@ const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n')
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const fileRef = new Function(`${cut('fileRef')}; return fileRef;`)() as (s: unknown) => boolean;
 const sessionHints = new Function(`${cut('sessionHints')}; return sessionHints;`)() as (s: unknown) => string[];
-const attachParts = new Function(`${cut('fileRef')}${cut('attachParts')}; return attachParts;`)() as (s: unknown) => (string | { path: string })[];
+const sesRefParts = new Function(`${cut('sesRefParts')}; return sesRefParts;`)() as (s: unknown, known: (id: string) => string | null) => (string | { id: string; t: string })[];
+const attachParts =new Function(`${cut('fileRef')}${cut('attachParts')}; return attachParts;`)() as (s: unknown) => (string | { path: string })[];
 
 const SID = '6d193f22-7f51-4a6e-83d9-5af5500202b1', OWN = '0a1b2c3d-0000-4000-8000-000000000001';
 const dir = mkdtempSync(join(tmpdir(), 'sd-fichiers-'));
@@ -31,6 +32,16 @@ describe('page : un `code` qui peut être un fichier', () => {
     expect(sessionHints('dossier de la session `6d193f22-…\\scratchpad\\`')).toEqual(['6d193f22']);
     expect(sessionHints(`session ${SID} puis ${SID} et 0a1b2c3d`)).toEqual(['6d193f22', '0a1b2c3d']);
     expect(sessionHints('hash 6d193f22aa, mot ABCDEF12, x6d193f22')).toEqual([]);
+  });
+  test('session citée dans un message : un lien quand la page la liste', () => {
+    const known = (id: string): string | null => id === '6d193f22' ? SID : null;
+    expect(sesRefParts('C’est la session 6d193f22 — « Titre » (ouverte).', known)).toEqual(['C’est la session ', { id: '6d193f22', t: '6d193f22' }, ' — « Titre » (ouverte).']);
+    expect(sesRefParts(`${SID}, puis (6d193f22)`, known)).toEqual([{ id: '6d193f22', t: SID }, ', puis (', { id: '6d193f22', t: '6d193f22' }, ')']);
+    // une session que la page ne liste pas, un hash plus long, un autre identifiant qui commence pareil : du texte
+    expect(sesRefParts('session 0a1b2c3d, hash 6d193f22aa, x6d193f22', known)).toEqual(['session 0a1b2c3d, hash 6d193f22aa, x6d193f22']);
+    expect(sesRefParts('6d193f22-0000-4000-8000-000000000009', known)).toEqual(['6d193f22-0000-4000-8000-000000000009']);
+    expect(sesRefParts('', known)).toEqual(['']);
+    expect(sesRefParts(null, known)).toEqual(['']);
   });
 });
 
