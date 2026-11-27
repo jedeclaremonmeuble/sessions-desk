@@ -35,7 +35,9 @@ export interface StepsView {
   for?: string;
 }
 
-const TEXT_MAX = 140;
+// Plafond de sécurité seulement : la page montre l’intitulé en entier (barre de proposition, infobulle) et le borne
+// elle-même à quelques lignes dans la liste « Étapes ».
+const TEXT_MAX = 600;
 /** Passé ce nombre de prompts sans renvoi, la liste engagée n'est plus le sujet. */
 const IDLE_MAX = 6;
 const REF_MAX = 300;

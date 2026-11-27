@@ -8227,7 +8227,7 @@ function stepsDraw(it) {
   for (const r of rows) {
     const l = el('div', 'tw st ' + r.state);
     l.append(el('span', 'sn', r.state === 'cur' ? '▶' : r.at ? '✓' : '·'), el('span', 'sx', r.n + '. ' + r.text));
-    l.title = [r.state === 'cur' ? T('Visée par la proposition en cours', 'What the current suggestion points to') : '',
+    l.title = [r.n + '. ' + r.text, r.state === 'cur' ? T('Visée par la proposition en cours', 'What the current suggestion points to') : '',
       r.at ? T('Lancée par ton prompt du ', 'Launched by your prompt of ') + new Date(r.at).toLocaleString(LOCALE) : r.state === 'cur' ? '' : T('Pas encore lancée', 'Not launched yet')].filter(Boolean).join(' · ');
     box.append(l);
   }

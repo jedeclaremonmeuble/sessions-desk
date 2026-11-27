@@ -38,8 +38,9 @@ describe('stepList', () => {
     expect(stepList('1.5 Go libres\n2026. Année\n2 fichiers')).toBeNull();
     expect(stepList('')).toBeNull();
   });
-  test('un intitulé long est coupé', () => {
-    expect(stepList('1. ' + 'x'.repeat(200) + '\n2. b')![0]!.text).toBe('x'.repeat(140) + '…');
+  test('un intitulé long reste entier ; seul un intitulé démesuré est coupé', () => {
+    expect(stepList('1. ' + 'x'.repeat(200) + '\n2. b')![0]!.text).toBe('x'.repeat(200));
+    expect(stepList('1. ' + 'x'.repeat(700) + '\n2. b')![0]!.text).toBe('x'.repeat(600) + '…');
   });
 });
 
