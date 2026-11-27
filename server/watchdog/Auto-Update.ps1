@@ -25,6 +25,12 @@
   quota), 60 sinon (l'API GitHub sans jeton : 60 appels par heure et par adresse IP, partagés par les postes d'un
   même réseau). Minimum 2, et 15 sans `deploy/green`.
 
+  -RestartEveryMinutes N (à -Install, 0 par défaut : sans effet) : une mise à jour qui redémarre le serveur attend
+  que celui-ci tourne depuis N minutes au moins. Chaque redémarrage vide les caches du serveur et la page reste lente
+  quelques minutes ; plusieurs pull requests mergées dans l'heure donnent alors un seul redémarrage, avec la dernière
+  version verte. Une mise à jour de la page seule passe tout de suite, sauf si elle arrive avec un changement du
+  serveur retenu. Deploy.ps1 lancé à la main n'attend jamais.
+
   Sur un poste où Deploy.ps1 n'a jamais posé l'étiqueteur ni le surveillant Teams (serveur installé seul), la passe
   ne les pose pas non plus : Deploy.ps1 -ServerOnly.
 
@@ -36,10 +42,11 @@
 
 .EXAMPLE
   pwsh -NoProfile -File server/watchdog/Auto-Update.ps1 -Install            # 5 min avec deploy/green, 60 sans
+  pwsh -NoProfile -File server/watchdog/Auto-Update.ps1 -Install -RestartEveryMinutes 30   # un redémarrage par demi-heure au plus
   pwsh -NoProfile -File server/watchdog/Auto-Update.ps1 -DryRun             # dit ce qu'une passe ferait
   pwsh -NoProfile -File server/watchdog/Auto-Update.ps1 -Uninstall
 #>
-param([switch]$Install, [switch]$Uninstall, [int]$EveryMinutes = 0, [switch]$DryRun)
+param([switch]$Install, [switch]$Uninstall, [int]$EveryMinutes = 0, [switch]$DryRun, [int]$RestartEveryMinutes = 0)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Deploy-Plan.ps1')
 
@@ -66,16 +73,17 @@ if ($Install) {
     $hasGreen = Update-GreenRef
     if (-not $EveryMinutes) { $EveryMinutes = if ($hasGreen) { 5 } else { 60 } }
     if ($EveryMinutes -lt 2) { throw '-EveryMinutes : 2 au moins.' }
+    if ($RestartEveryMinutes -lt 0 -or $RestartEveryMinutes -gt 1440) { throw '-RestartEveryMinutes : de 0 (sans effet) à 1440.' }
     if (-not $hasGreen -and $EveryMinutes -lt 15) { throw "-EveryMinutes : 15 au moins tant que la branche $greenRef n'existe pas (API GitHub sans jeton : 60 appels par heure)." }
     . (Join-Path $PSScriptRoot 'Resolve-StablePwsh.ps1')
     $pwsh = Resolve-StablePwsh -Path (Get-Process -Id $PID).Path
     # conhost --headless : aucune fenêtre ne s'ouvre à chaque passe.
-    $act = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless `"$pwsh`" -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"" -WorkingDirectory $repo
+    $act = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless `"$pwsh`" -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"$(if ($RestartEveryMinutes) { " -RestartEveryMinutes $RestartEveryMinutes" })" -WorkingDirectory $repo
     $trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)
     $set = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     $null = Register-ScheduledTask -TaskName $taskName -Action $act -Trigger $trg -Settings $set -Force `
         -Description "Met à jour le serveur sessions-desk de ce poste quand main a avancé et que ses contrôles sont verts (clone : $repo)"
-    Write-Host "Tâche « $taskName » posée : toutes les $EveryMinutes min, depuis $repo." -ForegroundColor Green
+    Write-Host "Tâche « $taskName » posée : toutes les $EveryMinutes min, depuis $repo$(if ($RestartEveryMinutes) { ", un redémarrage du serveur toutes les $RestartEveryMinutes min au plus" })." -ForegroundColor Green
     Write-Host "Dernière décision : $stateFile"
     return
 }
@@ -127,6 +135,20 @@ if (-not $hasGreen -and $deployed -ne $remote) {
 
 $d = Get-UpdateDecision -Branch $branch -Dirty $dirty -Ahead $ahead -Remote $remote -Deployed $deployed -DeployedOnMain $onMain -Checks $checks -DeployedAheadOfTarget $deployedAhead -CloneAheadOfTarget $cloneAhead
 if ($d.Action -ne 'update') { Save-Decision $d.Action $d.Why; return }
+# Mise à jour qui redémarre le serveur : retenue tant qu'il n'a pas tourné -RestartEveryMinutes (Get-RestartHold).
+if ($RestartEveryMinutes -gt 0 -and $deployed) {
+    $changed = @(git -C $repo diff --name-only $deployed $remote 2>$null)
+    if (-not $LASTEXITCODE) {
+        $started = $null
+        try {
+            $srv = [int]"$(Get-Content (Join-Path $env:TEMP 'sessions-desk-node-8765.pid') -Raw -ErrorAction Stop)".Trim()
+            $p = Get-CimInstance Win32_Process -Filter "ProcessId=$srv" -ErrorAction Stop
+            if ($p -and $p.Name -eq 'node.exe' -and $p.CommandLine -match 'server[\\/]src[\\/]main\.ts') { $started = $p.CreationDate }
+        } catch { }
+        $hold = Get-RestartHold (Get-DeployPlan $changed) $started $RestartEveryMinutes (Get-Date)
+        if ($hold) { Save-Decision 'wait' "$($remote.Substring(0, 10)) attend : $hold"; return }
+    }
+}
 if ($DryRun) { Write-Host "update : $($d.Why) (à blanc : rien n'est fait)"; return }
 
 $short = $remote.Substring(0, 10)

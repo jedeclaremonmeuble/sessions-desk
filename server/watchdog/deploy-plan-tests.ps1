@@ -217,5 +217,15 @@ $d = & $sd $tsStatus 'pas du json'
 Check 'serve : serve status illisible ⇒ none, signalé' ($d.Action -eq 'none' -and $d.Warn)
 Check 'serve : serve status vide ⇒ none' ((& $sd $tsStatus '').Action -eq 'none')
 
+# ── Get-RestartHold : écart minimal entre deux redémarrages par mise à jour automatique ──
+$now = [datetime]'2026-01-10T10:00:00'
+Check 'redémarrage : serveur démarré il y a 12 min, écart de 30 ⇒ retenu, avec l''heure' ((Get-RestartHold 'restart' $now.AddMinutes(-12) 30 $now) -match 'il y a 12 min : pas de redémarrage avant 10:18')
+Check 'redémarrage : écart atteint ⇒ pas retenu' ($null -eq (Get-RestartHold 'restart' $now.AddMinutes(-30) 30 $now))
+Check 'redémarrage : réglage à 0 ⇒ jamais retenu' ($null -eq (Get-RestartHold 'restart' $now.AddMinutes(-1) 0 $now))
+Check 'redémarrage : page seule ⇒ jamais retenue' ($null -eq (Get-RestartHold 'page' $now.AddMinutes(-1) 30 $now))
+Check 'redémarrage : rien pour la copie ⇒ jamais retenu' ($null -eq (Get-RestartHold 'none' $now.AddMinutes(-1) 30 $now))
+Check 'redémarrage : aucun serveur en service ⇒ pas retenu' ($null -eq (Get-RestartHold 'restart' $null 30 $now))
+Check 'redémarrage : heure de démarrage dans le futur (horloge reculée) ⇒ pas retenu' ($null -eq (Get-RestartHold 'restart' $now.AddMinutes(5) 30 $now))
+
 if ($script:fail) { Write-Host "$($script:fail) échec(s)"; exit 1 }
 Write-Host 'tous les tests passent'

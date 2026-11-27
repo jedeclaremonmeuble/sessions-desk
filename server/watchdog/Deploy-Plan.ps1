@@ -194,6 +194,18 @@ function Get-ChecksVerdict($Runs) {
     return 'ok'
 }
 
+<# Faut-il retenir une mise à jour automatique qui REDÉMARRE le serveur ? Chaque redémarrage vide les caches du
+   serveur : la page reste lente quelques minutes. Avec plusieurs pull requests mergées dans l'heure, le poste
+   redémarrait à chacune. $MinMinutes (0 : jamais retenu) est l'écart minimal entre deux redémarrages ; $Started est
+   l'heure de démarrage du serveur en service ($null : aucun serveur, rien à retenir). Une mise à jour qui ne
+   redémarre pas (page seule, rien pour la copie) n'est jamais retenue. Rend $null, ou la raison de l'attente. #>
+function Get-RestartHold([string]$Plan, $Started, [int]$MinMinutes, [datetime]$Now) {
+    if ($Plan -ne 'restart' -or $MinMinutes -le 0 -or -not $Started) { return $null }
+    $age = ($Now - [datetime]$Started).TotalMinutes
+    if ($age -lt 0 -or $age -ge $MinMinutes) { return $null }
+    return "le serveur a démarré il y a $([math]::Floor($age)) min : pas de redémarrage avant $(([datetime]$Started).AddMinutes($MinMinutes).ToString('HH:mm')) (-RestartEveryMinutes $MinMinutes)"
+}
+
 <# Que fait une passe ? Action 'none' (à jour), 'update', 'wait' (réessayer à la passe suivante) ou 'refuse' (le poste
    n'est pas dans un état où l'on met à jour seul), avec sa raison. $Remote : le commit visé (deploy/green, ou main sans
    elle) ; $Deployed : commit en service ($null : inconnu) ; $DeployedOnMain : ce commit est-il un ancêtre de main ?
