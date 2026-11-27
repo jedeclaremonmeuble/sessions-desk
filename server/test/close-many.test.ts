@@ -77,3 +77,41 @@ describe('page : fermeture groupée en fond', () => {
     expect(f({ closed: [], skipped: [], error: 'x' })).toBe('fermeture groupée en échec : x');
   });
 });
+
+describe("l'onglet ouvert par Sessions Desk se ferme avec sa session", () => {
+  /** shellCmd : ligne de commande du shell parent ; other : une autre session tourne dans ce shell. */
+  async function run(shellCmd: string, other = false): Promise<{ keys: unknown[]; shell: number }> {
+    const shell = fakeSession(), sess = fakeSession(), twin = other ? fakeSession() : 0;
+    const keys: unknown[] = [];
+    const d = {
+      sessionsDir: join(dir, 'sessions'), openSeen: new Map(), sf: (n: string) => join(dir, 'state', n),
+      openSessions: async () => [idle(sess, 7)].filter((s) => isAlive(s.pid as number)),
+      driver: { call: async (op: string, args: any) => {
+        if (op === 'send') { setTimeout(() => { try { process.kill(args.pid); } catch { /* idem */ } }, 100); return 0; }
+        if (op === 'procs' && args.name === 'pwsh') return [{ pid: shell, commandLine: shellCmd, parent: 1 }];
+        if (op === 'procs' && args.name === 'claude') return [{ pid: sess, parent: shell }, ...(twin ? [{ pid: twin, parent: shell }] : [])].filter((p) => isAlive(p.pid));
+        if (op === 'procs') return [];
+        if (op === 'sendKeys') { keys.push(args); return 0; }
+        return 0;
+      } },
+    };
+    const a = new Actions(d as never); a.posix = false; a.promptWaitMs = 50;
+    expect(await a.closeMany([sess], 'idle')).toEqual({ closed: [{ title: 's7', forced: false }], skipped: [] });
+    await new Promise((r) => setTimeout(r, 400));
+    return { keys, shell };
+  }
+  test('nouvelle session (-EncodedCommand) : exit tapé dans son shell', async () => {
+    const { keys, shell } = await run('"C:\\pwsh.exe" -NoExit -EncodedCommand ABC=');
+    expect(keys).toEqual([{ pid: shell, items: ['exit', '\u0001Enter'] }]);
+  });
+  test('reprise (-Command "claude … --resume") : exit tapé aussi', async () => {
+    const { keys } = await run('pwsh -NoExit -Command "claude --resume x"');
+    expect(keys).toHaveLength(1);
+  });
+  test("terminal ouvert par l'utilisateur : rien n'est tapé", async () => {
+    expect((await run('"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoLogo')).keys).toEqual([]);
+  });
+  test('une autre session tourne dans le même shell : rien n\'est tapé', async () => {
+    expect((await run('pwsh -NoExit -EncodedCommand ABC=', true)).keys).toEqual([]);
+  });
+});

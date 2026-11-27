@@ -63,6 +63,10 @@ async function waitExit(pid: number, ms: number): Promise<boolean> {
 }
 function kill(pid: number): void { try { process.kill(pid, 'SIGKILL'); } catch { /* déjà mort */ } }
 
+/** Ligne de commande d'un shell que Sessions Desk a ouvert pour une session (#openTab, resumeTab). Seul un tel shell
+ *  est fermé avec sa session : un terminal ouvert par l'utilisateur, où il a tapé `claude`, reste ouvert. */
+export const OWN_TAB = /\s-NoExit\s+-(?:EncodedCommand\s|Command\s+"claude\s)/;
+
 /** Menu « Select model » lu à l'écran : ses lignes numérotées, celle que le curseur « ❯ » désigne, et s'il offre
  *  « s to use this session only ». null : ce n'est pas ce menu. */
 export interface ModelMenu { opts: { num: number; label: string }[]; cur: number; sessionOnly: boolean }
@@ -275,11 +279,41 @@ export class Actions {
       : T(`une tâche programmée attend dans cette session : ${fr} l’annule`, `a scheduled task is waiting in this session: ${en} cancels it`);
   }
 
-  /** Invoke-Close : /exit si inactive (arrêt du process s'il ne sort pas en 10 s) ; sinon needForce, puis arrêt sur force. */
-  async close(pid: number, force: boolean): Promise<Record<string, unknown>> {
+  /** Shells ouverts par Sessions Desk (OWN_TAB) et la session qu'ils portent : pid de claude → pid du shell. Vide hors
+   *  de Windows (fenêtres tmux) ou si les process ne se lisent pas : rien ne sera fermé en plus de la session. */
+  async tabShells(): Promise<Map<number, number>> {
+    const out = new Map<number, number>();
+    if (this.posix) return out;
+    try {
+      const own = new Set<number>();
+      for (const name of ['pwsh', 'powershell']) {
+        for (const p of await this.d.driver.call('procs', { name, commandLine: true }) as { pid: number; commandLine?: string | null }[]) if (p.commandLine && OWN_TAB.test(p.commandLine)) own.add(p.pid);
+      }
+      if (own.size) for (const p of await this.d.driver.call('procs', { name: 'claude', commandLine: true }) as { pid: number; parent?: number }[]) if (p.parent && own.has(p.parent)) out.set(p.pid, p.parent);
+    } catch { /* process illisibles : l'onglet reste ouvert, comme avant */ }
+    return out;
+  }
+  /** Onglet resté sur l'invite du shell après la sortie de sa session : `exit` y est tapé, et Windows Terminal ferme
+   *  l'onglet (sortie propre, quel que soit closeOnExit). Sans cela, chaque session fermée laissait un shell vide
+   *  (~60 Mo engagés) : 160 onglets vides relevés le 27/11/2026. Rien n'est tapé si une autre session tourne dans ce
+   *  shell (une reprise y a été tapée entre-temps). */
+  async #closeTab(shell: number): Promise<void> {
+    await sleep(this.promptWaitMs);
+    if (!alive(shell)) return;
+    try {
+      for (const p of await this.d.driver.call('procs', { name: 'claude', commandLine: true }) as { pid: number; parent?: number }[]) if (p.parent === shell) return;
+      await this.d.driver.call('sendKeys', { pid: shell, items: ['exit', '\u0001Enter'] });
+    } catch { /* l'onglet reste ouvert */ }
+  }
+
+  /** Invoke-Close : /exit si inactive (arrêt du process s'il ne sort pas en 10 s) ; sinon needForce, puis arrêt sur force.
+   *  L'onglet que Sessions Desk avait ouvert pour la session se ferme avec elle (#closeTab), sans retarder la réponse.
+   *  `shells` : relevé de tabShells déjà fait (fermeture groupée : un seul relevé pour toutes). */
+  async close(pid: number, force: boolean, shells?: Map<number, number>): Promise<Record<string, unknown>> {
     const sess = await this.session(pid);
     if (!sess) return { error: T('session introuvable', 'session not found') };
     if (!alive(pid)) return { error: T('process introuvable', 'process not found') };
+    const shell = (shells ?? await this.tabShells()).get(pid);
     // Tâche programmée en attente : on demande confirmation ; confirmée, une session inactive sort quand même par /exit.
     const jobs = Actions.pendingJobs(sess).length;
     if (!force && jobs) return { error: Actions.jobsLost(jobs), needForce: true, jobs };
@@ -293,6 +327,7 @@ export class Actions {
     try { rmSync(join(this.d.sessionsDir, `${pid}.json`), { force: true }); } catch { /* idem */ }
     this.d.openSeen.delete(psString(sess.sessionId));
     addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, forced: force, text: '(fermeture)' }));
+    if (shell) void this.#closeTab(shell);
     return { error: null, forced: force };
   }
 
@@ -322,9 +357,10 @@ export class Actions {
       else if (!Actions.closable(s)) { skipped.push({ title: s.title, why: T('ne peut plus se fermer (état changé)', 'can no longer be closed (state changed)') }); onDone?.(); continue; }
       go.push(s);
     }
+    const shells = go.length ? await this.tabShells() : new Map<number, number>();
     const res = await Promise.all(go.map(async (s) => {
       let r: Record<string, unknown>;
-      try { r = await this.close(Number(s.pid), false); } catch (e) { r = { error: (e as Error).message }; }
+      try { r = await this.close(Number(s.pid), false, shells); } catch (e) { r = { error: (e as Error).message }; }
       onDone?.(); return r;
     }));
     const closed: unknown[] = [];
