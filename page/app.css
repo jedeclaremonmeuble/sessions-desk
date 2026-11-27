@@ -682,6 +682,21 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   .achip { max-width:100%; } .qcard { flex-basis:100%; }
   .board { grid-template-columns:repeat(5, 82vw); scroll-snap-type:x mandatory; } .bcol { scroll-snap-align:start; }
 }
+/* ── Fenêtre réduite sur ordinateur (zone étroite, souris) : la mise en page du téléphone (liste OU détail), mais pas
+   ses cibles tactiles. Sans ce bloc, chaque bouton de l'en-tête (relances, ⤢, ↓ fin, onglets) prend 36 px de haut et
+   l'historique n'a plus que la moitié de la fenêtre. */
+@media (max-width: 820px) and (pointer: fine) {
+  button { min-height:0; }
+  .tools > button { height:var(--tbh, 32px); } #more > button { min-height:0; } .statusline { min-height:0; }
+  .sidehead { padding:10px 12px 6px; } .row-s { padding:6px 8px; } .grp { padding:12px 8px 4px; }
+  #mbar { padding:4px 12px; } #mback { padding:3px 10px; }
+  .dtitle { font-size:20px; }
+  main { --mp-t:8px; }
+  #head .hmore { padding:0 4px; font-size:calc(12px * var(--subk, 1)); } .twaits.indic > summary.vh { padding:0; }
+  h2.viewtabs { margin:6px 0 4px; } .viewtabs .vtab, .viewtabs .ptoggle { padding:1px 10px; }
+  /* Une attente Teams : ses gestes à la suite de la ligne, à leur taille, pas étirés sur une ligne à eux. */
+  .twaits .twb button { flex:none; }
+}
 /* Correction à la main des tags (lot 3) : × sur une puce, « + tag », tag manuel en pointillés, fenêtre d'ajout. */
 .chip .x { margin-left:4px; opacity:.55; font-weight:600; } .chip .x:hover { opacity:1; }
 .chip.man { border-style:dashed; } .chip.add { border-style:dashed; color:var(--mute); }
