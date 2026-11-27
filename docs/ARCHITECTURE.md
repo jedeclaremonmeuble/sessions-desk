@@ -97,6 +97,9 @@ is given — they then post `/api/reopen` (the page's button), wait until the se
    sentence is an offer ("Je peux … si tu veux") waits for the user whatever the model says (`endsWithOffer`, and
    `offers()` in the page, same rule).
 7. **Dialogs and menus** — read from the screen by the driver (`read`, `suggestion`) and parsed in the page.
+   The screen shortens a long question (lines cut with `…`, top of the dialog out of the window): `/api/screen`
+   also returns `asked`, the unanswered `AskUserQuestion` read in the transcript (`parked.ts`), and the page shows
+   its full text when its options are the ones on the screen (`dialogFull`).
 8. **Indicators** (`indicators.ts`, `/api/indicators?id=`) — not in the state: the page asks for them for the session
    open in the detail (every 5 s while it works, 30 s otherwise). Time worked is the sum of the `turn_duration` lines
    of the transcript (one per finished turn), counted from the byte already read. Subagents are the files

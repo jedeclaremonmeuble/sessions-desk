@@ -222,7 +222,7 @@ pre#screen a { color:inherit; text-decoration:underline dotted; text-underline-o
 /* Dialogue en attente (question à choix, permission) : répondre depuis la page. */
 .dlg { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--waiting); border-radius:8px; padding:12px 16px; }
 .dlg .tabs { font:12px ui-monospace, Consolas, monospace; color:var(--mute); margin-bottom:6px; white-space:pre-wrap; }
-.dlg .q { font-weight:600; white-space:pre-wrap; overflow-wrap:anywhere; margin-bottom:10px; }
+.dlg .q { font-weight:600; white-space:pre-wrap; overflow-wrap:anywhere; margin-bottom:10px; max-height:55vh; overflow:auto; }
 .dlg .opts { display:flex; flex-direction:column; gap:6px; }
 .dlg button.opt { text-align:left; display:grid; grid-template-columns:28px minmax(0,1fr); gap:0 6px; padding:7px 12px; }
 .dlg button.opt .n { color:var(--mute); font-variant-numeric:tabular-nums; } .dlg button.opt .d { grid-column:2; margin-top:2px; font-size:calc(13px * var(--subk, 1)); line-height:1.45; color:color-mix(in srgb, var(--ink) 72%, var(--mute)); }

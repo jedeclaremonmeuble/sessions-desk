@@ -35,7 +35,7 @@ import { checkConfig, openConfig, PROTECTED, saveConfig } from './config-edit.ts
 import { startGitRefresh } from './gitpr.ts';
 import { answerCard, lookupCards } from './cards.ts';
 import { forgetHd, Launcher, lookupDeliveryDiff, lookupHd, runLauncherMode, runLauncherOrder } from './launcher.ts';
-import { parkedQuestions, type Parked } from './parked.ts';
+import { transcriptQuestions, type Both as Questions } from './parked.ts';
 import { promptDraft } from './prompt.ts';
 import { Search } from './search.ts';
 import type { Dashboard } from './state.ts';
@@ -554,7 +554,7 @@ export class Server {
           let t: string | null = null; let sg: string | null = null;
           try { t = await this.d.driver.call('read', { pid }); } catch { /* illisible */ }
           if (t !== null) { try { sg = await this.d.driver.call('suggestion', { pid }); } catch { /* idem */ } }
-          json(res, 200, { text: t, suggestion: sg, draft: promptDraft(t, sg), parked: this.#parked(pid) });
+          json(res, 200, { text: t, suggestion: sg, draft: promptDraft(t, sg), ...this.#questions(pid) });
           return;
         }
       }
@@ -625,14 +625,15 @@ export class Server {
     return v;
   }
 
-  /** Questions qu'un « Chat about this » a fermées dans le terminal de cette session (voir parked.ts). */
-  #parked(pid: number): Parked | null {
+  /** Questions qu'un « Chat about this » a fermées dans le terminal de cette session, et question encore sans réponse
+   *  dont le dialogue y est ouvert (voir parked.ts). */
+  #questions(pid: number): Questions {
     try {
       const id = psString((readJson(join(this.d.sessionsDir, `${pid}.json`)) as { sessionId?: unknown } | undefined)?.sessionId).trim().toLowerCase();
-      if (!GUID.test(id)) return null;
+      if (!GUID.test(id)) return { parked: null, asked: null };
       const f = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
-      return f ? parkedQuestions(f) : null;
-    } catch { return null; }
+      return f ? transcriptQuestions(f) : { parked: null, asked: null };
+    } catch { return { parked: null, asked: null }; }
   }
 
   #transcript(url: URL, res: ServerResponse): void {
