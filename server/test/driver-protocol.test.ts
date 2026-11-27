@@ -8,23 +8,29 @@ import { DriverClient, DriverError, FocusCode, SendCode } from '../src/driver.ts
 import { DRIVER_EXE, NO_SUCH_PID } from './helpers.ts';
 
 const clients: DriverClient[] = [];
-function client(timeouts?: Record<string, number>): DriverClient {
+// Le délai d'une requête compte aussi le DÉMARRAGE du pilote quand elle le lance. Sur un poste chargé (runner partagé
+// avec des sessions au travail), le process .NET met plus que les 5 s d'un ping à démarrer (vu en intégration
+// continue : « délai dépassé (ping) » sur la toute première requête). Ces essais portent sur le protocole, pas sur la
+// vitesse de démarrage : le pilote est donc lancé ici, avec ce délai-là, et chaque essai reçoit un pilote qui répond.
+const START_MS = 60_000;
+async function client(timeouts?: Record<string, number>): Promise<DriverClient> {
   const c = new DriverClient({ exe: DRIVER_EXE, args: ['--test-ops'], ...(timeouts ? { timeouts } : {}) });
   clients.push(c);
+  await c.call('ping', {}, START_MS);
   return c;
 }
 afterEach(() => { while (clients.length) clients.pop()!.close(); });
 
 describe('protocole', () => {
   test('ping : version et pid du pilote', async () => {
-    const c = client();
+    const c = await client();
     const r = await c.call('ping', {});
     expect(r.version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(r.pid).toBe(c.pid);
   });
 
   test('opération inconnue, pid ou argument manquant : refus explicites, le pilote reste vivant', async () => {
-    const c = client();
+    const c = await client();
     await expect(c.call('nope', {})).rejects.toThrow('opération inconnue : nope');
     await expect(c.call('read', {})).rejects.toThrow('pid manquant ou invalide');
     await expect(c.call('read', { pid: -3 })).rejects.toThrow('pid manquant ou invalide');
@@ -41,7 +47,7 @@ describe('protocole', () => {
   });
 
   test('console inexistante : read/title/suggestion → null, send/sendKeys/focus → 2 (valeurs de ConScreen)', async () => {
-    const c = client();
+    const c = await client();
     expect(await c.call('read', { pid: NO_SUCH_PID })).toBeNull();
     expect(await c.call('title', { pid: NO_SUCH_PID })).toBeNull();
     expect(await c.call('suggestion', { pid: NO_SUCH_PID })).toBeNull();
@@ -51,14 +57,14 @@ describe('protocole', () => {
   });
 
   test('idleSeconds : un nombre ; foregroundTitle : texte ou null', async () => {
-    const c = client();
+    const c = await client();
     expect(typeof (await c.call('idleSeconds', {}))).toBe('number');
     const t = await c.call('foregroundTitle', {});
     expect(t === null || typeof t === 'string').toBe(true);
   });
 
   test('XML du toast identique à celui de Show-Toast (échappement compris)', async () => {
-    const c = client();
+    const c = await client();
     const xml = await c.call('test.toastXml', { title: 'A & <B>', text: 'dit "oui" l\'été', launch: 'cc-focus://12?a=1&b=2' });
     expect(xml).toBe('<toast activationType="protocol" launch="cc-focus://12?a=1&amp;b=2"><visual><binding template="ToastGeneric">'
       + '<text>A &amp; &lt;B&gt;</text><text>dit &quot;oui&quot; l&apos;été</text></binding></visual></toast>');
@@ -83,7 +89,7 @@ describe('protocole', () => {
 
 describe('concurrence et verrou de la console', () => {
   test('requêtes traitées en parallèle : une requête lente ne retient pas un ping', async () => {
-    const c = client();
+    const c = await client();
     await c.call('ping', {});
     const slow = c.call('test.sleep', { ms: 1500 });
     const t0 = Date.now();
@@ -93,7 +99,7 @@ describe('concurrence et verrou de la console', () => {
   });
 
   test('ce qui s\'attache à une console attend le verrou ; ce qui ne s\'y attache pas, non', async () => {
-    const c = client();
+    const c = await client();
     await c.call('ping', {});
     const hold = c.call('test.holdGate', { ms: 1200 });
     await sleep(100);
@@ -112,7 +118,7 @@ describe('procs', () => {
   // Les process `node` : celui du test en fait partie, sa ligne de commande et son parent sont connus.
   type Proc = { pid: number; started: number | null; commandLine?: string | null; parent?: number };
   test('avec commandLine : ligne de commande, parent et date de démarrage de chaque process', async () => {
-    const c = client();
+    const c = await client();
     const me = (await c.call('procs', { name: 'node', commandLine: true }) as Proc[]).find((p) => p.pid === process.pid)!;
     expect(me).toBeDefined();
     expect(me.commandLine).toContain('node');
@@ -122,7 +128,7 @@ describe('procs', () => {
   });
 
   test('avec commandLine : mêmes process et mêmes dates que sans', async () => {
-    const c = client();
+    const c = await client();
     const plain = await c.call('procs', { name: 'node' }) as Proc[];
     const full = new Map((await c.call('procs', { name: 'node', commandLine: true }) as Proc[]).map((p) => [p.pid, p]));
     const both = plain.filter((p) => full.has(p.pid));
@@ -131,20 +137,20 @@ describe('procs', () => {
   });
 
   test('avec commandLine : lecture directe, sans la seconde que coûte une requête WMI', async () => {
-    const c = client(); await c.call('ping', {});
+    const c = await client(); await c.call('ping', {});
     const took: number[] = [];
     for (let i = 0; i < 3; i++) { const t0 = performance.now(); await c.call('procs', { name: 'node', commandLine: true }); took.push(performance.now() - t0); }
     expect(Math.min(...took)).toBeLessThan(300);
   });
 
   test('nom de process invalide : refus', async () => {
-    await expect(client().call('procs', { name: 'a b', commandLine: true })).rejects.toThrow('nom de process invalide');
+    await expect((await client()).call('procs', { name: 'a b', commandLine: true })).rejects.toThrow('nom de process invalide');
   });
 });
 
 describe('pilote figé ou mort', () => {
   test('délai dépassé : la requête échoue, le pilote est tué avec ses requêtes en cours, le suivant répond', async () => {
-    const c = client({ 'test.sleep': 400 });
+    const c = await client({ 'test.sleep': 400 });
     const first = (await c.call('ping', {})).pid;
     const hung = c.call('test.sleep', { ms: 60_000 });
     const other = c.call('test.sleep', { ms: 60_000 }, 30_000);
@@ -158,7 +164,7 @@ describe('pilote figé ou mort', () => {
   });
 
   test('pilote mort (sortie) : requêtes en cours rejetées, relancé à la requête suivante', async () => {
-    const c = client();
+    const c = await client();
     const first = (await c.call('ping', {})).pid;
     const pending = c.call('test.sleep', { ms: 5_000 });
     await expect(c.call('test.exit', { code: 3 })).rejects.toBeInstanceOf(DriverError);
@@ -167,7 +173,7 @@ describe('pilote figé ou mort', () => {
   });
 
   test('pilote tué de l\'extérieur : relancé', async () => {
-    const c = client();
+    const c = await client();
     const first = (await c.call('ping', {})).pid;
     process.kill(first);
     await sleep(300);
@@ -175,16 +181,23 @@ describe('pilote figé ou mort', () => {
   });
 
   test('morts en boucle : relances espacées, jamais en rafale', async () => {
-    const c = client();
+    const c = await client();
+    const deaths: number[] = [];
     for (let i = 0; i < 4; i++) {
-      await c.call('ping', {});
+      await c.call('ping', {}, START_MS);                    // relance comprise : le délai couvre le démarrage
       await c.call('test.exit', { code: 1 }).catch(() => {});
+      deaths.push(Date.now());
     }
     const t0 = Date.now();
-    await c.call('ping', {});
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(900);   // 4e mort en 30 s : 1 s d'attente
+    await c.call('ping', {}, START_MS);
+    // L'attente suit le nombre de morts des 30 dernières secondes : 4 morts, 1 s. Sur un poste chargé, quatre démarrages
+    // peuvent prendre plus de 30 s et les premières morts ne comptent plus : l'attente due se calcule donc sur les morts
+    // relevées ici (fenêtre de 25 s, pour ne jamais en compter une que le client a déjà oubliée).
+    const n = deaths.filter((t) => deaths[3]! - t < 25_000).length;
+    const due = n <= 1 ? 0 : Math.min(5_000, 250 * 2 ** (n - 2));
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(due - 100);
     expect(c.starts).toBe(5);
-  });
+  }, 300_000);
 
   test('exe introuvable : la requête échoue sans figer', async () => {
     const c = new DriverClient({ exe: 'C:\\nexiste\\pas.exe' });
@@ -193,7 +206,7 @@ describe('pilote figé ou mort', () => {
   });
 
   test('close : requêtes en cours rejetées, plus aucune acceptée', async () => {
-    const c = client();
+    const c = await client();
     await c.call('ping', {});
     const pending = c.call('test.sleep', { ms: 5_000 });
     c.close();

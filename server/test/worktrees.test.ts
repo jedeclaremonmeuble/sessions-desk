@@ -105,6 +105,11 @@ describe('classement d’un worktree', () => {
   });
 });
 
+// Ces essais lancent git des dizaines de fois (une quarantaine pour préparer le dépôt, plusieurs par suppression). Sur
+// un poste chargé (runner partagé avec des sessions au travail), chaque lancement prend plus d'une seconde : la
+// préparation a dépassé ses 60 s en intégration continue, deux fois, sans rien d'anormal. Les délais ci-dessous disent
+// « git a répondu », pas « git a été rapide ».
+const LOADED_MS = 120_000, SETUP_MS = 300_000;
 describe('dépôt jetable : passe et suppression', () => {
   // Chemin long : git écrit les worktrees en chemin long, TEMP peut être en nom court 8.3 (RUNNER~1 sur la CI).
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'sd-worktrees-')));
@@ -117,7 +122,7 @@ describe('dépôt jetable : passe et suppression', () => {
   const view = () => (w.view() as { repos: { worktrees: { path: string; state: string; removable: boolean; head: string; sessions: unknown[] }[] }[] }).repos[0]!.worktrees;
   const one = (p: string) => view().find((x) => inside(x.path, p) && inside(p, x.path))!;
   const done = async (p: string): Promise<{ state: string; error: string | null }> => {
-    for (let i = 0; i < 200; i++) {
+    for (const end = Date.now() + LOADED_MS; Date.now() < end;) {
       const r = (w.view() as { removals: { path: string; state: string; error: string | null }[] }).removals.find((x) => inside(x.path, p));
       if (r && r.state !== 'running' && r.state !== 'queued') return r;
       await new Promise((ok) => setTimeout(ok, 50));
@@ -147,7 +152,7 @@ describe('dépôt jetable : passe et suppression', () => {
     g(main, 'worktree', 'add', '-q', '-b', 'neuf', wt('neuf'), 'origin/main');
     sessions = [{ pid: 7, sessionId: S.sessionId, title: 'dedans', status: 'idle', gitDir: join(wt('ouvert'), 'src'), cwd: wt('ouvert') }];
     await w.refresh(sessions as never);
-  }, 60000);
+  }, SETUP_MS);
   afterAll(() => { try { rmSync(join(wt('lien'), 'node_modules')); } catch { /* déjà parti */ } rmSync(root, { recursive: true, force: true }); });
 
   test('chaque worktree classé ; une session n’appartient qu’au worktree le plus profond', () => {
@@ -179,7 +184,7 @@ describe('dépôt jetable : passe et suppression', () => {
     sessions = base; await w.refresh(sessions as never);
     expect(one(wt('lance'))).toMatchObject({ state: 'delivered', removable: true });
     expect(one(wt('neuf'))).toMatchObject({ state: 'idle', sessions: [] });
-  });
+  }, SETUP_MS);
 
   test('refus immédiats : commit invalide, worktree inconnu', () => {
     expect(w.remove(wt('livre'), 'abc')).toBe('worktree ou commit invalide');
@@ -198,7 +203,7 @@ describe('dépôt jetable : passe et suppression', () => {
     expect(existsSync(join(root, 'cible', 'garde.txt'))).toBe(true);
     expect(existsSync(join(wt('secret'), '.env'))).toBe(true);
     expect(await findReparse(wt('lien'))).toBe(join(wt('lien'), 'node_modules'));
-  });
+  }, SETUP_MS);
 
   test('livré, propre, sans session : supprimé sans --force, la branche reste ; demandés ensemble, supprimés l’un après l’autre', async () => {
     const enfant = join(wt('parent'), '.claude', 'worktrees', 'enfant');
@@ -215,5 +220,5 @@ describe('dépôt jetable : passe et suppression', () => {
     expect(existsSync(wt('livre'))).toBe(false);
     expect(view().some((x) => inside(x.path, wt('livre')))).toBe(false);
     expect(g(main, 'branch', '--list', 'livre')).toContain('livre');
-  });
+  }, SETUP_MS);
 });
