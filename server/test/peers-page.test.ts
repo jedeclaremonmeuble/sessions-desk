@@ -9,12 +9,12 @@ const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.u
 const grab = (re: RegExp, name: string): string => { const m = js.match(re); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
 const src = grab(/\nconst isLive = .*\n/, 'isLive') + grab(/\nconst sx = .*\n/, 'sx') + grab(/\nconst cmdKey = .*\n/, 'cmdKey')
   + grab(/\nfunction hostOf\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostOf') + grab(/\nfunction hostRows\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostRows')
-  + grab(/\nfunction peerItems\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerItems') + grab(/\nfunction badgeText\([^)]*\) \{[\s\S]*?\n\}\n/, 'badgeText') + grab(/\nfunction peerPage\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerPage')
+  + grab(/\nfunction peerItems\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerItems') + grab(/\nfunction badgeText\([^)]*\) \{[\s\S]*?\n\}\n/, 'badgeText') + grab(/\nfunction peerPage\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerPage') + grab(/\nfunction peerHome\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerHome')
   + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + grab(/\nfunction actionsFor\([^)]*\) \{[\s\S]*?\n\}\n/, 'actionsFor');
 type Item = Record<string, unknown>;
-const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, actionsFor, hostOf, hostRows };')() as {
+const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, peerHome, actionsFor, hostOf, hostRows };')() as {
   isLive: (it: unknown) => boolean; sx: (it: unknown, path: string) => string; cmdKey: (it: unknown) => string | number;
-  peerItems: (peers: unknown, localIds: Set<string>) => Item[]; badgeText: (n: number) => string; peerPage: (self: unknown, it: unknown) => string | null;
+  peerItems: (peers: unknown, localIds: Set<string>) => Item[]; badgeText: (n: number) => string; peerPage: (self: unknown, it: unknown) => string | null; peerHome: (self: unknown, name: unknown) => string;
   actionsFor: (it: object, ctx?: object) => { id: string; primary: boolean }[];
   hostOf: (it: unknown, d: unknown) => Record<string, unknown>;
   hostRows: (qs: unknown, sm: unknown, vit: unknown, ver: unknown, here: unknown, mine: unknown) => { parts: { text: string; level: string; tip: string }[]; sub: string[] };
@@ -64,6 +64,8 @@ describe('chemins d’API', () => {
   test('page du poste qui porte la session : le nom de ce poste, première étiquette remplacée', () => {
     expect(page.peerPage('https://bureau.example.ts.net', { machine: 'portable', sessionId: A })).toBe('https://portable.example.ts.net/?sel=' + A);
     for (const self of [null, undefined, '', 'http://localhost:8765']) expect(page.peerPage(self, { machine: 'portable', sessionId: A })).toBeNull();
+    expect(page.peerHome('https://bureau.example.ts.net', 'portable')).toBe('https://portable.example.ts.net/');
+    for (const self of [null, undefined, '', 'http://localhost:8765']) expect(page.peerHome(self, 'portable')).toBe('');
     expect(page.peerPage('https://bureau.example.ts.net', { sessionId: A })).toBeNull();
   });
 });

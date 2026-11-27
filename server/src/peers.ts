@@ -118,13 +118,15 @@ export interface PeerView {
   /** Dernière lecture réussie (ms, horloge de ce poste) ; 0 : jamais depuis le démarrage. */
   at: number;
   error: string | null;
+  /** Premier échec de la série en cours (ms, horloge de ce poste) ; 0 : joignable, ou pas interrogé ces 10 dernières s. */
+  since: number;
   sessions: Record<string, unknown>[];
   /** Le poste et ce qu'il range par session (`peerHost`) ; null tant qu'il n'est pas lu. */
   host: Record<string, unknown> | null;
 }
 export interface Forwarded { status: number; type: string; body: Buffer }
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
-interface Slot { at: number; error: string | null; sessions: Record<string, unknown>[]; host: Record<string, unknown> | null; tried: number; busy: boolean }
+interface Slot { at: number; error: string | null; downAt: number; sessions: Record<string, unknown>[]; host: Record<string, unknown> | null; tried: number; busy: boolean }
 
 export class Peers {
   readonly names: string[];
@@ -135,7 +137,7 @@ export class Peers {
 
   constructor(names: string[], selfOrigin: () => string | null, fetchFn: FetchFn = (u, i) => fetch(u, i)) {
     this.names = names; this.#self = selfOrigin; this.#fetch = fetchFn;
-    for (const n of names) this.#slots.set(n, { at: 0, error: null, sessions: [], host: null, tried: 0, busy: false });
+    for (const n of names) this.#slots.set(n, { at: 0, error: null, downAt: 0, sessions: [], host: null, tried: 0, busy: false });
   }
   get enabled(): boolean { return this.names.length > 0; }
   has(name: string): boolean { return this.#slots.has(name); }
@@ -156,20 +158,24 @@ export class Peers {
   }
   async #poll(name: string, s: Slot): Promise<void> {
     const origin = peerOrigin(name, this.#self());
-    if (!origin) { s.error = this.#self() === null ? T('identité Tailscale de ce poste inconnue', 'Tailscale identity of this machine unknown') : T('nom de poste refusé', 'machine name refused'); s.sessions = []; return; }
+    const down = (error: string): void => { s.error = error; s.sessions = []; if (!s.downAt) s.downAt = Date.now(); };
+    if (!origin) { down(this.#self() === null ? T('identité Tailscale de ce poste inconnue', 'Tailscale identity of this machine unknown') : T('nom de poste refusé', 'machine name refused')); return; }
     try {
       const r = await this.#fetch(`${origin}/api/state`, { headers: { [PEER_HEADER]: '1' }, signal: AbortSignal.timeout(POLL_TIMEOUT_MS), redirect: 'error' });
-      if (!r.ok) { s.error = r.status === 403 ? T('accès refusé par ce poste (403)', 'access refused by that machine (403)') : T(`réponse ${r.status}`, `answer ${r.status}`); s.sessions = []; return; }
+      if (!r.ok) { down(r.status === 403 ? T('accès refusé par ce poste (403)', 'access refused by that machine (403)') : T(`réponse ${r.status}`, `answer ${r.status}`)); return; }
       const now = Date.now(), st: unknown = await r.json();
       s.sessions = peerSessions(name, st, now); s.host = peerHost(st, new Set(s.sessions.map((x) => x.sessionId as string)), now);
-      s.at = now; s.error = null;
-    } catch (e) { s.error = unreachable(e); s.sessions = []; }
+      s.at = now; s.error = null; s.downAt = 0;
+    } catch (e) { down(unreachable(e)); }
   }
 
+  /** Un échec n'est dit que s'il vient d'être constaté : sans page ouverte, les pairs ne sont plus interrogés, et le
+   *  dernier échec connu peut dater de plusieurs heures. */
   view(now: number): PeerView[] {
     return this.names.map((name) => {
       const s = this.#slots.get(name)!; const ok = s.at > 0 && now - s.at <= FRESH_MS && s.error === null;
-      return { name, ok, at: s.at, error: ok ? null : s.error, sessions: ok ? s.sessions : [], host: ok ? s.host : null };
+      const error = !ok && now - s.tried <= FRESH_MS ? s.error : null;
+      return { name, ok, at: s.at, error, since: error === null ? 0 : s.downAt, sessions: ok ? s.sessions : [], host: ok ? s.host : null };
     });
   }
 
