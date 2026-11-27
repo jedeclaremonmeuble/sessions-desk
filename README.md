@@ -601,6 +601,14 @@ machine itself, never remotely.
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
 own folder layout and is unlikely to fit yours unchanged.
 
+### Several sessions waiting in the same chat
+
+A one-to-one chat often carries several subjects, so several sessions can wait for a reply in it. A message that
+**quotes** what a session sent ("Reply" on that message in Teams) goes to that session only; and when you quote it
+yourself, you take over that session's question, not the others'. Without a quote nothing says whom the message
+answers: every waiting session still receives it, with a line naming what the other sessions asked, so that each
+keeps only what answers its own message.
+
 ### Replies written on a ticket
 
 A session that asks a colleague something in a **note of a ticket** gets its answer as another note on that ticket,
