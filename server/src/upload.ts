@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, mkdirSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { trimChars } from './util.ts';
 import { T } from './i18n.ts';
 
@@ -94,6 +94,16 @@ export async function upload(req: IncomingMessage, uploadDir: string | null): Pr
     return total === 0 ? { status: 400, body: { error: T('fichier vide', 'empty file') } } : { status: 413, body: { error: T('fichier trop gros (20 Mo au plus)', 'file too large (20 MB max)') } };
   }
   return { status: 200, body: { path: file, name, size: total } };
+}
+
+/** Pièce déjà déposée sur ce poste (chemin rendu par `upload`) : son nom, sans le préfixe aléatoire. null : le chemin
+ *  n'est pas un fichier de `uploadDir`/<jour>/ — rien d'autre du poste ne part vers un autre poste (peers.ts). */
+export function uploadedName(path: unknown, uploadDir: string | null): string | null {
+  if (uploadDir === null || typeof path !== 'string' || !path) return null;
+  const rel = relative(resolve(uploadDir), resolve(path)).split(sep);
+  if (rel.length !== 2 || !/^\d{4}-\d{2}-\d{2}$/.test(rel[0]!)) return null;
+  const m = /^[0-9a-f]{8}-(.+)$/.exec(rel[1]!);
+  return m && UPLOAD_EXT.has(extension(m[1]!).toLowerCase()) ? m[1]! : null;
 }
 
 /** Purge des dossiers datés plus vieux que N jours (une capture peut montrer des données client). */
