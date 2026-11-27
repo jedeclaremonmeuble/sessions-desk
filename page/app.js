@@ -490,8 +490,8 @@ function renderVitals() {
 // surveille un automate (`health` de /api/automations : la santé de la production, par exemple), l'état de déploiement
 // (module « deployments »), les exécutions GitHub Actions des dépôts suivis (data.workflows, serveur : workflows.ts),
 // la connexion des outils en ligne de commande du poste (data.connections, serveur : connections.ts).
-// Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt (le job en échec quand la branche
-// principale est rouge) ; sur un outil, il ouvre un terminal
+// Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt ; quand la branche principale est
+// rouge, un menu — le job en échec sur GitHub, ou « Enquêter » (investigateRun) ; sur un outil, il ouvre un terminal
 // sur la commande de connexion déclarée (à distance ou en lecture seule : il la copie).
 // Dernière case : les serveurs MCP tombés en cours de session (`mcpDown` de chaque session ouverte), tous réunis — la
 // connexion d'un serveur MCP n'a pas de commande à interroger, seules les sessions la disent. Un clic ouvre la
@@ -537,7 +537,8 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers) {
     cells.push({ key: 'flow:' + r.repo, icon: '⚙', label: r.repo.split('/').pop(), stale: !never && (!!r.error || now - r.at > SIGNAL_STALE), tip: tip.join('\n'),
       big: never ? (r.error ? '⚠' : '…') : (red.length ? '✗ ' + (red.length === 1 ? red[0].workflow : red.length) : r.main.length ? '✓' : '–') + (run ? ' ⏳' + run : ''),
       level: never ? (r.error ? 'ask' : 'idle') : red.length ? 'waiting' : r.main.some(w => w.state === 'ok') ? 'busy' : 'idle',
-      go: { url: (red[0] && ((red[0].broken && red[0].broken.url) || red[0].url)) || r.url || null } });
+      go: { url: (red[0] && ((red[0].broken && red[0].broken.url) || red[0].url)) || r.url || null,
+        red: red.slice(0, 4).map(w => ({ repo: r.repo, dir: r.dir || '', branch: w.branch, workflow: w.workflow, id: w.id, url: w.url, title: w.title, broken: w.broken || null })) } });
   }
   // Un outil en ligne de commande : vert connecté, rouge à reconnecter, orange quand sa commande ne se lance pas.
   for (const c of (conns && conns.list) || []) {
@@ -581,6 +582,31 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers) {
   }
   return cells.length ? { cells } : null;
 }
+// Enquêter sur une exécution en échec dans une session NEUVE. investigateRun est PURE (testée par
+// server/test/investigate-page.test.ts) : l'échec (une entrée de `go.red` de signalsView) → le formulaire « Nouvelle
+// session » prérempli ({ title, prompt, tags, note }). Rien n'est lancé : on relit, on choisit le dossier, on lance.
+function investigateRun(f) {
+  const k = f.broken, view = '`gh run view ' + f.id + ' --repo ' + f.repo;
+  const prompt = T(
+    'Sur la branche `' + f.branch + '` du dépôt ' + f.repo + ', le workflow GitHub Actions « ' + f.workflow + ' » est en échec.\n'
+    + 'Exécution n° ' + f.id + (f.title ? ' — ' + f.title : '') + (f.url ? '\n' + f.url : '')
+    + (k ? '\nCe qui a cassé : job « ' + k.job + ' »' + (k.step ? ', étape « ' + k.step + ' »' : '') + (k.more ? ' (+' + k.more + ' autre' + (k.more > 1 ? 's' : '') + ' en échec)' : '') + '.' : '') + '\n\n'
+    + '1. Lis les journaux de l’échec : ' + view + ' --log-failed` (la liste des jobs : ' + view + '`).\n'
+    + '2. Trouve la cause : compare avec le commit en cause et avec la dernière exécution verte de ce workflow ; dis si c’est le code, un test, ou l’environnement d’exécution (panne passagère).\n'
+    + '3. Vérifie ce que tu peux vérifier ici (lire le code, relancer le test en local) au lieu de le supposer.\n\n'
+    + 'Ne pousse rien, ne relance pas l’exécution et ne modifie aucun fichier sans me le demander. Rends-moi la cause, sa preuve (l’extrait du journal) et le correctif que tu proposes.',
+    'On branch `' + f.branch + '` of the repository ' + f.repo + ', the GitHub Actions workflow "' + f.workflow + '" is failing.\n'
+    + 'Run no. ' + f.id + (f.title ? ' — ' + f.title : '') + (f.url ? '\n' + f.url : '')
+    + (k ? '\nWhat broke: job "' + k.job + '"' + (k.step ? ', step "' + k.step + '"' : '') + (k.more ? ' (+' + k.more + ' more failed)' : '') + '.' : '') + '\n\n'
+    + '1. Read the logs of the failure: ' + view + ' --log-failed` (the list of jobs: ' + view + '`).\n'
+    + '2. Find the cause: compare with the commit involved and with the last green run of this workflow; say whether it is the code, a test, or the runner’s environment (a passing outage).\n'
+    + '3. Check what you can check here (read the code, run the test locally) instead of assuming it.\n\n'
+    + 'Push nothing, do not re-run the workflow and change no file without asking me. Give me the cause, its proof (the log excerpt) and the fix you propose.');
+  return { title: T('Échec de « ' + f.workflow + ' » sur ' + f.repo.split('/').pop(), 'Failure of "' + f.workflow + '" on ' + f.repo.split('/').pop()), prompt, tags: [],
+    note: T('Premier message prérempli à partir de l’exécution en échec : relis-le, ajuste-le, puis « Lancer ». ', 'First message prefilled from the failed run: read it, adjust it, then "Launch". ')
+      + (f.dir ? T('Dossier proposé : le dossier principal de ce dépôt sur ce poste.', 'Folder offered: the main folder of this repository on this machine.') : T('Aucun dossier de ce dépôt n’est connu sur ce poste : choisis-le.', 'No folder of this repository is known on this machine: choose it.'))
+      + T(' Rien n’est lancé d’ici.', ' Nothing is launched from here.') };
+}
 function signalsNow() {
   const D = !deploysOff() && deployData && deployData.present ? deployData : null;
   let dep = null;
@@ -601,12 +627,21 @@ async function openLogin(id, cmd) {
 function renderSignals() {
   const box = $('signals'); if (!box) return;
   const v = signalsNow();
-  const sig = v ? v.cells.map(c => [c.key, c.icon, c.label, c.big, c.level, c.stale, c.tip, c.go.url || '', c.go.copy || '', c.go.session || ''].join('\u0001')).join('\u0002') : '';
+  const sig = v ? v.cells.map(c => [c.key, c.icon, c.label, c.big, c.level, c.stale, c.tip, c.go.url || '', c.go.copy || '', c.go.session || '', canWrite && c.go.red ? c.go.red.map(f => f.id + ':' + f.dir).join(',') : ''].join('\u0001')).join('\u0002') : '';
   if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.replaceChildren();
   if (!v) return;
   for (const c of v.cells) {
     const b = el('button', 'scell ' + c.level + (c.stale ? ' stale' : '')); b.type = 'button'; b.title = c.tip;
-    b.append(c.icon + ' ' + c.label + ' ', el('b', null, c.big));
+    b.append(c.icon + ' ' + c.label + ' ', el('b', null, c.big)); b.dataset.key = c.key;
+    // Branche principale en échec : le clic ouvre un menu — voir l'exécution, ou enquêter dans une session neuve.
+    if (canWrite && c.go.red && c.go.red.length) {
+      const wrap = el('span', 'amenu'), pop = el('div', 'ampop'); pop.hidden = true; b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false');
+      const row = (text, title, fn) => { const x = el('button', null, text); x.type = 'button'; x.title = title; x.onclick = () => { closeActionMenus(); fn(); }; pop.append(x); };
+      if (c.go.url) row(T('Voir sur GitHub ↗', 'View on GitHub ↗'), c.go.url, () => window.open(c.go.url, '_blank', 'noopener'));
+      for (const f of c.go.red) row(T('🔎 Enquêter : ', '🔎 Investigate: ') + f.workflow, T('Ouvrir « Nouvelle session » préremplie sur cet échec ; rien n’est lancé sans toi', 'Open "New session" prefilled on this failure; nothing is launched without you'), () => openNew(null, investigateRun(f), f.dir || null));
+      b.onclick = e => { e.stopPropagation(); const open = pop.hidden; closeActionMenus(); pop.hidden = !open; b.setAttribute('aria-expanded', String(open)); };
+      wrap.append(b, pop); box.append(wrap); continue;
+    }
     b.onclick = () => { if (c.go.pass) openPass(c.go.pass); else if (c.go.view === 'deploys') openDeploys(); else if (c.go.url) window.open(c.go.url, '_blank', 'noopener');
       else if (c.go.session) { if (byKey(c.go.session)) select(c.go.session, true); }
       else if (c.go.login && !REMOTE && canWrite) void openLogin(c.go.login, c.go.copy);
@@ -628,7 +663,7 @@ function statusChips(qs, sm, vit, sig) {
   }
   if (sm) out.push({ b: '💡', text: T('mode dégradé', 'degraded mode'), level: alert(sm.level), tip: sm.tip });
   for (const c of (vit && vit.cells) || []) if (alert(c.level)) out.push({ b: c.big, text: c.label, level: c.level, tip: c.tip });
-  for (const c of (sig && sig.cells) || []) if (alert(c.level)) out.push({ b: c.big, text: c.icon + ' ' + c.label, level: c.level, tip: c.tip });
+  for (const c of (sig && sig.cells) || []) if (alert(c.level)) out.push({ b: c.big, text: c.icon + ' ' + c.label, level: c.level, tip: c.tip, ...(c.go && c.go.red && c.go.red.length ? { menu: c.key } : {}) });
   if (!out.length && ((vit && vit.cells.length) || (sig && sig.cells.length))) out.push({ b: '', text: T('poste et signaux : rien à signaler', 'machine and signals: all clear'), level: '', tip: '' });
   return out;
 }
@@ -638,13 +673,17 @@ function renderStatus() {
   const line = $('statusline'), more = $('statusmore'); if (!line || !more) return;
   const now = Date.now(), qs = quotas().filter(v => v.ok).map(v => ({ ...v, resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }));
   const chips = statusChips(qs, suggestionMode(data && data.quota, data && data.promptSuggestion, now), vitalsView(data && data.vitals, ui().vitals, now), signalsNow());
-  const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip].join('\u0001')).join('\u0002');
+  const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip, c.menu || ''].join('\u0001')).join('\u0002');
   if (line.dataset.sig === sig) return; line.dataset.sig = sig;
   line.hidden = !chips.length; more.hidden = !chips.length || !statusOpen; line.setAttribute('aria-expanded', String(statusOpen));
   line.title = statusOpen ? T('Replier le quota, l’état du poste et les signaux', 'Fold the quota, the machine state and the signals') : T('Déplier le détail : quota, état du poste, signaux', 'Unfold the details: quota, machine state, signals');
   line.replaceChildren(el('span', 'car', statusOpen ? '▾' : '▸'));
   if (statusOpen) { line.append(el('span', 'stc', T('Quota, poste et signaux', 'Quota, machine and signals'))); return; }
-  for (const c of chips) { const s = el('span', 'stc' + (c.level ? ' ' + c.level : '')); if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; line.append(s); }
+  for (const c of chips) {
+    const s = el('span', 'stc' + (c.level ? ' ' + c.level : '')); if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; line.append(s);
+    // Un dépôt en échec : le clic déplie le détail et ouvre le menu de sa case (voir l'exécution, enquêter).
+    if (c.menu && canWrite) s.onclick = e => { e.stopPropagation(); if (!statusOpen) line.click(); renderSignals(); setTimeout(() => { const b = [...document.querySelectorAll('#signals .scell')].find(x => x.dataset.key === c.menu); if (b) b.click(); }, 0); };
+  }
 }
 { const line = document.getElementById('statusline');
   if (line) line.onclick = () => { statusOpen = !statusOpen; try { if (statusOpen) localStorage.setItem(STATUS_KEY, 'open'); else localStorage.removeItem(STATUS_KEY); } catch {} renderStatus(); }; }

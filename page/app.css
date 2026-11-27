@@ -489,6 +489,7 @@ body.dropping #main { background:color-mix(in srgb, var(--shell) 6%, transparent
 #vitals .vcell { flex:1 1 0; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } #vitals .vcell b { color:var(--ink); font-variant-numeric:tabular-nums; }
 #signals { display:flex; flex-wrap:wrap; gap:3px 12px; margin-top:5px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); } #signals:empty { display:none; }
 #signals .scell { all:unset; cursor:pointer; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; } #signals .scell:hover { color:var(--ink); }
+#signals .amenu { max-width:100%; } #signals .ampop { right:auto; left:0; }   /* menu d'un dépôt en échec : la case est à gauche de la colonne */
 #signals .scell:focus-visible { outline:1px solid var(--mute); outline-offset:2px; } #signals .scell b { color:var(--ink); font-weight:600; } #signals .scell.stale { opacity:.6; }
 #signals .scell.busy b { color:var(--busy); } #signals .scell.ask b { color:var(--ask); } #signals .scell.waiting b { color:var(--waiting); }
 #vitals .vcell.ask b { color:var(--ask); } #vitals .vcell.waiting b { color:var(--waiting); } #vitals.stale { opacity:.6; }

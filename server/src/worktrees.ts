@@ -70,6 +70,12 @@ export function regenerable(p: string): boolean {
   return p.replace(/\\/g, '/').replace(/\/$/, '').split('/').some((seg) => REGENERABLE.has(seg.toLowerCase()));
 }
 
+/** Pur : l'adresse d'un `origin` (https, ssh, `hôte:propriétaire/dépôt`) → « propriétaire/dépôt » en minuscules ; null sinon. */
+export function remoteSlug(url: string): string | null {
+  const m = /[/:]([A-Za-z0-9][\w.-]{0,99})\/([\w.-]{1,100}?)(?:\.git)?\/?$/.exec(url.trim());
+  return m && !/\s/.test(url.trim()) ? `${m[1]}/${m[2]}`.toLowerCase() : null;
+}
+
 /** `git worktree list --porcelain` → entrées ; la première est le dossier principal. */
 export function parseWorktreeList(out: string): WtEntry[] {
   const list: WtEntry[] = []; let cur: WtEntry | null = null;
@@ -173,6 +179,8 @@ function exec(cmd: string, args: string[], cwd: string, timeout: number): Promis
 }
 
 interface Repo {
+  /** « propriétaire/dépôt » de son `origin`, en minuscules ; null : pas d'origine, ou adresse illisible. */
+  slug: string | null;
   common: string; main: string; base: string | null; entries: WtEntry[]; listedAt: number; prs: Map<string, WtPr> | null; prsAt: number;
   /** Toutes les PR relevées, par numéro (`prs` ne garde que la plus récente de chaque branche). */
   byNum: Map<number, WtPr>;
@@ -230,7 +238,7 @@ export class Worktrees {
       this.#common.set(k, { at: now, common });
     }
     const commons = new Set([...this.#common.values()].map((c) => c.common).filter(Boolean));
-    for (const common of commons) if (!this.#repos.has(common.toLowerCase())) this.#repos.set(common.toLowerCase(), { common, main: '', base: null, entries: [], listedAt: 0, prs: null, prsAt: 0, byNum: new Map() });
+    for (const common of commons) if (!this.#repos.has(common.toLowerCase())) this.#repos.set(common.toLowerCase(), { slug: null, common, main: '', base: null, entries: [], listedAt: 0, prs: null, prsAt: 0, byNum: new Map() });
     for (const repo of this.#repos.values()) {
       if (nowMs() - repo.listedAt >= LIST_EVERY) await this.#list(repo);
       if (this.d.cfg.primary && repo.main && nowMs() - repo.prsAt >= PR_EVERY) await this.#prs(repo);
@@ -259,6 +267,8 @@ export class Worktrees {
     repo.main = repo.entries[0]?.path ?? '';
     const has = async (ref: string): Promise<boolean> => (await this.#g(repo.main, ['rev-parse', '--verify', '-q', ref])).code === 0;
     repo.base = !repo.main ? null : (await has('origin/main')) ? 'origin/main' : (await has('origin/master')) ? 'origin/master' : null;
+    const origin = repo.main ? await this.#g(repo.main, ['config', '--get', 'remote.origin.url']) : null;
+    repo.slug = origin && origin.code === 0 ? remoteSlug(origin.out) : null;
   }
 
   async #prs(repo: Repo): Promise<void> {
@@ -343,6 +353,14 @@ export class Worktrees {
 
   /** Nombre d'autres worktrees du dépôt rangés DANS celui-ci. */
   #nested(e: WtEntry, repo: Repo): number { return repo.entries.filter((o) => o !== e && inside(o.path, e.path)).length; }
+
+  /** Dossier principal du dépôt relevé dont l'origine est « propriétaire/dépôt » (module « workflows » : où enquêter
+   *  sur une exécution en échec), ou null. */
+  mainOf(slug: string): string | null {
+    const k = slug.toLowerCase();
+    for (const repo of this.#repos.values()) if (repo.slug === k && repo.main && repo.entries.length) return repo.main;
+    return null;
+  }
 
   /** Dossier d'un worktree connu (pour « Nouvelle session ici ») : son chemin tel que git l'écrit, ou null. */
   known(path: string): string | null {

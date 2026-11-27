@@ -41,6 +41,11 @@ describe('ligne d’état', () => {
       { cells: [signal(), signal({ key: 'health:sante', icon: '🩺', label: 'Santé prod', big: '2 alertes', level: 'ask' })] });
     expect(brief(chips)).toEqual([['41 %', 'semaine', ''], ['6 Go', 'engageable', 'waiting'], ['2 alertes', '🩺 Santé prod', 'ask']]);
   });
+  test('dépôt dont la branche principale est en échec : la pastille porte la clé de sa case, pour en ouvrir le menu', () => {
+    const red = signal({ big: '✗ tests', level: 'waiting', go: { url: 'https://github.com/moi/appli/actions/runs/1', red: [{ id: 1 }] } });
+    const chips = statusChips([], null, null, { cells: [red, signal({ key: 'health:sante', level: 'ask', go: { pass: 'sante:1' } }), signal({ key: 'flow:moi/outils', level: 'ask', go: { url: null, red: [] } })] }) as Array<{ menu?: string }>;
+    expect(chips.map((c) => c.menu)).toEqual(['flow:moi/appli', undefined, undefined]);
+  });
   test('mode dégradé des propositions : dit sur la ligne, à son niveau', () => {
     expect(brief(statusChips([], { level: 'waiting', text: '💡 mode dégradé', tip: 'pourquoi', back: null }, null, null))).toEqual([['💡', 'mode dégradé', 'waiting']]);
   });

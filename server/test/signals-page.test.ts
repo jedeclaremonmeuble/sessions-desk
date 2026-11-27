@@ -16,7 +16,7 @@ const auto = (health: Record<string, unknown> | null, o: Record<string, unknown>
   health: health && { level: 'ok', label: 'calme', at: NOW - 12 * MIN, run: '20261120-134800', summary: 'rien à signaler', dryRun: false, ...health }, ...o });
 const dep = (o: Record<string, unknown> = {}) => ({ label: 'MonAppli', at: NOW - 2 * MIN, error: null, big: 'à jour', late: false, pending: 0, settled: true,
   lines: [{ name: 'api', sha: '49fc299b3f', text: 'à jour' }], ...o });
-const wf = (o: Record<string, unknown> = {}) => ({ workflow: 'tests', branch: 'main', title: 'fix: une chose (#12)', at: NOW - 10 * MIN, url: 'https://github.com/moi/appli/actions/runs/1', state: 'ok', running: false, ...o });
+const wf = (o: Record<string, unknown> = {}) => ({ id: 1, workflow: 'tests', branch: 'main', title: 'fix: une chose (#12)', at: NOW - 10 * MIN, url: 'https://github.com/moi/appli/actions/runs/1', state: 'ok', running: false, ...o });
 const repo = (o: Record<string, unknown> = {}) => ({ repo: 'moi/appli', at: NOW - MIN, error: false, branch: 'main', url: 'https://github.com/moi/appli/actions', main: [wf()], running: 0, active: [], failed: [], ...o });
 const conn = (o: Record<string, unknown> = {}) => ({ id: 'nuage', label: 'Nuage', icon: '☁', login: 'nuage login', state: 'ok', detail: 'alex@example.com', at: NOW - 4 * MIN, since: NOW - 60 * MIN, error: false, ...o });
 const one = (autos: unknown, d: unknown, flows: unknown) => signalsView(autos, d, flows, NOW)!.cells[0];
@@ -64,6 +64,13 @@ describe('ligne de signaux', () => {
     expect(why.tip).toContain('↳ job « windows » › étape « Tests » (+2 autres en échec)');
     expect(why.tip).toMatch(/↳ job « gitleaks »$/);
     expect(why.go.url).toBe('https://github.com/moi/appli/actions/runs/1/job/9');
+    // sur quoi enquêter : les workflows en échec de la branche principale, avec le dossier du dépôt quand il est connu
+    expect(why.go.red).toEqual([
+      { repo: 'moi/appli', dir: '', branch: 'main', workflow: 'tests', id: 1, url: 'https://github.com/moi/appli/actions/runs/1', title: 'fix: une chose (#12)', broken: { job: 'windows', step: 'Tests', url: 'https://github.com/moi/appli/actions/runs/1/job/9', more: 2 } },
+      { repo: 'moi/appli', dir: '', branch: 'main', workflow: 'garde', id: 1, url: 'https://github.com/moi/appli/actions/runs/1', title: 'fix: une chose (#12)', broken: { job: 'gitleaks', step: '', url: '', more: 0 } }]);
+    expect(one(null, null, { repos: [repo({ dir: 'C:\\code\\appli', main: [wf({ state: 'failed' })] })] }).go.red).toMatchObject([{ dir: 'C:\\code\\appli', broken: null }]);
+    expect(one(null, null, { repos: [repo({ main: Array.from({ length: 6 }, (_, i) => wf({ workflow: 'w' + i, state: 'failed' })) })] }).go.red).toHaveLength(4);
+    expect(one(null, null, { repos: [repo()] }).go.red).toEqual([]);   // verte : rien à enquêter
     expect(one(null, null, { repos: [repo({ main: [wf({ broken: { job: 'x', step: 'y', url: '', more: 0 } })] })] }).tip).not.toContain('↳');   // verte depuis : rien à dire
     expect(one(null, null, { repos: [repo({ main: [] })] })).toMatchObject({ big: '–', level: 'idle' });
   });
