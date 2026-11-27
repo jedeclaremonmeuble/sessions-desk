@@ -36,7 +36,7 @@ describe('git worktree list --porcelain', () => {
 
 describe('dépôt d’une origine', () => {
   test('« propriétaire/dépôt » en minuscules, de l’adresse https ou ssh ; null sinon', () => {
-    for (const url of ['https://github.com/Moi/Appli.git\n', 'https://github.com/moi/appli', 'git@github.com:moi/appli.git', 'ssh://git@github.com/moi/appli.git', 'https://github.com/moi/appli/'])
+    for (const url of ['https://github.com/Moi/Appli.git\n', 'https://github.com/moi/appli', 'git@example.com:moi/appli.git', 'ssh://git@example.com/moi/appli.git', 'https://github.com/moi/appli/'])
       expect(remoteSlug(url)).toBe('moi/appli');
     expect(remoteSlug('https://git.example.com/groupe/sous/mon.depot.git')).toBe('sous/mon.depot');
     for (const bad of ['', 'appli', 'C:\\code\\origin.git', 'https://github.com/moi/app li.git']) expect(remoteSlug(bad)).toBeNull();
