@@ -100,8 +100,14 @@ function Save-Decision([string]$Action, [string]$Why) {
 
 $top = git -C $repo rev-parse --show-toplevel 2>$null
 if ($LASTEXITCODE -or -not $top) { throw "Auto-Update.ps1 se lance depuis un clone du dépôt, pas depuis $PSScriptRoot." }
-git -C $repo fetch -q origin main
-if ($LASTEXITCODE) { Save-Decision 'wait' 'git fetch en échec (réseau ?)'; return }
+# Ce que git a dit de l'échec est gardé : « réseau ? » seul ne distingue pas une coupure d'un refus d'identifiants ou
+# d'un assistant d'identifiants introuvable depuis la tâche planifiée, et la passe échouerait alors sans fin, sans raison lisible.
+$fetchOut = git -C $repo fetch -q origin main 2>&1
+if ($LASTEXITCODE) {
+    $said = ((@($fetchOut) | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' | ')
+    if ($said.Length -gt 300) { $said = $said.Substring(0, 300) + '…' }
+    Save-Decision 'wait' "git fetch en échec$(if ($said) { " : $said" } else { ' (réseau ?)' })"; return
+}
 $main = (git -C $repo rev-parse origin/main).Trim()
 $hasGreen = Update-GreenRef
 # La cible : la dernière version verte (deploy/green), ou main sans elle.
