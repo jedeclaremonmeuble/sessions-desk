@@ -6,6 +6,12 @@ import { guardedRead, staleStamp, type ReadResult } from './slowfs.ts';
 
 export const nowMs = (): number => Date.now();
 
+/** Copie d'une chaîne, DÉTACHÉE de celle dont elle est extraite. V8 rend une tranche (slice, groupe d'une expression
+ *  régulière, élément d'un split) comme une vue sur la chaîne d'origine : garder 16 caractères d'une lecture de 512 Ko
+ *  retient les 512 Ko. À poser sur tout ce qu'un cache garde d'un texte lu — le nom du modèle gardé pour chaque
+ *  transcript retenait ainsi la fin de chacun, 800 Mo sur un poste de 3 000 conversations. */
+export const own = (s: string): string => Buffer.from(s, 'utf8').toString('utf8');
+
 const text = (buf: Uint8Array): string => Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength).toString('utf8');
 const tailLines = (r: ReadResult): string[] => {
   let lines = text(r.buf).split(String.fromCharCode(10));
