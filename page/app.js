@@ -490,7 +490,8 @@ function renderVitals() {
 // surveille un automate (`health` de /api/automations : la santé de la production, par exemple), l'état de déploiement
 // (module « deployments »), les exécutions GitHub Actions des dépôts suivis (data.workflows, serveur : workflows.ts),
 // la connexion des outils en ligne de commande du poste (data.connections, serveur : connections.ts).
-// Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt ; sur un outil, il ouvre un terminal
+// Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt (le job en échec quand la branche
+// principale est rouge) ; sur un outil, il ouvre un terminal
 // sur la commande de connexion déclarée (à distance ou en lecture seule : il la copie).
 // Dernière case : les serveurs MCP tombés en cours de session (`mcpDown` de chaque session ouverte), tous réunis — la
 // connexion d'un serveur MCP n'a pas de commande à interroger, seules les sessions la disent. Un clic ouvre la
@@ -524,14 +525,19 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers) {
     const line = x => x.workflow + ' · ' + x.branch + (x.title ? ' — ' + x.title : '') + T(' (il y a ', ' (') + since(now - x.at) + T(')', ' ago)');
     const tip = [r.repo + (r.branch ? ' — ' + r.branch : '') + (never ? '' : ' — ' + read(r.at))];
     if (r.error) tip.push(T('Lecture en échec : `gh` absent, non connecté, ou dépôt inconnu.', 'Read failed: `gh` missing, not signed in, or unknown repository.'));
-    for (const w of r.main) tip.push((w.state === 'failed' ? '✗ ' : w.state === 'ok' ? '✓ ' : '· ') + w.workflow + (w.running ? ' ⏳' : '') + (w.title ? ' — ' + w.title : '') + T(' (il y a ', ' (') + since(now - w.at) + T(')', ' ago)'));
+    for (const w of r.main) {
+      tip.push((w.state === 'failed' ? '✗ ' : w.state === 'ok' ? '✓ ' : '· ') + w.workflow + (w.running ? ' ⏳' : '') + (w.title ? ' — ' + w.title : '') + T(' (il y a ', ' (') + since(now - w.at) + T(')', ' ago)'));
+      // Ce qui a cassé (serveur : `broken`, lu une fois par exécution en échec) : le job, son étape, les autres jobs en échec.
+      const k = w.state === 'failed' && w.broken;
+      if (k) tip.push('   ↳ ' + T('job « ' + k.job + ' »', 'job "' + k.job + '"') + (k.step ? T(' › étape « ' + k.step + ' »', ' › step "' + k.step + '"') : '') + (k.more ? T(' (+' + k.more + ' autre' + (k.more > 1 ? 's' : '') + ' en échec)', ' (+' + k.more + ' more failed)') : ''));
+    }
     if (!never && !r.main.length) tip.push(T('Aucune exécution récente sur la branche principale.', 'No recent run on the main branch.'));
     if (run) tip.push('', T('En cours (' + run + ') :', 'Running (' + run + '):'), ...r.active.map(line));
     if (r.failed.length) tip.push('', T('En échec sur d’autres branches (24 h) :', 'Failed on other branches (24 h):'), ...r.failed.map(line));
     cells.push({ key: 'flow:' + r.repo, icon: '⚙', label: r.repo.split('/').pop(), stale: !never && (!!r.error || now - r.at > SIGNAL_STALE), tip: tip.join('\n'),
       big: never ? (r.error ? '⚠' : '…') : (red.length ? '✗ ' + (red.length === 1 ? red[0].workflow : red.length) : r.main.length ? '✓' : '–') + (run ? ' ⏳' + run : ''),
       level: never ? (r.error ? 'ask' : 'idle') : red.length ? 'waiting' : r.main.some(w => w.state === 'ok') ? 'busy' : 'idle',
-      go: { url: (red[0] && red[0].url) || r.url || null } });
+      go: { url: (red[0] && ((red[0].broken && red[0].broken.url) || red[0].url)) || r.url || null } });
   }
   // Un outil en ligne de commande : vert connecté, rouge à reconnecter, orange quand sa commande ne se lance pas.
   for (const c of (conns && conns.list) || []) {

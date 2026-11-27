@@ -6,6 +6,8 @@
 // par dépôt, la branche principale une fois (`gh repo view`), puis deux listes par passe (`gh run list`) — les
 // exécutions de la branche principale, et les dernières toutes branches confondues. Une passe par minute, détachée :
 // la boucle d'état n'attend rien, un dépôt illisible garde son dernier relevé, qui vieillit (`at`) et porte `error`.
+// Une exécution en échec sur la branche principale est lue une fois de plus (`gh run view --json jobs`) pour dire le
+// job et l'étape qui ont cassé (`broken`) ; la réponse est gardée tant que cette exécution reste celle du workflow.
 import { execFile } from 'node:child_process';
 
 const PASS_MS = 60_000, GH_TIMEOUT_MS = 30_000;
@@ -18,8 +20,10 @@ const FIELDS = 'databaseId,workflowName,status,conclusion,headBranch,event,creat
 
 export interface Run { id: number; workflow: string; branch: string; event: string; running: boolean; conclusion: string; title: string; at: number; url: string }
 /** Une exécution telle que la page la reçoit. */
-export interface RunLine { workflow: string; branch: string; title: string; at: number; url: string }
-export interface MainLine extends RunLine { state: 'ok' | 'failed' | 'unknown'; running: boolean }
+export interface RunLine { id: number; workflow: string; branch: string; title: string; at: number; url: string }
+/** Ce qui a cassé dans une exécution : le premier job en échec, sa première étape en échec ('' si aucune n'est dite), l'adresse du job, et combien d'autres jobs ont échoué. */
+export interface Broken { job: string; step: string; url: string; more: number }
+export interface MainLine extends RunLine { state: 'ok' | 'failed' | 'unknown'; running: boolean; broken?: Broken }
 export interface RepoView {
   repo: string;
   /** Dernier relevé réussi ; null tant qu'aucun n'est revenu. */
@@ -53,6 +57,7 @@ export function parseWorkflowRepos(v: unknown): string[] | null {
 }
 
 const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
+const SAFE_URL = /^https:\/\/[\w.-]+\/[^\s"'<>]+$/;
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\r\n]+/g, ' ').trim().slice(0, max) : '');
 
 /** Pur : la sortie de `gh run list --json …`. null si ce n'est pas une liste ; une entrée illisible est ignorée. */
@@ -66,12 +71,28 @@ export function parseRuns(out: string): Run[] | null {
     const at = typeof r.createdAt === 'string' ? Date.parse(r.createdAt) : NaN, workflow = text(r.workflowName, 60), url = text(r.url, 300);
     if (typeof r.databaseId !== 'number' || !Number.isFinite(at) || !workflow) continue;
     runs.push({ id: r.databaseId, workflow, branch: text(r.headBranch, 100), event: text(r.event, 40), running: r.status !== 'completed',
-      conclusion: text(r.conclusion, 30), title: text(r.displayTitle, 90), at, url: /^https:\/\/[\w.-]+\/[^\s"'<>]+$/.test(url) ? url : '' });
+      conclusion: text(r.conclusion, 30), title: text(r.displayTitle, 90), at, url: SAFE_URL.test(url) ? url : '' });
   }
   return runs.sort((a, b) => b.at - a.at || b.id - a.id);
 }
 
-const lineOf = (r: Run): RunLine => ({ workflow: r.workflow, branch: r.branch, title: r.title, at: r.at, url: r.url });
+/**
+ * Pur : la sortie de `gh run view <id> --json jobs`. Rend le premier job en échec ; null quand aucun job n'a échoué
+ * (échec au démarrage) ; undefined quand la sortie est illisible — à relire à la passe suivante.
+ */
+export function parseBroken(out: string): Broken | null | undefined {
+  let j: unknown; try { j = JSON.parse(out); } catch { return undefined; }
+  const jobs = j && typeof j === 'object' ? (j as { jobs?: unknown }).jobs : null;
+  if (!Array.isArray(jobs)) return undefined;
+  const bad = jobs.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && FAILED.has(text((x as Record<string, unknown>).conclusion, 30)) && !!text((x as Record<string, unknown>).name, 80));
+  const first = bad[0]; if (!first) return null;
+  const steps = Array.isArray(first.steps) ? first.steps : [];
+  const step = steps.find((x) => !!x && typeof x === 'object' && FAILED.has(text((x as Record<string, unknown>).conclusion, 30))) as Record<string, unknown> | undefined;
+  const url = text(first.url, 300);
+  return { job: text(first.name, 80), step: step ? text(step.name, 80) : '', url: SAFE_URL.test(url) ? url : '', more: bad.length - 1 };
+}
+
+const lineOf = (r: Run): RunLine => ({ id: r.id, workflow: r.workflow, branch: r.branch, title: r.title, at: r.at, url: r.url });
 
 /**
  * Pur : ce qu'un dépôt montre, de ses exécutions de la branche principale (`main`) et des dernières toutes branches
@@ -117,6 +138,8 @@ export class WorkflowsProbe {
   readonly #gh: GhRunner;
   #views = new Map<string, RepoView>();
   #branch = new Map<string, string>();
+  /** Par dépôt, ce qui a cassé dans chaque exécution en échec encore affichée (null : aucun job en échec). */
+  #broken = new Map<string, Map<number, Broken | null>>();
   #at = 0; #running = false;
 
   constructor(repos: string[], gh: GhRunner = ghRunner) { this.repos = repos; this.#gh = gh; }
@@ -151,6 +174,17 @@ export class WorkflowsProbe {
     const list = async (extra: string[]): Promise<Run[] | null> => { const out = await this.#gh(['run', 'list', '--repo', repo, '--limit', '40', '--json', FIELDS, ...extra]); return out === null ? null : parseRuns(out); };
     const main = await list(['--branch', branch]); if (!main) return null;
     const all = await list([]); if (!all) return null;
-    return repoView(repo, branch, main, all, now);
+    const v = repoView(repo, branch, main, all, now);
+    // Ce qui a cassé : une lecture par exécution en échec, gardée tant qu'elle est affichée ; un échec de `gh` se relit à la passe suivante.
+    const had = this.#broken.get(repo), keep = new Map<number, Broken | null>();
+    for (const w of v.main) {
+      if (w.state !== 'failed') continue;
+      let b = had?.get(w.id);
+      if (b === undefined) { const out = await this.#gh(['run', 'view', String(w.id), '--repo', repo, '--json', 'jobs']); b = out === null ? undefined : parseBroken(out); }
+      if (b === undefined) continue;
+      keep.set(w.id, b); if (b) w.broken = b;
+    }
+    this.#broken.set(repo, keep);
+    return v;
   }
 }

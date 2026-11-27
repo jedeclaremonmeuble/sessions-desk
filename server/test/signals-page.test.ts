@@ -59,6 +59,12 @@ describe('ligne de signaux', () => {
     const red = one(null, null, { repos: [repo({ main: [wf({ workflow: 'garde', state: 'failed', url: 'https://github.com/moi/appli/actions/runs/7' }), wf()], running: 2, active: [wf({ branch: 'feat/x' })] })] });
     expect(red).toMatchObject({ big: '✗ garde ⏳2', level: 'waiting', go: { url: 'https://github.com/moi/appli/actions/runs/7' } });   // le clic mène à l'exécution en échec
     expect(one(null, null, { repos: [repo({ main: [wf({ state: 'failed' }), wf({ workflow: 'garde', state: 'failed' })] })] }).big).toBe('✗ 2');
+    // ce qui a cassé : dit au survol, et le clic ouvre le job
+    const why = one(null, null, { repos: [repo({ main: [wf({ state: 'failed', broken: { job: 'windows', step: 'Tests', url: 'https://github.com/moi/appli/actions/runs/1/job/9', more: 2 } }), wf({ workflow: 'garde', state: 'failed', broken: { job: 'gitleaks', step: '', url: '', more: 0 } })] })] });
+    expect(why.tip).toContain('↳ job « windows » › étape « Tests » (+2 autres en échec)');
+    expect(why.tip).toMatch(/↳ job « gitleaks »$/);
+    expect(why.go.url).toBe('https://github.com/moi/appli/actions/runs/1/job/9');
+    expect(one(null, null, { repos: [repo({ main: [wf({ broken: { job: 'x', step: 'y', url: '', more: 0 } })] })] }).tip).not.toContain('↳');   // verte depuis : rien à dire
     expect(one(null, null, { repos: [repo({ main: [] })] })).toMatchObject({ big: '–', level: 'idle' });
   });
 

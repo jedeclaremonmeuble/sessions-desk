@@ -2,7 +2,7 @@
 // qu'un dépôt en montre (repoView), la sonde (une passe à la fois, un dépôt illisible garde son dernier relevé) et la
 // liste des dépôts de la configuration.
 import { describe, expect, test } from 'vitest';
-import { WorkflowsProbe, parseRuns, parseWorkflowRepos, repoView, type GhRunner } from '../src/workflows.ts';
+import { WorkflowsProbe, parseBroken, parseRuns, parseWorkflowRepos, repoView, type GhRunner } from '../src/workflows.ts';
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const MIN = 60000, H = 60 * MIN;
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -25,6 +25,21 @@ describe('sortie de gh run list', () => {
     expect(r.map((x) => [x.workflow, x.running, x.url])).toEqual([['tests', true, ''], ['vieux', false, expect.stringMatching(/^https:\/\/github\.com\//)]]);
     expect(parseRuns('pas du json')).toBeNull();
     expect(parseRuns('{}')).toBeNull();
+  });
+});
+
+describe('sortie de gh run view --json jobs', () => {
+  const job = (o: Record<string, unknown> = {}): Record<string, unknown> => ({ name: 'windows', conclusion: 'success', url: 'https://github.com/moi/appli/actions/runs/1/job/9', steps: [{ name: 'Set up job', conclusion: 'success' }], ...o });
+  test('le premier job en échec, sa première étape en échec, et combien d\'autres jobs ont échoué', () => {
+    const out = JSON.stringify({ jobs: [job(), job({ name: 'linux', conclusion: 'failure', url: 'https://github.com/moi/appli/actions/runs/1/job/10',
+      steps: [{ name: 'Checkout', conclusion: 'success' }, { name: 'Tests', conclusion: 'failure' }, { name: 'Bilan', conclusion: 'failure' }] }), job({ name: 'macos', conclusion: 'timed_out' }), job({ name: 'annulé', conclusion: 'cancelled' })] });
+    expect(parseBroken(out)).toEqual({ job: 'linux', step: 'Tests', url: 'https://github.com/moi/appli/actions/runs/1/job/10', more: 1 });
+  });
+  test('job en échec sans étape en échec, adresse douteuse retirée ; aucun job en échec : null ; illisible : undefined', () => {
+    expect(parseBroken(JSON.stringify({ jobs: [job({ conclusion: 'failure', url: 'javascript:alert(1)', steps: 'x' })] }))).toEqual({ job: 'windows', step: '', url: '', more: 0 });
+    expect(parseBroken(JSON.stringify({ jobs: [job(), null, 7] }))).toBeNull();
+    expect(parseBroken(JSON.stringify({ jobs: [] }))).toBeNull();
+    for (const bad of ['pas du json', '{}', '[]', '{"jobs":"x"}']) expect(parseBroken(bad)).toBeUndefined();
   });
 });
 
@@ -82,6 +97,25 @@ describe('sonde', () => {
     await p.pass(NOW); fail = true; await p.pass(NOW + MIN);
     expect(p.view().repos[0]).toMatchObject({ at: NOW, error: true, main: [{ state: 'ok' }] });
     expect(p.view().repos[1]).toMatchObject({ repo: 'moi/inconnu', at: null, error: true, main: [] });
+  });
+
+  test('exécution en échec sur la branche principale : ses jobs lus une fois, relus si `gh` a échoué, oubliés une fois verte', async () => {
+    const calls: string[][] = []; let main = JSON.stringify([run({ databaseId: 501, conclusion: 'failure' }), run({ databaseId: 502, workflowName: 'garde' })]);
+    let jobs: string | null = null;
+    const p = new WorkflowsProbe(['moi/appli'], async (a) => { calls.push(a); return a[0] === 'repo' ? 'main' : a[1] === 'view' ? jobs : a.includes('--branch') ? main : '[]'; });
+    const views = (): string[][] => calls.filter((c) => c[0] === 'run' && c[1] === 'view');
+    await p.pass(NOW);                                                 // gh n'a pas répondu : rien à dire, à relire
+    expect(views()).toEqual([['run', 'view', '501', '--repo', 'moi/appli', '--json', 'jobs']]);
+    expect(p.view().repos[0]!.main.map((w) => [w.workflow, w.state, w.broken])).toEqual([['garde', 'ok', undefined], ['tests', 'failed', undefined]]);
+    jobs = JSON.stringify({ jobs: [{ name: 'windows', conclusion: 'failure', url: 'https://github.com/moi/appli/actions/runs/501/job/9', steps: [{ name: 'Tests', conclusion: 'failure' }] }] });
+    await p.pass(NOW + MIN); await p.pass(NOW + 2 * MIN);              // lue, puis gardée
+    expect(views()).toHaveLength(2);
+    expect(p.view().repos[0]!.main[1]).toMatchObject({ id: 501, state: 'failed', broken: { job: 'windows', step: 'Tests', more: 0 } });
+    main = JSON.stringify([run({ databaseId: 503 }), run({ databaseId: 501, conclusion: 'failure', createdAt: iso(NOW - 20 * MIN) })]);
+    await p.pass(NOW + 3 * MIN);                                       // verte depuis
+    expect(views()).toHaveLength(2);
+    expect(p.view().repos[0]!.main[0]).toMatchObject({ id: 503, state: 'ok' });
+    expect(p.view().repos[0]!.main[0]!.broken).toBeUndefined();
   });
 
   test('une passe par minute, jamais deux à la fois', async () => {

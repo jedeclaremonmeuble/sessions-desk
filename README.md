@@ -799,7 +799,8 @@ Under the account usage and the machine vitals, one compact line says what is wa
 each: what an automation with `health` watches (🩺 by default, or its icon), the deployment state of the
 `deployments` module (🚀: up to date, commits pending, late), and one cell per repository of the `workflows` module
 (⚙: `✓` when every workflow of the main branch last concluded green, `✗` with the workflow that failed, `⏳` with the
-number of runs in progress on any branch), and one cell per tool of the `connections` module (🔑 by default: `✓`
+number of runs in progress on any branch; for a failed workflow the tooltip names the job and the step that broke, and
+a click opens that job), and one cell per tool of the `connections` module (🔑 by default: `✓`
 signed in, "sign in" in red, "not found" in orange). When an MCP server that a session was connected to no longer is, one
 more cell (🔌 MCP, orange) names it and counts the sessions it dropped from; hovering lists them per server. Green, orange and red mean the same as elsewhere; a reading that got old
 is dimmed. Hovering a cell gives the detail, a click opens it: the pass, the deployments view, the failed run or the
