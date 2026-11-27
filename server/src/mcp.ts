@@ -46,6 +46,8 @@ export interface McpView {
   servers: McpServer[];
   /** Fichiers de configuration lus (affichés à côté du groupe, comme /mcp). */
   files: { user: string | null; project: string | null };
+  /** Serveurs que le poste ne veut pas voir (`ui.mcpHidden`) : absents de `servers`, seulement comptés. */
+  hidden: number;
 }
 
 /** Ce que le transcript a appris jusqu'ici. Clé d'un serveur : son nom tel qu'il entre dans le nom de ses outils. */
@@ -226,9 +228,20 @@ export function mcpGroup(name: string, c: McpConfig): McpGroup {
   return 'other';
 }
 
+/** `ui.mcpHidden` : 50 motifs au plus, de 100 caractères au plus ; tout le reste est ignoré. PURE. */
+export function parseMcpHidden(v: unknown): string[] {
+  return [...new Set(strs(v, 100).map((x) => x.trim()).filter(Boolean))].slice(0, 50);
+}
+/** Le serveur `name` est-il masqué par un des motifs `hide` ? Un motif est le nom affiché, sans égard à la casse ;
+ *  `*` y vaut n'importe quelle suite de caractères (`plugin:demo:*`). PURE. */
+export function mcpIsHidden(name: string, hide: readonly string[]): boolean {
+  const n = name.toLowerCase();
+  return hide.some((p) => new RegExp('^' + p.toLowerCase().split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(n));
+}
+
 /** La liste affichée : tout serveur vu dans le transcript ou déclaré dans la configuration, rangé par groupe puis par
- *  nom. PURE. */
-export function mcpServers(f: McpFold, c: McpConfig): McpServer[] {
+ *  nom. `hide` : motifs des serveurs à ne pas montrer (`ui.mcpHidden`) — ni listés, ni signalés. PURE. */
+export function mcpServers(f: McpFold, c: McpConfig, hide: readonly string[] = []): McpServer[] {
   const keys = new Map<string, string>();                   // clé → nom affiché
   const put = (k: string, n?: string) => { if (!keys.has(k) || n) keys.set(k, n ?? f.names.get(k) ?? displayOf(k)); };
   for (const k of f.tools.keys()) put(k);
@@ -259,6 +272,7 @@ export function mcpServers(f: McpFold, c: McpConfig): McpServer[] {
     // Nommé une fois (en connexion, en échec…), jamais connecté, et ni listé ni déclaré aujourd'hui : un serveur
     // désinstallé depuis. Pas de ligne « non chargé » pour lui.
     if (status === 'absent' && !isDeclared(k)) continue;
+    if (hide.length && mcpIsHidden(name, hide)) continue;
     const alert = status === 'lost' || ((status === 'failed' || status === 'needs-auth') && f.ever.has(k));
     const why: McpWhy | null = status !== 'removed' ? null : f.gone.get(k) ?? 'config';
     out.push({ name, group: mcpGroup(name, c), status, tools, error: fail?.error ?? null, lostAt: status === 'lost' || status === 'removed' ? f.lostAt.get(k) ?? null : null, why, alert });
@@ -267,9 +281,10 @@ export function mcpServers(f: McpFold, c: McpConfig): McpServer[] {
   return out;
 }
 
-/** Noms des serveurs à signaler sur le tableau (`alert`) ; `c` : la configuration du dossier de la session. PURE. */
-export function mcpDown(f: McpFold, c: McpConfig = emptyConfig()): string[] {
-  return mcpServers(f, c).filter((s) => s.alert).map((s) => s.name);
+/** Noms des serveurs à signaler sur le tableau (`alert`) ; `c` : la configuration du dossier de la session ; `hide` :
+ *  les serveurs masqués, jamais signalés. PURE. */
+export function mcpDown(f: McpFold, c: McpConfig = emptyConfig(), hide: readonly string[] = []): string[] {
+  return mcpServers(f, c, hide).filter((s) => s.alert).map((s) => s.name);
 }
 
 const USEFUL = /"(deferred_tools_delta|mcp_instructions_delta|compact_boundary|credential_org)"/;

@@ -1408,7 +1408,8 @@ function mcpDraw(it) {
   box.hidden = it.kind === 'closed' || !servers.length; box.replaceChildren(); if (box.hidden) return;
   const bad = servers.some(mcpBad), sm = el('summary', 'vh' + (bad ? ' bad' : ''), mcpSummary(servers));
   sm.title = T('Serveurs MCP de la session, rangés comme dans /mcp. Claude Code n’écrit leur état qu’au début d’un tour, et seulement quand il change', 'MCP servers of the session, grouped as in /mcp. Claude Code writes their state only at the start of a turn, and only when it changes')
-    + (m.at ? T(' ; dernier changement relevé : ', '; last change seen: ') + new Date(m.at).toLocaleString(LOCALE) : '') + T('. Un serveur tombé ou revenu depuis le dernier tour n’apparaît qu’au tour suivant.', '. A server that dropped or came back since the last turn shows only at the next turn.');
+    + (m.at ? T(' ; dernier changement relevé : ', '; last change seen: ') + new Date(m.at).toLocaleString(LOCALE) : '') + T('. Un serveur tombé ou revenu depuis le dernier tour n’apparaît qu’au tour suivant.', '. A server that dropped or came back since the last turn shows only at the next turn.')
+    + (m.hidden ? T(' ' + m.hidden + (m.hidden > 1 ? ' serveurs masqués' : ' serveur masqué') + ' par le réglage ui.mcpHidden.', ' ' + m.hidden + (m.hidden > 1 ? ' servers hidden' : ' server hidden') + ' by the ui.mcpHidden setting.') : '');
   box.open = localStorage.getItem('cc.mcp') === '1';
   box.ontoggle = () => localStorage.setItem('cc.mcp', box.open ? '1' : '0');
   box.append(sm);

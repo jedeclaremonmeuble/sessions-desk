@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
+import { mcpIsHidden, parseMcpHidden } from '../src/mcp.ts';
 import { applyMcpLine, cleanError, emptyConfig, mcpConfig, McpConfigReader, projectRoot, mcpDown, mcpKey, McpScan, mcpServers, newFold, type McpFold } from '../src/mcp.ts';
 import { ClaudeJson, trustKey } from '../src/trust.ts';
 import { PAGE_DIR } from './helpers.ts';
@@ -211,6 +212,32 @@ describe('repli du transcript', () => {
     expect(mcpServers(f, emptyConfig()).map((s) => [s.name, s.group])).toEqual([
       [M365, 'claudeai'], ['plugin:datadog:mcp', 'plugin'], ['claude-in-chrome', 'builtin'],
     ]);
+  });
+});
+
+describe('serveurs masqués (ui.mcpHidden)', () => {
+  test('motif = nom affiché, sans égard à la casse ; * vaut n\'importe quelle suite', () => {
+    expect(mcpIsHidden('plugin:demo:notes', ['plugin:demo:*'])).toBe(true);
+    expect(mcpIsHidden('plugin:autre:notes', ['plugin:demo:*'])).toBe(false);
+    expect(mcpIsHidden('claude.ai Agenda', ['CLAUDE.AI agenda'])).toBe(true);
+    expect(mcpIsHidden('claudeXai Agenda', ['claude.ai Agenda'])).toBe(false);       // le point n'est pas un joker
+    expect(mcpIsHidden('claude.ai Agenda partagé', ['claude.ai Agenda'])).toBe(false); // nom entier
+    expect(mcpIsHidden('a(b)[c]', ['a(b)[c]'])).toBe(true);
+    expect(mcpIsHidden('crm-demo', [])).toBe(false);
+  });
+  test('réglage : chaînes non vides de 100 caractères au plus, 50 au plus, sans doublon', () => {
+    expect(parseMcpHidden([' plugin:demo:* ', '', 3, null, 'plugin:demo:*', 'x'.repeat(101), 'crm-demo'])).toEqual(['plugin:demo:*', 'crm-demo']);
+    expect(parseMcpHidden('plugin:demo:*')).toEqual([]);
+    expect(parseMcpHidden(Array.from({ length: 60 }, (_, i) => 's' + i))).toHaveLength(50);
+  });
+  test('un serveur masqué n\'est ni listé ni signalé, même tombé en cours de session', () => {
+    const f = fold(delta({ addedNames: [...tools(M365, 'a'), ...tools('plugin:demo:notes', 'a'), ...tools('crm-demo', 'a')], needsAuthMcpServers: ['plugin:demo:agenda'] }),
+      delta({ removedNames: [...tools(M365, 'a'), ...tools('plugin:demo:notes', 'a')], needsAuthMcpServers: ['plugin:demo:agenda'] }));
+    expect(mcpServers(f, emptyConfig()).map((s) => s.name).sort()).toEqual([M365, 'crm-demo', 'plugin:demo:agenda', 'plugin:demo:notes']);
+    expect(mcpDown(f).sort()).toEqual([M365, 'plugin:demo:notes']);
+    const hide = ['plugin:demo:*'];
+    expect(mcpServers(f, emptyConfig(), hide).map((s) => s.name).sort()).toEqual([M365, 'crm-demo']);
+    expect(mcpDown(f, emptyConfig(), hide)).toEqual([M365]);
   });
 });
 

@@ -144,7 +144,8 @@
     "context": {
       "warn": 150000,
       "alert": 300000
-    }
+    },
+    "mcpHidden": []
   },
   "claudeArgs": "",
   "peers": [],
