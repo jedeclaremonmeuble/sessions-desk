@@ -4,7 +4,7 @@
 // du lanceur et Teams, état des PR restent au serveur principal.
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
-import { refreshPrs, startGitRefresh } from './gitpr.ts';
+import { gitRefreshDue, refreshPrs, startGitRefresh } from './gitpr.ts';
 import type { Automations } from './automations.ts';
 import type { Deployments } from './deployments.ts';
 import type { Launcher } from './launcher.ts';
@@ -31,6 +31,7 @@ export class Watch {
   #prAsked = 0;
   #prRunning = false;
   #gitAsked = 0;
+  readonly #born = nowMs();
   #teamsAlerted = new Set<string>();
   /** Module « events » : commandes du poste lancées à chaque notification (posé par le serveur HTTP ; null : rien). */
   events: EventCommands | null = null;
@@ -119,9 +120,9 @@ export class Watch {
     this.#prAsked = nowMs(); this.#prRunning = true;
     refreshPrs(this.d, urls).catch(() => undefined).finally(() => { this.#prRunning = false; });
   }
-  /** Update-GitState : toutes les 3 min. */
+  /** Update-GitState : toutes les 3 min ; la première lecture d'un serveur qui a repris l'état du précédent attend 30 s (gitRefreshDue). */
   #updateGitState(sessions: Session[]): void {
-    if (nowMs() - this.#gitAsked < 3 * 60000) return;
+    if (!gitRefreshDue(nowMs(), this.#gitAsked, this.#born, Object.keys(this.d.gitState).length > 0)) return;
     this.#gitAsked = nowMs();
     startGitRefresh(this.d, sessions.map((s) => s.gitDir)).catch(() => undefined);
   }
