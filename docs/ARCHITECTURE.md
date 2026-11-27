@@ -136,7 +136,8 @@ is given — they then post `/api/reopen` (the page's button), wait until the se
    lose URL credentials and query strings. The detail gets the grouped list through `/api/indicators` (`mcp`), only
    for a session the watch loop already folded (an open one): the route never reads a transcript for it. It offers
    `/mcp reconnect all` for a lost or failed server, and tells to run `/mcp` in the session for one needing sign-in
-   (a reconnect does not sign in). Claude Code writes these lines only at the start of a turn, and only when they
+   (a reconnect does not sign in). Servers matching `ui.mcpHidden` (displayed name, case-insensitive, `*` wildcard)
+   are dropped from both the list and `mcpDown`; the view only counts them (`hidden`). Claude Code writes these lines only at the start of a turn, and only when they
    change: the state is the one of the last turn start where it changed.
 10. **Why this status?** (`explain.ts`, `/api/explain?pid=`) — not in the state: asked by the page for the open
    session whose "Why this status?" block is unfolded (at most every 3 s while it stays open). `explainStatus` (pure) arranges

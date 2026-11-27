@@ -57,6 +57,10 @@
 //   [{ "label": "Reconnecter", "command": "/mcp reconnect all", "confirm": "" }], 8 au plus. Absente : deux
 //   raccourcis par défaut (reconnecter les serveurs MCP, compacter). Liste vide : aucun bouton.
 //
+// - ui.mcpHidden : serveurs MCP à ne pas montrer dans le détail d'une session ni signaler quand ils tombent —
+//   ["plugin:demo:*", "claude.ai Agenda"] : le nom tel que la page l'affiche, sans égard à la casse, `*` pour
+//   n'importe quelle suite de caractères ; 50 au plus. Absente ou vide : tous sont montrés. Ne change rien à Claude Code.
+//
 // - claudeArgs : options passées à `claude` quand la page ouvre, rouvre ou relance une session. Aucune par défaut ;
 //   l'option --claude-args de la ligne de commande passe avant.
 //
@@ -103,6 +107,7 @@
 import { readFileSync } from 'node:fs';
 import { parsePeers } from './peers.ts';
 import { isAbsolute, join } from 'node:path';
+import { parseMcpHidden } from './mcp.ts';
 import { parseShortcuts, parseStarters, type Shortcut, type Starter } from './commands.ts';
 import { describe, validate } from './schema.ts';
 import { parseAutoLaunch, type AutoLaunch } from './auto-launch.ts';
@@ -133,7 +138,9 @@ export interface UiConfig { pathPrefix: string; prUrl: string; ticketUrl: string
   /** Seuils du contexte d'une session, en tokens (handoff.ts) : orange, puis rouge + passation proposée. */
   context: ContextLevels;
   /** Boutons qui envoient une commande « / » toute faite. null : ceux par défaut (commands.ts) ; [] : aucun. */
-  shortcuts: Shortcut[] | null }
+  shortcuts: Shortcut[] | null;
+  /** Motifs des serveurs MCP à ne pas montrer ni signaler (mcp.ts). */
+  mcpHidden: string[] }
 /** Seuils du quota hebdomadaire (en %) : `warn` = orange, `alert` = rouge + alerte du lanceur. */
 export interface QuotaLevels { warn: number; alert: number }
 export const DEFAULT_QUOTA: QuotaLevels = Object.freeze({ warn: 75, alert: 90 });
@@ -152,7 +159,7 @@ export const DEFAULT_MODELS: readonly ModelCost[] = Object.freeze([
   { match: 'fable', label: 'Fable', cost: 2, note: '8 $ / 40 $', offer: true },
   { match: 'mythos', label: 'Mythos', cost: 2, note: '8 $ / 40 $', offer: false },
 ]);
-export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', ticketUrl: '', ticketLabel: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null };
+export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', ticketUrl: '', ticketLabel: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null, mcpHidden: [] };
 /** Ordre « Lancer maintenant » d'un automate : `python <cli> <args…>`. `confirm` non vide ⇒ la page demande avant. */
 export interface AutomationOrder { id: string; label: string; args: string[]; confirm: string }
 /** Ce qu'un automate dit de ce qu'il surveille : `field` = clé de la ligne d'historique, les listes = ses valeurs. */
@@ -277,7 +284,7 @@ export function parseUi(raw: unknown, env: PathEnv): UiConfig {
   const label = typeof u.ticketLabel === 'string' ? u.ticketLabel.trim().slice(0, 30) : '';
   // language : langue de la page sur ce poste ('en' ou 'fr') ; vide = celle du navigateur. Un choix fait dans la page l'emporte.
   const language = u.language === 'en' || u.language === 'fr' ? u.language : '';
-  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), ticketUrl: httpUrl(u.ticketUrl), ticketLabel: label, language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts) };
+  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), ticketUrl: httpUrl(u.ticketUrl), ticketLabel: label, language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts), mcpHidden: parseMcpHidden(u.mcpHidden) };
 }
 
 /** `ui.models` : 30 entrées au plus ; une entrée sans `match` ou sans coût positif est ignorée. Liste absente,

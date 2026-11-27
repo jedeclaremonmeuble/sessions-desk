@@ -884,6 +884,16 @@
           },
           "description": "Buttons that send a ready-made \"/\" command; [] = none.",
           "maxItems": 8
+        },
+        "mcpHidden": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": "MCP servers not to show nor flag: displayed name, case-insensitive, * = any run of characters.",
+          "maxItems": 50
         }
       }
     },

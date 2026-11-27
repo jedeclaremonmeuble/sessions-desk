@@ -676,7 +676,8 @@ export class Dashboard {
     if (!p) return null;
     // Le dossier que la boucle a donné (celui de la session vivante) : la même configuration que la pastille du tableau.
     const c = this.#mcpConfig.read(p.cwd ?? this.metaCache.get(id)?.cwd ?? null);
-    return { at: p.fold.at, servers: mcpServers(p.fold, c), files: c.files };
+    const all = mcpServers(p.fold, c), servers = mcpServers(p.fold, c, this.cfg.ui.mcpHidden);
+    return { at: p.fold.at, servers, files: c.files, hidden: all.length - servers.length };
   }
 
   // ───── Get-OpenSessions ─────
@@ -708,7 +709,7 @@ export class Dashboard {
       const sug = headless ? null : await this.cachedSuggestion(s, status ?? '', now, budget);
       const gd = Dashboard.gitDir(m, s, m.prUrl ? this.prWorktree?.(m.prUrl) ?? null : null);
       const mcwd = psString(s.cwd) || null;
-      const down = m.path && !headless ? mcpDown(this.mcpScan.fold(m.path, m.len, mcwd), this.#mcpConfig.read(mcwd)) : [];
+      const down = m.path && !headless ? mcpDown(this.mcpScan.fold(m.path, m.len, mcwd), this.#mcpConfig.read(mcwd), this.cfg.ui.mcpHidden) : [];
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
         wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
