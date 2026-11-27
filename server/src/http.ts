@@ -345,6 +345,7 @@ export class Server {
   }
   close(): void {
     this.#stopping = true; this.#wake?.();
+    this.d.saveMetaNow();   // le serveur suivant ne relira que les transcripts qui auront changé (meta-store.ts)
     for (const s of this.#servers) { try { s.close(); } catch { /* idem */ } }
     try { rmSync(join(this.cfg.temp, `sessions-dashboard-${this.cfg.port}.pid`), { force: true }); } catch { /* idem */ }
   }
@@ -818,7 +819,7 @@ export class Server {
           }
         } catch (e) { this.logError(`état : ${(e as Error).message}`); }
       }
-      if (this.#dirty || now - lastClosed >= 15000) { lastClosed = now; setPhase('fermées'); lw.step('fermées'); try { this.#closed = Buffer.from(JSON.stringify(await this.d.closed())); } catch { /* idem */ } }
+      if (this.#dirty || now - lastClosed >= 15000) { lastClosed = now; setPhase('fermées'); lw.step('fermées'); try { this.#closed = Buffer.from(JSON.stringify(await this.d.closed())); } catch { /* idem */ } void this.d.saveMeta(now); }
       this.#dirty = false;
       this.beat(); setPhase('attente'); lw.step('attente');
       const item = this.#queue.shift() ?? await new Promise<Queued | undefined>((ok) => {

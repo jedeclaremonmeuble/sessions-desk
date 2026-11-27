@@ -3,7 +3,7 @@
 // Get-RebootInfo, Write-StatusChanges, Get-State, Get-Closed, Get-NewFolders, favoris, masquées, « vu »).
 // Chaque fonction garde le nom de son original en commentaire ; les règles invisibles (ordre, troncatures,
 // caches) sont couvertes par les tests de parité (test/parity/).
-import { readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +29,8 @@ import {
   own,
 } from './util.ts';
 import { cleanLink, cleanWt, inheritJson, parseInherit, type Inherited } from './pr-inherit.ts';
+import { metaStamp, packMeta, parseMeta } from './meta-store.ts';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 
 /** Titre d'une session après une ligne ai-title / custom-title du transcript. Le titre posé à la main (`custom`,
  *  le dernier lu) l'emporte toujours sur le titre généré, quel que soit l'ordre des lignes. Pure. */
@@ -243,6 +245,8 @@ export class Dashboard {
   /** Fins de tour du hook « Stop » (sessionId → ms) — Front.Stops. */
   readonly stops = new Map<string, number>();
   readonly metaCache = new Map<string, Meta>();
+  /** Le cache gardé sur disque entre deux démarrages (meta-store.ts) : ce qui a changé depuis la dernière écriture. */
+  #metaGen = 0; #metaSaved = 0; #metaSavedAt = 0; #metaSaving = false;
   /** Worktree connu du poste (worktrees.ts) : son chemin, ou null. Posé par le serveur HTTP ; un dossier ainsi
    *  reconnu peut recevoir une nouvelle session sans être dans la liste des dossiers proposés. */
   knownWorktree: ((path: string) => string | null) | null = null;
@@ -445,7 +449,7 @@ export class Dashboard {
     const read = readTailSoft(c.path, 512 * 1024);
     if (!read) return c;
     // Taille AU MOMENT de la lecture : une réponse arrivée en retard n'est pas prise pour l'état d'aujourd'hui.
-    c.len = read.size >= 0 ? read.size : size;
+    c.len = read.size >= 0 ? read.size : size; this.#metaGen++;
     const replyLines: string[] = []; let usageLine: string | null = null; const wtLines: string[] = [];
     const tail = read.lines;
     try { c.quiet = lastNewsAt(tail); } catch { c.quiet = null; }
@@ -584,7 +588,30 @@ export class Dashboard {
   reloadPrInherit(force = false): void {
     if (!this.#changed(this.prInheritFile, force)) return;
     this.prInherit = parseInherit(readJson(this.prInheritFile), nowMs());
+    // Ce que le serveur précédent savait des conversations : `meta` ne relit que les transcripts qui ont changé depuis.
+    let kept: string | null = null; try { kept = readFileSync(this.metaFile, 'utf8'); } catch { /* premier démarrage */ }
+    for (const [id, m] of parseMeta(kept, metaStamp())) this.metaCache.set(id, m);
     for (const [id, l] of this.prInherit) this.#applyInherit(id, l);
+  }
+  get metaFile(): string { return this.sf(`sessions-dashboard-meta-cache${this.cfg.suffix}.json`); }
+  /** Écrit le cache des sessions s'il a changé, toutes les `everyMs` au plus ; écriture asynchrone, jamais deux à la
+   *  fois. Appelée par la boucle d'état après la liste des fermées. */
+  async saveMeta(now: number, everyMs = 5 * 60_000): Promise<void> {
+    if (this.#metaSaving || this.#metaGen === this.#metaSaved || now - this.#metaSavedAt < everyMs) return;
+    this.#metaSaving = true; this.#metaSavedAt = now;
+    const gen = this.#metaGen;
+    try {
+      const tmp = this.metaFile + '.tmp';
+      await mkdir(this.stateDir, { recursive: true });
+      await writeFile(tmp, packMeta(this.metaCache, metaStamp()), 'utf8');
+      await rename(tmp, this.metaFile);
+      this.#metaSaved = gen;
+    } catch { /* disque plein ou dossier absent : nouvel essai à l'échéance suivante */ } finally { this.#metaSaving = false; }
+  }
+  /** À l'arrêt du serveur : la dernière version du cache, en une écriture synchrone. */
+  saveMetaNow(): void {
+    if (this.#metaGen === this.#metaSaved) return;
+    try { mkdirSync(this.stateDir, { recursive: true }); setContentAtomic(this.metaFile, packMeta(this.metaCache, metaStamp())); this.#metaSaved = this.#metaGen; } catch { /* idem */ }
   }
   #applyInherit(id: string, l: Omit<Inherited, 'at'>): void {
     const c = this.metaCache.get(id); if (!c) return;
