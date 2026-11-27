@@ -29,8 +29,10 @@ describe('serveur : provenance d’une ligne « user »', () => {
     const q = (a: Record<string, unknown>, o: Record<string, unknown> = {}): Item[] => line({ type: 'attachment', timestamp: 'ligne', attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'human' }, timestamp: 'envoi', ...a }, ...o });
     expect(q({ prompt: 'Texte collé (7 lignes) : "C:\\tmp\\texte-colle.txt"' })).toEqual([{ at: 'envoi', r: 'user', t: 'Texte collé (7 lignes) : "C:\\tmp\\texte-colle.txt"' }]);
     expect(q({ prompt: [{ type: 'text', text: '[Image #1] regarde' }, { type: 'image', source: { type: 'base64', data: 'AAAA' } }] })).toEqual([{ at: 'envoi', r: 'user', t: '[Image #1] regarde' }, { at: 'envoi', r: 'user', t: '[image jointe]' }]);
-    // ce que la personne n'a pas écrit : fin de tâche de fond, message d'une autre session, sous-agent, autre pièce
-    expect(q({ prompt: NOTIF, commandMode: 'task-notification', origin: { kind: 'task-notification' } })).toEqual([]);
+    // fin d'une tâche de fond prise en cours de tour : marquée comme telle, comme sa ligne « user »
+    expect(q({ prompt: NOTIF, commandMode: 'task-notification', origin: { kind: 'task-notification' } })).toEqual([{ at: 'envoi', r: 'user', t: NOTIF, o: 'task' }]);
+    expect(q({ prompt: NOTIF, origin: { kind: 'task-notification' } }, { isSidechain: true })).toEqual([]);
+    // ce qui ne se montre pas : message d'une autre session, sous-agent, texte vide, autre pièce
     expect(q({ prompt: '<cross-session-message>…', origin: { kind: 'peer' }, isMeta: true })).toEqual([]);
     expect(q({ prompt: 'bonjour' }, { isSidechain: true })).toEqual([]);
     expect(q({ prompt: '   ' })).toEqual([]);

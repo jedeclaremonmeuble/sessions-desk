@@ -175,9 +175,11 @@ export function feedLine(acc: Acc, line: string): void {
   const needHead = acc.cwd === null || acc.entrypoint === null;
   // Un message tapé (pas un résultat d'outil, qui est aussi « user ») : le 1er pour le sujet, les suivants comptés.
   const isUser = line.includes('"type":"user"') && !line.includes('"tool_result"') && (!acc.firstUser || acc.users < 99);
+  // Message pris en cours de tour : une pièce « queued_command », pas une ligne « user ». Jamais le 1er, seulement compté.
+  const isTaken = acc.firstUser && acc.users < 99 && line.includes('"type":"queued_command"');
   const isTool = line.includes('"type":"tool_use"');
   const isTitle = line.startsWith('{"type":"ai-title"') || line.startsWith('{"type":"custom-title"');
-  if (!needHead && !isUser && !isTool && !isTitle && (acc.branch !== null || !line.includes('"gitBranch"'))) return;
+  if (!needHead && !isUser && !isTaken && !isTool && !isTitle && (acc.branch !== null || !line.includes('"gitBranch"'))) return;
   let j: any; try { j = JSON.parse(line); } catch { return; }
   // Le titre posé à la main (custom-title) prime sur le titre généré, réécrit pourtant après lui dans le transcript.
   if (isTitle) {
@@ -187,6 +189,7 @@ export function feedLine(acc: Acc, line: string): void {
     return;
   }
   if (isUser && acc.firstUser && j.type === 'user' && !j.isMeta && !j.isSidechain) { acc.users++; return; }
+  if (isTaken && j.type === 'attachment' && !j.isSidechain && j.attachment?.type === 'queued_command' && !j.attachment.isMeta && j.attachment.origin?.kind === 'human') acc.users++;
   if (acc.cwd === null && typeof j.cwd === 'string' && j.cwd) acc.cwd = j.cwd;
   if (acc.entrypoint === null && typeof j.entrypoint === 'string' && j.entrypoint) acc.entrypoint = j.entrypoint;
   if (acc.branch === null && typeof j.gitBranch === 'string' && j.gitBranch && j.gitBranch !== 'HEAD') acc.branch = j.gitBranch;
