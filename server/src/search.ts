@@ -3,6 +3,7 @@
 // <id>.norm en minuscules sans accents, manifest.json). C'est le serveur principal qui le tient : l'indexeur ne
 // tourne qu'en rôle « primary ».
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Dashboard } from './state.ts';
 import { setPhase } from './stall.ts';
@@ -77,8 +78,23 @@ export class Search {
     hits.sort((a, b) => b.at - a.at);
     return hits;
   }
-  /** Warm : tout l'index en mémoire au démarrage, sinon la première recherche prend ~20 s. */
-  warm(): void { setTimeout(() => { setPhase('recherche'); try { this.searchDir(['\u0001']); } catch { /* idem */ } }, 0); }
+  /** Warm : tout l'index en mémoire au démarrage, sinon la première recherche prend ~20 s.
+   *  Lectures ASYNCHRONES, un fichier à la fois : des milliers de fichiers lus d'une traite en synchrone figeaient le
+   *  serveur dès son démarrage — 25 à 150 s sur un disque chargé, assez pour que le chien de garde le croie muet,
+   *  l'arrête et le relance, en boucle. Une recherche qui arrive avant la fin lit elle-même ce qui manque (searchDir).
+   *  Rend le nombre de fichiers lus ; ne rejette jamais. */
+  async warm(): Promise<number> {
+    let n = 0;
+    let names: string[]; try { names = await readdir(this.dir); } catch { return n; }
+    for (const name of names) {
+      if (!name.toLowerCase().endsWith('.norm')) continue;
+      const full = join(this.dir, name);
+      if (this.#cache.has(full)) continue;
+      // La taille est celle des octets lus : si le fichier grossit ensuite, searchDir le voit et le relit.
+      try { const b = await readFile(full); this.#cache.set(full, { len: b.length, text: stripBom(b.toString('utf8')) }); n++; } catch { /* disparu */ }
+    }
+    return n;
+  }
 
   /** Find-InConversations */
   find(query: string): Record<string, unknown> {
