@@ -1,5 +1,5 @@
 // Préchauffage de l'index de recherche (Search.warm) : il met l'index en mémoire sans figer la boucle d'événements.
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -25,22 +25,50 @@ describe('préchauffage de l\'index de recherche', () => {
     await s.warm();
     // Même taille, autre contenu : seul un fichier relu ferait trouver « bonsoir ».
     put('a.norm', 'bonsoir\r\n');
-    expect(s.searchDir(['bonjour']).map((h) => h.id)).toEqual(['a']);
-    expect(s.searchDir(['bonsoir'])).toEqual([]);
+    expect((await s.searchDir(['bonjour'])).map((h) => h.id)).toEqual(['a']);
+    expect(await s.searchDir(['bonsoir'])).toEqual([]);
   });
 
-  it('un fichier qui a grossi depuis est relu par la recherche', async () => {
-    put('a.norm', 'bonjour\r\n');
+  it('un fichier que le manifeste dit indexé plus loin est relu par la recherche', async () => {
+    put('a.norm', 'bonjour\r\n'); put('manifest.json', JSON.stringify({ 'p/a.jsonl': { id: 'a', offset: 10 } }));
     const s = search();
     await s.warm();
     put('a.norm', 'bonjour\r\nbonsoir\r\n');
-    expect(s.searchDir(['bonsoir']).map((h) => h.id)).toEqual(['a']);
+    // manifeste inchangé : la mémoire fait foi, aucun fichier n'est revu
+    expect(await s.searchDir(['bonsoir'])).toEqual([]);
+    put('manifest.json', JSON.stringify({ 'p/a.jsonl': { id: 'a', offset: 20 } }));
+    utimesSync(join(dir, 'manifest.json'), new Date(), new Date(Date.now() + 5000));
+    expect((await s.searchDir(['bonsoir'])).map((h) => h.id)).toEqual(['a']);
+  });
+
+  it('un fichier arrivé depuis est lu, un fichier disparu est oublié', async () => {
+    put('a.norm', 'bonjour\r\n');
+    const s = search();
+    await s.warm();
+    put('b.norm', 'bonjour\r\n'); rmSync(join(dir, 'a.norm'));
+    expect((await s.searchDir(['bonjour'])).map((h) => h.id)).toEqual(['b']);
+  });
+
+  it('deux recherches en même temps partagent la même passe de lecture', async () => {
+    put('a.norm', 'bonjour\r\n');
+    const s = search();
+    const one = s.sync(), two = s.sync();
+    expect(two).toBe(one);
+    expect(await one).toEqual(['a.norm']);
+  });
+
+  it('find : passages et compte, sans relire le transcript d\'une session déjà connue', async () => {
+    put('a.norm', 'bonjour le monde\r\nau revoir\r\n'); put('a.txt', 'T1\tuser\tBonjour le monde\r\nT2\tassistant\tAu revoir\r\n');
+    put('manifest.json', JSON.stringify({ 'p/a.jsonl': { id: 'a', offset: 10 } }));
+    const d = { sf: () => dir, metaCache: new Map([['a', { len: 10, title: 'Titre', cwd: 'dossier' }]]), meta: () => { throw new Error('transcript relu'); }, sessionTags: () => null };
+    const r = await new Search(d as unknown as Dashboard).find('Bonjour');
+    expect(r).toMatchObject({ indexed: 1, total: 1, sessions: 1, hits: [{ sessionId: 'a', title: 'Titre', cwd: 'dossier', count: 1, last: 'T1', snippets: [{ at: 'T1', role: 'user', text: 'Bonjour le monde' }] }] });
   });
 
   it('un fichier déjà en mémoire n\'est pas relu', async () => {
     put('a.norm', 'bonjour\r\n'); put('b.norm', 'bonsoir\r\n');
     const s = search();
-    s.searchDir(['bonjour']);
+    await s.searchDir(['bonjour']);
     expect(await s.warm()).toBe(0);
   });
 
@@ -48,7 +76,7 @@ describe('préchauffage de l\'index de recherche', () => {
     put('a.norm', '﻿bonjour\r\n');
     const s = search();
     await s.warm();
-    expect(s.searchDir(['bonjour'])[0]!.norm.charCodeAt(0)).toBe('b'.charCodeAt(0));
+    expect((await s.searchDir(['bonjour']))[0]!.norm.charCodeAt(0)).toBe('b'.charCodeAt(0));
   });
 
   it('rend la main entre deux fichiers', async () => {
@@ -108,5 +136,17 @@ describe('indexation des transcripts', () => {
     appendFileSync(file, said('troisième message'), 'utf8');
     await run();
     expect(lines()).toEqual(['gardé', 'T\tuser\ttroisième message']);
+  });
+  it('ce que l\'indexeur vient d\'écrire se trouve à la recherche suivante, dans le même serveur', async () => {
+    const projects = join(dir, 'projects'), index = join(dir, 'index'), file = join(projects, 'p', 'abc.jsonl');
+    mkdirSync(join(projects, 'p'), { recursive: true });
+    const said = (t: string): string => JSON.stringify({ type: 'user', timestamp: 'T', message: { content: t } }) + '\n';
+    writeFileSync(file, said('premier message'), 'utf8');
+    const s = new Search({ sf: () => index, projectsDir: projects } as unknown as Dashboard);
+    await s.index();
+    expect((await s.searchDir(['premier'])).map((h) => h.id)).toEqual(['abc']);
+    appendFileSync(file, said('deuxième message'), 'utf8');
+    await s.index();
+    expect((await s.searchDir(['deuxieme'])).map((h) => h.id)).toEqual(['abc']);
   });
 });
