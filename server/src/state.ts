@@ -26,6 +26,7 @@ import { LaunchWatch, type Observed } from './launch-watch.ts';
 import {
   addContent, fileStamp, GUID, ieq, imatch, isDir, isFile, leaf, mtimeMs, netTrim, nowMs, parent, psString, readJson, readTail,
   readTailSoft, setContent, setContentAtomic, splitPathParent, transcriptCreatedAt,
+  own,
 } from './util.ts';
 import { cleanLink, cleanWt, inheritJson, parseInherit, type Inherited } from './pr-inherit.ts';
 
@@ -452,7 +453,7 @@ export class Dashboard {
     for (const l of tail) {
       if (l.startsWith('{"parentUuid"') && l.includes('"type":"assistant"') && !l.includes('"isSidechain":true')) {
         if (l.includes('"usage"')) usageLine = l;
-        const mm = l.match(MODEL_RX); if (mm) c.model = mm[1]!;
+        const mm = l.match(MODEL_RX); if (mm && mm[1] !== c.model) c.model = own(mm[1]!);
         if (l.includes('worktrees') || l.includes('"type":"tool_use"')) wtLines.push(l);
         if (!c.recette && l.includes('"type":"tool_use"') && RECETTE_RX.test(l)) c.recette = true;
         if (l.includes('"type":"text"')) replyLines.push(l);
@@ -469,7 +470,7 @@ export class Dashboard {
           const slug = leaf(parent(c.path));
           let cand = m[1]!.replace(/\\\\/g, '\\');
           while (cand && !ieq(cand.replace(/[^A-Za-z0-9]/g, '-'), slug)) cand = splitPathParent(cand);
-          if (cand) c.cwd = cand;
+          if (cand) c.cwd = own(cand);
         }
       }
     }
@@ -494,7 +495,7 @@ export class Dashboard {
         const texts = Array.isArray(content) ? content.filter((b) => b && typeof b === 'object' && ieq(psString((b as { type?: unknown }).type), 'text')) : [];
         const last = texts.length ? (texts[texts.length - 1] as { text?: unknown }).text : null;
         const t = netTrim(psString(last));
-        if (t) { c.reply = t.length > 900 ? '… ' + t.slice(t.length - 900) : t; break; }
+        if (t) { c.reply = t.length > 900 ? own('… ' + t.slice(t.length - 900)) : t; break; }
       } catch { /* ligne cassée */ }
     }
     return c;
