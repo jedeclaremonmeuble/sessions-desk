@@ -25,6 +25,17 @@ describe('serveur : provenance d’une ligne « user »', () => {
     expect(line({ type: 'user', origin: { kind: 'task-notification', producer: 'session-task' }, promptSource: 'system', message: { content: NOTIF } })).toEqual([{ at: '', r: 'user', t: NOTIF, o: 'task' }]);
     expect(line({ type: 'user', promptSource: 'sdk', message: { content: [{ type: 'text', text: 'Session automatique' }] } })).toEqual([{ at: '', r: 'user', t: 'Session automatique', o: 'sdk' }]);
   });
+  test('message en file pris en cours de tour : une pièce « queued_command », montrée comme un message de la personne', () => {
+    const q = (a: Record<string, unknown>, o: Record<string, unknown> = {}): Item[] => line({ type: 'attachment', timestamp: 'ligne', attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'human' }, timestamp: 'envoi', ...a }, ...o });
+    expect(q({ prompt: 'Texte collé (7 lignes) : "C:\\tmp\\texte-colle.txt"' })).toEqual([{ at: 'envoi', r: 'user', t: 'Texte collé (7 lignes) : "C:\\tmp\\texte-colle.txt"' }]);
+    expect(q({ prompt: [{ type: 'text', text: '[Image #1] regarde' }, { type: 'image', source: { type: 'base64', data: 'AAAA' } }] })).toEqual([{ at: 'envoi', r: 'user', t: '[Image #1] regarde' }, { at: 'envoi', r: 'user', t: '[image jointe]' }]);
+    // ce que la personne n'a pas écrit : fin de tâche de fond, message d'une autre session, sous-agent, autre pièce
+    expect(q({ prompt: NOTIF, commandMode: 'task-notification', origin: { kind: 'task-notification' } })).toEqual([]);
+    expect(q({ prompt: '<cross-session-message>…', origin: { kind: 'peer' }, isMeta: true })).toEqual([]);
+    expect(q({ prompt: 'bonjour' }, { isSidechain: true })).toEqual([]);
+    expect(q({ prompt: '   ' })).toEqual([]);
+    expect(line({ type: 'attachment', attachment: { type: 'hook_success', stdout: '{}' } })).toEqual([]);
+  });
   test('jamais sur un résultat d’outil ni sur une réponse', () => {
     expect(line({ type: 'user', promptSource: 'sdk', message: { content: [{ type: 'tool_result', content: 'ok' }] } })).toEqual([{ at: '', r: 'result', t: 'ok' }]);
     expect(line({ type: 'assistant', promptSource: 'sdk', message: { content: [{ type: 'text', text: 'fait' }] } })).toEqual([{ at: '', r: 'assistant', t: 'fait' }]);
