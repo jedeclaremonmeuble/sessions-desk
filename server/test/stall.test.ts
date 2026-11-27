@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, expect, test } from 'vitest';
-import { opTarget, setPhase, startStallWatch, startupLine, stallVerdict, tracked } from '../src/stall.ts';
+import { opTarget, setPhase, startStallWatch, startupLine, stallVerdict, tracked, type Phase } from '../src/stall.ts';
 import { sleep } from './parity/harness.ts';
 
 const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -18,6 +18,30 @@ const read = (f: string): string => { try { return readFileSync(f, 'utf8'); } ca
 const busy = (ms: number): void => { const end = Date.now() + ms; while (Date.now() < end) { /* calcul */ } };
 const asleep = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const until = async (f: () => boolean, ms = 3000): Promise<void> => { for (let i = 0; i < ms / 50 && !f(); i++) await sleep(50); };
+// Ces essais tournent aussi sur un poste chargé (runner partagé avec des sessions au travail), où le fil principal se
+// fige PARFOIS TOUT SEUL une seconde : une lecture du journal qui traîne, un process qui n'a pas la main. Vu en
+// intégration continue : un tel gel a précédé le gel voulu, qui s'y est ajouté — un seul gel de 2,6 s, noté sous la
+// phase d'AVANT. Un gel voulu se provoque donc par `freezeIn`, qui attend que le guetteur ne voie plus de gel, fige,
+// puis ne garde que le passage du journal où CE gel est seul et porte SA phase ; sinon il recommence.
+/** Les lignes du guetteur (« boucle … »), sans celles du fil principal (« appel lent »). */
+const loops = (text: string): string[] => text.split('\n').filter((l) => / boucle (figée|toujours figée|débloquée) /.test(l));
+const thawed = (lines: string[]): number => lines.filter((l) => l.includes(' boucle débloquée ')).length;
+const openStall = (text: string): boolean => { const l = loops(text); return l.filter((x) => x.includes(' boucle figée ')).length !== thawed(l); };
+/** Fige le fil principal sous `phase` ; rend les lignes du journal de ce gel-là, du « figée » au « débloquée ». */
+async function freezeIn(f: string, phase: Phase, freeze: () => void): Promise<string> {
+  let last = '';
+  for (let i = 0; i < 6; i++) {
+    await sleep(250);                                    // la boucle bat de nouveau, le guetteur reprend ses repères
+    await until(() => !openStall(read(f)), 10_000);
+    const before = read(f).length;
+    setPhase(phase); freeze();
+    await until(() => thawed(loops(read(f).slice(before))) > 0, 10_000);
+    last = read(f).slice(before);
+    const l = loops(last);
+    if (l.length > 1 && l[0]!.includes(' boucle figée depuis ') && l[0]!.includes(`(phase ${phase})`) && thawed(l) === 1) return last;
+  }
+  throw new Error(`aucun gel propre sous la phase ${phase} en 6 essais ; dernier passage :\n${last}\n— journal entier :\n${read(f)}`);
+}
 
 test('verdict : CPU ≈ durée => calcul ; CPU ≈ 0 => attente ; entre les deux => mêlés', () => {
   expect(stallVerdict(10000, 9500)).toMatch(/calculait/);
@@ -35,23 +59,19 @@ test('ligne de démarrage : chaque phase, le total, le CPU ; « LENT » au-delà
 test('gel par CALCUL puis gel par ATTENTE : vus du fil de travail, avec la phase et le bon verdict', async () => {
   const f = join(dir, 'a.perf.log');
   const w = startStallWatch(f, { thresholdMs: 500, everyMs: 100, beatMs: 50, repeatMs: 400 });
+  let calcLog = '', waitLog = '';
   try {
-    await sleep(300);                         // le guetteur prend ses repères
-    setPhase('état'); busy(1500);
-    await until(() => /débloquée.*phase état/.test(read(f)));
-    setPhase('index'); asleep(1500);
-    await until(() => /débloquée.*phase index/.test(read(f)));
+    calcLog = await freezeIn(f, 'état', () => busy(1500));
+    waitLog = await freezeIn(f, 'index', () => asleep(1500));
   } finally { await w.stop(); }
-  const log = read(f);
-  expect(log).toMatch(/boucle figée depuis \d+ ms \(phase état\)/);
-  expect(log).toMatch(/boucle toujours figée depuis \d+ ms \(phase état\)/);   // un gel qui dure est re-signalé
+  expect(calcLog).toMatch(/boucle toujours figée depuis \d+ ms \(phase état\)/);   // un gel qui dure est re-signalé
   // Le verdict écrit est celui de stallVerdict sur le CPU et la durée écrits à côté : la mesure et le verdict vont ensemble.
-  const end = (p: string): { cpu: number; wall: number; verdict: string } => {
+  const end = (log: string, p: string): { cpu: number; wall: number; verdict: string } => {
     const m = new RegExp(`débloquée après \\d+ ms \\(phase ${p}\\) : CPU (\\d+) ms sur (\\d+) ms, (.*?) ; au début du gel`).exec(log);
     if (!m) throw new Error(`pas de ligne « débloquée » pour la phase ${p} :\n${log}`);
     return { cpu: Number(m[1]), wall: Number(m[2]), verdict: m[3]! };
   };
-  const calc = end('état'), wait = end('index');
+  const calc = end(calcLog, 'état'), wait = end(waitLog, 'index');
   expect(calc.verdict).toBe(stallVerdict(calc.wall, calc.cpu));
   expect(wait.verdict).toBe(stallVerdict(wait.wall, wait.cpu));
   // Gel par calcul : du CPU a été consommé, ce n'est jamais « attendait ». Sur une machine chargée, la boucle de calcul
@@ -60,29 +80,28 @@ test('gel par CALCUL puis gel par ATTENTE : vus du fil de travail, avec la phase
   expect(calc.verdict).not.toMatch(/attendait/);
   expect(wait.verdict).toMatch(/attendait/);
   expect(calc.cpu / calc.wall).toBeGreaterThan(wait.cpu / wait.wall + 0.2);
-  // La fenêtre de mesure du CPU couvre TOUT le gel : un repère pris pendant le gel la raccourcirait.
-  for (const m of log.matchAll(/débloquée après (\d+) ms .* sur (\d+) ms/g)) expect(Number(m[2])).toBeGreaterThanOrEqual(Number(m[1]) * 0.9);
-}, 20000);
+  // La fenêtre de mesure du CPU couvre TOUT le gel : un repère pris pendant le gel la raccourcirait. Vrai de chaque gel
+  // du journal, y compris ceux que le poste a ajoutés.
+  for (const m of read(f).matchAll(/débloquée après (\d+) ms .* sur (\d+) ms/g)) expect(Number(m[2])).toBeGreaterThanOrEqual(Number(m[1]) * 0.9);
+}, 90000);
 
 test('gel dans un appel synchrone suivi : le gel désigne l\'appel et son fichier ; hors appel, il le dit', async () => {
   const f = join(dir, 'c.perf.log');
   const w = startStallWatch(f, { thresholdMs: 500, everyMs: 100, beatMs: 50, slowOpMs: 300 });
   const lire = tracked('readFileSync', (_p: string, ms: number): string => { asleep(ms); return 'lu'; });
+  let inCall = '', outside = '';
   try {
-    await sleep(300);
-    setPhase('état'); expect(lire('C:\\données\\gros.jsonl', 1500)).toBe('lu');
-    await until(() => /débloquée.*phase état/.test(read(f)));
-    setPhase('index'); asleep(1500);
-    await until(() => /débloquée.*phase index/.test(read(f)));
+    inCall = await freezeIn(f, 'état', () => { expect(lire('C:\\données\\gros.jsonl', 1500)).toBe('lu'); });
+    outside = await freezeIn(f, 'index', () => asleep(1500));
     lire('C:\\données\\petit.json', 5);        // rapide : aucune ligne
   } finally { await w.stop(); }
+  expect(inCall).toMatch(/boucle figée depuis \d+ ms \(phase état\) ; appel en cours depuis \d+ ms : readFileSync C:\\données\\gros\.jsonl/);
+  expect(inCall).toMatch(/débloquée après \d+ ms \(phase état\) : .* ; au début du gel : appel en cours depuis \d+ ms : readFileSync C:\\données\\gros\.jsonl/);
+  expect(outside).toMatch(/boucle figée depuis \d+ ms \(phase index\) ; aucun appel synchrone suivi en cours/);
   const log = read(f);
-  expect(log).toMatch(/boucle figée depuis \d+ ms \(phase état\) ; appel en cours depuis \d+ ms : readFileSync C:\\données\\gros\.jsonl/);
-  expect(log).toMatch(/débloquée après \d+ ms \(phase état\) : .* ; au début du gel : appel en cours depuis \d+ ms : readFileSync C:\\données\\gros\.jsonl/);
   expect(log).toMatch(/appel lent : readFileSync C:\\données\\gros\.jsonl : \d{4} ms/);
-  expect(log).toMatch(/boucle figée depuis \d+ ms \(phase index\) ; aucun appel synchrone suivi en cours/);
   expect(log).not.toMatch(/petit\.json/);
-}, 20000);
+}, 90000);
 
 test('cible d\'un appel : la fin d\'un chemin long, le fichier d\'un descripteur ouvert, le début d\'une commande', () => {
   expect(opTarget('C:\\a\\' + 'x'.repeat(300) + '\\fin.jsonl')).toMatch(/^….{90}\\fin\.jsonl$/);
@@ -110,11 +129,18 @@ test('traceSyncOps : les imports nommés de node:fs et node:child_process des au
 }, 30000);
 
 test('boucle libre : aucune ligne', async () => {
-  const f = join(dir, 'b.perf.log');
-  const w = startStallWatch(f, { thresholdMs: 500, everyMs: 100, beatMs: 50 });
-  await sleep(1200); await w.stop();
-  expect(read(f)).toBe('');
-});
+  // Une boucle libre n'écrit rien. Sur un poste chargé, le fil principal peut se figer tout seul plus de 500 ms pendant
+  // l'essai, et le guetteur a alors raison de l'écrire : on recommence, une trace vide sur un essai suffit.
+  let log = '';
+  for (let i = 0; i < 5; i++) {
+    const f = join(dir, `b${i}.perf.log`);
+    const w = startStallWatch(f, { thresholdMs: 500, everyMs: 100, beatMs: 50 });
+    await sleep(1200); await w.stop();
+    log = read(f);
+    if (log === '') break;
+  }
+  expect(log).toBe('');
+}, 30000);
 
 test('serveur réel : une ligne de démarrage par lancement, phases jusqu\'au 1er état', async () => {
   // Port libre et profil vide À LUI : jamais le port fixe de la parité, qu'une autre suite peut tenir au même moment.
