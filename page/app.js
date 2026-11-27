@@ -2446,8 +2446,33 @@ if (winChan) winChan.onmessage = e => {
   else if (m.t === 'sel') { if (m.key) winOpen.set(String(m.win), { key: String(m.key), at: Date.now() }); else winOpen.delete(String(m.win)); if (mosaicMode && data) renderMosaic(); }
   else if (m.t === 'mosaic') { if (m.on) winMosaics.set(String(m.win), Date.now()); else winMosaics.delete(String(m.win)); applyRail(); }
   else if (m.t === 'hello') { winSaid = null; winAnnounce(); for (const [k, v] of draftEntries(sessionStorage)) winChan.postMessage({ t:'draft', key: k, text: v }); }
+  else if (m.t === 'runs') runsHeard(m);
   else if (m.t === 'draft') { if (typeof m.key === 'string' && typeof m.text === 'string' && m.text.length <= 20000) draftHeard(m.key, m.text); }
 };
+// Ce qu'une fenêtre vient de FAIRE sur une demande du lanceur (ordre, carte répondue, consigne, réglage), ou de LIRE
+// de nouveau, dit aux autres : elles relisent tout de suite au lieu d'attendre leur tour de 30 s, et retiennent ce que
+// seule la page sait — le feu vert tout juste donné (goHeld), la carte tout juste répondue. runsNews est PURE (testée
+// par server/test/mosaic-page.test.ts) : message reçu → ce qu'il faut en retenir, null s'il n'est pas lisible.
+//   hd : la demande · held : le run de tête au moment du feu vert · card : la carte répondue · watch : suivre de près
+function runsNews(m) {
+  if (!m || typeof m !== 'object' || m.t !== 'runs') return null;
+  const hd = /^[0-9]{1,9}$/.test(String(m.hd)) ? String(m.hd) : null, str = v => hd && typeof v === 'string' && v && v.length <= 300 ? v : null;
+  const card = hd && m.card && typeof m.card === 'object' && m.card.id != null && String(m.card.id).length <= 100 ? m.card : null;
+  return { hd, held: str(m.held), card, watch: !!hd && m.watch === true };
+}
+function runsTell(m) { if (winChan) winChan.postMessage({ t:'runs', ...m }); }
+function runsHeard(m) {
+  const n = runsNews(m); if (!n || launcherOff()) return;
+  if (n.held) goHeld.set(n.hd, n.held);
+  if (n.card) {
+    answeredCards.set(n.hd, [n.card].concat(answeredFor(n.hd).filter(c => String(c.id) !== String(n.card.id)))); cardFresh = null; delete hdInfo[n.hd];
+    if (runData) runData.cards = (runData.cards || []).filter(c => !(String(c.hd) === n.hd && String(c.id) === String(n.card.id)));
+  }
+  if ((n.held || n.card) && data) { renderList(); renderDetail(); }
+  // Comme la fenêtre qui a agi : une carte répondue se relit 3 s plus tard, un ordre tout de suite puis de près.
+  if (n.card) setTimeout(() => loadRuns(true), 3000);
+  else loadRuns(true).then(() => { if (n.watch) watchOrder(n.hd); });
+}
 addEventListener('pagehide', () => { if (winChan) { winChan.postMessage({ t:'sel', win: WIN_ID, key: null }); if (winMosaicSaid) winChan.postMessage({ t:'mosaic', win: WIN_ID, on: false }); } });
 // ── Colonne de liste RÉDUITE en bande étroite. Automatique : réduite tant qu'une mosaïque est ouverte dans une autre
 // fenêtre (c'est elle qui montre ce qui attend ; la colonne ne sert plus qu'à retrouver une session). Le bouton « « » /
@@ -3505,10 +3530,20 @@ let runData = null, runTimer = null, runsRead = false, heldRun = null;   // runs
 const midnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
 // Module « launcher » éteint (dit par data.modules ; absent, chez l'ancien serveur PowerShell : allumé).
 const launcherOff = () => !!(data && data.modules && !data.modules.launcher);
-async function loadRuns() {
+// Chaque fenêtre relit le lanceur à son rythme (30 s) : la fiche et la mosaïque, sur deux écrans, se contredisaient
+// jusqu'à la relecture de l'autre. Une lecture qui CHANGE la vue le dit donc aux autres fenêtres (runsTell), qui
+// relisent aussitôt — la vue du serveur est en cache, elles reçoivent la même. `heard` : relecture demandée par une
+// autre fenêtre, qui ne le redit pas.
+let runText = null;
+async function loadRuns(heard) {
   if (launcherOff()) { runData = null; return; }
   if (document.visibilityState === 'hidden' && runData) return;
-  try { const r = await (await fetch('/api/launcher?hours=24&requests=1', { cache:'no-store' })).json(); runData = r && r.present ? r : null; runsRead = true; if (data) { renderList(); renderDetail(); } } catch {}
+  try {
+    // L'heure du serveur (`now`) change à chaque vue calculée : elle ne compte pas pour dire que la vue a changé.
+    const raw = await (await fetch('/api/launcher?hours=24&requests=1', { cache:'no-store' })).text(), r = JSON.parse(raw), text = raw.replace(/"now":[0-9]+/, ''), moved = runText !== null && text !== runText;
+    runText = text; runData = r && r.present ? r : null; runsRead = true; if (data) { renderList(); renderDetail(); }
+    if (moved && heard !== true) runsTell({});
+  } catch {}
   runsRead = true;
   if (pendingRun && data && runData) { const hd = pendingRun; pendingRun = null; openRun(hd); }
 }
@@ -5488,7 +5523,9 @@ async function sendCard(it, card) {
   cardUi.busy = false;
   if (done && card.kind === 'validation') goHeld.set(hd, headDirOf(it));
   // La réponse reste à l'écran tout de suite ; le ticket, relu dans la foulée (cartes et échanges), fait foi ensuite.
-  if (res.ok) { answeredCards.set(hd, [{ ...card, answers: body.answers, answeredAt: new Date().toISOString() }].concat(answeredFor(hd).filter(c => String(c.id) !== String(card.id)))); cardFresh = null; delete hdInfo[hd]; }
+  const mine = res.ok ? { ...card, answers: body.answers, answeredAt: new Date().toISOString() } : null;
+  if (mine) { answeredCards.set(hd, [mine].concat(answeredFor(hd).filter(c => String(c.id) !== String(card.id)))); cardFresh = null; delete hdInfo[hd]; }
+  if (done) runsTell({ hd, held: card.kind === 'validation' ? headDirOf(it) : null, card: mine || { id: card.id } });
   if (done && runData) { runData.cards = (runData.cards || []).filter(c => !(String(c.hd) === hd && String(c.id) === String(card.id))); cardUi = { key: null, picks: {}, others: {}, busy: false }; renderList(); }
   say(res.text.split('\n')[0]);
   if (orderUi.key !== key) return;
@@ -5600,6 +5637,7 @@ async function sendStanding(it, on) {
     res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('consigne refusée (' + r.status + ')', 'standing order refused (' + r.status + ')')) }
       : { ok: true, text: on ? T('✅ Consigne posée : HD-' + hd + ' sera livrée seule dès que sa PR est relue ✅.', '✅ Standing order set: HD-' + hd + ' will ship by itself once its PR is reviewed ✅.') : T('✅ Consigne retirée : la livraison de HD-' + hd + ' t’attend de nouveau.', '✅ Standing order removed: the delivery of HD-' + hd + ' waits for you again.') };
   } catch { res = { ok: false, text: T('⛔ serveur injoignable', '⛔ server unreachable') }; }
+  if (res.ok) runsTell({ hd });
   await loadRuns();
   if (orderUi.key !== key) return res.ok;
   orderUi.busy = false; if (res.ok && orderUi.open === 'standing') orderUi.open = null;
@@ -5986,7 +6024,7 @@ async function sendOrder(it, o) {
   // L'ordre accepté est DÉPOSÉ : le lanceur le prend à sa passe suivante, une à deux minutes plus tard (une livraison
   // déposée se lit déjà « livraison demandée », le serveur voit le fichier d'ordre). Relue tout de suite, puis de près
   // jusqu'à ce que la demande bouge — sinon le changement n'arrivait qu'avec la relecture des 30 s.
-  if (res.ok) { loadRuns().then(() => watchOrder(String(it.run.hd))); }
+  if (res.ok) { runsTell({ hd: String(it.run.hd), held: goHeld.get(String(it.run.hd)) || null, watch: true }); loadRuns().then(() => watchOrder(String(it.run.hd))); }
   else setTimeout(loadRuns, 3000);
 }
 // Après un ordre accepté : la demande relue toutes les 5 s, trois minutes au plus, jusqu'à ce que son attente change

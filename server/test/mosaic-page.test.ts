@@ -396,3 +396,26 @@ describe('tuile d’une demande du lanceur : cartes', () => {
     expect(mosaicCardRows(null)).toEqual([]);
   });
 });
+
+describe('runsNews — ce qu’une autre fenêtre vient de faire sur une demande du lanceur', () => {
+  const runsNews = extract('runsNews', 'm');
+  test('un ordre accepté : la demande, le run de tête retenu pour le feu vert, à suivre de près', () => {
+    expect(runsNews({ t: 'runs', hd: '111111', held: '20260101-0900-dev', watch: true })).toEqual({ hd: '111111', held: '20260101-0900-dev', card: null, watch: true });
+  });
+  test('une carte répondue : gardée avec ses réponses', () => {
+    const card = { id: 'c1', kind: 'validation', answers: { q1: 'oui' } };
+    expect(runsNews({ t: 'runs', hd: 111111, held: null, card })).toEqual({ hd: '111111', held: null, card, watch: false });
+  });
+  test('une vue relue qui a changé : rien à retenir, seulement relire', () => {
+    expect(runsNews({ t: 'runs' })).toEqual({ hd: null, held: null, card: null, watch: false });
+  });
+  test('sans demande lisible, rien n’est retenu ni suivi', () => {
+    expect(runsNews({ t: 'runs', hd: 'HD-111111', held: 'x', card: { id: 'c1' }, watch: true })).toEqual({ hd: null, held: null, card: null, watch: false });
+    expect(runsNews({ t: 'runs', hd: '111111', held: 42, card: { kind: 'validation' }, watch: 'oui' })).toEqual({ hd: '111111', held: null, card: null, watch: false });
+  });
+  test('un autre message, ou rien : null', () => {
+    expect(runsNews({ t: 'sel', hd: '111111' })).toBeNull();
+    expect(runsNews(null)).toBeNull();
+    expect(runsNews('runs')).toBeNull();
+  });
+});
