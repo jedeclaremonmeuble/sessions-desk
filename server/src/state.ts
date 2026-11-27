@@ -42,6 +42,9 @@ export interface Meta {
    *  réécrit pourtant APRÈS lui dans le transcript. */
   customTitle?: string | null; pr: number | null; prUrl: string | null; cwd: string | null;
   reply: string | null; tokens: number | null; model: string | null; wt: string | null; recette: boolean;
+  /** Dossiers où les derniers messages de l'agent travaillent (workCiteParts), du plus récent au plus ancien, et la
+   *  génération de la liste des worktrees du poste avec laquelle `wt` en a été déduit (linkedGen). */
+  workCites?: WorkCite[]; workGen?: number;
   /** Messages tapés pendant que la session travaille, pas encore pris (queued.ts). */
   queued: QueuedPrompt[];
   /** Derniers tours sans nouveauté (quiet.ts) : fin du dernier tour qui comptait ; null si le dernier tour compte. */
@@ -97,6 +100,24 @@ export function workCiteParts(line: string): { cwd: string[]; tools: string[] } 
     if (!b || b.type !== 'tool_use' || !b.input || typeof b.name !== 'string') continue;
     if (EDIT_TOOLS.has(b.name)) { const p = b.input.file_path ?? b.input.notebook_path; if (typeof p === 'string') out.tools.push(p); }
     else if (SHELL_TOOLS.has(b.name) && typeof b.input.command === 'string') out.tools.push(...shellWorkDirs(b.input.command));
+  }
+  return out;
+}
+/** Les dossiers cités par un message, et s'il porte un appel d'outil (workCiteParts). */
+export interface WorkCite { cwd: string[]; tools: string[]; tool: boolean }
+/** Messages gardés pour retrouver le worktree de travail sans relire le transcript. */
+export const WORK_KEEP = 200;
+/** Worktrees LIÉS cités hors `.claude\worktrees` (PURE) : chaque chemin absolu (« C:\x », « C:/x », « /c/x ») est
+ *  rapporté à la racine du worktree lié qui le contient (`linked`), dans l'ordre, sans doublon. Les chemins sous
+ *  `.claude\worktrees` sont laissés à WT_RX, qui les lit déjà : un même dossier ne doit pas compter deux fois. */
+export function linkedCites(cites: readonly string[], linked: (path: string) => string | null): string[] {
+  const out: string[] = [];
+  for (const raw of cites) {
+    let p = raw.replace(/\//g, '\\');
+    const msys = /^\\([a-z])(\\|$)/i.exec(p); if (msys) p = msys[1]!.toUpperCase() + ':\\' + p.slice(3);
+    if (!/^[a-z]:\\/i.test(p) || /\\\.claude\\worktrees\\/i.test(p)) continue;
+    const w = linked(p);
+    if (w && !out.some((o) => ieq(o, w))) out.push(w);
   }
   return out;
 }
@@ -224,6 +245,10 @@ export class Dashboard {
   /** Worktree connu du poste (worktrees.ts) : son chemin, ou null. Posé par le serveur HTTP ; un dossier ainsi
    *  reconnu peut recevoir une nouvelle session sans être dans la liste des dossiers proposés. */
   knownWorktree: ((path: string) => string | null) | null = null;
+  /** Worktree LIÉ relevé qui contient un chemin (worktrees.ts) : un worktree de travail rangé ailleurs que sous
+   *  `.claude\worktrees` ; et la génération de cette liste, pour refaire ce qui en a été déduit. Branchés par http.ts. */
+  linkedWorktree: ((path: string) => string | null) | null = null;
+  linkedGen: (() => number) | null = null;
   /** Worktree relevé dont la branche porte une pull request, et si elle est encore ouverte (worktrees.ts) ; branché par http.ts. */
   prWorktree: ((url: string) => { dir: string; open: boolean } | null) | null = null;
   readonly wtExists = new Set<string>();
@@ -412,7 +437,9 @@ export class Dashboard {
     if (c.createdAt == null) c.createdAt = transcriptCreatedAt(c.path);
     let size: number;
     try { size = statSync(c.path).size; } catch { return c; }
-    if (size === c.len) return c;
+    // Transcript inchangé, mais la liste des worktrees du poste a changé : le worktree de travail se redéduit des
+    // citations gardées (une session au repos n'écrit plus rien, elle garderait sinon ce qu'on savait d'elle).
+    if (size === c.len) { if (c.workCites && this.linkedGen && c.workGen !== this.linkedGen()) this.#workWt(c); return c; }
     // Disque muet (slowfs.ts) : la session garde ce qu'on savait d'elle, la lecture est redemandée au tour suivant.
     const read = readTailSoft(c.path, 512 * 1024);
     if (!read) return c;
@@ -426,7 +453,7 @@ export class Dashboard {
       if (l.startsWith('{"parentUuid"') && l.includes('"type":"assistant"') && !l.includes('"isSidechain":true')) {
         if (l.includes('"usage"')) usageLine = l;
         const mm = l.match(MODEL_RX); if (mm) c.model = mm[1]!;
-        if (l.includes('worktrees')) wtLines.push(l);
+        if (l.includes('worktrees') || l.includes('"type":"tool_use"')) wtLines.push(l);
         if (!c.recette && l.includes('"type":"tool_use"') && RECETTE_RX.test(l)) c.recette = true;
         if (l.includes('"type":"text"')) replyLines.push(l);
         continue;
@@ -451,27 +478,8 @@ export class Dashboard {
     // le plus récent cité ; le dossier courant ne départage que si aucun outil n'en cite. Un worktree seulement nommé,
     // lu ou supprimé ne compte pas. Passé les WORK_MSGS messages du dossier courant, seules les lignes d'outil sont
     // encore analysées : l'écriture ailleurs peut être loin derrière les derniers messages.
-    const present = (cites: string[]): string[] => {
-      const out: string[] = [];
-      if (cites.length) for (const m of JSON.stringify(cites).matchAll(WT_RX)) {
-        const drive = m[1] ?? m[2] ?? '';
-        const p = drive.toUpperCase() + ':' + (m[3] ?? '').replace(/\\\\|\//g, '\\') + '\\.claude\\worktrees\\' + m[4];
-        if (!this.wtExists.has(p)) { if (isDir(p) || isFile(p)) this.wtExists.add(p); else continue; }
-        if (!out.includes(p)) out.push(p);
-      }
-      return out;
-    };
-    const msgs: { cwd: string[]; tools: string[] }[] = []; let nCwd = 0, nTools = 0;
-    for (let i = wtLines.length - 1; i >= 0 && nTools < WORK_MSGS; i--) {
-      const l = wtLines[i]!;
-      if (nCwd >= WORK_MSGS && !l.includes('"type":"tool_use"')) continue;
-      const parts = workCiteParts(l), cwd = nCwd < WORK_MSGS ? present(parts.cwd) : [], tools = present(parts.tools);
-      if (cwd.length) nCwd++;
-      if (tools.length) nTools++;
-      if (cwd.length || tools.length) msgs.push({ cwd, tools });
-    }
-    const work = pickWorkWt(msgs);
-    if (work) c.wt = work;
+    c.workCites = wtLines.slice(-WORK_KEEP).reverse().map((l) => ({ ...workCiteParts(l), tool: l.includes('"type":"tool_use"') }));
+    this.#workWt(c);
     // Taille du contexte = entrée + cache lu + cache écrit du dernier appel au modèle.
     if (usageLine) {
       const u = usageLine.slice(usageLine.indexOf('"usage"')); let t = 0;
@@ -539,6 +547,38 @@ export class Dashboard {
     if (j && typeof j === 'object') this.prState = j as Record<string, PrInfo>;
   }
   get prInheritFile(): string { return this.sf('sessions-dashboard-pr-inherit.json'); }
+  /** Worktree de travail (pickWorkWt) : parmi les derniers messages dont un outil TRAVAILLE dans un worktree encore
+   *  présent (fichier écrit, cd, git -C qui change le dépôt), le plus RÉCENT cité dans au moins 2 messages ; à défaut,
+   *  le plus récent cité ; le dossier courant ne départage que si aucun outil n'en cite. Un worktree seulement nommé,
+   *  lu ou supprimé ne compte pas. Passé les WORK_MSGS messages du dossier courant, seules les lignes d'outil sont
+   *  encore analysées : l'écriture ailleurs peut être loin derrière les derniers messages. Un worktree est un dossier
+   *  sous `.claude\worktrees` (WT_RX) ou tout worktree LIÉ relevé sur le poste (linkedWorktree). */
+  #workWt(c: Meta): void {
+    c.workGen = this.linkedGen?.() ?? 0;
+    const present = (cites: string[]): string[] => {
+      const out: string[] = [];
+      if (cites.length) for (const m of JSON.stringify(cites).matchAll(WT_RX)) {
+        const drive = m[1] ?? m[2] ?? '';
+        const p = drive.toUpperCase() + ':' + (m[3] ?? '').replace(/\\\\|\//g, '\\') + '\\.claude\\worktrees\\' + m[4];
+        if (!this.wtExists.has(p)) { if (isDir(p) || isFile(p)) this.wtExists.add(p); else continue; }
+        if (!out.includes(p)) out.push(p);
+      }
+      if (this.linkedWorktree) for (const w of linkedCites(cites, this.linkedWorktree)) if (!out.some((o) => ieq(o, w))) out.push(w);
+      return out;
+    };
+    const msgs: { cwd: string[]; tools: string[] }[] = []; let nCwd = 0, nTools = 0;
+    for (const parts of c.workCites ?? []) {
+      if (nTools >= WORK_MSGS) break;
+      if (nCwd >= WORK_MSGS && !parts.tool) continue;
+      const cwd = nCwd < WORK_MSGS ? present(parts.cwd) : [], tools = present(parts.tools);
+      if (cwd.length) nCwd++;
+      if (tools.length) nTools++;
+      if (cwd.length || tools.length) msgs.push({ cwd, tools });
+    }
+    const work = pickWorkWt(msgs);
+    if (work) c.wt = work;
+  }
+
   /** Relu quand le fichier change ; une session déjà connue sans PR, ou sans worktree, prend ce dont elle hérite. */
   reloadPrInherit(force = false): void {
     if (!this.#changed(this.prInheritFile, force)) return;

@@ -192,6 +192,9 @@ export class Worktrees {
   /** Dossier → dossier commun git ('' : pas un dépôt), relu au bout d'une heure. */
   #common = new Map<string, { at: number; common: string }>();
   #repos = new Map<string, Repo>();
+  /** Augmente à chaque relevé dont la liste des worktrees a changé : qui en a déduit quelque chose le refait. */
+  #gen = 0;
+  get generation(): number { return this.#gen; }
   /** Chemin (minuscules) → état git lu. */
   #git = new Map<string, WtGit>();
   #removals = new Map<string, Removal>();
@@ -262,8 +265,10 @@ export class Worktrees {
     // Le dossier commun est `<principal>\.git` (dépôt ordinaire) ; git répond pour tous ses worktrees de n'importe où.
     const r = await this.#g(repo.common, ['worktree', 'list', '--porcelain']);
     repo.listedAt = nowMs();
-    if (r.code !== 0) { repo.entries = []; return; }
+    const before = repo.entries.map((e) => e.path).join('|');
+    if (r.code !== 0) { repo.entries = []; if (before) this.#gen++; return; }
     repo.entries = parseWorktreeList(r.out);
+    if (repo.entries.map((e) => e.path).join('|') !== before) this.#gen++;
     repo.main = repo.entries[0]?.path ?? '';
     const has = async (ref: string): Promise<boolean> => (await this.#g(repo.main, ['rev-parse', '--verify', '-q', ref])).code === 0;
     repo.base = !repo.main ? null : (await has('origin/main')) ? 'origin/main' : (await has('origin/master')) ? 'origin/master' : null;
@@ -372,6 +377,14 @@ export class Worktrees {
   containing(path: string): string | null {
     let best: string | null = null;
     for (const repo of this.#repos.values()) for (const e of repo.entries) if (!e.bare && e.prunable === null && inside(path, e.path) && (best === null || e.path.length > best.length)) best = e.path;
+    return best;
+  }
+
+  /** Racine du worktree LIÉ relevé (jamais la copie principale) qui contient `path`, le plus profond s'ils sont
+   *  imbriqués, ou null : où une session travaille quand ses worktrees ne sont pas sous `.claude\worktrees`. */
+  linkedContaining(path: string): string | null {
+    let best: string | null = null;
+    for (const repo of this.#repos.values()) for (const e of repo.entries) if (!e.bare && !e.main && e.prunable === null && inside(path, e.path) && (best === null || e.path.length > best.length)) best = e.path;
     return best;
   }
 
