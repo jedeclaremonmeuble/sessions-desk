@@ -55,7 +55,11 @@ Every file starts with a comment that states its role; read it before changing t
 `server/scripts/`: `demo.ts` (demo profile), `check-config.ts`, `init-config.ts` (`npm run init-config`: puts
 `config.json` in place, minimal or copied with `--from`), `vendor-monaco.mjs` (copies the Monaco editor's files into `page/vendor/monaco`), `use-environment.ts` (`npm run use-environment`: a session declares the test environment it uses, module `environments`), `install-hook.ts` (`npm run install-hook`: adds the "turn
 done" `Stop` hook to `~/.claude/settings.json`), `build-driver.ts` (`npm run build:driver`: installs the
-.NET SDK the driver targets with winget when it is missing, then builds), `guard.mjs` (CI guard), `focus-session.ps1`,
+.NET SDK the driver targets with winget when it is missing, then builds), `doctor.ts` (`npm run doctor`: read-only review of what the server
+depends on outside the repository — tools, config, server, driver, hook, skill, state folder, deployed copy and
+scheduled tasks, what the modules name; its decisions are pure functions fed by `collect`, and they call the code
+that does the work — `addStopHook`, the skill's `FILES`, `parseArgs`, `parseDeployed` — rather than restating it:
+**a new thing installed outside the repository gets its check there**), `guard.mjs` (CI guard), `focus-session.ps1`,
 `restart-idle-sessions.ps1`. `server/watchdog/`: install, deploy and auto-update scripts (PowerShell), with their own
 tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
 
