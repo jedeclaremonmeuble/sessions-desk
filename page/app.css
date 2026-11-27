@@ -282,7 +282,7 @@ main { container-type:inline-size; }
 /* Étapes : la liste numérotée de Claude dont un prompt ou la proposition cite un numéro. ✓ lancée, ▶ visée par la
    proposition en cours ; « → intitulé » à la suite d'une proposition ou d'un prompt du sommaire. */
 .twaits.steps .tw.st { display:flex; gap:6px; align-items:baseline; padding:1px 6px; border-left:3px solid transparent; border-radius:4px; color:var(--ink); }
-.twaits.steps .tw.st .sn { flex:none; width:1em; text-align:center; color:var(--mute); } .twaits.steps .tw.st .sx { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+.twaits.steps .tw.st .sn { flex:none; width:1em; text-align:center; color:var(--mute); } .twaits.steps .tw.st .sx { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
 .twaits.steps .tw.st.done { color:var(--mute); } .twaits.steps .tw.st.done .sn { color:var(--done); }
 .twaits.steps .tw.st.cur { border-left-color:var(--shell); background:var(--card); font-weight:600; } .twaits.steps .tw.st.cur .sn { color:var(--shell); }
 .sref { color:var(--mute); font-style:normal; overflow-wrap:anywhere; } .oline .ostep { color:var(--mute); }
