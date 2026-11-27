@@ -943,6 +943,12 @@ How it knows that a commit is green:
 `-EveryMinutes` sets another interval (2 at least). The interval is chosen when the task is registered: on a machine
 installed before `deploy/green` existed, run `-Install` again to switch to 5 minutes.
 
+`-RestartEveryMinutes 30` (at `-Install`, off by default) spaces out the restarts: an update that restarts the server
+waits until the running one has been up for that long. Each restart empties the server's caches and the page stays
+slow for a few minutes; with several pull requests merged within the hour, the machine then restarts once, on the
+latest green version, instead of once per merge. A page-only update still goes through at once, unless it comes with
+a held server change. `Deploy.ps1` run by hand never waits.
+
 Turn it on only for a repository where you alone can push to `main`: the machine will run whatever lands there,
 unreviewed. A fork is the natural place for that.
 
