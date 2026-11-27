@@ -27,6 +27,49 @@ const PREVIEW = ['  Ran 1 shell command', '', BAR, ' ☐ Brouillons', '', '│ O
 const PLAIN = ['  Ran 1 shell command', '', BAR, ' ☐ Couleur', '', 'Quelle couleur ?', '', '❯ 1. Rouge', '     La plus vive', '  2. Bleu', '  3. Type something.', '', BAR, '  Chat about this', '',
   'Enter to select · ↑/↓ to navigate · Esc to cancel'].join('\n');
 
+// ── Question longue : la carte la montre en entier, pas ses dernières lignes.
+const fm = /\nfunction dialogFull\(d, asked\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!fm) throw new Error('dialogFull introuvable dans la page');
+const dialogFull = new Function(`${fm[0]}; return dialogFull;`)() as (d: unknown, asked: unknown) => string | null;
+const PLAN = Array.from({ length: 30 }, (_, i) => `│ - Étape ${i + 1} du plan`);
+const LONG = ['● Le plan est prêt.', BAR, ' ☐ Plan', '', '│ Approuvez-vous le plan ?', '', ...PLAN.slice(0, 15), '', '', ...PLAN.slice(15), '',
+  '❯ 1. Approve Plan', '     Le code est écrit.', '  2. Request Changes', '  3. Type something.', BAR, '  4. Chat about this', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'].join('\n');
+const UNBOUND = [...Array.from({ length: 20 }, (_, i) => ` sortie ${i + 1}`), ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n');
+
+describe('parseDialog — question longue', () => {
+  test('tout ce qui suit le trait du dialogue est gardé, paragraphes compris, rien de ce qui le précède', () => {
+    const q = parseDialog(LONG)!.q.split('\n');
+    expect(q[0]).toBe('☐ Plan'); expect(q).toContain('Approuvez-vous le plan ?');
+    for (let i = 1; i <= 30; i++) expect(q).toContain(`- Étape ${i} du plan`);
+    expect(q.slice(q.indexOf('- Étape 15 du plan') + 1, q.indexOf('- Étape 16 du plan'))).toEqual(['']);
+    expect(q[q.length - 1]).toBe('- Étape 30 du plan'); expect(q.join('\n')).not.toContain('Le plan est prêt');
+  });
+  test('sans trait au-dessus du dialogue : les 8 dernières lignes seulement', () => {
+    expect(parseDialog(UNBOUND)!.q.split('\n')).toEqual([...Array.from({ length: 7 }, (_, i) => `sortie ${i + 14}`), 'Do you want to proceed?']);
+  });
+});
+
+describe('dialogFull — la question entière, relue dans le transcript', () => {
+  const d = parseDialog(LONG)!;
+  const TEXT = 'Approuvez-vous le plan ?\n\n- Builds: tout, sans abréviation';
+  const asked = (labels: string[], header = 'Plan') => ({ id: 'toolu_1', questions: [{ header, question: TEXT, multi: false, options: labels.map((label) => ({ label, description: '' })) }] });
+  test('mêmes options que l’écran, dans l’ordre : le texte du transcript, avec son titre', () => {
+    expect(dialogFull(d, asked(['Approve Plan', 'Request Changes']))).toBe('Plan — ' + TEXT);
+    expect(dialogFull(d, asked(['Approve  Plan', 'Request Changes'], ''))).toBe(TEXT);
+  });
+  test('cases à cocher : le libellé se compare sans sa case', () => {
+    const multi = parseDialog([BAR, 'Lesquels ?', '❯ 1. [ ] lint', '  2. [✔] tests', '  Submit', '', 'Enter to select · Esc to cancel'].join('\n'))!;
+    expect(dialogFull(multi, { id: 'x', questions: [{ header: '', question: 'Lesquels, au complet ?', multi: true, options: [{ label: 'lint' }, { label: 'tests' }] }] })).toBe('Lesquels, au complet ?');
+  });
+  test('autre question, autre ordre, rien de relu : l’écran fait foi', () => {
+    expect(dialogFull(d, asked(['Request Changes', 'Approve Plan']))).toBeNull();
+    expect(dialogFull(d, asked(['Oui', 'Non']))).toBeNull();
+    expect(dialogFull(d, asked([]))).toBeNull();
+    expect(dialogFull(d, asked(['Approve Plan', 'Request Changes', 'Type something.', 'Chat about this', 'Une de plus']))).toBeNull();
+    expect(dialogFull(d, null)).toBeNull();
+  });
+});
+
 describe('parseDialog — question avec aperçu', () => {
   test('les libellés s\'arrêtent au cadre, la suite de libellé reste une description', () => {
     const d = parseDialog(PREVIEW)!;

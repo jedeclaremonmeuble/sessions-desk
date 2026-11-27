@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { parkedFromLines, parkedQuestions } from '../src/parked.ts';
+import { askedFromLines, parkedFromLines, parkedQuestions, transcriptQuestions } from '../src/parked.ts';
 import { PAGE_DIR } from './helpers.ts';
 
 const ask = (id: string, questions: unknown[]): string => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }] } });
@@ -50,6 +50,24 @@ describe('questions mises de côté', () => {
     expect(parkedFromLines(['{pas du json "user"', side, result('toolu_9', CLARIFY), ask('toolu_1', [{ question: '' }, 7, { question: 'Seule ?', options: [{ label: '' }, null] }]), result('toolu_1', CLARIFY)]))
       .toEqual({ id: 'toolu_1', replies: 0, questions: [{ header: '', question: 'Seule ?', multi: false, options: [] }] });
   });
+  test('question encore sans réponse : son texte entier, tant que la réponse manque', () => {
+    const long = 'Approuvez-vous ?\n' + 'x'.repeat(5000);
+    expect(askedFromLines([said('cadre'), ask('toolu_1', [{ ...Q[0], question: long }])])?.questions[0]).toEqual({ header: 'Reprise', question: long, multi: false, options: [{ label: 'Native (Recommandé)', description: 'Le plus petit changement.' }, { label: 'Rouvrir un flux', description: 'Même coût, plus de code.' }] });
+    expect(askedFromLines([ask('toolu_1', Q), ask('toolu_2', [Q[1]])])?.id).toBe('toolu_2');
+    expect(askedFromLines([ask('toolu_1', Q), result('toolu_1', 'User has answered your questions: …', false)])).toBeNull();
+    expect(askedFromLines([ask('toolu_1', Q), result('toolu_1', CLARIFY)])).toBeNull();
+    expect(askedFromLines([ask('toolu_1', [{ question: '' }])])).toBeNull();
+  });
+  test('lecture du fichier : la question en cours puis, mise de côté, la même', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sd-asked-')); const f = join(dir, 't.jsonl');
+    try {
+      expect(transcriptQuestions(f)).toEqual({ parked: null, asked: null });
+      writeFileSync(f, ask('toolu_1', Q) + '\n');
+      expect(transcriptQuestions(f).asked?.questions.map((q) => q.header)).toEqual(['Reprise', 'Diagnostic']);
+      appendFileSync(f, result('toolu_1', CLARIFY) + '\n');
+      expect(transcriptQuestions(f).asked).toBeNull(); expect(transcriptQuestions(f).parked?.id).toBe('toolu_1');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
   test('lecture du fichier : relue quand il grossit, null s\'il manque', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sd-parked-')); const f = join(dir, 't.jsonl');
     try {
@@ -76,6 +94,6 @@ describe('page', () => {
     expect(m).not.toBeNull();
     expect(m![0]).not.toContain('sendKeys');
     expect(js).toContain("querySelectorAll('button.opt:not(.pk)')");
-    expect(js).toContain('renderDialog(it, r.text || \'\', r.draft, r.parked || null)');
+    expect(js).toContain('renderDialog(it, r.text || \'\', r.draft, r.parked || null, r.asked || null)');
   });
 });

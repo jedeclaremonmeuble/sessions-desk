@@ -8430,14 +8430,19 @@ function parseDialog(text) {
     if (opts.length && t && !SEP.test(t) && /^\s{3,}/.test(L[i])) opts[opts.length - 1].desc.push(t);
   }
   if (!opts.length) return null;
-  const q = []; let tabs = null;
-  for (let i = first - 1, n = 0; i >= 0 && n < 14; i--, n++) {
+  // LA QUESTION : tout ce qui précède les options, jusqu'au trait qui ouvre le dialogue (ou à ses onglets) — une
+  // question longue (un plan à approuver) se lit en entier, avec ses paragraphes. Sans trait au-dessus (demande de
+  // permission), rien ne borne le dialogue : on s'en tient alors aux 8 dernières lignes, sur 14 au plus.
+  let q = [], tabs = null, bound = false;
+  for (let i = first - 1; i >= 0 && first - i <= 120; i--) {
     const t = L[i].trim();
-    if (SEP.test(t)) break;
-    if (!t) continue;
-    if (/[☐☒✔]/.test(t) && /submit|→|←/i.test(t)) { tabs = t; break; }
-    q.unshift(t); if (q.length >= 8) break;
+    if (SEP.test(t)) { bound = true; break; }
+    if (/[☐☒✔]/.test(t) && /submit|→|←/i.test(t)) { tabs = t; bound = true; break; }
+    q.unshift({ i, t });
   }
+  if (!bound) q = q.filter(x => x.t && first - x.i <= 14).slice(-8);
+  q = q.filter((x, k) => x.t || (k && q[k - 1].t)).map(x => x.t);
+  while (q.length && !q[q.length - 1]) q.pop();
   return { opts, q: q.join('\n'), tabs, submit, preview, multi: opts.some(o => /^\[[ ✔xX]\]/.test(o.label)), foot: end < L.length ? L[end].trim() : '' };
 }
 // MENU SANS OPTIONS NUMÉROTÉES (/mcp, /permissions, /config…) : rien à cliquer par son chiffre, mais le pied du dialogue
@@ -8601,7 +8606,19 @@ async function sendKeys(it, keys, expect, what) {
 // pied « Enter to select · Esc to cancel » présent) ; une INVITE OCCUPÉE — un texte y est resté (brouillon tapé dans
 // le terminal, message tapé mais jamais parti, menu « / ») et tout envoi est refusé tant qu'il y est. `draft` vient de
 // /api/screen : null = pas d'invite à l'écran, '' = invite libre, sinon le texte resté.
-function renderDialog(it, text, draft, parked) {
+// QUESTION ENTIÈRE : l'écran abrège une question longue (« … » en fin de ligne, haut du dialogue sorti de la fenêtre du
+// terminal, lignes repliées à sa largeur). Le serveur relit dans le transcript la question encore sans réponse
+// (`asked` de /api/screen) : celle dont les options sont celles lues à l'écran, dans l'ordre, est affichée à sa place.
+// PURE (testée : server/test/dialog-preview-page.test.ts). null : pas de question reconnue, l'écran fait foi.
+function dialogFull(d, asked) {
+  const norm = s => String(s || '').replace(/^\[[ ✔xX]\]\s*/, '').replace(/\s+/g, ' ').trim();
+  for (const q of (asked && asked.questions) || []) {
+    if (!q.question || !q.options.length || q.options.length > d.opts.length) continue;
+    if (q.options.every((o, i) => norm(o.label) === norm(d.opts[i].label))) return (q.header ? q.header + ' — ' : '') + q.question;
+  }
+  return null;
+}
+function renderDialog(it, text, draft, parked, asked) {
   const box = $('dialog'); if (!box) return;
   const free = it.status === 'idle' || it.status === 'shell';
   let d = it.status === 'waiting' ? parseDialog(text) : null;
@@ -8611,7 +8628,8 @@ function renderDialog(it, text, draft, parked) {
   let menu = !d && (it.status === 'waiting' || (free && draft == null)) ? parseKeyMenu(text) : null;
   if (!d && !menu && it.status === 'waiting' && text.trim()) menu = parseBlindMenu(text);
   const pk = !d && !menu && parked && parked.questions && parked.questions.length && parkedHidden() !== parked.id ? parked : null;
-  const sig = d ? JSON.stringify(d) : menu ? 'menu:' + JSON.stringify(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
+  const full = d ? dialogFull(d, asked) : null;
+  const sig = d ? JSON.stringify(d) + (full || '') : menu ? 'menu:' + JSON.stringify(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
   if (sig === lastDialogSig && box.dataset.pid === String(it.pid)) return;
   // Ne pas écraser une saisie en cours dans le panneau.
   const act = document.activeElement; if (act && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA') && box.contains(act) && act.value) return;
@@ -8622,7 +8640,7 @@ function renderDialog(it, text, draft, parked) {
   box.append(el('h2', null, T('Dialogue en attente — réponds ici', 'Pending dialog — answer here')));
   const c = el('div', 'dlg');
   if (d.tabs) c.append(el('div', 'tabs', d.tabs));
-  if (d.q) c.append(el('div', 'q', d.q));
+  if (full || d.q) c.append(el('div', 'q', full || d.q));
   const os = el('div', 'opts'); let other = null;
   // Touches qui AMÈNENT sur une option : son chiffre, ou — question avec aperçu, sourde aux chiffres — les flèches
   // depuis le curseur. Le chiffre valide tout seul ; après les flèches il faut Entrée.
@@ -9354,7 +9372,7 @@ async function refreshScreen() {
     screenShown = seq;
     const text = r.text == null ? T('(écran illisible : la session n\'est pas dans une console accessible)', '(screen unreadable: the session is not in an accessible console)') : r.text;
     if (text !== lastScreen && !String(getSelection())) { lastScreen = text; drawScreen(pre, text); }
-    renderDialog(it, r.text || '', r.draft, r.parked || null);
+    renderDialog(it, r.text || '', r.draft, r.parked || null, r.asked || null);
     if (keying) lockDialog();
     renderSuggest(it, r.suggestion || null);
   } catch {}

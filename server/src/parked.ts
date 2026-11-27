@@ -9,6 +9,10 @@ export interface ParkedOption { label: string; description: string }
 export interface ParkedQuestion { header: string; question: string; multi: boolean; options: ParkedOption[] }
 /** `replies` : messages de la personne depuis la mise de côté (0 = elle n'a encore rien écrit). */
 export interface Parked { id: string; replies: number; questions: ParkedQuestion[] }
+/** QUESTION EN COURS — l'appel AskUserQuestion encore sans réponse : son dialogue est ouvert dans le terminal. L'écran
+ *  n'en montre qu'une partie (lignes abrégées par « … », haut du dialogue sorti de la fenêtre) ; le transcript a le
+ *  texte entier, que la page affiche à la place de ce qu'elle lit à l'écran. */
+export interface Asked { id: string; questions: ParkedQuestion[] }
 
 const TAIL = 1024 * 1024;
 const MARK = 'The user wants to clarify these questions';
@@ -21,7 +25,7 @@ function questionsOf(input: J): ParkedQuestion[] {
   const qs = isObj(input) && Array.isArray(input.questions) ? input.questions : [];
   for (const q of qs.slice(0, 8)) {
     if (!isObj(q)) continue;
-    const question = str(q.question, 2000); if (!question) continue;
+    const question = str(q.question, 8000); if (!question) continue;
     const options: ParkedOption[] = [];
     for (const o of (Array.isArray(q.options) ? q.options : []).slice(0, 8)) {
       if (!isObj(o)) continue;
@@ -39,8 +43,11 @@ function resultText(content: J): string {
 
 /** Les lignes d'un transcript, dans l'ordre → les questions mises de côté et encore d'actualité, sinon null. Pur.
  *  Une nouvelle question posée par la session les remplace : c'est alors le dialogue du terminal qui fait foi. */
-export function parkedFromLines(lines: Iterable<string>): Parked | null {
-  let asked: { id: string; questions: ParkedQuestion[] } | null = null; let parked: Parked | null = null;
+export function parkedFromLines(lines: Iterable<string>): Parked | null { return questionsFromLines(lines).parked; }
+/** Les lignes d'un transcript → la question posée et encore sans réponse, sinon null. Pur. */
+export function askedFromLines(lines: Iterable<string>): Asked | null { return questionsFromLines(lines).asked; }
+function questionsFromLines(lines: Iterable<string>): Both {
+  let asked: Asked | null = null; let parked: Parked | null = null;
   for (const line of lines) {
     if (!line.includes('AskUserQuestion') && !line.includes('"user"') && !maybeAbsorbed(line)) continue;
     let r: J; try { r = JSON.parse(line); } catch { continue; }
@@ -68,13 +75,16 @@ export function parkedFromLines(lines: Iterable<string>): Parked | null {
     const injected = (isObj(r.origin) && r.origin.kind === 'task-notification') || r.promptSource === 'sdk';
     if (typed && parked && !injected) parked.replies++;
   }
-  return parked;
+  return { parked, asked: asked && asked.questions.length ? asked : null };
 }
 
-const cache = new Map<string, { size: number; mtimeMs: number; v: Parked | null }>();
-/** Lit la fin du transcript (1 Mo) ; relu seulement quand le fichier a changé. Illisible : null. */
-export function parkedQuestions(file: string): Parked | null {
-  let fd: number; try { fd = openSync(file, 'r'); } catch { return null; }
+export interface Both { parked: Parked | null; asked: Asked | null }
+const NONE: Both = { parked: null, asked: null };
+const cache = new Map<string, { size: number; mtimeMs: number; v: Both }>();
+export function parkedQuestions(file: string): Parked | null { return transcriptQuestions(file).parked; }
+/** Lit la fin du transcript (1 Mo) ; relu seulement quand le fichier a changé. Illisible : rien. */
+export function transcriptQuestions(file: string): Both {
+  let fd: number; try { fd = openSync(file, 'r'); } catch { return NONE; }
   try {
     const st = fstatSync(fd); const hit = cache.get(file);
     if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.v;
@@ -83,9 +93,9 @@ export function parkedQuestions(file: string): Parked | null {
     buf = buf.subarray(0, got);
     const lines = buf.toString('utf8').split('\n');
     if (from > 0) lines.shift();   // première ligne coupée par la fenêtre
-    const v = parkedFromLines(lines);
+    const v = questionsFromLines(lines);
     if (cache.size > 200) cache.clear();
     cache.set(file, { size: st.size, mtimeMs: st.mtimeMs, v });
     return v;
-  } catch { return null; } finally { closeSync(fd); }
+  } catch { return NONE; } finally { closeSync(fd); }
 }
