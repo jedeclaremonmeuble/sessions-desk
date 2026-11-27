@@ -107,27 +107,27 @@ describe('serveur : résolution dans les dossiers de la session', () => {
   put(join(own, 'commun.txt'), 'own'); put(join(own, 'mien.js'));
   put(join(cited, 'simulate_snippet_2311.js'), 'console.log(1)');
   put(join(other, 'secret.txt'));
-  const rootsFor = (hints: string[]) => ({ dirs: [cwd, ...scratchpads(temp, OWN, hints)], tempDir: temp });
+  const rootsFor = async (hints: string[]) => ({ dirs: [cwd, ...await scratchpads(temp, OWN, hints)], tempDir: temp });
 
-  test('scratchpads : celui de la session d\'abord, puis ceux des sessions citées', () => {
-    expect(scratchpads(temp, OWN, ['6d193f22'])).toEqual([own, cited]);
-    expect(scratchpads(temp, OWN, [])).toEqual([own]);
-    expect(scratchpads(join(dir, 'pas-de-temp'), OWN, [])).toEqual([]);
+  test('scratchpads : celui de la session d\'abord, puis ceux des sessions citées', async () => {
+    expect(await scratchpads(temp, OWN, ['6d193f22'])).toEqual([own, cited]);
+    expect(await scratchpads(temp, OWN, [])).toEqual([own]);
+    expect(await scratchpads(join(dir, 'pas-de-temp'), OWN, [])).toEqual([]);
   });
-  test('nom relatif : dossier de travail, scratchpad, scratchpad d\'une session citée', () => {
-    expect(resolveFile('server/src/http.ts', rootsFor([]))).toMatch(/http\.ts$/);
-    expect(resolveFile('mien.js', rootsFor([]))).toMatch(/mien\.js$/);
-    expect(resolveFile('simulate_snippet_2311.js', rootsFor([]))).toBeNull();
-    expect(resolveFile('simulate_snippet_2311.js', rootsFor(['6d193f22']))).toMatch(/simulate_snippet_2311\.js$/);
-    expect(readFileSync(resolveFile('commun.txt', rootsFor([]))!, 'utf8')).toBe('cwd');   // l'ordre des dossiers compte
+  test('nom relatif : dossier de travail, scratchpad, scratchpad d\'une session citée', async () => {
+    expect(resolveFile('server/src/http.ts', await rootsFor([]))).toMatch(/http\.ts$/);
+    expect(resolveFile('mien.js', await rootsFor([]))).toMatch(/mien\.js$/);
+    expect(resolveFile('simulate_snippet_2311.js', await rootsFor([]))).toBeNull();
+    expect(resolveFile('simulate_snippet_2311.js', await rootsFor(['6d193f22']))).toMatch(/simulate_snippet_2311\.js$/);
+    expect(readFileSync(resolveFile('commun.txt', await rootsFor([]))!, 'utf8')).toBe('cwd');   // l'ordre des dossiers compte
   });
-  test('chemin absolu : dans un dossier de la session ou un scratchpad, rien d\'autre', () => {
-    expect(resolveFile(join(cited, 'simulate_snippet_2311.js'), rootsFor([]))).not.toBeNull();
-    expect(resolveFile(join(other, 'secret.txt'), rootsFor([]))).toBeNull();
-    expect(resolveFile(join(temp, 'claude', 'h2', SID, 'hors-scratchpad.txt'), rootsFor([]))).toBeNull();
+  test('chemin absolu : dans un dossier de la session ou un scratchpad, rien d\'autre', async () => {
+    expect(resolveFile(join(cited, 'simulate_snippet_2311.js'), await rootsFor([]))).not.toBeNull();
+    expect(resolveFile(join(other, 'secret.txt'), await rootsFor([]))).toBeNull();
+    expect(resolveFile(join(temp, 'claude', 'h2', SID, 'hors-scratchpad.txt'), await rootsFor([]))).toBeNull();
   });
-  test('pièce jointe envoyée depuis la page : ~/.claude/uploads…/<jour>/<fichier>, rien d\'autre sous ~/.claude', () => {
-    const claude = join(dir, 'dot-claude'), roots = { ...rootsFor([]), claudeDir: claude };
+  test('pièce jointe envoyée depuis la page : ~/.claude/uploads…/<jour>/<fichier>, rien d\'autre sous ~/.claude', async () => {
+    const claude = join(dir, 'dot-claude'), roots = { ...(await rootsFor([])), claudeDir: claude };
     const pasted = put(join(claude, 'uploads', '2026-11-24', '75abbd84-texte-colle-080020.txt'), 'collé');
     const second = put(join(claude, 'uploads-8767', '2026-11-24', 'a1b2c3d4-note.txt'));
     const settings = put(join(claude, 'settings.json')), deep = put(join(claude, 'uploads', 'j', 'sous', 'x.txt')), loose = put(join(claude, 'uploads', 'x.txt'));
@@ -135,19 +135,19 @@ describe('serveur : résolution dans les dossiers de la session', () => {
     expect(readFileSync(resolveFile(pasted, roots)!, 'utf8')).toBe('collé');
     expect(resolveFile(second, roots)).not.toBeNull();
     for (const p of [settings, deep, loose, other, secret]) expect(resolveFile(p, roots), p).toBeNull();
-    expect(resolveFile(pasted, rootsFor([]))).toBeNull();                         // sans ~/.claude connu : rien
+    expect(resolveFile(pasted, await rootsFor([]))).toBeNull();                         // sans ~/.claude connu : rien
     expect(resolveFile('75abbd84-texte-colle-080020.txt', roots)).toBeNull();      // par chemin absolu seulement
   });
-  test('refusés : secret, dossier, absent, remontée', () => {
-    expect(resolveFile('.env', rootsFor([]))).toBeNull();
-    expect(resolveFile('server', rootsFor([]))).toBeNull();
-    expect(resolveFile('absent.js', rootsFor([]))).toBeNull();
-    expect(resolveFile('../ailleurs/secret.txt', rootsFor([]))).toBeNull();
+  test('refusés : secret, dossier, absent, remontée', async () => {
+    expect(resolveFile('.env', await rootsFor([]))).toBeNull();
+    expect(resolveFile('server', await rootsFor([]))).toBeNull();
+    expect(resolveFile('absent.js', await rootsFor([]))).toBeNull();
+    expect(resolveFile('../ailleurs/secret.txt', await rootsFor([]))).toBeNull();
   });
-  test('un lien qui sort du dossier de la session : refusé', () => {
+  test('un lien qui sort du dossier de la session : refusé', async () => {
     const link = join(cwd, 'sortie');
     try { symlinkSync(other, link, 'junction'); } catch { return; }   // pas de droit de lien : rien à vérifier
-    expect(resolveFile('sortie/secret.txt', rootsFor([]))).toBeNull();
+    expect(resolveFile('sortie/secret.txt', await rootsFor([]))).toBeNull();
   });
 });
 

@@ -241,13 +241,13 @@ export class Server {
       launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model), close: (pid) => this.actions.close(pid, false),
       copyTags: (from, to) => { for (const t of d.sessionTags(from) ?? []) d.setTag(to, t.axis, t.v, true); },
       follow: (from, to) => this.#handoffFollow(from, to),
-      commands: (cwd) => this.actions.commands.list(cwd).map((c) => c.name),
+      commands: async (cwd) => (await this.actions.commands.list(cwd)).map((c) => c.name),
       levels: () => this.cfg.ui.context, newId: () => randomUUID(), notify: (j) => this.#handoffNotify(j),
     });
     this.transfers = new Transfers({
       sf: (n) => d.sf(n), team: () => this.cfg.modules.team, selfOrigin: () => this.remoteOrigin,
       send: (pid, text) => this.actions.send(pid, text, false, false, true),
-      commands: (cwd) => this.actions.commands.list(cwd).map((c) => c.name),
+      commands: async (cwd) => (await this.actions.commands.list(cwd)).map((c) => c.name),
       handingOff: (id) => this.handoffs.jobs.some((j) => j.from === id && handoffActive(j)),
       tags: (id) => d.sessionTags(id) ?? [], newId: () => randomUUID(), notify: (j) => this.#transferNotify(j),
       transcript: (id) => d.metaCache.get(id)?.path ?? d.findTranscript(id),
@@ -549,8 +549,8 @@ export class Server {
           } catch { try { res.end(); } catch { /* fermé */ } }
           return;
         }
-        case '/api/files': this.#files(url, res); return;
-        case '/api/file': this.#file(url, res); return;
+        case '/api/files': await this.#files(url, res); return;
+        case '/api/file': await this.#file(url, res); return;
         case '/api/explain': {                           // « pourquoi ce statut ? » de la session du détail (explain.ts) : rien n'est relu à l'écran
           const pid = tryParseUInt(url.searchParams.get('pid'));
           const ex = pid === null ? null : this.d.explain(pid);
@@ -668,7 +668,7 @@ export class Server {
     const f = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
     if (!f || !exists(f)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
     try {
-      const ind = await this.#indicatorReader.read(id, f), roots = this.#fileRoots(new URLSearchParams({ id }));
+      const ind = await this.#indicatorReader.read(id, f), roots = await this.#fileRoots(new URLSearchParams({ id }));
       // Fichiers cités : seulement ceux qui existent dans les dossiers de la session ; réponse gardée une minute par nom.
       const now = nowMs(), known = this.#citedKnown;
       const find = (name: string): string | null => {
@@ -748,25 +748,25 @@ export class Server {
   }
 
   /** Dossiers où chercher un fichier cité par la session `id` (files.ts) ; null si l'identifiant est invalide. */
-  #fileRoots(q: URLSearchParams): FileRoots | null {
+  async #fileRoots(q: URLSearchParams): Promise<FileRoots | null> {
     const id = (q.get('id') ?? '').trim().toLowerCase();
     if (!GUID.test(id)) return null;
     // Session inconnue du cache : lue seulement si son transcript existe (un identifiant inventé n'entre pas au cache).
     const tempDir = process.env.TEMP || tmpdir(), m = this.d.metaCache.has(id) || this.d.findTranscript(id) ? this.d.meta(id) : null;
     const dirs = [m?.wt, m?.cwd].filter((d): d is string => !!d);
-    return { dirs: [...new Set([...dirs, ...scratchpads(tempDir, id, parseHints(q.get('hints')))])], tempDir, claudeDir: this.cfg.claude, known: this.#indicatorReader.known(id) };
+    return { dirs: [...new Set([...dirs, ...await scratchpads(tempDir, id, parseHints(q.get('hints')))])], tempDir, claudeDir: this.cfg.claude, known: this.#indicatorReader.known(id) };
   }
   /** `/api/files?id=…&names=a%0Ab&hints=6d193f22` : ceux des noms (un par ligne) qui désignent un fichier de la session. */
-  #files(url: URL, res: ServerResponse): void {
-    const roots = this.#fileRoots(url.searchParams);
+  async #files(url: URL, res: ServerResponse): Promise<void> {
+    const roots = await this.#fileRoots(url.searchParams);
     if (!roots) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
     const found: Record<string, string> = {};
     for (const n of [...new Set((url.searchParams.get('names') ?? '').split('\n'))].slice(0, MAX_NAMES)) { const p = resolveFile(n, roots); if (p) found[n] = p; }
     json(res, 200, { found });
   }
   /** `/api/file?id=…&name=…[&hints=…][&dl=1]` : le fichier lui-même, à lire dans un onglet ou à télécharger. */
-  #file(url: URL, res: ServerResponse): void {
-    const roots = this.#fileRoots(url.searchParams);
+  async #file(url: URL, res: ServerResponse): Promise<void> {
+    const roots = await this.#fileRoots(url.searchParams);
     const r = roots ? readSessionFile(resolveFile(url.searchParams.get('name'), roots)) : readSessionFile(null);
     try {
       res.statusCode = r.status;
@@ -958,7 +958,7 @@ export class Server {
           break;
         }
         case '/api/reveal': {                             // fichier cité : l'explorateur s'ouvre dessus, sur CE poste (files.ts)
-          const roots = this.#fileRoots(q), p = roots ? resolveFile(q.get('name'), roots) : null;
+          const roots = await this.#fileRoots(q), p = roots ? resolveFile(q.get('name'), roots) : null;
           if (!p) { status = 404; body = JSON.stringify({ error: T('fichier introuvable dans les dossiers de la session', 'file not found in the session\'s folders') }); }
           else body = JSON.stringify({ error: revealFile(p) });
           break;
@@ -1050,7 +1050,7 @@ export class Server {
           const dir = want && starters.some((x) => x.newBranch) ? (await this.d.newFolders()).find((f) => f.path.toLowerCase() === want.toLowerCase()) : undefined;
           const branchStarters = dir ? await this.branchCommands.present(dir.path, starters.filter((x) => x.newBranch).map((x) => x.command)) : [];
           // `commands` : celles du dossier choisi quand il est donné — une amorce dont la commande y est déjà se lance sans branche.
-          body = JSON.stringify({ commands: this.actions.commands.list(dir ? dir.path : psString(s?.cwd)), shortcuts: this.cfg.ui.shortcuts ?? defaultShortcuts(), starters, branchStarters });
+          body = JSON.stringify({ commands: await this.actions.commands.list(dir ? dir.path : psString(s?.cwd)), shortcuts: this.cfg.ui.shortcuts ?? defaultShortcuts(), starters, branchStarters });
           break;
         }
         case '/api/folders': body = JSON.stringify({ folders: await this.d.newFolders() }); break;
