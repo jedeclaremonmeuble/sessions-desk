@@ -196,6 +196,22 @@ describe('réponse qu’aucun run n’a suivie', () => {
     // Un effet qui ne vise que l'autre demande ne dit rien de celle-ci.
     expect(fns.decisionTodo(answered([{ questionId: 'correctif', selected: ['relancer'] }]), { kind: 'none' }, '111111')).toEqual({ state: 'unapplied', effect: '', line: null });
   });
+  test('effet « demander à un collègue » : gardé sur l’option, et dit tant qu’aucun run n’a préparé la question', () => {
+    const dep = { id: 'dep', header: 'Dépendance', question: 'Comment avancer ?', options: [{ id: 'demander', label: 'Demander, puis cadrer', effect: 'ask', subject: 'Facturation', referent: 'Alex Martin', channel: 'teams' }, { id: 'attendre', label: 'Attendre', effect: 'none' }] };
+    const asked = fns.cardDecision({ id: 8, hd: '111111', kind: 'arbitrage', flavor: 'arbitrage', questions: [dep], answeredAt: '2026-11-21T14:54:00', answers: [{ questionId: 'dep', selected: ['demander'] }] });
+    expect((fns.cardForm({ id: 8, questions: [dep] }).questions[0]!.options as Record<string, unknown>[]).map((x) => x.effect)).toEqual(['ask', 'none']);
+    expect(asked.lines).toEqual([{ header: 'Dépendance', picked: ['Demander, puis cadrer'], other: '', effects: [{ effect: 'ask', hd: '' }] }]);
+    // Le lanceur n'a pas encore lu la réponse : elle tient, « feu vert attendu » ne repasse pas devant.
+    expect(fns.decisionTodo(asked, { kind: 'pending', hold: '' }, '111111')).toMatchObject({ state: 'pending', effect: 'ask' });
+    expect(fns.decidedHolds('go', { state: 'pending', effect: 'ask' })).toBe('pending');
+    // Une heure sans run : la question n'a pas été préparée — on le dit, sans proposer le feu vert à la place.
+    expect(fns.decisionTodo(asked, { kind: 'none' }, '111111')).toMatchObject({ state: 'unapplied', effect: 'ask', line: { header: 'Dépendance' } });
+    // Clore ou lancer un correctif sur la même carte passent devant.
+    const both = fns.cardDecision({ ...card, questions: [dep, suivi], answers: [{ questionId: 'dep', selected: ['demander'] }, { questionId: 'suivi', selected: ['doublon'] }] });
+    expect(fns.decisionTodo(both, { kind: 'none' }, '111111')).toMatchObject({ effect: 'close' });
+    // La question est à envoyer : une réponse que le lanceur n'a pas encore lue tient aussi devant ce « à toi ».
+    expect(fns.decidedHolds('send', { state: 'pending', effect: '' })).toBe('pending');
+  });
   test('decisionTodo : rien à dire quand un run a suivi, ou quand la réponse n’attendait rien', () => {
     const d = answered([{ questionId: 'suivi', selected: ['doublon'] }]);
     expect(fns.decisionTodo(d, { kind: 'done', run: { dir: 'a' } }, '111111')).toBeNull();

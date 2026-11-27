@@ -14,7 +14,7 @@ type Ev = { kind: string; at: number; end: number; gap: number; run?: { phase: s
 type Guide = { look: string; who: string; text: string };
 type Fns = { requestTimeline: (runs: unknown[] | null, given: unknown[] | null, exchanges: unknown[] | null, now: number) => Ev[]; guideOf: (g: Record<string, unknown>) => Guide };
 const T = (fr: string): string => fr;
-const fns = new Function('T', 'const TL_GAP_MS = 30 * 60000;\n' + ['requestTimeline', 'guideOf'].map(grab).join('\n') + '\nreturn { requestTimeline, guideOf };')(T) as Fns;
+const fns = new Function('T', 'const TL_GAP_MS = 30 * 60000;\n' + ['requestTimeline', 'askAbout', 'guideOf'].map(grab).join('\n') + '\nreturn { requestTimeline, guideOf };')(T) as Fns;
 
 const NOW = Date.UTC(2026, 10, 25, 9, 0, 0), MIN = 60000, HOUR = 60 * MIN;
 
@@ -46,6 +46,24 @@ describe('requestTimeline : un seul fil, le plus récent d’abord', () => {
   });
 });
 
+describe('guideOf : la demande attend un collègue', () => {
+  const ask = { referent: 'Alex Martin', subject: 'Facturation', channel: 'card' };
+  test('question partie par carte : on dit qui est attendu, pas « feu vert attendu »', () => {
+    const g = fns.guideOf({ ask, ball: 'other' });
+    expect(g).toMatchObject({ look: 'idle', who: '⏳ Attend Alex Martin' });
+    expect(g.text).toContain('sur « Facturation »');
+    expect(g.text).toContain('rien n’est attendu de toi');
+    expect(fns.guideOf({ ask: { ...ask, subject: '' }, ball: 'other' }).text).not.toContain('«');
+  });
+  test('ce qui prime reste devant : run en cours, demande close, sujet repris en session', () => {
+    expect(fns.guideOf({ ask, ball: 'launcher', running: true, phase: 'suite' }).look).toBe('busy');
+    expect(fns.guideOf({ ask, ball: 'other', closed: true }).who).toContain('close');
+    expect(fns.guideOf({ ask, ball: 'other', carried: true }).who).toContain('session');
+    // Sans attente publiée : la phrase d'avant.
+    expect(fns.guideOf({ ball: 'other' }).who).toBe('⏳ En attente de quelqu’un d’autre');
+  });
+});
+
 describe('guideOf : où on en est, quoi faire', () => {
   const todo = (kind: string, text: string) => ({ kind, text });
   test('à toi : le geste attendu, dit sans son émoji de pastille', () => {
@@ -53,7 +71,12 @@ describe('guideOf : où on en est, quoi faire', () => {
     expect(g).toMatchObject({ look: 'ask', who: '👉 À toi — PR à valider' });
     expect(g.text).toContain('PR #42');
     expect(fns.guideOf({ todo: todo('refused', '⚠ Livraison refusée'), pr: 42 }).look).toBe('waiting');
-    for (const k of ['question', 'go', 'close', 'manual', 'other']) expect(fns.guideOf({ todo: todo(k, '▶ x') }).text.length, k).toBeGreaterThan(20);
+    for (const k of ['question', 'go', 'close', 'manual', 'send', 'other']) expect(fns.guideOf({ todo: todo(k, '▶ x') }).text.length, k).toBeGreaterThan(20);
+    // Question à envoyer à un collègue : on dit où elle est, que rien n'est parti, et le sujet quand il est connu.
+    const send = fns.guideOf({ todo: todo('send', '✉️ Question à envoyer à Alex Martin'), ask: { referent: 'Alex Martin', subject: 'Facturation', channel: 'teams' }, ball: 'user' });
+    expect(send).toMatchObject({ look: 'ask', who: '👉 À toi — Question à envoyer à Alex Martin' });
+    expect(send.text).toContain('sur « Facturation »');
+    expect(send.text).toContain('rien n’est parti');
     // Feu vert porté par une carte : la décision se prend sur la carte.
     expect(fns.guideOf({ todo: todo('go', '▶ Feu vert à donner'), cards: 1 }).text).toContain('carte');
     expect(fns.guideOf({ todo: todo('go', '▶ Feu vert attendu'), cards: 0 }).text).toContain('feu vert');

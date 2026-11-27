@@ -145,6 +145,27 @@ describe('« à toi » : ce que la demande attend de l’utilisateur', () => {
     expect(done({ conclusion: 'manual' })).toMatchObject({ orders: view({ stage: 'diagnosis-held', conclusion: 'manual' }).orders, conclusion: 'manual' });
     for (const w of ['actor', 'runner', null, undefined, 7]) expect(todo({ stage: 'diagnosis-held', conclusion: 'manual', waitingOn: w }), String(w)).toBe('manual');
   });
+  test('question posée à un collègue : plus de feu vert attendu — rien « à toi » par carte, l’envoi à faire par Teams', () => {
+    const card = { referent: 'Alex Martin', subject: 'Facturation', channel: 'card' }, teams = { ...card, channel: 'teams' };
+    const held = (ask: unknown, o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', waitingOn: 'actor', ask, ...o });
+    // Partie par carte : personne d'ici n'est attendu, le feu vert reste offert sans être annoncé.
+    expect(held(card)).toMatchObject({ todo: null, ball: 'other', ask: card, orders: ['go', 'verdict'], abandon: true });
+    // À envoyer : c'est le geste qui reste.
+    expect(held(teams)).toMatchObject({ todo: { kind: 'send', stage: 'diagnosis-held' }, ball: 'user', ask: teams, orders: ['go', 'verdict'] });
+    // Le run parle d'abord : en cours, la demande est chez le lanceur.
+    expect(held(card, { running: true })).toMatchObject({ todo: null, ball: 'launcher' });
+    // Feu vert déjà donné (run `go`) : rien n'est à envoyer d'ici, le correctif part.
+    expect(held(teams, { phase: 'go' }).todo).toBeNull();
+    // Demande traitée ailleurs : plus personne n'est attendu.
+    expect(held(teams, { waitingOn: 'recap' })).toMatchObject({ todo: null, ball: 'done' });
+    // L'attente ne vaut qu'au diagnostic posé : un correctif en route l'ignore.
+    expect(view({ phase: 'dev', stage: 'dev-running', ask: card })).toMatchObject({ ask: null });
+    // Forme inattendue : comme si rien n'était publié.
+    for (const bad of [null, 'Alex', [card], { referent: 'Alex Martin' }, { ...card, channel: 'email' }, { ...card, referent: ' ' }])
+      expect(held(bad), JSON.stringify(bad)).toMatchObject({ ask: null, todo: { kind: 'go' }, ball: 'user' });
+    // Texte borné : ce qui s'affiche vient d'un fichier écrit ailleurs.
+    expect(held({ ...card, referent: 'x'.repeat(200), subject: 'y'.repeat(200) }).ask).toEqual({ referent: 'x'.repeat(80), subject: 'y'.repeat(60), channel: 'card' });
+  });
   test('diagnostic sans correctif de code : à clore, ou geste à la main — plus un feu vert attendu', () => {
     const held = (conclusion: unknown, o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', conclusion, fixKinds: ['none', 'external', 'Pas-Un-Type', 7], ...o });
     expect(held('none').todo).toEqual({ kind: 'close', stage: 'diagnosis-held' });

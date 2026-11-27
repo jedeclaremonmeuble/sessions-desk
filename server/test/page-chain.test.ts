@@ -19,7 +19,7 @@ type Fns = { chainOf: (m: unknown) => Step[]; chainSummary: (s: Step[] | null) =
 const T = (fr: string): string => fr;
 const LOCALE = 'fr-FR', hhmm = (t: number): string => new Date(t).toISOString().slice(11, 16);
 const fns = new Function('T', 'LOCALE', 'hhmm', konst('MODE_VALUES') + js.match(/\nconst MODE_FR = \{[\s\S]*?\n\};\n/)![0] + konst('STANDING_WAIT_FR') + konst('STANDING_DROP_FR') + konst('GIVEN_FR')
-  + ['chainOf', 'chainSummary', 'chainAfter', 'guideOf', 'standingText', 'givenLine'].map(grab).join('\n')
+  + ['chainOf', 'chainSummary', 'chainAfter', 'askAbout', 'guideOf', 'standingText', 'givenLine'].map(grab).join('\n')
   + '\nreturn { chainOf, chainSummary, chainAfter, guideOf, standingText, givenLine, MODE_VALUES, MODE_FR };')(T, LOCALE, hhmm) as Fns;
 const who = (m: unknown): Record<string, string> => Object.fromEntries(fns.chainOf(m).map((s) => [s.key, s.who]));
 
