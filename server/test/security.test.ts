@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
-import { ACTIONS, MAX_BODY, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK } from '../src/http.ts';
+import { ACTIONS, MAX_BODY, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-securite-'));
@@ -36,6 +36,19 @@ describe('connexion d’un outil (connections.ts)', () => {
     expect(ACTIONS.has('/api/connections/login')).toBe(true);
     expect(REMOTE_NEVER.has('/api/connections/login')).toBe(true);
     expect(REMOTE_OK.has('/api/connections/login')).toBe(false);
+  });
+});
+
+describe('éditeur embarqué (page/vendor/monaco)', () => {
+  test('scripts et feuilles de style sous vs/, rien d’autre', () => {
+    expect(vendorFile('/vendor/monaco/vs/loader.js')).toEqual(['vendor/monaco/vs/loader.js', 'text/javascript; charset=utf-8']);
+    expect(vendorFile('/vendor/monaco/vs/editor/editor.main.css')).toEqual(['vendor/monaco/vs/editor/editor.main.css', 'text/css; charset=utf-8']);
+    expect(vendorFile('/vendor/monaco/vs/assets/json.worker-BJDtq78O.js')?.[0]).toBe('vendor/monaco/vs/assets/json.worker-BJDtq78O.js');
+    for (const p of ['/vendor/monaco/LICENSE', '/vendor/monaco/vs/', '/vendor/monaco/vs/../../app.js', '/vendor/monaco/vs/.git/x.js', '/vendor/monaco/vs/a\\b.js',
+      '/vendor/monaco/vs//x.js', '/vendor/monaco/vs/x.json', '/vendor/other/vs/x.js', '/vendor/monaco/vs/x.js/', '/vendor/monaco/vs/%2e%2e/x.js']) expect(vendorFile(p), p).toBeNull();
+  });
+  test('jamais par le relais : l’éditeur de configuration ne s’ouvre que sur le poste', () => {
+    expect([...REMOTE_OK].some((p) => p.startsWith('/vendor'))).toBe(false);
   });
 });
 

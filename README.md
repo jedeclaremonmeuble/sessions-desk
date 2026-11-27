@@ -352,7 +352,8 @@ another one, which any local program could already do.
 - **Driver** (`driver/`, .NET) — a resident helper the server talks to over stdin/stdout. It attaches to a
   session's console to read its screen or type into it, focuses the right Windows Terminal tab, opens tabs and
   shows notifications. On macOS and Linux its place is taken by a tmux driver inside the server.
-- **Page** — plain JavaScript, no framework, no build step.
+- **Page** — plain JavaScript, no framework, no build step. One third-party library ships with it, as files: the
+  Monaco editor (`page/vendor/monaco`), used by the configuration editor only.
 
 Sessions Desk does not use the Claude API and never sees your credentials. It drives the same terminal sessions
 you would drive by hand.
@@ -489,6 +490,11 @@ protected key changed. Protected keys run a program or widen who can act on the 
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
+
+That editor is [Monaco](https://microsoft.github.io/monaco-editor/), the editor of VS Code: it colours the JSON,
+completes the keys from the schema, shows their description on hover and underlines what does not match while you
+type; `Ctrl+S` saves. It is loaded when the ⚙ button is first clicked, from the copy kept in `page/vendor/monaco` —
+nothing is fetched from the Internet. Should it fail to load, the plain text box it replaces stays in use.
 
 | Key | Purpose |
 |---|---|
@@ -1033,7 +1039,8 @@ text needs both.
 
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE). The Monaco editor in `page/vendor/monaco` is Microsoft's, under the MIT license too; its license and
+third-party notices are kept beside it.
 
 ## Gestures journal
 

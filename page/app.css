@@ -885,6 +885,7 @@ button.danger { color:var(--waiting); } button.danger:hover { border-color:var(-
 .cfgdlg::backdrop { background:rgba(0,0,0,.35); }
 .cfgfile, .cfgprot { color:var(--mute); font-size:calc(12px * var(--subk, 1)); word-break:break-all; }
 .cfgdlg textarea { flex:1; min-height:200px; resize:none; font:12px/1.45 ui-monospace, Consolas, monospace; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:8px; tab-size:2; }
+.cfged { flex:1; min-height:200px; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
 .cfgout { font-size:calc(12px * var(--subk, 1)); max-height:22vh; overflow:auto; }
 .cfgout .bad { color:var(--waiting); } .cfgout .ok { color:var(--busy); } .cfgout .warn { color:var(--ask); }
 .cfgbtns { display:flex; gap:8px; justify-content:flex-end; }

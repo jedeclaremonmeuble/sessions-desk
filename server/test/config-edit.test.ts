@@ -130,3 +130,21 @@ describe('page : compte rendu (cfgLines)', () => {
     expect(cfgLines(null, 'check')[0]![0]).toBe('bad');
   });
 });
+
+describe('page : schémas donnés à l’éditeur (cfgSchemas)', () => {
+  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const m = /\nfunction cfgSchemas\(schema, own, text\) \{[\s\S]*?\n\}\n/.exec(js);
+  if (!m) throw new Error('cfgSchemas introuvable dans la page');
+  const cfgSchemas = new Function(`${m[0]}; return cfgSchemas;`)() as (schema: unknown, own: string, text: string) => { uri: string; fileMatch?: string[]; schema: unknown }[];
+  const schema = { type: 'object' }; const own = 'http://localhost:8891/config.schema.json';
+  test('le schéma du serveur vaut pour tout texte', () => {
+    expect(cfgSchemas(schema, own, '{}')).toEqual([{ uri: own, fileMatch: ['*'], schema }]);
+    expect(cfgSchemas(schema, own, `{ "$schema": "${own}" }`)).toHaveLength(1);
+  });
+  test('« $schema » qui cite une autre adresse : le même schéma sous cette adresse, rien à aller lire', () => {
+    expect(cfgSchemas(schema, own, '{ "$schema": "http://localhost:8765/config.schema.json" }')[1]).toEqual({ uri: 'http://localhost:8765/config.schema.json', schema });
+  });
+  test('texte illisible ou « $schema » qui n’est pas une adresse : le schéma du serveur seul', () => {
+    for (const t of ['{ "ui": ', '', '{ "$schema": 3 }', '{ "$schema": "" }', '[]', 'null']) expect(cfgSchemas(schema, own, t), t).toHaveLength(1);
+  });
+});
