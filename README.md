@@ -273,6 +273,25 @@ Nothing is written when the hook is already there; otherwise the current file is
 `settings.json.bak-install-hook-<date>`. An unreadable file is never touched. `--port` targets another port,
 `--settings` another file. The hook applies to Claude Code sessions started afterwards.
 
+### Checking the installation
+
+The server depends on things outside this repository that fail quietly: a program missing from the `PATH`, a driver
+that was never built, a scheduled task left disabled, a file a module names that is not there. One command reviews
+them and says what to run for each line that is not in order:
+
+```powershell
+npm run doctor   # in server/
+```
+
+It checks Node.js and the programs the server calls (`claude`, Windows Terminal or `tmux`, `git`, `gh`, Tailscale),
+the config file, whether the server answers and its state loop runs, the driver, the "turn done" hook and the skill,
+the state folder, the deployed copy with its scheduled tasks and the last decision of the automatic update, and the
+folders, files and programs named by the modules that are on. It reads only: nothing is written, installed or
+repaired, and it runs no `git fetch` (how far the deployed copy is behind is read from what the clone already knows).
+
+`--port` targets another server than 8765, `--config` another config file, `--json` prints the sections for a
+program. Exit code: 0 without error (warnings are not errors), 1 with at least one error, 2 for an invalid option.
+
 ## macOS and Linux (preview)
 
 Outside Windows, nothing lets a program read another terminal's screen or type into it. Sessions Desk therefore
