@@ -846,6 +846,19 @@ function peerHome(selfUrl, name) {
 function newHosts(peers) {
   return (peers || []).filter(p => p && p.ok && p.name).map(p => p.name);
 }
+// Liste « Poste » de « Nouvelle session » : ce que le compte connecté sur un poste a consommé de sa semaine, pour
+// choisir où lancer. `qs` : relevés bruts du poste (`quota` de l'état, d'ici ou d'un pair). Compte connecté d'abord ;
+// relevé absent ou d'avant la remise : rien. Plusieurs comptes connectés : le plus consommé. PURE (testée).
+function hostQuota(qs, now) {
+  const all = (qs || []).filter(q => q && typeof q === 'object'), act = all.some(q => q.active) ? all.filter(q => q.active) : all;
+  const pcts = act.filter(q => typeof q.weeklyPct === 'number' && !(q.weeklyResetsAt && q.weeklyResetsAt <= now)).map(q => q.weeklyPct);
+  return pcts.length ? Math.round(Math.max(...pcts)) + T(' % de la semaine', '% of the week') : '';
+}
+// Libellé d'un poste dans cette liste : son nom, puis sa consommation — ou le fait qu'elle n'y est pas relevée, pour
+// qu'un poste sans chiffre ne passe pas pour un poste sans consommation. PURE (testée).
+function hostLabel(name, quota) {
+  return name + '  —  ' + (quota || T('quota non relevé', 'quota not read'));
+}
 // Ce qui part à /api/new : sur un autre poste, ni dérivation ni brouillon — la session source et le brouillon vivent
 // sur ce poste-ci. PURE (testée).
 function newBody(host, f) {
@@ -7750,7 +7763,10 @@ function renderNew() {
   const hosts = fork ? [] : newHosts(data && data.peers);
   if (!hosts.includes(newHost)) newHost = '';
   const host = el('select'); host.id = 'nf-host';
-  for (const [v, lab] of [['', T('Ce poste', 'This machine')], ...hosts.map(h => [h, '🖧 ' + h])]) { const o = el('option', null, lab); o.value = v; host.append(o); }
+  // Chaque poste avec la consommation hebdomadaire du compte connecté LÀ-BAS (lue à l'ouverture du formulaire).
+  const now = (data && data.now) || Date.now(), peerQuota = h => hostQuota(hostOf({ machine: h }, data).quota, now);
+  for (const [v, lab] of [['', hostLabel(T('Ce poste', 'This machine'), hostQuota(data && data.quota, now))], ...hosts.map(h => [h, hostLabel('🖧 ' + h, peerQuota(h))])]) { const o = el('option', null, lab); o.value = v; host.append(o); }
+  host.title = T('Le pourcentage est la part du quota hebdomadaire déjà consommée par le compte connecté sur ce poste.', 'The percentage is the share of the weekly quota already used by the account signed in on that machine.');
   host.value = newHost;
   const hostHint = el('div', 'hint', T('Sur un autre poste : la session s’ouvre dans un onglet de terminal LÀ-BAS, dans un dossier que ce poste propose, avec son compte et son quota. Les pièces jointes y sont recopiées au lancement ; les brouillons restent sur ce poste-ci.', 'On another machine: the session opens in a terminal tab THERE, in a folder that machine offers, with its account and its quota. Attachments are copied there at launch; drafts stay on this machine.'));
   if (newPrefill && !draft) main.append(el('div', 'banner', newPrefill.note || T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched or merged from here.')));
