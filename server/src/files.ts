@@ -11,7 +11,8 @@
 // sous .git, 20 Mo au plus. Le fichier est servi en texte brut ou en image vérifiée, sous une politique « sandbox » :
 // un .html ou un .svg ne s'exécute jamais sur l'origine du serveur.
 import { spawn } from 'node:child_process';
-import { closeSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { T } from './i18n.ts';
 import { sniffImage } from './image.ts';
@@ -46,17 +47,18 @@ export function parseHints(raw: string | null | undefined): string[] {
   return [...new Set(String(raw ?? '').toLowerCase().split(',').map((s) => s.trim()).filter((s) => HINT.test(s)))].slice(0, 4);
 }
 
-/** Scratchpads des sessions dont l'identifiant est `id` ou commence par l'un des `hints`, sous <temp>/claude. */
-export function scratchpads(tempDir: string, id: string | null, hints: string[]): string[] {
+/** Scratchpads des sessions dont l'identifiant est `id` ou commence par l'un des `hints`, sous <temp>/claude.
+ *  Lectures asynchrones, un dossier de projet à côté de l'autre : ce dossier temporaire en compte des dizaines, et
+ *  les lister l'un après l'autre en synchrone gelait le serveur sur un disque saturé. */
+export async function scratchpads(tempDir: string, id: string | null, hints: string[]): Promise<string[]> {
   const root = join(tempDir, 'claude'), out: string[] = [];
   const want = (s: string): boolean => SID.test(s) && (s === id || hints.some((h) => s.startsWith(h)));
-  let projects: string[] = [];
-  try { projects = readdirSync(root); } catch { return out; }
-  for (const p of projects) {
-    let ss: string[] = [];
-    try { ss = readdirSync(join(root, p)); } catch { continue; }
-    for (const s of ss) if (want(s)) { const d = join(root, p, s, 'scratchpad'); if (isDir(d)) (s === id ? out.unshift(d) : out.push(d)); }
-  }
+  const ls = async (d: string): Promise<string[]> => { try { return await readdir(d); } catch { return []; } };
+  const found = await Promise.all((await ls(root)).map(async (p) => Promise.all((await ls(join(root, p))).filter(want).map(async (s) => {
+    const d = join(root, p, s, 'scratchpad');
+    try { return (await stat(d)).isDirectory() ? { s, d } : null; } catch { return null; }
+  }))));
+  for (const f of found.flat()) if (f) (f.s === id ? out.unshift(f.d) : out.push(f.d));
   return out;
 }
 function isDir(p: string): boolean { try { return statSync(p).isDirectory(); } catch { return false; } }

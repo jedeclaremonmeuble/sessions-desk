@@ -326,7 +326,7 @@ export interface TransferDeps {
   selfOrigin(): string | null;
   /** Tape une ligne dans la session : l'erreur, ou null. */
   send(pid: number, text: string): Promise<string | null>;
-  commands(cwd: string): string[];
+  commands(cwd: string): string[] | Promise<string[]>;
   /** Une passation de contexte est en cours pour cette session (handoff.ts). */
   handingOff(sessionId: string): boolean;
   tags(sessionId: string): { axis: string; v: string }[];
@@ -368,7 +368,7 @@ export class Transfers {
     const sess = s!, at = nowMs(), id = this.deps.newId();
     const dir = this.deps.sf('team-out'); try { mkdirSync(dir, { recursive: true }); } catch { /* l'écriture le dira */ }
     const file = join(dir, `${id}.md`);
-    const cmd = handoffSkill(this.deps.commands(psString(sess.cwd)));
+    const cmd = handoffSkill(await this.deps.commands(psString(sess.cwd)));
     const err = cmd ? await this.deps.send(Number(sess.pid), transferPrompt(cmd, file, member!.name)) : noSkill();
     if (err) return { error: err };
     const g = obj(sess.git);

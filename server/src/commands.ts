@@ -11,10 +11,10 @@
 //   - les AVERTISSEMENTS : ce qui ouvre un menu dans le terminal (`dialog`), ce qui ne se rattrape pas (`risky`),
 //     ce qui change aussi le réglage par défaut des prochaines sessions (`persist`), ce qui s'exécute tout de
 //     suite même pendant un tour (`immediate` ; le reste attend la fin du tour, en file).
-import { readdirSync, readFileSync } from 'node:fs';
+import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { T } from './i18n.ts';
-import { isDir, isFile, readJson, stripBom } from './util.ts';
+import { own, stripBom } from './util.ts';
 
 /** `dialog` : 'always' = ouvre toujours un menu ; 'bare' = seulement sans argument (« /mcp » oui, « /mcp reconnect all » non). */
 export interface SlashCommand {
@@ -181,68 +181,89 @@ export function frontmatter(text: string): Record<string, string> {
   }
   return out;
 }
-const head = (file: string): Record<string, string> => { try { return frontmatter(readFileSync(file, 'utf8').slice(0, 8192)); } catch { return {}; } };
+// Tout ce qui suit lit le disque SANS bloquer : sur un disque saturé, une lecture synchrone gelait tout le serveur
+// (page, ping) le temps qu'elle revienne. Les lectures d'un même dossier partent ensemble ; l'ordre du résultat reste
+// celui du dossier.
+/** En-tête d'un fichier Markdown ; null s'il ne se lit pas (absent, dossier). Seul le début du fichier est lu. */
+const head = async (file: string): Promise<Record<string, string> | null> => {
+  let fh;
+  try { fh = await open(file, 'r'); } catch { return null; }
+  try {
+    const b = Buffer.allocUnsafe(32_768), { bytesRead } = await fh.read(b, 0, b.length, 0);
+    const h = frontmatter(b.toString('utf8', 0, bytesRead).slice(0, 8192));
+    for (const k of Object.keys(h)) h[k] = own(h[k]!);   // gardées 30 s et plus : sans le texte lu derrière elles
+    return h;
+  } catch { return null; } finally { await fh.close().catch(() => undefined); }
+};
 const short = (s: string | undefined): string => { const t = (s ?? '').replace(/\s+/g, ' ').trim(); return t.length > 160 ? t.slice(0, 159) + '…' : t; };
-const ls = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
+const ls = async (dir: string): Promise<string[]> => { try { return await readdir(dir); } catch { return []; } };
+const isDir = async (p: string): Promise<boolean> => { try { return (await stat(p)).isDirectory(); } catch { return false; } };
+const readJson = async (file: string): Promise<unknown> => { try { return JSON.parse(stripBom(await readFile(file, 'utf8'))); } catch { return undefined; } };
 const slug = (s: string): string => s.trim().toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '');
 
 /** Skills (`skills/<nom>/SKILL.md`, et ceux qu'un plugin déclare) et commandes (`commands/*.md`, un niveau de sous-dossier) d'un dossier `.claude`
  *  ou d'un plugin. `prefix` : nom du plugin (« hookify » ⇒ /hookify:list). */
-export function scanDir(root: string, source: SlashCommand['source'], prefix = ''): SlashCommand[] {
+export async function scanDir(root: string, source: SlashCommand['source'], prefix = ''): Promise<SlashCommand[]> {
   const out: SlashCommand[] = [];
   const add = (raw: string, h: Record<string, string>): void => {
     const n = slug(raw); if (!n || h['user-invocable'] === 'false') return;
     const name = '/' + (prefix ? prefix + ':' : '') + n;
     if (NAME.test(name)) out.push({ name, desc: short(h.description), args: short(h['argument-hint']).slice(0, 80), source, dialog: '', risky: false, persist: false, immediate: false, forms: [] });
   };
-  const skill = (dir: string): boolean => { const f = join(dir, 'SKILL.md'); if (!isFile(f)) return false; const h = head(f); add(h.name || basename(dir), h); return true; };
-  for (const d of ls(join(root, 'skills'))) skill(join(root, 'skills', d));
+  type Found = [raw: string, h: Record<string, string>];
+  const skill = async (dir: string): Promise<Found | null> => { const h = await head(join(dir, 'SKILL.md')); return h ? [h.name || basename(dir), h] : null; };
+  const skills = async (dir: string): Promise<(Found | null)[]> => Promise.all((await ls(dir)).map((d) => skill(join(dir, d))));
   // Un plugin peut ranger ses skills ailleurs et les déclarer (`skills` de `.claude-plugin/plugin.json`) : chaque
   // chemin est un skill, ou un dossier de skills. Rien n'est lu hors du dossier du plugin.
-  if (source === 'plugin') {
-    const decl = (readJson(join(root, '.claude-plugin', 'plugin.json')) as { skills?: unknown } | null)?.skills;
-    for (const p of (Array.isArray(decl) ? decl : [decl]).filter((x): x is string => typeof x === 'string')) {
-      const dir = resolve(root, p), rel = relative(root, dir);
-      if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
-      if (!skill(dir)) for (const d of ls(dir)) skill(join(dir, d));
-    }
-  }
-  const cmds = join(root, 'commands');
-  for (const e of ls(cmds)) {
-    const p = join(cmds, e);
-    if (e.toLowerCase().endsWith('.md')) add(e.slice(0, -3), head(p));
-    else if (isDir(p)) for (const f of ls(p)) if (f.toLowerCase().endsWith('.md')) add(f.slice(0, -3), head(join(p, f)));
-  }
+  const declared = async (): Promise<(Found | null)[]> => {
+    if (source !== 'plugin') return [];
+    const decl = (await readJson(join(root, '.claude-plugin', 'plugin.json')) as { skills?: unknown } | null)?.skills;
+    const dirs = (Array.isArray(decl) ? decl : [decl]).filter((x): x is string => typeof x === 'string').map((p) => resolve(root, p))
+      .filter((dir) => { const rel = relative(root, dir); return !!rel && !rel.startsWith('..') && !isAbsolute(rel); });
+    return (await Promise.all(dirs.map(async (dir) => { const one = await skill(dir); return one ? [one] : skills(dir); }))).flat();
+  };
+  const commands = async (): Promise<(Found | null)[]> => {
+    const cmds = join(root, 'commands'), md = (e: string): boolean => e.toLowerCase().endsWith('.md');
+    const file = async (dir: string, e: string): Promise<Found> => [e.slice(0, -3), await head(join(dir, e)) ?? {}];
+    return (await Promise.all((await ls(cmds)).map(async (e): Promise<Found[]> => {
+      if (md(e)) return [await file(cmds, e)];
+      const sub = join(cmds, e);
+      return Promise.all((await ls(sub)).filter(md).map((f) => file(sub, f)));
+    }))).flat();
+  };
+  for (const part of await Promise.all([skills(join(root, 'skills')), declared(), commands()])) for (const f of part) if (f) add(f[0], f[1]);
   return out;
 }
 
 /** Plugins activés (`enabledPlugins` des réglages utilisateur et du projet) → dossier d'installation. */
-function pluginDirs(claude: string, projectDirs: string[]): { name: string; dir: string }[] {
+async function pluginDirs(claude: string, projectDirs: string[]): Promise<{ name: string; dir: string }[]> {
   const on = new Set<string>();
-  for (const f of [join(claude, 'settings.json'), ...projectDirs.flatMap((d) => [join(d, 'settings.json'), join(d, 'settings.local.json')])]) {
-    const e = (readJson(f) as { enabledPlugins?: unknown } | null)?.enabledPlugins;
+  const files = [join(claude, 'settings.json'), ...projectDirs.flatMap((d) => [join(d, 'settings.json'), join(d, 'settings.local.json')])];
+  const [inst0, ...settings] = await Promise.all([readJson(join(claude, 'plugins', 'installed_plugins.json')), ...files.map(readJson)]);
+  for (const j of settings) {
+    const e = (j as { enabledPlugins?: unknown } | null)?.enabledPlugins;
     if (e && typeof e === 'object') for (const [k, v] of Object.entries(e)) { if (v === true) on.add(k); else if (v === false) on.delete(k); }
   }
-  const inst = (readJson(join(claude, 'plugins', 'installed_plugins.json')) as { plugins?: Record<string, unknown> } | null)?.plugins ?? {};
-  const out: { name: string; dir: string }[] = [];
-  for (const key of on) {
+  const inst = (inst0 as { plugins?: Record<string, unknown> } | null)?.plugins ?? {};
+  const found = await Promise.all([...on].map(async (key) => {
     const list = inst[key]; const first = Array.isArray(list) ? list.find((x) => x && typeof x === 'object' && typeof (x as { installPath?: unknown }).installPath === 'string') : null;
     const dir = first ? (first as { installPath: string }).installPath : '';
-    if (dir && isDir(dir)) out.push({ name: slug(key.split('@')[0] ?? ''), dir });
-  }
-  return out;
+    return dir && await isDir(dir) ? { name: slug(key.split('@')[0] ?? ''), dir } : null;
+  }));
+  return found.filter((x): x is { name: string; dir: string } => x !== null);
 }
 
 /** Les dossiers `.claude` du dossier de la session et de ses parents (le plus proche d'abord), hors celui de
  *  l'utilisateur. `top` : dossier au-dessus duquel on ne remonte pas (tests : rien du poste n'est lu). */
-export function projectClaudeDirs(cwd: string, claude: string, top = ''): string[] {
-  const out: string[] = []; let d = cwd;
+export async function projectClaudeDirs(cwd: string, claude: string, top = ''): Promise<string[]> {
+  const cand: string[] = []; let d = cwd;
   for (let i = 0; d && i < 12; i++) {
     const c = join(d, '.claude');
-    if (c.toLowerCase() !== claude.toLowerCase() && isDir(c)) out.push(c);
+    if (c.toLowerCase() !== claude.toLowerCase()) cand.push(c);
     const up = dirname(d); if (up === d || d.toLowerCase() === top.toLowerCase()) break; d = up;
   }
-  return out;
+  const ok = await Promise.all(cand.map(isDir));
+  return cand.filter((_, i) => ok[i]);
 }
 
 export class Commands {
@@ -250,25 +271,51 @@ export class Commands {
   ttlMs = 30_000;
   /** Dossier au-dessus duquel la recherche des `.claude` de projet ne remonte pas ('' : jusqu'à la racine). */
   top = '';
+  /** Au-delà, une relecture en cours n'est plus attendue quand une liste plus ancienne existe : celle-ci est servie,
+   *  la relecture finit derrière. Une requête de la file ne reste pas suspendue à un disque saturé. */
+  waitMs = 1000;
   #cache = new Map<string, { at: number; list: SlashCommand[] }>();
+  #reading = new Map<string, Promise<SlashCommand[]>>();
   constructor(claude: string, top = '') { this.claude = claude; this.top = top; }
+
+  async #scan(cwd: string): Promise<SlashCommand[]> {
+    const proj = cwd && await isDir(cwd) ? await projectClaudeDirs(cwd, this.claude, this.top) : [];
+    const user = async (): Promise<SlashCommand[][]> => this.claude
+      ? Promise.all([scanDir(this.claude, 'user'), ...(await pluginDirs(this.claude, proj)).map((p) => scanDir(p.dir, 'plugin', p.name))]) : [];
+    const [p, u] = await Promise.all([Promise.all(proj.map((d) => scanDir(d, 'project'))), user()]);
+    return [...p.flat(), ...u.flat()];
+  }
+  /** Ce que le disque dit pour `cwd`, relu au plus toutes les `ttlMs` ; une seule lecture à la fois par dossier. */
+  async #disk(cwd: string): Promise<SlashCommand[]> {
+    const key = cwd.toLowerCase(), hit = this.#cache.get(key);
+    if (hit && Date.now() - hit.at < this.ttlMs) return hit.list;
+    let p = this.#reading.get(key);
+    if (!p) {
+      p = this.#scan(cwd).then((list) => {
+        this.#cache.delete(key); this.#cache.set(key, { at: Date.now(), list });
+        if (this.#cache.size > 200) this.#cache.delete(this.#cache.keys().next().value!);
+        return list;
+      }).finally(() => { this.#reading.delete(key); });
+      this.#reading.set(key, p);
+      p.catch(() => undefined);
+    }
+    if (!hit) return p;
+    if (this.waitMs <= 0) return hit.list;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<SlashCommand[]>((ok) => { timer = setTimeout(() => ok(hit.list), this.waitMs); });
+    try { return await Promise.race([p.catch(() => hit.list), late]); } finally { clearTimeout(timer); }
+  }
 
   /** La liste pour une session lancée dans `cwd` : intégrées, puis projet, utilisateur, plugins ; un nom déjà pris
    *  n'est pas repris (l'intégrée, puis le plus proche du dossier, l'emporte). Relue au plus toutes les 30 s. */
-  list(cwd: string): SlashCommand[] {
-    const key = cwd.toLowerCase(); let hit = this.#cache.get(key);
-    if (!hit || Date.now() - hit.at >= this.ttlMs) {
-      const proj = cwd && isDir(cwd) ? projectClaudeDirs(cwd, this.claude, this.top) : [];
-      hit = { at: Date.now(), list: [...proj.flatMap((d) => scanDir(d, 'project')), ...(this.claude ? [...scanDir(this.claude, 'user'), ...pluginDirs(this.claude, proj).flatMap((p) => scanDir(p.dir, 'plugin', p.name))] : [])] };
-      this.#cache.set(key, hit);
-      if (this.#cache.size > 200) this.#cache.delete(this.#cache.keys().next().value!);
-    }
+  async list(cwd: string): Promise<SlashCommand[]> {
+    const disk = await this.#disk(cwd);
     // Les descriptions des intégrées dépendent de la langue de la requête : seul le disque est gardé en cache.
     const all: SlashCommand[] = [
       ...BUILTINS.map((b) => builtin(b, b.n, T(b.fr, b.en))),
       // Les autres noms d'une commande, après tous les noms principaux : le menu propose ceux-ci d'abord.
       ...BUILTINS.flatMap((b) => (b.al ?? []).map((n) => builtin(b, n, T(`Comme ${b.n}`, `Same as ${b.n}`)))),
-      ...hit.list,
+      ...disk,
     ];
     const seen = new Set<string>();
     return all.filter((c) => (seen.has(c.name) ? false : (seen.add(c.name), true)));
@@ -276,9 +323,9 @@ export class Commands {
 
   /** Garde d'un envoi fait depuis la page. null : rien à redire (message ordinaire ou commande admise).
    *  `many` : message groupé — ni commande à risque, ni menu (N sessions bloquées sur un dialogue). */
-  check(line: string, cwd: string, force: boolean, many: boolean): { error: string; unknownCommand?: string } | null {
+  async check(line: string, cwd: string, force: boolean, many: boolean): Promise<{ error: string; unknownCommand?: string } | null> {
     const name = commandOf(line); if (!name) return null;
-    const c = this.list(cwd).find((x) => x.name === name);
+    const c = (await this.list(cwd)).find((x) => x.name === name);
     if (!c) return force ? null : { error: T(`commande inconnue : ${name}`, `unknown command: ${name}`), unknownCommand: name };
     if (many && c.risky) return { error: T(`${name} : refusée en message groupé`, `${name}: refused in a grouped message`) };
     if (many && opensDialog(c, line)) return { error: T(`${name} ouvre un menu dans le terminal : refusée en message groupé`, `${name} opens a menu in the terminal: refused in a grouped message`) };

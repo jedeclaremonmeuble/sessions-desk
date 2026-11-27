@@ -560,7 +560,7 @@ export class Actions {
     for (const p of psArray(pids).slice(0, 40)) {
       const id = psIntZero(p); if (!id) continue;
       const s = await this.session(id);
-      const bad = this.commands.check(submitLine(text), psString(s?.cwd), force, true);
+      const bad = await this.commands.check(submitLine(text), psString(s?.cwd), force, true);
       results.push({ pid: id, title: s?.title ?? null, error: bad ? bad.error : await this.send(id, text), ...(bad?.unknownCommand ? { unknownCommand: bad.unknownCommand } : {}) });
     }
     return { results };
@@ -571,7 +571,7 @@ export class Actions {
   async sendFromPage(pid: number, text: string, suggested: boolean, force: boolean, guessed = false): Promise<{ error: string | null; unknownCommand?: string }> {
     if (!suggested) {
       const s = await this.session(pid);
-      const bad = s ? this.commands.check(submitLine(text), psString(s.cwd), force, false) : null;
+      const bad = s ? await this.commands.check(submitLine(text), psString(s.cwd), force, false) : null;
       if (bad) return bad;
     }
     return { error: await this.send(pid, text, suggested, true, false, guessed && !suggested) };
@@ -615,7 +615,7 @@ export class Actions {
     // Amorce « branche neuve » (newSession.starters) : sa commande vient de la branche de base du dépôt, pas du dossier
     // tel qu'il est. Sans branche, on ne lance que si le dossier choisi la contient déjà (un worktree de ce sujet).
     const needs = branch ? null : branchStarterOf(prompt, this.d.cfg.newStarters ?? defaultStarters());
-    if (needs && !this.commands.list(dir.path).some((c) => c.name === needs.command)) return T(`${needs.command} demande une branche neuve : donnez-lui un nom`, `${needs.command} needs a new branch: give it a name`);
+    if (needs && !(await this.commands.list(dir.path)).some((c) => c.name === needs.command)) return T(`${needs.command} demande une branche neuve : donnez-lui un nom`, `${needs.command} needs a new branch: give it a name`);
     if (branch) {
       if (!/^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*){0,2}$/i.test(branch) || branch.length > 80 || /\.\.|\.lock$|\/$/i.test(branch))
         return T('nom de branche invalide (minuscules, chiffres, . _ - et /, ex. feat/hd-123456-x)', 'invalid branch name (lowercase, digits, . _ - and /, e.g. feat/hd-123456-x)');

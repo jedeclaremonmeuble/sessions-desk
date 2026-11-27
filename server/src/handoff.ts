@@ -165,7 +165,7 @@ export interface HandoffDeps {
    *  (`--model`), null pour celui par défaut. */
   launch(cwd: string, prompt: string, sid: string, name: string | null, model: string | null): Promise<string | null>;
   /** Les commandes « / » d'une session lancée dans `cwd` (Commands.list) : le skill de passation y est cherché. */
-  commands(cwd: string): string[];
+  commands(cwd: string): string[] | Promise<string[]>;
   /** /exit, jamais forcé (Actions.close). */
   close(pid: number): Promise<Record<string, unknown>>;
   copyTags(from: string, to: string): void;
@@ -212,7 +212,7 @@ export class Handoffs {
     const dir = this.deps.sf('handoffs'); try { mkdirSync(dir, { recursive: true }); } catch { /* l'écriture le dira */ }
     const file = join(dir, `${sess.sessionId}-${at}.md`);
     const tokens = Number(sess.tokens) || null;
-    const cmd = handoffSkill(this.deps.commands(psString(sess.cwd)));
+    const cmd = handoffSkill(await this.deps.commands(psString(sess.cwd)));
     const err = cmd ? await this.deps.send(Number(sess.pid), handoffPrompt(cmd, file, tokens)) : noSkill();
     const j: Job = { from: sess.sessionId, to: this.deps.newId(), fromPid: Number(sess.pid), title: sess.title, cwd: psString(sess.cwd), file, tokens, model: freshModel(psString(sess.model), tokens), auto, stage: 'writing', at, stageAt: at, note: null };
     if (err) { if (auto) { this.jobs.push(j); this.#set(j, 'failed', err); } return err; }   // ratée en auto : notée, jamais retentée seule
