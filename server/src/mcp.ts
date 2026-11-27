@@ -299,10 +299,14 @@ export class McpScan implements LineTap {
   readonly scan: ScheduleScan;
   readonly idleMs: number;
   #swept = 0;
-  constructor(idleMs = 10 * 60_000) { this.scan = new ScheduleScan(this); this.idleMs = idleMs; }
+  /** D'autres abonnés à la même lecture (steps.ts) : ils reçoivent les mêmes lignes, et l'oubli d'un transcript. */
+  readonly #also: readonly LineTap[];
+  constructor(idleMs = 10 * 60_000, also: readonly LineTap[] = []) { this.scan = new ScheduleScan(this); this.idleMs = idleMs; this.#also = also; }
 
-  reset(path: string): void { this.#c.set(path, { fold: newFold(), cwd: this.#c.get(path)?.cwd ?? null, at: Date.now() }); }
+  reset(path: string): void { this.#c.set(path, { fold: newFold(), cwd: this.#c.get(path)?.cwd ?? null, at: Date.now() }); for (const t of this.#also) t.reset(path); }
+  forget(path: string): void { for (const t of this.#also) t.forget?.(path); }
   line(path: string, buf: Buffer, from: number, to: number): void {
+    for (const t of this.#also) t.line(path, buf, from, to);
     // Filtre rapide sur les octets avant tout décodage : la plupart des lignes ne sont pas utiles.
     if (!USEFUL.test(buf.toString('latin1', from, Math.min(to, from + 400)))) return;
     const c = this.#c.get(path); if (c) applyMcpLine(c.fold, buf.toString('utf8', from, to));
