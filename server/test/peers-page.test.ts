@@ -10,9 +10,11 @@ const grab = (re: RegExp, name: string): string => { const m = js.match(re); if 
 const src = grab(/\nconst isLive = .*\n/, 'isLive') + grab(/\nconst sx = .*\n/, 'sx') + grab(/\nconst cmdKey = .*\n/, 'cmdKey')
   + grab(/\nfunction hostOf\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostOf') + grab(/\nfunction hostRows\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostRows')
   + grab(/\nfunction peerItems\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerItems') + grab(/\nfunction badgeText\([^)]*\) \{[\s\S]*?\n\}\n/, 'badgeText') + grab(/\nfunction peerPage\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerPage') + grab(/\nfunction peerHome\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerHome')
+  + grab(/\nfunction newHosts\([^)]*\) \{[\s\S]*?\n\}\n/, 'newHosts') + grab(/\nfunction newBody\([^)]*\) \{[\s\S]*?\n\}\n/, 'newBody')
   + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + grab(/\nfunction actionsFor\([^)]*\) \{[\s\S]*?\n\}\n/, 'actionsFor');
 type Item = Record<string, unknown>;
-const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, peerHome, actionsFor, hostOf, hostRows };')() as {
+const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, peerHome, actionsFor, hostOf, hostRows, newHosts, newBody };')() as {
+  newHosts: (peers: unknown) => string[]; newBody: (host: string, f: Record<string, unknown>) => Record<string, unknown>;
   isLive: (it: unknown) => boolean; sx: (it: unknown, path: string) => string; cmdKey: (it: unknown) => string | number;
   peerItems: (peers: unknown, localIds: Set<string>) => Item[]; badgeText: (n: number) => string; peerPage: (self: unknown, it: unknown) => string | null; peerHome: (self: unknown, name: unknown) => string;
   actionsFor: (it: object, ctx?: object) => { id: string; primary: boolean }[];
@@ -67,6 +69,25 @@ describe('chemins d’API', () => {
     expect(page.peerHome('https://bureau.example.ts.net', 'portable')).toBe('https://portable.example.ts.net/');
     for (const self of [null, undefined, '', 'http://localhost:8765']) expect(page.peerHome(self, 'portable')).toBe('');
     expect(page.peerPage('https://bureau.example.ts.net', { sessionId: A })).toBeNull();
+  });
+});
+
+describe('« Nouvelle session » sur un autre poste', () => {
+  const form = { cwd: 'C:\\work', prompt: 'bonjour', model: 'opus', branch: 'feat/x', forkFrom: A, tags: [{ axis: 'outil', v: 'x' }], draftId: 'd1' };
+  test('postes proposés : ceux qui répondent, jamais un poste injoignable', () => {
+    expect(page.newHosts(peers)).toEqual(['portable']);
+    for (const p of [undefined, null, [], [null], [{ ok: true }], [{ name: 'maison', ok: false }]]) expect(page.newHosts(p)).toEqual([]);
+  });
+  test('ici : le formulaire tel quel ; ailleurs : ni dérivation ni brouillon', () => {
+    expect(page.newBody('', form)).toBe(form);
+    expect(page.newBody('portable', form)).toEqual({ cwd: 'C:\\work', prompt: 'bonjour', model: 'opus', branch: 'feat/x', tags: [{ axis: 'outil', v: 'x' }] });
+  });
+  test('dossiers, amorces et lancement passent par le relais du poste choisi ; pièce jointe refusée ailleurs', () => {
+    expect(js).toMatch(/\nconst hx = path => sx\(newHost \? \{ machine: newHost \} : null, path\);\n/);
+    for (const call of ["fetch(hx('/api/folders')", "fetch(hx('/api/commands'", "fetch(hx('/api/new')"]) expect(js, call).toContain(call);
+    expect(js).not.toMatch(/fetch\('\/api\/new'/);
+    expect(js).toMatch(/if \(far && refs\) return say\(/);
+    expect(js).toMatch(/function openNew\([^)]*\) \{ newHost = '';/);   // chaque ouverture repart de ce poste
   });
 });
 

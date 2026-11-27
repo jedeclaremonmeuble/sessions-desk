@@ -3,8 +3,9 @@
 // Chaque poste fait tourner son propre serveur, servi sur le tailnet par `tailscale serve`, qui ne répond à distance
 // qu'à son propriétaire (http.ts). Ce module s'appuie sur cet accès, DE SERVEUR À SERVEUR : aucun secret, aucun port
 // de plus. Il lit l'état des pairs (`/api/state`) tant qu'une page le demande, et relaie vers un pair une LISTE FERMÉE
-// de routes : lire un écran, une conversation ; répondre. Fermer, relancer, lancer une session ne sont pas relayés —
-// et le pair applique de toute façon ses propres refus à distance.
+// de routes : lire un écran, une conversation ; répondre ; lancer une session neuve là-bas (`new`, dans un dossier
+// que LE PAIR propose : `folders`). Fermer et relancer ne sont pas relayés — et le pair applique de toute façon ses
+// propres refus à distance.
 //
 // De l'état d'un pair, on garde ses sessions et ce qui les éclaire (`peerHost`) : le quota du compte connecté LÀ-BAS
 // (c'est lui que ses sessions consomment), ses signes vitaux, sa version, et les tables par session — attentes et
@@ -18,8 +19,8 @@ import { T } from './i18n.ts';
 export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MAX_PEERS = 8;
 /** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
-export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain']);
-export const PEER_POST = new Set(['send', 'keys', 'ack']);
+export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders']);
+export const PEER_POST = new Set(['send', 'keys', 'ack', 'new']);
 /** En-tête posé sur tout appel fait à un pair : un serveur ne relaie jamais une demande venue d'un autre serveur. */
 export const PEER_HEADER = 'x-sd-peer';
 

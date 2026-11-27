@@ -842,6 +842,15 @@ function peerHome(selfUrl, name) {
   const m = /^https:\/\/[^./]+\.([^/]+)$/.exec(selfUrl || '');
   return m && name ? 'https://' + name + '.' + m[1] + '/' : '';
 }
+// « Nouvelle session » : les autres postes où lancer — ceux qui répondent. PURE (testée).
+function newHosts(peers) {
+  return (peers || []).filter(p => p && p.ok && p.name).map(p => p.name);
+}
+// Ce qui part à /api/new : sur un autre poste, ni dérivation ni brouillon — la session source et le brouillon vivent
+// sur ce poste-ci. PURE (testée).
+function newBody(host, f) {
+  return host ? { cwd: f.cwd, prompt: f.prompt, model: f.model, branch: f.branch, tags: f.tags } : f;
+}
 
 // Ce que la page lit pour une session : l'état d'ici, ou ce que le serveur garde de l'état de SON poste (`host` du
 // pair, serveur : peers.ts — quota, signes vitaux, version, tables par session). Poste pas lu : rien. PURE (testée).
@@ -7435,8 +7444,10 @@ function renderFind() {
 // newPrefill : formulaire prérempli par une autre vue ({ title, prompt, tags, note? }) — « Reprendre en session » d'une livraison
 // refusée, « ＋ » d'une entrée d'un message de passe (`note` : le bandeau qui dit d'où vient le message). Rien n'est lancé : on relit, on modifie, on choisit le dossier, puis « Lancer ».
 let newStarters = [], loadStarters = () => {};   // amorces montrées pour le dossier choisi, et leur relecture
+let newHost = '';   // poste où lancer (« Nouvelle session ») : '' = celui-ci, sinon un pair joignable
+const hx = path => sx(newHost ? { machine: newHost } : null, path);
 let newMode = false, launching = false, newFork = null, newPrefill = null, newCwd = null;   // newCwd : dossier imposé (« + Session ici » d'un worktree)
-function openNew(fork = null, prefill = null, cwd = null) { newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
+function openNew(fork = null, prefill = null, cwd = null) { newHost = ''; newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
 // ── Brouillons : le formulaire enregistré sans être lancé (serveur : drafts.ts, gardé sur le poste) ──
 // Rouvert, il préremplit tout ; « Lancer » refait les contrôles du lancement et supprime le brouillon s'il réussit.
@@ -7457,7 +7468,7 @@ async function saveDraft() {
   if (attBusy('new')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   if (!addNewTag()) return;
   const draft = newPrefill && newPrefill.draft;
-  const body = { id: draft ? draft.id : '', cwd: cwd && !cwd.disabled ? cwd.value : draft ? draft.cwd : '', prompt: pr.value, model: mo.value.trim(), branch: br.value.trim(),
+  const body = { id: draft ? draft.id : '', cwd: cwd && !cwd.disabled && !newHost ? cwd.value : draft ? draft.cwd : '', prompt: pr.value, model: mo.value.trim(), branch: br.value.trim(),
     forkFrom: newFork ? newFork.sessionId : '', forkTitle: newFork ? newFork.title || '' : '', tags: newTags,
     attachments: attList('new').filter(a => a.path).map(a => ({ name: a.name, path: a.path, img: !!a.img, size: a.size || 0, pasted: a.pasted || 0 })) };
   launching = true; say(T('enregistrement du brouillon…', 'saving the draft…'));
@@ -7685,6 +7696,14 @@ function renderNew() {
   if (fork) main.append(el('div', 'banner', T('La nouvelle session repart de TOUTE la conversation de « ' + (fork.title || fork.sessionId) + ' » (claude --resume ' + fork.sessionId.slice(0, 8) + '… --fork-session) : elle a son propre identifiant, la session d’origine continue de son côté sans rien voir de la suite. Le contexte hérité compte dans la fenêtre de la nouvelle session.', 'The new session starts from the WHOLE conversation of "' + (fork.title || fork.sessionId) + '" (claude --resume ' + fork.sessionId.slice(0, 8) + '… --fork-session): it has its own id, the original session goes on by itself without seeing what follows. The inherited context counts in the context window of the new session.')));
   const f = el('div'); f.id = 'newform';
   const cwd = el('select'); cwd.id = 'nf-cwd'; cwd.append(el('option', null, T('chargement des dossiers…', 'loading folders…'))); cwd.disabled = true;
+  // Poste où lancer : celui-ci, ou un autre poste du propriétaire qui répond (relais du serveur). Dossiers, amorces et
+  // approbation sont alors ceux de CE poste-là. Une dérivation reste ici : la conversation source ne vit que sur son poste.
+  const hosts = fork ? [] : newHosts(data && data.peers);
+  if (!hosts.includes(newHost)) newHost = '';
+  const host = el('select'); host.id = 'nf-host';
+  for (const [v, lab] of [['', T('Ce poste', 'This machine')], ...hosts.map(h => [h, '🖧 ' + h])]) { const o = el('option', null, lab); o.value = v; host.append(o); }
+  host.value = newHost;
+  const hostHint = el('div', 'hint', T('Sur un autre poste : la session s’ouvre dans un onglet de terminal LÀ-BAS, dans un dossier que ce poste propose, avec son compte et son quota. Pièces jointes et brouillons restent sur ce poste-ci.', 'On another machine: the session opens in a terminal tab THERE, in a folder that machine offers, with its account and its quota. Attachments and drafts stay on this machine.'));
   if (newPrefill && !draft) main.append(el('div', 'banner', newPrefill.note || T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched or merged from here.')));
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true;
   if (newPrefill) { pr.value = newPrefill.prompt; pr.rows = 8; }
@@ -7722,9 +7741,9 @@ function renderNew() {
   // Relues à chaque changement de dossier (?cwd=) : une amorce « branche neuve » dépend du dépôt choisi.
   newStarters = [];
   loadStarters = () => {
-    const dir = cwd.disabled ? '' : cwd.value;
-    fetch('/api/commands' + (dir ? '?cwd=' + encodeURIComponent(dir) : ''), { cache:'no-store' }).then(r => r.json()).then(r => {
-      if (!newMode || !startBox.isConnected || (cwd.disabled ? '' : cwd.value) !== dir) return;
+    const dir = cwd.disabled ? '' : cwd.value, h = newHost;
+    fetch(hx('/api/commands' + (dir ? '?cwd=' + encodeURIComponent(dir) : '')), { cache:'no-store' }).then(r => r.json()).then(r => {
+      if (!newMode || !startBox.isConnected || newHost !== h || (cwd.disabled ? '' : cwd.value) !== dir) return;
       const found = startersShown(r.starters || [], (r.commands || []).map(c => c.name), r.branchStarters || []);
       newStarters = found; startBox.replaceChildren();
       for (const s of found) {
@@ -7795,11 +7814,16 @@ function renderNew() {
   if (draft) { const del = el('button', 'danger', T('Supprimer le brouillon', 'Delete the draft')); del.onclick = () => deleteDraft(); acts.append(del); }
   const trust = el('div', 'hint warn'); trust.id = 'nf-trust'; trust.hidden = true;
   br.addEventListener('input', () => trustHint());
+  const attLabel = el('label', null, T('Pièces jointes', 'Attachments')), attBox = attachBar('new');
+  const attFar = el('div', 'hint', T('Pas de pièce jointe vers un autre poste : le fichier resterait sur celui-ci.', 'No attachment to another machine: the file would stay on this one.'));
+  const showHost = () => { attBox.hidden = !!newHost; attFar.hidden = !newHost; };
+  showHost();
+  if (hosts.length) f.append(el('label', null, T('Poste', 'Machine')), host, hostHint);
   f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust,
            el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json — un dossier absent s’y ajoute.', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json — add a missing folder there.')),
            el('label', null, T('Premier message', 'First message')), pr, startBox, optBox,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
-           el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
+           attLabel, attBox, attFar,
            el('label', null, 'Tags'), tbox, tdl,
            el('div', 'hint', T('Entrée ajoute · clic sur un tag le retire. Domaine et outil : listes fermées ; sinon le mot devient une fonction (power-dial). Posés comme une correction à la main : l’étiqueteur ne les retire jamais.', 'Enter adds · click a tag to remove it. Domain and tool: fixed lists; otherwise the word becomes a function (power-dial). Set as a manual correction: the tagger never removes them.')),
            el('label', null, T('Modèle', 'Model')), mbox,
@@ -7807,9 +7831,11 @@ function renderNew() {
            el('div', 'hint', T('Remplie : l’onglet récupère origin/master, crée la branche dans un worktree neuf (.claude\\worktrees\\<dernier segment>) et y lance la session, au même sous-dossier. Vide : session dans le dossier choisi.', 'Filled: the tab fetches origin/master, creates the branch in a new worktree (.claude\\worktrees\\<last segment>) and starts the session there, in the same subfolder. Empty: session in the chosen folder.')),
            acts, el('div', 'hint', T('Ctrl+Entrée lance · Ctrl+S enregistre en brouillon · Échap annule', 'Ctrl+Enter launches · Ctrl+S saves as draft · Esc cancels')));
   main.append(f); drawNewTags(); loadTagVocab(); pr.focus();
-  fetch('/api/folders', { cache:'no-store' }).then(r => r.json()).then(r => {
-    if (!newMode || !$('nf-cwd')) return;
-    cwd.replaceChildren(); const last = localStorage.getItem('cc.newcwd');
+  // Dossiers du poste choisi : relus à chaque changement de poste ; une réponse arrivée après un autre choix est ignorée.
+  const loadFolders = () => { const h = newHost; fetch(hx('/api/folders'), { cache:'no-store' }).then(r => r.json()).then(r => {
+    if (!newMode || !cwd.isConnected || newHost !== h) return;
+    cwd.replaceChildren(); const last = localStorage.getItem('cc.newcwd' + (h ? ':' + h : ''));
+    if (r.error) { cwd.append(el('option', null, r.error)); return; }   // poste injoignable entre-temps : dit, rien à lancer
     // Dossier déclaré (newSession.folders de config.json) sans session récente : ni date ni compte, juste « déclaré ».
     for (const d of r.folders || []) {
       const info = d.count ? T('   —   il y a ' + ago(Date.now() - d.last), '   —   ' + ago(Date.now() - d.last) + ' ago') + ' · ' + d.count + ' session' + (d.count > 1 ? 's' : '') : '   —   ' + T('déclaré', 'declared');
@@ -7822,19 +7848,24 @@ function renderNew() {
     }
     cwd.onchange = () => { trustHint(); loadStarters(); };
     // Worktree choisi dans l'écran 🌿 sans être dans la liste : ajouté en tête (le serveur le reconnaît, worktrees.ts).
-    if (newCwd && ![...cwd.options].some(o => o.value.toLowerCase() === newCwd.replace(/\\+$/, '').toLowerCase())) {
+    if (!h && newCwd && ![...cwd.options].some(o => o.value.toLowerCase() === newCwd.replace(/\\+$/, '').toLowerCase())) {
       const wt = wtData && (wtData.repos || []).flatMap(r => r.worktrees || []).find(w => w.path.toLowerCase() === newCwd.toLowerCase());
       const o = el('option', null, '🌿 ' + (short(newCwd) || newCwd) + (wt && wt.untrusted ? '   ·   ⚠ ' + T('non approuvé dans Claude Code', 'not trusted in Claude Code') : '')); o.value = newCwd;
       o.title = newCwd + (wt && wt.untrusted ? '\n' + untrustedHint() : ''); if (wt && wt.untrusted) o.dataset.untrusted = '1'; if (wt && wt.branchUntrusted) o.dataset.branchUntrusted = '1'; cwd.prepend(o);
     }
     if (!cwd.options.length) { cwd.append(el('option', null, T('aucun dossier récent trouvé', 'no recent folder found'))); return; }
-    const from = newCwd || (draft && draft.cwd ? draft.cwd : fork && fork.cwd ? fork.cwd : '');
+    const from = h ? '' : newCwd || (draft && draft.cwd ? draft.cwd : fork && fork.cwd ? fork.cwd : '');
     const want = from ? from.replace(/\\+$/, '').toLowerCase() : null, same = want && [...cwd.options].find(o => o.value.toLowerCase() === want);
     if (same) cwd.value = same.value;
     else if (draft && draft.cwd) say(T('le dossier du brouillon n’est plus proposé (' + (short(draft.cwd) || draft.cwd) + ') : choisis-en un autre', 'the draft’s folder is no longer offered (' + (short(draft.cwd) || draft.cwd) + '): choose another one'));
     else if (last && [...cwd.options].some(o => o.value === last)) cwd.value = last;
     cwd.disabled = false; trustHint(); loadStarters();
-  }).catch(() => { cwd.replaceChildren(el('option', null, T('liste des dossiers indisponible', 'folder list unavailable'))); });
+  }).catch(() => { if (cwd.isConnected && newHost === h) cwd.replaceChildren(el('option', null, T('liste des dossiers indisponible', 'folder list unavailable'))); }); };
+  host.onchange = () => {
+    newHost = host.value; showHost();
+    cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders();
+  };
+  loadFolders();
 }
 // Approbation des dossiers par Claude Code (/api/folders → untrusted ; serveur : trust.ts). Une session lancée dans un
 // dossier non approuvé attendrait, sans rien montrer ici, la question « Do you trust the files in this folder? ». Sans
@@ -7857,6 +7888,8 @@ async function launchNew() {
   if (attBusy('new')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   // Premier message : passé par fichier au lancement (pas tapé) — les retours à la ligne y sont gardés, pièces en fin.
   const refs = withAttachments('new', ''), prompt = [pr.value.trim(), refs].filter(Boolean).join('\n\n');
+  const far = newHost, draft = newPrefill && newPrefill.draft;
+  if (far && refs) return say(T('les pièces jointes restent sur ce poste : retire-les, ou lance sur ce poste', 'attachments stay on this machine: remove them, or launch on this machine'));
   if (!addNewTag()) return;          // un tag tapé mais pas encore validé part avec la session — ou bloque s'il est invalide
   // Amorce « branche neuve » sans branche : on propose un nom d'après le sujet, à relire avant de relancer.
   const needs = br && !br.value.trim() ? branchStarter(pr.value, newStarters) : null;
@@ -7869,12 +7902,16 @@ async function launchNew() {
   }
   launching = true; $('nf-go').disabled = true; say(T('lancement d’une nouvelle session…', 'starting a new session…'));
   try {
-    const r = await (await fetch('/api/new', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ cwd: cwd.value, prompt, model: mo.value.trim(), branch: br.value.trim(), forkFrom: newFork ? newFork.sessionId : '', tags: newTags, draftId: newPrefill && newPrefill.draft ? newPrefill.draft.id : '' }) })).json();
+    const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt, model: mo.value.trim(), branch: br.value.trim(), forkFrom: newFork ? newFork.sessionId : '', tags: newTags, draftId: draft ? draft.id : '' })) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error);
-    else { clearAttachments('new'); localStorage.setItem('cc.newcwd', cwd.value); localStorage.setItem('cc.newmodel', mo.value.trim()); if (newPrefill && newPrefill.draft) tick(); const wt = !!br.value.trim(); launching = false; closeNew();
+    else { clearAttachments('new'); localStorage.setItem('cc.newcwd' + (far ? ':' + far : ''), cwd.value); localStorage.setItem('cc.newmodel', mo.value.trim());
+      // Brouillon lancé sur un autre poste : il a servi, mais c'est ce poste-ci qui le garde — retiré d'ici.
+      if (far && draft) await fetch('/api/draft-delete', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: draft.id }) }).catch(() => {});
+      if (draft) tick(); const wt = !!br.value.trim(); launching = false; closeNew();
       // La page va à la nouvelle session : sélectionnée tout de suite, gardée (pas « disparue ») le temps qu'elle apparaisse.
       if (r.sessionId) { relaunching = { key: r.sessionId, until: Date.now() + (wt ? 180000 : 90000), at: Date.now(), fresh: true, wt }; select(r.sessionId); }
-      say(wt ? T('onglet ouvert : création du worktree puis lancement — la page l’affiche dès qu’elle apparaît', 'tab opened: creating the worktree then launching — the page shows it as soon as it appears') : T('nouvel onglet ouvert — la page affiche la session dès qu’elle apparaît', 'new tab opened — the page shows the session as soon as it appears')); return; }
+      say(far ? T('lancée sur « ' + far + ' » — la page affiche la session dès qu’elle apparaît', 'launched on "' + far + '" — the page shows the session as soon as it appears')
+        : wt ? T('onglet ouvert : création du worktree puis lancement — la page l’affiche dès qu’elle apparaît', 'tab opened: creating the worktree then launching — the page shows it as soon as it appears') : T('nouvel onglet ouvert — la page affiche la session dès qu’elle apparaît', 'new tab opened — the page shows the session as soon as it appears')); return; }
   } catch { say(T('échec de la demande', 'request failed')); }
   launching = false; if ($('nf-go')) $('nf-go').disabled = false;
 }

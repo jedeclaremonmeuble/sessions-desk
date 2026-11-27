@@ -536,7 +536,7 @@ machine, name the others by their tailnet machine name:
 
 Each machine must run its own server on 8765 and be served on the tailnet (`tailscale serve --bg 8766`). The server
 then reads the session list of its peers while a page is open, and relays a closed list of requests to them: read a
-screen or a conversation, reply, answer a dialog, mark as seen. Sessions of another machine carry a 🖧 badge; type
+screen or a conversation, reply, answer a dialog, mark as seen, start a new session. Sessions of another machine carry a 🖧 badge; type
 `poste:laptop` in the search box (or click the badge) to show one machine only.
 
 - The detail of such a session shows what its own machine read: git state, scheduled tasks, pending Teams replies
@@ -546,6 +546,10 @@ screen or a conversation, reply, answer a dialog, mark as seen. Sessions of anot
 - Each of these machines has a 🖧 cell in the signals line: green while it answers, orange with "unreachable", for
   how long and why when it does not (powered off, asleep, access refused). Its sessions leave the list meanwhile.
   A click opens that machine's own page.
+- The "New session" form has a **Machine** list while another machine answers: choose one and the session starts
+  there, in a terminal tab of that machine, in one of the folders it offers, with its starters, its account and its
+  quota. Attachments and drafts stay on the machine you are on, and a fork starts on the machine that runs the
+  session it comes from: for those, open that machine's own page.
 - Nothing is copied: transcripts, favourites and tags stay on the machine that runs the session.
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
   browser. Closing, restarting or starting a session, and attaching a file, are not relayed — do them on that
@@ -1007,7 +1011,8 @@ Read this before you run it.
   among the things that can: a session reading untrusted content could be talked into messaging another one. The
   message is marked and cannot answer a dialog, but the receiving session will read it as a request.
 - **With `peers` set, machines trust each other.** Whatever can call the local API of one machine can read and type
-  into the sessions of your other machines through the relay. List only machines you would let do that.
+  into the sessions of your other machines through the relay, and start a new session there in any folder that
+  machine offers. List only machines you would let do that.
 - **Screens and transcripts contain secrets.** Whatever a session printed is readable through the dashboard.
 - The server listens on loopback only, checks the `Origin` of every action, and serves remote requests only
   through `tailscale serve`.
