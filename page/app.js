@@ -1655,6 +1655,15 @@ function closableLabel(plan, now) {
   if (!plan.at) return base;
   return base + (plan.at > now ? T(' · fermeture auto dans ' + ago(plan.at - now), ' · closes by itself in ' + ago(plan.at - now)) : T(' · fermeture auto imminente', ' · closing by itself shortly'));
 }
+// Session au repos hors de tout worktree que la fermeture automatique retient (réglage
+// `autoClose.outsideWorktreeAfterMinutes`) : l'heure prévue, ou pourquoi le serveur la laisse ouverte. Pure.
+function outsideCloseLabel(plan, now) {
+  if (!plan) return '';
+  const base = T('⏲ au repos hors worktree', '⏲ idle outside any worktree');
+  if (plan.why) return base + T(' · pas fermée seule : ', ' · not closed by itself: ') + plan.why;
+  if (!plan.at) return '';
+  return base + (plan.at > now ? T(' · fermeture auto dans ' + ago(plan.at - now), ' · closes by itself in ' + ago(plan.at - now)) : T(' · fermeture auto imminente', ' · closing by itself shortly'));
+}
 const closableText = it => { const ac = hostOf(it, data).autoClose; return closableLabel(ac && it.sessionId ? ac[it.sessionId] : null, data ? data.now : 0); };
 // « Peut se fermer » dit dans la fiche d'une session d'ailleurs aussi : même règle, lue seulement — `closable` reste
 // réservée aux sessions d'ici, c'est elle qui autorise les fermetures.
@@ -1680,6 +1689,7 @@ function gitBlock(it) {
   if (!g.worktree) {
     line.append(el('span', 'gw', T('pas de worktree', 'no worktree')), T(' · aucun worktree existant dans ses dernières commandes (jamais créé, ou déjà purgé) : elle travaille dans la copie principale, partagée — ses changements n\'y sont pas isolables', ' · no existing worktree in its recent commands (never created, or already removed): it works in the main, shared checkout — its changes cannot be isolated there'));
     if (closableShown(it)) { const t = el('span', 'tag merged', closableText(it)); t.title = T('Inactive et PR mergée', 'Idle and PR merged'); line.append(t); }
+    else { const ac = hostOf(it, data).autoClose, oc = outsideCloseLabel(ac && it.sessionId ? ac[it.sessionId] : null, data ? data.now : 0); if (oc) { const t = el('span', 'tag pending', oc); t.title = T('Réglage autoClose.outsideWorktreeAfterMinutes : reprenable depuis « Fermées »', 'Setting autoClose.outsideWorktreeAfterMinutes: reopenable from "Closed"'); line.append(t); } }
     const rv = rvLink(it); if (rv) line.append(' · ', rv);
     box.append(line); return box;
   }

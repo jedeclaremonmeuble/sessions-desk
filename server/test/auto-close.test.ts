@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
-import { autoCloseKey, autoClosePlan, parseAutoClose, teamsHolding } from '../src/auto-close.ts';
+import { autoCloseKey, autoClosePlan, closedBecause, idleOutsideWorktree, parseAutoClose, teamsHolding } from '../src/auto-close.ts';
 import type { Session } from '../src/state.ts';
 import { Watch } from '../src/watch.ts';
 
@@ -24,15 +24,19 @@ const plan = (list: Session[], held = new Map<string, 'open' | 'replied'>(), fai
 
 describe('parseAutoClose', () => {
   test('absente ou mal formée : éteinte', () => {
-    for (const raw of [null, {}, { autoClose: 3 }, { autoClose: [] }, { autoClose: true }]) expect(parseAutoClose(raw)).toEqual({ enabled: false, afterMinutes: 30 });
+    for (const raw of [null, {}, { autoClose: 3 }, { autoClose: [] }, { autoClose: true }]) expect(parseAutoClose(raw)).toEqual({ enabled: false, afterMinutes: 30, outsideWorktreeAfterMinutes: null });
   });
   test('présente : allumée, 30 min par défaut ; `enabled: false` l’éteint', () => {
-    expect(parseAutoClose({ autoClose: {} })).toEqual({ enabled: true, afterMinutes: 30 });
-    expect(parseAutoClose({ autoClose: { afterMinutes: 5 } })).toEqual({ enabled: true, afterMinutes: 5 });
-    expect(parseAutoClose({ autoClose: { enabled: false, afterMinutes: 5 } })).toEqual({ enabled: false, afterMinutes: 5 });
+    expect(parseAutoClose({ autoClose: {} })).toEqual({ enabled: true, afterMinutes: 30, outsideWorktreeAfterMinutes: null });
+    expect(parseAutoClose({ autoClose: { afterMinutes: 5 } })).toEqual({ enabled: true, afterMinutes: 5, outsideWorktreeAfterMinutes: null });
+    expect(parseAutoClose({ autoClose: { enabled: false, afterMinutes: 5 } })).toEqual({ enabled: false, afterMinutes: 5, outsideWorktreeAfterMinutes: null });
   });
   test('délai hors bornes : celui par défaut', () => {
     for (const m of [0, -3, 99_999, '10', null]) expect(parseAutoClose({ autoClose: { afterMinutes: m } }).afterMinutes).toBe(30);
+  });
+  test('hors worktree : seulement avec un délai valable', () => {
+    expect(parseAutoClose({ autoClose: { outsideWorktreeAfterMinutes: 480 } }).outsideWorktreeAfterMinutes).toBe(480);
+    for (const m of [0, -3, 99_999, '480', null, undefined]) expect(parseAutoClose({ autoClose: { outsideWorktreeAfterMinutes: m } }).outsideWorktreeAfterMinutes).toBeNull();
   });
 });
 
@@ -97,6 +101,44 @@ describe('autoClosePlan', () => {
   });
 });
 
+describe('hors worktree (outsideWorktreeAfterMinutes)', () => {
+  const outRule = parseAutoClose({ autoClose: { afterMinutes: 30, outsideWorktreeAfterMinutes: 480 } });
+  /** Copie principale partagée, fichiers des autres sessions, pas de PR, au repos depuis 9 h : à fermer avec le réglage. */
+  const out = (o: Partial<Session> & Record<string, unknown> = {}): Session => sess({ git: { worktree: false, nFiles: 7, at: NOW - MIN }, prInfo: null, statusSince: NOW - 9 * 60 * MIN, ...o });
+  const planOut = (list: Session[], held = new Map<string, 'open' | 'replied'>(), seen = new Map<string, number>()) =>
+    autoClosePlan(list, outRule, Actions.closable, held, new Map(), seen, NOW).map((p) => ({ id: p.session.sessionId, at: p.at, why: p.why, due: p.due, outside: p.outside }));
+
+  test('réglage absent : jamais fermée, comme avant', () => {
+    expect(plan([out()])).toEqual([]);
+  });
+  test('au repos depuis plus que le délai : à fermer, fichiers de la copie partagée ignorés', () => {
+    expect(planOut([out()])).toEqual([{ id: SID, at: NOW - 60 * MIN, why: null, due: true, outside: true }]);
+  });
+  test('avant son délai, plus long que celui de « peut se fermer » : pas encore', () => {
+    expect(planOut([out({ statusSince: NOW - 60 * MIN })])).toEqual([{ id: SID, at: NOW + 420 * MIN, why: null, due: false, outside: true }]);
+  });
+  test('ce qui la garde ouverte : au travail, PR ouverte, tâche programmée, sans état git, ou dans un worktree', () => {
+    for (const o of [{ status: 'busy' }, { status: 'waiting' }, { headless: true }, { git: null }, { prInfo: { state: 'OPEN' } }, { scheduled: [{ durable: false }] },
+      { git: { worktree: true, nFiles: 0, upstream: null, ahead: 0, at: NOW - MIN } }]) {
+      expect(planOut([out(o)])).toEqual([]);
+      expect(idleOutsideWorktree(out(o))).toBe(false);
+    }
+    expect(idleOutsideWorktree(out({ prInfo: { state: 'CLOSED' } }))).toBe(true);
+  });
+  test('mêmes raisons de la laisser ouverte : Teams, question non lue, lecture récente', () => {
+    expect(planOut([out()], new Map([[SID, 'open']]))[0]).toMatchObject({ why: 'attend une réponse Teams', due: false });
+    expect(planOut([out({ done: true, askVerdict: { v: true } })])[0]).toMatchObject({ why: 'question non lue', due: false });
+    expect(planOut([out()], undefined, new Map([[SID, NOW - 5 * MIN]]))[0]).toMatchObject({ at: NOW + 475 * MIN, due: false });
+  });
+  test('PR mergée hors worktree : la règle « peut se fermer » et son délai court passent avant', () => {
+    expect(planOut([out({ prInfo: { state: 'MERGED' }, statusSince: NOW - 40 * MIN })])).toEqual([{ id: SID, at: NOW - 10 * MIN, why: null, due: true, outside: false }]);
+  });
+  test('la notification dit pourquoi', () => {
+    expect(closedBecause(out(), outRule, true)).toBe('au repos depuis plus de 480 min, hors de tout worktree — reprenable depuis « Fermées »');
+    expect(closedBecause(sess(), outRule)).toContain('PR mergée');
+  });
+});
+
 describe('Watch : fermeture sans clic', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sd-autoclose-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -145,6 +187,15 @@ describe('Watch : fermeture sans clic', () => {
     expect(w.closeView).toEqual({ [SID]: { why: 'invite non vide' } });
   });
 
+  test('hors worktree : fermée, et la notification le dit', async () => {
+    const d = fake(true, parseAutoClose({ autoClose: { outsideWorktreeAfterMinutes: 480 } })); const closed: number[] = [];
+    const w = new Watch(d as never, { enabled: false } as never);
+    w.close = async (pid) => { closed.push(pid); return { error: null }; };
+    await w.tick({ now: NOW, sessions: [sess({ git: { worktree: false, nFiles: 4, at: NOW - MIN }, prInfo: null, statusSince: NOW - 9 * 60 * MIN })] }); await settle();
+    expect(closed).toEqual([101]);
+    expect(d.notifs.map((n) => [n.title, n.text])).toEqual([['Chantier A : fermée automatiquement', 'au repos depuis plus de 480 min, hors de tout worktree — reprenable depuis « Fermées »']]);
+  });
+
   test('réglage éteint, ou instance à côté du principal : rien n’est fermé', async () => {
     for (const d of [fake(true, parseAutoClose(null)), fake(false)]) {
       let n = 0;
@@ -162,6 +213,13 @@ describe('page : « ✓ peut se fermer » et la fermeture automatique', () => {
   const cut = (rx: RegExp): string => { const m = js.match(rx); if (!m) throw new Error(`${rx} introuvable dans la page`); return m[0]; };
   const closableLabel = new Function(cut(/\nconst ago = [^\n]*\n/) + cut(/\nfunction closableLabel\(plan, now\) \{[\s\S]*?\n\}\n/) + '\nreturn closableLabel;')() as (plan: unknown, now: number) => string;
 
+  const outsideCloseLabel = new Function(cut(/\nconst ago = [^\n]*\n/) + cut(/\nfunction outsideCloseLabel\(plan, now\) \{[\s\S]*?\n\}\n/) + '\nreturn outsideCloseLabel;')() as (plan: unknown, now: number) => string;
+  test('hors worktree : rien sans plan, sinon l’heure prévue ou la raison', () => {
+    expect(outsideCloseLabel(null, NOW)).toBe('');
+    expect(outsideCloseLabel({ at: NOW + 12 * MIN }, NOW)).toBe('⏲ au repos hors worktree · fermeture auto dans 12 min');
+    expect(outsideCloseLabel({ at: NOW - MIN }, NOW)).toBe('⏲ au repos hors worktree · fermeture auto imminente');
+    expect(outsideCloseLabel({ why: 'attend une réponse Teams' }, NOW)).toBe('⏲ au repos hors worktree · pas fermée seule : attend une réponse Teams');
+  });
   test('sans plan : le libellé seul', () => {
     expect(closableLabel(null, NOW)).toBe('✓ peut se fermer');
     expect(closableLabel(undefined, NOW)).toBe('✓ peut se fermer');

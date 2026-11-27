@@ -35,7 +35,8 @@
 // - autoLaunch : { "suggestions": ["^purge le worktree"], "afterSeconds": 20 } — propositions de prompt que le serveur
 //   lance seul quand une session au repos les affiche (auto-launch.ts). Absente : aucune.
 // - autoClose : { "afterMinutes": 30 } — les sessions qui peuvent se fermer (au repos, tout est mergé) sont fermées par
-//   le serveur après ce délai (auto-close.ts). Absente : aucune.
+//   le serveur après ce délai (auto-close.ts). Absente : aucune. `outsideWorktreeAfterMinutes` : celles qui ne
+//   travaillent dans aucun worktree (pas de PR à merger) aussi, après ce délai-là. Absent : jamais.
 // - tailscaleExe : chemin de tailscale.exe ("" : pas d'accès distant). L'option --tailscale passe avant.
 // - peers : ["autre-poste"] — noms, sur le tailnet, de tes autres postes qui font tourner ce serveur : leurs sessions
 //   s'ajoutent à la liste de celui-ci (peers.ts). Absente : rien ne change.
