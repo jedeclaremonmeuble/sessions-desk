@@ -200,6 +200,11 @@ longer explanations.
   session" button. It opens the new-session form prefilled, in the same folder: a blank session, which has not seen
   the conversation that wrote the code, reads the pull request and reports findings by severity and a verdict. It
   is told to change, push and post nothing. Nothing is launched before you click "Launch".
+- **Taking a launcher request over yourself** — with the `launcher` module, a finished run has "Resume in a tab",
+  which reopens its conversation as it is, and "Take over in a fresh session", which opens the new-session form
+  prefilled with the request and the folder of that run. There the starters apply (`newSession.starters`: a scoping
+  skill, a repository's workflow and its options), which a resumed conversation does not offer. Nothing is launched
+  before you click "Launch", and the launcher is not told: the request keeps its stage.
 - **Context size** — a gauge per session, orange then red past absolute token thresholds, and a one-click handoff
   to a fresh session (automatic per session if you tick it): see [Context handoff](#context-handoff).
 - **Find** — full-text search across conversations, favourites, hide, tags.

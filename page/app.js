@@ -7227,6 +7227,29 @@ function freshReview(it) {
     note: T('Premier message d’une session neuve, qui relira la PR #' + n + ' sans avoir vu la conversation qui l’a écrite : relis-le, ajuste-le, puis « Lancer ». Elle s’ouvre dans le dossier de la session d’origine et ne doit rien y modifier.',
       'First message of a fresh session, which will review PR #' + n + ' without having seen the conversation that wrote it: read it, adjust it, then "Launch". It opens in the folder of the original session and must change nothing there.') };
 }
+// Reprise du SUJET d'une demande du lanceur par une session NEUVE. « Reprendre dans un onglet » rouvre la conversation
+// du run telle quelle, sans passer par le formulaire « Nouvelle session » : ses amorces (cadrage, flux de travail du
+// dépôt et ses options) n'y sont donc pas offertes. runTakeover est PURE (testée par server/test/run-takeover-page.test.ts) :
+// le run → le formulaire prérempli ({ title, prompt, tags, note }), ou null pour un run en cours ou sans demande.
+// La première ligne du message est le sujet : une amorce posée devant le prend tel quel, et le nom de branche
+// proposé en vient. Rien n'est lancé, et le lanceur n'en sait rien : la demande garde son étape.
+function runTakeover(it) {
+  const r = it && it.kind === 'run' ? it.run : null;
+  if (!r || r.running || !r.hd) return null;
+  const ref = 'HD-' + r.hd, what = String(r.title || '').replace(/\s+/g, ' ').trim().slice(0, 200), phase = r.phase || 'diagnostic';
+  const prompt = T(
+    ref + (what ? ' — ' + what : '') + '\n\n'
+    + 'Je reprends moi-même cette demande, sur laquelle le lanceur a déjà travaillé (run affiché : ' + phase + ').\n\n'
+    + 'Lis d’abord la demande' + (r.dir ? ' et le dossier « ' + r.dir + ' » des runs du lanceur (brief, résultat du run)' : '') + ' : ce que le lanceur conclut est un point de départ à vérifier, pas un acquis.\n\n'
+    + 'N’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.',
+    ref + (what ? ' — ' + what : '') + '\n\n'
+    + 'I am taking this request over myself; the launcher has already worked on it (run shown: ' + phase + ').\n\n'
+    + 'First read the request' + (r.dir ? ' and the folder "' + r.dir + '" of the launcher’s runs (brief, result of the run)' : '') + ': what the launcher concludes is a starting point to check, not a given.\n\n'
+    + 'Open no pull request, merge nothing and write to nobody without my go-ahead.');
+  return { title: T('Reprendre ' + ref, 'Take over ' + ref), prompt, tags: (it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8),
+    note: T('Premier message d’une session neuve, qui reprend le sujet de ' + ref + ' sans la conversation du lanceur : relis-le, choisis le dossier du dépôt concerné, puis « Lancer ». Une amorce (boutons sous le message : cadrage, flux de travail du dépôt…) se pose devant le sujet. Le lanceur n’en est pas informé : la demande garde son étape.',
+      'First message of a fresh session, which takes the subject of ' + ref + ' over without the launcher’s conversation: read it, choose the folder of the repository concerned, then "Launch". A starter (buttons under the message: scoping, the repository’s workflow…) goes in front of the subject. The launcher is not told: the request keeps its stage.') };
+}
 const WRITE_ACTIONS = new Set(['focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'transfer']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
@@ -7239,6 +7262,9 @@ function actionsFor(it, ctx) {
     if (!r.running && sid && r.cwdGone) add('resume', T('↻ Reprendre dans un onglet', '↻ Resume in a tab'), '', { disabled: true, why: T('Le dossier de lancement de ce run n’existe plus (worktree supprimé) : sa conversation ne peut plus être rouverte dans un onglet. Elle reste lisible ici.', 'The launch folder of this run no longer exists (worktree removed): its conversation can no longer be reopened in a tab. It can still be read here.') });
     else if (!r.running && it.resumed) { add('session', T('Voir la session', 'View the session'), T('La conversation de ce run est rouverte dans un onglet : elle continue dans cette session, c’est là qu’on lui répond  ( Entrée )', 'The conversation of this run is reopened in a tab: it goes on in that session, that is where you reply  ( Enter )')); main = 'session'; }
     else if (!r.running && sid) { add('resume', T('↻ Reprendre dans un onglet', '↻ Resume in a tab'), 'claude --resume ' + sid + T(' — pour l’inspecter ou la questionner ; le lanceur ne la reprend pas', ' — to inspect or question it; the launcher does not resume it')); main = 'resume'; }
+    // Run terminé d'une demande : reprendre le SUJET (pas la conversation) dans une session neuve, par le formulaire
+    // « Nouvelle session » et ses amorces. Il n'écrit rien : jouable à distance en lecture seule, comme « freshReview ».
+    if (!r.running && r.hd) add('takeover', T('🧑‍💻 Reprendre dans une session neuve', '🧑‍💻 Take over in a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli avec la demande HD-' + r.hd + ' et le dossier de ce run : une session vierge reprend le sujet, et les amorces du formulaire (cadrage, flux de travail du dépôt et ses options) s’y appliquent. Rien n’est lancé avant « Lancer » ; le lanceur n’en est pas informé.', 'Opens the "New session" form prefilled with request HD-' + r.hd + ' and the folder of this run: a blank session takes the subject over, and the starters of the form (scoping, the repository’s workflow and its options) apply. Nothing is launched before "Launch"; the launcher is not told.'));
     add('launcher', T('Vue 🤖 Lanceur', '🤖 Launcher view'));
   } else if (it.kind === 'peer') {
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');   // session d'un autre poste : ni onglet, ni fermeture, ni relance d'ici
@@ -7286,6 +7312,7 @@ const ACTION_RUN = {
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), transfer: it => transfer(it),
   freshReview: it => { const p = freshReview(it); if (p) openNew(null, p, (it.git && it.git.top) || it.cwd); else say(T('cette session n’a pas de PR ouverte', 'this session has no open PR')); },
+  takeover: it => { const p = runTakeover(it); if (p) openNew(null, p); else say(T('ce run est encore en cours', 'this run is still running')); },
 };
 // Barre d'actions persistante : posée dans `holder` (hors de l'en-tête reconstruit toutes les 2 s) et refaite SEULEMENT
 // quand la liste change (actions, libellés, principale, grisées) — le survol, l'infobulle et le focus restent.
@@ -7337,7 +7364,7 @@ function actionBar(holder, it, list) {
   }
   holder.replaceChildren(box);
 }
-const ACTIONS_IN_VIEW = new Set(['focus', 'interrupt', 'close', 'reopen', 'resume']);
+const ACTIONS_IN_VIEW = new Set(['focus', 'interrupt', 'close', 'reopen', 'resume', 'takeover']);
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);

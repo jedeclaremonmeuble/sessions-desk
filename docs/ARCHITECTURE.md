@@ -408,7 +408,7 @@ One file, sections marked by `// ── Title ──` comments. Search for those
 language and globals · quota banner · machine vitals · signals line · peers · tags · git changes of a session · bulk close and relaunch · board · mosaic ·
 Teams conversations · launcher and its runs · deployments · worktrees · automations · reboot recovery · relay health · navigation (the address
 says which screen is open) · config editor · attachments · reply drafts · line editing · `/` commands · per-session
-model · prompt suggestion · action buttons (`actionsFor`, pure; `freshReview`, pure: the prefilled form that has a pull request reviewed by a fresh session) · search · go-to palette (`palRank`, pure) · new session and drafts · multi-send ·
+model · prompt suggestion · action buttons (`actionsFor`, pure; `freshReview`, pure: the prefilled form that has a pull request reviewed by a fresh session; `runTakeover`, pure: the one that takes a launcher request over in a fresh session) · search · go-to palette (`palRank`, pure) · new session and drafts · multi-send ·
 dialogs, menus and parked questions · full conversation and its Markdown · link with the server (disconnects,
 restarts, reload after a hot page swap) · copy on select.
 
@@ -524,7 +524,11 @@ changes, follows: the orders (the one the request waits for stands out), the **t
 (`fillRequest`), what was developed, then the run shown — its cost, its banner, "Resume in a tab", its files and its
 conversation. "Resume in a tab" opens a session that is another item of the list than the request (its key is the
 session id, not `hd:<n>`): the page shows it by itself once the state lists it (`runOpenStep`, pure), unless the user
-went elsewhere meanwhile or 90 s passed.
+went elsewhere meanwhile or 90 s passed. Beside it, "Take over in a fresh session" (any finished run of a request)
+resumes nothing: it opens the new-session form prefilled by `runTakeover` (pure, `run-takeover-page.test.ts`) — the
+request and its title on the first line, then the folder of the run shown — so that the starters of that form apply
+to the subject; a starter put in front keeps that first line as its subject and the proposed branch name comes from
+it. Nothing is launched from there and the launcher is not told: the request keeps its stage.
 
 The sticky header of a session's detail (`#dstick`) holds the name, the state line (state, folder, model, context) and
 the actions on one line when the area is wide. When they do not fit — a long title — `fitStick` moves the state line
