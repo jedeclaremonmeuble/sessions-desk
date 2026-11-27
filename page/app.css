@@ -525,7 +525,9 @@ h2.viewtabs { display:flex; flex-wrap:wrap; gap:4px; } .viewtabs .vtab { font:in
   padding:8px var(--mp-x) max(12px, env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); }
 /* Peu de contenu : main en colonne, la zone de réponse descend quand même tout en bas. */
 main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compose) > * { flex-shrink:0; } #compose { margin-top:auto; }
-#compose .suggest { margin:0 0 6px; } #compose .sendbox { gap:6px; }
+#compose .sendbox { gap:6px; }
+/* Proposition de prompt dans la zone vide : une ligne, coupée par « … » comme dans le terminal. */
+#sendtext.sugph:placeholder-shown { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #compose textarea.parea { flex:1 1 320px; width:auto; min-height:calc(1.4em + 18px); }
 #compose .attach { flex:0 0 auto; } #compose .attach .ahint, #compose .hint { display:none; }
 #compose .cextra { display:none; flex-basis:100%; gap:8px; flex-wrap:wrap; align-items:center; } #compose.more .cextra { display:flex; }
@@ -617,7 +619,7 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   #compose:not(.more) .sendbox:has(> .moretg:not([hidden])) > .quick:not(.moretg) { display:none; }
   #compose.more .sendbox::before { content:''; order:2; flex-basis:100%; }   /* dépliées : sur leur propre ligne */
   #compose .sendbox > .quick:not(.moretg) { order:3; } #compose .cextra { order:4; }
-  #compose .suggest { padding:6px 10px; } #compose .suggest .stext { flex:1 1 0; min-width:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; } #compose .suggest button { flex:none; }
+
   /* Fiche de la session (indicateurs, MCP, « pourquoi ce statut », git, environnements, résumé, fichiers) : repliée
      avec « détails », pour que la réponse de la session soit à l'écran dès l'ouverture. Ce qui est attendu (messages
      en file, réveils, Teams, validations) reste visible. */

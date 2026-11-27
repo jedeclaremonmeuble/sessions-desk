@@ -7116,7 +7116,8 @@ async function sendReply(force = false) {
   if (link.down) return say(T('serveur injoignable — le message reste dans la zone, à renvoyer une fois reconnecté', 'server unreachable — the message stays in the box, send it again once reconnected'));
   const akey = 'reply:' + it.key;
   if (attBusy(akey)) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
-  const text = withAttachments(akey, inp.value); if (!text) return;
+  const text = withAttachments(akey, inp.value);
+  if (!text) { const sg = suggestShown(it, inp); if (sg) launchSuggestion(it, sg, suggestGuessed); return; }
   if (!force && !await slashConfirm(text, cmdKey(it), '« ' + label(it) + ' »')) return;
   const queued = it.status === 'busy';
   sending = true; inp.disabled = $('sendbtn').disabled = true; say(T((queued ? 'mise en file pour « ' : 'envoi à « ') + label(it) + ' »…', (queued ? 'queueing for "' : 'sending to "') + label(it) + '"…'));
@@ -7128,49 +7129,39 @@ async function sendReply(force = false) {
   sending = false; tick();
 }
 // PROPOSITION DE PROMPT : le texte grisé que Claude Code affiche dans l'invite vide après un tour (Tab dans le
-// terminal pour l'accepter). Lue par le serveur avec l'écran (/api/screen → suggestion) ; « Lancer » la tape dans la
-// session, le serveur revérifiant juste avant qu'elle est ENCORE exactement à l'écran. Coupée à l'écran (« … »), elle
-// n'est pas tapée mais acceptée dans le terminal (Tab, Entrée) : le serveur n'en connaît pas la fin. « Modifier » (ou Tab dans la
-// zone de réponse vide, ou la touche p) la recopie dans la zone de réponse pour l'ajuster avant d'envoyer.
-// PROPOSITION DE REPLI (suggestionOf) : même boîte, marquée 💭 ; « Envoyer » la tape comme une réponse ordinaire.
-let suggestion = null, suggestKey = null;
-// « ✎ Modifier » : le pictogramme seul sur écran étroit (.wl), son nom reste lu par les lecteurs d'écran.
-function suggestEdit() {
-  const ed = el('button', null, '✎'); ed.append(el('span', 'wl', T(' Modifier', ' Edit'))); ed.setAttribute('aria-label', T('Modifier', 'Edit'));
-  ed.title = T('Recopie la proposition dans la zone de réponse  ( p )', 'Copies the suggestion into the reply box  ( p )'); ed.onclick = () => fillSuggestion(); return ed;
-}
+// terminal pour l'accepter). Lue par le serveur avec l'écran (/api/screen → suggestion). Comme dans le terminal, elle
+// s'affiche DANS la zone de réponse vide, en texte grisé : Entrée (ou le bouton « ▶ Lancer », qui remplace « Envoyer »
+// tant que la zone est vide) la tape dans la session, le serveur revérifiant juste avant qu'elle est ENCORE exactement
+// à l'écran. Coupée à l'écran (« … »), elle n'est pas tapée mais acceptée dans le terminal (Tab, Entrée) : le serveur
+// n'en connaît pas la fin. Tab dans la zone vide, ✎ ou la touche p la recopient dans la zone pour l'ajuster.
+// PROPOSITION DE REPLI (suggestionOf) : même place, marquée 💭 ; « ▶ Envoyer » la tape comme une réponse ordinaire.
+let suggestion = null, suggestKey = null, suggestGuessed = false, suggestHint = '', promptSugSig = '';
 function renderSuggest(it, s) {
-  const box = $('suggest'); if (!box) return;
   const live = byKey(it.key) || it, p = canWrite && (it.status === 'idle' || it.status === 'shell') ? suggestionOf(live, s) : null;
   s = p ? p.text : null;
   const hint = p ? stepHint(live.steps, s) : '';
   const sig = p ? (p.guessed ? '💭' : '') + s + (hint ? '\n→' + hint : '') : '';
-  if (suggestKey === it.key && box.dataset.sig === sig) return;
-  const changed = suggestKey !== it.key || suggestion !== s;
-  suggestKey = it.key; suggestion = s; box.dataset.sig = sig;
-  box.replaceChildren(); box.hidden = !s;
-  if (changed) renderDetail();                           // placeholder de la zone de réponse
-  if (!s) return;
-  const stext = () => { const x = el('span', 'stext', s), ref = stepRef(live, s); if (ref) x.append(' ', ref); return x; };
-  if (p.guessed) {
-    const go = el('button', 'primary', T('▶ Envoyer', '▶ Send')); go.title = T('Tape cette réponse dans la session et l’envoie', 'Types this reply into the session and sends it');
-    go.onclick = () => launchSuggestion(it, s, true);
-    const ed = suggestEdit();
-    const lab = el('span', 'slabel', '💭'); lab.append(el('span', 'wl', T(' Réponse probable', ' Likely reply'))); lab.title = GUESS_TIP();
-    box.append(lab, stext(), go, ed);
-    return;
-  }
-  const cut = s.endsWith('…');
-  const go = el('button', 'primary', T('▶ Lancer', '▶ Launch'));
-  go.title = cut ? T('Accepte la proposition dans le terminal (Tab puis Entrée) : c’est son texte complet qui part, pas la version coupée', 'Accepts the suggestion in the terminal (Tab then Enter): its full text is sent, not the cut-off version') : T('Tape cette proposition dans la session et l’envoie (revérifiée à l’écran juste avant)', 'Types this suggestion into the session and sends it (checked again on screen just before)');
-  go.onclick = () => launchSuggestion(it, s);
-  const ed = suggestEdit(), lab = el('span', 'slabel', '💡'); lab.append(el('span', 'wl', T(' Proposition de Claude Code', ' Claude Code suggestion')));
-  box.append(lab, stext(), go, ed);
-  if (cut) box.append(el('div', 'hint', T('Coupée à l’écran (…) : « Lancer » envoie son texte complet, que la page ne peut pas lire ; « Modifier » pour la réécrire.', 'Cut off on screen (…): "Launch" sends its full text, which the page cannot read; "Edit" to rewrite it.')));
+  if (suggestKey === it.key && promptSugSig === sig) return;
+  suggestKey = it.key; suggestion = s; suggestGuessed = !!(p && p.guessed); suggestHint = hint; promptSugSig = sig;
+  renderDetail();                                        // texte grisé et bouton de la zone de réponse
+}
+// La proposition à montrer dans la zone de réponse de `it`, ou null (zone non vide : on y tape autre chose).
+function suggestShown(it, inp) {
+  return it && inp && !inp.value && !inp.disabled && suggestion && suggestKey === it.key && (it.status === 'idle' || it.status === 'shell') ? suggestion : null;
+}
+// Bouton principal et ✎ selon que la zone est vide (proposition à lancer) ou non (envoyer ce qui est tapé).
+function syncSendBtn(it) {
+  const inp = $('sendtext'), btn = $('sendbtn'), ed = $('sugedit'); if (!inp || !btn) return;
+  const s = suggestShown(it, inp), queue = it && it.status === 'busy';
+  btn.textContent = s ? (suggestGuessed ? T('▶ Envoyer', '▶ Send') : T('▶ Lancer', '▶ Launch')) : queue ? T('Mettre en file', 'Queue') : T('Envoyer', 'Send');
+  btn.title = !s ? '' : suggestGuessed ? T('Tape cette réponse probable dans la session et l’envoie  ( Entrée )', 'Types this likely reply into the session and sends it  ( Enter )')
+    : s.endsWith('…') ? T('Accepte la proposition dans le terminal (Tab puis Entrée) : c’est son texte complet qui part, pas la version coupée', 'Accepts the suggestion in the terminal (Tab then Enter): its full text is sent, not the cut-off version')
+    : T('Tape cette proposition dans la session et l’envoie (revérifiée à l’écran juste avant)  ( Entrée )', 'Types this suggestion into the session and sends it (checked again on screen just before)  ( Enter )');
+  if (ed) ed.hidden = !s;
 }
 function fillSuggestion() {
   const inp = $('sendtext'); if (!inp || inp.disabled || !suggestion) return false;
-  inp.value = suggestion.endsWith('…') ? suggestion.slice(0, -1).trimEnd() : suggestion; growArea(inp); inp.focus(); return true;
+  inp.value = suggestion.endsWith('…') ? suggestion.slice(0, -1).trimEnd() : suggestion; growArea(inp); syncSendBtn(selected && byKey(selected)); inp.focus(); return true;
 }
 async function launchSuggestion(it, text, guessed) {
   if (!text || sending) return;
@@ -7974,14 +7965,16 @@ function renderDetail(force) {
     let compose = null;
     if (term) {
       compose = el('div'); compose.id = 'compose'; compose.classList.toggle('more', localStorage.getItem('cc.composemore') === '1');
-      const sg = el('div', 'suggest'); sg.id = 'suggest'; sg.hidden = true; compose.append(sg);
       const box = el('div', 'sendbox'); const inp = promptArea('sendtext', 1);
-      inp.dataset.key = it.key; inp.value = draftLoad(sessionStorage, it.key); inp.addEventListener('input', () => { keepDraft(); draftTell(it.key, inp.value); });
+      inp.dataset.key = it.key; inp.value = draftLoad(sessionStorage, it.key); inp.addEventListener('input', () => { keepDraft(); draftTell(it.key, inp.value); syncSendBtn(byKey(it.key) || it); });
       const btn = el('button', 'primary', T('Envoyer', 'Send')); btn.id = 'sendbtn'; btn.onclick = () => sendReply();
       // Autre poste : ni changement de modèle ni pièce jointe (le fichier serait posé ici, pas là-bas).
       if (it.kind === 'open') box.append(attachBar('reply:' + it.key));
-      box.append(inp, btn);
-      for (const q of ['go', T('oui', 'yes'), T('non', 'no'), 'continue']) { const b = el('button', 'quick', q); b.title = T('Pré-remplit la réponse (n\'envoie pas)', 'Prefills the reply (does not send)'); b.onclick = () => { inp.value = q; growArea(inp); inp.focus(); }; box.append(b); }
+      // ✎ : recopie la proposition dans la zone (comme Tab), là où il n'y a pas de clavier ; visible seulement zone vide.
+      const ed = el('button', 'quick', '✎'); ed.id = 'sugedit'; ed.hidden = true; ed.type = 'button'; ed.setAttribute('aria-label', T('Modifier la proposition', 'Edit the suggestion'));
+      ed.title = T('Recopie la proposition dans la zone de réponse pour l’ajuster  ( Tab ou p )', 'Copies the suggestion into the reply box to adjust it  ( Tab or p )'); ed.onclick = () => fillSuggestion();
+      box.append(inp, btn, ed);
+      for (const q of ['go', T('oui', 'yes'), T('non', 'no'), 'continue']) { const b = el('button', 'quick', q); b.title = T('Pré-remplit la réponse (n\'envoie pas)', 'Prefills the reply (does not send)'); b.onclick = () => { inp.value = q; growArea(inp); syncSendBtn(live()); inp.focus(); }; box.append(b); }
       // Commandes « / » : menu sous la zone, et boutons de raccourci (une commande toute faite, en un clic).
       const live = () => byKey(inp.dataset.key) || it;
       slashAttach(inp, () => ({ pid: cmdKey(live()), busy: live().status === 'busy', many: false, it: live() }));
@@ -8174,14 +8167,19 @@ function renderDetail(force) {
     inp.disabled = $('sendbtn').disabled = !can || sending;
     $('compose').classList.toggle('dlgwait', it.status === 'waiting');   // téléphone : zone masquée, la réponse se donne dans le dialogue au-dessus
     const tiny = NARROW.matches;   // pas de clavier : ni raccourcis ni touches dans le texte d'invite, qui tient sur une ligne
-    $('sendbtn').textContent = queue ? T('Mettre en file', 'Queue') : T('Envoyer', 'Send');
-    inp.placeholder = tiny ? (queue ? T('Message…', 'Message…') : can ? T('Répondre…', 'Reply…') : T('Pas d’invite libre', 'No free prompt'))
+    // Proposition : sur une ligne, comme dans le terminal (coupée par « … » en CSS) ; l'étape visée passe au survol.
+    const sg = suggestKey === it.key && !queue && can ? suggestion : null;
+    syncSendBtn(it); inp.classList.toggle('sugph', !!sg);
+    inp.placeholder = sg ? (suggestGuessed ? '💭 ' : '💡 ') + sg + (tiny ? '' : T('   ( Entrée : ' + (suggestGuessed ? 'envoyer' : 'lancer') + ' · Tab : modifier )', '   ( Enter: ' + (suggestGuessed ? 'send' : 'launch') + ' · Tab: edit )'))
+      : tiny ? (queue ? T('Message…', 'Message…') : can ? T('Répondre…', 'Reply…') : T('Pas d’invite libre', 'No free prompt'))
       : queue ? T('La session travaille : ton message sera mis en file  ( r )  — Entrée pour l’ajouter · Maj+Entrée : à la ligne', 'The session is working: your message will be queued  ( r )  — Enter to add it · Shift+Enter: new line')
-      : can ? (suggestKey === it.key && suggestion ? T('Tab : reprendre la proposition ci-dessus · ', 'Tab: take the suggestion above · ') : '') + T('Répondre à cette session…  ( r )  — Entrée pour envoyer · Maj+Entrée : à la ligne', 'Reply to this session…  ( r )  — Enter to send · Shift+Enter: new line')
+      : can ? T('Répondre à cette session…  ( r )  — Entrée pour envoyer · Maj+Entrée : à la ligne', 'Reply to this session…  ( r )  — Enter to send · Shift+Enter: new line')
       : T('Réponse impossible : la session ' + (it.status === 'waiting' ? 'attend la réponse à un dialogue — réponds-y dans le panneau au-dessus (dialogue ou menu) ou dans son onglet' : 'n’a pas d’invite libre'), 'Cannot reply: the session ' + (it.status === 'waiting' ? 'is waiting for the answer to a dialog — answer it in the panel above (dialog or menu) or in its tab' : 'has no free prompt'));
     $('sendhint').textContent = queue ? T('Tapé dans l’invite de la session pendant qu’elle travaille : Claude Code le met en file et le prend dès qu’il peut (comme dans le terminal). Seulement si son invite est vide — les retours à la ligne y deviennent des espaces.', 'Typed into the session prompt while it works: Claude Code queues it and takes it as soon as it can (as in the terminal). Only if its prompt is empty — line breaks become spaces.')
       : can ? T('Tapé dans le terminal de la session, seulement si son invite est vide — les retours à la ligne y deviennent des espaces.', 'Typed into the session terminal, only if its prompt is empty — line breaks become spaces.') : '';
-    inp.title = $('sendhint').textContent;   // l'aide n'occupe plus une ligne sous la zone : elle passe au survol
+    inp.title = (sg ? (suggestGuessed ? T('Réponse probable : ', 'Likely reply: ') + sg + '\n' + GUESS_TIP() : T('Proposition de Claude Code : ', 'Claude Code suggestion: ') + sg
+      + (sg.endsWith('…') ? T('\nCoupée à l’écran (…) : Entrée envoie son texte complet, que la page ne peut pas lire ; Tab pour la réécrire.', '\nCut off on screen (…): Enter sends its full text, which the page cannot read; Tab to rewrite it.') : ''))
+      + (suggestHint ? '\n→ ' + suggestHint : '') + '\n\n' : '') + $('sendhint').textContent;   // l'aide n'occupe plus une ligne sous la zone : elle passe au survol
   }
   renderPromptsOnly(it);
 }
