@@ -527,6 +527,13 @@ export class Server {
         case '/api/closed': { const b = await this.#wait(() => this.#closed, 30); if (b) { reply(res, 200, JSON_TYPE, b); return; } break; }
         case '/api/transcript': this.#transcript(url, res); return;
         case '/api/indicators': await this.#indicators(url, res); return;
+        // Recherche plein texte : lectures asynchrones (search.ts), hors de la file — une recherche sur un disque lent
+        // ne retient ni les actions ni la boucle d'état.
+        case '/api/find': {
+          const qq = url.searchParams.get('q') ?? '';
+          try { json(res, 200, await this.search.find(qq.slice(0, Math.min(200, qq.length)))); } catch (e) { json(res, 500, { error: (e as Error).message }); }
+          return;
+        }
         case '/api/image': {
           // Aperçu d'une image citée par chemin dans la conversation (voir image.ts). Cache court : la conversation
           // est redessinée à chaque lecture, la vignette ne doit pas être relue sur le disque à chaque fois.
@@ -1141,7 +1148,6 @@ export class Server {
           body = JSON.stringify(r);
           break;
         }
-        case '/api/find': { const qq = q.get('q') ?? ''; body = JSON.stringify(this.search.find(qq.slice(0, Math.min(200, qq.length)))); break; }
         case '/api/new': {
           const j = await payload();
           if (!isObjBody(j)) { status = 400; body = '{}'; }

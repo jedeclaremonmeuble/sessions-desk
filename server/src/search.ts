@@ -2,14 +2,14 @@
 // Find-InConversations. Index partagé : ~/.claude/state/search-index (<id>.txt « horodatage TAB rôle TAB texte »,
 // <id>.norm en minuscules sans accents, manifest.json). C'est le serveur principal qui le tient : l'indexeur ne
 // tourne qu'en rôle « primary ».
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { closeSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Dashboard } from './state.ts';
 import { setPhase } from './stall.ts';
 import { ntfsSort } from './state.ts';
 import { absorbedOf, maybeAbsorbed } from './queued.ts';
-import { imatch, leaf, mtimeMs, netTrim, nowMs, parent, readJson, setContent, stripBom } from './util.ts';
+import { imatch, leaf, netTrim, nowMs, parent, readJson, setContent, stripBom } from './util.ts';
 
 /** ConvertTo-SearchNorm */
 export function norm(s: string): string { return s.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'); }
@@ -53,83 +53,117 @@ export function tagsMatch(tags: { axis: string; v: string }[] | null, toks: stri
  *  même ligne (2 : les messages pris en cours de tour) : chaque poste relit alors ses transcripts, une fois. */
 export const INDEX_FORMAT = 2;
 
+/** Un .norm gardé en mémoire : sa taille et sa date à la lecture, et ce que le manifeste disait alors de son transcript. */
+interface Cached { len: number; text: string; at: number; sig: number | undefined }
+
 export class Search {
   readonly d: Dashboard;
   readonly dir: string;
-  #cache = new Map<string, { len: number; text: string }>();
+  #cache = new Map<string, Cached>();
   #paths: Record<string, string> = {};
+  /** Par session, la somme des octets de transcript déjà indexés (manifeste) : elle change quand son .norm a pu changer. */
+  #sigs: Record<string, number> = {};
   #manAt = -1;
+  #syncing: Promise<string[]> | null = null;
   indexing = false;
   #lastRun = 0;
 
   constructor(d: Dashboard) { this.d = d; this.dir = d.sf('search-index'); }
 
-  /** TextSearch.SearchDir : .norm gardés en mémoire, relus quand leur taille change ; dernière activité d'abord. */
-  searchDir(tokens: string[]): Hit[] {
-    const hits: Hit[] = [];
-    let names: string[]; try { names = ntfsSort(readdirSync(this.dir)); } catch { return hits; }
-    for (const n of names) {
-      if (!n.toLowerCase().endsWith('.norm')) continue;
-      const full = join(this.dir, n);
-      let st; try { st = statSync(full); } catch { continue; }
-      let c = this.#cache.get(full);
-      if (!c || c.len !== st.size) {
-        try { c = { len: st.size, text: stripBom(readFileSync(full, 'utf8')) }; } catch { continue; }
-        this.#cache.set(full, c);
+  /** Manifeste relu quand sa date change : chemin du transcript de chaque session, et ce qui en est indexé. */
+  async #manifest(): Promise<void> {
+    const man = join(this.dir, 'manifest.json');
+    let mt = 0; try { mt = (await stat(man)).mtimeMs; } catch { /* absent */ }
+    if (!mt || mt === this.#manAt) return;
+    const p: Record<string, string> = {}; const g: Record<string, number> = {};
+    try {
+      for (const [path, v] of Object.entries(JSON.parse(stripBom(await readFile(man, 'utf8'))) as Record<string, { id: string; offset?: unknown }>)) {
+        p[v.id] = path; g[v.id] = (g[v.id] ?? 0) + (Number(v.offset) || 0);
       }
+    } catch { /* illisible : comme vide */ }
+    this.#paths = p; this.#sigs = g; this.#manAt = mt;
+  }
+  /** Met la mémoire à jour avec le dossier de l'index, et rend les .norm présents (ordre NTFS). AUCUNE lecture
+   *  synchrone, et aucun `stat` pour un fichier déjà en mémoire : une recherche en faisait un par fichier de l'index
+   *  (des milliers), ce qui figeait le serveur plusieurs secondes sur un disque chargé. Un .norm n'est revu que s'il
+   *  manque, ou si le manifeste dit que son transcript a été indexé plus loin ; l'indexeur de ce process retire
+   *  lui-même de la mémoire ce qu'il réécrit. Une passe à la fois : les recherches arrivées pendant une passe
+   *  attendent la même. */
+  sync(): Promise<string[]> {
+    this.#syncing ??= this.#sync().finally(() => { this.#syncing = null; });
+    return this.#syncing;
+  }
+  async #sync(): Promise<string[]> {
+    let all: string[]; try { all = ntfsSort(await readdir(this.dir)); } catch { return []; }
+    await this.#manifest();
+    const names = all.filter((n) => n.toLowerCase().endsWith('.norm'));
+    const seen = new Set<string>();
+    for (const n of names) {
+      const full = join(this.dir, n); seen.add(full);
+      const sig = this.#sigs[n.slice(0, -5)];
+      const c = this.#cache.get(full);
+      if (c && c.sig === sig) continue;
+      try {
+        const st = await stat(full);
+        if (c && c.len === st.size) { c.sig = sig; c.at = st.mtimeMs; continue; }
+        // La taille est celle des octets lus : si le fichier grossit pendant la lecture, une passe suivante le revoit.
+        const b = await readFile(full);
+        this.#cache.set(full, { len: b.length, text: stripBom(b.toString('utf8')), at: st.mtimeMs, sig });
+      } catch { this.#cache.delete(full); }
+    }
+    for (const k of this.#cache.keys()) if (!seen.has(k)) this.#cache.delete(k);
+    return names;
+  }
+  /** TextSearch.SearchDir : cherche dans les .norm gardés en mémoire ; dernière activité d'abord. */
+  async searchDir(tokens: string[]): Promise<Hit[]> {
+    const hits: Hit[] = [];
+    for (const n of await this.sync()) {
+      const c = this.#cache.get(join(this.dir, n));
+      if (!c) continue;
       const m = matchingLines(c.text, tokens);
-      if (m.length) hits.push({ id: n.slice(0, -5), norm: c.text, m, at: st.mtimeMs });
+      if (m.length) hits.push({ id: n.slice(0, -5), norm: c.text, m, at: c.at });
     }
     hits.sort((a, b) => b.at - a.at);
     return hits;
   }
-  /** Warm : tout l'index en mémoire au démarrage, sinon la première recherche prend ~20 s.
+  /** Warm : tout l'index en mémoire au démarrage, sinon la première recherche attend sa lecture (~20 s).
    *  Lectures ASYNCHRONES, un fichier à la fois : des milliers de fichiers lus d'une traite en synchrone figeaient le
    *  serveur dès son démarrage — 25 à 150 s sur un disque chargé, assez pour que le chien de garde le croie muet,
-   *  l'arrête et le relance, en boucle. Une recherche qui arrive avant la fin lit elle-même ce qui manque (searchDir).
+   *  l'arrête et le relance, en boucle. Une recherche qui arrive avant la fin attend la même passe.
    *  Rend le nombre de fichiers lus ; ne rejette jamais. */
   async warm(): Promise<number> {
-    let n = 0;
-    let names: string[]; try { names = await readdir(this.dir); } catch { return n; }
-    for (const name of names) {
-      if (!name.toLowerCase().endsWith('.norm')) continue;
-      const full = join(this.dir, name);
-      if (this.#cache.has(full)) continue;
-      // La taille est celle des octets lus : si le fichier grossit ensuite, searchDir le voit et le relit.
-      try { const b = await readFile(full); this.#cache.set(full, { len: b.length, text: stripBom(b.toString('utf8')) }); n++; } catch { /* disparu */ }
-    }
+    const before = new Set(this.#cache.keys());
+    try { await this.sync(); } catch { /* idem */ }
+    let n = 0; for (const k of this.#cache.keys()) if (!before.has(k)) n++;
     return n;
   }
 
-  /** Find-InConversations */
-  find(query: string): Record<string, unknown> {
+  /** Find-InConversations. Asynchrone de bout en bout : servie hors de la file des actions (http.ts), elle ne retient
+   *  ni la boucle d'événements ni la boucle d'état, même quand le disque fait attendre chaque lecture. */
+  async find(query: string): Promise<Record<string, unknown>> {
     const t0 = performance.now();
     // « domaine:telephonie sms » : les filtres de tags restreignent aux sessions qui portent CHACUN d'eux (valeur exacte),
     // les autres mots sont cherchés dans les conversations comme avant.
     const all = [...new Set(norm(query).split(' ').filter((x) => x.length >= 2))];
     const tagToks = all.filter((x) => TAG_TOKEN.test(x));
     const tokens = all.filter((x) => !TAG_TOKEN.test(x));
-    const man = join(this.dir, 'manifest.json');
-    const mt = mtimeMs(man);
-    if (mt && mt !== this.#manAt) {
-      const p: Record<string, string> = {};
-      try { for (const [path, v] of Object.entries((readJson(man) ?? {}) as Record<string, { id: string }>)) p[v.id] = path; } catch { /* idem */ }
-      this.#paths = p; this.#manAt = mt;
-    }
-    const paths = this.#paths;
-    const res: Record<string, unknown> = { q: query, indexed: Object.keys(paths).length, indexing: this.indexing, hits: [], total: 0, ms: 0 };
+    await this.#manifest();
+    const res: Record<string, unknown> = { q: query, indexed: Object.keys(this.#paths).length, indexing: this.indexing, hits: [], total: 0, ms: 0 };
     if (tagToks.length) res.tags = tagToks;
     if (!tokens.length) return res;
-    let found = this.searchDir(tokens);
+    let found = await this.searchDir(tokens);
+    const paths = this.#paths;
     if (tagToks.length) found = found.filter((h) => tagsMatch(this.d.sessionTags(h.id), tagToks));
     res.total = found.reduce((t, h) => t + h.m.length / 3, 0);
     // Tes sessions avant les lancements automatiques (worktrees auto-…, dossiers sous AppData).
     const isAuto = (h: Hit): boolean => !!imatch(leaf(parent(paths[h.id] ?? '')), /-worktrees-auto-|AppData/);
     found = [...found.filter((h) => !isAuto(h)), ...found.filter(isAuto)];
+    const top = found.slice(0, 40);
+    const texts = await Promise.all(top.map((h) => readFile(join(this.dir, h.id + '.txt'), 'utf8').catch(() => null)));
     const hits: Record<string, unknown>[] = [];
-    for (const h of found.slice(0, 40)) {
-      let ol: string[];
-      try { ol = readFileSync(join(this.dir, h.id + '.txt'), 'utf8').replace(/^﻿/, '').split(/\r\n|\n|\r/); if (ol.at(-1) === '') ol.pop(); } catch { continue; }
+    top.forEach((h, k) => {
+      const raw = texts[k]; if (raw == null) return;
+      const ol = stripBom(raw).split(/\r\n|\n|\r/); if (ol.at(-1) === '') ol.pop();
       const snips: Record<string, unknown>[] = [];
       for (let j = h.m.length - 3; j >= Math.max(0, h.m.length - 9); j -= 3) {
         const i = h.m[j]!; if (i >= ol.length) continue;
@@ -140,10 +174,13 @@ export class Search {
         const from = Math.max(0, pos - 110); const len = Math.min(src.length - from, 300);
         snips.push({ at: parts[0], role: parts[1], text: (from > 0 ? '… ' : '') + src.slice(from, from + len) + (from + len < src.length ? ' …' : '') });
       }
-      if (!snips.length) continue;
-      const meta = this.d.meta(h.id, paths[h.id] ?? null);
+      if (!snips.length) return;
+      // Titre et dossier : ce que la boucle d'état sait déjà de la session ; son transcript n'est relu (un `stat`
+      // synchrone) que pour une session qu'elle n'a jamais lue.
+      const known = this.d.metaCache?.get(h.id);
+      const meta = known && known.len >= 0 ? known : this.d.meta(h.id, paths[h.id] ?? null);
       hits.push({ sessionId: h.id, title: meta.title, cwd: meta.cwd, count: h.m.length / 3, last: snips[0]!.at, snippets: snips });
-    }
+    });
     res.hits = hits;
     res.sessions = found.length; res.ms = Math.round(performance.now() - t0);
     return res;
@@ -221,6 +258,7 @@ export class Search {
       const lines = (a: string[]): string => a.map((x) => x + '\r\n').join('');
       if (off === 0) { writeFileSync(txt, lines(o), 'utf8'); writeFileSync(nrm, lines(nn), 'utf8'); }
       else if (o.length) { appendFileSync(txt, lines(o), 'utf8'); appendFileSync(nrm, lines(nn), 'utf8'); }
+      this.#cache.delete(nrm);   // relu par la prochaine recherche (sync), sans attendre le manifeste
       man[f.path] = { id: f.id, offset: off + last + 1, v: INDEX_FORMAT };
       if (++n % 100 === 0) save();
       // Ne pas monopoliser la boucle d'événements : la main est rendue tous les 20 fichiers, et dès 4 Mo lus (une
