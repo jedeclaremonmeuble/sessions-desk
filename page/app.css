@@ -703,6 +703,12 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   h2.viewtabs { margin:6px 0 4px; } .viewtabs .vtab, .viewtabs .ptoggle { padding:1px 10px; }
   /* Une attente Teams : ses gestes à la suite de la ligne, à leur taille, pas étirés sur une ligne à eux. */
   .twaits .twb button { flex:none; }
+  /* Mosaïque : deux colonnes de tuiles dès que la place le permet (une seule sous 670 px environ), des tuiles et des
+     boutons resserrés, et le titre réduit — la barre du haut le porte déjà. */
+  .mgrid { grid-template-columns:repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap:8px; margin-top:8px; }
+  .mtile { padding:8px 10px; gap:4px; } .mbody { max-height:38vh; } .mbody.mrun { max-height:50vh; }
+  .mtb { gap:4px; } .mtb button, .mtile .msug button, .mtile .mmore { padding:2px 10px; font-size:12px; }
+  body.mosaic main > .dtitle { font-size:15px; } body.mosaic main > .dtitle .mpop { padding:1px 8px; } body.mosaic main > .mmeta { margin-bottom:0; }
 }
 /* Correction à la main des tags (lot 3) : × sur une puce, « + tag », tag manuel en pointillés, fenêtre d'ajout. */
 .chip .x { margin-left:4px; opacity:.55; font-weight:600; } .chip .x:hover { opacity:1; }
