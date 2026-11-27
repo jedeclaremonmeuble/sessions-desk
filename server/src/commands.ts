@@ -313,8 +313,36 @@ export function parseShortcuts(v: unknown): Shortcut[] | null {
  *  le poste. `hint` : précision de l'infobulle. `newBranch` : la commande vient du DÉPÔT et la session doit partir d'une
  *  branche neuve — le bouton n'est montré que si la branche de base du dépôt choisi la contient (branch-commands.ts),
  *  et le lancement exige un nom de branche. `args` : arguments posés d'office après la commande (des options par
- *  défaut du flux de travail), que la personne peut retoucher avant de lancer. */
-export interface Starter { label: string; command: string; hint: string; newBranch?: true; args?: string }
+ *  défaut du flux de travail), que la personne peut retoucher avant de lancer. `options` : réglages à choisir d'un
+ *  clic, un groupe de boutons par option ; le morceau de texte de la valeur choisie est posé après `args`. */
+export interface Starter { label: string; command: string; hint: string; newBranch?: true; args?: string; options?: StarterOption[] }
+/** Option d'une amorce. Une valeur est un MORCEAU DE TEXTE posé tel quel (« --depth minimal », « mode=rapide »), pas
+ *  un drapeau : aucune syntaxe n'est supposée. Texte vide : rien n'est posé (le flux décide). `default` : libellé de
+ *  la valeur de départ ; absent : la première. */
+export interface StarterOption { label: string; choices: { label: string; text: string }[]; default?: string }
+/** `options` d'une amorce : 6 au plus, 8 valeurs chacune ; une valeur sans libellé, ou dont le libellé ou le texte
+ *  double une autre, est ignorée (deux textes égaux ne se distingueraient pas à la relecture du message) ; une option
+ *  sans libellé ou sans valeur aussi. */
+export function parseStarterOptions(v: unknown): StarterOption[] {
+  if (!Array.isArray(v)) return [];
+  const txt = (x: unknown, n: number): string => (typeof x === 'string' ? x.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, n) : '');
+  const out: StarterOption[] = [];
+  for (const e of v) {
+    if (out.length === 6) break;
+    if (!e || typeof e !== 'object') continue;
+    const o = e as Record<string, unknown>; const label = txt(o.label, 40); const choices: StarterOption['choices'] = [];
+    for (const c of Array.isArray(o.choices) ? o.choices : []) {
+      if (choices.length === 8) break;
+      if (!c || typeof c !== 'object') continue;
+      const k = c as Record<string, unknown>; const cl = txt(k.label, 40), text = txt(k.text, 80).replace(/ {2,}/g, ' ');
+      if (cl && !choices.some((x) => x.label === cl || x.text === text)) choices.push({ label: cl, text });
+    }
+    if (!label || !choices.length) continue;
+    const def = txt(o.default, 40);
+    out.push({ label, choices, ...(choices.some((c) => c.label === def) ? { default: def } : {}) });
+  }
+  return out;
+}
 export const defaultStarters = (): Starter[] => [
   { label: T('📐 Cadrage', '📐 Scoping'), command: '/grill-with-docs',
     hint: T('la session mène un entretien pour préciser le sujet et écrit les décisions (ADR, glossaire) au fil de l’eau', 'the session runs an interview to sharpen the subject and writes the decisions (ADRs, glossary) as it goes') },
@@ -328,7 +356,7 @@ export function parseStarters(v: unknown): Starter[] | null {
     if (!e || typeof e !== 'object') continue;
     const o = e as Record<string, unknown>; const txt = (x: unknown, n: number): string => (typeof x === 'string' ? x.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, n) : '');
     const command = txt(o.command, 80), label = txt(o.label, 40);
-    if (label && /^\/[^\s/]+$/.test(command) && !out.some((s) => s.command === command)) { const args = txt(o.args, 200); out.push({ label, command, hint: txt(o.hint, 300), ...(o.newBranch === true ? { newBranch: true as const } : {}), ...(args ? { args } : {}) }); }
+    if (label && /^\/[^\s/]+$/.test(command) && !out.some((s) => s.command === command)) { const args = txt(o.args, 200).replace(/ {2,}/g, ' '), options = parseStarterOptions(o.options); out.push({ label, command, hint: txt(o.hint, 300), ...(o.newBranch === true ? { newBranch: true as const } : {}), ...(args ? { args } : {}), ...(options.length ? { options } : {}) }); }
   }
   return out;
 }

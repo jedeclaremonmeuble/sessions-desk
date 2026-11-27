@@ -157,6 +157,29 @@
         "label": "📐 Scoping",
         "command": "/grill-with-docs",
         "hint": "an interview that writes its decisions down"
+      },
+      {
+        "label": "Workflow",
+        "command": "/my-workflow",
+        "newBranch": true,
+        "options": [
+          {
+            "label": "Depth",
+            "default": "minimal",
+            "choices": [
+              { "label": "minimal", "text": "--depth minimal" },
+              { "label": "standard", "text": "--depth standard" }
+            ]
+          },
+          {
+            "label": "Scope",
+            "choices": [
+              { "label": "auto", "text": "" },
+              { "label": "feature", "text": "--scope feature" },
+              { "label": "bugfix", "text": "--scope bugfix" }
+            ]
+          }
+        ]
       }
     ]
   },

@@ -7425,6 +7425,54 @@ function branchProposal(text, cmd, args = '') {
   for (const w of words.slice(0, 5)) { if ((slug + '-' + w).length > 40) break; slug = slug ? slug + '-' + w : w.slice(0, 40); }
   return slug ? 'feat/' + slug : '';
 }
+// ── Options d'une amorce (`options` de newSession.starters) : un groupe de boutons par option. Une valeur est un
+// morceau de texte posé tel quel après la commande et ses arguments d'office. Rien n'est gardé en mémoire : le début
+// du message est RELU à chaque fois, si bien qu'un brouillon rouvert ou un début retapé à l'identique se reprend. ──
+// Rang de la valeur de départ de chaque option : celle que `default` nomme, sinon la première.
+function optionDefaults(options) {
+  return (options || []).map(o => Math.max(0, o.choices.findIndex(c => c.label === o.default)));
+}
+// Début du premier message : commande, arguments d'office, puis le morceau de la valeur de rang `picks[i]` de chaque
+// option (morceau vide : rien). Finit par une espace, le sujet se tape à la suite.
+function starterHead(cmd, args, options, picks) {
+  return [cmd, args, ...(options || []).map((o, i) => (o.choices[picks[i]] || {}).text || '')].filter(Boolean).join(' ') + ' ';
+}
+// Relit ce début : { picks, rest } — le rang de la valeur lue pour chaque option, et le sujet qui suit. Une option
+// dont aucun morceau ne se lit prend sa valeur au texte vide ; elle n'en a pas, ou les arguments d'office manquent :
+// null (début retouché à la main).
+function readHead(text, cmd, args, options) {
+  const t = text.replace(/^\s+/, ''); let i = 0;
+  const eat = w => {
+    const e = i + w.length;
+    if (!t.startsWith(w, i) || (e < t.length && t[e] !== ' ' && t[e] !== '\n')) return false;
+    i = e; while (t[i] === ' ') i++; return true;
+  };
+  if (!eat(cmd) || (args && !eat(args))) return null;
+  const picks = [];
+  for (const o of options || []) {
+    const byLength = o.choices.map((c, k) => k).filter(k => o.choices[k].text).sort((a, b) => o.choices[b].text.length - o.choices[a].text.length);
+    let k = byLength.find(k => eat(o.choices[k].text));
+    if (k === undefined) k = o.choices.findIndex(c => !c.text);
+    if (k < 0) return null;
+    picks.push(k);
+  }
+  return { picks, rest: t.slice(i) };
+}
+// Message sans le début d'une amorce à arguments ou à options (commande comprise), quand il se relit : changer
+// d'amorce n'en laisse rien derrière la nouvelle. Aucune ne se relit : le message tel quel.
+function dropHead(text, shown) {
+  for (const s of shown) {
+    if (!s.args && !(s.options || []).length) continue;
+    const r = readHead(text, s.cmd, s.args || '', s.options);
+    if (r) return r.rest;
+  }
+  return text;
+}
+// Amorce à options dont la commande ouvre le message ; sinon null.
+function optionStarter(text, shown) {
+  const t = text.replace(/^\s+/, '');
+  return shown.find(s => (s.options || []).length && (t === s.cmd || t.startsWith(s.cmd + ' ') || t.startsWith(s.cmd + '\n'))) || null;
+}
 // `others` : commandes des autres amorces — celle déjà en tête est remplacée, pas empilée.
 function withCommand(text, cmd, others = [], args = '') {
   const has = (t, c) => t === c || t.startsWith(c + ' ') || t.startsWith(c + '\n');
@@ -7491,6 +7539,33 @@ function renderNew() {
   pr.placeholder = T('Facultatif — ex. « /cadrage HD-123456 » ou « regarde pourquoi … »', 'Optional — e.g. "/code-review" or "look at why …"');
   // Amorces : un bouton par commande présente sur le poste (/api/commands sans session : commandes + amorces).
   const startBox = el('div', 'hint nf-starters'); startBox.hidden = true;
+  // Options de l'amorce dont la commande ouvre le message : un groupe de boutons par option, relu du message à
+  // chaque frappe. Début retouché à la main : aucun bouton actif, et un clic n'écrit rien.
+  const optBox = el('div', 'nf-opts'); optBox.hidden = true;
+  const drawOptions = () => {
+    const s = optionStarter(pr.value, newStarters);
+    optBox.replaceChildren(); optBox.hidden = !s;
+    if (!s) return;
+    const read = () => readHead(pr.value, s.cmd, s.args || '', s.options), r = read();
+    s.options.forEach((o, i) => {
+      const g = el('div', 'nf-seg'); g.setAttribute('role', 'radiogroup'); g.setAttribute('aria-label', o.label);
+      o.choices.forEach((c, k) => {
+        const on = !!r && r.picks[i] === k, b = el('button', on ? 'sel' : null, c.label); b.type = 'button';
+        b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', on ? 'true' : 'false');
+        b.title = c.text ? T('Pose « ' + c.text + ' » après ' + s.cmd, 'Puts "' + c.text + '" after ' + s.cmd) : T('Ne pose rien : ' + s.cmd + ' décide', 'Puts nothing: ' + s.cmd + ' decides');
+        b.onclick = () => {
+          const now = read();
+          if (!now) return say(T('début du message retouché à la main : efface-le puis reclique « ' + s.label + ' » pour reprendre les options', 'start of the message edited by hand: erase it, then click "' + s.label + '" again to use the options'));
+          const picks = now.picks.slice(); picks[i] = k;
+          pr.value = starterHead(s.cmd, s.args || '', s.options, picks) + now.rest; drawOptions(); pr.focus();
+        };
+        g.append(b);
+      });
+      const row = el('div', 'nf-opt'); row.append(el('span', 'nf-optl', o.label), g); optBox.append(row);
+    });
+    if (!r) optBox.append(el('div', 'hint', T('Début du message retouché à la main : les options ne le réécrivent plus.', 'Start of the message edited by hand: the options no longer rewrite it.')));
+  };
+  pr.addEventListener('input', drawOptions);
   // Relues à chaque changement de dossier (?cwd=) : une amorce « branche neuve » dépend du dépôt choisi.
   newStarters = [];
   loadStarters = () => {
@@ -7503,10 +7578,11 @@ function renderNew() {
         const b = el('button', null, s.label); b.type = 'button';
         b.title = T('Commence le premier message par ' + s.cmd + (s.hint ? ' : ' + s.hint : '') + '. Tape le sujet à la suite.', 'Starts the first message with ' + s.cmd + (s.hint ? ': ' + s.hint : '') + '. Type the subject after it.')
           + (s.needsBranch ? T('\nLa commande vient du dépôt : la session part d’une branche neuve (nom proposé au lancement).', '\nThe command comes from the repository: the session starts on a new branch (name proposed at launch).') : '');
-        b.onclick = () => { pr.value = withCommand(pr.value, s.cmd, found.map(x => x.cmd), s.args || ''); pr.focus(); pr.setSelectionRange(pr.value.length, pr.value.length); };
+        // Le début d'une amorce déjà posée (arguments et options compris) part avec elle ; celui de la nouvelle porte ses valeurs de départ.
+        b.onclick = () => { pr.value = withCommand(dropHead(pr.value, found), s.cmd, found.map(x => x.cmd), starterHead(s.cmd, s.args || '', s.options, optionDefaults(s.options)).slice(s.cmd.length).trim()); drawOptions(); pr.focus(); pr.setSelectionRange(pr.value.length, pr.value.length); };
         startBox.append(b);
       }
-      startBox.hidden = !found.length;
+      startBox.hidden = !found.length; drawOptions();
     }).catch(() => {});
   };
   loadStarters();
@@ -7568,7 +7644,7 @@ function renderNew() {
   br.addEventListener('input', () => trustHint());
   f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust,
            el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json — un dossier absent s’y ajoute.', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json — add a missing folder there.')),
-           el('label', null, T('Premier message', 'First message')), pr, startBox,
+           el('label', null, T('Premier message', 'First message')), pr, startBox, optBox,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
            el('label', null, 'Tags'), tbox, tdl,
@@ -7632,7 +7708,9 @@ async function launchNew() {
   // Amorce « branche neuve » sans branche : on propose un nom d'après le sujet, à relire avant de relancer.
   const needs = br && !br.value.trim() ? branchStarter(pr.value, newStarters) : null;
   if (needs) {
-    br.value = branchProposal(pr.value, needs.cmd, needs.args || ''); br.focus(); trustHint();
+    // Le début posé par l'amorce (arguments d'office, options) n'est pas le sujet.
+    const head = readHead(pr.value, needs.cmd, needs.args || '', needs.options);
+    br.value = head ? branchProposal(needs.cmd + ' ' + head.rest, needs.cmd) : branchProposal(pr.value, needs.cmd, needs.args || ''); br.focus(); trustHint();
     return say(br.value ? T(needs.cmd + ' part d’une branche neuve : nom proposé « ' + br.value + ' » — ajuste-le puis relance', needs.cmd + ' starts on a new branch: proposed name "' + br.value + '" — adjust it, then launch again')
       : T(needs.cmd + ' part d’une branche neuve : donne-lui un nom', needs.cmd + ' starts on a new branch: give it a name'));
   }

@@ -951,6 +951,72 @@ describe('amorces « branche neuve » (newSession.starters, newBranch)', () => {
   });
 });
 
+describe('options d’une amorce (newSession.starters, options)', () => {
+  const { optionDefaults, starterHead, readHead, dropHead, optionStarter, withCommand, branchProposal } = load(
+    grab('optionDefaults') + grab('starterHead') + grab('readHead') + grab('dropHead') + grab('optionStarter') + grab('withCommand') + grab('branchProposal'),
+    ['optionDefaults', 'starterHead', 'readHead', 'dropHead', 'optionStarter', 'withCommand', 'branchProposal']);
+  const depth = { label: 'Profondeur', default: 'minimal', choices: [{ label: 'standard', text: '--depth standard' }, { label: 'minimal', text: '--depth minimal' }, { label: 'mini', text: '--depth min' }] };
+  const scope = { label: 'Périmètre', choices: [{ label: 'auto', text: '' }, { label: 'correctif', text: '--scope bugfix' }] };
+  const flux = { label: 'Flux', command: '/flux', cmd: '/flux', hint: '', options: [depth, scope] };
+  const fixe = { label: 'Fixe', command: '/fixe', cmd: '/fixe', hint: '', args: '--review none' };
+  const revue = { label: 'Revue', command: '/revue', cmd: '/revue', hint: '' };
+  test('valeurs de départ : celle que default nomme, sinon la première', () => {
+    expect(optionDefaults!(flux.options)).toEqual([1, 0]);
+    expect(optionDefaults!([{ label: 'X', default: 'absente', choices: [{ label: 'a', text: 'a' }] }])).toEqual([0]);
+    expect(optionDefaults!(undefined)).toEqual([]);
+  });
+  test('début du message : commande, arguments d’office, un morceau par option ; morceau vide : rien', () => {
+    expect(starterHead!('/flux', '', flux.options, [1, 0])).toBe('/flux --depth minimal ');
+    expect(starterHead!('/flux', '--review none', flux.options, [0, 1])).toBe('/flux --review none --depth standard --scope bugfix ');
+    expect(starterHead!('/revue', '', undefined, [])).toBe('/revue ');
+  });
+  test('relecture du début : la valeur de chaque option et le sujet', () => {
+    expect(readHead!('/flux --depth minimal Écran d’export', '/flux', '', flux.options)).toEqual({ picks: [1, 0], rest: 'Écran d’export' });
+    expect(readHead!('  /flux --depth standard   --scope bugfix\nsuite', '/flux', '', flux.options)).toEqual({ picks: [0, 1], rest: '\nsuite' });
+    expect(readHead!('/flux --depth min', '/flux', '', flux.options)).toEqual({ picks: [2, 0], rest: '' });       // le morceau le plus long d'abord, mot entier
+    expect(readHead!('/flux --review none --depth minimal x', '/flux', '--review none', flux.options)).toEqual({ picks: [1, 0], rest: 'x' });
+    expect(readHead!('/fixe --review none sujet', '/fixe', '--review none', undefined)).toEqual({ picks: [], rest: 'sujet' });
+  });
+  test('début retouché à la main : null', () => {
+    expect(readHead!('/flux --depth complet x', '/flux', '', flux.options)).toBeNull();      // profondeur sans valeur au texte vide
+    expect(readHead!('/flux sujet', '/flux', '', flux.options)).toBeNull();
+    expect(readHead!('/flux --depth minimalx', '/flux', '', flux.options)).toBeNull();
+    expect(readHead!('/flux --depth minimal x', '/flux', '--review none', flux.options)).toBeNull();   // arguments d'office retirés
+    expect(readHead!('/fluxion x', '/flux', '', flux.options)).toBeNull();
+    expect(readHead!('sujet', '/flux', '', flux.options)).toBeNull();
+  });
+  test('changer une valeur réécrit le début et garde le sujet', () => {
+    const text = '/flux --depth minimal Écran d’export', now = readHead!(text, '/flux', '', flux.options);
+    expect(starterHead!('/flux', '', flux.options, [0, 1]) + now.rest).toBe('/flux --depth standard --scope bugfix Écran d’export');
+    const back = readHead!('/flux --depth standard --scope bugfix Écran d’export', '/flux', '', flux.options);
+    expect(starterHead!('/flux', '', flux.options, [back.picks[0], 0]) + back.rest).toBe('/flux --depth standard Écran d’export');
+  });
+  test('changer d’amorce : le début de la première part avec elle, arguments et options compris', () => {
+    const shown = [flux, fixe, revue], cmds = shown.map(s => s.cmd);
+    expect(withCommand!(dropHead!('/flux --depth minimal --scope bugfix refonte', shown), '/revue', cmds)).toBe('/revue refonte');
+    expect(withCommand!(dropHead!('/fixe --review none refonte', shown), '/revue', cmds)).toBe('/revue refonte');
+    expect(withCommand!(dropHead!('/revue refonte', shown), '/flux', cmds, '--depth minimal')).toBe('/flux --depth minimal refonte');
+    // La même amorce recliquée : ses valeurs de départ reviennent, le sujet reste.
+    expect(withCommand!(dropHead!('/flux --depth standard --scope bugfix refonte', shown), '/flux', cmds, '--depth minimal')).toBe('/flux --depth minimal refonte');
+    // Début illisible : rien n'est retiré, la commande déjà en tête reste telle quelle.
+    expect(dropHead!('/flux --depth complet refonte', shown)).toBe('/flux --depth complet refonte');
+    expect(withCommand!(dropHead!('/flux --depth complet refonte', shown), '/flux', cmds, '--depth minimal')).toBe('/flux --depth complet refonte');
+    expect(dropHead!('refonte', shown)).toBe('refonte');
+  });
+  test('amorce à options dont la commande ouvre le message', () => {
+    expect(optionStarter!('/flux --depth complet x', [revue, flux]).cmd).toBe('/flux');
+    expect(optionStarter!(' /flux', [revue, flux]).cmd).toBe('/flux');
+    expect(optionStarter!('/revue x', [revue, flux])).toBeNull();
+    expect(optionStarter!('/fixe --review none', [fixe, flux])).toBeNull();
+    expect(optionStarter!('/fluxion', [flux])).toBeNull();
+  });
+  test('nom de branche proposé : le début posé par l’amorce n’est pas le sujet', () => {
+    const head = readHead!('/flux --depth minimal --scope bugfix Écran d’export', '/flux', '', flux.options);
+    expect(branchProposal!('/flux ' + head.rest, '/flux')).toBe('feat/ecran-d-export');
+    expect(branchProposal!('/flux ' + readHead!('/flux --depth minimal ', '/flux', '', flux.options).rest, '/flux')).toBe('');
+  });
+});
+
 describe('amorces au lancement (newSession.starters)', () => {
   const { starterCommand, withCommand } = load(grab('starterCommand') + grab('withCommand'), ['starterCommand', 'withCommand']);
   test('commande : le nom tel quel, sinon celui d’un plugin ; absente : null', () => {
