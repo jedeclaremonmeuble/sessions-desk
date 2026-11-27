@@ -8,6 +8,7 @@
 // la boucle d'état n'attend rien, un dépôt illisible garde son dernier relevé, qui vieillit (`at`) et porte `error`.
 // Une exécution en échec sur la branche principale est lue une fois de plus (`gh run view --json jobs`) pour dire le
 // job et l'étape qui ont cassé (`broken`) ; la réponse est gardée tant que cette exécution reste celle du workflow.
+// La page propose d'enquêter sur un échec dans une session neuve, ouverte dans le dossier du dépôt (`dir`).
 import { execFile } from 'node:child_process';
 
 const PASS_MS = 60_000, GH_TIMEOUT_MS = 30_000;
@@ -33,6 +34,8 @@ export interface RepoView {
   branch: string | null;
   /** Page « Actions » du dépôt. */
   url: string | null;
+  /** Dossier principal de ce dépôt sur le poste, quand un dépôt relevé a cette origine (ajouté par `view`). */
+  dir?: string | null;
   /** Par workflow, l'état de la branche principale : sa dernière exécution conclue, et s'il en tourne une. */
   main: MainLine[];
   /** Exécutions en cours ou en file, toutes branches : le compte, et les plus récentes. */
@@ -144,8 +147,10 @@ export class WorkflowsProbe {
 
   constructor(repos: string[], gh: GhRunner = ghRunner) { this.repos = repos; this.#gh = gh; }
 
-  view(): WorkflowsView {
-    return { at: this.#at, repos: this.repos.map((r) => this.#views.get(r) ?? { repo: r, at: null, error: false, branch: null, url: null, main: [], running: 0, active: [], failed: [] }) };
+  /** `dirOf` : le dossier principal d'un dépôt sur ce poste (Worktrees.mainOf) ; sans lui, aucun dossier n'est dit. */
+  view(dirOf?: (repo: string) => string | null): WorkflowsView {
+    const repos = this.repos.map((r) => this.#views.get(r) ?? { repo: r, at: null, error: false, branch: null, url: null, main: [], running: 0, active: [], failed: [] });
+    return { at: this.#at, repos: dirOf ? repos.map((v) => ({ ...v, dir: dirOf(v.repo) })) : repos };
   }
 
   /** Appelée par la boucle d'état : lance une passe détachée par minute, jamais deux à la fois, ne lève jamais. */

@@ -89,6 +89,10 @@ describe('sonde', () => {
     expect(calls.map((c) => c.slice(0, 2).join(' '))).toEqual(['repo view', 'run list', 'run list', 'run list', 'run list']);
     expect(calls[1]).toEqual(expect.arrayContaining(['--repo', 'moi/appli', '--branch', 'main']));
     expect(p.view().repos[0]).toMatchObject({ at: NOW + MIN, error: false, branch: 'main', main: [{ workflow: 'tests', state: 'ok' }] });
+    // le dossier du dépôt sur le poste : dit par qui le sait, absent sinon
+    expect(p.view().repos[0]).not.toHaveProperty('dir');
+    expect(p.view((r) => (r === 'moi/appli' ? 'C:\\code\\appli' : null)).repos[0]).toMatchObject({ repo: 'moi/appli', dir: 'C:\\code\\appli' });
+    expect(p.view(() => null).repos[0]!.dir).toBeNull();
   });
 
   test('dépôt illisible : le dernier relevé reste, marqué en erreur ; jamais lu : en erreur, sans date', async () => {

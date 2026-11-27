@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { findReparse, inside, parseWorktreeList, regenerable, sessionUses, STALE_MS, Worktrees, worktreeState, type WtEntry, type WtGit } from '../src/worktrees.ts';
+import { findReparse, inside, parseWorktreeList, regenerable, remoteSlug, sessionUses, STALE_MS, Worktrees, worktreeState, type WtEntry, type WtGit } from '../src/worktrees.ts';
 
 const NOW = 1_800_000_000_000;
 const entry = (o: Partial<WtEntry> = {}): WtEntry => ({ path: 'C:\\depot\\wt', head: 'a'.repeat(40), branch: 'feat/x', detached: false, bare: false, locked: null, prunable: null, main: false, ...o });
@@ -32,6 +32,28 @@ describe('git worktree list --porcelain', () => {
     expect(inside('C:\\depot\\wt2', 'C:\\depot\\wt')).toBe(false);
     expect(inside('', 'C:\\depot')).toBe(false);
   });
+});
+
+describe('dépôt d’une origine', () => {
+  test('« propriétaire/dépôt » en minuscules, de l’adresse https ou ssh ; null sinon', () => {
+    for (const url of ['https://github.com/Moi/Appli.git\n', 'https://github.com/moi/appli', 'git@github.com:moi/appli.git', 'ssh://git@github.com/moi/appli.git', 'https://github.com/moi/appli/'])
+      expect(remoteSlug(url)).toBe('moi/appli');
+    expect(remoteSlug('https://git.example.com/groupe/sous/mon.depot.git')).toBe('sous/mon.depot');
+    for (const bad of ['', 'appli', 'C:\\code\\origin.git', 'https://github.com/moi/app li.git']) expect(remoteSlug(bad)).toBeNull();
+  });
+
+  test('dossier principal du dépôt relevé qui a cette origine ; null pour un autre dépôt', async () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'sd-origine-'))), main = join(root, 'appli');
+    try {
+      execFileSync('git', ['init', '-q', '-b', 'main', main], { windowsHide: true });
+      execFileSync('git', ['-C', main, 'remote', 'add', 'origin', 'https://github.com/Moi/Appli.git'], { windowsHide: true });
+      const w = new Worktrees({ cfg: { newFolders: [main], home: join(root, 'home'), primary: false }, metaCache: new Map() } as never);
+      expect(w.mainOf('moi/appli')).toBeNull();                        // rien de relevé encore
+      await w.refresh([]);
+      expect(inside(w.mainOf('MOI/appli')!, main) && inside(main, w.mainOf('moi/appli')!)).toBe(true);
+      expect(w.mainOf('moi/autre')).toBeNull();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 30000);
 });
 
 describe('classement d’un worktree', () => {
