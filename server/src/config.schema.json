@@ -1068,6 +1068,12 @@
           "type": "number",
           "minimum": 1,
           "maximum": 10080
+        },
+        "outsideWorktreeAfterMinutes": {
+          "description": "Also close a session that works in no worktree (it has no pull request to merge, so it never shows as can be closed) once idle for this long, unless a pull request still open or a scheduled task is tied to it. Absent: never.",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10080
         }
       }
     },

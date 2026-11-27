@@ -107,7 +107,7 @@ export class Watch {
       if (err) {
         this.#closeRefused.set(key, { at: st.now, why: err });
         this.#keep({ at: nowMs(), kind: 'auto', sessionId: s.sessionId, title: T(`${label} : pas fermée automatiquement`, `${label}: not closed automatically`), text: err });
-      } else this.#keep({ at: nowMs(), kind: 'auto', sessionId: s.sessionId, title: T(`${label} : fermée automatiquement`, `${label}: closed automatically`), text: closedBecause(s, rule) });
+      } else this.#keep({ at: nowMs(), kind: 'auto', sessionId: s.sessionId, title: T(`${label} : fermée automatiquement`, `${label}: closed automatically`), text: closedBecause(s, rule, due.outside) });
     }).finally(() => { this.#closing = false; });
   }
 
