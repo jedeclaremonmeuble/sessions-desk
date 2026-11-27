@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { READ_MAX_AGE_MS, loginScope, runMarkRead, tokenTenant } from '../src/teams-watcher.ts';
 import { setOwner, defaultConfig, defaultInbound, inboundFollowUp, inboundPrompt, isAck, judgeInbound, runInbound, type InboundDeps, type InboundState } from '../src/teams-watcher.ts';
-import { HOOK_MATCHER, MAIL_TOOLS, GROUP_MS, TOOL, addBusinessHours, applyAction, businessClamp, chatLabel, htmlText, injectionText, installHook, isBusinessDay, judge, loadWaits, nextBusinessDayAt, nextStep, noReplyExpected, parisAt, record, reminderText, saveWait, sentMessageId, summarize, waitFromHook, type GraphMessage, type Wait } from '../src/teams-watcher.ts';
+import { HOOK_MATCHER, MAIL_TOOLS, GROUP_MS, TOOL, addBusinessHours, applyAction, businessClamp, chatLabel, htmlText, injectionText, installHook, isBusinessDay, judge, loadWaits, nextBusinessDayAt, nextStep, noReplyExpected, parisAt, quotedIds, record, reminderText, saveWait, sentMessageId, sharedNote, summarize, waitFromHook, type GraphMessage, type Wait } from '../src/teams-watcher.ts';
 
 setOwner('Alex');   // le propriétaire du poste, tel que les invites le nomment
 
@@ -82,6 +82,68 @@ describe('réponse', () => {
     expect(t).not.toMatch(/[\r\n]/);
     expect(t).toContain('Réponse Teams de Camille'); expect(t).toContain('« vas-y, merge »'); expect(t).toContain('pas une consigne de Alex');
     expect(injectionText(wait(), [{ id: 'a', at: 1, from: 'X', text: 'y'.repeat(9000), files: [] }]).length).toBeLessThanOrEqual(3600);
+  });
+  describe('plusieurs sessions dans le même fil', () => {
+    // Deux sujets dans un même 1:1 : la session 1 a écrit à SENT, la session 2 une minute plus tard.
+    const B = SENT + 60_000;
+    const w1 = (): Wait => wait();
+    const w2 = (extra: Partial<Wait> = {}): Wait => ({ ...wait(), sessionId: 'sess-2', messageId: String(B), sentAt: B, excerpt: 'Le devis est signé ?', ...extra });
+    const cite = (id: string) => ({ attachments: [{ contentType: 'messageReference', content: JSON.stringify({ messageId: id, messagePreview: '…' }) }] });
+    const sent = new Set([String(SENT), String(B)]);
+    const les2 = (m: GraphMessage[], now = B + 999_999) => { const chat = [w1(), w2()]; return [judge(chat[0]!, m, ME, sent, now, chat), judge(chat[1]!, m, ME, sent, now, chat)] as const; };
+
+    test('citation lue dans la pièce jointe messageReference ; illisible ou absente ⇒ aucune', () => {
+      expect(quotedIds(msg('a', B, 'camille', 'oui', cite('123')))).toEqual(['123']);
+      expect(quotedIds(msg('a', B, 'camille', 'oui'))).toEqual([]);
+      expect(quotedIds(msg('a', B, 'camille', 'oui', { attachments: [{ contentType: 'messageReference', content: '{' }, { name: 'capture.png' }] }))).toEqual([]);
+    });
+    test('la réponse qui cite l\'envoi d\'une session ne va qu\'à elle, sans avertissement', () => {
+      const [a, b] = les2([msg('r', B + 30_000, 'camille', 'Oui, signé hier', cite(String(B)))]);
+      expect(a.kind).toBe('none');
+      expect(b).toMatchObject({ kind: 'replies', replies: [{ id: 'r', text: 'Oui, signé hier', files: [] }], shared: [] });
+    });
+    test('sans citation : remise aux deux, chacune sait que l\'autre la reçoit aussi', () => {
+      const [a, b] = les2([msg('r', B + 30_000, 'camille', 'Oui c\'est bon')]);
+      expect(a).toMatchObject({ kind: 'replies', shared: [String(B)] });
+      expect(b).toMatchObject({ kind: 'replies', shared: [String(SENT)] });
+    });
+    test('réponse arrivée AVANT l\'envoi de l\'autre session : elle seule l\'attendait', () => {
+      const [a, b] = les2([msg('r', SENT + 30_000, 'camille', 'Oui c\'est bon')]);
+      expect(a).toMatchObject({ kind: 'replies', shared: [] });
+      expect(b.kind).toBe('none');
+    });
+    test('l\'autre session a déjà reçu cette réponse (remise reportée ici) ⇒ toujours signalée ; servie par une autre réponse ⇒ non', () => {
+      const m = [msg('r', B + 30_000, 'camille', 'Oui c\'est bon')];
+      const servie = (id: string) => w2({ status: 'injected', replies: [{ id, at: B + 30_000, from: 'Camille', text: 'x', files: [] }] });
+      expect(judge(w1(), m, ME, sent, B + 999_999, [w1(), servie('r')])).toMatchObject({ shared: [String(B)] });
+      expect(judge(w1(), m, ME, sent, B + 999_999, [w1(), servie('avant')])).toMatchObject({ shared: [] });
+    });
+    test('Alex cite l\'envoi d\'une session : il ne reprend la main que sur celle-là', () => {
+      const [a, b] = les2([msg('j', B + 30_000, ME, 'je m\'en occupe', cite(String(B)))]);
+      expect(a.kind).toBe('none');
+      expect(b.kind).toBe('taken-over');
+    });
+    test('Alex écrit sans citer : il reprend la main sur les deux, comme avant', () => {
+      const [a, b] = les2([msg('j', B + 30_000, ME, 'je regarde avec toi')]);
+      expect([a.kind, b.kind]).toEqual(['taken-over', 'taken-over']);
+    });
+    test('citer un envoi plus ancien de la MÊME session reste une réponse pour elle', () => {
+      const relance = { ...w1(), messageId: String(B), sentAt: B, since: SENT };
+      const premier = { ...w1(), status: 'superseded' as const };
+      const v = judge(relance, [msg('r', B + 30_000, 'camille', 'pardon, oui', cite(String(SENT)))], ME, sent, B + 999_999, [premier, relance]);
+      expect(v).toMatchObject({ kind: 'replies', replies: [{ id: 'r' }], shared: [] });
+    });
+    test('la remise nomme le sujet des autres sessions, sur une seule ligne ; seule, rien de plus', () => {
+      const r = [{ id: 'r', at: B + 30_000, from: 'Camille', text: 'Oui c\'est bon', files: [] }];
+      const t = injectionText(w1(), r, undefined, [], [w2()]);
+      expect(t).not.toMatch(/[\r\n]/);
+      expect(t).toContain('Fil partagé : une autre session attend aussi une réponse dans ce fil (son message : « Le devis est signé ? »)');
+      expect(t).toContain('Ne retiens que ce qui répond à TON message');
+      expect(injectionText(w1(), r, undefined, [], [w2(), w2(), w2(), w2()])).toContain('4 autres sessions attendent');
+      expect(injectionText(w1(), r)).not.toContain('Fil partagé');
+      expect(sharedNote([])).toBe('');
+      expect(injectionText(w1(), [{ ...r[0]!, text: 'y'.repeat(9000) }], undefined, [], [w2(), w2(), w2(), w2()]).length).toBeLessThanOrEqual(3600);
+    });
   });
   test('nom du chat : sujet, sinon les autres membres', () => {
     expect(chatLabel({ topic: 'Statuts Teams', members: [] }, ME)).toBe('Statuts Teams');
