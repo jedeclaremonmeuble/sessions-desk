@@ -104,7 +104,7 @@ describe('lecture de l’état des pairs', () => {
     const { peers, calls } = make(['portable'], () => answer({ now: Date.now(), sessions: [] }));
     await Promise.all(peers.tick(Date.now()));
     expect(calls).toEqual([]);
-    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: null, sessions: [], host: null }]);
+    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: null, since: 0, sessions: [], host: null }]);
   });
   test('une page regarde : l’état est lu, avec l’en-tête de serveur à serveur', async () => {
     const { peers, calls } = make(['portable'], () => answer({ now: Date.now(), sessions: [session()] }));
@@ -141,7 +141,26 @@ describe('lecture de l’état des pairs', () => {
     const { peers } = make(['portable'], () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); });
     const now = Date.now(); peers.touch(now);
     await Promise.all(peers.tick(now));
-    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: 'ENOTFOUND', sessions: [], host: null }]);
+    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: 'ENOTFOUND', since: expect.any(Number), sessions: [], host: null }]);
+  });
+  test('depuis quand : le premier échec de la série, gardé d’un essai à l’autre, effacé dès qu’il répond', async () => {
+    let up = false;
+    const { peers } = make(['portable'], () => { if (up) return answer({ now: Date.now(), sessions: [] }); throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); });
+    const t = Date.now(); peers.touch(t);
+    await Promise.all(peers.tick(t));
+    const first = peers.view(t)[0]!.since;
+    expect(first).toBeGreaterThanOrEqual(t);
+    await Promise.all(peers.tick(t + 2100));
+    expect(peers.view(t + 2100)[0]).toMatchObject({ ok: false, error: 'ENOTFOUND', since: first });
+    up = true;
+    await Promise.all(peers.tick(t + 4200));
+    expect(peers.view(Date.now())[0]).toMatchObject({ ok: true, error: null, since: 0 });
+  });
+  test('échec ancien, plus aucun essai depuis (aucune page ouverte) : il n’est plus dit', async () => {
+    const { peers } = make(['portable'], () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); });
+    const t = Date.now(); peers.touch(t);
+    await Promise.all(peers.tick(t));
+    expect(peers.view(t + 11_000)[0]).toMatchObject({ ok: false, error: null, since: 0 });
   });
   test('pair qui refuse (autre propriétaire) : 403 dit, aucune session', async () => {
     const { peers } = make(['portable'], () => answer({ error: 'non' }, 403));

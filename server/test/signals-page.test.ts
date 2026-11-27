@@ -1,15 +1,15 @@
 // Page : la ligne de signaux sous les signes vitaux (signalsView, PURE, extraite de app.js et exécutée seule) — ce que
 // surveille un automate, l'état de déploiement, les exécutions GitHub Actions des dépôts suivis, la connexion des
-// outils en ligne de commande, les serveurs MCP tombés dans les sessions.
+// outils en ligne de commande, les autres postes du propriétaire, les serveurs MCP tombés dans les sessions.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
 
 const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
-const m = /\nfunction signalsView\(autos, dep, flows, now, conns, mcp\) \{[\s\S]*?\n\}\n/.exec(js);
+const m = /\nfunction signalsView\(autos, dep, flows, now, conns, mcp, peers\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('signalsView introuvable dans la page');
-const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown, mcp?: unknown) => { cells: any[] } | null;
+const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown, mcp?: unknown, peers?: unknown) => { cells: any[] } | null;
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const MIN = 60000;
 const auto = (health: Record<string, unknown> | null, o: Record<string, unknown> = {}) => ({ id: 'sante', label: 'Santé prod', icon: '🩺', everyMinutes: 60,
@@ -87,6 +87,28 @@ describe('ligne de signaux', () => {
     expect(c).toMatchObject({ key: 'conn:nuage', icon: '☁', label: 'Nuage', big: '✓', level: 'busy', stale: false, go: { copy: 'nuage login', login: 'nuage' } });
     expect(c.tip.split('\n')).toEqual(['Nuage : connecté — alex@example.com — vérifié il y a 4 min', 'Clic : ouvrir un terminal sur « nuage login » (à distance : la copier)']);
     expect(signalsView(null, null, null, NOW, { list: [conn({ icon: '', login: '' })] })!.cells[0]).toMatchObject({ icon: '🔑', go: { copy: '', login: '' } });
+  });
+
+  test('autre poste joignable : vert, le nombre de ses sessions au survol ; un clic ouvre sa page', () => {
+    const c = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: true, at: NOW - 1000, error: null, since: 0, n: 3, url: 'https://portable.exemple.ts.net/' }])!.cells[0];
+    expect(c).toMatchObject({ key: 'peer:portable', icon: '🖧', label: 'portable', big: '✓', level: 'busy', stale: false, go: { url: 'https://portable.exemple.ts.net/' } });
+    expect(c.tip.split('\n')).toEqual(['Poste « portable » : joignable — 3 session(s) ouverte(s) dans la liste', 'Clic : ouvrir la page de ce poste']);
+  });
+
+  test('autre poste injoignable : orange, depuis quand, pourquoi, et la dernière lecture réussie', () => {
+    const c = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: false, at: NOW - 3 * 60 * MIN, error: 'pas de réponse', since: NOW - 12 * MIN, n: 0, url: '' }])!.cells[0];
+    expect(c).toMatchObject({ big: 'injoignable 12 min', level: 'ask', go: { url: '' } });
+    expect(c.tip.split('\n')).toEqual(['Poste « portable » injoignable depuis 12 min : pas de réponse', 'Dernière lecture réussie il y a 3 h',
+      'Ses sessions ne sont plus dans la liste tant qu’il ne répond pas. Éteint ou en veille : c’est attendu.']);
+    const never = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: false, at: 0, error: 'ENOTFOUND', since: 0, n: 0, url: '' }])!.cells[0];
+    expect(never.big).toBe('injoignable');
+    expect(never.tip.split('\n').slice(0, 2)).toEqual(['Poste « portable » injoignable : ENOTFOUND', 'Jamais lu depuis le démarrage de ce serveur']);
+  });
+
+  test('autre poste pas encore lu (page tout juste ouverte) : ni vert ni alerte ; placé après les outils, avant MCP', () => {
+    const p = { name: 'portable', ok: false, at: 0, error: null, since: 0, n: 0, url: '' };
+    expect(signalsView(null, null, null, NOW, null, null, [p, null])!.cells).toMatchObject([{ big: '…', level: 'idle' }]);
+    expect(signalsView(null, null, null, NOW, { list: [conn()] }, [{ key: 'k', label: 'une session', down: ['outil'] }], [p])!.cells.map((c) => c.key)).toEqual(['conn:nuage', 'peer:portable', 'mcp']);
   });
 
   test('outil à reconnecter : rouge, avec ce que la commande a dit et depuis quand', () => {

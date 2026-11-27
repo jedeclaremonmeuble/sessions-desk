@@ -530,6 +530,9 @@ screen or a conversation, reply, answer a dialog, mark as seen. Sessions of anot
   and validations, automatic close. A 🖧 line gives the machine itself: the account signed in there with its weekly
   quota (the one that session uses, which may not be the quota of the banner), whatever crossed a threshold among
   its vitals, and its server version. All of it is read-only from here.
+- Each of these machines has a 🖧 cell in the signals line: green while it answers, orange with "unreachable", for
+  how long and why when it does not (powered off, asleep, access refused). Its sessions leave the list meanwhile.
+  A click opens that machine's own page.
 - Nothing is copied: transcripts, favourites and tags stay on the machine that runs the session.
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
   browser. Closing, restarting or starting a session, and attaching a file, are not relayed — do them on that

@@ -495,9 +495,11 @@ function renderVitals() {
 // Dernière case : les serveurs MCP tombés en cours de session (`mcpDown` de chaque session ouverte), tous réunis — la
 // connexion d'un serveur MCP n'a pas de commande à interroger, seules les sessions la disent. Un clic ouvre la
 // première session touchée.
+// Les AUTRES POSTES du propriétaire (`peers`) ont chacun leur case : joignable, ou injoignable depuis quand et
+// pourquoi — ses sessions quittent alors la liste, et rien d'autre ne le dirait. Un clic ouvre la page de ce poste.
 // signalsView est PURE (testée : server/test/signals-page.test.ts) : (automates, déploiement, exécutions, maintenant,
-// connexions, sessions aux serveurs MCP tombés [{ key, label, down }]) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
-function signalsView(autos, dep, flows, now, conns, mcp) {
+// connexions, sessions aux serveurs MCP tombés [{ key, label, down }], autres postes [{ name, ok, at, error, since, n, url }]) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
+function signalsView(autos, dep, flows, now, conns, mcp, peers) {
   const cells = [], SIGNAL_STALE = 5 * 60000;
   const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
   const read = at => T('relevé il y a ', 'read ') + since(now - at) + T('', ' ago');
@@ -544,6 +546,20 @@ function signalsView(autos, dep, flows, now, conns, mcp) {
       big: never ? '…' : lost ? T('à reconnecter', 'sign in') : gone ? T('introuvable', 'not found') : '✓',
       level: never ? 'idle' : lost ? 'waiting' : gone ? 'ask' : 'busy', go: { copy: c.login || '', login: c.login ? c.id : '' } });
   }
+  // Un autre poste : vert joignable, orange injoignable (éteint ou en veille : état normal, mais ses sessions manquent).
+  for (const p of peers || []) {
+    if (!p || !p.name) continue;
+    const down = !p.ok && !!p.error, tip = [];
+    if (p.ok) tip.push(T('Poste « ' + p.name + ' » : joignable — ' + (p.n || 0) + ' session(s) ouverte(s) dans la liste', 'Machine "' + p.name + '": reachable — ' + (p.n || 0) + ' open session(s) in the list'));
+    else if (down) {
+      tip.push(T('Poste « ' + p.name + ' » injoignable', 'Machine "' + p.name + '" unreachable') + (p.since ? T(' depuis ', ' for ') + since(now - p.since) : '') + T(' : ', ': ') + p.error);
+      tip.push(p.at ? T('Dernière lecture réussie il y a ', 'Last successful read ') + since(now - p.at) + T('', ' ago') : T('Jamais lu depuis le démarrage de ce serveur', 'Never read since this server started'));
+      tip.push(T('Ses sessions ne sont plus dans la liste tant qu’il ne répond pas. Éteint ou en veille : c’est attendu.', 'Its sessions are out of the list until it answers. Powered off or asleep: that is expected.'));
+    } else tip.push(T('Poste « ' + p.name + ' » : pas encore lu', 'Machine "' + p.name + '": not read yet'));
+    if (p.url) tip.push(T('Clic : ouvrir la page de ce poste', 'Click: open that machine’s page'));
+    cells.push({ key: 'peer:' + p.name, icon: '🖧', label: p.name, stale: false, tip: tip.join('\n'), go: { url: p.url || '' },
+      big: p.ok ? '✓' : down ? T('injoignable', 'unreachable') + (p.since ? ' ' + since(now - p.since) : '') : '…', level: p.ok ? 'busy' : down ? 'ask' : 'idle' });
+  }
   // Serveurs MCP à reconnecter : par serveur, les sessions où il est tombé ; le plus répandu d'abord.
   const byServer = new Map();
   for (const s of mcp || []) for (const name of s.down || []) { if (!byServer.has(name)) byServer.set(name, []); byServer.get(name).push(s); }
@@ -568,7 +584,8 @@ function signalsNow() {
       settled: D.components.length > 0 && D.components.every(c => c.rolledOut && c.pending === 0) };
   }
   return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), data && data.connections,
-    allItems().filter(it => isLive(it) && Array.isArray(it.mcpDown) && it.mcpDown.length).map(it => ({ key: it.key, label: label(it), down: it.mcpDown })));
+    allItems().filter(it => isLive(it) && Array.isArray(it.mcpDown) && it.mcpDown.length).map(it => ({ key: it.key, label: label(it), down: it.mcpDown })),
+    ((data && data.peers) || []).filter(Boolean).map(p => ({ name: p.name, ok: p.ok, at: p.at, error: p.error, since: p.since, n: (p.sessions || []).length, url: peerHome(data.server && data.server.relay && data.server.relay.url, p.name) })));
 }
 // Terminal ouvert sur la commande de connexion d'un outil, sur CE poste (serveur : /api/connections/login).
 async function openLogin(id, cmd) {
@@ -749,6 +766,11 @@ function peerItems(peers, localIds) {
 function peerPage(selfUrl, it) {
   const m = /^https:\/\/[^./]+\.([^/]+)$/.exec(selfUrl || '');
   return m && it && it.machine ? 'https://' + it.machine + '.' + m[1] + '/?sel=' + encodeURIComponent(it.sessionId) : null;
+}
+// Page d'un autre poste (sa liste), ou '' : identité Tailscale de ce poste inconnue. PURE (testée).
+function peerHome(selfUrl, name) {
+  const m = /^https:\/\/[^./]+\.([^/]+)$/.exec(selfUrl || '');
+  return m && name ? 'https://' + name + '.' + m[1] + '/' : '';
 }
 
 // Ce que la page lit pour une session : l'état d'ici, ou ce que le serveur garde de l'état de SON poste (`host` du
