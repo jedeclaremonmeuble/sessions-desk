@@ -71,6 +71,14 @@ const PAGE: Record<string, [string, string]> = {
   '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
 };
+/** Éditeur Monaco embarqué (page/vendor/monaco, copié par scripts/vendor-monaco.mjs), chargé par l'éditeur de la
+ *  configuration du poste. Chemin demandé → [fichier sous le dossier de la page, type], ou null : des scripts et des
+ *  feuilles de style seulement, sous vs/, sans segment qui commence par un point. Absent de REMOTE_OK : l'éditeur ne
+ *  s'ouvre que sur le poste. */
+export function vendorFile(path: string): [string, string] | null {
+  const m = /^\/vendor\/monaco\/(vs(?:\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+\.(js|css))$/.exec(path);
+  return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
+}
 const JSON_TYPE = 'application/json; charset=utf-8';
 export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login']);
@@ -491,6 +499,12 @@ export class Server {
     }
     if (CONFIG_ROUTES.has(path)) { await this.#config(req, res, path, method, origin, remote); return; }
     if (method === 'GET' && (origin === undefined || origin === this.cfg.origin)) {
+      const vend = vendorFile(path);
+      if (vend) {
+        let b: Buffer;
+        try { b = readFileSync(join(this.cfg.pageDir, vend[0])); } catch { reply(res, 404, 'text/plain; charset=utf-8', ''); return; }
+        reply(res, 200, vend[1], b); return;
+      }
       switch (path) {
         case '/': case '/app.js': case '/app.css': case '/favicon.svg': case '/icon-192.png': case '/icon-512.png': case '/apple-touch-icon.png': case '/manifest.webmanifest': {
           const f = PAGE[path]!;

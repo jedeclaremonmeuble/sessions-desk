@@ -21,7 +21,8 @@ the publication rules.
 - **Page** — `page/index.html`, `app.js`, `app.css`. Plain JavaScript, no framework, no build step, no module system:
   one script whose functions are globals. Beside them, the icons (`favicon.svg`, `icon-192.png`, `icon-512.png`,
   `apple-touch-icon.png`, drawn from the SVG) and `manifest.webmanifest`; every page file is listed in `PAGE`
-  (`server/src/http.ts`), which also makes it readable through the relay.
+  (`server/src/http.ts`), which also makes it readable through the relay. One third-party library is kept as files
+  under `page/vendor/monaco`: the Monaco editor, loaded by the configuration editor only (see "Settings").
 
 ## Server modules (`server/src/`)
 
@@ -52,7 +53,7 @@ Every file starts with a comment that states its role; read it before changing t
 | Shared | `util.ts`, `i18n.ts`, `stall.ts`, `slowfs.ts` | Helpers, server-side French/English, performance trace, reads that do not freeze the server |
 
 `server/scripts/`: `demo.ts` (demo profile), `check-config.ts`, `init-config.ts` (`npm run init-config`: puts
-`config.json` in place, minimal or copied with `--from`), `use-environment.ts` (`npm run use-environment`: a session declares the test environment it uses, module `environments`), `install-hook.ts` (`npm run install-hook`: adds the "turn
+`config.json` in place, minimal or copied with `--from`), `vendor-monaco.mjs` (copies the Monaco editor's files into `page/vendor/monaco`), `use-environment.ts` (`npm run use-environment`: a session declares the test environment it uses, module `environments`), `install-hook.ts` (`npm run install-hook`: adds the "turn
 done" `Stop` hook to `~/.claude/settings.json`), `build-driver.ts` (`npm run build:driver`: installs the
 .NET SDK the driver targets with winget when it is missing, then builds), `guard.mjs` (CI guard), `focus-session.ps1`,
 `restart-idle-sessions.ps1`. `server/watchdog/`: install, deploy and auto-update scripts (PowerShell), with their own
@@ -341,6 +342,15 @@ a safe first look.
 - `PROTECTED` in `config-edit.ts`: keys that run a program or widen access. The page editor refuses to change them.
   A new key that runs a program or names a folder to launch in belongs there.
 - Also update `server/config.example.json` and the README table.
+- **The page editor is Monaco** (`cfgMount` in `page/app.js`), loaded at the first opening from `page/vendor/monaco`;
+  the textarea it replaces stays the fallback. It gets the schema from `/config.schema.json` (`cfgSchemas`, pure), so
+  a key added to the schema is completed and checked there with nothing else to do. Its files are served by
+  `vendorFile` (`http.ts`): scripts and style sheets under `vs/` only, never through the relay, and outside `PAGE`
+  — they are not in the fingerprint that makes open pages reload. The folder holds a subset of the npm package
+  (core, JSON mode, two workers, French labels) computed by `server/scripts/vendor-monaco.mjs`: to move to another
+  version, run it on the unpacked package and commit the result; never edit those files by hand. The French labels
+  are read as a plain script before the editor: asked through the loader's `vs/nls` setting, that file never
+  declares itself and the editor waits for it for ever.
 
 ## Adding a…
 

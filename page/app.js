@@ -6400,13 +6400,62 @@ async function openCfg() {
   let r;
   try { r = await (await fetch('/api/config', { cache:'no-store' })).json(); } catch { say(T('configuration illisible', 'configuration unreadable')); return; }
   if (!r || typeof r.text !== 'string') { say((r && r.error) || T('configuration illisible', 'configuration unreadable')); return; }
-  cfgBase = r.base; $('cfgtext').value = r.text;
+  cfgBase = r.base; cfgSetText(r.text);
   $('cfgfile').textContent = r.file + (r.exists ? '' : T(' (absent : il sera créé)', ' (missing: it will be created)'));
   $('cfgprot').textContent = T('Non modifiables ici, à changer dans le fichier : ', 'Not editable here, change them in the file: ') + (r.protected || []).join(', ');
   $('cfgsave').disabled = !r.writable; $('cfgsave').title = r.writable ? '' : T('serveur en lecture seule', 'read-only server');
   out.textContent = ''; out.className = 'cfgout';
   if (!d.open) d.showModal();
   $('cfgtext').focus();
+  void cfgMount();
+}
+// ÉDITEUR : Monaco (page/vendor/monaco, copié par server/scripts/vendor-monaco.mjs), chargé à la première ouverture
+// seulement — 5 Mo que la page n'a pas à lire tant qu'on ne touche pas à la configuration. Le textarea reste ce qui
+// s'affiche en attendant, et le repli si l'éditeur ne se charge pas. Le schéma servi par le serveur donne, pendant la
+// frappe, les clés proposées, leur description au survol et les écarts soulignés ; « Vérifier » reste le contrôle
+// qui fait foi (clés protégées, ce qui change).
+let cfgEd = null, cfgEdLoad = null;
+function cfgText() { return cfgEd ? cfgEd.getValue() : $('cfgtext').value; }
+function cfgSetText(t) { $('cfgtext').value = t; if (cfgEd) cfgEd.setValue(t); }
+function cfgDark() { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; }
+// Schémas donnés à l'éditeur (PUR, testé) : celui du serveur pour tout texte, et le même sous l'adresse que le fichier
+// cite dans « $schema » quand elle diffère (autre port) — l'éditeur n'a ainsi jamais d'adresse à aller lire.
+function cfgSchemas(schema, own, text) {
+  const L = [{ uri: own, fileMatch: ['*'], schema }];
+  let cited = null; try { cited = JSON.parse(text).$schema; } catch { /* texte en cours de frappe */ }
+  if (typeof cited === 'string' && cited && cited !== own) L.push({ uri: cited, schema });
+  return L;
+}
+function cfgMonaco() {
+  cfgEdLoad ??= new Promise((done) => {
+    const fail = () => done(null);
+    const script = (src, then) => { const s = document.createElement('script'); s.src = src; s.onload = then; s.onerror = fail; document.head.append(s); };
+    const start = () => {
+      try {
+        window.require.config({ paths: { vs: '/vendor/monaco/vs' } });
+        window.require(['vs/editor/editor.main'], () => done(window.monaco || null), fail);
+      } catch { fail(); }
+    };
+    // Libellés français : un script ordinaire, lu avant l'éditeur. Demandé au chargeur (réglage « vs/nls »), ce
+    // fichier ne se déclare pas et l'éditeur l'attendrait sans fin.
+    script('/vendor/monaco/vs/loader.js', () => { if (LANG === 'fr') script('/vendor/monaco/vs/nls/lang/fr.js', start); else start(); });
+  });
+  return cfgEdLoad;
+}
+async function cfgMount() {
+  const m = await cfgMonaco(); if (!m) return;
+  let schema = null; try { schema = await (await fetch('/config.schema.json', { cache:'no-store' })).json(); } catch { /* éditeur sans schéma */ }
+  try {
+    if (schema) m.languages.json.jsonDefaults.setDiagnosticsOptions({ validate: true, enableSchemaRequest: false, schemas: cfgSchemas(schema, location.origin + '/config.schema.json', $('cfgtext').value) });
+    m.editor.setTheme(cfgDark() ? 'vs-dark' : 'vs');
+    if (!cfgEd) {
+      const box = $('cfged'); box.hidden = false;
+      cfgEd = m.editor.create(box, { value: $('cfgtext').value, language: 'json', automaticLayout: true, minimap: { enabled: false }, tabSize: 2, insertSpaces: true, detectIndentation: false, fontSize: 12, scrollBeyondLastLine: false, formatOnPaste: false });
+      $('cfgtext').hidden = true;
+      cfgEd.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => { if (!$('cfgsave').disabled) void cfgSend('save'); });
+    }
+    cfgEd.focus();
+  } catch { if (!cfgEd) { $('cfged').hidden = true; $('cfgtext').hidden = false; } }
 }
 // Compte rendu d'une vérification ou d'un enregistrement (rendu PUR à partir de la réponse du serveur : testé).
 function cfgLines(r, kind) {
@@ -6426,13 +6475,13 @@ function cfgLines(r, kind) {
   return L;
 }
 async function cfgSend(kind) {
-  const out = $('cfgout'), text = $('cfgtext').value;
+  const out = $('cfgout'), text = cfgText();
   const body = JSON.stringify(kind === 'save' ? { text, base: cfgBase } : { text });
   let r = null;
   try { r = await (await fetch('/api/config/' + kind, { method:'POST', headers:{ 'content-type':'application/json' }, body })).json(); } catch { r = null; }
   out.textContent = '';
   for (const [cls, t] of cfgLines(r, kind)) { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = t; out.appendChild(d); }
-  if (r && r.saved && typeof r.text === 'string') { cfgBase = r.base; $('cfgtext').value = r.text; say(T('configuration enregistrée', 'configuration saved')); }
+  if (r && r.saved && typeof r.text === 'string') { cfgBase = r.base; if (r.text !== text) cfgSetText(r.text); say(T('configuration enregistrée', 'configuration saved')); }
 }
 async function post(path) {
   if (!canWrite) return { error: T('lecture seule à distance', 'read-only remotely'), code: 4 };
