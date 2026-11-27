@@ -8,7 +8,11 @@ import { ieq, Mutex, nowMs, readJson, setContentAtomic } from './util.ts';
 import { splitN } from './search.ts';
 
 interface Run { code: number; out: string }
+let nGit = 0;
+/** Nombre de process git lancés depuis le démarrage (tests : ce que coûte une lecture). */
+export const gitCalls = (): number => nGit;
 function run(cmd: string, args: string[], timeoutMs = 30000, belowNormal = false): Promise<Run> {
+  if (cmd === 'git') nGit++;
   return new Promise((ok) => {
     const p = execFile(cmd, args, { windowsHide: true, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' }, (err, stdout) => {
       const code = err ? (typeof (err as NodeJS.ErrnoException & { code?: unknown }).code === 'number' ? (err as unknown as { code: number }).code : -1) : 0;
@@ -45,16 +49,31 @@ export async function gitInfo(dir: string): Promise<GitInfo | null> {
     }
   }
   info.files = files;
-  const has = async (ref: string): Promise<boolean> => { const r = await g('rev-parse', '--verify', '-q', ref); return !!r && r.length > 0; };
-  info.base = (await has('origin/master')) ? 'origin/master' : (await has('origin/main')) ? 'origin/main' : null;
-  if (info.base) {
-    const ab = ((await g('rev-list', '--left-right', '--count', `${info.base}...HEAD`)) ?? []).join(' ').split(/\s+/);
-    if (ab.length >= 2) { info.baseBehind = Number(ab[0]); info.baseAhead = Number(ab[1]); }
-    info.merged = (await run('git', ['--no-optional-locks', '-C', dir, 'merge-base', '--is-ancestor', 'HEAD', info.base as string])).code === 0;
+  // Base et écart en UN lancement : `rev-list` échoue quand la base n'existe pas, ce qui dit aussi qu'il faut essayer
+  // l'autre. « Intégrée » = aucun commit de HEAD absent de la base, ce que `merge-base --is-ancestor` disait avec un
+  // process de plus. Avant : rev-parse ×1 ou 2, rev-list, merge-base — par dossier, toutes les 3 minutes.
+  for (const base of ['origin/master', 'origin/main']) {
+    const ab = (await g('rev-list', '--left-right', '--count', `${base}...HEAD`))?.join(' ').trim().split(/\s+/);
+    if (!ab || ab.length < 2) continue;
+    info.base = base; info.baseBehind = Number(ab[0]); info.baseAhead = Number(ab[1]); info.merged = info.baseAhead === 0;
+    break;
+  }
+  // Rien compté (branche sans commit, dépôt sans origine) : la base se cherche comme avant, pour la nommer quand elle existe.
+  if (!info.base) {
+    const has = async (ref: string): Promise<boolean> => { const r = await g('rev-parse', '--verify', '-q', ref); return !!r && r.length > 0; };
+    info.base = (await has('origin/master')) ? 'origin/master' : (await has('origin/main')) ? 'origin/main' : null;
   }
   const lc = splitN(((await g('log', '-1', '--format=%h%x09%ct%x09%s')) ?? []).join(' '), '\t', 3);
   if (lc.length === 3) info.last = { h: lc[0], at: Number(lc[1]) * 1000, s: lc[2] };
   return info;
+}
+
+/** Faut-il relire l'état git maintenant ? Toutes les 3 minutes. Au démarrage, le serveur reprend l'état que le
+ *  précédent a laissé dans son fichier (`known`) : la première lecture attend alors 30 s, pour ne pas ajouter ses
+ *  dizaines de lancements de git aux premières secondes du serveur, les plus chargées. Sans état repris, tout de suite. */
+export function gitRefreshDue(now: number, asked: number, born: number, known: boolean, everyMs = 3 * 60_000, firstMs = 30_000): boolean {
+  if (asked > 0) return now - asked >= everyMs;
+  return !known || now - born >= firstMs;
 }
 
 const gitLock = new Mutex();
