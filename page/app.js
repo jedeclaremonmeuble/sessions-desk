@@ -742,6 +742,31 @@ function suggestionOf(it, screen) {
   const v = it && it.askVerdict;
   return v && v.v && v.reply ? { text: v.reply, guessed: true } : null;
 }
+// ÉTAPES (it.steps, steps.ts côté serveur) : la liste numérotée de Claude dont un prompt ou la proposition cite un numéro.
+// Ce que vise la proposition `text` : l'intitulé de l'étape (« continue avec la 2 » → celui du point 2), numéroté quand
+// elle en cite plusieurs ; '' si la liste ne porte pas sur cette proposition. Pure (testée : server/test/steps-page.test.ts).
+function stepHint(steps, text) {
+  if (!steps || !Array.isArray(steps.cur) || !Array.isArray(steps.items) || !text || steps.for !== text) return '';
+  const hit = steps.cur.map(n => steps.items.find(s => s && s.n === n)).filter(Boolean);
+  return hit.map(s => (hit.length > 1 ? s.n + '. ' : '') + s.text).join(' · ');
+}
+// Les étapes qu'a lancées le prompt daté `at` (date ISO du message dans la conversation). Pure (testée).
+function stepsLaunched(steps, at) {
+  const t = at ? Date.parse(at) : NaN; if (!steps || !Array.isArray(steps.items) || !Number.isFinite(t)) return [];
+  return steps.items.filter(s => s && s.at === t);
+}
+// Lignes du bloc « Étapes » : `state` vaut 'done' (lancée par un prompt), 'cur' (visée par la proposition en cours) ou ''.
+// Pure (testée).
+function planRows(steps) {
+  if (!steps || !Array.isArray(steps.items)) return [];
+  const cur = Array.isArray(steps.cur) ? steps.cur : [];
+  return steps.items.filter(s => s && typeof s.text === 'string').map(s => ({ n: s.n, text: s.text, at: s.at || null, state: cur.includes(s.n) ? 'cur' : s.at ? 'done' : '' }));
+}
+// « → intitulé » à la suite d'une proposition ; null quand elle ne cite aucune étape.
+function stepRef(it, text) {
+  const h = stepHint(it && it.steps, text); if (!h) return null;
+  const x = el('span', 'sref', '→ ' + h); x.title = T('L’étape que vise cette proposition, dans la liste numérotée de Claude : ', 'The step this suggestion points to, in Claude’s numbered list: ') + h; return x;
+}
 const GUESS_TIP = () => T('Réponse probable, devinée par le petit modèle à partir de la fin du message : Claude Code n’a rien proposé (terminal sans focus à la fin du tour, quota, cache froid…)', 'Likely reply, guessed by the small model from the end of the message: Claude Code suggested nothing (terminal unfocused at the end of the turn, quota, cold cache…)');
 const stateOf = it => it.kind === 'closed' ? 'closed' : it.kind === 'pass' ? 'auto:' + it.auto.id : it.kind === 'run' && it.cards && it.cards.length && !it.run.running ? 'ask' : it.kind === 'run' || it.headless ? 'auto' : it.status === 'idle' ? (it.done ? (asksOf(it) ? 'ask' : 'done') : 'idle')
   : it.status === 'shell' ? (asksOf(it) ? 'ask' : 'shell') : (LABEL[it.status] ? it.status : 'idle');
@@ -2560,7 +2585,8 @@ function mosaicSuggestBox(it, sug) {
     e.stopPropagation(); const text = sug.text.endsWith('…') ? sug.text.slice(0, -1).trimEnd() : sug.text;
     draftSave(sessionStorage, it.key, text); draftTell(it.key, text); mosaicReplying.add(it.key); mosaicNodes.delete(it.key); renderMosaic(); const ta = mosaicArea(it.key); if (ta) ta.focus();
   };
-  box.append(lab, el('span', 'stext', sug.text), go, ed);
+  const tx = el('span', 'stext', sug.text), ref = stepRef(it, sug.text); if (ref) tx.append(' ', ref);
+  box.append(lab, tx, go, ed);
   return box;
 }
 // Tuile de REPLI pour un élément dont la tuile n'a pas pu être construite : elle dit qu'il attend, reste cliquable, et
@@ -6160,7 +6186,8 @@ function renderList() {
         go.title = T('Envoyer cette réponse', 'Send this reply');
         go.onclick = e => { e.stopPropagation(); launchSuggestion(it, sp.text, true); };
         go.ondblclick = e => e.stopPropagation();
-        line.append(go, el('span', 'stx', '💭 ' + sp.text)); line.title = GUESS_TIP() + '\n' + sp.text; r.append(line);
+        const sh = stepHint(it.steps, sp.text);
+        line.append(go, el('span', 'stx', '💭 ' + sp.text + (sh ? ' → ' + sh : ''))); line.title = GUESS_TIP() + '\n' + sp.text + (sh ? '\n→ ' + sh : ''); r.append(line);
       }
       const sg = sp && !sp.guessed && sp.text;
       if (sg) {                                          // proposition de Claude Code : ▶ la lance sans ouvrir la session
@@ -6169,7 +6196,8 @@ function renderList() {
         go.title = cut ? T('Coupée à l’écran : lancée telle que Claude Code l’a écrite (Tab puis Entrée dans le terminal)', 'Cut off on screen: launched as Claude Code wrote it (Tab then Enter in the terminal)') : T('Lancer cette proposition (revérifiée à l’écran juste avant)', 'Launch this suggestion (checked again on screen just before)');
         go.onclick = e => { e.stopPropagation(); launchSuggestion(it, sg); };
         go.ondblclick = e => e.stopPropagation();
-        line.append(go, el('span', 'stx', '💡 ' + sg)); line.title = T('Proposition de Claude Code : ' + sg, 'Claude Code suggestion: ' + sg); r.append(line);
+        const sh = stepHint(it.steps, sg);
+        line.append(go, el('span', 'stx', '💡 ' + sg + (sh ? ' → ' + sh : ''))); line.title = T('Proposition de Claude Code : ' + sg, 'Claude Code suggestion: ' + sg) + (sh ? '\n→ ' + sh : ''); r.append(line);
       }
       r.title = label(it) + (it.model ? T('\nmodèle : ', '\nmodel: ') + it.model : '') + (it.tokens ? T('\ncontexte : ' + it.tokens.toLocaleString(LOCALE) + ' tokens', '\ncontext: ' + it.tokens.toLocaleString('en-GB') + ' tokens') : '');
       r.onclick = () => select(it.key);
@@ -7015,21 +7043,23 @@ function suggestEdit() {
 }
 function renderSuggest(it, s) {
   const box = $('suggest'); if (!box) return;
-  const p = canWrite && (it.status === 'idle' || it.status === 'shell') ? suggestionOf(byKey(it.key) || it, s) : null;
+  const live = byKey(it.key) || it, p = canWrite && (it.status === 'idle' || it.status === 'shell') ? suggestionOf(live, s) : null;
   s = p ? p.text : null;
-  const sig = p ? (p.guessed ? '💭' : '') + s : '';
+  const hint = p ? stepHint(live.steps, s) : '';
+  const sig = p ? (p.guessed ? '💭' : '') + s + (hint ? '\n→' + hint : '') : '';
   if (suggestKey === it.key && box.dataset.sig === sig) return;
   const changed = suggestKey !== it.key || suggestion !== s;
   suggestKey = it.key; suggestion = s; box.dataset.sig = sig;
   box.replaceChildren(); box.hidden = !s;
   if (changed) renderDetail();                           // placeholder de la zone de réponse
   if (!s) return;
+  const stext = () => { const x = el('span', 'stext', s), ref = stepRef(live, s); if (ref) x.append(' ', ref); return x; };
   if (p.guessed) {
     const go = el('button', 'primary', T('▶ Envoyer', '▶ Send')); go.title = T('Tape cette réponse dans la session et l’envoie', 'Types this reply into the session and sends it');
     go.onclick = () => launchSuggestion(it, s, true);
     const ed = suggestEdit();
     const lab = el('span', 'slabel', '💭'); lab.append(el('span', 'wl', T(' Réponse probable', ' Likely reply'))); lab.title = GUESS_TIP();
-    box.append(lab, el('span', 'stext', s), go, ed);
+    box.append(lab, stext(), go, ed);
     return;
   }
   const cut = s.endsWith('…');
@@ -7037,7 +7067,7 @@ function renderSuggest(it, s) {
   go.title = cut ? T('Accepte la proposition dans le terminal (Tab puis Entrée) : c’est son texte complet qui part, pas la version coupée', 'Accepts the suggestion in the terminal (Tab then Enter): its full text is sent, not the cut-off version') : T('Tape cette proposition dans la session et l’envoie (revérifiée à l’écran juste avant)', 'Types this suggestion into the session and sends it (checked again on screen just before)');
   go.onclick = () => launchSuggestion(it, s);
   const ed = suggestEdit(), lab = el('span', 'slabel', '💡'); lab.append(el('span', 'wl', T(' Proposition de Claude Code', ' Claude Code suggestion')));
-  box.append(lab, el('span', 'stext', s), go, ed);
+  box.append(lab, stext(), go, ed);
   if (cut) box.append(el('div', 'hint', T('Coupée à l’écran (…) : « Lancer » envoie son texte complet, que la page ne peut pas lire ; « Modifier » pour la réécrire.', 'Cut off on screen (…): "Launch" sends its full text, which the page cannot read; "Edit" to rewrite it.')));
 }
 function fillSuggestion() {
@@ -7866,7 +7896,9 @@ function renderDetail(force) {
       const rt = el('span', null, T('Résumé', 'Summary')), rn = el('span'); rn.id = 'ctxrn'; rt.append(rn);
       const cf = el('div', 'ctxsess'); cf.id = 'ctxfiles';
       const ft = el('span', null, T('Fichiers et livrables', 'Files and deliverables')), fn = el('span'); fn.id = 'ctxfn'; ft.append(fn);
-      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('files', ft, cf), ctxSection('prompts', pt, pr));
+      const ce = el('div', 'ctxsess'); ce.id = 'ctxsteps';
+      const et = el('span', null, T('Étapes', 'Steps')), en = el('span'); en.id = 'ctxen'; et.append(en);
+      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('files', ft, cf), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -7988,6 +8020,13 @@ function renderDetail(force) {
     else { if (cf) cf.replaceChildren(); ob = el('details', 'twaits indic outs'); ob.id = 'outs'; ob.hidden = true; head.append(ob); }
     outsDraw(it);
   }
+  // Étapes (liste numérotée de Claude dont un numéro est cité) : leur section de la colonne, sinon un bloc dépliable de l'en-tête.
+  {
+    const ce = $('ctxsteps'); let sb = ce && ce.firstElementChild;
+    if (side && ce) { if (!sb) { sb = el('div', 'twaits steps'); sb.id = 'steps'; sb.hidden = true; ce.append(sb); } }
+    else { if (ce) ce.replaceChildren(); sb = el('details', 'twaits indic steps'); sb.id = 'steps'; sb.hidden = true; head.append(sb); }
+    stepsDraw(it);
+  }
   ctxSync();
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
@@ -8033,7 +8072,45 @@ function ctxSection(name, title, content) {
 const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };
 // Une section disparaît quand elle n'a rien à montrer (contenu dans l'en-tête, rien d'attendu, indicateurs pas encore lus).
 function ctxSync() {
-  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
+  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles'], ['ctxs-steps', 'ctxsteps']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
+}
+// Rang, dans la conversation chargée, du message de Claude qui porte la liste des étapes ; -1 s'il n'y est pas (pas
+// encore chargé, ou conversation non affichée). Plusieurs blocs d'un même message ont la même date : le plus long.
+function stepsMsg(it) {
+  const c = conv, cw = $('conv'), at = it.steps && it.steps.at; if (!at || !cw || cw.hidden || !c || c.key !== it.key || !Array.isArray(c.items)) return -1;
+  let k = -1;
+  c.items.forEach((m, i) => { if (m && m.r === 'assistant' && m.at && Date.parse(m.at) === at && (k < 0 || String(m.t || '').length > String(c.items[k].t || '').length)) k = i; });
+  return k;
+}
+// Bloc « Étapes » : la liste numérotée de Claude, ✓ sur ce qu'un prompt a déjà lancé, ▶ sur ce que vise la proposition
+// en cours. Redessiné seulement quand il change.
+function stepsDraw(it) {
+  const box = $('steps'); if (!box) return;
+  const rows = planRows(it.steps), col = box.tagName !== 'DETAILS', ci = col && rows.length ? stepsMsg(it) : -1;
+  const sig = JSON.stringify([it.key, rows, ci]);
+  if (box.dataset.sig === sig) return;
+  const slot = col ? $('ctxa-steps') : null, cnt = col ? $('ctxen') : null, nd = rows.filter(r => r.at).length, count = rows.length ? ' · ' + nd + '/' + rows.length : '';
+  if (slot) slot.replaceChildren(); if (cnt) cnt.textContent = count;
+  box.dataset.sig = sig; box.hidden = !rows.length; box.replaceChildren(); if (box.hidden) return;
+  if (!col) {
+    const sm = el('summary', 'vh', '🪜 ' + T('Étapes', 'Steps') + count);
+    sm.title = T('La liste numérotée de Claude dont un prompt ou la proposition cite un numéro', 'Claude’s numbered list of which a prompt or the suggestion cites a number');
+    box.open = localStorage.getItem('cc.steps') !== '0';
+    box.ontoggle = () => localStorage.setItem('cc.steps', box.open ? '1' : '0');
+    box.append(sm);
+  }
+  for (const r of rows) {
+    const l = el('div', 'tw st ' + r.state);
+    l.append(el('span', 'sn', r.state === 'cur' ? '▶' : r.at ? '✓' : '·'), el('span', 'sx', r.n + '. ' + r.text));
+    l.title = [r.state === 'cur' ? T('Visée par la proposition en cours', 'What the current suggestion points to') : '',
+      r.at ? T('Lancée par ton prompt du ', 'Launched by your prompt of ') + new Date(r.at).toLocaleString(LOCALE) : r.state === 'cur' ? '' : T('Pas encore lancée', 'Not launched yet')].filter(Boolean).join(' · ');
+    box.append(l);
+  }
+  if (slot && ci >= 0) {
+    const b = el('button', null, T('↥ message', '↥ message')); b.type = 'button';
+    b.title = T('Fait défiler la conversation jusqu’au message où Claude a écrit cette liste', 'Scrolls the conversation to the message where Claude wrote this list');
+    b.onclick = () => outlineGo(ci); slot.append(b);
+  }
 }
 // Combien de choses sont attendues, pour le titre de la section « En attente » : messages en file, réveils programmés,
 // demande Teams entrante, réponses de collègues pas encore arrivées, validations attendues. Une réponse arrivée ou une
@@ -8100,7 +8177,8 @@ function renderPromptsOnly(it) {
   const cw = $('conv'), c = conv, out = pr.closest('.split') && cw && !cw.hidden && c && c.key === it.key && c.end != null && !c.err ? promptOutline(c.items, m => convOrigin(m, c.phase)) : null;
   const pt = $('ctxpt'); if (pt) pt.textContent = out ? T('Sommaire des prompts', 'Prompt outline') : T('Derniers prompts', 'Recent prompts');
   const queued = pr.closest('.split') && ctxSide() ? [] : it.queued || [];   // à côté de l'historique : la file est dans « En attente »
-  const sig = JSON.stringify([out ? [out, c.more] : it.prompts || [], queued]);
+  stepsDraw(it);                                         // le lien vers le message de la liste dépend de la conversation chargée
+  const sig = JSON.stringify([out ? [out, c.more, it.steps || null] : it.prompts || [], queued]);
   if (pr.dataset.sig !== sig) {
     pr.dataset.sig = sig; pr.replaceChildren(); pr.classList.toggle('outline', !!out);
     const ps = out ? [] : (it.prompts || []).slice().reverse();
@@ -8113,7 +8191,10 @@ function renderPromptsOnly(it) {
       if (!out.length && !queued.length) pr.append(el('div', 'empty', T('Aucun prompt dans la partie chargée de la conversation.', 'No prompt in the loaded part of the conversation.')));
       for (const o of out.slice().reverse()) {
         const b = el('button', 'oline ' + o.kind); b.type = 'button'; b.dataset.ci = o.i; b.title = o.text;
-        b.append(el('span', 'when', o.at ? convWhen(o.at) : ''), el('span', 'ot', o.text)); b.onclick = () => outlineGo(o.i); pr.append(b);
+        // Un prompt qui a lancé une étape (« commence par la 1 ») : son intitulé à la suite.
+        const ot = el('span', 'ot', o.text), ls = stepsLaunched(it.steps, o.at), lh = ls.map(s => (ls.length > 1 ? s.n + '. ' : '') + s.text).join(' · ');
+        if (lh) { ot.append(el('span', 'ostep', ' → ' + lh)); b.title = o.text + ' → ' + lh; }
+        b.append(el('span', 'when', o.at ? convWhen(o.at) : ''), ot); b.onclick = () => outlineGo(o.i); pr.append(b);
       }
       if (c.more) { const b = el('button', 'quick older', T('↑ charger plus ancien', '↑ load older')); b.onclick = () => loadConv(it, 'older'); pr.append(b); }
       outlineMark(); return;

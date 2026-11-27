@@ -90,10 +90,12 @@ const demos: Demo[] = [
     talk: [['write the release notes for 2.3 from the merged PRs since 2.2', 'Reading the 23 pull requests merged since v2.2…']],
     prompts: ['write the release notes for 2.3 from the merged PRs since 2.2'] },
   { id: id(5), cwd: api, title: 'Upgrade to Node 22', status: 'idle', ageMin: 26, model: 'claude-sonnet-5-5', ctx: 332_000,
-    screen: { mode: 'empty' },
-    talk: [['upgrade the API to Node 22 and fix whatever breaks', 'Upgraded to Node 22. Two changes were needed: the `url.parse` calls now use `new URL()`, and the test runner config moved to `node:test`. All 412 tests pass, the run is in `reports/node22-tests.txt`.\n\nPull request **#131** is merged. The upgrade notes for the other teams are in `' + join(docs, 'upgrade-node22.md') + '`.']],
+    // Steps: Claude's numbered list, "start with 1" typed, and a suggestion that points to the second one.
+    screen: { mode: 'suggestion', suggestion: 'continue with step 2' },
+    talk: [['upgrade the API to Node 22 and fix whatever breaks', 'Two pieces of work, in this order:\n\n1. **Upgrade the API to Node 22** and fix what breaks in the code and the tests.\n2. **Move the CI images and the Dockerfile to Node 22**, once the first one is merged.\n\nWhich one do I start with?'],
+      ['start with 1', 'Upgraded to Node 22. Two changes were needed: the `url.parse` calls now use `new URL()`, and the test runner config moved to `node:test`. All 412 tests pass, the run is in `reports/node22-tests.txt`.\n\nPull request **#131** is merged. The upgrade notes for the other teams are in `' + join(docs, 'upgrade-node22.md') + '`.']],
     names: ['reports/node22-tests.txt', join(docs, 'upgrade-node22.md')],
-    pr: 131, merged: true, prompts: ['upgrade the API to Node 22 and fix whatever breaks'],
+    pr: 131, merged: true, prompts: ['upgrade the API to Node 22 and fix whatever breaks', 'start with 1'],
     recaps: [[25, 'The API runs on Node 22 and pull request #131 is merged; all 412 tests pass. Nothing is left to do here, the upgrade notes for the other teams are written.']] },
 ];
 
@@ -121,8 +123,9 @@ for (const d of demos) {
   lines.push({ parentUuid: null, isSidechain: false, type: 'attachment', timestamp: at(30), attachment: { type: 'deferred_tools_delta',
     addedNames: [...MCP.flatMap(([n, k]) => mcpTools(n, k)), 'mcp__plugin_linear_mcp__authenticate'], removedNames: [], pendingMcpServers: [], failedMcpServers: [] } });
   d.talk.forEach(([u, a], i) => {
-    lines.push({ parentUuid: null, type: 'user', cwd: d.cwd, timestamp: at(30 - i), message: { role: 'user', content: u } });
-    lines.push({ parentUuid: 'p', type: 'assistant', timestamp: at(d.ageMin), message: { model: d.model, content: [{ type: 'text', text: a }],
+    lines.push({ parentUuid: null, type: 'user', cwd: d.cwd, timestamp: at(30 - i * 3), message: { role: 'user', content: u } });
+    // The last reply ends the turn; an earlier one comes a minute after its prompt.
+    lines.push({ parentUuid: 'p', type: 'assistant', timestamp: at(i === d.talk.length - 1 ? d.ageMin : 29 - i * 3), message: { model: d.model, content: [{ type: 'text', text: a }],
       usage: { input_tokens: 12, cache_creation_input_tokens: 4200, cache_read_input_tokens: (d.ctx ?? 38000) + i * 9000, output_tokens: 900 } } });
   });
   // Files and deliverables: the result of each write tool, as Claude Code records it, and the files themselves.

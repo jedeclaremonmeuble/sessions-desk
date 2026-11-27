@@ -142,8 +142,8 @@ export function nextCronFire(expr: string, from: number): number | null {
 }
 
 /** Abonné à la lecture d'un transcript (mcp.ts) : chaque ligne complète lue, et `reset` quand la lecture reprend du
- *  début (premier passage, fichier réécrit). */
-export interface LineTap { reset(path: string): void; line(path: string, buf: Buffer, from: number, to: number): void }
+ *  début (premier passage, fichier réécrit) ; `forget` quand le fichier n'est plus suivi. */
+export interface LineTap { reset(path: string): void; line(path: string, buf: Buffer, from: number, to: number): void; forget?(path: string): void }
 
 /** Lecture incrémentale des transcripts : garde, par fichier, les seules lignes utiles et la position lue. `tap` lit les
  *  mêmes octets au passage : un transcript n'est lu qu'une fois. */
@@ -153,7 +153,7 @@ export class ScheduleScan {
   constructor(tap: LineTap | null = null) { this.tap = tap; }
 
   /** Oublie `path` (session fermée depuis longtemps) : relu depuis le début s'il revient. */
-  forget(path: string): void { this.#c.delete(path); }
+  forget(path: string): void { this.#c.delete(path); this.tap?.forget?.(path); }
 
   /** `size` : taille du fichier si l'appelant la connaît déjà — inchangée depuis la dernière lecture complète, le
    *  fichier n'est pas rouvert. Disque muet (slowfs.ts) : les lignes déjà connues, la suite au tour suivant. */
