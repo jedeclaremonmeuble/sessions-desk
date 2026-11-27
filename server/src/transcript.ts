@@ -4,6 +4,7 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { netTrim, netTrimEnd } from './util.ts';
 import { T } from './i18n.ts';
+import { absorbedOf } from './queued.ts';
 
 export const CHUNK = 1024 * 1024;
 const MAX_READ = 64 * 1024 * 1024;
@@ -62,22 +63,12 @@ function userOrigin(r: Record<string, J>): 'task' | 'sdk' | null {
   return prop(r, 'promptSource') === 'sdk' ? 'sdk' : null;
 }
 
-/** Message mis en file puis pris par Claude Code EN COURS de tour (« remove », reason absorbed_mid_turn, voir
- *  queued.ts) : le transcript n'en garde pas de ligne « user » mais une pièce `queued_command`, placée là où Claude
- *  l'a lu et datée de l'envoi. Seuls les messages de la personne : ni fin de tâche de fond, ni message d'une autre
- *  session ou d'un coordinateur (`isMeta`), ni sous-agent. */
+/** Message pris par Claude Code EN COURS de tour (absorbedOf, queued.ts) : le tien, ou la fin d'une tâche de fond. */
 function absorbed(r: J, out: Item[]): void {
-  if (!isObj(r) || prop(r, 'isSidechain') === 'true') return;
-  const a = r.attachment;
-  if (!isObj(a) || prop(a, 'type') !== 'queued_command' || prop(a, 'isMeta') === 'true' || prop(a.origin, 'kind') !== 'human') return;
-  const at = prop(a, 'timestamp') ?? prop(r, 'timestamp'), p = a.prompt;
-  if (typeof p === 'string') { if (!blank(p)) item(out, at, 'user', cut(p, 30000), null, false); return; }
-  if (!Array.isArray(p)) return;
-  for (const b of p) {
-    const t = prop(b, 'type');
-    if (t === 'text') { const s = prop(b, 'text'); if (!blank(s)) item(out, at, 'user', cut(s, 30000), null, false); }
-    else if (t === 'image') item(out, at, 'user', '[image jointe]', null, false);
-  }
+  const a = absorbedOf(r); if (!a) return;
+  const origin = a.kind === 'task' ? 'task' : null;
+  for (const t of a.texts) item(out, a.at, 'user', cut(t, 30000), null, false, origin);
+  for (let n = 0; n < a.images; n++) item(out, a.at, 'user', '[image jointe]', null, false);
 }
 
 /** Une ligne du transcript → 0..n éléments affichables. */

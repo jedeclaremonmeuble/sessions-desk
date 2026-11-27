@@ -11,6 +11,7 @@
 //   · `StepsScan` : abonné à la lecture incrémentale des transcripts (scheduled.ts), comme mcp.ts — le plan est
 //     souvent écrit bien avant la fin du fichier, la fin seule ne suffirait pas.
 import type { LineTap } from './scheduled.ts';
+import { absorbedOf, maybeAbsorbed } from './queued.ts';
 
 export interface Step { n: number; text: string }
 export interface StepList { at: number; items: Step[] }
@@ -180,6 +181,12 @@ function textOf(content: unknown): string | null {
 export function applyStepLine(f: StepsFold, line: string): void {
   let j: J;
   try { j = JSON.parse(line) as J; } catch { return; }
+  if (j.type === 'attachment') {   // message de la personne pris en cours de tour
+    const a = absorbedOf(j); if (!a || a.kind !== 'human' || !a.texts.length) return;
+    const t = Date.parse(a.at ?? '');
+    stepsPrompt(f, Number.isFinite(t) ? t : 0, a.texts.join('\n'));
+    return;
+  }
   if ((j.type !== 'user' && j.type !== 'assistant') || j.isSidechain === true || j.isMeta === true || j.isCompactSummary === true) return;
   const text = isObj(j.message) ? textOf(j.message.content) : null;
   if (text === null) return;
@@ -205,7 +212,7 @@ export class StepsScan implements LineTap {
   line(path: string, buf: Buffer, from: number, to: number): void {
     const n = to - from; if (n > ASSISTANT_MAX) return;
     const raw = buf.toString('latin1', from, to);
-    const user = n <= USER_MAX && raw.includes('"type":"user"');
+    const user = n <= USER_MAX && (raw.includes('"type":"user"') || maybeAbsorbed(raw));
     if (!user && !(raw.includes('"type":"assistant"') && raw.includes('"type":"text"') && ITEM2.test(raw))) return;
     const f = this.#c.get(path); if (f) applyStepLine(f, buf.toString('utf8', from, to));
   }

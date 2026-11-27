@@ -100,6 +100,15 @@ describe('état replié et vue', () => {
     expect(stepsView(f)).toEqual({ at: Date.parse(JSON.parse(lines[0]!).timestamp), items: [{ n: 1, text: 'Traduire le renvoi là où il apparaît.', at }, { n: 2, text: 'Un bloc « Étapes » dans la colonne' }] });
     expect(stepsView(f, 'continue avec la 2')!.cur).toEqual([2]);
   });
+  test('un prompt pris en cours de tour (pièce « queued_command ») cite un numéro comme un autre', () => {
+    const taken = (text: string, origin: Record<string, unknown> = { kind: 'human' }): string => JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'attachment', attachment: { type: 'queued_command', prompt: text, origin, timestamp: stamp() } });
+    const line = taken('commence par la 1'), at = Date.parse(JSON.parse(line).attachment.timestamp);
+    expect(stepsView(fold([claude(PLAN), line]))!.items[0]).toEqual({ n: 1, text: 'Traduire le renvoi là où il apparaît.', at });
+    expect(stepsView(fold([claude(PLAN), taken('commence par la 1', { kind: 'task-notification' })]))).toBeNull();
+    const scan = new StepsScan(), feed = (l: string): void => { const b = Buffer.from(l, 'utf8'); scan.line('t', b, 0, b.length); };
+    scan.reset('t'); feed(claude(PLAN)); feed(line);
+    expect(stepsView(scan.peek('t'))!.items[0]!.at).toBe(at);
+  });
   test('« continue avec la 2 » vise la liste engagée, même après une autre liste numérotée', () => {
     const f = fold([claude(PLAN), you('commence par la 1'), claude('Fait. Pour vérifier :\n1. ouvre la page\n2. regarde la ligne\n3. recharge')]);
     expect(stepsView(f, 'continue avec la 2')!.items[1]!.text).toBe('Un bloc « Étapes » dans la colonne');

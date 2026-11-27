@@ -1,5 +1,5 @@
 // Préchauffage de l'index de recherche (Search.warm) : il met l'index en mémoire sans figer la boucle d'événements.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -64,5 +64,26 @@ describe('préchauffage de l\'index de recherche', () => {
   it('dossier absent : rien, sans erreur', async () => {
     rmSync(dir, { recursive: true, force: true });
     expect(await search().warm()).toBe(0);
+  });
+});
+
+describe('indexation des transcripts', () => {
+  it('un message pris en cours de tour (pièce « queued_command ») est indexé comme un message de la personne', async () => {
+    const projects = join(dir, 'projects'), index = join(dir, 'index');
+    mkdirSync(join(projects, 'p'), { recursive: true });
+    const taken = (prompt: unknown, kind: string, more: Record<string, unknown> = {}): string => JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'attachment', attachment: { type: 'queued_command', prompt, origin: { kind }, timestamp: '2026-11-18T08:00:00.000Z' }, ...more });
+    writeFileSync(join(projects, 'p', 'abc.jsonl'), [
+      JSON.stringify({ type: 'user', timestamp: '2026-11-18T07:00:00.000Z', message: { content: 'premier message' } }),
+      taken('pris   en cours de tour', 'human'),
+      taken([{ type: 'text', text: 'avec une capture' }, { type: 'image' }], 'human'),
+      taken('<task-notification>fin</task-notification>', 'task-notification'),
+      taken('chez un sous-agent', 'human', { isSidechain: true }),
+    ].join('\n') + '\n', 'utf8');
+    await new Search({ sf: () => index, projectsDir: projects } as unknown as Dashboard).index();
+    expect(readFileSync(join(index, 'abc.txt'), 'utf8').split('\r\n').filter(Boolean)).toEqual([
+      '2026-11-18T07:00:00.000Z\tuser\tpremier message',
+      '2026-11-18T08:00:00.000Z\tuser\tpris en cours de tour',
+      '2026-11-18T08:00:00.000Z\tuser\tavec une capture',
+    ]);
   });
 });

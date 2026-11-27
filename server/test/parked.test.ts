@@ -30,6 +30,11 @@ describe('questions mises de côté', () => {
       JSON.stringify({ type: 'user', message: { content: [{ type: 'text', text: 'et avec une image' }, { type: 'image' }] } })]);
     expect(p?.replies).toBe(2);
   });
+  test('un message pris en cours de tour (pièce « queued_command ») est une réponse, pas une fin de tâche de fond', () => {
+    const taken = (kind: string): string => JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'et la reprise ?', origin: { kind } } });
+    expect(parkedFromLines([ask('toolu_1', Q), result('toolu_1', CLARIFY), taken('human'), taken('task-notification')])?.replies).toBe(1);
+    expect(parkedFromLines([taken('human'), ask('toolu_1', Q), result('toolu_1', CLARIFY)])?.replies).toBe(0);
+  });
   test('une réponse donnée, un refus ordinaire ou un dialogue encore ouvert ne mettent rien de côté', () => {
     expect(parkedFromLines([ask('toolu_1', Q), result('toolu_1', 'User has answered your questions: …', false)])).toBeNull();
     expect(parkedFromLines([ask('toolu_1', Q), result('toolu_1', 'The user doesn\'t want to proceed with this tool use.')])).toBeNull();

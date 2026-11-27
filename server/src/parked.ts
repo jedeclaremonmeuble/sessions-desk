@@ -3,6 +3,7 @@
 // leurs options, au moment précis où l'on veut en discuter. Elles restent dans le transcript (l'appel AskUserQuestion
 // et son refus « The user wants to clarify these questions ») : on les y relit pour que la page les garde sous les yeux.
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { absorbedOf, maybeAbsorbed } from './queued.ts';
 
 export interface ParkedOption { label: string; description: string }
 export interface ParkedQuestion { header: string; question: string; multi: boolean; options: ParkedOption[] }
@@ -41,8 +42,10 @@ function resultText(content: J): string {
 export function parkedFromLines(lines: Iterable<string>): Parked | null {
   let asked: { id: string; questions: ParkedQuestion[] } | null = null; let parked: Parked | null = null;
   for (const line of lines) {
-    if (!line.includes('AskUserQuestion') && !line.includes('"user"')) continue;
+    if (!line.includes('AskUserQuestion') && !line.includes('"user"') && !maybeAbsorbed(line)) continue;
     let r: J; try { r = JSON.parse(line); } catch { continue; }
+    // Un message de la personne pris en cours de tour (une pièce, pas une ligne « user ») est aussi une réponse.
+    if (parked && maybeAbsorbed(line) && absorbedOf(r)?.kind === 'human') { parked.replies++; continue; }
     if (!isObj(r) || r.isSidechain === true || !isObj(r.message)) continue;
     const content = r.message.content;
     if (r.type === 'assistant') {

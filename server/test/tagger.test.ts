@@ -166,6 +166,11 @@ describe('petit modèle', () => {
     const acc = feed([user('Ajoute un bouton HD-555555'), title('Bouton rappel'), JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x' }] } }), user('et le test'), title('Bouton de rappel')]);
     expect(acc.title).toBe('Bouton de rappel'); expect(acc.firstText).toBe('Ajoute un bouton HD-555555'); expect(acc.users).toBe(2);
   });
+  test('un message pris en cours de tour (pièce « queued_command ») est compté, pas une fin de tâche de fond', () => {
+    const taken = (kind: string, more: Record<string, unknown> = {}) => JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'et aussi ça', origin: { kind } }, ...more });
+    const acc = feed([taken('human'), user('Ajoute un bouton'), taken('human'), taken('task-notification'), taken('human', { isSidechain: true })]);
+    expect(acc.firstText).toBe('Ajoute un bouton'); expect(acc.users).toBe(2);
+  });
   test('titre posé à la main (/rename, --name) : un ai-title réécrit après lui ne le remplace pas', () => {
     const custom = (t: string) => JSON.stringify({ type: 'custom-title', customTitle: t });
     expect(feed([user('x'), title('Titre généré'), custom('Mon sujet'), title('Titre généré')]).title).toBe('Mon sujet');

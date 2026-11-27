@@ -166,6 +166,13 @@ is given — they then post `/api/reopen` (the page's button), wait until the se
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.
 
+**A message is not always a `user` line.** A message queued while the session works and taken in the middle of the
+turn is written as an `attachment` line of type `queued_command` (its text or blocks in `prompt`, who wrote it in
+`origin.kind`), never as a `user` line. Anything that reads what the person wrote must read both: `absorbedOf`
+(`queued.ts`) returns it, and `transcript.ts`, `search.ts`, `steps.ts` and `parked.ts` use it (`tagger.ts`, a
+standalone file, has its own copy of the test). The ends of background tasks delivered the same way are shown in the
+conversation only.
+
 ## Where a launcher request's state comes from
 
 Only with the `launcher` module on. **sessions-desk does not own this state machine**: the launcher, an outside

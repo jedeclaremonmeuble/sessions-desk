@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import type { Dashboard } from './state.ts';
 import { setPhase } from './stall.ts';
 import { ntfsSort } from './state.ts';
+import { absorbedOf, maybeAbsorbed } from './queued.ts';
 import { imatch, leaf, mtimeMs, netTrim, nowMs, parent, readJson, setContent, stripBom } from './util.ts';
 
 /** ConvertTo-SearchNorm */
@@ -188,8 +189,14 @@ export class Search {
       const o: string[] = []; const nn: string[] = [];
       for (const l of buf.toString('utf8', 0, last + 1).split('\n')) {
         if (l.length < 20 || l.includes('"isSidechain":true') || l.includes('"isMeta":true')) continue;
-        if (!(l.includes('"type":"user"') || l.includes('"type":"assistant"'))) continue;
+        const taken = maybeAbsorbed(l);   // message pris en cours de tour : pas de ligne « user », une pièce
+        if (!taken && !(l.includes('"type":"user"') || l.includes('"type":"assistant"'))) continue;
         try {
+          if (taken) {
+            const a = absorbedOf(JSON.parse(l));
+            if (a && a.kind === 'human') for (const x of a.texts) { const t = netTrim(x.replace(/\s+/g, ' ')); if (t.length >= 2) { o.push(`${a.at ?? ''}\tuser\t${t}`); nn.push(norm(t)); } }
+            continue;
+          }
           const root = JSON.parse(l) as { type?: unknown; timestamp?: unknown; message?: { content?: unknown } };
           const role = root.type;
           if (role !== 'user' && role !== 'assistant') continue;
