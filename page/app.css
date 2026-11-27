@@ -318,7 +318,7 @@ button.tile.zero b { color:var(--mute); font-weight:500; }
 #newform .nf-seg button:hover { color:var(--ink); background:var(--bg); }
 #newform .nf-seg button.sel { background:var(--ink); color:var(--bg); }
 #newform .nf-seg button:focus-visible { outline:2px solid var(--shell); outline-offset:-2px; }
-#newform .nf-model input[hidden], #newform .attach[hidden] { display:none; }
+#newform .nf-model input[hidden] { display:none; }
 #newform textarea { min-height:140px; resize:vertical; } #newform :focus { outline:2px solid var(--shell); outline-offset:-1px; }
 #newform .hint { grid-column:2; color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin-top:-4px; } #newform .hint.warn { color:var(--ask); } #newform .actions { grid-column:2; margin:4px 0 0; }
 /* Options d'une amorce : un groupe de boutons par option, sous les amorces. */

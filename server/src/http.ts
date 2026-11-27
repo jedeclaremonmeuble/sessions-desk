@@ -13,7 +13,7 @@ import { EnvironmentsProbe } from './environments.ts';
 import { ConnectionsProbe } from './connections.ts';
 import { EventCommands } from './events.ts';
 import { activeAccountUuid } from './usage.ts';
-import { PEER_GET, PEER_HEADER, PEER_POST, Peers, peerRoute } from './peers.ts';
+import { PEER_ATTACH, PEER_GET, PEER_HEADER, PEER_POST, Peers, attachToPeer, peerRoute } from './peers.ts';
 import { relayHealth, tailscaleIdentity, tailscaleServePort, type RelayHealth } from './relay.ts';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer as createTcpServer, connect, type Server as TcpServer, type Socket } from 'node:net';
@@ -600,7 +600,9 @@ export class Server {
    *  jamais pour une demande venue elle-même d'un serveur ; écriture aux mêmes conditions qu'une action d'ici. Traité
    *  hors de la boucle : un poste lent ne retarde ni l'état ni les actions locales. */
   async #peer(req: IncomingMessage, res: ServerResponse, peer: { name: string; op: string }, method: string, origin: string | undefined, remote: boolean, url: URL): Promise<void> {
-    const get = method === 'GET' && PEER_GET.has(peer.op), post = method === 'POST' && PEER_POST.has(peer.op);
+    // `attach` n'est pas relayée : ce poste recopie chez le pair des pièces jointes déposées ici (peers.ts, attachToPeer).
+    const attach = method === 'POST' && peer.op === PEER_ATTACH;
+    const get = method === 'GET' && PEER_GET.has(peer.op), post = attach || (method === 'POST' && PEER_POST.has(peer.op));
     if (header(req, PEER_HEADER) !== undefined) { req.resume(); json(res, 403, { error: T('un relais ne se relaie pas', 'a relayed request is not relayed again') }); return; }
     if (!this.peers.has(peer.name) || (!get && !post)) { req.resume(); json(res, 404, '{}'); return; }
     const fromPage = get ? origin === undefined || origin === this.cfg.origin
@@ -610,6 +612,7 @@ export class Server {
     const raw = post ? await readBody(req) : '';
     if (raw === null) { tooBig(req, res); return; }
     req.resume();
+    if (attach) { const j = parseBody(raw) as { paths?: unknown } | null; const a = await attachToPeer(this.peers, peer.name, j && typeof j === 'object' ? j.paths : null, this.uploadDir); json(res, a.status, a.body); return; }
     const r = await this.peers.forward(peer.name, peer.op, post ? 'POST' : 'GET', url.searchParams.toString(), raw, header(req, 'x-sd-lang'));
     if (peer.op === 'image') res.setHeader('X-Content-Type-Options', 'nosniff');
     if (peer.op === 'file') {   // mêmes garde-fous que servi d'ici : jamais exécuté sur cette origine

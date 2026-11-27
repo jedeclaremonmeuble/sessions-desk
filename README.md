@@ -548,11 +548,12 @@ screen or a conversation, reply, answer a dialog, mark as seen, start a new sess
   A click opens that machine's own page.
 - The "New session" form has a **Machine** list while another machine answers: choose one and the session starts
   there, in a terminal tab of that machine, in one of the folders it offers, with its starters, its account and its
-  quota. Attachments and drafts stay on the machine you are on, and a fork starts on the machine that runs the
-  session it comes from: for those, open that machine's own page.
-- Nothing is copied: transcripts, favourites and tags stay on the machine that runs the session.
+  quota. The attachments of the first message are copied to that machine at launch, and the message names their
+  path there. Drafts stay on the machine you are on, and a fork starts on the machine that runs the session it
+  comes from: for a fork, open that machine's own page.
+- Nothing else is copied: transcripts, favourites and tags stay on the machine that runs the session.
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
-  browser. Closing, restarting or starting a session, and attaching a file, are not relayed — do them on that
+  browser. Closing or restarting a session, and attaching a file to a reply, are not relayed — do them on that
   machine's own page.
 - A machine that is off or asleep simply has no session in the list; they come back as soon as it answers.
 - Keep the machines on close versions: a peer running an older server may not know a relayed route.
@@ -1012,7 +1013,7 @@ Read this before you run it.
   message is marked and cannot answer a dialog, but the receiving session will read it as a request.
 - **With `peers` set, machines trust each other.** Whatever can call the local API of one machine can read and type
   into the sessions of your other machines through the relay, and start a new session there in any folder that
-  machine offers. List only machines you would let do that.
+  machine offers, and copy to it a file already attached on this one. List only machines you would let do that.
 - **Screens and transcripts contain secrets.** Whatever a session printed is readable through the dashboard.
 - The server listens on loopback only, checks the `Origin` of every action, and serves remote requests only
   through `tailscale serve`.

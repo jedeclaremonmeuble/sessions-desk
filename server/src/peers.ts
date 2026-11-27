@@ -7,13 +7,19 @@
 // que LE PAIR propose : `folders`). Fermer et relancer ne sont pas relayés — et le pair applique de toute façon ses
 // propres refus à distance.
 //
+// Les pièces jointes d'une session lancée là-bas y sont RECOPIÉES (`attach`, route de ce poste et non du pair) : seuls
+// des fichiers déjà déposés ici par la page (upload.ts) partent, vers le `/api/upload` du pair qui applique ses propres
+// garde-fous (taille, types, nom) et rend SON chemin.
+//
 // De l'état d'un pair, on garde ses sessions et ce qui les éclaire (`peerHost`) : le quota du compte connecté LÀ-BAS
 // (c'est lui que ses sessions consomment), ses signes vitaux, sa version, et les tables par session — attentes et
 // validations Teams, fermeture automatique, passations. Tout cela se LIT d'ici ; rien ne s'y commande.
 //
-// Rien n'est recopié : favoris, tags, transcripts restent sur le poste qui porte la session. Un pair injoignable
+// Rien d'autre n'est recopié : favoris, tags, transcripts restent sur le poste qui porte la session. Un pair injoignable
 // (éteint, en veille) est un état normal : il est dit, il ne ralentit rien (lectures en parallèle, hors de la boucle).
+import { readFile } from 'node:fs/promises';
 import { T } from './i18n.ts';
+import { MAX_UPLOAD, uploadedName } from './upload.ts';
 
 /** Nom d'un poste sur le tailnet : une étiquette DNS. */
 export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -21,6 +27,9 @@ export const MAX_PEERS = 8;
 /** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
 export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders']);
 export const PEER_POST = new Set(['send', 'keys', 'ack', 'new']);
+/** `/api/peer/<poste>/attach` : traitée ICI (recopie de pièces jointes vers le pair), jamais relayée telle quelle. */
+export const PEER_ATTACH = 'attach';
+export const MAX_ATTACH = 10;
 /** En-tête posé sur tout appel fait à un pair : un serveur ne relaie jamais une demande venue d'un autre serveur. */
 export const PEER_HEADER = 'x-sd-peer';
 
@@ -30,6 +39,7 @@ const FRESH_MS = 10_000;       // dernier état plus vieux : le pair est dit inj
 const POLL_TIMEOUT_MS = 4000;
 const READ_TIMEOUT_MS = 10_000;
 const WRITE_TIMEOUT_MS = 30_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
 const MAX_ANSWER = 8 * 1024 * 1024;
 
 /** Clé de premier niveau `peers` : noms de poste, sans doublon, en minuscules. Tout le reste est ignoré. */
@@ -197,6 +207,40 @@ export class Peers {
       return { status: r.status, type: r.headers.get('content-type') ?? 'application/json; charset=utf-8', body: buf };
     } catch (e) { return fail(502, T(`poste « ${name} » injoignable : ${unreachable(e)}`, `machine "${name}" unreachable: ${unreachable(e)}`)); }
   }
+
+  /** Dépose un fichier chez un pair (son `/api/upload`) : le chemin qu'IL lui a donné, ou la raison de l'échec. */
+  async upload(name: string, fileName: string, data: Uint8Array): Promise<{ path: string } | { error: string }> {
+    const origin = peerOrigin(name, this.#self());
+    if (!origin) return { error: T('poste injoignable : identité Tailscale inconnue', 'machine unreachable: Tailscale identity unknown') };
+    try {
+      const r = await this.#fetch(`${origin}/api/upload`, { method: 'POST', body: data as BodyInit, signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS), redirect: 'error',
+        headers: { [PEER_HEADER]: '1', origin, 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(fileName) } });
+      const j = await r.json().catch(() => ({})) as { path?: unknown; error?: unknown };
+      if (r.ok && typeof j.path === 'string' && j.path) return { path: j.path };
+      return { error: typeof j.error === 'string' && j.error ? j.error : T(`réponse ${r.status}`, `answer ${r.status}`) };
+    } catch (e) { return { error: T(`poste « ${name} » injoignable : ${unreachable(e)}`, `machine "${name}" unreachable: ${unreachable(e)}`) }; }
+  }
+}
+
+/** Recopie vers un pair des pièces jointes déposées sur ce poste : `{ files: [{ from, to }] }`, `to` étant le chemin
+ *  chez le pair. Tout ou rien pour l'appelant : au premier refus, l'erreur seule (une pièce déjà recopiée reste chez le
+ *  pair, purgée avec ses dépôts). Un chemin hors du dossier des dépôts n'est jamais lu. */
+export async function attachToPeer(peers: Pick<Peers, 'upload'>, name: string, paths: unknown, uploadDir: string | null,
+  read: (path: string) => Promise<Uint8Array> = (p) => readFile(p)): Promise<{ status: number; body: Record<string, unknown> }> {
+  const bad = (status: number, error: string): { status: number; body: Record<string, unknown> } => ({ status, body: { error } });
+  if (!Array.isArray(paths) || !paths.length || paths.length > MAX_ATTACH) return bad(400, T('pièces jointes : liste invalide', 'attachments: invalid list'));
+  const files: { from: string; to: string }[] = [];
+  for (const p of paths as unknown[]) {
+    const fileName = uploadedName(p, uploadDir);
+    if (fileName === null) return bad(400, T('pièce jointe inconnue de ce poste', 'attachment unknown to this machine'));
+    let data: Uint8Array;
+    try { data = await read(p as string); } catch { return bad(404, T(`pièce jointe « ${fileName} » introuvable sur ce poste (purgée ?)`, `attachment "${fileName}" not found on this machine (purged?)`)); }
+    if (!data.length || data.length > MAX_UPLOAD) return bad(413, T(`pièce jointe « ${fileName} » vide ou trop grosse`, `attachment "${fileName}" empty or too large`));
+    const r = await peers.upload(name, fileName, data);
+    if ('error' in r) return bad(502, T(`« ${fileName} » non recopiée : ${r.error}`, `"${fileName}" not copied: ${r.error}`));
+    files.push({ from: p as string, to: r.path });
+  }
+  return { status: 200, body: { files } };
 }
 
 function unreachable(e: unknown): string {

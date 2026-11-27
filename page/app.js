@@ -851,6 +851,13 @@ function newHosts(peers) {
 function newBody(host, f) {
   return host ? { cwd: f.cwd, prompt: f.prompt, model: f.model, branch: f.branch, tags: f.tags } : f;
 }
+// Pièces jointes d'une session lancée sur un autre poste : le serveur les y a recopiées (/api/peer/<poste>/attach), le
+// message cite leur chemin LÀ-BAS. `files` : [{ from: chemin d'ici, to: chemin chez le pair }]. PURE (testée).
+function farRefs(refs, files) {
+  let s = refs;
+  for (const f of files || []) if (f && f.from && f.to) s = s.split('"' + f.from + '"').join('"' + f.to + '"');
+  return s;
+}
 
 // Ce que la page lit pour une session : l'état d'ici, ou ce que le serveur garde de l'état de SON poste (`host` du
 // pair, serveur : peers.ts — quota, signes vitaux, version, tables par session). Poste pas lu : rien. PURE (testée).
@@ -7714,7 +7721,7 @@ function renderNew() {
   const host = el('select'); host.id = 'nf-host';
   for (const [v, lab] of [['', T('Ce poste', 'This machine')], ...hosts.map(h => [h, '🖧 ' + h])]) { const o = el('option', null, lab); o.value = v; host.append(o); }
   host.value = newHost;
-  const hostHint = el('div', 'hint', T('Sur un autre poste : la session s’ouvre dans un onglet de terminal LÀ-BAS, dans un dossier que ce poste propose, avec son compte et son quota. Pièces jointes et brouillons restent sur ce poste-ci.', 'On another machine: the session opens in a terminal tab THERE, in a folder that machine offers, with its account and its quota. Attachments and drafts stay on this machine.'));
+  const hostHint = el('div', 'hint', T('Sur un autre poste : la session s’ouvre dans un onglet de terminal LÀ-BAS, dans un dossier que ce poste propose, avec son compte et son quota. Les pièces jointes y sont recopiées au lancement ; les brouillons restent sur ce poste-ci.', 'On another machine: the session opens in a terminal tab THERE, in a folder that machine offers, with its account and its quota. Attachments are copied there at launch; drafts stay on this machine.'));
   if (newPrefill && !draft) main.append(el('div', 'banner', newPrefill.note || T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched or merged from here.')));
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true;
   if (newPrefill) { pr.value = newPrefill.prompt; pr.rows = 8; }
@@ -7825,16 +7832,12 @@ function renderNew() {
   if (draft) { const del = el('button', 'danger', T('Supprimer le brouillon', 'Delete the draft')); del.onclick = () => deleteDraft(); acts.append(del); }
   const trust = el('div', 'hint warn'); trust.id = 'nf-trust'; trust.hidden = true;
   br.addEventListener('input', () => trustHint());
-  const attLabel = el('label', null, T('Pièces jointes', 'Attachments')), attBox = attachBar('new');
-  const attFar = el('div', 'hint', T('Pas de pièce jointe vers un autre poste : le fichier resterait sur celui-ci.', 'No attachment to another machine: the file would stay on this one.'));
-  const showHost = () => { attBox.hidden = !!newHost; attFar.hidden = !newHost; };
-  showHost();
   if (hosts.length) f.append(el('label', null, T('Poste', 'Machine')), host, hostHint);
   f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust,
            el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json — un dossier absent s’y ajoute.', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json — add a missing folder there.')),
            el('label', null, T('Premier message', 'First message')), pr, startBox, optBox,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
-           attLabel, attBox, attFar,
+           el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
            el('label', null, 'Tags'), tbox, tdl,
            el('div', 'hint', T('Entrée ajoute · clic sur un tag le retire. Domaine et outil : listes fermées ; sinon le mot devient une fonction (power-dial). Posés comme une correction à la main : l’étiqueteur ne les retire jamais.', 'Enter adds · click a tag to remove it. Domain and tool: fixed lists; otherwise the word becomes a function (power-dial). Set as a manual correction: the tagger never removes them.')),
            el('label', null, T('Modèle', 'Model')), mbox,
@@ -7873,7 +7876,7 @@ function renderNew() {
     cwd.disabled = false; trustHint(); loadStarters();
   }).catch(() => { if (cwd.isConnected && newHost === h) cwd.replaceChildren(el('option', null, T('liste des dossiers indisponible', 'folder list unavailable'))); }); };
   host.onchange = () => {
-    newHost = host.value; showHost();
+    newHost = host.value;
     cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders();
   };
   loadFolders();
@@ -7898,9 +7901,8 @@ async function launchNew() {
   if (!cwd || cwd.disabled || launching) return;
   if (attBusy('new')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   // Premier message : passé par fichier au lancement (pas tapé) — les retours à la ligne y sont gardés, pièces en fin.
-  const refs = withAttachments('new', ''), prompt = [pr.value.trim(), refs].filter(Boolean).join('\n\n');
+  let refs = withAttachments('new', '');
   const far = newHost, draft = newPrefill && newPrefill.draft;
-  if (far && refs) return say(T('les pièces jointes restent sur ce poste : retire-les, ou lance sur ce poste', 'attachments stay on this machine: remove them, or launch on this machine'));
   if (!addNewTag()) return;          // un tag tapé mais pas encore validé part avec la session — ou bloque s'il est invalide
   // Amorce « branche neuve » sans branche : on propose un nom d'après le sujet, à relire avant de relancer.
   const needs = br && !br.value.trim() ? branchStarter(pr.value, newStarters) : null;
@@ -7913,6 +7915,14 @@ async function launchNew() {
   }
   launching = true; $('nf-go').disabled = true; say(T('lancement d’une nouvelle session…', 'starting a new session…'));
   try {
+    // Autre poste : les pièces jointes y sont d'abord recopiées par le serveur, et le message cite leur chemin là-bas.
+    if (far && refs) {
+      say(T('copie des pièces jointes vers « ' + far + ' »…', 'copying the attachments to "' + far + '"…'));
+      const a = await (await fetch(hx('/api/attach'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ paths: attList('new').filter(x => x.path).map(x => x.path) }) })).json();
+      if (!Array.isArray(a.files)) { say(T('non lancée : ', 'not launched: ') + (a.error || T('pièces jointes non recopiées', 'attachments not copied'))); launching = false; $('nf-go').disabled = false; return; }
+      refs = farRefs(refs, a.files);
+    }
+    const prompt = [pr.value.trim(), refs].filter(Boolean).join('\n\n');
     const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt, model: mo.value.trim(), branch: br.value.trim(), forkFrom: newFork ? newFork.sessionId : '', tags: newTags, draftId: draft ? draft.id : '' })) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error);
     else { clearAttachments('new'); localStorage.setItem('cc.newcwd' + (far ? ':' + far : ''), cwd.value); localStorage.setItem('cc.newmodel', mo.value.trim());

@@ -1,7 +1,10 @@
 // Autres postes du propriétaire (peers.ts) : lecture de leur état et relais, sans réseau — `fetch` est remplacé.
 import { describe, expect, test } from 'vitest';
 import { loadSettings } from '../src/modules.ts';
-import { PEER_GET, PEER_HEADER, PEER_POST, Peers, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { uploadedName } from '../src/upload.ts';
+import { MAX_ATTACH, PEER_ATTACH, PEER_GET, PEER_HEADER, PEER_POST, Peers, attachToPeer, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
 
 const SELF = 'https://bureau.example.ts.net';
 type Call = { url: string; init: RequestInit };
@@ -191,6 +194,54 @@ describe('lecture de l’état des pairs', () => {
   });
 });
 
+describe('pièces jointes vers un pair', () => {
+  const UP = join(tmpdir(), 'sd-test-uploads'), day = join(UP, '2026-01-02');
+  const png = join(day, 'a1b2c3d4-capture.png'), pdf = join(day, '0f0f0f0f-note de frais.pdf');
+  const bytes = new Uint8Array([1, 2, 3]);
+  test('seul un fichier déposé ici (dossier des dépôts, sous-dossier daté, préfixe, type admis) a un nom', () => {
+    expect(uploadedName(png, UP)).toBe('capture.png');
+    expect(uploadedName(pdf, UP)).toBe('note de frais.pdf');
+    for (const p of [join(UP, 'a1b2c3d4-capture.png'), join(day, 'capture.png'), join(day, 'a1b2c3d4-x.exe'), join(day, '..', '..', 'a1b2c3d4-x.png'), join(day, 'sous', 'a1b2c3d4-x.png'),
+      join(UP, 'autre', 'a1b2c3d4-x.png'), join(tmpdir(), 'a1b2c3d4-x.png'), '', null, 3, undefined]) expect(uploadedName(p, UP), String(p)).toBeNull();
+    expect(uploadedName(png, null)).toBeNull();
+  });
+  test('dépôt chez le pair : son /api/upload, son origine, le nom d’origine ; il rend SON chemin', async () => {
+    const { peers, calls } = make(['portable'], () => answer({ path: 'D:\\up\\2026-01-02\\99999999-capture.png', name: 'capture.png', size: 3 }));
+    expect(await peers.upload('portable', 'capture.png', bytes)).toEqual({ path: 'D:\\up\\2026-01-02\\99999999-capture.png' });
+    expect(calls[0]!.url).toBe('https://portable.example.ts.net/api/upload');
+    expect(calls[0]!.init.method).toBe('POST');
+    expect(calls[0]!.init.headers).toEqual({ [PEER_HEADER]: '1', origin: 'https://portable.example.ts.net', 'content-type': 'application/octet-stream', 'x-file-name': 'capture.png' });
+    expect(calls[0]!.init.body).toBe(bytes);
+  });
+  test('refus du pair, réponse sans chemin, pair injoignable : la raison, jamais d’exception', async () => {
+    expect(await make(['portable'], () => answer({ error: 'type de fichier refusé' }, 415)).peers.upload('portable', 'x.png', bytes)).toEqual({ error: 'type de fichier refusé' });
+    expect(await make(['portable'], () => answer({})).peers.upload('portable', 'x.png', bytes)).toEqual({ error: 'réponse 200' });
+    expect(await make(['portable'], () => { throw Object.assign(new Error('x'), { name: 'TimeoutError' }); }).peers.upload('portable', 'x.png', bytes)).toEqual({ error: 'poste « portable » injoignable : pas de réponse' });
+    expect('error' in await make(['portable'], () => answer({}), null).peers.upload('portable', 'x.png', bytes)).toBe(true);
+  });
+  const fake = (reply: (n: string) => { path: string } | { error: string }) => { const sent: string[] = []; return { sent, peers: { upload: async (_p: string, n: string) => { sent.push(n); return reply(n); } } }; };
+  const read = async (): Promise<Uint8Array> => bytes;
+  test('chaque pièce recopiée, dans l’ordre : chemin d’ici → chemin chez le pair', async () => {
+    const f = fake((n) => ({ path: 'D:\\up\\' + n }));
+    expect(await attachToPeer(f.peers, 'portable', [png, pdf], UP, read)).toEqual({ status: 200, body: { files: [{ from: png, to: 'D:\\up\\capture.png' }, { from: pdf, to: 'D:\\up\\note de frais.pdf' }] } });
+    expect(f.sent).toEqual(['capture.png', 'note de frais.pdf']);
+  });
+  test('chemin hors des dépôts : refusé AVANT toute lecture et tout envoi', async () => {
+    const f = fake(() => ({ path: 'x' })); let reads = 0;
+    const r = await attachToPeer(f.peers, 'portable', [join(tmpdir(), 'secret.txt')], UP, async () => { reads++; return bytes; });
+    expect(r.status).toBe(400);
+    expect([reads, f.sent]).toEqual([0, []]);
+  });
+  test('liste invalide, fichier absent, vide, refus du pair : une erreur, pas de liste', async () => {
+    const f = fake(() => ({ error: 'non' }));
+    for (const paths of [null, 'x', [], Array.from({ length: MAX_ATTACH + 1 }, () => png)]) expect((await attachToPeer(f.peers, 'portable', paths, UP, read)).status).toBe(400);
+    expect((await attachToPeer(f.peers, 'portable', [png], UP, async () => { throw new Error('ENOENT'); })).status).toBe(404);
+    expect((await attachToPeer(f.peers, 'portable', [png], UP, async () => new Uint8Array(0))).status).toBe(413);
+    expect(f.sent).toEqual([]);
+    expect(await attachToPeer(f.peers, 'portable', [png], UP, read)).toEqual({ status: 502, body: { error: '« capture.png » non recopiée : non' } });
+  });
+});
+
 describe('relais', () => {
   test('lecture : même route chez le pair, paramètres gardés, pas d’Origin', async () => {
     const { peers, calls } = make(['portable'], () => answer({ text: 'écran' }));
@@ -222,6 +273,11 @@ describe('relais', () => {
     expect((calls[1]!.init.headers as Record<string, string>).origin).toBe('https://portable.example.ts.net');
     expect(calls[1]!.init.body).toBe(body);
     expect(JSON.parse(r.body.toString('utf8'))).toEqual({ error: null, sessionId: A });
+  });
+  test('`attach` n’est pas une route relayée telle quelle', () => {
+    expect(PEER_ATTACH).toBe('attach');
+    expect(PEER_POST.has(PEER_ATTACH)).toBe(false);
+    expect(PEER_GET.has(PEER_ATTACH)).toBe(false);
   });
   test('le refus du pair est rendu tel quel (code et corps)', async () => {
     const { peers } = make(['portable'], () => answer({ error: 'action refusée à distance' }, 403));
