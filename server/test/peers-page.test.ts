@@ -10,10 +10,11 @@ const grab = (re: RegExp, name: string): string => { const m = js.match(re); if 
 const src = grab(/\nconst isLive = .*\n/, 'isLive') + grab(/\nconst sx = .*\n/, 'sx') + grab(/\nconst cmdKey = .*\n/, 'cmdKey')
   + grab(/\nfunction hostOf\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostOf') + grab(/\nfunction hostRows\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostRows')
   + grab(/\nfunction peerItems\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerItems') + grab(/\nfunction badgeText\([^)]*\) \{[\s\S]*?\n\}\n/, 'badgeText') + grab(/\nfunction peerPage\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerPage') + grab(/\nfunction peerHome\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerHome')
-  + grab(/\nfunction newHosts\([^)]*\) \{[\s\S]*?\n\}\n/, 'newHosts') + grab(/\nfunction newBody\([^)]*\) \{[\s\S]*?\n\}\n/, 'newBody') + grab(/\nfunction farRefs\([^)]*\) \{[\s\S]*?\n\}\n/, 'farRefs')
+  + grab(/\nfunction newHosts\([^)]*\) \{[\s\S]*?\n\}\n/, 'newHosts') + grab(/\nfunction newBody\([^)]*\) \{[\s\S]*?\n\}\n/, 'newBody') + grab(/\nfunction hostQuota\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostQuota') + grab(/\nfunction hostLabel\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostLabel') + grab(/\nfunction farRefs\([^)]*\) \{[\s\S]*?\n\}\n/, 'farRefs')
   + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + grab(/\nfunction actionsFor\([^)]*\) \{[\s\S]*?\n\}\n/, 'actionsFor');
 type Item = Record<string, unknown>;
-const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, peerHome, actionsFor, hostOf, hostRows, newHosts, newBody, farRefs };')() as {
+const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, peerHome, actionsFor, hostOf, hostRows, newHosts, newBody, farRefs, hostQuota, hostLabel };')() as {
+  hostQuota: (qs: unknown, now: number) => string; hostLabel: (name: string, quota: string) => string;
   farRefs: (refs: string, files: unknown) => string;
   newHosts: (peers: unknown) => string[]; newBody: (host: string, f: Record<string, unknown>) => Record<string, unknown>;
   isLive: (it: unknown) => boolean; sx: (it: unknown, path: string) => string; cmdKey: (it: unknown) => string | number;
@@ -82,6 +83,19 @@ describe('« Nouvelle session » sur un autre poste', () => {
   test('ici : le formulaire tel quel ; ailleurs : ni dérivation ni brouillon', () => {
     expect(page.newBody('', form)).toBe(form);
     expect(page.newBody('portable', form)).toEqual({ cwd: 'C:\\work', prompt: 'bonjour', model: 'opus', branch: 'feat/x', tags: [{ axis: 'outil', v: 'x' }] });
+  });
+  test('liste « Poste » : chaque poste avec la consommation hebdomadaire du compte connecté là-bas', () => {
+    const NOW = 1_800_000_000_000, q = (over: object = {}) => ({ alias: 'moi@example.com', active: true, weeklyPct: 43.6, weeklyResetsAt: NOW + 864e5, ...over });
+    expect(page.hostQuota([q()], NOW)).toBe('44 % de la semaine');
+    expect(page.hostQuota([q({ active: false, weeklyPct: 99 }), q({ weeklyPct: 12 })], NOW)).toBe('12 % de la semaine');   // le compte connecté, pas l'autre
+    expect(page.hostQuota([q({ weeklyPct: 12 }), q({ weeklyPct: 80 })], NOW)).toBe('80 % de la semaine');                    // deux connectés : le plus consommé
+    expect(page.hostQuota([q({ active: false, weeklyPct: 7 })], NOW)).toBe('7 % de la semaine');                             // aucun marqué connecté : ceux relevés
+    expect(page.hostQuota([q({ weeklyPct: 0 })], NOW)).toBe('0 % de la semaine');
+    for (const qs of [undefined, null, [], [null], [q({ weeklyPct: null })], [q({ weeklyPct: undefined })], [q({ weeklyResetsAt: NOW - 1 })]]) expect(page.hostQuota(qs, NOW)).toBe('');
+    expect(page.hostLabel('🖧 portable', '44 % de la semaine')).toBe('🖧 portable  —  44 % de la semaine');
+    expect(page.hostLabel('🖧 maison', '')).toBe('🖧 maison  —  quota non relevé');   // jamais un poste sans chiffre
+    expect(js).toContain("hostLabel('🖧 ' + h, peerQuota(h))");
+    expect(js).toMatch(/peerQuota = h => hostQuota\(hostOf\(\{ machine: h \}, data\)\.quota, now\)/);   // le quota du poste choisi, jamais celui d'ici
   });
   test('pièces jointes : le message cite leur chemin chez le pair, pièce par pièce', () => {
     const refs = 'Capture : "C:\\up\\2026-01-02\\aaaaaaaa-x.png" Fichier : "C:\\up\\2026-01-02\\bbbbbbbb-n.pdf"';

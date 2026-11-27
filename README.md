@@ -546,7 +546,8 @@ screen or a conversation, reply, answer a dialog, mark as seen, start a new sess
 - Each of these machines has a 🖧 cell in the signals line: green while it answers, orange with "unreachable", for
   how long and why when it does not (powered off, asleep, access refused). Its sessions leave the list meanwhile.
   A click opens that machine's own page.
-- The "New session" form has a **Machine** list while another machine answers: choose one and the session starts
+- The "New session" form has a **Machine** list while another machine answers, each machine with the share of the
+  weekly quota already used by the account signed in there: choose one and the session starts
   there, in a terminal tab of that machine, in one of the folders it offers, with its starters, its account and its
   quota. The attachments of the first message are copied to that machine at launch, and the message names their
   path there. Drafts stay on the machine you are on, and a fork starts on the machine that runs the session it
