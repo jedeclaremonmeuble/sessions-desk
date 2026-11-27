@@ -1,9 +1,9 @@
 // Préchauffage de l'index de recherche (Search.warm) : il met l'index en mémoire sans figer la boucle d'événements.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Search } from '../src/search.ts';
+import { INDEX_FORMAT, Search } from '../src/search.ts';
 import type { Dashboard } from '../src/state.ts';
 
 let dir = '';
@@ -85,5 +85,28 @@ describe('indexation des transcripts', () => {
       '2026-11-18T08:00:00.000Z\tuser\tpris en cours de tour',
       '2026-11-18T08:00:00.000Z\tuser\tavec une capture',
     ]);
+  });
+  it('un transcript indexé sous un ancien format est relu en entier, une fois ; ensuite seule la suite est lue', async () => {
+    const projects = join(dir, 'projects'), index = join(dir, 'index'), file = join(projects, 'p', 'abc.jsonl');
+    mkdirSync(join(projects, 'p'), { recursive: true }); mkdirSync(index);
+    const said = (t: string): string => JSON.stringify({ type: 'user', timestamp: 'T', message: { content: t } }) + '\n';
+    writeFileSync(file, said('premier message') + said('second message'), 'utf8');
+    const lines = (): string[] => readFileSync(join(index, 'abc.txt'), 'utf8').split('\r\n').filter(Boolean);
+    const manifest = (): Record<string, { id: string; offset: number; v?: number }> => JSON.parse(readFileSync(join(index, 'manifest.json'), 'utf8'));
+    const run = (): Promise<void> => new Search({ sf: () => index, projectsDir: projects } as unknown as Dashboard).index();
+    // ce que l'ancien indexeur avait laissé : un index incomplet, tout le fichier noté comme lu, pas de format
+    const size = readFileSync(file).length;
+    writeFileSync(join(index, 'abc.txt'), 'T\tuser\tsecond message\r\n', 'utf8'); writeFileSync(join(index, 'abc.norm'), 'second message\r\n', 'utf8');
+    writeFileSync(join(index, 'manifest.json'), JSON.stringify({ [file]: { id: 'abc', offset: size } }), 'utf8');
+    await run();
+    expect(lines()).toEqual(['T\tuser\tpremier message', 'T\tuser\tsecond message']);
+    expect(manifest()[file]).toEqual({ id: 'abc', offset: size, v: INDEX_FORMAT });
+    // au format courant : rien n'est relu, la suite s'ajoute
+    writeFileSync(join(index, 'abc.txt'), 'gardé\r\n', 'utf8');
+    await run();
+    expect(lines()).toEqual(['gardé']);
+    appendFileSync(file, said('troisième message'), 'utf8');
+    await run();
+    expect(lines()).toEqual(['gardé', 'T\tuser\ttroisième message']);
   });
 });

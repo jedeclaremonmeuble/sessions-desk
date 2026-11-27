@@ -49,6 +49,10 @@ export function tagsMatch(tags: { axis: string; v: string }[] | null, toks: stri
   return toks.every((k) => have.has(k));
 }
 
+/** Format de l'index, noté par transcript dans le manifeste. À augmenter quand l'indexeur retient autre chose d'une
+ *  même ligne (2 : les messages pris en cours de tour) : chaque poste relit alors ses transcripts, une fois. */
+export const INDEX_FORMAT = 2;
+
 export class Search {
   readonly d: Dashboard;
   readonly dir: string;
@@ -156,8 +160,10 @@ export class Search {
   async index(): Promise<void> {
     mkdirSync(this.dir, { recursive: true });
     const manFile = join(this.dir, 'manifest.json');
-    const man: Record<string, { id: string; offset: number }> = {};
-    try { for (const [k, v] of Object.entries((readJson(manFile) ?? {}) as Record<string, { id: string; offset: number }>)) man[k] = { id: v.id, offset: Number(v.offset) || 0 }; } catch { /* idem */ }
+    // Un transcript indexé sous un autre format (INDEX_FORMAT) repart de l'octet 0 : son index est réécrit quand la
+    // passe l'atteint, et reste lisible tel quel d'ici là. La reprise s'étale donc sur plusieurs passes sans rien perdre.
+    const man: Record<string, { id: string; offset: number; v?: number }> = {};
+    try { for (const [k, v] of Object.entries((readJson(manFile) ?? {}) as Record<string, { id: string; offset: number; v?: unknown }>)) man[k] = v.v === INDEX_FORMAT ? { id: v.id, offset: Number(v.offset) || 0, v: INDEX_FORMAT } : { id: v.id, offset: 0 }; } catch { /* idem */ }
     const deadline = nowMs() + 5 * 60000;
     const save = (): void => { setContent(manFile + '.tmp', JSON.stringify(man)); renameSync(manFile + '.tmp', manFile); };
     const files: { path: string; size: number; mtime: number; id: string }[] = [];
@@ -171,7 +177,7 @@ export class Search {
       }
     }
     files.sort((a, b) => b.mtime - a.mtime);
-    let n = 0;
+    let n = 0, read = 0;
     for (const f of files) {
       setPhase('index');
       if (nowMs() > deadline) break;
@@ -215,9 +221,12 @@ export class Search {
       const lines = (a: string[]): string => a.map((x) => x + '\r\n').join('');
       if (off === 0) { writeFileSync(txt, lines(o), 'utf8'); writeFileSync(nrm, lines(nn), 'utf8'); }
       else if (o.length) { appendFileSync(txt, lines(o), 'utf8'); appendFileSync(nrm, lines(nn), 'utf8'); }
-      man[f.path] = { id: f.id, offset: off + last + 1 };
+      man[f.path] = { id: f.id, offset: off + last + 1, v: INDEX_FORMAT };
       if (++n % 100 === 0) save();
-      if (n % 20 === 0) await new Promise((r) => setImmediate(r));    // ne pas monopoliser la boucle d'événements
+      // Ne pas monopoliser la boucle d'événements : la main est rendue tous les 20 fichiers, et dès 4 Mo lus (une
+      // reprise de format relit des transcripts entiers).
+      read += got;
+      if (n % 20 === 0 || read > 4_000_000) { read = 0; await new Promise((r) => setImmediate(r)); }
     }
     save();
   }
