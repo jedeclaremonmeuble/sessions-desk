@@ -4,7 +4,8 @@
   fixe en tête du premier message. Changer un seul réglage (moins de questions, un autre périmètre) demande de
   retaper l'option à la main, en connaissant son nom et ses valeurs. Le besoin : choisir ces réglages d'un clic, et
   pouvoir brancher plus tard un autre flux du même genre par la seule configuration.
-- Date : 27/11/2026. **Rien n'est codé.**
+- Date : 27/11/2026. **Le lot 1 est fait** (`Starter.options` et `parseStarterOptions` dans `server/src/commands.ts` ;
+  `page/app.js`, section « Options d'une amorce » ; `server/test/commands.test.ts`, `server/test/page-pure.test.ts`).
 - Voisins : `README.md` (ligne `newSession.starters`) ; `server/src/commands.ts` (`Starter`, `parseStarters`) ;
   `server/src/branch-commands.ts` ; `server/src/config.schema.json` ; `page/app.js` (section « Amorces du formulaire
   « Nouvelle session » », `withCommand`, `branchProposal`, `launchNew`).
@@ -61,15 +62,16 @@ Les quatre premières sont celles du propriétaire du poste (27/11/2026). Les su
    décider ».
 6. **`args` reste**, comme partie fixe posée avant les morceaux des options. Une configuration existante continue de
    fonctionner sans retouche.
-7. **La page réécrit un début qu'elle connaît, jamais un texte retouché.** Elle garde en mémoire le début qu'elle a
-   écrit (commande, `args`, morceaux choisis). Un clic sur une valeur le remplace si le message commence encore par
-   lui. Si la personne l'a retouché à la main, le clic n'écrit rien et le dit ; un nouveau clic sur l'amorce régénère
-   le début.
+7. **La page réécrit un début qu'elle sait relire, jamais un texte retouché.** Elle ne garde rien en mémoire : à chaque
+   clic et à chaque frappe, elle relit le début du message (commande, `args`, puis une valeur par option, dans
+   l'ordre). Un clic sur une valeur le réécrit s'il se relit. Si la personne l'a retouché au point qu'il ne se relit
+   plus, aucune valeur n'est marquée, le clic n'écrit rien et le dit ; effacer le début puis recliquer l'amorce le
+   repose. Recliquer l'amorce sur un début lisible remet ses valeurs de départ.
 8. **Changer d'amorce retire tout le début écrit**, arguments et options compris. Le premier défaut du constat est
    corrigé par la même mécanique.
 9. **Le nom de branche proposé ignore tout le début écrit**, pas seulement `args`.
-10. **Un brouillon ne retient pas les choix.** Il garde le texte du message, où ils figurent déjà. À la réouverture,
-    les groupes n'apparaissent qu'après un clic sur l'amorce.
+10. **Un brouillon ne retient pas les choix : il n'en a pas besoin.** Il garde le texte du message, où ils figurent.
+    À la réouverture, les groupes relisent ce texte et marquent les valeurs qu'il porte.
 11. **Le serveur ne change que de lecture** : validation de la clé, schéma, service à la page. Le lancement n'est pas
     touché.
 
@@ -94,15 +96,16 @@ Les quatre premières sont celles du propriétaire du poste (27/11/2026). Les su
 ```
 
 Bornes : 6 options par amorce, 8 valeurs par option, libellé de 40 caractères, texte de 80, sans caractère de
-contrôle. `default` nomme le libellé d'une valeur ; absent ou inconnu : la première. Une option sans valeur valide
-est écartée, avec un avertissement de configuration.
+contrôle. `default` nomme le libellé d'une valeur ; absent ou inconnu : la première. Deux valeurs d'une même option ne
+portent ni le même libellé ni le même texte : la seconde est ignorée, car la relecture du message ne les
+distinguerait pas. Une option sans libellé ou sans valeur valide est écartée ; le schéma signale une clé manquante
+ou mal typée, pas une liste de valeurs vide.
 
 ## 3. Lots
 
 **Lot 1 — options d'une amorce, par configuration.** Apporte seul toute la valeur demandée.
 
-- Serveur : `Starter.options` et sa lecture dans `parseStarters` ; `config.schema.json` ; `config.example.json` ;
-  avertissement de configuration pour une option écartée.
+- Serveur : `Starter.options` et sa lecture dans `parseStarters` ; `config.schema.json` ; `config.example.json`.
 - Page : groupes de boutons sous les amorces ; composition et réécriture du début (décisions 7 à 9).
 - `README.md` : ligne `newSession.starters`.
 - Tests : lecture de la clé et de ses bornes ; fonctions pures de la page (composition, remplacement, changement

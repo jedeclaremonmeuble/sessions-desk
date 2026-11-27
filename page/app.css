@@ -314,6 +314,13 @@ button.tile.zero b { color:var(--mute); font-weight:500; }
 #newform .nf-model input[hidden] { display:none; }
 #newform textarea { min-height:140px; resize:vertical; } #newform :focus { outline:2px solid var(--shell); outline-offset:-1px; }
 #newform .hint { grid-column:2; color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin-top:-4px; } #newform .hint.warn { color:var(--ask); } #newform .actions { grid-column:2; margin:4px 0 0; }
+/* Options d'une amorce : un groupe de boutons par option, sous les amorces. */
+#newform .nf-opts { grid-column:2; display:flex; flex-direction:column; gap:6px; min-width:0; }
+#newform .nf-opts .hint { margin-top:0; }
+#newform .nf-opts[hidden] { display:none; }
+.nf-opt { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.nf-optl { min-width:110px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+#newform .nf-opt .nf-seg button { padding:4px 12px; }
 mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) mark { background:#6b5310; } } :root[data-theme=dark] mark { background:#6b5310; }
 .fhit { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:8px; padding:10px 14px; margin-bottom:10px; }
 .fhit.go { cursor:pointer; } .fhit.go:hover { border-color:var(--mute); border-left-color:var(--c); }
@@ -671,7 +678,7 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   /* Formulaires « nouvelle session » et « message groupé » : libellé au-dessus du champ. */
   #newform, #bcform { grid-template-columns:minmax(0, 1fr); gap:4px; }
   #newform label, #bcform > label { padding-top:10px; }
-  #newform .hint, #newform .actions, #bcform > .actions, #bcform .hint { grid-column:1; margin-top:0; }
+  #newform .hint, #newform .nf-opts, #newform .actions, #bcform > .actions, #bcform .hint { grid-column:1; margin-top:0; }
   .bclist, .reboot .rl { max-height:none; }
   /* Notifications : l'heure au-dessus du texte. */
   .notif { grid-template-columns:14px minmax(0, 1fr); } .notif .when, .notif .nt, .notif .nx { grid-column:2; }

@@ -957,6 +957,55 @@
                 "description": "Arguments put after the command by the button (default options of the workflow); editable before launching.",
                 "maxLength": 200
               },
+              "options": {
+                "type": "array",
+                "description": "Settings to choose with one click, a group of buttons each; the text of the chosen value is put after the command and args.",
+                "maxItems": 6,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    "default": {
+                      "type": "string",
+                      "description": "Label of the value chosen when the form opens; absent: the first one.",
+                      "maxLength": 40
+                    },
+                    "choices": {
+                      "type": "array",
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "Text put in the first message for this value, as is (\"--depth minimal\"); empty: nothing.",
+                            "maxLength": 80
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "text"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "choices"
+                  ]
+                }
+              },
               "newBranch": {
                 "type": "boolean",
                 "description": "The command comes from the repository: the button shows when the base branch of the chosen folder's repository has it, and the session starts on a new branch."

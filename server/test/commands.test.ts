@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
-import { commandOf, Commands, defaultStarters, frontmatter, hasArgs, parseShortcuts, parseStarters, projectClaudeDirs, scanDir } from '../src/commands.ts';
+import { commandOf, Commands, defaultStarters, frontmatter, hasArgs, parseShortcuts, parseStarterOptions, parseStarters, projectClaudeDirs, scanDir } from '../src/commands.ts';
 import { loadSettings, parseUi } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -202,6 +202,22 @@ describe('amorces de « Nouvelle session » (newSession.starters)', () => {
       { label: 'Arguments', command: '/revue tout' }, { label: 'Texte', command: 'bonjour' }, { label: 'Double', command: '/code-review' }, 'x']))
       .toEqual([{ label: 'Revue', command: '/code-review', hint: 'relit le diff' }, { label: 'Plugin', command: '/outil:revue', hint: '' }]);
     expect(parseStarters(Array.from({ length: 12 }, (_, i) => ({ label: 'B' + i, command: '/c' + i })))).toHaveLength(8);
+  });
+  test('options : un groupe de valeurs par option, chacune un morceau de texte ; bornes et entrées mal formées', () => {
+    const depth = { label: 'Profondeur', default: 'standard', choices: [{ label: 'minimal', text: '--depth  minimal' }, { label: 'standard', text: '--depth standard' }] };
+    expect(parseStarters([{ label: 'Flux', command: '/flux', options: [depth, { label: 'Périmètre', default: 'inconnu', choices: [{ label: 'auto', text: '' }, { label: 'correctif', text: '--scope bugfix' }] }] }]))
+      .toEqual([{ label: 'Flux', command: '/flux', hint: '', options: [
+        { label: 'Profondeur', default: 'standard', choices: [{ label: 'minimal', text: '--depth minimal' }, { label: 'standard', text: '--depth standard' }] },
+        { label: 'Périmètre', choices: [{ label: 'auto', text: '' }, { label: 'correctif', text: '--scope bugfix' }] }] }]);
+    // Valeur sans libellé, libellé ou texte en double, texte absent (= vide) ; option sans libellé ou sans valeur : écartée.
+    expect(parseStarterOptions([{ label: 'A', choices: [{ label: 'un', text: 'x' }, { label: '', text: 'y' }, { label: 'un', text: 'z' }, { label: 'deux', text: 'x' }, { label: 'rien' }, { label: 'vide', text: '' }, 'x'] },
+      { label: '', choices: [{ label: 'un', text: 'x' }] }, { label: 'Sans valeur', choices: [] }, { label: 'Sans liste' }, 3]))
+      .toEqual([{ label: 'A', choices: [{ label: 'un', text: 'x' }, { label: 'rien', text: '' }] }]);
+    expect(parseStarterOptions('x')).toEqual([]);
+    const many = Array.from({ length: 9 }, (_, i) => ({ label: 'O' + i, choices: Array.from({ length: 12 }, (_, k) => ({ label: 'v' + k, text: '--o' + i + ' ' + k })) }));
+    const kept = parseStarterOptions(many);
+    expect(kept).toHaveLength(6); expect(kept[0]!.choices).toHaveLength(8);
+    expect(parseStarters([{ label: 'Flux', command: '/flux', options: [] }])).toEqual([{ label: 'Flux', command: '/flux', hint: '' }]);
   });
   test('config.json → réglages', () => {
     const f = join(root, 'amorces.json'); put(f, JSON.stringify({ newSession: { starters: [{ label: 'Revue', command: '/code-review' }] } }));
