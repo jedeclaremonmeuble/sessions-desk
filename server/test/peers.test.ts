@@ -38,10 +38,10 @@ describe('routes relayées', () => {
     expect(peerRoute('/api/peer/Portable/screen')).toEqual({ name: 'portable', op: 'screen' });
     for (const p of ['/api/peer/portable', '/api/peer/portable/', '/api/peer//screen', '/api/peer/portable/screen/x', '/api/peer/portable/launcher/order', '/api/screen', '/peer/portable/screen']) expect(peerRoute(p), p).toBeNull();
   });
-  test('liste fermée : lire et répondre — ni fermer, ni relancer, ni lancer, ni arrêter', () => {
-    expect([...PEER_GET].sort()).toEqual(['commands', 'explain', 'file', 'files', 'image', 'indicators', 'screen', 'transcript']);
-    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'send']);
-    for (const op of ['close', 'relaunch', 'new', 'stop', 'focus', 'model', 'upload', 'hook', 'state', 'peer']) { expect(PEER_GET.has(op), op).toBe(false); expect(PEER_POST.has(op), op).toBe(false); }
+  test('liste fermée : lire, répondre, lancer une session neuve — ni fermer, ni relancer, ni arrêter', () => {
+    expect([...PEER_GET].sort()).toEqual(['commands', 'explain', 'file', 'files', 'folders', 'image', 'indicators', 'screen', 'transcript']);
+    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'new', 'send']);
+    for (const op of ['close', 'relaunch', 'handoff', 'close-many', 'stop', 'focus', 'model', 'upload', 'hook', 'state', 'peer']) { expect(PEER_GET.has(op), op).toBe(false); expect(PEER_POST.has(op), op).toBe(false); }
   });
 });
 
@@ -209,6 +209,19 @@ describe('relais', () => {
     expect(h.origin).toBe('https://portable.example.ts.net');
     expect(h['content-type']).toBe('application/json');
     expect(calls[0]!.init.body).toBe('{"text":"go"}');
+  });
+  test('session neuve sur le pair : ses dossiers lus là-bas, le lancement posté chez lui avec son origine', async () => {
+    const A = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const { peers, calls } = make(['portable'], (c) => answer(c.url.endsWith('/api/folders') ? { folders: [{ path: 'C:\\work' }] } : { error: null, sessionId: A }));
+    const f = await peers.forward('portable', 'folders', 'GET', '', '', undefined);
+    expect(calls[0]!.url).toBe('https://portable.example.ts.net/api/folders');
+    expect(JSON.parse(f.body.toString('utf8'))).toEqual({ folders: [{ path: 'C:\\work' }] });
+    const body = JSON.stringify({ cwd: 'C:\\work', prompt: 'bonjour', model: '', branch: '', tags: [] });
+    const r = await peers.forward('portable', 'new', 'POST', '', body, undefined);
+    expect(calls[1]!.url).toBe('https://portable.example.ts.net/api/new');
+    expect((calls[1]!.init.headers as Record<string, string>).origin).toBe('https://portable.example.ts.net');
+    expect(calls[1]!.init.body).toBe(body);
+    expect(JSON.parse(r.body.toString('utf8'))).toEqual({ error: null, sessionId: A });
   });
   test('le refus du pair est rendu tel quel (code et corps)', async () => {
     const { peers } = make(['portable'], () => answer({ error: 'action refusée à distance' }, 403));
