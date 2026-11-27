@@ -49,7 +49,8 @@ import { Watch } from './watch.ts';
 import { active as handoffActive, Handoffs, sessionName, type Job } from './handoff.ts';
 import { acceptPrompt, fullPrompt, Inbox, installHistory, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
 import { versionReader } from './version.ts';
-import { setPhase } from './stall.ts';
+import { perfNote, setPhase } from './stall.ts';
+import { LoopWatch } from './loop-watch.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -305,7 +306,9 @@ export class Server {
     else this.watch.notify('team', { sessionId: j.from, pid: 0 }, T(`${label} : transfert à ${j.to} raté`, `${label}: transfer to ${j.to} failed`), j.note ?? '');
   }
 
-  beat(): void { this.#beat = nowMs(); }
+  /** Ce que la boucle d'état attend quand elle ne bat plus (loop-watch.ts) : écrit dans la trace de performance. */
+  #loopWatch = new LoopWatch({ now: nowMs, log: perfNote });
+  beat(): void { this.#beat = nowMs(); this.#loopWatch.beat(); }
   get errorsLog(): string { return this.d.sf(`sessions-dashboard-errors${this.cfg.suffix}.log`); }
   logError(msg: string): void { try { addContent(this.errorsLog, `${new Date().toISOString().slice(0, 19)} ${msg}`); } catch { /* idem */ } }
 
@@ -520,7 +523,7 @@ export class Server {
         }
         case '/api/ping': {
           const age = Math.floor((nowMs() - this.#beat) / 1000);
-          if (age > STALE_AFTER_SECONDS) json(res, 503, { ok: false, stale: age }); else json(res, 200, { ok: true });
+          if (age > STALE_AFTER_SECONDS) json(res, 503, { ok: false, stale: age, step: this.#loopWatch.current }); else json(res, 200, { ok: true });
           return;
         }
         case '/api/state': { if (header(req, PEER_HEADER) === undefined) this.peers.touch(nowMs()); const b = await this.#wait(() => this.#state, 20); if (b) { reply(res, 200, JSON_TYPE, b); return; } break; }
@@ -772,21 +775,28 @@ export class Server {
   /** La boucle PowerShell : état chaque seconde (et juste après une action), fermées toutes les 15 s, surveillance
    *  toutes les 2 s ; entre deux, UNE requête de la file. */
   async loop(): Promise<void> {
+    // Chaque étape est annoncée avant d'être attendue : si la boucle ne bat plus, la trace dit laquelle.
+    const lw = this.#loopWatch;
+    const guard = setInterval(() => lw.check(), 2000); guard.unref();
+    try { await this.#turns(lw); } finally { clearInterval(guard); }
+  }
+  async #turns(lw: LoopWatch): Promise<void> {
     let lastState = 0, lastClosed = 0, lastWatch = 0;
     while (!this.#stopping) {
       const now = nowMs();
       if (this.#dirty || now - lastState >= 1000) {
         lastState = now;
         try {
-          setPhase('état');
+          setPhase('état'); lw.step('état');
           const st = await this.d.state();
           void this.peers.tick(now);
           this.#state = Buffer.from(this.#stateJson(st, now)); this.beat();
           this.#firstState();
           if (!this.cfg.noBackground && now - lastWatch >= 2000) {
-            lastWatch = now; setPhase('veille');
+            lastWatch = now; setPhase('veille'); lw.step('veille');
             try { await this.watch.tick(st as never); } catch { /* idem */ }
             if (this.cfg.primary) try { this.worktrees.tick((st as { sessions: never[] }).sessions); } catch { /* idem */ }   // passe détachée (worktrees.ts), principal seulement
+            lw.step('passation');
             if (this.cfg.primary) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
             if (this.cfg.primary && this.cfg.modules.team) try { for (const run of this.transfers.tick((st as { sessions: never[] }).sessions)) void run.then(() => { this.#dirty = true; this.#wake?.(); }); } catch (e) { this.logError(`transfert : ${(e as Error).message}`); }
             try { this.#kickTeams(st as { sessions?: KickSession[]; teams?: unknown }, now); } catch { /* idem */ }
@@ -801,14 +811,15 @@ export class Server {
           }
         } catch (e) { this.logError(`état : ${(e as Error).message}`); }
       }
-      if (this.#dirty || now - lastClosed >= 15000) { lastClosed = now; setPhase('fermées'); try { this.#closed = Buffer.from(JSON.stringify(await this.d.closed())); } catch { /* idem */ } }
+      if (this.#dirty || now - lastClosed >= 15000) { lastClosed = now; setPhase('fermées'); lw.step('fermées'); try { this.#closed = Buffer.from(JSON.stringify(await this.d.closed())); } catch { /* idem */ } }
       this.#dirty = false;
-      this.beat(); setPhase('attente');
+      this.beat(); setPhase('attente'); lw.step('attente');
       const item = this.#queue.shift() ?? await new Promise<Queued | undefined>((ok) => {
         const t = setTimeout(() => { this.#wake = null; ok(undefined); }, 500);
         this.#wake = () => { clearTimeout(t); this.#wake = null; ok(this.#queue.shift()); };
       });
       if (!item) continue;
+      lw.step(`requête ${item.req.method ?? 'GET'} ${item.path}`);
       const isAction = await withLang(langOf(item.req.headers['x-sd-lang']), () => this.#process(item));
       if (isAction) this.#dirty = true;
     }
