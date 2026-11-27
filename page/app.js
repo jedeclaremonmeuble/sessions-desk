@@ -909,7 +909,23 @@ function allItems() {
   const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean));     // un run « ↻ repris » n'est pas aussi une fermée
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
   return open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
-    hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }));
+    hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
+    .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? { ...it, owed: true } : it);
+}
+// RÉPONSE ATTENDUE d'une session INACTIVE : son dernier message te demande quelque chose (`asking` : asksOf), mais tu
+// l'as déjà vue — elle a donc quitté « À traiter » sans que tu aies répondu. Elle reste « inactive » (rien d'autre ne
+// change pour elle : fermeture, relance, envoi groupé) ; la liste la remonte en tête du groupe avec une pastille, et le
+// filtre « etat:owed » ne montre qu'elles. PURE (testée : server/test/owed-page.test.ts).
+function owedIdle(it, asking) {
+  return !!it && (it.kind === 'open' || it.kind === 'peer') && it.state === 'idle' && !!asking;
+}
+// Ce que retient un filtre d'état : l'état de la ligne, ou « owed » — les inactives dont la réponse est attendue. PURE (testée).
+function stateHit(it, st) {
+  return st === 'owed' ? !!(it && it.owed) : !!it && it.state === st;
+}
+// Ordre du groupe « Inactives » avant tout autre critère : réponse attendue d'abord. PURE (testée).
+function owedFirst(a, b) {
+  return (b && b.owed ? 1 : 0) - (a && a.owed ? 1 : 0);
 }
 
 // ── Tags de l'étiqueteur ──
@@ -928,7 +944,7 @@ const STATE_TOKEN = /^(etat|state):([a-z]+)$/;
 const isStateToken = s => STATE_TOKEN.test(norm(s));
 const isBareFilter = s => /^(domaine|outil|fonction|origine|hd|tag|etat|state|poste|machine):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
 const stateToken = st => T('etat:', 'state:') + st;
-const tagMatch = (it, t) => isStateToken(t) ? it.state === norm(t).match(STATE_TOKEN)[2] : isTagToken(t) ? (' ' + tagHay(it) + ' ').includes(' ' + norm(t) + ' ') : undefined;
+const tagMatch = (it, t) => isStateToken(t) ? stateHit(it, norm(t).match(STATE_TOKEN)[2]) :isTagToken(t) ? (' ' + tagHay(it) + ' ').includes(' ' + norm(t) + ' ') : undefined;
 function tagChips(it, cls) {
   // L'origine « interactive » (la majorité) et les HD (déjà dans le titre) ne prennent pas de place dans la liste.
   const ts = (it.tags || []).filter(t => TAG_AXES.includes(t.axis) && (cls === 'dtags' || (t.axis !== 'hd' && !(t.axis === 'origine' && t.v === 'interactive'))))
@@ -4444,6 +4460,11 @@ function runLiveLine(live, now) {
 function todoPill(sub, it) {
   const p = it.todo || it.carried;
   if (p) sub.prepend(el('span', 'todo ' + p.kind, p.text));
+  else if (it.owed) {   // inactive déjà vue, mais son dernier message attend toujours ta réponse (owedIdle)
+    const x = el('span', 'todo owed', T('👉 réponse attendue', '👉 reply awaited'));
+    x.title = T('Tu as déjà vu cette session, mais son dernier message te demande encore quelque chose.', 'You have already seen this session, but its last message still asks something of you.');
+    sub.prepend(x);
+  }
   return sub;
 }
 function runSub(it) {
@@ -6179,9 +6200,9 @@ function renderList() {
     const mine = it => it.todo ? 1 : 0;
     const byTime = g.key === 'auto' || !!g.auto;
     const rows = items.filter(it => g.states.includes(it.state)).sort(sortMode === 'created'
-      ? (byTime ? (a, b) => (mine(b) - mine(a)) || (live(b) - live(a)) || createdOf(b) - createdOf(a) : (a, b) => (b.fav - a.fav) || createdOf(b) - createdOf(a))
+      ? (byTime ? (a, b) => (mine(b) - mine(a)) || (live(b) - live(a)) || createdOf(b) - createdOf(a) : (a, b) => owedFirst(a, b) || (b.fav - a.fav) || createdOf(b) - createdOf(a))
       : byTime ? (a, b) => (mine(b) - mine(a)) || (live(b) - live(a)) || (b.at || b.since) - (a.at || a.since)
-      : (a, b) => (b.fav - a.fav) || (g.asc ? (TODO.indexOf(a.state) - TODO.indexOf(b.state) || a.since - b.since) : b.since - a.since));
+      : (a, b) => owedFirst(a, b) || (b.fav - a.fav) || (g.asc ? (TODO.indexOf(a.state) - TODO.indexOf(b.state) || a.since - b.since) : b.since - a.since));
     if (!rows.length && (g.key !== 'todo' || expandAll) && !(g.auto && !expandAll)) continue;   // « À traiter » et les automates restent visibles même vides
     const isCollapsed = !expandAll && (mosaicFold ? !mosaicTodoOpen : collapsed.has(g.key));
     // 🤖 replié : on garde sous les yeux ce qui compte — en cours, en échec, PR qui attend l'utilisateur.
@@ -6195,6 +6216,16 @@ function renderList() {
       const all = el('a', null, T('tout marquer vu', 'mark all seen')); all.href = '#'; all.style.textTransform = 'none'; all.style.letterSpacing = '0'; all.style.fontWeight = '400';
       all.onclick = async e => { e.preventDefault(); e.stopPropagation(); try { await post('/api/ack?all=1'); say(T('sessions terminées marquées comme vues', 'finished sessions marked as seen')); tick(); } catch {} };
       head.insertBefore(all, head.lastChild);
+    }
+    // Inactives dont la réponse est attendue : leur nombre dans le titre ; un clic ne montre plus qu'elles (2e clic : toutes).
+    const owedN = g.key === 'idle' ? rows.filter(it => it.owed).length : 0;
+    if (owedN) {
+      const on = activeState() === 'owed';
+      const a = el('a', 'lnk', on ? T('tout afficher', 'show all') : T('👉 ' + owedN + ' à répondre', '👉 ' + owedN + ' to answer')); a.href = '#';
+      a.title = on ? T('Filtre actif — clic : afficher toutes les sessions', 'Filter on — click: show all sessions')
+        : T('Sessions déjà vues dont le dernier message attend encore ta réponse — clic : ne montrer qu’elles', 'Sessions already seen whose last message still waits for your answer — click: show only these');
+      a.onclick = e => { e.preventDefault(); e.stopPropagation(); filterState('owed'); };
+      head.insertBefore(a, head.lastChild);
     }
     if (g.key === 'closed' && !expandAll) {
       const merged = rows.filter(it => it.prInfo && it.prInfo.state === 'MERGED');
@@ -8077,7 +8108,7 @@ function renderDetail(force) {
   { const dt = el('div', 'dtitle', label(it)), d = driftTag(it); dt.title = label(it); if (d) dt.append(d); sinfo.append(dt); }
   const sline = el('div', 'sline'); sinfo.append(sline);
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'));
-  if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : ''));
+  if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
   if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', '⏰ ' + schedOf(it).map(j => j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?').join(', ')); t.title = schedList(it); chip.append(t); }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }

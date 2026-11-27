@@ -95,7 +95,10 @@ is given — they then post `/api/reopen` (the page's button), wait until the se
    `suggestionOf`) only when Claude Code shows none on screen — it generates none when its terminal is unfocused at
    the end of the turn. Sent as typed text (`guessed`), refused if the verdict changed meanwhile. A message whose last
    sentence is an offer ("Je peux … si tu veux") waits for the user whatever the model says (`endsWithOffer`, and
-   `offers()` in the page, same rule).
+   `offers()` in the page, same rule). Once the user has seen such a session without answering, it is idle again:
+   the page marks it (`owed` on the item, `owedIdle`, pure, `owed-page.test.ts`) — first in the "Idle" group with a
+   "reply awaited" pill, counted in the group's title, and alone in the list under the `state:owed` filter
+   (`stateHit`). Its state stays `idle` for everything else.
 7. **Dialogs and menus** — read from the screen by the driver (`read`, `suggestion`) and parsed in the page.
    The screen shortens a long question (lines cut with `…`, top of the dialog out of the window): `/api/screen`
    also returns `asked`, the unanswered `AskUserQuestion` read in the transcript (`parked.ts`), and the page shows
