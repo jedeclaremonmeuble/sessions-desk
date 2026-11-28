@@ -330,7 +330,7 @@ describe('runTodo', () => {
 
   test('cadrage ouvert depuis la demande : « cadrage à faire », ou « en cours » dès qu’une session le mène', () => {
     const scope = { kind: 'scope', stage: 'diagnosis-held' }, v = { view: { todo: scope, scoping: '222222' } };
-    expect(runTodo(it(scope, v), false)).toEqual({ kind: 'scope', text: '📐 Cadrage à faire : HD-222222' });
+    expect(runTodo(it(scope, v), false)).toEqual({ kind: 'scope', text: '📐 Cadrage à faire : demande HD-222222' });
     expect(runTodo(it(scope), false)).toEqual({ kind: 'scope', text: '📐 Cadrage à faire' });
     expect(runTodo(it(scope, v), true)).toBeNull();
     const led = { kind: 'resumed', text: '📐 Cadrage en cours en session', sid: 's-7' };

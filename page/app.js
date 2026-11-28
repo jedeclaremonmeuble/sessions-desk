@@ -3725,7 +3725,7 @@ function runTodo(it, goGiven) {
   if (t.kind === 'scope') {
     const sc = it.scoped || ((it.runs || []).find(x => x.scoped) || {}).scoped, n = r.view.scoping;
     if (sc) return { kind:'resumed', text:T('📐 Cadrage en cours en session', '📐 Scoping under way in a session'), sid: sc };
-    return goGiven ? null : { kind:'scope', text:T('📐 Cadrage à faire' + (n ? ' : HD-' + n : ''), '📐 Scoping to do' + (n ? ': HD-' + n : '')) };
+    return goGiven ? null : { kind:'scope', text:T('📐 Cadrage à faire' + (n ? ' : demande HD-' + n : ''), '📐 Scoping to do' + (n ? ': request HD-' + n : '')) };
   }
   const tab = (t.kind === 'manual' || t.kind === 'other') && (it.resumed || ((it.runs || []).find(x => x.resumed) || {}).resumed
     || it.taken || ((it.runs || []).find(x => x.taken) || {}).taken);
@@ -4842,8 +4842,8 @@ function guideOf(g) {
         : T('Donne le feu vert (avec une consigne au besoin) pour mettre le correctif en file ; sinon, abandonne le sujet.', 'Give the go-ahead (with an instruction if needed) to queue the fix; otherwise, drop the subject.'),
       pr: T('Valide la PR' + pr + ' : « Livrer » la mène jusqu’à la production sans autre intervention ; sinon fais-la relire ou reprendre.', 'Approve PR' + pr + ': "Ship" takes it to production with no further action; otherwise have it reviewed or reworked.'),
       refused: T('La livraison de la PR' + pr + ' a été refusée : les gestes proposés sont ceux qui lèvent ce refus.', 'The delivery of PR' + pr + ' was refused: the orders offered are the ones that clear this refusal.'),
-      scope: T('Un cadrage a été ouvert pour ce sujet : rien ne sera développé avant lui, et personne ne le mène à ta place. « Ouvrir la session de cadrage » prépare une session neuve sur la demande de cadrage. Le feu vert reste possible si tu décides de t’en passer ; cette demande-ci se clôt avec le chantier.',
-        'A scoping was opened for this subject: nothing will be developed before it, and nobody runs it for you. "Open the scoping session" prepares a fresh session on the scoping request. The go-ahead stays possible if you decide to do without it; this request closes with the work.'),
+      scope: T('Un cadrage a été ouvert pour ce sujet : rien ne sera développé avant lui, et personne ne le mène à ta place. Le numéro ci-dessus est celui de la demande de cadrage : aucune session ne la porte encore. « Démarrer une session de cadrage » en prépare une neuve sur cette demande. Le feu vert reste possible si tu décides de t’en passer ; cette demande-ci se clôt avec le chantier.',
+        'A scoping was opened for this subject: nothing will be developed before it, and nobody runs it for you. The number above is that of the scoping request: no session carries it yet. "Start a scoping session" prepares a fresh one on that request. The go-ahead stays possible if you decide to do without it; this request closes with the work.'),
       close: T('Le diagnostic conclut qu’il n’y a rien à corriger : clos la demande, ton mot prévient le demandeur.', 'The diagnosis concludes there is nothing to fix: close the request, your note tells the requester.'),
       manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. S’il revient à quelqu’un d’autre, « Confier le geste à quelqu’un » ouvre une session qui lui prépare le message. Une fois fait, « Geste fait — clore la demande » la clôt et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. If it is someone else’s to do, "Hand the action to someone" opens a session that drafts the message to them. Once done, "Action done — close the request" closes it and your note tells the requester.'),
       other: T('Décide de la suite : relancer un correctif, reprendre le sujet dans une session, ou abandonner.', 'Decide what comes next: start a fix again, take the subject over in a session, or drop it.'),
@@ -5634,7 +5634,7 @@ async function sendCard(it, card) {
 }
 const DONE_BY_HAND = T('✔ Geste fait — clore la demande', '✔ Action done — close the request');
 const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
-  abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), scope:T('📐 Ouvrir la session de cadrage', '📐 Open the scoping session'), close:T('✔ Clore la demande', '✔ Close the request'),
+  abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), scope:T('📐 Démarrer une session de cadrage', '📐 Start a scoping session'), close:T('✔ Clore la demande', '✔ Close the request'),
   adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
   resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session'), delegate:T('🤝 Confier le geste à quelqu’un', '🤝 Hand the action to someone') };
 // Livraison refusée : la NATURE du refus, publiée par le lanceur (stages.json → waiting.refusalKind), remplace « Livrer
