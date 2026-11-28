@@ -22,6 +22,7 @@ import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:
 import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
+import { RelaunchLater } from './relaunch-later.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { BranchCommands } from './branch-commands.ts';
 import { Automations } from './automations.ts';
@@ -86,7 +87,7 @@ export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
-export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login']);
+export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -232,12 +233,16 @@ export class Server {
   #inflight = 0;
   #servers: (HttpServer | TcpServer)[] = [];
   onStop: (() => void) | null = null;
+  /** Sessions à relancer à la fin de leur tour (relaunch-later.ts). */
+  readonly later: RelaunchLater;
 
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
     this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); this.search = new Search(d); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
+    this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
+    this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]);
     this.handoffs = new Handoffs({
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
       launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model), close: (pid) => this.actions.close(pid, false),
@@ -282,11 +287,13 @@ export class Server {
    *    n'en dit rien (pr-inherit.ts) ;
    *  - environnement de test déclaré (module `environments` : `environments/<id>.json` à côté de la configuration) ;
    *  - module `teams` : fils confiés, réponses attendues, demandes entrantes, validations métier (moveSession).
+   *  - relance différée : la demande tombe, la session neuve est déjà un process neuf.
    *  Un nouveau rangement par session a sa ligne ici. */
   #handoffFollow(from: string, to: string): void {
     const step = (what: string, f: () => void): void => { try { f(); } catch (e) { this.logError(`passation, ${what} : ${(e as Error).message}`); } };
     step('favori', () => { this.d.reloadFavs(); if (this.d.favs.has(from)) this.d.setFav(to, true); });
     step('pull request et worktree', () => { this.d.inheritPr(from, to); });
+    step('relance différée', () => { this.later.drop(from); });
     if (this.cfg.modules.environments) step('environnement', () => {
       const dir = join(dirname(this.cfg.configFile), 'environments'), old = join(dir, `${from}.json`), next = join(dir, `${to}.json`);
       if (GUID.test(from) && GUID.test(to) && exists(old) && !exists(next)) renameSync(old, next);
@@ -629,7 +636,7 @@ export class Server {
   #stateJson(st: object, now: number): string {
     // Navigateur auquel Claude Code de ce poste est apparié (browser.ts) : les autres postes le lisent pour dire où est un navigateur.
     const paired = pairedOf(this.d.claudeJson.read(60_000));
-    return JSON.stringify({ ...st, closing: this.actions.closeJob, autoClose: this.watch.closeView, handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    return JSON.stringify({ ...st, closing: this.actions.closeJob, autoClose: this.watch.closeView, relaunchLater: this.later.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(paired ? { pairedBrowser: paired } : {}),
       ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view((repo) => this.worktrees.mainOf(repo)) } : {}), ...(this.environments ? { environments: this.environments.view() } : {}), ...(this.connections && this.cfg.modules.connections.length ? { connections: this.connections.view(this.cfg.modules.connections) } : {}) });
   }
@@ -1043,6 +1050,11 @@ export class Server {
             void r.done?.then(() => { this.#dirty = true; this.#wake?.(); });
             body = JSON.stringify(r.reply);
           } else body = JSON.stringify(await this.actions.closeMany(arr(pget(j, 'pids')), String(pget(j, 'rule') ?? '')));
+          break;
+        }
+        case '/api/relaunch-later': {                     // à relancer à la fin de leur tour (relaunch-later.ts) : `on` faux retire la demande
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify({ ok: true, pending: this.later.set(arr(pget(j, 'ids')), pget(j, 'on') !== false, nowMs()) });
           break;
         }
         case '/api/relaunch-many': { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify(await this.actions.relaunchMany(arr(pget(j, 'pids')))); break; }

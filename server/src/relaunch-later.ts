@@ -1,0 +1,71 @@
+// RELANCE DIFFÉRÉE — « relancer à la fin de son tour ».
+//
+// La relance groupée (Actions.relaunchMany : /exit puis --resume) ne touche qu'une session inactive. Après un
+// changement de compte, celles qui travaillent restent donc sous l'ancien, et il faut y repenser. Ici l'utilisateur les
+// désigne une fois (POST /api/relaunch-later) ; le serveur principal relance chacune dès qu'elle est au repos, par la
+// même relance que le bouton (jamais forcée : une invite qui porte un brouillon, une tâche programmée en attente la
+// font refuser, et ce refus n'est pas retenté avant le tour suivant).
+//
+// Une demande tombe d'elle-même quand la session s'est fermée, a déjà redémarré depuis (relancée à la main, passation),
+// ou au bout de 12 h. La liste est gardée sur disque : fusionner, c'est redéployer, et le serveur redémarre alors.
+import type { Session } from './state.ts';
+import { T } from './i18n.ts';
+import { GUID, ieq, psString, readJson, setContentAtomic } from './util.ts';
+
+export const LATER_MAX_MS = 12 * 3600e3;
+/** Au repos depuis ce délai avant de relancer : le statut vient de changer, l'écran finit de s'écrire. */
+export const LATER_SETTLE_MS = 3000;
+export const LATER_MAX = 60;
+
+export type LaterStep = { kind: 'due' } | { kind: 'wait'; why: string } | { kind: 'drop'; why: string | null };
+
+/** Ce qui identifie « cette session, à ce tour » : une relance refusée n'est pas retentée avant le tour suivant. */
+export const laterKey = (s: Pick<Session, 'sessionId' | 'statusSince'>): string => `${s.sessionId}|${s.statusSince}`;
+
+/** Le sort d'une demande posée à `at` pour la session `s` (absente : plus ouverte). `refused` : pourquoi la relance a
+ *  été refusée à ce tour. `drop` avec `why` null : sans rien à dire (elle a déjà redémarré). Pure. */
+export function laterStep(at: number, s: Session | undefined, refused: string | undefined, now: number): LaterStep {
+  if (!s) return { kind: 'drop', why: T('session fermée entre-temps', 'session closed meanwhile') };
+  if (Number(s.startedAt) > at) return { kind: 'drop', why: null };
+  if (s.headless) return { kind: 'drop', why: T('automate sans terminal', 'automation without a terminal') };
+  if (now - at > LATER_MAX_MS) return { kind: 'drop', why: T('toujours occupée après 12 h : demande abandonnée', 'still busy after 12 h: request dropped') };
+  if (refused !== undefined) return { kind: 'wait', why: refused };
+  if (!ieq(s.status, 'idle')) {
+    return { kind: 'wait', why: ieq(s.status, 'waiting') ? T('bloquée sur une question', 'waiting on a question') : ieq(s.status, 'shell') ? T('commande en arrière-plan en cours', 'background command running') : T('au travail', 'working') };
+  }
+  return now - Number(s.statusSince || 0) >= LATER_SETTLE_MS ? { kind: 'due' } : { kind: 'wait', why: T('fin de tour', 'turn ending') };
+}
+
+/** Les demandes en attente, par identifiant de session, gardées dans `file`. */
+export class RelaunchLater {
+  readonly #file: string;
+  #asked: Map<string, number> | null = null;
+  /** Pourquoi chaque demande attend encore (dernière passe du serveur principal) : pour la page. */
+  why = new Map<string, string>();
+  constructor(file: string) { this.#file = file; }
+
+  #load(): Map<string, number> {
+    if (this.#asked) return this.#asked;
+    const m = new Map<string, number>(), j = readJson(this.#file);
+    if (j && typeof j === 'object' && !Array.isArray(j)) for (const [k, v] of Object.entries(j as Record<string, unknown>)) if (GUID.test(k) && typeof v === 'number' && Number.isFinite(v) && m.size < LATER_MAX) m.set(k, v);
+    return (this.#asked = m);
+  }
+  #save(): void { try { setContentAtomic(this.#file, JSON.stringify(Object.fromEntries(this.#load()))); } catch { /* gardé en mémoire */ } }
+
+  entries(): [string, number][] { return [...this.#load()]; }
+  /** Pose (`on`) ou retire des demandes ; rend le nombre de demandes en attente. Une demande déjà posée garde son heure. */
+  set(ids: readonly unknown[], on: boolean, now: number): number {
+    const m = this.#load();
+    for (const x of ids.slice(0, LATER_MAX)) {
+      const id = psString(x); if (!GUID.test(id)) continue;
+      if (!on) { m.delete(id); this.why.delete(id); } else if (!m.has(id) && m.size < LATER_MAX) m.set(id, now);
+    }
+    this.#save();
+    return m.size;
+  }
+  drop(id: string): void { if (this.#load().delete(id)) { this.why.delete(id); this.#save(); } }
+  /** Pour la page : heure de la demande et, s'il y en a une, la raison de l'attente. */
+  view(): Record<string, { at: number; why?: string }> {
+    return Object.fromEntries(this.entries().map(([id, at]) => { const why = this.why.get(id); return [id, why ? { at, why } : { at }]; }));
+  }
+}

@@ -116,6 +116,35 @@ describe('accountSwitch', () => {
   });
 });
 
+// ───── Compte d'une session, relance à la fin du tour ─────
+describe('accountTag', () => {
+  const { accountTag } = load(grab('accountTag'), ['accountTag']);
+  test('rien à dire : pas d’étiquette', () => { expect(accountTag!(false, null)).toBeNull(); });
+  test('restée sur l’ancien compte : étiquette rouge', () => {
+    expect(accountTag!(true, null)).toMatchObject({ text: 'ancien compte', bad: true });
+  });
+  test('relance demandée : elle l’emporte, et dit ce qu’elle attend', () => {
+    const g = accountTag!(true, { at: NOW, why: 'au travail' });
+    expect(g).toMatchObject({ text: '↻ relance en fin de tour', bad: false });
+    expect(g.tip).toContain('elle passera sur le compte connecté');
+    expect(g.tip).toContain('En attente : au travail');
+    expect(accountTag!(false, { at: NOW }).tip).not.toContain('compte');
+  });
+});
+
+describe('laterPlan', () => {
+  const { laterPlan } = load(grab('laterPlan'), ['laterPlan']);
+  const it = (o: Record<string, unknown>) => ({ kind: 'open', sessionId: 's-' + o.key, status: 'busy', ...o });
+  const items = [it({ key: 'a' }), it({ key: 'b', status: 'idle' }), it({ key: 'c', status: 'waiting' }), it({ key: 'd', status: 'shell' }),
+    it({ key: 'e', headless: true }), it({ key: 'f', kind: 'peer' }), it({ key: 'g', kind: 'closed' }), it({ key: 'h', sessionId: '' })];
+  test('les sessions d’ici, avec terminal, qui ne sont pas inactives', () => {
+    expect(laterPlan!(items, null).map((x: { key: string }) => x.key)).toEqual(['a', 'c', 'd']);
+  });
+  test('une session déjà demandée n’est pas reproposée', () => {
+    expect(laterPlan!(items, { 's-a': { at: NOW } }).map((x: { key: string }) => x.key)).toEqual(['c', 'd']);
+  });
+});
+
 // ───── Attentes Teams ─────
 const teams = load(grab('teamsWaitLine') + grab('teamsHeld'), ['teamsWaitLine', 'teamsHeld']);
 const teamsWaitLine = teams.teamsWaitLine!, teamsHeld = teams.teamsHeld!;

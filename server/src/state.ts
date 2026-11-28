@@ -14,7 +14,7 @@ import { lastNewsAt } from './quiet.ts';
 import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
 import { pendingSchedules, ScheduleScan } from './scheduled.ts';
-import { activeAccount, markActiveAccount, readClaudeUsage, promptSuggestionSetting, usageFile } from './usage.ts';
+import { accountSince, activeAccount, markActiveAccount, onFormerAccount, readAccountSince, readClaudeUsage, promptSuggestionSetting, usageFile, type Account, type AccountSince } from './usage.ts';
 import { isProbeCwd } from './usage-probe.ts';
 import { AskJudge, claudeAskAsync } from './asks-judge.ts';
 import { T } from './i18n.ts';
@@ -770,8 +770,21 @@ export class Dashboard {
    *  son transcript n'en porte aucun. Un titre du transcript (/rename dans la session rouverte) l'emporte. Seulement
    *  pour la conversation rouverte dans un onglet : le run en cours (sans terminal) reste la ligne de son run. */
   runTitle: ((sessionId: string) => string | null) | null = null;
+  /** Compte Claude connecté et heure à laquelle ce serveur l'a vu changer (usage.ts, accountSince), gardée sur disque :
+   *  un redémarrage du serveur n'efface pas « ces sessions sont restées sur l'ancien compte ». */
+  #acctSince: AccountSince | null | undefined;
+  accountNow(now: number): { account: Account | null; since: number } {
+    let account: Account | null = null;
+    try { account = activeAccount(this.cfg); } catch { /* illisible : inconnu */ }
+    const file = this.sf('sessions-dashboard-account.json');
+    if (this.#acctSince === undefined) this.#acctSince = readAccountSince(readJson(file));
+    const next = accountSince(this.#acctSince, account?.uuid ?? null, now);
+    if (next !== this.#acctSince) { this.#acctSince = next; try { setContentAtomic(file, JSON.stringify(next)); } catch { /* gardé en mémoire */ } }
+    return { account, since: account && next && next.uuid === account.uuid ? next.since : 0 };
+  }
   async openSessions(): Promise<Session[]> {
     const now = nowMs(); const budget = { n: 3 };
+    const acct = this.accountNow(now);
     const alive = await this.alivePids();
     const out: Session[] = [];
     for (const name of listDir(this.sessionsDir)) {
@@ -791,7 +804,9 @@ export class Dashboard {
       const sug = headless ? null : await this.cachedSuggestion(s, status ?? '', now, budget);
       const gd = Dashboard.gitDir(m, s, m.prUrl ? this.prWorktree?.(m.prUrl) ?? null : null);
       const mcwd = psString(s.cwd) || null;
-      const down = m.path && !headless ? mcpDown(this.mcpScan.fold(m.path, m.len, mcwd), this.#mcpConfig.read(mcwd), this.cfg.ui.mcpHidden) : [];
+      const fold = m.path && !headless ? this.mcpScan.fold(m.path, m.len, mcwd) : null;
+      const down = fold ? mcpDown(fold, this.#mcpConfig.read(mcwd), this.cfg.ui.mcpHidden) : [];
+      const former = !!fold && onFormerAccount({ startedAt: Number(s.startedAt) || 0, org: fold.org, orgAt: fold.orgAt }, acct.account, acct.since);
       const verdict = this.askJudge && !headless && (ieq(status, 'idle') || ieq(status, 'shell')) ? this.askJudge.verdict(sid, m.reply, pr.length ? pr[pr.length - 1]!.text : '') : undefined;
       // Étapes : la liste que cite la proposition montrée (celle de l'écran, sinon la réponse probable), ou la liste engagée.
       const browser = m.path && !headless ? browserView(this.browserScan.peek(m.path)) : null;
@@ -813,6 +828,8 @@ export class Dashboard {
         scheduled: m.path && !headless ? pendingSchedules(this.schedScan.lines(m.path, m.len), now, Number(s.startedAt) || 0) : [],
         // Serveurs MCP tombés en cours de session (mcp.ts) : absent quand il n'y en a pas.
         ...(down.length ? { mcpDown: down } : {}),
+        // Process démarré avant la bascule de compte et resté sous l'ancien (usage.ts) : absent sinon.
+        ...(former ? { formerAccount: true } : {}),
         // Navigateur piloté par l'extension (browser.ts) : absent tant que la session ne lui a rien demandé.
         ...(browser ? { browser } : {}),
         // Verdict du juge (« attend l'utilisateur ? ») sur une session au repos : absent tant qu'il n'est pas rendu.
@@ -917,8 +934,8 @@ export class Dashboard {
     let quota: unknown[] = [];
     try { if (usageFile(this.cfg)) quota = markActiveAccount(readClaudeUsage(this.cfg), activeAccount(this.cfg)); } catch { /* idem */ }   // module éteint : pas de ligne « en attente »
     // Compte Claude connecté, module « quota » ou non : la page y lit la bascule (« Changer de compte »).
-    let account: { uuid: string; email: string } | null = null;
-    try { account = activeAccount(this.cfg); } catch { /* idem */ }
+    let account: (Account & { since: number }) | null = null;
+    try { const a = this.accountNow(nowMs()); account = a.account ? { ...a.account, since: a.since } : null; } catch { /* idem */ }
     return { now: nowMs(), sessions: sess, reboot: this.rebootInfo(sess), restarts: restarts.slice(-40), favs: [...this.favs], hidden: [...this.hidden], drafts: this.drafts.list(), notifs: this.notifs.slice(-60), launches: this.launches.view((p) => this.trusted(p)), quota, account, promptSuggestion: promptSuggestionSetting(this.cfg), teams: this.cfg.modules.teams ? this.teamsWaits() : null, modules: modulesView(this.cfg.modules), ui: this.cfg.ui, configError: this.cfg.configError, configWarnings: this.cfg.configWarnings, configErrorKept: this.cfg.configErrorKept, configRestart: this.cfg.configRestart };
   }
 

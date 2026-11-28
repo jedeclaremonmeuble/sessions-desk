@@ -16,6 +16,7 @@ import { autoLaunchDue, autoLaunchKey } from './auto-launch.ts';
 import { autoReopenPick } from './auto-reopen.ts';
 import { autoCloseKey, autoClosePlan, closedBecause, teamsHolding } from './auto-close.ts';
 import { Actions } from './actions.ts';
+import { laterKey, laterStep, type RelaunchLater } from './relaunch-later.ts';
 import { T } from './i18n.ts';
 import { hostname } from 'node:os';
 import type { EventCommands } from './events.ts';
@@ -113,6 +114,45 @@ export class Watch {
     }).finally(() => { this.#closing = false; });
   }
 
+  /** Relance d'une session (Actions.relaunchMany, jamais forcée) et demandes en attente, posées par le serveur HTTP. */
+  relaunch: ((pid: number) => Promise<Record<string, unknown>>) | null = null;
+  later: RelaunchLater | null = null;
+  /** Relances refusées (laterKey → heure et raison) : pas retentées avant le tour suivant. */
+  #laterRefused = new Map<string, { at: number; why: string }>();
+  #relaunching = false;
+
+  /** Sessions à relancer à la fin de leur tour (relaunch-later.ts) : UNE à la fois, hors de la boucle (/exit attend
+   *  la sortie, puis la reprise). Relancée, refusée ou abandonnée : notée dans la liste, sans toast. */
+  #relaunchLater(st: { now: number; sessions: Session[] }): void {
+    const store = this.later, run = this.relaunch; if (!store || !run) return;
+    for (const [k, v] of this.#laterRefused) if (st.now - v.at > 24 * 3600e3) this.#laterRefused.delete(k);
+    let due: Session | null = null;
+    for (const [id, at] of store.entries()) {
+      const s = st.sessions.find((x) => x.sessionId === id);
+      const step = laterStep(at, s, s ? this.#laterRefused.get(laterKey(s))?.why : undefined, st.now);
+      if (step.kind === 'drop') {
+        store.drop(id);
+        if (step.why) this.#keep({ at: nowMs(), kind: 'auto', sessionId: id, title: T(`${s ? psString(s.title ?? s.name) : id.slice(0, 8)} : pas relancée`, `${s ? psString(s.title ?? s.name) : id.slice(0, 8)}: not restarted`), text: step.why });
+      } else if (step.kind === 'wait') store.why.set(id, step.why);
+      else { store.why.delete(id); due ??= s!; }
+    }
+    if (!due || this.#relaunching) return;
+    this.#relaunching = true;
+    const s = due, key = laterKey(s), label = psString(s.title ?? s.name);
+    void run(Number(s.pid)).then((r) => {
+      const skipped = Array.isArray(r.skipped) ? r.skipped as { why?: unknown }[] : [], done = Array.isArray(r.relaunched) ? r.relaunched.length : 0;
+      return done ? null : psString(skipped[0]?.why) || T('relance sans effet', 'restart had no effect');
+    }, (e: Error) => e.message).then((err) => {
+      if (err) {
+        this.#laterRefused.set(key, { at: st.now, why: err }); store.why.set(s.sessionId, err);
+        this.#keep({ at: nowMs(), kind: 'auto', sessionId: s.sessionId, title: T(`${label} : pas relancée à la fin de son tour`, `${label}: not restarted at the end of its turn`), text: T(`${err} — nouvel essai à la fin du tour suivant`, `${err} — next try at the end of the following turn`) });
+      } else {
+        store.drop(s.sessionId);
+        this.#keep({ at: nowMs(), kind: 'auto', sessionId: s.sessionId, title: T(`${label} : relancée à la fin de son tour`, `${label}: restarted at the end of its turn`), text: T('comme demandé : le process a redémarré, la conversation est reprise', 'as asked: the process restarted, the conversation is resumed') });
+      }
+    }).finally(() => { this.#relaunching = false; });
+  }
+
   /** Réouverture de plusieurs sessions (Actions.reopenMany), posée par le serveur HTTP ; null : rien n'est rouvert seul. */
   reopen: ((ids: string[]) => Promise<Record<string, unknown>>) | null = null;
 
@@ -197,6 +237,7 @@ export class Watch {
     try { await this.#autoLaunch(st); } catch { /* idem */ }
     try { this.#autoClose(st); } catch { /* idem */ }
     try { this.#autoReopen(st); } catch { /* idem */ }
+    try { this.#relaunchLater(st); } catch { /* idem */ }
     for (const s of st.sessions) {
       if (s.headless) continue;
       const label = psString(s.title ?? s.name);
