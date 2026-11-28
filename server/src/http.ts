@@ -11,6 +11,7 @@ import { VitalsProbe } from './vitals.ts';
 import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
 import { chromeProbe, ConnectionsProbe } from './connections.ts';
+import { pairedOf } from './browser.ts';
 import { EventCommands } from './events.ts';
 import { activeAccountUuid } from './usage.ts';
 import { PEER_ATTACH, PEER_GET, PEER_HEADER, PEER_POST, Peers, attachToPeer, peerRoute } from './peers.ts';
@@ -625,7 +626,10 @@ export class Server {
   }
   /** Ce que le serveur ajoute à l'état calculé : son démarrage, la page servie, sa version, le relais, et les autres postes. */
   #stateJson(st: object, now: number): string {
+    // Navigateur auquel Claude Code de ce poste est apparié (browser.ts) : les autres postes le lisent pour dire où est un navigateur.
+    const paired = pairedOf(this.d.claudeJson.read(60_000));
     return JSON.stringify({ ...st, closing: this.actions.closeJob, autoClose: this.watch.closeView, handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+      ...(paired ? { pairedBrowser: paired } : {}),
       ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view((repo) => this.worktrees.mainOf(repo)) } : {}), ...(this.environments ? { environments: this.environments.view() } : {}), ...(this.connections && this.cfg.modules.connections.length ? { connections: this.connections.view(this.cfg.modules.connections) } : {}) });
   }
 

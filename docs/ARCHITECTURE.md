@@ -166,6 +166,13 @@ refusals, and the page shows the conversation as started by that session), then 
    `browser.test.ts`) say it in the sheet and as a tag; `browserTag` also flags a session that drove a browser
    after the machine's Chrome cell (`connections.ts`, probe `chrome`) turned `off`. `signalsView` receives these
    sessions with the MCP ones and tells them in the Chrome cell, or in a cell of their own without the probe.
+   **Where a browser is**: the state carries `pairedBrowser`, the browser this machine's Claude Code is paired with
+   (`pairedOf`, from the shared `.claude.json` reader), and `peerHost` keeps a peer's (`readPaired`). Page side,
+   `browserPlace` (pure) matches the browser a session drives — the `deviceId` it selected, else its machine's
+   pairing — against the machines' pairings: its own, another machine's (red, through `browserTag`), two machines
+   on one browser (`browserClash`, told by the Chrome cell), or unknown. `browserOptionNote` names the machine on a
+   dialog option quoting a browser identifier. A pairing is not a location: nothing local gives the identifier of a
+   machine's own Chrome.
 10. **Steps** (`steps.ts`, `steps` on a session of the state) — when Claude wrote a numbered list ("1. … 2. …",
    "Lot 1 — …") and a prompt answers "start with 1", the text of item 2 is far behind by the time "continue with 2"
    comes. `StepsScan` is a second subscriber of the whole-transcript read (`McpScan` forwards each line and the

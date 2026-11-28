@@ -84,6 +84,10 @@ describe('le poste d’un pair', () => {
     expect((h.vitals as { procs: unknown[] }).procs).toHaveLength(5);
     expect(h.vitalsLevels).toEqual({ diskWarnGb: 20 });
     expect(h.server).toEqual({ version: '0.1.300', commit: 'abc' });
+    // navigateur apparié du poste : gardé quand il est bien formé, sinon absent
+    expect(h).not.toHaveProperty('pairedBrowser');
+    expect(peerHost({ ...state, pairedBrowser: { deviceId: '11111111-2222-3333-4444-555555555555', name: 'Navigateur de test', autre: 'privé' } }, new Set([A]), 10_000)!.pairedBrowser).toEqual({ deviceId: '11111111-2222-3333-4444-555555555555', name: 'Navigateur de test' });
+    expect(peerHost({ ...state, pairedBrowser: { deviceId: 'a b' } }, new Set([A]), 10_000)).not.toHaveProperty('pairedBrowser');
   });
   test('tables par session : seulement les sessions gardées', () => {
     const h = peerHost(state, new Set([A, B]), 10_000)!;

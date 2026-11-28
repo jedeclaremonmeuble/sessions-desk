@@ -7,7 +7,8 @@
 - Date : 28/11/2026. **Le lot 1 est fait** (`server/src/connections.ts`, sonde « chrome » ; `signalsView` dans
   `page/app.js`). **Le lot 2 aussi** (`server/src/browser.ts` ; `browserLine`, `browserTag` dans `page/app.js`), avec
   un écart : une session arrêtée n'est plus signalée dès que l'utilisateur lui a envoyé un prompt, pour qu'un refus
-  vu et laissé de côté ne reste pas affiché jusqu'à la fermeture de la session. Le lot 3 n'est pas codé.
+  vu et laissé de côté ne reste pas affiché jusqu'à la fermeture de la session. **Le lot 3 aussi** (`pairedBrowser`
+  dans l'état, `browserPlace` dans `page/app.js`), sur une base plus modeste que prévu : voir H1, section 6.
 - Voisins : `docs/ARCHITECTURE.md` (« Where a session's status comes from » pour les serveurs MCP, « The page » pour
   la ligne de signaux), `server/src/connections.ts`, `server/src/mcp.ts`, `signalsView` dans `page/app.js`, le
   README (« Sign-in of command-line tools »).
@@ -180,5 +181,5 @@ Aucune décision n'attend. Deux vérifications techniques, avant le lot qu'elles
 
 | | À vérifier | Qui | Ce que la réponse change |
 |---|---|---|---|
-| H1 | `pairedDeviceId` est-il l'identifiant du Chrome de CE poste, ou le dernier navigateur choisi par Claude Code, où qu'il soit ? À lire sur un second poste, les deux Chrome ouverts, après un choix croisé. | Le propriétaire, sur son second poste | Faux : le lot 3 n'a pas de source pour « mon Chrome ». Il faudrait alors la demander à une session, ou s'en tenir au signe (b). |
+| H1 — **levée le 28/11/2026 : c'est le dernier navigateur choisi**, celui qu'une session prend d'office (l'outil le dit : « the one picked last and will be used »). Aucun autre fichier du poste ne porte l'identifiant de son propre Chrome (cherché hors transcripts). Le lot 3 parle donc de navigateur « apparié à un poste », pas « situé sur un poste », et signale deux postes appariés au même navigateur. | `pairedDeviceId` est-il l'identifiant du Chrome de CE poste, ou le dernier navigateur choisi par Claude Code, où qu'il soit ? À lire sur un second poste, les deux Chrome ouverts, après un choix croisé. | Le propriétaire, sur son second poste | Faux : le lot 3 n'a pas de source pour « mon Chrome ». Il faudrait alors la demander à une session, ou s'en tenir au signe (b). |
 | H2 | Hors de Windows, quel fichier joue le rôle du tube nommé ? | Qui a un poste macOS ou Linux avec l'extension | Tant que c'est inconnu, la case y dit « non pris en charge ». |

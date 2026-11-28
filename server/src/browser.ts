@@ -14,6 +14,13 @@
 // Le nom vient de la réponse d'un choix (« Selected browser "…" ») ou de la liste (`inUse`) ; l'identifiant, de
 // `select_browser` ou de la liste. Un choix fait depuis Chrome (`switch_browser`) ne donne que le nom.
 // Textes non documentés, réunis ici : un texte non reconnu vaut « un navigateur a répondu », jamais une erreur.
+//
+// SUR QUEL POSTE EST UN NAVIGATEUR — rien de ce que reçoit une session ne le dit (les navigateurs s'appellent
+// « Browser 1 », « Browser 2 », et `isLocal` ne compare que le système). Le seul repère d'un poste est le navigateur
+// auquel SON Claude Code s'est apparié (`chromeExtension` de `.claude.json` : le dernier choisi, celui qu'une session
+// prend d'office). Chaque poste le publie dans son état (`pairedBrowser`) ; la page rapproche les postes (`browserPlace`
+// dans page/app.js). Ce n'est pas une preuve d'emplacement : deux postes appariés au même navigateur se voient, et
+// l'un des deux pilote alors le Chrome de l'autre.
 import type { LineTap } from './scheduled.ts';
 
 export type BrowserState = 'driving' | 'choose' | 'absent' | 'timeout';
@@ -28,6 +35,19 @@ export interface BrowserFold {
   /** L'utilisateur a envoyé un prompt depuis le dernier résultat. */
   answered: boolean;
 }
+/** Le navigateur auquel Claude Code d'un poste est apparié. */
+export interface PairedBrowser { deviceId: string; name: string }
+/** Lu dans le contenu de `.claude.json` ; null s'il n'y en a pas. PURE. */
+export function pairedOf(claudeJson: unknown): PairedBrowser | null {
+  const c = isObj(claudeJson) && isObj(claudeJson.chromeExtension) ? claudeJson.chromeExtension : null;
+  return c ? readPaired({ deviceId: c.pairedDeviceId, name: c.pairedDeviceName }) : null;
+}
+/** Le même, reçu de l'état d'un autre poste : rien n'y est cru sur parole. PURE. */
+export function readPaired(v: unknown): PairedBrowser | null {
+  if (!isObj(v) || typeof v.deviceId !== 'string' || !DEVICE.test(v.deviceId)) return null;
+  return { deviceId: v.deviceId, name: typeof v.name === 'string' ? clean(v.name) : '' };
+}
+
 export const newBrowser = (): BrowserFold => ({ calls: new Map(), state: null, name: '', deviceId: null, at: null, answered: false });
 
 const PREFIX = 'mcp__claude-in-chrome__', MAX_CALLS = 200;
