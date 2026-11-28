@@ -13,6 +13,7 @@ import { addContent, ieq, leaf, netTrim, nowMs, psString } from './util.ts';
 import { roundHalfEven } from './usage.ts';
 import { probableCause } from './launch-watch.ts';
 import { autoLaunchDue, autoLaunchKey } from './auto-launch.ts';
+import { autoReopenPick } from './auto-reopen.ts';
 import { autoCloseKey, autoClosePlan, closedBecause, teamsHolding } from './auto-close.ts';
 import { Actions } from './actions.ts';
 import { T } from './i18n.ts';
@@ -112,6 +113,31 @@ export class Watch {
     }).finally(() => { this.#closing = false; });
   }
 
+  /** Réouverture de plusieurs sessions (Actions.reopenMany), posée par le serveur HTTP ; null : rien n'est rouvert seul. */
+  reopen: ((ids: string[]) => Promise<Record<string, unknown>>) | null = null;
+
+  /** Sessions rouvertes sans clic après un redémarrage de la machine (`autoReopen`, auto-reopen.ts) : une seule fois,
+   *  au démarrage du serveur qui a constaté ce redémarrage, `afterSeconds` après. Notée dans la liste, sans toast ;
+   *  ce qui n'a pas été rouvert reste proposé par la page. */
+  #autoReopen(st: { now: number; sessions: Session[] }): void {
+    const d = this.d; if (!d.rebootFresh) return;
+    const rule = d.cfg.autoReopen, reopen = this.reopen;
+    if (!reopen || !rule?.enabled) { d.rebootFresh = false; return; }
+    if (nowMs() - this.#born < rule.afterSeconds * 1000) return;
+    d.rebootFresh = false;
+    d.rebootView.at = 0;
+    const { ids, left } = autoReopenPick(rule, d.rebootInfo(st.sessions), nowMs() - d.bootMs);
+    if (!ids.length) return;
+    const title = T('Après le redémarrage de la machine', 'After the restart of the machine');
+    void reopen(ids).then((r) => {
+      d.rebootView.at = 0;
+      const n = Number(r.opened) || 0, rest = left + (Number(r.skipped) || 0);
+      const more = rest ? T(` — ${rest} reste${rest > 1 ? 'nt' : ''} proposée${rest > 1 ? 's' : ''}`, ` — ${rest} still offered`) : '';
+      this.#keep({ at: nowMs(), kind: 'auto', sessionId: null, title, text: r.error ? T(`rien n'a été rouvert automatiquement : ${psString(r.error)}`, `nothing was reopened automatically: ${psString(r.error)}`)
+        : T(`${n} session${n > 1 ? 's' : ''} rouverte${n > 1 ? 's' : ''} automatiquement`, `${n} session${n > 1 ? 's' : ''} reopened automatically`) + more });
+    }, (e: Error) => { this.#keep({ at: nowMs(), kind: 'auto', sessionId: null, title, text: T(`rien n'a été rouvert automatiquement : ${e.message}`, `nothing was reopened automatically: ${e.message}`) }); });
+  }
+
   /** Update-PrState : relance gh toutes les 5 min sur les PR connues. */
   #updatePrState(): void {
     if (this.#prRunning || nowMs() - this.#prAsked < 5 * 60000) return;
@@ -170,6 +196,7 @@ export class Watch {
     try { await this.#seenFromForeground(st.sessions); } catch { /* idem */ }
     try { await this.#autoLaunch(st); } catch { /* idem */ }
     try { this.#autoClose(st); } catch { /* idem */ }
+    try { this.#autoReopen(st); } catch { /* idem */ }
     for (const s of st.sessions) {
       if (s.headless) continue;
       const label = psString(s.title ?? s.name);

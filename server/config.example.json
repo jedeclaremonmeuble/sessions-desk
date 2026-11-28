@@ -190,6 +190,11 @@
     ],
     "afterSeconds": 20
   },
+  "autoReopen": {
+    "enabled": false,
+    "afterSeconds": 30,
+    "max": 15
+  },
   "autoClose": {
     "afterMinutes": 30,
     "outsideWorktreeAfterMinutes": 480
