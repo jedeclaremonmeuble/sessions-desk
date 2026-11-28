@@ -304,6 +304,7 @@ describe('abandonRefusal', () => {
 
 // ───── « À toi » : ce qu'une demande du lanceur attend de l'utilisateur ─────
 const runTodo =load(grabConst('STAGE_FR') + grab('runTodo'), ['runTodo']).runTodo!;
+const scopingSession = load(grab('scopingSession'), ['scopingSession']).scopingSession!;
 
 // L'étape n'est plus lue par la page : le serveur dit ce qui est « à toi » (run.view.todo — server/test/launcher-view.test.ts).
 describe('runTodo', () => {
@@ -324,6 +325,33 @@ describe('runTodo', () => {
     expect(runTodo(it({ kind: 'other', stage: 'dev-failed' }), false)).toEqual({ kind: 'other', text: '👉 dev en échec' });
     // Étape sans libellé : dite telle quelle.
     expect(runTodo(it({ kind: 'other', stage: 'etape-nouvelle' }), false)).toEqual({ kind: 'other', text: '👉 etape-nouvelle' });
+  });
+
+  test('cadrage ouvert depuis la demande : « cadrage à faire », ou « en cours » dès qu’une session le mène', () => {
+    const scope = { kind: 'scope', stage: 'diagnosis-held' }, v = { view: { todo: scope, scoping: '222222' } };
+    expect(runTodo(it(scope, v), false)).toEqual({ kind: 'scope', text: '📐 Cadrage à faire : HD-222222' });
+    expect(runTodo(it(scope), false)).toEqual({ kind: 'scope', text: '📐 Cadrage à faire' });
+    expect(runTodo(it(scope, v), true)).toBeNull();
+    const led = { kind: 'resumed', text: '📐 Cadrage en cours en session', sid: 's-7' };
+    expect(runTodo(it(scope, v, { scoped: 's-7' }), false)).toEqual(led);
+    expect(runTodo(it(scope, v, { scoped: null, runs: [{ scoped: null }, { scoped: 's-7' }] }), false)).toEqual(led);
+    // Une carte passe devant, comme pour tout « à toi » de la vue.
+    expect(runTodo(it(scope, v, { cards: [{ kind: 'question' }] }), false)).toMatchObject({ kind: 'question' });
+  });
+
+  test('scopingSession : la session ouverte qui cite la demande de cadrage', () => {
+    const open = [
+      { sessionId: 's-1', title: 'Autre sujet HD-2222229', prompts: [{ text: 'rien à voir' }] },
+      { sessionId: 's-2', title: 'Automate', headless: true, prompts: [{ text: 'HD-222222' }] },
+      { sessionId: 's-3', title: 'Chantier', prompts: [{ text: 'bonjour' }, { text: 'hd-222222 — cadrage ouvert depuis HD-111111' }] },
+      { sessionId: 's-4', title: 'Cadrage de HD-222222' },
+    ];
+    expect(scopingSession('222222', open)).toBe('s-3');
+    expect(scopingSession('222222', [open[0], open[1]])).toBeNull();
+    expect(scopingSession('222222', [open[3]])).toBe('s-4');
+    expect(scopingSession('222222', [{ sessionId: 's-5', title: 'Suite', topicHd: 'HD-222222' }])).toBe('s-5');
+    for (const bad of [null, '', 'abc', '22.*', undefined]) expect(scopingSession(bad, open), String(bad)).toBeNull();
+    expect(scopingSession('222222', null)).toBeNull();
   });
 
   test('feu vert donné ici à l’instant : plus de pastille, le reste ne change pas', () => {

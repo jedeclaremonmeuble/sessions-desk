@@ -12,7 +12,7 @@ import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, read
 import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
-import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type Standing, type ViewWait } from './launcher-view.ts';
+import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, scopingOf, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type Standing, type ViewWait } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
 
 type Obj = Record<string, unknown>;
@@ -547,7 +547,12 @@ export class Launcher {
     const stagesRoot = readJson(join(this.root, 'stages.json')) as Obj | undefined;
     const stages = (stagesRoot?.sent ?? null) as Obj | null;
     const index = new Map<string, Obj>(); const titles = new Map<string, unknown>();
-    if (st && st.requests && typeof st.requests === 'object') for (const [k, v] of Object.entries(st.requests as Obj)) { titles.set(k, (v as Obj | null)?.title ?? null); addRunInfo(index, v); }
+    // Cadrage ouvert depuis une demande (carte « Ouvrir un cadrage ») : le lanceur le note dans son état, pas dans l'étape.
+    const scopings = new Map<string, string>();
+    if (st && st.requests && typeof st.requests === 'object') for (const [k, v] of Object.entries(st.requests as Obj)) {
+      titles.set(k, (v as Obj | null)?.title ?? null); addRunInfo(index, v);
+      const sc = scopingOf((v as Obj | null)?.cadrages); if (sc) scopings.set(k, sc);
+    }
     const live = new Map<string, { pid: number; started: number | null }>();
     const blind: (number | null)[] = [];
     for (const p of await this.#claudeProcs()) {
@@ -627,7 +632,7 @@ export class Launcher {
           running: !!lv, pid: lv?.pid ?? null, liveSessionId: os?.sessionId ?? null, tokens: os?.tokens ?? use?.tokens ?? null, model: os?.model ?? use?.model ?? null, reply: os ? os.reply ?? null : null,
           outcome: info?.outcome ?? null, verdict: info?.verdict ?? null, detail: info?.detail ?? null, minutes: info?.minutes ?? null, costUsd: info?.costUsd ?? null, turns: info?.turns ?? null,
           // Tags de l'étiqueteur, comme pour une session : la liste les affiche et la recherche les filtre.
-          sessionId: sid, cwdGone, tags: sid ? this.d.sessionTags(sid) : null, files, stage, conclusion, fixKinds, waitingOn, ask,
+          sessionId: sid, cwdGone, tags: sid ? this.d.sessionTags(sid) : null, files, stage, conclusion, fixKinds, waitingOn, ask, scoping: scopings.get(hd) ?? null,
           // Run en cours : ce qu'il fait maintenant, lu dans son transcript (pas d'écran à lire pour un claude -p).
           live: lv ? runLive(join(d.full, 'transcript.jsonl')) : null });
       }
@@ -661,7 +666,7 @@ export class Launcher {
       const hd = psString(r.hd), latest = !seenHd.has(hd); seenHd.add(hd);
       const view = requestView({ stage: typeof r.stage === 'string' && r.stage ? r.stage : null, wait: waitByHd.get(hd) ?? null,
         phase: psString(r.phase), running: !!r.running, outcome: r.outcome, verdict: r.verdict, at: r.at as number, latest, now,
-        conclusion: r.conclusion, fixKinds: r.fixKinds, waitingOn: r.waitingOn, ask: r.ask });
+        conclusion: r.conclusion, fixKinds: r.fixKinds, waitingOn: r.waitingOn, ask: r.ask, scoping: r.scoping });
       r.view = view;
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
         this.#unknownStages.add(view.stage);

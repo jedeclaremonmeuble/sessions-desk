@@ -8,22 +8,43 @@ import { PAGE_DIR } from './helpers.ts';
 const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const grab = (re: RegExp, name: string): string => { const m = re.exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const fn = (name: string): string => grab(new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`), name);
-const src = fn('runTakeover') + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + fn('actionsFor')
+const src = fn('runTakeover') + fn('scopingTakeover') + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + fn('actionsFor')
   + fn('optionDefaults') + fn('starterHead') + fn('readHead') + fn('dropHead') + fn('withCommand') + fn('branchProposal');
 interface Form { title: string; prompt: string; tags: Array<{ axis: string; v: string }>; note: string }
 type Act = { id: string; label: string; primary: boolean; disabled: boolean };
 interface Page {
-  runTakeover: (it: unknown) => Form | null; actionsFor: (it: object, ctx?: object) => Act[];
+  runTakeover: (it: unknown) => Form | null; scopingTakeover: (hd: string, ticket: string, title: unknown, dir: unknown) => Form; actionsFor: (it: object, ctx?: object) => Act[];
   optionDefaults: (o: unknown) => number[]; starterHead: (cmd: string, args: string, o: unknown, picks: number[]) => string;
   readHead: (text: string, cmd: string, args: string, o: unknown) => { picks: number[]; rest: string } | null;
   dropHead: (text: string, shown: unknown[]) => string; withCommand: (text: string, cmd: string, others?: string[], args?: string) => string;
   branchProposal: (text: string, cmd: string, args?: string) => string;
 }
-const load = (lang: 'fr' | 'en') => new Function(`const T = (fr, en) => ${lang === 'fr' ? 'fr' : 'en'};${src}\nreturn { runTakeover, actionsFor, optionDefaults, starterHead, readHead, dropHead, withCommand, branchProposal };`)() as Page;
+const load = (lang: 'fr' | 'en') => new Function(`const T = (fr, en) => ${lang === 'fr' ? 'fr' : 'en'};${src}\nreturn { runTakeover, scopingTakeover, actionsFor, optionDefaults, starterHead, readHead, dropHead, withCommand, branchProposal };`)() as Page;
 const fr = load('fr'), en = load('en');
 const SID = '11111111-2222-3333-4444-555555555555';
 const run = (more: object = {}, it: object = {}) => ({ kind: 'run', key: 'hd:111111',
   run: { hd: '111111', title: 'Le total du panier est faux', phase: 'diagnostic', dir: 'HD-111111\\20261127-093000', running: false, sessionId: SID, ...more }, ...it });
+
+describe('scopingTakeover', () => {
+  test('la demande de cadrage en première ligne, la demande d’origine et son dossier, rien sans go', () => {
+    const f = fr.scopingTakeover('111111', '222222', 'Le total du panier  est faux', 'HD-111111\\20261127-145000-cadrage');
+    expect(f.title).toBe('Cadrage de HD-222222');
+    expect(f.prompt.split('\n')[0]).toBe('HD-222222 — cadrage ouvert depuis HD-111111 « Le total du panier est faux »');
+    expect(f.prompt).toContain('le dossier « HD-111111 » des runs du lanceur');
+    expect(f.prompt).toContain('Ne code rien, n’ouvre aucune PR et n’écris à personne sans mon go.');
+    expect(f.prompt.startsWith('/')).toBe(false);
+    expect(f.tags).toEqual([{ axis: 'fonction', v: 'cadrage' }]);
+    expect(f.note).toContain('amorce de cadrage');
+    expect(f.note).toContain('HD-111111 garde son étape');
+  });
+  test('en anglais aussi ; sans titre ni dossier, le message n’en parle pas', () => {
+    const f = en.scopingTakeover('111111', '222222', null, '');
+    expect(f.title).toBe('Scoping of HD-222222');
+    expect(f.prompt.split('\n')[0]).toBe('HD-222222 — scoping opened from HD-111111');
+    expect(f.prompt).toContain('then the original request HD-111111: what the launcher concludes');
+    expect(f.prompt).toContain('Write no code, open no pull request and write to nobody without my go-ahead.');
+  });
+});
 
 describe('runTakeover', () => {
   test('run terminé : le sujet en première ligne, le dossier du run, et rien sans go', () => {
