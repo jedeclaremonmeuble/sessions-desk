@@ -33,6 +33,7 @@ describe('runTakeover', () => {
     expect(f.prompt).toContain('run affiché : diagnostic');
     expect(f.prompt).toContain('le dossier « HD-111111\\20261127-093000 » des runs du lanceur');
     expect(f.prompt).toContain('N’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.');
+    expect(f.prompt).toContain('Ne lance rien en production (migration, script, correction de données) sans mon go : montre-moi d’abord ce que tu comptes exécuter et le résultat d’un essai à blanc.');
     expect(f.prompt.startsWith('/')).toBe(false);
     expect(f.note).toContain('HD-111111');
     expect(f.note).toContain('amorce');
@@ -42,6 +43,7 @@ describe('runTakeover', () => {
     expect(f.title).toBe('Take over HD-111111');
     expect(f.prompt.split('\n')[0]).toBe('HD-111111');
     expect(f.prompt).toContain('run shown: suite');
+    expect(f.prompt).toContain('Run nothing in production (migration, script, data fix) without my go-ahead');
     expect(f.prompt).toContain('First read the request: what the launcher concludes');
     expect(f.prompt).not.toContain('folder');
   });

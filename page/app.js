@@ -7341,11 +7341,13 @@ function runTakeover(it) {
     ref + (what ? ' — ' + what : '') + '\n\n'
     + 'Je reprends moi-même cette demande, sur laquelle le lanceur a déjà travaillé (run affiché : ' + phase + ').\n\n'
     + 'Lis d’abord la demande' + (r.dir ? ' et le dossier « ' + r.dir + ' » des runs du lanceur (brief, résultat du run)' : '') + ' : ce que le lanceur conclut est un point de départ à vérifier, pas un acquis.\n\n'
-    + 'N’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.',
+    + 'N’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.\n\n'
+    + 'Ne lance rien en production (migration, script, correction de données) sans mon go : montre-moi d’abord ce que tu comptes exécuter et le résultat d’un essai à blanc.',
     ref + (what ? ' — ' + what : '') + '\n\n'
     + 'I am taking this request over myself; the launcher has already worked on it (run shown: ' + phase + ').\n\n'
     + 'First read the request' + (r.dir ? ' and the folder "' + r.dir + '" of the launcher’s runs (brief, result of the run)' : '') + ': what the launcher concludes is a starting point to check, not a given.\n\n'
-    + 'Open no pull request, merge nothing and write to nobody without my go-ahead.');
+    + 'Open no pull request, merge nothing and write to nobody without my go-ahead.\n\n'
+    + 'Run nothing in production (migration, script, data fix) without my go-ahead: first show me what you intend to run and the result of a dry run.');
   return { title: T('Reprendre ' + ref, 'Take over ' + ref), prompt, tags: (it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8),
     note: T('Premier message d’une session neuve, qui reprend le sujet de ' + ref + ' sans la conversation du lanceur : relis-le, choisis le dossier du dépôt concerné, puis « Lancer ». Une amorce (boutons sous le message : cadrage, flux de travail du dépôt…) se pose devant le sujet. Le lanceur n’en est pas informé : la demande garde son étape.',
       'First message of a fresh session, which takes the subject of ' + ref + ' over without the launcher’s conversation: read it, choose the folder of the repository concerned, then "Launch". A starter (buttons under the message: scoping, the repository’s workflow…) goes in front of the subject. The launcher is not told: the request keeps its stage.') };
