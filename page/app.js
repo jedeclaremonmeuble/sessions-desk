@@ -3195,7 +3195,7 @@ function renderLauncher() {
 // main vient de la vue du serveur (run.view.ball) ; la page y ajoute ce qu'elle seule sait : le « à toi » des cartes
 // (it.todo), le sujet repris dans une session (it.carried) et la carte répondue que le lanceur n'a pas encore lue
 // (it.answered) : elle lui rend la main, même sur une demande en production.
-const TODO_ORDER = ['question', 'refused', 'pr', 'go', 'close', 'manual', 'other'];
+const TODO_ORDER = ['question', 'refused', 'pr', 'go', 'scope', 'close', 'manual', 'other'];
 function inboxOf(items, now) {
   const mine = [], moving = [], rest = [];
   for (const it of items || []) {
@@ -3558,6 +3558,18 @@ function openRun(hd) {
   runPick.delete(it.key);
   select(it.key, true);
 }
+// Session OUVERTE (onglet) qui porte une demande de cadrage : son numéro est cité dans le titre, le sujet actuel ou les
+// derniers messages tapés. PURE (testée par server/test/page-pure.test.ts) : numéro de la demande de cadrage, sessions
+// ouvertes → l'identifiant de la session, ou null. Un numéro plus long qui commence pareil n'est pas le même.
+function scopingSession(ticket, open) {
+  if (!/^\d{4,10}$/.test(String(ticket || ''))) return null;
+  const re = new RegExp('HD-' + ticket + '(?!\\d)', 'i');
+  for (const s of open || []) {
+    if (!s || s.headless || !s.sessionId) continue;
+    if (re.test([s.title, s.name, s.topicHd, ...(s.prompts || []).map(p => p && p.text)].filter(Boolean).join('\n'))) return s.sessionId;
+  }
+  return null;
+}
 const runGroup = () => {
   const runs = runData ? runData.runs : [], waiting = runData ? runData.waiting : [], open = data ? data.sessions : [], cards = cardsOn() ? runData.cards || [] : [];
   // Les demandes VIVANTES, chacune avec tous ses runs connus : ce qui t'attend ne quitte pas la liste à minuit.
@@ -3565,6 +3577,8 @@ const runGroup = () => {
   // Conversation d'un run reprise en session, puis passée à une session neuve (passation de contexte) : c'est la
   // neuve, encore ouverte, qui porte la suite — la demande ne redevient pas « à toi ».
   for (const x of g.items) {
+    // Cadrage ouvert depuis la demande, déjà mené dans une session ouverte : la demande ne dit plus « cadrage à faire ».
+    const sc = x.run.view && x.run.view.scoping; if (sc) x.scoped = scopingSession(sc, open);
     if (x.resumed || x.run.running || !x.run.sessionId) continue;
     const heir = handoffHeir(x.run.sessionId, data && data.handoffs);
     if (heir && (open || []).some(s => !s.headless && s.sessionId === heir)) x.resumed = heir;
@@ -3629,6 +3643,14 @@ function runTodo(it, goGiven) {
   if (t.kind === 'go') return goGiven ? null : { kind:'go', text:T('▶ Feu vert attendu', '▶ Go-ahead awaited') };
   // Le diagnostic ne conclut pas à un correctif de code : annoncer un feu vert faisait croire qu'il restait à lancer un dev.
   if (t.kind === 'close') return goGiven ? null : { kind:'close', text:T('✔ Rien à corriger — à clore', '✔ Nothing to fix — to close') };
+  // Cadrage ouvert depuis la demande (la vue le porte : `scoping`) : c'est lui qui est attendu, pas un feu vert. Une
+  // session ouverte qui porte la demande de cadrage (`scoped`, posé par la page : scopingSession) le mène — ce n'est
+  // plus « à toi » ici, comme pour un sujet repris en session.
+  if (t.kind === 'scope') {
+    const sc = it.scoped || ((it.runs || []).find(x => x.scoped) || {}).scoped, n = r.view.scoping;
+    if (sc) return { kind:'resumed', text:T('📐 Cadrage en cours en session', '📐 Scoping under way in a session'), sid: sc };
+    return goGiven ? null : { kind:'scope', text:T('📐 Cadrage à faire' + (n ? ' : HD-' + n : ''), '📐 Scoping to do' + (n ? ': HD-' + n : '')) };
+  }
   const tab = (t.kind === 'manual' || t.kind === 'other') && (it.resumed || ((it.runs || []).find(x => x.resumed) || {}).resumed);
   if (tab) return { kind:'resumed', text:T('↪ Reprise en session', '↪ Taken over in a session'), sid: tab };
   if (t.kind === 'manual') return goGiven ? null : { kind:'manual', text:T('🔧 Geste manuel à faire', '🔧 Manual action needed') };
@@ -4743,6 +4765,8 @@ function guideOf(g) {
         : T('Donne le feu vert (avec une consigne au besoin) pour mettre le correctif en file ; sinon, abandonne le sujet.', 'Give the go-ahead (with an instruction if needed) to queue the fix; otherwise, drop the subject.'),
       pr: T('Valide la PR' + pr + ' : « Livrer » la mène jusqu’à la production sans autre intervention ; sinon fais-la relire ou reprendre.', 'Approve PR' + pr + ': "Ship" takes it to production with no further action; otherwise have it reviewed or reworked.'),
       refused: T('La livraison de la PR' + pr + ' a été refusée : les gestes proposés sont ceux qui lèvent ce refus.', 'The delivery of PR' + pr + ' was refused: the orders offered are the ones that clear this refusal.'),
+      scope: T('Un cadrage a été ouvert pour ce sujet : rien ne sera développé avant lui, et personne ne le mène à ta place. « Ouvrir la session de cadrage » prépare une session neuve sur la demande de cadrage. Le feu vert reste possible si tu décides de t’en passer ; cette demande-ci se clôt avec le chantier.',
+        'A scoping was opened for this subject: nothing will be developed before it, and nobody runs it for you. "Open the scoping session" prepares a fresh session on the scoping request. The go-ahead stays possible if you decide to do without it; this request closes with the work.'),
       close: T('Le diagnostic conclut qu’il n’y a rien à corriger : clos la demande, ton mot prévient le demandeur.', 'The diagnosis concludes there is nothing to fix: close the request, your note tells the requester.'),
       manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. S’il revient à quelqu’un d’autre, « Confier le geste à quelqu’un » ouvre une session qui lui prépare le message. Une fois fait, « Geste fait — clore la demande » la clôt et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. If it is someone else’s to do, "Hand the action to someone" opens a session that drafts the message to them. Once done, "Action done — close the request" closes it and your note tells the requester.'),
       other: T('Décide de la suite : relancer un correctif, reprendre le sujet dans une session, ou abandonner.', 'Decide what comes next: start a fix again, take the subject over in a session, or drop it.'),
@@ -5533,7 +5557,7 @@ async function sendCard(it, card) {
 }
 const DONE_BY_HAND = T('✔ Geste fait — clore la demande', '✔ Action done — close the request');
 const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
-  abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), close:T('✔ Clore la demande', '✔ Close the request'),
+  abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), scope:T('📐 Ouvrir la session de cadrage', '📐 Open the scoping session'), close:T('✔ Clore la demande', '✔ Close the request'),
   adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
   resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session'), delegate:T('🤝 Confier le geste à quelqu’un', '🤝 Hand the action to someone') };
 // Livraison refusée : la NATURE du refus, publiée par le lanceur (stages.json → waiting.refusalKind), remplace « Livrer
@@ -5733,6 +5757,8 @@ function renderOrders(it) {
   const list = view.orders.filter(o => !((dec || answerPending || cards.some(c => c.kind === 'validation') || goHeldFor(goHeld, hd, headDirOf(it))) && o === 'go'));
   // Geste manuel qui revient à quelqu'un d'autre : une session prépare le message à cette personne (manualHandoffPrompt).
   if (view.conclusion === 'manual' && view.abandon && !it.carried) list.push('delegate');
+  // Cadrage ouvert depuis la demande, pas encore mené en session : le geste attendu est d'ouvrir sa session.
+  if (view.scoping && !it.carried && list.includes('go')) list.unshift('scope');
   if (view.abandon) list.push('abandon');
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
   if (!list.length && !dec && !cards.length && !noToken) return;
@@ -5757,7 +5783,7 @@ function renderOrders(it) {
   const dt = decidedTodo(req), dd = dt && dt.state === 'unapplied' ? decidedState(req).all[0] : null;
   const fill = dd ? { abandon: dt.effect === 'close' ? decidedText(dt.line) : '', go: dt.effect === 'go' ? decidedText(dt.line) : '' } : {};
   const lead = dd && dt.effect === 'close' ? (list.includes('close') ? 'close' : 'abandon') : dd && dt.effect === 'go' ? 'go' : dd && dt.effect === 'ask' ? null
-    : !want ? null : { pr:'merge', go:'go', close:'close', manual:'abandon' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
+    : !want ? null : { pr:'merge', go:'go', close:'close', manual:'abandon', scope:'scope' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
   for (const o of list) {
     if (o === 'verdict') {
       row.append(el('span', 'meta vlabel', T('Verdict du diagnostic :', 'Diagnosis verdict:')));   // .vlabel, .vd : sur leur propre ligne en écran étroit
@@ -5765,10 +5791,11 @@ function renderOrders(it) {
       continue;
     }
     // Le diagnostic ne conclut pas à un correctif de code : le feu vert reste possible (il peut se tromper), dit comme tel.
-    const label = o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual') ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway')
+    const label = o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual' || view.scoping) ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway')
       : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : o === 'abandon' && byHand ? DONE_BY_HAND : ORDER_FR[o];
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
-    b.onclick = () => o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
+    b.onclick = () => o === 'scope' ? openNew(null, scopingTakeover(hd, view.scoping, r.title, r.dir))
+      : o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
       : o === 'session' && stage === 'dev-abandoned' ? openNew(null, { title: 'Suite du dev abandonné de HD-' + hd,
         prompt: devAbandonedPrompt(hd, r.dir, r.detail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] })
@@ -7349,6 +7376,25 @@ function runTakeover(it) {
   return { title: T('Reprendre ' + ref, 'Take over ' + ref), prompt, tags: (it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8),
     note: T('Premier message d’une session neuve, qui reprend le sujet de ' + ref + ' sans la conversation du lanceur : relis-le, choisis le dossier du dépôt concerné, puis « Lancer ». Une amorce (boutons sous le message : cadrage, flux de travail du dépôt…) se pose devant le sujet. Le lanceur n’en est pas informé : la demande garde son étape.',
       'First message of a fresh session, which takes the subject of ' + ref + ' over without the launcher’s conversation: read it, choose the folder of the repository concerned, then "Launch". A starter (buttons under the message: scoping, the repository’s workflow…) goes in front of the subject. The launcher is not told: the request keeps its stage.') };
+}
+// Session de CADRAGE d'une demande ouverte par la carte « Ouvrir un cadrage » : le lanceur crée la demande de cadrage et
+// s'arrête là, le cadrage reste à mener. scopingTakeover est PURE (testée par server/test/run-takeover-page.test.ts) :
+// demande d'origine, demande de cadrage, titre, dossier du run affiché → le formulaire « Nouvelle session » prérempli.
+// La première ligne cite la demande de cadrage : c'est à elle que la page reconnaît ensuite la session (scopingSession).
+function scopingTakeover(hd, ticket, title, dir) {
+  const ref = 'HD-' + ticket, from = 'HD-' + hd, what = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 200), folder = String(dir || '').split(/[\\/]/)[0];
+  const prompt = T(
+    ref + ' — cadrage ouvert depuis ' + from + (what ? ' « ' + what + ' »' : '') + '\n\n'
+    + 'Ce chantier est à cadrer avant tout développement : questions de décision, lots, document de cadrage.\n\n'
+    + 'Lis d’abord la demande ' + ref + ', puis la demande d’origine ' + from + (folder ? ' et le dossier « ' + folder + ' » des runs du lanceur (diagnostic, réponses du demandeur)' : '') + ' : ce que le lanceur conclut est un point de départ à vérifier, pas un acquis.\n\n'
+    + 'Ne code rien, n’ouvre aucune PR et n’écris à personne sans mon go.',
+    ref + ' — scoping opened from ' + from + (what ? ' "' + what + '"' : '') + '\n\n'
+    + 'This work is to be scoped before any development: decision questions, lots, scoping document.\n\n'
+    + 'First read request ' + ref + ', then the original request ' + from + (folder ? ' and the folder "' + folder + '" of the launcher’s runs (diagnosis, answers of the requester)' : '') + ': what the launcher concludes is a starting point to check, not a given.\n\n'
+    + 'Write no code, open no pull request and write to nobody without my go-ahead.');
+  return { title: T('Cadrage de ' + ref, 'Scoping of ' + ref), prompt, tags: [{ axis: 'fonction', v: 'cadrage' }],
+    note: T('Premier message d’une session neuve, qui mène le cadrage de ' + ref + ' ouvert depuis ' + from + ' : relis-le, choisis le dossier du dépôt concerné, pose l’amorce de cadrage (bouton sous le message), puis « Lancer ». Le lanceur n’en est pas informé : ' + from + ' garde son étape, et affiche « cadrage en cours » tant que cette session est ouverte.',
+      'First message of a fresh session, which runs the scoping of ' + ref + ' opened from ' + from + ': read it, choose the folder of the repository concerned, put the scoping starter in front (button under the message), then "Launch". The launcher is not told: ' + from + ' keeps its stage, and shows "scoping under way" as long as this session is open.') };
 }
 const WRITE_ACTIONS = new Set(['focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'transfer']);
 function actionsFor(it, ctx) {

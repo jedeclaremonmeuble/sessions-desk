@@ -1,7 +1,7 @@
 // La vue d'une demande du lanceur (launcher-view.ts) : UNE étape et UN état de run, dont découlent les gestes proposés
 // et le « à toi », la couleur de la ligne, le bandeau de livraison et « abandonner ». Ces cas étaient ceux de la page.
 import { describe, expect, test } from 'vitest';
-import { STAGES, TAKEN_HOLD_MS, UNSETTLED_HOLD_MS, heldOrders, publishesWait, requestView, runState, withDroppedOrders, type DroppedAction, type HeldOrder, type ViewInput, type ViewWait } from '../src/launcher-view.ts';
+import { STAGES, TAKEN_HOLD_MS, UNSETTLED_HOLD_MS, heldOrders, publishesWait, requestView, runState, scopingOf, withDroppedOrders, type DroppedAction, type HeldOrder, type ViewInput, type ViewWait } from '../src/launcher-view.ts';
 
 const NOW = Date.UTC(2026, 10, 22, 17, 0, 0), MIN = 60000, AT = NOW - 10 * MIN;
 const PR = ['merge', 'review', 'recette-skip', 'rework'];
@@ -165,6 +165,34 @@ describe('« à toi » : ce que la demande attend de l’utilisateur', () => {
       expect(held(bad), JSON.stringify(bad)).toMatchObject({ ask: null, todo: { kind: 'go' }, ball: 'user' });
     // Texte borné : ce qui s'affiche vient d'un fichier écrit ailleurs.
     expect(held({ ...card, referent: 'x'.repeat(200), subject: 'y'.repeat(200) }).ask).toEqual({ referent: 'x'.repeat(80), subject: 'y'.repeat(60), channel: 'card' });
+  });
+  test('cadrage ouvert depuis la demande : c’est lui qui est attendu, le feu vert reste offert', () => {
+    const held = (o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', conclusion: 'fix', waitingOn: 'actor', scoping: '222222', ...o });
+    expect(held()).toMatchObject({ scoping: '222222', todo: { kind: 'scope', stage: 'diagnosis-held' }, ball: 'user', orders: ['go', 'verdict'], abandon: true });
+    // Run « cadrage » du lanceur (celui qui a créé la demande) : même vue.
+    expect(held({ phase: 'cadrage', outcome: 'created' }).todo).toEqual({ kind: 'scope', stage: 'diagnosis-held' });
+    // Sans cadrage, ou numéro de forme inattendue : le feu vert attendu, comme avant.
+    for (const bad of [null, undefined, '', 'abc', 222222, '0', 'HD-222222', ['222222']]) expect(held({ scoping: bad }), JSON.stringify(bad)).toMatchObject({ scoping: null, todo: { kind: 'go' } });
+    // Feu vert déjà pris, run en cours, demande close ailleurs : plus rien « à toi ».
+    expect(held({ phase: 'go' }).todo).toBeNull();
+    expect(held({ running: true }).todo).toBeNull();
+    expect(held({ waitingOn: 'recap' })).toMatchObject({ todo: null, ball: 'done' });
+    // Une question partie vers un collègue passe devant ; rien à corriger se clôt d'abord par le cadrage ouvert.
+    expect(held({ ask: { referent: 'Alex Martin', subject: 'Facturation', channel: 'card' } }).todo).toBeNull();
+    expect(held({ conclusion: 'none' }).todo?.kind).toBe('scope');
+    // Le cadrage ne vaut qu'au diagnostic posé : un correctif en route l'ignore.
+    expect(view({ phase: 'dev', stage: 'dev-running', scoping: '222222' })).toMatchObject({ scoping: null, todo: null });
+    expect(view({ phase: 'relecture', stage: 'pr-awaiting-approval', scoping: '222222', wait: { stage: 'pr-awaiting-approval', waitingOn: 'actor', prNumber: 42 } }).todo?.kind).toBe('pr');
+  });
+  test('scopingOf : la dernière demande de cadrage créée, telle que le lanceur la note', () => {
+    const created = (n: unknown, more: object = {}) => ({ card: 1, status: 'created', created: n, title: 'Chantier', ...more });
+    expect(scopingOf([created(222222)])).toBe('222222');
+    expect(scopingOf([created(222222), created(1333333)])).toBe('1333333');
+    expect(scopingOf([created('HD-222222')])).toBe('222222');
+    // Création refusée ou sautée : rien n'est ouvert ; une création plus ancienne tient.
+    expect(scopingOf([{ card: 2, status: 'skipped', created: null, reason: 'refusée' }])).toBeNull();
+    expect(scopingOf([created(222222), { card: 2, status: 'skipped', created: null }])).toBe('222222');
+    for (const bad of [null, undefined, 'x', {}, [], [null], ['x'], [created(null)], [created(0)], [created('abc')], [created(12)]]) expect(scopingOf(bad), JSON.stringify(bad)).toBeNull();
   });
   test('diagnostic sans correctif de code : à clore, ou geste à la main — plus un feu vert attendu', () => {
     const held = (conclusion: unknown, o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', conclusion, fixKinds: ['none', 'external', 'Pas-Un-Type', 7], ...o });
