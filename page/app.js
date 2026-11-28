@@ -756,7 +756,8 @@ function renderStatus() {
   const line = $('statusline'), more = $('statusmore'); if (!line || !more) return;
   const now = Date.now(), qs = quotas().filter(v => v.ok).map(v => ({ ...v, resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }));
   const chips = statusChips(qs, suggestionMode(data && data.quota, data && data.promptSuggestion, now), vitalsView(data && data.vitals, ui().vitals, now), signalsNow());
-  const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip, c.menu || ''].join('\u0001')).join('\u0002');
+  { const h = switchHintNow(); if (h) chips.splice(statusChips(qs, null, null, null).length, 0, { b: '', text: switchText(h), level: 'ask', tip: switchTip(h), sw: h.to }); }   // bascule suggérée : à côté du quota
+  const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip, c.menu || '', c.sw || '', canWrite ? 1 : 0].join('\u0001')).join('\u0002');
   if (line.dataset.sig === sig) return; line.dataset.sig = sig;
   line.hidden = !chips.length; more.hidden = !chips.length || !statusOpen; line.setAttribute('aria-expanded', String(statusOpen));
   line.title = statusOpen ? T('Replier le quota, l’état du poste et les signaux', 'Fold the quota, the machine state and the signals') : T('Déplier le détail : quota, état du poste, signaux', 'Unfold the details: quota, machine state, signals');
@@ -765,6 +766,7 @@ function renderStatus() {
   for (const c of chips) {
     const s = el('span', 'stc' + (c.level ? ' ' + c.level : '')); if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; line.append(s);
     // Un dépôt en échec : le clic déplie le détail et ouvre le menu de sa case (voir l'exécution, enquêter).
+    if (c.sw && canWrite && !REMOTE) s.onclick = e => { e.stopPropagation(); void accountLogin(c.sw); };
     if (c.menu && canWrite) s.onclick = e => { e.stopPropagation(); if (!statusOpen) line.click(); renderSignals(); setTimeout(() => { const b = [...document.querySelectorAll('#signals .scell')].find(x => x.dataset.key === c.menu); if (b) b.click(); }, 0); };
   }
 }
@@ -777,7 +779,8 @@ function renderQuota() {
   const named = v => vs.length > 1 || (known && !v.active);                       // le nom dès qu'un relevé n'est pas celui des sessions
   const sm = suggestionMode(data && data.quota, data && data.promptSuggestion, Date.now());
   const sig = (wait ? 'wait:' + wait.alias + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
-  const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('');           // compte connecté : la mise en avant suit la bascule /login
+  const sw = switchHintNow();
+  const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('') + '|' + (sw ? switchText(sw) + (canWrite ? 'w' : 'r') : '');           // compte connecté : la mise en avant suit la bascule /login
   if (box.dataset.sig === sigA) return; box.dataset.sig = sigA; box.replaceChildren();
   for (const v of vs) {
     const d = el('div', 'qline' + (v.stale ? ' stale' : '') + (v.active && vs.length > 1 ? ' active' : ''));
@@ -802,6 +805,12 @@ function renderQuota() {
     d.title = T('Compte connecté ' + wait.alias + ' : pas encore de relevé, la sonde le mesure (une minute au plus après la bascule).', 'Signed-in account ' + wait.alias + ': no reading yet, the probe is measuring it (within a minute of the switch).');
     const c = el('div', 'qcell'), t = el('span', 'qt'); t.append(el('b', null, '— %'), ' ' + wait.alias.split('@')[0]);
     c.append(t, el('span', 'qx', T('mesure en cours', 'measuring'))); d.append(c);
+    box.append(d);
+  }
+  if (sw) {                                                                     // bascule suggérée : un clic ouvre la connexion sur ce compte
+    const d = el('div', 'qdeg ask qsw'); d.title = switchTip(sw);
+    d.append(el('span', null, switchText(sw)), el('span', 'qx', canWrite && !REMOTE ? T('passer sur ce compte', 'switch to this account') : ''));
+    if (canWrite && !REMOTE) d.onclick = () => void accountLogin(sw.to);
     box.append(d);
   }
   if (sm) {
@@ -860,6 +869,24 @@ function quotaSection() {
 // de l'état, heure de la demande faite depuis cette fenêtre, maintenant) → null tant que le compte n'a pas changé, sinon
 // { email, restart } ; `restart` : la bascule a été demandée d'ici il y a moins d'un quart d'heure — c'est à cette
 // fenêtre de proposer la relance des sessions, pas à toutes celles qui sont ouvertes.
+// SUGGESTION DE BASCULE : le compte connecté a franchi un seuil (semaine en alerte, pleine avant la remise, ou un modèle
+// presque épuisé) et un AUTRE compte déjà mesuré a de la marge — sa remise est passée depuis son relevé, ou il est sans
+// alerte et au moins 20 points sous le compte connecté. Seul le compte connecté est mesuré : le relevé de l'autre date
+// de sa dernière connexion (`age`), c'est un minimum s'il a servi ailleurs depuis. Le moins consommé l'emporte.
+// switchHint est PURE (testée) : (relevés [quotaView]) → null ou { to, pct, expired, age }.
+function switchHint(vs) {
+  const act = (vs || []).find(v => v.active && v.ok && !v.expired); if (!act) return null;
+  if (act.level !== 'ask' && act.level !== 'waiting' && !(act.models || []).some(m => m.level === 'waiting')) return null;
+  const est = v => v.expired ? 0 : v.pct;
+  const best = vs.filter(v => !v.active && v.ok && /^[^\s@]+@[^\s@]+$/.test(v.alias)
+    && (v.expired || (v.level === 'busy' && !(v.models || []).some(m => m.level !== 'busy') && v.pct <= act.pct - 20))).sort((a, b) => est(a) - est(b))[0];
+  return best ? { to: best.alias, pct: best.pct, expired: !!best.expired, age: best.age } : null;
+}
+const switchHintNow = () => switchHint(quotas());
+const switchText = h => '↔ ' + h.to.split('@')[0] + T(' : ', ': ') + (h.expired ? T('remise passée', 'reset passed') : Math.round(h.pct) + ' %');
+const switchTip = h => T('Le compte connecté approche de sa limite ; ' + h.to + (h.expired ? ' a passé sa remise depuis son dernier relevé (' + Math.round(h.pct) + ' % alors)' : ' en était à ' + Math.round(h.pct) + ' %') + (h.age != null ? ', relevé il y a ' + ago(h.age) : '') + '. Seul le compte connecté est mesuré : ce chiffre date de sa dernière connexion.',
+  'The signed-in account is close to its limit; ' + h.to + (h.expired ? ' has passed its reset since its last reading (' + Math.round(h.pct) + '% then)' : ' was at ' + Math.round(h.pct) + '%') + (h.age != null ? ', read ' + ago(h.age) + ' ago' : '') + '. Only the signed-in account is measured: this figure dates from its last sign-in.')
+  + (canWrite && !REMOTE ? T('\nClic : passer sur ce compte (claude auth login, à valider dans le navigateur).', '\nClick: switch to that account (claude auth login, to confirm in the browser).') : '');
 const ACCOUNT_RX = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 function accountSwitch(prev, cur, askedAt, now) {
   if (!prev || !cur || !cur.uuid || prev === cur.uuid) return null;
@@ -8556,9 +8583,10 @@ function renderNew() {
   const acts = el('div', 'actions'); acts.append(go, save, cancel);
   if (draft) { const del = el('button', 'danger', T('Supprimer le brouillon', 'Delete the draft')); del.onclick = () => deleteDraft(); acts.append(del); }
   const trust = el('div', 'hint warn'); trust.id = 'nf-trust'; trust.hidden = true;
+  const acctWarn = el('div', 'hint warn'); acctWarn.id = 'nf-acct'; acctWarn.hidden = true;
   br.addEventListener('input', () => trustHint());
   if (hosts.length) f.append(el('label', null, T('Poste', 'Machine')), host, hostHint);
-  f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust,
+  f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust, acctWarn,
            el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json — un dossier absent s’y ajoute.', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json — add a missing folder there.')),
            el('label', null, T('Premier message', 'First message')), pr, startBox, optBox,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
@@ -8574,6 +8602,7 @@ function renderNew() {
   const loadFolders = () => { const h = newHost; fetch(hx('/api/folders'), { cache:'no-store' }).then(r => r.json()).then(r => {
     if (!newMode || !cwd.isConnected || newHost !== h) return;
     cwd.replaceChildren(); const last = localStorage.getItem('cc.newcwd' + (h ? ':' + h : ''));
+    cwd.dataset.account = r.account || '';                // compte connecté sur le poste choisi (serveur : /api/folders)
     if (r.error) { cwd.append(el('option', null, r.error)); return; }   // poste injoignable entre-temps : dit, rien à lancer
     // Dossier déclaré (newSession.folders de config.json) sans session récente : ni date ni compte, juste « déclaré ».
     for (const d of r.folders || []) {
@@ -8583,7 +8612,8 @@ function renderNew() {
       const o = el('option', null, (d.declared ? '★ ' : '') + (short(d.path) || d.path) + info + warn); o.value = d.path;
       if (d.untrusted) o.dataset.untrusted = '1';
       if (d.branchUntrusted) o.dataset.branchUntrusted = '1';
-      o.title = d.path + (d.declared ? T('\nDéclaré dans config.json (newSession.folders)', '\nDeclared in config.json (newSession.folders)') : '') + (d.untrusted ? '\n' + untrustedHint() : ''); cwd.append(o);
+      if (d.expects) o.dataset.expects = d.expects;
+      o.title = d.path + (d.expects ? T('\nCompte attendu : ', '\nExpected account: ') + d.expects + ' (newSession.accounts)' : '') + (d.declared ? T('\nDéclaré dans config.json (newSession.folders)', '\nDeclared in config.json (newSession.folders)') : '') + (d.untrusted ? '\n' + untrustedHint() : ''); cwd.append(o);
     }
     cwd.onchange = () => { trustHint(); loadStarters(); };
     // Worktree choisi dans l'écran 🌿 sans être dans la liste : ajouté en tête (le serveur le reconnaît, worktrees.ts).
@@ -8615,8 +8645,20 @@ function trustHintText(branch, untrusted, branchUntrusted) {
   if (branch) return branchUntrusted ? T('⚠ Branche neuve : le dépôt principal n’est pas approuvé dans Claude Code, qui demandera donc d’approuver le worktree créé — réponds dans l’onglet, sinon la session reste bloquée sans apparaître ici.', '⚠ New branch: the main repository is not trusted in Claude Code, which will therefore ask to trust the new worktree — answer in the tab, or the session stays stuck without showing up here.') : '';
   return untrusted ? untrustedHint() : '';
 }
+// COMPTE ATTENDU dans un dossier (`newSession.accounts` de config.json ; /api/folders → `expects` par dossier et
+// `account`, le compte connecté sur le poste choisi). Rien n'est empêché : le formulaire prévient, et le lancement
+// demande confirmation. accountMismatch est PURE (testée) : (compte attendu, compte connecté) → '' ou l'avertissement.
+function accountMismatch(expects, signedIn) {
+  if (!expects || String(expects).toLowerCase() === String(signedIn || '').toLowerCase()) return '';
+  return T('⚠ Ce dossier attend le compte ' + expects + ' ; ' + (signedIn ? 'le compte connecté est ' + signedIn : 'aucun compte connecté n’est connu') + '.',
+    '⚠ This folder expects the account ' + expects + '; ' + (signedIn ? 'the signed-in account is ' + signedIn : 'no signed-in account is known') + '.');
+}
+const newMismatch = () => { const cwd = $('nf-cwd'), o = cwd && !cwd.disabled && cwd.selectedOptions && cwd.selectedOptions[0]; return o ? { expects: o.dataset.expects || '', text: accountMismatch(o.dataset.expects, cwd.dataset.account) } : { expects: '', text: '' }; };
 function trustHint() {
   const h = $('nf-trust'), cwd = $('nf-cwd'), br = $('nf-branch'); if (!h || !cwd) return;
+  { const a = $('nf-acct'), m = newMismatch();
+    if (a) { a.hidden = !m.text; a.replaceChildren(m.text);
+      if (m.text && !newHost && canWrite && !REMOTE) { const b = el('button', null, T('Passer sur ce compte…', 'Switch to this account…')); b.type = 'button'; b.title = accountTip(m.expects); b.onclick = () => void accountLogin(m.expects); a.append(' ', b); } } }
   const o = cwd.selectedOptions && cwd.selectedOptions[0];
   const text = trustHintText(!!(br && br.value.trim()), !!(o && o.dataset.untrusted), !!(o && o.dataset.branchUntrusted));
   h.hidden = !text; h.textContent = text;
@@ -8638,6 +8680,9 @@ async function launchNew() {
     return say(br.value ? T(needs.cmd + ' part d’une branche neuve : nom proposé « ' + br.value + ' » — ajuste-le puis relance', needs.cmd + ' starts on a new branch: proposed name "' + br.value + '" — adjust it, then launch again')
       : T(needs.cmd + ' part d’une branche neuve : donne-lui un nom', needs.cmd + ' starts on a new branch: give it a name'));
   }
+  { const m = newMismatch();                               // mauvais compte : on le dit avant, rien ne part sans un oui
+    if (m.text && !await ask(T('Lancer sous un autre compte que celui attendu ?', 'Launch under another account than the expected one?') + '\n\n' + m.text.replace(/^⚠ /, '')
+      + T('\nLa session consommera le quota du compte connecté.', '\nThe session will use the quota of the signed-in account.'), T('Lancer quand même', 'Launch anyway'))) return; }
   launching = true; $('nf-go').disabled = true; say(T('lancement d’une nouvelle session…', 'starting a new session…'));
   try {
     // Autre poste : les pièces jointes y sont d'abord recopiées par le serveur, et le message cite leur chemin là-bas.

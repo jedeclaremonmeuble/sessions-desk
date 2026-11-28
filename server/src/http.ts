@@ -1085,7 +1085,8 @@ export class Server {
           body = JSON.stringify({ commands: await this.actions.commands.list(dir ? dir.path : psString(s?.cwd)), shortcuts: this.cfg.ui.shortcuts ?? defaultShortcuts(), starters, branchStarters });
           break;
         }
-        case '/api/folders': body = JSON.stringify({ folders: await this.d.newFolders() }); break;
+        // `account` : le compte connecté sur CE poste, à comparer au compte attendu d'un dossier (`expects`).
+        case '/api/folders': body = JSON.stringify({ folders: await this.d.newFolders(), account: this.d.accountNow(nowMs()).account?.email || null }); break;
         case '/api/tag-vocab': body = JSON.stringify(this.d.tagVocab()); break;
         case '/api/teams-wait': {                        // boutons des attentes Teams : Invoke-TeamsWaitAction
           const j = await payload();

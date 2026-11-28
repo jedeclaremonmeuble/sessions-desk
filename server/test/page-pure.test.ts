@@ -132,6 +132,53 @@ describe('accountSwitch', () => {
   });
 });
 
+// ───── Suggestion de bascule, compte attendu par dossier ─────
+describe('switchHint', () => {
+  const { switchHint } = load(grab('switchHint'), ['switchHint']);
+  const v = (o: Record<string, unknown>) => ({ alias: 'moi@example.com', active: false, ok: true, expired: false, pct: 10, level: 'busy', models: [], age: 3 * HOUR, ...o });
+  const tight = v({ active: true, pct: 85, level: 'ask' });
+  test('compte connecté sans alerte, ou sans autre compte : rien', () => {
+    expect(switchHint!([v({ active: true, pct: 50 }), v({ alias: 'autre@example.com' })])).toBeNull();
+    expect(switchHint!([tight])).toBeNull();
+    expect(switchHint!([])).toBeNull();
+    expect(switchHint!([v({ alias: 'autre@example.com' })])).toBeNull();        // compte connecté inconnu
+  });
+  test('en alerte, un autre compte a de la marge : proposé, avec l’âge de son relevé', () => {
+    expect(switchHint!([tight, v({ alias: 'autre@example.com', pct: 12 })])).toEqual({ to: 'autre@example.com', pct: 12, expired: false, age: 3 * HOUR });
+  });
+  test('un modèle presque épuisé suffit, même si la semaine va bien', () => {
+    const act = v({ active: true, pct: 40, models: [{ name: 'Opus', pct: 97, level: 'waiting' }] });
+    expect(switchHint!([act, v({ alias: 'autre@example.com', pct: 5 })])).toMatchObject({ to: 'autre@example.com' });
+  });
+  test('l’autre compte est écarté : pas 20 points de mieux, lui-même en alerte, un de ses modèles en alerte, sans adresse', () => {
+    expect(switchHint!([tight, v({ alias: 'autre@example.com', pct: 70 })])).toBeNull();
+    expect(switchHint!([v({ active: true, pct: 99, level: 'waiting' }), v({ alias: 'autre@example.com', pct: 78, level: 'ask' })])).toBeNull();
+    expect(switchHint!([tight, v({ alias: 'autre@example.com', pct: 12, models: [{ name: 'Opus', pct: 90, level: 'ask' }] })])).toBeNull();
+    expect(switchHint!([tight, v({ alias: 'a1b2c3d4', pct: 12 })])).toBeNull();
+    expect(switchHint!([tight, v({ alias: 'autre@example.com', ok: false, pct: null })])).toBeNull();
+  });
+  test('remise passée depuis le relevé : compté comme vide, donc préféré', () => {
+    const h = switchHint!([tight, v({ alias: 'bas@example.com', pct: 8 }), v({ alias: 'remis@example.com', pct: 96, level: 'idle', expired: true })]);
+    expect(h).toMatchObject({ to: 'remis@example.com', pct: 96, expired: true });
+  });
+  test('le relevé du compte connecté d’avant la remise ne déclenche rien', () => {
+    expect(switchHint!([v({ active: true, pct: 99, level: 'idle', expired: true }), v({ alias: 'autre@example.com' })])).toBeNull();
+  });
+});
+
+describe('accountMismatch', () => {
+  const { accountMismatch } = load(grab('accountMismatch'), ['accountMismatch']);
+  test('aucune règle, ou le bon compte (casse ignorée) : rien', () => {
+    expect(accountMismatch!('', 'moi@example.com')).toBe('');
+    expect(accountMismatch!(undefined, null)).toBe('');
+    expect(accountMismatch!('Moi@Example.com', 'moi@example.com')).toBe('');
+  });
+  test('un autre compte, ou aucun compte connu : l’avertissement nomme les deux', () => {
+    expect(accountMismatch!('pro@example.com', 'moi@example.com')).toBe('⚠ Ce dossier attend le compte pro@example.com ; le compte connecté est moi@example.com.');
+    expect(accountMismatch!('pro@example.com', '')).toContain('aucun compte connecté n’est connu');
+  });
+});
+
 // ───── Compte d'une session, relance à la fin du tour ─────
 describe('accountTag', () => {
   const { accountTag } = load(grab('accountTag'), ['accountTag']);

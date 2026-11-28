@@ -14,14 +14,14 @@ import { lastNewsAt } from './quiet.ts';
 import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
 import { pendingSchedules, ScheduleScan } from './scheduled.ts';
-import { accountSince, activeAccount, markActiveAccount, onFormerAccount, readAccountSince, readClaudeUsage, promptSuggestionSetting, usageFile, type Account, type AccountSince } from './usage.ts';
+import { accountSince, activeAccount, expectedAccount, markActiveAccount, onFormerAccount, readAccountSince, readClaudeUsage, promptSuggestionSetting, usageFile, type Account, type AccountSince } from './usage.ts';
 import { isProbeCwd } from './usage-probe.ts';
 import { AskJudge, claudeAskAsync } from './asks-judge.ts';
 import { T } from './i18n.ts';
 import { explainStatus, HOOK_SETTLE_MS, IDLE_CONFIRM_MS, SCREEN_AFTER_MS, type StatusExplain } from './explain.ts';
 import { Drafts } from './drafts.ts';
 import { ClaudeJson, claudeJsonPath, TrustReader } from './trust.ts';
-import { McpConfigReader, McpScan, mcpDown, mcpServers, type McpView } from './mcp.ts';
+import { McpConfigReader, McpScan, mcpDown, mcpServers, projectRoot, type McpView } from './mcp.ts';
 import { StepsScan, stepsView } from './steps.ts';
 import { BrowserScan, browserView } from './browser.ts';
 import { LaunchWatch, type Observed } from './launch-watch.ts';
@@ -228,7 +228,9 @@ export function loadVocab(tagsDir?: string, fallback: { domaines: string[]; outi
 }
 
 /** Dossier proposé par « Nouvelle session » ; `declared` : écrit dans `newSession.folders` de config.json. */
-export interface NewFolder { path: string; last: number; count: number; declared?: true; untrusted?: true; branchUntrusted?: true }
+export interface NewFolder { path: string; last: number; count: number; declared?: true; untrusted?: true; branchUntrusted?: true;
+  /** Compte Claude attendu dans ce dossier (`newSession.accounts`) ; absent : aucune règle. */
+  expects?: string }
 /** Fusionne les dossiers récents et les dossiers déclarés : un déclaré déjà récent garde sa place (et sa date),
  *  un déclaré sans session récente vient après les récents, dans l'ordre du fichier. Un dossier disparu n'est
  *  jamais proposé. */
@@ -1019,7 +1021,16 @@ export class Dashboard {
     for (const s of await this.openSessions()) add(s.cwd, nowMs());
     return withDeclaredFolders([...by.values()], this.cfg.newFolders ?? [], isDir)
       .map((f) => (this.trusted(f.path) === false ? { ...f, untrusted: true as const } : f))
-      .map((f) => (this.branchTrusted(f.path) === false ? { ...f, branchUntrusted: true as const } : f));
+      .map((f) => (this.branchTrusted(f.path) === false ? { ...f, branchUntrusted: true as const } : f))
+      .map((f) => { const expects = this.expects(f.path); return expects ? { ...f, expects } : f; });
+  }
+  /** Compte attendu dans `path` (usage.ts, expectedAccount). Un worktree rangé hors de son dépôt suit la règle du
+   *  dépôt : sa racine n'est lue sur disque que si une règle existe et que le chemin n'en suit aucune. */
+  expects(path: string): string | null {
+    const rules = this.cfg.newAccounts ?? []; if (!rules.length) return null;
+    const direct = expectedAccount(rules, path); if (direct) return direct;
+    let root: string | null = null; try { root = projectRoot(path); } catch { /* hors dépôt, ou illisible */ }
+    return root ? expectedAccount(rules, path, root) : null;
   }
 
   /** Le dossier est-il approuvé par Claude Code (lui ou un parent) ? null : configuration de Claude Code illisible. */

@@ -952,6 +952,32 @@
           "description": "Folders always offered by New session.",
           "maxItems": 50
         },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["account", "folders"],
+            "properties": {
+              "account": {
+                "type": "string",
+                "description": "Address of the Claude account expected there.",
+                "pattern": "^[^\\s@'\"`;]+@[^\\s@'\"`;]+$",
+                "maxLength": 254
+              },
+              "folders": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/path"
+                },
+                "description": "Folders (and what they contain) where that account is expected.",
+                "maxItems": 50
+              }
+            }
+          },
+          "description": "Claude account expected per folder: New session warns before launching under another one.",
+          "maxItems": 20
+        },
         "starters": {
           "type": "array",
           "items": {
