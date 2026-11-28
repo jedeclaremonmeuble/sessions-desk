@@ -95,6 +95,22 @@ describe('quotaView', () => {
   });
 });
 
+// ───── Changer de compte Claude à distance ─────
+describe('loginStep', () => {
+  const { loginStep } = load(grab('loginStep'), ['loginStep']);
+  test('lien et saisie du code seulement quand la commande attend le code', () => {
+    expect(loginStep!({ state: 'code', url: 'https://claude.ai/x', email: 'alex@example.com' })).toMatchObject({ link: 'https://claude.ai/x', input: true, end: false });
+    expect(loginStep!({ state: 'code', url: 'https://claude.ai/x', email: '' }).text).not.toContain('()');
+    for (const s of ['starting', 'checking']) expect(loginStep!({ state: s, url: 'https://claude.ai/x' }), s).toMatchObject({ link: '', input: false, end: false });
+  });
+  test('fin : réussite, échec avec sa raison, ou abandon', () => {
+    expect(loginStep!({ state: 'done' })).toMatchObject({ text: 'Connexion réussie.', end: true });
+    expect(loginStep!({ state: 'failed', error: 'code refusé' })).toMatchObject({ text: 'Échec : code refusé', end: true });
+    expect(loginStep!({ state: 'idle' }).end).toBe(true);
+    expect(loginStep!(null).end).toBe(true);
+  });
+});
+
 // ───── Changer de compte Claude ─────
 describe('accountSwitch', () => {
   const { accountSwitch } = load(grab('accountSwitch'), ['accountSwitch']);

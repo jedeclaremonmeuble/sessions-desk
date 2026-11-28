@@ -966,6 +966,9 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 .teamnote { margin:0; padding:10px 12px; border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; min-height:120px; flex:1 1 auto; font-size:12px; }
 .teamhist { display:flex; align-items:center; gap:6px; cursor:pointer; }
 .teammsg { font-style:italic; overflow-wrap:anywhere; } .teamwarn { color:var(--waiting); }
+.logindlg [hidden] { display:none !important; }
+.logindlg input { width:100%; box-sizing:border-box; padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:var(--bg, transparent); color:var(--ink); font:inherit; font-family:ui-monospace, monospace; }
+.logindlg a { align-self:flex-start; font-weight:600; }
 .askdlg::backdrop { background:rgba(0,0,0,.35); }
 .askq { font-weight:600; font-size:15px; white-space:pre-line; overflow-wrap:anywhere; }
 .askbody { color:var(--mute); white-space:pre-line; overflow-wrap:anywhere; overflow:auto; min-height:0; }
