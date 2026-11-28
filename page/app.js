@@ -814,7 +814,7 @@ function renderQuota() {
 // estompés comme dans le bandeau. Compte connecté inconnu : tous les comptes, comme avant. Dépliage gardé pour la session.
 function quotaSection() {
   const vs = quotas(); if (!vs.length) return null;
-  const split = vs.length > 1 && vs.some(v => v.active);
+  const known = vs.some(v => v.active), split = vs.length > 1 && known;
   const box = el('div', 'qcards'), wrap = el('div'); wrap.append(box);
   let others = box;
   if (split) {
@@ -844,8 +844,55 @@ function quotaSection() {
     if (v.fiveHour) lines.push([T('fenêtre 5 h', '5 h window'), Math.round(v.fiveHour.pct) + ' %' + (v.fiveHour.reset ? T(' · remise ', ' · reset ') + atFr(v.fiveHour.reset) : '')]);
     if (v.age != null) lines.push([T('relevé', 'reading'), T('il y a ' + ago(v.age), ago(v.age) + ' ago') + (v.status && v.status !== 'ok' ? T(' · dernière tentative : ', ' · last attempt: ') + v.status : '') + (v.stale && !v.expired && v.status === 'ok' ? T(' — le collecteur du lanceur tourne-t-il ?', ' — is the launcher collector running?') : '')]);
     const dl = el('dl'); for (const [k, x] of lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
+    if (canWrite && !REMOTE && known && !v.active && ACCOUNT_RX.test(v.alias)) {   // un autre compte déjà mesuré : y passer
+      const act = el('div', 'actions'), b = el('button', null, T('Passer sur ce compte…', 'Switch to this account…')); b.type = 'button';
+      b.title = accountTip(v.alias); b.onclick = () => void accountLogin(v.alias); act.append(b); c.append(act);
+    }
     (v.active || !split ? box : others).append(c);
   }
+  return wrap;
+}
+// ── Changer de compte Claude ──
+// La connexion est celle de Claude Code lui-même (`claude auth login`, dans un onglet de terminal de CE poste — serveur :
+// /api/account/login) : la page la demande, ne lit aucun jeton, puis guette le compte connecté dans l'état
+// (data.account). accountSwitch est PURE (testée : server/test/page-pure.test.ts) : (compte vu au tour d'avant, compte
+// de l'état, heure de la demande faite depuis cette fenêtre, maintenant) → null tant que le compte n'a pas changé, sinon
+// { email, restart } ; `restart` : la bascule a été demandée d'ici il y a moins d'un quart d'heure — c'est à cette
+// fenêtre de proposer la relance des sessions, pas à toutes celles qui sont ouvertes.
+const ACCOUNT_RX = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+function accountSwitch(prev, cur, askedAt, now) {
+  if (!prev || !cur || !cur.uuid || prev === cur.uuid) return null;
+  return { email: cur.email || '', restart: !!askedAt && now - askedAt < 15 * 60000 };
+}
+const accountTip = email => T('Ouvre un onglet de terminal sur « claude auth login' + (email ? ' --email ' + email : '') + ' » : la connexion se valide dans le navigateur' + (email ? ', sur ce compte' : ', où tu choisis le compte') + '. Sessions Desk ne lit aucun jeton. Une fois le compte changé, la page propose de relancer les sessions inactives : une session garde l’ancien compte tant qu’elle n’a pas redémarré.',
+  'Opens a terminal tab on "claude auth login' + (email ? ' --email ' + email : '') + '": the sign-in is confirmed in the browser' + (email ? ', on that account' : ', where you pick the account') + '. Sessions Desk reads no token. Once the account has changed, the page offers to restart the idle sessions: a session keeps the former account until it restarts.');
+let acctSeen = null, acctAsked = 0;
+async function accountLogin(email) {
+  if (!canWrite || REMOTE) return;
+  try {
+    const r = await post('/api/account/login' + (email ? '?email=' + encodeURIComponent(email) : ''));
+    if (r.error) return say(r.error);
+    acctAsked = Date.now(); say(T('terminal ouvert sur la connexion de Claude Code : à valider dans le navigateur', 'terminal opened on Claude Code’s sign-in: confirm it in the browser'));
+  } catch { say(T('échec de la demande', 'request failed')); }
+}
+// À chaque état reçu : le compte connecté a-t-il changé ? On le dit, et la fenêtre qui a demandé la bascule propose la relance.
+function accountTick() {
+  const cur = data && data.account, sw = accountSwitch(acctSeen, cur, acctAsked, Date.now());
+  if (cur && cur.uuid) acctSeen = cur.uuid;
+  if (!sw) return;
+  const who = sw.email || T('nouveau compte', 'new account');
+  say(T('compte Claude connecté : ', 'Claude account signed in: ') + who);
+  if (!sw.restart) return;
+  acctAsked = 0;
+  if (canWrite && restartPlan(allItems()).go.length) void restartMany(T('Compte connecté : ' + who + '. ', 'Signed-in account: ' + who + '. '));
+}
+// Ligne « compte connecté » de la vue d'ensemble, sous les cartes de quota (ou seule, module « quota » éteint).
+function accountPanel() {
+  if (!canWrite || REMOTE) return null;
+  const a = data && data.account, wrap = el('div', 'acct'), act = el('div', 'actions');
+  const b = el('button', null, a ? T('Changer de compte…', 'Switch account…') : T('Se connecter…', 'Sign in…')); b.type = 'button';
+  b.title = accountTip(''); b.onclick = () => void accountLogin(''); act.append(b);
+  wrap.append(el('div', 'empty', a ? T('Compte connecté : ', 'Signed-in account: ') + (a.email || a.uuid.slice(0, 8)) : T('Aucun compte Claude connecté sur ce poste', 'No Claude account signed in on this machine')), act);
   return wrap;
 }
 // « shell » (tour fini, commande en arrière-plan) : si son dernier message te pose une question, c'est à toi ;
@@ -2134,11 +2181,11 @@ const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done'
 const restartCounts = list => RESTART_GROUPS.map(([t, st]) => [t, list.filter(it => st.includes(it.state)).length]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join(' · ');
 const restartSig = () => { const p = restartPlan(allItems()); return (canWrite ? 'w' : 'r') + (restartingMany ? '!' : '') + p.go.map(it => it.key + it.state).join(',') + '|' + p.skip.map(s => s.it.key).join(','); };
 let restartingMany = false;
-async function restartMany() {
+async function restartMany(lead) {                        // `lead` : ce qui amène la question (compte changé), devant elle
   if (restartingMany || !canWrite) return;
   const { go, skip } = restartPlan(allItems());
   if (!go.length) return say(T('aucune session à relancer', 'no session to restart'));
-  if (!await ask(T('Relancer ' + plural(go.length, 'session', 'sessions') + ' ?\n\n', 'Restart ' + plural(go.length, 'session', 'sessions') + '?\n\n') + restartCounts(go)
+  if (!await ask((typeof lead === 'string' ? lead : '') + T('Relancer ' + plural(go.length, 'session', 'sessions') + ' ?\n\n', 'Restart ' + plural(go.length, 'session', 'sessions') + '?\n\n') + restartCounts(go)
     + T('\n\nChacune reçoit /exit puis reprend sa conversation (--resume), dans son onglet quand c’est possible, sinon dans un nouvel onglet. Le process redémarre : nouveau compte pris en compte, serveurs MCP réinitialisés. Une session dont l’invite porte un brouillon est laissée telle quelle.', '\n\nEach one gets /exit then resumes its conversation (--resume), in its own tab when possible, otherwise in a new tab. The process restarts: new account taken into account, MCP servers reset. A session with a draft in its prompt is left as it is.')
     + (skip.length ? T('\n\nNon relancée' + (skip.length > 1 ? 's' : '') + ' :\n', '\n\nNot restarted:\n') + skip.map(s => '• ' + label(s.it) + ' — ' + s.why).join('\n') : '')
     + T('\n\nDurée : environ ' + Math.round(20 + go.length * 1.5) + ' s.', '\n\nDuration: about ' + Math.round(20 + go.length * 1.5) + ' s.'), T('Relancer', 'Restart'))) return;
@@ -8845,11 +8892,12 @@ function renderOverview() {
   head.append(tiles);
   const cl = allItems().filter(closable);
   const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
-    + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status).join(',') + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
+    + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
   if (body.dataset.sig === 'overview' && body.dataset.n === nsig) return;
   body.dataset.sig = 'overview'; body.dataset.n = nsig; body.replaceChildren();
   const rp = rebootPanel(); if (rp) body.append(rp);
   const qs = quotaSection(); if (qs) body.append(el('h2', null, T('Quota Claude de la semaine', 'Claude quota this week')), qs);
+  const ap = accountPanel(); if (ap) { if (!qs) body.append(el('h2', null, T('Compte Claude', 'Claude account'))); body.append(ap); }
   const sg = suggestPanel(); if (sg) body.append(sg);
   const sp = restartPanel(); if (sp) body.append(sp);
   const as = automationSection(); if (as) body.append(el('h2', null, T('Automates du poste', 'Automations on this machine')), as);
@@ -10013,7 +10061,7 @@ async function tick() {
   try {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
-    followClose(); followRunOpen(); soundTick();
+    followClose(); followRunOpen(); soundTick(); accountTick();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
