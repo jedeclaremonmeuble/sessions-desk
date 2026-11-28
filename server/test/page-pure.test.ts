@@ -305,6 +305,7 @@ describe('abandonRefusal', () => {
 // ───── « À toi » : ce qu'une demande du lanceur attend de l'utilisateur ─────
 const runTodo =load(grabConst('STAGE_FR') + grab('runTodo'), ['runTodo']).runTodo!;
 const scopingSession = load(grab('scopingSession'), ['scopingSession']).scopingSession!;
+const takeoverSession = load(grabConst('TAKEN_FN') + grab('takeoverSession'), ['takeoverSession']).takeoverSession!;
 
 // L'étape n'est plus lue par la page : le serveur dit ce qui est « à toi » (run.view.todo — server/test/launcher-view.test.ts).
 describe('runTodo', () => {
@@ -373,6 +374,33 @@ describe('runTodo', () => {
     expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }, {}, { resumed: null, runs: [{ resumed: null }, { resumed: 's-4' }] }), false)).toEqual(tab);
     for (const kind of ['pr', 'refused', 'go', 'close']) expect(runTodo(it({ kind, stage: 'diagnosis-held' }, {}, { resumed: 's-4' }), false)).toMatchObject({ kind });
     expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }, {}, { resumed: 's-4', cards: [{ kind: 'question' }] }), false)).toMatchObject({ kind: 'question' });
+  });
+
+  test('sujet repris dans une session neuve : même pastille, et même réserve pour les gestes du lanceur', () => {
+    const tab = { kind: 'resumed', text: '↪ Reprise en session', sid: 's-9' };
+    expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }, {}, { taken: 's-9' }), false)).toEqual(tab);
+    expect(runTodo(it({ kind: 'other', stage: 'dev-failed' }, {}, { taken: null, runs: [{ taken: null }, { taken: 's-9' }] }), false)).toEqual(tab);
+    // La conversation d'un run rouverte passe devant : c'est elle que « Voir la session » montre.
+    expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }, {}, { resumed: 's-4', taken: 's-9' }), false)).toMatchObject({ sid: 's-4' });
+    for (const kind of ['pr', 'refused', 'go', 'close']) expect(runTodo(it({ kind, stage: 'diagnosis-held' }, {}, { taken: 's-9' }), false)).toMatchObject({ kind });
+  });
+
+  test('takeoverSession : la session ouverte qui porte un tag de reprise et cite la demande', () => {
+    const fn = (v: string) => ({ axis: 'fonction', v });
+    const open = [
+      { sessionId: 's-1', title: 'HD-111111 — on en parle seulement', prompts: [{ text: 'HD-111111' }] },
+      { sessionId: 's-2', title: 'Automate HD-111111', headless: true, tags: [fn('reprise-demande')] },
+      { sessionId: 's-3', title: 'Autre demande HD-1111119', tags: [fn('reprise-demande')] },
+      { sessionId: 's-4', title: 'Panier', tags: [{ axis: 'domaine', v: 'panier' }, fn('reprise-demande')], prompts: [{ text: 'hd-111111 — Le total du panier est faux' }] },
+      { sessionId: 's-5', title: 'Suite', tags: [fn('geste-confie'), { axis: 'hd', v: 'HD-111111' }] },
+    ];
+    expect(takeoverSession('111111', open)).toBe('s-4');
+    expect(takeoverSession('111111', open.slice(0, 3))).toBeNull();
+    expect(takeoverSession('111111', [open[4]])).toBe('s-5');
+    expect(takeoverSession('111111', [{ sessionId: 's-6', title: 'Dev', topicHd: 'HD-111111', tags: [fn('dev-abandonne')] }])).toBe('s-6');
+    expect(takeoverSession('111111', [{ sessionId: 's-7', title: 'Reprendre HD-111111', tags: [fn('cadrage')] }])).toBeNull();
+    for (const bad of [null, '', 'abc', '11.*', undefined]) expect(takeoverSession(bad, open), String(bad)).toBeNull();
+    expect(takeoverSession('111111', null)).toBeNull();
   });
 
   test('rien à faire : run en cours, vue sans « à toi », vue absente', () => {

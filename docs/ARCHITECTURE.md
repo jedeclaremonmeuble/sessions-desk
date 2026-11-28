@@ -267,7 +267,9 @@ the `go`, `merge` and `abandon` runs (`givenRows`).
 question cards and the go-ahead filters that depend on them or on what was just clicked (`goHeldFor`); the open form;
 the "delivery running for N min" note, which the page dates itself; "taken over in a session" (`carried`), which
 replaces a "your turn" with no order to give the launcher (manual action, next step to decide) once the conversation
-of one of the request's runs is reopened in a tab — only the page knows the open sessions. The page does not test a stage name to decide
+of one of the request's runs is reopened in a tab, or once a fresh session took the subject over (`takeoverSession`,
+pure: an open session that carries one of the `fonction` tags the prefilled takeover forms set, `TAKEN_FN`, and cites
+the request) — only the page knows the open sessions. The page does not test a stage name to decide
 what to show — `server/test/launcher-stage-literals.test.ts` counts the stage names written outside the table and
 lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`) still read the stage on their own.
 
@@ -558,7 +560,9 @@ went elsewhere meanwhile or 90 s passed. Beside it, "Take over in a fresh sessio
 resumes nothing: it opens the new-session form prefilled by `runTakeover` (pure, `run-takeover-page.test.ts`) — the
 request and its title on the first line, then the folder of the run shown — so that the starters of that form apply
 to the subject; a starter put in front keeps that first line as its subject and the proposed branch name comes from
-it. Nothing is launched from there and the launcher is not told: the request keeps its stage.
+it. Nothing is launched from there and the launcher is not told: the request keeps its stage. The form sets the tag
+`fonction: reprise-demande`: while a session that carries it and cites the request is open, the request reads "taken
+over in a session" instead of "your turn" and links to it (`takeoverSession`), as for a reopened conversation.
 
 The sticky header of a session's detail (`#dstick`) holds the name, the state line (state, folder, model, context) and
 the actions on one line when the area is wide. When they do not fit — a long title — `fitStick` moves the state line
