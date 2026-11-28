@@ -5260,6 +5260,7 @@ function deliveryState(band, stage, pr, pend, kinds) {
     'pr-open': not + T('PR' + n + ' ouverte, pas encore livrée', 'PR' + n + ' open, not shipped yet'),
     'no-fix': not + T('aucun correctif prêt', 'no fix ready'),
     'nothing-to-fix': T('✔ Aucun correctif nécessaire' + (why ? ' — ' + why : '') + ' : il ne reste qu’à clore la demande', '✔ No fix needed' + (why ? ' — ' + why : '') + ': the request only needs closing'),
+    'handled': T('✔ Demande traitée hors du lanceur — plus rien n’est attendu', '✔ Request handled outside the launcher — nothing more is expected'),
     'manual-fix': T('🔧 Pas de correctif de code — geste à faire à la main' + (why ? ' (' + why + ')' : ''), '🔧 No code fix — a manual action is needed' + (why ? ' (' + why + ')' : '')),
   }[band.kind];
   // Étape que cette version ne connaît pas : on la dit telle quelle, sans rien affirmer de la livraison.

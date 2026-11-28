@@ -47,7 +47,7 @@ export function scopingOf(v: unknown): string | null {
 /** Couleur de la ligne d'un run : en cours · échec · attend l'utilisateur · réussi · neutre. */
 export type Look = 'busy' | 'waiting' | 'ask' | 'done' | 'idle';
 /** Bandeau « où en est la livraison » : sa couleur (propre au bandeau) et ce qu'il dit — la page a les libellés. */
-export type BandKind = 'in-production' | 'deploying' | 'delivering' | 'deploy-failed' | 'deploy-unknown' | 'rollback' | 'dev-abandoned' | 'pr-closed' | 'diagnosis-skipped' | 'pr-open' | 'no-fix' | 'nothing-to-fix' | 'manual-fix' | 'unknown';
+export type BandKind = 'in-production' | 'deploying' | 'delivering' | 'deploy-failed' | 'deploy-unknown' | 'rollback' | 'dev-abandoned' | 'pr-closed' | 'diagnosis-skipped' | 'pr-open' | 'no-fix' | 'nothing-to-fix' | 'manual-fix' | 'handled' | 'unknown';
 export type Band = { look: 'prod' | 'onway' | 'failed' | 'none'; kind: BandKind };
 
 /** Famille de gestes d'une étape :
@@ -108,7 +108,7 @@ const STAGE_SPEC = {
 } as const satisfies Record<Stage, Spec>;
 
 const BAND_LOOK: Record<BandKind, Band['look']> = { 'in-production': 'prod', 'deploying': 'onway', 'delivering': 'onway', 'pr-open': 'onway',
-  'deploy-failed': 'failed', 'deploy-unknown': 'failed', 'rollback': 'failed', 'dev-abandoned': 'none', 'pr-closed': 'none', 'diagnosis-skipped': 'none', 'no-fix': 'none', 'nothing-to-fix': 'none', 'manual-fix': 'none', 'unknown': 'none' };
+  'deploy-failed': 'failed', 'deploy-unknown': 'failed', 'rollback': 'failed', 'dev-abandoned': 'none', 'pr-closed': 'none', 'diagnosis-skipped': 'none', 'no-fix': 'none', 'nothing-to-fix': 'none', 'manual-fix': 'none', 'handled': 'none', 'unknown': 'none' };
 
 const PR_ORDERS: Order[] = ['merge', 'review', 'recette-skip', 'rework'];
 /** Runs qui travaillent sur une PR. */
@@ -242,7 +242,9 @@ function runLook(i: ViewInput, run: RunState, spec: Spec | null): Look {
   if (run === 'unsettled') return 'idle';
   const outcome = str(i.outcome), verdict = str(i.verdict);
   if (KO.test([outcome, verdict].filter(Boolean).join(' · '))) return 'waiting';
-  if (i.latest && spec?.look) return spec.look;
+  // Plus personne n'est attendu (demande traitée hors du lanceur) : un dev mort n'y réclame plus rien — sans cela la
+  // ligne et la pastille d'étape restaient en rouge sur une demande corrigée par une autre voie.
+  if (i.latest && spec?.look && str(i.waitingOn) !== 'recap') return spec.look;
   return OK.test(outcome) && verdict !== 'a-reprendre' ? 'done' : 'idle';
 }
 
@@ -288,7 +290,11 @@ export function requestView(i: ViewInput): RequestView {
   // « Clore la demande » est la clôture qui convient : « abandonner le sujet » à côté dirait deux fois la même chose.
   const abandon = !held && !closable && (stage ? !!spec?.abandon : true);
   const noFix: BandKind = conclusion === 'none' ? 'nothing-to-fix' : conclusion === 'manual' ? 'manual-fix' : 'no-fix';
-  const kind: BandKind | null = !stage ? null : !spec ? 'unknown' : spec.band === 'fix' ? (pr ? 'pr-open' : noFix) : spec.band;
+  const staged: BandKind | null = !stage ? null : !spec ? 'unknown' : spec.band === 'fix' ? (pr ? 'pr-open' : noFix) : spec.band;
+  // Plus personne n'est attendu alors que le lanceur n'a rien livré lui-même : la demande est traitée hors de lui (le
+  // correctif est parti par une autre voie, ou il n'y en avait pas besoin). « Rien en production — dev abandonné » ou
+  // « pas encore en production » y affirmaient le contraire.
+  const kind: BandKind | null = staged && staged !== 'unknown' && BAND_LOOK[staged] === 'none' && str(i.waitingOn) === 'recap' ? 'handled' : staged;
   // Qui est attendu d'après le lanceur : sur l'attente publiée d'abord (un ordre déposé y met le lanceur), sinon sur l'étape.
   const on = str(w?.waitingOn) || str(i.waitingOn);
   const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : kind && BAND_LOOK[kind] === 'prod' ? 'done'
