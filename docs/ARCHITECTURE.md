@@ -568,7 +568,10 @@ went elsewhere meanwhile or 90 s passed. Beside it, "Take over in a fresh sessio
 resumes nothing: it opens the new-session form prefilled by `runTakeover` (pure, `run-takeover-page.test.ts`) — the
 request and its title on the first line, then the folder of the run shown — so that the starters of that form apply
 to the subject; a starter put in front keeps that first line as its subject and the proposed branch name comes from
-it. Nothing is launched from there and the launcher is not told: the request keeps its stage. The form sets the tag
+it. Nothing is launched from there and the launcher is not told: the request keeps its stage. The machine's
+`modules.launcher.takeoverNote`, carried by `/api/launcher`, is added to that message and to the other prefilled
+takeover messages (dropped or failed development, delegated action, refused delivery) by `withTakeoverNote` (pure):
+what the session must report, and how, is the machine's business, not the page's. The form sets the tag
 `fonction: reprise-demande`: while a session that carries it and cites the request is open, the request reads "taken
 over in a session" instead of "your turn" and links to it (`takeoverSession`), as for a reopened conversation.
 

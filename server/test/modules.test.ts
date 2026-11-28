@@ -26,7 +26,7 @@ describe('fichier de configuration', () => {
     writeFileSync(f, '\ufeff' + JSON.stringify({ modules: { launcher: { root: '%LOCALAPPDATA%\\orchestrateur', cli: '~\\outils\\cli.py' }, teams: { enabled: true },
       tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: '%localappdata%\\orchestrateur\\usage.json' }, deployments: { file: '~\\releve.json' }, gestures: { file: '~\\gestes.jsonl' }, workflows: { repos: ['moi/appli'] }, environments: { command: ['node', 'C:\\outils\\env.mjs'] } } }));
     const m = loadModules(f, env);
-    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', ticketApi: '', cardsApi: '', abandonReasons: [] }, teams: true,
+    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', ticketApi: '', cardsApi: '', abandonReasons: [], takeoverNote: '' }, teams: true,
       tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur\\usage.json' }, automations: [], deployments: { file: 'C:\\Users\\moi\\releve.json' }, gestures: { file: 'C:\\Users\\moi\\gestes.jsonl' }, workflows: { repos: ['moi/appli'] }, team: null, environments: { command: ['node', 'C:\\outils\\env.mjs'], everyMinutes: 5 }, events: [], connections: [] });
     expect(modulesView(m)).toEqual({ launcher: true, teams: true, tickets: true, quota: true, automations: false, deployments: true, gestures: true, workflows: true, team: false, environments: true, events: false, connections: false });
   });
@@ -35,7 +35,7 @@ describe('fichier de configuration', () => {
     const m = parseModules({ modules: { launcher: { root: 'relatif\\dossier' }, teams: { enabled: 'oui' }, tickets: { pattern: '(' }, quota: { file: 'C:\\q.json' }, deployments: { file: 'relatif.json' }, workflows: { repos: ['pas un dépôt', '-x/y'] }, environments: { command: 'node env.mjs' } } }, env);
     expect(m).toEqual({ launcher: null, teams: false, tickets: null, quota: { file: 'C:\\q.json' }, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, events: [], connections: [] });
     // Lanceur sans commande : la vue marche, les ordres disent pourquoi ils ne partent pas.
-    expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', ticketApi: '', cardsApi: '', abandonReasons: [] });
+    expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', ticketApi: '', cardsApi: '', abandonReasons: [], takeoverNote: '' });
   });
 
   test('motifs d\'abandon : textes non vides, sans doublon, 20 au plus', () => {
@@ -44,6 +44,13 @@ describe('fichier de configuration', () => {
     expect(l('Doublon')).toEqual([]);
     expect(l(Array.from({ length: 30 }, (_, i) => 'motif ' + i))).toHaveLength(20);
     expect(l(['x'.repeat(600)])![0]).toHaveLength(500);
+  });
+
+  test('note de reprise : un texte, rogné, 2000 caractères au plus', () => {
+    const l = (takeoverNote: unknown) => parseModules({ modules: { launcher: { root: 'C:\\l', takeoverNote } } }, env).launcher?.takeoverNote;
+    expect(l('  Rends compte sur HD-{hd}.  ')).toBe('Rends compte sur HD-{hd}.');
+    for (const bad of [undefined, null, 42, ['x'], '   ']) expect(l(bad)).toBe('');
+    expect(l('x'.repeat(2500))).toHaveLength(2000);
   });
 
   test('motif de ticket : refusé s\'il ne compile pas ou accepte le vide', () => {
