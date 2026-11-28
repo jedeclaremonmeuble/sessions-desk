@@ -128,6 +128,21 @@ export function markActiveAccount(quota: unknown[], acct: { uuid: string; email?
   return out;
 }
 
+/**
+ * Compte ATTENDU dans un dossier (`newSession.accounts` de config.json) : celui de la règle dont le dossier est `path`
+ * ou le contient, la plus précise l'emportant. `root` : la racine du dépôt quand `path` est un worktree rangé
+ * ailleurs — essayée quand `path` ne tombe sous aucune règle. Casse et sens des barres ignorés. Aucune règle : null. Pure.
+ */
+export function expectedAccount(rules: readonly { account: string; folder: string }[], path: string, root: string | null = null): string | null {
+  const norm = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const hit = (p: string): string | null => {
+    const n = norm(p); let best: { account: string; len: number } | null = null;
+    for (const r of rules) { const f = norm(r.folder); if ((n === f || n.startsWith(f + '/')) && (!best || f.length > best.len)) best = { account: r.account, len: f.length }; }
+    return best ? best.account : null;
+  };
+  return !rules.length || !path ? null : hit(path) ?? (root ? hit(root) : null);
+}
+
 /** Fichier du relevé : celui du module « quota », '' s'il est éteint. */
 export const usageFile = (cfg: Config): string => cfg.modules.quota?.file ?? '';
 export const readUsageRaw = (cfg: Config): unknown => { const f = usageFile(cfg); return f ? readJson(f) : undefined; };

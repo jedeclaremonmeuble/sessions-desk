@@ -4,7 +4,44 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Config } from '../src/config.ts';
-import { activeAccountUuid, markActiveAccount } from '../src/usage.ts';
+import { parseNewSessionAccounts } from '../src/modules.ts';
+import { validate as validateConfig } from '../src/schema.ts';
+import { activeAccountUuid, expectedAccount, markActiveAccount } from '../src/usage.ts';
+
+describe('compte attendu par dossier (newSession.accounts)', () => {
+  const env = { home: 'C:\\Users\\alex', localAppData: 'C:\\Users\\alex\\AppData\\Local' } as never;
+  test('lu à plat, une règle par dossier ; entrées invalides ignorées sans éteindre les autres', () => {
+    const raw = { newSession: { accounts: [
+      { account: 'pro@example.com', folders: ['C:\\code\\travail\\', '~\\notes', 'relatif', 3] },
+      { account: 'pas une adresse', folders: ['C:\\code\\x'] }, { account: "a'b@example.com", folders: ['C:\\code\\y'] }, { account: 'seul@example.com' }, 'x',
+      { account: 'perso@example.com', folders: ['C:\\code\\jeu', 'c:\\CODE\\travail'] },
+    ] } };
+    expect(parseNewSessionAccounts(raw, env)).toEqual([
+      { account: 'pro@example.com', folder: 'C:\\code\\travail' }, { account: 'pro@example.com', folder: 'C:\\Users\\alex\\notes' },
+      { account: 'perso@example.com', folder: 'C:\\code\\jeu' },
+    ]);
+    for (const none of [null, {}, { newSession: {} }, { newSession: { accounts: 'x' } }]) expect(parseNewSessionAccounts(none, env)).toEqual([]);
+  });
+  test('le dossier et ce qu’il contient ; la règle la plus précise l’emporte ; casse et barres ignorées', () => {
+    const rules = [{ account: 'pro@example.com', folder: 'C:\\code' }, { account: 'perso@example.com', folder: 'C:\\code\\jeu' }];
+    expect(expectedAccount(rules, 'C:\\code')).toBe('pro@example.com');
+    expect(expectedAccount(rules, 'c:/CODE/appli/src')).toBe('pro@example.com');
+    expect(expectedAccount(rules, 'C:\\code\\jeu\\.claude\\worktrees\\x')).toBe('perso@example.com');
+    expect(expectedAccount(rules, 'C:\\codex')).toBeNull();                       // un préfixe de nom n'est pas un dossier parent
+    expect(expectedAccount(rules, 'D:\\ailleurs')).toBeNull();
+    expect(expectedAccount([], 'C:\\code')).toBeNull();
+  });
+  test('worktree rangé hors de son dépôt : la règle du dépôt, si le chemin n’en suit aucune', () => {
+    const rules = [{ account: 'pro@example.com', folder: 'C:\\code\\appli' }, { account: 'perso@example.com', folder: 'D:\\wt' }];
+    expect(expectedAccount(rules, 'C:\\code\\appli-correctif', 'C:\\code\\appli')).toBe('pro@example.com');
+    expect(expectedAccount(rules, 'D:\\wt\\appli-correctif', 'C:\\code\\appli')).toBe('perso@example.com');
+  });
+  test('le schéma admet la clé, et refuse une adresse qui n’en est pas une', () => {
+    expect(validateConfig({ newSession: { accounts: [{ account: 'pro@example.com', folders: ['C:\\code\\appli'] }] } })).toEqual([]);
+    expect(validateConfig({ newSession: { accounts: [{ account: 'pro', folders: [] }] } }).length).toBe(1);
+    expect(validateConfig({ newSession: { accounts: [{ account: 'pro@example.com' }] } }).length).toBe(1);
+  });
+});
 
 describe('compte connecté', () => {
   test('lu dans ~/.claude.json (à côté de ~/.claude), sinon dans le dossier de configuration', () => {

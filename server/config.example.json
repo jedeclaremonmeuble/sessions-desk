@@ -160,6 +160,14 @@
     "folders": [
       "~\\code\\my-repo"
     ],
+    "accounts": [
+      {
+        "account": "you@example.com",
+        "folders": [
+          "~\\code\\my-repo"
+        ]
+      }
+    ],
     "starters": [
       {
         "label": "📐 Scoping",

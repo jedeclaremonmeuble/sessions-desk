@@ -358,6 +358,27 @@ export function parseNewSessionFolders(raw: unknown, env: PathEnv): string[] {
   return out;
 }
 
+/** Clé `newSession.accounts` : le compte Claude ATTENDU dans un dossier —
+ *  `[{ "account": "moi@example.com", "folders": ["C:\\code\\mon-depot"] }]`. Un dossier vaut pour tout ce qu'il
+ *  contient. Rien n'est empêché : le formulaire « Nouvelle session » prévient avant de lancer sous un autre compte
+ *  (usage.ts, expectedAccount). 20 comptes et 50 dossiers par compte au plus ; une entrée invalide est ignorée sans
+ *  éteindre les autres. Rendu à plat : une règle par dossier. */
+export interface AccountRule { account: string; folder: string }
+export function parseNewSessionAccounts(raw: unknown, env: PathEnv): AccountRule[] {
+  const v = obj(obj(raw)?.newSession)?.accounts; if (!Array.isArray(v)) return [];
+  const out: AccountRule[] = [], seen = new Set<string>();
+  for (const x of v.slice(0, 20)) {
+    const o = obj(x), account = typeof o?.account === 'string' ? o.account.trim() : '';
+    if (!o || account.length > 254 || !/^[^\s@'"`;]+@[^\s@'"`;]+$/.test(account) || !Array.isArray(o.folders)) continue;
+    for (const f of o.folders.slice(0, 50)) {
+      let p = absPath(f, env); if (!p) continue;
+      if (p.length > 3) p = p.replace(/[\\/]+$/, '');
+      const k = p.toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push({ account, folder: p }); }
+    }
+  }
+  return out;
+}
+
 /** Options passées à `claude` au lancement d'une session : une ligne de 200 caractères au plus, sans « ; » (qui
  *  couperait la ligne de commande de Windows Terminal). Autre chose ⇒ null. */
 export function claudeArgsOk(v: unknown): string | null {
@@ -385,6 +406,8 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   autoReopen: AutoReopen;
   /** Dossiers déclarés du formulaire « Nouvelle session » (parseNewSessionFolders). */
   newFolders: string[];
+  /** Compte Claude attendu par dossier (parseNewSessionAccounts). */
+  newAccounts: AccountRule[];
   /** Amorces du formulaire « Nouvelle session ». null : celle par défaut (commands.ts) ; [] : aucune. */
   newStarters: Starter[] | null;
   /** Autres postes du même propriétaire dont les sessions s'affichent ici (peers.ts). */
@@ -394,14 +417,14 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   /** Lu, mais pas conforme au schéma (config.schema.json) : une ligne par réglage ignoré ou refusé. */
   warnings: string[] }
 export function loadSettings(file: string, env: PathEnv): Settings {
-  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), newFolders: [], newStarters: null, peers: [], error, warnings: [] });
+  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], error, warnings: [] });
   let text: string;
   try { text = readFileSync(file, 'utf8'); } catch { return none(null); }   // absent : rien d'allumé, ce n'est pas une erreur
   let raw: unknown;
   // Illisible : tout reste éteint, mais on le DIT (un seul fichier porte tous les modules : une virgule de trop les éteint tous).
   try { raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { return none(`${file} : ${(e as Error).message}`); }
   const ts = parseTailscale(raw, env);
-  return { modules: parseModules(raw, env), ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), error: null, warnings: configWarnings(raw), ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+  return { modules: parseModules(raw, env), ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), error: null, warnings: configWarnings(raw), ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
 }
 /** Écarts au schéma, 20 au plus (au-delà : « … et N autres »). Le schéma illisible ne doit jamais empêcher de lire la config. */
 export function configWarnings(raw: unknown): string[] {

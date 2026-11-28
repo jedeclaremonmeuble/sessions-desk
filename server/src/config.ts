@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import type { AutoLaunch } from './auto-launch.ts';
 import type { AutoClose } from './auto-close.ts';
 import type { AutoReopen } from './auto-reopen.ts';
-import { claudeArgsOk, loadSettings, type Modules, type Settings, type TagVocab, type UiConfig } from './modules.ts';
+import { claudeArgsOk, loadSettings, type AccountRule, type Modules, type Settings, type TagVocab, type UiConfig } from './modules.ts';
 import type { Starter } from './commands.ts';
 
 export interface Config {
@@ -54,6 +54,8 @@ export interface Config {
   autoReopen: AutoReopen;
   /** Dossiers toujours proposés (et acceptés) par « Nouvelle session » — `newSession.folders` de config.json. */
   newFolders: string[];
+  /** Compte Claude attendu par dossier — `newSession.accounts` de config.json (modules.ts, parseNewSessionAccounts). */
+  newAccounts: AccountRule[];
   /** Amorces du formulaire « Nouvelle session » — `newSession.starters` de config.json. null : celle par défaut. */
   newStarters: Starter[] | null;
   /** Autres postes dont les sessions s'ajoutent à la liste (peers.ts) ; vide : aucun. */
@@ -98,7 +100,7 @@ export function restartKeys(s: Settings): Record<string, string> {
 export function applySettings(cfg: Config, s: Settings): void {
   if (s.error) { cfg.configError = s.error; cfg.configErrorKept = true; return; }
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
-  cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen;
+  cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newAccounts = s.newAccounts; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen;
   cfg.modules = { ...cfg.modules, tickets: s.modules.tickets, team: s.modules.team, events: s.modules.events, connections: s.modules.connections };
   if (cfg.modules.launcher && s.modules.launcher) cfg.modules.launcher = { ...cfg.modules.launcher, abandonReasons: s.modules.launcher.abandonReasons, takeoverNote: s.modules.launcher.takeoverNote };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
@@ -189,6 +191,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
     autoClose: settings.autoClose,
     autoReopen: settings.autoReopen,
     newFolders: settings.newFolders,
+    newAccounts: settings.newAccounts,
     newStarters: settings.newStarters,
     peers: settings.peers,
     configError: settings.error,
