@@ -22,6 +22,8 @@ const runSeenSig = extract('runSeenSig', 'it');
 // mosaicUnseen appelle runSeenSig : les deux dans la même portée.
 const mosaicUnseen = new Function('runSeenSig', `${js.match(/\nfunction mosaicUnseen\(items, seen\) \{[\s\S]*?\n\}\n/)![0]}; return mosaicUnseen;`)(runSeenSig) as (items: unknown, seen: unknown) => any[];
 const mosaicCardRows = extract('mosaicCardRows', 'form');
+const mosaicArrange = extract('mosaicArrange', 'tiles, kinds, sort');
+const mosaicKindsToggle = extract('mosaicKindsToggle', 'kinds, kind, offered');
 
 const NOW = 100_000;
 const ses = (key: string, state: string, since: number, o: Record<string, unknown> = {}) => ({ kind: 'open', key, sessionId: key, state, since, reply: 'réponse de ' + key, ...o });
@@ -76,6 +78,38 @@ describe('mosaicTiles', () => {
   test('une session masquée n’apparaît pas ; une réponse absente donne un texte vide', () => {
     const t = mosaicTiles([ses('m', 'done', 1, { hidden: true }), ses('v', 'done', 2, { reply: null })], [], NOW);
     expect(t.map((x: any) => [x.key, x.text])).toEqual([['v', '']]);
+  });
+});
+
+describe('filtre par sorte et tri (mosaicArrange, mosaicKindsToggle)', () => {
+  const tiles = () => mosaicTiles(
+    [run('run:1', { kind: 'go', text: 'go' }, { since: 1 }), ses('b', 'done', 20), ses('a', 'waiting', 30), run('run:2', { kind: 'go', text: 'go' }, { since: 25 })],
+    [chat('x', 'reply', 2), chat('y', 'reply', 2)], NOW);
+  test('sans filtre et tri « par sorte » : l’ordre de mosaicTiles, dans un nouveau tableau', () => {
+    const t = tiles(), out = mosaicArrange(t, [], 'kind');
+    expect(keys(out)).toEqual(['b', 'a', 'run:1', 'run:2', 'chat:x', 'chat:y']);
+    expect(out).not.toBe(t);
+    expect(keys(mosaicArrange(t, undefined, undefined))).toEqual(keys(t));
+    expect(mosaicArrange(null, [], 'old')).toEqual([]);
+  });
+  test('filtre : une sorte, plusieurs ; une sorte inconnue ne filtre rien', () => {
+    expect(keys(mosaicArrange(tiles(), ['run'], 'kind'))).toEqual(['run:1', 'run:2']);
+    expect(keys(mosaicArrange(tiles(), ['chat', 'session'], 'kind'))).toEqual(['b', 'a', 'chat:x', 'chat:y']);
+    expect(mosaicArrange(tiles(), ['autre'], 'kind').length).toBe(6);
+  });
+  test('tri : plus ancienne attente d’abord ou plus récente d’abord, sortes mêlées ; même date : par la clé', () => {
+    expect(keys(mosaicArrange(tiles(), [], 'old'))).toEqual(['run:1', 'chat:x', 'chat:y', 'b', 'run:2', 'a']);
+    expect(keys(mosaicArrange(tiles(), [], 'new'))).toEqual(['a', 'run:2', 'b', 'chat:x', 'chat:y', 'run:1']);
+    expect(keys(mosaicArrange(tiles(), ['session', 'run'], 'new'))).toEqual(['a', 'run:2', 'b', 'run:1']);
+  });
+  test('clic sur un compteur : la sorte entre ou sort ; toutes cochées = aucun filtre ; une sorte dont le module est coupé est oubliée', () => {
+    const all = ['session', 'run', 'chat'];
+    expect(mosaicKindsToggle([], 'run', all)).toEqual(['run']);
+    expect(mosaicKindsToggle(['run'], 'session', all)).toEqual(['session', 'run']);
+    expect(mosaicKindsToggle(['session', 'run'], 'chat', all)).toEqual([]);
+    expect(mosaicKindsToggle(['run'], 'run', all)).toEqual([]);
+    expect(mosaicKindsToggle(['chat'], 'run', ['session', 'run'])).toEqual(['run']);
+    expect(mosaicKindsToggle(null, 'session', ['session'])).toEqual([]);
   });
 });
 

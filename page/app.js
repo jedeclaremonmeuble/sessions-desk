@@ -2206,6 +2206,48 @@ function mosaicTiles(items, chats, now) {
   for (const r of chats || []) if (r && r.ball === 'reply') out.push({ kind:'chat', key:'chat:' + r.chatId, state:'ask', since: r.lastAt || now, pill: '', text: String(r.excerpt || '').trim(), row: r });
   return out.sort((a, b) => rank[a.kind] - rank[b.kind] || a.since - b.since || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
+// ── Filtre par sorte et tri, dans la barre du haut (#mflt, qui ne défile pas). Retenus dans ce navigateur.
+// mosaicArrange et mosaicKindsToggle sont PURES (testées par server/test/mosaic-page.test.ts).
+// Tuiles de mosaicTiles → celles à afficher. `kinds` : sortes gardées (vide = toutes ; une sorte inconnue ne filtre
+// rien). `sort` : 'kind' (l'ordre de mosaicTiles), 'old' (la plus ancienne attente d'abord, sortes mêlées), 'new' (la
+// plus récente d'abord).
+function mosaicArrange(tiles, kinds, sort) {
+  const all = tiles || [], keep = (kinds || []).filter(k => ['session', 'run', 'chat'].includes(k));
+  const out = keep.length ? all.filter(t => keep.includes(t.kind)) : all.slice();
+  const tie = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+  if (sort === 'old') out.sort((a, b) => a.since - b.since || tie(a, b));
+  else if (sort === 'new') out.sort((a, b) => b.since - a.since || tie(a, b));
+  return out;
+}
+// Clic sur le compteur d'une sorte : elle entre dans le filtre ou en sort ; toutes les sortes offertes cochées = aucun filtre.
+function mosaicKindsToggle(kinds, kind, offered) {
+  const cur = (kinds || []).filter(k => offered.includes(k)), next = cur.includes(kind) ? cur.filter(k => k !== kind) : cur.concat([kind]);
+  return next.length >= offered.length ? [] : offered.filter(k => next.includes(k));
+}
+const MOSAIC_VIEW_KEY = 'sd.mosaicView', MOSAIC_SORTS = ['kind', 'old', 'new'];
+let mosaicView = { kinds: [], sort: 'kind' };
+try { const o = JSON.parse(localStorage.getItem(MOSAIC_VIEW_KEY) || '{}'); if (o && Array.isArray(o.kinds)) mosaicView.kinds = o.kinds.filter(k => typeof k === 'string'); if (o && MOSAIC_SORTS.includes(o.sort)) mosaicView.sort = o.sort; } catch {}
+function mosaicViewSet(v) {
+  mosaicView = { ...mosaicView, ...v };
+  try { localStorage.setItem(MOSAIC_VIEW_KEY, JSON.stringify(mosaicView)); } catch {}
+  if (mosaicMode && data) renderMosaic();
+}
+// La barre : un bouton par sorte (son compteur ; enfoncé = dans le filtre), les sessions au travail, le tri. Construite
+// une fois par ouverture, puis mise à jour en place : la refaire à chaque tour refermerait la liste du tri sous la souris.
+function mosaicBar(force) {
+  const box = $('mflt');
+  if (force || !box.firstChild) {
+    box.replaceChildren();
+    for (const k of ['session', 'run', 'chat']) { const b = el('button', 'mfk'); b.dataset.kind = k; b.onclick = () => mosaicViewSet({ kinds: mosaicKindsToggle(mosaicView.kinds, k, mosaicKinds()) }); box.append(b); }
+    const sel = el('select', 'mfsort'); sel.title = T('Ordre des tuiles', 'Order of the tiles');
+    for (const [v, fr, en] of [['kind', 'Tri : par sorte, plus ancienne attente d’abord', 'Sort: by kind, longest wait first'], ['old', 'Tri : plus ancienne attente d’abord', 'Sort: longest wait first'], ['new', 'Tri : plus récente d’abord', 'Sort: most recent first']]) { const o = el('option', null, T(fr, en)); o.value = v; sel.append(o); }
+    sel.onchange = () => mosaicViewSet({ sort: sel.value });
+    box.append(el('span', 'mfbusy'), sel);
+  }
+  return box;
+}
+// Les sortes que cette page peut afficher : les sessions, et celles des modules actifs.
+const mosaicKinds = () => ['session'].concat(launcherOff() ? [] : ['run'], chatsOff() ? [] : ['chat']);
 // ── « Écarter » une demande du lanceur : sa tuile quitte la mosaïque SANS toucher à la demande (ni ordre au lanceur,
 // ni clôture, ni message au demandeur), jusqu'à ce que ce qui t'attend change : nouveau run, nouvelle étape, nouvelle
 // pastille (carte ajoutée ou répondue). Une session a « Vu » (acquittée par le serveur) ; une demande n'avait rien, et un
@@ -2744,19 +2786,27 @@ function renderMosaic(force) {
   const main = $('main');
   void mosaicChats(); void mosaicScreens();
   const chats = chatsOff() ? [] : chatsData && chatsData.rows;
-  const tiles = mosaicTiles(mosaicUnseen(allItems(), runSeenRead()), chats, data.now), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
+  const every = mosaicTiles(mosaicUnseen(allItems(), runSeenRead()), chats, data.now), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
+  const offered = mosaicKinds(), kinds = mosaicView.kinds.filter(k => offered.includes(k)), tiles = mosaicArrange(every, kinds, mosaicView.sort);
   mosaicRunReads(tiles);
-  if (force || detailKey !== '__mosaic__') {
+  const fresh = detailKey !== '__mosaic__';
+  if (force || fresh) {
     detailKey = '__mosaic__'; mosaicNodes.clear(); main.replaceChildren();
     const h = el('div', 'dtitle', T('Mosaïque — ce qui t’attend', 'Mosaic — what is waiting for you'));
     if (window.name !== MOSAIC_WIN) { const b = el('button', 'mpop', T('↗ Dans une fenêtre', '↗ In a window')); b.title = T('Ouvrir la mosaïque dans sa propre fenêtre, à poser sur un autre écran ; cette fenêtre revient à la page habituelle  ( Maj+clic sur ⊞ )', 'Open the mosaic in its own window, to put on another screen; this window goes back to the usual page  ( Shift+click on ⊞ )'); b.onclick = mosaicPopup; h.append(' ', b); }
     main.append(h, el('div', 'meta mmeta'), el('div', 'mnotice'), el('div', 'mgrid'));
   }
-  const n = k => tiles.filter(t => t.kind === k).length;
-  const parts = [plural(n('session'), 'session', 'sessions')];
-  if (!launcherOff()) parts.push(T(plural(n('run'), 'demande', 'demandes') + ' du lanceur', plural(n('run'), 'launcher request', 'launcher requests')));
-  if (!chatsOff()) parts.push(plural(n('chat'), 'conversation', 'conversations'));
-  main.querySelector('.mmeta').textContent = parts.join(' · ') + T(' · ' + busy + ' au travail', ' · ' + busy + ' working') + T('. Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu », « Écarter » ou ouverture.', '. Click a tile: open it. Nothing is marked read without "Seen", "Dismiss" or opening.');
+  const n = k => every.filter(t => t.kind === k).length;
+  const names = { session: plural(n('session'), 'session', 'sessions'), run: T(plural(n('run'), 'demande', 'demandes') + ' du lanceur', plural(n('run'), 'launcher request', 'launcher requests')), chat: plural(n('chat'), 'conversation', 'conversations') };
+  const bar = mosaicBar(force || fresh);
+  for (const b of bar.querySelectorAll('.mfk')) {
+    const k = b.dataset.kind, on = kinds.includes(k);
+    b.hidden = !offered.includes(k); b.textContent = names[k]; b.classList.toggle('on', on); b.classList.toggle('zero', !n(k)); b.setAttribute('aria-pressed', String(on));
+    b.title = on ? T('Retirer du filtre', 'Take out of the filter') : T('N’afficher que cette sorte (d’autres peuvent s’y ajouter)', 'Show this kind only (others can be added)');
+  }
+  bar.querySelector('.mfbusy').textContent = T(busy + ' au travail', busy + ' working');
+  { const sel = bar.querySelector('.mfsort'); if (sel.value !== mosaicView.sort) sel.value = mosaicView.sort; }
+  main.querySelector('.mmeta').textContent = (kinds.length ? T(tiles.length + ' sur ' + every.length + ' affichées. ', tiles.length + ' of ' + every.length + ' shown. ') : '') + T('Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu », « Écarter » ou ouverture.', 'Click a tile: open it. Nothing is marked read without "Seen", "Dismiss" or opening.');
   const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
   const act = document.activeElement, typing = act && act.classList && act.classList.contains('mrtext') ? { key: act.dataset.key, a: act.selectionStart, b: act.selectionEnd } : null;
   for (const t of tiles) {
@@ -2774,13 +2824,14 @@ function renderMosaic(force) {
     next.push(c.node); mosaicBad.delete(t.key);
    } catch (e) { mosaicNodes.delete(t.key); next.push(mosaicBroken(t, e)); }   // refaite au tour suivant : l'erreur peut tenir à un état passager
   }
-  for (const k of [...mosaicNodes.keys()]) if (!tiles.some(t => t.key === k)) mosaicNodes.delete(k);
-  for (const k of [...mosaicBad.keys()]) if (!tiles.some(t => t.key === k)) mosaicBad.delete(k);
-  for (const k of [...mosaicFull.keys()]) if (!tiles.some(t => t.key === k)) mosaicFull.delete(k);
-  if (!next.length) next.push(el('div', 'mempty', T('Rien ne t’attend.', 'Nothing is waiting for you.')));
+  // Ménage sur TOUTES les tuiles, pas sur celles du filtre : une tuile filtrée garde son message déplié et sa réponse en cours.
+  for (const k of [...mosaicNodes.keys()]) if (!every.some(t => t.key === k)) mosaicNodes.delete(k);
+  for (const k of [...mosaicBad.keys()]) if (!every.some(t => t.key === k)) mosaicBad.delete(k);
+  for (const k of [...mosaicFull.keys()]) if (!every.some(t => t.key === k)) mosaicFull.delete(k);
+  if (!next.length) next.push(el('div', 'mempty', every.length ? T('Rien dans ce filtre.', 'Nothing in this filter.') : T('Rien ne t’attend.', 'Nothing is waiting for you.')));
   placeTiles(box, next);
   if (typing) { const ta = mosaicArea(typing.key); if (ta && ta !== document.activeElement) { ta.focus(); try { ta.setSelectionRange(typing.a, typing.b); } catch {} } }
-  for (const k of [...mosaicReplying]) if (!tiles.some(t => t.key === k)) mosaicReplying.delete(k);   // session repartie : sa zone se referme
+  for (const k of [...mosaicReplying]) if (!every.some(t => t.key === k)) mosaicReplying.delete(k);   // session repartie : sa zone se referme
 }
 // Mettre les tuiles de `next` dans `box`, dans cet ordre, SANS retirer du document celles qui y sont déjà à leur place :
 // retirer puis remettre un nœud remet son défilement à zéro (la tuile reviendrait au début de sa réponse) et perd une

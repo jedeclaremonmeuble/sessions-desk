@@ -411,6 +411,12 @@ body.mosaic #app { grid-template-columns:minmax(0, 1fr); grid-template-rows:auto
 body.mosaic aside { display:none; }
 body.mosaic #mbar { display:flex; align-items:center; gap:10px; padding:6px 12px; background:var(--side); border-bottom:1px solid var(--line); }
 body.mosaic #mtitle { font-weight:600; }
+/* Compteurs par sorte (boutons : filtre), sessions au travail et tri : dans la barre du haut, qui ne défile pas. */
+#mflt { display:none; }
+body.mosaic #mbar { flex-wrap:wrap; } body.mosaic #mtitle { flex:none; }
+body.mosaic #mflt { display:flex; flex:1; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; font-size:12px; }
+#mflt .mfk { padding:2px 10px; font-size:12px; border-radius:999px; } #mflt .mfk.on { color:var(--shell); border-color:var(--shell); } #mflt .mfk.zero:not(.on) { opacity:.55; }
+#mflt .mfbusy { color:var(--mute); } #mflt .mfsort { margin-left:auto; max-width:100%; padding:2px 6px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
 .mgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:12px; margin-top:14px; align-items:start; }
 .mtile { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:8px; padding:10px 12px; cursor:pointer; display:flex; flex-direction:column; gap:6px; min-width:0; }
 .mtile:hover { border-color:var(--mute); border-left-color:var(--c); } .mtile.broken { border-style:dashed; border-left-style:solid; }

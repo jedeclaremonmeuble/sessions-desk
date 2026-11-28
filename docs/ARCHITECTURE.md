@@ -475,6 +475,12 @@ detail (`body.peek`) until a session or a screen is opened. In that column, "To 
 touching the folded groups stored in the browser. Never on a narrow screen. `railWanted` and `railCounts`
 are pure (`rail-page.test.ts`).
 
+The mosaic's counters, its filter by kind and its sort live in the top bar (`#mflt` in `#mbar`, outside the scrolling
+`main`), built once per opening and updated in place (`mosaicBar`). `mosaicTiles` still gives every tile in the
+default order; `mosaicArrange` (pure) keeps the picked kinds and applies the sort, `mosaicKindsToggle` (pure) is the
+click on a counter. The choice is kept in the browser (`sd.mosaicView`). What a tile keeps between two renderings
+(unfolded message, open reply box) is cleaned against every tile, not the filtered ones.
+
 The state carries only the end of a session's last reply (900 characters). "Whole message" on a tile reads
 `/api/transcript` once and keeps the last text that ends like the part shown (`mosaicWhole`).
 
