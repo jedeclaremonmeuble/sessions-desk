@@ -411,7 +411,8 @@ describe('hdParts', () => {
 });
 
 // ───── Livraison refusée ─────
-const delivery = load(grabConst('RESUME_WHAT') + grab('resumePrompt') + grab('resolvedLabel') + grab('redeliverable') + grab('diffHeadline'), ['resumePrompt', 'diffHeadline', 'resolvedLabel', 'redeliverable']);
+const NO_PROD = 'Ne lance rien en production (migration, script, correction de données) sans mon go : montre-moi d’abord ce que tu comptes exécuter et le résultat d’un essai à blanc.';
+const delivery = load(grabConst('NO_PROD') + grabConst('RESUME_WHAT') + grab('resumePrompt') + grab('resolvedLabel') + grab('redeliverable') + grab('diffHeadline'), ['resumePrompt', 'diffHeadline', 'resolvedLabel', 'redeliverable']);
 const resumePrompt = delivery.resumePrompt!, diffHeadline = delivery.diffHeadline!, resolvedLabel = delivery.resolvedLabel!, redeliverable = delivery.redeliverable!;
 
 
@@ -419,10 +420,11 @@ describe('resumePrompt', () => {
   test('la PR, la demande, la raison nettoyée, la tâche et la règle du go', () => {
     const p = resumePrompt('111111', 42, 'conflict', 'livraison refusée —   conflit\n  sur   main');
     const parts = p.split('\n\n');
-    expect(parts).toHaveLength(3);
+    expect(parts).toHaveLength(4);
     expect(parts[0]).toBe('La livraison automatique de la PR #42 (demande HD-111111) a été refusée par le lanceur : « conflit sur main ».');
     expect(parts[1]).toContain('résous le conflit avec la branche principale');
     expect(parts[2]).toBe('Ne merge rien sans mon go : montre-moi d’abord ce que tu as changé et le résultat des contrôles.');
+    expect(parts[3]).toBe(NO_PROD);
   });
   test('sans raison, raison trop longue, nature inconnue', () => {
     expect(resumePrompt('111111', 42, 'technical', '').split('\n\n')[0]).toBe('La livraison automatique de la PR #42 (demande HD-111111) a été refusée par le lanceur.');
@@ -432,20 +434,22 @@ describe('resumePrompt', () => {
 });
 
 describe('devAbandonedPrompt', () => {
-  const devAbandonedPrompt = load(grab('devAbandonedPrompt'), ['devAbandonedPrompt']).devAbandonedPrompt!;
+  const devAbandonedPrompt = load(grabConst('NO_PROD') + grab('devAbandonedPrompt'), ['devAbandonedPrompt']).devAbandonedPrompt!;
   test('la demande, ce que le lanceur a dit, le dossier du run, la règle du go et la consigne à compléter', () => {
     const parts = devAbandonedPrompt('111111', 'HD-111111\\20261118-090000-dev', 'contrôles   en\n échec').split('\n\n');
-    expect(parts).toHaveLength(4);
+    expect(parts).toHaveLength(5);
     expect(parts[0]).toBe('Le développement automatique de la demande HD-111111 a été abandonné par le lanceur : « contrôles en échec ».');
     expect(parts[1]).toContain('le dossier « HD-111111\\20261118-090000-dev » des runs du lanceur');
     expect(parts[2]).toBe('Hors de ma consigne, n’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.');
-    expect(parts[3]).toMatch(/^Ma consigne pour la suite \(.*\) : $/);
+    expect(parts[3]).toBe(NO_PROD);
+    expect(parts[4]).toMatch(/^Ma consigne pour la suite \(.*\) : $/);
   });
   test('carte déjà répondue et restée sans suite : la session part de ce qui est décidé', () => {
     const parts = devAbandonedPrompt('111111', null, '', '21/11 15:54 — Suivi → Clore\n en doublon de HD-222222').split('\n\n');
-    expect(parts).toHaveLength(5);
+    expect(parts).toHaveLength(6);
     expect(parts[2]).toBe('J’ai déjà répondu à la carte du lanceur (21/11 15:54 — Suivi → Clore en doublon de HD-222222), et aucun run n’a suivi cette réponse : elle reste à appliquer.');
-    expect(parts[4]).toMatch(/^Ma consigne pour la suite/);
+    expect(parts[4]).toBe(NO_PROD);
+    expect(parts[5]).toMatch(/^Ma consigne pour la suite/);
   });
   test('sans raison ni dossier, raison trop longue', () => {
     const p = devAbandonedPrompt('111111', null, '').split('\n\n');
@@ -456,33 +460,35 @@ describe('devAbandonedPrompt', () => {
 });
 
 describe('manualHandoffPrompt', () => {
-  const manualHandoffPrompt = load(grab('manualHandoffPrompt'), ['manualHandoffPrompt']).manualHandoffPrompt!;
+  const manualHandoffPrompt = load(grabConst('NO_PROD') + grab('manualHandoffPrompt'), ['manualHandoffPrompt']).manualHandoffPrompt!;
   test('le geste revient à quelqu’un d’autre : lire, préparer le message, rien sans go, et le destinataire à compléter', () => {
     const parts = manualHandoffPrompt('111111', 'HD-111111\\20261118-090000-diagnostic', '').split('\n\n');
-    expect(parts).toHaveLength(4);
+    expect(parts).toHaveLength(5);
     expect(parts[0]).toContain('HD-111111 conclut à un geste à faire à la main');
     expect(parts[0]).toContain('revient à quelqu’un d’autre que moi');
     expect(parts[1]).toContain('le dossier « HD-111111\\20261118-090000-diagnostic » des runs du lanceur');
     expect(parts[2]).toContain('n’écris à personne, ne clos rien et ne modifie rien sans mon go');
-    expect(parts[3]).toBe('À qui confier le geste, et par quel canal : ');
+    expect(parts[3]).toBe(NO_PROD);
+    expect(parts[4]).toBe('À qui confier le geste, et par quel canal : ');
   });
   test('carte déjà répondue : la session part de ce qui est décidé ; sans dossier de run', () => {
     const parts = manualHandoffPrompt('111111', null, '21/11 15:54 — Suite → Demander\n la correction').split('\n\n');
-    expect(parts).toHaveLength(5);
+    expect(parts).toHaveLength(6);
     expect(parts[1]).toMatch(/^Lis d’abord la demande et sa note de diagnostic, pour savoir/);
     expect(parts[2]).toBe('J’ai déjà répondu à la carte du lanceur (21/11 15:54 — Suite → Demander la correction).');
   });
 });
 
 describe('devResumePrompt', () => {
-  const devResumePrompt = load(grab('devResumePrompt'), ['devResumePrompt']).devResumePrompt!;
+  const devResumePrompt = load(grabConst('NO_PROD') + grab('devResumePrompt'), ['devResumePrompt']).devResumePrompt!;
   test('la demande, ce que le lanceur a dit, le dossier du run et la règle du go', () => {
     const parts = devResumePrompt('111111', 'HD-111111\\20261118-090000-dev', 'RuntimeError:   le dossier\n existe déjà').split('\n\n');
-    expect(parts).toHaveLength(3);
+    expect(parts).toHaveLength(4);
     expect(parts[0]).toBe('Le développement automatique de la demande HD-111111 a échoué chez le lanceur : « RuntimeError: le dossier existe déjà ».');
     expect(parts[1]).toContain('lis le dossier « HD-111111\\20261118-090000-dev » des runs du lanceur');
     expect(parts[1]).toContain('dis-moi ce que tu comptes supprimer avant de le faire');
     expect(parts[2]).toBe('N’ouvre aucune PR et ne merge rien sans mon go : montre-moi d’abord ce que tu as trouvé et ce que tu proposes.');
+    expect(parts[3]).toBe(NO_PROD);
   });
   test('sans raison ni dossier, raison trop longue', () => {
     const p = devResumePrompt('111111', null, '').split('\n\n');
