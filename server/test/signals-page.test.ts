@@ -153,6 +153,20 @@ describe('ligne de signaux', () => {
     expect(crowd.tip.split('\n')[1]).toBe('crm-demo — 5 sessions : Sa, Sb, Sc, Sd…');
   });
 
+  test('sonde « chrome » : verte quand l’extension tourne ici, orange « fermé » sinon, grise hors système pris en charge', () => {
+    const cell = (o: Record<string, unknown>) => signalsView(null, null, null, NOW, { list: [conn({ id: 'chrome', label: 'Chrome', icon: '', login: '', kind: 'chrome', detail: 'Navigateur de test', ...o })] })!.cells[0];
+    const on = cell({});
+    expect(on).toMatchObject({ key: 'conn:chrome', icon: '🌐', big: '✓', level: 'busy', stale: false, go: { copy: '', login: '' } });
+    expect(on.tip.split('\n')).toEqual(['Chrome : l’extension tourne dans un Chrome de ce poste — vérifié il y a 4 min', 'Navigateur apparié à Claude Code sur ce poste : Navigateur de test', 'Ne dit pas que l’extension est connectée au compte : seule une session le sait.']);
+    const off = cell({ state: 'off', since: NOW - 3 * 60 * MIN, at: NOW - MIN });
+    expect(off).toMatchObject({ big: 'fermé', level: 'ask' });
+    expect(off.tip.split('\n').slice(0, 2)).toEqual(['Chrome : aucun Chrome de ce poste ne fait tourner l’extension — vérifié il y a 1 min', 'Fermé depuis 3 h']);
+    expect(off.tip).toContain('le Chrome d’un autre poste');
+    expect(cell({ state: 'unsupported', detail: '' })).toMatchObject({ big: '–', level: 'idle', tip: 'Chrome : non pris en charge sur ce système' });
+    expect(cell({ state: null, detail: '', at: null, since: null })).toMatchObject({ big: '…', level: 'idle' });
+    expect(cell({ error: true })).toMatchObject({ big: '✓', stale: true });
+  });
+
   test('outil jamais vérifié, commande introuvable, vérification sans réponse', () => {
     const cell = (o: Record<string, unknown>) => signalsView(null, null, null, NOW, { list: [conn(o)] })!.cells[0];
     expect(cell({ state: null, detail: '', at: null, since: null })).toMatchObject({ big: '…', level: 'idle', stale: false });

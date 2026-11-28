@@ -468,15 +468,14 @@
           }
         },
         "connections": {
-          "description": "Command-line tools of this machine whose sign-in is checked: one cell each in the signals line (signed in, sign-in needed, command not found), and a notification when a tool loses its sign-in.",
+          "description": "Command-line tools of this machine whose sign-in is checked: one cell each in the signals line (signed in, sign-in needed, command not found), and a notification when a tool loses its sign-in. An entry gives either `check` (a command) or `probe` (a built-in check), never both.",
           "type": "array",
           "maxItems": 12,
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "id",
-              "check"
+              "id"
             ],
             "properties": {
               "id": {
@@ -504,9 +503,16 @@
                 },
                 "maxItems": 20
               },
+              "probe": {
+                "type": "string",
+                "description": "A built-in check, in place of `check`. \"chrome\": whether a Chrome of this machine is running the extension sessions drive the browser through (Windows only). Closed is orange, never notified; checked every minute unless `everyMinutes` says otherwise.",
+                "enum": [
+                  "chrome"
+                ]
+              },
               "login": {
                 "type": "string",
-                "description": "The command that signs in again, as typed in a terminal. A click on the cell opens a terminal tab on it, on this machine only (elsewhere, the click copies it).",
+                "description": "The command that signs in again, as typed in a terminal. A click on the cell opens a terminal tab on it, on this machine only (elsewhere, the click copies it). Ignored with `probe`.",
                 "maxLength": 200
               },
               "everyMinutes": {

@@ -241,6 +241,8 @@ export function withDeclaredFolders(recent: { path: string; last: number; count:
 
 export class Dashboard {
   readonly cfg: Config;
+  /** `.claude.json`, un seul exemplaire pour tous ses lecteurs (approbations, serveurs MCP, navigateur apparié). */
+  readonly claudeJson: ClaudeJson;
   readonly driver: Driver;
   /** Fins de tour du hook « Stop » (sessionId → ms) — Front.Stops. */
   readonly stops = new Map<string, number>();
@@ -303,7 +305,8 @@ export class Dashboard {
     this.notifs = this.readNotifsFile();
     this.drafts = new Drafts(this.sf('sessions-new-drafts.json'));
     this.launches = new LaunchWatch(this.sf('sessions-new-launches.json'));
-    const claudeJson = new ClaudeJson(() => claudeJsonPath(cfg.claude, (f) => mtimeMs(f) > 0));   // lu une fois pour les deux
+    const claudeJson = new ClaudeJson(() => claudeJsonPath(cfg.claude, (f) => mtimeMs(f) > 0));   // lu une fois pour tous
+    this.claudeJson = claudeJson;
     this.#trust = new TrustReader(claudeJson);
     this.#mcpConfig = new McpConfigReader(claudeJson);
     this.initReboot();

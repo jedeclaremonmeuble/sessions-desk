@@ -103,6 +103,7 @@
 //
 // - connections : `[{ "id": "nuage", "label": "Nuage", "check": ["nuage", "account", "show"], "login": "nuage login" }]` —
 //   les outils en ligne de commande du poste sont-ils connectés (connections.ts) : une case chacun dans la ligne de signaux.
+//   `{ "id": "chrome", "probe": "chrome" }` à la place de `check` : un Chrome du poste fait-il tourner l'extension.
 //
 // Fichier absent, illisible ou module mal décrit ⇒ module éteint : jamais une erreur au démarrage.
 import { readFileSync } from 'node:fs';

@@ -543,6 +543,20 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers) {
   // Un outil en ligne de commande : vert connecté, rouge à reconnecter, orange quand sa commande ne se lance pas.
   for (const c of (conns && conns.list) || []) {
     const never = c.state == null, lost = c.state === 'down', gone = c.state === 'missing';
+    // Sonde « chrome » : un Chrome de CE poste fait-il tourner l'extension ? Fermé est un état normal : orange, pas rouge.
+    if (c.kind === 'chrome') {
+      const off = c.state === 'off', none = c.state === 'unsupported';
+      const tip = [c.label + T(' : ', ': ') + (never ? T('pas encore vérifié', 'not checked yet') : none ? T('non pris en charge sur ce système', 'not supported on this system') : off ? T('aucun Chrome de ce poste ne fait tourner l’extension', 'no Chrome on this machine is running the extension') : T('l’extension tourne dans un Chrome de ce poste', 'the extension is running in a Chrome on this machine'))
+        + (c.at != null && !none ? ' — ' + T('vérifié il y a ', 'checked ') + since(now - c.at) + T('', ' ago') : '')];
+      if (off && c.since != null) tip.push(T('Fermé depuis ', 'Closed for ') + since(now - c.since));
+      if (c.detail) tip.push(T('Navigateur apparié à Claude Code sur ce poste : ', 'Browser paired with Claude Code on this machine: ') + c.detail);
+      if (off) tip.push(T('Une session qui pilote le navigateur échouerait, ou piloterait le Chrome d’un autre poste connecté au même compte.', 'A session driving the browser would fail, or would drive the Chrome of another machine connected to the same account.'));
+      else if (!never && !none) tip.push(T('Ne dit pas que l’extension est connectée au compte : seule une session le sait.', 'Does not tell that the extension is signed in to the account: only a session knows.'));
+      if (c.error) tip.push(T('Dernière vérification sans réponse : l’état affiché est celui d’avant.', 'The last check did not answer: the state shown is the previous one.'));
+      cells.push({ key: 'conn:' + c.id, icon: c.icon || '🌐', label: c.label, stale: !!c.error, tip: tip.join('\n'),
+        big: never ? '…' : none ? '–' : off ? T('fermé', 'closed') : '✓', level: never || none ? 'idle' : off ? 'ask' : 'busy', go: { copy: '', login: '' } });
+      continue;
+    }
     const tip = [c.label + T(' : ', ': ') + (never ? T('pas encore vérifié', 'not checked yet') : lost ? T('à reconnecter', 'sign-in needed') : gone ? T('commande introuvable', 'command not found') : T('connecté', 'signed in'))
       + (c.detail ? ' — ' + c.detail : '') + (c.at != null ? ' — ' + T('vérifié il y a ', 'checked ') + since(now - c.at) + T('', ' ago') : '')];
     if (lost && c.since != null) tip.push(T('Déconnecté depuis ', 'Signed out for ') + since(now - c.since));

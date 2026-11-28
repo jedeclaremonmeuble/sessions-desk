@@ -73,6 +73,12 @@
         ],
         "login": "gh auth login",
         "everyMinutes": 15
+      },
+      {
+        "id": "chrome",
+        "label": "Chrome",
+        "icon": "🌐",
+        "probe": "chrome"
       }
     ],
     "environments": {

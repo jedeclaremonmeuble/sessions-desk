@@ -1,7 +1,7 @@
 // Module « connections » : réglage, lecture d'une vérification (résultat injecté, rien n'est lancé), rythme des
 // vérifications, signalement d'une connexion perdue, relecture à chaud — puis une vraie commande, lancée sans shell.
 import { describe, expect, test } from 'vitest';
-import { ConnectionsProbe, MAX_CONNECTIONS, parseConnections, readCheck, type CheckResult, type CheckRunner, type ConnectionDef } from '../src/connections.ts';
+import { bridgeUp, chromeProbe, ConnectionsProbe, MAX_CONNECTIONS, pairedBrowser, parseConnections, readCheck, readChrome, type CheckResult, type CheckRunner, type ChromeSeen, type ConnectionDef } from '../src/connections.ts';
 import { Actions } from '../src/actions.ts';
 import { PROTECTED } from '../src/config-edit.ts';
 import { applySettings, RESTART_KEYS } from '../src/config.ts';
@@ -30,6 +30,36 @@ describe('réglage', () => {
     const list = [def()];
     applySettings(cfg, { error: null, warnings: [], ui: {}, modules: { tickets: null, team: null, events: [], connections: list }, delays: {}, peers: [] } as never);
     expect(cfg.modules.connections).toBe(list);
+  });
+});
+
+describe('sonde intégrée « chrome »', () => {
+  test('réglage : `probe` à la place de `check`, jamais les deux ; une sonde inconnue est ignorée', () => {
+    expect(parseConnections([{ id: 'chrome', label: 'Chrome', icon: '🌐', probe: 'chrome', login: 'ignorée' }]))
+      .toEqual([{ id: 'chrome', label: 'Chrome', icon: '🌐', check: [], login: '', everyMinutes: 1, probe: 'chrome' }]);
+    expect(parseConnections([{ id: 'chrome', probe: 'chrome', everyMinutes: 5 }])[0]!.everyMinutes).toBe(5);
+    expect(parseConnections([{ id: 'a', probe: 'chrome', check: ['x'] }, { id: 'b', probe: 'autre' }, { id: 'c', probe: null }, { id: 'd', check: ['x'] }]).map((c) => c.id)).toEqual(['d']);
+  });
+  test('le tube de l’extension : celui de l’utilisateur, sans égard à la casse', () => {
+    const pipes = ['autre', 'claude-mcp-browser-bridge-Alex', 'claude-mcp-browser-bridge-sam-2'];
+    expect(bridgeUp(pipes, 'alex')).toBe(true);
+    expect(bridgeUp(pipes, 'sam')).toBe(false);
+    expect(bridgeUp(pipes, '')).toBe(false);
+    expect(bridgeUp([], 'alex')).toBe(false);
+  });
+  test('le navigateur apparié, lu dans .claude.json ; rien quand il n’y en a pas', () => {
+    expect(pairedBrowser({ chromeExtension: { pairedDeviceId: 'x', pairedDeviceName: ' Navigateur\nde test ' } })).toBe('Navigateur de test');
+    for (const v of [undefined, null, 'x', {}, { chromeExtension: 'x' }, { chromeExtension: { pairedDeviceName: 4 } }]) expect(pairedBrowser(v)).toBe('');
+  });
+  test('ce que la sonde a vu → l’état', () => {
+    expect(readChrome({ running: true, name: 'N' })).toEqual({ state: 'ok', detail: 'N' });
+    expect(readChrome({ running: false, name: 'N' })).toEqual({ state: 'off', detail: 'N' });
+    expect(readChrome({ running: null, name: 'N' })).toEqual({ state: 'unsupported', detail: '' });
+  });
+  test('la sonde réelle répond sans rien lancer : un booléen sous Windows, « non pris en charge » ailleurs', async () => {
+    const seen = await chromeProbe(() => ({ chromeExtension: { pairedDeviceName: 'Navigateur de test' } }))();
+    if (process.platform === 'win32') expect(seen).toEqual({ running: expect.any(Boolean), name: 'Navigateur de test' });
+    else expect(seen).toEqual({ running: null, name: '' });
   });
 });
 
@@ -108,6 +138,31 @@ describe('sonde', () => {
     expect(ran).toEqual(['nuage', 'depot']);
     release(); await new Promise((r) => setTimeout(r, 5));
     p.maybeRun(defs, NOW + MIN); expect(ran).toHaveLength(2);                    // tous deux connectés : rien avant la période
+  });
+
+  test('sonde « chrome » : extension lancée, fermée, système non pris en charge — jamais de signalement', async () => {
+    const chrome = parseConnections([{ id: 'chrome', label: 'Chrome', probe: 'chrome' }]);
+    let seen: ChromeSeen = { running: true, name: 'Navigateur de test' }; const lost: string[] = [], ran: string[] = [];
+    const p = new ConnectionsProbe((d) => lost.push(d.id), async (c) => { ran.push(c.join(' ')); return res(); }, async () => seen);
+    expect(p.view(chrome).list[0]).toMatchObject({ id: 'chrome', kind: 'chrome', login: '', state: null });
+    await p.pass(chrome, NOW, () => NOW);
+    expect(p.view(chrome).list[0]).toMatchObject({ state: 'ok', detail: 'Navigateur de test', at: NOW, since: NOW });
+    expect(p.due(chrome, NOW + 59_000)).toHaveLength(0);
+    expect(p.due(chrome, NOW + MIN)).toHaveLength(1);                            // une fois par minute, lancée ou non
+    seen = { running: false, name: 'Navigateur de test' }; await p.pass(chrome, NOW + MIN, () => NOW + MIN);
+    expect(p.view(chrome).list[0]).toMatchObject({ state: 'off', since: NOW + MIN });
+    seen = { running: null, name: '' }; await p.pass(chrome, NOW + 2 * MIN, () => NOW + 2 * MIN);
+    expect(p.view(chrome).list[0]).toMatchObject({ state: 'unsupported', detail: '' });
+    expect(lost).toEqual([]);                                                    // Chrome fermé n'est pas une connexion perdue
+    expect(ran).toEqual([]);                                                     // aucune commande lancée pour cette sonde
+    expect(p.view([def()]).list[0]).not.toHaveProperty('kind');
+  });
+
+  test('sonde « chrome » sans réponse : l’état d’avant reste, marqué', async () => {
+    const chrome = parseConnections([{ id: 'chrome', probe: 'chrome' }]); let fail = false;
+    const p = new ConnectionsProbe(() => undefined, async () => res(), async () => { if (fail) throw new Error('illisible'); return { running: true, name: '' }; });
+    await p.pass(chrome, NOW, () => NOW); fail = true; await p.pass(chrome, NOW + MIN, () => NOW + MIN);
+    expect(p.view(chrome).list[0]).toMatchObject({ state: 'ok', at: NOW, error: true });
   });
 
   test('configuration relue : une commande changée repart de zéro, une entrée retirée est oubliée', async () => {
