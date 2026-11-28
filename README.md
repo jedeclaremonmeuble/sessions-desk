@@ -755,6 +755,7 @@ knows no tool: each entry gives the command that answers "am I signed in?".
 | `id` | Short name, unique in the list (lowercase letters, digits, `-`) |
 | `label`, `icon` | What the cell shows (default: the id, 🔑) |
 | `check` | The program, then its arguments. Run without a shell, 30 s at most, nothing on its standard input |
+| `probe` | In place of `check`: a built-in check. `"chrome"`, see below |
 | `login` | The command that signs in again, as you would type it in a terminal. A click on the cell opens a terminal tab on it, on this machine only; through the tailnet or on a read-only server, the click copies it. The notification quotes it |
 | `everyMinutes` | Minutes between two checks while the tool is signed in (default 10, from 1 to 1440) |
 
@@ -772,6 +773,21 @@ only prints the account kept on disk stays green after the sign-in has expired. 
 `get-access-token`, `sts get-caller-identity`, `auth print-access-token`…). On Windows a tool installed as a script
 (`.cmd`, `.ps1`) cannot be started without its interpreter: declare `"cmd", "/c", "<tool>", …`. Anything more
 involved — two accounts, a tenant to compare — goes in a small script of yours that exits 0 or not.
+
+**The browser sessions drive.** One entry can use a built-in check in place of `check`:
+
+```json
+{ "id": "chrome", "label": "Chrome", "icon": "🌐", "probe": "chrome" }
+```
+
+Its cell tells whether a Chrome of this machine is running the extension through which sessions drive the browser:
+green `✓` when it is, orange "closed" when it is not. Closed is a normal state, so it is never red and raises no
+notification; the tooltip then says what would happen to a session that drives the browser (it fails, or drives the
+Chrome of another machine connected to the same account). The tooltip also names the browser Claude Code paired with
+on this machine. The cell does not tell whether the extension is signed in to your account: only a session knows.
+Nothing is run and nothing connects to the extension: the server only looks whether its local endpoint exists.
+Windows only for now; elsewhere the cell says "not supported". Checked every minute (`everyMinutes` changes it);
+`login` is ignored.
 
 A tool that is signed in is checked every `everyMinutes`; one that is not, every minute, so that its cell turns green
 shortly after you signed in again. A tool that was signed in at the previous check and no longer is raises a

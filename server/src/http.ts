@@ -10,7 +10,7 @@ import { UsageProbe } from './usage-probe.ts';
 import { VitalsProbe } from './vitals.ts';
 import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
-import { ConnectionsProbe } from './connections.ts';
+import { chromeProbe, ConnectionsProbe } from './connections.ts';
 import { EventCommands } from './events.ts';
 import { activeAccountUuid } from './usage.ts';
 import { PEER_ATTACH, PEER_GET, PEER_HEADER, PEER_POST, Peers, attachToPeer, peerRoute } from './peers.ts';
@@ -261,7 +261,8 @@ export class Server {
     // Module « connections » : relu à chaud lui aussi (cfg.modules.connections). Une connexion perdue se notifie ;
     // un outil déjà déconnecté au démarrage ne fait que colorer sa case.
     this.connections = this.cfg.noBackground ? null : new ConnectionsProbe((def, detail) => this.watch.notify('connection', { sessionId: null, pid: 0 },
-      T(`${def.label} : connexion perdue`, `${def.label}: signed out`), [detail, def.login && T(`À relancer : ${def.login}`, `Run: ${def.login}`)].filter(Boolean).join(' — ')));
+      T(`${def.label} : connexion perdue`, `${def.label}: signed out`), [detail, def.login && T(`À relancer : ${def.login}`, `Run: ${def.login}`)].filter(Boolean).join(' — ')),
+      undefined, chromeProbe(() => d.claudeJson.read(60_000)));
     // Module « events » : le réglage se relit à chaud (cfg.modules.events), l'objet existe donc toujours hors tests.
     if (!this.cfg.noBackground) {
       this.watch.events = new EventCommands((label, why) => this.watch.note('event', T(`Commande d’événement « ${label} » en échec`, `Event command “${label}” failed`), why));
