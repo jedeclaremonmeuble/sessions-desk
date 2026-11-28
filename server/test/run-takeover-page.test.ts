@@ -8,22 +8,43 @@ import { PAGE_DIR } from './helpers.ts';
 const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const grab = (re: RegExp, name: string): string => { const m = re.exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const fn = (name: string): string => grab(new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`), name);
-const src = fn('runTakeover') + fn('scopingTakeover') + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + fn('actionsFor')
+const src = fn('runTakeover') + fn('withTakeoverNote') + fn('scopingTakeover') + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + fn('actionsFor')
   + fn('optionDefaults') + fn('starterHead') + fn('readHead') + fn('dropHead') + fn('withCommand') + fn('branchProposal');
 interface Form { title: string; prompt: string; tags: Array<{ axis: string; v: string }>; note: string }
 type Act = { id: string; label: string; primary: boolean; disabled: boolean };
 interface Page {
-  runTakeover: (it: unknown) => Form | null; scopingTakeover: (hd: string, ticket: string, title: unknown, dir: unknown) => Form; actionsFor: (it: object, ctx?: object) => Act[];
+  runTakeover: (it: unknown) => Form | null; withTakeoverNote: (p: Form | null, note: unknown, hd: unknown) => Form | null; scopingTakeover: (hd: string, ticket: string, title: unknown, dir: unknown) => Form; actionsFor: (it: object, ctx?: object) => Act[];
   optionDefaults: (o: unknown) => number[]; starterHead: (cmd: string, args: string, o: unknown, picks: number[]) => string;
   readHead: (text: string, cmd: string, args: string, o: unknown) => { picks: number[]; rest: string } | null;
   dropHead: (text: string, shown: unknown[]) => string; withCommand: (text: string, cmd: string, others?: string[], args?: string) => string;
   branchProposal: (text: string, cmd: string, args?: string) => string;
 }
-const load = (lang: 'fr' | 'en') => new Function(`const T = (fr, en) => ${lang === 'fr' ? 'fr' : 'en'};${src}\nreturn { runTakeover, scopingTakeover, actionsFor, optionDefaults, starterHead, readHead, dropHead, withCommand, branchProposal };`)() as Page;
+const load = (lang: 'fr' | 'en') => new Function(`const T = (fr, en) => ${lang === 'fr' ? 'fr' : 'en'};${src}\nreturn { runTakeover, withTakeoverNote, scopingTakeover, actionsFor, optionDefaults, starterHead, readHead, dropHead, withCommand, branchProposal };`)() as Page;
 const fr = load('fr'), en = load('en');
 const SID = '11111111-2222-3333-4444-555555555555';
 const run = (more: object = {}, it: object = {}) => ({ kind: 'run', key: 'hd:111111',
   run: { hd: '111111', title: 'Le total du panier est faux', phase: 'diagnostic', dir: 'HD-111111\\20261127-093000', running: false, sessionId: SID, ...more }, ...it });
+
+describe('withTakeoverNote', () => {
+  const form = (prompt: string): Form => ({ title: 't', prompt, tags: [], note: 'n' });
+  test('la note du poste s’ajoute au message, {hd} devient le numéro de la demande', () => {
+    const f = fr.withTakeoverNote(fr.runTakeover(run())!, '  Rends compte sur HD-{hd} : note {hd} --step <étape>.  ', '111111')!;
+    expect(f.prompt.split('\n\n').pop()).toBe('Rends compte sur HD-111111 : note 111111 --step <étape>.');
+    expect(f.prompt.split('\n')[0]).toBe('HD-111111 — Le total du panier est faux');
+    expect(f.title).toBe('Reprendre HD-111111');
+  });
+  test('une ligne à compléter reste la dernière : la note se pose juste avant', () => {
+    const f = fr.withTakeoverNote(form('Le dev a été abandonné.\n\nRien sans mon go.\n\nMa consigne pour la suite : '), 'Rends compte sur HD-{hd}.', '111111')!;
+    expect(f.prompt).toBe('Le dev a été abandonné.\n\nRien sans mon go.\n\nRends compte sur HD-111111.\n\nMa consigne pour la suite : ');
+  });
+  test('sans note, le formulaire est rendu tel quel ; le numéro ne garde que ses chiffres', () => {
+    const p = form('Un message.');
+    for (const none of ['', '   ', null, undefined]) expect(fr.withTakeoverNote(p, none, '111111')).toBe(p);
+    expect(fr.withTakeoverNote(null, 'x', '1')).toBeNull();
+    expect(fr.withTakeoverNote(p, 'HD-{hd}', 'HD-111111`; rm')!.prompt).toBe('Un message.\n\nHD-111111');
+    expect(fr.withTakeoverNote(p, 'x'.repeat(2500), '1')!.prompt).toHaveLength('Un message.\n\n'.length + 2000);
+  });
+});
 
 describe('scopingTakeover', () => {
   test('la demande de cadrage en première ligne, la demande d’origine et son dossier, rien sans go', () => {

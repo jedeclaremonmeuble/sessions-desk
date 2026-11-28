@@ -71,6 +71,9 @@
 //   (runs\, state.json, stages.json, heartbeat.stamp) ; `cli` = la commande qui reçoit les ordres tapés dans la page.
 //   `abandonReasons` = motifs proposés quand on abandonne un sujet (un clic remplit le mot au demandeur, qui reste
 //   modifiable), 20 au plus ; absente ou vide : aucun motif proposé. Rechargée à chaud.
+//   `takeoverNote` = texte ajouté au premier message prérempli d'une session qui reprend une demande (dev abandonné ou
+//   en échec, geste confié, livraison refusée, session neuve) : ce que CE poste attend d'elle — où rendre compte, par
+//   quelle commande. `{hd}` y devient le numéro de la demande. 2000 caractères au plus ; vide : rien. Rechargé à chaud.
 // - teams    : attentes de réponse Teams tenues par teams-watcher.ts (state/teams-waits).
 // - tickets  : motif des références de ticket citées dans les prompts (le « sujet actuel » d'une session).
 // - quota    : relevé du quota par compte Claude — `{ "source": "usage-probe" }` : la sonde intégrée
@@ -123,7 +126,7 @@ import { parseEnvironments, type EnvironmentsModule } from './environments.ts';
 import { parseEvents, type EventEntry } from './events.ts';
 import { parseConnections, type ConnectionDef } from './connections.ts';
 
-export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string; abandonReasons: string[] }
+export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string; abandonReasons: string[]; takeoverNote: string }
 /** Motifs d'abandon : textes non vides, sans doublon, 500 caractères et 20 motifs au plus. */
 export function parseAbandonReasons(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -264,7 +267,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   const out: Modules = { ...NO_MODULES };
   out.automations = parseAutomations(m.automations, env);
   const l = obj(m.launcher); const root = l ? absPath(l.root, env) : '';
-  if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', ticketApi: absPath(l.ticketApi, env), cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons) };
+  if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', ticketApi: absPath(l.ticketApi, env), cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons), takeoverNote: typeof l.takeoverNote === 'string' ? l.takeoverNote.trim().slice(0, 2000) : '' };
   out.teams = obj(m.teams)?.enabled === true;
   const pat = ticketPattern(obj(m.tickets)?.pattern); if (pat) out.tickets = { pattern: pat };
   // quota : { "source": "usage-probe" } = la sonde intégrée (usage-probe.ts) écrit et lit son propre relevé ;

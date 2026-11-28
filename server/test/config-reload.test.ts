@@ -69,6 +69,14 @@ describe('reloadConfig', () => {
     expect(cfg.modules.launcher?.root).toBe('C:\\lanceur');
     expect(cfg.modules.launcher?.abandonReasons).toEqual([]);
   });
+  test('note de reprise du lanceur : appliquée sans redémarrage', () => {
+    const { cfg, write } = boot({ modules: { launcher: { root: 'C:\\lanceur' } } });
+    expect(cfg.modules.launcher?.takeoverNote).toBe('');
+    write({ modules: { launcher: { root: 'C:\\lanceur', takeoverNote: 'Rends compte sur HD-{hd}.' } } });
+    reloadConfig(cfg);
+    expect(cfg.modules.launcher?.takeoverNote).toBe('Rends compte sur HD-{hd}.');
+    expect(cfg.configRestart).toEqual([]);
+  });
   test('devenu illisible : on le dit, et les réglages en service restent', () => {
     const { cfg, write } = boot({ ui: { quota: { warn: 60, alert: 70 } }, modules: { tickets: { pattern: 'ABC-\\d{4}' } } });
     write('{ "ui": ');

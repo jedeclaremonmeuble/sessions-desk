@@ -5649,6 +5649,19 @@ function resolvedLabel(refusalKind) {
 function redeliverable(refusalKind) {
   return !refusalKind || refusalKind === 'head-changed' || refusalKind === 'technical';
 }
+// Note de reprise du POSTE (modules.launcher.takeoverNote, portée par /api/launcher) : ce que ce poste attend d'une session
+// qui reprend une demande — où rendre compte, par quelle commande. La page n'en sait rien d'autre : elle l'ajoute au
+// premier message prérempli, `{hd}` devenant le numéro de la demande. Un message qui finit par une ligne à compléter
+// (« Ma consigne pour la suite : ») la garde en dernier : la note se pose juste avant. PURE (testée :
+// server/test/run-takeover-page.test.ts) : formulaire prérempli, note, numéro → le formulaire, inchangé sans note.
+function withTakeoverNote(p, note, hd) {
+  const n = String(note || '').trim().slice(0, 2000);
+  if (!p || !p.prompt || !n) return p;
+  const text = n.replace(/\{hd\}/g, String(hd || '').replace(/\D/g, '')), parts = String(p.prompt).split('\n\n');
+  if (parts.length > 1 && /:\s*$/.test(p.prompt)) parts.splice(parts.length - 1, 0, text); else parts.push(text);
+  return { ...p, prompt: parts.join('\n\n') };
+}
+const takeoverForm = (p, hd) => withTakeoverNote(p, runData && runData.takeoverNote, hd);
 // Premier message de la session de reprise (PURE, testée : server/test/page-pure.test.ts) : la PR, ce que le lanceur a dit, et la règle —
 // rien n'est mergé sans le go de l'humain. Une session qui livrerait seule ferait sauter la relecture que le refus garde.
 // Dernière règle des messages préremplis d'une reprise (la même phrase que dans runTakeover) : une action ponctuelle en
@@ -5875,14 +5888,14 @@ function renderOrders(it) {
       : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : o === 'abandon' && byHand ? DONE_BY_HAND : ORDER_FR[o];
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
     b.onclick = () => o === 'scope' ? openNew(null, scopingTakeover(hd, view.scoping, r.title, r.dir))
-      : o === 'session' && stage === 'dev-failed' ? openNew(null, { title: 'Reprendre le dev de HD-' + hd,
-        prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] })
-      : o === 'session' && stage === 'dev-abandoned' ? openNew(null, { title: 'Suite du dev abandonné de HD-' + hd,
-        prompt: devAbandonedPrompt(hd, r.dir, r.detail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] })
-      : o === 'delegate' ? openNew(null, { title: 'Confier le geste de HD-' + hd,
-        prompt: manualHandoffPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'geste-confie' }] })
-      : o === 'session' ? openNew(null, { title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
-        prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] })
+      : o === 'session' && stage === 'dev-failed' ? openNew(null, takeoverForm({ title: 'Reprendre le dev de HD-' + hd,
+        prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] }, hd))
+      : o === 'session' && stage === 'dev-abandoned' ? openNew(null, takeoverForm({ title: 'Suite du dev abandonné de HD-' + hd,
+        prompt: devAbandonedPrompt(hd, r.dir, r.detail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] }, hd))
+      : o === 'delegate' ? openNew(null, takeoverForm({ title: 'Confier le geste de HD-' + hd,
+        prompt: manualHandoffPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'geste-confie' }] }, hd))
+      : o === 'session' ? openNew(null, takeoverForm({ title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
+        prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] }, hd))
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
       : o === 'close' ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && !orderUi.text.trim() ? CLOSE_WORD : orderUi.text, renderOrders(it))
       : (o === 'go' || o === 'merge' || o === 'retry' || o === 'abandon') ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && fill[o] && !orderUi.text.trim() ? fill[o] : orderUi.text, renderOrders(it)) : sendOrder(it, { order: o });
@@ -7541,7 +7554,7 @@ const ACTION_RUN = {
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), transfer: it => transfer(it),
   freshReview: it => { const p = freshReview(it); if (p) openNew(null, p, (it.git && it.git.top) || it.cwd); else say(T('cette session n’a pas de PR ouverte', 'this session has no open PR')); },
-  takeover: it => { const p = runTakeover(it); if (p) openNew(null, p); else say(T('ce run est encore en cours', 'this run is still running')); },
+  takeover: it => { const p = runTakeover(it); if (p) openNew(null, takeoverForm(p, it.run.hd)); else say(T('ce run est encore en cours', 'this run is still running')); },
 };
 // Barre d'actions persistante : posée dans `holder` (hors de l'en-tête reconstruit toutes les 2 s) et refaite SEULEMENT
 // quand la liste change (actions, libellés, principale, grisées) — le survol, l'infobulle et le focus restent.
