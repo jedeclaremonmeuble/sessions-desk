@@ -2523,7 +2523,7 @@ function mosaicTile(t) {
     const body = el('div', 'mbody mrun'), r = it.run, vw = viewOf(it), wait = requestWait(it);
     // Où en est la demande, comme en tête du détail : conclusion du diagnostic, PR, livraison.
     const withPr = it.pr ? it : (it.runs || []).find(x => x.pr);
-    const ds = abandonedOf(r.hd) ? null : deliveryState(vw.band, vw.stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, wait), vw.fixKinds);
+    const ds = closedOf(it) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, wait), vw.fixKinds);
     if (ds) body.append(el('div', 'dstate ' + ds.look, ds.text));
     if (wait && wait.detail) body.append(el('div', 'mline', T('Demande : ', 'Request: ') + wait.detail));
     // Les cartes : la question posée et ses options, en lecture (la réponse se donne dans le détail).
@@ -2940,7 +2940,7 @@ function mosaicBroken(t, err) {
 function mosaicRunSig(it) {
   const r = it.run, vw = viewOf(it), wait = requestWait(it), h = hdInfo[r.hd];
   return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, (vw.fixKinds || []).join(','), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
-    !!abandonedOf(r.hd), JSON.stringify((h && h.value) || null)].join('|');
+    closedOf(it), JSON.stringify((h && h.value) || null)].join('|');
 }
 function renderMosaic(force) {
   const main = $('main');
@@ -3456,7 +3456,7 @@ function givenLine(x) {
 function requestNow(it) {
   if (!it || !it.run) return '';
   const r = it.run, v = viewOf(it);
-  if (abandonedOf(r.hd)) return T('demande close', 'request closed');
+  if (closedOf(it) === 'dropped') return T('demande close', 'request closed');
   if (r.running) return '⏳ ' + (RUN_FR[r.phase] || r.phase) + T(' en cours', ' running');
   if (it.todo || it.carried) return (it.todo || it.carried).text;
   if (it.wait && it.wait.dropped) return T('⏳ ordre déposé, le lanceur le prend à sa prochaine passe', '⏳ order filed, the launcher takes it on its next pass');
@@ -3858,7 +3858,7 @@ const runGroup = () => {
   }
   // « À toi » : la ligne prend la couleur « attend ta décision » (un échec garde la sienne) ; rien sur un sujet abandonné.
   const marked = withCards(runsByHd(g.items), cards).map(it => {
-    const todo = abandonedOf(it.run.hd) ? null : !it.run.running && abandonRefusedOf(it) ? { kind:'refused', text:T('⚠ Abandon refusé', '⚠ Drop refused') }
+    const todo = closedOf(it) === 'dropped' ? null : !it.run.running && abandonRefusedOf(it) ? { kind:'refused', text:T('⚠ Abandon refusé', '⚠ Drop refused') }
       : runTodo(it, goHeldFor(goHeld, it.run.hd, headDirOf(it)));
     // Reprise en session : ce n'est plus « à toi » ICI (ni couleur, ni compte, ni tableau) — la pastille le dit (`carried`).
     if (todo && todo.kind === 'resumed') return { ...it, carried: todo };
@@ -5190,7 +5190,8 @@ function renderRunDetail(it, force) {
   // le bloc « Piloter » doit suivre quand même — sinon « Livrer la PR » reste offert alors que la livraison tourne.
   // Jamais sous les doigts : ni ordre en cours, ni saisie ; un formulaire ouvert ne cède qu'à la livraison.
   { const vw = viewOf(it), stg = vw.stage, ob = $('orders');
-    const sig = stg + '|' + vw.run + '|' + vw.held + '|' + vw.orders.join(',') + '|' + !!(it.wait && it.wait.dropped) + '|' + (stg === 'delivering' ? Math.floor(Date.now() / 60000) : '') + '|' + cardsOn() + '|' + decidedSig(it) + '|' + standingSig(r.hd);
+    const sig = ordersSig(vw, { dropped: !!(it.wait && it.wait.dropped), minute: stg === 'delivering' ? Math.floor(Date.now() / 60000) : '', cards: cardsOn(), decided: decidedSig(it), standing: standingSig(r.hd),
+      closed: closedOf(it), abandonedAt: (abandonedOf(r.hd) || {}).at, refusedAt: (abandonRefusedOf(it) || {}).at });
     if (ob && orderUi.key === it.key && orderUi.sig !== sig && !orderUi.busy && !ob.contains(document.activeElement) && (!orderUi.open || stg === 'delivering')) {
       const first = orderUi.sig === undefined; orderUi.sig = sig;
       if (!first) { if (stg === 'delivering') orderUi.open = null; renderOrders(it); }
@@ -5201,16 +5202,20 @@ function renderRunDetail(it, force) {
   // Run plus ancien choisi dans la chronologie : le « à toi », les cartes et le run en cours restent ceux de la DEMANDE.
   const vw = viewOf(it), wait = requestWait(it), withPr = it.pr ? it : (it.runs || []).find(x => x.pr) || it, req = (it.picked && byKey(it.key)) || it;
   head.append(el('div', 'dtitle', 'HD-' + r.hd + (r.title ? ' — ' + r.title : '')));
-  const chip = el('span', 'chip'); chip.append(el('span', 'dot'), STAGE_FR[vw.stage] || vw.stage || T('sans étape', 'no stage'));
+  // Demande close : la pastille le dit, au lieu de l'étape où elle s'est arrêtée (« dev abandonné » à côté de
+  // « Demande close ») ; l'étape reste lisible au survol.
+  const chip = el('span', 'chip'), stageLabel = STAGE_FR[vw.stage] || vw.stage || T('sans étape', 'no stage'), shut = closedOf(req);
+  chip.append(el('span', 'dot'), shut ? (shut === 'dropped' && (abandonedOf(r.hd) || {}).noFix ? T('close sans correctif', 'closed without a fix') : CLOSED_FR[shut]) : stageLabel);
+  if (shut) chip.title = T('Arrêtée à l’étape : ', 'Stopped at stage: ') + stageLabel;
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
   { const dt = decidedTodo(req), dd = dt ? decidedState(req).all[0] : null;
-    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, closed: !!abandonedOf(r.hd), pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed' });
+    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed' });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
     if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
     head.append(box); }
-  { const ds = abandonedOf(r.hd) ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
+  { const ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   { const lv = r.running ? runLiveLine(r.live, Date.now()) : null;
     if (lv) {
       const box = el('div', 'runlive' + (lv.stale ? ' stale' : ''));
@@ -5412,7 +5417,7 @@ function runBanner(running, conv, unsettled, gone, resumed) {
 // Les gestes PROPOSÉS ne se déduisent plus ici : le serveur les calcule pour chaque run (run.view, table des étapes
 // de server/src/launcher-view.ts) — un filtre de lisibilité, pas une garde (le lanceur refuse ce qui n'a pas lieu d'être).
 // Vue absente (serveur plus ancien, le temps d'un déploiement) : aucun geste, plutôt qu'un geste deviné.
-const viewOf = it => (it && it.run && it.run.view) || { stage: null, known: true, run: it && it.run && it.run.running ? 'running' : 'settled', held: !!(it && it.run && it.run.running), orders: [], abandon: false, todo: null, look: null, band: null };
+const viewOf = it => (it && it.run && it.run.view) || { stage: null, known: true, run: it && it.run && it.run.running ? 'running' : 'settled', held: !!(it && it.run && it.run.running), orders: [], abandon: false, todo: null, look: null, band: null, closed: null };
 // ── Où en est la LIVRAISON de la demande, dit en une ligne en tête du détail : « en production » ou « pas encore »,
 // et pourquoi. Sans elle, une PR prête (boutons de livraison offerts) et une demande livrée (plus aucun bouton) ne se
 // distinguaient que par l'absence de boutons. Le serveur dit QUOI (run.view.band : sa couleur et son cas, les mêmes
@@ -5451,6 +5456,18 @@ function deliveryState(band, stage, pr, pend, kinds) {
   return { look: band.look, text: text || T('❔ Étape « ' + stage + ' » inconnue de cette version de la page', '❔ Stage "' + stage + '" unknown to this version of the page') };
 }
 const abandonedOf = hd =>((runData && runData.abandoned) || []).find(x => String(x.hd) === String(hd)) || null;
+// Tout ce dont dépend le bloc « Piloter » : il n'est refait que si cette signature change. Demande close, abandon
+// enregistré ou refusé en font partie : l'étape et les gestes n'en disent rien par eux-mêmes — sans cela « Abandonner
+// le sujet » restait offert sous un en-tête qui disait déjà « Demande close ». PURE (testée :
+// server/test/page-timeline.test.ts) : vue du serveur, et ce que la page seule sait → chaîne.
+function ordersSig(vw, o) {
+  return [vw.stage, vw.run, vw.held, (vw.orders || []).join(','), !!vw.abandon, o.dropped, o.minute, o.cards, o.decided, o.standing, o.closed || '', o.abandonedAt || '', o.refusedAt || ''].join('|');
+}
+// La demande est-elle CLOSE ? Un seul point de lecture pour toute la page : la vue du serveur (`closed` : `dropped`,
+// sujet abandonné ; `handled`, traitée hors du lanceur ; null) — elle en a déjà tiré les gestes, l'abandon, le « à toi »
+// et la consigne. La liste des abandons ne sert plus qu'au motif et à la date, et de repli pour une vue qui ne le dit pas.
+const closedOf = it => (it && it.run && ((it.run.view && it.run.view.closed) || (abandonedOf(it.run.hd) ? 'dropped' : null))) || null;
+const CLOSED_FR = { dropped:T('sujet abandonné', 'subject dropped'), handled:T('traitée hors du lanceur', 'handled outside the launcher') };
 // Abandon REFUSÉ (outil de tickets, ou l'état de la demande à la relève) : le dernier refus de la demande, tant qu'aucun run
 // n'est parti après lui. Sans cela la page restait sur « abandon enregistré » et le geste d'avant, le refus n'étant
 // qu'au journal du lanceur. PURE (testée par server/test/page-pure.test.ts) : runs = les runs de la demande ({ at }).
@@ -5973,7 +5990,7 @@ function renderStanding(box, it) {
     return;
   }
   const v = viewOf(req), want = (req.todo && ['go', 'pr'].includes(req.todo.kind)) || v.ball === 'launcher' || !!req.run.running;
-  if (!v.standing || !want || !canWrite || abandonedOf(hd) || orderUi.open === 'go') return;
+  if (!v.standing || !want || !canWrite || closedOf(req) || orderUi.open === 'go') return;
   if (orderUi.open === 'standing') {
     const f = el('div', 'orderform confirm');
     f.append(el('div', null, T('🤖 Livrer HD-' + hd + ' seule : sa PR partira en PRODUCTION sans autre clic (rebase, contrôles rejoués, merge, déploiement) dès que sa dernière relecture conclut ✅ — et sa recette aussi, s’il y en a une — sur le dernier état de la PR.',

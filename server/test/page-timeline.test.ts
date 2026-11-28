@@ -121,3 +121,19 @@ describe('guideOf : où on en est, quoi faire', () => {
     expect(fns.guideOf({}).who).toBe('Rien n’est attendu de toi');
   });
 });
+
+describe('ordersSig : le bloc « Piloter » suit la clôture de la demande', () => {
+  const sig = new Function(grab('ordersSig') + '\nreturn ordersSig;')() as (vw: Record<string, unknown>, o: Record<string, unknown>) => string;
+  const vw = { stage: 'dev-abandoned', run: 'settled', held: false, orders: ['go', 'session'], abandon: true };
+  const page = { dropped: false, minute: '', cards: true, decided: '', standing: '' };
+  test('un abandon enregistré ou refusé le fait redessiner, même si l’étape et les gestes n’ont pas bougé', () => {
+    const before = sig(vw, page);
+    expect(sig(vw, { ...page })).toBe(before);
+    expect(sig(vw, { ...page, abandonedAt: 1000 })).not.toBe(before);
+    expect(sig(vw, { ...page, refusedAt: 1000 })).not.toBe(before);
+    expect(sig(vw, { ...page, closed: 'dropped' })).not.toBe(before);
+    expect(sig(vw, { ...page, closed: 'handled' })).not.toBe(sig(vw, { ...page, closed: 'dropped' }));
+    expect(sig({ ...vw, abandon: false }, page)).not.toBe(before);
+    expect(sig({ ...vw, orders: [] }, page)).not.toBe(before);
+  });
+});

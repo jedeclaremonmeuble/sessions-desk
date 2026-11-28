@@ -242,6 +242,15 @@ published yet; `settled`), and everything else follows. Each run of `/api/launch
 | `look` | The colour of the row |
 | `band` | The delivery band: its colour and which case it states |
 | `ball` | Who has the ball: `user` (the view carries a `todo`), `launcher` (run running or unsettled, order filed, or a stage where the launcher names itself as awaited), `other`, `done` (in production, or closed), `none` |
+| `closed` | The request is closed: `dropped` (the user dropped the subject or closed it without a fix: `abandoned` of the request in `state.json`, known before the stage file says so), `handled` (`waitingOn: recap` where the launcher delivered nothing itself), or `null` (open, or delivered) |
+
+**A closed request is decided once, in the view.** `orders`, `abandon`, `todo`, `standing` and `ball` all follow
+`closed`: a dropped subject offers nothing at all; a request handled outside the launcher offers neither a go-ahead
+nor "drop the subject", only "resume in a session" (where the stage has it) and the verdict of a diagnosis. The
+launcher forgets "handled" when the request is reopened, and the orders come back. The page reads `closed` through
+one function (`closedOf`); the list `abandoned` of `/api/launcher` is only there for the note and the date of the
+drop. The control block is redrawn when `closed`, a recorded drop or a refused drop changes, not only when the stage
+or the orders do.
 
 The view is the **request's**: an older run picked in the run strip gets the same orders and the same band as the
 latest one. Only `look` differs: "waits for the user" colours the latest run only.
