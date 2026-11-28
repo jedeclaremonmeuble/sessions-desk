@@ -5,7 +5,7 @@
 //   sd list                              les sessions ouvertes : identifiant, état, titre, dossier
 //   sd read <session> [--screen]         sa dernière réponse en entier (ou l'écran de son terminal)
 //   sd send <session> <message…> [--reopen]   lui taper un message
-//   sd wait <session> [--until idle|blocked|any] [--timeout <s>]
+//   sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <s>]
 //   sd ask  <session> <message…> [--timeout <s>] [--reopen]   envoyer, attendre la fin de son tour, afficher sa réponse
 //   sd new  <dossier> <message…> [--branch <nom>] [--model <m>]   ouvrir une session neuve sur ce premier message
 //
@@ -13,6 +13,10 @@
 // proposé, dossier non approuvé par Claude Code, branche déjà prise). Le premier message porte la marque et le nom de
 // la session qui lance : la page le montre comme tel. La commande rend la main dès que la session est listée, sans
 // attendre sa réponse (`sd wait`, puis `sd read`).
+//
+// PLUSIEURS SESSIONS : `wait` en prend plusieurs — pour celle qui en a lancé d'autres (`new`) et attend leur retour. Il
+// rend la main dès que l'UNE d'elles a fini, ou quand TOUTES ont fini avec `--all`, et écrit une ligne par session.
+// Une session fermée pendant l'attente compte comme finie (état `closed`).
 //
 // SESSION FERMÉE : quand aucune session ouverte ne correspond, la cible est cherchée parmi les sessions fermées
 // (/api/closed). `read` la lit telle quelle. `send` et `ask` la nomment et s'arrêtent ; avec `--reopen` ils la
@@ -41,14 +45,14 @@ export const SESSION_MARK = '📨 Session ';
 
 export interface Sess { pid: number; sessionId: string; title?: string | null; name?: string | null; status?: string | null; cwd?: string | null; headless?: boolean; statusSince?: number | null; /** Session fermée (/api/closed) : dernière activité. */ lastActivity?: number | null }
 export type State = 'working' | 'blocked' | 'idle';
-export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'help'; /** La session visée ; pour `new`, le dossier. */ target: string; text: string; branch: string; model: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'help'; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
 export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
 
   sd list                               open sessions: id, state, title, folder
   sd read <session> [--screen]          its last reply in full (or its terminal screen)
   sd send <session> <message…> [--reopen]   type a message into it
-  sd wait <session> [--until idle|blocked|any] [--timeout <seconds>]
+  sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <seconds>]
   sd ask  <session> <message…> [--timeout <seconds>] [--reopen]   send, wait for its turn to end, print its reply
   sd new  <folder> <message…> [--branch <name>] [--model <model>]   start a new session on that first message
 
@@ -58,18 +62,21 @@ A closed session: read works as is; send and ask name it and stop, unless --reop
 in a new tab first.
 new: <folder> is one Sessions Desk offers for a new session ("." is the current one); --branch starts it in a fresh
 worktree on that new branch. It returns once the session is listed, without waiting for its reply (sd wait, sd read).
+wait with several sessions returns once ONE of them is done, or once ALL are with --all, and prints one line per
+session (id, state, title); a session closed meanwhile counts as done (state: closed).
 Options: --json (list, read), --port <n> (default: SD_PORT, else 8765). Default timeout: 600 s.
 Exit codes: 0 done · 1 refused or error · 2 bad command · 3 timed out · 4 the session is blocked.`;
 
 /** Ligne de commande → demande ; une erreur d'écriture est un texte. */
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = {}): Args | string {
-  const a: Args = { cmd: 'help', target: '', text: '', branch: '', model: '', screen: false, json: false, reopen: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
+  const a: Args = { cmd: 'help', target: '', targets: [], all: false, text: '', branch: '', model: '', screen: false, json: false, reopen: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
     if (x === '--screen') a.screen = true;
     else if (x === '--json') a.json = true;
     else if (x === '--reopen') a.reopen = true;
+    else if (x === '--all') a.all = true;
     else if (x === '--help' || x === '-h') return { ...a, cmd: 'help' };
     else if (x === '--until' || x === '--timeout' || x === '--port' || x === '--branch' || x === '--model') {
       const v = argv[++i];
@@ -88,12 +95,14 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   a.cmd = cmd;
   if (a.reopen && cmd !== 'send' && cmd !== 'ask') return '--reopen: with send or ask only';
   if ((a.branch || a.model) && cmd !== 'new') return `${a.branch ? '--branch' : '--model'}: with new only`;
+  if (a.all && cmd !== 'wait') return '--all: with wait only';
   if (cmd === 'list') return rest.length ? 'list takes no argument' : a;
   a.target = rest.shift() ?? '';
   if (!a.target) return cmd === 'new' ? 'new: which folder?' : `${cmd}: which session?`;
+  if (cmd === 'wait') { a.targets = [a.target, ...rest]; return a; }
   a.text = rest.join(' ').trim();
   if ((cmd === 'send' || cmd === 'ask' || cmd === 'new') && !a.text) return `${cmd}: a message is expected`;
-  if ((cmd === 'read' || cmd === 'wait') && a.text) return `${cmd}: unexpected "${a.text}"`;
+  if (cmd === 'read' && a.text) return `${cmd}: unexpected "${a.text}"`;
   return a;
 }
 
@@ -171,6 +180,28 @@ export async function waitFor(get: () => Promise<Sess | null>, opt: { until: 'id
   }
 }
 
+export type ManyState = State | 'closed';
+export interface ManyEnd { end: 'ok' | 'timeout'; /** État de chaque session, par identifiant : celui où elle a fini, sinon le dernier lu. */ states: Map<string, ManyState>; /** Celles qui ont fini. */ done: Set<string> }
+/** Attend plusieurs sessions : la première qui a fini, ou toutes (`all`). « Fini » comme pour une seule : plus au
+ *  travail, dans l'état voulu ; une session qui n'est plus listée est finie (`closed`). Une session qui a fini le
+ *  reste, même si quelqu'un la relance pendant qu'on attend les autres. Une lecture de l'état par passage. */
+export async function waitMany(getAll: () => Promise<Sess[]>, ids: readonly string[], opt: { until: 'idle' | 'blocked' | 'any'; all: boolean; timeoutMs: number; everyMs?: number },
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), now: () => number = Date.now): Promise<ManyEnd> {
+  const t0 = now(), states = new Map<string, ManyState>(), done = new Set<string>();
+  for (;;) {
+    const open = new Map((await getAll()).map((s) => [s.sessionId, s]));
+    for (const id of ids) {
+      if (done.has(id)) continue;
+      const s = open.get(id), st: ManyState = s ? stateOf(s) : 'closed';
+      states.set(id, st);
+      if (st === 'closed' || (st !== 'working' && (opt.until === 'any' || opt.until === st))) done.add(id);
+    }
+    if (opt.all ? done.size === ids.length : done.size > 0) return { end: 'ok', states, done };
+    if (now() - t0 >= opt.timeoutMs) return { end: 'timeout', states, done };
+    await sleep(opt.everyMs ?? 1500);
+  }
+}
+
 export type OpenEnd = { end: 'ready'; session: Sess } | { end: 'timeout'; state: State | null };
 /** Attend qu'une session qu'on vient de rouvrir soit PRÊTE : listée, et au repos sans interruption depuis `settleMs`
  *  (elle apparaît avant d'avoir fini de recharger sa conversation ; un message tapé trop tôt se perdrait). */
@@ -237,6 +268,19 @@ Folders offered: ${offered.slice(0, 15).join(' · ')}${offered.length > 15 ? ' �
     if (!seen) { err(`sd: a tab was opened for ${id.slice(0, 8)} but the session is not listed after 90 s — it may wait on a question in its tab (folder trust), which only the person can answer. Tell them; do not start it again (sd list)`); return 3; }
     say(`started ${id.slice(0, 8)} in ${seen.cwd ?? cwd} — it works on your message; its reply: sd wait ${id.slice(0, 8)}, then sd read ${id.slice(0, 8)}`);
     return 0;
+  }
+  if (a.cmd === 'wait' && a.targets.length > 1) {
+    const picked = new Map<string, Sess>();
+    for (const ref of a.targets) {
+      const p = pick(sessions, ref, self);
+      if (typeof p === 'string') { err(`sd: ${p.startsWith(NO_OPEN) ? `${p} — wait takes open sessions only` : p}`); return 1; }
+      picked.set(p.sessionId, p);
+    }
+    const ids = [...picked.keys()];
+    const w = await waitMany(async () => ((await api('/api/state')).sessions ?? []) as Sess[], ids, { until: a.until, all: a.all, timeoutMs: a.timeout * 1000 });
+    for (const id of ids) say(`${id.slice(0, 8)}  ${String(w.states.get(id)).padEnd(7)}  ${titleOf(picked.get(id)!)}`);
+    if (w.end === 'ok') return 0;
+    err(`sd: timed out after ${a.timeout} s — ${w.done.size} of ${ids.length} done`); return 3;
   }
   const found = pick(sessions, a.target, a.cmd === 'read' ? null : self);
   let t: Sess, closed = false;

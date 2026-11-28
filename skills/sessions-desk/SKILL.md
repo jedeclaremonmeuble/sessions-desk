@@ -17,7 +17,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
 | `list` | Open sessions: id, state, title, folder. Add `--json` for a script. |
 | `read <session>` | The last reply of a session, in full. `--screen` shows its terminal screen instead. |
 | `send <session> <message…> [--reopen]` | Types a message into a session and returns at once. |
-| `wait <session> [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working; prints its state. |
+| `wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working; prints its state. With several sessions: returns once one of them is done (all of them with `--all`) and prints one line per session. |
 | `ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply. |
 | `new <folder> <message…> [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message; prints its id once it is listed. |
 
@@ -42,7 +42,8 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   a session that was itself started by another session. `<folder>` must be one Sessions Desk offers for a new
   session (`.` is your current folder); a refusal lists them. `--branch <name>` starts it in a fresh worktree on
   that new branch. The first message carries your title like any other: write the whole task in it. `new` returns
-  when the session is listed, not when it has answered: `wait` on the id it prints, then `read`. If it says the
+  when the session is listed, not when it has answered: `wait` on the id it prints, then `read` (several sessions the
+  user asked for: one `wait <id> <id> --all`, then `read` each). If it says the
   session is not listed, the tab probably waits on a question only the person can answer: tell them, do not retry.
 - **A message to a working session is queued** by Claude Code and read when its turn allows. Prefer `wait` first
   when your message depends on what it is doing.
@@ -59,6 +60,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" list
 node "$HOME/.claude/skills/sessions-desk/sd.ts" read 3f2a91c0
 node "$HOME/.claude/skills/sessions-desk/sd.ts" ask 3f2a91c0 "Which endpoint did you rename, and is it merged? Reply in two lines." --timeout 300
 node "$HOME/.claude/skills/sessions-desk/sd.ts" wait 3f2a91c0 --until idle --timeout 900
+node "$HOME/.claude/skills/sessions-desk/sd.ts" wait 3f2a91c0 9b1e44d2 --all --timeout 1800
 node "$HOME/.claude/skills/sessions-desk/sd.ts" new . "Review pull request 12 of this repository and list what blocks the merge."
 ```
 

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { lastReply, NO_OPEN, parseArgs, pick, pickClosed, row, SESSION_MARK, stateOf, waitFor, waitListed, waitOpen, wrap, type Sess } from '../src/sd.ts';
+import { lastReply, NO_OPEN, parseArgs, pick, pickClosed, row, SESSION_MARK, stateOf, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
 import { FROM_SESSION_MARK, isFromSession, isRelance } from '../src/quiet.ts';
 import { FILES, installSkill, uninstallSkill } from '../scripts/install-skill.ts';
 
@@ -66,8 +66,13 @@ describe('ligne de commande', () => {
     expect(parseArgs(['send', 'aaaa', 'lance', '--force', 'si', 'besoin'])).toMatchObject({ text: 'lance --force si besoin' });
     expect(parseArgs(['send', 'aaaa', '--', '--until', 'x'])).toMatchObject({ text: '--until x', until: 'any' });
   });
+  test('wait : une ou plusieurs sessions, --all où qu’il soit', () => {
+    expect(parseArgs(['wait', 'aaaa'])).toMatchObject({ cmd: 'wait', target: 'aaaa', targets: ['aaaa'], all: false });
+    expect(parseArgs(['wait', 'aaaa', 'bbbb', 'cccc', '--all', '--timeout', '30'])).toMatchObject({ targets: ['aaaa', 'bbbb', 'cccc'], all: true, timeout: 30 });
+    expect(parseArgs(['wait', '--all', 'aaaa', 'bbbb'])).toMatchObject({ targets: ['aaaa', 'bbbb'], all: true });
+  });
   test('mal écrite : un texte qui dit quoi', () => {
-    for (const bad of [['envoie', 'x'], ['send'], ['send', 'aaaa'], ['read', 'aaaa', 'trop'], ['list', 'x'], ['wait', 'a', '--until', 'fini'], ['wait', 'a', '--timeout', '0'], ['wait', 'a', '--timeout'], ['--inconnu', 'list'], ['list', '--port', '99999']])
+    for (const bad of [['envoie', 'x'], ['send'], ['send', 'aaaa'], ['read', 'aaaa', 'trop'], ['read', 'aaaa', '--all'], ['send', 'aaaa', 'x', '--all'], ['list', 'x'], ['wait', 'a', '--until', 'fini'], ['wait', 'a', '--timeout', '0'], ['wait', 'a', '--timeout'], ['--inconnu', 'list'], ['list', '--port', '99999']])
       expect(typeof parseArgs(bad), bad.join(' ')).toBe('string');
   });
 });
@@ -172,6 +177,30 @@ describe('attente', () => {
     // un dialogue met fin à l'attente : c'est à la personne
     expect(await run([['busy', 9], ['waiting', 10]], { until: 'idle', timeoutMs: 60_000, started: true, since: 5 })).toEqual({ end: 'ok', state: 'blocked' });
     expect(await run([['busy', 9]], { until: 'idle', timeoutMs: 5000, started: true, since: 5 })).toEqual({ end: 'timeout', state: 'working' });
+  });
+});
+
+describe('attente de plusieurs sessions', () => {
+  // Une suite d'états par session (null : plus listée) ; le temps avance de 1 s par pause.
+  const run = (seq: Record<string, Array<string | null>>, opt: { until: 'idle' | 'blocked' | 'any'; all: boolean; timeoutMs: number }) => {
+    let i = 0, t = 0;
+    const getAll = async (): Promise<Sess[]> => { const k = i++; return Object.entries(seq).flatMap(([id, st], n) => { const x = st[Math.min(k, st.length - 1)]; return x ? [s(n + 1, id, 't', x)] : []; }); };
+    return waitMany(getAll, Object.keys(seq), { everyMs: 1000, ...opt }, async (ms) => { t += ms; }, () => t);
+  };
+  const flat = (w: Awaited<ReturnType<typeof run>>) => ({ end: w.end, states: Object.fromEntries(w.states), done: [...w.done] });
+  test('la première qui a fini rend la main ; les autres sont dites dans leur état', async () => {
+    expect(flat(await run({ a: ['busy', 'busy', 'busy'], b: ['busy', 'idle'] }, { until: 'any', all: false, timeoutMs: 60_000 })))
+      .toEqual({ end: 'ok', states: { a: 'working', b: 'idle' }, done: ['b'] });
+  });
+  test('--all : toutes ; celle qui a fini le reste si on la relance ; une session fermée a fini', async () => {
+    expect(flat(await run({ a: ['idle', 'busy', 'busy'], b: ['busy', 'busy', 'waiting'], c: ['busy', null] }, { until: 'any', all: true, timeoutMs: 60_000 })))
+      .toEqual({ end: 'ok', states: { a: 'idle', b: 'blocked', c: 'closed' }, done: ['a', 'c', 'b'] });
+  });
+  test('--until : seul l’état demandé compte ; délai dépassé : ce qui a fini est dit', async () => {
+    expect(flat(await run({ a: ['idle'], b: ['busy', 'waiting'] }, { until: 'blocked', all: false, timeoutMs: 60_000 })))
+      .toEqual({ end: 'ok', states: { a: 'idle', b: 'blocked' }, done: ['b'] });
+    expect(flat(await run({ a: ['idle'], b: ['busy'] }, { until: 'any', all: true, timeoutMs: 3000 })))
+      .toEqual({ end: 'timeout', states: { a: 'idle', b: 'working' }, done: ['a'] });
   });
 });
 

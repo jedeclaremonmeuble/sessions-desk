@@ -350,7 +350,7 @@ npm run install-skill   # in server/: copies the skill and the command to ~/.cla
 | `sd list` | Open sessions: id, state (`working`, `blocked`, `idle`), title, folder |
 | `sd read <session> [--screen]` | The last reply of a session in full, or its terminal screen |
 | `sd send <session> <message…> [--reopen]` | Types a message into a session |
-| `sd wait <session> [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working |
+| `sd wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working. With several sessions: until one of them is done, or all of them with `--all`; one line per session (id, state, title), and a session closed meanwhile counts as done |
 | `sd ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply |
 | `sd new <folder> <message…> [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message |
 
