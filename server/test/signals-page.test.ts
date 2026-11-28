@@ -102,17 +102,17 @@ describe('ligne de signaux', () => {
     expect(signalsView(null, null, null, NOW, { list: [conn({ icon: '', login: '' })] })!.cells[0]).toMatchObject({ icon: '🔑', go: { copy: '', login: '' } });
   });
 
-  test('autre poste joignable : vert, le nombre de ses sessions au survol ; un clic ouvre sa page', () => {
-    const c = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: true, at: NOW - 1000, error: null, since: 0, n: 3, url: 'https://portable.exemple.ts.net/' }])!.cells[0];
-    expect(c).toMatchObject({ key: 'peer:portable', icon: '🖧', label: 'portable', big: '✓', level: 'busy', stale: false, go: { url: 'https://portable.exemple.ts.net/' } });
-    expect(c.tip.split('\n')).toEqual(['Poste « portable » : joignable — 3 session(s) ouverte(s) dans la liste', 'Clic : ouvrir la page de ce poste']);
+  test('autre poste joignable : vert, le nombre de ses sessions au survol ; un clic ouvre l’écran « Postes »', () => {
+    const c = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: true, at: NOW - 1000, error: null, since: 0, n: 3 }])!.cells[0];
+    expect(c).toMatchObject({ key: 'peer:portable', icon: '🖧', label: 'portable', big: '✓', level: 'busy', stale: false, go: { view: 'hosts' } });
+    expect(c.tip.split('\n')).toEqual(['Poste « portable » : joignable — 3 session(s) ouverte(s) dans la liste', 'Clic : ouvrir l’écran « Postes »']);
   });
 
   test('autre poste injoignable : orange, depuis quand, pourquoi, et la dernière lecture réussie', () => {
     const c = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: false, at: NOW - 3 * 60 * MIN, error: 'pas de réponse', since: NOW - 12 * MIN, n: 0, url: '' }])!.cells[0];
-    expect(c).toMatchObject({ big: 'injoignable 12 min', level: 'ask', go: { url: '' } });
+    expect(c).toMatchObject({ big: 'injoignable 12 min', level: 'ask', go: { view: 'hosts' } });
     expect(c.tip.split('\n')).toEqual(['Poste « portable » injoignable depuis 12 min : pas de réponse', 'Dernière lecture réussie il y a 3 h',
-      'Ses sessions ne sont plus dans la liste tant qu’il ne répond pas. Éteint ou en veille : c’est attendu.']);
+      'Ses sessions ne sont plus dans la liste tant qu’il ne répond pas. Éteint ou en veille : c’est attendu.', 'Clic : ouvrir l’écran « Postes »']);
     const never = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: false, at: 0, error: 'ENOTFOUND', since: 0, n: 0, url: '' }])!.cells[0];
     expect(never.big).toBe('injoignable');
     expect(never.tip.split('\n').slice(0, 2)).toEqual(['Poste « portable » injoignable : ENOTFOUND', 'Jamais lu depuis le démarrage de ce serveur']);

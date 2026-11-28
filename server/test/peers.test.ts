@@ -4,7 +4,7 @@ import { loadSettings } from '../src/modules.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uploadedName } from '../src/upload.ts';
-import { MAX_ATTACH, PEER_ATTACH, PEER_GET, PEER_HEADER, PEER_POST, Peers, attachToPeer, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
+import { MAX_ATTACH, PEER_ATTACH, PEER_GET, PEER_HEADER, PEER_POST, Peers, attachToPeer, lastHost, parseLast, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
 
 const SELF = 'https://bureau.example.ts.net';
 type Call = { url: string; init: RequestInit };
@@ -111,7 +111,7 @@ describe('lecture de l’état des pairs', () => {
     const { peers, calls } = make(['portable'], () => answer({ now: Date.now(), sessions: [] }));
     await Promise.all(peers.tick(Date.now()));
     expect(calls).toEqual([]);
-    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: null, since: 0, sessions: [], host: null }]);
+    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: null, since: 0, sessions: [], host: null, last: null }]);
   });
   test('une page regarde : l’état est lu, avec l’en-tête de serveur à serveur', async () => {
     const { peers, calls } = make(['portable'], () => answer({ now: Date.now(), sessions: [session()] }));
@@ -148,7 +148,7 @@ describe('lecture de l’état des pairs', () => {
     const { peers } = make(['portable'], () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); });
     const now = Date.now(); peers.touch(now);
     await Promise.all(peers.tick(now));
-    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: 'ENOTFOUND', since: expect.any(Number), sessions: [], host: null }]);
+    expect(peers.view(Date.now())).toEqual([{ name: 'portable', ok: false, at: 0, error: 'ENOTFOUND', since: expect.any(Number), sessions: [], host: null, last: null }]);
   });
   test('depuis quand : le premier échec de la série, gardé d’un essai à l’autre, effacé dès qu’il répond', async () => {
     let up = false;
@@ -189,6 +189,51 @@ describe('lecture de l’état des pairs', () => {
     await Promise.all(peers.tick(now));
     expect(calls).toEqual([]);
     expect(peers.view(Date.now())[0]!.error).toBe('identité Tailscale de ce poste inconnue');
+  });
+  test('dernier relevé : tu quand le poste répond, montré quand il ne répond plus — le poste seul, rien par session', async () => {
+    let up = true; const sid = session().sessionId;
+    const { peers } = make(['portable'], () => { if (!up) throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } });
+      return answer({ now: Date.now(), sessions: [session()], quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], vitals: { at: Date.now(), ram: { freeGb: 4, totalGb: 16 } }, server: { version: '0.1.300', commit: 'abc' }, autoClose: { [sid]: { why: 'x' } } }); });
+    const t = Date.now(); peers.touch(t);
+    await Promise.all(peers.tick(t));
+    expect(peers.view(Date.now())[0]!.last).toBeNull();
+    up = false;
+    await Promise.all(peers.tick(t + 2100));
+    const v = peers.view(Date.now())[0]!;
+    expect(v).toMatchObject({ ok: false, error: 'ENOTFOUND', sessions: [], host: null });
+    expect(v.last).toEqual({ at: expect.any(Number), n: 1, host: { quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], vitals: expect.objectContaining({ ram: { freeGb: 4, totalGb: 16 } }), server: { version: '0.1.300', commit: 'abc' } } });
+    expect(v.last!.at).toBe(v.at);
+    // Plus aucune page ouverte, relevé trop vieux : le dernier relevé reste dit.
+    expect(peers.view(Date.now() + 60_000)[0]).toMatchObject({ ok: false, error: null, last: { n: 1 } });
+  });
+  test('dernier relevé : écrit au premier échec, relu au démarrage suivant pour les postes configurés seulement', async () => {
+    let up = true; const written: string[] = [];
+    const fetchFn = async (): Promise<Response> => { if (!up) throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); return answer({ now: Date.now(), sessions: [session()], quota: [{ alias: 'moi@example.com', weeklyPct: 12 }] }); };
+    const peers = new Peers(['portable'], () => 'https://bureau.example.ts.net', fetchFn, { read: () => null, write: (t) => { written.push(t); } });
+    const t = Date.now(); peers.touch(t);
+    await Promise.all(peers.tick(t));
+    expect(written).toHaveLength(1);                          // première lecture réussie depuis le démarrage
+    await Promise.all(peers.tick(t + 2100));
+    expect(written).toHaveLength(1);                          // pas à chaque lecture
+    up = false;
+    await Promise.all(peers.tick(t + 4200)); await Promise.all(peers.tick(t + 6300));
+    expect(written).toHaveLength(2);                          // au premier échec de la série, pas aux suivants
+    const kept = JSON.parse(written[1]!) as { peers: Record<string, unknown> };
+    const again = new Peers(['portable', 'maison'], () => 'https://bureau.example.ts.net', fetchFn, { read: () => ({ ...kept, peers: { ...kept.peers, ancien: { at: 5, n: 2, host: {} } } }), write: () => {} });
+    const v = again.view(Date.now());
+    expect(v[0]).toMatchObject({ name: 'portable', ok: false, at: 0, last: { n: 1, host: { quota: [{ alias: 'moi@example.com', weeklyPct: 12 }] } } });
+    expect(v[1]).toMatchObject({ name: 'maison', last: null });
+  });
+  test('dernier relevé : fichier illisible ou écriture refusée, rien ne lève', async () => {
+    const peers = new Peers(['portable'], () => 'https://bureau.example.ts.net', async () => answer({ now: Date.now(), sessions: [] }), { read: () => { throw new Error('illisible'); }, write: () => { throw new Error('disque plein'); } });
+    const t = Date.now(); peers.touch(t);
+    await Promise.all(peers.tick(t));
+    expect(peers.view(Date.now())[0]).toMatchObject({ ok: true, last: null });
+    for (const raw of [null, 'x', [], {}, { peers: [] }, { peers: { portable: null } }, { peers: { portable: { at: 'hier' } } }, { peers: { portable: { at: -1 } } }]) expect(parseLast(raw, ['portable']).size).toBe(0);
+    expect(parseLast({ peers: { portable: { at: 9, n: -3, host: { quota: 'x', teams: { sessions: {} }, server: { version: '1' } } } } }, ['portable']).get('portable')).toEqual({ at: 9, n: 0, host: { server: { version: '1' } } });
+    expect(lastHost({ quota: [{ alias: 'a@example.com' }, null], vitals: { at: 1 }, vitalsLevels: { diskWarnGb: 20 }, server: { version: '1' }, pairedBrowser: { deviceId: 'd' }, teams: {}, autoClose: {}, handoffs: {} }))
+      .toEqual({ quota: [{ alias: 'a@example.com' }], vitals: { at: 1 }, vitalsLevels: { diskWarnGb: 20 }, server: { version: '1' } });
+    for (const h of [null, undefined, 'x', []]) expect(lastHost(h)).toEqual({});
   });
   test('aucun pair configuré : éteint', () => {
     const { peers } = make([], () => answer({}));
