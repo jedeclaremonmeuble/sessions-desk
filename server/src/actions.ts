@@ -13,7 +13,7 @@ import type { Scheduled } from './scheduled.ts';
 import { addContent, GUID, ieq, isDir, netTrim, nowMs, psArray, psIntZero, psString, sleep } from './util.ts';
 import { T } from './i18n.ts';
 import { commandOf, Commands, defaultStarters } from './commands.ts';
-import { branchStarterOf } from './branch-commands.ts';
+import { baseRefOf, branchStarterOf } from './branch-commands.ts';
 import { UNTRUSTED_REFUSED } from './trust.ts';
 
 const KEY_NAMES = ['Enter', 'Esc', 'Up', 'Down', 'Left', 'Right', 'Tab', 'ShiftTab', 'Space', 'Backspace'];
@@ -625,16 +625,20 @@ export class Actions {
       if ((await run('git', ['-C', top, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`])).code === 0) return T(`la branche ${branch} existe déjà`, `branch ${branch} already exists`);
       const wt = join(top, '.claude', 'worktrees', branch.split('/').at(-1)!);
       if (existsSync(wt)) return T(`le dossier ${wt} existe déjà`, `folder ${wt} already exists`);
+      // Branche principale du dépôt : origin/master, sinon origin/main (un dépôt en `main` n'a pas d'origin/master).
+      const base = await baseRefOf(top);
+      if (!base) return T('branche principale inconnue (ni origin/master ni origin/main)', 'main branch unknown (neither origin/master nor origin/main)');
+      const baseName = base.slice('origin/'.length);
       let rel = dir.path.slice(Math.min(top.length, dir.path.length)).replace(/^[\\/]+/, '');
       if (!dir.path.toLowerCase().startsWith(top.toLowerCase())) rel = '';
       const q = (s: string): string => "'" + s.replace(/'/g, "''") + "'";
-      if (this.posix) prelude = `echo ${shQuote(`Worktree neuf : ${branch} sur origin/master…`)}\n`
-        + `git -C ${shQuote(top)} fetch origin master\n`
-        + `git -C ${shQuote(top)} worktree add -b ${shQuote(branch)} ${shQuote(wt)} origin/master || { echo 'Échec de la création du worktree : session non lancée.'; exit 1; }\n`
+      if (this.posix) prelude = `echo ${shQuote(`Worktree neuf : ${branch} sur ${base}…`)}\n`
+        + `git -C ${shQuote(top)} fetch origin ${baseName}\n`
+        + `git -C ${shQuote(top)} worktree add -b ${shQuote(branch)} ${shQuote(wt)} ${base} || { echo 'Échec de la création du worktree : session non lancée.'; exit 1; }\n`
         + `cd ${shQuote(join(wt, rel))} || exit 1\n`;
-      else prelude = `Write-Host 'Worktree neuf : ${branch.replace(/'/g, "''")} sur origin/master…' -ForegroundColor Cyan; `
-        + `git -C ${q(top)} fetch origin master; `
-        + `git -C ${q(top)} worktree add -b ${q(branch)} ${q(wt)} origin/master; `
+      else prelude = `Write-Host 'Worktree neuf : ${branch.replace(/'/g, "''")} sur ${base}…' -ForegroundColor Cyan; `
+        + `git -C ${q(top)} fetch origin ${baseName}; `
+        + `git -C ${q(top)} worktree add -b ${q(branch)} ${q(wt)} ${base}; `
         + "if ($LASTEXITCODE) { Write-Host 'Échec de la création du worktree : session non lancée.' -ForegroundColor Red; return }; "
         + `Set-Location -LiteralPath ${q(join(wt, rel))}; `;
       startDir = top; launchDir = join(wt, rel);

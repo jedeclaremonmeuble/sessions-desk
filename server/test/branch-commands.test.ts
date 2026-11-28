@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
-import { BASE_REF, BranchCommands, branchStarterOf, commandsFound, projectCommandPaths } from '../src/branch-commands.ts';
+import { BASE_REFS, baseRefOf, BranchCommands, branchStarterOf, commandsFound, projectCommandPaths } from '../src/branch-commands.ts';
 import { parseStarters } from '../src/commands.ts';
 
 describe('chemins d’une commande de projet', () => {
@@ -57,7 +57,7 @@ describe('lecture de la branche de base', () => {
     writeFileSync(join(app, 'a.txt'), 'a');
     execFileSync('git', ['init', '-q', repo]);
     git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'base');
-    git('update-ref', `refs/remotes/${BASE_REF}`, 'HEAD');
+    git('update-ref', `refs/remotes/${BASE_REFS[1]}`, 'HEAD');   // dépôt en `main` : pas d'origin/master
     // Le dossier de travail perd le skill (checkout en retard ou autre branche) : la branche de base le garde.
     rmSync(join(repo, 'apps', '.claude'), { recursive: true, force: true });
   });
@@ -68,6 +68,15 @@ describe('lecture de la branche de base', () => {
     expect(await bc.present(app, ['/flux', '/autre'])).toEqual(['/flux']);
     expect(await bc.present(repo, ['/flux'])).toEqual([]);            // hors de `apps` : ce dossier-là ne la verrait pas
   });
+  test('branche principale : origin/master d’abord, sinon origin/main, sinon aucune', async () => {
+    expect(await baseRefOf(app)).toBe('origin/main');
+    git('update-ref', 'refs/remotes/origin/master', 'HEAD');
+    expect(await baseRefOf(repo)).toBe('origin/master');
+    git('update-ref', '-d', 'refs/remotes/origin/master');
+    expect(await baseRefOf(repo)).toBe('origin/main');
+    expect(await baseRefOf(base)).toBeNull();   // hors dépôt
+    expect(await baseRefOf(repo, async () => ({ code: 1, out: '' }))).toBeNull();
+  });
   test('hors dépôt, ou sans amorce : rien, sans erreur', async () => {
     const bc = new BranchCommands();
     expect(await bc.present(base, ['/flux'])).toEqual([]);
@@ -77,9 +86,9 @@ describe('lecture de la branche de base', () => {
     let n = 0, t = 0;
     const bc = new BranchCommands(async (args) => { n++; return args.includes('rev-parse') ? { code: 0, out: '\n' } : { code: 0, out: '.claude/commands/flux.md\0' }; }, () => t);
     expect(await bc.present('C:\\code', ['/flux'])).toEqual(['/flux']);
-    expect(await bc.present('c:\\CODE', ['/flux'])).toEqual(['/flux']); expect(n).toBe(2);
-    await bc.present('C:\\code', ['/flux', '/autre']); expect(n).toBe(4);
-    t = 61_000; await bc.present('C:\\code', ['/flux', '/autre']); expect(n).toBe(6);
+    expect(await bc.present('c:\\CODE', ['/flux'])).toEqual(['/flux']); expect(n).toBe(3);
+    await bc.present('C:\\code', ['/flux', '/autre']); expect(n).toBe(6);
+    t = 61_000; await bc.present('C:\\code', ['/flux', '/autre']); expect(n).toBe(9);
   });
   test('git en échec : aucune commande', async () => {
     const bc = new BranchCommands(async (args) => (args.includes('rev-parse') ? { code: 0, out: '\n' } : { code: 128, out: '' }));
