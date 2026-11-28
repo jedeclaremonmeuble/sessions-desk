@@ -22,6 +22,7 @@ import { Drafts } from './drafts.ts';
 import { ClaudeJson, claudeJsonPath, TrustReader } from './trust.ts';
 import { McpConfigReader, McpScan, mcpDown, mcpServers, type McpView } from './mcp.ts';
 import { StepsScan, stepsView } from './steps.ts';
+import { BrowserScan, browserView } from './browser.ts';
 import { LaunchWatch, type Observed } from './launch-watch.ts';
 import {
   addContent, fileStamp, GUID, ieq, imatch, isDir, isFile, leaf, mtimeMs, netTrim, nowMs, parent, psString, readJson, readTail,
@@ -290,7 +291,9 @@ export class Dashboard {
   /** Serveurs MCP de chaque session (mcp.ts) : état replié pendant la lecture des tâches planifiées (une seule lecture). */
   /** Étapes proposées par Claude et déjà lancées (steps.ts), lues pendant la même lecture que les serveurs MCP. */
   readonly stepsScan = new StepsScan();
-  readonly mcpScan = new McpScan(undefined, [this.stepsScan]);
+  /** Navigateur que chaque session pilote par l'extension (browser.ts), lu pendant la même lecture. */
+  readonly browserScan = new BrowserScan();
+  readonly mcpScan = new McpScan(undefined, [this.stepsScan, this.browserScan]);
   readonly schedScan: ScheduleScan = this.mcpScan.scan;
   readonly #mcpConfig: McpConfigReader;
   #stamps = new Map<string, number>();
@@ -789,6 +792,7 @@ export class Dashboard {
       const down = m.path && !headless ? mcpDown(this.mcpScan.fold(m.path, m.len, mcwd), this.#mcpConfig.read(mcwd), this.cfg.ui.mcpHidden) : [];
       const verdict = this.askJudge && !headless && (ieq(status, 'idle') || ieq(status, 'shell')) ? this.askJudge.verdict(sid, m.reply, pr.length ? pr[pr.length - 1]!.text : '') : undefined;
       // Étapes : la liste que cite la proposition montrée (celle de l'écran, sinon la réponse probable), ou la liste engagée.
+      const browser = m.path && !headless ? browserView(this.browserScan.peek(m.path)) : null;
       const steps = m.path && !headless ? stepsView(this.stepsScan.peek(m.path), sug ?? (verdict?.v && verdict.reply ? verdict.reply : null)) : null;
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
@@ -807,6 +811,8 @@ export class Dashboard {
         scheduled: m.path && !headless ? pendingSchedules(this.schedScan.lines(m.path, m.len), now, Number(s.startedAt) || 0) : [],
         // Serveurs MCP tombés en cours de session (mcp.ts) : absent quand il n'y en a pas.
         ...(down.length ? { mcpDown: down } : {}),
+        // Navigateur piloté par l'extension (browser.ts) : absent tant que la session ne lui a rien demandé.
+        ...(browser ? { browser } : {}),
         // Verdict du juge (« attend l'utilisateur ? ») sur une session au repos : absent tant qu'il n'est pas rendu.
         ...(verdict !== undefined ? { askVerdict: verdict } : {}),
         // Étapes d'une liste numérotée de Claude (steps.ts) : absent tant qu'aucun prompt ni la proposition n'en cite un numéro.

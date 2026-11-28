@@ -5,7 +5,9 @@
   dérouler une recette. Et quand plusieurs ordinateurs ont un Chrome connecté au même compte, on ne sait ni lequel
   une session pilote, ni où il se trouve.
 - Date : 28/11/2026. **Le lot 1 est fait** (`server/src/connections.ts`, sonde « chrome » ; `signalsView` dans
-  `page/app.js`). Les lots 2 et 3 ne sont pas codés.
+  `page/app.js`). **Le lot 2 aussi** (`server/src/browser.ts` ; `browserLine`, `browserTag` dans `page/app.js`), avec
+  un écart : une session arrêtée n'est plus signalée dès que l'utilisateur lui a envoyé un prompt, pour qu'un refus
+  vu et laissé de côté ne reste pas affiché jusqu'à la fermeture de la session. Le lot 3 n'est pas codé.
 - Voisins : `docs/ARCHITECTURE.md` (« Where a session's status comes from » pour les serveurs MCP, « The page » pour
   la ligne de signaux), `server/src/connections.ts`, `server/src/mcp.ts`, `signalsView` dans `page/app.js`, le
   README (« Sign-in of command-line tools »).
