@@ -75,7 +75,7 @@ longer explanations.
 | | |
 |---|---|
 | **[Configuration](#configuration)** | One JSON file with its schema, read again while the server runs, editable from the page on the machine itself |
-| **Display** | Text size, theme and density per browser; the page is in English or French |
+| **Display** | Text size, theme, density and a sound on notifications, per browser; the page is in English or French |
 | **[At logon](#running-it-at-logon) and [up to date](#keeping-machines-up-to-date)** | A scheduled task starts the server and restarts it if it stops answering; another follows the main branch once its checks are green |
 | **[macOS and Linux](#macos-and-linux-preview)** | A preview that drives sessions running inside tmux |
 
@@ -215,7 +215,10 @@ longer explanations.
 - **Attach files** — drag and drop, paste or pick a file; the session receives its path.
 - **From your phone** — read and answer over your own Tailscale network.
 - **Display** — "Display" in the `⋯` menu of the sidebar sets the text size, the size of the small grey text, the theme (system, light,
-  dark) and the density. Kept in each browser, like the sort order; nothing is written on the machine.
+  dark) and the density. Kept in each browser, like the sort order; nothing is written on the machine. "Sound",
+  off by default, plays two short notes when a session waits for an answer (falling) or ends a long turn (rising),
+  at the moments of the desktop notification (`delays`); with the page and the mosaic open in two windows, one of
+  them plays. A browser plays nothing until the page has been clicked once since it was opened.
 
 The optional modules, all off by default, are described under [Optional modules](#optional-modules).
 

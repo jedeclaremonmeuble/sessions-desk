@@ -86,10 +86,11 @@ applyStaticText();
 
 // AFFICHAGE (bouton Aa) : réglages propres à CE navigateur, gardés dans localStorage comme le tri ou la langue.
 // Taille globale = zoom de la page ; texte secondaire = --subk (toute taille de 12,5px ou moins dans app.css) ;
-// thème = data-theme (absent : celui du système) ; densité = data-density (absent : normale).
+// thème = data-theme (absent : celui du système) ; densité = data-density (absent : normale) ; son = un signal
+// quand une session attend une réponse ou finit un long tour (soundDue, plus bas).
 const DISPLAY_KEY = 'sd.display';
-const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'] };
-const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal' };
+const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'], sound:['off', 'on'] };
+const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal', sound:'off' };
 // Ramène ce qui est lu (texte JSON, objet, rien, n'importe quoi) à un réglage valide : toute valeur inconnue prend
 // sa valeur par défaut, une clé de trop est ignorée.
 function displayPrefs(raw) {
@@ -115,7 +116,9 @@ applyDisplay();
 // Pixels d'écran (clientX, getBoundingClientRect) → pixels CSS : sous zoom, un « 100px » posé par la page en couvre 125 à 1,25.
 const zpx = v => v / display.size;
 function setDisplay(next) {
+  const was = display.sound;
   display = displayPrefs(next);
+  if (display.sound === 'on' && was !== 'on') { soundHeard(Date.now() - skew); playSound('done'); }   // le clic qui allume fait entendre le signal
   try { if (JSON.stringify(display) === JSON.stringify(DISPLAY_DEFAULT)) localStorage.removeItem(DISPLAY_KEY); else localStorage.setItem(DISPLAY_KEY, JSON.stringify(display)); } catch {}
   applyDisplay(); renderDisplayPanel();
 }
@@ -126,7 +129,8 @@ function renderDisplayPanel() {
     ['size', T('Taille du texte', 'Text size'), T('Toute la page, proportions gardées', 'The whole page, proportions kept'), pct],
     ['sub', T('Texte secondaire', 'Secondary text'), T('Le petit texte gris : descriptions des options, notes, âges, sous-titres', 'The small grey text: option descriptions, notes, ages, subtitles'), pct],
     ['theme', T('Thème', 'Theme'), T('« système » suit le réglage clair/sombre de l’ordinateur', '"system" follows the computer’s light/dark setting'), v => ({ auto:T('système', 'system'), light:T('clair', 'light'), dark:T('sombre', 'dark') })[v]],
-    ['density', T('Densité', 'Density'), T('Espacement des lignes, cartes et boutons', 'Spacing of rows, cards and buttons'), v => ({ compact:T('compacte', 'compact'), normal:T('normale', 'normal'), roomy:T('aérée', 'roomy') })[v]] ];
+    ['density', T('Densité', 'Density'), T('Espacement des lignes, cartes et boutons', 'Spacing of rows, cards and buttons'), v => ({ compact:T('compacte', 'compact'), normal:T('normale', 'normal'), roomy:T('aérée', 'roomy') })[v]],
+    ['sound', T('Son', 'Sound'), T('Un signal quand une session attend une réponse (deux notes qui descendent) ou finit un long tour (deux notes qui montent), aux mêmes moments que la notification. Le navigateur ne joue rien tant que tu n’as pas cliqué dans la page depuis son ouverture.', 'A signal when a session waits for an answer (two falling notes) or ends a long turn (two rising notes), at the same moments as the notification. The browser plays nothing until you have clicked in the page since it was opened.'), v => ({ off:T('coupé', 'off'), on:T('activé', 'on') })[v]] ];
   const head = el('div', 'dh', T('Affichage', 'Display')); head.append(el('span', null, T('ce navigateur seulement', 'this browser only')));
   box.replaceChildren(head);
   for (const [k, label, help, fmt] of rows) {
@@ -140,6 +144,51 @@ function renderDisplayPanel() {
   }
   const reset = el('button', 'dreset', T('Réglages par défaut', 'Defaults')); reset.type = 'button'; reset.onclick = () => setDisplay(DISPLAY_DEFAULT);
   box.append(reset);
+}
+// SON : le signal à jouer pour les notifications arrivées depuis `heard` — 'waiting' (une session attend une réponse)
+// passe devant 'done' (un long tour est fini) ; les autres notifications (lancement automatique, déploiement…) n'en
+// ont pas. Une notification de plus de SOUND_FRESH_MS ne sonne plus : ouvrir la page ne rejoue pas la matinée.
+// `upTo` : l'heure de la plus récente, à retenir comme entendue. Pure.
+const SOUND_FRESH_MS = 60000;
+function soundDue(notifs, heard, now) {
+  let kind = null, upTo = heard;
+  for (const n of Array.isArray(notifs) ? notifs : []) {
+    const at = Number(n && n.at) || 0;
+    if (at <= heard) continue;
+    if (at > upTo) upTo = at;
+    if (now - at > SOUND_FRESH_MS || (n.kind !== 'waiting' && n.kind !== 'done')) continue;
+    if (n.kind === 'waiting' || !kind) kind = n.kind;
+  }
+  return { kind, upTo };
+}
+// Heure de la dernière notification entendue, partagée entre les fenêtres de ce navigateur (page et mosaïque sur
+// deux écrans : une seule sonne). Avec un argument : la retient.
+function soundHeard(at) {
+  try { if (at === undefined) return Number(localStorage.getItem('sd.soundHeard')) || 0; localStorage.setItem('sd.soundHeard', String(Math.trunc(at))); } catch {}
+  return at || 0;
+}
+let soundCtx = null;
+// Deux notes brèves, synthétisées (aucun fichier) : montantes pour 'done', descendantes pour 'waiting'. Sans geste
+// dans la page depuis son ouverture, le navigateur garde le contexte audio suspendu : rien ne sonne, rien ne casse.
+function playSound(kind) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    soundCtx = soundCtx || new AC();
+    if (soundCtx.state === 'suspended') soundCtx.resume().catch(() => {});
+    const t0 = soundCtx.currentTime + 0.02;
+    (kind === 'waiting' ? [784, 587] : [587, 784]).forEach((hz, i) => {
+      const o = soundCtx.createOscillator(), g = soundCtx.createGain(), t = t0 + i * 0.17;
+      o.type = 'sine'; o.frequency.value = hz;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+      o.connect(g); g.connect(soundCtx.destination); o.start(t); o.stop(t + 0.32);
+    });
+  } catch {}
+}
+// À chaque état reçu. Son coupé : l'heure entendue avance quand même, pour qu'allumer le son ne rejoue rien.
+function soundTick() {
+  const due = soundDue(data && data.notifs, soundHeard(), data && data.now || 0);
+  if (due.upTo > soundHeard()) soundHeard(due.upTo); else return;
+  if (due.kind && display.sound === 'on') playSound(due.kind);
 }
 { const btn = document.getElementById('dispbtn'), box = document.getElementById('disp');
   const show = on => { box.hidden = !on; btn.setAttribute('aria-expanded', String(on)); if (on) renderDisplayPanel(); };
@@ -9808,7 +9857,7 @@ async function tick() {
   try {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
-    followClose(); followRunOpen();
+    followClose(); followRunOpen(); soundTick();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
