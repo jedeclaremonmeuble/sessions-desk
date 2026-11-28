@@ -579,7 +579,7 @@ export class Actions {
 
   /** Invoke-New : nouvelle session (dossier proposé, premier message, modèle, worktree neuf facultatif,
    *  session source facultative : `--resume <id> --fork-session`, nouvel identifiant, source intacte). */
-  async newSession(cwd: string, prompt: string, model: string, branchRaw: string, forkRaw = '', tagsRaw: unknown = undefined, sidRaw = ''): Promise<string | null> {
+  async newSession(cwd: string, prompt: string, model: string, branchRaw: string, forkRaw = '', tagsRaw: unknown = undefined, sidRaw = '', nameRaw = ''): Promise<string | null> {
     const want = cwd.replace(/\\+$/, '');
     // Un worktree connu du poste (worktrees.ts, « Nouvelle session ici ») s'ajoute aux dossiers proposés.
     const wt = this.d.knownWorktree?.(want) ?? null;
@@ -587,6 +587,10 @@ export class Actions {
     if (!dir) return T('dossier non proposé', 'folder not offered');
     if (model && !/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{0,60}$/.test(model)) return T('modèle invalide', 'invalid model');
     if (prompt.length > 20000) return T('premier message trop long', 'first message too long');
+    // Nom de la session (`--name`, titre posé comme par /rename) : sans lui, Claude Code tire le titre du premier
+    // message — pour une session lancée par une autre (sd new), du titre de celle qui lance, que la marque y met.
+    const name = nameRaw.trim();
+    if (name && (name.length > 200 || /[\u0000-\u001f\u007f"]/.test(name))) return T('nom de session invalide', 'invalid session name');
     const forkFrom = forkRaw.trim();
     if (forkFrom) {
       if (!GUID.test(forkFrom)) return T('session source : identifiant invalide', 'source session: invalid id');
@@ -653,6 +657,7 @@ export class Actions {
     let cmd =`claude ${this.d.cfg.claudeArgs}`;
     if (model) cmd += ` --model ${model}`;
     if (forkFrom) cmd += ` --resume ${forkFrom} --fork-session`;
+    if (name) cmd += this.posix ? ` --name ${shQuote(name)}` : ` --name '${name.replace(/['‘’‚‛]/g, (q) => q + q)}'`;
     // Identifiant fixé d'avance (--session-id, admis avec --fork-session) : tags posés AVANT le démarrage.
     if (newTags.length || wantSid) cmd += ` --session-id ${sid}`;
     cmd = this.#withPrompt(cmd, prompt);

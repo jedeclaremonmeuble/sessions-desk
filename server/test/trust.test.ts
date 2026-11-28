@@ -234,6 +234,15 @@ describe('garde du lancement « Nouvelle session »', () => {
     expect(script).toMatch(/worktree add -b 'feat\/essai-base' '[^']+' origin\/main/);
     expect(script).not.toContain('master');
   });
+  test('nom donné : passé à claude (--name, apostrophes doublées) ; un nom à guillemet double est refusé sans onglet', async () => {
+    const { a, calls } = make();
+    expect(await a.newSession(ok, 'tâche', '', '', '', undefined, '', "Relecture de l'essai")).toBeNull();
+    const script = Buffer.from(/-EncodedCommand (\S+)/.exec(String((calls[0]![1] as { args: string }).args))![1]!, 'base64').toString('utf16le');
+    expect(script).toContain("--name 'Relecture de l''essai'");
+    const k = make();
+    expect(await k.a.newSession(ok, 'tâche', '', '', '', undefined, '', 'nom "piégé"')).toBe('nom de session invalide');
+    expect(k.calls).toEqual([]);
+  });
   test('branche neuve dans un dépôt sans origin/master ni origin/main : refusé, sans ouvrir d’onglet', async () => {
     const { a, calls } = make();
     expect(await a.newSession(sansOrigine, '', '', 'feat/essai-base')).toBe('branche principale inconnue (ni origin/master ni origin/main)');

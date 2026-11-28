@@ -7,11 +7,12 @@
 //   sd send <session> <message…> [--reopen]   lui taper un message
 //   sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <s>]
 //   sd ask  <session> <message…> [--timeout <s>] [--reopen]   envoyer, attendre la fin de son tour, afficher sa réponse
-//   sd new  <dossier> <message…> [--branch <nom>] [--model <m>]   ouvrir une session neuve sur ce premier message
+//   sd new  <dossier> <message…> [--name <titre>] [--branch <nom>] [--model <m>]   ouvrir une session neuve sur ce premier message
 //
 // SESSION NEUVE : `new` poste /api/new, la route du formulaire « Nouvelle session » — mêmes refus (dossier non
 // proposé, dossier non approuvé par Claude Code, branche déjà prise). Le premier message porte la marque et le nom de
-// la session qui lance : la page le montre comme tel. La commande rend la main dès que la session est listée, sans
+// la session qui lance : la page le montre comme tel. Elle est NOMMÉE (`--name`, sinon taskName : le début de la
+// tâche) : sans nom, Claude Code tirerait son titre du premier message, donc du titre de la session qui lance. La commande rend la main dès que la session est listée, sans
 // attendre sa réponse (`sd wait`, puis `sd read`).
 //
 // PLUSIEURS SESSIONS : `wait` en prend plusieurs — pour celle qui en a lancé d'autres (`new`) et attend leur retour. Il
@@ -45,7 +46,7 @@ export const SESSION_MARK = '📨 Session ';
 
 export interface Sess { pid: number; sessionId: string; title?: string | null; name?: string | null; status?: string | null; cwd?: string | null; headless?: boolean; statusSince?: number | null; /** Session fermée (/api/closed) : dernière activité. */ lastActivity?: number | null }
 export type State = 'working' | 'blocked' | 'idle';
-export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'help'; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'help'; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
 export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
 
@@ -54,14 +55,14 @@ export const USAGE = `sd — work with the other Claude Code sessions of this ma
   sd send <session> <message…> [--reopen]   type a message into it
   sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <seconds>]
   sd ask  <session> <message…> [--timeout <seconds>] [--reopen]   send, wait for its turn to end, print its reply
-  sd new  <folder> <message…> [--branch <name>] [--model <model>]   start a new session on that first message
+  sd new  <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]   start a new session on that first message
 
 <session>: its pid, the start of its id (4 characters or more), or a piece of its title (one match only).
 States: working, blocked (a dialog waits for the person), idle (ready).
 A closed session: read works as is; send and ask name it and stop, unless --reopen is given — it is then reopened
 in a new tab first.
 new: <folder> is one Sessions Desk offers for a new session ("." is the current one); --branch starts it in a fresh
-worktree on that new branch. It returns once the session is listed, without waiting for its reply (sd wait, sd read).
+worktree on that new branch; --name gives its title (default: the start of the message). It returns once the session is listed, without waiting for its reply (sd wait, sd read).
 wait with several sessions returns once ONE of them is done, or once ALL are with --all, and prints one line per
 session (id, state, title); a session closed meanwhile counts as done (state: closed).
 Options: --json (list, read), --port <n> (default: SD_PORT, else 8765). Default timeout: 600 s.
@@ -69,7 +70,7 @@ Exit codes: 0 done · 1 refused or error · 2 bad command · 3 timed out · 4 th
 
 /** Ligne de commande → demande ; une erreur d'écriture est un texte. */
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = {}): Args | string {
-  const a: Args = { cmd: 'help', target: '', targets: [], all: false, text: '', branch: '', model: '', screen: false, json: false, reopen: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
+  const a: Args = { cmd: 'help', target: '', targets: [], all: false, text: '', branch: '', model: '', name: '', screen: false, json: false, reopen: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
@@ -78,10 +79,10 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     else if (x === '--reopen') a.reopen = true;
     else if (x === '--all') a.all = true;
     else if (x === '--help' || x === '-h') return { ...a, cmd: 'help' };
-    else if (x === '--until' || x === '--timeout' || x === '--port' || x === '--branch' || x === '--model') {
+    else if (x === '--until' || x === '--timeout' || x === '--port' || x === '--branch' || x === '--model' || x === '--name') {
       const v = argv[++i];
       if (v === undefined) return `${x}: a value is expected`;
-      if (x === '--branch') a.branch = v; else if (x === '--model') a.model = v;
+      if (x === '--branch') a.branch = v; else if (x === '--model') a.model = v; else if (x === '--name') a.name = v;
       else if (x === '--until') { if (v !== 'idle' && v !== 'blocked' && v !== 'any') return '--until: idle, blocked or any'; a.until = v; }
       else { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > (x === '--port' ? 65535 : 3600)) return `${x}: ${x === '--port' ? 'a port number' : 'between 1 and 3600 seconds'}`; if (x === '--port') a.port = n; else a.timeout = n; }
     }
@@ -94,7 +95,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new') return `unknown command ${cmd}`;
   a.cmd = cmd;
   if (a.reopen && cmd !== 'send' && cmd !== 'ask') return '--reopen: with send or ask only';
-  if ((a.branch || a.model) && cmd !== 'new') return `${a.branch ? '--branch' : '--model'}: with new only`;
+  if ((a.branch || a.model || a.name) && cmd !== 'new') return `${a.branch ? '--branch' : a.model ? '--model' : '--name'}: with new only`;
   if (a.all && cmd !== 'wait') return '--all: with wait only';
   if (cmd === 'list') return rest.length ? 'list takes no argument' : a;
   a.target = rest.shift() ?? '';
@@ -135,6 +136,16 @@ export function pick(sessions: Sess[], ref: string, self: string | null): Sess |
   if (hit.length > 1) return `"${ref}" matches ${hit.length} sessions: ${hit.slice(0, 6).map((s) => `${s.sessionId.slice(0, 8)} "${titleOf(s)}"`).join(', ')} — use the id`;
   if (self && hit[0]!.sessionId.toLowerCase() === self.toLowerCase()) return 'that is this very session';
   return hit[0]!;
+}
+
+/** Nom d'une session lancée par `new` sans `--name` : le début de la tâche, sur une ligne, sans guillemet double,
+ *  coupé à un mot vers 60 caractères ; sa première phrase seulement quand elle suffit. Pure. */
+export function taskName(text: string): string {
+  const t = text.replace(/[\u0000-\u001f\u007f"]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const first = /^(.{12,}?[.!?])(\s|$)/.exec(t)?.[1] ?? t;
+  if (first.length <= 60) return first.replace(/[.!?]$/, '');
+  const cut = first.slice(0, 60), sp = cut.lastIndexOf(' ');
+  return (sp > 30 ? cut.slice(0, sp) : cut).replace(/[\s,;:]+$/, '') + '…';
 }
 
 /** Le message tel qu'il est tapé : marqué, signé de la session qui l'envoie, sur une ligne. */
@@ -255,7 +266,7 @@ async function main(argv: string[]): Promise<number> {
   }
   if (a.cmd === 'new') {
     const cwd = resolve(a.target), id = randomUUID(), me = self ? sessions.find((s) => s.sessionId === self) ?? null : null;
-    const r = await api('/api/new', { cwd, prompt: wrap(me, a.text), sessionId: id, ...(a.branch ? { branch: a.branch } : {}), ...(a.model ? { model: a.model } : {}) });
+    const r = await api('/api/new', { cwd, prompt: wrap(me, a.text), sessionId: id, name: a.name.trim() || taskName(a.text), ...(a.branch ? { branch: a.branch } : {}), ...(a.model ? { model: a.model } : {}) });
     if (r.error) {
       // Dossier refusé : dire lesquels sont proposés, plutôt que de laisser deviner.
       const offered = ((((await api('/api/folders').catch(() => ({}))).folders ?? []) as { path?: string }[]).map((f) => String(f.path ?? '')).filter(Boolean));
