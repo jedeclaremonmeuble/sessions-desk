@@ -104,7 +104,10 @@ longer explanations.
   sessions blocked on a question, waiting for a decision or done and unread, with the end of their last reply
   ("Whole message" unfolds the tile and shows the reply from its start);
   launcher requests that are your turn and Teams conversations to reply to (their last message unfolds the same
-  way) when those modules are on. A launcher tile shows, read-only, what the detail's header says: where the
+  way) when those modules are on. The bar at the top, which does not scroll, counts the tiles of each kind; a
+  click on a counter shows that kind only (several can be picked), and a list beside them sets the order: by kind
+  (sessions, launcher, Teams) with the longest wait first, longest wait first, or most recent first. Both are
+  remembered by the browser. A launcher tile shows, read-only, what the detail's header says: where the
   delivery stands and what the diagnosis concluded, the questions and options of its cards, the request (who asked,
   type, priority, start of the description); the note of its run and the orders to the launcher stay in the
   detail. "Dismiss" takes a launcher request off the mosaic without touching the request
