@@ -74,7 +74,11 @@ describe('runTakeover', () => {
   test('le titre de la demande tient sur une ligne ; les tags modifiables du run suivent, pas les autres', () => {
     const f = fr.runTakeover(run({ title: 'Total  faux\nsur le panier' }, { tags: [{ axis: 'domaine', v: 'panier' }, { axis: 'hd', v: 'HD-111111' }, { axis: 'fonction', v: 'arrondi', extra: 1 }] }))!;
     expect(f.prompt.split('\n')[0]).toBe('HD-111111 — Total faux sur le panier');
-    expect(f.tags).toEqual([{ axis: 'domaine', v: 'panier' }, { axis: 'fonction', v: 'arrondi' }]);
+    // Le tag de reprise vient en plus : la page reconnaît la session à lui (takeoverSession), 8 tags au plus.
+    expect(f.tags).toEqual([{ axis: 'domaine', v: 'panier' }, { axis: 'fonction', v: 'arrondi' }, { axis: 'fonction', v: 'reprise-demande' }]);
+    expect(fr.runTakeover(run())!.tags).toEqual([{ axis: 'fonction', v: 'reprise-demande' }]);
+    const many = fr.runTakeover(run({}, { tags: [...Array(9)].map((_, i) => ({ axis: 'fonction', v: 'mot-' + i })).concat([{ axis: 'fonction', v: 'reprise-demande' }]) }))!.tags;
+    expect(many).toHaveLength(8); expect(many.filter((x: { v: string }) => x.v === 'reprise-demande')).toHaveLength(1);
   });
 });
 

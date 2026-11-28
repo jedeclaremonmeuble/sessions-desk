@@ -3570,6 +3570,24 @@ function scopingSession(ticket, open) {
   }
   return null;
 }
+// Session OUVERTE (onglet) qui a repris le SUJET d'une demande du lanceur par le formulaire « Nouvelle session »
+// (« Reprendre dans une session neuve », « Confier le geste », dev en échec ou abandonné) : ce n'est pas la conversation
+// d'un run, rien ne la reliait donc à la demande, qui restait « à toi » sans la citer. Ces formulaires posent un tag
+// `fonction` (TAKEN_FN), qui suit la session d'une passation à l'autre ; une session qui cite seulement le numéro — on y
+// parle de la demande — n'est pas une reprise. PURE (testée par server/test/page-pure.test.ts) : numéro de la demande,
+// sessions ouvertes → l'identifiant de la session, ou null. Un numéro plus long qui commence pareil n'est pas le même.
+const TAKEN_FN = ['reprise-demande', 'geste-confie', 'dev-en-echec', 'dev-abandonne'];
+function takeoverSession(hd, open) {
+  if (!/^\d{4,10}$/.test(String(hd || ''))) return null;
+  const re = new RegExp('HD-' + hd + '(?!\\d)', 'i');
+  for (const s of open || []) {
+    if (!s || s.headless || !s.sessionId) continue;
+    const tags = s.tags || [];
+    if (!tags.some(t => t && t.axis === 'fonction' && TAKEN_FN.includes(t.v))) continue;
+    if (re.test([s.title, s.name, s.topicHd, ...tags.map(t => t && t.axis === 'hd' && t.v), ...(s.prompts || []).map(p => p && p.text)].filter(Boolean).join('\n'))) return s.sessionId;
+  }
+  return null;
+}
 const runGroup = () => {
   const runs = runData ? runData.runs : [], waiting = runData ? runData.waiting : [], open = data ? data.sessions : [], cards = cardsOn() ? runData.cards || [] : [];
   // Les demandes VIVANTES, chacune avec tous ses runs connus : ce qui t'attend ne quitte pas la liste à minuit.
@@ -3579,6 +3597,8 @@ const runGroup = () => {
   for (const x of g.items) {
     // Cadrage ouvert depuis la demande, déjà mené dans une session ouverte : la demande ne dit plus « cadrage à faire ».
     const sc = x.run.view && x.run.view.scoping; if (sc) x.scoped = scopingSession(sc, open);
+    // Sujet repris dans une session neuve, encore ouverte : c'est elle qui porte la suite (runTodo).
+    if (!x.run.running) x.taken = takeoverSession(x.run.hd, open);
     if (x.resumed || x.run.running || !x.run.sessionId) continue;
     const heir = handoffHeir(x.run.sessionId, data && data.handoffs);
     if (heir && (open || []).some(s => !s.headless && s.sessionId === heir)) x.resumed = heir;
@@ -3630,7 +3650,8 @@ function keepSelectedRun(items, held, sel) {
 // Conversation d'un run de la demande rouverte dans un onglet (`resumed`) : un « à toi » sans geste à donner au lanceur
 // (geste manuel, suite à décider) devient « reprise en session » (`kind: 'resumed'`, `sid` : la session) — c'est elle
 // qui porte la suite, et qui se signale quand elle attend. Un geste attendu PAR le lanceur (carte, PR, feu vert,
-// clôture) reste annoncé : la session ne le donne pas à sa place.
+// clôture) reste annoncé : la session ne le donne pas à sa place. Pareil pour le SUJET repris dans une session neuve
+// (`taken`, posé par la page : takeoverSession).
 function runTodo(it, goGiven) {
   const r = it && it.run; if (!r || r.running) return null;
   const cards = it.cards || [];
@@ -3651,7 +3672,8 @@ function runTodo(it, goGiven) {
     if (sc) return { kind:'resumed', text:T('📐 Cadrage en cours en session', '📐 Scoping under way in a session'), sid: sc };
     return goGiven ? null : { kind:'scope', text:T('📐 Cadrage à faire' + (n ? ' : HD-' + n : ''), '📐 Scoping to do' + (n ? ': HD-' + n : '')) };
   }
-  const tab = (t.kind === 'manual' || t.kind === 'other') && (it.resumed || ((it.runs || []).find(x => x.resumed) || {}).resumed);
+  const tab = (t.kind === 'manual' || t.kind === 'other') && (it.resumed || ((it.runs || []).find(x => x.resumed) || {}).resumed
+    || it.taken || ((it.runs || []).find(x => x.taken) || {}).taken);
   if (tab) return { kind:'resumed', text:T('↪ Reprise en session', '↪ Taken over in a session'), sid: tab };
   if (t.kind === 'manual') return goGiven ? null : { kind:'manual', text:T('🔧 Geste manuel à faire', '🔧 Manual action needed') };
   // Question rédigée pour un collègue, pas encore partie (la vue la porte : `ask`) : c'est l'envoi qui est attendu.
@@ -7378,9 +7400,10 @@ function runTakeover(it) {
     + 'First read the request' + (r.dir ? ' and the folder "' + r.dir + '" of the launcher’s runs (brief, result of the run)' : '') + ': what the launcher concludes is a starting point to check, not a given.\n\n'
     + 'Open no pull request, merge nothing and write to nobody without my go-ahead.\n\n'
     + 'Run nothing in production (migration, script, data fix) without my go-ahead: first show me what you intend to run and the result of a dry run.');
-  return { title: T('Reprendre ' + ref, 'Take over ' + ref), prompt, tags: (it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8),
-    note: T('Premier message d’une session neuve, qui reprend le sujet de ' + ref + ' sans la conversation du lanceur : relis-le, choisis le dossier du dépôt concerné, puis « Lancer ». Une amorce (boutons sous le message : cadrage, flux de travail du dépôt…) se pose devant le sujet. Le lanceur n’en est pas informé : la demande garde son étape.',
-      'First message of a fresh session, which takes the subject of ' + ref + ' over without the launcher’s conversation: read it, choose the folder of the repository concerned, then "Launch". A starter (buttons under the message: scoping, the repository’s workflow…) goes in front of the subject. The launcher is not told: the request keeps its stage.') };
+  // Le tag « reprise-demande » est ce à quoi la page reconnaît ensuite la session (takeoverSession, TAKEN_FN).
+  return { title: T('Reprendre ' + ref, 'Take over ' + ref), prompt, tags: [...(it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis) && t.v !== 'reprise-demande').map(t => ({ axis: t.axis, v: t.v })).slice(0, 7), { axis: 'fonction', v: 'reprise-demande' }],
+    note: T('Premier message d’une session neuve, qui reprend le sujet de ' + ref + ' sans la conversation du lanceur : relis-le, choisis le dossier du dépôt concerné, puis « Lancer ». Une amorce (boutons sous le message : cadrage, flux de travail du dépôt…) se pose devant le sujet. Le lanceur n’en est pas informé : la demande garde son étape, et affiche « reprise en session » tant que cette session est ouverte (elle se reconnaît à son tag « reprise-demande »).',
+      'First message of a fresh session, which takes the subject of ' + ref + ' over without the launcher’s conversation: read it, choose the folder of the repository concerned, then "Launch". A starter (buttons under the message: scoping, the repository’s workflow…) goes in front of the subject. The launcher is not told: the request keeps its stage, and shows "taken over in a session" as long as this session is open (it is recognised by its "reprise-demande" tag).') };
 }
 // Session de CADRAGE d'une demande ouverte par la carte « Ouvrir un cadrage » : le lanceur crée la demande de cadrage et
 // s'arrête là, le cadrage reste à mener. scopingTakeover est PURE (testée par server/test/run-takeover-page.test.ts) :
