@@ -150,6 +150,8 @@ export type ViewInput = {
   /** Qui l'étape attend d'après le lanceur (stages.json), même là où aucune attente n'est publiée. `recap` : plus
    *  personne — sujet abandonné, ou demande traitée dans l'outil de tickets hors du lanceur : rien n'est « à toi ». */
   waitingOn?: unknown;
+  /** Le sujet a été abandonné ou clos sans correctif par l'utilisateur (state.json), que l'étape le dise déjà ou non. */
+  abandoned?: boolean;
   now: number;
 };
 export type RequestView = {
@@ -183,7 +185,13 @@ export type RequestView = {
   ball: Ball;
   /** La consigne « livrer seule dès que relue ✅ » peut être posée sur cette demande (standingOffered). */
   standing: boolean;
+  /** La demande est CLOSE : `dropped`, sujet abandonné ou clos sans correctif par l'utilisateur — plus aucun geste ;
+   *  `handled`, traitée hors du lanceur (plus personne n'est attendu, rien de livré par lui) — ni feu vert ni abandon,
+   *  seuls restent la reprise en session et le verdict du diagnostic. null : demande ouverte, ou livrée. Tout ce que
+   *  la vue porte par ailleurs (gestes, abandon, « à toi », consigne, main) en tient déjà compte. */
+  closed: Closed | null;
 };
+export type Closed = 'dropped' | 'handled';
 export type Ball = 'user' | 'launcher' | 'other' | 'done' | 'none';
 
 /** Run pas encore SOLDÉ : le lanceur le note `running`, et l'attente publiée (s'il y en a une) date d'avant son
@@ -244,7 +252,7 @@ function runLook(i: ViewInput, run: RunState, spec: Spec | null): Look {
   // Plus personne n'est attendu sur un dev mort (demande traitée hors du lanceur) : son dernier run porte l'échec ou
   // l'abandon qui a FAIT l'étape — la demande, qui prend la couleur de ce run, restait en rouge une fois corrigée par
   // une autre voie. Les runs plus anciens gardent leur couleur dans la chronologie.
-  if (i.latest && spec?.orders === 'dead' && str(i.waitingOn) === 'recap') return 'idle';
+  if (i.latest && spec?.orders === 'dead' && (str(i.waitingOn) === 'recap' || i.abandoned)) return 'idle';
   if (KO.test([outcome, verdict].filter(Boolean).join(' · '))) return 'waiting';
   if (i.latest && spec?.look) return spec.look;
   return OK.test(outcome) && verdict !== 'a-reprendre' ? 'done' : 'idle';
@@ -263,11 +271,22 @@ export function requestView(i: ViewInput): RequestView {
   const base = stageOrders(stage, known, i.phase, pr, !!w && w.waitingOn === 'actor');
   // Ordre déposé, pas encore pris : le lanceur a la main — le reproposer faisait croire que le clic était perdu.
   let orders = held ? [] : w && w.dropped ? base.filter((o) => o === 'verdict') : refusedOrders(base, w ? w.refusalKind : null);
+  // Demande CLOSE — décidée ici, une fois, avant tout ce qui en dépend. Le bandeau, le « à toi » et la consigne le
+  // savaient déjà (`recap`) ; les gestes et l'abandon non : « Feu vert » et « Abandonner le sujet » restaient offerts
+  // sur une demande abandonnée. L'abandon est lu à part (state.json) : il est connu avant que l'étape ne le dise.
+  const noFix: BandKind = spec?.concludes && i.conclusion === 'none' ? 'nothing-to-fix' : spec?.concludes && i.conclusion === 'manual' ? 'manual-fix' : 'no-fix';
+  const staged: BandKind | null = !stage ? null : !spec ? 'unknown' : spec.band === 'fix' ? (pr ? 'pr-open' : noFix) : spec.band;
+  // Plus personne n'est attendu alors que le lanceur n'a rien livré lui-même : la demande est traitée hors de lui (le
+  // correctif est parti par une autre voie, ou il n'y en avait pas besoin). « Rien en production — dev abandonné » ou
+  // « pas encore en production » y affirmaient le contraire.
+  const kind: BandKind | null = staged && staged !== 'unknown' && BAND_LOOK[staged] === 'none' && str(i.waitingOn) === 'recap' ? 'handled' : staged;
+  const closed: Closed | null = i.abandoned ? 'dropped' : kind === 'handled' ? 'handled' : null;
+  if (closed) orders = closed === 'dropped' ? [] : orders.filter((o) => o === 'session' || o === 'verdict');
   const conclusion = spec?.concludes && CONCLUSIONS.includes(str(i.conclusion)) ? (i.conclusion as Conclusion) : null;
   const fixKinds = conclusion && Array.isArray(i.fixKinds) ? i.fixKinds.filter((k): k is string => typeof k === 'string' && /^[a-z]{1,20}$/.test(k)).slice(0, 9) : [];
   // Rien à corriger : « Clore la demande » passe devant le feu vert, et seulement là où le feu vert est offert — une
   // demande dont le go est déjà pris ou le correctif en route ne se clôt pas d'ici.
-  const closable = conclusion === 'none' && orders.includes('go');
+  const closable = !closed && conclusion === 'none' && orders.includes('go');
   if (closable) orders = ['close', ...orders];
   // Une question attend un collègue : « feu vert attendu » dirait le contraire de ce qui a été décidé. Le feu vert
   // reste OFFERT (la décision peut être revue), il n'est plus ce que la demande attend. Question partie par carte :
@@ -279,7 +298,7 @@ export function requestView(i: ViewInput): RequestView {
   // l'utilisateur. La page dit s'il est déjà en cours dans une session.
   const scoping = spec?.concludes && SCOPING_RE.test(str(i.scoping)) ? str(i.scoping) : null;
   let todo: Todo | null = null;
-  if (run === 'settled' && stage && str(i.waitingOn) !== 'recap') {
+  if (run === 'settled' && stage && !closed && str(i.waitingOn) !== 'recap') {
     if (spec?.todo === 'pr') todo = { kind: w && w.refusalKind ? 'refused' : 'pr', stage };
     else if (spec?.todo === 'go' && ask && base.includes('go')) todo = ask.channel === 'teams' ? { kind: 'send', stage } : null;
     else if (spec?.todo === 'go' && scoping && base.includes('go')) todo = { kind: 'scope', stage };
@@ -290,19 +309,13 @@ export function requestView(i: ViewInput): RequestView {
   }
   // Demande sans étape : rien n'est en route, l'abandon reste offert ; étape inconnue : aucun geste.
   // « Clore la demande » est la clôture qui convient : « abandonner le sujet » à côté dirait deux fois la même chose.
-  const abandon = !held && !closable && (stage ? !!spec?.abandon : true);
-  const noFix: BandKind = conclusion === 'none' ? 'nothing-to-fix' : conclusion === 'manual' ? 'manual-fix' : 'no-fix';
-  const staged: BandKind | null = !stage ? null : !spec ? 'unknown' : spec.band === 'fix' ? (pr ? 'pr-open' : noFix) : spec.band;
-  // Plus personne n'est attendu alors que le lanceur n'a rien livré lui-même : la demande est traitée hors de lui (le
-  // correctif est parti par une autre voie, ou il n'y en avait pas besoin). « Rien en production — dev abandonné » ou
-  // « pas encore en production » y affirmaient le contraire.
-  const kind: BandKind | null = staged && staged !== 'unknown' && BAND_LOOK[staged] === 'none' && str(i.waitingOn) === 'recap' ? 'handled' : staged;
+  const abandon = !held && !closable && !closed && (stage ? !!spec?.abandon : true);
   // Qui est attendu d'après le lanceur : sur l'attente publiée d'abord (un ordre déposé y met le lanceur), sinon sur l'étape.
   const on = str(w?.waitingOn) || str(i.waitingOn);
-  const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : kind && BAND_LOOK[kind] === 'prod' ? 'done'
+  const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : closed || (kind && BAND_LOOK[kind] === 'prod') ? 'done'
     : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : ask || (on && on !== 'actor') ? 'other' : 'none';
   return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null, conclusion, fixKinds, ask, scoping, ball,
-    standing: standingOffered(i.stage, w) && str(i.waitingOn) !== 'recap' };
+    standing: standingOffered(i.stage, w) && !closed && str(i.waitingOn) !== 'recap', closed };
 }
 
 // ── CONSIGNE DE LIVRAISON d'une demande : « livre-la seule dès que sa PR est relue ✅ ». Posée par l'utilisateur sur UNE

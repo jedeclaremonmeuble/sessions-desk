@@ -437,8 +437,11 @@ export class Launcher {
   #stageOf(hd: string): { stage: string | null; wait: ViewWait | null; closed: boolean } {
     const stages = ((readJson(join(this.root, 'stages.json')) as Obj | undefined)?.sent ?? null) as Obj | null;
     let g: Obj | null = null; try { g = stages && stages[hd] ? JSON.parse(String(stages[hd])) as Obj : null; } catch { g = null; }
-    if (!g) return { stage: null, wait: null, closed: false };
-    return { stage: typeof g.stage === 'string' ? g.stage : null, closed: psString(g.waitingOn) === 'recap',
+    // Sujet abandonné : lu dans l'état du lanceur, qui le sait avant que son fichier d'étapes ne le dise.
+    const rec = ((readJson(join(this.root, 'state.json')) as Obj | undefined)?.requests as Obj | undefined)?.[hd] as Obj | null | undefined;
+    const dropped = !!rec?.abandoned && typeof rec.abandoned === 'object';
+    if (!g) return { stage: null, wait: null, closed: dropped };
+    return { stage: typeof g.stage === 'string' ? g.stage : null, closed: dropped || psString(g.waitingOn) === 'recap',
       wait: { stage: g.stage, waitingOn: g.waitingOn, prNumber: g.prNumber, refusalKind: g.deliverRefusedKind ?? null } };
   }
   /** Pose (`on`) ou retire la consigne d'une demande : { ok, standing } ou { error }. */
@@ -661,12 +664,15 @@ export class Launcher {
     // de la DEMANDE, quel que soit le run affiché ; `latest` : son dernier run (les runs sont triés du plus récent au
     // plus ancien).
     const waitByHd = new Map(shown.map((w) => [psString(w.hd), w]));
+    // Sujets abandonnés : connus de l'état du lanceur avant que son fichier d'étapes ne le dise.
+    const dropped = new Set<string>();
+    for (const [name, rec] of Object.entries(((st?.requests ?? {}) as Obj))) { const a = (rec as Obj | null)?.abandoned; if (a && typeof a === 'object') dropped.add(name); }
     const seenHd = new Set<string>();
     for (const r of runs) {
       const hd = psString(r.hd), latest = !seenHd.has(hd); seenHd.add(hd);
       const view = requestView({ stage: typeof r.stage === 'string' && r.stage ? r.stage : null, wait: waitByHd.get(hd) ?? null,
         phase: psString(r.phase), running: !!r.running, outcome: r.outcome, verdict: r.verdict, at: r.at as number, latest, now,
-        conclusion: r.conclusion, fixKinds: r.fixKinds, waitingOn: r.waitingOn, ask: r.ask, scoping: r.scoping });
+        conclusion: r.conclusion, fixKinds: r.fixKinds, waitingOn: r.waitingOn, ask: r.ask, scoping: r.scoping, abandoned: dropped.has(hd) });
       r.view = view;
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
         this.#unknownStages.add(view.stage);

@@ -138,11 +138,11 @@ describe('« à toi » : ce que la demande attend de l’utilisateur', () => {
     expect(todo({ stage: 'diagnosis-held', phase: 'go' })).toBeNull();   // run `go` : le correctif est en file
     for (const phase of ['doc', 'merge', 'production']) expect(todo({ stage: 'diagnosis-held', phase })).toBeNull();
   });
-  test('plus personne attendu par le lanceur (demande traitée hors de lui) : rien « à toi », les gestes restent', () => {
+  test('plus personne attendu par le lanceur (demande traitée hors de lui) : rien « à toi », ni feu vert ni abandon', () => {
     const done = (o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', waitingOn: 'recap', ...o });
     for (const c of ['manual', 'none', 'fix', null]) expect(done({ conclusion: c }).todo, String(c)).toBeNull();
     expect(done({ stage: 'dev-abandoned', phase: 'dev', outcome: 'ready' }).todo).toBeNull();
-    expect(done({ conclusion: 'manual' })).toMatchObject({ orders: view({ stage: 'diagnosis-held', conclusion: 'manual' }).orders, conclusion: 'manual' });
+    expect(done({ conclusion: 'manual' })).toMatchObject({ orders: ['verdict'], abandon: false, closed: 'handled', conclusion: 'manual' });
     for (const w of ['actor', 'runner', null, undefined, 7]) expect(todo({ stage: 'diagnosis-held', conclusion: 'manual', waitingOn: w }), String(w)).toBe('manual');
   });
   test('question posée à un collègue : plus de feu vert attendu — rien « à toi » par carte, l’envoi à faire par Teams', () => {
@@ -339,6 +339,32 @@ describe('attente publiée pour une demande', () => {
   });
 });
 
+describe('demande close : abandonnée par l’utilisateur, ou traitée hors du lanceur', () => {
+  const DEAD = ['diagnosis-held', 'diagnosis-skipped', 'diagnosis-failed', 'dev-abandoned', 'dev-failed', 'pr-closed'];
+  test('sujet abandonné : plus aucun geste, ni abandon, ni « à toi », ni consigne — que l’étape le dise déjà ou non', () => {
+    for (const stage of [null, ...DEAD]) for (const waitingOn of ['actor', 'recap', null]) for (const phase of ['diagnostic', 'dev', 'go'])
+      expect(view({ stage, waitingOn, phase, abandoned: true, conclusion: 'none', latest: true }), `${stage} ${waitingOn} ${phase}`)
+        .toMatchObject({ closed: 'dropped', orders: [], abandon: false, todo: null, standing: false, ball: 'done' });
+    // Le dernier run d'un dev mort ne garde pas la demande en rouge le temps que l'étape dise « plus personne ».
+    expect(view({ stage: 'dev-abandoned', waitingOn: 'actor', phase: 'dev', outcome: 'abandoned', latest: true, abandoned: true }).look).toBe('idle');
+  });
+  test('traitée hors du lanceur : ni feu vert ni abandon ; la reprise en session et le verdict restent', () => {
+    for (const stage of DEAD) {
+      const v = view({ stage, waitingOn: 'recap', conclusion: 'none' });
+      expect(v, stage).toMatchObject({ closed: 'handled', abandon: false, todo: null, standing: false, ball: 'done', band: { kind: 'handled' } });
+      expect(v.orders.filter((o) => o !== 'session' && o !== 'verdict'), stage).toEqual([]);
+    }
+    expect(view({ stage: 'dev-abandoned', waitingOn: 'recap', phase: 'dev', outcome: 'ready' }).orders).toEqual(['session']);
+    expect(view({ stage: 'dev-failed', waitingOn: 'recap', phase: 'diagnostic' }).orders).toEqual(['session', 'verdict']);
+  });
+  test('ni une demande ouverte, ni une demande livrée, ne sont « closes »', () => {
+    for (const stage of [null, ...STAGES]) expect(view({ stage, waitingOn: 'actor' }).closed, String(stage)).toBeNull();
+    expect(view({ stage: 'in-production', waitingOn: 'recap', phase: 'production' })).toMatchObject({ closed: null, ball: 'done' });
+    // Rouverte : le lanceur ne dit plus « plus personne », les gestes reviennent.
+    expect(view({ stage: 'diagnosis-held', waitingOn: 'actor' })).toMatchObject({ closed: null, abandon: true, orders: ['go', 'verdict'] });
+  });
+});
+
 describe('cohérence, sur toutes les combinaisons étape × phase × état du run × refus × PR', () => {
   test('pastille et gestes ne se contredisent jamais', () => {
     let n = 0;
@@ -367,6 +393,14 @@ describe('cohérence, sur toutes les combinaisons étape × phase × état du ru
           // Le bandeau dit « en production » pour cette seule étape, et jamais rien sans étape.
           expect(v.band?.look === 'prod', ctx).toBe(stage === 'in-production');
           expect(v.band === null, ctx).toBe(stage === null);
+          // La même demande, CLOSE : tout ce que la vue porte le dit d'une seule voix.
+          for (const c of [view({ stage, wait, phase, running, outcome, abandoned: true }), view({ stage, wait, phase, running, outcome, waitingOn: 'recap' })]) {
+            if (!c.closed) continue;
+            expect([c.abandon, c.todo, c.standing], ctx).toEqual([false, null, false]);
+            expect(c.orders.some((o) => o !== 'session' && o !== 'verdict'), ctx).toBe(false);
+            if (c.closed === 'dropped') expect(c.orders, ctx).toEqual([]);
+            if (!c.held && !wait?.waitingOn) expect(c.ball, ctx).toBe('done');
+          }
         }
     expect(n).toBe((STAGES.length + 2) * PHASES.length * 3 * 6 * 2 * 3);
   });
