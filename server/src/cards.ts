@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { nowMs } from './util.ts';
 import { T } from './i18n.ts';
+import { scrub } from './connections.ts';
 
 type Obj = Record<string, unknown>;
 export interface CardsModule { cardsApi: string; python: string }
@@ -55,16 +56,29 @@ function resolveApi(env: NodeJS.ProcessEnv, mod: CardsModule | null): { api: str
   return { api };
 }
 
+/** Ligne de journal d'une commande des cartes en échec : ce qui la fait échouer (code de sortie, signal, délai) et la fin
+ *  de sa sortie d'erreur, sans identifiants d'adresse — PURE. La page, elle, ne reçoit que « la commande a échoué ». */
+export function failureLine(cmd: string, err: { code?: unknown; signal?: unknown; killed?: boolean } | null, stderr: string): string {
+  const why = !err ? 'réponse illisible' : err.killed ? 'délai dépassé' : err.signal ? `signal ${String(err.signal)}` : `code ${String(err.code ?? '?')}`;
+  const tail = scrub(stderr.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-3).join(' | ')).slice(-500);
+  return `Cartes : la commande « ${cmd} » a échoué (${why})${tail ? ` — ${tail}` : ''}`;
+}
+// Dernière ligne journalisée par sous-commande : un relevé en panne se relit sans cesse, sa panne ne s'écrit qu'une fois.
+const lastFailure = new Map<string, string>();
+
 function run(args: string[], timeout: number, env: NodeJS.ProcessEnv, mod: CardsModule | null): Promise<Obj> {
   const r = resolveApi(env, mod);
   if ('error' in r) return Promise.resolve({ error: r.error });
+  const cmd = args[0] ?? '';
   return new Promise((done) => {
     execFile(env.SD_LAUNCHER_PYTHON || mod?.python || 'python', ['-X', 'utf8', r.api, ...args],
       { cwd: dirname(r.api), windowsHide: true, encoding: 'utf8', timeout, maxBuffer: 16 << 20, env: { ...env, PYTHONIOENCODING: 'utf-8' } },
-      (err, stdout) => {
+      (err, stdout, stderr) => {
         const last = String(stdout ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() ?? '';
         let v: unknown = null; try { v = JSON.parse(last); } catch { v = null; }
-        if (v && typeof v === 'object' && !Array.isArray(v)) { done(v as Obj); return; }
+        if (v && typeof v === 'object' && !Array.isArray(v)) { if (!err) lastFailure.delete(cmd); done(v as Obj); return; }
+        const line = failureLine(cmd, err, String(stderr ?? ''));
+        if (lastFailure.get(cmd) !== line) { lastFailure.set(cmd, line); process.stderr.write(line + '\n'); }
         const code = (err as NodeJS.ErrnoException | null)?.code;
         done({ error: code === 'ENOENT' ? T('cartes illisibles : python introuvable', 'cards unreadable: python not found') : err ? T('cartes illisibles : la commande a échoué', 'cards unreadable: the command failed') : T('cartes illisibles', 'cards unreadable') });
       });

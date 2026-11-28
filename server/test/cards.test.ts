@@ -3,8 +3,8 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, test } from 'vitest';
-import { answerBody, answerCard, CardsFeed, lookupCards } from '../src/cards.ts';
+import { afterAll, describe, expect, test, vi } from 'vitest';
+import { answerBody, answerCard, CardsFeed, failureLine, lookupCards } from '../src/cards.ts';
 
 describe('answerBody : ce que la commande reçoit', () => {
   test('choix, texte libre, réponses vides retirées, numéros acceptés', () => {
@@ -18,6 +18,16 @@ describe('answerBody : ce que la commande reçoit', () => {
       { ...ok, answers: [{ selected: ['a'] }] }, { ...ok, answers: [{ questionId: '--dry-run', selected: ['a'] }] }, { ...ok, answers: [{ questionId: 'q', selected: 'a' }] },
       { ...ok, answers: [{ questionId: 'q', selected: ['a b'] }] }, { ...ok, answers: [{ questionId: 'q', other: 3 }] }, { ...ok, answers: [{ questionId: 'q', other: 'x'.repeat(2001) }] },
       { ...ok, answers: [{ questionId: 'q', selected: [], other: '  ' }] }, { ...ok, answers: Array.from({ length: 9 }, () => ({ questionId: 'q', selected: ['a'] })) }]) expect(answerBody(j)).toBeNull();
+  });
+});
+
+describe('failureLine : ce que le journal garde d’une commande en échec', () => {
+  test('code de sortie, signal, délai, réponse illisible ; fin de la sortie d’erreur seulement', () => {
+    expect(failureLine('pending', { code: 1 }, 'a\r\n\nb\nc\nd\n')).toBe('Cartes : la commande « pending » a échoué (code 1) — b | c | d');
+    expect(failureLine('cards', { killed: true, signal: 'SIGTERM' }, '')).toBe('Cartes : la commande « cards » a échoué (délai dépassé)');
+    expect(failureLine('cards', { signal: 'SIGKILL' }, '')).toBe('Cartes : la commande « cards » a échoué (signal SIGKILL)');
+    expect(failureLine('answer', null, 'x')).toBe('Cartes : la commande « answer » a échoué (réponse illisible) — x');
+    expect(failureLine('answer', { code: 2 }, 'x'.repeat(900)).length).toBeLessThan(560);
   });
 });
 
@@ -39,7 +49,7 @@ describe('contre une fausse commande des cartes', () => {
     'elif cmd == "answer":',
     '    open(seen, "w", encoding="utf-8").write(open(sys.argv[sys.argv.index("--answers-file") + 1], encoding="utf-8").read())',
     '    if sys.argv[2] == "9": print(json.dumps({"ok": False, "gone": True, "error": "cette carte n\'attend plus de réponse"})); sys.exit(1)',
-    '    if sys.argv[2] == "8": print("Traceback"); sys.exit(2)',
+    '    if sys.argv[2] == "8": print("Traceback"); print("PermissionError: https://moi:secret@example.com/x?jeton=abc refuse", file=sys.stderr); sys.exit(2)',
     '    print(json.dumps({"ok": True, "note": 4242}))',
   ].join('\n'), 'utf8');
   const env = { ...process.env, SD_LAUNCHER_CARDS_API: api };
@@ -69,7 +79,13 @@ describe('contre une fausse commande des cartes', () => {
   test('answerCard : carte qui n’attend plus, commande en panne, corps invalide', async () => {
     const body = (hd: string) => ({ hd, card: '7', answers: [{ questionId: 'q', selected: ['a'] }] });
     expect(await answerCard(body('9'), env)).toEqual({ ok: false, gone: true, error: 'cette carte n\'attend plus de réponse' });
-    expect(await answerCard(body('8'), env)).toEqual({ ok: false, error: 'cartes illisibles : la commande a échoué' });
+    const written: string[] = [], spy = vi.spyOn(process.stderr, 'write').mockImplementation((c) => { written.push(String(c)); return true; });
+    try {
+      expect(await answerCard(body('8'), env)).toEqual({ ok: false, error: 'cartes illisibles : la commande a échoué' });
+      expect(await answerCard(body('8'), env)).toEqual({ ok: false, error: 'cartes illisibles : la commande a échoué' });
+    } finally { spy.mockRestore(); }
+    // La raison va au journal du serveur, une seule fois pour la même panne, sans identifiants ni paramètres d'adresse.
+    expect(written.filter((l) => l.startsWith('Cartes : '))).toEqual(['Cartes : la commande « answer » a échoué (code 2) — PermissionError: https://example.com/x refuse\n']);
     expect(await answerCard({ hd: '42', card: '7', answers: [] }, env)).toEqual({ ok: false, error: 'demande invalide' });
   });
   test('CardsFeed : relevé rendu sans attendre, rafraîchi en arrière-plan, carte répondue retirée tout de suite', async () => {
