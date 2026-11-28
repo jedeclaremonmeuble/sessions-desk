@@ -974,8 +974,14 @@ The overview names the signed-in account, with or without the `quota` module, an
 - When the signed-in account changes, the page says so, and the window the switch was asked from offers to restart
   the idle sessions: a session keeps the former account until its process restarts. Working sessions are left
   alone; restart them later with "Restart sessions".
-- From this machine only, on a page allowed to write: the buttons are not shown through the relay. An account
-  switched with `/login` in a session is announced the same way, without the restart offer.
+- On a page allowed to write, from this machine or through the relay. An account switched with `/login` in a
+  session is announced the same way, without the restart offer.
+- **Through the relay** there is no terminal in front of you: the server runs `claude auth login` itself, without a
+  window, and the page shows its sign-in link. You sign in in the browser you are using, copy the code the sign-in page
+  shows, and paste it in the page; the server types it to the waiting command. The code only works for that command,
+  which holds the other half of the exchange; it is neither logged, kept nor sent back to the page. One sign-in at a
+  time; an unfinished one stops after 10 minutes. The machine's own browser may open on the sign-in page as well:
+  leave it.
 
 **Which sessions are still on the former account.** The server notes the time it sees the signed-in account change.
 A session whose process started before that, and whose transcript shows no turn under the new account since, carries

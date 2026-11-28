@@ -845,7 +845,7 @@ function quotaSection() {
     if (v.fiveHour) lines.push([T('fenêtre 5 h', '5 h window'), Math.round(v.fiveHour.pct) + ' %' + (v.fiveHour.reset ? T(' · remise ', ' · reset ') + atFr(v.fiveHour.reset) : '')]);
     if (v.age != null) lines.push([T('relevé', 'reading'), T('il y a ' + ago(v.age), ago(v.age) + ' ago') + (v.status && v.status !== 'ok' ? T(' · dernière tentative : ', ' · last attempt: ') + v.status : '') + (v.stale && !v.expired && v.status === 'ok' ? T(' — le collecteur du lanceur tourne-t-il ?', ' — is the launcher collector running?') : '')]);
     const dl = el('dl'); for (const [k, x] of lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
-    if (canWrite && !REMOTE && known && !v.active && ACCOUNT_RX.test(v.alias)) {   // un autre compte déjà mesuré : y passer
+    if (canWrite && known && !v.active && ACCOUNT_RX.test(v.alias)) {   // un autre compte déjà mesuré : y passer
       const act = el('div', 'actions'), b = el('button', null, T('Passer sur ce compte…', 'Switch to this account…')); b.type = 'button';
       b.title = accountTip(v.alias); b.onclick = () => void accountLogin(v.alias); act.append(b); c.append(act);
     }
@@ -865,11 +865,14 @@ function accountSwitch(prev, cur, askedAt, now) {
   if (!prev || !cur || !cur.uuid || prev === cur.uuid) return null;
   return { email: cur.email || '', restart: !!askedAt && now - askedAt < 15 * 60000 };
 }
-const accountTip = email => T('Ouvre un onglet de terminal sur « claude auth login' + (email ? ' --email ' + email : '') + ' » : la connexion se valide dans le navigateur' + (email ? ', sur ce compte' : ', où tu choisis le compte') + '. Sessions Desk ne lit aucun jeton. Une fois le compte changé, la page propose de relancer les sessions inactives : une session garde l’ancien compte tant qu’elle n’a pas redémarré.',
+const accountTip = email => REMOTE ? T('Lance « claude auth login' + (email ? ' --email ' + email : '') + ' » sur le poste et t’en donne le lien : tu te connectes dans CE navigateur' + (email ? ', sur ce compte' : '') + ', puis tu colles ici le code affiché. Sessions Desk ne garde ni le code ni aucun jeton. Une fois le compte changé, la page propose de relancer les sessions inactives.',
+  'Runs "claude auth login' + (email ? ' --email ' + email : '') + '" on the machine and hands you its link: you sign in in THIS browser' + (email ? ', on that account' : '') + ', then paste the code shown here. Sessions Desk keeps neither the code nor any token. Once the account has changed, the page offers to restart the idle sessions.')
+  : T('Ouvre un onglet de terminal sur « claude auth login' + (email ? ' --email ' + email : '') + ' » : la connexion se valide dans le navigateur' + (email ? ', sur ce compte' : ', où tu choisis le compte') + '. Sessions Desk ne lit aucun jeton. Une fois le compte changé, la page propose de relancer les sessions inactives : une session garde l’ancien compte tant qu’elle n’a pas redémarré.',
   'Opens a terminal tab on "claude auth login' + (email ? ' --email ' + email : '') + '": the sign-in is confirmed in the browser' + (email ? ', on that account' : ', where you pick the account') + '. Sessions Desk reads no token. Once the account has changed, the page offers to restart the idle sessions: a session keeps the former account until it restarts.');
 let acctSeen = null, acctAsked = 0;
 async function accountLogin(email) {
-  if (!canWrite || REMOTE) return;
+  if (!canWrite) return;
+  if (REMOTE) return remoteLogin(email);
   try {
     const r = await post('/api/account/login' + (email ? '?email=' + encodeURIComponent(email) : ''));
     if (r.error) return say(r.error);
@@ -889,9 +892,56 @@ function accountTick() {
   const all = allItems();   // inactives tout de suite, celles au travail à la fin de leur tour : une seule question
   if (restartPlan(all).go.length || laterPlan(all, data.relaunchLater).length) void restartMany({ lead: T('Compte connecté : ' + who + '. ', 'Signed-in account: ' + who + '. '), later: true });
 }
+// À DISTANCE, pas de terminal à ouvrir sous tes yeux : le serveur lance lui-même la commande (/api/account/remote-*,
+// server/src/account-login.ts) et rend son lien ; on se connecte dans CE navigateur, puis on colle ici le code que la
+// page d'Anthropic affiche. loginStep est PURE (testée) : état du serveur → ce que montre la boîte.
+function loginStep(v) {
+  const s = v && v.state;
+  if (s === 'starting') return { text: T('Lancement de la connexion sur le poste…', 'Starting the sign-in on the machine…'), link: '', input: false, end: false };
+  if (s === 'code') return { text: T('1. Ouvre la page de connexion et connecte-toi' + (v.email ? ' (' + v.email + ')' : '') + '.\n2. Copie le code qu’elle affiche et colle-le ci-dessous.', '1. Open the sign-in page and sign in' + (v.email ? ' (' + v.email + ')' : '') + '.\n2. Copy the code it shows and paste it below.'), link: v.url || '', input: true, end: false };
+  if (s === 'checking') return { text: T('Vérification du code…', 'Checking the code…'), link: '', input: false, end: false };
+  if (s === 'done') return { text: T('Connexion réussie.', 'Signed in.'), link: '', input: false, end: true };
+  if (s === 'failed') return { text: T('Échec : ', 'Failed: ') + (v.error || T('raison inconnue', 'unknown reason')), link: '', input: false, end: true };
+  return { text: T('Connexion abandonnée.', 'Sign-in abandoned.'), link: '', input: false, end: true };
+}
+async function remoteLogin(email) {
+  let r;
+  try { r = await post('/api/account/remote-login' + (email ? '?email=' + encodeURIComponent(email) : '')); } catch { return say(T('échec de la demande', 'request failed')); }
+  if (r.error) return say(r.error);
+  acctAsked = Date.now();
+  const d = el('dialog', 'askdlg logindlg'), q = el('div', 'askq', T('Changer de compte Claude', 'Switch the Claude account')), msg = el('div', 'askbody');
+  const a = el('a', null, T('Ouvrir la page de connexion ↗', 'Open the sign-in page ↗')); a.target = '_blank'; a.rel = 'noopener noreferrer';
+  const inp = el('input'); inp.type = 'text'; inp.autocomplete = 'off'; inp.spellcheck = false; inp.placeholder = T('code de connexion', 'sign-in code');
+  const ok = el('button', 'primary', T('Valider le code', 'Submit the code')), no = el('button', '', T('Annuler', 'Cancel'));
+  const btns = el('div', 'askbtns'); btns.append(no, ok); d.append(q, msg, a, inp, btns);
+  let open = true, last = '';
+  const show = v => {
+    const st = loginStep(v), sig = JSON.stringify(st); if (sig === last) return; last = sig;
+    msg.textContent = st.text; a.hidden = !st.link; if (st.link) a.href = st.link;
+    inp.hidden = ok.hidden = !st.input; no.textContent = st.end ? T('Fermer', 'Close') : T('Annuler', 'Cancel');
+    if (st.input) inp.focus();
+    if (st.end && v && v.state === 'done') say(T('compte Claude changé sur le poste', 'Claude account switched on the machine'));
+  };
+  const close = () => { if (!open) return; open = false; if (d.open) d.close(); d.remove(); if (last && !JSON.parse(last).end) void post('/api/account/remote-cancel').catch(() => {}); };
+  no.onclick = close; d.addEventListener('cancel', e => { e.preventDefault(); close(); });
+  const send = async () => {
+    const code = inp.value.trim(); if (!code) return;
+    try {
+      const x = await (await fetch('/api/account/remote-code', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ code }) })).json();
+      if (x.error) return say(x.error);
+      inp.value = '';
+    } catch { say(T('échec de la demande', 'request failed')); }
+  };
+  ok.onclick = () => void send(); inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); void send(); } });
+  document.body.append(d); d.showModal(); show({ state: 'starting' });
+  while (open) {
+    try { const v = await (await fetch('/api/account/remote-state', { cache:'no-store' })).json(); if (open) show(v); if (loginStep(v).end) break; } catch { /* serveur injoignable : on réessaie */ }
+    await new Promise(res => setTimeout(res, 1500));
+  }
+}
 // Ligne « compte connecté » de la vue d'ensemble, sous les cartes de quota (ou seule, module « quota » éteint).
 function accountPanel() {
-  if (!canWrite || REMOTE) return null;
+  if (!canWrite) return null;
   const a = data && data.account, wrap = el('div', 'acct'), act = el('div', 'actions');
   const b = el('button', null, a ? T('Changer de compte…', 'Switch account…') : T('Se connecter…', 'Sign in…')); b.type = 'button';
   b.title = accountTip(''); b.onclick = () => void accountLogin(''); act.append(b);

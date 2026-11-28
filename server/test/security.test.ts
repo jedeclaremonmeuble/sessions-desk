@@ -45,6 +45,14 @@ describe('changer de compte Claude (claude auth login)', () => {
     expect(REMOTE_NEVER.has('/api/account/login')).toBe(true);
     expect(REMOTE_OK.has('/api/account/login')).toBe(false);
   });
+  test('la connexion menée depuis la page : des actions permises à distance (au propriétaire), son état lisible', () => {
+    for (const p of ['/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']) {
+      expect(ACTIONS.has(p), p).toBe(true);
+      expect(REMOTE_NEVER.has(p), p).toBe(false);
+    }
+    expect(ACTIONS.has('/api/account/remote-state')).toBe(false);
+    expect(REMOTE_OK.has('/api/account/remote-state')).toBe(true);
+  });
   test('la commande : l’adresse entre apostrophes, rien d’autre qu’une adresse', () => {
     expect(accountLoginScript('', true)).toBe('claude auth login');
     expect(accountLoginScript('alex@example.com', true)).toBe("claude auth login --email 'alex@example.com'");
