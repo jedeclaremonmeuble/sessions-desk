@@ -1,6 +1,6 @@
 ---
 name: sessions-desk
-description: Work with the other Claude Code sessions open on this machine, through Sessions Desk — list them, read what one last answered, send one a message, wait for one to finish, ask one a question and get its reply, or start a new one on a task. Use when the user asks to check on, coordinate with, hand something to or get an answer from another session ("ask the session that works on X", "what did the other session conclude?", "tell session Y to rebase", "wait until Z is done", "start a session in that folder to do W"). Start a new session only when the user asked for one, and never answer a permission dialog in another session.
+description: Work with the other Claude Code sessions open on this machine, through Sessions Desk — list them, read what one last answered, send one a message, wait for one to finish, ask one a question and get its reply, or start new ones on a task. Use when the user asks to check on, coordinate with, hand something to or get an answer from another session ("ask the session that works on X", "what did the other session conclude?", "tell session Y to rebase", "wait until Z is done", "start a session in that folder to do W"). Start a new session only when the user asked for one — several only when they asked for several — and never answer a permission dialog in another session.
 ---
 
 # Sessions Desk: talk to the other sessions
@@ -37,9 +37,13 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   closed, `read` still prints its last reply, and `send` or `ask` stop and name it. Add `--reopen` only when it
   is the session the user pointed at: it opens a new terminal tab on that conversation, waits until it is ready
   (up to two minutes), then sends. Tell the user you reopened it.
-- **Start a session only when the user asked for one.** `new` opens a terminal tab the user will see, and a session
-  costs what a session costs: never start one on your own initiative, never several for one request, and never from
-  a session that was itself started by another session. `<folder>` must be one Sessions Desk offers for a new
+- **Start a session only when the user asked for one, and as many as they asked for.** `new` opens a terminal tab
+  the user will see, and a session costs what a session costs: never start one on your own initiative, and never
+  from a session that was itself started by another session. Start several only when the user's request says so: a
+  number ("three sessions"), or one per item of a list they gave ("one session per pull request"). Splitting a task
+  into several sessions is their decision, not yours: when they asked for "a session", start one. Above five, tell
+  them how many you are about to start and wait for their answer. Say afterwards which sessions you started.
+  `<folder>` must be one Sessions Desk offers for a new
   session (`.` is your current folder); a refusal lists them. `--branch <name>` starts it in a fresh worktree on
   that new branch. The first message carries your title like any other: write the whole task in it. `new` returns
   when the session is listed, not when it has answered: `wait` on the id it prints, then `read` (several sessions the

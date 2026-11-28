@@ -374,7 +374,8 @@ session that works on the search endpoint whether it is merged" in any session s
   a branch that already exists. `.` is the current folder; `--branch` starts the session in a fresh worktree. The
   first message is marked like any other, so the conversation shows which session started it. The command returns
   once the session is listed and prints its id; it does not wait for the reply. Nothing limits how many sessions a
-  session starts: the skill tells it to start one only when you asked for it.
+  session starts: the skill tells it to start one only when you asked for it, several only when your request says
+  so (a number, or one per item of a list you gave), and to check with you above five.
 - **No new route.** `sd` calls the routes the page uses (`/api/state`, `/api/transcript`, `/api/screen`,
   `/api/send`, `/api/new`), with their safeguards: a non-empty prompt is refused, a working session queues the message.
 - A session cannot write to itself, and a timeout is reported as such: it does not prove nothing was sent.
