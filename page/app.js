@@ -499,7 +499,7 @@ function renderVitals() {
 // Les AUTRES POSTES du propriétaire (`peers`) ont chacun leur case : joignable, ou injoignable depuis quand et
 // pourquoi — ses sessions quittent alors la liste, et rien d'autre ne le dirait. Un clic ouvre la page de ce poste.
 // signalsView est PURE (testée : server/test/signals-page.test.ts) : (automates, déploiement, exécutions, maintenant,
-// connexions, sessions aux serveurs MCP tombés [{ key, label, down }], autres postes [{ name, ok, at, error, since, n, url }]) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
+// connexions, sessions aux serveurs MCP tombés ou arrêtées sur le navigateur [{ key, label, down, browser }], autres postes [{ name, ok, at, error, since, n, url }]) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
 function signalsView(autos, dep, flows, now, conns, mcp, peers) {
   const cells = [], SIGNAL_STALE = 5 * 60000;
   const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
@@ -554,7 +554,7 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers) {
       else if (!never && !none) tip.push(T('Ne dit pas que l’extension est connectée au compte : seule une session le sait.', 'Does not tell that the extension is signed in to the account: only a session knows.'));
       if (c.error) tip.push(T('Dernière vérification sans réponse : l’état affiché est celui d’avant.', 'The last check did not answer: the state shown is the previous one.'));
       cells.push({ key: 'conn:' + c.id, icon: c.icon || '🌐', label: c.label, stale: !!c.error, tip: tip.join('\n'),
-        big: never ? '…' : none ? '–' : off ? T('fermé', 'closed') : '✓', level: never || none ? 'idle' : off ? 'ask' : 'busy', go: { copy: '', login: '' } });
+        big: never ? '…' : none ? '–' : off ? T('fermé', 'closed') : '✓', level: never || none ? 'idle' : off ? 'ask' : 'busy', go: { copy: '', login: '' }, chrome: true });
       continue;
     }
     const tip = [c.label + T(' : ', ': ') + (never ? T('pas encore vérifié', 'not checked yet') : lost ? T('à reconnecter', 'sign-in needed') : gone ? T('commande introuvable', 'command not found') : T('connecté', 'signed in'))
@@ -580,6 +580,19 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers) {
     if (p.url) tip.push(T('Clic : ouvrir la page de ce poste', 'Click: open that machine’s page'));
     cells.push({ key: 'peer:' + p.name, icon: '🖧', label: p.name, stale: false, tip: tip.join('\n'), go: { url: p.url || '' },
       big: p.ok ? '✓' : down ? T('injoignable', 'unreachable') + (p.since ? ' ' + since(now - p.since) : '') : '…', level: p.ok ? 'busy' : down ? 'ask' : 'idle' });
+  }
+  // Sessions à voir côté navigateur (browserTag) : arrêtées sur le choix du navigateur ou sur l'extension, ou qui
+  // pilotent un Chrome qui n'est pas celui de ce poste. Dites par la case « Chrome » du poste quand elle existe,
+  // sinon par une case à elles ; un clic ouvre la première.
+  const nav = (mcp || []).filter(s => s.browser);
+  if (nav.length) {
+    let cell = cells.find(c => c.chrome);
+    if (!cell) { cell = { key: 'browser', icon: '🌐', label: 'Chrome', stale: false, tip: '', big: '', level: 'idle', go: {} }; cells.push(cell); }
+    const lines = [T('Sessions à voir côté navigateur :', 'Sessions to look at, browser side:'), ...nav.slice(0, 6).map(s => s.label + ' — ' + s.browser.text), ...(nav.length > 6 ? ['…'] : []),
+      '', T('État du dernier appel au navigateur de chaque session. Clic : ouvrir « ' + nav[0].label + ' ».', 'State as of each session’s last browser call. Click: open "' + nav[0].label + '".')];
+    cell.tip = (cell.tip ? cell.tip + '\n\n' : '') + lines.join('\n');
+    cell.big = nav.length === 1 ? nav[0].browser.text : nav.length + T(' sessions à voir', ' sessions to look at');
+    cell.level = nav.some(s => s.browser.level === 'waiting') ? 'waiting' : 'ask'; cell.go = { session: nav[0].key };
   }
   // Serveurs MCP à reconnecter : par serveur, les sessions où il est tombé ; le plus répandu d'abord.
   const byServer = new Map();
@@ -630,7 +643,8 @@ function signalsNow() {
       settled: D.components.length > 0 && D.components.every(c => c.rolledOut && c.pending === 0) };
   }
   return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), data && data.connections,
-    allItems().filter(it => isLive(it) && Array.isArray(it.mcpDown) && it.mcpDown.length).map(it => ({ key: it.key, label: label(it), down: it.mcpDown })),
+    allItems().map(it => ({ it, nav: isLive(it) ? browserTag(it.browser, chromeOf(it)) : null })).filter(x => isLive(x.it) && ((Array.isArray(x.it.mcpDown) && x.it.mcpDown.length) || x.nav))
+      .map(x => ({ key: x.it.key, label: label(x.it), down: x.it.mcpDown || [], ...(x.nav ? { browser: x.nav } : {}) })),
     ((data && data.peers) || []).filter(Boolean).map(p => ({ name: p.name, ok: p.ok, at: p.at, error: p.error, since: p.since, n: (p.sessions || []).length, url: peerHome(data.server && data.server.relay && data.server.relay.url, p.name) })));
 }
 // Terminal ouvert sur la commande de connexion d'un outil, sur CE poste (serveur : /api/connections/login).
@@ -1516,6 +1530,32 @@ function mcpOkLine(servers) {
   const ok = (servers || []).filter(s => s.status === 'connected' && !mcpBad(s));
   return ok.length ? '✔ ' + ok.map(s => s.name).join(' · ') : '';
 }
+// ── Navigateur qu'une session pilote par l'extension Chrome (état : it.browser, serveur : browser.ts) ──
+// `b` : { state, name, deviceId, at, blocked }, état du DERNIER appel de la session au navigateur. `chrome` : la case
+// « Chrome » du poste de la session (sonde `chrome` de modules.connections), ou null — autre poste, ou sonde absente.
+// browserLine : ce que dit la fiche. Pure (testée : server/test/browser.test.ts).
+function browserLine(b) {
+  if (!b || !b.state) return '';
+  const who = b.name ? T(' « ' + b.name + ' »', ' "' + b.name + '"') : '';
+  return '🌐 ' + ({ driving: T('pilote le navigateur', 'drives the browser') + who,
+    choose: T('navigateur à choisir : plusieurs sont connectés au compte', 'browser to choose: several are connected to the account'),
+    absent: T('extension Chrome non connectée', 'Chrome extension not connected'),
+    timeout: T('choix demandé dans Chrome, personne n’a répondu', 'choice asked in Chrome, nobody answered') })[b.state];
+}
+// browserTag : ce qui mérite un regard, ou null. Une session arrêtée (`blocked` : le refus n'a pas encore été suivi d'un
+// prompt) ; ou une session qui pilote un navigateur APRÈS que le Chrome de son poste s'est fermé : c'est donc celui
+// d'un autre poste, pris d'office parce qu'il était le seul connecté. Pure (testée).
+function browserTag(b, chrome) {
+  if (!b || !b.state) return null;
+  if (b.blocked && b.state !== 'driving') return { level: 'ask', text: ({ choose: T('navigateur à choisir', 'browser to choose'), absent: T('extension non connectée', 'extension not connected'), timeout: T('Chrome ne répond pas', 'Chrome does not answer') })[b.state],
+    tip: browserLine(b) + '\n' + T('La session s’est arrêtée là-dessus à son dernier appel au navigateur.', 'The session stopped on this at its last browser call.') };
+  if (b.state === 'driving' && chrome && chrome.state === 'off' && b.at != null && chrome.since != null && b.at > chrome.since) return { level: 'waiting', text: T('pilote un autre poste', 'drives another machine'),
+    tip: browserLine(b) + '\n' + T('Aucun Chrome de ce poste ne faisait tourner l’extension à ce moment-là : le navigateur qui a répondu est celui d’un autre poste connecté au même compte.', 'No Chrome on this machine was running the extension at that time: the browser that answered is on another machine connected to the same account.') };
+  return null;
+}
+// La case « Chrome » du poste d'une session : celle d'ici pour une session d'ici, rien pour une session d'un autre poste.
+function chromeOf(it) { return it.machine ? null : (((data && data.connections && data.connections.list) || []).find(c => c.kind === 'chrome') || null); }
+function browserTagEl(it, cls) { const g = isLive(it) ? browserTag(it.browser, chromeOf(it)) : null; if (!g) return null; const x = el('span', cls + ' navtag' + (g.level === 'waiting' ? ' bad' : ''), '🌐 ' + g.text); x.title = g.tip; return x; }
 // Pastille d'une session dont un serveur MCP est tombé (état : it.mcpDown) ; '' sinon. Pure (testée).
 function mcpDownTag(down) {
   const l = Array.isArray(down) ? down : [];
@@ -1542,6 +1582,12 @@ function mcpDraw(it) {
   box.open = localStorage.getItem('cc.mcp') === '1';
   box.ontoggle = () => localStorage.setItem('cc.mcp', box.open ? '1' : '0');
   box.append(sm);
+  // Le navigateur que la session pilote par l'extension (état : it.browser), au dernier appel qu'elle lui a fait.
+  if (browserLine(it.browser)) {
+    const g = isLive(it) ? browserTag(it.browser, chromeOf(it)) : null, l = el('div', 'tw ms' + (g ? ' alert' : ''), browserLine(it.browser) + (g && g.level === 'waiting' ? ' — ' + g.text : ''));
+    l.title = (g ? g.tip + '\n' : '') + T('État du dernier appel de la session au navigateur', 'State as of the session’s last browser call') + (it.browser.at ? T(' : ', ': ') + new Date(it.browser.at).toLocaleString(LOCALE) : '') + '.';
+    box.append(l);
+  }
   const fix = mcpFix(servers);
   if (fix.reconnect && canWrite && isLive(it)) {
     const b = el('button', null, T('🔄 Reconnecter les MCP', '🔄 Reconnect MCP servers'));
@@ -2410,6 +2456,7 @@ function mosaicTile(t) {
     if (it.machine) title.append(' ', el('span', 'tag', '🖧 ' + it.machine));
     sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
     if (mcpDownTag(it.mcpDown)) { const x = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); sub.append(' ', x); }
+    { const x = browserTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     const fu = mosaicFull.get(t.key);
     const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text, it) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
     node.append(head, body);
@@ -6464,6 +6511,7 @@ function renderList() {
       if (sch.length) { const x = el('span', 'tw sched', schedLine(sch[0], data.now) + (sch.length > 1 ? ' · +' + (sch.length - 1) : '')); x.title = schedList(it) + (schedFragile(it).length ? '\n\n' + SCHED_WARN : ''); r.append(x); }
       const mdt = isLive(it) ? mcpDownTag(it.mcpDown) : '';
       if (mdt) { const x = el('span', 'tw mcpdown', mdt); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); r.append(x); }
+      { const x = browserTagEl(it, 'tw'); if (x) r.append(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
       if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); r.append(x); }
       if (canWrite && closable(it)) {                    // « peut se fermer » (inactive, tout est mergé) : ✕ la ferme sans ouvrir la session
@@ -8333,6 +8381,7 @@ function renderDetail(force) {
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
   if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', '⏰ ' + schedOf(it).map(j => j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?').join(', ')); t.title = schedList(it); chip.append(t); }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
+  { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
   // Dossier de la session, toujours visible : son nom seul (la ligne est étroite) ; le chemin complet est dans

@@ -789,6 +789,17 @@ Nothing is run and nothing connects to the extension: the server only looks whet
 Windows only for now; elsewhere the cell says "not supported". Checked every minute (`everyMinutes` changes it);
 `login` is ignored.
 
+**Which browser a session drives.** With or without that entry, the page reads from each open session's transcript
+what its last call to the browser gave, and says it in the session's sheet, on a 🌐 line of the MCP block: "drives
+the browser" with the browser's name when the session chose one, "browser to choose" when several browsers are
+connected to the account and none was picked for the session, "Chrome extension not connected", or "choice asked in
+Chrome, nobody answered". A session stopped on one of the last three carries an orange 🌐 tag in the list, until you
+send it a prompt. A session that drives a browser while the cell above says "closed" carries a red one, "drives
+another machine": no Chrome of this machine was running the extension, so the browser that answered is on another
+machine connected to the same account. The Chrome cell of the signals line counts these sessions and a click opens
+the first; without the `chrome` entry, a 🌐 cell appears only while there is one. The page shows and never picks a
+browser for a session. This is the state of the session's last browser call, not of this instant.
+
 A tool that is signed in is checked every `everyMinutes`; one that is not, every minute, so that its cell turns green
 shortly after you signed in again. A tool that was signed in at the previous check and no longer is raises a
 notification (and the `connection` [event](#commands-on-events)); one that is already signed out when the server

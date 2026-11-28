@@ -167,6 +167,22 @@ describe('ligne de signaux', () => {
     expect(cell({ error: true })).toMatchObject({ big: '✓', stale: true });
   });
 
+  test('sessions à voir côté navigateur : dites par la case « Chrome » du poste, sinon par une case à elles', () => {
+    const nav = (key: string, label: string, text: string, level = 'ask') => ({ key, label, down: [], browser: { level, text, tip: '' } });
+    const chrome = conn({ id: 'chrome', label: 'Chrome', icon: '', login: '', kind: 'chrome', detail: '' });
+    const one = signalsView(null, null, null, NOW, { list: [chrome] }, [nav('a', 'Recette du panier', 'navigateur à choisir')])!.cells;
+    expect(one.map((c) => c.key)).toEqual(['conn:chrome']);                      // pas de case 🔌 : aucun serveur tombé
+    expect(one[0]).toMatchObject({ big: 'navigateur à choisir', level: 'ask', go: { session: 'a' } });
+    expect(one[0].tip.split('\n').slice(-4)).toEqual(['Sessions à voir côté navigateur :', 'Recette du panier — navigateur à choisir', '', 'État du dernier appel au navigateur de chaque session. Clic : ouvrir « Recette du panier ».']);
+    expect(one[0].tip).toContain('l’extension tourne dans un Chrome de ce poste');
+    // sans la sonde du poste : une case à elles ; une session qui pilote un autre poste la passe au rouge
+    const alone = signalsView(null, null, null, NOW, { list: [conn()] }, [nav('a', 'Panier', 'extension non connectée'), nav('b', 'Facture', 'pilote un autre poste', 'waiting'), { key: 'c', label: 'Agenda', down: ['crm-demo'] }])!.cells;
+    expect(alone.map((c) => c.key)).toEqual(['conn:nuage', 'browser', 'mcp']);
+    expect(alone[1]).toMatchObject({ icon: '🌐', label: 'Chrome', big: '2 sessions à voir', level: 'waiting', go: { session: 'a' } });
+    expect(alone[2]).toMatchObject({ big: 'crm-demo', go: { session: 'c' } });
+    expect(signalsView(null, null, null, NOW, null, [nav('a', 'Panier', 'Chrome ne répond pas')])!.cells.map((c) => c.key)).toEqual(['browser']);
+  });
+
   test('outil jamais vérifié, commande introuvable, vérification sans réponse', () => {
     const cell = (o: Record<string, unknown>) => signalsView(null, null, null, NOW, { list: [conn(o)] })!.cells[0];
     expect(cell({ state: null, detail: '', at: null, since: null })).toMatchObject({ big: '…', level: 'idle', stale: false });
