@@ -37,6 +37,8 @@
 // - autoClose : { "afterMinutes": 30 } — les sessions qui peuvent se fermer (au repos, tout est mergé) sont fermées par
 //   le serveur après ce délai (auto-close.ts). Absente : aucune. `outsideWorktreeAfterMinutes` : celles qui ne
 //   travaillent dans aucun worktree (pas de PR à merger) aussi, après ce délai-là. Absent : jamais.
+// - autoReopen : { "afterSeconds": 30, "max": 15 } — après un redémarrage de la machine, les sessions qui étaient
+//   ouvertes sont rouvertes par le serveur, une fois (auto-reopen.ts). Absente : la page les propose, sans plus.
 // - tailscaleExe : chemin de tailscale.exe ("" : pas d'accès distant). L'option --tailscale passe avant.
 // - peers : ["autre-poste"] — noms, sur le tailnet, de tes autres postes qui font tourner ce serveur : leurs sessions
 //   s'ajoutent à la liste de celui-ci (peers.ts). Absente : rien ne change.
@@ -113,6 +115,7 @@ import { parseShortcuts, parseStarters, type Shortcut, type Starter } from './co
 import { describe, validate } from './schema.ts';
 import { parseAutoLaunch, type AutoLaunch } from './auto-launch.ts';
 import { parseAutoClose, type AutoClose } from './auto-close.ts';
+import { parseAutoReopen, type AutoReopen } from './auto-reopen.ts';
 import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './handoff.ts';
 import { parseWorkflowRepos } from './workflows.ts';
 import { parseTeam, type TeamModule } from './team.ts';
@@ -375,6 +378,7 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   autoLaunch: AutoLaunch;
   /** Sessions qui peuvent se fermer, fermées sans clic (auto-close.ts). */
   autoClose: AutoClose;
+  autoReopen: AutoReopen;
   /** Dossiers déclarés du formulaire « Nouvelle session » (parseNewSessionFolders). */
   newFolders: string[];
   /** Amorces du formulaire « Nouvelle session ». null : celle par défaut (commands.ts) ; [] : aucune. */
@@ -386,14 +390,14 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   /** Lu, mais pas conforme au schéma (config.schema.json) : une ligne par réglage ignoré ou refusé. */
   warnings: string[] }
 export function loadSettings(file: string, env: PathEnv): Settings {
-  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), newFolders: [], newStarters: null, peers: [], error, warnings: [] });
+  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), newFolders: [], newStarters: null, peers: [], error, warnings: [] });
   let text: string;
   try { text = readFileSync(file, 'utf8'); } catch { return none(null); }   // absent : rien d'allumé, ce n'est pas une erreur
   let raw: unknown;
   // Illisible : tout reste éteint, mais on le DIT (un seul fichier porte tous les modules : une virgule de trop les éteint tous).
   try { raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { return none(`${file} : ${(e as Error).message}`); }
   const ts = parseTailscale(raw, env);
-  return { modules: parseModules(raw, env), ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), newFolders: parseNewSessionFolders(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), error: null, warnings: configWarnings(raw), ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+  return { modules: parseModules(raw, env), ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), error: null, warnings: configWarnings(raw), ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
 }
 /** Écarts au schéma, 20 au plus (au-delà : « … et N autres »). Le schéma illisible ne doit jamais empêcher de lire la config. */
 export function configWarnings(raw: unknown): string[] {

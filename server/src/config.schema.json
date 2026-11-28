@@ -1054,6 +1054,29 @@
         }
       }
     },
+    "autoReopen": {
+      "description": "After a restart of the machine, the sessions that were open are reopened by this machine, once, instead of only being offered by the page.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "false turns it off without removing the key (default true).",
+          "type": "boolean"
+        },
+        "afterSeconds": {
+          "description": "How long after the server started the sessions are reopened, so that the desktop is ready (default 30).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 600
+        },
+        "max": {
+          "description": "At most this many sessions are reopened, the most recent first; the others stay offered by the page (default 15).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 40
+        }
+      }
+    },
     "autoClose": {
       "description": "Sessions that can be closed (idle, nothing to commit or push, pull request merged or branch merged) are closed by this machine after a delay; they stay reopenable.",
       "type": "object",

@@ -274,6 +274,9 @@ export class Dashboard {
   openSaved = 0;
   reboot: { at: number; ids: string[] } | null = null;
   rebootView: { at: number; value: unknown } = { at: 0, value: null };
+  /** Ce démarrage du serveur est celui qui a constaté le redémarrage de la machine : seul lui rouvre sans clic
+   *  (auto-reopen.ts) ; la veille l'éteint dès qu'elle a tranché. */
+  rebootFresh = false;
   lastStatus = new Map<string, string>();
   closedScan: { at: number; files: { id: string; path: string; mtime: number }[] } = { at: 0, files: [] };
   readonly bootMs: number;
@@ -839,6 +842,7 @@ export class Dashboard {
           if (prev.size) {
             const max = Math.max(...prev.values());
             setContent(this.rebootFile, JSON.stringify({ at: max, ids: [...prev.keys()].filter((k) => prev.get(k)! >= max - 180000) }));
+            this.rebootFresh = true;
           }
         } else this.openSeen = prev;
       }
