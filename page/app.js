@@ -5574,13 +5574,16 @@ function redeliverable(refusalKind) {
 }
 // Premier message de la session de reprise (PURE, testée : server/test/page-pure.test.ts) : la PR, ce que le lanceur a dit, et la règle —
 // rien n'est mergé sans le go de l'humain. Une session qui livrerait seule ferait sauter la relecture que le refus garde.
+// Dernière règle des messages préremplis d'une reprise (la même phrase que dans runTakeover) : une action ponctuelle en
+// production (migration, script) ne se défait pas comme une PR — rien ne part sans le go de l'humain.
+const NO_PROD = 'Ne lance rien en production (migration, script, correction de données) sans mon go : montre-moi d’abord ce que tu comptes exécuter et le résultat d’un essai à blanc.';
 const RESUME_WHAT = { conflict:'résous le conflit avec la branche principale', duplicate:'vérifie si elle double un travail déjà livré ou ouvert (à fermer) ou si elle le complète (à livrer)',
   'head-changed':'relis les commits ajoutés après les contrôles du lanceur', technical:'comprends la panne de la livraison' };
 function resumePrompt(hd, pr, kind, reason) {
   const why = String(reason || '').replace(/^livraison refusée — /, '').replace(/\s+/g, ' ').trim();
   return ['La livraison automatique de la PR #' + pr + ' (demande HD-' + hd + ') a été refusée par le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
     'Reprends-la : pars de la branche de la PR à jour dans un worktree neuf, ' + (RESUME_WHAT[kind] || 'comprends ce qui bloque') + ', rebase sur la branche principale juste avant, rejoue build et tests.',
-    'Ne merge rien sans mon go : montre-moi d’abord ce que tu as changé et le résultat des contrôles.'].join('\n\n');
+    'Ne merge rien sans mon go : montre-moi d’abord ce que tu as changé et le résultat des contrôles.', NO_PROD].join('\n\n');
 }
 // Premier message de la session qui reprend un DEV EN ÉCHEC (PURE, testée : server/test/page-pure.test.ts) : ce que le lanceur a dit,
 // le dossier de son run (brief, diff d'une tentative précédente), et la règle — comprendre d'abord, ne rien supprimer,
@@ -5589,7 +5592,7 @@ function devResumePrompt(hd, runDir, reason) {
   const why = String(reason || '').replace(/\s+/g, ' ').trim();
   return ['Le développement automatique de la demande HD-' + hd + ' a échoué chez le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
     'Comprends d’abord ce qui bloque' + (runDir ? ' : lis le dossier « ' + runDir + ' » des runs du lanceur (brief, diff d’une tentative précédente s’il y en a un)' : '') + '. Si c’est le reste d’une tentative précédente (dossier de worktree ou branche non nettoyés), dis-moi ce que tu comptes supprimer avant de le faire.',
-    'N’ouvre aucune PR et ne merge rien sans mon go : montre-moi d’abord ce que tu as trouvé et ce que tu proposes.'].join('\n\n');
+    'N’ouvre aucune PR et ne merge rien sans mon go : montre-moi d’abord ce que tu as trouvé et ce que tu proposes.', NO_PROD].join('\n\n');
 }
 // Premier message de la session qui prend la suite d'un DEV ABANDONNÉ (PURE, testée : server/test/page-pure.test.ts) : ce que le
 // lanceur a dit, le dossier de son run, et une dernière ligne à compléter — la consigne (« c'est réglé à la main, préviens
@@ -5600,7 +5603,7 @@ function devAbandonedPrompt(hd, runDir, reason, decided) {
     'Lis d’abord la demande' + (runDir ? ' et le dossier « ' + runDir + ' » des runs du lanceur (brief, résultat du dev)' : '') + ' pour savoir où il s’est arrêté et pourquoi.',
     // Carte répondue restée sans suite : la session part de ce qui est DÉJÀ décidé, au lieu de le redemander.
     ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + '), et aucun run n’a suivi cette réponse : elle reste à appliquer.'] : []),
-    'Hors de ma consigne, n’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.',
+    'Hors de ma consigne, n’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.', NO_PROD,
     'Ma consigne pour la suite (si rien ne suit, dis-moi où en est la demande et propose la suite) : '].join('\n\n');
 }
 // Premier message de la session à qui l'on CONFIE UN GESTE MANUEL (PURE, testée : server/test/page-pure.test.ts) : le diagnostic
@@ -5612,7 +5615,7 @@ function manualHandoffPrompt(hd, runDir, decided) {
   return ['Le diagnostic de la demande HD-' + hd + ' conclut à un geste à faire à la main (réglage, donnée, cause extérieure), pas à un correctif de code — et ce geste revient à quelqu’un d’autre que moi.',
     'Lis d’abord la demande et sa note de diagnostic' + (runDir ? ', ainsi que le dossier « ' + runDir + ' » des runs du lanceur' : '') + ', pour savoir quel geste est attendu, sur quoi et pourquoi. Vérifie ce que tu peux vérifier avant de le reprendre à ton compte.',
     ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + ').'] : []),
-    'Prépare le message à envoyer à cette personne : le constat, un exemple qu’elle peut vérifier, ce qui lui est demandé en questions numérotées, et ce que tu n’as pas pu vérifier. Montre-le-moi d’abord : n’écris à personne, ne clos rien et ne modifie rien sans mon go.',
+    'Prépare le message à envoyer à cette personne : le constat, un exemple qu’elle peut vérifier, ce qui lui est demandé en questions numérotées, et ce que tu n’as pas pu vérifier. Montre-le-moi d’abord : n’écris à personne, ne clos rien et ne modifie rien sans mon go.', NO_PROD,
     'À qui confier le geste, et par quel canal : '].join('\n\n');
 }
 // Ce que dit l'en-tête du bloc de relecture (PURE, testée : server/test/page-pure.test.ts) : commits ajoutés, ou PR réécrite (rebase,
