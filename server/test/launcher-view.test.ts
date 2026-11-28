@@ -288,6 +288,19 @@ describe('bandeau de livraison', () => {
     expect(band('dev-failed')).toEqual({ look: 'none', kind: 'no-fix' });
     expect(band('diagnosis-held')).toEqual({ look: 'none', kind: 'no-fix' });
   });
+  test('demande traitée hors du lanceur (plus personne attendu, rien livré par lui) : le bandeau le dit, la ligne ne réclame plus rien', () => {
+    const done = (stage: string, o: Partial<ViewInput> = {}) => view({ stage, waitingOn: 'recap', phase: 'dev', outcome: 'ready', latest: true, ...o });
+    for (const stage of ['dev-abandoned', 'dev-failed', 'pr-closed', 'diagnosis-skipped', 'diagnosis-held', 'diagnosis-failed'])
+      expect(done(stage), stage).toMatchObject({ band: { look: 'none', kind: 'handled' }, look: 'done', todo: null, ball: 'done' });
+    for (const c of ['none', 'manual']) expect(done('diagnosis-held', { conclusion: c }).band?.kind, c).toBe('handled');
+    // Un échec du run lui-même reste dit ; tant que l'utilisateur est attendu, rien ne change.
+    expect(done('dev-failed', { outcome: 'failed' }).look).toBe('waiting');
+    expect(view({ stage: 'dev-abandoned', waitingOn: 'actor', phase: 'dev', outcome: 'ready', latest: true })).toMatchObject({ band: { kind: 'dev-abandoned' }, look: 'waiting' });
+    // Ce que le lanceur a livré, ce qui est en route et une étape inconnue gardent leur bandeau.
+    expect(done('in-production', { phase: 'production' }).band).toEqual({ look: 'prod', kind: 'in-production' });
+    expect(done('pr-review').band?.kind).toBe('pr-open');
+    expect(done('etape-nouvelle').band?.kind).toBe('unknown');
+  });
   test('étape inconnue : bandeau neutre, rien n’est affirmé de la livraison', () => {
     expect(band('etape-nouvelle', 42)).toEqual({ look: 'none', kind: 'unknown' });
   });
