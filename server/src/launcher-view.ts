@@ -241,10 +241,12 @@ function runLook(i: ViewInput, run: RunState, spec: Spec | null): Look {
   // Ni le code brut « running », ni la couleur de l'attente de l'étape d'AVANT.
   if (run === 'unsettled') return 'idle';
   const outcome = str(i.outcome), verdict = str(i.verdict);
+  // Plus personne n'est attendu sur un dev mort (demande traitée hors du lanceur) : son dernier run porte l'échec ou
+  // l'abandon qui a FAIT l'étape — la demande, qui prend la couleur de ce run, restait en rouge une fois corrigée par
+  // une autre voie. Les runs plus anciens gardent leur couleur dans la chronologie.
+  if (i.latest && spec?.orders === 'dead' && str(i.waitingOn) === 'recap') return 'idle';
   if (KO.test([outcome, verdict].filter(Boolean).join(' · '))) return 'waiting';
-  // Plus personne n'est attendu (demande traitée hors du lanceur) : un dev mort n'y réclame plus rien — sans cela la
-  // ligne et la pastille d'étape restaient en rouge sur une demande corrigée par une autre voie.
-  if (i.latest && spec?.look && str(i.waitingOn) !== 'recap') return spec.look;
+  if (i.latest && spec?.look) return spec.look;
   return OK.test(outcome) && verdict !== 'a-reprendre' ? 'done' : 'idle';
 }
 
