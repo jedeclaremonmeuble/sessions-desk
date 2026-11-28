@@ -7968,7 +7968,7 @@ function renderNew() {
   pickModel(MODELS.some(([k]) => k === mo.value) ? mo.value : '*', false);
   const mbox = el('div', 'nf-model'); mbox.append(mg, mo, costNote);
   const br = el('input'); br.id = 'nf-branch'; br.autocomplete = 'off'; br.spellcheck = false;
-  br.placeholder = T('facultatif — ex. feat/ma-branche : worktree neuf sur origin/master', 'optional — e.g. feat/my-branch: new worktree on origin/master');
+  br.placeholder = T('facultatif — ex. feat/ma-branche : worktree neuf sur la branche principale', 'optional — e.g. feat/my-branch: new worktree on the main branch');
   if (draft) br.value = draft.branch;
   const tbox = el('div', 'nf-tags'); tbox.id = 'nf-tags';
   const ti = el('input'); ti.id = 'nf-tag'; ti.setAttribute('list', 'nf-tagopts'); ti.autocomplete = 'off'; ti.spellcheck = false;
@@ -8001,7 +8001,7 @@ function renderNew() {
            el('div', 'hint', T('Entrée ajoute · clic sur un tag le retire. Domaine et outil : listes fermées ; sinon le mot devient une fonction (power-dial). Posés comme une correction à la main : l’étiqueteur ne les retire jamais.', 'Enter adds · click a tag to remove it. Domain and tool: fixed lists; otherwise the word becomes a function (power-dial). Set as a manual correction: the tagger never removes them.')),
            el('label', null, T('Modèle', 'Model')), mbox,
            el('label', null, T('Branche neuve', 'New branch')), br,
-           el('div', 'hint', T('Remplie : l’onglet récupère origin/master, crée la branche dans un worktree neuf (.claude\\worktrees\\<dernier segment>) et y lance la session, au même sous-dossier. Vide : session dans le dossier choisi.', 'Filled: the tab fetches origin/master, creates the branch in a new worktree (.claude\\worktrees\\<last segment>) and starts the session there, in the same subfolder. Empty: session in the chosen folder.')),
+           el('div', 'hint', T('Remplie : l’onglet récupère la branche principale du dépôt (origin/master, sinon origin/main), crée la branche dans un worktree neuf (.claude\\worktrees\\<dernier segment>) et y lance la session, au même sous-dossier. Vide : session dans le dossier choisi.', 'Filled: the tab fetches the repository’s main branch (origin/master, else origin/main), creates the branch in a new worktree (.claude\\worktrees\\<last segment>) and starts the session there, in the same subfolder. Empty: session in the chosen folder.')),
            acts, el('div', 'hint', T('Ctrl+Entrée lance · Ctrl+S enregistre en brouillon · Échap annule', 'Ctrl+Enter launches · Ctrl+S saves as draft · Esc cancels')));
   main.append(f); drawNewTags(); loadTagVocab(); pr.focus();
   // Dossiers du poste choisi : relus à chaque changement de poste ; une réponse arrivée après un autre choix est ignorée.

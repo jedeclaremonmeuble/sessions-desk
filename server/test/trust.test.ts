@@ -184,13 +184,18 @@ describe('garde du lancement « Nouvelle session »', () => {
   const ko = join(dir, 'non-approuve'); mkdirSync(ko);
   const repo = join(dir, 'depot'); mkdirSync(repo);
   execFileSync('git', ['init', '-q', repo]);
+  // Un dépôt en `main` : sa branche principale est origin/main, il n'a pas d'origin/master.
+  execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'init']);
+  execFileSync('git', ['-C', repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  const sansOrigine = join(dir, 'sans-origine'); mkdirSync(sansOrigine);
+  execFileSync('git', ['init', '-q', sansOrigine]);
   const status = new Map<string, boolean | null>([[ok, true], [ko, false], [repo, false]]);
   const make = (): { a: Actions; calls: [string, unknown][] } => {
     const calls: [string, unknown][] = [];
     const d = {
       cfg: { claudeArgs: '' }, sessionsDir: join(dir, 'sessions'), openSeen: new Map(),
       openSessions: async () => [], meta: () => ({}),
-      newFolders: async () => withDeclaredFolders([], [ok, ko, repo, join(dir, 'inconnu')], () => true),
+      newFolders: async () => withDeclaredFolders([], [ok, ko, repo, sansOrigine, join(dir, 'inconnu')], () => true),
       trusted: (p: string) => status.get(p) ?? null,
       sf: (n: string) => join(dir, 'state', n), setTag: () => null, setSeen: () => undefined, tagVocab: () => ({}),
       driver: { call: async (op: string, args: unknown) => { calls.push([op, args]); return 0; } },
@@ -219,5 +224,19 @@ describe('garde du lancement « Nouvelle session »', () => {
     const { a, calls } = make();
     expect(await a.newSession(repo, '', '', 'feat/essai-approbation')).toBeNull();
     expect(calls).toHaveLength(1);
+  });
+  test('branche neuve : le worktree part de la branche principale du dépôt, origin/main quand il n’a pas d’origin/master', async () => {
+    const { a, calls } = make();
+    expect(await a.newSession(repo, '', '', 'feat/essai-base')).toBeNull();
+    // La commande de l'onglet est passée à pwsh encodée (-EncodedCommand : base64 d'UTF-16).
+    const script = Buffer.from(/-EncodedCommand (\S+)/.exec(String((calls[0]![1] as { args: string }).args))![1]!, 'base64').toString('utf16le');
+    expect(script).toContain('fetch origin main');
+    expect(script).toMatch(/worktree add -b 'feat\/essai-base' '[^']+' origin\/main/);
+    expect(script).not.toContain('master');
+  });
+  test('branche neuve dans un dépôt sans origin/master ni origin/main : refusé, sans ouvrir d’onglet', async () => {
+    const { a, calls } = make();
+    expect(await a.newSession(sansOrigine, '', '', 'feat/essai-base')).toBe('branche principale inconnue (ni origin/master ni origin/main)');
+    expect(calls).toEqual([]);
   });
 });

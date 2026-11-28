@@ -1,15 +1,25 @@
 // COMMANDES DE PROJET SUR LA BRANCHE DE BASE — une amorce « branche neuve » du formulaire « Nouvelle session »
 // (newSession.starters, `newBranch`) lance une commande que le DÉPÔT fournit (un skill ou une commande de son dossier
-// `.claude`). La session démarrera dans un worktree neuf créé sur origin/master (actions.ts) : c'est donc là qu'on
+// `.claude`). La session démarrera dans un worktree neuf créé sur la branche principale du dépôt (actions.ts,
+// `baseRefOf`) : c'est donc là qu'on
 // regarde si la commande existe, pas dans le dossier tel qu'il est sur le disque — un checkout en retard ou sur une
 // autre branche ne dit rien de ce que contiendra le worktree.
 //
-// Lecture seule : deux appels à git par dossier (`rev-parse`, `ls-tree`), gardés une minute. La référence est celle
+// Lecture seule : trois appels à git par dossier au plus (`rev-parse` deux fois, `ls-tree`), gardés une minute. La référence est celle
 // que le poste connaît depuis son dernier `git fetch`.
 import { run } from './gitpr.ts';
 
-/** Branche sur laquelle le formulaire crée un worktree neuf (actions.ts). */
-export const BASE_REF = 'origin/master';
+/** Branches principales reconnues, dans l'ordre : la règle de l'état git des sessions (gitpr.ts) et de la relecture
+ *  (review.ts). */
+export const BASE_REFS = ['origin/master', 'origin/main'] as const;
+
+type Git = (args: string[]) => Promise<{ code: number; out: string }>;
+/** Branche sur laquelle un worktree neuf est créé pour le dépôt de `dir` (actions.ts) : origin/master, sinon
+ *  origin/main, telles que le poste les connaît ; null : ni l'une ni l'autre. */
+export async function baseRefOf(dir: string, git: Git = (args) => run('git', args, 10000)): Promise<(typeof BASE_REFS)[number] | null> {
+  for (const b of BASE_REFS) if ((await git(['-C', dir, 'rev-parse', '--verify', '-q', `refs/remotes/${b}`])).code === 0) return b;
+  return null;
+}
 
 /** Chemins, depuis la racine du dépôt, où Claude Code lirait la commande de projet `command` (« /nom ») pour une
  *  session ouverte dans `prefix` (dossier relatif à la racine, barres obliques) : `.claude/skills/<nom>/SKILL.md` ou
@@ -38,7 +48,6 @@ export function branchStarterOf<S extends { command: string; newBranch?: true }>
   return starters.find((s) => s.newBranch && (t === s.command || t.startsWith(s.command + ' ') || t.startsWith(s.command + '\n') || t.startsWith(s.command + '\r'))) ?? null;
 }
 
-type Git = (args: string[]) => Promise<{ code: number; out: string }>;
 const TTL_MS = 60_000;
 
 /** Lecture tenue une minute par dossier. Un dossier hors dépôt, sans la branche de base, ou une erreur de git :
@@ -56,8 +65,9 @@ export class BranchCommands {
       const pre = await this.git(['-C', dir, 'rev-parse', '--show-prefix']);
       if (pre.code === 0) {
         const prefix = pre.out.trim(); const paths = commands.flatMap((c) => projectCommandPaths(prefix, c));
-        if (paths.length) {
-          const ls = await this.git(['-C', dir, 'ls-tree', '--full-tree', '--name-only', '-z', BASE_REF, '--', ...paths]);
+        const base = paths.length ? await baseRefOf(dir, this.git) : null;
+        if (base) {
+          const ls = await this.git(['-C', dir, 'ls-tree', '--full-tree', '--name-only', '-z', base, '--', ...paths]);
           if (ls.code === 0) found = commandsFound(prefix, commands, ls.out.split('\0').filter(Boolean));
         }
       }

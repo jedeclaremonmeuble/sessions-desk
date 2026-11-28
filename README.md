@@ -143,7 +143,8 @@ longer explanations.
   While a dialog or menu is shown, the keyboard's Esc key goes to it instead of leaving the session's detail.
 - **Interrupt** — while a session works, **⏹ Interrupt** in its action bar stops the turn, like Esc in the terminal.
   The server types Esc only if the screen still shows the turn running (`esc to interrupt`), never into a dialog.
-- **Start, fork, reopen, close** — new session in a folder or in a fresh git worktree, a fork of an existing
+- **Start, fork, reopen, close** — new session in a folder or in a fresh git worktree (created on the repository's
+  main branch: `origin/master`, else `origin/main`), a fork of an existing
   session, reopen a closed one, close the ones whose work is merged. The form offers **starters**: buttons that start the
   first message with a skill's command, each shown only when its skill is installed (`newSession.starters`); a starter
   can also be tied to a workflow the chosen repository provides, and then starts the session on a new branch. The
