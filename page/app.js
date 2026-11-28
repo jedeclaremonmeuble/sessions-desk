@@ -602,8 +602,11 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers) {
       if (off) tip.push(T('Une session qui pilote le navigateur échouerait, ou piloterait le Chrome d’un autre poste connecté au même compte.', 'A session driving the browser would fail, or would drive the Chrome of another machine connected to the same account.'));
       else if (!never && !none) tip.push(T('Ne dit pas que l’extension est connectée au compte : seule une session le sait.', 'Does not tell that the extension is signed in to the account: only a session knows.'));
       if (c.error) tip.push(T('Dernière vérification sans réponse : l’état affiché est celui d’avant.', 'The last check did not answer: the state shown is the previous one.'));
+      // Un autre poste est apparié au même navigateur que celui-ci : l'un des deux pilote le Chrome de l'autre.
+      const twin = Array.isArray(c.clash) && c.clash.length ? c.clash : null;
+      if (twin) tip.push(T('Apparié au même navigateur que ' + twin.join(', ') + ' : l’un des deux postes pilote le Chrome de l’autre. Sur le poste en trop, choisir son propre Chrome (/chrome).', 'Paired with the same browser as ' + twin.join(', ') + ': one of the two machines drives the other’s Chrome. On the extra one, pick its own Chrome (/chrome).'));
       cells.push({ key: 'conn:' + c.id, icon: c.icon || '🌐', label: c.label, stale: !!c.error, tip: tip.join('\n'),
-        big: never ? '…' : none ? '–' : off ? T('fermé', 'closed') : '✓', level: never || none ? 'idle' : off ? 'ask' : 'busy', go: { copy: '', login: '' }, chrome: true });
+        big: never ? '…' : none ? '–' : off ? T('fermé', 'closed') : twin ? T('apparié en double', 'paired twice') : '✓', level: never || none ? 'idle' : off || twin ? 'ask' : 'busy', go: { copy: '', login: '' }, chrome: true });
       continue;
     }
     const tip = [c.label + T(' : ', ': ') + (never ? T('pas encore vérifié', 'not checked yet') : lost ? T('à reconnecter', 'sign-in needed') : gone ? T('commande introuvable', 'command not found') : T('connecté', 'signed in'))
@@ -691,8 +694,10 @@ function signalsNow() {
     dep = { label: D.label, at: D.at, error: D.error, big: p.big, late: p.level === 'ask', lines: p.lines, pending: D.listed ? D.pending.length : 0,
       settled: D.components.length > 0 && D.components.every(c => c.rolledOut && c.pending === 0) };
   }
-  return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), data && data.connections,
-    allItems().map(it => ({ it, nav: isLive(it) ? browserTag(it.browser, chromeOf(it)) : null })).filter(x => isLive(x.it) && ((Array.isArray(x.it.mcpDown) && x.it.mcpDown.length) || x.nav))
+  // La case « Chrome » apprend si un autre poste est apparié au même navigateur que celui d'ici (browserClash).
+  const clash = browserClash(browserPairs()), conns = data && data.connections && clash.length ? { list: data.connections.list.map(c => c.kind === 'chrome' ? { ...c, clash } : c) } : data && data.connections;
+  return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), conns,
+    allItems().map(it => ({ it, nav: isLive(it) ? browserTag(it.browser, chromeOf(it), browserPlace(it.browser, it.machine, browserPairs())) : null })).filter(x => isLive(x.it) && ((Array.isArray(x.it.mcpDown) && x.it.mcpDown.length) || x.nav))
       .map(x => ({ key: x.it.key, label: label(x.it), down: x.it.mcpDown || [], ...(x.nav ? { browser: x.nav } : {}) })),
     ((data && data.peers) || []).filter(Boolean).map(p => ({ name: p.name, ok: p.ok, at: p.at, error: p.error, since: p.since, n: (p.sessions || []).length, url: peerHome(data.server && data.server.relay && data.server.relay.url, p.name) })));
 }
@@ -1594,17 +1599,57 @@ function browserLine(b) {
 // browserTag : ce qui mérite un regard, ou null. Une session arrêtée (`blocked` : le refus n'a pas encore été suivi d'un
 // prompt) ; ou une session qui pilote un navigateur APRÈS que le Chrome de son poste s'est fermé : c'est donc celui
 // d'un autre poste, pris d'office parce qu'il était le seul connecté. Pure (testée).
-function browserTag(b, chrome) {
+function browserTag(b, chrome, place) {
   if (!b || !b.state) return null;
   if (b.blocked && b.state !== 'driving') return { level: 'ask', text: ({ choose: T('navigateur à choisir', 'browser to choose'), absent: T('extension non connectée', 'extension not connected'), timeout: T('Chrome ne répond pas', 'Chrome does not answer') })[b.state],
     tip: browserLine(b) + '\n' + T('La session s’est arrêtée là-dessus à son dernier appel au navigateur.', 'The session stopped on this at its last browser call.') };
   if (b.state === 'driving' && chrome && chrome.state === 'off' && b.at != null && chrome.since != null && b.at > chrome.since) return { level: 'waiting', text: T('pilote un autre poste', 'drives another machine'),
     tip: browserLine(b) + '\n' + T('Aucun Chrome de ce poste ne faisait tourner l’extension à ce moment-là : le navigateur qui a répondu est celui d’un autre poste connecté au même compte.', 'No Chrome on this machine was running the extension at that time: the browser that answered is on another machine connected to the same account.') };
+  if (place && place.level === 'waiting') return { level: 'waiting', text: place.text, tip: browserLine(b) + '\n' + place.tip };
   return null;
+}
+// ── Sur quel poste est un navigateur ── Rien de ce que reçoit une session ne le dit. Le seul repère d'un poste est le
+// navigateur auquel SON Claude Code s'est apparié (état : `pairedBrowser`, d'ici et de chaque autre poste). `pairs` :
+// [{ machine, id, name }], machine '' pour le poste d'ici. Ce n'est pas une preuve d'emplacement : c'est pourquoi deux
+// postes appariés au même navigateur sont dits.
+// browserPlace : le navigateur que pilote la session `b` du poste `machine`, rapproché des postes. Son identifiant est
+// celui qu'elle a choisi (`select_browser`), sinon celui de l'appariement de son poste, qu'elle prend d'office
+// (`sure` : faux). → { id, sure, owners, level, text, tip } ; `level` : '' rien à dire, 'ask' deux postes sont appariés à
+// ce navigateur, 'waiting' c'est celui d'un autre poste. null : rien à rapprocher. Pure (testée).
+function browserPlace(b, machine, pairs) {
+  if (!b || b.state !== 'driving') return null;
+  const me = machine || '', list = pairs || [], mine = list.find(p => p.machine === me);
+  const id = b.deviceId || (mine && mine.id) || ''; if (!id) return null;
+  const sure = !!b.deviceId, owners = list.filter(p => p.id === id).map(p => p.machine), others = owners.filter(m => m !== me);
+  const named = m => m === '' ? T('ce poste-ci', 'this machine') : m, why = sure ? T('Navigateur choisi par la session.', 'Browser chosen by the session.') : T('La session n’a pas choisi de navigateur : elle prend celui auquel Claude Code de son poste est apparié.', 'The session chose no browser: it takes the one Claude Code of its machine is paired with.');
+  if (!owners.length) return { id, sure, owners, level: '', text: T('navigateur d’un poste inconnu', 'browser of an unknown machine'), tip: why + ' ' + T('Aucun poste relié n’est apparié à ce navigateur.', 'No linked machine is paired with this browser.') };
+  if (!owners.includes(me)) return { id, sure, owners, level: 'waiting', text: T('navigateur de ', 'browser of ') + others.map(named).join(', '),
+    tip: why + ' ' + T('Ce navigateur est celui auquel un autre poste est apparié, pas celui du poste de la session.', 'This browser is the one another machine is paired with, not the one of the session’s machine.') };
+  if (others.length) return { id, sure, owners, level: 'ask', text: T('même navigateur que ', 'same browser as ') + others.map(named).join(', '),
+    tip: why + ' ' + T('Deux postes sont appariés à ce même navigateur : l’un des deux pilote le Chrome de l’autre. Sur le poste en trop, choisir son propre Chrome (/chrome).', 'Two machines are paired with this same browser: one of them drives the other’s Chrome. On the extra one, pick its own Chrome (/chrome).') };
+  return { id, sure, owners, level: '', text: T('apparié à ', 'paired with ') + named(me), tip: why };
+}
+// Les autres postes appariés au même navigateur que le poste d'ici ; [] quand il n'y en a pas. Pure (testée).
+function browserClash(pairs) {
+  const mine = (pairs || []).find(p => p.machine === '');
+  return mine ? pairs.filter(p => p.machine !== '' && p.id === mine.id).map(p => p.machine) : [];
+}
+// Une option de dialogue qui cite l'identifiant d'un navigateur (la question « quel navigateur ? » de Claude Code les
+// met entre parenthèses) : le poste apparié à ce navigateur, '' sinon. Pure (testée).
+function browserOptionNote(text, pairs) {
+  const t = String(text || '').toLowerCase();
+  const l = (pairs || []).filter(p => p.id && t.includes(String(p.id).toLowerCase())).map(p => p.machine === '' ? T('ce poste-ci', 'this machine') : p.machine);
+  return l.length ? '🖧 ' + l.join(', ') : '';
+}
+function browserPairs() {
+  const out = [], put = (machine, p) => { if (p && p.deviceId) out.push({ machine, id: p.deviceId, name: p.name || '' }); };
+  put('', data && data.pairedBrowser);
+  for (const p of (data && data.peers) || []) if (p && p.name) put(p.name, p.host && p.host.pairedBrowser);
+  return out;
 }
 // La case « Chrome » du poste d'une session : celle d'ici pour une session d'ici, rien pour une session d'un autre poste.
 function chromeOf(it) { return it.machine ? null : (((data && data.connections && data.connections.list) || []).find(c => c.kind === 'chrome') || null); }
-function browserTagEl(it, cls) { const g = isLive(it) ? browserTag(it.browser, chromeOf(it)) : null; if (!g) return null; const x = el('span', cls + ' navtag' + (g.level === 'waiting' ? ' bad' : ''), '🌐 ' + g.text); x.title = g.tip; return x; }
+function browserTagEl(it, cls) { const g = isLive(it) ? browserTag(it.browser, chromeOf(it), browserPlace(it.browser, it.machine, browserPairs())) : null; if (!g) return null; const x = el('span', cls + ' navtag' + (g.level === 'waiting' ? ' bad' : ''), '🌐 ' + g.text); x.title = g.tip; return x; }
 // Pastille d'une session dont un serveur MCP est tombé (état : it.mcpDown) ; '' sinon. Pure (testée).
 function mcpDownTag(down) {
   const l = Array.isArray(down) ? down : [];
@@ -1633,8 +1678,9 @@ function mcpDraw(it) {
   box.append(sm);
   // Le navigateur que la session pilote par l'extension (état : it.browser), au dernier appel qu'elle lui a fait.
   if (browserLine(it.browser)) {
-    const g = isLive(it) ? browserTag(it.browser, chromeOf(it)) : null, l = el('div', 'tw ms' + (g ? ' alert' : ''), browserLine(it.browser) + (g && g.level === 'waiting' ? ' — ' + g.text : ''));
-    l.title = (g ? g.tip + '\n' : '') + T('État du dernier appel de la session au navigateur', 'State as of the session’s last browser call') + (it.browser.at ? T(' : ', ': ') + new Date(it.browser.at).toLocaleString(LOCALE) : '') + '.';
+    const pl = browserPlace(it.browser, it.machine, browserPairs()), g = isLive(it) ? browserTag(it.browser, chromeOf(it), pl) : null;
+    const l = el('div', 'tw ms' + (g || (pl && pl.level) ? ' alert' : ''), browserLine(it.browser) + (g && g.level === 'waiting' ? ' — ' + g.text : pl ? ' · ' + pl.text : ''));
+    l.title = (g ? g.tip + '\n' : pl ? pl.tip + '\n' : '') + T('État du dernier appel de la session au navigateur', 'State as of the session’s last browser call') + (it.browser.at ? T(' : ', ': ') + new Date(it.browser.at).toLocaleString(LOCALE) : '') + '.';
     box.append(l);
   }
   const fix = mcpFix(servers);
@@ -2761,6 +2807,7 @@ function mosaicDialogBox(it, entry) {
   for (const o of dlg.opts) {
     const b = el('button', 'opt' + (o.sel ? ' sel' : '')); b.append(el('span', 'n', o.num + '.'), el('span', null, o.label));
     if (o.desc) b.append(el('span', 'd', o.desc));
+    { const w = browserOptionNote(o.label + ' ' + (o.desc || ''), browserPairs()); if (w) b.append(el('span', 'd', w)); }
     if (!can) { b.classList.add('off'); b.title = T('Clic : y répondre dans le détail de la session', 'Click: answer it in the detail of the session'); }   // grisée, pas désactivée : le clic ouvre le détail
     else if (o.free) { b.title = T('Réponse libre : s’écrit dans le détail de la session', 'Free answer: written in the detail of the session'); b.onclick = () => mosaicSend({ sel: it.key }); }
     else { b.title = T('Répondre « ' + o.num + ' » dans le terminal — l’écran est relu juste avant', 'Answer "' + o.num + '" in the terminal — the screen is read again just before'); b.onclick = () => mosaicAnswer(it, dlg.sig, mosaicOptionKeys(dlg, o.num), o.expect, T('Option ' + o.num + ' envoyée', 'Option ' + o.num + ' sent')); }
@@ -9089,6 +9136,7 @@ function renderDialog(it, text, draft, parked, asked) {
   for (const o of d.opts) {
     const b = el('button', 'opt' + (o.sel ? ' sel' : '')); b.append(el('span', 'n', o.num + '.'), el('span', null, o.label));
     if (o.desc.length) b.append(el('span', 'd', o.desc.join(' ')));
+    { const w = browserOptionNote(o.label + ' ' + o.desc.join(' '), browserPairs()); if (w) b.append(el('span', 'd', w)); }
     b.title = arrows ? T('Amène le curseur sur l’option ' + o.num + ' puis Entrée, dans le terminal  ( touche ' + o.num + ' )', 'Moves the cursor to option ' + o.num + ' then Enter, in the terminal  ( key ' + o.num + ' )')
       : T('Tape « ' + o.num + ' » dans le terminal  ( touche ' + o.num + ' )', 'Types "' + o.num + '" into the terminal  ( key ' + o.num + ' )');
     if (!d.multi && /^(type something|other|autre)/i.test(o.label)) other = o;

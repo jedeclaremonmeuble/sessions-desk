@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { applyBrowserPrompt, applyBrowserResult, applyBrowserUse, browserList, BrowserScan, browserView, newBrowser, resultText } from '../src/browser.ts';
+import { applyBrowserPrompt, applyBrowserResult, applyBrowserUse, browserList, BrowserScan, browserView, newBrowser, pairedOf, readPaired, resultText } from '../src/browser.ts';
 import { PAGE_DIR } from './helpers.ts';
 
 const T0 = Date.UTC(2026, 10, 20, 14, 0), SEC = 1000;
@@ -121,10 +121,26 @@ describe('lecture du transcript', () => {
   });
 });
 
+describe('navigateur apparié d’un poste', () => {
+  test('lu dans .claude.json ; rien quand il n’y en a pas ou qu’il est mal formé', () => {
+    expect(pairedOf({ chromeExtension: { pairedDeviceId: DEVICE, pairedDeviceName: ' Navigateur\nde test ' } })).toEqual({ deviceId: DEVICE, name: 'Navigateur de test' });
+    expect(pairedOf({ chromeExtension: { pairedDeviceId: DEVICE } })).toEqual({ deviceId: DEVICE, name: '' });
+    for (const v of [undefined, null, 'x', {}, { chromeExtension: 'x' }, { chromeExtension: { pairedDeviceName: 'seul' } }, { chromeExtension: { pairedDeviceId: 'a b' } }]) expect(pairedOf(v)).toBeNull();
+  });
+  test('reçu d’un autre poste : rien n’est cru sur parole', () => {
+    expect(readPaired({ deviceId: DEVICE, name: 'N', autre: 'ignoré' })).toEqual({ deviceId: DEVICE, name: 'N' });
+    expect(readPaired({ deviceId: DEVICE, name: 4 })).toEqual({ deviceId: DEVICE, name: '' });
+    for (const v of [null, [], 'x', { name: 'N' }, { deviceId: '<script>' }, { deviceId: 12 }]) expect(readPaired(v)).toBeNull();
+  });
+});
+
 describe('page : ce qui s’affiche', () => {
   const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const page = new Function('T', `${cut('browserLine')}${cut('browserTag')}; return { browserLine, browserTag };`)((fr: string) => fr) as { browserLine: (b: unknown) => string; browserTag: (b: unknown, chrome: unknown) => { level: string; text: string; tip: string } | null };
+  type Place = { id: string; sure: boolean; owners: string[]; level: string; text: string; tip: string };
+  const page = new Function('T', `${cut('browserLine')}${cut('browserTag')}${cut('browserPlace')}${cut('browserClash')}${cut('browserOptionNote')}; return { browserLine, browserTag, browserPlace, browserClash, browserOptionNote };`)((fr: string) => fr) as {
+    browserLine: (b: unknown) => string; browserTag: (b: unknown, chrome: unknown, place?: unknown) => { level: string; text: string; tip: string } | null;
+    browserPlace: (b: unknown, machine: unknown, pairs: unknown) => Place | null; browserClash: (pairs: unknown) => string[]; browserOptionNote: (text: unknown, pairs: unknown) => string };
   const b = (o: object = {}) => ({ state: 'driving', name: 'Navigateur de test', deviceId: null, at: T0, blocked: false, ...o });
 
   test('ligne de la fiche', () => {
@@ -153,5 +169,47 @@ describe('page : ce qui s’affiche', () => {
     expect(page.browserTag(b(), { kind: 'chrome', state: 'ok', since: T0 - 60 * SEC })).toBeNull();
     expect(page.browserTag(b(), { kind: 'chrome', state: 'unsupported', since: null })).toBeNull();
     expect(page.browserTag(b({ at: null }), off)).toBeNull();
+  });
+
+  const HERE = { machine: '', id: DEVICE, name: 'Ici' }, PORTABLE = { machine: 'portable', id: OTHER, name: 'Là-bas' };
+  test('sur quel poste : le navigateur apparié au poste de la session, pris d’office', () => {
+    expect(page.browserPlace(b(), '', [HERE, PORTABLE])).toMatchObject({ id: DEVICE, sure: false, owners: [''], level: '', text: 'apparié à ce poste-ci' });
+    expect(page.browserPlace(b(), 'portable', [HERE, PORTABLE])).toMatchObject({ id: OTHER, sure: false, level: '', text: 'apparié à portable' });
+    expect(page.browserPlace(b(), undefined, [HERE])!.tip).toContain('elle prend celui auquel Claude Code de son poste est apparié');
+    // rien à rapprocher : pas d'appariement connu pour son poste, session arrêtée, pas de session
+    expect(page.browserPlace(b(), 'portable', [HERE])).toBeNull();
+    expect(page.browserPlace(b({ state: 'absent' }), '', [HERE])).toBeNull();
+    expect(page.browserPlace(undefined, '', [HERE])).toBeNull();
+    expect(page.browserPlace(b(), '', null)).toBeNull();
+  });
+  test('sur quel poste : elle a choisi le navigateur d’un autre poste — rouge', () => {
+    const p = page.browserPlace(b({ deviceId: OTHER }), '', [HERE, PORTABLE])!;
+    expect(p).toMatchObject({ id: OTHER, sure: true, owners: ['portable'], level: 'waiting', text: 'navigateur de portable' });
+    expect(page.browserTag(b({ deviceId: OTHER }), null, p)).toMatchObject({ level: 'waiting', text: 'navigateur de portable' });
+    expect(page.browserPlace(b({ deviceId: DEVICE }), 'portable', [HERE, PORTABLE])).toMatchObject({ level: 'waiting', text: 'navigateur de ce poste-ci' });
+    // choisi, et c'est bien le sien ; choisi, et aucun poste relié ne le connaît
+    expect(page.browserPlace(b({ deviceId: DEVICE }), '', [HERE, PORTABLE])).toMatchObject({ sure: true, level: '', text: 'apparié à ce poste-ci' });
+    const unknown = page.browserPlace(b({ deviceId: '77777777-2222-3333-4444-555555555555' }), '', [HERE, PORTABLE])!;
+    expect(unknown).toMatchObject({ owners: [], level: '', text: 'navigateur d’un poste inconnu' });
+    expect(page.browserTag(b(), null, unknown)).toBeNull();
+  });
+  test('deux postes appariés au même navigateur : dit, sans pastille sur chaque session', () => {
+    const twin = [HERE, { machine: 'portable', id: DEVICE, name: 'Ici' }, { machine: 'fixe', id: OTHER, name: '' }];
+    const p = page.browserPlace(b(), '', twin)!;
+    expect(p).toMatchObject({ level: 'ask', owners: ['', 'portable'], text: 'même navigateur que portable' });
+    expect(p.tip).toContain('l’un des deux pilote le Chrome de l’autre');
+    expect(page.browserPlace(b(), 'portable', twin)).toMatchObject({ level: 'ask', text: 'même navigateur que ce poste-ci' });
+    expect(page.browserTag(b(), null, p)).toBeNull();
+    expect(page.browserClash(twin)).toEqual(['portable']);
+    expect(page.browserClash([HERE, PORTABLE])).toEqual([]);
+    expect(page.browserClash([PORTABLE])).toEqual([]);
+    expect(page.browserClash(null)).toEqual([]);
+  });
+  test('option d’un dialogue qui cite l’identifiant d’un navigateur : le poste apparié', () => {
+    expect(page.browserOptionNote('Browser 1 (' + DEVICE.toUpperCase() + ')', [HERE, PORTABLE])).toBe('🖧 ce poste-ci');
+    expect(page.browserOptionNote('Browser 2 (' + OTHER + ')', [HERE, PORTABLE])).toBe('🖧 portable');
+    expect(page.browserOptionNote('Browser 3 (77777777-2222-3333-4444-555555555555)', [HERE, PORTABLE])).toBe('');
+    expect(page.browserOptionNote('Oui', [HERE])).toBe('');
+    expect(page.browserOptionNote(undefined, null)).toBe('');
   });
 });

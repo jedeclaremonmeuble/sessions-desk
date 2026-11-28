@@ -19,6 +19,7 @@
 // (éteint, en veille) est un état normal : il est dit, il ne ralentit rien (lectures en parallèle, hors de la boucle).
 import { readFile } from 'node:fs/promises';
 import { T } from './i18n.ts';
+import { readPaired } from './browser.ts';
 import { MAX_UPLOAD, uploadedName } from './upload.ts';
 
 /** Nom d'un poste sur le tailnet : une étiquette DNS. */
@@ -109,6 +110,8 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   if (v) out.vitals = { ...v, procs: Array.isArray(v.procs) ? v.procs.slice(0, 5) : [], ...(typeof v.at === 'number' ? { at: v.at + skew } : {}) };
   const ui = obj(st.ui);
   if (ui && obj(ui.vitals)) out.vitalsLevels = ui.vitals;
+  const pb = readPaired(st.pairedBrowser);
+  if (pb) out.pairedBrowser = pb;
   const sv = obj(st.server);
   if (sv) out.server = { version: typeof sv.version === 'string' ? sv.version : null, commit: typeof sv.commit === 'string' ? sv.commit : null };
   const t = obj(st.teams);

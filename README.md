@@ -804,6 +804,16 @@ machine connected to the same account. The Chrome cell of the signals line count
 the first; without the `chrome` entry, a 🌐 cell appears only while there is one. The page shows and never picks a
 browser for a session. This is the state of the session's last browser call, not of this instant.
 
+**Which machine a browser is on.** Nothing a session receives tells it: connected browsers are called "Browser 1",
+"Browser 2". The only landmark of a machine is the browser its own Claude Code is paired with — the one picked last,
+which a session takes when it chooses none. Each machine publishes it, and the page brings your
+[other machines](#several-machines) together: the 🌐 line of a session ends with "paired with this machine" (or
+with the machine's name); a session that chose the browser another machine is paired with carries a red tag, "browser
+of <machine>". When two machines are paired with the same browser, one of them drives the other's Chrome: the
+Chrome cell turns orange, "paired twice", and names the other machine. When a session asks which browser to use,
+each option that quotes a browser's identifier shows the machine paired with it. A pairing is not a proof of where a
+browser is, and a computer without this page stays "unknown machine".
+
 A tool that is signed in is checked every `everyMinutes`; one that is not, every minute, so that its cell turns green
 shortly after you signed in again. A tool that was signed in at the previous check and no longer is raises a
 notification (and the `connection` [event](#commands-on-events)); one that is already signed out when the server

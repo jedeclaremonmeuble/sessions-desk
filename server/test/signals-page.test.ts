@@ -167,6 +167,15 @@ describe('ligne de signaux', () => {
     expect(cell({ error: true })).toMatchObject({ big: '✓', stale: true });
   });
 
+  test('case « Chrome » : un autre poste apparié au même navigateur — orange, dit au survol', () => {
+    const cell = (o: Record<string, unknown>) => signalsView(null, null, null, NOW, { list: [conn({ id: 'chrome', label: 'Chrome', icon: '', login: '', kind: 'chrome', detail: '', ...o })] })!.cells[0];
+    const twin = cell({ clash: ['portable'] });
+    expect(twin).toMatchObject({ big: 'apparié en double', level: 'ask' });
+    expect(twin.tip).toContain('Apparié au même navigateur que portable');
+    expect(cell({ clash: ['portable'], state: 'off' })).toMatchObject({ big: 'fermé', level: 'ask' });
+    expect(cell({ clash: [] })).toMatchObject({ big: '✓', level: 'busy' });
+  });
+
   test('sessions à voir côté navigateur : dites par la case « Chrome » du poste, sinon par une case à elles', () => {
     const nav = (key: string, label: string, text: string, level = 'ask') => ({ key, label, down: [], browser: { level, text, tip: '' } });
     const chrome = conn({ id: 'chrome', label: 'Chrome', icon: '', login: '', kind: 'chrome', detail: '' });
