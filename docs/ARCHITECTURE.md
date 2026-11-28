@@ -65,7 +65,7 @@ tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
 
 ## The sessions' command (`server/src/sd.ts`, `skills/sessions-desk/`)
 
-`sd` is a client of the HTTP API, run by a session to reach another one (list, read, send, wait, ask). It adds no
+`sd` is a client of the HTTP API, run by a session to reach another one (list, read, send, wait, ask) or to start one (new). It adds no
 route. The file imports nothing from the repository: `npm run install-skill` copies it as is, with `SKILL.md`, to
 `~/.claude/skills/sessions-desk`. What it types starts with a mark and the sender's title (`wrap`); the server knows
 the same mark (`FROM_SESSION_MARK` in `quiet.ts`) and does not mark the receiver's unread reply as seen for it
@@ -75,7 +75,10 @@ or `statusSince`), so that a state from before the message cannot end the wait, 
 blocked, which it reports instead of answering. It never calls `/api/keys`. When no open session matches, the target is looked for among the closed
 ones (`/api/closed`, `pickClosed`): `read` prints its last reply; `send` and `ask` name it and stop, unless `--reopen`
 is given — they then post `/api/reopen` (the page's button), wait until the session is listed and has stayed idle for
-8 s (`waitOpen`: it shows up before it has finished loading its conversation), and send.
+8 s (`waitOpen`: it shows up before it has finished loading its conversation), and send. `new` posts `/api/new`
+with a session id it chose and a first message wrapped like any other (so `Actions.newSession` applies the form's
+refusals, and the page shows the conversation as started by that session), then returns once that id is listed
+(`waitListed`, 90 s); on a refusal it prints the folders of `/api/folders` when the one asked is not among them.
 
 ## Where a session's status comes from
 

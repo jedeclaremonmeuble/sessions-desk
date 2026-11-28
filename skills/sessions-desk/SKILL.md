@@ -1,6 +1,6 @@
 ---
 name: sessions-desk
-description: Work with the other Claude Code sessions open on this machine, through Sessions Desk — list them, read what one last answered, send one a message, wait for one to finish, or ask one a question and get its reply. Use when the user asks to check on, coordinate with, hand something to or get an answer from another session ("ask the session that works on X", "what did the other session conclude?", "tell session Y to rebase", "wait until Z is done"). Do NOT use to start a new session, and never to answer a permission dialog in another session.
+description: Work with the other Claude Code sessions open on this machine, through Sessions Desk — list them, read what one last answered, send one a message, wait for one to finish, ask one a question and get its reply, or start a new one on a task. Use when the user asks to check on, coordinate with, hand something to or get an answer from another session ("ask the session that works on X", "what did the other session conclude?", "tell session Y to rebase", "wait until Z is done", "start a session in that folder to do W"). Start a new session only when the user asked for one, and never answer a permission dialog in another session.
 ---
 
 # Sessions Desk: talk to the other sessions
@@ -19,6 +19,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
 | `send <session> <message…> [--reopen]` | Types a message into a session and returns at once. |
 | `wait <session> [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working; prints its state. |
 | `ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply. |
+| `new <folder> <message…> [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message; prints its id once it is listed. |
 
 `<session>` is the start of its id (as `list` prints it), its pid, or a piece of its title when only one session
 matches. States: `working`, `blocked` (a dialog is waiting for the person), `idle` (ready for a message).
@@ -36,6 +37,13 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   closed, `read` still prints its last reply, and `send` or `ask` stop and name it. Add `--reopen` only when it
   is the session the user pointed at: it opens a new terminal tab on that conversation, waits until it is ready
   (up to two minutes), then sends. Tell the user you reopened it.
+- **Start a session only when the user asked for one.** `new` opens a terminal tab the user will see, and a session
+  costs what a session costs: never start one on your own initiative, never several for one request, and never from
+  a session that was itself started by another session. `<folder>` must be one Sessions Desk offers for a new
+  session (`.` is your current folder); a refusal lists them. `--branch <name>` starts it in a fresh worktree on
+  that new branch. The first message carries your title like any other: write the whole task in it. `new` returns
+  when the session is listed, not when it has answered: `wait` on the id it prints, then `read`. If it says the
+  session is not listed, the tab probably waits on a question only the person can answer: tell them, do not retry.
 - **A message to a working session is queued** by Claude Code and read when its turn allows. Prefer `wait` first
   when your message depends on what it is doing.
 - **A timeout does not prove nothing was sent.** After exit code `3`, `read` the session before sending again, or
@@ -51,6 +59,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" list
 node "$HOME/.claude/skills/sessions-desk/sd.ts" read 3f2a91c0
 node "$HOME/.claude/skills/sessions-desk/sd.ts" ask 3f2a91c0 "Which endpoint did you rename, and is it merged? Reply in two lines." --timeout 300
 node "$HOME/.claude/skills/sessions-desk/sd.ts" wait 3f2a91c0 --until idle --timeout 900
+node "$HOME/.claude/skills/sessions-desk/sd.ts" new . "Review pull request 12 of this repository and list what blocks the merge."
 ```
 
 If the command says Sessions Desk does not answer, the server is not running on this machine (or on another port:

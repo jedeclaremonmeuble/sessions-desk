@@ -55,7 +55,7 @@ longer explanations.
 | **Diff review** (`v`) | What a branch changed, file by file, in four scopes (branch, uncommitted, commits, last turn); it opens in the worktree where the session really worked, even when that is not the folder it was started in, and still reads a pull request whose worktree is gone; comments on lines are sent back to the session in one go |
 | **A second opinion before merging** | A blank session, which has not seen the conversation that wrote the code, reviews the pull request and gives a verdict |
 | **[Context handoff](#context-handoff)** | A gauge of each session's context; past the threshold, a fresh session takes over from a handoff note, on one click or by itself |
-| **[Sessions that talk to each other](#sessions-that-talk-to-each-other)** | A command and a skill for one session to list the others, read their last reply, message them and wait for them |
+| **[Sessions that talk to each other](#sessions-that-talk-to-each-other)** | A command and a skill for one session to list the others, read their last reply, message them, wait for them and start a new one |
 | **[Team handover](#team-handover)** | Hand a subject over to a colleague's machine, and receive theirs in an inbox |
 
 **Away from the desk, and when something goes wrong**
@@ -348,6 +348,7 @@ npm run install-skill   # in server/: copies the skill and the command to ~/.cla
 | `sd send <session> <message…> [--reopen]` | Types a message into a session |
 | `sd wait <session> [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working |
 | `sd ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply |
+| `sd new <folder> <message…> [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message |
 
 A closed session can still be read. `send` and `ask` name it and stop; with `--reopen` they reopen it in a new tab
 first, wait until it is ready, then send.
@@ -361,8 +362,14 @@ session that works on the search endpoint whether it is merged" in any session s
   reply as seen.
 - **A dialog stays yours.** The command sends no keys: it cannot approve a permission prompt or answer a question in
   another session. Sending to a session that is blocked on a dialog is refused, and `ask` stops and says so.
+- **A new session is started the way the page starts one.** `sd new` posts `/api/new`, the route of the "New
+  session" form, with every refusal of that form: a folder that is not offered, a folder Claude Code does not trust,
+  a branch that already exists. `.` is the current folder; `--branch` starts the session in a fresh worktree. The
+  first message is marked like any other, so the conversation shows which session started it. The command returns
+  once the session is listed and prints its id; it does not wait for the reply. Nothing limits how many sessions a
+  session starts: the skill tells it to start one only when you asked for it.
 - **No new route.** `sd` calls the routes the page uses (`/api/state`, `/api/transcript`, `/api/screen`,
-  `/api/send`), with their safeguards: a non-empty prompt is refused, a working session queues the message.
+  `/api/send`, `/api/new`), with their safeguards: a non-empty prompt is refused, a working session queues the message.
 - A session cannot write to itself, and a timeout is reported as such: it does not prove nothing was sent.
 
 `npm run install-skill` writes nothing when the files are already up to date; run it again after an update.

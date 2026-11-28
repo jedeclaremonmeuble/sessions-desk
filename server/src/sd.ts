@@ -7,6 +7,12 @@
 //   sd send <session> <message…> [--reopen]   lui taper un message
 //   sd wait <session> [--until idle|blocked|any] [--timeout <s>]
 //   sd ask  <session> <message…> [--timeout <s>] [--reopen]   envoyer, attendre la fin de son tour, afficher sa réponse
+//   sd new  <dossier> <message…> [--branch <nom>] [--model <m>]   ouvrir une session neuve sur ce premier message
+//
+// SESSION NEUVE : `new` poste /api/new, la route du formulaire « Nouvelle session » — mêmes refus (dossier non
+// proposé, dossier non approuvé par Claude Code, branche déjà prise). Le premier message porte la marque et le nom de
+// la session qui lance : la page le montre comme tel. La commande rend la main dès que la session est listée, sans
+// attendre sa réponse (`sd wait`, puis `sd read`).
 //
 // SESSION FERMÉE : quand aucune session ouverte ne correspond, la cible est cherchée parmi les sessions fermées
 // (/api/closed). `read` la lit telle quelle. `send` et `ask` la nomment et s'arrêtent ; avec `--reopen` ils la
@@ -25,6 +31,8 @@
 //  - une session ne s'écrit pas à elle-même (CLAUDE_CODE_SESSION_ID).
 // Un délai dépassé ne prouve pas que rien n'est parti : relire (`sd read`) avant de renvoyer.
 // Codes de sortie : 0 fait · 1 refusé ou erreur · 2 commande mal écrite · 3 délai dépassé · 4 la session est bloquée.
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** Début de tout message envoyé par une session à une autre. Même texte dans quiet.ts (un tel message ne marque pas
@@ -33,7 +41,7 @@ export const SESSION_MARK = '📨 Session ';
 
 export interface Sess { pid: number; sessionId: string; title?: string | null; name?: string | null; status?: string | null; cwd?: string | null; headless?: boolean; statusSince?: number | null; /** Session fermée (/api/closed) : dernière activité. */ lastActivity?: number | null }
 export type State = 'working' | 'blocked' | 'idle';
-export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'help'; target: string; text: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'help'; /** La session visée ; pour `new`, le dossier. */ target: string; text: string; branch: string; model: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
 export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
 
@@ -42,17 +50,20 @@ export const USAGE = `sd — work with the other Claude Code sessions of this ma
   sd send <session> <message…> [--reopen]   type a message into it
   sd wait <session> [--until idle|blocked|any] [--timeout <seconds>]
   sd ask  <session> <message…> [--timeout <seconds>] [--reopen]   send, wait for its turn to end, print its reply
+  sd new  <folder> <message…> [--branch <name>] [--model <model>]   start a new session on that first message
 
 <session>: its pid, the start of its id (4 characters or more), or a piece of its title (one match only).
 States: working, blocked (a dialog waits for the person), idle (ready).
 A closed session: read works as is; send and ask name it and stop, unless --reopen is given — it is then reopened
 in a new tab first.
+new: <folder> is one Sessions Desk offers for a new session ("." is the current one); --branch starts it in a fresh
+worktree on that new branch. It returns once the session is listed, without waiting for its reply (sd wait, sd read).
 Options: --json (list, read), --port <n> (default: SD_PORT, else 8765). Default timeout: 600 s.
 Exit codes: 0 done · 1 refused or error · 2 bad command · 3 timed out · 4 the session is blocked.`;
 
 /** Ligne de commande → demande ; une erreur d'écriture est un texte. */
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = {}): Args | string {
-  const a: Args = { cmd: 'help', target: '', text: '', screen: false, json: false, reopen: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
+  const a: Args = { cmd: 'help', target: '', text: '', branch: '', model: '', screen: false, json: false, reopen: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
@@ -60,10 +71,11 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     else if (x === '--json') a.json = true;
     else if (x === '--reopen') a.reopen = true;
     else if (x === '--help' || x === '-h') return { ...a, cmd: 'help' };
-    else if (x === '--until' || x === '--timeout' || x === '--port') {
+    else if (x === '--until' || x === '--timeout' || x === '--port' || x === '--branch' || x === '--model') {
       const v = argv[++i];
       if (v === undefined) return `${x}: a value is expected`;
-      if (x === '--until') { if (v !== 'idle' && v !== 'blocked' && v !== 'any') return '--until: idle, blocked or any'; a.until = v; }
+      if (x === '--branch') a.branch = v; else if (x === '--model') a.model = v;
+      else if (x === '--until') { if (v !== 'idle' && v !== 'blocked' && v !== 'any') return '--until: idle, blocked or any'; a.until = v; }
       else { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > (x === '--port' ? 65535 : 3600)) return `${x}: ${x === '--port' ? 'a port number' : 'between 1 and 3600 seconds'}`; if (x === '--port') a.port = n; else a.timeout = n; }
     }
     else if (x === '--') { rest.push(...argv.slice(i + 1)); break; }
@@ -72,14 +84,15 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   }
   const cmd = rest.shift();
   if (cmd === undefined || cmd === 'help') return a;
-  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask') return `unknown command ${cmd}`;
+  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new') return `unknown command ${cmd}`;
   a.cmd = cmd;
   if (a.reopen && cmd !== 'send' && cmd !== 'ask') return '--reopen: with send or ask only';
+  if ((a.branch || a.model) && cmd !== 'new') return `${a.branch ? '--branch' : '--model'}: with new only`;
   if (cmd === 'list') return rest.length ? 'list takes no argument' : a;
   a.target = rest.shift() ?? '';
-  if (!a.target) return `${cmd}: which session?`;
+  if (!a.target) return cmd === 'new' ? 'new: which folder?' : `${cmd}: which session?`;
   a.text = rest.join(' ').trim();
-  if ((cmd === 'send' || cmd === 'ask') && !a.text) return `${cmd}: a message is expected`;
+  if ((cmd === 'send' || cmd === 'ask' || cmd === 'new') && !a.text) return `${cmd}: a message is expected`;
   if ((cmd === 'read' || cmd === 'wait') && a.text) return `${cmd}: unexpected "${a.text}"`;
   return a;
 }
@@ -174,6 +187,18 @@ export async function waitOpen(get: () => Promise<Sess | null>, opt: { timeoutMs
   }
 }
 
+/** Attend qu'une session qu'on vient de lancer soit listée ; null : toujours absente au bout du délai. */
+export async function waitListed(get: () => Promise<Sess | null>, opt: { timeoutMs: number; everyMs?: number },
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), now: () => number = Date.now): Promise<Sess | null> {
+  const t0 = now();
+  for (;;) {
+    const s = await get();
+    if (s) return s;
+    if (now() - t0 >= opt.timeoutMs) return null;
+    await sleep(opt.everyMs ?? 1500);
+  }
+}
+
 // ── exécution ──
 async function main(argv: string[]): Promise<number> {
   const a = parseArgs(argv, process.env);
@@ -195,6 +220,22 @@ async function main(argv: string[]): Promise<number> {
     const open = sessions.filter((s) => !s.headless);
     if (a.json) say(JSON.stringify(open.map((s) => ({ id: s.sessionId, pid: s.pid, state: stateOf(s), title: titleOf(s), cwd: s.cwd ?? null, self: !!self && s.sessionId === self }))));
     else for (const s of open) say(row(s) + (self && s.sessionId === self ? '  (this session)' : ''));
+    return 0;
+  }
+  if (a.cmd === 'new') {
+    const cwd = resolve(a.target), id = randomUUID(), me = self ? sessions.find((s) => s.sessionId === self) ?? null : null;
+    const r = await api('/api/new', { cwd, prompt: wrap(me, a.text), sessionId: id, ...(a.branch ? { branch: a.branch } : {}), ...(a.model ? { model: a.model } : {}) });
+    if (r.error) {
+      // Dossier refusé : dire lesquels sont proposés, plutôt que de laisser deviner.
+      const offered = ((((await api('/api/folders').catch(() => ({}))).folders ?? []) as { path?: string }[]).map((f) => String(f.path ?? '')).filter(Boolean));
+      const known = offered.some((f) => f.toLowerCase() === cwd.toLowerCase());
+      err(`sd: not started — ${r.error}${known || !offered.length ? '' : `
+Folders offered: ${offered.slice(0, 15).join(' · ')}${offered.length > 15 ? ' …' : ''}`}`);
+      return 1;
+    }
+    const seen = await waitListed(async () => (((await api('/api/state')).sessions ?? []) as Sess[]).find((s) => s.sessionId === id) ?? null, { timeoutMs: 90_000 });
+    if (!seen) { err(`sd: a tab was opened for ${id.slice(0, 8)} but the session is not listed after 90 s — it may wait on a question in its tab (folder trust), which only the person can answer. Tell them; do not start it again (sd list)`); return 3; }
+    say(`started ${id.slice(0, 8)} in ${seen.cwd ?? cwd} — it works on your message; its reply: sd wait ${id.slice(0, 8)}, then sd read ${id.slice(0, 8)}`);
     return 0;
   }
   const found = pick(sessions, a.target, a.cmd === 'read' ? null : self);

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { lastReply, NO_OPEN, parseArgs, pick, pickClosed, row, SESSION_MARK, stateOf, waitFor, waitOpen, wrap, type Sess } from '../src/sd.ts';
+import { lastReply, NO_OPEN, parseArgs, pick, pickClosed, row, SESSION_MARK, stateOf, waitFor, waitListed, waitOpen, wrap, type Sess } from '../src/sd.ts';
 import { FROM_SESSION_MARK, isFromSession, isRelance } from '../src/quiet.ts';
 import { FILES, installSkill, uninstallSkill } from '../scripts/install-skill.ts';
 
@@ -69,6 +69,27 @@ describe('ligne de commande', () => {
   test('mal écrite : un texte qui dit quoi', () => {
     for (const bad of [['envoie', 'x'], ['send'], ['send', 'aaaa'], ['read', 'aaaa', 'trop'], ['list', 'x'], ['wait', 'a', '--until', 'fini'], ['wait', 'a', '--timeout', '0'], ['wait', 'a', '--timeout'], ['--inconnu', 'list'], ['list', '--port', '99999']])
       expect(typeof parseArgs(bad), bad.join(' ')).toBe('string');
+  });
+});
+
+describe('session neuve', () => {
+  test('new : un dossier, puis le message ; --branch et --model avec new seulement', () => {
+    expect(parseArgs(['new', '.', 'relis', 'la', 'PR', '--model', 'opus'])).toMatchObject({ cmd: 'new', target: '.', text: 'relis la PR', model: 'opus', branch: '' });
+    expect(parseArgs(['new', '--branch', 'feat/panier', 'C:\code\depot', 'corrige', '--force'])).toMatchObject({ cmd: 'new', target: 'C:\code\depot', branch: 'feat/panier', text: 'corrige --force' });
+    for (const bad of [['new'], ['new', '.'], ['new', '.', 'x', '--branch'], ['send', 'aaaa', 'x', '--branch', 'b'], ['list', '--model', 'opus'], ['new', '.', 'x', '--reopen']])
+      expect(typeof parseArgs(bad), bad.join(' ')).toBe('string');
+  });
+  test('lancée : rendue dès qu’elle est listée ; jamais listée : rien au bout du délai', async () => {
+    let t = 0; const now = () => t, sleep = async (ms: number) => { t += ms; };
+    let i = 0;
+    expect(await waitListed(async () => (++i < 4 ? null : A), { timeoutMs: 60_000, everyMs: 1000 }, sleep, now)).toBe(A);
+    expect(t).toBe(3000);
+    t = 0;
+    expect(await waitListed(async () => null, { timeoutMs: 5000, everyMs: 1000 }, sleep, now)).toBeNull();
+    expect(t).toBe(5000);
+  });
+  test('son premier message est marqué comme tout message d’une session', () => {
+    expect(isFromSession(wrap(A, 'relis la PR 12'))).toBe(true);
   });
 });
 
