@@ -3753,6 +3753,47 @@ function takeoverSession(hd, open) {
   }
   return null;
 }
+// Le chemin INVERSE : la demande du lanceur que porte une session, pour la dire sur sa fiche (numéro en lien vers le
+// ticket, étape chez le lanceur). La conversation d'un run rouverte dans un onglet porte la demande de ce run ; une
+// session qui a repris le sujet (tag TAKEN_FN, la règle de takeoverSession) porte la première demande qu'elle cite que
+// le lanceur connaît — titre, tags, sujet actuel, puis messages tapés —, à défaut la première citée. PURE (testée par
+// server/test/page-pure.test.ts) : session, runs et attentes de /api/launcher → { hd, title, stage, phase, listed } ou
+// null. `phase` : run en cours ; `listed` : le lanceur a un run de la demande dans sa vue. Session de ce poste seulement.
+function sessionRequest(it, runs, waiting) {
+  if (!it || it.machine || !it.sessionId) return null;
+  const list = runs || [], waits = waiting || [];
+  const own = list.find(r => r && r.sessionId === it.sessionId);
+  let hd = own ? String(own.hd) : null;
+  if (!hd) {
+    const tags = it.tags || [];
+    if (!tags.some(t => t && t.axis === 'fonction' && TAKEN_FN.includes(t.v))) return null;
+    const cited = [];
+    for (const s of [it.title, it.name, ...tags.map(t => t && t.axis === 'hd' && t.v), it.topicHd, ...(it.prompts || []).map(p => p && p.text)])
+      for (const m of String(s || '').matchAll(/HD-(\d{4,10})(?!\d)/gi)) if (!cited.includes(m[1])) cited.push(m[1]);
+    hd = cited.find(n => list.some(r => r && String(r.hd) === n) || waits.some(w => w && String(w.hd) === n)) || cited[0] || null;
+  }
+  if (!hd) return null;
+  const mine = list.filter(r => r && String(r.hd) === hd).sort((a, b) => b.at - a.at), run = mine.find(r => r.running) || mine[0] || null;
+  const w = waits.find(x => x && String(x.hd) === hd) || null;
+  return { hd, title: (run && run.title) || (w && w.title) || '', stage: (run && ((run.view && run.view.stage) || run.stage)) || (w && w.stage) || null,
+    phase: run && run.running ? run.phase || null : null, listed: !!run };
+}
+// La demande de la session, sur la ligne des tags de sa fiche : « 📨 HD-… ↗ » ouvre le ticket (ui.ticketUrl), l'étape
+// qui suit ouvre la demande dans la page. Rien sans module « launcher », ni pour une demande que rien ne permet d'ouvrir.
+function requestLink(it) {
+  const q = runData ? sessionRequest(it, runData.runs, runData.waiting) : null; if (!q) return null;
+  const url = ui().ticketUrl, known = q.listed || !!q.stage; if (!url && !known) return null;
+  const box = el('span', 'hreq'), ref = '📨 HD-' + q.hd;
+  if (url) { const a = el('a', null, ref + ' ↗'); a.href = url + q.hd; a.target = '_blank'; a.rel = 'noopener'; a.title = T('Ouvrir la demande dans l’outil de tickets', 'Open the request in the ticket tool') + (q.title ? ' — ' + q.title : ''); box.append(a); }
+  else { const s = el('span', null, ref); if (q.title) s.title = q.title; box.append(s); }
+  const state = abandonedOf(q.hd) ? T('demande close', 'request closed') : q.phase ? '⏳ ' + (RUN_FR[q.phase] || q.phase) + T(' en cours', ' running') : q.stage ? STAGE_FR[q.stage] || q.stage : '';
+  if (known) {
+    const a = el('a', null, state || T('voir la demande', 'view the request')); a.href = '#';
+    a.title = T('Où en est la demande chez le lanceur — ouvre la demande dans la page', 'Where the request stands with the launcher — opens the request in the page');
+    a.onclick = e => { e.preventDefault(); openRun(q.hd); }; box.append(' · ', a);
+  }
+  return box;
+}
 const runGroup = () => {
   const runs = runData ? runData.runs : [], waiting = runData ? runData.waiting : [], open = data ? data.sessions : [], cards = cardsOn() ? runData.cards || [] : [];
   // Les demandes VIVANTES, chacune avec tous ses runs connus : ce qui t'attend ne quitte pas la liste à minuit.
@@ -8444,6 +8485,7 @@ function renderDetail(force) {
   // (repli retenu pour toutes les sessions : cc.headmore).
   const hrow = el('div', 'hrow'), dtags = tagChips(it, 'dtags'); if (dtags) hrow.append(dtags);
   const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); const dt = deployTag(it); if (dt) pr.append(dt); hrow.append(pr); }
+  { const rq = requestLink(it); if (rq) hrow.append(rq); }
   const more = localStorage.getItem('cc.headmore') === '1'; head.classList.toggle('more', more);
   // Écran étroit : « détails » replie aussi la fiche (indicateurs, MCP, git, résumé, fichiers — voir app.css), d'où son nom.
   const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : NARROW.matches ? T('▸ fiche et détails', '▸ sheet and details') : T('▸ détails', '▸ details')); dt.href = '#';
