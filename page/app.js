@@ -885,7 +885,9 @@ function accountTick() {
   say(T('compte Claude connecté : ', 'Claude account signed in: ') + who);
   if (!sw.restart) return;
   acctAsked = 0;
-  if (canWrite && restartPlan(allItems()).go.length) void restartMany(T('Compte connecté : ' + who + '. ', 'Signed-in account: ' + who + '. '));
+  if (!canWrite) return;
+  const all = allItems();   // inactives tout de suite, celles au travail à la fin de leur tour : une seule question
+  if (restartPlan(all).go.length || laterPlan(all, data.relaunchLater).length) void restartMany({ lead: T('Compte connecté : ' + who + '. ', 'Signed-in account: ' + who + '. '), later: true });
 }
 // Ligne « compte connecté » de la vue d'ensemble, sous les cartes de quota (ou seule, module « quota » éteint).
 function accountPanel() {
@@ -1814,6 +1816,23 @@ function browserPairs() {
 }
 // La case « Chrome » du poste d'une session : celle d'ici pour une session d'ici, rien pour une session d'un autre poste.
 function chromeOf(it) { return it.machine ? null : (((data && data.connections && data.connections.list) || []).find(c => c.kind === 'chrome') || null); }
+// ── Compte d'une session, relance à la fin du tour ──
+// Le serveur marque `formerAccount` la session dont le process a démarré avant la bascule de compte et qui n'a pas
+// retravaillé sous le nouveau (usage.ts), et tient les demandes de relance différée (`relaunchLater` de l'état, par
+// identifiant de session : relaunch-later.ts). accountTag est PURE (testée) : (restée sur l'ancien compte ?, demande de
+// relance ou null) → null, ou { text, tip, bad }. La demande l'emporte : elle dit ce qui va se passer.
+function accountTag(former, later) {
+  if (later) return { text: T('↻ relance en fin de tour', '↻ restart at end of turn'), bad: false,
+    tip: T('Le serveur relance cette session (/exit puis --resume) dès qu’elle est au repos', 'The server restarts this session (/exit then --resume) as soon as it is idle') + (former ? T(' : elle passera sur le compte connecté', ': it will move to the signed-in account') : '') + (later.why ? T('.\nEn attente : ', '.\nWaiting: ') + later.why : '.') };
+  if (former) return { text: T('ancien compte', 'former account'), bad: true,
+    tip: T('Son process a démarré avant le changement de compte et n’a pas retravaillé sous le nouveau : elle consomme encore l’ancien compte, ou perdra ses connecteurs MCP au prochain tour. Relance-la (vue d’ensemble : « Relancer les sessions ») pour la passer sur le compte connecté.', 'Its process started before the account switch and has not worked under the new one: it still uses the former account, or will lose its MCP connectors at its next turn. Restart it (overview: "Restart sessions") to move it to the signed-in account.') };
+  return null;
+}
+function accountTagEl(it, cls) {
+  if (!isLive(it)) return null;
+  const l = hostOf(it, data).relaunchLater, g = accountTag(!!it.formerAccount, (l && it.sessionId && l[it.sessionId]) || null); if (!g) return null;
+  const x = el('span', cls + ' navtag' + (g.bad ? ' bad' : ''), g.text); x.title = g.tip; return x;
+}
 function browserTagEl(it, cls) { const g = isLive(it) ? browserTag(it.browser, chromeOf(it), browserPlace(it.browser, it.machine, browserPairs())) : null; if (!g) return null; const x = el('span', cls + ' navtag' + (g.level === 'waiting' ? ' bad' : ''), '🌐 ' + g.text); x.title = g.tip; return x; }
 // Pastille d'une session dont un serveur MCP est tombé (état : it.mcpDown) ; '' sinon. Pure (testée).
 function mcpDownTag(down) {
@@ -2297,16 +2316,36 @@ function restartPlan(items) {
 }
 const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('Inactives', 'Idle'), ['idle']]];
 const restartCounts = list => RESTART_GROUPS.map(([t, st]) => [t, list.filter(it => st.includes(it.state)).length]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join(' · ');
-const restartSig = () => { const p = restartPlan(allItems()); return (canWrite ? 'w' : 'r') + (restartingMany ? '!' : '') + p.go.map(it => it.key + it.state).join(',') + '|' + p.skip.map(s => s.it.key).join(','); };
+// À relancer PLUS TARD, à la fin de leur tour (serveur : relaunch-later.ts) : les sessions d'ici, avec terminal, qui ne
+// sont pas inactives — au travail, commande en arrière-plan, bloquées sur une question — et pas déjà demandées
+// (`pending` : `relaunchLater` de l'état). Pure (testée).
+function laterPlan(items, pending) {
+  return items.filter(it => it.kind === 'open' && !it.headless && !!it.sessionId && it.status !== 'idle' && !(pending && pending[it.sessionId]));
+}
+const laterPending = () => { const p = (data && data.relaunchLater) || {}; return allItems().filter(it => it.kind === 'open' && it.sessionId && p[it.sessionId]).map(it => ({ it, why: p[it.sessionId].why || '' })); };
+const formerItems = () => allItems().filter(it => it.kind === 'open' && !it.headless && it.formerAccount);
+const restartSig = () => { const all = allItems(), p = restartPlan(all); return (canWrite ? 'w' : 'r') + (restartingMany ? '!' : '') + p.go.map(it => it.key + it.state).join(',') + '|' + p.skip.map(s => s.it.key).join(',')
+  + '|' + laterPlan(all, data && data.relaunchLater).map(it => it.key).join(',') + '|' + laterPending().map(x => x.it.key + x.why).join(',') + '|' + formerItems().map(it => it.key + it.status).join(','); };
 let restartingMany = false;
-async function restartMany(lead) {                        // `lead` : ce qui amène la question (compte changé), devant elle
+// `o.lead` : ce qui amène la question (compte changé), devant elle ; `o.only` : ne garder que ces sessions ;
+// `o.later` : celles qui ne sont pas inactives sont demandées pour la fin de leur tour, dans la même question.
+async function restartMany(o = {}) {
   if (restartingMany || !canWrite) return;
-  const { go, skip } = restartPlan(allItems());
-  if (!go.length) return say(T('aucune session à relancer', 'no session to restart'));
-  if (!await ask((typeof lead === 'string' ? lead : '') + T('Relancer ' + plural(go.length, 'session', 'sessions') + ' ?\n\n', 'Restart ' + plural(go.length, 'session', 'sessions') + '?\n\n') + restartCounts(go)
+  const items = allItems().filter(o.only || (() => true));
+  const late = o.later ? laterPlan(items, data && data.relaunchLater) : [], lateKeys = new Set(late.map(it => it.key));
+  const plan = restartPlan(items), go = plan.go, skip = plan.skip.filter(s => !lateKeys.has(s.it.key));
+  if (!go.length && !late.length) return say(T('aucune session à relancer', 'no session to restart'));
+  const lateText = late.length ? T('\n\nÀ la fin de leur tour (' + late.length + ') :\n', '\n\nAt the end of their turn (' + late.length + '):\n') + late.map(it => '• ' + label(it)).join('\n')
+    + T('\nLe serveur relance chacune dès qu’elle est au repos, sans autre question ; une demande est abandonnée après 12 h, et s’annule depuis la vue d’ensemble.', '\nThe server restarts each one as soon as it is idle, without asking again; a request is dropped after 12 h, and can be cancelled from the overview.') : '';
+  if (!go.length) {
+    if (!await ask((o.lead || '') + T('Relancer ' + plural(late.length, 'session', 'sessions') + ' à la fin de ' + (late.length > 1 ? 'leur' : 'son') + ' tour ?', 'Restart ' + plural(late.length, 'session', 'sessions') + ' at the end of ' + (late.length > 1 ? 'their' : 'its') + ' turn?') + lateText, T('Relancer en fin de tour', 'Restart at end of turn'))) return;
+    return void restartLater(late, true);
+  }
+  if (!await ask((o.lead || '') + T('Relancer ' + plural(go.length, 'session', 'sessions') + ' ?\n\n', 'Restart ' + plural(go.length, 'session', 'sessions') + '?\n\n') + restartCounts(go)
     + T('\n\nChacune reçoit /exit puis reprend sa conversation (--resume), dans son onglet quand c’est possible, sinon dans un nouvel onglet. Le process redémarre : nouveau compte pris en compte, serveurs MCP réinitialisés. Une session dont l’invite porte un brouillon est laissée telle quelle.', '\n\nEach one gets /exit then resumes its conversation (--resume), in its own tab when possible, otherwise in a new tab. The process restarts: new account taken into account, MCP servers reset. A session with a draft in its prompt is left as it is.')
-    + (skip.length ? T('\n\nNon relancée' + (skip.length > 1 ? 's' : '') + ' :\n', '\n\nNot restarted:\n') + skip.map(s => '• ' + label(s.it) + ' — ' + s.why).join('\n') : '')
+    + lateText + (skip.length ? T('\n\nNon relancée' + (skip.length > 1 ? 's' : '') + ' :\n', '\n\nNot restarted:\n') + skip.map(s => '• ' + label(s.it) + ' — ' + s.why).join('\n') : '')
     + T('\n\nDurée : environ ' + Math.round(20 + go.length * 1.5) + ' s.', '\n\nDuration: about ' + Math.round(20 + go.length * 1.5) + ' s.'), T('Relancer', 'Restart'))) return;
+  if (late.length) await restartLater(late, true, true);
   restartingMany = true; say(T('relance de ' + plural(go.length, 'session', 'sessions') + '…', 'restarting ' + plural(go.length, 'session', 'sessions') + '…')); renderDetail(true);
   try {
     const r = await (await fetch('/api/relaunch-many', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ pids: go.map(it => it.pid) }) })).json();
@@ -2316,15 +2355,40 @@ async function restartMany(lead) {                        // `lead` : ce qui am�
   } catch { say(T('échec de la demande', 'request failed')); }
   restartingMany = false; tick(); loadClosed();
 }
+// Pose (`on`) ou retire la demande de relance à la fin du tour pour ces sessions (serveur : /api/relaunch-later).
+async function restartLater(list, on, quiet) {
+  if (!canWrite || !list.length) return;
+  try {
+    await (await fetch('/api/relaunch-later', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ ids: list.map(it => it.sessionId), on }) })).json();
+    if (!quiet) say(on ? T(plural(list.length, 'session sera relancée', 'sessions seront relancées') + ' à la fin de ' + (list.length > 1 ? 'leur' : 'son') + ' tour', plural(list.length, 'session', 'sessions') + ' will restart at the end of ' + (list.length > 1 ? 'their' : 'its') + ' turn') : T('relance en fin de tour annulée', 'restart at end of turn cancelled'));
+  } catch { say(T('échec de la demande', 'request failed')); }
+  if (!quiet) tick();
+}
 function restartPanel() {
   if (!canWrite) return null;
-  const { go, skip } = restartPlan(allItems()); if (!go.length && !skip.length) return null;
+  const all = allItems(), { go, skip } = restartPlan(all), late = laterPlan(all, data && data.relaunchLater), pend = laterPending(), former = formerItems();
+  if (!go.length && !skip.length && !late.length && !pend.length) return null;
   const wrap = el('div');
   wrap.append(el('h2', null, T('Relancer les sessions — ', 'Restart sessions — ') + go.length));
   const act = el('div', 'actions');
   const b = el('button', 'primary', restartingMany ? T('Relance en cours…', 'Restarting…') : T('Relancer les ' + plural(go.length, 'session', 'sessions') + '…', 'Restart ' + plural(go.length, 'session', 'sessions') + '…')); b.disabled = restartingMany || !go.length;
   b.title = T('Ferme (/exit) puis reprend (--resume) les sessions « À traiter », « ⏳ Attente Teams » et « Inactives » : à faire après un changement de compte, ou pour réinitialiser les serveurs MCP. Les sessions au travail ne sont pas touchées.', 'Closes (/exit) then resumes (--resume) the "To handle", "⏳ Waiting on Teams" and "Idle" sessions: do it after an account change, or to reset the MCP servers. Working sessions are not touched.');
-  b.onclick = restartMany; act.append(b); wrap.append(act);
+  b.onclick = () => void restartMany(); act.append(b);
+  if (former.length) {                                     // restées sur l'ancien compte : celles-là seulement, inactives ou non
+    const f = el('button', null, T('Restées sur l’ancien compte : ' + former.length + '…', 'Still on the former account: ' + former.length + '…')); f.type = 'button'; f.disabled = restartingMany;
+    f.title = T('Ne relance que les sessions dont le process a démarré avant le changement de compte et qui n’ont pas retravaillé sous le nouveau : les inactives tout de suite, les autres à la fin de leur tour.', 'Restarts only the sessions whose process started before the account switch and that have not worked under the new one: the idle ones now, the others at the end of their turn.');
+    f.onclick = () => void restartMany({ only: it => !!it.formerAccount, later: true }); act.append(f);
+  }
+  if (late.length) {
+    const l = el('button', null, T('À la fin de leur tour : ' + late.length + '…', 'At the end of their turn: ' + late.length + '…')); l.type = 'button';
+    l.title = T('Les sessions au travail, bloquées sur une question ou qui attendent une commande en arrière-plan : le serveur relance chacune dès qu’elle est au repos.', 'The sessions that are working, waiting on a question or on a background command: the server restarts each one as soon as it is idle.');
+    l.onclick = () => void restartMany({ only: it => it.status !== 'idle', later: true }); act.append(l);
+  }
+  wrap.append(act);
+  for (const p of pend) {                                  // demandes en attente : ce que chacune attend, et l'annuler
+    const row = el('div', 'laterrow'), x = el('button', null, T('Annuler', 'Cancel')); x.type = 'button'; x.onclick = () => void restartLater([p.it], false);
+    row.append(el('span', null, '↻ ' + label(p.it) + T(' — relance à la fin de son tour', ' — restart at the end of its turn') + (p.why ? ' (' + p.why + ')' : '')), x); wrap.append(row);
+  }
   wrap.append(el('div', 'empty', (restartCounts(go) || T('aucune session inactive', 'no idle session')) + (skip.length ? T(' — ' + skip.length + ' laissée' + (skip.length > 1 ? 's' : ''), ' — ' + skip.length + ' left alone') + ' (' + skip.map(s => label(s.it) + T(' : ', ': ') + s.why).join(' ; ').slice(0, 240) + ')' : '')));
   return wrap;
 }
@@ -2717,6 +2781,7 @@ function mosaicTile(t) {
     sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
     if (mcpDownTag(it.mcpDown)) { const x = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); sub.append(' ', x); }
     { const x = browserTagEl(it, 'tag'); if (x) sub.append(' ', x); }
+    { const x = accountTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     const fu = mosaicFull.get(t.key);
     const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text, it) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
     node.append(head, body);
@@ -6831,6 +6896,7 @@ function renderList() {
       const mdt = isLive(it) ? mcpDownTag(it.mcpDown) : '';
       if (mdt) { const x = el('span', 'tw mcpdown', mdt); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); r.append(x); }
       { const x = browserTagEl(it, 'tw'); if (x) r.append(x); }
+      { const x = accountTagEl(it, 'tw'); if (x) r.append(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
       if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); r.append(x); }
       if (canWrite && closable(it)) {                    // « peut se fermer » (inactive, tout est mergé) : ✕ la ferme sans ouvrir la session
@@ -8702,6 +8768,7 @@ function renderDetail(force) {
   if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', '⏰ ' + schedOf(it).map(j => j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?').join(', ')); t.title = schedList(it); chip.append(t); }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
+  { const t = accountTagEl(it, 'tag'); if (t) chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
   // Dossier de la session, toujours visible : son nom seul (la ligne est étroite) ; le chemin complet est dans

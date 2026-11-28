@@ -121,6 +121,7 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   const t = obj(st.teams);
   if (t) out.teams = { enabled: t.enabled, reminders: t.reminders, sessions: own(t.sessions, ids), inbound: own(t.inbound, ids), validations: own(t.validations, ids) };
   out.autoClose = own(st.autoClose, ids);
+  if (obj(st.relaunchLater)) out.relaunchLater = own(st.relaunchLater, ids);   // absent d'un pair plus ancien
   const h = obj(st.handoffs);
   if (h) out.handoffs = {
     auto: (Array.isArray(h.auto) ? h.auto : []).filter((x) => typeof x === 'string' && ids.has(x)),

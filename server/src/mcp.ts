@@ -67,12 +67,15 @@ export interface McpFold {
   gone: Map<string, McpWhy>;
   /** Organisation du compte connecté (`credential_org`, écrit au démarrage et à chaque changement de compte). */
   org: string | null;
+  /** Heure de cette ligne `credential_org` (ms) ; null : aucune, ou sans date. Dit si la session a repris le compte
+   *  connecté APRÈS une bascule (usage.ts, onFormerAccount). */
+  orgAt: number | null;
   /** Organisation du compte sous lequel chaque serveur a (re)gagné ses outils ; null : inconnue. */
   addedOrg: Map<string, string | null>;
   at: number | null;
   resetTools: boolean; resetInstr: boolean;
 }
-export const newFold = (): McpFold => ({ tools: new Map(), instr: new Set(), names: new Map(), pending: [], auth: [], failed: [], ever: new Set(), known: new Set(), lostAt: new Map(), gone: new Map(), org: null, addedOrg: new Map(), at: null, resetTools: false, resetInstr: false });
+export const newFold = (): McpFold => ({ tools: new Map(), instr: new Set(), names: new Map(), pending: [], auth: [], failed: [], ever: new Set(), known: new Set(), lostAt: new Map(), gone: new Map(), org: null, orgAt: null, addedOrg: new Map(), at: null, resetTools: false, resetInstr: false });
 
 /** Clé d'un serveur : son nom comme Claude Code l'écrit dans le nom de ses outils (`claude.ai Microsoft 365` →
  *  `claude_ai_Microsoft_365`). Pour un connecteur claude.ai, Claude Code fusionne aussi les `_` qui se suivent et retire
@@ -110,8 +113,8 @@ export function applyMcpLine(f: McpFold, line: string): void {
   if (o.type === 'system' && o.subtype === 'compact_boundary') { f.resetTools = true; f.resetInstr = true; return; }
   const a = o.attachment as Record<string, unknown> | undefined;
   if (o.type !== 'attachment' || !a || typeof a !== 'object') return;
-  if (a.type === 'credential_org') { if (typeof a.organizationUuid === 'string' && a.organizationUuid) f.org = a.organizationUuid; return; }
   const t = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN;
+  if (a.type === 'credential_org') { if (typeof a.organizationUuid === 'string' && a.organizationUuid) { f.org = a.organizationUuid; f.orgAt = Number.isFinite(t) ? t : null; } return; }
   if (a.type === 'mcp_instructions_delta') {
     if (f.resetInstr) { f.instr.clear(); f.resetInstr = false; }
     for (const n of strs(a.removedNames)) {

@@ -94,6 +94,9 @@ describe('le poste d’un pair', () => {
     expect(h.teams).toEqual({ enabled: true, reminders: false, sessions: { [A]: [{ status: 'open' }] }, inbound: {}, validations: { [A]: { total: 1 } } });
     expect(h.autoClose).toEqual({ [A]: { at: 20_000 } });
     expect(h.handoffs).toEqual({ auto: [A], jobs: [{ from: Z, to: A, at: 1 }] });
+    // relances à la fin du tour : même règle ; un pair plus ancien n'en envoie pas
+    expect(h).not.toHaveProperty('relaunchLater');
+    expect(peerHost({ ...state, relaunchLater: { [A]: { at: 5 }, [Z]: { at: 6 } } }, new Set([A, B]), 10_000)!.relaunchLater).toEqual({ [A]: { at: 5 } });
   });
   test('liste fermée : le reste de l’état d’un pair n’arrive pas à la page', () => {
     const h = peerHost(state, new Set([A]), 10_000)!;

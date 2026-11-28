@@ -977,6 +977,21 @@ The overview names the signed-in account, with or without the `quota` module, an
 - From this machine only, on a page allowed to write: the buttons are not shown through the relay. An account
   switched with `/login` in a session is announced the same way, without the restart offer.
 
+**Which sessions are still on the former account.** The server notes the time it sees the signed-in account change.
+A session whose process started before that, and whose transcript shows no turn under the new account since, carries
+a red **former account** tag in the list, the mosaic and its sheet; the overview has **Still on the former
+account: N…**, which restarts those only. The tag goes once the session restarted, or worked a turn under the new
+account. Two limits: a switch made while the server was stopped is dated from its restart, and two accounts of one
+organization are told apart by the restart only.
+
+**Restart at the end of the turn.** A working session cannot be restarted on the spot. The restart question asked
+after a switch lists them too, and **At the end of their turn: N…** in the overview asks for them alone: the main
+server then restarts each one (`/exit`, then `--resume`, in its own tab when possible) as soon as it is idle,
+one at a time. The session shows **↻ restart at end of turn** meanwhile, and the overview lists each request with
+what it waits for and a **Cancel** button. A restart that is refused (a draft in the prompt, a scheduled task
+waiting) is tried again at the end of the following turn; a request is dropped when the session closed, already
+restarted, or after 12 hours. Requests survive a restart of the server.
+
 ### Tags
 
 Tags are read from `~/.claude/state/session-tags/`. They are written by `server/src/tagger.ts`, a standalone

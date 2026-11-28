@@ -66,22 +66,53 @@ export function readClaudeUsage(cfg: Config): unknown[] {
  * Plusieurs comptes partagent le même profil (bascule par /login) : c'est celui-là que consomment les sessions.
  * Relu seulement quand le fichier change ; null si illisible ou déconnecté.
  */
-let acctCache: { file: string; stamp: number; value: { uuid: string; email: string } | null } = { file: '', stamp: -1, value: null };
-export function activeAccount(cfg: Config): { uuid: string; email: string } | null {
+export interface Account { uuid: string; email: string; org: string }
+let acctCache: { file: string; stamp: number; value: Account | null } = { file: '', stamp: -1, value: null };
+export function activeAccount(cfg: Config): Account | null {
   const inDir = join(cfg.claude, '.claude.json');
   const f = mtimeMs(inDir) ? inDir : join(dirname(cfg.claude), '.claude.json');
   const stamp = mtimeMs(f);
   if (f === acctCache.file && stamp === acctCache.stamp) return acctCache.value;
-  let value: { uuid: string; email: string } | null = null;
+  let value: Account | null = null;
   try {
-    const j = JSON.parse(stripBom(readText(f) ?? '')) as { oauthAccount?: { accountUuid?: unknown; emailAddress?: unknown } };
+    const j = JSON.parse(stripBom(readText(f) ?? '')) as { oauthAccount?: { accountUuid?: unknown; emailAddress?: unknown; organizationUuid?: unknown } };
     const uuid = psString(j.oauthAccount?.accountUuid);
-    value = uuid ? { uuid, email: psString(j.oauthAccount?.emailAddress) } : null;
+    value = uuid ? { uuid, email: psString(j.oauthAccount?.emailAddress), org: psString(j.oauthAccount?.organizationUuid) } : null;
   } catch { /* illisible : inconnu */ }
   acctCache = { file: f, stamp, value };
   return value;
 }
 export const activeAccountUuid = (cfg: Config): string | null => activeAccount(cfg)?.uuid ?? null;
+
+/**
+ * DEPUIS QUAND ce compte est le compte connecté. `.claude.json` ne le dit pas : le serveur note l'heure à laquelle il
+ * VOIT le compte changer (`since`), et la garde d'un démarrage à l'autre (state.ts). `since` vaut 0 tant qu'il n'a vu
+ * aucune bascule (premier relevé) : rien n'est alors dit des sessions. Déconnecté ou illisible (`uuid` null) : le
+ * relevé d'avant est gardé — une reconnexion au même compte n'est pas une bascule. Pure.
+ */
+export interface AccountSince { uuid: string; since: number }
+export function accountSince(prev: AccountSince | null, uuid: string | null, now: number): AccountSince | null {
+  if (!uuid) return prev;
+  if (!prev) return { uuid, since: 0 };
+  return prev.uuid === uuid ? prev : { uuid, since: now };
+}
+/** Relevé gardé sur disque : rien d'autre qu'un identifiant et une heure. Pure. */
+export function readAccountSince(v: unknown): AccountSince | null {
+  const o = v && typeof v === 'object' ? v as Record<string, unknown> : null;
+  return o && typeof o.uuid === 'string' && o.uuid && typeof o.since === 'number' && Number.isFinite(o.since) && o.since >= 0 ? { uuid: o.uuid, since: o.since } : null;
+}
+/**
+ * Cette session tourne-t-elle encore sous le compte D'AVANT la bascule ? Oui quand son process a démarré avant
+ * (`startedAt` < `since`) et que son transcript ne porte, depuis, aucune ligne `credential_org` au nom de
+ * l'organisation du compte connecté (`org`, `orgAt` : mcp.ts). Claude Code écrit cette ligne au début d'un tour quand
+ * le compte a changé : une session qui a retravaillé sous le nouveau compte n'est donc plus signalée, une session au
+ * repos depuis la bascule le reste jusqu'à sa relance. Deux comptes de la même organisation ne se distinguent pas par
+ * cette ligne : la session reste signalée jusqu'à sa relance. Aucune bascule vue (`since` 0) : non. Pure.
+ */
+export function onFormerAccount(s: { startedAt: number; org: string | null; orgAt: number | null }, acct: { org: string } | null, since: number): boolean {
+  if (!acct || !since || !s.startedAt || s.startedAt >= since) return false;
+  return !(s.org !== null && s.org === acct.org && s.orgAt !== null && s.orgAt >= since);
+}
 /**
  * Marque `active` le relevé du compte connecté (pure). Compte connecté inconnu ⇒ aucun n'est marqué.
  * Compte connecté connu SANS relevé (bascule par /login, avant la prochaine mesure) : une ligne « en attente » à son nom
