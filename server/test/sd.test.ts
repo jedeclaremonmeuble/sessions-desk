@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { lastReply, NO_OPEN, parseArgs, pick, pickClosed, row, SESSION_MARK, stateOf, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
+import { lastReply, NO_OPEN, parseArgs, pick, pickClosed, row, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
 import { FROM_SESSION_MARK, isFromSession, isRelance } from '../src/quiet.ts';
 import { FILES, installSkill, uninstallSkill } from '../scripts/install-skill.ts';
 
@@ -95,6 +95,20 @@ describe('session neuve', () => {
   });
   test('son premier message est marqué comme tout message d’une session', () => {
     expect(isFromSession(wrap(A, 'relis la PR 12'))).toBe(true);
+  });
+});
+
+describe('nom d’une session lancée', () => {
+  test('--name avec new seulement', () => {
+    expect(parseArgs(['new', '.', 'relis', 'la', 'PR', '--name', 'Relecture PR 12'])).toMatchObject({ cmd: 'new', name: 'Relecture PR 12', text: 'relis la PR' });
+    for (const bad of [['send', 'aaaa', '--name', 'x', 'salut'], ['new', '.', 'x', '--name']]) expect(typeof parseArgs(bad), bad.join(' ')).toBe('string');
+  });
+  test('sans --name : la première phrase de la tâche, ou son début coupé à un mot', () => {
+    expect(taskName('Relis la PR 12 du dépôt. Liste ce qui bloque le merge.')).toBe('Relis la PR 12 du dépôt');
+    expect(taskName('  Purge   les worktrees\nlivrés  ')).toBe('Purge les worktrees livrés');
+    expect(taskName('Relecture seule, ne modifie aucun fichier, ne pousse rien et ne commente pas sur GitHub : relis la PR 6')).toBe('Relecture seule, ne modifie aucun fichier, ne pousse rien…');
+    expect(taskName('Dis "bonjour" à la session')).toBe('Dis bonjour à la session');
+    expect(taskName('Ok. Relis tout le dépôt')).toBe('Ok. Relis tout le dépôt');
   });
 });
 

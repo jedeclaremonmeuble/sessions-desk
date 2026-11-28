@@ -19,7 +19,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
 | `send <session> <message…> [--reopen]` | Types a message into a session and returns at once. |
 | `wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working; prints its state. With several sessions: returns once one of them is done (all of them with `--all`) and prints one line per session. |
 | `ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply. |
-| `new <folder> <message…> [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message; prints its id once it is listed. |
+| `new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message; prints its id once it is listed. |
 
 `<session>` is the start of its id (as `list` prints it), its pid, or a piece of its title when only one session
 matches. States: `working`, `blocked` (a dialog is waiting for the person), `idle` (ready for a message).
@@ -43,7 +43,8 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   number ("three sessions"), or one per item of a list they gave ("one session per pull request"). Splitting a task
   into several sessions is their decision, not yours: when they asked for "a session", start one. Above five, tell
   them how many you are about to start and wait for their answer. Say afterwards which sessions you started.
-  `<folder>` must be one Sessions Desk offers for a new
+  Give it `--name`: a short title of its task, in the user's language ("PR 12 review"); without it, the title is
+  the start of your message. `<folder>` must be one Sessions Desk offers for a new
   session (`.` is your current folder); a refusal lists them. `--branch <name>` starts it in a fresh worktree on
   that new branch. The first message carries your title like any other: write the whole task in it. `new` returns
   when the session is listed, not when it has answered: `wait` on the id it prints, then `read` (several sessions the
@@ -65,7 +66,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" read 3f2a91c0
 node "$HOME/.claude/skills/sessions-desk/sd.ts" ask 3f2a91c0 "Which endpoint did you rename, and is it merged? Reply in two lines." --timeout 300
 node "$HOME/.claude/skills/sessions-desk/sd.ts" wait 3f2a91c0 --until idle --timeout 900
 node "$HOME/.claude/skills/sessions-desk/sd.ts" wait 3f2a91c0 9b1e44d2 --all --timeout 1800
-node "$HOME/.claude/skills/sessions-desk/sd.ts" new . "Review pull request 12 of this repository and list what blocks the merge."
+node "$HOME/.claude/skills/sessions-desk/sd.ts" new . "Review pull request 12 of this repository and list what blocks the merge." --name "PR 12 review"
 ```
 
 If the command says Sessions Desk does not answer, the server is not running on this machine (or on another port:
