@@ -291,10 +291,14 @@ describe('bandeau de livraison', () => {
   test('demande traitée hors du lanceur (plus personne attendu, rien livré par lui) : le bandeau le dit, la ligne ne réclame plus rien', () => {
     const done = (stage: string, o: Partial<ViewInput> = {}) => view({ stage, waitingOn: 'recap', phase: 'dev', outcome: 'ready', latest: true, ...o });
     for (const stage of ['dev-abandoned', 'dev-failed', 'pr-closed', 'diagnosis-skipped', 'diagnosis-held', 'diagnosis-failed'])
-      expect(done(stage), stage).toMatchObject({ band: { look: 'none', kind: 'handled' }, look: 'done', todo: null, ball: 'done' });
+      expect(done(stage), stage).toMatchObject({ band: { look: 'none', kind: 'handled' }, todo: null, ball: 'done' });
+    // Dev mort : le dernier run de la demande ne la colore plus, qu'il soit noté réussi ou porte lui-même l'abandon.
+    for (const stage of ['dev-abandoned', 'dev-failed', 'pr-closed']) for (const outcome of ['ready', 'abandoned', 'failed', null])
+      expect(done(stage, { outcome }).look, stage + ' ' + outcome).toBe('idle');
+    expect(done('diagnosis-held', { phase: 'diagnostic', outcome: 'posted' }).look).toBe('done');
     for (const c of ['none', 'manual']) expect(done('diagnosis-held', { conclusion: c }).band?.kind, c).toBe('handled');
-    // Un échec du run lui-même reste dit ; tant que l'utilisateur est attendu, rien ne change.
-    expect(done('dev-failed', { outcome: 'failed' }).look).toBe('waiting');
+    // Un run plus ancien garde la couleur de son résultat ; tant que l'utilisateur est attendu, rien ne change.
+    expect(done('dev-abandoned', { outcome: 'abandoned', latest: false }).look).toBe('waiting');
     expect(view({ stage: 'dev-abandoned', waitingOn: 'actor', phase: 'dev', outcome: 'ready', latest: true })).toMatchObject({ band: { kind: 'dev-abandoned' }, look: 'waiting' });
     // Ce que le lanceur a livré, ce qui est en route et une étape inconnue gardent leur bandeau.
     expect(done('in-production', { phase: 'production' }).band).toEqual({ look: 'prod', kind: 'in-production' });
