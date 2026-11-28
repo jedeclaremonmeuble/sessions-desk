@@ -972,6 +972,13 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 /* Worktrees du poste (🌿) : actions sous chaque ligne, dernier commit, refus de suppression. */
 .wtrow .wtacts { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin-top:6px; } .wtrow .wtacts button { padding:2px 10px; font-size:calc(12px * var(--subk, 1)); }
 .wtbulk { margin:4px 0 10px; }
+/* Écran « Postes » : une ligne par poste, sur le gabarit des lignes de worktree. */
+.hosts { margin-top:12px; } .hostrow.up { --c:var(--busy); } .hostrow .hl { margin-top:3px; } .hostrow.old .hl { opacity:.7; } .hostnone { margin:10px 0 0; }
+.hostrow .hsess { display:flex; flex-wrap:wrap; gap:2px 14px; } .hostrow .hst b { color:var(--c); font-variant-numeric:tabular-nums; }
+.hostrow .hst.auto, .hostrow .hst.idle, .hostrow .hst.teams { --c:var(--ink); }
+.hostrow .hvit { display:flex; flex-wrap:wrap; gap:2px 14px; } .hostrow .hvit.stale { opacity:.6; } .hostrow .vcell b { color:var(--ink); font-variant-numeric:tabular-nums; }
+.hostrow .vcell.ask b { color:var(--ask); } .hostrow .vcell.waiting b { color:var(--waiting); } .hostrow .gitbox { margin-top:3px; font-size:inherit; } .hostrow .gitbox .gl { margin-top:0; }
+.hostrow .gitbox .gl > .tag:first-child { margin-left:0; }
 .wtrow .wtlast { font-style:italic; overflow-wrap:anywhere; } .wtrow .wterr { color:var(--waiting); }
 .tag.wt-active, .tag.wt-pr-open { color:var(--busy); } .tag.wt-dirty { color:var(--waiting); } .tag.wt-unpushed { color:var(--ask); } .tag.wt-delivered { color:var(--done); }
 .tag.wt-idle, .tag.wt-stale, .tag.wt-unknown, .tag.wt-abandoned, .tag.wt-gone, .tag.wt-main { color:var(--mute); }

@@ -15,6 +15,10 @@
 // (c'est lui que ses sessions consomment), ses signes vitaux, sa version, et les tables par session — attentes et
 // validations Teams, fermeture automatique, passations. Tout cela se LIT d'ici ; rien ne s'y commande.
 //
+// Du DERNIER relevé réussi d'un poste, on garde de quoi le dire quand il ne répond plus (`last`, vue « Postes » de la
+// page) : le poste seul — quota, signes vitaux, version — et le nombre de ses sessions, sans aucune table par session.
+// Gardé dans le dossier d'état (`sessions-dashboard-peers-last.json`) pour survivre à un redémarrage du serveur.
+//
 // Rien d'autre n'est recopié : favoris, tags, transcripts restent sur le poste qui porte la session. Un pair injoignable
 // (éteint, en veille) est un état normal : il est dit, il ne ralentit rien (lectures en parallèle, hors de la boucle).
 import { readFile } from 'node:fs/promises';
@@ -125,6 +129,30 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   return out;
 }
 
+/** Dernier relevé réussi d'un poste : quand (horloge de ce poste), combien de sessions, et le poste lui-même. */
+export interface PeerLast { at: number; n: number; host: Record<string, unknown> }
+/** Ce qu'on garde d'un poste (`peerHost`) pour le dire quand il ne répond plus : liste fermée, rien par session. */
+export function lastHost(host: unknown): Record<string, unknown> {
+  const h = obj(host), out: Record<string, unknown> = {};
+  if (!h) return out;
+  if (Array.isArray(h.quota)) out.quota = h.quota.filter((q) => obj(q) !== null).slice(0, MAX_ACCOUNTS);
+  for (const k of ['vitals', 'vitalsLevels', 'server']) if (obj(h[k])) out[k] = h[k];
+  return out;
+}
+/** Derniers relevés relus du dossier d'état : ceux des postes configurés, bien formés ; le reste est ignoré. */
+export function parseLast(raw: unknown, names: readonly string[]): Map<string, PeerLast> {
+  const out = new Map<string, PeerLast>(), all = obj(obj(raw)?.peers);
+  if (all) for (const name of names) {
+    const l = obj(all[name]);
+    if (!l || typeof l.at !== 'number' || !Number.isFinite(l.at) || l.at <= 0) continue;
+    out.set(name, { at: l.at, n: typeof l.n === 'number' && Number.isInteger(l.n) && l.n >= 0 ? l.n : 0, host: lastHost(l.host) });
+  }
+  return out;
+}
+/** Où les derniers relevés sont gardés entre deux démarrages ; une lecture ou une écriture en échec n'arrête rien. */
+export interface PeerStore { read(): unknown; write(text: string): void }
+const SAVE_MS = 10 * 60_000;   // tant qu'un poste répond, son dernier relevé est réécrit au plus toutes les 10 min
+
 export interface PeerView {
   name: string;
   /** Lu il y a moins de 10 s. */
@@ -137,21 +165,35 @@ export interface PeerView {
   sessions: Record<string, unknown>[];
   /** Le poste et ce qu'il range par session (`peerHost`) ; null tant qu'il n'est pas lu. */
   host: Record<string, unknown> | null;
+  /** Poste qui ne répond pas : son dernier relevé réussi (`lastHost`), s'il y en a un ; null quand il répond. */
+  last: PeerLast | null;
 }
 export interface Forwarded { status: number; type: string; body: Buffer }
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
-interface Slot { at: number; error: string | null; downAt: number; sessions: Record<string, unknown>[]; host: Record<string, unknown> | null; tried: number; busy: boolean }
+interface Slot { at: number; error: string | null; downAt: number; sessions: Record<string, unknown>[]; host: Record<string, unknown> | null; tried: number; busy: boolean; last: PeerLast | null }
 
 export class Peers {
   readonly names: string[];
   readonly #self: () => string | null;
   readonly #fetch: FetchFn;
   readonly #slots = new Map<string, Slot>();
+  readonly #store: PeerStore | null;
   #demand = 0;
+  #savedAt = 0;
 
-  constructor(names: string[], selfOrigin: () => string | null, fetchFn: FetchFn = (u, i) => fetch(u, i)) {
-    this.names = names; this.#self = selfOrigin; this.#fetch = fetchFn;
-    for (const n of names) this.#slots.set(n, { at: 0, error: null, downAt: 0, sessions: [], host: null, tried: 0, busy: false });
+  constructor(names: string[], selfOrigin: () => string | null, fetchFn: FetchFn = (u, i) => fetch(u, i), store: PeerStore | null = null) {
+    this.names = names; this.#self = selfOrigin; this.#fetch = fetchFn; this.#store = names.length ? store : null;
+    let kept = new Map<string, PeerLast>();
+    try { if (this.#store) kept = parseLast(this.#store.read(), names); } catch { /* pas de dernier relevé : rien à dire */ }
+    for (const n of names) this.#slots.set(n, { at: 0, error: null, downAt: 0, sessions: [], host: null, tried: 0, busy: false, last: kept.get(n) ?? null });
+  }
+  /** Écrit les derniers relevés connus. */
+  #save(now: number): void {
+    if (!this.#store) return;
+    this.#savedAt = now;
+    const peers: Record<string, PeerLast> = {};
+    for (const [name, s] of this.#slots) if (s.last) peers[name] = s.last;
+    try { this.#store.write(JSON.stringify({ v: 1, peers })); } catch { /* état seulement */ }
   }
   get enabled(): boolean { return this.names.length > 0; }
   has(name: string): boolean { return this.#slots.has(name); }
@@ -172,7 +214,8 @@ export class Peers {
   }
   async #poll(name: string, s: Slot): Promise<void> {
     const origin = peerOrigin(name, this.#self());
-    const down = (error: string): void => { s.error = error; s.sessions = []; if (!s.downAt) s.downAt = Date.now(); };
+    // Premier échec après une lecture réussie : le dernier relevé est écrit tout de suite, c'est lui qui sera montré.
+    const down = (error: string): void => { const first = !s.downAt && s.error === null && s.at > 0; s.error = error; s.sessions = []; if (!s.downAt) s.downAt = Date.now(); if (first) this.#save(Date.now()); };
     if (!origin) { down(this.#self() === null ? T('identité Tailscale de ce poste inconnue', 'Tailscale identity of this machine unknown') : T('nom de poste refusé', 'machine name refused')); return; }
     try {
       const r = await this.#fetch(`${origin}/api/state`, { headers: { [PEER_HEADER]: '1' }, signal: AbortSignal.timeout(POLL_TIMEOUT_MS), redirect: 'error' });
@@ -180,6 +223,8 @@ export class Peers {
       const now = Date.now(), st: unknown = await r.json();
       s.sessions = peerSessions(name, st, now); s.host = peerHost(st, new Set(s.sessions.map((x) => x.sessionId as string)), now);
       s.at = now; s.error = null; s.downAt = 0;
+      s.last = { at: now, n: s.sessions.length, host: lastHost(s.host) };
+      if (now - this.#savedAt > SAVE_MS) this.#save(now);
     } catch (e) { down(unreachable(e)); }
   }
 
@@ -189,7 +234,7 @@ export class Peers {
     return this.names.map((name) => {
       const s = this.#slots.get(name)!; const ok = s.at > 0 && now - s.at <= FRESH_MS && s.error === null;
       const error = !ok && now - s.tried <= FRESH_MS ? s.error : null;
-      return { name, ok, at: s.at, error, since: error === null ? 0 : s.downAt, sessions: ok ? s.sessions : [], host: ok ? s.host : null };
+      return { name, ok, at: s.at, error, since: error === null ? 0 : s.downAt, sessions: ok ? s.sessions : [], host: ok ? s.host : null, last: ok ? null : s.last };
     });
   }
 

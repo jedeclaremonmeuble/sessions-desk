@@ -27,6 +27,7 @@ longer explanations.
 | **Mosaic** (`g`) | Everything that waits for you as tiles, made for a second screen; a dialog is answered and a reply typed from the tile |
 | **Board** (`t`) | One card per pull request (or ticket, or session), in the most advanced column: to scope → in progress → in review → to merge → shipped |
 | **Worktrees** (`w`) | Every git worktree of your repositories: branch, uncommitted and unpushed work, pull request, session; delivered ones are removed from there, each checked again by the server |
+| **Machines** (`o`) | With [several machines](#several-machines): each one on a line — reachable or not, sessions by status, usage of the account signed in there, vitals, version |
 | **Read** | The live terminal screen of a session, or its full conversation rendered from the transcript |
 | **Why this status?** | Where a session's state comes from: the session file, the turn-end hook, the last screen read |
 | **Indicators and summary** | Time worked, turns, subagents with their cost; the sentence or two Claude Code writes about where the session stands |
@@ -580,7 +581,15 @@ screen or a conversation, reply, answer a dialog, mark as seen, start a new sess
   its vitals, and its server version. All of it is read-only from here.
 - Each of these machines has a 🖧 cell in the signals line: green while it answers, orange with "unreachable", for
   how long and why when it does not (powered off, asleep, access refused). Its sessions leave the list meanwhile.
-  A click opens that machine's own page.
+  A click opens the **Machines** screen.
+- The **Machines** screen (`🖧` in the `⋯` menu, key `o`, address `?view=hosts`) shows this machine and the others
+  together, one line each: reachable or not, its open sessions counted by status, the account signed in there with
+  its weekly quota, its vitals (in colour past a threshold), its server version, flagged when it differs from this
+  machine's. On top, the totals over the machines that answer: how many answer, sessions that wait for you, working,
+  idle. A machine that does not answer shows its last successful reading instead, dated ("read 3 h ago"): the
+  number of sessions it had, its quota, vitals and version — kept in the state folder, so a restart of the server
+  does not lose it. From a line: filter the list on that machine, or open its own page. Nothing is commanded from
+  this screen.
 - The "New session" form has a **Machine** list while another machine answers, each machine with the share of the
   weekly quota already used by the account signed in there: choose one and the session starts
   there, in a terminal tab of that machine, in one of the folders it offers, with its starters, its account and its
@@ -1056,7 +1065,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 `Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `h` screen /
 conversation · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
-`c` copy the command that resumes it · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees ·
+`c` copy the command that resumes it · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees · `o` machines ·
 `v` review the diff of the selected session.
 
 ## Phone access

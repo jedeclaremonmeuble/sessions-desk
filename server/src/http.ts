@@ -45,7 +45,7 @@ import { IndicatorReader, resolveCited } from './indicators.ts';
 import { upload } from './upload.ts';
 import { readImage } from './image.ts';
 import { fileHeaders, fileNameOk, MAX_NAMES, parseHints, pathKey, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
-import { addContent, exists, GUID, ieq, nowMs, psArray, psIntZero, psString, psTruthy, readJson, sleep, tryParseInt, tryParseUInt } from './util.ts';
+import { addContent, exists, GUID, ieq, nowMs, psArray, psIntZero, psString, psTruthy, readJson, setContentAtomic, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
 import { active as handoffActive, Handoffs, sessionName, type Job } from './handoff.ts';
 import { acceptPrompt, fullPrompt, Inbox, installHistory, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
@@ -270,7 +270,8 @@ export class Server {
       this.watch.remoteOrigin = () => this.remoteOrigin;
     }
     this.uploadDir = join(this.cfg.claude, `uploads${this.cfg.suffix}`);
-    this.peers = new Peers(this.cfg.primary ? this.cfg.peers : [], () => this.remoteOrigin);
+    { const last = d.sf('sessions-dashboard-peers-last.json');   // dernier relevé de chaque poste, pour le dire quand il ne répond plus
+      this.peers = new Peers(this.cfg.primary ? this.cfg.peers : [], () => this.remoteOrigin, undefined, { read: () => readJson(last), write: (t) => setContentAtomic(last, t) }); }
   }
 
   /** Passation finie ou ratée : notification (le clic ouvre la page). */
