@@ -899,14 +899,14 @@ const disp = load(grabConst('DISPLAY_STEPS') + grabConst('DISPLAY_DEFAULT') + gr
 const displayPrefs = disp.displayPrefs!;
 
 describe('displayPrefs', () => {
-  const DEF = { size: 1, sub: 1, theme: 'auto', density: 'normal' };
+  const DEF = { size: 1, sub: 1, theme: 'auto', density: 'normal', sound: 'off' };
 
   test('rien de gardé, JSON abîmé ou valeur qui n’est pas un objet : réglages par défaut', () => {
     for (const raw of [null, undefined, '', '{pas du json', '42', '"sombre"', 'null', []]) expect(displayPrefs(raw)).toEqual(DEF);
   });
 
   test('un réglage gardé valide est repris, depuis le texte de localStorage comme depuis un objet', () => {
-    const p = { size: 1.25, sub: 1.2, theme: 'dark', density: 'compact' };
+    const p = { size: 1.25, sub: 1.2, theme: 'dark', density: 'compact', sound: 'on' };
     expect(displayPrefs(JSON.stringify(p))).toEqual(p);
     expect(displayPrefs(p)).toEqual(p);
   });
@@ -918,6 +918,25 @@ describe('displayPrefs', () => {
   test('le résultat est une copie : le modifier ne touche pas aux valeurs par défaut', () => {
     displayPrefs(null).size = 1.1;
     expect(disp.DISPLAY_DEFAULT).toEqual(DEF);
+  });
+});
+
+// ───── Son des notifications ─────
+describe('soundDue', () => {
+  const soundDue = load(grabConst('SOUND_FRESH_MS') + grab('soundDue'), ['soundDue']).soundDue!;
+  const NOW = 1_000_000, n = (kind: string, ago: number) => ({ kind, at: NOW - ago });
+
+  test('une session qui attend passe devant une session qui a fini ; l’heure de la plus récente est retenue', () => {
+    expect(soundDue([n('done', 3000)], 0, NOW)).toEqual({ kind: 'done', upTo: NOW - 3000 });
+    expect(soundDue([n('waiting', 5000), n('done', 3000)], 0, NOW)).toEqual({ kind: 'waiting', upTo: NOW - 3000 });
+  });
+  test('déjà entendue, trop ancienne, ou d’un autre genre : pas de son, mais l’heure avance', () => {
+    expect(soundDue([n('done', 3000)], NOW - 3000, NOW)).toEqual({ kind: null, upTo: NOW - 3000 });
+    expect(soundDue([n('waiting', 90_000)], 0, NOW)).toEqual({ kind: null, upTo: NOW - 90_000 });
+    expect(soundDue([n('auto', 2000), n('deploy', 1000), n('launcher', 500)], 0, NOW)).toEqual({ kind: null, upTo: NOW - 500 });
+  });
+  test('rien, ou une liste illisible : pas de son, l’heure ne bouge pas', () => {
+    for (const raw of [[], null, undefined, 'x', [null, {}, { kind: 'done' }]]) expect(soundDue(raw, 42, NOW)).toEqual({ kind: null, upTo: 42 });
   });
 });
 
