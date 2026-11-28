@@ -2239,10 +2239,13 @@ function mosaicBar(force) {
   if (force || !box.firstChild) {
     box.replaceChildren();
     for (const k of ['session', 'run', 'chat']) { const b = el('button', 'mfk'); b.dataset.kind = k; b.onclick = () => mosaicViewSet({ kinds: mosaicKindsToggle(mosaicView.kinds, k, mosaicKinds()) }); box.append(b); }
-    const sel = el('select', 'mfsort'); sel.title = T('Ordre des tuiles', 'Order of the tiles');
-    for (const [v, fr, en] of [['kind', 'Tri : par sorte, plus ancienne attente d’abord', 'Sort: by kind, longest wait first'], ['old', 'Tri : plus ancienne attente d’abord', 'Sort: longest wait first'], ['new', 'Tri : plus récente d’abord', 'Sort: most recent first']]) { const o = el('option', null, T(fr, en)); o.value = v; sel.append(o); }
+    // Libellés courts : la liste fermée affiche l'option choisie, et elle doit tenir dans la barre d'un téléphone.
+    const sel = el('select', 'mfsort'); sel.title = T('Ordre des tuiles. Par sorte : sessions, puis demandes du lanceur, puis conversations ; dans chacune, la plus ancienne attente d’abord', 'Order of the tiles. By kind: sessions, then launcher requests, then conversations; in each, the longest wait first');
+    for (const [v, fr, en] of [['kind', 'Tri : par sorte', 'Sort: by kind'], ['old', 'Tri : plus ancienne d’abord', 'Sort: longest wait first'], ['new', 'Tri : plus récente d’abord', 'Sort: most recent first']]) { const o = el('option', null, T(fr, en)); o.value = v; sel.append(o); }
     sel.onchange = () => mosaicViewSet({ sort: sel.value });
-    box.append(el('span', 'mfbusy'), sel);
+    // Sur téléphone, seul « ⇅ » se voit (.mfsi) : la liste, transparente, le recouvre et s'ouvre au toucher.
+    const sw = el('span', 'mfsortw'); sw.append(el('span', 'mfsi', '⇅'), sel);
+    box.append(el('span', 'mfbusy'), sw);
   }
   return box;
 }
@@ -2797,15 +2800,16 @@ function renderMosaic(force) {
     main.append(h, el('div', 'meta mmeta'), el('div', 'mnotice'), el('div', 'mgrid'));
   }
   const n = k => every.filter(t => t.kind === k).length;
-  const names = { session: plural(n('session'), 'session', 'sessions'), run: T(plural(n('run'), 'demande', 'demandes') + ' du lanceur', plural(n('run'), 'launcher request', 'launcher requests')), chat: plural(n('chat'), 'conversation', 'conversations') };
+  // [début, fin] : la fin (.wl) est masquée sur écran étroit, où la barre tient sur une ligne.
+  const names = { session: [plural(n('session'), 'session', 'sessions'), ''], run: [T(plural(n('run'), 'demande', 'demandes'), plural(n('run'), 'request', 'requests')), T(' du lanceur', ' (launcher)')], chat: [plural(n('chat'), 'conversation', 'conversations'), ''] };
   const bar = mosaicBar(force || fresh);
   for (const b of bar.querySelectorAll('.mfk')) {
     const k = b.dataset.kind, on = kinds.includes(k);
-    b.hidden = !offered.includes(k); b.textContent = names[k]; b.classList.toggle('on', on); b.classList.toggle('zero', !n(k)); b.setAttribute('aria-pressed', String(on));
+    b.hidden = !offered.includes(k); b.replaceChildren(names[k][0]); if (names[k][1]) b.append(el('span', 'wl', names[k][1])); b.classList.toggle('on', on); b.classList.toggle('zero', !n(k)); b.setAttribute('aria-pressed', String(on));
     b.title = on ? T('Retirer du filtre', 'Take out of the filter') : T('N’afficher que cette sorte (d’autres peuvent s’y ajouter)', 'Show this kind only (others can be added)');
   }
   bar.querySelector('.mfbusy').textContent = T(busy + ' au travail', busy + ' working');
-  { const sel = bar.querySelector('.mfsort'); if (sel.value !== mosaicView.sort) sel.value = mosaicView.sort; }
+  { const sel = bar.querySelector('.mfsort'); if (sel.value !== mosaicView.sort) sel.value = mosaicView.sort; bar.querySelector('.mfsortw').classList.toggle('on', mosaicView.sort !== 'kind'); }
   main.querySelector('.mmeta').textContent = (kinds.length ? T(tiles.length + ' sur ' + every.length + ' affichées. ', tiles.length + ' of ' + every.length + ' shown. ') : '') + T('Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu », « Écarter » ou ouverture.', 'Click a tile: open it. Nothing is marked read without "Seen", "Dismiss" or opening.');
   const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
   const act = document.activeElement, typing = act && act.classList && act.classList.contains('mrtext') ? { key: act.dataset.key, a: act.selectionStart, b: act.selectionEnd } : null;
