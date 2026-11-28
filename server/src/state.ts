@@ -11,6 +11,7 @@ import type { Config } from './config.ts';
 import type { Driver } from './driver.ts';
 import { modulesView } from './modules.ts';
 import { lastNewsAt } from './quiet.ts';
+import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
 import { pendingSchedules, ScheduleScan } from './scheduled.ts';
 import { activeAccount, markActiveAccount, readClaudeUsage, promptSuggestionSetting, usageFile } from './usage.ts';
@@ -472,6 +473,7 @@ export class Dashboard {
         if (l.includes('"type":"text"')) replyLines.push(l);
         continue;
       }
+      if (l.includes('<local-command-stdout>')) { const sw = modelSwitch(l); if (sw && sw !== c.model) c.model = own(sw); }
       if (l.startsWith('{"type":"ai-title"') || l.startsWith('{"type":"custom-title"')) {
         try { const j = JSON.parse(l) as Record<string, unknown>; const t = pickTitle(c.customTitle ?? null, j); c.customTitle = t.custom; if (t.title) c.title = t.title; } catch { /* ligne cassée */ }
       } else if (l.startsWith('{"type":"pr-link"')) {
