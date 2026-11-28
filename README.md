@@ -953,6 +953,21 @@ claude -p /usage --output-format json --setting-sources project --strict-mcp-con
 - Several accounts on one profile (switching with `/login`): the signed-in account is measured, the others keep
   their last measure, shown with its age. After switching, "Restart sessions" puts every session on the new account.
 
+### Switching the Claude account
+
+The overview names the signed-in account, with or without the `quota` module, and offers to change it:
+
+- **Switch account…** opens a terminal tab on `claude auth login`, Claude Code's own sign-in: you pick the account
+  in the browser. With the `quota` module, each other account already measured has **Switch to this account…**,
+  which runs `claude auth login --email <that account>` so the sign-in page is prefilled.
+- **No token is read, copied or kept**: Sessions Desk only opens the tab. On Windows the tab closes by itself once
+  the sign-in succeeded; a failure leaves it open with its message.
+- When the signed-in account changes, the page says so, and the window the switch was asked from offers to restart
+  the idle sessions: a session keeps the former account until its process restarts. Working sessions are left
+  alone; restart them later with "Restart sessions".
+- From this machine only, on a page allowed to write: the buttons are not shown through the relay. An account
+  switched with `/login` in a session is announced the same way, without the restart offer.
+
 ### Tags
 
 Tags are read from `~/.claude/state/session-tags/`. They are written by `server/src/tagger.ts`, a standalone

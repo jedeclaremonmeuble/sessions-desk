@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'vitest';
-import { Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
+import { accountLoginScript, Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
 import { ACTIONS, MAX_BODY, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
@@ -36,6 +36,29 @@ describe('connexion d’un outil (connections.ts)', () => {
     expect(ACTIONS.has('/api/connections/login')).toBe(true);
     expect(REMOTE_NEVER.has('/api/connections/login')).toBe(true);
     expect(REMOTE_OK.has('/api/connections/login')).toBe(false);
+  });
+});
+
+describe('changer de compte Claude (claude auth login)', () => {
+  test('ouvrir le terminal de connexion : une action, jamais à distance', () => {
+    expect(ACTIONS.has('/api/account/login')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/account/login')).toBe(true);
+    expect(REMOTE_OK.has('/api/account/login')).toBe(false);
+  });
+  test('la commande : l’adresse entre apostrophes, rien d’autre qu’une adresse', () => {
+    expect(accountLoginScript('', true)).toBe('claude auth login');
+    expect(accountLoginScript('alex@example.com', true)).toBe("claude auth login --email 'alex@example.com'");
+    expect(accountLoginScript('alex.b+test@mail.example.com', false)).toBe("claude auth login --email 'alex.b+test@mail.example.com'; if ($? -and -not $LASTEXITCODE) { exit }");
+    for (const bad of ["a'b@example.com", 'a@example.com; calc', 'a b@example.com', 'a@b', '--sso', 'a@example.com\n', '$(x)@example.com', 'a`b@example.com', 'a@exa"mple.com', 'x'.repeat(65) + '@example.com'])
+      expect(accountLoginScript(bad, false), bad).toBeNull();
+  });
+  test('adresse refusée : aucun onglet ne part', async () => {
+    const calls: unknown[] = [];
+    const a = new Actions({ cfg: { home: 'C:\\Users\\alex', claudeArgs: '' }, sf: (n: string) => n, driver: { call: async (...x: unknown[]) => { calls.push(x); return 0; } } } as never); a.posix = false;
+    expect(await a.accountLogin('a@example.com; calc')).toBe('adresse de compte invalide');
+    expect(calls).toEqual([]);
+    expect(await a.accountLogin('alex@example.com')).toBeNull();
+    expect(calls).toHaveLength(1);
   });
 });
 

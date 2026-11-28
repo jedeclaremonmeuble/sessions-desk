@@ -95,6 +95,27 @@ describe('quotaView', () => {
   });
 });
 
+// ───── Changer de compte Claude ─────
+describe('accountSwitch', () => {
+  const { accountSwitch } = load(grab('accountSwitch'), ['accountSwitch']);
+  const cur = { uuid: 'b-2', email: 'alex@example.com' };
+  test('rien tant que le compte est le même, inconnu, ou vu pour la première fois', () => {
+    expect(accountSwitch!('b-2', cur, NOW, NOW)).toBeNull();
+    expect(accountSwitch!(null, cur, NOW, NOW)).toBeNull();            // premier état reçu : pas une bascule
+    expect(accountSwitch!('a-1', null, NOW, NOW)).toBeNull();          // déconnecté ou illisible : on attend
+  });
+  test('compte changé : annoncé ; la relance n’est proposée qu’à la fenêtre qui l’a demandé il y a moins de 15 min', () => {
+    expect(accountSwitch!('a-1', cur, 0, NOW)).toEqual({ email: 'alex@example.com', restart: false });   // bascule faite ailleurs (/login dans une session)
+    expect(accountSwitch!('a-1', cur, NOW - 2 * MIN, NOW)).toEqual({ email: 'alex@example.com', restart: true });
+    expect(accountSwitch!('a-1', cur, NOW - 16 * MIN, NOW)).toEqual({ email: 'alex@example.com', restart: false });
+    expect(accountSwitch!('a-1', { uuid: 'c-3' }, NOW, NOW)).toEqual({ email: '', restart: true });
+  });
+  test('la page et le serveur admettent les mêmes adresses', async () => {
+    const { ACCOUNT_EMAIL } = await import('../src/actions.ts');
+    expect(grabConst('ACCOUNT_RX')).toContain(String(ACCOUNT_EMAIL));
+  });
+});
+
 // ───── Attentes Teams ─────
 const teams = load(grab('teamsWaitLine') + grab('teamsHeld'), ['teamsWaitLine', 'teamsHeld']);
 const teamsWaitLine = teams.teamsWaitLine!, teamsHeld = teams.teamsHeld!;

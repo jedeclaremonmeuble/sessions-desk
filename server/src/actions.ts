@@ -42,6 +42,18 @@ export const SHELL_RESUME: Record<string, (cwd: string, resume: string) => strin
 const WINDOWS_SHELLS = new Set(['pwsh', 'powershell', 'cmd']);
 /** Texte entre apostrophes pour un shell POSIX : seule l'apostrophe est à fermer, échapper, rouvrir. */
 export function shQuote(s: string): string { return `'${s.replace(/'/g, `'\\''`)}'`; }
+/**
+ * Commande de l'onglet qui change de compte Claude : la connexion de Claude Code lui-même (`claude auth login`), qui
+ * ouvre le navigateur. `email` préremplit la page de connexion ; vide, le navigateur laisse choisir. Aucun jeton ne
+ * passe par ici. Adresse refusée ⇒ null : elle entre dans une ligne de commande. Sous Windows l'onglet se ferme seul
+ * quand la connexion a réussi (la page annonce le nouveau compte) ; un échec le laisse ouvert, message à l'écran. Pure.
+ */
+export const ACCOUNT_EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+export function accountLoginScript(email: string, posix: boolean): string | null {
+  if (email && (email.length > 254 || !ACCOUNT_EMAIL.test(email))) return null;
+  const cmd = 'claude auth login' + (email ? ` --email '${email}'` : '');
+  return posix ? cmd : `${cmd}; if ($? -and -not $LASTEXITCODE) { exit }`;
+}
 /** Le shell de l'utilisateur, hors de Windows : celui de l'environnement, sinon celui de son compte. */
 function userShell(): string {
   if (process.env.SHELL) return process.env.SHELL;
@@ -689,6 +701,13 @@ export class Actions {
     if (!this.posix && (home.includes(';') || home.includes('"'))) return semicolonRefused();
     await this.#openTab(home, script);
     return null;
+  }
+
+  /** Changer de compte Claude : un onglet sur `claude auth login` (accountLoginScript), sur CE poste. */
+  async accountLogin(email: string): Promise<string | null> {
+    const script = accountLoginScript(email, this.posix);
+    if (script === null) return T('adresse de compte invalide', 'invalid account address');
+    return this.openCommand(script);
   }
 
   /** Session NEUVE dans le dossier d'une session ouverte, pour une passation de contexte (handoff.ts) : même lancement

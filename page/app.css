@@ -529,6 +529,7 @@ body.dropping #main { background:color-mix(in srgb, var(--shell) 6%, transparent
 .qbar u { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; background:var(--ink); opacity:.55; border-radius:1px; }
 .qbar.busy, .qcard.busy { --c:var(--busy); } .qbar.ask, .qcard.ask { --c:var(--ask); } .qbar.waiting, .qcard.waiting { --c:var(--waiting); } .qbar.idle, .qcard.idle { --c:var(--idle); }
 .qcards { display:flex; flex-wrap:wrap; gap:10px; }
+.acct { display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px; margin-top:10px; } .acct .actions { margin:0; } .acct .empty { margin:0; padding:0; } .qcard .actions { margin:10px 0 0; }
 .qmore { margin-top:8px; } .qmore > summary { cursor:pointer; width:max-content; font-size:calc(12px * var(--subk, 1)); color:var(--mute); } .qmore > summary:hover { color:var(--ink); } .qmore > .qcards { margin-top:8px; } .qmore .qcard { opacity:.6; } .qmore .qcard:hover { opacity:1; }
 .qcard { flex:1 1 340px; max-width:560px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:8px; padding:10px 16px; }
 .qcard .qhead { display:flex; align-items:baseline; gap:10px; margin-bottom:8px; } .qcard .qhead b { font-size:22px; font-variant-numeric:tabular-nums; } .qcard .qhead span { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
