@@ -585,6 +585,8 @@ takeover messages (dropped or failed development, delegated action, refused deli
 what the session must report, and how, is the machine's business, not the page's. The form sets the tag
 `fonction: reprise-demande`: while a session that carries it and cites the request is open, the request reads "taken
 over in a session" instead of "your turn" and links to it (`takeoverSession`), as for a reopened conversation.
+The session's sheet shows the way back (`sessionRequest`, pure; `requestLink`): on the line of its tags, the request's
+number as a link to the ticket (`ui.ticketUrl`) and its stage with the launcher, which opens the request in the page.
 
 The sticky header of a session's detail (`#dstick`) holds the name, the state line (state, folder, model, context) and
 the actions on one line when the area is wide. When they do not fit — a long title — `fitStick` moves the state line

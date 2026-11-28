@@ -306,6 +306,7 @@ describe('abandonRefusal', () => {
 const runTodo =load(grabConst('STAGE_FR') + grab('runTodo'), ['runTodo']).runTodo!;
 const scopingSession = load(grab('scopingSession'), ['scopingSession']).scopingSession!;
 const takeoverSession = load(grabConst('TAKEN_FN') + grab('takeoverSession'), ['takeoverSession']).takeoverSession!;
+const sessionRequest = load(grabConst('TAKEN_FN') + grab('sessionRequest'), ['sessionRequest']).sessionRequest!;
 
 // L'étape n'est plus lue par la page : le serveur dit ce qui est « à toi » (run.view.todo — server/test/launcher-view.test.ts).
 describe('runTodo', () => {
@@ -401,6 +402,34 @@ describe('runTodo', () => {
     expect(takeoverSession('111111', [{ sessionId: 's-7', title: 'Reprendre HD-111111', tags: [fn('cadrage')] }])).toBeNull();
     for (const bad of [null, '', 'abc', '11.*', undefined]) expect(takeoverSession(bad, open), String(bad)).toBeNull();
     expect(takeoverSession('111111', null)).toBeNull();
+  });
+
+  test('sessionRequest : la demande que porte une session, et où elle en est chez le lanceur', () => {
+    const fn = (v: string) => ({ axis: 'fonction', v });
+    const runs = [
+      { hd: '111111', at: NOW - DAY, phase: 'dev', title: 'Le total du panier est faux', sessionId: 'r-1', view: { stage: 'dev-abandoned' } },
+      { hd: '111111', at: NOW - 2 * DAY, phase: 'diagnostic', sessionId: 'r-0', view: { stage: 'dev-abandoned' } },
+      { hd: '222222', at: NOW - MIN, phase: 'relecture', running: true, view: { stage: 'pr-review' } },
+    ];
+    const waiting = [{ hd: '333333', stage: 'diagnosis-held', title: 'Export vide' }];
+    // Sujet repris dans une session neuve : tag de reprise + demande citée.
+    expect(sessionRequest({ sessionId: 's-1', title: 'Suite du dev abandonné de HD-111111', tags: [fn('dev-abandonne')] }, runs, waiting))
+      .toEqual({ hd: '111111', title: 'Le total du panier est faux', stage: 'dev-abandoned', phase: null, listed: true });
+    // Conversation d'un run rouverte dans un onglet : aucun tag à porter.
+    expect(sessionRequest({ sessionId: 'r-0', title: 'HD-111111 · diagnostic' }, runs, waiting)).toMatchObject({ hd: '111111', stage: 'dev-abandoned' });
+    // Run en cours de la demande ; demande connue par sa seule attente ; demande que le lanceur ne montre plus.
+    expect(sessionRequest({ sessionId: 's-2', title: 'Reprendre HD-222222', tags: [fn('reprise-demande')] }, runs, waiting)).toMatchObject({ hd: '222222', phase: 'relecture', listed: true });
+    expect(sessionRequest({ sessionId: 's-3', title: 'Suite', tags: [fn('geste-confie'), { axis: 'hd', v: 'HD-333333' }] }, runs, waiting)).toEqual({ hd: '333333', title: 'Export vide', stage: 'diagnosis-held', phase: null, listed: false });
+    expect(sessionRequest({ sessionId: 's-4', title: 'Reprendre HD-444444', tags: [fn('reprise-demande')] }, runs, waiting)).toEqual({ hd: '444444', title: '', stage: null, phase: null, listed: false });
+    // Plusieurs demandes citées : celle que le lanceur connaît, même citée après.
+    expect(sessionRequest({ sessionId: 's-5', title: 'Comme HD-444444', tags: [fn('reprise-demande')], prompts: [{ text: 'hd-111111 — à reprendre' }] }, runs, waiting)).toMatchObject({ hd: '111111' });
+    // Un numéro plus long n'est pas le même ; sans tag de reprise, citer ne suffit pas ; session d'un autre poste : rien.
+    expect(sessionRequest({ sessionId: 's-6', title: 'HD-1111119', tags: [fn('reprise-demande')] }, runs, waiting)).toMatchObject({ hd: '1111119', listed: false });
+    expect(sessionRequest({ sessionId: 's-7', title: 'HD-111111 — on en parle', tags: [fn('cadrage')] }, runs, waiting)).toBeNull();
+    expect(sessionRequest({ sessionId: 's-8', title: 'Sans numéro', tags: [fn('reprise-demande')] }, runs, waiting)).toBeNull();
+    expect(sessionRequest({ sessionId: 's-1', machine: 'autre', title: 'Reprendre HD-111111', tags: [fn('reprise-demande')] }, runs, waiting)).toBeNull();
+    expect(sessionRequest({ sessionId: 's-1', title: 'Reprendre HD-111111', tags: [fn('reprise-demande')] }, null, null)).toMatchObject({ hd: '111111', listed: false });
+    expect(sessionRequest(null, runs, waiting)).toBeNull();
   });
 
   test('rien à faire : run en cours, vue sans « à toi », vue absente', () => {
