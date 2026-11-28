@@ -84,7 +84,7 @@ const runner: CheckRunner = (command) => new Promise((ok) => {
 });
 
 /** Une adresse dans un message d'erreur peut porter un identifiant : on ne garde que l'hôte et le chemin. */
-const scrub = (s: string): string => s.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, '$1').replace(/(https?:\/\/[^\s?#]+)[?#]\S*/gi, '$1');
+export const scrub = (s: string): string => s.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, '$1').replace(/(https?:\/\/[^\s?#]+)[?#]\S*/gi, '$1');
 const lines = (s: string): string[] => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
 /** Pur : l'état que donne une vérification, et ce qu'elle en dit ; null si elle n'a pas abouti (délai dépassé). */
