@@ -41,9 +41,11 @@ describe('noms d\'outil hors du cœur', () => {
   });
 
   // Le cœur ne connaît d'un module que son contrat : seul celui qui assemble le serveur importe ses fichiers.
-  test('les fichiers du module « teams » ne sont importés que par http.ts', () => {
-    const TEAMS = /from '\.\/teams-(?:watcher|kick|waits)\.ts'/;
-    const own = ['server/src/teams-watcher.ts', 'server/src/teams-kick.ts', 'server/src/teams-waits.ts'];
+  test('les fichiers du module « teams » ne sont importés que par http.ts, par ses deux portes', () => {
+    const TEAMS = /from '\.\/teams-(?:watcher|kick|waits|http)\.ts'/;
+    const own = ['server/src/teams-watcher.ts', 'server/src/teams-kick.ts', 'server/src/teams-waits.ts', 'server/src/teams-http.ts'];
     expect(FILES.filter((f) => !own.includes(f) && TEAMS.test(read(f)))).toEqual(['server/src/http.ts']);
+    // Et http.ts n'en connaît que les deux portes : la source d'attentes et les routes du module.
+    expect([...read('server/src/http.ts').matchAll(/from '\.\/(teams-[a-z]+)\.ts'/g)].map((m) => m[1]).sort()).toEqual(['teams-http', 'teams-waits']);
   });
 });
