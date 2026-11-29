@@ -1,0 +1,304 @@
+// TEAMS — la partie de la page propre au module « teams » : la vue par conversation (💬) et le récap groupé. Chargé
+// après le cœur (app.js) et avant le démarrage (start.js), dans la même portée ; le serveur ne l'envoie que si le
+// module est allumé — sinon la même adresse sert teams-off.js, qui définit à vide ce que le reste de la page en appelle
+// (server/src/page-modules.ts, server/test/page-syntax.test.ts).
+
+// ── Conversations Teams (💬, module « teams », teams-watcher.ts) : la vue TRANSVERSE, une ligne par chat et non par
+// session. Le veilleur liste tous les chats actifs (qu'une session y soit abonnée ou non) ; la page les range en « à toi
+// de répondre » (dernier mot au collègue, aucune session ne l'a reçu), « à voir » (il s'y est passé quelque chose depuis
+// ton dernier pointage : un collègue a écrit, ou une session a écrit en ton nom) et « à jour ». L'état lu de Teams ne
+// sert pas : le veilleur marque lu ce qu'une session a traité. Lue par /api/teams-conversations, relue toutes les 30 s
+// et dès que le veilleur a refait sa liste ; les compteurs du bouton viennent de l'état (data.teams.conversations).
+let chatsMode = false, chatsData = null, chatsTimer = null;
+const chatsOff = () => !(data && data.teams && data.teams.conversations);
+function chatsBadge() {
+  const c = data && data.teams && data.teams.conversations, b = $('chatsbtn'); b.hidden = !c; if (!c) return;
+  const n = c.reply + c.unseen + digestsNow().length; $('chatsn').textContent = badgeText(n);
+  if (chatsMode && chatsData && chatsData.at !== c.at) loadChats();   // le veilleur vient de refaire sa liste
+  // Un récap proposé, complété ou parti depuis le dernier rendu : la vue le suit sans attendre sa relecture.
+  const sig = JSON.stringify(digestsNow());
+  if (sig !== digestSig) { digestSig = sig; if (chatsMode && chatsData && !chatBusy()) renderChats(); }
+}
+function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; reviewMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
+  clearInterval(chatsTimer); chatsTimer = setInterval(loadChats, 30000); renderList(); renderDetail(true); loadChats(); }
+function closeChats() { chatsMode = false; setPane(false); clearInterval(chatsTimer); renderDetail(true); }
+async function loadChats(force) {
+  if (!chatsMode) { clearInterval(chatsTimer); return; }
+  // Pendant qu'on tape une réponse, la liste n'est pas redessinée sous les doigts (elle l'est à l'envoi, ou à la relecture suivante).
+  try { const r = await fetch('/api/teams-conversations', { cache:'no-store' }); chatsData = r.ok ? await r.json() : null; if (chatsMode && (force === true || !chatBusy())) renderChats(); } catch { say(T('conversations illisibles', 'could not read the conversations')); }
+}
+// chatGroups est PURE (testée par server/test/conversations-page.test.ts) : lignes du serveur → les trois groupes de la vue.
+function chatGroups(rows) {
+  const g = [
+    { key:'reply', title:T('À toi de répondre', 'Your turn to reply'), hint:T('le dernier mot est au collègue et aucune session ne l’a reçu', 'a colleague wrote last and no session received it'), rows:[] },
+    { key:'unseen', title:T('À voir', 'To look at'), hint:T('du nouveau depuis ton dernier pointage : un collègue a écrit, ou une session a écrit en ton nom', 'something new since you last checked: a colleague wrote, or a session wrote on your behalf'), rows:[] },
+    { key:'ok', title:T('À jour', 'Up to date'), hint:'', rows:[] },
+  ];
+  for (const r of rows || []) (r.ball === 'reply' ? g[0] : r.unseen ? g[1] : g[2]).rows.push(r);
+  for (const x of g) x.rows.sort((a, b) => b.lastAt - a.lastAt);
+  return g;
+}
+async function chatSeen(chatId, action, at) {
+  if (!canWrite) return;
+  try {
+    const r = await (await fetch('/api/teams-seen', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, action, at }) })).json();
+    if (r.error) say(T('refusé : ', 'refused: ') + r.error);
+  } catch { say(T('échec de la demande', 'request failed')); }
+  loadChats(true);
+}
+const CHAT_ICON = { oneOnOne:'👤', group:'👥', meeting:'📅' };
+const CHAT_ROLE = { linked:T('suit ce fil', 'follows this thread'), wait:T('attend leur réponse', 'waiting for their reply'), replied:T('reçoit leur réponse', 'receives their reply'), inbound:T('ouverte pour cette demande', 'opened for this request'), past:T('y a écrit', 'wrote here') };
+const CHAT_WHY = { mention:T('tu es mentionné', 'you are mentioned'), quote:T('on répond à un de tes messages', 'someone replies to one of your messages'), named:T('on t’y nomme', 'you are named'), question:T('question qui suit ton message', 'question after your message') };
+// Fil : messages en entier, fil dépliable (/api/teams-thread), réponse depuis la page (/api/teams-reply — le veilleur
+// poste dans Teams en ton nom, sur ton clic). Brouillons, fils ouverts et boîtes de réponse survivent aux relectures.
+const chatDrafts = new Map(), chatReplying = new Set(), chatThreads = new Map(), chatWide = new Set();
+let chatSending = null;
+const chatTyping = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.creply'));
+// Fil confié : confier un fil à une session (/api/teams-link). La session reçoit les messages à traiter puis toute la suite,
+// jusqu'au « Détacher ». Pendant le choix de la session, la liste n'est pas redessinée (comme pendant la frappe).
+// « → session » sur un message : il rejoint les messages de référence de la remise (chatPickAnchors — on peut en retenir
+// plusieurs, un nouveau clic sur un message retenu l'enlève) ; consigne facultative, et
+// une case pour ne PAS suivre la suite du fil (remise unique).
+let chatPicking = null, chatPickValue = 'new', chatPickNote = '', chatPickFollow = true;
+const chatPickAnchors = new Map();   // id du message → { who, at }
+function chatPickClose() { chatPicking = null; chatPickAnchors.clear(); chatPickNote = ''; }
+// Nouvelle session : dossier et modèle choisis en confiant (le dernier choix est retenu). Vides : ceux des demandes
+// entrantes (inbound.cwd, inbound.model). Dossiers proposés : ceux de « Nouvelle session » (/api/folders) ; ceux que
+// Claude Code n'a pas approuvés sont grisés — la session y resterait bloquée sur la question d'approbation.
+let chatPickCwd = localStorage.getItem('cc.chatcwd') || '', chatPickModel = localStorage.getItem('cc.chatmodel') || '', chatFolders = null;
+function chatFillFolders(sel) {
+  sel.replaceChildren();
+  const o0 = el('option', null, T('📁 Dossier par défaut', '📁 Default folder')); o0.value = ''; sel.append(o0);
+  for (const d of chatFolders || []) { const o = el('option', null, '📁 ' + (d.declared ? '★ ' : '') + (short(d.path) || d.path) + (d.untrusted ? '   ·   ⚠ ' + T('non approuvé dans Claude Code', 'not trusted in Claude Code') : '')); o.value = d.path; o.title = d.path + (d.untrusted ? '\n' + untrustedHint() : ''); o.disabled = !!d.untrusted; sel.append(o); }
+  const known = [...sel.options].some(o => o.value === chatPickCwd && !o.disabled);
+  if (chatFolders && !known) chatPickCwd = '';            // dossier retenu qui n'est plus proposé
+  sel.value = known ? chatPickCwd : '';
+}
+async function loadChatFolders() {
+  try { const r = await (await fetch('/api/folders', { cache:'no-store' })).json(); chatFolders = r.folders || []; } catch { return; }
+  const s = $('main').querySelector('.cpick select.cwd'); if (s) chatFillFolders(s);
+}
+// « Confier » (anchor absent) ouvre ou referme le choix pour ce fil ; « → session » retient ou enlève un message, sans
+// toucher à la session choisie ni à la consigne déjà tapée.
+function chatPick(chatId, anchor) {
+  if (chatPicking !== chatId) { chatPickClose(); chatPicking = chatId; chatPickValue = 'new'; chatPickFollow = true; if (anchor) chatPickAnchors.set(anchor.id, anchor); loadChatFolders(); }
+  else if (!anchor) chatPickClose();
+  else if (chatPickAnchors.has(anchor.id)) chatPickAnchors.delete(anchor.id);
+  else chatPickAnchors.set(anchor.id, anchor);
+  renderChats();
+  const i = $('main').querySelector('.cpick input[type=text]'); if (i && !anchor) i.focus();
+}
+const chatBusy = () => chatTyping() || digestTyping() || !!chatPicking;
+// chatTargets est PURE (testée par server/test/conversations-page.test.ts) : les sessions à qui confier un fil — ouvertes,
+// avec terminal, la plus récemment active d'abord.
+function chatTargets(items) {
+  return (items || []).filter(i => i.kind === 'open' && !i.headless && i.sessionId).sort((a, b) => (b.since || 0) - (a.since || 0));
+}
+async function chatLink(chatId, action, sessionId) {
+  if (!canWrite) return;
+  const fresh = action === 'attach' && sessionId === 'new';
+  const extra = action === 'attach' ? { anchors: [...chatPickAnchors.keys()], note: chatPickNote, once: !chatPickFollow, ...(fresh ? { cwd: chatPickCwd, model: chatPickModel } : {}) } : {};
+  if (fresh) { localStorage.setItem('cc.chatcwd', chatPickCwd); localStorage.setItem('cc.chatmodel', chatPickModel); }
+  try {
+    const r = await (await fetch('/api/teams-link', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, action, sessionId, ...extra }) })).json();
+    if (r.error) say(T('refusé : ', 'refused: ') + r.error); else say(action === 'detach' ? T('fil détaché', 'thread detached') : sessionId === 'new' ? T('fil confié : une nouvelle session s’ouvre', 'thread handed over: a new session is opening') : T('fil confié : la session le reçoit dans un instant', 'thread handed over: the session gets it in a moment'));
+  } catch { say(T('échec de la demande', 'request failed')); }
+  chatPickClose(); loadChats(true);
+}
+// chatWho est PURE (testée par server/test/conversations-page.test.ts) : l'auteur d'un message tel qu'on l'affiche.
+function chatWho(m) {
+  return m.by === 'me' ? T('toi', 'you') : m.by === 'session' ? T('🤖 une session, en ton nom', '🤖 a session, on your behalf') : m.from || T('une application', 'an app');
+}
+function chatMsg(m, when, chatId, linked) {
+  const picked = chatId && chatPicking === chatId && chatPickAnchors.has(m.id);
+  const d = el('div', 'cmsg' + (m.by === 'me' || m.by === 'session' ? ' mine' : '') + (picked ? ' anchor' : ''));
+  const h = el('span', 'who' + (m.by === 'session' ? ' ses' : ''), chatWho(m)); if (when) h.append(el('span', 'when', T(' · il y a ' + ago(data.now - m.at), ' · ' + ago(data.now - m.at) + ' ago')));
+  if (chatId && m.id && canWrite && !linked) { const b = el('button', 'tos', picked ? T('✓ retenu', '✓ picked') : chatPicking === chatId && chatPickAnchors.size ? T('+ ajouter', '+ add') : '→ session'); b.title = picked ? T('Enlever ce message de ceux remis à la session', 'Remove this message from the ones handed to the session') : T('Ouvrir ou relancer une session à partir de ce message — tu peux en retenir plusieurs : ils deviennent la référence, avec ce qui les entoure', 'Open or restart a session from this message — you can pick several: they become the reference, with what surrounds them'); b.onclick = e => { e.stopPropagation(); chatPick(chatId, { id: m.id, who: chatWho(m), at: m.at }); }; h.append(b); }
+  d.append(h, el('div', 'txt', m.text)); return d;
+}
+async function chatToggleThread(chatId) {
+  if (chatThreads.has(chatId)) { chatThreads.delete(chatId); return renderChats(); }
+  chatThreads.set(chatId, null); renderChats();
+  try { const r = await fetch('/api/teams-thread?chatId=' + encodeURIComponent(chatId), { cache:'no-store' }); if (chatThreads.has(chatId)) chatThreads.set(chatId, r.ok ? await r.json() : { fresh:false, messages:[] }); }
+  catch { chatThreads.delete(chatId); say(T('fil illisible', 'could not read the thread')); }
+  if (chatsMode) renderChats();
+}
+async function chatSend(chatId) {
+  const text = (chatDrafts.get(chatId) || '').trim(); if (!text || chatSending || !canWrite) return;
+  chatSending = chatId; renderChats();
+  try {
+    const r = await (await fetch('/api/teams-reply', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, text }) })).json();
+    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { chatDrafts.delete(chatId); chatReplying.delete(chatId); chatThreads.delete(chatId); say(T('envoyé dans Teams', 'sent in Teams')); }
+  } catch { say(T('échec de la demande — vérifie dans Teams avant de renvoyer', 'request failed — check in Teams before sending again')); }
+  chatSending = null; await loadChats(true);
+}
+// ── Récap groupé (module « teams », réglage `digest`) : plusieurs sessions attendent la même personne dans le même fil
+// ⇒ le veilleur propose UN message numéroté à la place de leurs relances (data.teams.digests). Ici l'utilisateur corrige
+// les lignes, retire des points, puis l'envoie (/api/teams-digest) : rien ne part sans son clic. Ce qu'il a changé vit
+// dans digestDrafts (le rendu repart à chaque relecture) ; pendant la frappe, la liste n'est pas redessinée.
+const digestDrafts = new Map(); let digestSending = null, digestSig = '';
+const digestsNow = () => (data && data.teams && data.teams.digests) || [];
+const digestTyping = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.dgbox'));
+// digestForm est PURE (testée par server/test/page-pure.test.ts) : le récap proposé et ce que l'utilisateur y a changé →
+// les lignes affichées et ce qui part. Un point décoché ne part pas, une ligne vidée non plus.
+function digestForm(d, draft) {
+  const dr = draft || {}, lines = dr.lines || {}, off = dr.off || {};
+  const rows = (d.items || []).map(i => ({ messageId: i.messageId, sessionId: i.sessionId, on: !off[i.messageId], line: lines[i.messageId] !== undefined ? lines[i.messageId] : i.line }));
+  const send = rows.filter(r => r.on && r.line.trim()).map(r => ({ messageId: r.messageId, line: r.line.trim() }));
+  return { rows, send, intro: dr.intro !== undefined ? dr.intro : d.intro, outro: dr.outro !== undefined ? dr.outro : d.outro };
+}
+async function digestAct(d, action) {
+  if (!canWrite || digestSending) return;
+  const f = digestForm(d, digestDrafts.get(d.chatId));
+  if (action === 'send' && !f.send.length) { say(T('aucun point à envoyer', 'no point to send')); return; }
+  digestSending = d.chatId; renderChats();
+  try {
+    const r = await (await fetch('/api/teams-digest', { method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify(action === 'send' ? { chatId: d.chatId, action, items: f.send, intro: f.intro, outro: f.outro } : { chatId: d.chatId, action }) })).json();
+    if (r.error) say((action === 'send' ? T('non envoyé : ', 'not sent: ') : '') + r.error);
+    else { digestDrafts.delete(d.chatId); say(action === 'send' ? T('récap envoyé dans Teams', 'digest sent in Teams') : T('récap repoussé au prochain jour ouvré', 'digest postponed to the next working day')); }
+  } catch { say(action === 'send' ? T('échec de la demande — vérifie dans Teams avant de renvoyer', 'request failed — check in Teams before sending again') : T('action impossible', 'action failed')); }
+  digestSending = null; await tick(); await loadChats(true);
+}
+function digestBox(d) {
+  const f = digestForm(d, digestDrafts.get(d.chatId)), busy = digestSending === d.chatId, locked = busy || !canWrite;
+  const draft = () => { let x = digestDrafts.get(d.chatId); if (!x) digestDrafts.set(d.chatId, x = { lines:{}, off:{} }); return x; };
+  const row = el('div', 'crow g-reply dgbox');
+  const t = el('div', 'ct', '📋 ' + (d.label || T('(chat sans nom)', '(unnamed chat)'))); t.append(el('span', 'when', T(f.rows.length + ' points en attente', f.rows.length + ' points waiting'))); row.append(t);
+  const send = el('button'), no = el('button', null, T('Pas maintenant', 'Not now'));
+  // Le compteur du bouton suit la frappe sans redessiner la liste (un redessin au changement mangerait le clic qui suit).
+  const count = () => { const n = digestForm(d, digestDrafts.get(d.chatId)).send.length; send.textContent = busy ? T('Envoi…', 'Sending…') : T('Envoyer le récap', 'Send the digest') + ' (' + n + ')'; send.disabled = locked || !n; };
+  send.title = T('Part dans Teams en ton nom, en un seul message numéroté. Compte comme une relance de chaque point retenu ; les points décochés sont repoussés au prochain jour ouvré.', 'Goes to Teams on your behalf, as one numbered message. Counts as a reminder for each point kept; unticked points are postponed to the next working day.');
+  send.onclick = () => digestAct(d, 'send');
+  no.disabled = locked; no.title = T('Rien ne part : le récap sera reproposé le prochain jour ouvré', 'Nothing is sent: the digest will be offered again on the next working day'); no.onclick = () => digestAct(d, 'dismiss');
+  const bs = el('div', 'cb'); bs.append(send, no); row.append(bs);
+  const field = (val, set, max) => { const i = el('input'); i.type = 'text'; i.maxLength = max; i.value = val; i.title = val; i.disabled = locked; i.oninput = () => { set(i.value); i.title = i.value; count(); }; return i; };
+  const m = el('div', 'cm dg');
+  m.append(field(f.intro, v => { draft().intro = v; }, 600));
+  let n = 0;
+  for (const r of f.rows) {
+    const l = el('div', 'dgi' + (r.on ? '' : ' off')), cb = el('input'); cb.type = 'checkbox'; cb.checked = r.on; cb.disabled = locked;
+    cb.title = T('Décoché : ce point ne part pas dans ce récap, sa relance est repoussée au prochain jour ouvré', 'Unticked: this point is left out of this digest, its reminder is postponed to the next working day');
+    cb.onchange = () => { draft().off[r.messageId] = !cb.checked; renderChats(); };
+    l.append(cb, el('span', 'n', r.on ? (++n) + '.' : '–'), field(r.line, v => { draft().lines[r.messageId] = v; }, 400));
+    const it = allItems().find(i => i.sessionId === r.sessionId && i.kind !== 'run' && i.kind !== 'pass');
+    if (it) { const b = el('button', 'chip', label(it)); b.title = T('Ouvrir la session qui attend cette réponse', 'Open the session waiting for this answer'); b.onclick = () => select(it.key, true); l.append(b); }
+    else { const o = el('span', 'chip gone', T('session fermée', 'closed session')); o.title = r.sessionId; l.append(o); }
+    m.append(l);
+  }
+  m.append(field(f.outro, v => { draft().outro = v; }, 600));
+  row.append(m); count();
+  return row;
+}
+function renderChats() {
+  const main = $('main'), keep = detailKey === '__chats__' ? main.scrollTop : 0;
+  const foc = chatTyping() ? document.activeElement : null, focId = foc && foc.closest('.creply').dataset.chat, sel = foc && [foc.selectionStart, foc.selectionEnd];
+  detailKey = '__chats__'; main.replaceChildren();
+  const D = chatsData, rows = D && D.rows;
+  main.append(el('div', 'dtitle', T('Conversations Teams', 'Teams conversations')));
+  if (!D) { main.append(el('div', 'meta', T('Chargement…', 'Loading…'))); return; }
+  if (!rows) { main.append(el('div', 'meta', T('Vue éteinte : le veilleur n’a encore rien listé ({ "conversations": { "enabled": true } } dans modules.teams de config.json).', 'View off: the watcher has not listed anything yet ({ "conversations": { "enabled": true } } in modules.teams of config.json).'))); return; }
+  const groups = chatGroups(rows), todo = groups[0].rows.length + groups[1].rows.length;
+  const canSend = canWrite && !!(data.teams && data.teams.conversations && data.teams.conversations.send);
+  const meta = el('div', 'meta', T(rows.length + ' chats actifs sur 14 jours (1:1, groupes, réunions), qu’une session les suive ou non · liste d’il y a ' + ago(data.now - D.at) + ' · '
+    + (todo ? todo + ' à traiter' : 'tu es à jour partout') + '. « Vu » pointe le dernier message affiché : ce qui arrive ensuite revient « à voir ».', rows.length + ' active chats over 14 days (1:1, groups, meetings), whether a session follows them or not · list from ' + ago(data.now - D.at) + ' ago · '
+    + (todo ? todo + ' to handle' : 'you are up to date everywhere') + '. "Seen" marks the last message shown: anything that arrives after comes back "to look at".'));
+  main.append(meta);
+  const box = el('div', 'chats');
+  const dgs = digestsNow();
+  if (dgs.length) {
+    const h = el('div', 'chead', T('Récaps à envoyer', 'Digests to send') + ' · ' + dgs.length);
+    h.append(el('span', 'tx', T('plusieurs sessions attendent la même personne : un seul message numéroté à la place de leurs relances — corrige, décoche, envoie', 'several sessions wait for the same person: one numbered message instead of their reminders — edit, untick, send')));
+    box.append(h);
+    for (const d of dgs) box.append(digestBox(d));
+  }
+  for (const g of groups) {
+    if (!g.rows.length && g.key !== 'reply') continue;
+    const h = el('div', 'chead', g.title + ' · ' + g.rows.length); if (g.hint) h.append(el('span', 'tx', g.hint));
+    if (g.key === 'unseen' && g.rows.length > 1 && canWrite) { const b = el('button', null, T('Tout marquer vu', 'Mark all seen')); b.title = T('Pointe toutes les conversations « à voir » d’un coup (celles où c’est à toi de répondre restent)', 'Marks all "to look at" conversations at once (the ones waiting for your reply stay)'); b.onclick = () => chatSeen('*', 'seen', D.at); h.append(b); }
+    box.append(h);
+    if (!g.rows.length) box.append(el('div', 'meta', T('Personne n’attend ta réponse.', 'Nobody is waiting for your reply.')));
+    for (const r of g.rows) {
+      const row = el('div', 'crow g-' + g.key + (chatPicking === r.chatId ? ' picking' : ''));
+      const t = el('div', 'ct', (CHAT_ICON[r.type] || '') + ' ' + (r.label || T('(chat sans nom)', '(unnamed chat)'))); t.append(el('span', 'when', T('il y a ' + ago(data.now - r.lastAt), ago(data.now - r.lastAt) + ' ago'))); row.append(t);
+      const bs = el('div', 'cb');
+      if (r.webUrl) { const l = el('a', null, 'Teams ↗'); l.href = r.webUrl; l.target = '_blank'; l.rel = 'noopener'; l.title = T('Ouvrir la conversation dans Teams', 'Open the conversation in Teams'); bs.append(l); }
+      { const b = el('button', null, chatThreads.has(r.chatId) ? T('Replier', 'Collapse') : T('Fil', 'Thread')); b.title = T('Les derniers messages de la conversation, en entier', 'The latest messages of the conversation, in full'); b.onclick = () => chatToggleThread(r.chatId); bs.append(b); }
+      if (canSend) { const b = el('button', null, T('Répondre', 'Reply')); b.title = T('Écrire ta réponse ici : elle part dans Teams en ton nom, sans ouvrir Teams', 'Write your reply here: it goes to Teams on your behalf, without opening Teams'); b.onclick = () => { chatReplying.has(r.chatId) ? chatReplying.delete(r.chatId) : chatReplying.add(r.chatId); renderChats(); const ta = main.querySelector('.creply[data-chat="' + CSS.escape(r.chatId) + '"] textarea'); if (ta) ta.focus(); }; bs.append(b); }
+      if (canWrite && r.link) { const b = el('button', null, T('Détacher', 'Detach')); b.title = T('La session ne recevra plus les messages de ce fil', 'The session will no longer receive the messages of this thread'); b.onclick = () => chatLink(r.chatId, 'detach'); bs.append(b); }
+      else if (canWrite) { const b = el('button', null, T('Confier', 'Hand over')); b.title = T('Confier ce fil à une session : elle reçoit les messages à traiter puis toute la suite, jusqu’au détachement. Elle propose, rien ne part sans toi.', 'Hand this thread over to a session: it receives the messages to handle and everything after, until you detach it. It suggests, nothing is sent without you.'); b.onclick = () => chatPick(r.chatId, null); bs.append(b); }
+      if (g.key === 'reply') { const b = el('button', null, T('Rien à répondre', 'Nothing to reply')); b.title = T('Tu as lu, il n’y a rien à répondre : la conversation passe « à jour » jusqu’au prochain message', 'You read it, there is nothing to reply: the conversation is "up to date" until the next message'); b.onclick = () => chatSeen(r.chatId, 'seen', r.lastAt); bs.append(b); }
+      else if (g.key === 'unseen') { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Tu as vu ce qui s’est passé ici : la conversation passe « à jour » jusqu’au prochain message', 'You saw what happened here: the conversation is "up to date" until the next message'); b.onclick = () => chatSeen(r.chatId, 'seen', r.lastAt); bs.append(b); }
+      else if (r.by !== 'me' && r.by !== 'app') { const b = el('button', null, '↺'); b.title = T('Remettre à voir', 'Mark as to look at again'); b.onclick = () => chatSeen(r.chatId, 'unseen', r.lastAt); bs.append(b); }
+      row.append(bs);
+      const th = chatThreads.get(r.chatId);
+      if (chatThreads.has(r.chatId)) {
+        // Fil déplié : les derniers messages, du plus ancien au plus récent (il remplace les messages à lire, qu'il contient).
+        const x = el('div', 'cthread');
+        if (!th) x.append(el('div', 'tx', T('chargement…', 'loading…')));
+        else { if (!th.messages.length || !th.fresh) x.append(el('div', 'tx', th.messages.length ? T('fil pas encore relu depuis le dernier message (prochaine passe du veilleur, 2 min)', 'thread not re-read since the last message yet (next watcher pass, 2 min)') : T('fil pas encore lu par le veilleur (prochaine passe, 2 min)', 'thread not read by the watcher yet (next pass, 2 min)'))); for (const m of th.messages) x.append(chatMsg(m, true, r.chatId, !!r.link)); }
+        row.append(x); if (th) requestAnimationFrame(() => { x.scrollTop = x.scrollHeight; });
+      } else {
+        const m = el('div', 'cm'), news = r.news || [];
+        if (news.length > 1) m.append(el('div', 'cnt', T(news.length + ' messages à lire', news.length + ' messages to read')));
+        if (news.length) for (const x of news) m.append(chatMsg(x, news.length > 1, r.chatId, !!r.link));
+        else {
+          const last = chatMsg({ by: r.by, from: r.lastFrom, at: r.lastAt, text: r.excerpt }, false);
+          // « À jour » : deux lignes suffisent, un clic donne le message entier.
+          if (g.key === 'ok' && !chatWide.has(r.chatId)) { last.classList.add('clamp'); last.title = T('Clic : afficher le message en entier', 'Click: show the whole message'); last.onclick = () => { chatWide.add(r.chatId); renderChats(); }; }
+          m.append(last);
+        }
+        row.append(m);
+      }
+      const s = el('div', 'cs');
+      if (r.ball === 'reply') s.append(el('span', 'tag toreply', T('à toi de répondre', 'your turn to reply') + (r.why ? ' — ' + CHAT_WHY[r.why] : '')));
+      else if (r.ball === 'session') s.append(el('span', 'tag ses', r.link ? (r.link.pending ? T('confié — remise à la session en cours', 'handed over — delivery to the session in progress') : T('confié — la session a reçu ce message', 'handed over — the session received this message')) : T('une session a reçu ce message', 'a session received this message')));
+      if (r.link && r.ball !== 'session') s.append(el('span', 'tag link', T('🔗 fil confié', '🔗 thread handed over')));
+      if (r.link && r.link.lastError) s.append(el('span', 'lerr', T('remise en attente : ', 'delivery pending: ') + r.link.lastError));
+      else if (r.ball === 'waiting') s.append(el('span', 'tag wait', T('en attente de leur réponse', 'waiting for their reply')));
+      for (const x of r.sessions) {
+        const it = allItems().find(i => i.sessionId === x.sessionId && i.kind !== 'run' && i.kind !== 'pass');
+        if (it) { const b = el('button', 'chip', label(it) + ' — ' + CHAT_ROLE[x.role]); b.title = T('Ouvrir la session (' + LABEL[it.state] + ')', 'Open the session (' + LABEL[it.state] + ')'); b.onclick = () => select(it.key, true); s.append(b); }
+        else { const o = el('span', 'chip gone', T('session fermée — ', 'closed session — ') + CHAT_ROLE[x.role]); o.title = x.sessionId; s.append(o); }
+      }
+      if (s.childNodes.length) row.append(s);
+      if (canWrite && chatPicking === r.chatId && !r.link) {
+        const f = el('div', 'cpick'), sel = el('select');
+        const o0 = el('option', null, T('➕ Nouvelle session', '➕ New session')); o0.value = 'new'; sel.append(o0);
+        for (const it of chatTargets(allItems())) { const o = el('option', null, label(it) + ' — ' + LABEL[it.state]); o.value = it.sessionId; sel.append(o); }
+        sel.value = [...sel.options].some(o => o.value === chatPickValue) ? chatPickValue : 'new';
+        // Nouvelle session seulement : son dossier et son modèle.
+        const cw = el('select', 'cwd'); cw.title = T('Dossier où s’ouvre la nouvelle session. « Par défaut » : celui des demandes entrantes (inbound.cwd dans modules.teams de config.json).', 'Folder the new session opens in. "Default": the one of inbound requests (inbound.cwd in modules.teams of config.json).');
+        chatFillFolders(cw); cw.onchange = () => { chatPickCwd = cw.value; };
+        const mo = el('select', 'mod'); mo.title = T('Modèle de la nouvelle session. « Par défaut » : celui des demandes entrantes (inbound.model), sinon celui de ta config.', 'Model of the new session. "Default": the one of inbound requests (inbound.model), else the one in your config.');
+        { const o = el('option', null, T('Modèle par défaut', 'Default model')); o.value = ''; mo.append(o); }
+        for (const e of (ui().models || []).filter(e => e.offer !== false)) { const o = el('option', null, e.label + (e.cost !== 1 ? ' ' + costFactor(e.cost) : '')); o.value = e.match; mo.append(o); }
+        if (![...mo.options].some(o => o.value === chatPickModel)) chatPickModel = '';
+        mo.value = chatPickModel; mo.onchange = () => { chatPickModel = mo.value; };
+        cw.hidden = mo.hidden = sel.value !== 'new';
+        sel.onchange = () => { chatPickValue = sel.value; cw.hidden = mo.hidden = sel.value !== 'new'; };
+        const note = el('input'); note.type = 'text'; note.maxLength = 1500; note.placeholder = T('Ce que tu en attends (facultatif) — ta consigne à la session', 'What you expect (optional) — your instruction to the session'); note.value = chatPickNote; note.oninput = () => { chatPickNote = note.value; };
+        const fl = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = chatPickFollow; cb.onchange = () => { chatPickFollow = cb.checked; }; fl.append(cb, T('lui remettre aussi la suite du fil', 'also hand it the rest of the thread')); fl.title = T('Coché : la session reçoit tous les prochains messages du fil, jusqu’au « Détacher ». Décoché : une seule remise.', 'Checked: the session gets every next message of the thread, until "Detach". Unchecked: a single handover.');
+        const ok = el('button', null, T('Confier', 'Hand over')); ok.title = T('Entrée', 'Enter'); ok.onclick = () => chatLink(r.chatId, 'attach', sel.value);
+        const no = el('button', null, T('Annuler', 'Cancel')); no.title = T('Échap', 'Esc'); no.onclick = () => { chatPickClose(); renderChats(); };
+        const picks = [...chatPickAnchors.values()], one = picks[0];
+        f.append(picks.length > 1 ? el('span', 'from', T('À partir des ' + picks.length + ' messages retenus → ', 'From the ' + picks.length + ' picked messages → ')) : one ? el('span', 'from', T('À partir du message de ' + one.who + ' (il y a ' + ago(data.now - one.at) + ') → ', 'From the message of ' + one.who + ' (' + ago(data.now - one.at) + ' ago) → ')) : T('Confier ce fil à ', 'Hand this thread to '), sel, cw, mo, note, fl, ok, no,
+          el('span', 'tx', picks.length ? T('elle reçoit ' + (picks.length > 1 ? 'ces messages' : 'ce message') + ', ce qui l’entoure et ta consigne · « + ajouter » sur d’autres messages (ou « Fil » pour les plus anciens) pour compléter', 'it gets ' + (picks.length > 1 ? 'these messages' : 'this message') + ', what surrounds them and your instruction · "+ add" on other messages (or "Thread" for older ones) to complete') : T('elle reçoit les messages à traiter et ta consigne · ou « → session » sur les messages à retenir', 'it gets the messages to handle and your instruction · or "→ session" on the messages to pick')));
+        row.append(f);
+      }
+      if (canSend && chatReplying.has(r.chatId)) {
+        const f = el('div', 'creply'); f.dataset.chat = r.chatId;
+        const ta = el('textarea'); ta.placeholder = T('Ta réponse à ' + (r.label || 'ce chat') + '…', 'Your reply to ' + (r.label || 'this chat') + '…'); ta.value = chatDrafts.get(r.chatId) || ''; ta.spellcheck = true;
+        ta.oninput = () => chatDrafts.set(r.chatId, ta.value);
+        const rb = el('div', 'rb'), busy = chatSending === r.chatId;
+        const ok = el('button', null, busy ? T('Envoi…', 'Sending…') : T('Envoyer', 'Send')); ok.disabled = !!chatSending; ok.title = T('Poste ce message dans Teams, en ton nom  ( Ctrl+Entrée )', 'Posts this message in Teams, on your behalf  ( Ctrl+Enter )'); ok.onclick = () => chatSend(r.chatId);
+        const no = el('button', null, T('Annuler', 'Cancel')); no.title = T('Referme sans envoyer (le brouillon est gardé)  ( Échap )', 'Closes without sending (the draft is kept)  ( Esc )'); no.onclick = () => { chatReplying.delete(r.chatId); renderChats(); };
+        rb.append(ok, no, el('span', 'tx', T('part dans Teams en ton nom, tel quel · Ctrl+Entrée pour envoyer', 'goes to Teams on your behalf, as is · Ctrl+Enter to send')));
+        f.append(ta, rb); row.append(f);
+      }
+      box.append(row);
+    }
+  }
+  main.append(box); main.scrollTop = keep;
+  if (focId) { const ta = main.querySelector('.creply[data-chat="' + CSS.escape(focId) + '"] textarea'); if (ta) { ta.focus(); try { ta.setSelectionRange(sel[0], sel[1]); } catch {} } }
+}

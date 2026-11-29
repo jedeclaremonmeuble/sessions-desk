@@ -482,7 +482,7 @@ a safe first look.
   extraction, not only its assertions.
 - `guard.test.ts` covers the CI guard itself.
 
-## The page (`page/app.js`, `page/launcher.js`, `page/start.js`)
+## The page (`page/app.js`, `page/launcher.js`, `page/teams.js`, `page/start.js`)
 
 Classic scripts, loaded in this order by `index.html` and sharing one global scope: the core, one script per page
 module, the start.
@@ -502,6 +502,10 @@ code of its own** is a line in the table, a `<script>` tag in `index.html` and a
   request's detail, its cards, orders and takeover forms). Its stand-in is `launcher-off.js` (`runGroup`, `loadRuns`,
   `openLauncher`, `mosaicRunTile`, `sessionRequestOf`…): a new call from the core into the launcher means a stand-in
   there.
+- `teams.js` — the page part of the `teams` module: the per-conversation view (💬: the list, a thread, the reply box,
+  handing a thread over to a session) and the grouped digest. Its stand-in is `teams-off.js` (`chatsOff`, `openChats`,
+  `renderChats`, `chatsBadge`…): the 💬 button stays hidden and the mosaic gets no conversation tile. What the core
+  shows of a session's waits (`teamsWaitsOf`, the "Waiting on Teams" group) reads the state and stays in `app.js`.
 - `start.js` — the start of the page (first state read, timers): it runs once the core and the module are defined.
 
 Sections are marked by `// ── Title ──` comments. Search for those to find your way; the main ones, in order:
