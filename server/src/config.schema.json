@@ -63,10 +63,6 @@
               "description": "Python interpreter.",
               "maxLength": 400
             },
-            "ticketApi": {
-              "$ref": "#/$defs/path",
-              "description": "Ticket script: python <ticketApi> ticket <id>."
-            },
             "cardsApi": {
               "$ref": "#/$defs/path",
               "description": "Cards script."
@@ -383,17 +379,17 @@
             },
             "url": {
               "type": "string",
-              "description": "Address of a ticket: {id} becomes the id (appended when absent). Default: ui.ticketUrl followed by the id.",
+              "description": "Address of a ticket: {id} becomes the id (appended when absent). Absent: no link.",
               "pattern": "^https?://[^\\s\"'<>]+$"
             },
             "label": {
               "type": "string",
-              "description": "Name of the ticket tool in the page. Default: ui.ticketLabel.",
+              "description": "Name of the ticket tool in the page. Absent: \"Ticket\".",
               "maxLength": 30
             },
             "lookup": {
               "type": "array",
-              "description": "Read-only command that prints one ticket as JSON: {id} becomes the id (appended when absent). The JSON is tool-neutral — id, title, description, requester, assignee, createdAt, status, priority, kind, domain, severity, clients (a number), teamsUrl, exchanges (id, type, date, author, text, requester, teams, draft, files) — see \"Reading a ticket\" in the README. Default: modules.launcher.ticketApi, run by python. Protected: not editable from the page.",
+              "description": "Read-only command that prints one ticket as JSON: {id} becomes the id (appended when absent). The JSON is tool-neutral — id, title, description, requester, assignee, createdAt, status, priority, kind, domain, severity, clients (a number), teamsUrl, exchanges (id, type, date, author, text, requester, teams, draft, files) — see \"Reading a ticket\" in the README. Absent: no ticket is read. Protected: not editable from the page.",
               "maxItems": 12,
               "items": { "type": "string", "minLength": 1, "maxLength": 400 }
             }
@@ -799,15 +795,6 @@
           "type": "string",
           "description": "Pull-request address prefix.",
           "pattern": "^https?://[^\\s\"'<>]+$"
-        },
-        "ticketUrl": {
-          "type": "string",
-          "description": "Ticket address prefix.",
-          "pattern": "^https?://[^\\s\"'<>]+$"
-        },
-        "ticketLabel": {
-          "type": "string",
-          "maxLength": 30
         },
         "language": {
           "description": "Page language ('' = the browser's).",

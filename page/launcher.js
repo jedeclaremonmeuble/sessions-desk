@@ -1270,7 +1270,7 @@ function hdBox(hd, h) {
   if (h.error) { box.append(el('span', 'mute', T('📨 Demande ' + refOf(hd) + ' : ', '📨 Request ' + refOf(hd) + ': ') + h.error)); return box; }
   const line = el('div', 'hdl'); line.append(el('b', null, T('📨 Demande', '📨 Request')), ' · ' + hdParts(h).join(' · '));
   const link = (txt, url) => { const a = el('a', null, txt); a.href = url; a.target = '_blank'; a.rel = 'noopener'; return a; };
-  { const t = tk(), u = t ? tkUrl(h.hd, t) : ui().ticketUrl ? ui().ticketUrl + h.hd : ''; if (u) line.append(' · ', link(((t && t.label) || ui().ticketLabel || 'Ticket') + ' ↗', u)); }
+  { const t = tk(), u = t ? tkUrl(h.hd, t) : ''; if (u) line.append(' · ', link(((t && t.label) || 'Ticket') + ' ↗', u)); }
   if (h.teamsUrl) line.append(' · ', link('Teams ↗', h.teamsUrl));
   box.append(line);
   if (h.description) { const d = el('div', 'hdd', h.description); d.title = T('Description de la demande', 'Request description'); box.append(d); }

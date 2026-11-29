@@ -15,10 +15,9 @@ const read = (f: string): string => readFileSync(dir('../../' + f), 'utf8');
 
 /** Pour chaque nom d'outil, les seuls fichiers qui peuvent le porter. */
 const TOOL_NAMES: { name: string; re: RegExp; only: string[] }[] = [
-  // Ancienne réponse de la commande de lecture des tickets : le repli (tickets-legacy.ts) et, le temps d'une version,
-  // l'étiqueteur, fichier autonome qui ne peut pas l'importer.
-  { name: 'internalRequest', re: /internalRequest/, only: ['server/src/tickets-legacy.ts', 'server/src/tagger.ts'] },
-  { name: 'teamsWebUrl', re: /teamsWebUrl/, only: ['server/src/tickets-legacy.ts'] },
+  // Champs de la réponse d'un outil de tickets : plus aucun fichier. La commande de lecture rend le contrat de tickets.ts.
+  { name: 'internalRequest', re: /internalRequest/, only: [] },
+  { name: 'teamsWebUrl', re: /teamsWebUrl/, only: [] },
   // L'API de la messagerie : le veilleur du module « teams ».
   { name: 'graph.microsoft', re: /graph\.microsoft/, only: ['server/src/teams-watcher.ts'] },
   // Le résumé des attentes du veilleur : le veilleur l'écrit, la source d'attentes du module le lit pour le cœur (waits.ts).

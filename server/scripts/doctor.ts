@@ -227,8 +227,8 @@ export function moduleChecks(m: Modules, extra: { newFolders: string[]; pathPref
   const fine = (all: boolean[], text: string): void => { if (all.every(Boolean)) out.push(ok(text)); };
   if (m.launcher) {
     const l = m.launcher;
-    fine([need('error', 'launcher.root', l.root), need('error', 'launcher.cli', l.cli), need('warn', 'launcher.ticketApi', l.ticketApi), need('warn', 'launcher.cardsApi', l.cardsApi),
-      l.cli || l.ticketApi || l.cardsApi ? program('error', 'launcher.python', l.python) : true], 'launcher : dossier, commandes et python présents');
+    fine([need('error', 'launcher.root', l.root), need('error', 'launcher.cli', l.cli), need('warn', 'launcher.cardsApi', l.cardsApi),
+      l.cli || l.cardsApi ? program('error', 'launcher.python', l.python) : true], 'launcher : dossier, commandes et python présents');
   }
   if (m.quota) {
     if (m.quota.probe) out.push(ok('quota : sonde intégrée'));

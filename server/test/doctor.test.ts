@@ -198,7 +198,7 @@ describe('doctor : modules', () => {
   const none = { newFolders: [], pathPrefix: '' };
   const all = { exists: () => true, has: () => true };
   const mods = (over: Partial<Modules>): Modules => ({ ...NO_MODULES, ...over });
-  const launcher = { root: 'C:\\l', cli: 'C:\\l\\cli.py', python: 'python', ticketApi: '', cardsApi: '', abandonReasons: [], takeoverNote: '' };
+  const launcher = { root: 'C:\\l', cli: 'C:\\l\\cli.py', python: 'python', cardsApi: '', abandonReasons: [], takeoverNote: '' };
   const automation = { id: 'menage', label: 'Ménage', icon: '', history: 'C:\\m\\h.jsonl', runs: '', cli: 'C:\\m\\cli.py', python: 'python', everyMinutes: null, orders: [], health: null };
 
   test('rien d\'allumé', () => {

@@ -1,5 +1,5 @@
 // Connecteur « tickets » (tickets.ts) : forme d'une référence, adresse, commande de lecture — tout vient du fichier du
-// poste ; les anciennes clés (ui.ticketUrl, ui.ticketLabel, launcher.ticketApi) restent lues en secours.
+// poste ; les anciennes clés (ui.ticketUrl, ui.ticketLabel, launcher.ticketApi) ne sont plus lues.
 import { describe, expect, test } from 'vitest';
 import { lookupArgs, parseTickets, refPrefixOf, ticketIdOf, ticketIdOfRef, ticketIdsIn, ticketRef, ticketUrlOf, ticketsView } from '../src/tickets.ts';
 import { moduleWarnings, parseModules } from '../src/modules.ts';
@@ -23,11 +23,10 @@ describe('tickets : lecture du module', () => {
     expect(parseTickets({ pattern: 'TK(\\d+)', ref: 'TK{id}', url: 'https://tickets.example.com/v/{id}/vue', label: ' Suivi ', lookup: ['node', 'C:\\outils\\t.mjs', 'lire', '{id}'] }))
       .toEqual({ pattern: 'TK(\\d+)', ref: 'TK{id}', url: 'https://tickets.example.com/v/{id}/vue', label: 'Suivi', lookup: ['node', 'C:\\outils\\t.mjs', 'lire', '{id}'] });
   });
-  test('anciennes clés en secours : préfixe d’adresse, nom, script du lanceur', () => {
-    const t = parseTickets({ pattern: 'ABC-\\d{6}' }, { ui: { ticketUrl: 'https://tickets.example.com/t/', ticketLabel: 'Outil' }, ticketApi: 'C:\\o\\t.py', python: 'py' });
-    expect(t).toEqual({ pattern: 'ABC-\\d{6}', ref: 'ABC-{id}', url: 'https://tickets.example.com/t/{id}', label: 'Outil',
-      lookup: ['py', '-X', 'utf8', 'C:\\o\\t.py', 'ticket', '{id}', '--max-chars', '4000'] });
-    expect(ticketsView(t)).toEqual({ pattern: 'ABC-\\d{6}', ref: 'ABC-{id}', url: 'https://tickets.example.com/t/{id}', label: 'Outil', lookup: true });
+  test('sans adresse, nom ni commande : pas de lien, pas de lecture — aucune clé de secours', () => {
+    const t = parseTickets({ pattern: 'ABC-\\d{6}' });
+    expect(t).toEqual({ pattern: 'ABC-\\d{6}', ref: 'ABC-{id}', url: '', label: '', lookup: [] });
+    expect(ticketsView(t)).toEqual({ pattern: 'ABC-\\d{6}', ref: 'ABC-{id}', url: '', label: '', lookup: false });
   });
   test('adresse sans {id} : l’identifiant est collé au bout ; adresse non http : ignorée', () => {
     expect(parseTickets({ pattern: 'A-\\d+', url: 'https://tickets.example.com/t/' })!.url).toBe('https://tickets.example.com/t/{id}');
