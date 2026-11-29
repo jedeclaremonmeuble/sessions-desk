@@ -143,6 +143,14 @@ refusals, and the page shows the conversation as started by that session), then 
    wrote or named (`IndicatorReader.known`) are served wherever they are — another worktree, an export left
    elsewhere — once its indicators have been read; the refusals of `files.ts` (secrets, `.git`, network shares,
    20 MB) still apply. A relative name is still looked for in the session's folders only.
+   The session's hooks (`session-hooks.ts`, `hooks` of the answer, absent when it ran none): Claude Code writes an
+   `attachment` line per hook run (`hook_success`, with the command and its duration), per hook that failed without
+   blocking (`hook_non_blocking_error`, and any other `hook_…error` type) and per hook interrupted
+   (`hook_cancelled`). `scanHooks` folds them from the byte already read — count, total and longest time per event
+   and command, the last errors — and `hooksView` keeps the costliest eight; a command loses the credentials and
+   the query string of an address (`hookCommand`). The hooks of subagents, written in their own transcripts, are not
+   counted. Page side, `indicSummary` adds the total and its share of the time worked, and `hookRows` (pure) the
+   lines of the unfolded block, errors first.
    Last, the session's summaries (`scanRecaps`): what Claude Code writes when it sums the session up in a sentence
    or two. Two shapes: an `away_summary` line when it does so by itself, as the user comes back after an absence, and
    the output of a local command (`local_command` line whose `commandRun` is `recap`) on `/recap`. The last 20, newest

@@ -1771,6 +1771,23 @@ function agentsRunning(ind, now, live, turn) {
   const ag = ind && Array.isArray(ind.agents) ? ind.agents : [];
   return ag.filter(a => agentState(a, now, live) === 'running' && (turn || a.background || a.depth > 1));
 }
+// Hooks de la session (serveur : session-hooks.ts, `hooks` des indicateurs). hookRows est PURE (testée) : le relevé →
+// les lignes du bloc déplié, { text, tip, bad } — les erreurs d'abord (les plus récentes), puis les hooks du plus
+// coûteux au moins coûteux, puis ceux qui ne sont pas listés et ceux qui ont été interrompus.
+function hookRows(h) {
+  if (!h) return [];
+  const dur = ms => ms < 1000 ? Math.round(ms) + ' ms' : ms < 60000 ? (Math.round(ms / 100) / 10).toLocaleString(LOCALE) + ' s' : indicDur(ms), out = [];
+  for (const e of h.errors || []) out.push({ bad: true, tip: e.command || '',
+    text: '⚠ ' + (e.event || 'hook') + (e.command ? ' · ' + e.command : '') + T(' — en erreur', ' — failed') + (e.text ? T(' : ', ': ') + e.text : '')
+      + (e.at ? ' (' + new Date(e.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ')' : '') });
+  if ((h.errorsN || 0) > (h.errors || []).length) out.push({ bad: true, tip: '', text: T('… et ' + (h.errorsN - h.errors.length) + ' erreur(s) plus ancienne(s)', '… and ' + (h.errorsN - h.errors.length) + ' older error(s)') });
+  for (const r of h.rows || []) out.push({ bad: false, tip: r.command || '',
+    text: '🪝 ' + (r.event || 'hook') + (r.command ? ' · ' + r.command : '') + ' — ' + r.n + ' × · ' + dur(r.ms) + (r.n > 1 ? T(' · moy. ', ' · avg ') + dur(r.ms / r.n) + ' · max ' + dur(r.maxMs) : '') });
+  if (h.rowsHidden) out.push({ bad: false, tip: '', text: T('… et ' + h.rowsHidden + ' autre(s) hook(s), moins coûteux', '… and ' + h.rowsHidden + ' other hook(s), cheaper') });
+  if (h.cancelled) out.push({ bad: false, tip: T('Un hook interrompu n’a pas fini : tour arrêté, délai dépassé, ou destinataire qui ne répondait pas.', 'An interrupted hook did not finish: turn stopped, timeout, or a receiver that did not answer.'),
+    text: T(h.cancelled + ' hook(s) interrompu(s)', h.cancelled + ' hook(s) interrupted') });
+  return out;
+}
 // Le résumé, toujours visible. Pure (testée).
 function indicSummary(ind, now, live) {
   const ag = Array.isArray(ind.agents) ? ind.agents : [], n = ag.length + (ind.agentsHidden || 0), run = ag.filter(a => agentState(a, now, live) === 'running').length;
@@ -1778,6 +1795,10 @@ function indicSummary(ind, now, live) {
   if (ind.turns) parts.push('⏱ ' + indicDur(ind.workedMs) + T(' de travail', ' worked') + ' · ' + ind.turns + (ind.turns > 1 ? T(' tours', ' turns') : T(' tour', ' turn'))
     + (ind.turns > 1 ? T(' (le plus long ' + indicDur(ind.longestMs) + ')', ' (longest ' + indicDur(ind.longestMs) + ')') : ''));
   if (n) parts.push('🤖 ' + n + (n > 1 ? T(' sous-agents', ' subagents') : T(' sous-agent', ' subagent')) + (run ? T(', ' + run + ' en cours', ', ' + run + ' running') : ''));
+  // Hooks : leur temps cumulé (et sa part du temps de travail), leurs erreurs.
+  const h = ind.hooks;
+  if (h && (h.n || h.errorsN)) parts.push('🪝 ' + (h.n ? T('hooks ', 'hooks ') + indicDur(h.ms) + (ind.workedMs > 0 && h.ms >= ind.workedMs / 100 ? ' (' + Math.min(100, Math.round(h.ms * 100 / ind.workedMs)) + ' %)' : '') : 'hooks')
+    + (h.errorsN ? ' · ⚠ ' + h.errorsN + (h.errorsN > 1 ? T(' erreurs', ' errors') : T(' erreur', ' error')) : ''));
   return parts.join(' · ');
 }
 let indic = { key: null, at: 0, since: null, data: null, busy: false };
@@ -1801,10 +1822,11 @@ function indicDraw(it) {
   const sum = ind ? indicSummary(ind, now, live) : '';
   box.hidden = !sum; box.replaceChildren(); if (!sum) return;
   const sm = el('summary', 'vh', sum);
-  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size.');
-  box.classList.toggle('none', !ind.agents.length);
-  box.open = !!ind.agents.length && localStorage.getItem('cc.indic') === '1';
-  box.ontoggle = () => { if (ind.agents.length) localStorage.setItem('cc.indic', box.open ? '1' : '0'); };
+  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed.');
+  const hk = hookRows(ind.hooks), more = !!ind.agents.length || !!hk.length;
+  box.classList.toggle('none', !more);
+  box.open = more && localStorage.getItem('cc.indic') === '1';
+  box.ontoggle = () => { if (more) localStorage.setItem('cc.indic', box.open ? '1' : '0'); };
   box.append(sm);
   if (ind.agentsHidden) box.append(el('div', 'tx', T(ind.agentsHidden + ' plus anciens non listés', ind.agentsHidden + ' older ones not listed')));
   for (const a of ind.agents) {
@@ -1814,6 +1836,7 @@ function indicDraw(it) {
     if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
     box.append(l);
   }
+  for (const r of hk) { const l = el('div', 'tw hk' + (r.bad ? ' bad' : ''), r.text); if (r.tip) l.title = r.tip; box.append(l); }
 }
 // Sous la conversation (#convagents, créé par convPane) : les sous-agents au travail, que le terminal montre et que le
 // transcript de la session ne dit pas — leur ligne, ce qu'ils font en ce moment, leur consigne. Caché quand aucun ne
