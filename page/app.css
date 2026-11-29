@@ -295,6 +295,11 @@ main { container-type:inline-size; }
 .twaits.aidlc .tw.as.cur { border-left-color:var(--shell); background:var(--card); } .twaits.aidlc .tw.as.cur .an { font-weight:600; } .twaits.aidlc .tw.as.cur .sn { color:var(--shell); }
 .twaits.aidlc .tw.as.gate { border-left-color:var(--ask); } .twaits.aidlc .tw.as.gate .sn { color:var(--ask); font-weight:700; }
 .twaits.aidlc .af { font-size:calc(12px * var(--subk, 1)); } .twaits.aidlc .af.q { opacity:.75; } .twaits.aidlc .af a { color:inherit; }
+.twaits.deploy .tw.st { display:flex; gap:6px; align-items:baseline; padding:1px 6px; border-left:3px solid transparent; border-radius:4px; color:var(--ink); }
+.twaits.deploy .tw.st .sn { flex:none; width:1em; text-align:center; color:var(--mute); } .twaits.deploy .tw.st .sx { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+.twaits.deploy .tw.st.done .sn { color:var(--done); } .twaits.deploy .tw.st.todo { color:var(--mute); }
+.twaits.deploy .tw.st.cur { border-left-color:var(--ask); background:var(--card); font-weight:600; } .twaits.deploy .tw.st.cur .sn { color:var(--ask); }
+.twaits.deploy > .tx { padding-left:9px; } .twaits.deploy > .tx.warn { color:var(--waiting); }
 .twaits.steps .tw.st.cur { border-left-color:var(--shell); background:var(--card); font-weight:600; } .twaits.steps .tw.st.cur .sn { color:var(--shell); }
 .sref { color:var(--mute); font-style:normal; overflow-wrap:anywhere; } .oline .ostep { color:var(--mute); }
 .prompts.outline .older { align-self:center; margin-top:6px; }
