@@ -2,6 +2,16 @@
 // poste ; les anciennes clés (ui.ticketUrl, ui.ticketLabel, launcher.ticketApi) restent lues en secours.
 import { describe, expect, test } from 'vitest';
 import { lookupArgs, parseTickets, refPrefixOf, ticketIdOf, ticketIdOfRef, ticketIdsIn, ticketRef, ticketUrlOf, ticketsView } from '../src/tickets.ts';
+import { moduleWarnings, parseModules } from '../src/modules.ts';
+
+describe('tickets : le lanceur s’appuie dessus', () => {
+  const env = { home: 'C:\\Users\\moi', localAppData: 'C:\\Users\\moi\\AppData\\Local', temp: 'C:\\t' };
+  test('lanceur sans module « tickets » : on le dit dans la page ; avec, rien à dire', () => {
+    expect(moduleWarnings(parseModules({ modules: { launcher: { root: 'C:\\lanceur' } } }, env))).toEqual([expect.stringContaining('modules.tickets')]);
+    expect(moduleWarnings(parseModules({ modules: { launcher: { root: 'C:\\lanceur' }, tickets: { pattern: 'ABC-(\\d+)' } } }, env))).toEqual([]);
+    expect(moduleWarnings(parseModules({ modules: {} }, env))).toEqual([]);
+  });
+});
 
 describe('tickets : lecture du module', () => {
   test('sans motif valable : éteint', () => {

@@ -66,9 +66,11 @@ describe('reloadConfig', () => {
     expect(cfg.configRestart).toEqual([]);
   });
   test('motifs d’abandon du lanceur : appliqués sans redémarrage, le reste du lanceur attend', () => {
-    const { cfg, write } = boot({ modules: { launcher: { root: 'C:\\lanceur', abandonReasons: ['Doublon'] } } });
+    // Le lanceur s'appuie sur le module « tickets » : sans lui, la relecture le signalerait (moduleWarnings).
+    const tickets = { pattern: 'HD-(\\d+)' };
+    const { cfg, write } = boot({ modules: { launcher: { root: 'C:\\lanceur', abandonReasons: ['Doublon'] }, tickets } });
     expect(cfg.modules.launcher?.abandonReasons).toEqual(['Doublon']);
-    write({ modules: { launcher: { root: 'C:\\lanceur', abandonReasons: ['Doublon', 'Plus d’actualité'] } } });
+    write({ modules: { launcher: { root: 'C:\\lanceur', abandonReasons: ['Doublon', 'Plus d’actualité'] }, tickets } });
     expect(reloadConfig(cfg)).toBe('config.json relu');
     expect(cfg.modules.launcher?.abandonReasons).toEqual(['Doublon', 'Plus d’actualité']);
     expect(cfg.configRestart).toEqual([]);
