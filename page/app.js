@@ -234,7 +234,9 @@ let favs = new Set(), favOnly = localStorage.getItem('cc.favonly') === '1';
 // récente d'abord). createdAt vient du serveur (1er horodatage du transcript) ; un run du lanceur n'en a pas : son début.
 let sortMode = localStorage.getItem('cc.sort') === 'created' ? 'created' : 'activity';
 const createdOf = it => it.createdAt || it.startedAt || it.at || it.since || 0;
-let selected = new URLSearchParams(location.search).get('sel') || sessionStorage.getItem('cc.sel');   // ?sel=<sessionId> : lien direct
+// Fenêtre d'un fichier (?view=file, voir « Visionneuse de fichier ») : ni liste, ni session affichée, ni état du poste.
+const FILE_WIN = fileViewParse(location.search);
+let selected = FILE_WIN ? null : new URLSearchParams(location.search).get('sel') || sessionStorage.getItem('cc.sel');   // ?sel=<sessionId> : lien direct
 let collapsed = new Set(JSON.parse(localStorage.getItem('cc.collapsed') || '["closed"]'));
 if (!localStorage.getItem('cc.autoGroup')) { collapsed.add('auto'); localStorage.setItem('cc.autoGroup', '1'); localStorage.setItem('cc.collapsed', JSON.stringify([...collapsed])); }   // replié par défaut
 const $ = id => document.getElementById(id);
@@ -434,7 +436,8 @@ const norm = t => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u03
 // Lien avec le serveur (voir tick) : déclaré tôt, post() et l'envoi le lisent.
 const link = { boot: null, page: null, down: null, reload: false };   // down : { since, tries, why } pendant une coupure
 let ticking = false;
-const say = t => { notice = t; $('live').textContent = t; setTimeout(() => { if (notice === t) notice = null; }, 5000); };
+const say = t => { notice = t; $('live').textContent = t; setTimeout(() => { if (notice === t) notice = null; }, 5000);
+  const fv = document.getElementById('fvsay'); if (fv) { fv.textContent = t; setTimeout(() => { if (fv.textContent === t) fv.textContent = ''; }, 5000); } };   // fenêtre d'un fichier : la liste et son bandeau n'y sont pas
 const label = it => it.title || it.name || String(it.pid || it.sessionId.slice(0, 8));
 // Une session qui a fini son tour « demande » quelque chose si la fin de son dernier message est une
 // question ou sollicite un accord. Simple heuristique : sinon elle est « terminé, à relire ».
@@ -3204,7 +3207,7 @@ function mosaicSend(target) {
   }, 150);
 }
 if (winChan) winChan.onmessage = e => {
-  const m = e.data; if (!m || typeof m !== 'object') return;
+  const m = e.data; if (!m || typeof m !== 'object' || FILE_WIN) return;   // fenêtre d'un fichier : ni page où ouvrir une session, ni brouillons à redire
   if (m.t === 'ask') { if (!mosaicMode && document.visibilityState === 'visible') winChan.postMessage({ t:'offer', id: m.id, win: WIN_ID, focusAt: winFocusAt }); }
   else if (m.t === 'offer') { if (winAsk && winAsk.id === m.id) winAsk.offers.push({ win: String(m.win), focusAt: Number(m.focusAt) || 0 }); }
   else if (m.t === 'go') { if (m.win === WIN_ID && !mosaicMode && m.target) { if (m.target.view === 'chats') openChats(); else if (typeof m.target.sel === 'string') select(m.target.sel, true); } }
@@ -3266,7 +3269,7 @@ function applyRail() {
   for (const k of ['todo', 'work', 'idle']) $('rail' + k).onclick = () => setPeek(true);
   document.addEventListener('pointerdown', e => { if (railPeek && !e.composedPath().includes(document.querySelector('aside'))) setPeek(false); });
 }
-if (winChan) winChan.postMessage({ t:'hello' });   // une fenêtre qui s'ouvre demande aux autres ce qu'elles montrent et leurs brouillons
+if (winChan && !FILE_WIN) winChan.postMessage({ t:'hello' });   // une fenêtre qui s'ouvre demande aux autres ce qu'elles montrent et leurs brouillons
 // La mosaïque dans sa propre fenêtre (à poser sur un autre écran) ; celle-ci revient à la page habituelle.
 function mosaicPopup() {
   const w = window.open(location.pathname + '?view=mosaic', MOSAIC_WIN, 'popup,width=1280,height=900');
@@ -4671,7 +4674,7 @@ function routeNow() {
   return v ? { view: v, q: v === 'find' ? findQ : '' } : { sel: selected || '' };
 }
 function syncRoute() {
-  if (navApplying || navBacking || pendingRoute) return;   // écran en cours d'ouverture / recul en vol / adresse d'arrivée pas encore appliquée
+  if (FILE_WIN || navApplying || navBacking || pendingRoute) return;   // fenêtre d'un fichier : son adresse reste la sienne (F5 la rouvre) ; écran en cours d'ouverture / recul en vol / adresse d'arrivée pas encore appliquée
   const url = routeUrl(routeNow()), s = navStep(history.state, navStack, url, navReplace); navReplace = false;
   if (s.op === 'none') return;
   if (s.op === 'back') { navBacking = true; history.back(); return; }   // le popstate trouve l'écran déjà affiché
@@ -7351,8 +7354,10 @@ function mdInlineNodes(parent, toks) {
     const inLink = !!(parent.closest && parent.closest('a'));   // pas de lien dans un lien
     if (t.k === 't') { if (inLink) parent.append(t.t); else sesRefNodes(parent, t.t, false); }
     else if (t.k === 'code') {
-      const u = codeUrl(t.t);                         // une adresse entre accents graves reste un lien (clic, Ctrl+clic)
-      if (u) { const a = el('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = u; a.append(el('code', null, t.t)); parent.append(a); }
+      const rl = mdLinks && t.t.charCodeAt(0) === 0xE000 ? mdLinks[Number(t.t.slice(1))] : null;   // lien relatif d'un document (mdRelLinks)
+      const u = rl ? '' : codeUrl(t.t);               // une adresse entre accents graves reste un lien (clic, Ctrl+clic)
+      if (rl) parent.append(mdFiles && !inLink ? fileCode(rl.path, rl.label) : rl.label);
+      else if (u) { const a = el('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = u; a.append(el('code', null, t.t)); parent.append(a); }
       else if (mdFiles && fileRef(t.t)) parent.append(fileCode(t.t));
       else if (!inLink && /^[0-9a-f]{8}(?:-[0-9a-f-]{27})?$/.test(t.t.trim())) sesRefNodes(parent, t.t, true);   // `dc52de12` : une session citée
       else parent.append(el('code', null, t.t));
@@ -7507,7 +7512,8 @@ function openImage(p) {
 // ── Fichiers cités ──
 // Claude écrit « les scripts sont dans le scratchpad : `simulate.js` » ou « voir `server/src/http.ts` » : quand le nom
 // désigne un fichier de la session (son dossier, son scratchpad, celui d'une session citée par le début de son
-// identifiant), le `code` devient un lien : clic = le lire dans un onglet, ⬇ = le télécharger. Le serveur dit lesquels
+// identifiant), le `code` devient un lien : clic = le lire dans une fenêtre à lui (« Visionneuse de fichier » ; une image
+// ou un PDF : dans un onglet), ⬇ = le télécharger. Le serveur dit lesquels
 // existent (/api/files, une demande groupée après le dessin) ; le lien est posé à la place du `code`, sans redessiner.
 // PURE (testée) : le texte d'un `code` peut-il être un nom de fichier ? Une extension, pas d'URL, pas d'espace hors
 // d'un chemin absolu, aucun caractère de code (parenthèse, =, virgule…).
@@ -7595,8 +7601,11 @@ function fileCode(name, label) {
   return c;
 }
 function fileLink(f, name, path, label) {
-  const w = el('span', 'mdfile'), a = el('a'), d = el('a', 'mdfdl', '⬇'), stop = e => e.stopPropagation();   // tuile de la mosaïque : le clic n'ouvre pas la session
-  a.href = fileUrl(f, name); a.target = '_blank'; a.rel = 'noopener'; a.title = path + T(' — clic : ouvrir dans un onglet', ' — click: open in a tab'); a.append(el('code', null, label || name)); a.onclick = stop;
+  const w = el('span', 'mdfile' + (label ? ' lb' : '')), a = el('a'), d = el('a', 'mdfdl', '⬇'), stop = e => e.stopPropagation();   // tuile de la mosaïque : le clic n'ouvre pas la session
+  const view = fileViewKind(path || name);   // texte ou Markdown : la visionneuse ; image, PDF, binaire : l'onglet du navigateur
+  a.href = view ? location.pathname + fileViewUrl(f, name) : fileUrl(f, name); a.target = '_blank'; a.rel = 'noopener'; a.append(el('code', null, label || name));
+  a.title = path + (view ? T(' — clic : lire dans une fenêtre', ' — click: read in a window') : T(' — clic : ouvrir dans un onglet', ' — click: open in a tab'));
+  a.onclick = view ? e => { e.stopPropagation(); if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openFileView(f, name); } : stop;
   d.href = fileUrl(f, name, true); d.title = T('Télécharger ', 'Download ') + path; d.setAttribute('download', name.split(/[\\/]/).pop()); d.onclick = stop;
   w.append(a, d);
   // 📂 : l'explorateur s'ouvre sur le fichier, sur CE poste — ni à distance, ni pour le fichier d'un autre poste.
@@ -7634,9 +7643,137 @@ async function resolveFiles() {
     if (hit) c.replaceWith(fileLink(meta.f, meta.name, hit, c.dataset.flabel)); else delete c.dataset.fkey;
   }
 }
+// ── Visionneuse de fichier (fenêtre à part, lecture seule) ──
+// Le clic sur un fichier cité l'ouvre dans une fenêtre du navigateur à lui : la page elle-même, à l'adresse
+// ?view=file&id=<session>&name=<nom>[&hints=…][&machine=…] (FILE_WIN). Un Markdown y est rendu comme un message de
+// Claude, avec son sommaire et une bascule « source » ; tout autre texte s'y lit avec ses numéros de ligne. Rien de
+// neuf côté serveur : la fenêtre lit /api/files (le chemin) et /api/file (le contenu), comme le lien d'avant, avec les
+// mêmes refus. Elle ne lit pas l'état du poste et ne dessine ni liste ni session (start.js). Ce que le serveur ne sert
+// pas en texte (image, PDF, binaire) est laissé au navigateur.
+// PURE (testée) : ce que la visionneuse fait d'un nom — 'md' (rendu), 'text' (source numérotée), '' (pas pour elle).
+function fileViewKind(name) {
+  const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(name == null ? '' : name)), x = m ? m[1].toLowerCase() : '';
+  if (x === 'md' || x === 'markdown' || x === 'mdx') return 'md';
+  return /^(png|jpe?g|gif|webp|bmp|ico|svg|pdf|zip|7z|gz|tgz|rar|exe|dll|docx?|xlsx?|pptx?|mp[34]|wav|mov|woff2?|ttf)$/.test(x) ? '' : 'text';
+}
+// PURES (testées) : l'adresse de la fenêtre d'un fichier, et sa lecture (null : pas une telle adresse, ou mal formée).
+function fileViewUrl(f, name) {
+  const p = new URLSearchParams({ view: 'file', id: f.id, name });
+  if (f.hints) p.set('hints', f.hints);
+  if (f.machine) p.set('machine', f.machine);
+  return '?' + p.toString();
+}
+function fileViewParse(search) {
+  const p = new URLSearchParams(search);
+  if (p.get('view') !== 'file') return null;
+  const id = (p.get('id') || '').toLowerCase(), name = p.get('name') || '', hints = p.get('hints') || '', machine = p.get('machine') || '';
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) || !name || name.length > 1024 || !/^[0-9a-f,]{0,40}$/.test(hints) || machine.length > 100) return null;
+  return { id, name, hints, machine: machine || null };
+}
+// PURE (testée) : le fichier que désigne le lien relatif `rel` écrit dans le document `base` (chemin absolu), ancre
+// ôtée ; '' pour une adresse (https:, mailto:…), une ancre seule, un chemin absolu ou un lien qui sort du disque.
+function fileRelPath(base, rel) {
+  base = String(base == null ? '' : base); rel = String(rel == null ? '' : rel).replace(/[#?].*$/, '');
+  try { rel = decodeURIComponent(rel); } catch { /* « % » nu : pris tel quel */ }
+  if (!rel || /^[a-z][a-z0-9+.-]*:/i.test(rel) || /^[\\/]/.test(rel) || !/^(?:[A-Za-z]:[\\/]|\/)/.test(base)) return '';
+  const sep = base.includes('\\') ? '\\' : '/', parts = base.split(/[\\/]/); parts.pop();
+  for (const s of rel.split(/[\\/]/)) {
+    if (!s || s === '.') continue;
+    if (s !== '..') parts.push(s); else if (parts.length > 1) parts.pop(); else return '';
+  }
+  return parts.join(sep);
+}
+// PURE (testée) : les liens relatifs d'un document Markdown — « [texte](autre.md) », « ![schéma](img/a.png) » — que
+// l'analyse des messages laisse en texte (elle ne lie que http et https). Chacun est remplacé par un `code` qui porte
+// son rang (U+E000 puis le rang) ; mdInlineNodes en fait le lien du fichier. Ni dans un bloc de code, ni dans un `code`.
+// Rend { text, links: [{ path, label }] }.
+function mdRelLinks(text, base) {
+  const links = []; let fence = null;
+  const out = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n').map(l => {
+    const f = /^\s*(`{3,}|~{3,})/.exec(l);
+    if (f) { if (!fence) fence = f[1]; else if (l.trim().startsWith(fence)) fence = null; return l; }
+    if (fence) return l;
+    return l.replace(/`[^`]*`|!?\[([^\]]+)\]\(([^\s()<>"]+)\)/g, (all, label, to) => {
+      const path = label === undefined ? '' : fileRelPath(base, to);
+      if (!path) return all;
+      links.push({ path, label }); return '`' + String.fromCharCode(0xE000) + (links.length - 1) + '`';
+    });
+  }).join('\n');
+  return { text: out, links };
+}
+let mdLinks = null;                                   // pendant le rendu d'un document : les liens de mdRelLinks
+// Ouvre la fenêtre d'un fichier ; depuis une telle fenêtre (lien d'un document vers un autre), le fichier la remplace
+// et « Précédent » revient au document d'avant. Une fenêtre par fichier : le même clic la ramène au lieu d'en ouvrir une autre.
+function openFileView(f, name) {
+  const url = location.pathname + fileViewUrl(f, name);
+  if (FILE_WIN) { location.assign(url); return; }
+  let h = 0; for (const c of fileKey(f, name)) h = (h * 31 + c.charCodeAt(0)) | 0;
+  if (!window.open(url, 'sd-file-' + (h >>> 0).toString(36), 'popup,width=1040,height=920')) say(T('fenêtre bloquée par le navigateur', 'window blocked by the browser'));
+}
+const FILE_VIEW_MAX = 2000000;                        // caractères affichés ; au-delà, le début seulement (le fichier entier : « brut »)
+// La fenêtre elle-même (appelée par start.js quand l'adresse est celle d'un fichier).
+function fileViewStart() {
+  const f = { id: FILE_WIN.id, machine: FILE_WIN.machine, hints: FILE_WIN.hints }, name = FILE_WIN.name, short = name.split(/[\\/]/).pop();
+  const kind = fileViewKind(name), at = f.machine ? { machine: f.machine } : null;
+  let text = null, path = '', source = kind !== 'md';
+  document.body.classList.add('filewin'); document.title = appTitle(short, location.hostname);
+  const root = el('div'), bar = el('div', 'fvbar'), body = el('div', 'fvbody'), toc = el('nav', 'fvtoc'), doc = el('div', 'fvdoc');
+  const where = el('span', 'fvpath', name), sayBox = el('span', 'fvsay'), mode = el('button', 'quick'), again = el('button', 'quick', '↻'), raw = el('a', 'quick', T('brut ↗', 'raw ↗')), dl = el('a', 'quick', '⬇');
+  root.id = 'fview'; sayBox.id = 'fvsay'; sayBox.setAttribute('role', 'status'); toc.hidden = true; mode.hidden = kind !== 'md';
+  again.title = T('Relire le fichier', 'Read the file again');
+  raw.href = fileUrl(f, name); raw.target = '_blank'; raw.rel = 'noopener'; raw.title = T('Le fichier tel quel, dans un onglet', 'The file as it is, in a tab');
+  dl.href = fileUrl(f, name, true); dl.title = T('Télécharger', 'Download'); dl.setAttribute('download', short);
+  bar.append(el('b', 'fvname', short), where, sayBox, mode, again, raw, dl);
+  if (!REMOTE && canWrite && !f.machine) {
+    const x = el('button', 'quick', '📂'); x.title = T('Ouvrir dans l’explorateur', 'Show in Explorer'); x.onclick = () => void revealFile(f, name); bar.append(x);
+  }
+  body.append(toc, doc); root.append(bar, body); document.body.append(root);
+  const note = t => doc.replaceChildren(el('div', 'fvnote', t));
+  const modeLabel = () => {
+    mode.textContent = source ? T('Rendu', 'Rendered') : T('Source', 'Source');
+    mode.title = source ? T('Afficher le document mis en forme', 'Show the formatted document') : T('Afficher le texte du fichier', 'Show the text of the file');
+  };
+  const draw = () => {
+    modeLabel();
+    const cut = text.length > FILE_VIEW_MAX, shown = cut ? text.slice(0, FILE_VIEW_MAX) : text;
+    doc.replaceChildren(); toc.replaceChildren(); toc.hidden = true;
+    if (cut) doc.append(el('div', 'fvnote', T('Fichier long : seul le début est affiché. « brut » l’ouvre en entier.', 'Long file: only its beginning is shown. "raw" opens all of it.')));
+    if (source) {
+      const w = el('div', 'fvsrc'), n = shown.split('\n').length;
+      w.append(el('pre', 'fvnum', Array.from({ length: n }, (_, i) => i + 1).join('\n')), el('pre', 'fvtxt', shown)); doc.append(w); return;
+    }
+    const rel = mdRelLinks(shown, path), prevF = mdFiles, prevL = mdLinks;
+    mdFiles = f; mdLinks = rel.links;
+    try { doc.append(mdRender({ t: rel.text })); } finally { mdFiles = prevF; mdLinks = prevL; }
+    const heads = [...doc.querySelectorAll('.mdh')];
+    if (heads.length < 3) return;
+    for (const h of heads) {
+      const a = el('a', 'l' + (/mdh(\d)/.exec(h.className) || [0, 1])[1], h.textContent); a.href = '#'; a.title = h.textContent;
+      a.onclick = e => { e.preventDefault(); h.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+      toc.append(a);
+    }
+    toc.hidden = false;
+  };
+  const load = async () => {
+    const top = doc.scrollTop;
+    if (text === null) note(T('Lecture…', 'Reading…'));
+    try {
+      const q = '?id=' + encodeURIComponent(f.id) + (f.hints ? '&hints=' + f.hints : '');
+      const [fr, r] = await Promise.all([fetch(sx(at, '/api/files' + q + '&names=' + encodeURIComponent(name)), { cache:'no-store' }).then(x => (x.ok ? x.json() : {})).catch(() => ({})), fetch(fileUrl(f, name), { cache:'no-store' })]);
+      if (!r.ok) { text = null; note((await r.text()) || T('fichier illisible', 'unreadable file')); return; }
+      if (!/^text\/plain/i.test(r.headers.get('content-type') || '')) { location.replace(fileUrl(f, name)); return; }   // image, PDF, binaire : au navigateur
+      text = (await r.text()).replace(/\r\n?/g, '\n'); path = (fr.found && fr.found[name]) || '';
+      where.textContent = path || name; where.title = path || name;
+      draw(); doc.scrollTop = top;
+    } catch { if (text === null) note(T('serveur injoignable', 'server unreachable')); else say(T('serveur injoignable', 'server unreachable')); }
+  };
+  mode.onclick = () => { if (text === null) return; source = !source; draw(); doc.scrollTop = 0; };
+  again.onclick = () => void load();
+  modeLabel(); void load();
+}
 // ── Pièces jointes d'un message envoyé ──
 // Un long texte collé part en fichier : le message ne porte que « Texte collé (40 lignes) : "C:\…\uploads\…\x.txt" »
-// (voir withAttachments). Le chemin devient un lien comme un fichier cité par Claude : clic = le lire dans un onglet,
+// (voir withAttachments). Le chemin devient un lien comme un fichier cité par Claude : clic = le lire dans sa fenêtre,
 // ⬇ = le télécharger. Le serveur sert les fichiers de ~/.claude/uploads… (files.ts). PURE (testée) : texte ->
 // morceaux, du texte ou { path } pour chaque pièce jointe citée par chemin absolu (texte collé ou fichier).
 function attachParts(text) {
@@ -7973,6 +8110,7 @@ function typingField(el) {
   return tag === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image'].includes((el.type || 'text').toLowerCase());
 }
 document.addEventListener('keydown', e => {
+  if (FILE_WIN) return;   // fenêtre d'un fichier : aucun raccourci de la page (ils agiraient sur une page qu'on ne voit pas)
   // Ctrl+K : la palette, de partout sauf d'un champ de saisie (Ctrl+K y efface la fin de la ligne) ; la recherche compte comme « partout ».
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && (!typingField(document.activeElement) || document.activeElement === $('q'))) { e.preventDefault(); openPalette(); return; }
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#newform')) {   // dans le formulaire : Ctrl+Entrée / Échap seulement

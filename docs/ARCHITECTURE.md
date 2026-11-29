@@ -592,6 +592,17 @@ its working folder, its scratchpad, or the scratchpad of a session the message n
 id (`sessionHints`). The page asks in one grouped request after drawing and swaps the link in place (`resolveFiles`),
 without redrawing. `/api/file` serves it as plain text, a checked image or a PDF, under `Content-Security-Policy:
 sandbox`; never a secrets file, nothing under `.git`, nothing outside those folders once links are resolved.
+A click on that link opens the **file window** (`openFileView`): the page itself at
+`?view=file&id=<session>&name=<name>[&hints=…][&machine=…]`, in a browser window per file. `FILE_WIN`
+(`fileViewParse`, read once when `app.js` loads) makes `start.js` call `fileViewStart` instead of reading the state:
+that window draws no list and no session, polls nothing, keeps its address (`syncRoute` leaves it alone) and ignores
+the page's keyboard shortcuts. It reads `/api/files` (the resolved path) and `/api/file` (the content) — nothing new
+on the server, the same refusals. A Markdown file goes through `mdRender`, with an outline built from its headings and
+a "Source" toggle; its relative links (`mdRelLinks`, resolved against the document's folder by `fileRelPath`, both
+pure) are replaced before the analysis by a `code` span carrying a rank, which `mdInlineNodes` turns into the link of
+that file (`mdLinks`): the message parser itself is unchanged and still links `http(s)` only. Any other text is shown
+as source with line numbers, cut at 2 million characters. What the server does not serve as `text/plain` (image, PDF,
+binary) is handed to the browser; names with such an extension keep the plain link to `/api/file` (`fileViewKind`).
 On the machine itself (not remotely, not for another machine's file), 📂 posts `/api/reveal`, an action in
 `REMOTE_NEVER`: the same resolution, then `explorer.exe /select,"<path>"`, not waited for.
 
