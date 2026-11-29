@@ -157,7 +157,8 @@ refusals, and the page shows the conversation as started by that session), then 
    transcript has none): a `compact_boundary` line is a compaction (`compactionOf`: trigger, context size before
    and, when noted, after), counted, the last six kept; a `cost-state` line is the running total Claude Code writes
    now and then (`costOf`: cost at API price, time in the API and in tools, lines added and removed, the four
-   costliest models) — only the last one counts, dated by `startTime + totalDuration` since the line has no time.
+   costliest models) — only the last one counts, dated by the last timestamped line written before it since the line has no time
+   (`startTime + totalDuration` would not do: the duration leaves out the time between a stop and a resume).
    It is not a live counter, and the page says so. Page side, `indicSummary` adds the count and the cost,
    `totalRows` (pure) the lines of the unfolded block.
    Last, the session's summaries (`scanRecaps`): what Claude Code writes when it sums the session up in a sentence

@@ -29,8 +29,8 @@ describe('lignes du transcript', () => {
     expect(compactionOf(compact({ trigger: 'auto' }, { isSidechain: true }).trim())).toBeNull();
     expect(compactionOf('{"type":"cost-state"}')).toBeNull();
   });
-  test('relevé de coût : cumul, daté par le début et la durée, modèles du plus cher au moins cher', () => {
-    expect(costOf(cost().trim())).toEqual({ usd: 66.72, at: T0 + 7_200_000, apiMs: 5_280_000, toolMs: 3_960_000, added: 791, removed: 22,
+  test('relevé de coût : cumul sans date, modèles du plus cher au moins cher', () => {
+    expect(costOf(cost().trim())).toEqual({ usd: 66.72, at: null, apiMs: 5_280_000, toolMs: 3_960_000, added: 791, removed: 22,
       models: [{ model: 'claude-test-big', usd: 66.7, out: 365_000 }, { model: 'claude-test-small', usd: 0.02, out: 2000 }] });
   });
   test('relevé illisible ou sans coût : rien ; champs absents : zéro, sans date', () => {
@@ -48,6 +48,19 @@ describe('relevé', () => {
     const v = compactionsView(acc)!;
     expect(v).toMatchObject({ n: 8, auto: 4 });
     expect(v.last.map((c) => c.pre)).toEqual([1007, 1006, 1005, 1004, 1003, 1002]);
+  });
+  test('relevé de coût daté par la dernière ligne datée écrite avant lui, pas par début + durée', () => {
+    const later = '2026-11-27T21:35:28.863Z', turn = `{"parentUuid":"x","isSidechain":false,"type":"system","subtype":"turn_duration","durationMs":5,"timestamp":"${later}"}\n`;
+    const acc = newTotals();
+    scanTotals(Buffer.from(said('début') + turn + '{"type":"data-flow-records","v":1}\n' + cost()), 0, acc);
+    expect(acc.cost).toMatchObject({ usd: 66.72, at: Date.parse(later) });
+    // Aucune ligne datée avant lui : sans date, plutôt qu'une date calculée.
+    const bare = newTotals();
+    scanTotals(Buffer.from(cost()), 0, bare);
+    expect(bare.cost).toMatchObject({ usd: 66.72, at: null });
+    // Le même relevé réécrit en tête d'une tranche garde l'heure qu'on lui connaissait.
+    scanTotals(Buffer.from(cost()), 5000, acc);
+    expect(acc.cost!.at).toBe(Date.parse(later));
   });
   test('aucune compaction : rien', () => {
     const acc = newTotals();

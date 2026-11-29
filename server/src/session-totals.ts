@@ -3,8 +3,9 @@
 //    (`preTokens`) et, quand Claude Code la note, après (`postTokens`) ;
 //  - le coût est une ligne `cost-state`, que Claude Code réécrit par moments (fin de tour, arrêt) : le cumul de la
 //    session depuis son premier démarrage — coût au tarif de l'API tel qu'il le calcule, temps passé dans l'API et
-//    dans les outils, lignes ajoutées et retirées, usage par modèle. La ligne n'a pas d'heure : on la date par
-//    `startTime + totalDuration`. Seule la dernière compte.
+//    dans les outils, lignes ajoutées et retirées, usage par modèle. La ligne n'a pas d'heure : elle prend celle de
+//    la dernière ligne datée écrite avant elle (`startTime + totalDuration` ne convient pas : la durée ne compte pas
+//    le temps passé entre un arrêt et une reprise). Seule la dernière compte.
 // Format non documenté : ce qui ne se lit pas est rendu absent. Lu par /api/indicators (indicators.ts), à partir de
 // l'octet déjà lu.
 
@@ -23,6 +24,16 @@ export interface CompactionsView { n: number; auto: number; last: Compaction[] }
 
 const COMPACT = Buffer.from('"subtype":"compact_boundary"'), COST = Buffer.from('{"type":"cost-state"');
 export const TOTALS_MIN = Math.min(COMPACT.length, COST.length);
+const STAMP = Buffer.from('"timestamp":"'), STAMP_BACK = 512 * 1024;
+/** Heure de la dernière ligne datée de `buf` avant l'octet `before` ; null s'il n'y en a pas à portée. Le même texte
+ *  cité dans un message (guillemets échappés) ne compte pas. */
+function stampBefore(buf: Buffer, before: number): number | null {
+  if (before <= 0) return null;
+  const at = buf.lastIndexOf(STAMP, before - 1);
+  if (at < 0 || before - at > STAMP_BACK) return null;
+  const t = Date.parse(/^"timestamp":"([^"]{10,40})"/.exec(buf.toString('latin1', at, Math.min(before, at + 60)))?.[1] ?? '');
+  return Number.isFinite(t) ? t : null;
+}
 const CHUNK = 4 * 1024 * 1024, MAX_COST_LINE = 256 * 1024, MAX_KEPT = 6, MAX_MODELS = 4;
 const num = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0;
 
@@ -37,13 +48,12 @@ export function compactionOf(line: string): Compaction | null {
   return { at: Number.isFinite(t) ? t : null, trigger: /"trigger":"([a-z_]{1,20})"/.exec(m)?.[1] ?? '', pre: n('preTokens'), post: n('postTokens') };
 }
 
-/** Ligne `cost-state` → le relevé ; null si elle ne se lit pas. PURE. */
+/** Ligne `cost-state` → le relevé, sans date (scanTotals la pose) ; null si elle ne se lit pas. PURE. */
 export function costOf(line: string): CostState | null {
   if (!line.startsWith('{"type":"cost-state"') || line.length > MAX_COST_LINE) return null;
   let o: Record<string, unknown>;
   try { o = JSON.parse(line) as Record<string, unknown>; } catch { return null; }
   if (typeof o.totalCostUSD !== 'number' || !Number.isFinite(o.totalCostUSD) || o.totalCostUSD < 0) return null;
-  const start = num(o.startTime), at = start > 0 ? start + num(o.totalDuration) : null;
   const usage = o.modelUsage && typeof o.modelUsage === 'object' && !Array.isArray(o.modelUsage) ? o.modelUsage as Record<string, unknown> : {};
   const models: CostModel[] = [];
   for (const [model, v] of Object.entries(usage)) {
@@ -52,7 +62,7 @@ export function costOf(line: string): CostState | null {
     models.push({ model, usd: num(u.costUSD), out: num(u.outputTokens) });
   }
   models.sort((x, y) => y.usd - x.usd || y.out - x.out);
-  return { usd: o.totalCostUSD, at, apiMs: num(o.totalAPIDuration), toolMs: num(o.totalToolDuration), added: num(o.totalLinesAdded), removed: num(o.totalLinesRemoved), models: models.slice(0, MAX_MODELS) };
+  return { usd: o.totalCostUSD, at: null, apiMs: num(o.totalAPIDuration), toolMs: num(o.totalToolDuration), added: num(o.totalLinesAdded), removed: num(o.totalLinesRemoved), models: models.slice(0, MAX_MODELS) };
 }
 
 /** Relève dans `buf` (lu à l'octet `base`) les compactions et le dernier relevé de coût, et renvoie l'octet d'où
@@ -70,7 +80,7 @@ export function scanTotals(buf: Buffer, base: number, acc: TotalScan, whole = fa
       if (!whole && buf.length < CHUNK) return base + Math.max(i, start);   // ligne pas finie : relue en entier
       end = buf.length;
     }
-    if (cost) { if (at === start) { const c = costOf(buf.toString('utf8', start, end)); if (c) acc.cost = c; } }
+    if (cost) { if (at === start) { const c = costOf(buf.toString('utf8', start, end)); if (c) { c.at = stampBefore(buf, start) ?? (acc.cost && acc.cost.usd === c.usd ? acc.cost.at : null); acc.cost = c; } } }
     else {
       // La ligne d'une compaction peut être longue (messages gardés, outils connus) : son début et ses métadonnées suffisent.
       const meta = buf.indexOf('"compactMetadata":{', at), cut = meta >= 0 && meta < end ? Math.min(end, meta + 4000) : Math.min(end, at + 2000);
