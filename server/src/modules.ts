@@ -40,6 +40,8 @@
 // - autoReopen : { "afterSeconds": 30, "max": 15 } — après un redémarrage de la machine, les sessions qui étaient
 //   ouvertes sont rouvertes par le serveur, une fois (auto-reopen.ts). Absente : la page les propose, sans plus.
 // - tailscaleExe : chemin de tailscale.exe ("" : pas d'accès distant). L'option --tailscale passe avant.
+// - editor : le programme qui ouvre un fichier cité depuis sa fenêtre (bouton « ✎ », sur le poste seulement) :
+//   ["<chemin absolu du programme>", "--goto", "{path}"]. Absente : pas de bouton. Voir parseEditor.
 // - peers : ["autre-poste"] — noms, sur le tailnet, de tes autres postes qui font tourner ce serveur : leurs sessions
 //   s'ajoutent à la liste de celui-ci (peers.ts). Absente : rien ne change.
 // - newSession.folders : dossiers TOUJOURS proposés par le formulaire « Nouvelle session », même sans session récente
@@ -369,6 +371,17 @@ export function parseTailscale(raw: unknown, env: PathEnv): string | undefined {
   const v = obj(raw)?.tailscaleExe; if (v === '') return ''; if (typeof v !== 'string') return undefined;
   return absPath(v, env) || undefined;
 }
+/** Clé `editor` : le programme qui ouvre un fichier depuis sa fenêtre — `["<chemin absolu>", "<argument>"…]`, 12 chaînes
+ *  de 400 caractères au plus, sans caractère de contrôle. `{path}` dans un argument est remplacé par le chemin du
+ *  fichier ; sans lui, le chemin est ajouté à la fin (files.ts : editorArgs). Absente ou invalide ⇒ null : pas de bouton. */
+export function parseEditor(raw: unknown, env: PathEnv): string[] | null {
+  const v: unknown = obj(raw)?.editor;
+  if (!Array.isArray(v) || !v.length || v.length > 12) return null;
+  const parts = v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 400 && ![...x].some((c) => c.charCodeAt(0) < 32));
+  if (parts.length !== v.length) return null;
+  const exe = absPath(parts[0], env);
+  return exe ? [exe, ...parts.slice(1)] : null;
+}
 
 /** Clé `newSession.folders` : dossiers déclarés du formulaire « Nouvelle session ». Chemins absolus seulement (`~`,
  *  %USERPROFILE%… développés), sans « ; » ni « " » (ils couperaient la ligne de commande de Windows Terminal),
@@ -424,7 +437,7 @@ export function parseTagVocab(raw: unknown): TagVocab {
   return { domaines, outils };
 }
 
-export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; delays: Delays; tailscaleExe?: string; tagVocab: TagVocab;
+export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; delays: Delays; tailscaleExe?: string; editor: string[] | null; tagVocab: TagVocab;
   /** Propositions de prompt lancées sans clic (auto-launch.ts). */
   autoLaunch: AutoLaunch;
   /** Sessions qui peuvent se fermer, fermées sans clic (auto-close.ts). */
@@ -443,7 +456,7 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   /** Lu, mais pas conforme au schéma (config.schema.json) : une ligne par réglage ignoré ou refusé. */
   warnings: string[] }
 export function loadSettings(file: string, env: PathEnv): Settings {
-  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], error, warnings: [] });
+  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], error, warnings: [] });
   let text: string;
   try { text = readFileSync(file, 'utf8'); } catch { return none(null); }   // absent : rien d'allumé, ce n'est pas une erreur
   let raw: unknown;
@@ -451,7 +464,7 @@ export function loadSettings(file: string, env: PathEnv): Settings {
   try { raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { return none(`${file} : ${(e as Error).message}`); }
   const ts = parseTailscale(raw, env);
   const modules = parseModules(raw, env);
-  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules)], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), editor: parseEditor(raw, env), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules)], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
 }
 /** Modules allumés qui en attendent un autre pour bien faire. PURE. */
 export function moduleWarnings(m: Modules): string[] {

@@ -23,6 +23,7 @@ describe('clés protégées', () => {
     expect(protectedChanges(before, { ...before, claudeArgs: '--model opus --dangerously-skip-permissions' })).toEqual(['claudeArgs']);
     expect(protectedChanges(before, { modules: before.modules })).toEqual(['claudeArgs']);
     expect(protectedChanges(before, { ...before, tailscaleExe: 'C:\\evil.exe' })).toEqual(['tailscaleExe']);
+    expect(protectedChanges(before, { ...before, editor: ['C:\\evil.exe'] })).toEqual(['editor']);
     expect(protectedChanges(before, { ...before, modules: { teams: { enabled: true, inbound: { cwd: 'C:\\a', domains: ['example.com', 'other.example'] } } } })).toEqual(['modules.teams.inbound.domains']);
     expect(protectedChanges({}, { modules: { automations: [] } })).toEqual(['modules.automations']);
     expect(protectedChanges({}, { modules: { teams: { export: { command: ['calc'], ticketPattern: 'A-(\\d+)' } } } })).toEqual(['modules.teams.export']);

@@ -7823,7 +7823,8 @@ async function resolveFiles() {
 // avec sa bascule « Source » ; une image ou un PDF tels que le navigateur les affiche ; tout autre texte avec ses
 // numéros de ligne. Rien de
 // neuf côté serveur : la fenêtre lit /api/files (le chemin) et /api/file (le contenu), comme le lien d'avant, avec les
-// mêmes refus. Elle ne lit pas l'état du poste et ne dessine ni liste ni session (start.js). Une archive ou un
+// mêmes refus ; « ✎ » l'ouvre dans l'éditeur déclaré du poste (/api/edit, réglage `editor`) pour le modifier.
+// Elle ne lit pas l'état du poste et ne dessine ni liste ni session (start.js). Une archive ou un
 // document bureautique gardent le lien d'avant : le navigateur les télécharge.
 // PURE (testée) : ce que la visionneuse fait d'un nom — 'md' (rendu), 'csv' (tableau), 'json' (arbre), 'html' (aperçu
 // sans script), 'image', 'pdf', 'text' (source numérotée), '' (pas pour elle : archive, document bureautique…).
@@ -7977,6 +7978,13 @@ function fileViewStart() {
   raw.href = fileUrl(f, name); raw.target = '_blank'; raw.rel = 'noopener'; raw.title = T('Le fichier tel quel, dans un onglet', 'The file as it is, in a tab');
   dl.href = fileUrl(f, name, true); dl.title = T('Télécharger', 'Download'); dl.setAttribute('download', short);
   bar.append(el('b', 'fvname', short), where, sayBox, mode, again, raw, dl);
+  // ✎ : l'éditeur du poste (réglage `editor`), montré quand /api/files dit qu'il y en a un — sur CE poste seulement.
+  const edit = el('button', 'quick', '✎'); edit.hidden = true; edit.title = T('Ouvrir dans l’éditeur du poste', 'Open in the editor of this machine');
+  edit.onclick = async () => {
+    try { const r = await post('/api/edit?id=' + encodeURIComponent(f.id) + '&name=' + encodeURIComponent(name) + (f.hints ? '&hints=' + f.hints : '')); say(r.error || T('ouvert dans l’éditeur', 'opened in the editor')); }
+    catch { say(T('échec de la demande', 'request failed')); }
+  };
+  bar.append(edit);
   if (!REMOTE && canWrite && !f.machine) {
     const x = el('button', 'quick', '📂'); x.title = T('Ouvrir dans l’explorateur', 'Show in Explorer'); x.onclick = () => void revealFile(f, name); bar.append(x);
   }
@@ -8039,7 +8047,7 @@ function fileViewStart() {
     try {
       const q = '?id=' + encodeURIComponent(f.id) + (f.hints ? '&hints=' + f.hints : '');
       const found = fetch(sx(at, '/api/files' + q + '&names=' + encodeURIComponent(name)), { cache:'no-store' }).then(x => (x.ok ? x.json() : {})).catch(() => ({}));
-      const named = fr => { path = (fr.found && fr.found[name]) || ''; where.textContent = path || name; where.title = path || name; };
+      const named = fr => { path = (fr.found && fr.found[name]) || ''; where.textContent = path || name; where.title = path || name; edit.hidden = !(path && fr.editor && !REMOTE && canWrite && !f.machine); };
       if (media) { named(await found); if (path) drawMedia(); else note(T('fichier introuvable dans les dossiers de la session', 'file not found in the session\'s folders')); return; }
       const [fr, r] = await Promise.all([found, fetch(fileUrl(f, name), { cache:'no-store' })]);
       if (!r.ok) { text = null; note((await r.text()) || T('fichier illisible', 'unreadable file')); return; }

@@ -50,7 +50,7 @@ import { readTranscript } from './transcript.ts';
 import { IndicatorReader, resolveCited } from './indicators.ts';
 import { upload } from './upload.ts';
 import { readImage } from './image.ts';
-import { fileHeaders, fileNameOk, MAX_NAMES, parseHints, pathKey, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
+import { editorReady, fileHeaders, fileNameOk, MAX_NAMES, openInEditor, parseHints, pathKey, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
 export { pget } from './util.ts';
 import { addContent, exists, GUID, ieq, isObjBody, nowMs, pget, psArray, psIntZero, psString, psTruthy, readJson, setContentAtomic, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
@@ -99,10 +99,10 @@ export function vendorFile(path: string): [string, string] | null {
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
 export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/consumption', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
-export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
+export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders']);
-export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
+export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -801,13 +801,14 @@ export class Server {
     const dirs = [m?.wt, m?.cwd].filter((d): d is string => !!d);
     return { dirs: [...new Set([...dirs, ...await scratchpads(tempDir, id, parseHints(q.get('hints')))])], tempDir, claudeDir: this.cfg.claude, known: this.#indicatorReader.known(id) };
   }
-  /** `/api/files?id=…&names=a%0Ab&hints=6d193f22` : ceux des noms (un par ligne) qui désignent un fichier de la session. */
+  /** `/api/files?id=…&names=a%0Ab&hints=6d193f22` : ceux des noms (un par ligne) qui désignent un fichier de la session,
+   *  et si ce poste a un éditeur déclaré où les ouvrir. */
   async #files(url: URL, res: ServerResponse): Promise<void> {
     const roots = await this.#fileRoots(url.searchParams);
     if (!roots) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
     const found: Record<string, string> = {};
     for (const n of [...new Set((url.searchParams.get('names') ?? '').split('\n'))].slice(0, MAX_NAMES)) { const p = resolveFile(n, roots); if (p) found[n] = p; }
-    json(res, 200, { found });
+    json(res, 200, { found, editor: editorReady(this.cfg.editor) });   // editor : la fenêtre d'un fichier offre « ✎ » (réglage `editor`)
   }
   /** `/api/file?id=…&name=…[&hints=…][&dl=1]` : le fichier lui-même, à lire dans un onglet ou à télécharger. */
   async #file(url: URL, res: ServerResponse): Promise<void> {
@@ -986,6 +987,12 @@ export class Server {
           const roots = await this.#fileRoots(q), p = roots ? resolveFile(q.get('name'), roots) : null;
           if (!p) { status = 404; body = JSON.stringify({ error: T('fichier introuvable dans les dossiers de la session', 'file not found in the session\'s folders') }); }
           else body = JSON.stringify({ error: revealFile(p) });
+          break;
+        }
+        case '/api/edit': {                               // fichier cité : il s'ouvre dans l'éditeur déclaré (réglage `editor`), sur CE poste (files.ts)
+          const roots = await this.#fileRoots(q), p = roots ? resolveFile(q.get('name'), roots) : null;
+          if (!p) { status = 404; body = JSON.stringify({ error: T('fichier introuvable dans les dossiers de la session', 'file not found in the session\'s folders') }); }
+          else body = JSON.stringify({ error: openInEditor(this.cfg.editor, p) });
           break;
         }
         case '/api/connections/login': {                  // outil à reconnecter : un onglet de terminal sur SA commande `login`, sur CE poste

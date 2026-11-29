@@ -618,7 +618,10 @@ loaded. An image or a PDF is an `img` or an `iframe` on `/api/file`, which check
 shown as source with line numbers; text is cut at 2 million characters. An unreadable JSON falls back to the source.
 Names the window has no view for (archive, office document) keep the plain link to `/api/file`.
 On the machine itself (not remotely, not for another machine's file), 📂 posts `/api/reveal`, an action in
-`REMOTE_NEVER`: the same resolution, then `explorer.exe /select,"<path>"`, not waited for.
+`REMOTE_NEVER`: the same resolution, then `explorer.exe /select,"<path>"`, not waited for. ✎, in the file window,
+posts `/api/edit`, under the same rules: the file is opened by the program of the `editor` setting (`openInEditor`,
+`files.ts`), started without a shell — the path is an argument, never a piece of a command line — and not waited
+for. The window shows the button only when `/api/files` answers `editor: true` (a program is declared and exists).
 
 A session id in a message Claude wrote — its first 8 characters, or the whole id, in plain text or in a `code`
 span — becomes a link that shows that session when the page lists it: open, closed recently, or on another machine

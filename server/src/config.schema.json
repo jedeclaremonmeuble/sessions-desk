@@ -1010,6 +1010,16 @@
       "description": "Path of tailscale.exe; '' = no remote access.",
       "maxLength": 400
     },
+    "editor": {
+      "type": "array",
+      "description": "Program that opens a file from its window (the pencil button, on this machine only): its absolute path (an .exe, not a .cmd), then its arguments. '{path}' in an argument is replaced by the file; without it the file is added last.",
+      "maxItems": 12,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 400
+      }
+    },
     "newSession": {
       "type": "object",
       "additionalProperties": false,
