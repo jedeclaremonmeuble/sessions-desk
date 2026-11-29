@@ -14,7 +14,7 @@ import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
 import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, scopingOf, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type Standing, type ViewWait } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
-import { lookupArgs, lookupCwd, ticketIdOfRef, ticketRef, type TicketsModule } from './tickets.ts';
+import { lookupArgs, lookupCwd, ticketDoc, ticketIdOfRef, ticketRef, type TicketsModule } from './tickets.ts';
 
 type Obj = Record<string, unknown>;
 const FILE_EXT = ['.md', '.html', '.json', '.png', '.patch', '.diff', '.txt', '.sql', '.log'];
@@ -235,7 +235,8 @@ export function lookupDeliveryDiff(hd: string, env: NodeJS.ProcessEnv = process.
 
 // ── La DEMANDE derrière un run (en-tête du détail) : demandeur, date, type, statut… lus par la commande de lecture des tickets du
 // module « tickets » (`lookup`, LECTURE SEULE ; à défaut l'ancienne clé modules.launcher.ticketApi). Get-LauncherHd du .ps1.
-// hdSummary est PURE : elle ne garde de la réponse que ce que le détail affiche (en-tête et échanges, pas les gardes).
+// hdSummary est PURE : elle lit le contrat de lecture de tickets.ts (`ticketDoc` : l'ancienne réponse y est ramenée) et
+// n'en garde que ce que le détail affiche (en-tête et échanges).
 /** Texte gardé par échange (la commande coupe déjà à HD_TEXT_MAX) et nombre d'échanges gardés (les plus récents). */
 export const HD_TEXT_MAX = 4000, HD_EXCHANGES_MAX = 80;
 /** Texte d'une demande : fins de ligne unifiées, blancs de fin de ligne ôtés, trois sauts de ligne ou plus ramenés à
@@ -244,39 +245,41 @@ function hdText(v: unknown): string {
   const t = psString(v).replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   return t.length > HD_TEXT_MAX ? t.slice(0, HD_TEXT_MAX - 1) + '…' : t;
 }
-/** Les échanges publiés d'une demande, du plus ancien au plus récent — PURE. Un brouillon n'en est pas un. */
+/** Un nombre d'éléments du contrat (clients liés, pièces jointes) : entier positif, sinon 0. */
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 1 ? Math.floor(v) : 0);
+/** Les échanges publiés d'une demande (`exchanges` du contrat de tickets.ts), du plus ancien au plus récent — PURE.
+ *  Un brouillon n'en est pas un. */
 export function hdExchanges(list: unknown, requester: string | null): Obj[] {
   if (!Array.isArray(list)) return [];
-  const rows = (list as unknown[]).filter((i): i is Obj => !!i && typeof i === 'object' && !Array.isArray(i) && (i as Obj).isDraft !== true)
+  const rows = (list as unknown[]).filter((i): i is Obj => !!i && typeof i === 'object' && !Array.isArray(i) && (i as Obj).draft !== true)
     .map((i) => {
       const text = hdText(i.text);
-      const files = Array.isArray(i.attachments) ? i.attachments.length : 0;
+      const files = count(i.files);
       const date = typeof i.date === 'string' && i.date.trim() ? i.date.trim() : null;
-      const author = i.isRequester === true && requester ? requester : (typeof i.author === 'string' && i.author.trim() ? i.author.trim() : null);
+      const author = i.requester === true && requester ? requester : (typeof i.author === 'string' && i.author.trim() ? i.author.trim() : null);
       return { id: typeof i.id === 'number' ? i.id : null, type: typeof i.type === 'string' ? i.type : null, date, author,
-        requester: i.isRequester === true, teams: i.isTeamsReply === true, files, text };
+        requester: i.requester === true, teams: i.teams === true, files, text };
     })
     .filter((r) => r.text || r.files);
   rows.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || (a.id ?? 0) - (b.id ?? 0));
   return rows.slice(-HD_EXCHANGES_MAX);
 }
 export function hdSummary(j: unknown): Obj | null {
-  if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
-  const t = j as Obj, ir = (t.internalRequest && typeof t.internalRequest === 'object' ? t.internalRequest : {}) as Obj;
+  const t = ticketDoc(j); if (!t) return null;
   const s = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
   const id = typeof t.id === 'number' ? t.id : Number(psString(t.id));
   if (!Number.isInteger(id) || id <= 0) return null;
-  const who = Array.isArray(t.mentionable) ? (t.mentionable as Obj[]).find((m) => m && m.agentId && m.agentId === t.requesterAgentId) : undefined;
+  const requester = s(t.requester);
   // La description ENTIÈRE, paragraphes gardés : la lire ne doit pas obliger à ouvrir le ticket.
   const desc = hdText(t.description);
-  const teams = s(ir.teamsWebUrl);
+  const teams = s(t.teamsUrl);
   return {
-    hd: id, title: s(t.title), requester: s(who?.label), createdAt: s(t.createdAt), status: s(t.status), priority: s(t.priority),
-    assignee: s(t.assignee), kind: s(ir.kind), domain: s(ir.domain), severity: s(ir.severity),
-    clients: Array.isArray(t.linkedClientIds) ? t.linkedClientIds.length : 0,
+    hd: id, title: s(t.title), requester, createdAt: s(t.createdAt), status: s(t.status), priority: s(t.priority),
+    assignee: s(t.assignee), kind: s(t.kind), domain: s(t.domain), severity: s(t.severity),
+    clients: count(t.clients),
     teamsUrl: teams && teams.startsWith('https://teams.microsoft.com/') ? teams : null,
     description: desc || null,
-    exchanges: hdExchanges(t.interactions, s(who?.label)),
+    exchanges: hdExchanges(t.exchanges, requester),
   };
 }
 const hdCache = new Map<string, { at: number; value: Obj }>();
