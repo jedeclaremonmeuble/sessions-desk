@@ -569,13 +569,29 @@
           }
         },
         "aidlc": {
-          "description": "Sessions working under AI-DLC: the stage on the session's line, its plan and its deliverables in its sheet, read from the `aidlc/` folder of the session's project. Nothing is run or written.",
+          "description": "Sessions working under AI-DLC: the stage on the session's line, its plan and its deliverables in its sheet, read from the `aidlc/` folder of the session's project. Nothing is run or written. With `command`, a command of this machine reads the plan instead (another framework).",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "enabled": {
               "type": "boolean",
               "description": "Turns the AI-DLC module on."
+            },
+            "command": {
+              "type": "array",
+              "description": "The program, then its arguments: it reads the plan of the sessions instead of the server, for another framework. It receives the open sessions as JSON on its input and prints their work as JSON (format in the README).",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400
+              },
+              "maxItems": 20
+            },
+            "everySeconds": {
+              "type": "number",
+              "description": "How often the command runs, in seconds (60 by default).",
+              "minimum": 15,
+              "maximum": 3600
             }
           }
         },

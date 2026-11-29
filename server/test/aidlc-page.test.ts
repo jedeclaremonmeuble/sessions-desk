@@ -50,6 +50,10 @@ describe('aidlcTag', () => {
     expect(page.aidlcTag(at('revising'))!.text).toBe('AI-DLC · domain-design · en révision · 1/2');
     expect(page.aidlcTag(at('done'))).toMatchObject({ text: 'AI-DLC · terminé · 2/2', level: 'over' });
   });
+  test('un autre cadre : son nom, donné par la commande du poste', () => {
+    const g = page.aidlcTag(work({ label: 'Mon cadre' }))!;
+    expect(g.text).toBe('Mon cadre · domain-design · 2/4'); expect(g.tip).toContain('Session sous Mon cadre');
+  });
   test('rien sans travail ni plan', () => {
     expect(page.aidlcTag(null)).toBeNull(); expect(page.aidlcTag({})).toBeNull();
     expect(page.aidlcTag(work({ stages: [st('ideation', 'market-research', 'todo', true)] }))).toBeNull();

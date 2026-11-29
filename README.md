@@ -682,7 +682,7 @@ machine itself, never remotely.
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with · `command`: a command of your machine that reads the runs in place of `gh`, for another forge or CI tool (see [A command of your own for workflow runs](#a-command-of-your-own-for-workflow-runs)) |
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
-| `aidlc` | For a session working under AI-DLC: a tag with its current stage and its progress on its line, and in its sheet the plan of its work — the stages played, the one in progress or awaiting your approval — with a link to each deliverable — see [Sessions under AI-DLC](#sessions-under-ai-dlc) | `enabled`: `true` |
+| `aidlc` | For a session working under AI-DLC: a tag with its current stage and its progress on its line, and in its sheet the plan of its work — the stages played, the one in progress or awaiting your approval — with a link to each deliverable — see [Sessions under AI-DLC](#sessions-under-ai-dlc) | `enabled`: `true`; or `command` (and `everySeconds`): a command of the machine reads the plan, for another framework |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
 | `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
 
@@ -895,6 +895,41 @@ open session, every 15 seconds, and writes nothing:
 
 The `aidlc/` folder is looked for in the folder the session was started in and its parents, then in the worktree it
 works in. The setting applies without a restart.
+
+**Another framework.** A team that works under another framework, or one of its own, keeps its plan elsewhere and in
+another shape. With `"aidlc": { "command": ["node", "C:\\tools\\plan.mjs"], "everySeconds": 60 }`, a command of the
+machine reads the plan instead of the server, and the `aidlc/` folder is not read. Every `everySeconds` (15 to 3600,
+60 by default), the command receives the open sessions on its input:
+
+```json
+{ "sessions": [ { "sessionId": "11111111-2222-3333-4444-555555555555", "cwd": "C:\\code\\my-repo", "wt": null } ] }
+```
+
+(`cwd`: the folder the session was started in; `wt`: the worktree it works in, or `null`) and prints the work of
+the sessions that have one:
+
+```json
+{ "works": { "11111111-2222-3333-4444-555555555555": {
+  "label": "My framework", "intent": "261128-callback", "dir": "C:\\code\\my-repo\\specs\\callback",
+  "project": "HD-111111 — callback", "scope": "feature", "phase": "build", "stage": "tasks", "next": "review",
+  "updatedAt": "2026-11-28T10:00:00Z",
+  "stages": [ { "phase": "spec", "slug": "spec", "mark": "done" },
+              { "phase": "build", "slug": "tasks", "mark": "doing" },
+              { "phase": "build", "slug": "review", "mark": "todo" } ],
+  "files": [ { "path": "C:\\code\\my-repo\\specs\\callback\\spec.md", "stage": "spec" } ] } } }
+```
+
+- `intent` (the name of the work) and at least one stage are required; a session left out shows nothing;
+- `label` is the name of the framework, shown in place of `AI-DLC` on the tag and the section;
+- a stage has a `slug` (letters, digits, `.`, `_`, `-`), a `phase`, a `mark` — `todo`, `doing`, `gate` (awaits
+  your approval), `revising`, `done` or `jumped` — and `"skip": true` when the plan does not play it;
+- a file names the `stage` that produced it, and may carry a `unit` and `"questions": true`; it is a link when it
+  is in the session's folders, like any other file;
+- `scope`, `plan`, `phase`, `stage` (the one in progress), `next`, `unit`, `project`, `dir` and `updatedAt`
+  (ISO date, or epoch seconds) are optional.
+
+A command that fails, runs longer than 30 seconds or prints something else keeps the previous reading. The command
+is a protected setting: the settings page does not change it. It applies without a restart.
 
 ### Test environments per branch
 

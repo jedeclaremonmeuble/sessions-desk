@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { AidlcProbe, candidates, fileOf, parseAidlcState, readBinding, readWork, type AidlcWork } from '../src/aidlc.ts';
+import { AidlcProbe, candidates, fileOf, parseAidlc, parseAidlcState, readBinding, readWork, readWorks, type AidlcWork } from '../src/aidlc.ts';
+import { PROTECTED } from '../src/config-edit.ts';
 
 const SID = '11111111-2222-3333-4444-555555555555';
 const STATE = `# AI-DLC State Tracking
@@ -158,5 +159,85 @@ describe('sonde', () => {
     await p.pass([ses('a')]); fail = true; await p.pass([ses('a')]);
     expect(p.of('a')?.intent).toBe('un');
     p.clear(); expect(p.of('a')).toBeNull();
+  });
+});
+
+describe('variante « command » : réglage', () => {
+  test('allumé sans commande : le dossier aidlc est lu', () => {
+    expect(parseAidlc({ enabled: true })).toEqual({ command: [], everySeconds: 0 });
+    expect(parseAidlc({ enabled: 'oui' })).toBeNull(); expect(parseAidlc({})).toBeNull(); expect(parseAidlc(null)).toBeNull();
+  });
+  test('une commande et sa période, bornée', () => {
+    expect(parseAidlc({ command: ['node', 'C:\\outils\\plan.mjs'], everySeconds: 120 })).toEqual({ command: ['node', 'C:\\outils\\plan.mjs'], everySeconds: 120 });
+    expect(parseAidlc({ command: ['plan'], everySeconds: 2 })?.everySeconds).toBe(60);
+    expect(parseAidlc({ command: ['plan'] })?.everySeconds).toBe(60);
+  });
+  test('commande mal décrite : module éteint, même avec enabled', () => {
+    for (const command of [[], 'plan', [''], ['plan', 3], ['plan\nautre'], Array(21).fill('a')]) expect(parseAidlc({ enabled: true, command })).toBeNull();
+  });
+  test('réglage protégé : il lance un programme, la page ne le change pas', () => { expect(PROTECTED).toContain('modules.aidlc.command'); });
+});
+
+describe('variante « command » : sortie de la commande', () => {
+  const OTHER = '99999999-2222-3333-4444-555555555555';
+  const out = (works: unknown): string => JSON.stringify({ works });
+  const full = { label: 'Mon cadre', intent: '261128-rappel', dir: 'C:\\depot\\specs\\rappel', project: 'HD-111111 — rappel', scope: 'feature', phase: 'BUILD', stage: 'tasks', next: 'review',
+    updatedAt: '2026-11-28T10:00:00Z',
+    stages: [{ phase: 'Spec', slug: 'spec', mark: 'done' }, { phase: 'build', slug: 'tasks', mark: 'gate', skip: false }, { phase: 'build', slug: 'review', skip: true }],
+    files: [{ path: 'C:\\depot\\specs\\rappel\\spec.md', stage: 'spec' }, { path: 'C:\\depot\\specs\\rappel\\questions.md', stage: 'tasks', unit: 'u1', questions: true }] };
+  test('le travail d’une session, ramené à la forme que la page montre', () => {
+    const w = readWorks(out({ [SID]: full }), new Set([SID]))!.get(SID)!;
+    expect(w).toEqual({ label: 'Mon cadre', intent: '261128-rappel', dir: 'C:\\depot\\specs\\rappel', project: 'HD-111111 — rappel', scope: 'feature', plan: '', phase: 'build', stage: 'tasks', next: 'review', status: '', unit: '',
+      updatedAt: Date.parse('2026-11-28T10:00:00Z'),
+      stages: [{ phase: 'spec', slug: 'spec', mark: 'done', skip: false }, { phase: 'build', slug: 'tasks', mark: 'gate', skip: false }, { phase: 'build', slug: 'review', mark: 'todo', skip: true }],
+      files: [{ path: 'C:\\depot\\specs\\rappel\\spec.md', stage: 'spec', unit: '', questions: false }, { path: 'C:\\depot\\specs\\rappel\\questions.md', stage: 'tasks', unit: 'u1', questions: true }], filesHidden: 0 });
+  });
+  test('écartés : session non demandée, travail sans nom ou sans étape, étape ou livrable mal décrits', () => {
+    const works = readWorks(out({ [OTHER]: full, [SID]: { ...full, label: '', stages: [...full.stages, { slug: '../hors', mark: 'done' }, { slug: 'x', mark: 'fini' }, { slug: 'spec', mark: 'todo' }],
+      files: [...full.files, { path: 'C:\\a.md', stage: 'inconnue' }, { path: 'a\nb.md', stage: 'spec' }, { stage: 'spec' }] } }), new Set([SID]))!;
+    expect([...works.keys()]).toEqual([SID]);
+    const w = works.get(SID)!; expect(w.label).toBeUndefined(); expect(w.stages.map((s) => s.slug)).toEqual(['spec', 'tasks', 'review']); expect(w.files).toHaveLength(2);
+    expect(readWorks(out({ [SID]: { ...full, intent: '' } }), new Set([SID]))!.size).toBe(0);
+    expect(readWorks(out({ [SID]: { ...full, stages: [] } }), new Set([SID]))!.size).toBe(0);
+  });
+  test('livrables au-delà de la borne : comptés, non listés', () => {
+    const files = Array.from({ length: 65 }, (_, i) => ({ path: `C:\\depot\\f${i}.md`, stage: 'spec' }));
+    const w = readWorks(out({ [SID]: { ...full, files } }), new Set([SID]))!.get(SID)!;
+    expect(w.files).toHaveLength(60); expect(w.filesHidden).toBe(5);
+  });
+  test('pas le contrat : rien', () => {
+    for (const o of ['', 'pas du json', '[]', '{}', '{"works":[]}']) expect(readWorks(o, new Set([SID]))).toBeNull();
+    expect(readWorks('\ufeff{"works":{}}', new Set([SID]))?.size).toBe(0);
+  });
+});
+
+describe('variante « command » : sonde', () => {
+  const ses = (id: string) => ({ sessionId: id, cwd: 'c', wt: null });
+  const reply = (intent: string): string => JSON.stringify({ works: { [SID]: { intent, stages: [{ phase: 'build', slug: 'tasks', mark: 'doing' }] } } });
+  const never = async (): Promise<AidlcWork | null> => { throw new Error('le dossier aidlc ne doit pas être lu'); };
+  const tick = () => new Promise((r) => setTimeout(r, 20));
+  test('la commande reçoit les sessions ; une passe par période', async () => {
+    const seen: { command: string[]; input: string }[] = [];
+    const p = new AidlcProbe(never, async (command, input) => { seen.push({ command, input }); return reply('un'); });
+    p.maybeRun(1000, [ses(SID)], ['plan'], 60); await tick();
+    expect(seen).toEqual([{ command: ['plan'], input: JSON.stringify({ sessions: [ses(SID)] }) }]);
+    expect(p.of(SID)?.intent).toBe('un');
+    p.maybeRun(30_000, [ses(SID)], ['plan'], 60); await tick(); expect(seen).toHaveLength(1);
+    p.maybeRun(62_000, [ses(SID)], ['plan'], 60); await tick(); expect(seen).toHaveLength(2);
+  });
+  test('commande en échec ou sortie illisible : la lecture précédente reste', async () => {
+    let out: string | null = reply('un');
+    const p = new AidlcProbe(never, async () => out);
+    await p.passCommand(['plan'], [ses(SID)]); out = null; await p.passCommand(['plan'], [ses(SID)]);
+    expect(p.of(SID)?.intent).toBe('un');
+    out = 'illisible'; await p.passCommand(['plan'], [ses(SID)]); expect(p.of(SID)?.intent).toBe('un');
+    out = JSON.stringify({ works: {} }); await p.passCommand(['plan'], [ses(SID)]); expect(p.of(SID)).toBeNull();
+  });
+  test('la commande change, ou laisse la place au dossier aidlc : ce qu’elle a lu ne vaut plus', async () => {
+    let calls = 0;
+    const p = new AidlcProbe(async () => null, async () => { calls++; return reply('un'); });
+    p.maybeRun(1000, [ses(SID)], ['plan'], 60); await tick(); expect(p.of(SID)?.intent).toBe('un');
+    p.maybeRun(2000, [ses(SID)], ['autre'], 60); expect(p.of(SID)).toBeNull(); await tick(); expect(calls).toBe(2);
+    p.maybeRun(3000, [ses(SID)]); expect(p.of(SID)).toBeNull(); await tick(); expect(calls).toBe(2);
   });
 });

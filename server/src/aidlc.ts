@@ -15,6 +15,22 @@
 // Le dossier `aidlc/` est cherché dans le dossier de lancement de la session et ses parents, puis dans son worktree
 // de travail (`candidates`). Une passe toutes les 15 s, détachée : la boucle d'état n'attend rien. Ce format n'est pas
 // un contrat : un fichier d'état qui ne se lit plus ne montre rien.
+//
+// VARIANTE « command » — un autre cadre de travail, ou un cadre maison, tient son plan ailleurs et autrement : une
+// commande du poste le lit à la place du serveur.
+//   "modules": { "aidlc": { "command": ["node", "C:\\outils\\plan.mjs"], "everySeconds": 60 } }
+// Elle reçoit sur son entrée les sessions ouvertes — { "sessions": [ { "sessionId", "cwd", "wt" } ] } (dossier de
+// lancement, worktree de travail ou null) — et imprime le travail de celles qui en ont un :
+//   { "works": { "<id de session>": { "label": "Mon cadre", "intent": "261128-mon-sujet", "dir": "C:\\depot\\specs\\mon-sujet",
+//       "project": "…", "scope": "…", "plan": "…", "phase": "build", "stage": "tasks", "next": "", "unit": "",
+//       "updatedAt": "2026-11-28T10:00:00Z",
+//       "stages": [ { "phase": "build", "slug": "tasks", "mark": "doing", "skip": false } ],
+//       "files":  [ { "path": "C:\\depot\\specs\\mon-sujet\\tasks.md", "stage": "tasks", "unit": "", "questions": false } ] } } }
+// - intent et au moins une étape : obligatoires ; `mark` : todo, doing, gate, revising, done ou jumped ;
+// - label : le nom du cadre, montré à la place de « AI-DLC » ; `files[].stage` : une étape du plan.
+// Une passe toutes les `everySeconds` (15 à 3600, 60 par défaut). Une commande qui échoue ou dont la sortie ne se lit
+// pas garde la lecture précédente. Le dossier `aidlc/` n'est alors pas lu.
+import { execFile } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, normalize, sep } from 'node:path';
 
@@ -37,6 +53,8 @@ export interface AidlcFile { path: string; stage: string; unit: string; question
 export interface AidlcWork {
   /** Dossier du travail (`261128-mon-sujet`) et son chemin absolu. */
   intent: string; dir: string;
+  /** Nom du cadre, donné par la commande du poste (variante « command ») ; absent : AI-DLC. */
+  label?: string;
   project: string; scope: string; plan: string;
   phase: string; stage: string; next: string; status: string; unit: string;
   /** Dernière écriture de l'état par le cadre (ms) ; null si elle ne se lit pas. */
@@ -160,25 +178,110 @@ export async function readWork(sessionId: string, cwd: string | null, wt: string
 export interface AidlcSession { sessionId: string; cwd: string | null; wt: string | null }
 export type AidlcReader = (sessionId: string, cwd: string | null, wt: string | null) => Promise<AidlcWork | null>;
 
+/** `modules.aidlc` : `command` vide = le dossier `aidlc/` est lu par le serveur ; sinon la commande du poste qui lit
+ *  le plan à sa place, et sa période en secondes. */
+export interface AidlcModule { command: string[]; everySeconds: number }
+export const DEFAULT_EVERY_S = 60;
+const COMMAND_TIMEOUT_MS = 30_000;
+
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : null);
+const str = (v: unknown, max: number): string => (typeof v === 'string' || typeof v === 'number' ? line(String(v), max) : '');
+
+/** `modules.aidlc` : `{ "enabled": true }`, ou une commande (programme puis arguments, 20 chaînes au plus, sans saut
+ *  de ligne) et sa période (15 à 3600 s, 60 par défaut) ; null : module éteint, ou commande mal décrite. */
+export function parseAidlc(v: unknown): AidlcModule | null {
+  const o = obj(v); if (!o) return null;
+  const c = o.command;
+  if (c === undefined) return o.enabled === true ? { command: [], everySeconds: 0 } : null;
+  if (!Array.isArray(c) || !c.length || c.length > 20) return null;
+  if (!c.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 400 && !/[\r\n]/.test(a)) || !(c[0] as string).trim()) return null;
+  const e = o.everySeconds;
+  return { command: c as string[], everySeconds: typeof e === 'number' && Number.isFinite(e) && e >= 15 && e <= 3600 ? e : DEFAULT_EVERY_S };
+}
+
+const MARK_NAMES: ReadonlySet<string> = new Set(Object.values(MARKS));
+/** Une heure donnée par la commande → ms : nombre = secondes epoch, chaîne = date ISO ; null sinon. */
+function when(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? Math.round(v * 1000) : null;
+  if (typeof v !== 'string' || !v.trim()) return null;
+  const t = Date.parse(v); return Number.isFinite(t) && t > 0 ? t : null;
+}
+
+/** Pur : la sortie de la commande → le travail de chaque session demandée ; null si ce n'est pas le contrat. Un
+ *  travail sans nom ou sans étape est ignoré, une session qui n'a pas été demandée aussi. */
+export function readWorks(out: string, asked: ReadonlySet<string>): Map<string, AidlcWork> | null {
+  let j: unknown; try { j = JSON.parse(out.charCodeAt(0) === 0xfeff ? out.slice(1) : out); } catch { return null; }
+  const all = obj(obj(j)?.works); if (!all) return null;
+  const works = new Map<string, AidlcWork>();
+  for (const id of Object.keys(all)) {
+    const w = obj(all[id]); if (!w || !asked.has(id) || !SESSION_ID.test(id)) continue;
+    const intent = str(w.intent, 80); if (!intent) continue;
+    const stages: AidlcStage[] = [];
+    for (const x of Array.isArray(w.stages) ? w.stages : []) {
+      const s = obj(x); const slug = s ? str(s.slug, 80) : '', mark = s ? String(s.mark ?? 'todo') : '';
+      if (!s || !SEGMENT.test(slug) || !MARK_NAMES.has(mark) || stages.some((t) => t.slug === slug)) continue;
+      stages.push({ phase: str(s.phase, 40).toLowerCase(), slug, mark: mark as StageMark, skip: s.skip === true });
+      if (stages.length >= MAX_STAGES) break;
+    }
+    if (!stages.length) continue;
+    const slugs = new Set(stages.map((s) => s.slug)), files: AidlcFile[] = []; let hidden = 0;
+    for (const x of Array.isArray(w.files) ? w.files : []) {
+      const f = obj(x); const path = f && typeof f.path === 'string' && f.path.length <= 400 && !/[\r\n]/.test(f.path) ? f.path.trim() : '', stage = f ? str(f.stage, 80) : '';
+      if (!f || !path || !slugs.has(stage)) continue;
+      if (files.length >= MAX_FILES) { hidden++; continue; }
+      const unit = str(f.unit, 80);
+      files.push({ path, stage, unit: SEGMENT.test(unit) ? unit : '', questions: f.questions === true });
+    }
+    const label = str(w.label, 24);
+    works.set(id, { intent, dir: str(w.dir, 400), ...(label ? { label } : {}), project: str(w.project, 240), scope: str(w.scope, 80), plan: str(w.plan, 80),
+      phase: str(w.phase, 80).toLowerCase(), stage: str(w.stage, 80), next: str(w.next, 80), status: str(w.status, 80), unit: str(w.unit, 80),
+      updatedAt: when(w.updatedAt), stages, files, filesHidden: hidden });
+  }
+  return works;
+}
+
+/** Lance la commande, les sessions sur son entrée ; rend sa sortie, ou null si elle échoue. */
+export type AidlcRunner = (command: string[], input: string) => Promise<string | null>;
+const runner: AidlcRunner = (command, input) => new Promise((ok) => {
+  try {
+    const p = execFile(command[0]!, command.slice(1), { windowsHide: true, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 << 20, encoding: 'utf8' }, (err, stdout) => ok(err ? null : stdout));
+    p.stdin?.on('error', () => { /* commande partie sans lire son entrée */ });
+    p.stdin?.end(input);
+  } catch { ok(null); }
+});
+
 export class AidlcProbe {
   readonly #read: AidlcReader;
+  readonly #run: AidlcRunner;
   #works = new Map<string, AidlcWork>();
-  #started = 0; #running = false;
+  #started = 0; #running = false; #source = '[]';
 
-  constructor(read: AidlcReader = readWork) { this.#read = read; }
+  constructor(read: AidlcReader = readWork, run: AidlcRunner = runner) { this.#read = read; this.#run = run; }
 
   /** Le travail de la session, tel que lu à la dernière passe ; null sans travail. */
   of(sessionId: string): AidlcWork | null { return this.#works.get(sessionId) ?? null; }
 
-  /** Appelée par la boucle d'état : une passe détachée par période, jamais deux à la fois, ne lève jamais. */
-  maybeRun(now: number, sessions: AidlcSession[]): void {
-    if (this.#running || (this.#started && now - this.#started < EVERY_MS)) return;
+  /** Appelée par la boucle d'état : une passe détachée par période, jamais deux à la fois, ne lève jamais. Sans
+   *  `command`, le dossier `aidlc/` est lu ; avec, la commande du poste l'est à sa place. */
+  maybeRun(now: number, sessions: AidlcSession[], command: string[] = [], everySeconds = DEFAULT_EVERY_S): void {
+    if (this.#running) return;
+    // La source a changé (réglage relu à chaud) : ce qu'elle a lu ne vaut plus.
+    const source = JSON.stringify(command); if (source !== this.#source) { this.clear(); this.#source = source; }
+    if (this.#started && now - this.#started < (command.length ? everySeconds * 1000 : EVERY_MS)) return;
     this.#started = now; this.#running = true;
-    void this.pass(sessions).catch(() => { /* une passe manquée garde la lecture précédente */ }).finally(() => { this.#running = false; });
+    void (command.length ? this.passCommand(command, sessions) : this.pass(sessions)).catch(() => { /* une passe manquée garde la lecture précédente */ }).finally(() => { this.#running = false; });
   }
 
   /** Module éteint : plus rien n'est porté. */
   clear(): void { this.#works = new Map(); this.#started = 0; }
+
+  /** Une passe par la commande du poste ; un échec ou une sortie illisible garde la lecture précédente. */
+  async passCommand(command: string[], sessions: AidlcSession[]): Promise<void> {
+    const out = await this.#run(command, JSON.stringify({ sessions }));
+    const works = out === null ? null : readWorks(out, new Set(sessions.map((s) => s.sessionId)));
+    if (works) this.#works = works;
+  }
 
   async pass(sessions: AidlcSession[]): Promise<void> {
     const next = new Map<string, AidlcWork>();
