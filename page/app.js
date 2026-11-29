@@ -330,6 +330,30 @@ function teamHistory(i) {
 const modelName = m => { if (!m) return ''; const x = /^claude-([a-z]+)-(\d{1,2})-(\d{1,2})(?!\d)/.exec(m); return x ? x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + '.' + x[3] + (m.includes('[1m]') ? ' 1M' : '') : m.replace(/^claude-/, ''); };
 // Réglages d'affichage du poste (data.ui : préfixe de chemin à ne pas répéter, adresses des PR et des tickets).
 const ui = () => (data && data.ui) || {};
+// ── Tickets ── Le connecteur vers l'outil de tickets du poste (data.tickets, module « tickets » : motif d'une référence,
+// son écriture `ref`, l'adresse `url`, le nom `label` ; null : aucun). La page ne connaît aucune forme de référence :
+// elle passe par ces fonctions, PURES (testées : server/test/tickets-page.test.ts), avec `t` = data.tickets.
+const tk = () => (data && data.tickets) || null;
+function tkRef(id, t) { return t && t.ref ? String(t.ref).split('{id}').join(String(id)) : String(id); }
+function tkUrl(id, t) { return t && t.url ? String(t.url).split('{id}').join(encodeURIComponent(String(id))) : ''; }
+function tkIds(text, t) {
+  const out = []; if (!t || !t.pattern || !text) return out;
+  let rx; try { rx = new RegExp('\\b(?:' + t.pattern + ')(?![0-9A-Za-z])', 'gi'); } catch { return out; }
+  const [pre, post] = String(t.ref || '{id}').split('{id}'), esc = s => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const strip = new RegExp('^' + esc(pre) + '(.+?)' + esc(post) + '$', 'i');
+  for (const m of String(text).matchAll(rx)) { const s = strip.exec(m[0]), id = m[1] || (s ? s[1] : m[0]); if (id && !out.includes(id)) out.push(id); }
+  return out;
+}
+// Le ticket dont parle une session : son sujet actuel (topicHd), sinon le premier cité par son titre, son nom, ses tags
+// `hd`, puis ses derniers messages tapés, du plus récent au plus ancien. null : aucun, ou pas de module « tickets ».
+function sessionTicket(it, t) {
+  if (!it || !t) return null;
+  const tags = it.tags || [], prompts = (it.prompts || []).slice().reverse();
+  for (const s of [it.topicHd, it.title, it.name, ...tags.map(x => x && x.axis === 'hd' && x.v), ...prompts.map(p => p && p.text)]) {
+    const ids = tkIds(s || '', t); if (ids.length) return ids[0];
+  }
+  return null;
+}
 // Coût relatif du modèle (data.ui.models : table de config.json, ou table publique par défaut) — la première entrée
 // dont `match` figure dans l'identifiant. Repère : l'entrée à 1 (Opus par défaut).
 const modelCost = m => { if (!m) return null; const id = m.toLowerCase(); return (ui().models || []).find(e => id.includes(e.match)) || null; };
@@ -4453,14 +4477,18 @@ function sessionRequest(it, runs, waiting) {
   return { hd, title: (run && run.title) || (w && w.title) || '', stage: (run && ((run.view && run.view.stage) || run.stage)) || (w && w.stage) || null,
     phase: run && run.running ? run.phase || null : null, listed: !!run };
 }
-// La demande de la session, sur la ligne des tags de sa fiche : « 📨 HD-… ↗ » ouvre le ticket (ui.ticketUrl), l'étape
-// qui suit ouvre la demande dans la page. Rien sans module « launcher », ni pour une demande que rien ne permet d'ouvrir.
-function requestLink(it) {
-  const q = runData ? sessionRequest(it, runData.runs, runData.waiting) : null; if (!q) return null;
-  const url = ui().ticketUrl, known = q.listed || !!q.stage; if (!url && !known) return null;
-  const box = el('span', 'hreq'), ref = '📨 HD-' + q.hd;
-  if (url) { const a = el('a', null, ref + ' ↗'); a.href = url + q.hd; a.target = '_blank'; a.rel = 'noopener'; a.title = T('Ouvrir la demande dans l’outil de tickets', 'Open the request in the ticket tool') + (q.title ? ' — ' + q.title : ''); box.append(a); }
-  else { const s = el('span', null, ref); if (q.title) s.title = q.title; box.append(s); }
+// Le ticket de la session, sur la ligne des tags de sa fiche : « 📨 <référence> ↗ » l'ouvre dans l'outil de tickets
+// (module « tickets »). Le CŒUR : toute session qui cite un ticket (sessionTicket), sans autre module. Le lanceur, s'il
+// est allumé, ne fait qu'ENRICHIR ce lien : la demande qu'il suit pour cette session (sessionRequest) passe avant, et
+// son étape suit le lien, qui ouvre la demande dans la page. Rien pour un ticket que rien ne permet d'ouvrir.
+function ticketLink(it) {
+  const t = tk(), q = runData ? sessionRequest(it, runData.runs, runData.waiting) : null;
+  const id = q ? q.hd : sessionTicket(it, t); if (!id) return null;
+  const url = t ? tkUrl(id, t) : ui().ticketUrl ? ui().ticketUrl + id : '', known = !!q && (q.listed || !!q.stage); if (!url && !known) return null;
+  const box = el('span', 'hreq'), ref = '📨 ' + (t ? tkRef(id, t) : 'HD-' + id), title = q && q.title;
+  if (url) { const a = el('a', null, ref + ' ↗'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.title = T('Ouvrir dans ', 'Open in ') + ((t && t.label) || ui().ticketLabel || T('l’outil de tickets', 'the ticket tool')) + (title ? ' — ' + title : ''); box.append(a); }
+  else { const s = el('span', null, ref); if (title) s.title = title; box.append(s); }
+  if (!q) return box;
   const state = abandonedOf(q.hd) ? T('demande close', 'request closed') : q.phase ? '⏳ ' + (RUN_FR[q.phase] || q.phase) + T(' en cours', ' running') : q.stage ? STAGE_FR[q.stage] || q.stage : '';
   if (known) {
     const a = el('a', null, state || T('voir la demande', 'view the request')); a.href = '#';
@@ -5919,7 +5947,7 @@ function hdBox(hd, h) {
   if (h.error) { box.append(el('span', 'mute', T('📨 Demande HD-' + hd + ' : ', '📨 Request HD-' + hd + ': ') + h.error)); return box; }
   const line = el('div', 'hdl'); line.append(el('b', null, T('📨 Demande', '📨 Request')), ' · ' + hdParts(h).join(' · '));
   const link = (txt, url) => { const a = el('a', null, txt); a.href = url; a.target = '_blank'; a.rel = 'noopener'; return a; };
-  if (ui().ticketUrl) line.append(' · ', link((ui().ticketLabel || 'Ticket') + ' ↗', ui().ticketUrl + h.hd));
+  { const t = tk(), u = t ? tkUrl(h.hd, t) : ui().ticketUrl ? ui().ticketUrl + h.hd : ''; if (u) line.append(' · ', link(((t && t.label) || ui().ticketLabel || 'Ticket') + ' ↗', u)); }
   if (h.teamsUrl) line.append(' · ', link('Teams ↗', h.teamsUrl));
   box.append(line);
   if (h.description) { const d = el('div', 'hdd', h.description); d.title = T('Description de la demande', 'Request description'); box.append(d); }
@@ -9202,7 +9230,7 @@ function renderDetail(force) {
   // (repli retenu pour toutes les sessions : cc.headmore).
   const hrow = el('div', 'hrow'), dtags = tagChips(it, 'dtags'); if (dtags) hrow.append(dtags);
   const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); const dt = deployTag(it); if (dt) pr.append(dt); hrow.append(pr); }
-  { const rq = requestLink(it); if (rq) hrow.append(rq); }
+  { const rq = ticketLink(it); if (rq) hrow.append(rq); }
   const more = localStorage.getItem('cc.headmore') === '1'; head.classList.toggle('more', more);
   // Écran étroit : « détails » replie aussi la fiche (indicateurs, MCP, git, résumé, fichiers — voir app.css), d'où son nom.
   const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : NARROW.matches ? T('▸ fiche et détails', '▸ sheet and details') : T('▸ détails', '▸ details')); dt.href = '#';

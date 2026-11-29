@@ -3,6 +3,7 @@
 // Get-RebootInfo, Write-StatusChanges, Get-State, Get-Closed, Get-NewFolders, favoris, masquées, « vu »).
 // Chaque fonction garde le nom de son original en commentaire ; les règles invisibles (ordre, troncatures,
 // caches) sont couvertes par les tests de parité (test/parity/).
+import { ticketsView } from './tickets.ts';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -950,7 +951,7 @@ export class Dashboard {
     // Compte Claude connecté, module « quota » ou non : la page y lit la bascule (« Changer de compte »).
     let account: (Account & { since: number }) | null = null;
     try { const a = this.accountNow(nowMs()); account = a.account ? { ...a.account, since: a.since } : null; } catch { /* idem */ }
-    return { now: nowMs(), sessions: sess, reboot: this.rebootInfo(sess), restarts: restarts.slice(-40), favs: [...this.favs], hidden: [...this.hidden], drafts: this.drafts.list(), notifs: this.notifs.slice(-60), launches: this.launches.view((p) => this.trusted(p)), quota, account, promptSuggestion: promptSuggestionSetting(this.cfg), teams: this.cfg.modules.teams ? this.teamsWaits() : null, modules: modulesView(this.cfg.modules), ui: this.cfg.ui, configError: this.cfg.configError, configWarnings: this.cfg.configWarnings, configErrorKept: this.cfg.configErrorKept, configRestart: this.cfg.configRestart };
+    return { now: nowMs(), sessions: sess, reboot: this.rebootInfo(sess), restarts: restarts.slice(-40), favs: [...this.favs], hidden: [...this.hidden], drafts: this.drafts.list(), notifs: this.notifs.slice(-60), launches: this.launches.view((p) => this.trusted(p)), quota, account, promptSuggestion: promptSuggestionSetting(this.cfg), teams: this.cfg.modules.teams ? this.teamsWaits() : null, modules: modulesView(this.cfg.modules), ui: this.cfg.ui, tickets: ticketsView(this.cfg.modules.tickets), configError: this.cfg.configError, configWarnings: this.cfg.configWarnings, configErrorKept: this.cfg.configErrorKept, configRestart: this.cfg.configRestart };
   }
 
   /** Get-TeamsWaits : résumé tenu par teams-watcher.ts (state/teams-waits/_summary.json), relu quand il change. */

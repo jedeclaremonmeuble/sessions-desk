@@ -31,7 +31,7 @@ describe('reloadConfig', () => {
     expect(cfg.notifyAfterSeconds).toBe(60);
     expect(cfg.notifyDoneAfterMinutes).toBe(3);   // absent : la valeur par défaut
     expect(cfg.claudeArgs).toBe('--model sonnet');
-    expect(cfg.modules.tickets).toEqual({ pattern: 'ABC-\\d{4}' });
+    expect(cfg.modules.tickets).toEqual({ pattern: 'ABC-\\d{4}', ref: 'ABC-{id}', url: '', label: '', lookup: [] });
     expect(cfg.newFolders).toEqual(['C:\\code\\repo']);
     expect(cfg.newStarters).toEqual([{ label: 'Revue', command: '/code-review', hint: '' }]);
     expect(cfg.configRestart).toEqual([]);
@@ -85,7 +85,7 @@ describe('reloadConfig', () => {
     expect(cfg.configError).not.toBeNull();
     expect(cfg.configErrorKept).toBe(true);
     expect(cfg.ui.quota).toEqual({ warn: 60, alert: 70 });
-    expect(cfg.modules.tickets).toEqual({ pattern: 'ABC-\\d{4}' });
+    expect(cfg.modules.tickets).toEqual({ pattern: 'ABC-\\d{4}', ref: 'ABC-{id}', url: '', label: '', lookup: [] });
     write({ ui: { quota: { warn: 60, alert: 70 } }, modules: { tickets: { pattern: 'ABC-\\d{4}' } } });
     reloadConfig(cfg);
     expect(cfg.configError).toBeNull();

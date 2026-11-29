@@ -1029,7 +1029,7 @@ export class Server {
         case '/api/relay/restart': body = JSON.stringify(await this.restartRelay()); break;
         case '/api/test-launcher-alerts': if (this.cfg.noBackground) body = JSON.stringify({ alerts: await this.launcher.alerts({}) }); else { status = 404; body = '{}'; } break;
         case '/api/launcher': { let h = parseIntZero(q.get('hours')); if (h <= 0) h = 48; body = JSON.stringify(await this.launcher.view(Math.min(24 * 30, h), q.get('requests') === '1')); break; }
-        case '/api/launcher/hd': body = JSON.stringify(await lookupHd(q.get('hd') ?? '', process.env, this.cfg.modules.launcher)); break;
+        case '/api/launcher/hd': body = JSON.stringify(await lookupHd(q.get('hd') ?? '', process.env, this.cfg.modules.tickets)); break;
         case '/api/launcher/delivery-diff': body = JSON.stringify(await lookupDeliveryDiff(q.get('hd') ?? '', process.env, this.cfg.modules.launcher)); break;
         case '/api/launcher/cards': body = JSON.stringify(await lookupCards(q.get('hd') ?? '', process.env, this.cfg.modules.launcher)); break;
         case '/api/launcher/file': {

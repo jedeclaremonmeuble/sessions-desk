@@ -75,7 +75,9 @@
 //   en échec, geste confié, livraison refusée, session neuve) : ce que CE poste attend d'elle — où rendre compte, par
 //   quelle commande. `{hd}` y devient le numéro de la demande. 2000 caractères au plus ; vide : rien. Rechargé à chaud.
 // - teams    : attentes de réponse Teams tenues par teams-watcher.ts (state/teams-waits).
-// - tickets  : motif des références de ticket citées dans les prompts (le « sujet actuel » d'une session).
+// - tickets  : connecteur vers l'outil de tickets (tickets.ts) — motif d'une référence (le « sujet actuel » d'une
+//              session), son écriture (`ref`), l'adresse d'un ticket (`url`), son nom (`label`), la commande qui le lit
+//              (`lookup`). ui.ticketUrl, ui.ticketLabel et launcher.ticketApi restent lus en secours.
 // - quota    : relevé du quota par compte Claude — `{ "source": "usage-probe" }` : la sonde intégrée
 //              (usage-probe.ts, écran /usage de Claude Code, sans jeton) ; ou `{ "file": … }` : le relevé d'un
 //              collecteur extérieur.
@@ -129,6 +131,7 @@ import { parseTeam, type TeamModule } from './team.ts';
 import { parseEnvironments, type EnvironmentsModule } from './environments.ts';
 import { parseEvents, type EventEntry } from './events.ts';
 import { parseConnections, type ConnectionDef } from './connections.ts';
+import { parseTickets, type TicketsModule } from './tickets.ts';
 
 export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string; abandonReasons: string[]; takeoverNote: string }
 /** Motifs d'abandon : textes non vides, sans doublon, 500 caractères et 20 motifs au plus. */
@@ -189,7 +192,8 @@ export interface AutomationDef {
 export interface Modules {
   launcher: LauncherModule | null;
   teams: boolean;
-  tickets: { pattern: string } | null;
+  /** Connecteur vers l'outil de tickets du poste (tickets.ts). */
+  tickets: TicketsModule | null;
   quota: { file: string; probe?: boolean } | null;
   automations: AutomationDef[];
   deployments: { file: string } | null;
@@ -225,11 +229,7 @@ export function expandPath(p: string, env: PathEnv): string {
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
 const absPath = (v: unknown, env: PathEnv): string => { if (typeof v !== 'string' || !v.trim()) return ''; const p = expandPath(v.trim(), env); return isAbsolute(p) ? p : ''; };
 
-/** Un motif de ticket n'est gardé que s'il compile et ne matche pas le vide (sinon chaque prompt aurait un « sujet »). */
-export function ticketPattern(v: unknown): string | null {
-  if (typeof v !== 'string' || !v || v.length > 200) return null;
-  try { return new RegExp(v).test('') ? null : v; } catch { return null; }
-}
+export { ticketPattern } from './tickets.ts';
 
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\r\n]+/g, ' ').trim().slice(0, max) : '');
@@ -277,7 +277,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   const l = obj(m.launcher); const root = l ? absPath(l.root, env) : '';
   if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', ticketApi: absPath(l.ticketApi, env), cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons), takeoverNote: typeof l.takeoverNote === 'string' ? l.takeoverNote.trim().slice(0, 2000) : '' };
   out.teams = obj(m.teams)?.enabled === true;
-  const pat = ticketPattern(obj(m.tickets)?.pattern); if (pat) out.tickets = { pattern: pat };
+  out.tickets = parseTickets(m.tickets, { ui: obj(raw)?.ui, ticketApi: l ? absPath(l.ticketApi, env) : '', python: out.launcher?.python ?? '' });
   // quota : { "source": "usage-probe" } = la sonde intégrée (usage-probe.ts) écrit et lit son propre relevé ;
   // sinon { "file": … } = relevé d'un collecteur extérieur (forme historique, toujours lue).
   const q = obj(m.quota);

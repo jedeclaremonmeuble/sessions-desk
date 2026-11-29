@@ -14,6 +14,7 @@ import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
 import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, scopingOf, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type Standing, type ViewWait } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
+import { lookupArgs, lookupCwd, type TicketsModule } from './tickets.ts';
 
 type Obj = Record<string, unknown>;
 const FILE_EXT = ['.md', '.html', '.json', '.png', '.patch', '.diff', '.txt', '.sql', '.log'];
@@ -218,7 +219,7 @@ export function lookupDeliveryDiff(hd: string, env: NodeJS.ProcessEnv = process.
 }
 
 // ── La DEMANDE derrière un run (en-tête du détail) : demandeur, date, type, statut… lus par la commande de lecture des tickets du
-// lanceur (jeton d'exploitation, LECTURE SEULE), configurée dans modules.launcher.ticketApi. Get-LauncherHd du .ps1.
+// module « tickets » (`lookup`, LECTURE SEULE ; à défaut l'ancienne clé modules.launcher.ticketApi). Get-LauncherHd du .ps1.
 // hdSummary est PURE : elle ne garde de la réponse que ce que le détail affiche (en-tête et échanges, pas les gardes).
 /** Texte gardé par échange (la commande coupe déjà à HD_TEXT_MAX) et nombre d'échanges gardés (les plus récents). */
 export const HD_TEXT_MAX = 4000, HD_EXCHANGES_MAX = 80;
@@ -267,15 +268,17 @@ const hdCache = new Map<string, { at: number; value: Obj }>();
 /** Oublie la demande gardée : elle vient de changer d'ici (carte répondue), ses échanges sont à relire tout de suite. */
 export function forgetHd(hd: string): void { hdCache.delete(hd); }
 /** Get-LauncherHd : { ...hdSummary } ou { error }. Cache 5 min (1 min sur une erreur) : l'en-tête se redessine toutes les 2 s. */
-export function lookupHd(hd: string, env: NodeJS.ProcessEnv = process.env, mod: { ticketApi: string; python: string } | null = null): Promise<Obj> {
+export function lookupHd(hd: string, env: NodeJS.ProcessEnv = process.env, tickets: TicketsModule | null = null): Promise<Obj> {
   if (!/^[1-9]\d{0,8}$/.test(hd)) return Promise.resolve({ error: T('demande invalide', 'invalid request') });
   const c = hdCache.get(hd);
   if (c && nowMs() - c.at < ('error' in c.value ? 60000 : 300000)) return Promise.resolve(c.value);
-  const api = env.SD_LAUNCHER_TICKET_API || mod?.ticketApi || '';
-  if (!api) return Promise.resolve({ error: T('lecture des demandes non configurée (modules.launcher.ticketApi)', 'ticket reading not configured (modules.launcher.ticketApi)') });
-  if (!existsSync(api)) return Promise.resolve({ error: T(`lecture des demandes introuvable (${api})`, `ticket reader not found (${api})`) });
+  // La commande de lecture du module « tickets » (tickets.ts) ; SD_LAUNCHER_TICKET_API (tests) la remplace par un script.
+  const api = env.SD_LAUNCHER_TICKET_API || '';
+  if (api && !existsSync(api)) return Promise.resolve({ error: T(`lecture des demandes introuvable (${api})`, `ticket reader not found (${api})`) });
+  const args = api ? [env.SD_LAUNCHER_PYTHON || 'python', '-X', 'utf8', api, 'ticket', hd, '--max-chars', String(HD_TEXT_MAX)] : lookupArgs(hd, tickets);
+  if (!args) return Promise.resolve({ error: T('lecture des tickets non configurée (modules.tickets.lookup)', 'ticket reading not configured (modules.tickets.lookup)') });
   return new Promise((done) => {
-    execFile(env.SD_LAUNCHER_PYTHON || mod?.python || 'python', ['-X', 'utf8', api, 'ticket', hd, '--max-chars', String(HD_TEXT_MAX)], { cwd: dirname(api), windowsHide: true, encoding: 'utf8', timeout: 20000, maxBuffer: 8 << 20, env: { ...env, PYTHONIOENCODING: 'utf-8' } },
+    execFile(args[0]!, args.slice(1), { cwd: lookupCwd(args), windowsHide: true, encoding: 'utf8', timeout: 20000, maxBuffer: 8 << 20, env: { ...env, PYTHONIOENCODING: 'utf-8' } },
       (err, stdout) => {
         let v: Obj | null = null;
         if (!err) { try { v = hdSummary(JSON.parse(String(stdout))); } catch { v = null; } }

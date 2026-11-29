@@ -241,7 +241,7 @@ describe('doctor : modules', () => {
   });
 
   test('dossiers déclarés qui n\'existent pas, modules sans rien à vérifier', () => {
-    const c = moduleChecks(mods({ teams: true, tickets: { pattern: 'ABC-\\d+' } }), { newFolders: ['C:\\a', 'C:\\b'], pathPrefix: 'C:\\p' }, { exists: (p) => p === 'C:\\a', has: () => true });
+    const c = moduleChecks(mods({ teams: true, tickets: { pattern: 'ABC-\\d+', ref: 'ABC-{id}', url: '', label: '', lookup: [] } }), { newFolders: ['C:\\a', 'C:\\b'], pathPrefix: 'C:\\p' }, { exists: (p) => p === 'C:\\a', has: () => true });
     expect(levels(c)).toEqual(['warn', 'warn', 'info']);
     expect(c[0]!.text).toContain('C:\\b'); expect(c[1]!.text).toContain('ui.pathPrefix'); expect(c[2]!.text).toContain('teams, tickets');
   });

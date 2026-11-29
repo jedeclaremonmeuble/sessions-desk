@@ -37,7 +37,16 @@
       }
     },
     "tickets": {
-      "pattern": "ABC-\\d{4}"
+      "pattern": "ABC-(\\d{4})",
+      "ref": "ABC-{id}",
+      "url": "https://tickets.example.com/t/{id}",
+      "label": "Ticket",
+      "lookup": [
+        "python",
+        "C:\\path\\to\\tickets.py",
+        "ticket",
+        "{id}"
+      ]
     },
     "quota": {
       "source": "usage-probe"
