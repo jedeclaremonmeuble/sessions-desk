@@ -962,6 +962,23 @@ claude -p /usage --output-format json --setting-sources project --strict-mcp-con
   stops until the server restarts.
 - Several accounts on one profile (switching with `/login`): the signed-in account is measured, the others keep
   their last measure, shown with its age. After switching, "Restart sessions" puts every session on the new account.
+  When a machine listed in `peers` has a newer reading of such an account (it is signed in there), that reading is
+  shown instead, with the machine's name.
+
+**All accounts.** With two accounts measured or more, each with its own reset day, the page does not add up
+percentages. It shows instead:
+
+- the **room**: what each account has left divided by the time to its reset, summed, in % of one account per day;
+- the **pace**: the consumption of the accounts read less than an hour ago (signed in here or on a peer), from
+  their projection to the reset;
+- a **simulation over one week** at that pace, drawing first on the account whose reset comes first (what an
+  account keeps at its reset is lost) and refilling each account at its reset: when nothing would be left
+  (`⛔ out <day>` in the status line, orange, red under a day), the account to use first, and what each reset
+  would waste. A limit of its own for a model (Fable…) runs the same simulation as if all the usage went to that
+  model; the most constraining one wins and is named.
+
+The status line and the usage banner show the cut or the room; the overview gives the detail in an "all accounts"
+card. An account no machine measures right now keeps an old reading: the card says its figure is a minimum.
 
 ### Switching the Claude account
 
