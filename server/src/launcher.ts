@@ -14,6 +14,8 @@ import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
 import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, scopingOf, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type Standing, type ViewWait } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
+import { OutsidePrs, prStateOf, prUrls } from './outside-prs.ts';
+import { run as runCmd } from './gitpr.ts';
 import { lookupArgs, lookupCwd, ticketDoc, ticketIdOfRef, ticketRef, type TicketsModule } from './tickets.ts';
 
 type Obj = Record<string, unknown>;
@@ -284,6 +286,8 @@ export function hdSummary(j: unknown): Obj | null {
     teamsUrl: teams && teams.startsWith('https://teams.microsoft.com/') ? teams : null,
     description: desc || null,
     exchanges: hdExchanges(t.exchanges, requester),
+    // Les PR liées au ticket : une mergée dit la demande livrée hors du lanceur (outside-prs.ts).
+    prs: prUrls(t.prs),
   };
 }
 const hdCache = new Map<string, { at: number; value: Obj }>();
@@ -386,6 +390,9 @@ export class Launcher {
   #runTitles = new Map<string, string>();
   #alertAt = 0;
   #unknownStages = new Set<string>();
+  /** PR liées aux demandes dans l'outil de tickets, et leur état sur GitHub (outside-prs.ts) : serveur principal
+   *  seulement, et jamais sous --no-background (tests). null : éteint. */
+  readonly #outside: OutsidePrs | null;
 
   constructor(d: Dashboard) {
     this.d = d;
@@ -403,6 +410,12 @@ export class Launcher {
     this.#runRe = new RegExp('\\\\' + base + '(\\\\runs\\\\[^\\\\"\\s]+\\\\\\d{8}-\\d{6}[^\\\\"\\s]*)', 'i');
     this.#busyRe = new RegExp(base + '\\\\runs', 'i');
     if (this.enabled) d.runTitle = (sid) => this.sessionTitle(sid);
+    this.#outside = mod && d.cfg.primary && !d.cfg.noBackground
+      ? new OutsidePrs(
+        (hd) => lookupHd(hd, process.env, this.tickets).then((v) => (Array.isArray(v.prs) ? v.prs as string[] : null)),
+        (url) => runCmd('gh', ['pr', 'view', url, '--json', 'state,mergedAt'], 60000).then((r) => (r.code === 0 && r.out ? prStateOf(r.out) : null)),
+        () => this.invalidate())
+      : null;
   }
   /** Le module « tickets » en service (rechargé à chaud) : écriture des références, noms des dossiers de runs. */
   get tickets(): TicketsModule | null { return this.d.cfg.modules.tickets ?? null; }
@@ -710,10 +723,13 @@ export class Launcher {
     const seenHd = new Set<string>();
     for (const r of runs) {
       const hd = psString(r.hd), latest = !seenHd.has(hd); seenHd.add(hd);
+      const outside = this.#outside?.merged(hd) ?? null;
       const view = requestView({ stage: typeof r.stage === 'string' && r.stage ? r.stage : null, wait: waitByHd.get(hd) ?? null,
         phase: psString(r.phase), running: !!r.running, outcome: r.outcome, verdict: r.verdict, at: r.at as number, latest, now,
-        conclusion: r.conclusion, fixKinds: r.fixKinds, waitingOn: r.waitingOn, ask: r.ask, scoping: r.scoping, abandoned: dropped.has(hd) });
+        conclusion: r.conclusion, fixKinds: r.fixKinds, waitingOn: r.waitingOn, ask: r.ask, scoping: r.scoping, abandoned: dropped.has(hd), outside });
       r.view = view;
+      // Rien de livré par le lanceur sur une demande ouverte : ses PR sont peut-être mergées par une autre voie.
+      if (latest && this.#outside && view.band?.look === 'none' && view.closed !== 'dropped' && view.band.kind !== 'merged-outside') this.#outside.watch(hd);
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
         this.#unknownStages.add(view.stage);
         process.stderr.write(`Lanceur : étape « ${view.stage} » inconnue de cette version (${this.ref(psString(r.hd))}) — affichée telle quelle, aucun geste proposé.\n`);

@@ -1160,6 +1160,7 @@ script of your machine that calls it and prints this:
   "status": "New", "priority": "Medium", "kind": "Idea", "domain": "Calendar", "severity": null,
   "clients": 1,
   "teamsUrl": "https://teams.microsoft.com/l/message/1",
+  "prs": ["https://github.com/example/repo/pull/42"],
   "exchanges": [
     { "id": 1, "type": "PublicResponse", "date": "2026-11-19T13:00:00", "author": "cmartin", "text": "…",
       "requester": true, "teams": false, "draft": false, "files": 1 }
@@ -1169,7 +1170,9 @@ script of your machine that calls it and prints this:
 
 Only `id` is required; a missing or `null` field is not shown. `status`, `priority`, `kind`, `domain`, `severity` and
 an exchange's `type` are your tool's own labels, shown as written. `clients` is the number of customers the ticket is
-linked to, `teamsUrl` the chat thread of the ticket when it has one. Of `exchanges`, in any order: `requester` marks
+linked to, `teamsUrl` the chat thread of the ticket when it has one. `prs` lists the GitHub pull requests linked to the
+ticket: when the launcher delivered nothing itself on a request and one of them is merged (asked to `gh`, by the main
+server, every 10 minutes at most), the request reads "shipped outside the launcher", with no go-ahead awaited. Of `exchanges`, in any order: `requester` marks
 what the requester wrote, `teams` what came through the chat thread, `files` counts attachments, and a `draft` is
 never shown. The page keeps the 80 most recent exchanges and 4,000 characters of each text.
 

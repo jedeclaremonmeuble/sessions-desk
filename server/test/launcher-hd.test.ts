@@ -28,6 +28,7 @@ describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
         { id: 1, type: 'PublicResponse', date: '2026-11-19T13:00:00', author: 'MARTIN Camille', requester: true, teams: true, files: 1, text: 'Précision' },
         { id: 2, type: 'InternalNote', date: '2026-11-19T14:00:00', author: 'sam', requester: false, teams: false, files: 0, text: 'Vu,\n\nje regarde' },
       ],
+      prs: [],
     });
   });
   test('description longue gardée jusqu\'à 4000 caractères, lien Teams hors teams.microsoft.com écarté, demandeur inconnu = null', () => {
@@ -37,6 +38,12 @@ describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
     expect(String(s.description)).toHaveLength(4000);
     expect(String(s.description).endsWith('…')).toBe(true);
     expect(s.teamsUrl).toBeNull(); expect(s.requester).toBeNull(); expect(s.clients).toBe(0); expect(s.kind).toBeNull();
+  });
+  test('PR liées au ticket : adresses de PR GitHub seulement, sans doublon', () => {
+    const prs = ['https://github.com/exemple/depot/pull/42', 'https://github.com/exemple/depot/pull/42/', ' https://github.com/exemple/depot/pull/43 ',
+      'https://github.com/exemple/depot/issues/1', 'javascript:alert(1)', 7, null];
+    expect(hdSummary({ ...TICKET, prs })!.prs).toEqual(['https://github.com/exemple/depot/pull/42', 'https://github.com/exemple/depot/pull/43']);
+    expect(hdSummary({ ...TICKET, prs: 'https://github.com/exemple/depot/pull/42' })!.prs).toEqual([]);
   });
   test('réponse inexploitable ⇒ null', () => {
     for (const j of [null, [], 'x', {}, { id: 0 }, { id: 'abc' }]) expect(hdSummary(j)).toBeNull();

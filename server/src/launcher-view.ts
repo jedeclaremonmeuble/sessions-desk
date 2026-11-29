@@ -47,8 +47,9 @@ export function scopingOf(v: unknown): string | null {
 /** Couleur de la ligne d'un run : en cours · échec · attend l'utilisateur · réussi · neutre. */
 export type Look = 'busy' | 'waiting' | 'ask' | 'done' | 'idle';
 /** Bandeau « où en est la livraison » : sa couleur (propre au bandeau) et ce qu'il dit — la page a les libellés. */
-export type BandKind = 'in-production' | 'deploying' | 'delivering' | 'deploy-failed' | 'deploy-unknown' | 'rollback' | 'dev-abandoned' | 'pr-closed' | 'diagnosis-skipped' | 'pr-open' | 'no-fix' | 'nothing-to-fix' | 'manual-fix' | 'handled' | 'unknown';
-export type Band = { look: 'prod' | 'onway' | 'failed' | 'none'; kind: BandKind };
+export type BandKind = 'in-production' | 'merged-outside' | 'deploying' | 'delivering' | 'deploy-failed' | 'deploy-unknown' | 'rollback' | 'dev-abandoned' | 'pr-closed' | 'diagnosis-skipped' | 'pr-open' | 'no-fix' | 'nothing-to-fix' | 'manual-fix' | 'handled' | 'unknown';
+/** `pr` : seulement pour `merged-outside`, la PR mergée hors du lanceur. */
+export type Band = { look: 'prod' | 'onway' | 'failed' | 'none'; kind: BandKind; pr?: number };
 
 /** Famille de gestes d'une étape :
  *  - `phase`    : pas de règle propre — la phase du run décide (run de PR ⇒ gestes de PR, sinon feu vert) ;
@@ -107,7 +108,7 @@ const STAGE_SPEC = {
   'reverting': { orders: 'delivery', waits: 'named', abandon: false, band: 'rollback' },
 } as const satisfies Record<Stage, Spec>;
 
-const BAND_LOOK: Record<BandKind, Band['look']> = { 'in-production': 'prod', 'deploying': 'onway', 'delivering': 'onway', 'pr-open': 'onway',
+const BAND_LOOK: Record<BandKind, Band['look']> = { 'in-production': 'prod', 'merged-outside': 'prod', 'deploying': 'onway', 'delivering': 'onway', 'pr-open': 'onway',
   'deploy-failed': 'failed', 'deploy-unknown': 'failed', 'rollback': 'failed', 'dev-abandoned': 'none', 'pr-closed': 'none', 'diagnosis-skipped': 'none', 'no-fix': 'none', 'nothing-to-fix': 'none', 'manual-fix': 'none', 'handled': 'none', 'unknown': 'none' };
 
 const PR_ORDERS: Order[] = ['merge', 'review', 'recette-skip', 'rework'];
@@ -147,6 +148,8 @@ export type ViewInput = {
   ask?: unknown;
   /** Numéro de la demande de cadrage ouverte depuis celle-ci (`scopingOf`) ; absent : aucune. */
   scoping?: unknown;
+  /** PR liée à la demande dans l'outil de tickets et MERGÉE (outside-prs.ts) ; absente : aucune, ou pas encore lue. */
+  outside?: { pr: number } | null;
   /** Qui l'étape attend d'après le lanceur (stages.json), même là où aucune attente n'est publiée. `recap` : plus
    *  personne — sujet abandonné, ou demande traitée dans l'outil de tickets hors du lanceur : rien n'est « à toi ». */
   waitingOn?: unknown;
@@ -186,7 +189,8 @@ export type RequestView = {
   /** La consigne « livrer seule dès que relue ✅ » peut être posée sur cette demande (standingOffered). */
   standing: boolean;
   /** La demande est CLOSE : `dropped`, sujet abandonné ou clos sans correctif par l'utilisateur — plus aucun geste ;
-   *  `handled`, traitée hors du lanceur (plus personne n'est attendu, rien de livré par lui) — ni feu vert ni abandon,
+   *  `handled`, traitée hors du lanceur (plus personne n'est attendu, rien de livré par lui ; ou une PR liée à la
+   *  demande est mergée, `merged-outside`) — ni feu vert ni abandon,
    *  seuls restent la reprise en session et le verdict du diagnostic. null : demande ouverte, ou livrée. Tout ce que
    *  la vue porte par ailleurs (gestes, abandon, « à toi », consigne, main) en tient déjà compte. */
   closed: Closed | null;
@@ -252,11 +256,14 @@ function runLook(i: ViewInput, run: RunState, spec: Spec | null): Look {
   // Plus personne n'est attendu sur un dev mort (demande traitée hors du lanceur) : son dernier run porte l'échec ou
   // l'abandon qui a FAIT l'étape — la demande, qui prend la couleur de ce run, restait en rouge une fois corrigée par
   // une autre voie. Les runs plus anciens gardent leur couleur dans la chronologie.
-  if (i.latest && spec?.orders === 'dead' && (str(i.waitingOn) === 'recap' || i.abandoned)) return 'idle';
+  if (i.latest && spec?.orders === 'dead' && (str(i.waitingOn) === 'recap' || i.abandoned || outsidePr(i))) return 'idle';
   if (KO.test([outcome, verdict].filter(Boolean).join(' · '))) return 'waiting';
   if (i.latest && spec?.look) return spec.look;
   return OK.test(outcome) && verdict !== 'a-reprendre' ? 'done' : 'idle';
 }
+
+/** La PR mergée hors du lanceur, si la demande en a une. */
+const outsidePr = (i: ViewInput): number | null => { const n = Number(i.outside?.pr); return Number.isInteger(n) && n > 0 ? n : null; };
 
 /** La vue d'un run d'une demande : UNE étape et UN état de run, dont tout le reste découle. */
 export function requestView(i: ViewInput): RequestView {
@@ -279,8 +286,12 @@ export function requestView(i: ViewInput): RequestView {
   // Plus personne n'est attendu alors que le lanceur n'a rien livré lui-même : la demande est traitée hors de lui (le
   // correctif est parti par une autre voie, ou il n'y en avait pas besoin). « Rien en production — dev abandonné » ou
   // « pas encore en production » y affirmaient le contraire.
-  const kind: BandKind | null = staged && staged !== 'unknown' && BAND_LOOK[staged] === 'none' && str(i.waitingOn) === 'recap' ? 'handled' : staged;
-  const closed: Closed | null = i.abandoned ? 'dropped' : kind === 'handled' ? 'handled' : null;
+  // Une PR liée à la demande est MERGÉE alors que le lanceur n'a rien livré : livrée par une autre voie. Le dire, plutôt
+  // que « traitée hors du lanceur » (qui ne dit pas qu'elle est livrée) ou « feu vert attendu ».
+  const shipped = outsidePr(i);
+  const dull = !!staged && staged !== 'unknown' && BAND_LOOK[staged] === 'none';
+  const kind: BandKind | null = dull && shipped ? 'merged-outside' : dull && str(i.waitingOn) === 'recap' ? 'handled' : staged;
+  const closed: Closed | null = i.abandoned ? 'dropped' : kind === 'handled' || kind === 'merged-outside' ? 'handled' : null;
   if (closed) orders = closed === 'dropped' ? [] : orders.filter((o) => o === 'session' || o === 'verdict');
   const conclusion = spec?.concludes && CONCLUSIONS.includes(str(i.conclusion)) ? (i.conclusion as Conclusion) : null;
   const fixKinds = conclusion && Array.isArray(i.fixKinds) ? i.fixKinds.filter((k): k is string => typeof k === 'string' && /^[a-z]{1,20}$/.test(k)).slice(0, 9) : [];
@@ -314,7 +325,7 @@ export function requestView(i: ViewInput): RequestView {
   const on = str(w?.waitingOn) || str(i.waitingOn);
   const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : closed || (kind && BAND_LOOK[kind] === 'prod') ? 'done'
     : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : ask || (on && on !== 'actor') ? 'other' : 'none';
-  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind } : null, conclusion, fixKinds, ask, scoping, ball,
+  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}) } : null, conclusion, fixKinds, ask, scoping, ball,
     standing: standingOffered(i.stage, w) && !closed && str(i.waitingOn) !== 'recap', closed };
 }
 

@@ -28,6 +28,7 @@
 //     "status": "…", "priority": "…", "kind": "…", "domain": "…", "severity": "…",   // libellés de l'outil, affichés tels quels
 //     "clients": 1,                          // nombre de clients liés
 //     "teamsUrl": "https://teams.microsoft.com/…",   // le fil de discussion du ticket, s'il en a un
+//     "prs": ["https://github.com/org/depot/pull/42"],   // les PR liées au ticket ; une mergée le dit livré
 //     "exchanges": [ {                       // les échanges, dans n'importe quel ordre
 //       "id": 1, "type": "…", "date": "2026-11-19T13:00:00", "author": "…", "text": "…",
 //       "requester": true,                   // écrit par le demandeur
@@ -46,7 +47,7 @@ export interface TicketExchange { id?: number | null; type?: string | null; date
   requester?: boolean; teams?: boolean; draft?: boolean; files?: number }
 /** Un ticket, tel que le contrat de lecture l'écrit (voir l'en-tête du fichier). */
 export interface TicketDoc { id: number | string; title?: string | null; description?: string | null; requester?: string | null; assignee?: string | null;
-  createdAt?: string | null; status?: string | null; priority?: string | null; kind?: string | null; domain?: string | null; severity?: string | null;
+  createdAt?: string | null; prs?: string[] | null; status?: string | null; priority?: string | null; kind?: string | null; domain?: string | null; severity?: string | null;
   clients?: number; teamsUrl?: string | null; exchanges?: TicketExchange[] }
 
 /** La réponse de la commande de lecture : l'objet du contrat, ou null si ce n'en est pas un. Les champs ne sont pas

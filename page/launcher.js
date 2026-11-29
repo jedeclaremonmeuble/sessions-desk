@@ -108,7 +108,7 @@ function runsHeard(m) {
 // Tout ce dont dépend le rendu d'une tuile du lanceur : la tuile n'est refaite que s'il change.
 function mosaicRunSig(it) {
   const r = it.run, vw = viewOf(it), wait = requestWait(it), h = hdInfo[r.hd];
-  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, (vw.fixKinds || []).join(','), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
+  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, vw.band && vw.band.pr, (vw.fixKinds || []).join(','), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
     closedOf(it), JSON.stringify((h && h.value) || null)].join('|');
 }
 // ── Lanceur (🤖) : supervision des claude -p du diagnostic automatique — santé, runs en cours, tickets qui attendent,
@@ -1407,6 +1407,7 @@ function deliveryState(band, stage, pr, pend, kinds) {
   const n = pr ? ' #' + pr : '', not = T('⏳ Pas encore en production — ', '⏳ Not in production yet — '), none = T('⛔ Rien en production — ', '⛔ Nothing in production — ');
   const text = {
     'in-production': T('🚀 En production — livrée et déployée', '🚀 In production — shipped and deployed'),
+    'merged-outside': T('🚀 Livrée hors du lanceur — PR' + (band.pr ? ' #' + band.pr : n) + ' mergée', '🚀 Shipped outside the launcher — PR' + (band.pr ? ' #' + band.pr : n) + ' merged'),
     'deploying': not + T('PR' + n + ' mergée, déploiement en cours', 'PR' + n + ' merged, deploying'),
     'delivering': not + T('livraison de la PR' + n + ' en cours', 'PR' + n + ' delivery in progress'),
     'deploy-failed': T('⚠️ Pas en production — PR' + n + ' mergée, mais le déploiement a échoué', '⚠️ Not in production — PR' + n + ' merged, but the deployment failed'),
