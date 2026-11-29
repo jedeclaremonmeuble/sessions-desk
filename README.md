@@ -1122,9 +1122,10 @@ same `config.json` (see `server/config.example.json`):
 | `tagger.deepDirs`, `tagger.genericWords`, `tagger.context` | Prefixes summarised 4 levels deep, words that never name a feature, one line describing the project for the small model |
 | `tagger.llmModel`, `llmBatch`, `maxLlmBatchesPerPass`, `llmQuotaMaxPct`, `llmIdleMinutes` | Small model that suggests the function tag |
 
-Ticket references use `modules.tickets.pattern`; the ticket title, domain and requester come from `modules.tickets.lookup`
-(`title`, `domain` and `requester` of the JSON described under [Reading a ticket](#reading-a-ticket)). A session that cites a ticket carries the name of who opened it as a `demandeur` tag: type `demandeur:` in the search to list the
-requesters and filter on one (`demandeur:martin-camille`), alone or with words searched in the conversations. Changing the section recomputes every tag (its fingerprint is the rules version).
+Ticket references use `modules.tickets.pattern`; the ticket title, domain, requester and assignee come from `modules.tickets.lookup`
+(`title`, `domain`, `requester` and `assignee` of the JSON described under [Reading a ticket](#reading-a-ticket)). A session that cites a ticket carries the name of who opened it as a `demandeur` tag: type `demandeur:` in the search to list the
+requesters and filter on one (`demandeur:martin-camille`), alone or with words searched in the conversations. The person the ticket is assigned to is a `responsable` tag, filtered the same way
+(`responsable:`); it follows the ticket, re-read once a week. Changing the section recomputes every tag (its fingerprint is the rules version).
 An unreadable `config.json` stops the tagger with the reason, and the page shows it.
 
 ### A command of your own for workflow runs
@@ -1160,7 +1161,7 @@ address of the failed run and suggests no `gh` command.
 ### Reading a ticket
 
 `modules.tickets.lookup` is the one command sessions-desk runs to read a ticket: the detail of a launcher request
-shows what it returns, and the tagger takes the ticket's title, domain and requester from it. It is read-only, receives the
+shows what it returns, and the tagger takes the ticket's title, domain, requester and assignee from it. It is read-only, receives the
 ticket id, prints **one JSON object** (UTF-8) on its standard output and exits with a non-zero code when the ticket
 cannot be read. No field is named after a ticket tool; when yours answers in another shape, `lookup` is a small
 script of your machine that calls it and prints this:

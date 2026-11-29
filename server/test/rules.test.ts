@@ -56,6 +56,8 @@ describe('filtres de tags dans la recherche (Test-TagTokens)', () => {
     // Le demandeur d'un ticket : un axe comme un autre, reconnu comme filtre et gardé à la lecture des tags.
     const who = [{ axis: 'demandeur', v: 'MARTIN Camille' }];
     expect(tagsMatch(who, ['demandeur:martin-camille'])).toBe(true); expect(tagsMatch(who, ['demandeur:martin'])).toBe(false);
+    expect(tagsMatch([{ axis: 'responsable', v: 'DURAND Alex' }], ['responsable:durand-alex'])).toBe(true); expect(tagsMatch(who, ['responsable:martin-camille'])).toBe(false);
+    expect(TAG_TOKEN.test('responsable:durand-alex')).toBe(true); expect(cleanTags([{ axis: 'responsable', v: 'DURAND Alex', src: 'hd' }])).toHaveLength(1);
     expect(TAG_TOKEN.test('demandeur:martin-camille')).toBe(true); expect(TAG_TOKEN.test('demandeur:')).toBe(false);
     expect(cleanTags([{ axis: 'demandeur', v: 'MARTIN Camille', src: 'hd' }])).toEqual([{ axis: 'demandeur', v: 'MARTIN Camille', src: 'hd' }]);
   });

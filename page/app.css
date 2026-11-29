@@ -130,7 +130,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 body.ro .twaits .twb { display:none; }
 .chip { font-size:calc(10px * var(--subk, 1)); line-height:15px; padding:0 6px; border-radius:999px; border:1px solid currentColor; white-space:nowrap; cursor:pointer; color:var(--mute); }
 .chip:hover { background:var(--sel); }
-.chip.domaine { color:var(--done); } .chip.outil { color:var(--shell); } .chip.fonction { color:var(--busy); } .chip.origine { color:var(--ask); } .chip.hd { color:var(--mute); } .chip.demandeur { color:var(--mute); }
+.chip.domaine { color:var(--done); } .chip.outil { color:var(--shell); } .chip.fonction { color:var(--busy); } .chip.origine { color:var(--ask); } .chip.hd { color:var(--mute); } .chip.demandeur, .chip.responsable { color:var(--mute); }
 .dot { width:9px; height:9px; border-radius:50%; background:var(--c); align-self:center; display:inline-block; }
 /* Au travail : le glyphe qui tourne du terminal Claude Code (· ✢ ✳ ✶ ✻ ✽, aller-retour) et le verbe en reflet.
    --sd-ph (posée à chaque rendu, d'après l'horloge) garde la phase : la liste se reconstruit toutes les 2 s sans à-coup. */
