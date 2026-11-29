@@ -120,7 +120,9 @@ export function cannotStart(s: Session | undefined, jobs: readonly Job[]): strin
   if (!ieq(s.status, 'idle')) return T(`la session n'est pas inactive (statut ${psString(s.status)})`, `the session is not idle (status ${psString(s.status)})`);
   if (jobs.some((j) => j.from === s.sessionId && active(j))) return T('passation déjà en cours', 'handoff already running');
   if (!psString(s.cwd)) return T('dossier de la session inconnu', 'session folder unknown');
-  if (Array.isArray(s.scheduled) && (s.scheduled as { durable?: boolean }[]).some((j) => !j.durable)) return T('une tâche programmée attend dans cette session : la fermer l’annulerait', 'a scheduled task is waiting in this session: closing it would cancel it');
+  const held = Array.isArray(s.scheduled) ? (s.scheduled as { durable?: boolean; kind?: string }[]).filter((j) => !j.durable) : [];
+  if (held.some((j) => j.kind === 'agent')) return T('un sous-agent d’arrière-plan travaille encore dans cette session : la fermer l’interromprait', 'a background subagent is still working in this session: closing it would interrupt it');
+  if (held.length) return T('une tâche programmée attend dans cette session : la fermer l’annulerait', 'a scheduled task is waiting in this session: closing it would cancel it');
   return null;
 }
 

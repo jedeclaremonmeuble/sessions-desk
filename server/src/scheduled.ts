@@ -10,7 +10,8 @@ import { readRange } from './util.ts';
 
 export interface Scheduled {
   id: string;
-  kind: 'cron' | 'wakeup';
+  /** 'agent' : pas une tâche programmée, un sous-agent d'arrière-plan encore au travail (bg-agents.ts) ; `at` null. */
+  kind: 'cron' | 'wakeup' | 'agent';
   /** Prochain déclenchement (ms) ; null si on ne sait pas le calculer (expression cron inattendue). */
   at: number | null;
   cron: string | null;
