@@ -18,30 +18,26 @@
 // repasse au vert peu après la reconnexion. Les vérifications dues passent l'une après l'autre, dans une passe
 // détachée : la boucle d'état n'attend rien. Le réglage se relit à chaud (la liste est donnée à chaque appel).
 //
-// SONDE INTÉGRÉE « chrome » — `{ "id": "chrome", "label": "Chrome", "icon": "🌐", "probe": "chrome" }`, à la place de
-// `check` : un Chrome de CE poste fait-il tourner l'extension par laquelle les sessions pilotent le navigateur ? Aucune
-// commande ne le dit ; l'hôte de messagerie native que Chrome lance tient un tube nommé
-// `claude-mcp-browser-bridge-<utilisateur>` (Windows), dont on lit la PRÉSENCE sans jamais s'y connecter. Vert : il
-// existe. Orange « fermé » : il n'existe pas — un état normal (Chrome se ferme tous les soirs), donc jamais de
-// notification. Ailleurs que sous Windows : « non pris en charge ». La case ne dit PAS que l'extension est connectée au
-// compte : seule une session le sait. Le nom du navigateur auquel Claude Code du poste s'est apparié (`.claude.json`)
-// est montré au survol. Vérifiée une fois par minute (`everyMinutes` : 1 par défaut pour cette sonde).
+// SONDES NOMMÉES — `{ "id": "…", "label": "…", "probe": "<nom>" }`, à la place de `check` : ce qu'aucune commande ne
+// dit. Une sonde est une fonction du registre (probes.ts) qui rend un état et ce qu'elle en dit ; ce fichier n'en
+// connaît aucune, il les lance par leur nom, une fois par minute par défaut. Leurs états propres : `off` (ce que la
+// sonde regarde n'est pas lancé — un état normal, jamais notifié) et `unsupported` (système non pris en charge, ou
+// sonde sans fonction dans ce serveur).
 import { execFile } from 'node:child_process';
-import { readdir } from 'node:fs/promises';
-import { userInfo } from 'node:os';
+import { PROBE_NAMES, type Probe } from './probes.ts';
 
 const TIMEOUT_MS = 30_000, RETRY_MS = 60_000;
 export const MAX_CONNECTIONS = 12, DEFAULT_EVERY_MIN = 10;
 
-/** `probe` : sonde intégrée à la place de `check` (alors vide). */
-export interface ConnectionDef { id: string; label: string; icon: string; check: string[]; login: string; everyMinutes: number; probe?: 'chrome' }
-/** `off` et `unsupported` : sonde « chrome » seulement (extension pas lancée sur ce poste ; système non pris en charge). */
+/** `probe` : nom d'une sonde du registre (probes.ts), à la place de `check` (alors vide). */
+export interface ConnectionDef { id: string; label: string; icon: string; check: string[]; login: string; everyMinutes: number; probe?: string }
+/** `off` et `unsupported` : une sonde nommée seulement (ce qu'elle regarde n'est pas lancé ; non pris en charge). */
 export type ConnState = 'ok' | 'down' | 'missing' | 'off' | 'unsupported';
 /** Ce que la page reçoit pour un outil (`/api/state.connections.list`). */
 export interface ConnectionView {
   id: string; label: string; icon: string; login: string;
-  /** Sonde intégrée ; absent : un outil en ligne de commande. */
-  kind?: 'chrome';
+  /** Nom de la sonde ; absent : un outil en ligne de commande. */
+  kind?: string;
   /** null : pas encore vérifié. */
   state: ConnState | null;
   /** Ce que la commande a dit : le compte quand elle réussit, la raison quand elle échoue. */
@@ -61,19 +57,19 @@ const okCommand = (c: unknown): c is string[] => Array.isArray(c) && c.length > 
   && c.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 400 && !/[\r\n]/.test(a)) && (c[0] as string).trim() !== '';
 
 /** `modules.connections` : une liste d'entrées (12 au plus). Une entrée sans identifiant simple ou sans commande
- *  valable est ignorée, un identifiant en double aussi, sans éteindre les autres. */
-export function parseConnections(v: unknown): ConnectionDef[] {
+ *  valable est ignorée, un identifiant en double aussi, sans éteindre les autres. `probes` : les noms de sonde connus. */
+export function parseConnections(v: unknown, probes: readonly string[] = PROBE_NAMES): ConnectionDef[] {
   if (!Array.isArray(v)) return [];
   const out: ConnectionDef[] = [], seen = new Set<string>();
   for (const x of v) {
     const o = obj(x); const id = typeof o?.id === 'string' ? o.id : '';
     if (!o || !ID.test(id) || seen.has(id)) continue;
-    // Sonde intégrée : `probe` à la place de `check`, jamais les deux ; une sonde inconnue est ignorée.
-    const probe = 'probe' in o, check = o.check;
-    if (probe ? o.probe !== 'chrome' || 'check' in o : !okCommand(check)) continue;
+    // Sonde nommée : `probe` à la place de `check`, jamais les deux ; une sonde inconnue est ignorée.
+    const probe = 'probe' in o, check = o.check, name = typeof o.probe === 'string' ? o.probe : '';
+    if (probe ? !probes.includes(name) || 'check' in o : !okCommand(check)) continue;
     seen.add(id);
     const e = o.everyMinutes, every = typeof e === 'number' && Number.isFinite(e) && e >= 1 && e <= 1440 ? e : null;
-    if (probe) out.push({ id, label: text(o.label, 40) || id, icon: text(o.icon, 8), check: [], login: '', everyMinutes: every ?? 1, probe: 'chrome' });
+    if (probe) out.push({ id, label: text(o.label, 40) || id, icon: text(o.icon, 8), check: [], login: '', everyMinutes: every ?? 1, probe: name });
     else out.push({ id, label: text(o.label, 40) || id, icon: text(o.icon, 8), check: check as string[], login: text(o.login, 200), everyMinutes: every ?? DEFAULT_EVERY_MIN });
     if (out.length >= MAX_CONNECTIONS) break;
   }
@@ -113,35 +109,18 @@ export function readCheck(r: CheckResult): { state: ConnState; detail: string } 
   return { state: 'down', detail: scrub(lines(r.stderr).pop() ?? '').slice(0, 200) || `exit ${r.code}` };
 }
 
-/** Ce que la sonde « chrome » a vu. `running` : null quand le système n'est pas pris en charge. */
-export interface ChromeSeen { running: boolean | null; name: string }
-export type ChromeProbe = () => Promise<ChromeSeen>;
-const BRIDGE = 'claude-mcp-browser-bridge-';
-/** Pur : le tube de l'extension est-il parmi `pipes` (noms des tubes du poste) pour l'utilisateur `user` ? */
-export const bridgeUp = (pipes: readonly string[], user: string): boolean => { const want = (BRIDGE + user).toLowerCase(); return !!user && pipes.some((p) => p.toLowerCase() === want); };
-/** Pur : le nom du navigateur apparié, lu dans le contenu de `.claude.json` ; '' s'il n'y en a pas. */
-export const pairedBrowser = (claudeJson: unknown): string => text(obj(obj(claudeJson)?.chromeExtension)?.pairedDeviceName, 60);
-/** Pur : l'état que donne la sonde « chrome ». */
-export const readChrome = (r: ChromeSeen): { state: ConnState; detail: string } =>
-  ({ state: r.running === null ? 'unsupported' : r.running ? 'ok' : 'off', detail: r.running === null ? '' : r.name });
-/** La sonde réelle. `claudeJson` : le contenu de `.claude.json`, déjà lu ailleurs (trust.ts). */
-export const chromeProbe = (claudeJson: () => unknown = () => undefined): ChromeProbe => async () => {
-  if (process.platform !== 'win32') return { running: null, name: '' };
-  let user = ''; try { user = userInfo().username; } catch { /* compte illisible : aucun tube ne conviendra */ }
-  return { running: bridgeUp(await readdir('\\\\.\\pipe\\'), user), name: pairedBrowser(claudeJson()) };
-};
-
 interface Kept { key: string; state: ConnState | null; detail: string; at: number | null; since: number | null; error: boolean; asked: number }
 
 export class ConnectionsProbe {
   readonly #run: CheckRunner;
   /** Un outil vient de perdre sa connexion (il était connecté à la vérification d'avant). */
   readonly #lost: (def: ConnectionDef, detail: string) => void;
-  readonly #chrome: ChromeProbe;
+  /** Les sondes nommées de ce serveur, par nom. */
+  readonly #probes: Readonly<Record<string, Probe>>;
   #kept = new Map<string, Kept>();
   #running = false;
 
-  constructor(lost: (def: ConnectionDef, detail: string) => void = () => undefined, run: CheckRunner = runner, chrome: ChromeProbe = chromeProbe()) { this.#lost = lost; this.#run = run; this.#chrome = chrome; }
+  constructor(lost: (def: ConnectionDef, detail: string) => void = () => undefined, run: CheckRunner = runner, probes: Readonly<Record<string, Probe>> = {}) { this.#lost = lost; this.#run = run; this.#probes = probes; }
 
   /** L'état d'une entrée ; une commande changée dans la configuration repart de zéro. */
   #of(def: ConnectionDef): Kept {
@@ -168,12 +147,18 @@ export class ConnectionsProbe {
     void this.pass(due, now).catch(() => { /* une passe manquée garde les états précédents */ }).finally(() => { this.#running = false; });
   }
 
+  /** Une sonde nommée ; sans fonction pour ce nom dans ce serveur : « non pris en charge ». */
+  async #named(name: string): Promise<{ state: ConnState; detail: string }> {
+    const p = Object.hasOwn(this.#probes, name) ? this.#probes[name] : undefined;
+    return p ? p() : { state: 'unsupported', detail: '' };
+  }
+
   /** Une passe : chaque entrée l'une après l'autre. `clock` date la fin de chaque vérification. */
   async pass(defs: ConnectionDef[], now: number, clock: () => number = () => Date.now()): Promise<void> {
     for (const d of defs) {
       const k = this.#of(d); k.asked = now;
       let got: { state: ConnState; detail: string } | null;
-      try { got = d.probe === 'chrome' ? readChrome(await this.#chrome()) : readCheck(await this.#run(d.check)); } catch { got = null; }
+      try { got = d.probe ? await this.#named(d.probe) : readCheck(await this.#run(d.check)); } catch { got = null; }
       if (this.#kept.get(d.id) !== k) continue;   // retirée ou changée pendant la vérification
       if (!got) { k.error = true; continue; }
       const at = clock(), was = k.state;
