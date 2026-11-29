@@ -102,6 +102,10 @@ function walkFiles(dir: string, name: string, acc: { full: string; mtime: number
 function fileSize(path: string): number { try { const st = statSync(path); return st.isFile() ? st.size : -2; } catch { return -2; } }
 /** Durée de garde de la liste des fichiers d'un run qui ne tourne pas. */
 const RUN_FILES_MS = 10 * 60000;
+/** Une liste relevée moins de RUN_FILES_FRESH_MS après la dernière modification de son dossier n'est pas gardée : l'horloge
+ *  du système de fichiers avance par pas (une quinzaine de millisecondes sous Windows, jusqu'à 2 s ailleurs), et un fichier
+ *  ajouté dans le même pas que le relevé laisserait la date du dossier inchangée. */
+const RUN_FILES_FRESH_MS = 2000;
 function firstLine(path: string): string | null {
   try { for (const l of (readText(path) ?? '').replace(/^﻿/, '').split(/\r?\n/)) if (netTrim(l)) return l; } catch { /* illisible */ }
   return null;
@@ -367,7 +371,8 @@ export class Launcher {
   /** Fichiers d'un run qui ne tourne pas, gardés tant que son dossier (date de modification) et son transcript (taille)
    *  n'ont pas bougé : un seul `stat` par run au lieu d'une lecture du dossier et d'un `stat` par fichier. Un fichier
    *  réécrit SUR PLACE sans que le transcript grandisse ne change ni l'un ni l'autre : la liste est donc relue au bout de
-   *  RUN_FILES_MS, et sa taille affichée peut dater d'autant. */
+   *  RUN_FILES_MS, et sa taille affichée peut dater d'autant. Un dossier modifié à l'instant est relu à la vue suivante
+   *  (RUN_FILES_FRESH_MS). */
   #runFiles = new Map<string, { mtime: number; trSize: number; at: number; hasTr: boolean; files: { name: string; size: number }[]; use: ReturnType<typeof runUsage> }>();
   /** Compte les `invalidate()` : une vue commencée avant ne doit pas remplir le cache après. */
   #gen = 0;
@@ -628,7 +633,7 @@ export class Launcher {
         if (at < cut && !lv && d.name !== kept && !whole) continue;
         const trFile = join(d.full, 'transcript.jsonl');
         let kf = lv ? undefined : this.#runFiles.get(key);
-        if (kf && (kf.mtime !== d.mtime || now - kf.at >= RUN_FILES_MS || kf.trSize !== (kf.trSize < 0 ? -1 : fileSize(trFile)))) kf = undefined;
+        if (kf && (kf.mtime !== d.mtime || kf.at - kf.mtime < RUN_FILES_FRESH_MS || now - kf.at >= RUN_FILES_MS || kf.trSize !== (kf.trSize < 0 ? -1 : fileSize(trFile)))) kf = undefined;
         let names: string[] = []; if (!kf) try { names = readdirSync(d.full); } catch { /* disparu */ }
         let trSize = kf ? kf.trSize : -1;         // taille du transcript, relevée au passage
         const files = kf ? kf.files : names.map((n) => { try { const st2 = statSync(join(d.full, n)); if (n === 'transcript.jsonl' && st2.isFile()) trSize = st2.size; return st2.isFile() ? { name: n, size: st2.size } : null; } catch { return null; } })
