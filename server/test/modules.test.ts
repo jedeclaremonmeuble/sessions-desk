@@ -26,7 +26,7 @@ describe('fichier de configuration', () => {
     writeFileSync(f, '\ufeff' + JSON.stringify({ modules: { launcher: { root: '%LOCALAPPDATA%\\orchestrateur', cli: '~\\outils\\cli.py' }, teams: { enabled: true },
       tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: '%localappdata%\\orchestrateur\\usage.json' }, deployments: { file: '~\\releve.json' }, gestures: { file: '~\\gestes.jsonl' }, workflows: { repos: ['moi/appli'] }, environments: { command: ['node', 'C:\\outils\\env.mjs'] }, aidlc: { enabled: true } } }));
     const m = loadModules(f, env);
-    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', ticketApi: '', cardsApi: '', abandonReasons: [], takeoverNote: '' }, teams: true,
+    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', cardsApi: '', abandonReasons: [], takeoverNote: '' }, teams: true,
       tickets: { pattern: 'ABC-\\d{4}', ref: 'ABC-{id}', url: '', label: '', lookup: [] }, quota: { file: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur\\usage.json' }, automations: [], deployments: { file: 'C:\\Users\\moi\\releve.json' }, gestures: { file: 'C:\\Users\\moi\\gestes.jsonl' }, workflows: { repos: ['moi/appli'] }, team: null, environments: { command: ['node', 'C:\\outils\\env.mjs'], everyMinutes: 5 }, aidlc: true, events: [], connections: [] });
     expect(modulesView(m)).toEqual({ launcher: true, teams: true, tickets: true, quota: true, automations: false, deployments: true, gestures: true, workflows: true, team: false, environments: true, aidlc: true, events: false, connections: false });
   });
@@ -35,7 +35,7 @@ describe('fichier de configuration', () => {
     const m = parseModules({ modules: { launcher: { root: 'relatif\\dossier' }, teams: { enabled: 'oui' }, tickets: { pattern: '(' }, quota: { file: 'C:\\q.json' }, deployments: { file: 'relatif.json' }, workflows: { repos: ['pas un dépôt', '-x/y'] }, environments: { command: 'node env.mjs' }, aidlc: { enabled: 'oui' } } }, env);
     expect(m).toEqual({ launcher: null, teams: false, tickets: null, quota: { file: 'C:\\q.json' }, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: false, events: [], connections: [] });
     // Lanceur sans commande : la vue marche, les ordres disent pourquoi ils ne partent pas.
-    expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', ticketApi: '', cardsApi: '', abandonReasons: [], takeoverNote: '' });
+    expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', cardsApi: '', abandonReasons: [], takeoverNote: '' });
   });
 
   test('motifs d\'abandon : textes non vides, sans doublon, 20 au plus', () => {
@@ -70,12 +70,12 @@ describe('fichier de configuration', () => {
 describe('réglages d\'affichage du poste (ui)', () => {
   test('absents ou mal décrits : rien n\'est affiché de plus', () => {
     expect(parseUi({}, env)).toEqual(NO_UI);
-    expect(parseUi({ ui: { pathPrefix: 'relatif', prUrl: 'javascript:alert(1)', ticketUrl: 'ftp://x', ticketLabel: 3 } }, env)).toEqual(NO_UI);
+    expect(parseUi({ ui: { pathPrefix: 'relatif', prUrl: 'javascript:alert(1)' } }, env)).toEqual(NO_UI);
     expect(loadSettings(join(dir, 'absent.json'), env)).toEqual({ modules: NO_MODULES, ui: NO_UI, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: { suggestions: [], afterSeconds: 20 }, autoClose: { enabled: false, afterMinutes: 30, outsideWorktreeAfterMinutes: null }, autoReopen: { enabled: false, afterSeconds: 30, max: 15 }, newFolders: [], newAccounts: [], newStarters: null, peers: [], error: null, warnings: [] });
   });
   test('seules des adresses http(s) et un chemin absolu sont gardés', () => {
-    expect(parseUi({ ui: { pathPrefix: '%USERPROFILE%\\code', prUrl: 'https://github.com/o/r/pull/', ticketUrl: 'http://tickets.example.com/t/', ticketLabel: '  Ticket  ' } }, env))
-      .toEqual({ pathPrefix: 'C:\\Users\\moi\\code', prUrl: 'https://github.com/o/r/pull/', ticketUrl: 'http://tickets.example.com/t/', ticketLabel: 'Ticket', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { commitWarnGb: 12, commitAlertGb: 8, diskWarnGb: 20, diskAlertGb: 15 }, context: { warn: 150_000, alert: 300_000 }, shortcuts: null, mcpHidden: [], accounts: [] });
+    expect(parseUi({ ui: { pathPrefix: '%USERPROFILE%\\code', prUrl: 'https://github.com/o/r/pull/' } }, env))
+      .toEqual({ pathPrefix: 'C:\\Users\\moi\\code', prUrl: 'https://github.com/o/r/pull/', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { commitWarnGb: 12, commitAlertGb: 8, diskWarnGb: 20, diskAlertGb: 15 }, context: { warn: 150_000, alert: 300_000 }, shortcuts: null, mcpHidden: [], accounts: [] });
     expect(parseUi({ ui: { prUrl: 'https://x/"onmouseover="y' } }, env).prUrl).toBe('');
   });
   test('seuils du contexte (ui.context) : gardés s’ils sont valables, sinon 150k / 300k', () => {

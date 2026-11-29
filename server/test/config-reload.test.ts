@@ -106,10 +106,10 @@ describe('reloadConfig', () => {
     const { cfg, write } = boot('{ oops');
     expect(cfg.configError).not.toBeNull();
     expect(cfg.configErrorKept).toBe(false);
-    write({ ui: { ticketLabel: 'Ticket' }, modules: { teams: { enabled: true } } });
+    write({ ui: { prUrl: 'https://example.com/Ticket/' }, modules: { teams: { enabled: true } } });
     reloadConfig(cfg);
     expect(cfg.configError).toBeNull();
-    expect(cfg.ui.ticketLabel).toBe('Ticket');
+    expect(cfg.ui.prUrl).toBe('https://example.com/Ticket/');
     expect(cfg.configRestart).toEqual(['modules.teams']);
   });
   test('les écarts au schéma suivent le fichier', () => {
@@ -122,15 +122,15 @@ describe('reloadConfig', () => {
 
 describe('watchConfig', () => {
   test('relit le fichier quand il change', async () => {
-    const { cfg, write } = boot({ ui: { ticketLabel: 'A' } });
+    const { cfg, write } = boot({ ui: { prUrl: 'https://example.com/A/' } });
     const lines: string[] = [];
     const stop = watchConfig(cfg, (l) => lines.push(l), 50);
     try {
       await new Promise((r) => setTimeout(r, 120));
-      write({ ui: { ticketLabel: 'Bb' } });
+      write({ ui: { prUrl: 'https://example.com/Bb/' } });
       for (let i = 0; i < 60 && !lines.length; i++) await new Promise((r) => setTimeout(r, 50));
       expect(lines).toEqual(['config.json relu']);
-      expect(cfg.ui.ticketLabel).toBe('Bb');
+      expect(cfg.ui.prUrl).toBe('https://example.com/Bb/');
     } finally { stop(); }
   });
 });

@@ -55,7 +55,7 @@ describe('à distance', () => {
     expect((await remotePost('/api/config/folders', { op: 'add', path: dirA })).json()).toMatchObject({ saved: true });
     expect(folders()).toEqual([dirA]);
     const o = (await call(s, '/api/config', { headers: owner })).json(), t = JSON.parse(o.text);
-    t.ui = { ...(t.ui ?? {}), ticketLabel: 'Ticket' };
+    t.ui = { ...(t.ui ?? {}), prUrl: 'https://example.com/Ticket/' };
     const saved = (await remotePost('/api/config/save', { text: JSON.stringify(t, null, 2), base: o.base })).json();
     expect(saved).toMatchObject({ saved: true });
     const o2 = (await call(s, '/api/config', { headers: owner })).json(), t2 = JSON.parse(o2.text);

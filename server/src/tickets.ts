@@ -12,10 +12,9 @@
 //     "lookup": ["python", "C:\\outils\\tickets.py", "ticket", "{id}"]   // lecture seule : JSON du ticket sur stdout
 //   } }
 //
-// Absents : `ref` = le début littéral du motif suivi de {id} (« ABC-\d{4} » → « ABC-{id} ») ; `url` et `label` = les
-// anciennes clés ui.ticketUrl (préfixe auquel l'identifiant est collé) et ui.ticketLabel ; `lookup` = l'ancienne clé
-// modules.launcher.ticketApi (`python -X utf8 <ticketApi> ticket {id} --max-chars 4000`). Le lanceur et l'étiqueteur
-// passent par ce module : ils ne connaissent aucune forme de référence.
+// Absents : `ref` = le début littéral du motif suivi de {id} (« ABC-\d{4} » → « ABC-{id} ») ; `url` : pas de lien ;
+// `label` : « Ticket » ; `lookup` : aucun ticket n'est lu. Le lanceur et l'étiqueteur passent par ce module : ils ne
+// connaissent aucune forme de référence.
 //
 // ── LE CONTRAT DE LECTURE. `lookup` imprime sur sa sortie standard UN objet JSON (UTF-8), et sort avec un code non nul
 // quand le ticket est introuvable ou illisible. Aucun nom d'outil : un poste dont l'outil répond autrement place un
@@ -38,11 +37,9 @@
 //     } ] }
 //
 // Le détail d'une demande du lanceur lit tout (launcher.ts, `hdSummary`) ; l'étiqueteur ne lit que `title` et `domain`.
-// L'ancienne réponse, celle de l'outil telle quelle, reste comprise le temps d'une version (tickets-legacy.ts).
 
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
-import { fromLegacyTicket, isLegacyTicket } from './tickets-legacy.ts';
 
 /** Un échange d'un ticket, tel que le contrat de lecture l'écrit. */
 export interface TicketExchange { id?: number | null; type?: string | null; date?: string | null; author?: string | null; text?: string | null;
@@ -52,12 +49,9 @@ export interface TicketDoc { id: number | string; title?: string | null; descrip
   createdAt?: string | null; status?: string | null; priority?: string | null; kind?: string | null; domain?: string | null; severity?: string | null;
   clients?: number; teamsUrl?: string | null; exchanges?: TicketExchange[] }
 
-/** La réponse de la commande de lecture, ramenée au contrat : telle quelle si elle le suit, traduite si c'est l'ancienne
- *  réponse ; null si ce n'est pas un objet. Les champs ne sont pas validés ici : chaque lecteur garde ce qu'il affiche. PURE. */
-export function ticketDoc(j: unknown): Record<string, unknown> | null {
-  const t = obj(j); if (!t) return null;
-  return isLegacyTicket(t) ? fromLegacyTicket(t) : t;
-}
+/** La réponse de la commande de lecture : l'objet du contrat, ou null si ce n'en est pas un. Les champs ne sont pas
+ *  validés ici : chaque lecteur garde ce qu'il affiche. PURE. */
+export function ticketDoc(j: unknown): Record<string, unknown> | null { return obj(j); }
 
 export interface TicketsModule {
   /** Motif d'une référence (sans drapeau ; lu sans égard à la casse). */
@@ -106,22 +100,15 @@ function lookupCommand(v: unknown): string[] {
   return v.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 400 && !/[\r\n"]/.test(a)) ? [...v as string[]] : [];
 }
 
-/** Le module « tickets » d'après la section `modules.tickets`, avec les anciennes clés en secours : `ui.ticketUrl`,
- *  `ui.ticketLabel`, `modules.launcher.ticketApi` (déjà résolue en chemin absolu, '' : aucune) et son `python`.
- *  Sans motif valable : null (module éteint). PURE. */
-export function parseTickets(raw: unknown, legacy: { ui?: unknown; ticketApi?: string; python?: string } = {}): TicketsModule | null {
+/** Le module « tickets » d'après la section `modules.tickets`. Sans motif valable : null (module éteint). PURE. */
+export function parseTickets(raw: unknown): TicketsModule | null {
   const t = obj(raw); const pattern = ticketPattern(t?.pattern); if (!t || !pattern) return null;
-  const ui = obj(legacy.ui);
   const rawRef = typeof t.ref === 'string' ? t.ref.trim().slice(0, 60) : '';
   const ref = rawRef.includes('{id}') ? rawRef : refPrefixOf(pattern) + '{id}';
   let url = httpUrl(t.url);
-  if (!url) { const old = httpUrl(ui?.ticketUrl); if (old) url = old + '{id}'; }
-  else if (!url.includes('{id}')) url += '{id}';
-  const lab = typeof t.label === 'string' && t.label.trim() ? t.label : ui?.ticketLabel;
-  const label = typeof lab === 'string' ? lab.trim().slice(0, 30) : '';
-  let lookup = lookupCommand(t.lookup);
-  if (!lookup.length && legacy.ticketApi) lookup = [legacy.python || 'python', '-X', 'utf8', legacy.ticketApi, 'ticket', '{id}', '--max-chars', '4000'];
-  return { pattern, ref, url, label, lookup };
+  if (url && !url.includes('{id}')) url += '{id}';
+  const label = typeof t.label === 'string' ? t.label.trim().slice(0, 30) : '';
+  return { pattern, ref, url, label, lookup: lookupCommand(t.lookup) };
 }
 
 export const ticketsView = (t: TicketsModule | null): TicketsView | null =>

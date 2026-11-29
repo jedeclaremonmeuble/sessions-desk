@@ -75,10 +75,9 @@ describe('lookupHd : contre un faux lecteur de tickets', () => {
     expect((await lookupHd('404', env)).error).toMatch(/demande illisible/);
     for (const hd of ['', '0', '12a', '../1', '1234567890']) expect(await lookupHd(hd, env)).toEqual({ error: 'demande invalide' });
   });
-  test('commande tirée du module tickets (lookup, sinon l’ancien launcher.ticketApi) ; non configurée ⇒ erreur, rien lancé', async () => {
+  test('commande tirée du module tickets (lookup) ; non configurée ⇒ erreur, rien lancé', async () => {
     const bare = { ...process.env }; delete bare.SD_LAUNCHER_CLI; delete bare.SD_LAUNCHER_TICKET_API;
     expect((await lookupHd('88', bare)).error).toMatch(/non configurée/);
-    expect((await lookupHd('89', bare, parseTickets({ pattern: 'HD-(\\d+)' }, { ticketApi: api, python: 'python' }))).requester).toBe('MARTIN Camille');
     expect((await lookupHd('90', bare, parseTickets({ pattern: 'HD-(\\d+)', lookup: ['python', api, 'ticket', '{id}', '--max-chars', '9'] }))).requester).toBe('MARTIN Camille');
     expect((await lookupHd('91', bare, parseTickets({ pattern: 'HD-(\\d+)' }))).error).toMatch(/non configurée/);
   });

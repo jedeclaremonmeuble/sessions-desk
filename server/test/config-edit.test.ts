@@ -55,28 +55,28 @@ describe('checkConfig', () => {
   });
   test('fichier actuel illisible : une clé protégée présente compte comme ajoutée', () => {
     expect(checkConfig('{ oops', J({ claudeArgs: '' })).protectedChanged).toEqual(['claudeArgs']);
-    expect(checkConfig('{ oops', J({ ui: { ticketLabel: 'T' } })).ok).toBe(true);
+    expect(checkConfig('{ oops', J({ ui: { prUrl: 'https://example.com/T/' } })).ok).toBe(true);
   });
 });
 
 describe('saveConfig', () => {
   test('enregistre le texte tel que tapé, garde la version précédente', () => {
-    const cur = J({ claudeArgs: '--model opus', ui: { ticketLabel: 'A' } });
+    const cur = J({ claudeArgs: '--model opus', ui: { prUrl: 'https://example.com/A/' } });
     const f = fresh(cur);
-    const next = '{\n  "claudeArgs": "--model opus",\n  "ui": { "ticketLabel": "B" }   \n}';
+    const next = '{\n  "claudeArgs": "--model opus",\n  "ui": { "prUrl": "https://example.com/B/" }   \n}';
     const r = saveConfig(f, textHash(cur), next, new Date('2026-11-21T10:20:30Z'));
-    expect(r).toMatchObject({ ok: true, saved: true, conflict: false, changed: ['ui.ticketLabel'] });
+    expect(r).toMatchObject({ ok: true, saved: true, conflict: false, changed: ['ui.prUrl'] });
     expect(readFileSync(f, 'utf8')).toBe(next + '\n');
     expect(r.backup).toBe(`${f}.bak-page-20261121-102030`);
     expect(readFileSync(r.backup!, 'utf8')).toBe(cur);
   });
   test('fichier changé depuis l’ouverture : 409, rien d’écrit', () => {
-    const f = fresh(J({ ui: { ticketLabel: 'A' } }));
+    const f = fresh(J({ ui: { prUrl: 'https://example.com/A/' } }));
     const base = openConfig(f).base;
-    writeFileSync(f, J({ ui: { ticketLabel: 'changé à la main' } }));
-    const r = saveConfig(f, base, J({ ui: { ticketLabel: 'B' } }));
+    writeFileSync(f, J({ ui: { prUrl: 'https://example.com/change-a-la-main/' } }));
+    const r = saveConfig(f, base, J({ ui: { prUrl: 'https://example.com/B/' } }));
     expect(r).toMatchObject({ saved: false, conflict: true });
-    expect(JSON.parse(readFileSync(f, 'utf8')).ui.ticketLabel).toBe('changé à la main');
+    expect(JSON.parse(readFileSync(f, 'utf8')).ui.prUrl).toBe('https://example.com/change-a-la-main/');
   });
   test('clé protégée touchée ou schéma non respecté : refusé, rien d’écrit ni sauvegardé', () => {
     const cur = J({ claudeArgs: '' }); const f = fresh(cur);
@@ -89,14 +89,14 @@ describe('saveConfig', () => {
     const f = fresh(null);
     const o = openConfig(f);
     expect(o.exists).toBe(false);
-    const r = saveConfig(f, o.base, J({ ui: { ticketLabel: 'T' } }));
+    const r = saveConfig(f, o.base, J({ ui: { prUrl: 'https://example.com/T/' } }));
     expect(r).toMatchObject({ saved: true, backup: null });
     expect(existsSync(f)).toBe(true);
   });
   test(`garde les ${KEEP_BACKUPS} sauvegardes les plus récentes`, () => {
-    let cur = J({ ui: { ticketLabel: 'v0' } }); const f = fresh(cur);
+    let cur = J({ ui: { prUrl: 'https://example.com/v0/' } }); const f = fresh(cur);
     for (let i = 1; i <= KEEP_BACKUPS + 3; i++) {
-      const next = J({ ui: { ticketLabel: `v${i}` } });
+      const next = J({ ui: { prUrl: `https://example.com/v${i}/` } });
       expect(saveConfig(f, textHash(cur), next, new Date(Date.UTC(2026, 10, 21, 10, 0, i))).saved).toBe(true);
       cur = next + '\n';
     }
@@ -108,8 +108,8 @@ describe('saveConfig', () => {
 
 describe('dossiers de « Nouvelle session » : seule la liste est réécrite (withFolders, jsonValueSpan)', () => {
   test('liste présente : remplacée à son indentation, le reste du texte gardé octet pour octet', () => {
-    const t = '{\n  "ui": { "ticketLabel": "A" },\n  "newSession": {\n    "folders": ["C:\\\\a"],\n    "starters": []\n  },\n  "autoClose": { "afterMinutes": 30 }\n}';
-    expect(withFolders(t, ['C:\\a', 'C:\\b'])).toBe('{\n  "ui": { "ticketLabel": "A" },\n  "newSession": {\n    "folders": [\n      "C:\\\\a",\n      "C:\\\\b"\n    ],\n    "starters": []\n  },\n  "autoClose": { "afterMinutes": 30 }\n}');
+    const t = '{\n  "ui": { "prUrl": "https://example.com/A/" },\n  "newSession": {\n    "folders": ["C:\\\\a"],\n    "starters": []\n  },\n  "autoClose": { "afterMinutes": 30 }\n}';
+    expect(withFolders(t, ['C:\\a', 'C:\\b'])).toBe('{\n  "ui": { "prUrl": "https://example.com/A/" },\n  "newSession": {\n    "folders": [\n      "C:\\\\a",\n      "C:\\\\b"\n    ],\n    "starters": []\n  },\n  "autoClose": { "afterMinutes": 30 }\n}');
     expect(withFolders(t, [])).toContain('"folders": [],');
   });
   test('liste absente : ajoutée dans newSession, ou newSession créé ; le résultat se relit', () => {
@@ -132,11 +132,11 @@ describe('editFolders', () => {
   const env = { home: root, localAppData: root, temp: root };
   const dirA = join(root, 'depot-a'), dirB = join(root, 'depot-b'); mkdirSync(dirA); mkdirSync(dirB);
   test('ajouter un dossier existant : enregistré avec sauvegarde, le reste du fichier intact', () => {
-    const cur = '{\n  "ui": { "ticketLabel": "A" },\n  "newSession": { "folders": [] }\n}\n'; const f = fresh(cur);
+    const cur = '{\n  "ui": { "prUrl": "https://example.com/A/" },\n  "newSession": { "folders": [] }\n}\n'; const f = fresh(cur);
     const r = editFolders(f, 'add', dirA + '\\', env, new Date('2026-11-21T10:20:30Z'));
     expect(r).toMatchObject({ saved: true, error: null, folders: [{ entry: dirA, path: dirA, missing: false }] });
     expect(readFileSync(r.backup!, 'utf8')).toBe(cur);
-    expect(readFileSync(f, 'utf8')).toBe(`{\n  "ui": { "ticketLabel": "A" },\n  "newSession": { "folders": [\n    ${JSON.stringify(dirA)}\n  ] }\n}\n`);
+    expect(readFileSync(f, 'utf8')).toBe(`{\n  "ui": { "prUrl": "https://example.com/A/" },\n  "newSession": { "folders": [\n    ${JSON.stringify(dirA)}\n  ] }\n}\n`);
   });
   test('refus dits, rien d’écrit : introuvable, relatif, déjà là, guillemet, vide', () => {
     const cur = J({ newSession: { folders: [dirA] } }); const f = fresh(cur);
@@ -175,8 +175,8 @@ describe('page : compte rendu (cfgLines)', () => {
     ]);
   });
   test('enregistré : la sauvegarde, puis appliqué ou à redémarrer', () => {
-    expect(cfgLines({ ok: true, saved: true, backup: 'C:\\x.bak', restart: [], changed: ['ui.ticketLabel'], problems: [], protectedChanged: [] }, 'save')).toEqual([
-      ['ok', 'Enregistré — version précédente : C:\\x.bak.'], ['ok', 'Appliqué tout de suite.'], ['', 'Modifié : ui.ticketLabel'],
+    expect(cfgLines({ ok: true, saved: true, backup: 'C:\\x.bak', restart: [], changed: ['ui.prUrl'], problems: [], protectedChanged: [] }, 'save')).toEqual([
+      ['ok', 'Enregistré — version précédente : C:\\x.bak.'], ['ok', 'Appliqué tout de suite.'], ['', 'Modifié : ui.prUrl'],
     ]);
     expect(cfgLines({ ok: true, saved: true, backup: null, restart: ['modules.teams'], changed: ['modules.teams.enabled'], problems: [], protectedChanged: [] }, 'save')[1])
       .toEqual(['warn', 'Au prochain démarrage du serveur : modules.teams']);

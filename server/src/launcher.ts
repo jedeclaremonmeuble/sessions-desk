@@ -238,8 +238,8 @@ export function lookupDeliveryDiff(hd: string, env: NodeJS.ProcessEnv = process.
 }
 
 // ── La DEMANDE derrière un run (en-tête du détail) : demandeur, date, type, statut… lus par la commande de lecture des tickets du
-// module « tickets » (`lookup`, LECTURE SEULE ; à défaut l'ancienne clé modules.launcher.ticketApi). Get-LauncherHd du .ps1.
-// hdSummary est PURE : elle lit le contrat de lecture de tickets.ts (`ticketDoc` : l'ancienne réponse y est ramenée) et
+// module « tickets » (`lookup`, LECTURE SEULE). Get-LauncherHd du .ps1.
+// hdSummary est PURE : elle lit le contrat de lecture de tickets.ts (`ticketDoc`) et
 // n'en garde que ce que le détail affiche (en-tête et échanges).
 /** Texte gardé par échange (la commande coupe déjà à HD_TEXT_MAX) et nombre d'échanges gardés (les plus récents). */
 export const HD_TEXT_MAX = 4000, HD_EXCHANGES_MAX = 80;

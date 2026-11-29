@@ -278,9 +278,9 @@ describe('configuration (section tagger du fichier du poste)', () => {
     expect(relPath('D:/x/autre/src/a.ts', c)).toBeNull();
     expect(worktreeOf('D:/x/.claude/worktrees/wt1/src/a.ts', c)).toBe('wt1');
   });
-  test('script de tickets et relevé du quota tirés du module lanceur, %VAR% compris', () => {
+  test('relevé du quota tiré du module lanceur, %VAR% compris ; son ancien script de tickets n’est plus lu', () => {
     const c = taggerConfigFrom({ modules: { launcher: { root: '%LOCALAPPDATA%\orch', ticketApi: '%LOCALAPPDATA%\orch\t.py' } } }, { LOCALAPPDATA: 'D:\lad' });
-    expect(c.hdApi).toBe('D:\lad\orch\t.py');
+    expect(c.tickets).toBeNull();
     expect(c.usageFile).toBe(join('D:\lad\orch', 'claude-usage.json'));
   });
   test('expression invalide : erreur qui nomme la clé', () => {

@@ -6,7 +6,7 @@
 //   ~/.claude/sessions-desk/config.json      (autre chemin : --config <fichier>, ou SD_CONFIG)
 //   {
 //     "modules": {
-//       "launcher": { "root": "%LOCALAPPDATA%\\mon-orchestrateur", "cli": "C:\\chemin\\orchestrateur.py", "ticketApi": "C:\\chemin\\tickets.py", "python": "python" },
+//       "launcher": { "root": "%LOCALAPPDATA%\\mon-orchestrateur", "cli": "C:\\chemin\\orchestrateur.py", "python": "python" },
 //       "teams":    { "enabled": true },
 //       "tickets":  { "pattern": "ABC-\\d{4}" },
 //       "quota":    { "file": "%LOCALAPPDATA%\\mon-orchestrateur\\claude-usage.json" },
@@ -18,7 +18,7 @@
 //                       { "id": "vrai", "label": "Passe réelle", "args": ["run"], "confirm": "Lancer une vraie passe ?" } ] }
 //       ]
 //     },
-//     "ui": { "pathPrefix": "C:\\code\\mon-depot", "prUrl": "https://github.com/moi/depot/pull/", "ticketUrl": "https://tickets.example.com/t/", "ticketLabel": "Ticket" },
+//     "ui": { "pathPrefix": "C:\\code\\mon-depot", "prUrl": "https://github.com/moi/depot/pull/" },
 //     "claudeArgs": "--model opus",
 //     "delays": { "notifyAfterSeconds": 15, "notifyDoneAfterMinutes": 3, "closedDays": 14 },
 //     "tailscaleExe": "C:\\Program Files\\Tailscale\\tailscale.exe",
@@ -77,7 +77,7 @@
 // - teams    : attentes de réponse Teams tenues par teams-watcher.ts (state/teams-waits).
 // - tickets  : connecteur vers l'outil de tickets (tickets.ts) — motif d'une référence (le « sujet actuel » d'une
 //              session), son écriture (`ref`), l'adresse d'un ticket (`url`), son nom (`label`), la commande qui le lit
-//              (`lookup`). ui.ticketUrl, ui.ticketLabel et launcher.ticketApi restent lus en secours.
+//              (`lookup`).
 // - quota    : relevé du quota par compte Claude — `{ "source": "usage-probe" }` : la sonde intégrée
 //              (usage-probe.ts, écran /usage de Claude Code, sans jeton) ; ou `{ "file": … }` : le relevé d'un
 //              collecteur extérieur.
@@ -133,7 +133,7 @@ import { parseEvents, type EventEntry } from './events.ts';
 import { parseConnections, type ConnectionDef } from './connections.ts';
 import { parseTickets, type TicketsModule } from './tickets.ts';
 
-export interface LauncherModule { root: string; cli: string; python: string; ticketApi: string; cardsApi: string; abandonReasons: string[]; takeoverNote: string }
+export interface LauncherModule { root: string; cli: string; python: string; cardsApi: string; abandonReasons: string[]; takeoverNote: string }
 /** Motifs d'abandon : textes non vides, sans doublon, 500 caractères et 20 motifs au plus. */
 export function parseAbandonReasons(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -146,7 +146,7 @@ export function parseAbandonReasons(raw: unknown): string[] {
   return out;
 }
 /** Ce que la page affiche et qui dépend du poste : préfixe de chemin à ne pas répéter, adresses des PR et des tickets. */
-export interface UiConfig { pathPrefix: string; prUrl: string; ticketUrl: string; ticketLabel: string; language: '' | 'en' | 'fr'; models: ModelCost[]; quota: QuotaLevels;
+export interface UiConfig { pathPrefix: string; prUrl: string; language: '' | 'en' | 'fr'; models: ModelCost[]; quota: QuotaLevels;
   /** Seuils des signes vitaux du poste, en Go libres (vitals.ts) : orange, puis rouge. */
   vitals: VitalsLevels;
   /** Seuils du contexte d'une session, en tokens (handoff.ts) : orange, puis rouge + passation proposée. */
@@ -175,7 +175,7 @@ export const DEFAULT_MODELS: readonly ModelCost[] = Object.freeze([
   { match: 'fable', label: 'Fable', cost: 2, note: '8 $ / 40 $', offer: true },
   { match: 'mythos', label: 'Mythos', cost: 2, note: '8 $ / 40 $', offer: false },
 ]);
-export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', ticketUrl: '', ticketLabel: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null, mcpHidden: [], accounts: [] };
+export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null, mcpHidden: [], accounts: [] };
 /** Ordre « Lancer maintenant » d'un automate : `python <cli> <args…>`. `confirm` non vide ⇒ la page demande avant. */
 export interface AutomationOrder { id: string; label: string; args: string[]; confirm: string }
 /** Ce qu'un automate dit de ce qu'il surveille : `field` = clé de la ligne d'historique, les listes = ses valeurs. */
@@ -275,9 +275,9 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   const out: Modules = { ...NO_MODULES };
   out.automations = parseAutomations(m.automations, env);
   const l = obj(m.launcher); const root = l ? absPath(l.root, env) : '';
-  if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', ticketApi: absPath(l.ticketApi, env), cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons), takeoverNote: typeof l.takeoverNote === 'string' ? l.takeoverNote.trim().slice(0, 2000) : '' };
+  if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons), takeoverNote: typeof l.takeoverNote === 'string' ? l.takeoverNote.trim().slice(0, 2000) : '' };
   out.teams = obj(m.teams)?.enabled === true;
-  out.tickets = parseTickets(m.tickets, { ui: obj(raw)?.ui, ticketApi: l ? absPath(l.ticketApi, env) : '', python: out.launcher?.python ?? '' });
+  out.tickets = parseTickets(m.tickets);
   // quota : { "source": "usage-probe" } = la sonde intégrée (usage-probe.ts) écrit et lit son propre relevé ;
   // sinon { "file": … } = relevé d'un collecteur extérieur (forme historique, toujours lue).
   const q = obj(m.quota);
@@ -297,10 +297,9 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
 const httpUrl = (v: unknown): string => (typeof v === 'string' && /^https?:\/\/[^\s"'<>]+$/i.test(v.trim()) ? v.trim() : '');
 export function parseUi(raw: unknown, env: PathEnv): UiConfig {
   const u = obj(obj(raw)?.ui); if (!u) return { ...NO_UI };
-  const label = typeof u.ticketLabel === 'string' ? u.ticketLabel.trim().slice(0, 30) : '';
   // language : langue de la page sur ce poste ('en' ou 'fr') ; vide = celle du navigateur. Un choix fait dans la page l'emporte.
   const language = u.language === 'en' || u.language === 'fr' ? u.language : '';
-  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), ticketUrl: httpUrl(u.ticketUrl), ticketLabel: label, language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts), mcpHidden: parseMcpHidden(u.mcpHidden), accounts: parseUiAccounts(u.accounts) };
+  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts), mcpHidden: parseMcpHidden(u.mcpHidden), accounts: parseUiAccounts(u.accounts) };
 }
 
 /** Clé `ui.accounts` : le nom court et la couleur sous lesquels la page montre un compte Claude —

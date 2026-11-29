@@ -3551,9 +3551,9 @@ const launcherOff = () => !!(data && data.modules && !data.modules.launcher);
 function ticketLink(it) {
   const t = tk(), q = sessionRequestOf(it);
   const id = q ? q.hd : sessionTicket(it, t); if (!id) return null;
-  const url = t ? tkUrl(id, t) : ui().ticketUrl ? ui().ticketUrl + id : '', known = !!q && (q.listed || !!q.stage); if (!url && !known) return null;
+  const url = t ? tkUrl(id, t) : '', known = !!q && (q.listed || !!q.stage); if (!url && !known) return null;
   const box = el('span', 'hreq'), ref = '📨 ' + tkRef(id, t), title = q && q.title;
-  if (url) { const a = el('a', null, ref + ' ↗'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.title = T('Ouvrir dans ', 'Open in ') + ((t && t.label) || ui().ticketLabel || T('l’outil de tickets', 'the ticket tool')) + (title ? ' — ' + title : ''); box.append(a); }
+  if (url) { const a = el('a', null, ref + ' ↗'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.title = T('Ouvrir dans ', 'Open in ') + ((t && t.label) || T('l’outil de tickets', 'the ticket tool')) + (title ? ' — ' + title : ''); box.append(a); }
   else { const s = el('span', null, ref); if (title) s.title = title; box.append(s); }
   requestStageLink(q, box);
   return box;
