@@ -663,7 +663,7 @@ machine itself, never remotely.
 | `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, a "Deployment" section in the session's sheet (pull request not merged yet, awaiting deployment and by which components, rolling out, in production and since when), and a notification when it reaches production (for the open session that carries the pull request, otherwise for the last closed one that did: the click opens it in the page) | `file`: the JSON reading a collector of yours keeps up to date (format below) |
 | `gestures` | On a session's card, the engaging gestures it made in the last 24 hours (merge, deploy, send a message…) that you did not ask for, and those a tool of yours refused — see [Gestures journal](#gestures-journal) | `file`: the journal a tool of yours writes, one JSON line per gesture |
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
-| `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with |
+| `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with · `command`: a command of your machine that reads the runs in place of `gh`, for another forge or CI tool (see [A command of your own for workflow runs](#a-command-of-your-own-for-workflow-runs)) |
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
 | `aidlc` | For a session working under AI-DLC: a tag with its current stage and its progress on its line, and in its sheet the plan of its work — the stages played, the one in progress or awaiting your approval — with a link to each deliverable — see [Sessions under AI-DLC](#sessions-under-ai-dlc) | `enabled`: `true` |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
@@ -1110,6 +1110,36 @@ same `config.json` (see `server/config.example.json`):
 Ticket references use `modules.tickets.pattern`; the ticket title and domain come from `modules.tickets.lookup`
 (`title` and `domain` of the JSON described under [Reading a ticket](#reading-a-ticket)). Changing the section recomputes every tag (its fingerprint is the rules version).
 An unreadable `config.json` stops the tagger with the reason, and the page shows it.
+
+### A command of your own for workflow runs
+
+`modules.workflows` reads GitHub Actions with `gh`. For another forge or another CI tool, give it a command of your
+machine instead: `"workflows": { "command": ["node", "C:/tools/ci.mjs"] }`. The server then never runs `gh`. Once a
+minute it runs your command (no shell, 30 s at most, nothing on its input) and reads **one JSON object** on its
+output — what the page shows, already decided by the command:
+
+```json
+{ "repos": [ {
+  "repo": "me/my-app",
+  "branch": "main",
+  "url": "https://ci.example.com/me/my-app",
+  "main": [ { "id": 501, "workflow": "tests", "branch": "main", "title": "fix: one thing", "at": "2026-11-19T12:00:00Z",
+              "url": "https://ci.example.com/me/my-app/runs/501", "state": "failed", "running": false,
+              "broken": { "job": "windows", "step": "Tests", "url": "https://ci.example.com/j/9", "more": 0 } } ],
+  "active": [ { "id": 502, "workflow": "tests", "branch": "feat/x", "title": "…", "at": 1795000000000, "url": "https://…" } ],
+  "running": 1,
+  "failed": []
+} ] }
+```
+
+`main` holds, per workflow, the state of the main branch (`ok`, `failed` or `unknown`, and whether a run is in
+progress); `broken` says what failed, when you know it. `active` lists the runs in progress or queued on any branch
+(`running`: how many, when there are more than you list) and `failed` the recent failures outside the main branch,
+in the same shape. `id` is a number, `at` an ISO date or milliseconds, an address must be `https`. An entry that
+cannot be read is skipped. With `repos` in the setting as well, only those repositories are kept, in that order;
+without it, the ones your command prints, 8 at most. When the command fails, or stops printing a repository, the
+last reading stays and its cell says so. For such a repository the "Investigate" prompt sends the session to the
+address of the failed run and suggests no `gh` command.
 
 ### Reading a ticket
 

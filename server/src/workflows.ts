@@ -9,6 +9,30 @@
 // Une exécution en échec sur la branche principale est lue une fois de plus (`gh run view --json jobs`) pour dire le
 // job et l'étape qui ont cassé (`broken`) ; la réponse est gardée tant que cette exécution reste celle du workflow.
 // La page propose d'enquêter sur un échec dans une session neuve, ouverte dans le dossier du dépôt (`dir`).
+//
+// UNE COMMANDE DU POSTE À LA PLACE DE `gh` — "workflows": { "command": ["node", "C:\\outils\\ci.mjs"] } : pour une
+// autre forge ou un autre outil d'intégration continue. Le serveur ne lance alors plus `gh` : une fois par minute il
+// lance cette commande (SANS shell, 30 s au plus, rien sur son entrée) et lit sur sa sortie UN objet JSON, ce que la
+// page montre, déjà décidé par la commande :
+//
+//   { "repos": [ {
+//     "repo": "moi/appli",                       // le nom montré sur la case
+//     "branch": "main",                          // la branche principale
+//     "url": "https://ci.example.com/moi/appli", // la page des exécutions (https), facultative
+//     "main": [ {                                // par workflow, l'état de la branche principale
+//       "id": 501, "workflow": "tests", "branch": "main", "title": "…", "at": "2026-11-19T12:00:00Z", "url": "https://…",
+//       "state": "ok" | "failed" | "unknown", "running": false,
+//       "broken": { "job": "windows", "step": "Tests", "url": "https://…", "more": 0 }   // ce qui a cassé, facultatif
+//     } ],
+//     "active": [ { "id": 502, "workflow": "…", "branch": "…", "title": "…", "at": …, "url": "…" } ],   // en cours ou en file
+//     "running": 1,                              // leur nombre (à défaut : la longueur de `active`)
+//     "failed": [ … ]                            // échecs récents hors branche principale, même forme que `active`
+//   } ] }
+//
+// `id` est un nombre, `at` une date ISO ou des millisecondes. Une entrée illisible est ignorée, les listes sont bornées
+// comme celles de `gh`. Avec `repos` aussi dans la configuration, seuls ces dépôts sont gardés, dans cet ordre ; sans,
+// ceux que la commande rend (8 au plus). Une commande qui échoue, ou un dépôt qu'elle ne rend plus, garde le dernier
+// relevé, marqué `error`. Chaque dépôt lu ainsi porte `source: "command"` : la page ne propose alors aucune commande `gh`.
 import { execFile } from 'node:child_process';
 
 const PASS_MS = 60_000, GH_TIMEOUT_MS = 30_000;
@@ -36,6 +60,8 @@ export interface RepoView {
   url: string | null;
   /** Dossier principal de ce dépôt sur le poste, quand un dépôt relevé a cette origine (ajouté par `view`). */
   dir?: string | null;
+  /** Lu par la commande du poste, pas par `gh` : la page ne propose aucune commande `gh` pour ce dépôt. */
+  source?: 'command';
   /** Par workflow, l'état de la branche principale : sa dernière exécution conclue, et s'il en tourne une. */
   main: MainLine[];
   /** Exécutions en cours ou en file, toutes branches : le compte, et les plus récentes. */
@@ -44,6 +70,8 @@ export interface RepoView {
   failed: RunLine[];
 }
 export interface WorkflowsView { at: number; repos: RepoView[] }
+/** Le réglage du module : les dépôts suivis, et la commande du poste qui les lit à la place de `gh` (absente : `gh`). */
+export interface WorkflowsModule { repos: string[]; command?: string[] }
 
 const REPO = /^[A-Za-z0-9][\w.-]{0,99}\/[\w.-]{1,100}$/;
 /** `modules.workflows.repos` : « propriétaire/dépôt », 8 au plus, doublons retirés ; null si rien de valide. */
@@ -57,6 +85,18 @@ export function parseWorkflowRepos(v: unknown): string[] | null {
     if (out.length >= MAX_REPOS) break;
   }
   return out.length ? out : null;
+}
+
+/** `modules.workflows.command` : programme puis arguments, 20 chaînes au plus, sans saut de ligne ; null si absente ou mal décrite. */
+export function parseWorkflowCommand(v: unknown): string[] | null {
+  const c = v && typeof v === 'object' && !Array.isArray(v) ? (v as { command?: unknown }).command : null;
+  if (!Array.isArray(c) || !c.length || c.length > 20) return null;
+  return c.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 400 && !/[\r\n]/.test(a)) && (c[0] as string).trim() ? [...c as string[]] : null;
+}
+/** `modules.workflows` : des dépôts lus par `gh`, ou une commande du poste (avec ou sans liste de dépôts) ; null : éteint. */
+export function parseWorkflows(v: unknown): WorkflowsModule | null {
+  const repos = parseWorkflowRepos(v), command = parseWorkflowCommand(v);
+  return command ? { repos: repos ?? [], command } : repos ? { repos } : null;
 }
 
 const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
@@ -93,6 +133,52 @@ export function parseBroken(out: string): Broken | null | undefined {
   const step = steps.find((x) => !!x && typeof x === 'object' && FAILED.has(text((x as Record<string, unknown>).conclusion, 30))) as Record<string, unknown> | undefined;
   const url = text(first.url, 300);
   return { job: text(first.name, 80), step: step ? text(step.name, 80) : '', url: SAFE_URL.test(url) ? url : '', more: bad.length - 1 };
+}
+
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : null);
+const safeUrl = (v: unknown): string => { const u = text(v, 300); return SAFE_URL.test(u) ? u : ''; };
+/** Nom d'un dépôt rendu par la commande : « propriétaire/dépôt », ou un nom simple. */
+const NAME = /^[A-Za-z0-9][\w.-]{0,99}(?:\/[\w.-]{1,100})?$/;
+/** Une date du contrat : millisecondes, ou date ISO ; NaN sinon. */
+const when = (v: unknown): number => (typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN);
+/** Une exécution du contrat ; null si elle n'a ni numéro, ni date, ni nom de workflow. */
+function readLine(v: unknown): RunLine | null {
+  const r = obj(v); if (!r) return null;
+  const at = when(r.at), workflow = text(r.workflow, 60);
+  if (typeof r.id !== 'number' || !Number.isSafeInteger(r.id) || !Number.isFinite(at) || at <= 0 || !workflow) return null;
+  return { id: r.id, workflow, branch: text(r.branch, 100), title: text(r.title, 90), at, url: safeUrl(r.url) };
+}
+const readLines = (v: unknown, max: number): RunLine[] => (Array.isArray(v) ? v.map(readLine).filter((x): x is RunLine => !!x).slice(0, max) : []);
+/**
+ * Pur : la sortie de la commande du poste (`modules.workflows.command`, contrat en tête du fichier) → ce que chaque
+ * dépôt montre, daté de `now`. null si la sortie n'est pas l'objet attendu ; une entrée illisible est ignorée, un nom de
+ * dépôt en double aussi. `only` non vide : seuls ces dépôts, dans cet ordre.
+ */
+export function readWorkflows(out: string, now: number, only: readonly string[] = []): RepoView[] | null {
+  let j: unknown; try { j = JSON.parse(out); } catch { return null; }
+  const list = obj(j)?.repos; if (!Array.isArray(list)) return null;
+  const got = new Map<string, RepoView>();
+  for (const x of list) {
+    const r = obj(x); const repo = text(r?.repo, 201);
+    if (!r || !NAME.test(repo) || got.has(repo.toLowerCase())) continue;
+    const main: MainLine[] = [];
+    for (const m of Array.isArray(r.main) ? r.main : []) {
+      const line = readLine(m), o = obj(m); if (!line || !o) continue;
+      const b = obj(o.broken), job = text(b?.job, 80);
+      const more = typeof b?.more === 'number' && Number.isFinite(b.more) && b.more > 0 ? Math.floor(b.more) : 0;
+      main.push({ ...line, state: o.state === 'ok' || o.state === 'failed' ? o.state : 'unknown', running: o.running === true,
+        ...(b && job ? { broken: { job, step: text(b.step, 80), url: safeUrl(b.url), more } } : {}) });
+      if (main.length >= MAX_WORKFLOWS) break;
+    }
+    const active = readLines(r.active, MAX_LISTED);
+    const n = typeof r.running === 'number' && Number.isFinite(r.running) && r.running >= 0 ? Math.floor(r.running) : active.length;
+    got.set(repo.toLowerCase(), { repo, at: now, error: false, branch: text(r.branch, 100) || null, url: safeUrl(r.url) || null,
+      main: main.sort((a, b) => a.workflow.localeCompare(b.workflow)), running: Math.max(n, active.length), active, failed: readLines(r.failed, MAX_LISTED), source: 'command' });
+  }
+  // Les dépôts de la configuration, sous le nom qu'elle leur donne.
+  if (only.length) return only.flatMap((name) => { const v = got.get(name.toLowerCase()); return v ? [{ ...v, repo: name }] : []; });
+  return [...got.values()].slice(0, MAX_REPOS);
 }
 
 const lineOf = (r: Run): RunLine => ({ id: r.id, workflow: r.workflow, branch: r.branch, title: r.title, at: r.at, url: r.url });
@@ -136,16 +222,33 @@ const ghRunner: GhRunner = (args) => new Promise((ok) => {
   p.stdin?.end();
 });
 
+/** Lance la commande du poste ; rend sa sortie, ou null si elle échoue. */
+export type CommandRunner = (command: string[]) => Promise<string | null>;
+const commandRunner: CommandRunner = (command) => new Promise((ok) => {
+  try {
+    const p = execFile(command[0]!, command.slice(1), { windowsHide: true, timeout: GH_TIMEOUT_MS, maxBuffer: 8 << 20, encoding: 'utf8' }, (err, stdout) => ok(err ? null : stdout));
+    p.stdin?.on('error', () => { /* commande qui ne lit pas son entrée */ });
+    p.stdin?.end();
+  } catch { ok(null); }   // refusée avant le lancement (un script sans son interpréteur)
+});
+
 export class WorkflowsProbe {
-  readonly repos: string[];
+  /** Les dépôts montrés : ceux de la configuration ; avec une commande et sans liste, ceux qu'elle a rendus. */
+  repos: string[];
   readonly #gh: GhRunner;
+  /** La commande du poste qui lit à la place de `gh` (null : `gh`), les dépôts que la configuration nomme, et de quoi la lancer. */
+  readonly #command: string[] | null;
+  readonly #only: string[];
+  readonly #run: CommandRunner;
   #views = new Map<string, RepoView>();
   #branch = new Map<string, string>();
   /** Par dépôt, ce qui a cassé dans chaque exécution en échec encore affichée (null : aucun job en échec). */
   #broken = new Map<string, Map<number, Broken | null>>();
   #at = 0; #running = false;
 
-  constructor(repos: string[], gh: GhRunner = ghRunner) { this.repos = repos; this.#gh = gh; }
+  constructor(repos: string[], gh: GhRunner = ghRunner, command: string[] | null = null, run: CommandRunner = commandRunner) {
+    this.repos = [...repos]; this.#only = [...repos]; this.#gh = gh; this.#command = command && command.length ? command : null; this.#run = run;
+  }
 
   /** `dirOf` : le dossier principal d'un dépôt sur ce poste (Worktrees.mainOf) ; sans lui, aucun dossier n'est dit. */
   view(dirOf?: (repo: string) => string | null): WorkflowsView {
@@ -160,12 +263,26 @@ export class WorkflowsProbe {
     void this.pass(now).catch(() => { /* une passe manquée garde les relevés précédents */ }).finally(() => { this.#running = false; });
   }
 
-  /** Une passe : chaque dépôt l'un après l'autre. */
+  /** Une passe : chaque dépôt l'un après l'autre par `gh`, ou la commande du poste une fois pour tous. */
   async pass(now: number): Promise<void> {
+    if (this.#command) { await this.#passCommand(this.#command, now); return; }
     for (const repo of this.repos) {
       const v = await this.#read(repo, now);
       const prev = this.#views.get(repo);
       this.#views.set(repo, v ?? (prev ? { ...prev, error: true } : { repo, at: null, error: true, branch: null, url: null, main: [], running: 0, active: [], failed: [] }));
+    }
+  }
+
+  /** La commande du poste : ce qu'elle rend remplace les relevés ; en échec, ou pour un dépôt qu'elle ne rend plus, le
+   *  dernier relevé reste, marqué en erreur. */
+  async #passCommand(command: string[], now: number): Promise<void> {
+    let out: string | null; try { out = await this.#run(command); } catch { out = null; }
+    const got = out === null ? null : readWorkflows(out, now, this.#only);
+    if (got && !this.#only.length) this.repos = [...new Set([...got.map((v) => v.repo), ...this.repos.filter((r) => this.#views.has(r))])].slice(0, MAX_REPOS);
+    const by = new Map((got ?? []).map((v) => [v.repo, v]));
+    for (const repo of this.repos) {
+      const v = by.get(repo), prev = this.#views.get(repo);
+      this.#views.set(repo, v ?? (prev ? { ...prev, error: true } : { repo, at: null, error: true, branch: null, url: null, main: [], running: 0, active: [], failed: [], source: 'command' }));
     }
   }
 

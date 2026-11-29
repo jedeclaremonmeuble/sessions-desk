@@ -37,6 +37,18 @@ describe('investigateRun', () => {
     expect(fr(failure({ broken: { job: 'gitleaks', step: '', url: '', more: 1 } })).prompt).toContain('Ce qui a cassé : job « gitleaks » (+1 autre en échec).');
   });
 
+  test('dépôt lu par une commande du poste : ni « GitHub Actions », ni commande gh — les journaux sont à l’adresse de l’exécution', () => {
+    const f = fr(failure({ custom: true, url: 'https://ci.example.com/moi/appli/runs/501' }));
+    expect(f.prompt).toContain('Sur la branche `main` du dépôt moi/appli, le workflow « tests » est en échec.');
+    expect(f.prompt).toContain('1. Lis les journaux de l’échec : à l’adresse ci-dessus.\n');
+    expect(f.prompt).not.toMatch(/gh run|GitHub/);
+    expect(fr(failure({ custom: true, url: '' })).prompt).toContain('1. Lis les journaux de l’échec : dans l’outil d’intégration continue du dépôt.\n');
+    const e = en(failure({ custom: true }));
+    expect(e.prompt).toContain('the workflow "tests" is failing.');
+    expect(e.prompt).toContain('1. Read the logs of the failure: at the address above.\n');
+    expect(e.prompt).not.toMatch(/gh run|GitHub Actions/);
+  });
+
   test('en anglais', () => {
     const f = en(failure());
     expect(f.title).toBe('Failure of "tests" on appli');
