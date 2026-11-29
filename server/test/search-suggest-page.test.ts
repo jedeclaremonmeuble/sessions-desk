@@ -71,6 +71,12 @@ describe('searchSuggest : les valeurs', () => {
     expect(searchSuggest('dem', ITEMS, L2)).toBeNull();                       // personne à proposer : l’axe ne s’offre pas
     expect(searchSuggest('demandeur:cam', items, L2).items).toEqual([{ insert: 'demandeur:martin-camille', label: 'MARTIN Camille', hint: '', n: 1 }]);
   });
+  test('responsable: — à qui le ticket est confié, proposé comme le demandeur', () => {
+    const items = [...ITEMS, it({ state: 'idle', hay: 'export', tags: [{ axis: 'demandeur', v: 'MARTIN Camille' }, { axis: 'responsable', v: 'DURAND Alex' }] })];
+    const L2 = { ...L, axes: [...L.axes, { name: 'demandeur', desc: 'd' }, { name: 'responsable', desc: 'r' }] };
+    expect(searchSuggest('res', items, L2).items.map((x: { insert: string }) => x.insert)).toEqual(['responsable:']);
+    expect(searchSuggest('responsable:', items, L2).items).toEqual([{ insert: 'responsable:durand-alex', label: 'DURAND Alex', hint: '', n: 1 }]);
+  });
   test('etat: et state: — libellés, l’alias garde le mot tapé', () => {
     expect(searchSuggest('etat:', ITEMS, L).items.map((x: { insert: string; label: string; n: number }) => [x.insert, x.label, x.n])).toEqual([['etat:idle', 'inactive', 2], ['etat:waiting', 'bloquée', 1]]);
     expect(ins('state:w')).toEqual(['state:waiting']);

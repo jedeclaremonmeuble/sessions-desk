@@ -148,6 +148,26 @@ describe('passe', () => {
     expect(vals(decide({ ...acc, entrypoint: 'sdk-cli' }, null, cfg, null, 'DURAND Alex'), 'demandeur')).toEqual([]);   // automate : ses tickets sont des exemples
   });
 
+  test('responsable : à qui le ticket est confié, relu pour une entrée de cache qui ne le connaît pas ; jamais pour un automate', () => {
+    const { proj, out } = setup();
+    writeFileSync(join(proj, ID + '.jsonl'), user('HD-555555') + '\n');
+    const P = { projectsDir: join(root, 'projects'), outDir: out, cfg };
+    // Cache d'avant cet axe : le demandeur y est, pas le responsable.
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, '_hd-domains.json'), JSON.stringify({ 555555: { domain: 'Compta', title: 'Export', requester: 'MARTIN Camille', at: Date.now() } }));
+    let r = runPass({ ...P, hdLookup: () => ({ domain: 'Compta', title: 'Export', requester: 'MARTIN Camille', assignee: ' DURAND  Alex ' }) });
+    expect(r.hdLookups).toBe(1);
+    expect(read(out).tags.filter((t: { axis: string }) => t.axis === 'responsable')).toEqual([{ axis: 'responsable', v: 'DURAND Alex', src: 'hd' }]);
+    expect(vals(read(out).tags, 'demandeur')).toEqual(['MARTIN Camille']);
+    r = runPass({ ...P, hdLookup: () => { throw new Error('relu'); } });
+    expect(r).toMatchObject({ skipped: 1, hdLookups: 0 }); expect(vals(read(out).tags, 'responsable')).toEqual(['DURAND Alex']);
+    const acc = feed([user('Regarde HD-555555')]);
+    expect(vals(decide(acc, null, cfg, null, null, 'DURAND Alex'), 'responsable')).toEqual(['DURAND Alex']);
+    expect(vals(decide(acc, null, cfg, null, 'MARTIN Camille'), 'responsable')).toEqual([]);                      // ticket confié à personne
+    expect(vals(decide(feed([user('Bonjour')]), null, cfg, null, null, 'DURAND Alex'), 'responsable')).toEqual([]);   // aucun ticket cité
+    expect(vals(decide({ ...acc, entrypoint: 'sdk-cli' }, null, cfg, null, null, 'DURAND Alex'), 'responsable')).toEqual([]);
+  });
+
   test('budget de recherches HD épuisé ⇒ en attente, complété à la passe suivante ; rétention : purge', () => {
     const { proj, out } = setup();
     writeFileSync(join(proj, ID + '.jsonl'), user('HD-555555') + '\n');

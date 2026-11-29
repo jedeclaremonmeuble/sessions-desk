@@ -53,7 +53,7 @@ function applyStaticText() {
   document.querySelector('.sidehead h1').textContent = T('Sessions Claude Code', 'Claude Code sessions');
   set('resizer', 'title', 'Glisser pour redimensionner · double-clic : largeur par défaut', 'Drag to resize · double-click: default width');
   set('q', 'placeholder', 'Rechercher…  ( / )', 'Search…  ( / )');
-  set('q', 'title', 'Titre, prompt, numéro de PR, dossier, identifiant — et des filtres : tag:, domaine:, outil:, fonction:, demandeur:, etat:… proposés en tapant', 'Title, prompt, PR number, folder, id — and filters: tag:, domaine:, outil:, fonction:, demandeur:, state:… suggested as you type');
+  set('q', 'title', 'Titre, prompt, numéro de PR, dossier, identifiant — et des filtres : tag:, domaine:, outil:, fonction:, demandeur:, responsable:, etat:… proposés en tapant', 'Title, prompt, PR number, folder, id — and filters: tag:, domaine:, outil:, fonction:, demandeur:, responsable:, state:… suggested as you type');
   set('favonly', 'title', "N'afficher que les favoris", 'Show favourites only');
   set('sortbtn', 'title', 'Ordre dans chaque groupe : dernière activité ou date de création', 'Order within each group: last activity or creation date');
   set('bell', 'title', 'Notifications récentes', 'Recent notifications');
@@ -1504,11 +1504,11 @@ function owedFirst(a, b) {
 
 // ── Tags de l'étiqueteur ──
 // Puces par axe sous la ligne ; clic = filtre « axe:valeur » ajouté à la recherche (« tag:valeur » cherche tous les axes).
-const TAG_AXES = ['domaine', 'outil', 'fonction', 'origine', 'hd', 'demandeur'];
+const TAG_AXES = ['domaine', 'outil', 'fonction', 'origine', 'hd', 'demandeur', 'responsable'];
 const ORIGINE_FR = { 'lanceur-diag':T('lanceur · diagnostic', 'launcher · diagnosis'), 'lanceur-dev':T('lanceur · dev', 'launcher · dev'), 'lanceur-relecture':T('lanceur · relecture', 'launcher · code review'), 'lanceur-recette':T('lanceur · recette', 'launcher · testing'), 'lanceur-reprise':T('lanceur · reprise', 'launcher · rework'),  'lanceur-conflit':T('lanceur · conflit', 'launcher · conflict'), automate:T('automate', 'automation'), interactive:T('interactive', 'interactive') };
 const tagSlug = v => norm(v).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const tagToken = t => t.axis + ':' + tagSlug(t.v);
-const isTagToken = s => /^(domaine|outil|fonction|origine|hd|demandeur|tag):/i.test(s);
+const isTagToken = s => /^(domaine|outil|fonction|origine|hd|demandeur|responsable|tag):/i.test(s);
 const tagHay = it => (it.tags || []).map(t => tagToken(t) + ' tag:' + tagSlug(t.v)).join(' ');
 // Un filtre de tag vaut la valeur EXACTE (« fonction:lanceur » ne prend pas « fonction:lanceur-priorite ») ; undefined :
 // ce n'est pas un filtre de tag, la recherche texte s'applique.
@@ -1516,7 +1516,7 @@ const tagHay = it => (it.tags || []).map(t => tagToken(t) + ' tag:' + tagSlug(t.
 // il ne filtre que la liste et ne part jamais au serveur (voir scheduleFind).
 const STATE_TOKEN = /^(etat|state):([a-z]+)$/;
 const isStateToken = s => STATE_TOKEN.test(norm(s));
-const isBareFilter = s => /^(domaine|outil|fonction|origine|hd|demandeur|tag|etat|state|poste|machine):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
+const isBareFilter = s => /^(domaine|outil|fonction|origine|hd|demandeur|responsable|tag|etat|state|poste|machine):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
 const stateToken = st => T('etat:', 'state:') + st;
 const tagMatch = (it, t) => isStateToken(t) ? stateHit(it, norm(t).match(STATE_TOKEN)[2]) :isTagToken(t) ? (' ' + tagHay(it) + ' ').includes(' ' + norm(t) + ' ') : undefined;
 function tagChips(it, cls) {
@@ -2409,7 +2409,7 @@ function filterTag(t) {
 function searchSuggest(value, items, L) {
   const v = String(value || ''), start = v.search(/\S*$/), token = norm(v.slice(start)), others = norm(v.slice(0, start)).split(/\s+/).filter(Boolean);
   const pool = items.filter(it => !it.hidden && others.every(t => L.match(it, t)));
-  const TAGS = ['domaine', 'outil', 'fonction', 'origine', 'hd', 'demandeur'];
+  const TAGS = ['domaine', 'outil', 'fonction', 'origine', 'hd', 'demandeur', 'responsable'];
   // Valeurs d'un axe : slug → { insert, label, hint, n } (n : sessions distinctes du pool qui la portent).
   const valuesOf = (axis, word) => {
     const out = new Map();
@@ -2446,7 +2446,7 @@ function searchSuggest(value, items, L) {
 const SEARCH_AXES = () => [
   { name: 'domaine', desc: T('domaine métier', 'business domain') }, { name: 'outil', desc: T('outil, technologie', 'tool, technology') },
   { name: 'fonction', desc: T('fonctionnalité', 'feature') }, { name: 'origine', desc: T('lanceur, automate, interactive', 'launcher, automation, interactive') },
-  { name: 'hd', desc: T('numéro de ticket', 'ticket number') }, { name: 'demandeur', desc: T('qui a ouvert le ticket', 'who opened the ticket') }, { name: 'tag', desc: T('tous les axes de tags', 'all tag axes') },
+  { name: 'hd', desc: T('numéro de ticket', 'ticket number') }, { name: 'demandeur', desc: T('qui a ouvert le ticket', 'who opened the ticket') }, { name: 'responsable', desc: T('à qui le ticket est confié', 'who the ticket is assigned to') }, { name: 'tag', desc: T('tous les axes de tags', 'all tag axes') },
   { name: T('etat', 'state'), desc: T('état de la session', 'session state') }, { name: 'poste', desc: T('machine qui porte la session', 'machine running the session') }];
 const SEARCH_ALIAS = { state: 'etat', machine: 'poste' };
 // Ligne surlignée (-1 : aucune — un début de mot n'est pas forcément un filtre, Entrée garde alors son sens : ouvrir la

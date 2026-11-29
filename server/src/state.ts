@@ -177,7 +177,7 @@ export function ntfsSort(names: string[]): string[] {
 function listDir(dir: string): string[] { try { return ntfsSort(readdirSync(dir)); } catch { return []; } }
 
 export interface SessionTag { axis: string; v: string; src: string }
-const TAG_AXES = new Set(['origine', 'domaine', 'outil', 'fonction', 'hd', 'demandeur']);
+const TAG_AXES = new Set(['origine', 'domaine', 'outil', 'fonction', 'hd', 'demandeur', 'responsable']);
 /** Get-SessionTags : `tags` d'un fichier de l'étiqueteur, filtrés (axe connu, valeur texte de 1 à 60 caractères,
  *  20 au plus) ; null si ce n'est pas un tableau ou qu'il ne reste rien. */
 export function cleanTags(raw: unknown): SessionTag[] | null {

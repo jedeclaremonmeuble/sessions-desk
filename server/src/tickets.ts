@@ -37,7 +37,7 @@
 //       "files": 0                           // nombre de pièces jointes
 //     } ] }
 //
-// Le détail d'une demande du lanceur lit tout (launcher.ts, `hdSummary`) ; l'étiqueteur ne lit que `title`, `domain` et `requester`.
+// Le détail d'une demande du lanceur lit tout (launcher.ts, `hdSummary`) ; l'étiqueteur ne lit que `title`, `domain`, `requester` et `assignee`.
 
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
