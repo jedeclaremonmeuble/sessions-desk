@@ -22,6 +22,7 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { pathKey } from './files.ts';
 import { HOOK_NEEDLE, hooksView, newHooks, scanHooks, type HookScan, type HooksView } from './session-hooks.ts';
+import { CONTEXT_MIN, contextView, newContext, scanContext, type ContextScan, type ContextView } from './session-context.ts';
 import { DENIAL_NEEDLE, denialsView, newDenials, scanDenials, type DenialScan, type DenialsView } from './session-denials.ts';
 import { TOTALS_MIN, compactionsView, newTotals, scanTotals, type CompactionsView, type CostState, type TotalScan } from './session-totals.ts';
 
@@ -76,6 +77,9 @@ export interface Indicators {
   compactions?: CompactionsView; cost?: CostState;
   /** Outils refusés à la session (session-denials.ts) : absent quand rien ne lui a été refusé. */
   denials?: DenialsView;
+  /** Fichiers d'instructions chargés et sessions dont celle-ci est issue (session-context.ts) : absent quand le
+   *  transcript ne dit ni l'un ni l'autre. */
+  context?: ContextView;
 }
 /** Résumé de la session écrit par Claude Code (ligne `away_summary`). */
 export interface Recap { text: string; at: number | null }
@@ -336,6 +340,7 @@ interface RecapCache extends RecapScan { path: string }
 interface HookCache extends HookScan { path: string }
 interface TotalCache extends TotalScan { path: string }
 interface DenialCache extends DenialScan { path: string }
+interface ContextCache extends ContextScan { path: string; statAt: number; mtimes: Map<string, number | null> }
 interface AgentCache { sig: string; run: AgentRun; outs: OutScan }
 
 /** Lecteur gardé par le serveur : une entrée par session demandée, les plus anciennes oubliées. */
@@ -348,6 +353,7 @@ export class IndicatorReader {
   #hooks = new Map<string, HookCache>();
   #totals = new Map<string, TotalCache>();
   #denials = new Map<string, DenialCache>();
+  #contexts = new Map<string, ContextCache>();
   #known = new Map<string, Set<string>>();
   /** Tous les fichiers écrits par la session et ses sous-agents, d'après sa dernière lecture (sans le plafond de la page). */
   #written = new Map<string, FileOut[]>();
@@ -382,6 +388,7 @@ export class IndicatorReader {
     const hooks = hooksView(await this.#hooksOf(id, transcript));
     const tot = await this.#totalsOf(id, transcript), compactions = compactionsView(tot);
     const denials = denialsView(await this.#denialsOf(id, transcript));
+    const context = await this.#contextOf(id, transcript);
     const { agents, hidden, outs } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
     const whole = mergeOutputs([o, ...outs], Infinity);
     const merged = { ...whole, files: whole.files.slice(0, MAX_FILES), filesHidden: Math.max(0, whole.files.length - MAX_FILES) };
@@ -391,7 +398,7 @@ export class IndicatorReader {
     for (const p of [...merged.files.map((x) => x.path), ...cited.map((c) => c.name)]) if (isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p)) known.add(pathKey(p));
     this.#known.delete(id); this.#known.set(id, known);
     for (const k of [...this.#known.keys()].slice(0, Math.max(0, this.#known.size - 300))) this.#known.delete(k);
-    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}), ...(compactions ? { compactions } : {}), ...(tot.cost ? { cost: tot.cost } : {}), ...(denials ? { denials } : {}) };
+    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}), ...(compactions ? { compactions } : {}), ...(tot.cost ? { cost: tot.cost } : {}), ...(denials ? { denials } : {}), ...(context ? { context } : {}) };
   }
 
   async #turnsOf(id: string, path: string): Promise<TurnScan> {
@@ -457,6 +464,27 @@ export class IndicatorReader {
     const acc = c;
     await this.#scan(path, size, acc, (buf, base) => scanHooks(buf, base, acc));
     return c;
+  }
+
+  /** Instructions chargées et filiation. La date sur disque de chaque fichier est relue au plus toutes les 30 s, ou
+   *  quand la liste change : c'est elle qui dit qu'un fichier a changé depuis son chargement. */
+  async #contextOf(id: string, path: string): Promise<ContextView | null> {
+    let c = this.#contexts.get(id);
+    let size = 0;
+    try { size = (await stat(path)).size; } catch { return c ? contextView(c, (p) => c!.mtimes.get(p)) : null; }
+    if (!c || c.path !== path || size < c.offset) c = { path, ...newContext(), statAt: 0, mtimes: new Map() };
+    this.#contexts.delete(id); this.#contexts.set(id, c);
+    for (const k of [...this.#contexts.keys()].slice(0, Math.max(0, this.#contexts.size - 300))) this.#contexts.delete(k);
+    const before = c.files.size, acc = c;
+    if (size - c.offset > CONTEXT_MIN) await this.#scan(path, size, acc, (buf, base) => scanContext(buf, base, acc));
+    const now = Date.now();
+    if (c.files.size && (c.files.size !== before || now - c.statAt >= 30_000)) {
+      c.statAt = now;
+      const shown = (contextView(c, () => undefined)?.files ?? []).map((f) => f.path), mtimes = new Map<string, number | null>();
+      await Promise.all(shown.map(async (p) => { try { mtimes.set(p, (await stat(p)).mtimeMs); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') mtimes.set(p, null); } }));
+      c.mtimes = mtimes;
+    }
+    return contextView(c, (p) => c!.mtimes.get(p));
   }
 
   async #denialsOf(id: string, path: string): Promise<DenialScan> {

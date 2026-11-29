@@ -153,6 +153,15 @@ refusals, and the page shows the conversation as started by that session), then 
    the query string of an address (`hookCommand`). The hooks of subagents, written in their own transcripts, are not
    counted. Page side, `indicSummary` adds the total and its share of the time worked, and `hookRows` (pure) the
    lines of the unfolded block, errors first.
+   Loaded instructions and where the session comes from (`session-context.ts`, `context` of the answer, absent when
+   the transcript says neither): Claude Code writes the instruction files it loads — at start and after a compaction
+   (`instructions`), and those it finds on entering a folder (`nested_memory`). `scanContext` keeps each file's path,
+   kind and the time of its last loading, never its content (the path and kind stand before the content in the line,
+   which is not decoded); a `derived-from` line names the session this one comes from and how, kept only when it is
+   another session. `IndicatorReader` reads the date on disk of the files shown, at most every 30 s: `contextView`
+   (pure) flags a file changed since it was loaded, or gone — a session working with an earlier version of its
+   instructions. Page side, `indicSummary` adds the count and the changed ones, `contextRows` (pure) the lines of the
+   unfolded block; a session id written there becomes a link (`sesRefNodes`).
    Refused tools (`session-denials.ts`, `denials` of the answer, absent when nothing was refused): the result of a
    refused tool is a `user` line carrying `permissionDecision` with `decision: reject`. `denialOf` keeps the tool,
    where the refusal came from (`denialWhy`: a permission rule, the permission mode, a hook, the auto-mode classifier,

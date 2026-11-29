@@ -1859,6 +1859,23 @@ function denialRows(d) {
   if (d.n > (d.last || []).length) out.push({ tip: '', text: T('… et ' + (d.n - d.last.length) + ' refus plus ancien(s)', '… and ' + (d.n - d.last.length) + ' older refusal(s)') });
   return out;
 }
+// Instructions chargées et filiation de la session (serveur : session-context.ts, `context` des indicateurs).
+// contextRows est PURE (testée) : le relevé → les lignes du bloc déplié, { text, tip, bad } — les sessions dont elle est
+// issue, puis ses fichiers d'instructions, du plus général au plus particulier ; `bad` : modifié sur disque depuis
+// son chargement, ou disparu. L'identifiant d'une session y est écrit sur 8 caractères : le dessin en fait un lien.
+function contextRows(c) {
+  if (!c) return [];
+  const VIA = { fork: T('duplication', 'fork'), resume: T('reprise', 'resume'), compact: T('compaction', 'compaction'), subprocess: T('sous-processus', 'subprocess') };
+  const KIND = { User: T('personnel', 'user'), Project: T('projet', 'project'), Local: T('local', 'local'), Managed: T('imposé', 'managed'), AutoMem: T('mémoire', 'memory') };
+  const out = [];
+  for (const f of c.from || []) out.push({ bad: false, tip: f.id, text: T('↳ issue de la session ', '↳ comes from session ') + String(f.id).slice(0, 8) + (f.via ? ' (' + (VIA[f.via] || f.via) + ')' : '') });
+  for (const f of c.files || []) out.push({ bad: !!(f.changed || f.gone), text: '📜 ' + (KIND[f.kind] || f.kind) + (f.nested ? T(', lu en chemin', ', read on the way') : '') + ' · ' + f.path
+      + (f.gone ? T(' — supprimé depuis', ' — deleted since') : f.changed ? T(' — modifié depuis son chargement', ' — changed since it was loaded') : ''),
+    tip: f.path + (f.at ? T('\nChargé le ', '\nLoaded ') + new Date(f.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '')
+      + (f.changed ? T('\nLa session travaille avec la version d’avant : elle le relira à sa prochaine compaction, ou à sa relance.', '\nThe session works with the earlier version: it reads it again at its next compaction, or when restarted.') : '') });
+  if (c.filesHidden) out.push({ bad: false, tip: '', text: T('… et ' + c.filesHidden + ' autre(s) fichier(s) d’instructions', '… and ' + c.filesHidden + ' other instruction file(s)') });
+  return out;
+}
 // Le résumé, toujours visible. Pure (testée).
 function indicSummary(ind, now, live) {
   const ag = Array.isArray(ind.agents) ? ind.agents : [], n = ag.length + (ind.agentsHidden || 0), run = ag.filter(a => agentState(a, now, live) === 'running').length;
@@ -1872,6 +1889,8 @@ function indicSummary(ind, now, live) {
     + (h.errorsN ? ' · ⚠ ' + h.errorsN + (h.errorsN > 1 ? T(' erreurs', ' errors') : T(' erreur', ' error')) : ''));
   // Compactions du contexte, et dernier relevé de coût écrit par Claude Code.
   if (ind.denials && ind.denials.n) parts.push('⛔ ' + ind.denials.n + T(' refus', ind.denials.n > 1 ? ' refusals' : ' refusal'));
+  { const fs = (ind.context && ind.context.files) || [], stale = fs.filter(f => f.changed || f.gone).length;
+    if (fs.length) parts.push('📜 ' + (fs.length + (ind.context.filesHidden || 0)) + T(' instructions', ' instructions') + (stale ? ' · ✎ ' + stale + T(stale > 1 ? ' modifiées depuis' : ' modifiée depuis', ' changed since') : '')); }
   const cp = ind.compactions;
   if (cp && cp.n) parts.push('🗜 ' + cp.n + (cp.n > 1 ? T(' compactions', ' compactions') : T(' compaction', ' compaction')));
   if (ind.cost) parts.push('💲 ' + ind.cost.usd.toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $');
@@ -1898,8 +1917,8 @@ function indicDraw(it) {
   const sum = ind ? indicSummary(ind, now, live) : '';
   box.hidden = !sum; box.replaceChildren(); if (!sum) return;
   const sm = el('summary', 'vh', sum);
-  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué. Refus : les outils qu’une règle, un hook, le classifieur ou un contrôle de sécurité lui ont refusés. Compactions du contexte et dernier relevé de coût écrit par Claude Code.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed. Refusals: the tools a rule, a hook, the classifier or a safety check refused it. Context compactions and the last cost reading Claude Code wrote.');
-  const hk = hookRows(ind.hooks), tot = totalRows(ind, now), den = denialRows(ind.denials), more = !!ind.agents.length || !!hk.length || !!tot.length || !!den.length;
+  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué. Instructions : les fichiers CLAUDE.md et la mémoire qu’elle a chargés, signalés quand ils ont changé depuis. Refus : les outils qu’une règle, un hook, le classifieur ou un contrôle de sécurité lui ont refusés. Compactions du contexte et dernier relevé de coût écrit par Claude Code.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed. Instructions: the CLAUDE.md files and the memory it loaded, flagged when they changed since. Refusals: the tools a rule, a hook, the classifier or a safety check refused it. Context compactions and the last cost reading Claude Code wrote.');
+  const hk = hookRows(ind.hooks), tot = totalRows(ind, now), den = denialRows(ind.denials), ctx = contextRows(ind.context), more = !!ind.agents.length || !!hk.length || !!tot.length || !!den.length || !!ctx.length;
   box.classList.toggle('none', !more);
   box.open = more && localStorage.getItem('cc.indic') === '1';
   box.ontoggle = () => { if (more) localStorage.setItem('cc.indic', box.open ? '1' : '0'); };
@@ -1914,6 +1933,7 @@ function indicDraw(it) {
   }
   for (const r of hk) { const l = el('div', 'tw hk' + (r.bad ? ' bad' : ''), r.text); if (r.tip) l.title = r.tip; box.append(l); }
   for (const r of den) { const l = el('div', 'tw hk', r.text); if (r.tip) l.title = r.tip; box.append(l); }
+  for (const r of ctx) { const l = el('div', 'tw hk' + (r.bad ? ' bad' : '')); sesRefNodes(l, r.text, false); if (r.tip) l.title = r.tip; box.append(l); }
   for (const r of tot) { const l = el('div', 'tw hk', r.text); if (r.tip) l.title = r.tip; box.append(l); }
 }
 // Sous la conversation (#convagents, créé par convPane) : les sous-agents au travail, que le terminal montre et que le
