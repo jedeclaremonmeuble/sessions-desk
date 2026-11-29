@@ -132,6 +132,33 @@ describe('accountSwitch', () => {
   });
 });
 
+describe('quotaWithPeers', () => {
+  const { quotaWithPeers } = load(grab('quotaWithPeers'), ['quotaWithPeers']);
+  const ici = { uuid: 'u1', alias: 'autre@example.com', weeklyPct: 99, measuredAt: NOW - 5 * DAY, active: false };
+  const marius = (o: Record<string, unknown>) => ({ name: 'poste-b', host: { quota: [{ uuid: 'u1', alias: 'autre@example.com', weeklyPct: 3, measuredAt: NOW - 2 * MIN, active: true, ...o }] } });
+  test('un pair a mesuré le compte plus récemment : son relevé l’emporte, non connecté ici, avec le poste', () => {
+    expect(quotaWithPeers!([ici], [marius({})])).toEqual([{ uuid: 'u1', alias: 'autre@example.com', weeklyPct: 3, measuredAt: NOW - 2 * MIN, active: false, from: 'poste-b' }]);
+  });
+  test('relevé du pair plus vieux, ou d’un autre compte : le relevé d’ici reste', () => {
+    expect(quotaWithPeers!([ici], [marius({ measuredAt: NOW - 6 * DAY })])).toEqual([ici]);
+    expect(quotaWithPeers!([ici], [marius({ uuid: 'u2' })])).toEqual([ici]);
+  });
+  test('le compte connecté ici n’est jamais remplacé ; un compte vu seulement ailleurs n’est pas ajouté', () => {
+    const moi = { ...ici, active: true };
+    expect(quotaWithPeers!([moi], [marius({})])).toEqual([moi]);
+    expect(quotaWithPeers!([], [marius({})])).toEqual([]);
+  });
+  test('pair injoignable : son dernier relevé (`last`) sert ; le plus récent des pairs gagne', () => {
+    const last = { name: 'poste-c', last: { quota: [{ uuid: 'u1', weeklyPct: 40, measuredAt: NOW - HOUR }] } };
+    expect(quotaWithPeers!([ici], [last])[0]).toMatchObject({ weeklyPct: 40, from: 'poste-c', alias: 'autre@example.com' });
+    expect(quotaWithPeers!([ici], [last, marius({})])[0]).toMatchObject({ weeklyPct: 3, from: 'poste-b' });
+  });
+  test('sans pairs ni relevés : rien ne casse', () => {
+    expect(quotaWithPeers!(null, null)).toEqual([]);
+    expect(quotaWithPeers!([ici], [{ name: 'x' }, null])).toEqual([ici]);
+  });
+});
+
 // ───── Suggestion de bascule, compte attendu par dossier ─────
 describe('switchHint', () => {
   const { switchHint } = load(grab('switchHint'), ['switchHint']);

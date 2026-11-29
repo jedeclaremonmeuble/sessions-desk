@@ -431,7 +431,7 @@ const TODO = ['waiting', 'ask', 'done'];
 // jusqu'à la remise, rythme récent (déduit de la projection du collecteur, faite sur les 30 dernières heures).
 const WEEK = 7 * 864e5, DAY = 864e5;
 function quotaView(q, now) {
-  const v = { alias: q.alias || '', active: !!q.active, status: q.status || '', pct: q.weeklyPct ?? null, projected: q.weeklyProjectedPct ?? null, age: q.measuredAt ? now - q.measuredAt : null };
+  const v = { alias: q.alias || '', active: !!q.active, status: q.status || '', pct: q.weeklyPct ?? null, projected: q.weeklyProjectedPct ?? null, age: q.measuredAt ? now - q.measuredAt : null, from: q.from || '' };
   v.ok = v.pct != null;
   v.expired = !!(q.weeklyResetsAt && q.weeklyResetsAt <= now);                 // remise passée : le relevé ne vaut plus
   v.stale = v.expired || (v.age != null && v.age > 30 * 60000) || (!!v.status && v.status !== 'ok');
@@ -460,7 +460,21 @@ const inFr = ms => { const m = Math.max(0, Math.round(ms / 60000)), d = Math.flo
 const leftFr = ms => { const m = Math.max(0, Math.floor(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m / 60);
   return d ? d + T(' j', ' d') : h ? h + ' h' : m + ' min'; };
 const pts = n => (n > 0 ? '+' : '') + n + ' pt' + (Math.abs(n) > 1 ? 's' : '');
-const quotas = () => ((data && data.quota) || []).map(q => quotaView(q, Date.now()));
+// Un compte NON connecté ici garde sa dernière mesure locale, parfois vieille de plusieurs jours, alors qu'un autre poste
+// où il est connecté le mesure toutes les 15 min. Pour chaque compte relevé ici (sauf le compte connecté, mesuré ici),
+// le relevé le plus récent l'emporte, qu'il vienne d'ici ou d'un pair (`host` lu en direct, sinon `last`) ; `from`
+// nomme le poste qui l'a pris. Aucun compte vu seulement ailleurs n'est ajouté. PURE (testée) : (data.quota, data.peers).
+function quotaWithPeers(quota, peers) {
+  const far = [];
+  for (const p of peers || []) for (const q of ((p && (p.host || p.last)) || {}).quota || []) if (q && typeof q === 'object' && q.measuredAt) far.push({ q, from: p.name || '' });
+  return (quota || []).map(q => {
+    if (!q || q.active) return q;
+    const same = far.filter(f => (q.uuid && f.q.uuid ? f.q.uuid === q.uuid : !!q.alias && f.q.alias === q.alias) && f.q.measuredAt > (q.measuredAt || 0))
+      .sort((a, b) => b.q.measuredAt - a.q.measuredAt)[0];
+    return same ? { ...same.q, alias: q.alias || same.q.alias, active: false, from: same.from } : q;
+  });
+}
+const quotas = () => quotaWithPeers(data && data.quota, data && data.peers).map(q => quotaView(q, Date.now()));
 function quotaBar(v) {
   const b = el('div', 'qbar ' + v.level); const f = el('i'); f.style.width = Math.min(100, v.pct || 0) + '%'; b.append(f);
   if (v.elapsed != null) { const m = el('u'); m.style.left = v.elapsed + '%'; m.title = T(Math.round(v.elapsed) + ' % de la semaine écoulée', Math.round(v.elapsed) + '% of the week elapsed'); b.append(m); }
@@ -852,7 +866,7 @@ function quotaSection() {
     if (v.budgetPerDay != null) lines.push([T('budget', 'budget'), T(Math.round(v.budgetPerDay) + ' %/jour jusqu\'à la remise' + (v.recentPerDay != null ? ' · rythme des 30 dernières heures : ' + Math.round(v.recentPerDay) + ' %/jour' : ''), Math.round(v.budgetPerDay) + '%/day until the reset' + (v.recentPerDay != null ? ' · pace over the last 30 hours: ' + Math.round(v.recentPerDay) + '%/day' : ''))]);
     if (v.projected != null && !v.expired) lines.push([T('projection', 'projection'), T(Math.round(v.projected) + ' % à la remise' + (v.fullAt ? ' — 100 % atteint ' + atFr(v.fullAt) + ' (dans ' + inFr(v.fullAt - Date.now()) + ')' : ''), Math.round(v.projected) + '% at the reset' + (v.fullAt ? ' — 100% reached ' + atFr(v.fullAt) + ' (in ' + inFr(v.fullAt - Date.now()) + ')' : ''))]);
     if (v.fiveHour) lines.push([T('fenêtre 5 h', '5 h window'), Math.round(v.fiveHour.pct) + ' %' + (v.fiveHour.reset ? T(' · remise ', ' · reset ') + atFr(v.fiveHour.reset) : '')]);
-    if (v.age != null) lines.push([T('relevé', 'reading'), T('il y a ' + ago(v.age), ago(v.age) + ' ago') + (v.status && v.status !== 'ok' ? T(' · dernière tentative : ', ' · last attempt: ') + v.status : '') + (v.stale && !v.expired && v.status === 'ok' ? T(' — le collecteur du lanceur tourne-t-il ?', ' — is the launcher collector running?') : '')]);
+    if (v.age != null) lines.push([T('relevé', 'reading'), T('il y a ' + ago(v.age), ago(v.age) + ' ago') + (v.from ? T(' · sur ' + v.from, ' · on ' + v.from) : '') + (v.status && v.status !== 'ok' ? T(' · dernière tentative : ', ' · last attempt: ') + v.status : '') + (v.stale && !v.expired && v.status === 'ok' ? T(' — le collecteur du lanceur tourne-t-il ?', ' — is the launcher collector running?') : '')]);
     const dl = el('dl'); for (const [k, x] of lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
     if (canWrite && known && !v.active && ACCOUNT_RX.test(v.alias)) {   // un autre compte déjà mesuré : y passer
       const act = el('div', 'actions'), b = el('button', null, T('Passer sur ce compte…', 'Switch to this account…')); b.type = 'button';
@@ -871,8 +885,8 @@ function quotaSection() {
 // fenêtre de proposer la relance des sessions, pas à toutes celles qui sont ouvertes.
 // SUGGESTION DE BASCULE : le compte connecté a franchi un seuil (semaine en alerte, pleine avant la remise, ou un modèle
 // presque épuisé) et un AUTRE compte déjà mesuré a de la marge — sa remise est passée depuis son relevé, ou il est sans
-// alerte et au moins 20 points sous le compte connecté. Seul le compte connecté est mesuré : le relevé de l'autre date
-// de sa dernière connexion (`age`), c'est un minimum s'il a servi ailleurs depuis. Le moins consommé l'emporte.
+// alerte et au moins 20 points sous le compte connecté. Seul le compte connecté est mesuré ici : le relevé de l'autre date
+// de sa dernière connexion, ou du dernier relevé d'un poste où il est connecté (quotaWithPeers, `age`). Le moins consommé l'emporte.
 // switchHint est PURE (testée) : (relevés [quotaView]) → null ou { to, pct, expired, age }.
 function switchHint(vs) {
   const act = (vs || []).find(v => v.active && v.ok && !v.expired); if (!act) return null;
@@ -884,8 +898,8 @@ function switchHint(vs) {
 }
 const switchHintNow = () => switchHint(quotas());
 const switchText = h => '↔ ' + h.to.split('@')[0] + T(' : ', ': ') + (h.expired ? T('remise passée', 'reset passed') : Math.round(h.pct) + ' %');
-const switchTip = h => T('Le compte connecté approche de sa limite ; ' + h.to + (h.expired ? ' a passé sa remise depuis son dernier relevé (' + Math.round(h.pct) + ' % alors)' : ' en était à ' + Math.round(h.pct) + ' %') + (h.age != null ? ', relevé il y a ' + ago(h.age) : '') + '. Seul le compte connecté est mesuré : ce chiffre date de sa dernière connexion.',
-  'The signed-in account is close to its limit; ' + h.to + (h.expired ? ' has passed its reset since its last reading (' + Math.round(h.pct) + '% then)' : ' was at ' + Math.round(h.pct) + '%') + (h.age != null ? ', read ' + ago(h.age) + ' ago' : '') + '. Only the signed-in account is measured: this figure dates from its last sign-in.')
+const switchTip = h => T('Le compte connecté approche de sa limite ; ' + h.to + (h.expired ? ' a passé sa remise depuis son dernier relevé (' + Math.round(h.pct) + ' % alors)' : ' en était à ' + Math.round(h.pct) + ' %') + (h.age != null ? ', relevé il y a ' + ago(h.age) : '') + '. Seul le compte connecté est mesuré ici : ce chiffre vient de sa dernière connexion ici ou d\'un autre poste où il est connecté.',
+  'The signed-in account is close to its limit; ' + h.to + (h.expired ? ' has passed its reset since its last reading (' + Math.round(h.pct) + '% then)' : ' was at ' + Math.round(h.pct) + '%') + (h.age != null ? ', read ' + ago(h.age) + ' ago' : '') + '. Only the signed-in account is measured here: this figure comes from its last sign-in here or from another machine where it is signed in.')
   + (canWrite && !REMOTE ? T('\nClic : passer sur ce compte (claude auth login, à valider dans le navigateur).', '\nClick: switch to that account (claude auth login, to confirm in the browser).') : '');
 const ACCOUNT_RX = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 function accountSwitch(prev, cur, askedAt, now) {
