@@ -182,3 +182,48 @@ describe('serveur : ouvrir dans l\'explorateur', () => {
     expect(revealFile('C:\\a\\x.txt', () => { throw new Error('ENOENT'); }, 'win32')).toMatch(/ENOENT/);
   });
 });
+
+describe('page : la fenêtre d’un fichier (visionneuse)', () => {
+  const fileViewKind = new Function(`${cut('fileViewKind')}; return fileViewKind;`)() as (s: unknown) => string;
+  const fileViewUrl = new Function(`${cut('fileViewUrl')}; return fileViewUrl;`)() as (f: { id: string; hints?: string; machine?: string | null }, name: string) => string;
+  const fileViewParse = new Function(`${cut('fileViewParse')}; return fileViewParse;`)() as (s: string) => { id: string; name: string; hints: string; machine: string | null } | null;
+  const fileRelPath = new Function(`${cut('fileRelPath')}; return fileRelPath;`)() as (base: unknown, rel: unknown) => string;
+  const mdRelLinks = new Function(`${cut('fileRelPath')}${cut('mdRelLinks')}; return mdRelLinks;`)() as (t: unknown, base: string) => { text: string; links: { path: string; label: string }[] };
+
+  test('un Markdown est rendu, un autre texte lu en source, une image ou un PDF laissés au navigateur', () => {
+    for (const s of ['README.md', 'docs/Plan.MD', 'a.markdown', 'C:\\w\\notes.mdx']) expect(fileViewKind(s), s).toBe('md');
+    for (const s of ['server/src/http.ts', 'data.json', 'journal.log', 'x.csv', 'Dockerfile', 'script.ps1', 'page.html']) expect(fileViewKind(s), s).toBe('text');
+    for (const s of ['capture.PNG', 'photo.jpeg', 'rapport.pdf', 'schema.svg', 'export.xlsx', 'note.docx', 'archive.zip']) expect(fileViewKind(s), s).toBe('');
+    expect(fileViewKind(null)).toBe('text');
+  });
+  test('l’adresse de la fenêtre se relit telle qu’elle a été écrite', () => {
+    const name = 'C:\\w\\docs\\Plan & suite.md';
+    const u = fileViewUrl({ id: SID, hints: '6d193f22,0a1b2c3d', machine: 'portable' }, name);
+    expect(u.startsWith('?view=file&')).toBe(true);
+    expect(fileViewParse(u)).toEqual({ id: SID, name, hints: '6d193f22,0a1b2c3d', machine: 'portable' });
+    expect(fileViewParse(fileViewUrl({ id: SID, hints: '', machine: null }, 'README.md'))).toEqual({ id: SID, name: 'README.md', hints: '', machine: null });
+  });
+  test('une adresse qui n’est pas celle d’un fichier, ou mal formée, n’ouvre pas la visionneuse', () => {
+    for (const s of ['', '?view=mosaic', '?sel=' + SID, '?view=file', '?view=file&id=' + SID, '?view=file&id=pas-un-id&name=a.md', `?view=file&id=${SID}&name=a.md&hints=zz`, `?view=file&id=${SID}&name=${'a'.repeat(1025)}`])
+      expect(fileViewParse(s), s).toBeNull();
+  });
+  test('un lien relatif se lit depuis le dossier du document', () => {
+    expect(fileRelPath('C:\\w\\docs\\plan.md', 'suite.md')).toBe('C:\\w\\docs\\suite.md');
+    expect(fileRelPath('C:\\w\\docs\\plan.md', './img/a%20b.png')).toBe('C:\\w\\docs\\img\\a b.png');
+    expect(fileRelPath('C:\\w\\docs\\plan.md', '../README.md#installation')).toBe('C:\\w\\README.md');
+    expect(fileRelPath('/home/u/w/docs/plan.md', '../src/x.ts?raw=1')).toBe('/home/u/w/src/x.ts');
+  });
+  test('ni une adresse, ni une ancre, ni un chemin absolu, ni un lien qui sort du disque', () => {
+    for (const rel of ['https://example.com/a.md', 'mailto:nom@example.com', '#titre', '', '/etc/hosts', '\\\\serveur\\partage\\a.md', 'C:\\autre\\a.md', '../../../a.md'])
+      expect(fileRelPath('C:\\w\\plan.md', rel), rel).toBe('');
+    expect(fileRelPath('plan.md', 'suite.md')).toBe('');
+    expect(fileRelPath(null, 'suite.md')).toBe('');
+  });
+  test('les liens relatifs d’un document deviennent des fichiers ; le code et les adresses restent tels quels', () => {
+    const doc = ['Voir [la suite](suite.md) et ![le schéma](img/s.png), puis [le site](https://example.com).', '`[pas un lien](a.md)`', '```', '[dans un bloc](b.md)', '```', '| [c](../c.md) | x |'].join('\n');
+    const r = mdRelLinks(doc, 'C:\\w\\docs\\plan.md');
+    expect(r.links).toEqual([{ path: 'C:\\w\\docs\\suite.md', label: 'la suite' }, { path: 'C:\\w\\docs\\img\\s.png', label: 'le schéma' }, { path: 'C:\\w\\c.md', label: 'c' }]);
+    expect(r.text.split('\n')).toEqual(['Voir `\uE0000` et `\uE0001`, puis [le site](https://example.com).', '`[pas un lien](a.md)`', '```', '[dans un bloc](b.md)', '```', '| `\uE0002` | x |']);
+    expect(mdRelLinks(doc, '')).toEqual({ text: doc, links: [] });
+  });
+});

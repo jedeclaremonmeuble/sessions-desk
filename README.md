@@ -206,6 +206,11 @@ longer explanations.
   session" button. It opens the new-session form prefilled, in the same folder: a blank session, which has not seen
   the conversation that wrote the code, reads the pull request and reports findings by severity and a verdict. It
   is told to change, push and post nothing. Nothing is launched before you click "Launch".
+- **Reading the files a session names** — a file a message names between backticks, a file the session wrote, a
+  deliverable of its AI-DLC plan: when it is in the session's folders, its name is a link. A click opens it in a
+  window of its own, read-only: a Markdown file is shown formatted, with its outline on the left, a "Source" button,
+  and its links to neighbouring files followed in the same window; any other text file is shown with line numbers.
+  An image or a PDF opens in a browser tab. Ctrl+click opens the same view in a tab; ⬇ downloads the file.
 - **Taking a launcher request over yourself** — with the `launcher` module, a finished run has "Resume in a tab",
   which reopens its conversation as it is, and "Take over in a fresh session", which opens the new-session form
   prefilled with the request and the folder of that run. There the starters apply (`newSession.starters`: a scoping
@@ -871,7 +876,8 @@ open session, every 15 seconds, and writes nothing:
 - its line and its tile carry a tag, `AI-DLC · functional-design · 8/11`: the stage in progress and the stages of
   the plan already passed (skipped stages are not counted), in another colour when the stage awaits your approval;
 - its sheet has an **AI-DLC plan** section: the work, its scope, then each phase with the stages it plays and, under
-  a stage, the Markdown files it produced (`requirements.md`, `unit-of-work.md`…) as links that open in a tab.
+  a stage, the Markdown files it produced (`requirements.md`, `unit-of-work.md`…) as links that open formatted,
+  in a window of their own.
   The decision questionnaires (`*-questions.md`) are listed after the deliverables; the stage journals, reviews
   and audit files are not listed.
 
