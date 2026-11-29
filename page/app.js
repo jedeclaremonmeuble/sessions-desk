@@ -708,7 +708,7 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers) {
       big: never ? (r.error ? '⚠' : '…') : (red.length ? '✗ ' + (red.length === 1 ? red[0].workflow : red.length) : r.main.length ? '✓' : '–') + (run ? ' ⏳' + run : ''),
       level: never ? (r.error ? 'ask' : 'idle') : red.length ? 'waiting' : r.main.some(w => w.state === 'ok') ? 'busy' : 'idle',
       go: { url: (red[0] && ((red[0].broken && red[0].broken.url) || red[0].url)) || r.url || null,
-        red: red.slice(0, 4).map(w => ({ repo: r.repo, dir: r.dir || '', branch: w.branch, workflow: w.workflow, id: w.id, url: w.url, title: w.title, broken: w.broken || null })) } });
+        red: red.slice(0, 4).map(w => ({ repo: r.repo, dir: r.dir || '', branch: w.branch, workflow: w.workflow, id: w.id, url: w.url, title: w.title, broken: w.broken || null, ...(r.source === 'command' ? { custom: true } : {}) })) } });
   }
   // Un outil en ligne de commande : vert connecté, rouge à reconnecter, orange quand sa commande ne se lance pas.
   for (const c of (conns && conns.list) || []) {
@@ -787,18 +787,22 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers) {
 // session » prérempli ({ title, prompt, tags, note }). Rien n'est lancé : on relit, on choisit le dossier, on lance.
 function investigateRun(f) {
   const k = f.broken, view = '`gh run view ' + f.id + ' --repo ' + f.repo;
+  // Dépôt lu par une commande du poste (f.custom) : ni « GitHub Actions », ni commande `gh` — les journaux sont à l'adresse de l'exécution.
+  const kind = f.custom ? ['', ''] : [' GitHub Actions', ' GitHub Actions'];
+  const logs = f.custom ? [f.url ? 'à l’adresse ci-dessus' : 'dans l’outil d’intégration continue du dépôt', f.url ? 'at the address above' : 'in the repository’s CI tool']
+    : [view + ' --log-failed` (la liste des jobs : ' + view + '`)', view + ' --log-failed` (the list of jobs: ' + view + '`)'];
   const prompt = T(
-    'Sur la branche `' + f.branch + '` du dépôt ' + f.repo + ', le workflow GitHub Actions « ' + f.workflow + ' » est en échec.\n'
+    'Sur la branche `' + f.branch + '` du dépôt ' + f.repo + ', le workflow' + kind[0] + ' « ' + f.workflow + ' » est en échec.\n'
     + 'Exécution n° ' + f.id + (f.title ? ' — ' + f.title : '') + (f.url ? '\n' + f.url : '')
     + (k ? '\nCe qui a cassé : job « ' + k.job + ' »' + (k.step ? ', étape « ' + k.step + ' »' : '') + (k.more ? ' (+' + k.more + ' autre' + (k.more > 1 ? 's' : '') + ' en échec)' : '') + '.' : '') + '\n\n'
-    + '1. Lis les journaux de l’échec : ' + view + ' --log-failed` (la liste des jobs : ' + view + '`).\n'
+    + '1. Lis les journaux de l’échec : ' + logs[0] + '.\n'
     + '2. Trouve la cause : compare avec le commit en cause et avec la dernière exécution verte de ce workflow ; dis si c’est le code, un test, ou l’environnement d’exécution (panne passagère).\n'
     + '3. Vérifie ce que tu peux vérifier ici (lire le code, relancer le test en local) au lieu de le supposer.\n\n'
     + 'Ne pousse rien, ne relance pas l’exécution et ne modifie aucun fichier sans me le demander. Rends-moi la cause, sa preuve (l’extrait du journal) et le correctif que tu proposes.',
-    'On branch `' + f.branch + '` of the repository ' + f.repo + ', the GitHub Actions workflow "' + f.workflow + '" is failing.\n'
+    'On branch `' + f.branch + '` of the repository ' + f.repo + ', the' + kind[1] + ' workflow "' + f.workflow + '" is failing.\n'
     + 'Run no. ' + f.id + (f.title ? ' — ' + f.title : '') + (f.url ? '\n' + f.url : '')
     + (k ? '\nWhat broke: job "' + k.job + '"' + (k.step ? ', step "' + k.step + '"' : '') + (k.more ? ' (+' + k.more + ' more failed)' : '') + '.' : '') + '\n\n'
-    + '1. Read the logs of the failure: ' + view + ' --log-failed` (the list of jobs: ' + view + '`).\n'
+    + '1. Read the logs of the failure: ' + logs[1] + '.\n'
     + '2. Find the cause: compare with the commit involved and with the last green run of this workflow; say whether it is the code, a test, or the runner’s environment (a passing outage).\n'
     + '3. Check what you can check here (read the code, run the test locally) instead of assuming it.\n\n'
     + 'Push nothing, do not re-run the workflow and change no file without asking me. Give me the cause, its proof (the log excerpt) and the fix you propose.');

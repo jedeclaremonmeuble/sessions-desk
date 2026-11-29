@@ -96,7 +96,8 @@
 //   un outil du poste (gestures.ts) : ce qu'une session a fait d'elle-même, ce qui lui a été refusé.
 //
 // - workflows : `{ "repos": ["moi/appli"] }` — exécutions GitHub Actions de ces dépôts, lues par `gh` (workflows.ts) :
-//   une case par dépôt dans la ligne de signaux.
+//   une case par dépôt dans la ligne de signaux. Avec `"command": ["node", "C:\\outils\\ci.mjs"]`, une commande du
+//   poste les lit à la place de `gh` (autre forge, autre outil) et imprime ce que la page montre.
 //
 // - team : `{ "members": [{ "name": "Alex", "login": "alex@example.com", "machine": "alex-pc" }] }` — collègues qui font
 //   tourner ce serveur sur leur poste, sur le même tailnet : un sujet peut leur être transféré, et eux seuls peuvent en
@@ -126,7 +127,7 @@ import { parseAutoLaunch, type AutoLaunch } from './auto-launch.ts';
 import { parseAutoClose, type AutoClose } from './auto-close.ts';
 import { parseAutoReopen, type AutoReopen } from './auto-reopen.ts';
 import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './handoff.ts';
-import { parseWorkflowRepos } from './workflows.ts';
+import { parseWorkflows, type WorkflowsModule } from './workflows.ts';
 import { parseTeam, type TeamModule } from './team.ts';
 import { parseEnvironments, type EnvironmentsModule } from './environments.ts';
 import { parseEvents, type EventEntry } from './events.ts';
@@ -199,7 +200,7 @@ export interface Modules {
   deployments: { file: string } | null;
   /** Journal des gestes engageants des sessions, tenu par un outil du poste (gestures.ts). */
   gestures: { file: string } | null;
-  workflows: { repos: string[] } | null;
+  workflows: WorkflowsModule | null;
   /** Collègues à qui transférer un sujet, et qui peuvent en déposer un ici (team.ts). */
   team: TeamModule | null;
   /** Environnements de test par branche, lus sur la sortie d'une commande du poste (environments.ts). */
@@ -285,7 +286,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   else { const file = q ? absPath(q.file, env) : ''; if (file) out.quota = { file }; }
   const dep = absPath(obj(m.deployments)?.file, env); if (dep) out.deployments = { file: dep };
   const ges = absPath(obj(m.gestures)?.file, env); if (ges) out.gestures = { file: ges };
-  const repos = parseWorkflowRepos(m.workflows); if (repos) out.workflows = { repos };
+  out.workflows = parseWorkflows(m.workflows);
   out.team = parseTeam(m.team);
   out.environments = parseEnvironments(m.environments);
   out.aidlc = obj(m.aidlc)?.enabled === true;

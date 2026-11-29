@@ -277,7 +277,7 @@ export class Server {
     this.inbox = new Inbox(d.sf('team-inbox'));
     this.usageProbe = this.cfg.modules.quota?.probe && this.cfg.primary && !this.cfg.noBackground ? new UsageProbe(this.cfg) : null;
     this.vitals = this.cfg.noBackground ? null : new VitalsProbe();
-    this.workflows = this.cfg.noBackground || !this.cfg.modules.workflows ? null : new WorkflowsProbe(this.cfg.modules.workflows.repos);
+    this.workflows = this.cfg.noBackground || !this.cfg.modules.workflows ? null : new WorkflowsProbe(this.cfg.modules.workflows.repos, undefined, this.cfg.modules.workflows.command ?? null);
     this.environments = this.cfg.noBackground || !this.cfg.modules.environments ? null : new EnvironmentsProbe(this.cfg.modules.environments, undefined, join(dirname(this.cfg.configFile), 'environments'));
     // Module « connections » : relu à chaud lui aussi (cfg.modules.connections). Une connexion perdue se notifie ;
     // un outil déjà déconnecté au démarrage ne fait que colorer sa case.

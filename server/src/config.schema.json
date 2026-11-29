@@ -444,21 +444,24 @@
           }
         },
         "workflows": {
-          "description": "GitHub Actions runs of these repositories, read with `gh`: one cell per repository in the signals line.",
+          "description": "Workflow runs of the repositories you follow, one cell per repository in the signals line: GitHub Actions runs of `repos` read with `gh`, or what `command` prints. One of the two is needed.",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "repos"
-          ],
           "properties": {
             "repos": {
               "type": "array",
-              "description": "`owner/name`, 8 at most.",
+              "description": "`owner/name`, 8 at most. With `command`: the only repositories kept from its output, in this order.",
               "items": {
                 "type": "string",
                 "pattern": "^[A-Za-z0-9][\\w.-]{0,99}/[\\w.-]{1,100}$"
               },
               "maxItems": 8
+            },
+            "command": {
+              "type": "array",
+              "description": "A command of this machine that reads the runs in place of `gh` (another forge, another CI tool): program then arguments, run without a shell once a minute, 30 s at most. It prints one JSON object, { repos: [{ repo, branch, url, main: [{ id, workflow, branch, title, at, url, state, running, broken }], active, running, failed }] } — see \"A command of your own for workflow runs\" in the README.",
+              "maxItems": 20,
+              "items": { "type": "string", "minLength": 1, "maxLength": 400 }
             }
           }
         },
