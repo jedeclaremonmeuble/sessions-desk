@@ -7585,28 +7585,70 @@ function select(key, scroll) {
 const REMOTE = !!remoteHost(location.hostname);
 let canWrite = !REMOTE;
 function whoami() {
-  fetch('/api/whoami', { cache:'no-store' }).then(r => r.json()).then(w => { const was = canWrite; canWrite = !!w.write; document.body.classList.toggle('ro', !canWrite); if (canWrite && !was) say(T('écriture autorisée à distance (' + w.login + ')', 'remote writing allowed (' + w.login + ')')); renderDetail(true); }).catch(() => {});
+  fetch('/api/whoami', { cache:'no-store' }).then(r => r.json()).then(w => { const was = canWrite; canWrite = !!w.write; document.body.classList.toggle('ro', !canWrite); $('cfgbtn').hidden = !canWrite; if (canWrite && !was) say(T('écriture autorisée à distance (' + w.login + ')', 'remote writing allowed (' + w.login + ')')); renderDetail(true); }).catch(() => {});
 }
 if (REMOTE) { document.body.classList.add('ro', 'remote'); whoami(); }
-// ───────────── Configuration du poste (config.json), éditée depuis le poste seulement ─────────────
+// ───────────── Configuration du poste (config.json), sur le poste ou à distance par son propriétaire ─────────────
 // Le texte est vérifié par le serveur (JSON, schéma, clés protégées) avant d'être enregistré tel que tapé ; les clés
 // qui font exécuter un programme restent à changer dans le fichier. Enregistré : appliqué tout de suite, sauf ce qui
-// attend un redémarrage (dit dans le compte rendu).
-let cfgBase = null;
-async function openCfg() {
-  if (REMOTE) return;
+// attend un redémarrage (dit dans le compte rendu). Les dossiers de « Nouvelle session » (clé protégée pour le texte)
+// s'ajoutent et se retirent un à un, en tête de la fenêtre.
+let cfgBase = null, cfgLoaded = '';
+async function openCfg(focusFolders) {
+  if (!canWrite) return;
   const d = $('cfgdlg'), out = $('cfgout');
   let r;
   try { r = await (await fetch('/api/config', { cache:'no-store' })).json(); } catch { say(T('configuration illisible', 'configuration unreadable')); return; }
   if (!r || typeof r.text !== 'string') { say((r && r.error) || T('configuration illisible', 'configuration unreadable')); return; }
   cfgBase = r.base; cfgSetText(r.text);
   $('cfgfile').textContent = r.file + (r.exists ? '' : T(' (absent : il sera créé)', ' (missing: it will be created)'));
-  $('cfgprot').textContent = T('Non modifiables ici, à changer dans le fichier : ', 'Not editable here, change them in the file: ') + (r.protected || []).join(', ');
+  $('cfgprot').textContent = T('Non modifiables dans le texte, à changer dans le fichier : ', 'Not editable in the text, change them in the file: ') + (r.protected || []).filter(k => k !== 'newSession.folders').join(', ')
+    + T(' — newSession.folders : par la liste ci-dessus.', ' — newSession.folders: through the list above.');
   $('cfgsave').disabled = !r.writable; $('cfgsave').title = r.writable ? '' : T('serveur en lecture seule', 'read-only server');
   out.textContent = ''; out.className = 'cfgout';
+  cfgFolders(r.folders || [], !!r.writable);
   if (!d.open) d.showModal();
-  $('cfgtext').focus();
+  if (focusFolders) $('cfgfadd').focus(); else $('cfgtext').focus();
   void cfgMount();
+}
+// Dossiers de « Nouvelle session » (newSession.folders) : un dossier par ligne, ✕ pour le retirer ; un chemin à ajouter
+// doit exister sur le poste (le serveur le vérifie). Seule la liste du fichier change, le reste du texte est gardé.
+function cfgFolders(list, writable) {
+  const box = $('cfgfold'); box.replaceChildren();
+  const head = el('div', 'cfgfhead'); head.append(el('b', null, T('Dossiers de « Nouvelle session »', '"New session" folders')),
+    el('span', 'cfgfile', T(' (newSession.folders) — proposés par le formulaire même sans session récente ; le dossier doit aussi être approuvé dans Claude Code.', ' (newSession.folders) — offered by the form even with no recent session; the folder must also be trusted in Claude Code.')));
+  box.append(head);
+  const ul = el('ul', 'cfgflist');
+  if (!list.length) ul.append(el('li', 'cfgfile', T('Aucun dossier déclaré.', 'No folder declared.')));
+  for (const f of list) {
+    const li = el('li'), p = el('span', 'cfgfpath' + (f.missing ? ' missing' : ''), f.entry);
+    p.title = f.path + (f.missing ? T('\nIntrouvable sur le poste', '\nNot found on this machine') : '');
+    li.append(p); if (f.missing) li.append(el('span', 'cfgfmiss', T('introuvable', 'not found')));
+    const x = el('button', 'cfgfx', '✕'); x.type = 'button'; x.title = T('Retirer de la liste', 'Remove from the list'); x.disabled = !writable;
+    x.onclick = () => { void cfgFolderOp('remove', f.entry); };
+    li.append(x); ul.append(li);
+  }
+  const add = el('form', 'cfgfaddrow'), inp = el('input'); inp.id = 'cfgfadd'; inp.type = 'text'; inp.spellcheck = false; inp.autocomplete = 'off';
+  inp.placeholder = T('C:\\chemin\\du\\dossier ou ~\\dossier', 'C:\\path\\to\\folder or ~\\folder'); inp.disabled = !writable;
+  const go = el('button', null, T('Ajouter', 'Add')); go.type = 'submit'; go.disabled = !writable;
+  add.onsubmit = (e) => { e.preventDefault(); const v = inp.value.trim(); if (v) void cfgFolderOp('add', v); };
+  add.append(inp, go); box.append(ul, add);
+}
+async function cfgFolderOp(op, path) {
+  const out = $('cfgout');
+  const line = (cls, t) => { out.textContent = ''; const d = el('div', cls, t); out.append(d); };
+  // Le fichier va changer : un texte modifié et pas enregistré serait perdu au rechargement de l'éditeur.
+  if (cfgText().replace(/\r\n/g, '\n') !== cfgLoaded.replace(/\r\n/g, '\n')) { line('bad', T('Le texte a des modifications non enregistrées : enregistre-les (ou rouvre la fenêtre) avant de changer la liste des dossiers.', 'The text has unsaved changes: save them (or reopen the window) before changing the folder list.')); return; }
+  let r = null;
+  try { r = await (await fetch('/api/config/folders', { method:'POST', headers:{ 'content-type':'application/json' }, body: JSON.stringify({ op, path }) })).json(); } catch { r = null; }
+  if (!r) { line('bad', T('pas de réponse du serveur', 'no answer from the server')); return; }
+  if (Array.isArray(r.folders)) cfgFolders(r.folders, true);
+  if (!r.saved) { line('bad', r.error || T('non enregistré', 'not saved')); return; }
+  if (typeof r.text === 'string') { cfgBase = r.base; cfgSetText(r.text); }
+  line('ok', (op === 'add' ? T('Dossier ajouté : ', 'Folder added: ') : T('Dossier retiré : ', 'Folder removed: ')) + path + T(' — appliqué tout de suite', ' — applied at once') + (r.backup ? T('. Version précédente : ', '. Previous version: ') + r.backup : '.'));
+  if (op === 'add') $('cfgfadd').value = '';
+  if (newMode && newFoldersChanged) newFoldersChanged();
+  say(op === 'add' ? T('dossier ajouté', 'folder added') : T('dossier retiré', 'folder removed'));
 }
 // ÉDITEUR : Monaco (page/vendor/monaco, copié par server/scripts/vendor-monaco.mjs), chargé à la première ouverture
 // seulement — 5 Mo que la page n'a pas à lire tant qu'on ne touche pas à la configuration. Le textarea reste ce qui
@@ -7615,7 +7657,7 @@ async function openCfg() {
 // qui fait foi (clés protégées, ce qui change).
 let cfgEd = null, cfgEdLoad = null;
 function cfgText() { return cfgEd ? cfgEd.getValue() : $('cfgtext').value; }
-function cfgSetText(t) { $('cfgtext').value = t; if (cfgEd) cfgEd.setValue(t); }
+function cfgSetText(t) { cfgLoaded = t; $('cfgtext').value = t; if (cfgEd) cfgEd.setValue(t); }
 function cfgDark() { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; }
 // Schémas donnés à l'éditeur (PUR, testé) : celui du serveur pour tout texte, et le même sous l'adresse que le fichier
 // cite dans « $schema » quand elle diffère (autre port) — l'éditeur n'a ainsi jamais d'adresse à aller lire.
@@ -7680,7 +7722,7 @@ async function cfgSend(kind) {
   try { r = await (await fetch('/api/config/' + kind, { method:'POST', headers:{ 'content-type':'application/json' }, body })).json(); } catch { r = null; }
   out.textContent = '';
   for (const [cls, t] of cfgLines(r, kind)) { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = t; out.appendChild(d); }
-  if (r && r.saved && typeof r.text === 'string') { cfgBase = r.base; if (r.text !== text) cfgSetText(r.text); say(T('configuration enregistrée', 'configuration saved')); }
+  if (r && r.saved && typeof r.text === 'string') { cfgBase = r.base; if (r.text !== text) cfgSetText(r.text); else cfgLoaded = r.text; say(T('configuration enregistrée', 'configuration saved')); }
 }
 async function post(path) {
   if (!canWrite) return { error: T('lecture seule à distance', 'read-only remotely'), code: 4 };
@@ -8947,8 +8989,9 @@ function renderNew() {
   const acctWarn = el('div', 'hint warn'); acctWarn.id = 'nf-acct'; acctWarn.hidden = true;
   br.addEventListener('input', () => trustHint());
   if (hosts.length) f.append(el('label', null, T('Poste', 'Machine')), host, hostHint);
-  f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust, acctWarn,
-           el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json — un dossier absent s’y ajoute.', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json — add a missing folder there.')),
+  const fhint = el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json. ', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json. '));
+  if (canWrite) { const fl = el('button', 'linkbtn', T('Modifier les dossiers déclarés de ce poste…', 'Edit the declared folders of this machine…')); fl.type = 'button'; fl.onclick = () => { void openCfg(true); }; fhint.append(fl); }
+  f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust, acctWarn, fhint,
            el('label', null, T('Premier message', 'First message')), pr, startBox, optBox,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
@@ -8995,8 +9038,10 @@ function renderNew() {
     newHost = host.value;
     cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders();
   };
+  newFoldersChanged = () => { if (!newHost) loadFolders(); };   // liste des dossiers de ce poste modifiée (cfgFolderOp)
   loadFolders();
 }
+let newFoldersChanged = null;
 // Approbation des dossiers par Claude Code (/api/folders → untrusted ; serveur : trust.ts). Une session lancée dans un
 // dossier non approuvé attendrait, sans rien montrer ici, la question « Do you trust the files in this folder? ». Sans
 // branche, le serveur refuse ; avec une branche neuve, le worktree créé n'est approuvé que par son dépôt principal :
@@ -10946,7 +10991,7 @@ $('bell').onclick = () => { localStorage.setItem('cc.notifSeen', String(Date.now
 $('mback').onclick = () => { if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (wtMode) closeWorktrees(); else if (hostsMode) closeHosts(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
 $('mfind').onclick = () => setPane(true);
 $('newbtn').onclick = () => newMode ? closeNew() : openNew();
-$('cfgbtn').hidden = REMOTE; $('cfgbtn').onclick = () => { void openCfg(); };
+$('cfgbtn').hidden = !canWrite; $('cfgbtn').onclick = () => { void openCfg(); };   // à distance : montré quand /api/whoami accorde l'écriture
 $('cfgcheck').onclick = () => { void cfgSend('check'); }; $('cfgsave').onclick = () => { void cfgSend('save'); }; $('cfgclose').onclick = () => $('cfgdlg').close();
 $('bcbtn').onclick = () => bcMode ? closeBc() : openBc();
 $('boardbtn').onclick = () => boardMode ? closeBoard() : openBoard();

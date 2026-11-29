@@ -36,7 +36,7 @@ import { isScope, isSha, relPathOk, Review, type ReviewOpt } from './review.ts';
 import { ownerRoot } from './review-turn.ts';
 import { sessionPlaces } from './review-places.ts';
 import { reloadConfig, type Config } from './config.ts';
-import { checkConfig, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
+import { checkConfig, editFolders, folderEntries, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { startGitRefresh } from './gitpr.ts';
 import { answerCard, lookupCards } from './cards.ts';
 import { forgetHd, Launcher, lookupDeliveryDiff, lookupHd, runLauncherMode, runLauncherOrder } from './launcher.ts';
@@ -79,17 +79,17 @@ const PAGE: Record<string, [string, string]> = {
 };
 /** Éditeur Monaco embarqué (page/vendor/monaco, copié par scripts/vendor-monaco.mjs), chargé par l'éditeur de la
  *  configuration du poste. Chemin demandé → [fichier sous le dossier de la page, type], ou null : des scripts et des
- *  feuilles de style seulement, sous vs/, sans segment qui commence par un point. Absent de REMOTE_OK : l'éditeur ne
- *  s'ouvre que sur le poste. */
+ *  feuilles de style seulement, sous vs/, sans segment qui commence par un point. Servi aussi au propriétaire à
+ *  distance, comme l'éditeur (lecture : la règle des routes distantes l'admet à part, hors de REMOTE_OK). */
 export function vendorFile(path: string): [string, string] | null {
   const m = /^\/vendor\/monaco\/(vs(?:\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+\.(js|css))$/.exec(path);
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/consumption', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state']);
-export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
-/** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
-const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/consumption', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
+export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
+/** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
+export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders']);
 export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
@@ -502,7 +502,7 @@ export class Server {
     // À DISTANCE : le propriétaire du poste seulement, en lecture comme en écriture — un autre membre du tailnet ne lit rien.
     if (remote) {
       if (!owner) { req.resume(); json(res, 403, { error: T('accès distant réservé au propriétaire du poste', 'remote access is reserved for the owner of this machine') }); return; }
-      const readOk = method === 'GET' && (REMOTE_OK.has(path) || PEER_GET.has(peerRoute(path)?.op ?? ''));
+      const readOk = method === 'GET' && (REMOTE_OK.has(path) || vendorFile(path) !== null || PEER_GET.has(peerRoute(path)?.op ?? ''));
       const writeOk = method === 'POST' && path.startsWith('/api/') && !REMOTE_NEVER.has(path) && this.remoteOrigin !== null && origin === this.remoteOrigin;
       if (!readOk && !writeOk) { req.resume(); json(res, 403, { error: T('action refusée à distance', 'action refused remotely') }); return; }
     }
@@ -595,18 +595,30 @@ export class Server {
     this.#wake?.();
   }
 
-  /** Édition de config.json depuis la page (config-edit.ts). Jamais à distance, même pour le propriétaire : plusieurs
-   *  réglages font exécuter un programme, et ceux-là restent de toute façon hors d'atteinte (PROTECTED). */
+  /** Édition de config.json depuis la page (config-edit.ts). À distance : le propriétaire du poste seulement, la règle
+   *  des routes distantes l'a déjà vérifié (lecture par REMOTE_OK, écriture depuis la page servie par le relais). Les
+   *  réglages qui font exécuter un programme ou élargissent l'accès restent hors d'atteinte (PROTECTED) ; les dossiers
+   *  de « Nouvelle session » ont leur geste à part, un dossier existant à la fois (/api/config/folders). */
   async #config(req: IncomingMessage, res: ServerResponse, path: string, method: string, origin: string | undefined, remote: boolean): Promise<void> {
-    if (remote) { req.resume(); json(res, 403, { error: T('configuration : modifiable depuis le poste seulement', 'configuration: editable from this machine only') }); return; }
-    const file = this.cfg.configFile;
-    if (path === '/api/config' && method === 'GET' && (origin === undefined || origin === this.cfg.origin)) {
-      req.resume(); json(res, 200, { ...openConfig(file), file, protected: PROTECTED, writable: this.cfg.allowWrite }); return;
+    const file = this.cfg.configFile, env = { home: this.cfg.home, localAppData: this.cfg.localAppData, temp: this.cfg.temp };
+    const fromPage = origin === this.cfg.origin || (remote && this.remoteOrigin !== null && origin === this.remoteOrigin);
+    if (path === '/api/config' && method === 'GET' && (origin === undefined || fromPage)) {
+      req.resume(); const o = openConfig(file);
+      json(res, 200, { ...o, file, protected: PROTECTED, writable: this.cfg.allowWrite, folders: folderEntries(o.exists ? o.text : null, env) }); return;
     }
-    if (path === '/api/config' || method !== 'POST' || origin !== this.cfg.origin) { req.resume(); json(res, 403, '{}'); return; }
+    if (path === '/api/config' || method !== 'POST' || !fromPage) { req.resume(); json(res, 403, '{}'); return; }
     if (!this.cfg.allowWrite) { req.resume(); json(res, 403, { error: T('serveur à côté en lecture seule (--allow-write pour écrire)', 'read-only side server (--allow-write to write)') }); return; }
     const raw = await readBody(req); if (raw === null) { tooBig(req, res); return; }
     let j: unknown; try { j = JSON.parse(raw); } catch { json(res, 400, { error: T('corps illisible', 'unreadable body') }); return; }
+    if (path === '/api/config/folders') {
+      const op = (j as { op?: unknown })?.op, value = (j as { path?: unknown })?.path;
+      if ((op !== 'add' && op !== 'remove') || typeof value !== 'string') { json(res, 400, { error: T('op (add ou remove) et path attendus', 'op (add or remove) and path expected') }); return; }
+      let r: ReturnType<typeof editFolders>;
+      try { r = editFolders(file, op, value, env); } catch (e) { json(res, 500, { error: T(`enregistrement en échec : ${(e as Error).message}`, `save failed: ${(e as Error).message}`) }); return; }
+      if (!r.saved) { json(res, 200, r); return; }
+      const line = reloadConfig(this.cfg); process.stdout.write(`${line} (page, dossiers)\n`);
+      json(res, 200, { ...r, line, ...openConfig(file) }); return;
+    }
     const text = (j as { text?: unknown })?.text, base = (j as { base?: unknown })?.base;
     if (typeof text !== 'string' || (path === '/api/config/save' && typeof base !== 'string')) { json(res, 400, { error: T('text (et base) attendus', 'text (and base) expected') }); return; }
     if (path === '/api/config/check') { let cur: string | null = null; try { cur = readFileSync(file, 'utf8'); } catch { /* absent */ } json(res, 200, checkConfig(cur, text)); return; }
