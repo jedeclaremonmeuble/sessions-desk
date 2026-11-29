@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  appendValEvent, buildValEvent, exportTarget, foldValidations, runExports, validationNoteHtml, validationSummaries, injectionText, inboundPrompt, linkedWait, loadValEvents, mailInjectionText, normDecision, openQuestions, parseFlags, reminderQuestions, saveEvidence, saveWait,
+  appendValEvent, buildValEvent, exportTarget, foldValidations, nameTicket, parseHd, runExports, ticketOverrides, validationNoteHtml, validationSummaries, injectionText, inboundPrompt, linkedWait, loadValEvents, mailInjectionText, normDecision, openQuestions, parseFlags, reminderQuestions, saveEvidence, saveWait,
   setOwner, validationCommand, validationHint, validationsDir, waitFromHook, TOOL, type Evidence, type Reply, type ValDecision, type ValEvent, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -14,7 +14,7 @@ const SID = 'sess-1', NOW = 1795080000000;
 const reply = (id: string, from: string, text: string, at = NOW - 60_000): Reply => ({ id, at, from, text, files: [] });
 const ev = (r: Reply, channel: Evidence['channel'] = 'teams'): Evidence => ({ v: 1, channel, chatId: '19:abc', messageId: r.id, from: r.from, at: r.at, text: r.text });
 const R1 = reply('1795079940000', 'Camille Martin', 'Oui pour la date de prochaine action, on le sort des salves jusqu’à cette date.');
-const base = { q: 'Q1', question: 'Sortir le client des salves jusqu’à la date de prochaine action ?', decision: 'valide', channel: 'teams', message: R1.id, quote: 'on le sort des salves' };
+const base = { q: 'Q1', question: 'Sortir le client des salves jusqu’à la date de prochaine action ?', decision: 'valide', channel: 'teams', message: R1.id, quote: 'on le sort des salves', hd: 'aucun' };
 
 describe('qualification (pur)', () => {
   test('une réponse connue devient un événement : auteur et preuve viennent du message', () => {
@@ -43,9 +43,10 @@ describe('qualification (pur)', () => {
     expect(err({ quote: 'x'.repeat(501) })).toContain('500');
     expect(err({ channel: 'sms' })).toContain('--channel');
     expect(err({ message: '' })).toContain('--message');
+    expect(err({ hd: '' })).toContain('--hd requis');
   });
   test('rapportée par l’utilisateur : sans message, mais le validateur est nommé', () => {
-    const f = { q: 'Q2', question: 'Garder l’offre ?', decision: 'refuse', channel: 'relayed', quote: 'Dominique m’a dit non au téléphone' };
+    const f = { q: 'Q2', question: 'Garder l’offre ?', decision: 'refuse', channel: 'relayed', quote: 'Dominique m’a dit non au téléphone', hd: 'aucun' };
     expect(buildValEvent('record', f, SID, [], NOW, 'e')).toMatchObject({ error: expect.stringContaining('--validator') });
     expect(buildValEvent('record', { ...f, validator: 'Dominique Petit' }, SID, [], NOW, 'e')).toMatchObject({ event: { channel: 'relayed', evidence: null, validator: 'Dominique Petit', decision: 'refuse' } });
   });
@@ -111,7 +112,7 @@ describe('commande (fichiers)', () => {
     saveEvidence(vdir, SID, 'teams', '19:abc', [R1]); saveEvidence(vdir, SID, 'teams', '19:abc', [R1]);
     expect(readFileSync(join(vdir, `${SID}.evidence.jsonl`), 'utf8').trim().split('\n')).toHaveLength(1);
     const [code, out] = run('record', ...args(base));
-    expect(code).toBe(0); expect(out).toContain('Q1 : validé par Camille Martin'); expect(out).toContain('sans --hd : recopiée sur aucun ticket');
+    expect(code).toBe(0); expect(out).toContain('Q1 : validé par Camille Martin'); expect(out).toContain('aucun ticket : recopiée nulle part');
     expect(loadValEvents(vdir, SID)).toHaveLength(1);
     const sum = JSON.parse(readFileSync(join(dir, '_summary.json'), 'utf8'));
     expect(sum.validations[SID]).toMatchObject({ total: 1, settled: 1, items: [{ q: 'Q1', validator: 'Camille Martin', decision: 'valide' }] });
@@ -194,6 +195,7 @@ describe('recopie sur le ticket', () => {
   test('cible : seulement le ticket que la validation NOMME (jamais celui déduit de la session)', () => {
     expect(exportTarget(ans('e', { scope: { hd: 'TCK-222222' } }), PAT)).toEqual({ ticket: 'TCK-222222', id: '222222' });
     expect(exportTarget(ans('e'), PAT)).toEqual({ skip: 'sans --hd' });
+    expect(exportTarget(ans('e', { scope: { hd: null, none: true } }), PAT)).toEqual({ skip: 'aucun ticket' });
     expect(exportTarget(ans('e', { scope: { hd: 'AUTRE-1' } }), PAT)).toEqual({ skip: 'ticket non reconnu' });
     expect(exportTarget(ans('e', { scope: { hd: 'TCK-222222' } }), '(')).toEqual({ skip: 'motif de ticket invalide' });
   });
@@ -253,6 +255,91 @@ describe('recopie sur le ticket', () => {
       appendValEvent(validationsDir(dir), named('old', { at: NOW - 8 * 86_400_000 }));
       let n = 0; runExports(dir, cfg, NOW, false, () => { n++; return { code: 0, out: 'POSTED' }; });
       expect(n).toBe(0);
+    });
+  });
+});
+
+describe('ticket de la décision : un choix obligatoire', () => {
+  const PAT = 'TCK-(\\d{6})', DAY = 86_400_000;
+  const { hd: _aucun, ...sans } = base;
+  const ans = (evt: string, extra: Partial<ValEvent> = {}): ValEvent => ({ v: 1, evt, kind: 'answer', at: NOW, sessionId: SID, q: 'Q1', question: 'On sort le client ?', decision: 'valide', validator: 'Camille Martin', channel: 'teams', evidence: { chatId: '19:abc', messageId: R1.id, at: NOW - 60_000 }, quote: 'oui', scope: { hd: null }, recordedBy: 'session', ...extra });
+
+  test('--hd : un ticket, ou « aucun » dit explicitement ; vide = pas de choix', () => {
+    expect(parseHd(undefined)).toBeNull(); expect(parseHd('  ')).toBeNull();
+    expect(parseHd(' TCK-111111 ', PAT)).toEqual({ hd: 'TCK-111111', none: false });
+    expect(['aucun', 'Aucun', 'none', 'sans'].map((v) => parseHd(v, PAT))).toEqual(Array(4).fill({ hd: null, none: true }));
+    expect(parseHd('TCK-12', PAT)).toMatchObject({ error: expect.stringContaining('pas une référence de ticket reconnue') });
+    // sans motif (recopie éteinte), ou motif illisible : toute référence est gardée telle quelle
+    expect(parseHd('AUTRE-1')).toEqual({ hd: 'AUTRE-1', none: false });
+    expect(parseHd('TCK-111111', '(')).toEqual({ hd: 'TCK-111111', none: false });
+  });
+  test('décision sans --hd : refusée, et le refus dit quoi écrire', () => {
+    const r = buildValEvent('record', sans, SID, [ev(R1)], NOW, 'e1') as { error: string };
+    expect(r.error).toContain('--hd requis'); expect(r.error).toContain('--hd aucun');
+    expect(buildValEvent('record', { ...base, hd: 'TCK-111111' }, SID, [ev(R1)], NOW, 'e1', PAT)).toMatchObject({ event: { scope: { hd: 'TCK-111111' } } });
+    expect(buildValEvent('record', base, SID, [ev(R1)], NOW, 'e1', PAT)).toMatchObject({ event: { scope: { hd: null, none: true } } });
+    expect(buildValEvent('record', { ...base, hd: 'TCK-1' }, SID, [ev(R1)], NOW, 'e1', PAT)).toMatchObject({ error: expect.stringContaining('reconnue') });
+    // un retrait ne nomme pas de ticket
+    expect(buildValEvent('withdraw', { q: 'Q1', note: 'doublon', hd: 'n’importe' }, SID, [], NOW, 'e1', PAT)).toHaveProperty('event');
+  });
+  test('historique : le ticket nommé après coup vaut pour la décision en cours ; « aucun » n’est pas un oubli', () => {
+    const tk = (evt: string, at: number, scope: NonNullable<ValEvent['scope']>): ValEvent => ({ v: 1, evt, kind: 'ticket', at, sessionId: SID, q: 'Q1', scope, recordedBy: 'owner' });
+    expect(foldValidations([ans('e1')]).items[0]).toMatchObject({ hd: null, noTicket: false });
+    expect(foldValidations([ans('e1'), tk('t1', NOW + 1, { hd: 'TCK-222222' })]).items[0]).toMatchObject({ hd: 'TCK-222222', noTicket: false, evt: 'e1', changes: 0 });
+    expect(foldValidations([ans('e1', { scope: { hd: 'TCK-111111' } }), tk('t1', NOW + 1, { hd: null, none: true })]).items[0]).toMatchObject({ hd: null, noTicket: true });
+    expect(foldValidations([ans('e1', { scope: { hd: null, none: true } })]).items[0]).toMatchObject({ hd: null, noTicket: true });
+    // sans décision, un ticket nommé ne crée rien ; il ne suit pas la décision suivante
+    expect(foldValidations([tk('t1', NOW, { hd: 'TCK-222222' })]).items).toEqual([]);
+    const over = ticketOverrides([ans('e1'), tk('t1', NOW + 1, { hd: 'TCK-222222' }), tk('t2', NOW + 2, { hd: 'TCK-333333' }), ans('e2', { at: NOW + 3 })]);
+    expect([...over]).toEqual([['e1', { scope: { hd: 'TCK-333333' }, at: NOW + 2 }]]);
+  });
+
+  describe('fichiers', () => {
+    let root = '', dir = '';
+    beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'tk-')); dir = join(root, 'teams-waits'); });
+    afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+    const run = (now: number, ...argv: string[]) => validationCommand(dir, argv, { CLAUDE_CODE_SESSION_ID: SID, CLAUDE_CODE_ENTRYPOINT: 'cli' }, now, 'evt-' + now, null, PAT);
+    const args = (f: Record<string, string>) => Object.entries(f).flatMap(([k, v]) => ['--' + k, v]);
+    const cfg = { command: ['tool', 'note'], ticketPattern: PAT };
+    const first = () => validationSummaries(validationsDir(dir), [], NOW + DAY)[SID]!.items[0]!;
+
+    test('ticket dit à la déclaration : la décision le reprend sans le redire', () => {
+      saveEvidence(validationsDir(dir), SID, 'teams', '19:abc', [R1]);
+      expect(run(NOW, 'record', ...args(sans))).toEqual([1, expect.stringContaining('--hd requis')]);
+      expect(run(NOW, 'expect', '--q', 'Q1', '--question', 'On sort le client ?', '--to', 'Camille Martin', '--hd', 'TCK-111111')[0]).toBe(0);
+      const [code, out] = run(NOW + 1, 'record', ...args(sans));
+      expect(code).toBe(0); expect(out).toContain('sera recopiée sur TCK-111111 (repris de la question)');
+      expect(loadValEvents(validationsDir(dir), SID)[1]).toMatchObject({ kind: 'answer', scope: { hd: 'TCK-111111' } });
+    });
+    test('ticket nommé après coup : recopiée à la passe suivante, même une décision ancienne ; une fois en note, refusé', () => {
+      appendValEvent(validationsDir(dir), ans('e1', { at: NOW - 9 * DAY }));
+      const calls: string[][] = []; const exec = (a: string[]) => { calls.push(a); return { code: 0, out: 'POSTED' }; };
+      runExports(dir, cfg, NOW, false, exec); expect(calls).toHaveLength(0);   // trop ancienne, et sans ticket
+      expect(nameTicket(dir, SID, 'Q9', 'TCK-222222', NOW, 't0', PAT, 'owner')).toContain('aucune décision Q9');
+      expect(nameTicket(dir, SID, 'Q1', 'TCK-2', NOW, 't0', PAT, 'owner')).toContain('reconnue');
+      expect(nameTicket(dir, SID, 'Q1', '', NOW, 't0', PAT, 'owner')).toContain('--hd');
+      expect(loadValEvents(validationsDir(dir), SID)).toHaveLength(1);
+      expect(run(NOW + 1, 'ticket', '--q', 'Q1', '--hd', 'TCK-222222')).toEqual([0, expect.stringContaining('ticket TCK-222222')]);
+      expect(runExports(dir, cfg, NOW + 1000, false, exec)).toMatchObject({ posted: 1 });
+      expect(calls[0]!.slice(0, 3)).toEqual(['tool', 'note', '222222']);
+      expect(calls[0]!.slice(4)).toEqual(['--evt', 'e1']);
+      expect(first()).toMatchObject({ hd: 'TCK-222222', exported: 'ok' });
+      expect(nameTicket(dir, SID, 'Q1', 'TCK-333333', NOW + 2000, 't2', PAT, 'owner')).toContain('déjà en note sur TCK-222222');
+      runExports(dir, cfg, NOW + 3000, false, exec); expect(calls).toHaveLength(1);
+    });
+    test('entre deux passes : « note à venir » ; « aucun ticket » lève l’alerte sans rien écrire', () => {
+      appendValEvent(validationsDir(dir), ans('e1'));
+      let n = 0; const exec = () => { n++; return { code: 0, out: 'POSTED' }; };
+      runExports(dir, cfg, NOW + 1000, false, exec);
+      expect(first()).toMatchObject({ hd: null, noTicket: false, exported: 'skip:sans --hd' });
+      expect(nameTicket(dir, SID, 'Q1', 'TCK-222222', NOW + 2000, 't1', PAT, 'owner')).toBeNull();
+      expect(first()).toMatchObject({ hd: 'TCK-222222', exported: 'a-venir' });
+      expect(JSON.parse(readFileSync(join(dir, '_summary.json'), 'utf8')).validations[SID].items[0]).toMatchObject({ hd: 'TCK-222222', exported: 'a-venir' });
+      expect(nameTicket(dir, SID, 'Q1', 'Aucun', NOW + 3000, 't2', PAT, 'owner')).toBeNull();
+      expect(first()).toMatchObject({ hd: null, noTicket: true, exported: 'skip:sans --hd' });
+      expect(runExports(dir, cfg, NOW + 4000, false, exec)).toMatchObject({ posted: 0, skipped: 1 });
+      expect(n).toBe(0);
+      expect(first()).toMatchObject({ noTicket: true, exported: 'skip:aucun ticket' });
     });
   });
 });

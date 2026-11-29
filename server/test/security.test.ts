@@ -45,6 +45,10 @@ describe('changer de compte Claude (claude auth login)', () => {
     expect(REMOTE_NEVER.has('/api/account/login')).toBe(true);
     expect(REMOTE_OK.has('/api/account/login')).toBe(false);
   });
+  test('nommer le ticket d’une décision métier : une action (écriture), jamais une lecture', () => {
+    expect(ACTIONS.has('/api/teams-validation-ticket')).toBe(true);
+    expect(REMOTE_OK.has('/api/teams-validation-ticket')).toBe(false);
+  });
   test('la connexion menée depuis la page : des actions permises à distance (au propriétaire), son état lisible', () => {
     for (const p of ['/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']) {
       expect(ACTIONS.has(p), p).toBe(true);
