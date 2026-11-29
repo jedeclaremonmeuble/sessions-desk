@@ -1605,9 +1605,37 @@ function validationLine(i, now) {
       : T('sans réponse de ' + (i.to || '?') + ' (attente expirée)', 'no reply from ' + (i.to || '?') + ' (wait expired)'));
   return i.q + ' · ' + (i.withdrawn ? T('retirée', 'withdrawn') : VAL_FR[i.decision] || i.decision) + ' · ' + (i.validator || '?') + ' · ' + at + ' (' + (VAL_CH[i.channel] || i.channel) + ')'
     + (i.changes ? T(' · modifiée ' + i.changes + ' fois', ' · changed ' + i.changes + (i.changes > 1 ? ' times' : ' time')) : '')
-    // Recopie sur le ticket : rien tant que le module est éteint.
-    + (!i.exported || i.withdrawn ? '' : i.exported === 'ok' ? T(' · 📌 recopiée sur le ticket', ' · 📌 copied to the ticket') : i.exported === 'echec' ? T(' · ⚠️ recopie en échec', ' · ⚠️ copy to the ticket failed')
-      : i.exported === 'attente' ? T(' · recopie à réessayer', ' · copy to retry') : T(' · non recopiée (' + i.exported.slice(5) + ')', ' · not copied (' + i.exported.slice(5) + ')'));
+    // Recopie sur le ticket : rien tant que le module est éteint. Le ticket est celui que la décision nomme ; sans
+    // ticket nommé, la ligne le dit en alerte (la note n'existe nulle part) — « aucun ticket » choisi n'en est pas une.
+    + (!i.exported || i.withdrawn ? '' : i.exported === 'ok' ? T(' · 📌 recopiée sur ' + (i.hd || 'le ticket'), ' · 📌 copied to ' + (i.hd || 'the ticket'))
+      : i.exported === 'echec' ? T(' · ⚠️ recopie en échec' + (i.hd ? ' sur ' + i.hd : ''), ' · ⚠️ copy to ' + (i.hd || 'the ticket') + ' failed')
+      : i.exported === 'attente' ? T(' · recopie à réessayer', ' · copy to retry')
+      : i.exported === 'a-venir' ? T(' · ⏳ note à venir sur ' + i.hd, ' · ⏳ note coming on ' + i.hd)
+      : i.noTicket ? T(' · sans ticket', ' · no ticket')
+      : i.exported === 'skip:sans --hd' ? T(' · ⚠️ aucun ticket nommé : pas de note', ' · ⚠️ no ticket named: no note') : T(' · non recopiée (' + i.exported.slice(5) + ')', ' · not copied (' + i.exported.slice(5) + ')'));
+}
+// Une décision à laquelle on peut encore nommer un ticket : tranchée, pas en note quelque part (la recopie l'a écartée).
+// Pure (testée : server/test/page-pure.test.ts).
+function valNeedsTicket(i) {
+  return !!i && !i.withdrawn && !!i.evt && typeof i.exported === 'string' && (i.exported.startsWith('skip:') || i.exported === 'a-venir');
+}
+// « Nommer le ticket » : la décision est recopiée en note interne sur ce ticket à la passe suivante du veilleur.
+async function nameValTicket(i, sid) {
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const hd = await formDialog('teamdlg', (d, end) => {
+    d.append(el('div', 'askq', T('Ticket de la décision ' + i.q, 'Ticket of decision ' + i.q)), el('div', 'askbody', i.question));
+    d.append(el('div', 'askbody', T('La décision sera recopiée en note interne sur ce ticket. Une note écrite ne se retire pas.', 'The decision will be copied as an internal note on this ticket. A written note cannot be taken back.')));
+    const inp = el('input'); inp.type = 'text'; inp.value = i.hd || ''; inp.placeholder = T('référence du ticket', 'ticket reference'); inp.maxLength = 40;
+    const none = el('button', '', T('Aucun ticket', 'No ticket')), no = el('button', '', T('Annuler', 'Cancel')), ok = el('button', 'primary', T('Nommer le ticket', 'Name the ticket'));
+    none.title = T('Cette question ne relève d’aucun ticket : rien n’est recopié, et la ligne n’est plus en alerte', 'This question belongs to no ticket: nothing is copied, and the line is no longer flagged');
+    none.onclick = () => end('aucun'); no.onclick = () => end(null); ok.onclick = () => { if (inp.value.trim()) end(inp.value.trim()); };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') ok.click(); });
+    const btns = el('div', 'askbtns'); btns.append(...(i.noTicket ? [] : [none]), no, ok);
+    d.append(inp, btns); setTimeout(() => inp.focus(), 0);
+  });
+  if (!hd) return;
+  const r = await postJson('/api/teams-validation-ticket', { sessionId: i.sessionId || sid, q: i.q, hd });
+  say(r && r.error ? r.error : hd === 'aucun' ? T(i.q + ' : aucun ticket', i.q + ': no ticket') : T(i.q + ' : note à venir sur ' + hd, i.q + ': note coming on ' + hd));
 }
 // Bloc des validations repliable. Replié, il le reste tant que ses décisions ne changent pas : une décision
 // nouvelle, modifiée ou retirée change sa signature et le rouvre. Pure (testée : server/test/page-pure.test.ts).
@@ -1629,13 +1657,19 @@ function valGroups(items) {
 // lignes ; un clic la déplie (réserve, citation, session). Les questions dépliées le restent d'un rendu à l'autre :
 // le bloc est reconstruit à chaque rafraîchissement.
 const valsOpen = new Set();
-function valRow(i, full, sess) {
+function valRow(i, full, sess, sid) {
   const id = (i.sessionId || '') + ':' + i.q;
   const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.decision === 'refuse' || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre') + (full ? '' : ' fold' + (valsOpen.has(id) ? ' open' : '')), validationLine(i, data.now));
   l.append(el('div', 'tx vq', i.question));
   if (i.reserve) l.append(el('div', 'tx vx', T('Réserve : ', 'Reservation: ') + i.reserve));
   if (i.quote) l.append(el('div', 'tx vx q', T('« ' + i.quote + ' »', '"' + i.quote + '"')));
   if (sess) { const s = data.sessions.find(x => x.sessionId === i.sessionId); l.append(el('div', 'tx vx', T('Session : ', 'Session: ') + (s ? label(s) : String(i.sessionId || '?').slice(0, 8)))); }
+  if (canWrite && valNeedsTicket(i) && (i.sessionId || sid)) {
+    const b = el('button', 'vtk', i.hd || i.noTicket ? T('Changer le ticket', 'Change the ticket') : T('Nommer le ticket', 'Name the ticket'));
+    b.title = T('Dire sur quel ticket cette décision doit être recopiée en note interne', 'Say which ticket this decision must be copied to as an internal note');
+    b.onclick = e => { e.stopPropagation(); void nameValTicket(i, sid); };
+    l.append(b);
+  }
   if (!full) {
     l.title = T('Cliquer pour déplier ou replier cette question', 'Click to unfold or fold this question');
     l.onclick = () => {
@@ -1648,13 +1682,13 @@ function valRow(i, full, sess) {
 }
 // Le fil en grand, dans une boîte large : la colonne est étroite et bornée en hauteur. Figé à l'ouverture pour ne
 // pas sauter sous les yeux ; « Rafraîchir » relit les validations du moment (`get`).
-function valsDialog(head, get, sess) {
+function valsDialog(head, get, sess, sid) {
   formDialog('teamdlg wide valsdlg', (d, end) => {
     const title = el('div', 'askq', head), at = el('span', 'askbody'), body = el('div', 'vbody twaits');
     const fill = () => {
       body.replaceChildren(); at.textContent = T('lu à ', 'read at ') + hhmm(Date.now());
       const groups = valGroups(get());
-      for (const g of groups) { body.append(el('div', 'vg', g.label + ' · ' + g.items.length)); for (const i of g.items) body.append(valRow(i, true, sess)); }
+      for (const g of groups) { body.append(el('div', 'vg', g.label + ' · ' + g.items.length)); for (const i of g.items) body.append(valRow(i, true, sess, sid)); }
       if (!groups.length) body.append(el('div', 'tx', T('Plus aucune question.', 'No question left.')));
     };
     const again = el('button', '', T('Rafraîchir', 'Refresh')), close = el('button', 'primary', T('Fermer', 'Close'));
@@ -1664,14 +1698,14 @@ function valsDialog(head, get, sess) {
   });
 }
 // `get` rend les validations du moment (pour « Rafraîchir » dans la boîte) ; `sess` nomme la session de chaque question.
-function valsBlock(key, items, head, get, sess) {
+function valsBlock(key, items, head, get, sess, sid) {
   const sig = valsFoldSig(items), d = el('details', 'twaits vals');
   d.open = valsFolded[key] !== sig;
   const sum = el('summary', 'vh', head), big = el('button', 'vexp', '⤢');
   big.title = T('Lire le fil en grand', 'Read the thread in a large view');
-  big.onclick = e => { e.preventDefault(); e.stopPropagation(); valsDialog(head, get || (() => items), sess); };
+  big.onclick = e => { e.preventDefault(); e.stopPropagation(); valsDialog(head, get || (() => items), sess, sid); };
   sum.append(big); d.append(sum);
-  for (const i of items) d.append(valRow(i, false, sess));
+  for (const i of items) d.append(valRow(i, false, sess, sid));
   d.ontoggle = () => {
     if (d.open === (valsFolded[key] !== sig)) return;
     if (d.open) delete valsFolded[key]; else { delete valsFolded[key]; valsFolded[key] = sig; }
@@ -5439,8 +5473,32 @@ function notifClick(nf, it, write) {
 }
 async function reopen(it) {
   say(T('réouverture de « ' + label(it) + ' »…', 'reopening "' + label(it) + '"…'));
-  try { const r = await post('/api/reopen?id=' + it.sessionId); say(r.error ? T('refusé : ', 'refused: ') + r.error : T('nouvel onglet ouvert — la session apparaît dans quelques secondes', 'new tab opened — the session appears in a few seconds')); }
+  try {
+    const r = await post('/api/reopen?id=' + it.sessionId);
+    say(r.error ? T('refusé : ', 'refused: ') + r.error : T('nouvel onglet ouvert — la session s’affiche ici dès qu’elle est listée', 'new tab opened — the session shows here as soon as it is listed'));
+    if (r.error) return;
+    // Déjà dans la liste (fermée) : son détail s'affiche tout de suite, et devient celui de la session ouverte.
+    if (byKey(it.sessionId) && !reopenShown(it.sessionId)) select(it.sessionId, true);
+    reopening = { sid: it.sessionId, from: routeUrl(routeNow()), until: Date.now() + 90000 };
+  }
   catch { say(T('échec de la demande', 'request failed')); }
+}
+// Session rouverte depuis la page : la page l'affiche d'elle-même — tout de suite quand elle est dans la liste, sinon
+// (résultat de recherche hors liste, session masquée, notification) dès que l'état la liste — sauf si l'on a changé
+// d'écran entre-temps (`from` : l'adresse de l'écran au moment de la demande), ou passé 90 s.
+// reopenStep est PURE (testée : server/test/reopen-follow-page.test.ts) : 'show', 'wait' ou 'drop'.
+let reopening = null;   // { sid, from, until }
+const reopenShown = sid => routeUrl(routeNow()) === routeUrl({ sel: sid });
+function reopenStep(w, sessions, where, now) {
+  if (!w) return 'wait';
+  if (w.from !== where || now > w.until) return 'drop';
+  return (sessions || []).some(s => !s.headless && s.sessionId === w.sid) ? 'show' : 'wait';
+}
+function followReopen() {
+  const w = reopening, a = reopenStep(w, data && data.sessions, routeUrl(routeNow()), Date.now());
+  if (a === 'wait') return;
+  reopening = null;
+  if (a === 'show' && !reopenShown(w.sid)) select(w.sid, true);
 }
 const resumeCmd = it => (it.cwd ? 'cd "' + it.cwd + '"; ' : '') + 'claude --dangerously-skip-permissions --resume ' + it.sessionId;
 async function copyCmd(it) { try { await navigator.clipboard.writeText(resumeCmd(it)); say(T('commande de reprise copiée', 'resume command copied')); } catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); } }
@@ -6347,7 +6405,9 @@ function renderDetail(force) {
       const et = el('span', null, T('Étapes', 'Steps')), en = el('span'); en.id = 'ctxen'; et.append(en);
       const ca = el('div', 'ctxsess'); ca.id = 'ctxaidlc';
       const at = el('span', null, T('Plan AI-DLC', 'AI-DLC plan')), an = el('span'); an.id = 'ctxan'; at.append(an);
-      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('aidlc', at, ca), ctxSection('files', ft, cf), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
+      const cd = el('div', 'ctxsess'); cd.id = 'ctxdeploy';
+      const dt = el('span', null, T('Déploiement', 'Deployment')), dn = el('span'); dn.id = 'ctxdn'; dt.append(dn);
+      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('aidlc', at, ca), ctxSection('files', ft, cf), ctxSection('deploy', dt, cd), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -6440,7 +6500,7 @@ function renderDetail(force) {
   const dvals = validationsOf(it);
   if (dvals && dvals.items.length) {
     const box = valsBlock('s:' + it.sessionId, dvals.items, T('Validations métier — ' + (validationBadge(dvals) || 'aucune en cours') + ' · une validation n’est pas un go', 'Business validations — ' + (validationBadge(dvals) || 'none pending') + ' · a validation is not a go'),
-      () => { const v = validationsOf(it); return v ? v.items : []; });
+      () => { const v = validationsOf(it); return v ? v.items : []; }, false, it.sessionId);
     wait.append(box);
   }
   { const n = $('ctxwn'); if (n) { const k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals }) : 0; n.textContent = k ? ' · ' + k : ''; } }
@@ -6486,6 +6546,13 @@ function renderDetail(force) {
     if (side && ca) { if (!ab) { ab = el('div', 'twaits aidlc'); ab.id = 'aidlc'; ab.hidden = true; ca.append(ab); } }
     else { if (ca) ca.replaceChildren(); ab = el('details', 'twaits indic aidlc'); ab.id = 'aidlc'; ab.hidden = true; head.append(ab); }
     aidlcDraw(it);
+  }
+  // Déploiement de la PR de la session (module « deployments ») : sa section de la colonne, sinon un bloc dépliable de l'en-tête.
+  {
+    const cd = $('ctxdeploy'); let db = cd && cd.firstElementChild;
+    if (side && cd) { if (!db) { db = el('div', 'twaits deploy'); db.id = 'deploy'; db.hidden = true; cd.append(db); } }
+    else { if (cd) cd.replaceChildren(); db = el('details', 'twaits indic deploy'); db.id = 'deploy'; db.hidden = true; head.append(db); }
+    deployDraw(it);
   }
   ctxSync();
   if (it.headless) {
@@ -6537,7 +6604,7 @@ function ctxSection(name, title, content) {
 const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };
 // Une section disparaît quand elle n'a rien à montrer (contenu dans l'en-tête, rien d'attendu, indicateurs pas encore lus).
 function ctxSync() {
-  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles'], ['ctxs-steps', 'ctxsteps'], ['ctxs-aidlc', 'ctxaidlc']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
+  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles'], ['ctxs-steps', 'ctxsteps'], ['ctxs-aidlc', 'ctxaidlc'], ['ctxs-deploy', 'ctxdeploy']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
 }
 // Rang, dans la conversation chargée, du message de Claude qui porte la liste des étapes ; -1 s'il n'y est pas (pas
 // encore chargé, ou conversation non affichée). Plusieurs blocs d'un même message ont la même date : le plus long.
@@ -7873,7 +7940,7 @@ async function tick() {
   try {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
-    followClose(); followRunOpen(); soundTick(); accountTick();
+    followClose(); followRunOpen(); followReopen(); soundTick(); accountTick();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu

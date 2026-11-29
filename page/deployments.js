@@ -1,4 +1,4 @@
-// DEPLOYMENTS — la partie de la page propre au module « deployments » : l'écran 🚀 et l'étiquette de déploiement d'une session. Chargé après le cœur (app.js)
+// DEPLOYMENTS — la partie de la page propre au module « deployments » : l'écran 🚀, l'étiquette de déploiement d'une session et le bloc « Déploiement » de sa fiche. Chargé après le cœur (app.js)
 // et avant le démarrage (start.js), dans la même portée ; le serveur ne l'envoie que si le module est allumé — sinon la
 // même adresse sert deployments-off.js, qui définit à vide ce que le reste de la page en appelle (server/src/page-modules.ts,
 // server/test/page-syntax.test.ts).
@@ -46,6 +46,55 @@ function deployTag(it) {
     : d.state === 'rolling' ? T('Les composants basculent sur la version qui la porte', 'The components are switching to the version that carries it')
     : T('En production depuis ', 'In production for ') + ago(now - d.at);
   return t;
+}
+// deployPlan est PURE (même test) : où en est la PR d'une session sur le chemin de la production, pour le bloc
+// « Déploiement » de sa fiche — 'open' (pas encore mergée), 'pending', 'rolling', 'live' (comme deployOf), 'unknown'
+// (mergée mais absente du relevé : plus ancienne que l'historique, ou pas encore vue). `prod` : l'état du relevé.
+// null : pas de PR, PR fermée sans merge, d'état inconnu ou d'un autre dépôt, relevé absent ou sans liste.
+function deployPlan(it, D, prBase) {
+  if (!D || !D.present || !D.listed || !it || !it.pr || !it.prUrl || !it.prInfo) return null;
+  const base = D.repo ? D.repo + '/pull/' : prBase || '';
+  if (!base || it.prUrl !== base + it.pr) return null;
+  const prod = { label: D.label || '', at: D.at ?? null, error: D.error || null, waiting: (D.pending || []).length };
+  if (it.prInfo.state === 'OPEN') return { pr: it.pr, state: 'open', prod };
+  if (it.prInfo.state !== 'MERGED') return null;
+  const of = l => (l || []).find(c => c.pr === it.pr);
+  let c = of(D.pending); if (c) return { pr: it.pr, state: 'pending', since: c.at ?? null, components: c.components || [], prod };
+  c = of(D.rolling); if (c) return { pr: it.pr, state: 'rolling', prod };
+  c = of(D.recent); return c ? { pr: it.pr, state: 'live', at: c.deployedAt, prod } : { pr: it.pr, state: 'unknown', prod };
+}
+// Bloc « Déploiement » de la fiche d'une session : les deux étapes de sa PR (mergée, en production) et l'état du
+// relevé. Redessiné seulement quand il change (les durées : à la minute).
+function deployDraw(it) {
+  const box = $('deploy'); if (!box) return;
+  const p = deploysOff() ? null : deployPlan(it, deployData, ui().prUrl), col = box.tagName !== 'DETAILS', now = Date.now() - skew;
+  const sig = JSON.stringify([it.key, p, p ? Math.floor(now / 60000) : 0]);
+  if (box.dataset.sig === sig) return;
+  const slot = col ? $('ctxa-deploy') : null, cnt = col ? $('ctxdn') : null;
+  const short = !p ? '' : p.state === 'open' ? T('PR pas mergée', 'PR not merged') : p.state === 'pending' ? T('pas encore en prod', 'not in production yet') : p.state === 'rolling' ? T('déploiement en cours', 'rolling out') : p.state === 'live' ? T('en prod', 'in production') : T('inconnu du relevé', 'not in the reading');
+  if (slot) slot.replaceChildren(); if (cnt) cnt.textContent = p ? ' · ' + short : '';
+  box.dataset.sig = sig; box.hidden = !p; box.replaceChildren(); if (box.hidden) return;
+  if (!col) {
+    const sm = el('summary', 'vh', '🚀 ' + T('Déploiement', 'Deployment') + ' · ' + short);
+    box.open = localStorage.getItem('cc.deploy') === '1';
+    box.ontoggle = () => localStorage.setItem('cc.deploy', box.open ? '1' : '0');
+    box.append(sm);
+  }
+  const step = (state, mark, text, sub, tip) => { const l = el('div', 'tw st ' + state), sx = el('span', 'sx', text); if (sub) sx.append(el('span', 'tx', ' · ' + sub)); if (tip) l.title = tip; l.append(el('span', 'sn', mark), sx); box.append(l); };
+  const merged = p.state !== 'open';
+  step(merged ? 'done' : 'cur', merged ? '✓' : '▶', 'PR #' + p.pr + (merged ? T(' mergée', ' merged') : T(' pas encore mergée', ' not merged yet')), '', '');
+  if (p.state === 'open') step('todo', '·', T('En production', 'In production'), T('après le merge', 'after the merge'), '');
+  else if (p.state === 'pending') step('cur', '▶', T('En attente de déploiement', 'Awaiting deployment'), [p.since ? T('depuis ', 'for ') + ago(now - p.since) : '', p.components.length ? T('attendue par ', 'awaited by ') + p.components.join(', ') : ''].filter(Boolean).join(' · '), T('Un composant au moins ne porte pas encore son commit', 'At least one component does not carry its commit yet'));
+  else if (p.state === 'rolling') step('cur', '▶', T('Déploiement en cours', 'Rolling out'), '', T('Les composants basculent sur la version qui la porte', 'The components are switching to the version that carries it'));
+  else if (p.state === 'live') step('done', '✓', T('En production', 'In production'), T('depuis ', 'for ') + ago(now - p.at), new Date(p.at).toLocaleString(LOCALE));
+  else step('todo', '?', T('En production ?', 'In production?'), T('absente du relevé', 'not in the reading'), T('Mergée avant que ce serveur suive le relevé, il y a plus de 14 jours, ou pas encore vue par le collecteur', 'Merged before this server followed the reading, more than 14 days ago, or not seen by the collector yet'));
+  const foot = [p.prod.label || T('production', 'production'), p.prod.error ? T('lecture en échec — dernier état connu', 'read failed — last known state') : p.prod.waiting ? p.prod.waiting + T(' commit(s) en attente', ' commit(s) pending') : T('à jour', 'up to date'), p.prod.at ? T('relevé il y a ', 'read ') + ago(now - p.prod.at) + T('', ' ago') : ''].filter(Boolean).join(' · ');
+  const f = el('div', 'tx' + (p.prod.error ? ' warn' : ''), foot); if (p.prod.error) f.title = p.prod.error; box.append(f);
+  if (slot) {
+    const b = el('button', null, '🚀'); b.type = 'button';
+    b.title = T('Ouvre l’écran Déploiements : composants, file d’attente, dernières arrivées', 'Opens the Deployments screen: components, waiting list, latest arrivals');
+    b.onclick = () => openDeploys(); slot.append(b);
+  }
 }
 function renderDeploys() {
   const main = $('main'), D = deployData; detailKey = '__deploys__';

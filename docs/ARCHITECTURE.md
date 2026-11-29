@@ -506,7 +506,10 @@ code of its own** is a line in the table, a `<script>` tag in `index.html` and a
   handing a thread over to a session) and the grouped digest. Its stand-in is `teams-off.js` (`chatsOff`, `openChats`,
   `renderChats`, `chatsBadge`…): the 💬 button stays hidden and the mosaic gets no conversation tile. What the core
   shows of a session's waits (`teamsWaitsOf`, the "Waiting on Teams" group) reads the state and stays in `app.js`.
-- `deployments.js` — the page part of the `deployments` module: the 🚀 screen and the deployment tag of a session.
+- `deployments.js` — the page part of the `deployments` module: the 🚀 screen, the deployment tag of a session and
+  the "Deployment" section of its sheet (`deployPlan`, pure: where the session's pull request stands on its way to
+  production — not merged, awaiting deployment, rolling out, in production, or absent from the reading; `deployDraw`
+  fills the section the core lays out, a foldable block of the header when the column is not beside the history).
   Stand-in: `deployments-off.js`.
 - `automations.js` — the page part of the `automations` module: the passes in the list (one group per automation),
   their card in the overview, their detail and their orders. Stand-in: `automations-off.js` (`autoGroup` gives no
@@ -541,6 +544,11 @@ that menu (`menu` on the chip).
 A click on a line of the recent notifications (`notifClick`, pure, `notif-click-page.test.ts`) shows the session; one closed
 since is reopened first (`/api/reopen`), except for a line about what the server did by itself (kind `auto`) and on a
 read-only page.
+
+**A session reopened from the page is shown by itself** (`reopen` in `page/app.js`): at once when the list holds it
+(closed), otherwise — a search result outside the list, a hidden session, a notification — once the state lists it
+(`reopenStep`, pure, `reopen-follow-page.test.ts`; `followReopen` at each state), unless the screen changed meanwhile
+(the address of the screen is compared) or 90 s passed.
 
 The page polls `/api/state` every 2 s; the state carries the server's boot id and a fingerprint of the page files,
 so the page reloads itself after a restart or a hot page swap by `Deploy.ps1`.

@@ -1,4 +1,4 @@
-// MODULE « teams », côté HTTP — ce que le serveur fait pour le module, hors du cœur : ses routes (boutons des attentes,
+// MODULE « teams », côté HTTP — ce que le serveur fait pour le module, hors du cœur : ses routes (boutons des attentes, ticket d'une décision métier,
 // vue par conversation, réponse, récap groupé, fil confié, pointage « vu »), les lancements du veilleur
 // (teams-watcher.ts) et ce qui suit une session lors d'une passation. http.ts ne fait que l'assembler : il lui donne le
 // dossier d'état du veilleur et de quoi savoir si le module est allumé, et lui passe les requêtes de TEAMS_ROUTES.
@@ -10,11 +10,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, unlinkConversation } from './teams-watcher.ts';
-import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy } from './util.ts';
+import { applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, unlinkConversation } from './teams-watcher.ts';
+import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest']);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest']);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -95,6 +95,19 @@ export class TeamsHttp {
       const err = ['dismiss', 'remind', 'snooze'].includes(action) && /^[\w-]+$/.test(sid) && /^\d+$/.test(mid)
         ? applyAction(this.#dir(), sid, mid, action, nowMs()) : T('demande invalide', 'invalid request');
       if (!err && action === 'remind') this.#pass(fileURLToPath(new URL('./teams-watcher.ts', import.meta.url)));
+      this.#c.changed();
+      body = JSON.stringify({ error: err });
+      break;
+    }
+    case '/api/teams-validation-ticket': {           // « Nommer le ticket » d'une décision métier enregistrée sans ticket : la recopie en note suit à la passe du veilleur
+      const j = await payload();
+      if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+      const sid = psString(pget(j, 'sessionId')), vq = psString(pget(j, 'q')), hd = psString(pget(j, 'hd')).trim();
+      // Le motif d'une référence est celui de la recopie (modules.teams.export) : une référence qu'elle ne reconnaîtrait pas est refusée ici.
+      const conf = readJson(this.#c.configFile) as { modules?: { teams?: { export?: { ticketPattern?: unknown } } } } | undefined;
+      const pat = conf?.modules?.teams?.export?.ticketPattern;
+      const err = /^[\w-]{1,80}$/.test(sid) && vq.length <= 40 && hd.length > 0 && hd.length <= 40
+        ? nameTicket(this.#dir(), sid, vq, hd, nowMs(), randomUUID(), typeof pat === 'string' && pat ? pat : null, 'owner') : T('demande invalide', 'invalid request');
       this.#c.changed();
       body = JSON.stringify({ error: err });
       break;

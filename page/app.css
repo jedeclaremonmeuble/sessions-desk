@@ -107,6 +107,9 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .tw.val.fold { cursor:pointer; } .tw.val.fold:not(.open) > .vx { display:none; }
 .tw.val.fold:not(.open) > .vq { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .twaits.vals .vexp { margin-left:8px; padding:0 6px; border:1px solid var(--line); border-radius:4px; background:none; color:var(--mute); font:inherit; cursor:pointer; } .twaits.vals .vexp:hover { color:var(--ink); }
+/* « Nommer le ticket » d'une décision sans note : sous la question, visible même repliée. */
+.tw.val .vtk { display:block; margin-top:3px; padding:0 6px; border:1px solid var(--line); border-radius:4px; background:none; color:var(--waiting); font:inherit; font-size:12px; cursor:pointer; } .tw.val .vtk:hover { color:var(--ink); }
+.teamdlg input[type=text] { width:100%; box-sizing:border-box; font:inherit; }
 .valsdlg .vbody { flex:1 1 auto; min-height:0; overflow-y:auto; margin-top:0; gap:10px; font-size:13px; padding-right:6px; } .valsdlg .vbody .tx { font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .valsdlg .vg { color:var(--mute); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; } .valsdlg .vg:not(:first-child) { margin-top:8px; }
 .valsdlg .askbtns { align-items:center; } .valsdlg .askbtns > .askbody { margin-right:auto; font-size:12px; }
@@ -295,6 +298,11 @@ main { container-type:inline-size; }
 .twaits.aidlc .tw.as.cur { border-left-color:var(--shell); background:var(--card); } .twaits.aidlc .tw.as.cur .an { font-weight:600; } .twaits.aidlc .tw.as.cur .sn { color:var(--shell); }
 .twaits.aidlc .tw.as.gate { border-left-color:var(--ask); } .twaits.aidlc .tw.as.gate .sn { color:var(--ask); font-weight:700; }
 .twaits.aidlc .af { font-size:calc(12px * var(--subk, 1)); } .twaits.aidlc .af.q { opacity:.75; } .twaits.aidlc .af a { color:inherit; }
+.twaits.deploy .tw.st { display:flex; gap:6px; align-items:baseline; padding:1px 6px; border-left:3px solid transparent; border-radius:4px; color:var(--ink); }
+.twaits.deploy .tw.st .sn { flex:none; width:1em; text-align:center; color:var(--mute); } .twaits.deploy .tw.st .sx { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+.twaits.deploy .tw.st.done .sn { color:var(--done); } .twaits.deploy .tw.st.todo { color:var(--mute); }
+.twaits.deploy .tw.st.cur { border-left-color:var(--ask); background:var(--card); font-weight:600; } .twaits.deploy .tw.st.cur .sn { color:var(--ask); }
+.twaits.deploy > .tx { padding-left:9px; } .twaits.deploy > .tx.warn { color:var(--waiting); }
 .twaits.steps .tw.st.cur { border-left-color:var(--shell); background:var(--card); font-weight:600; } .twaits.steps .tw.st.cur .sn { color:var(--shell); }
 .sref { color:var(--mute); font-style:normal; overflow-wrap:anywhere; } .oline .ostep { color:var(--mute); }
 .prompts.outline .older { align-self:center; margin-top:6px; }

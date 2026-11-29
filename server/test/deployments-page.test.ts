@@ -1,4 +1,4 @@
-// Page : fonctions PURES de l'écran Déploiements (deployOf, deployRows), extraites de app.js et exécutées seules.
+// Page : fonctions PURES de l'écran Déploiements (deployOf, deployRows, deployPlan), extraites de app.js et exécutées seules.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -13,6 +13,7 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 }
 const deployOf = extract('deployOf', 'it, D, prBase');
 const deployRows = extract('deployRows', 'list, D, sessions, prBase');
+const deployPlan = extract('deployPlan', 'it, D, prBase');
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const M = 60000;
 const REPO = 'https://github.com/exemple/produit';
@@ -45,6 +46,32 @@ describe('deployOf', () => {
     expect(deployOf(session(101), D, REPO + '/pull/').state).toBe('pending');
     expect(deployOf(session(101), D, 'https://github.com/exemple/autre/pull/')).toBeNull();
     expect(deployOf(session(101), D, '')).toBeNull();
+  });
+});
+
+describe('deployPlan', () => {
+  const D = view({ label: 'Produit', at: NOW - M, pending: [c(101), c(777)], rolling: [c(102)], recent: [c(103, { deployedAt: NOW - 5 * M })] });
+  const prod = { label: 'Produit', at: NOW - M, error: null, waiting: 2 };
+  test('PR ouverte : pas encore mergée, avec l’état de la production', () => {
+    expect(deployPlan(session(200, { prInfo: { state: 'OPEN' } }), D, '')).toEqual({ pr: 200, state: 'open', prod });
+  });
+  test('PR mergée : en attente, en cours de bascule, en production, ou absente du relevé', () => {
+    expect(deployPlan(session(101), D, '')).toEqual({ pr: 101, state: 'pending', since: NOW - 20 * M, components: ['api'], prod });
+    expect(deployPlan(session(102), D, '')).toEqual({ pr: 102, state: 'rolling', prod });
+    expect(deployPlan(session(103), D, '')).toEqual({ pr: 103, state: 'live', at: NOW - 5 * M, prod });
+    expect(deployPlan(session(999), D, '')).toEqual({ pr: 999, state: 'unknown', prod });
+  });
+  test('lecture en échec : l’erreur suit', () => {
+    expect(deployPlan(session(101), view({ error: 'hôte muet', pending: [c(101)] }), '').prod).toEqual({ label: '', at: null, error: 'hôte muet', waiting: 1 });
+  });
+  test('rien à dire : pas de PR, PR fermée sans merge ou d’état inconnu, autre dépôt, relevé absent ou sans liste', () => {
+    expect(deployPlan({ sessionId: 'x', pr: null, prUrl: null }, D, '')).toBeNull();
+    expect(deployPlan(session(101, { prInfo: { state: 'CLOSED' } }), D, '')).toBeNull();
+    expect(deployPlan(session(101, { prInfo: null }), D, '')).toBeNull();
+    expect(deployPlan(session(101, { prUrl: 'https://github.com/exemple/autre/pull/101' }), D, '')).toBeNull();
+    expect(deployPlan(session(101), view({ repo: '' }), '')).toBeNull();
+    expect(deployPlan(session(101), view({ repo: '' }), REPO + '/pull/').state).toBe('unknown');
+    for (const off of [null, { present: false }, view({ listed: false })]) expect(deployPlan(session(101), off, '')).toBeNull();
   });
 });
 

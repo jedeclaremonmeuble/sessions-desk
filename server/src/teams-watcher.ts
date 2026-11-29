@@ -1627,12 +1627,14 @@ export const DECISION_LABEL: Record<ValDecision, string> = { valide: 'validé', 
 /** Message transmis à une session : ce qui peut faire preuve d'une validation. */
 export interface Evidence { v: 1; channel: 'teams' | 'mail' | 'inbound' | 'ticket'; chatId: string; messageId: string; from: string; at: number; text: string }
 export interface ValEvent {
-  v: 1; evt: string; kind: 'expect' | 'answer' | 'withdraw'; at: number; sessionId: string; q: string;
+  /** ticket : le ticket d'une décision déjà enregistrée, nommé après coup (`validation ticket`, bouton de la page). */
+  v: 1; evt: string; kind: 'expect' | 'answer' | 'withdraw' | 'ticket'; at: number; sessionId: string; q: string;
   /** expect : à qui la question est posée, et le chat ou la conversation si la session le précise. */
   to?: string; chat?: string | null;
   question?: string; decision?: ValDecision; reserve?: string | null; validator?: string; channel?: ValChannel;
   evidence?: { chatId: string; messageId: string; at: number } | null; quote?: string;
-  scope?: { hd?: string | null; doc?: string | null; pr?: string | null }; recordedBy: 'session' | 'owner'; note?: string | null;
+  /** hd : le ticket que la question nomme ; none : « aucun ticket », dit explicitement (`--hd aucun`). */
+  scope?: { hd?: string | null; none?: boolean; doc?: string | null; pr?: string | null }; recordedBy: 'session' | 'owner'; note?: string | null;
 }
 /** attendue : posée, rien de tranché · non-qualifiee : une réponse a été transmise il y a plus de 2 h et la session n'a rien
  *  enregistré · sans-reponse : l'attente du fil a expiré · tranchee / a-preciser : décision enregistrée · retiree. */
@@ -1640,8 +1642,9 @@ export type ValState = 'attendue' | 'non-qualifiee' | 'sans-reponse' | 'tranchee
 export interface ValItem {
   q: string; question: string; decision: ValDecision | null; reserve: string | null; validator: string | null; channel: ValChannel | null; at: number; quote: string; withdrawn: boolean; changes: number;
   state: ValState; to: string | null; expectedAt: number | null; chatId: string | null;
-  /** ticket que la décision nomme (`--hd`), tel qu'écrit ; null sans `--hd`. */ hd?: string | null;
-  /** dernière décision et sa recopie sur le ticket ('ok', 'skip:<raison>', 'echec', 'attente'). */ evt: string | null; exported?: string;
+  /** ticket que la décision nomme (`--hd`), tel qu'écrit ; null sans ticket. */ hd?: string | null;
+  /** « aucun ticket » dit explicitement (`--hd aucun`) : rien à recopier, et ce n'est pas un oubli. */ noTicket?: boolean;
+  /** dernière décision et sa recopie sur le ticket ('ok', 'skip:<raison>', 'echec', 'attente' ; 'a-venir' : ticket nommé après coup, pas encore recopiée). */ evt: string | null; exported?: string;
 }
 export interface ValSummary { total: number; settled: number; refused: number; pending: number; expected: number; unqualified: number; unanswered: number; items: ValItem[] }
 /** Une réponse transmise sans validation enregistrée depuis ce délai : la session a oublié de qualifier. */
@@ -1671,17 +1674,37 @@ export function parseFlags(argv: string[]): Record<string, string> {
   return o;
 }
 
+/** Valeurs de `--hd` qui disent « cette question ne relève d'aucun ticket ». */
+const NO_TICKET = new Set(['aucun', 'aucune', 'none', 'sans']);
+const HD_HELP = 'nomme le ticket de CETTE question (la décision y sera recopiée en note interne), ou « --hd aucun » si elle ne relève d\'aucun ticket';
+/** `--hd` → le ticket nommé, ou « aucun » dit explicitement ; null sans `--hd`. `pattern` : motif d'une référence de
+ *  ticket du poste (celui de la recopie) ; sans lui, toute référence est acceptée. Pur. */
+export function parseHd(raw: string | undefined, pattern: string | null = null): { hd: string | null; none: boolean } | { error: string } | null {
+  const v = (raw ?? '').trim();
+  if (!v) return null;
+  if (NO_TICKET.has(fold(v))) return { hd: null, none: true };
+  if (v.length > 40) return { error: '--hd : référence de ticket trop longue' };
+  let re: RegExp | null = null;
+  if (pattern) try { re = new RegExp(`^(?:${pattern})$`); } catch { /* motif illisible : la recopie le dira */ }
+  if (re && !re.test(v)) return { error: `--hd : « ${v} » n'est pas une référence de ticket reconnue — ${HD_HELP}` };
+  return { hd: v, none: false };
+}
+const hdScope = (h: { hd: string | null; none: boolean }) => ({ hd: h.hd, ...(h.none ? { none: true } : {}) });
+
 /** Événement à ajouter, ou la raison du refus (nommée : la session doit pouvoir corriger sa commande). Pur. */
-export function buildValEvent(kind: string, f: Record<string, string>, sessionId: string, evidence: Evidence[], now: number, evt: string): { event: ValEvent } | { error: string } {
-  if (kind !== 'record' && kind !== 'withdraw' && kind !== 'expect') return { error: `sous-commande inconnue « ${kind} » (expect, record, withdraw, list)` };
+export function buildValEvent(kind: string, f: Record<string, string>, sessionId: string, evidence: Evidence[], now: number, evt: string, hdPattern: string | null = null): { event: ValEvent } | { error: string } {
+  if (kind !== 'record' && kind !== 'withdraw' && kind !== 'expect' && kind !== 'ticket') return { error: `sous-commande inconnue « ${kind} » (expect, record, ticket, withdraw, list)` };
   const q = (f.q ?? '').trim();
   if (!/^[\p{L}\p{N}._-]{1,40}$/u.test(q)) return { error: '--q : identifiant de la question requis (ex. Q1), 40 caractères au plus, sans espace' };
   const recordedBy = f.by === 'owner' ? 'owner' : 'session';
+  const hd = kind === 'withdraw' ? null : parseHd(f.hd, hdPattern);
+  if (hd && 'error' in hd) return hd;
+  if (kind === 'ticket') return hd ? { event: { v: 1, evt, kind: 'ticket', at: now, sessionId, q, scope: hdScope(hd), recordedBy } } : { error: `--hd : ${HD_HELP}` };
   if (kind === 'expect') {
     const question = (f.question ?? '').trim(), to = (f.to ?? '').trim();
     if (!question) return { error: '--question : la question telle que posée est requise' };
     if (!to) return { error: '--to : à qui la question est posée (Prénom Nom)' };
-    return { event: { v: 1, evt, kind: 'expect', at: now, sessionId, q, question: clip(question, 300), to: clip(to, 80), chat: (f.chat ?? '').trim() || null, recordedBy } };
+    return { event: { v: 1, evt, kind: 'expect', at: now, sessionId, q, question: clip(question, 300), to: clip(to, 80), chat: (f.chat ?? '').trim() || null, ...(hd ? { scope: hdScope(hd) } : {}), recordedBy } };
   }
   if (kind === 'withdraw') {
     const note = (f.note ?? '').trim();
@@ -1692,6 +1715,8 @@ export function buildValEvent(kind: string, f: Record<string, string>, sessionId
   if (!question) return { error: '--question : la question telle que posée est requise' };
   const decision = normDecision(f.decision);
   if (!decision) return { error: '--decision : valide, valide-reserve, refuse ou a-preciser' };
+  // Le ticket est un choix obligatoire : sans lui la décision restait dans le journal de la session, sans note nulle part.
+  if (!hd) return { error: `--hd requis : ${HD_HELP}` };
   const reserve = (f.reserve ?? '').trim() || null;
   if (decision === 'valide-reserve' && !reserve) return { error: '--reserve : une validation sous réserve dit laquelle' };
   const quote = (f.quote ?? '').trim();
@@ -1714,7 +1739,7 @@ export function buildValEvent(kind: string, f: Record<string, string>, sessionId
     validator = e.from;
     ev = { chatId: e.chatId, messageId: e.messageId, at: e.at };
   }
-  const scope = { hd: (f.hd ?? '').trim() || null, doc: (f.doc ?? '').trim() || null, pr: (f.pr ?? '').trim() || null };
+  const scope = { ...hdScope(hd), doc: (f.doc ?? '').trim() || null, pr: (f.pr ?? '').trim() || null };
   return { event: { v: 1, evt, kind: 'answer', at: now, sessionId, q, question: clip(question, 300), decision, reserve: reserve ? clip(reserve, 300) : null, validator: clip(validator, 80), channel, evidence: ev, quote, scope, recordedBy } };
 }
 
@@ -1736,16 +1761,18 @@ export function foldValidations(events: ValEvent[], waits: Wait[] = [], now = Da
   for (const e of [...events].sort((a, b) => a.at - b.at)) {
     const cur = by.get(e.q);
     if (e.kind === 'withdraw') { if (cur) { cur.withdrawn = true; cur.state = 'retiree'; cur.at = e.at; cur.changes++; } continue; }
+    // Ticket nommé après coup : il vaut pour la décision en cours de la question (la recopie lit la même règle, ticketOverrides).
+    if (e.kind === 'ticket') { if (cur?.evt && !cur.withdrawn) { cur.hd = (e.scope?.hd ?? '').trim() || null; cur.noTicket = !cur.hd && e.scope?.none === true; } continue; }
     if (e.kind === 'expect') {
       const w = linkedWait(e, waits);
       if (cur && cur.decision) { if (!cur.to) Object.assign(cur, { to: e.to ?? null, expectedAt: e.at }); continue; }   // déjà tranchée : la déclaration tardive ne la rouvre pas
-      by.set(e.q, { q: e.q, question: e.question ?? '', decision: null, reserve: null, validator: null, channel: null, at: e.at, quote: '', withdrawn: false, changes: cur ? cur.changes + 1 : 0, state: 'attendue', to: e.to ?? null, expectedAt: e.at, chatId: w?.chatId || e.chat || null, evt: null, hd: cur?.hd ?? null });
+      by.set(e.q, { q: e.q, question: e.question ?? '', decision: null, reserve: null, validator: null, channel: null, at: e.at, quote: '', withdrawn: false, changes: cur ? cur.changes + 1 : 0, state: 'attendue', to: e.to ?? null, expectedAt: e.at, chatId: w?.chatId || e.chat || null, evt: null, hd: (e.scope?.hd ?? '').trim() || cur?.hd || null });
       continue;
     }
     by.set(e.q, {
       q: e.q, question: e.question ?? cur?.question ?? '', decision: e.decision ?? null, reserve: e.reserve ?? null, validator: e.validator ?? null, channel: e.channel ?? null, at: e.at, quote: clip(e.quote ?? '', 300), withdrawn: false, changes: cur && (cur.decision || cur.withdrawn) ? cur.changes + 1 : cur?.changes ?? 0,
       state: e.decision === 'a-preciser' ? 'a-preciser' : 'tranchee', to: cur?.to ?? null, expectedAt: cur?.expectedAt ?? null, chatId: e.evidence?.chatId ?? cur?.chatId ?? null, evt: e.evt,
-      hd: (e.scope?.hd ?? '').trim() || cur?.hd || null,
+      hd: (e.scope?.hd ?? '').trim() || (e.scope?.none ? null : cur?.hd) || null, noTicket: !(e.scope?.hd ?? '').trim() && e.scope?.none === true,
     });
   }
   // Questions déclarées sans décision : l'attente de leur fil dit si la réponse est venue, a été oubliée, ou n'est jamais venue.
@@ -1774,7 +1801,7 @@ const questionList = (qs: ValItem[]) => qs.map((i) => `${i.q} « ${clip(i.questi
 export function validationHint(cmd: string, sessionId: string, channel: 'teams' | 'mail' | 'inbound' | 'ticket', replies: Reply[], open: ValItem[] = []): string {
   const ids = replies.map((r) => `${r.id} (${r.from})`).join(', ');
   const qs = open.length ? ` Questions attendues dans ce fil (reprends ces ids) : ${questionList(open)}.` : '';
-  return ` Si un de ces messages tranche une question métier (accord, refus, réserve, demande de précision), enregistre CHAQUE décision, une commande par question : ${cmd} validation record --session ${sessionId} --channel ${channel} --message <id> --q <Q1…> --question "<la question posée>" --decision valide|valide-reserve|refuse|a-preciser [--reserve "…"] --quote "<extrait exact>" [--hd <ticket de CETTE question, s'il y en a un>] — ids : ${ids}.${qs} Sinon n'enregistre rien. Une validation métier n'est pas un go.`;
+  return ` Si un de ces messages tranche une question métier (accord, refus, réserve, demande de précision), enregistre CHAQUE décision, une commande par question : ${cmd} validation record --session ${sessionId} --channel ${channel} --message <id> --q <Q1…> --question "<la question posée>" --decision valide|valide-reserve|refuse|a-preciser [--reserve "…"] --quote "<extrait exact>" --hd <ticket de CETTE question | aucun> — ids : ${ids}.${qs} Sinon n'enregistre rien. Une validation métier n'est pas un go.`;
 }
 /** Relance : rappeler les questions encore ouvertes, pour une relance ciblée plutôt que générique. */
 export const reminderQuestions = (open: ValItem[]): string => (open.length ? ` Questions encore sans réponse dans ce fil : ${questionList(open)} — cite-les dans la relance.` : '');
@@ -1813,7 +1840,12 @@ export function validationSummaries(vdir: string, waits: Wait[] = [], now = Date
     if (!n.endsWith('.jsonl') || n.endsWith('.evidence.jsonl')) continue;
     const sid = n.slice(0, -6); const s = foldValidations(loadValEvents(vdir, sid), waits, now);
     const ex = readJson<ExportState>(join(vdir, `${sid}.exports.json`));
-    if (ex) for (const i of s.items) { const x = exportStatus(ex, i.evt); if (x) i.exported = x; }
+    const named = ex ? ticketOverrides(loadValEvents(vdir, sid)) : null;
+    if (ex) for (const i of s.items) {
+      const x = exportStatus(ex, i.evt); if (!x) continue;
+      // Ticket nommé depuis la dernière passe : la raison gardée (« sans --hd ») est périmée, la note part à la suivante.
+      i.exported = (x === 'skip:sans --hd' || x === 'skip:aucun ticket') && named!.get(i.evt ?? '')?.scope.hd ? 'a-venir' : x;
+    }
     if (s.items.length) out[sid] = s;
   }
   return out;
@@ -1912,7 +1944,7 @@ export function replayMoves(dir: string, now: number): number {
 }
 
 /** `validation record|withdraw|list` : renvoie [code de sortie, texte à afficher]. */
-export function validationCommand(dir: string, argv: string[], env: Record<string, string | undefined>, now: number, evt: string, tw: TicketWatchConfig | null = null): [number, string] {
+export function validationCommand(dir: string, argv: string[], env: Record<string, string | undefined>, now: number, evt: string, tw: TicketWatchConfig | null = null, hdPattern: string | null = null): [number, string] {
   const sub = argv[0] ?? '';
   const f = parseFlags(argv.slice(1));
   const sid = (f.session || env.CLAUDE_CODE_SESSION_ID || '').trim();
@@ -1929,7 +1961,18 @@ export function validationCommand(dir: string, argv: string[], env: Record<strin
     if (t && (f.question ?? '').trim() && (f.to ?? '').trim() && /^[\p{L}\p{N}._-]{1,40}$/u.test((f.q ?? '').trim())) { openTicketWait(dir, sid, t, f.question!.trim(), null, now); f.chat = ticketChat(t.id); }
     if (!tw) unwatched = ' — tickets non surveillés sur ce poste (ticketWatch de modules.teams) : la réponse sera à rapporter';
   }
-  const r = buildValEvent(sub, f, sid, loadEvidence(vdir, sid), now, evt);
+  if (sub === 'ticket') {
+    const q = (f.q ?? '').trim(), hd = (f.hd ?? '').trim();
+    const err = nameTicket(dir, sid, q, hd, now, evt, hdPattern, f.by === 'owner' ? 'owner' : 'session');
+    return err ? [1, err] : [0, `${q} : ${NO_TICKET.has(fold(hd)) ? 'aucun ticket' : `ticket ${hd} — la décision y sera recopiée à la prochaine passe`}`];
+  }
+  // Une décision sans `--hd` reprend le ticket déjà dit pour la même question (à sa déclaration, ou à une décision précédente).
+  let inherited = '';
+  if (sub === 'record' && !(f.hd ?? '').trim()) {
+    const prev = loadValEvents(vdir, sid).filter((e) => e.q === (f.q ?? '').trim() && e.kind !== 'withdraw' && (e.scope?.hd || e.scope?.none)).sort((a, b) => a.at - b.at).pop();
+    if (prev) { f.hd = prev.scope!.hd || 'aucun'; inherited = ' (repris de la question)'; }
+  }
+  const r = buildValEvent(sub, f, sid, loadEvidence(vdir, sid), now, evt, hdPattern);
   if ('error' in r) return [1, r.error];
   if (r.event.kind === 'withdraw' && !loadValEvents(vdir, sid).some((e) => e.q === r.event.q)) return [1, `aucune validation ${r.event.q} à retirer dans cette session`];
   appendValEvent(vdir, r.event);
@@ -1939,7 +1982,24 @@ export function validationCommand(dir: string, argv: string[], env: Record<strin
     const w = linkedWait(e, loadWaits(dir));
     return [0, `${e.q} attendue de ${e.to}` + (w ? ` — rattachée au fil ${w.chatLabel ?? w.chatId}` : ' — pas encore de message envoyé dans les 30 min : elle se rattachera à celui qui part') + unwatched];
   }
-  return [0, e.kind === 'withdraw' ? `${e.q} retirée` : `${e.q} : ${DECISION_LABEL[e.decision!]} par ${e.validator} (${e.channel}) — enregistré` + (e.scope?.hd ? `, sera recopiée sur ${e.scope.hd}` : ' (sans --hd : recopiée sur aucun ticket)')];
+  return [0, e.kind === 'withdraw' ? `${e.q} retirée` : `${e.q} : ${DECISION_LABEL[e.decision!]} par ${e.validator} (${e.channel}) — enregistré` + (e.scope?.hd ? `, sera recopiée sur ${e.scope.hd}${inherited}` : `, aucun ticket${inherited} : recopiée nulle part`)];
+}
+
+/** Nomme après coup le ticket d'une décision déjà enregistrée (`validation ticket`, bouton de la page) : un événement
+ *  de plus dans le journal, la recopie suit à la prochaine passe. Refusé si la décision est déjà en note sur un ticket
+ *  (une note ne se retire pas : une nouvelle décision s'enregistre). Rend la raison du refus, ou null. */
+export function nameTicket(dir: string, sessionId: string, q: string, hd: string, now: number, evt: string, hdPattern: string | null, by: 'session' | 'owner'): string | null {
+  if (!safeSid(sessionId)) return T('session invalide', 'invalid session');
+  const vdir = validationsDir(dir);
+  const r = buildValEvent('ticket', { q, hd, by }, sessionId, [], now, evt, hdPattern);
+  if ('error' in r) return r.error;
+  const cur = foldValidations(loadValEvents(vdir, sessionId), [], now).items.find((i) => i.q === q);
+  if (!cur?.evt || cur.withdrawn) return T(`aucune décision ${q} enregistrée dans cette session`, `no decision ${q} recorded in this session`);
+  const done = readJson<ExportState>(join(vdir, `${sessionId}.exports.json`))?.[cur.evt];
+  if (done?.ok) return T(`${q} est déjà en note sur ${done.ticket ?? 'un ticket'} : une note ne se retire pas, enregistre une nouvelle décision`, `${q} is already a note on ${done.ticket ?? 'a ticket'}: a note cannot be taken back, record a new decision`);
+  appendValEvent(vdir, r.event);
+  mkdirSync(dir, { recursive: true }); writeSummary(dir, now);
+  return null;
 }
 
 /** Hook : enregistre l'attente, remplace les attentes vivantes de la MÊME session dans le MÊME chat (D9).
@@ -2043,11 +2103,22 @@ export const EXPORT_MAX_AGE_MS = 7 * 86_400_000;
 const EXPORT_MAX_TRIES = 3, EXPORT_RETRY_MS = 10 * 60_000;
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+/** Ticket nommé après coup, par décision : un événement `ticket` vaut pour la dernière décision de sa question qui le
+ *  précède (le dernier l'emporte). `at` : quand il a été nommé — l'âge de la recopie part de là. Pur. */
+export function ticketOverrides(events: ValEvent[]): Map<string, { scope: NonNullable<ValEvent['scope']>; at: number }> {
+  const last = new Map<string, string>(), out = new Map<string, { scope: NonNullable<ValEvent['scope']>; at: number }>();
+  for (const e of [...events].sort((a, b) => a.at - b.at)) {
+    if (e.kind === 'answer') last.set(e.q, e.evt);
+    else if (e.kind === 'withdraw') last.delete(e.q);
+    else if (e.kind === 'ticket' && last.has(e.q)) out.set(last.get(e.q)!, { scope: { hd: e.scope?.hd ?? null, ...(e.scope?.none ? { none: true } : {}) }, at: e.at });
+  }
+  return out;
+}
 /** Ticket où recopier : celui que la validation NOMME (`--hd`), seulement ; sinon la raison. Pur. */
 export function exportTarget(e: Pick<ValEvent, 'scope'>, pattern: string): { ticket: string; id: string } | { skip: string } {
   let re: RegExp; try { re = new RegExp(`^(?:${pattern})$`); } catch { return { skip: 'motif de ticket invalide' }; }
   const ref = (e.scope?.hd ?? '').trim();
-  if (!ref) return { skip: 'sans --hd' };
+  if (!ref) return { skip: e.scope?.none ? 'aucun ticket' : 'sans --hd' };
   const m = re.exec(ref);
   return m ? { ticket: ref, id: m[1] ?? m[0] } : { skip: 'ticket non reconnu' };
 }
@@ -2084,7 +2155,8 @@ export function runExports(dir: string, cfg: ExportConfig, now: number, dryRun: 
   for (const n of names) {
     if (!n.endsWith('.jsonl') || n.endsWith('.evidence.jsonl')) continue;
     const sid = n.slice(0, -6);
-    const todo = loadValEvents(vdir, sid).filter((e) => e.kind === 'answer' && now - e.at < EXPORT_MAX_AGE_MS);
+    const events = loadValEvents(vdir, sid), named = ticketOverrides(events);
+    const todo = events.filter((e) => e.kind === 'answer' && now - Math.max(e.at, named.get(e.evt)?.at ?? 0) < EXPORT_MAX_AGE_MS);
     if (!todo.length) continue;
     const file = join(vdir, `${sid}.exports.json`);
     const st: ExportState = readJson<ExportState>(file) ?? {};
@@ -2092,7 +2164,7 @@ export function runExports(dir: string, cfg: ExportConfig, now: number, dryRun: 
     for (const e of todo) {
       const cur = st[e.evt];
       if (cur?.ok || (cur && cur.tries >= EXPORT_MAX_TRIES) || (cur?.error && now - cur.at < EXPORT_RETRY_MS)) continue;
-      const t = exportTarget(e, cfg.ticketPattern);
+      const t = exportTarget(named.has(e.evt) ? { scope: named.get(e.evt)!.scope } : e, cfg.ticketPattern);
       if ('skip' in t) { if (cur?.skip !== t.skip) { st[e.evt] = { at: now, ok: false, skip: t.skip, tries: cur?.tries ?? 0 }; changed = true; } res.skipped++; continue; }
       const html = join(vdir, `_note-${e.evt}.html`);
       writeFileSync(html, validationNoteHtml(e), 'utf8');
@@ -2799,8 +2871,8 @@ async function main(argv: string[]): Promise<number> {
     console.log('ok'); return 0;
   }
   if (cmd === 'validation') {
-    // node teams-watcher.ts validation <record|withdraw|list> --session <id> … — appelé par la session elle-même.
-    const [code, out] = validationCommand(dir, argv.slice(1), process.env, Date.now(), randomUUID(), cfg.ticketWatch);
+    // node teams-watcher.ts validation <expect|record|ticket|withdraw|list> --session <id> … — appelé par la session elle-même.
+    const [code, out] = validationCommand(dir, argv.slice(1), process.env, Date.now(), randomUUID(), cfg.ticketWatch, cfg.export?.ticketPattern ?? null);
     (code ? console.error : console.log)(out); return code;
   }
   if (cmd === 'ticket-wait') {

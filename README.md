@@ -661,7 +661,7 @@ machine itself, never remotely.
 | `tickets` | The ticket a session is about, on its card, as a link to your ticket tool; its "current subject" when the prompts move on to another ticket. Nothing in sessions-desk knows a ticket tool: this module says how a reference looks, where a ticket lives and how to read one, and the launcher and the tagger go through it | `pattern`: a regular expression for a reference as you write it, whose first group is the ticket id (`"ABC-(\\d{4,10})"`) · `ref`: how a reference is written from its id (`"ABC-{id}"`; default: the literal start of `pattern`) · `url`: the address of a ticket (`"https://tickets.example.com/t/{id}"`) · `label`: the tool name shown in the page · `lookup`: a read-only command that prints one ticket as JSON (`["python", "C:/tools/tickets.py", "ticket", "{id}"]`; `{id}` is appended when absent), in the shape described under [Reading a ticket](#reading-a-ticket); protected |
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
 | `automations` | Your scheduled scripts (cleanups, reports…): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`) · `health` (what the script watches, see below) |
-| `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, and a notification when it reaches production (for the open session that carries the pull request, otherwise for the last closed one that did: the click opens it in the page) | `file`: the JSON reading a collector of yours keeps up to date (format below) |
+| `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, a "Deployment" section in the session's sheet (pull request not merged yet, awaiting deployment and by which components, rolling out, in production and since when), and a notification when it reaches production (for the open session that carries the pull request, otherwise for the last closed one that did: the click opens it in the page) | `file`: the JSON reading a collector of yours keeps up to date (format below) |
 | `gestures` | On a session's card, the engaging gestures it made in the last 24 hours (merge, deploy, send a message…) that you did not ask for, and those a tool of yours refused — see [Gestures journal](#gestures-journal) | `file`: the journal a tool of yours writes, one JSON line per gesture |
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with |
@@ -713,6 +713,28 @@ sign-in. Off by default.
   holds the ticket system's address and token. A ticket is read every `everyMinutes` (10 by default, 2 at least).
 - **No automatic reminder**: a reminder on a ticket would be one more note that notifies people. Without an answer you
   are alerted the next working day; "Remind now" on the page wakes the session, which writes the follow-up note.
+
+### Business decisions copied to their ticket
+
+A reply that settles a business question (Teams, email, a ticket note, or reported by you) is recorded by the session
+with `validation record`, with the exact quote as proof. With `export` in the `teams` module, each decision is also
+written as an internal note on the ticket it names. Off by default.
+
+```json
+"teams": { "enabled": true, "export": { "command": ["python", "C:/tools/tickets.py", "validationnote"], "ticketPattern": "ABC-(\\d+)" } }
+```
+
+- **The ticket is a required choice.** `validation record` refuses a decision without `--hd <reference>` or
+  `--hd aucun` ("no ticket", said on purpose), and a reference `ticketPattern` does not recognise. The ticket is
+  the one the session names for that question, never one deduced from the session: a session often works on several
+  subjects. `validation expect --hd …` names it when the question is asked; the decision then takes it over.
+- **Naming it afterwards.** On the page, a decision recorded without a ticket is flagged ("⚠️ aucun ticket nommé")
+  and carries a "Nommer le ticket" button; `validation ticket --q Q1 --hd <reference>` does the same from a session.
+  The note leaves at the watcher's next pass, whatever the age of the decision. Once a decision is a note on a
+  ticket its ticket cannot change: a note is not taken back, record a new decision instead.
+- **`command`** receives `<ticket id> <HTML file of the note> --evt <event id>` and prints `POSTED` or `ALREADY`: it
+  alone guarantees one note per event. A failure is tried again 10 minutes later, three times at most. Decisions
+  older than 7 days are not copied, unless their ticket was named since.
 
 ### Commands on events
 

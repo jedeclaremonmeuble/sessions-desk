@@ -9,5 +9,6 @@ async function loadDeploys() {}
 function openDeploys() {}
 function closeDeploys() { deployMode = false; }
 function renderDeploys() {}
-// Fiche et tuile d'une session : aucune étiquette de déploiement.
+// Fiche et tuile d'une session : aucune étiquette de déploiement, bloc « Déploiement » jamais rempli (il reste masqué).
 function deployTag() { return null; }
+function deployDraw() {}

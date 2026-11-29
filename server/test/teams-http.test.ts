@@ -22,8 +22,8 @@ const body = (v: unknown) => async (): Promise<unknown> => v;
 const INVALID = { error: 'demande invalide' };
 
 describe('TeamsHttp : les routes du module teams', () => {
-  test('les sept routes du module, et elles seules', () => {
-    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-conversations', '/api/teams-digest', '/api/teams-link', '/api/teams-reply', '/api/teams-seen', '/api/teams-thread', '/api/teams-wait']);
+  test('les routes du module, et elles seules', () => {
+    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-conversations', '/api/teams-digest', '/api/teams-link', '/api/teams-reply', '/api/teams-seen', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
   });
 
   test('lectures sur un dossier d\'état vide : liste absente, fil inconnu', async () => {
@@ -34,7 +34,7 @@ describe('TeamsHttp : les routes du module teams', () => {
 
   test('corps illisible ⇒ 400, sans rien changer', async () => {
     const { t, changed } = make();
-    for (const p of ['/api/teams-wait', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-seen']) {
+    for (const p of ['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-seen']) {
       expect(await t.handle(p, none, body(null)), p).toEqual({ status: 400, body: '{}' });
     }
     expect(changed()).toBe(0);
@@ -52,9 +52,18 @@ describe('TeamsHttp : les routes du module teams', () => {
       ['/api/teams-link', { action: 'attach', chatId: 'pas un chat', sessionId: 'aaaa-1111' }],
       ['/api/teams-link', { action: 'attach', chatId: '19:abc@thread.v2', sessionId: 'pas une session !' }],
       ['/api/teams-seen', { action: 'autre', chatId: '*', at: 1 }],
+      ['/api/teams-validation-ticket', { sessionId: 'pas une session !', q: 'Q1', hd: 'HD-111111' }],
+      ['/api/teams-validation-ticket', { sessionId: 'aaaa-1111', q: 'Q1', hd: '  ' }],
     ];
     for (const [p, j] of cases) expect(await t.handle(p, none, body(j)), p + ' ' + JSON.stringify(j)).toEqual({ status: 200, body: JSON.stringify(INVALID) });
     expect(changed()).toBe(cases.length);
+  });
+
+  test('ticket d\'une décision : un identifiant de session réel passe le contrôle de forme', async () => {
+    const { t } = make();
+    const r = await t.handle('/api/teams-validation-ticket', none, body({ sessionId: 'aaaaaaaa-1111-4222-8333-444444444444', q: 'Q1', hd: 'HD-111111' }));
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body).error).not.toBe('demande invalide');
   });
 
   test('fil confié à une nouvelle session : le dossier doit être un de ceux proposés', async () => {
