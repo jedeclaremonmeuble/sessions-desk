@@ -6405,7 +6405,9 @@ function renderDetail(force) {
       const et = el('span', null, T('Étapes', 'Steps')), en = el('span'); en.id = 'ctxen'; et.append(en);
       const ca = el('div', 'ctxsess'); ca.id = 'ctxaidlc';
       const at = el('span', null, T('Plan AI-DLC', 'AI-DLC plan')), an = el('span'); an.id = 'ctxan'; at.append(an);
-      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('aidlc', at, ca), ctxSection('files', ft, cf), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
+      const cd = el('div', 'ctxsess'); cd.id = 'ctxdeploy';
+      const dt = el('span', null, T('Déploiement', 'Deployment')), dn = el('span'); dn.id = 'ctxdn'; dt.append(dn);
+      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('aidlc', at, ca), ctxSection('files', ft, cf), ctxSection('deploy', dt, cd), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -6545,6 +6547,13 @@ function renderDetail(force) {
     else { if (ca) ca.replaceChildren(); ab = el('details', 'twaits indic aidlc'); ab.id = 'aidlc'; ab.hidden = true; head.append(ab); }
     aidlcDraw(it);
   }
+  // Déploiement de la PR de la session (module « deployments ») : sa section de la colonne, sinon un bloc dépliable de l'en-tête.
+  {
+    const cd = $('ctxdeploy'); let db = cd && cd.firstElementChild;
+    if (side && cd) { if (!db) { db = el('div', 'twaits deploy'); db.id = 'deploy'; db.hidden = true; cd.append(db); } }
+    else { if (cd) cd.replaceChildren(); db = el('details', 'twaits indic deploy'); db.id = 'deploy'; db.hidden = true; head.append(db); }
+    deployDraw(it);
+  }
   ctxSync();
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
@@ -6595,7 +6604,7 @@ function ctxSection(name, title, content) {
 const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };
 // Une section disparaît quand elle n'a rien à montrer (contenu dans l'en-tête, rien d'attendu, indicateurs pas encore lus).
 function ctxSync() {
-  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles'], ['ctxs-steps', 'ctxsteps'], ['ctxs-aidlc', 'ctxaidlc']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
+  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles'], ['ctxs-steps', 'ctxsteps'], ['ctxs-aidlc', 'ctxaidlc'], ['ctxs-deploy', 'ctxdeploy']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
 }
 // Rang, dans la conversation chargée, du message de Claude qui porte la liste des étapes ; -1 s'il n'y est pas (pas
 // encore chargé, ou conversation non affichée). Plusieurs blocs d'un même message ont la même date : le plus long.
