@@ -475,7 +475,7 @@ a safe first look.
 - `parity/` is the main integration suite. It was written to compare the historical PowerShell server with the Node
   one; without `legacy/` (this repository) it runs against Node only (`KINDS`).
 - **Page tests** (`*-page.test.ts`) do not run a browser: they cut a function out of the page scripts (`pageSource()`,
-  `test/page-source.ts`: `app.js`, `launcher.js` and `start.js` end to end) with a regular
+  `test/page-source.ts`: `app.js`, the script of each page module and `start.js` end to end) with a regular
   expression and run it with `new Function`. `setup-page-globals.ts` provides `T` (French) and `LOCALE`. So a page
   function under test must stay **pure** and findable by its signature; renaming or wrapping it breaks the test's
   extraction, not only its assertions.
@@ -483,16 +483,24 @@ a safe first look.
 
 ## The page (`page/app.js`, `page/launcher.js`, `page/start.js`)
 
-Three classic scripts, loaded in this order by `index.html` and sharing one global scope:
+Classic scripts, loaded in this order by `index.html` and sharing one global scope: the core, one script per page
+module, the start.
+
+**Page modules are a table** — `PAGE_MODULES` in `server/src/page-modules.ts`: for each optional module that has page
+code, its name, its script, its empty stand-in and what turns it on. The address of the script, its reading through
+the relay (`PAGE`, `REMOTE_OK`), the page fingerprint, `pageSource()` and `page-syntax.test.ts` all follow the table.
+The server sends a module's script only when the module is on (`pageFile`, `http.ts`); otherwise the same address
+serves the stand-in, which defines, empty, the few names the rest of the page calls from the module — so the page
+tests nothing. `page-syntax.test.ts` keeps each pair in step: every name of the script that the rest of the page
+cites must be in the stand-in, and nothing else; the scripts must compile together with every module on or off, with
+no name declared twice; and `index.html` must load exactly the table's scripts, in its order. **Giving a module page
+code of its own** is a line in the table, a `<script>` tag in `index.html` and a stand-in file.
 
 - `app.js` — the core: everything that does not depend on an optional module's tool.
 - `launcher.js` — the page part of the `launcher` module (its screen, its requests in the list and the mosaic, a
-  request's detail, its cards, orders and takeover forms). The server sends it only when the module is on
-  (`pageFile`, `http.ts`); otherwise `/launcher.js` serves `launcher-off.js`, which defines, empty, the few names the
-  core calls from the launcher (`runGroup`, `loadRuns`, `openLauncher`, `mosaicRunTile`, `sessionRequestOf`…).
-  `page-syntax.test.ts` keeps the two in step: every name of `launcher.js` the core cites must be in `launcher-off.js`,
-  and nothing else; and the scripts must compile together either way, with no name declared twice. A new call from
-  the core into the launcher therefore means a stand-in in `launcher-off.js`.
+  request's detail, its cards, orders and takeover forms). Its stand-in is `launcher-off.js` (`runGroup`, `loadRuns`,
+  `openLauncher`, `mosaicRunTile`, `sessionRequestOf`…): a new call from the core into the launcher means a stand-in
+  there.
 - `start.js` — the start of the page (first state read, timers): it runs once the core and the module are defined.
 
 Sections are marked by `// ── Title ──` comments. Search for those to find your way; the main ones, in order:

@@ -1,15 +1,17 @@
 // La page entière doit se compiler. Les autres tests de la page n'en extraient que des fonctions : une erreur de syntaxe
 // ailleurs dans app.js passait la CI et donnait une page vide (liste des sessions jamais remplie).
-// La page est faite de scripts chargés l'un après l'autre (index.html) : le cœur, le module lanceur — ou son remplaçant
-// vide quand le module est éteint — et le démarrage. Ils partagent la même portée : un nom déclaré deux fois la casse.
+// La page est faite de scripts chargés l'un après l'autre (index.html) : le cœur, le script de chaque module de la page
+// (src/page-modules.ts) — ou son remplaçant vide quand le module est éteint — et le démarrage. Ils partagent la même
+// portée : un nom déclaré deux fois la casse.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import { pageFile } from '../src/http.ts';
+import { PAGE_MODULES, PAGE_SCRIPTS, servedFile } from '../src/page-modules.ts';
 
 const read = (f: string): string => readFileSync(fileURLToPath(new URL('../../page/' + f, import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
-const FILES = ['app.js', 'launcher.js', 'launcher-off.js', 'start.js'];
+const FILES = [...PAGE_SCRIPTS, ...PAGE_MODULES.map((m) => m.off)];
 
 /** Noms déclarés au premier niveau d'un script (fonctions, const, let, var). */
 function topNames(js: string): Set<string> {
@@ -25,38 +27,61 @@ function topNames(js: string): Set<string> {
 const code = (js: string): string => js.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
 const cites = (js: string, name: string): boolean => new RegExp('(?<![\\w$.])' + name.replace(/\$/g, '\\$') + '(?![\\w$])').test(js);
 
+/** Toutes les façons d'allumer ou d'éteindre les modules de la page : pour chacune, les scripts que le navigateur reçoit. */
+const COMBOS: string[][] = PAGE_MODULES.reduce<string[][]>((acc, m) => acc.flatMap((c) => [[...c, m.script], [...c, m.off]]), [[]]);
+/** Noms relevés dans le script d'un module que le reste de la page emploie sans parler de lui. Homonymes, pas des
+ *  appels : « of » (« for (const x of …) », relevé dans une ligne `const a = …, of = …`), « ais » (« français »). */
+const HOMONYMS: Record<string, string[]> = { launcher: ['of', 'ais'] };
+
 describe('scripts de la page', () => {
   test.each(FILES)('page/%s se compile', (f) => {
     expect(() => new Script(read(f), { filename: 'page/' + f })).not.toThrow();
   });
-  test('index.html les charge dans l’ordre : cœur, module lanceur, démarrage', () => {
+  test('index.html les charge dans l’ordre : cœur, modules de la table, démarrage — et aucun autre', () => {
     const html = read('index.html');
-    const at = (s: string): number => html.indexOf('<script src="/' + s + '"></script>');
-    expect(at('app.js')).toBeGreaterThan(0);
-    expect(at('launcher.js')).toBeGreaterThan(at('app.js'));
-    expect(at('start.js')).toBeGreaterThan(at('launcher.js'));
+    const loaded = [...html.matchAll(/<script src="\/([^"]+)"><\/script>/g)].map((m) => m[1]);
+    expect(loaded).toEqual([...PAGE_SCRIPTS]);
   });
-  test('assemblés, lanceur allumé ou éteint : aucun nom déclaré deux fois', () => {
-    for (const mod of ['launcher.js', 'launcher-off.js']) {
-      const files = ['app.js', mod, 'start.js'];
-      expect(() => new Script(files.map(read).join('\n'), { filename: files.join('+') }), mod).not.toThrow();
+  test('la table : un script et un remplaçant par module, tous distincts', () => {
+    const names = PAGE_MODULES.flatMap((m) => [m.script, m.off]);
+    expect(new Set(names).size).toBe(names.length);
+    expect(new Set(PAGE_MODULES.map((m) => m.name)).size).toBe(PAGE_MODULES.length);
+    for (const n of names) expect(n, n).toMatch(/^[a-z][a-z0-9-]*\.js$/);
+    expect(PAGE_SCRIPTS[0]).toBe('app.js');
+    expect(PAGE_SCRIPTS[PAGE_SCRIPTS.length - 1]).toBe('start.js');
+  });
+  test('assemblés, chaque module allumé ou éteint : aucun nom déclaré deux fois', () => {
+    for (const mods of COMBOS) {
+      const files = ['app.js', ...mods, 'start.js'];
+      expect(() => new Script(files.map(read).join('\n'), { filename: files.join('+') }), files.join('+')).not.toThrow();
     }
   });
-  test('le serveur ne sert le code du lanceur que si le module est allumé', () => {
-    expect(pageFile('/launcher.js', { launcher: { root: 'C:\\lanceur' } })).toBe('launcher.js');
-    expect(pageFile('/launcher.js', { launcher: null })).toBe('launcher-off.js');
-    expect(pageFile('/app.js', { launcher: null })).toBe('app.js');
-    expect(pageFile('/start.js', { launcher: null })).toBe('start.js');
+  test.each(PAGE_MODULES.map((m) => [m.name, m] as const))('le serveur ne sert le code du module « %s » que s’il est allumé', (_n, m) => {
+    const others = Object.fromEntries(PAGE_MODULES.filter((x) => x !== m).map((x) => [x.name, null]));
+    expect(m.on({ ...others, [m.name]: { enabled: true } })).toBe(true);
+    for (const off of [null, undefined, false]) expect(m.on({ ...others, [m.name]: off }), String(off)).toBe(false);
+    expect(m.on({})).toBe(false);
+    expect(servedFile(m.script, { [m.name]: {} })).toBe(m.script);
+    expect(servedFile(m.script, {})).toBe(m.off);
+    expect(pageFile('/' + m.script, { [m.name]: {} })).toBe(m.script);
+    expect(pageFile('/' + m.script, { [m.name]: null })).toBe(m.off);
   });
-  test('le remplaçant définit tout ce que le cœur appelle du lanceur, et rien d’autre', () => {
-    const core = code(read('app.js') + '\n' + read('start.js'));
-    const plug = topNames(read('launcher.js')), off = topNames(read('launcher-off.js'));
-    // Noms relevés dans launcher.js que le cœur emploie sans parler du lanceur : « of » (« for (const x of …) », relevé
-    // dans une ligne `const a = …, of = …`), « ais » (« français »). Homonymes, pas des appels.
-    const homonyms = new Set(['of', 'ais']);
-    const needed = [...plug].filter((n) => !homonyms.has(n) && cites(core, n)).sort();
-    expect(needed.filter((n) => !off.has(n)), 'appelés par le cœur, absents de launcher-off.js').toEqual([]);
-    expect([...off].filter((n) => !plug.has(n)).sort(), 'dans launcher-off.js sans être dans launcher.js').toEqual([]);
-    expect([...off].filter((n) => !needed.includes(n)).sort(), 'dans launcher-off.js sans que le cœur les appelle').toEqual([]);
+  test('le reste de la page est servi tel quel ; un remplaçant n’a pas d’adresse', () => {
+    expect(pageFile('/', {})).toBe('index.html');
+    expect(pageFile('/app.js', {})).toBe('app.js');
+    expect(pageFile('/start.js', {})).toBe('start.js');
+    expect(pageFile('/app.css', {})).toBe('app.css');
+    for (const m of PAGE_MODULES) expect(pageFile('/' + m.off, { [m.name]: {} })).toBe('');
+    for (const p of ['/absent.js', '/toString', '/__proto__', '']) expect(pageFile(p, {}), p).toBe('');
+  });
+  test.each(PAGE_MODULES.map((m) => [m.name, m] as const))('le remplaçant de « %s » définit tout ce que le reste de la page appelle du module, et rien d’autre', (_n, m) => {
+    // Le reste de la page : le cœur, le démarrage et les scripts des autres modules (un module peut être allumé sans l'autre).
+    const rest = code(PAGE_SCRIPTS.filter((f) => f !== m.script).map(read).join('\n'));
+    const plug = topNames(read(m.script)), off = topNames(read(m.off));
+    const homonyms = new Set(HOMONYMS[m.name] ?? []);
+    const needed = [...plug].filter((n) => !homonyms.has(n) && cites(rest, n)).sort();
+    expect(needed.filter((n) => !off.has(n)), 'appelés par le reste de la page, absents de ' + m.off).toEqual([]);
+    expect([...off].filter((n) => !plug.has(n)).sort(), 'dans ' + m.off + ' sans être dans ' + m.script).toEqual([]);
+    expect([...off].filter((n) => !needed.includes(n)).sort(), 'dans ' + m.off + ' sans que le reste de la page les appelle').toEqual([]);
   });
 });
