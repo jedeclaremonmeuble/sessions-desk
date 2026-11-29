@@ -199,3 +199,14 @@ export class Mutex {
     return p;
   }
 }
+
+/** Propriété d'un objet issu de ConvertFrom-Json : PowerShell la trouve sans tenir compte de la casse. */
+export function pget(o: unknown, name: string): unknown {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return undefined;
+  const r = o as Record<string, unknown>;
+  if (name in r) return r[name];
+  const k = Object.keys(r).find((x) => x.toLowerCase() === name.toLowerCase());
+  return k === undefined ? undefined : r[k];
+}
+/** Un corps de requête JSON exploitable : un objet (ou, comme le .ps1, toute valeur « vraie »). */
+export function isObjBody(j: unknown): boolean { return psTruthy(j) || (j !== null && typeof j === 'object' && !Array.isArray(j)); }

@@ -49,20 +49,20 @@ import { IndicatorReader, resolveCited } from './indicators.ts';
 import { upload } from './upload.ts';
 import { readImage } from './image.ts';
 import { fileHeaders, fileNameOk, MAX_NAMES, parseHints, pathKey, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
-import { addContent, exists, GUID, ieq, nowMs, psArray, psIntZero, psString, psTruthy, readJson, setContentAtomic, sleep, tryParseInt, tryParseUInt } from './util.ts';
+export { pget } from './util.ts';
+import { addContent, exists, GUID, ieq, isObjBody, nowMs, pget, psArray, psIntZero, psString, psTruthy, readJson, setContentAtomic, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
 import { active as handoffActive, Handoffs, sessionName, type Job } from './handoff.ts';
 import { acceptPrompt, fullPrompt, Inbox, installHistory, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
 import { versionReader } from './version.ts';
 import { perfNote, setPhase } from './stall.ts';
 import { LoopWatch } from './loop-watch.ts';
-import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
 import { TeamsWaits } from './teams-waits.ts';
 import { PAGE_MODULES, PAGE_SCRIPTS, servedFile, type ModulesOn } from './page-modules.ts';
-import { applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, unlinkConversation } from './teams-watcher.ts';
 
 /** Identifiant de CE démarrage du serveur : la page sait ainsi qu'il a redémarré, même entre deux lectures. */
 const BOOT = `${Date.now().toString(36)}-${process.pid}`;
@@ -104,7 +104,6 @@ export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
-const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/order']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 const GESTURE_ROUTES = new Set(['/api/gestures']);
@@ -131,14 +130,6 @@ function aboveRoot(raw: string): boolean {
 
 interface Queued { req: IncomingMessage; res: ServerResponse; path: string; query: URLSearchParams }
 
-/** Propriété d'un objet issu de ConvertFrom-Json : PowerShell la trouve sans tenir compte de la casse. */
-export function pget(o: unknown, name: string): unknown {
-  if (!o || typeof o !== 'object' || Array.isArray(o)) return undefined;
-  const r = o as Record<string, unknown>;
-  if (name in r) return r[name];
-  const k = Object.keys(r).find((x) => x.toLowerCase() === name.toLowerCase());
-  return k === undefined ? undefined : r[k];
-}
 const header = (req: IncomingMessage, name: string): string | undefined => { const v = req.headers[name]; return Array.isArray(v) ? v.join(',') : v; };
 function isLoopback(a: string | undefined): boolean { return !!a && (a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1' || a.startsWith('127.')); }
 
@@ -243,7 +234,8 @@ export class Server {
   #queue: Queued[] = [];
   #wake: (() => void) | null = null;
   #dirty = false;
-  readonly #kick = new DeliveryKick();
+  /** Module « teams » : ses routes, ses lancements du veilleur, ce qui suit une passation (teams-http.ts). */
+  readonly teams: TeamsHttp;
   #firstState!: () => void;
   /** Résolue au premier état calculé par la boucle (trace de démarrage). */
   readonly firstState = new Promise<void>((ok) => { this.#firstState = ok; });
@@ -259,6 +251,8 @@ export class Server {
     this.d = d; this.cfg = d.cfg;
     // Les attentes sur quelqu'un d'autre (waits.ts) viennent du module « teams » : le cœur ne lit que ce contrat.
     d.waits = new TeamsWaits(() => d.sf('teams-waits'), () => this.cfg.modules.teams);
+    this.teams = new TeamsHttp({ dir: () => d.sf('teams-waits'), on: () => this.cfg.modules.teams, primary: this.cfg.primary, claude: this.cfg.claude, configFile: this.cfg.configFile,
+      folders: () => d.newFolders(), changed: () => d.waits?.forget() });
     this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
@@ -319,10 +313,7 @@ export class Server {
       const dir = join(dirname(this.cfg.configFile), 'environments'), old = join(dir, `${from}.json`), next = join(dir, `${to}.json`);
       if (GUID.test(from) && GUID.test(to) && exists(old) && !exists(next)) renameSync(old, next);
     });
-    if (this.cfg.modules.teams) step('Teams', () => {
-      const r = moveSession(this.d.sf('teams-waits'), from, to, nowMs());
-      if (typeof r === 'string') throw new Error(r);
-    });
+    step('Teams', () => { const err = this.teams.follow(from, to, nowMs()); if (err) throw new Error(err); });
   }
   #handoffNotify(j: Job): void {
     const label = j.title ?? j.from.slice(0, 8);
@@ -861,7 +852,7 @@ export class Server {
             lw.step('passation');
             if (this.cfg.primary) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
             if (this.cfg.primary && this.cfg.modules.team) try { for (const run of this.transfers.tick((st as { sessions: never[] }).sessions)) void run.then(() => { this.#dirty = true; this.#wake?.(); }); } catch (e) { this.logError(`transfert : ${(e as Error).message}`); }
-            try { this.#kickTeams(st as { sessions?: KickSession[]; teams?: unknown }, now); } catch { /* idem */ }
+            try { this.teams.kick(st as { sessions?: unknown; teams?: unknown }, now); } catch { /* idem */ }
             if (this.cfg.primary) this.search.maybeIndex();
             this.usageProbe?.maybeRun(now, this.usageProbe ? activeAccountUuid(this.cfg) : null);
             this.vitals?.maybeRun(now);
@@ -887,39 +878,6 @@ export class Server {
     }
   }
 
-  /** Le veilleur INSTALLÉ sur le poste (~/.claude/scripts/teams-watcher : c'est lui qui a le jeton) ; à défaut la copie
-   *  du serveur. Ses réglages : `modules.teams` du même fichier de configuration (SD_CONFIG). */
-  #watcherScript(): string {
-    const installed = join(this.cfg.claude, 'scripts', 'teams-watcher', 'teams-watcher.ts');
-    return exists(installed) ? installed : fileURLToPath(new URL('./teams-watcher.ts', import.meta.url));
-  }
-  /** Une session qu'une réponse Teams attend vient de se libérer : passe du veilleur tout de suite, détachée, au lieu
-   *  d'attendre la tâche planifiée (jusqu'à 2 min). Serveur principal seul : un serveur à côté ne remet rien. */
-  #kickTeams(st: { sessions?: KickSession[]; teams?: unknown }, now: number): void {
-    if (!this.cfg.primary || !this.cfg.modules.teams || !Array.isArray(st.sessions)) return;
-    const dir = this.d.sf('teams-waits');
-    const linked = (): Set<string> => { try { return linkedPending(JSON.parse(readFileSync(join(dir, '_links.json'), 'utf8'))); } catch { return new Set(); } };
-    if (!this.#kick.check(st.sessions, (st.teams ?? null) as KickSummary | null, linked, now)) return;
-    spawn(process.execPath, [this.#watcherScript()], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, SD_CONFIG: this.cfg.configFile, SD_TEAMS_WAITS_DIR: dir } }).unref();
-  }
-  /** Envoi d'une réponse Teams par le veilleur. Texte sur stdin. */
-  #teamsSend(chatId: string, text: string): Promise<string | null> { return this.#watcherRun(['send', chatId], text); }
-  /** Une commande du veilleur qui écrit dans Teams, attendue : sa demande sur stdin, son erreur (dernière ligne) en retour. */
-  #watcherRun(args: string[], text: string): Promise<string | null> {
-    const script = this.#watcherScript();
-    return new Promise((done) => {
-      let err = '', over = false;
-      const end = (v: string | null) => { if (!over) { over = true; clearTimeout(timer); done(v); } };
-      const p = spawn(process.execPath, [script, ...args], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'], env: { ...process.env, SD_CONFIG: this.cfg.configFile, SD_TEAMS_WAITS_DIR: this.d.sf('teams-waits') } });
-      const timer = setTimeout(() => { try { p.kill(); } catch { /* déjà fini */ } end(T('délai dépassé (45 s) : vérifier dans Teams avant de renvoyer', 'timed out (45 s): check in Teams before sending again')); }, 45_000);
-      p.stderr.on('data', (b: Buffer) => { if (err.length < 2000) err += b.toString('utf8'); });
-      p.on('error', (e) => end(T(`veilleur injoignable : ${e.message}`, `watcher unreachable: ${e.message}`)));
-      p.on('close', (code) => end(code === 0 ? null : err.trim().split(/\r?\n/).pop() || T(`échec (code ${code})`, `failed (code ${code})`)));
-      p.stdin.on('error', () => { /* le veilleur a fermé avant de lire */ });
-      p.stdin.end(text);
-    });
-  }
-
   async #process({ req, res, path, query: q }: Queued): Promise<boolean> {
     const method = req.method ?? 'GET'; const origin = header(req, 'origin');
     const isAction = ACTIONS.has(path);
@@ -941,6 +899,7 @@ export class Server {
       const headless = knownPid && HEADLESS_REFUSED.has(path) && (await this.d.openSessions()).some((s) => Number(s.pid) === target && s.headless);
       if (headless) { status = 409; body = JSON.stringify({ code: 4, error: T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher') }); }
       else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.gestures.enabled && GESTURE_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
+      else if (TEAMS_ROUTES.has(path)) { const r = await this.teams.handle(path, q, payload); status = r.status; body = r.body; }
       else switch (path) {
         case '/api/state': body = this.#stateJson(await this.d.state(), nowMs()); break;
         case '/api/closed': body = JSON.stringify(await this.d.closed()); break;
@@ -1130,87 +1089,6 @@ export class Server {
         // `account` : le compte connecté sur CE poste, à comparer au compte attendu d'un dossier (`expects`).
         case '/api/folders': body = JSON.stringify({ folders: await this.d.newFolders(), account: this.d.accountNow(nowMs()).account?.email || null }); break;
         case '/api/tag-vocab': body = JSON.stringify(this.d.tagVocab()); break;
-        case '/api/teams-wait': {                        // boutons des attentes Teams : Invoke-TeamsWaitAction
-          const j = await payload();
-          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
-          const action = psString(pget(j, 'action')), sid = psString(pget(j, 'sessionId')), mid = psString(pget(j, 'messageId'));
-          const err = ['dismiss', 'remind', 'snooze'].includes(action) && /^[\w-]+$/.test(sid) && /^\d+$/.test(mid)
-            ? applyAction(this.d.sf('teams-waits'), sid, mid, action, nowMs()) : T('demande invalide', 'invalid request');
-          if (!err && action === 'remind') spawn(process.execPath, [fileURLToPath(new URL('./teams-watcher.ts', import.meta.url))], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, SD_CONFIG: this.cfg.configFile, SD_TEAMS_WAITS_DIR: this.d.sf('teams-waits') } }).unref();
-          this.d.waits?.forget();
-          body = JSON.stringify({ error: err });
-          break;
-        }
-        case '/api/teams-conversations': {               // vue par conversation : tous les chats actifs, calculée à la demande
-          const v = conversationsView(this.d.sf('teams-waits'), nowMs());
-          body = JSON.stringify(v ?? { at: 0, since: 0, rows: null });
-          break;
-        }
-        case '/api/teams-thread': {                      // fil d'une conversation : derniers messages lus par le veilleur, en entier
-          const v = conversationThread(this.d.sf('teams-waits'), q.get('chatId') ?? '');
-          if (!v) { status = 404; body = '{}'; } else body = JSON.stringify(v);
-          break;
-        }
-        case '/api/teams-reply': {                       // « Répondre » d'une conversation : le veilleur poste, au nom de l'utilisateur
-          const j = await payload();
-          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
-          const chatId = psString(pget(j, 'chatId')), text = psString(pget(j, 'text'));
-          const err = chatId.length <= 240 && /^[\w:@.-]+$/.test(chatId) && text.trim() && text.length <= 8000
-            ? await this.#teamsSend(chatId, text) : T('demande invalide', 'invalid request');
-          this.d.waits?.forget();
-          body = JSON.stringify({ error: err });
-          break;
-        }
-        case '/api/teams-digest': {                      // récap groupé d'un fil : « Envoyer le récap » (le veilleur poste, au nom de l'utilisateur) ou « Pas maintenant »
-          const j = await payload();
-          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
-          const action = psString(pget(j, 'action')), chatId = psString(pget(j, 'chatId'));
-          const items = arr(pget(j, 'items')).slice(0, 20).map((x) => ({ messageId: psString(pget(x, 'messageId')), line: psString(pget(x, 'line')).slice(0, 600) })).filter((x) => /^\d{6,24}$/.test(x.messageId) && x.line.trim());
-          const phrase = (k: string) => { const v = pget(j, k); return typeof v === 'string' ? { [k]: v.slice(0, 800) } : {}; };
-          let err: string | null = T('demande invalide', 'invalid request');
-          if (chatId.length <= 240 && /^[\w:@.-]+$/.test(chatId)) {
-            if (action === 'dismiss') err = dismissDigest(this.d.sf('teams-waits'), chatId, nowMs());
-            else if (action === 'send' && items.length) err = await this.#watcherRun(['digest', 'send', chatId], JSON.stringify({ items, ...phrase('intro'), ...phrase('outro') }));
-          }
-          this.d.waits?.forget();
-          body = JSON.stringify({ error: err });
-          break;
-        }
-        case '/api/teams-link': {                        // « Confier » / « Détacher » un fil : lien chat → session, remise par le veilleur
-          const j = await payload();
-          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
-          const action = psString(pget(j, 'action')), chatId = psString(pget(j, 'chatId')), sid = psString(pget(j, 'sessionId'));
-          const dir = this.d.sf('teams-waits');
-          // Facultatifs : message de référence, consigne de l'utilisateur, remise unique (sans suivre la suite du fil).
-          const note = psString(pget(j, 'note'));
-          const anchors = arr(pget(j, 'anchors')).map((x) => psString(x)).filter((x) => /^\d{6,24}$/.test(x)).slice(0, 20);
-          const more = { ...(anchors.length ? { anchors } : {}), ...(note.trim() ? { note } : {}), ...(psTruthy(pget(j, 'once')) ? { once: true } : {}) };
-          // Nouvelle session : dossier (parmi ceux proposés, comme /api/new) et modèle choisis dans la page ; vides : ceux de inbound.
-          const cwd = psString(pget(j, 'cwd')).replace(/\\+$/, ''), model = psString(pget(j, 'model')).trim();
-          const dirOk = action !== 'attach' || sid !== 'new' || !cwd ? null : (await this.d.newFolders()).find((f) => f.path.toLowerCase() === cwd.toLowerCase()) ?? false;
-          let err: string | null = T('demande invalide', 'invalid request');
-          if (dirOk === false) err = T('dossier non proposé', 'folder not offered');
-          else if (chatId.length <= 240 && /^[\w:@.-]+$/.test(chatId)) {
-            if (action === 'detach') err = unlinkConversation(dir, chatId, nowMs());
-            else if (action === 'attach' && sid === 'new') err = linkConversation(dir, chatId, randomUUID(), nowMs(), { fresh: true, ...more, ...(dirOk ? { cwd: dirOk.path } : {}), ...(model ? { model } : {}) });
-            else if (action === 'attach' && /^[\w-]{1,80}$/.test(sid)) err = linkConversation(dir, chatId, sid, nowMs(), more);
-          }
-          // Une passe tout de suite, détachée : la session reçoit le fil sans attendre les 2 min (si une passe tourne déjà, à la suivante).
-          if (!err && action === 'attach') spawn(process.execPath, [this.#watcherScript()], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, SD_CONFIG: this.cfg.configFile, SD_TEAMS_WAITS_DIR: dir } }).unref();
-          this.d.waits?.forget();
-          body = JSON.stringify({ error: err });
-          break;
-        }
-        case '/api/teams-seen': {                        // pointage « Vu » d'une conversation (ou de toutes : chatId « * »)
-          const j = await payload();
-          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
-          const action = psString(pget(j, 'action')), chatId = psString(pget(j, 'chatId')), at = Number(pget(j, 'at'));
-          const err = ['seen', 'unseen'].includes(action) && chatId.length <= 240 && (chatId === '*' || /^[\w:@.-]+$/.test(chatId))
-            ? markConversationSeen(this.d.sf('teams-waits'), chatId, action, at, nowMs()) : T('demande invalide', 'invalid request');
-          this.d.waits?.forget();
-          body = JSON.stringify({ error: err });
-          break;
-        }
         case '/api/launcher/order': {                    // ordre au lanceur (détail d'un run) : Invoke-LauncherOrder
           const j = await payload();
           if (!isObjBody(j)) { status = 400; body = '{}'; break; }
@@ -1305,7 +1183,6 @@ export class Server {
 }
 
 /** -not $j de PowerShell sur un corps JSON : null, faux, vide, 0, [] ⇒ 400. */
-function isObjBody(j: unknown): boolean { return psTruthy(j) || (j !== null && typeof j === 'object' && !Array.isArray(j)); }
 /** @($j.ids) : propriété absente ⇒ tableau vide (relevé sur le .ps1 : réouverture groupée sans ids ⇒ skipped 0). */
 const arr = psArray;
 /** [int]"0$x" ; lève (500) si ce n'est pas un entier, comme le .ps1. */
