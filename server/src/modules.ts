@@ -73,7 +73,7 @@
 //   modifiable), 20 au plus ; absente ou vide : aucun motif proposé. Rechargée à chaud.
 //   `takeoverNote` = texte ajouté au premier message prérempli d'une session qui reprend une demande (dev abandonné ou
 //   en échec, geste confié, livraison refusée, session neuve) : ce que CE poste attend d'elle — où rendre compte, par
-//   quelle commande. `{hd}` y devient le numéro de la demande. 2000 caractères au plus ; vide : rien. Rechargé à chaud.
+//   quelle commande. `{id}` (ou `{hd}`) y devient le numéro de la demande, `{ref}` sa référence (module « tickets »). 2000 caractères au plus ; vide : rien. Rechargé à chaud.
 // - teams    : attentes de réponse Teams tenues par teams-watcher.ts (state/teams-waits).
 // - tickets  : connecteur vers l'outil de tickets (tickets.ts) — motif d'une référence (le « sujet actuel » d'une
 //              session), son écriture (`ref`), l'adresse d'un ticket (`url`), son nom (`label`), la commande qui le lit
@@ -450,7 +450,15 @@ export function loadSettings(file: string, env: PathEnv): Settings {
   // Illisible : tout reste éteint, mais on le DIT (un seul fichier porte tous les modules : une virgule de trop les éteint tous).
   try { raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { return none(`${file} : ${(e as Error).message}`); }
   const ts = parseTailscale(raw, env);
-  return { modules: parseModules(raw, env), ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), error: null, warnings: configWarnings(raw), ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+  const modules = parseModules(raw, env);
+  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules)], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+}
+/** Modules allumés qui en attendent un autre pour bien faire. PURE. */
+export function moduleWarnings(m: Modules): string[] {
+  const out: string[] = [];
+  // Le lanceur écrit ses demandes par le module « tickets » : sans lui, une demande n'est qu'un numéro, sans lien.
+  if (m.launcher && !m.tickets) out.push('modules.launcher : sans modules.tickets, les demandes du lanceur sont écrites par leur seul numéro et ne mènent à aucun ticket (renseigner modules.tickets.pattern, ref et url)');
+  return out;
 }
 /** Écarts au schéma, 20 au plus (au-delà : « … et N autres »). Le schéma illisible ne doit jamais empêcher de lire la config. */
 export function configWarnings(raw: unknown): string[] {

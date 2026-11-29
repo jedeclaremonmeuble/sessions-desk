@@ -23,11 +23,11 @@ describe('lastReport', () => {
       'HD-111111/20260102-100000/result.md': 'Pas un bug : adresse mal tapée.\n\nAUTO-LANCEUR: POSTED HD-111111 interaction=1 fix=usage',
       'HD-111111/20260103-100000-abandon/abandon.txt': 'Rien à faire',
     });
-    expect(lastReport(dir, '111111')).toBe('Pas un bug : adresse mal tapée.');
+    expect(lastReport(join(dir, 'HD-111111'))).toBe('Pas un bug : adresse mal tapée.');
   });
   test('aucun run ou aucun compte rendu : null', () => {
-    expect(lastReport(runs({}), '222222')).toBeNull();
-    expect(lastReport(runs({ 'HD-222222/20260101-100000/order.json': '{}' }), '222222')).toBeNull();
+    expect(lastReport(join(runs({}), 'HD-222222'))).toBeNull();
+    expect(lastReport(join(runs({ 'HD-222222/20260101-100000/order.json': '{}' }), 'HD-222222'))).toBeNull();
   });
 });
 
@@ -58,7 +58,7 @@ describe('AbandonSuggest', () => {
     const dir = runs({ 'HD-333333/20260101-100000/result.md': 'Doublon de HD-111111.' });
     const file = join(root, 'cache-' + ++n + '.json');
     const asked: string[] = [];
-    const s = new AbandonSuggest(file, () => dir, async (p) => { asked.push(p); return '{"message": "Doublon d’une demande déjà suivie."}'; });
+    const s = new AbandonSuggest(file, (hd) => join(dir, 'HD-' + hd), async (p) => { asked.push(p); return '{"message": "Doublon d’une demande déjà suivie."}'; });
     expect(s.get('333333')).toEqual({ state: 'pending' });
     expect(s.get('333333')).toEqual({ state: 'pending' });
     await tick(); await tick();
@@ -66,13 +66,13 @@ describe('AbandonSuggest', () => {
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain('Doublon de HD-111111.');
     expect(Object.values(JSON.parse(readFileSync(file, 'utf8')))).toEqual(['Doublon d’une demande déjà suivie.']);
-    const again = new AbandonSuggest(file, () => dir, async () => { throw new Error('ne doit pas être appelé'); });
+    const again = new AbandonSuggest(file, (hd) => join(dir, 'HD-' + hd), async () => { throw new Error('ne doit pas être appelé'); });
     expect(again.get('333333')).toEqual({ state: 'ready', text: 'Doublon d’une demande déjà suivie.' });
   });
   test('un nouveau compte rendu refait la question', async () => {
     const dir = runs({ 'HD-444444/20260101-100000/result.md': 'Premier.' });
     let k = 0;
-    const s = new AbandonSuggest(join(root, 'cache-' + ++n + '.json'), () => dir, async () => '{"message": "Mot proposé numéro ' + ++k + '"}');
+    const s = new AbandonSuggest(join(root, 'cache-' + ++n + '.json'), (hd) => join(dir, 'HD-' + hd), async () => '{"message": "Mot proposé numéro ' + ++k + '"}');
     s.get('444444'); await tick(); await tick();
     expect(s.get('444444').text).toBe('Mot proposé numéro 1');
     mkdirSync(join(dir, 'HD-444444', '20260102-100000')); writeFileSync(join(dir, 'HD-444444', '20260102-100000', 'result.md'), 'Second.');
@@ -83,20 +83,20 @@ describe('AbandonSuggest', () => {
   test('mot et consigne : deux questions, deux textes, gardés à part', async () => {
     const dir = runs({ 'HD-777777/20260101-100000/result.md': 'Corriger le calcul de la date.' });
     const asked: string[] = [];
-    const s = new AbandonSuggest(join(root, 'cache-' + ++n + '.json'), () => dir, async (p) => { asked.push(p); return '{"message": "' + (p.includes('session de développement') ? 'Corrige le calcul de la date.' : 'Le calcul sera corrigé ailleurs.') + '"}'; });
+    const s = new AbandonSuggest(join(root, 'cache-' + ++n + '.json'), (hd) => join(dir, 'HD-' + hd), async (p) => { asked.push(p); return '{"message": "' + (p.includes('session de développement') ? 'Corrige le calcul de la date.' : 'Le calcul sera corrigé ailleurs.') + '"}'; });
     s.get('777777', 'go'); s.get('777777'); await tick(); await tick(); await tick(); await tick();
     expect(s.get('777777', 'go')).toEqual({ state: 'ready', text: 'Corrige le calcul de la date.' });
     expect(s.get('777777')).toEqual({ state: 'ready', text: 'Le calcul sera corrigé ailleurs.' });
     expect(asked).toHaveLength(2);
   });
   test('sans compte rendu : rien à proposer, aucun appel', () => {
-    const s = new AbandonSuggest(join(root, 'cache-' + ++n + '.json'), () => runs({}), async () => { throw new Error('ne doit pas être appelé'); });
+    const s = new AbandonSuggest(join(root, 'cache-' + ++n + '.json'), (hd) => join(runs({}), 'HD-' + hd), async () => { throw new Error('ne doit pas être appelé'); });
     expect(s.get('555555')).toEqual({ state: 'none' });
   });
   test('échec du modèle : « échoué », réessai 2 min plus tard', async () => {
     const dir = runs({ 'HD-666666/20260101-100000/result.md': 'Cause.' });
     let now = 1000, calls = 0;
-    const s = new AbandonSuggest(join(root, 'cache-' + ++n + '.json'), () => dir, async () => { calls++; return undefined; }, () => now);
+    const s = new AbandonSuggest(join(root, 'cache-' + ++n + '.json'), (hd) => join(dir, 'HD-' + hd), async () => { calls++; return undefined; }, () => now);
     s.get('666666'); await tick(); await tick();
     expect(s.get('666666')).toEqual({ state: 'failed' });
     expect(calls).toBe(1);

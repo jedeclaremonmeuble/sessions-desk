@@ -39,7 +39,7 @@ export function scopingOf(v: unknown): string | null {
   for (let i = v.length - 1; i >= 0; i--) {
     const o = v[i] as Record<string, unknown> | null;
     if (!o || typeof o !== 'object' || o.status !== 'created') continue;
-    const n = typeof o.created === 'number' ? String(o.created) : str(o.created).trim().replace(/^HD-/i, '');
+    const n = typeof o.created === 'number' ? String(o.created) : str(o.created).trim().replace(/^\D+/, '');   // « ABC-123456 » ou « 123456 » : l'identifiant
     if (SCOPING_RE.test(n)) return n;
   }
   return null;

@@ -73,11 +73,10 @@ export function parseAbandonAnswer(out: string | undefined): string | null {
   } catch { return null; }
 }
 
-/** Compte rendu du dernier DIAGNOSTIC de la demande (`runs/HD-<n>/<horodatage>[-suite]/result.md` : le diagnostic et
+/** Compte rendu du dernier DIAGNOSTIC d’une demande, lu dans son dossier de runs (`<horodatage>[-suite]/result.md` : le diagnostic et
  *  ses suites après réponse aux questions ; pas le dev, la livraison ni les relances), sans la ligne de marque finale
  *  du lanceur (« AUTO-…: … », en capitales) et borné à 6000 caractères. Null : aucun. */
-export function lastReport(runsDir: string, hd: string): string | null {
-  const dir = join(runsDir, 'HD-' + hd);
+export function lastReport(dir: string): string | null {
   let names: string[];
   try { names = readdirSync(dir).filter((n) => /^\d{8}-\d{6}(-suite)?$/.test(n)).sort().reverse(); } catch { return null; }
   for (const n of names) {
@@ -96,11 +95,12 @@ export class AbandonSuggest {
   #entries = new Map<string, Entry>();
   #queue: { key: string; report: string; kind: SuggestKind }[] = [];
   #running = false;
-  #file: string; #runs: () => string;
+  #file: string; #dirOf: (hd: string) => string;
   #ask: (prompt: string) => Promise<string | undefined>;
   #now: () => number;
-  constructor(file: string, runs: () => string, ask: (prompt: string) => Promise<string | undefined>, now: () => number = Date.now) {
-    this.#file = file; this.#runs = runs; this.#ask = ask; this.#now = now;
+  /** `dirOf` : le dossier de runs d’une demande (le lanceur le nomme d’après le module « tickets »). */
+  constructor(file: string, dirOf: (hd: string) => string, ask: (prompt: string) => Promise<string | undefined>, now: () => number = Date.now) {
+    this.#file = file; this.#dirOf = dirOf; this.#ask = ask; this.#now = now;
     try {
       const j = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>;
       for (const [k, text] of Object.entries(j)) if (typeof text === 'string') this.#entries.set(k, { text, fails: 0, nextTry: 0 });
@@ -108,7 +108,7 @@ export class AbandonSuggest {
   }
   /** Le texte proposé pour cette demande ; s'il n'est pas encore là, la question part en arrière-plan. */
   get(hd: string, kind: SuggestKind = 'word'): Suggestion {
-    const report = lastReport(this.#runs(), hd);
+    const report = lastReport(this.#dirOf(hd));
     if (!report) return { state: 'none' };
     const key = hd + (kind === 'go' ? ':go' : '') + ':' + createHash('sha1').update(ABANDON_PROMPT_VERSION + '\n' + report).digest('hex').slice(0, 16);
     let e = this.#entries.get(key);

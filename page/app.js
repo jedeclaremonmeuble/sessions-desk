@@ -344,6 +344,10 @@ function tkIds(text, t) {
   for (const m of String(text).matchAll(rx)) { const s = strip.exec(m[0]), id = m[1] || (s ? s[1] : m[0]); if (id && !out.includes(id)) out.push(id); }
   return out;
 }
+// Référence d'un ticket (« ABC-123456 ») et identifiants des tickets cités dans un texte, par le module du poste : ce
+// que toute la page écrit ou cherche. Sans module « tickets » : l'identifiant seul, et aucun ticket cité.
+const refOf = id => tkRef(id, tk());
+const citedIds = text => tkIds(text, tk());
 // Le ticket dont parle une session : son sujet actuel (topicHd), sinon le premier cité par son titre, son nom, ses tags
 // `hd`, puis ses derniers messages tapés, du plus récent au plus ancien. null : aucun, ou pas de module « tickets ».
 function sessionTicket(it, t) {
@@ -2865,7 +2869,7 @@ const STAGES = [['cadrer', T('À cadrer', 'To scope')], ['cours', T('En cours', 
 // tapés (topicHd, absent si c'est déjà celui du 1er message) : on l'affiche « → HD-… » à côté du titre quand le titre ne le cite pas déjà.
 const driftHd = it => it.topicHd && !String(it.title || '').toUpperCase().includes(it.topicHd) ? it.topicHd : null;
 const driftTag = it => { const h = driftHd(it); if (!h) return null; const t = el('span', 'tag drift', '→ ' + h); t.title = T('Dernier ticket cité dans cette session : le titre décrit son premier sujet', 'Last ticket mentioned in this session: the title describes its first topic'); return t; };
-const hdOf = it => { const m = [it.title, it.name, ...(it.prompts || []).map(p => p.text)].join(' ').match(/HD-\d{6}/i); return m ? m[0].toUpperCase() : null; };
+const hdOf = it => { const ids = citedIds([it.title, it.name, ...(it.prompts || []).map(p => p.text)].join(' ')); return ids.length ? refOf(ids[0]).toUpperCase() : null; };
 function stageOf(it) {
   const p = it.pr && it.prInfo ? it.prInfo : null;
   if (p && p.state === 'MERGED') return 'livre';
@@ -2900,7 +2904,7 @@ function renderBoard(force) {
   if (!force && detailKey === '__board__' && main.dataset.sig === sig) return;
   detailKey = '__board__'; main.dataset.sig = sig; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Tableau par projet', 'Board by project')),
-              el('div', 'meta', T('Une carte par PR (à défaut par ticket HD, sinon par session), dans la colonne la plus avancée de ses sessions. Sessions fermées : seulement celles qui ont une PR ou une recette ; livré : 7 derniers jours. Clic : ouvrir la session.', 'One card per PR (otherwise per ticket, otherwise per session), in the most advanced column of its sessions. Closed sessions: only those with a PR or a review; shipped: last 7 days. Click: open the session.')));
+              el('div', 'meta', T('Une carte par PR (à défaut par ticket, sinon par session), dans la colonne la plus avancée de ses sessions. Sessions fermées : seulement celles qui ont une PR ou une recette ; livré : 7 derniers jours. Clic : ouvrir la session.', 'One card per PR (otherwise per ticket, otherwise per session), in the most advanced column of its sessions. Closed sessions: only those with a PR or a review; shipped: last 7 days. Click: open the session.')));
   const board = el('div', 'board');
   for (const [k, title] of STAGES) {
     const col = el('div', 'bcol'); const list = cards.filter(c => c.stage === k).sort((a, b) => b.at - a.at);
@@ -3915,7 +3919,7 @@ async function viewLaunchFile(dir, name) {
 }
 async function openRunConversation(r) {
   if (!r.sessionId) return say(T('identifiant de session inconnu pour ce run', 'unknown session id for this run'));
-  if (!await ask(T('Rouvrir la conversation du run ' + (PHASE_FR[r.phase] || r.phase) + ' de HD-' + r.hd + ' dans un nouvel onglet (claude --resume) ?\n\nPour l’inspecter ou la questionner. Le lanceur ne la reprend pas : ce que tu y fais ne change pas son run.', 'Reopen the conversation of the ' + (PHASE_FR[r.phase] || r.phase) + ' run of HD-' + r.hd + ' in a new tab (claude --resume)?\n\nTo inspect or question it. The launcher does not resume it: what you do there does not change its run.'), T('Rouvrir', 'Reopen'))) return;
+  if (!await ask(T('Rouvrir la conversation du run ' + (PHASE_FR[r.phase] || r.phase) + ' de ' + refOf(r.hd) + ' dans un nouvel onglet (claude --resume) ?\n\nPour l’inspecter ou la questionner. Le lanceur ne la reprend pas : ce que tu y fais ne change pas son run.', 'Reopen the conversation of the ' + (PHASE_FR[r.phase] || r.phase) + ' run of ' + refOf(r.hd) + ' in a new tab (claude --resume)?\n\nTo inspect or question it. The launcher does not resume it: what you do there does not change its run.'), T('Rouvrir', 'Reopen'))) return;
   // Le refus reste sous les boutons du run (runRefusal) : la ligne d'état, en haut de page, ne le garde que 5 s.
   let err = null;
   try { const x = await post('/api/reopen?id=' + r.sessionId); err = x.error || null; say(err ? T('refusé : ', 'refused: ') + err : T('onglet ouvert — la session s’affiche ici dès qu’elle est listée', 'tab opened — the session shows here as soon as it is listed')); } catch { err = T('échec de la demande', 'request failed'); say(err); }
@@ -3993,7 +3997,7 @@ function renderLauncher() {
   main.append(el('h2', null, T('En cours — ', 'In progress — ') + running.length));
   if (!running.length) main.append(el('div', 'empty', T('Aucun claude -p du lanceur ne tourne.', 'No launcher claude -p is running.')));
   for (const r of running) {
-    const c = el('div', 'fhit busy'); const t = el('div', 'ft'); t.append(el('span', 'dot'), el('span', null, 'HD-' + r.hd + ' · ' + (PHASE_FR[r.phase] || r.phase) + ' — ' + (r.title || '')), el('span', 'n', T('depuis ', 'for ') + ago(L.now - r.at) + (r.tokens ? ' · ' + ktok(r.tokens) : '') + ' · pid ' + r.pid)); c.append(t);
+    const c = el('div', 'fhit busy'); const t = el('div', 'ft'); t.append(el('span', 'dot'), el('span', null, refOf(r.hd) + ' · ' + (PHASE_FR[r.phase] || r.phase) + ' — ' + (r.title || '')), el('span', 'n', T('depuis ', 'for ') + ago(L.now - r.at) + (r.tokens ? ' · ' + ktok(r.tokens) : '') + ' · pid ' + r.pid)); c.append(t);
     if (r.reply) c.append(el('div', 'snip', tailOf(r.reply).slice(-400)));
     if (r.liveSessionId) { const a = el('div', 'actions'); const b = el('button', null, T('Voir la session', 'View the session')); b.onclick = () => select(r.liveSessionId, true); a.append(b); c.append(a); }
     main.append(c);
@@ -4002,7 +4006,7 @@ function renderLauncher() {
   main.append(el('h2', null, T('Tickets qui attendent — ', 'Waiting tickets — ') + L.waiting.length));
   if (L.waiting.length) {
     const w = el('div', 'tablewrap'), tb = el('table'), hr = el('tr'); [T('Depuis', 'Since'), 'Ticket', T('Étape', 'Stage'), T('Attend', 'Waiting on'), 'PR', T('Détail', 'Detail')].forEach(h => hr.append(el('th', null, h))); tb.append(hr);
-    for (const x of L.waiting) { const r = el('tr'); r.append(el('td', null, x.since ? T('il y a ' + ago(L.now - x.since), ago(L.now - x.since) + ' ago') : ''), el('td', null, 'HD-' + x.hd + ' ' + (x.title || '')), el('td', null, STAGE_FR[x.stage] || x.stage), el('td', null, x.waitingOn || ''));
+    for (const x of L.waiting) { const r = el('tr'); r.append(el('td', null, x.since ? T('il y a ' + ago(L.now - x.since), ago(L.now - x.since) + ' ago') : ''), el('td', null, refOf(x.hd) + ' ' + (x.title || '')), el('td', null, STAGE_FR[x.stage] || x.stage), el('td', null, x.waitingOn || ''));
       const pc = el('td'); if (x.prUrl && /^https:\/\/github\.com\//.test(x.prUrl)) { const a = el('a', null, '#' + x.prNumber); a.href = x.prUrl; a.target = '_blank'; a.rel = 'noopener'; pc.append(a); } r.append(pc, el('td', null, x.detail || '')); tb.append(r); }
     w.append(tb); main.append(w);
   } else main.append(el('div', 'empty', T('Aucun.', 'None.')));
@@ -4012,16 +4016,16 @@ function renderLauncher() {
   if (decs.length) {
     const w = el('div', 'tablewrap'), tb = el('table'), hr = el('tr'); [T('Depuis', 'Since'), 'Ticket', T('Carte', 'Card'), 'Question', ''].forEach(h => hr.append(el('th', null, h))); tb.append(hr);
     for (const x of decs) { const f = decisionForm(x); const r = el('tr');
-      r.append(el('td', null, x.since ? T('il y a ' + ago(L.now - x.since), ago(L.now - x.since) + ' ago') : ''), el('td', null, 'HD-' + x.hd + ' ' + (x.title || '')), el('td', null, f.title), el('td', null, f.question));
+      r.append(el('td', null, x.since ? T('il y a ' + ago(L.now - x.since), ago(L.now - x.since) + ' ago') : ''), el('td', null, refOf(x.hd) + ' ' + (x.title || '')), el('td', null, f.title), el('td', null, f.question));
       const c = el('td'); const b = el('button', null, T('Trancher', 'Decide')); b.onclick = () => openRun(String(x.hd)); c.append(b); r.append(c); tb.append(r); }
     w.append(tb); main.append(w);
   } else main.append(el('div', 'empty', T('Aucune.', 'None.')));
   // Runs récents
   const hh = el('h2', null, 'Runs — ' + (launchHours <= 48 ? T('48 dernières heures', 'last 48 hours') : T('7 derniers jours', 'last 7 days')) + ' · ' + L.runs.length + ' '); const sw = el('a', null, launchHours <= 48 ? T('voir 7 jours', 'show 7 days') : T('revenir à 48 h', 'back to 48 h')); sw.href = '#'; sw.style.textTransform = 'none'; sw.style.fontWeight = '400';
   sw.onclick = e => { e.preventDefault(); launchHours = launchHours <= 48 ? 168 : 48; launchData = null; renderLauncher(); loadLauncher(); }; hh.append(sw); main.append(hh);
-  const fi = el('input'); fi.className = 'lfilter'; fi.placeholder = T('filtrer : HD, titre, phase, résultat…', 'filter: ticket, title, phase, outcome…'); fi.value = launchFilter; fi.oninput = () => { launchFilter = fi.value; renderLauncher(); const n = document.querySelector('.lfilter'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }; main.append(fi);
+  const fi = el('input'); fi.className = 'lfilter'; fi.placeholder = T('filtrer : ticket, titre, phase, résultat…', 'filter: ticket, title, phase, outcome…'); fi.value = launchFilter; fi.oninput = () => { launchFilter = fi.value; renderLauncher(); const n = document.querySelector('.lfilter'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }; main.append(fi);
   const toks = norm(launchFilter).split(/\s+/).filter(Boolean);
-  const runs = L.runs.filter(r => toks.every(t => norm(['HD-' + r.hd, r.title, r.phase, r.outcome, r.verdict, r.detail, r.stage].join(' ')).includes(t)));
+  const runs = L.runs.filter(r => toks.every(t => norm([refOf(r.hd), r.title, r.phase, r.outcome, r.verdict, r.detail, r.stage].join(' ')).includes(t)));
   const list = el('div', 'lruns');
   for (const r of runs) {
     const ok = /^(posted|ready|pr-open|merged|ok|success|done|in-production)$/i.test(r.outcome || '') && r.verdict !== 'a-reprendre';
@@ -4029,7 +4033,7 @@ function renderLauncher() {
     const row = el('div', 'lrun ' + (r.running ? 'busy' : ko ? 'waiting' : ok ? 'done' : 'idle'));
     const h = el('div', 'lh');
     h.append(el('span', 'dot'), el('span', 'lt', new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })), el('span', 'lp', PHASE_FR[r.phase] || r.phase),
-             el('span', 'lx', 'HD-' + r.hd + ' — ' + (r.title || '')),
+             el('span', 'lx', refOf(r.hd) + ' — ' + (r.title || '')),
              el('span', 'lo', r.running ? T('en cours', 'running') : [r.outcome, r.verdict].filter(Boolean).join(' · ') || '—'),
              el('span', 'lm', [r.minutes != null ? Math.round(r.minutes) + ' min' : null, r.turns ? r.turns + T(' tours', ' turns') : null, r.costUsd != null ? T((Math.round(r.costUsd * 100) / 100).toLocaleString(LOCALE) + ' $', '$' + (Math.round(r.costUsd * 100) / 100).toLocaleString('en-GB')) : null].filter(Boolean).join(' · ')));
     row.append(h);
@@ -4131,7 +4135,7 @@ function inboxRow(x, now, aside) {
   const txt = el('div', 'it'), h = el('div', 'ih');
   if (x.pill) h.append(el('span', 'todo ' + x.kind, x.pill));
   { const s = standingOf(r.hd); if (s && (s.state === 'armed' || s.state === 'firing')) { const t = el('span', 'todo resumed', T('🤖 livraison seule', '🤖 ships unattended')); t.title = standingText(s).text; h.append(t); } }
-  h.append(el('span', 'ix', 'HD-' + r.hd + (r.title ? ' — ' + r.title : '')),
+  h.append(el('span', 'ix', refOf(r.hd) + (r.title ? ' — ' + r.title : '')),
     el('span', 'iw', mine ? T('attend depuis ' + ago(now - x.since), 'waiting for ' + ago(now - x.since)) : r.running ? T('depuis ' + ago(now - x.since), 'for ' + ago(now - x.since)) : T('il y a ' + ago(now - x.since), ago(now - x.since) + ' ago')));
   txt.append(h);
   // Ce que le lanceur dit de l'attente, puis le chemin parcouru ; un run en cours : ce qu'il fait maintenant.
@@ -4179,7 +4183,7 @@ function inboxSection(main) {
     // Demande sortie de la liste (livrée hier, close) : son étape se lit encore sur son dernier run.
     const d = el('div', 'notif done'), state = requestNow(it) || (run && run.view && (STAGE_FR[run.view.stage] || run.view.stage)) || '';
     d.append(el('span', 'dot'), el('span', 'when', new Date(x.at).toLocaleString(LOCALE, { weekday:'short', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })),
-      el('span', 'nt', l.head + ' · HD-' + x.hd + (title ? ' — ' + title : '')));
+      el('span', 'nt', l.head + ' · ' + refOf(x.hd) + (title ? ' — ' + title : '')));
     if (l.more) d.append(el('span', 'nx', l.more));
     if (state) d.append(el('span', 'nx', T('→ maintenant : ', '→ now: ') + state));
     if (x.src === 'run') d.title = T('Vu dans les runs du lanceur (ordre donné ailleurs que depuis cette page)', 'Seen in the launcher runs (order given elsewhere than from this page)');
@@ -4350,7 +4354,7 @@ function launcherGroup(runs, waiting, open, since) {
     const look = r.running ? 'busy' : (r.view && r.view.look) || 'idle';
     const sessionId = (s && s.sessionId) || r.liveSessionId || r.sessionId || null;
     items.push({ kind:'run', key:'run:' + r.dir, run:r, wait:w, look, sessionId, resumed: !r.running && r.sessionId && tabs.has(r.sessionId) ? r.sessionId : null, scripted: SCRIPTED.includes(r.phase) && !sessionId,
-      title: 'HD-' + r.hd + ' · ' + r.phase + (r.title ? ' — ' + r.title : ''), outcome: r.running ? T('en cours', 'running') : pending ? T('résultat attendu du lanceur', 'awaiting the launcher’s result') : o,
+      title: refOf(r.hd) + ' · ' + r.phase + (r.title ? ' — ' + r.title : ''), outcome: r.running ? T('en cours', 'running') : pending ? T('résultat attendu du lanceur', 'awaiting the launcher’s result') : o,
       at: r.at, since: r.running || r.minutes == null ? r.at : r.at + Math.round(r.minutes * 60000),
       model: (s && s.model) || r.model || null, tokens: (s && s.tokens) || r.tokens || null, reply: (s && s.reply) || r.reply || null,
       pid: r.pid || null, cwd: s ? s.cwd : null, tags: r.tags || (s && s.tags) || null,
@@ -4427,10 +4431,9 @@ function openRun(hd) {
 // ouvertes → l'identifiant de la session, ou null. Un numéro plus long qui commence pareil n'est pas le même.
 function scopingSession(ticket, open) {
   if (!/^\d{4,10}$/.test(String(ticket || ''))) return null;
-  const re = new RegExp('HD-' + ticket + '(?!\\d)', 'i');
   for (const s of open || []) {
     if (!s || s.headless || !s.sessionId) continue;
-    if (re.test([s.title, s.name, s.topicHd, ...(s.prompts || []).map(p => p && p.text)].filter(Boolean).join('\n'))) return s.sessionId;
+    if (citedIds([s.title, s.name, s.topicHd, ...(s.prompts || []).map(p => p && p.text)].filter(Boolean).join('\n')).includes(String(ticket))) return s.sessionId;
   }
   return null;
 }
@@ -4443,12 +4446,11 @@ function scopingSession(ticket, open) {
 const TAKEN_FN = ['reprise-demande', 'geste-confie', 'dev-en-echec', 'dev-abandonne'];
 function takeoverSession(hd, open) {
   if (!/^\d{4,10}$/.test(String(hd || ''))) return null;
-  const re = new RegExp('HD-' + hd + '(?!\\d)', 'i');
   for (const s of open || []) {
     if (!s || s.headless || !s.sessionId) continue;
     const tags = s.tags || [];
     if (!tags.some(t => t && t.axis === 'fonction' && TAKEN_FN.includes(t.v))) continue;
-    if (re.test([s.title, s.name, s.topicHd, ...tags.map(t => t && t.axis === 'hd' && t.v), ...(s.prompts || []).map(p => p && p.text)].filter(Boolean).join('\n'))) return s.sessionId;
+    if (citedIds([s.title, s.name, s.topicHd, ...tags.map(t => t && t.axis === 'hd' && t.v), ...(s.prompts || []).map(p => p && p.text)].filter(Boolean).join('\n')).includes(String(hd))) return s.sessionId;
   }
   return null;
 }
@@ -4468,7 +4470,7 @@ function sessionRequest(it, runs, waiting) {
     if (!tags.some(t => t && t.axis === 'fonction' && TAKEN_FN.includes(t.v))) return null;
     const cited = [];
     for (const s of [it.title, it.name, ...tags.map(t => t && t.axis === 'hd' && t.v), it.topicHd, ...(it.prompts || []).map(p => p && p.text)])
-      for (const m of String(s || '').matchAll(/HD-(\d{4,10})(?!\d)/gi)) if (!cited.includes(m[1])) cited.push(m[1]);
+      for (const id of citedIds(String(s || ''))) if (!cited.includes(id)) cited.push(id);
     hd = cited.find(n => list.some(r => r && String(r.hd) === n) || waits.some(w => w && String(w.hd) === n)) || cited[0] || null;
   }
   if (!hd) return null;
@@ -4485,7 +4487,7 @@ function ticketLink(it) {
   const t = tk(), q = runData ? sessionRequest(it, runData.runs, runData.waiting) : null;
   const id = q ? q.hd : sessionTicket(it, t); if (!id) return null;
   const url = t ? tkUrl(id, t) : ui().ticketUrl ? ui().ticketUrl + id : '', known = !!q && (q.listed || !!q.stage); if (!url && !known) return null;
-  const box = el('span', 'hreq'), ref = '📨 ' + (t ? tkRef(id, t) : 'HD-' + id), title = q && q.title;
+  const box = el('span', 'hreq'), ref = '📨 ' + tkRef(id, t), title = q && q.title;
   if (url) { const a = el('a', null, ref + ' ↗'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.title = T('Ouvrir dans ', 'Open in ') + ((t && t.label) || ui().ticketLabel || T('l’outil de tickets', 'the ticket tool')) + (title ? ' — ' + title : ''); box.append(a); }
   else { const s = el('span', null, ref); if (title) s.title = title; box.append(s); }
   if (!q) return box;
@@ -4579,7 +4581,7 @@ function runTodo(it, goGiven) {
   if (t.kind === 'scope') {
     const sc = it.scoped || ((it.runs || []).find(x => x.scoped) || {}).scoped, n = r.view.scoping;
     if (sc) return { kind:'resumed', text:T('📐 Cadrage en cours en session', '📐 Scoping under way in a session'), sid: sc };
-    return goGiven ? null : { kind:'scope', text:T('📐 Cadrage à faire' + (n ? ' : demande HD-' + n : ''), '📐 Scoping to do' + (n ? ': request HD-' + n : '')) };
+    return goGiven ? null : { kind:'scope', text:T('📐 Cadrage à faire' + (n ? ' : demande ' + refOf(n) : ''), '📐 Scoping to do' + (n ? ': request ' + refOf(n) : '')) };
   }
   const tab = (t.kind === 'manual' || t.kind === 'other') && (it.resumed || ((it.runs || []).find(x => x.resumed) || {}).resumed
     || it.taken || ((it.runs || []).find(x => x.taken) || {}).taken);
@@ -5738,7 +5740,7 @@ function renderTimeline(it) {
   const now = Date.now(), byDir = new Map(runs.map(x => [x.run.dir, x]));
   const all = requestTimeline(runs.map(x => x.run), given, ex, now), count = k => all.filter(e => e.kind === k).length;
   const rows = tlFilter === 'all' ? all : requestTimeline(tlFilter === 'run' ? runs.map(x => x.run) : [], tlFilter === 'given' ? given : [], tlFilter === 'msg' ? ex : [], now);
-  box.append(el('h2', null, T('Chronologie de HD-' + hd, 'Timeline of HD-' + hd) + ' (' + plural(runs.length, 'run', 'runs') + (it.costTotal != null ? ' · ' + money(it.costTotal) : '') + ')'));
+  box.append(el('h2', null, T('Chronologie de ' + refOf(hd), 'Timeline of ' + refOf(hd)) + ' (' + plural(runs.length, 'run', 'runs') + (it.costTotal != null ? ' · ' + money(it.costTotal) : '') + ')'));
   const sp = runSpan(runs, now);
   if (sp) {
     const line = el('div', 'rspan', dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' au total', ' in all')) + T(', dont ', ': ')
@@ -5857,7 +5859,7 @@ function renderRunDetail(it, force) {
   const head = $('head'); head.replaceChildren(); head.className = it.look;
   // Run plus ancien choisi dans la chronologie : le « à toi », les cartes et le run en cours restent ceux de la DEMANDE.
   const vw = viewOf(it), wait = requestWait(it), withPr = it.pr ? it : (it.runs || []).find(x => x.pr) || it, req = (it.picked && byKey(it.key)) || it;
-  head.append(el('div', 'dtitle', 'HD-' + r.hd + (r.title ? ' — ' + r.title : '')));
+  head.append(el('div', 'dtitle', refOf(r.hd) + (r.title ? ' — ' + r.title : '')));
   // Demande close : la pastille le dit, au lieu de l'étape où elle s'est arrêtée (« dev abandonné » à côté de
   // « Demande close ») ; l'étape reste lisible au survol.
   const chip = el('span', 'chip'), stageLabel = STAGE_FR[vw.stage] || vw.stage || T('sans étape', 'no stage'), shut = closedOf(req);
@@ -5943,8 +5945,8 @@ function hdWant(hd) {
 const hdBlock = hd => hdBox(hd, hdWant(hd));
 function hdBox(hd, h) {
   const box = el('div', 'hdreq');
-  if (!h) { box.append(el('span', 'mute', T('📨 Demande HD-' + hd + ' : lecture…', '📨 Request HD-' + hd + ': loading…'))); return box; }
-  if (h.error) { box.append(el('span', 'mute', T('📨 Demande HD-' + hd + ' : ', '📨 Request HD-' + hd + ': ') + h.error)); return box; }
+  if (!h) { box.append(el('span', 'mute', T('📨 Demande ' + refOf(hd) + ' : lecture…', '📨 Request ' + refOf(hd) + ': loading…'))); return box; }
+  if (h.error) { box.append(el('span', 'mute', T('📨 Demande ' + refOf(hd) + ' : ', '📨 Request ' + refOf(hd) + ': ') + h.error)); return box; }
   const line = el('div', 'hdl'); line.append(el('b', null, T('📨 Demande', '📨 Request')), ' · ' + hdParts(h).join(' · '));
   const link = (txt, url) => { const a = el('a', null, txt); a.href = url; a.target = '_blank'; a.rel = 'noopener'; return a; };
   { const t = tk(), u = t ? tkUrl(h.hd, t) : ui().ticketUrl ? ui().ticketUrl + h.hd : ''; if (u) line.append(' · ', link(((t && t.label) || ui().ticketLabel || 'Ticket') + ' ↗', u)); }
@@ -5989,7 +5991,7 @@ function fillExchanges(hd) {
   hdxSig = sig; box.replaceChildren();
   if (vals.length) {
     const live = vals.filter(i => !i.withdrawn).length;
-    const vb = valsBlock('hd:' + hd, vals, T('Validations métier de HD-' + hd + ' (' + live + ') · une validation n’est pas un go', 'Business validations of HD-' + hd + ' (' + live + ') · a validation is not a go'),
+    const vb = valsBlock('hd:' + hd, vals, T('Validations métier de ' + refOf(hd) + ' (' + live + ') · une validation n’est pas un go', 'Business validations of ' + refOf(hd) + ' (' + live + ') · a validation is not a go'),
       () => hdValidations(data && data.teams && data.teams.validations, hd), true);
     box.append(vb);
   }
@@ -6334,7 +6336,7 @@ function renderCard(box, it, card) {
 // (`launcher` : travail mis en file, suite signalée…) ; une commande qui ne le dit pas garde la phrase d'avant.
 function cardAnsweredText(hd, missing, j) {
   const said = j && typeof j.launcher === 'string' && j.launcher.trim() ? j.launcher.trim() : '';
-  return T('✅ Réponse enregistrée dans HD-' + hd, '✅ Answer saved in HD-' + hd) + (missing.length ? T(' — sans réponse : ', ' — unanswered: ') + missing.join(', ') : '') + '. '
+  return T('✅ Réponse enregistrée dans ' + refOf(hd), '✅ Answer saved in ' + refOf(hd)) + (missing.length ? T(' — sans réponse : ', ' — unanswered: ') + missing.join(', ') : '') + '. '
     + (said ? said.charAt(0).toUpperCase() + said.slice(1) + (/[.!?]$/.test(said) ? '' : '.') : T('Le lanceur la lit à sa prochaine passe.', 'The launcher reads it on its next pass.'));
 }
 // Carte RÉPONDUE (relue dans le ticket, ou tout juste envoyée d'ici) → ce qu'on en garde à l'écran : quand, par qui, et
@@ -6396,7 +6398,7 @@ function decisionRefs(d, hd) {
   const out = [], add = v => { const s = String(v || ''); if (s && s !== String(hd) && !out.includes(s) && out.length < 3) out.push(s); };
   for (const l of (d && d.lines) || []) {
     for (const e of l.effects || []) add(e.hd);
-    for (const m of (l.picked.join(' ') + ' ' + l.other).matchAll(/\bHD-([1-9]\d{0,8})\b/g)) add(m[1]);
+    for (const id of citedIds(l.picked.join(' ') + ' ' + l.other)) if (/^[1-9]\d{0,8}$/.test(id)) add(id);
   }
   return out;
 }
@@ -6466,10 +6468,10 @@ function renderDecided(box, it) {
   for (const e of elsewhere) {
     if (!e.run && !(next && next.kind === 'none')) continue;
     const ph = e.run ? RUN_FR[e.run.phase] || e.run.phase : '';
-    const n = el('div', 'dn', !e.run ? T('Aucun run non plus sur HD-' + e.hd + ' depuis cette réponse.', 'No run on HD-' + e.hd + ' either since this answer.')
-      : e.run.running ? T('↪ Sur HD-' + e.hd + ' depuis cette réponse : run « ' + ph + ' » en cours depuis ' + ago(now - e.run.at) + '.', '↪ On HD-' + e.hd + ' since this answer: "' + ph + '" run in progress for ' + ago(now - e.run.at) + '.')
-      : T('↪ Sur HD-' + e.hd + ' depuis cette réponse : run « ' + ph + ' » parti le ' + decidedWhen(e.run.at) + '.', '↪ On HD-' + e.hd + ' since this answer: "' + ph + '" run started on ' + decidedWhen(e.run.at) + '.'));
-    if (e.run) { const b = el('button', 'quick', T('Voir HD-' + e.hd, 'See HD-' + e.hd)); b.onclick = () => openRun(e.hd); n.append(' ', b); }
+    const n = el('div', 'dn', !e.run ? T('Aucun run non plus sur ' + refOf(e.hd) + ' depuis cette réponse.', 'No run on ' + refOf(e.hd) + ' either since this answer.')
+      : e.run.running ? T('↪ Sur ' + refOf(e.hd) + ' depuis cette réponse : run « ' + ph + ' » en cours depuis ' + ago(now - e.run.at) + '.', '↪ On ' + refOf(e.hd) + ' since this answer: "' + ph + '" run in progress for ' + ago(now - e.run.at) + '.')
+      : T('↪ Sur ' + refOf(e.hd) + ' depuis cette réponse : run « ' + ph + ' » parti le ' + decidedWhen(e.run.at) + '.', '↪ On ' + refOf(e.hd) + ' since this answer: "' + ph + '" run started on ' + decidedWhen(e.run.at) + '.'));
+    if (e.run) { const b = el('button', 'quick', T('Voir ' + refOf(e.hd), 'See ' + refOf(e.hd))); b.onclick = () => openRun(e.hd); n.append(' ', b); }
     c.append(n);
   }
   if (all.length > 1) {
@@ -6529,7 +6531,7 @@ function redeliverable(refusalKind) {
 function withTakeoverNote(p, note, hd) {
   const n = String(note || '').trim().slice(0, 2000);
   if (!p || !p.prompt || !n) return p;
-  const text = n.replace(/\{hd\}/g, String(hd || '').replace(/\D/g, '')), parts = String(p.prompt).split('\n\n');
+  const id = String(hd || '').replace(/\D/g, ''), text = n.replace(/\{(?:hd|id)\}/g, id).replace(/\{ref\}/g, refOf(id)), parts = String(p.prompt).split('\n\n');
   if (parts.length > 1 && /:\s*$/.test(p.prompt)) parts.splice(parts.length - 1, 0, text); else parts.push(text);
   return { ...p, prompt: parts.join('\n\n') };
 }
@@ -6543,7 +6545,7 @@ const RESUME_WHAT = { conflict:'résous le conflit avec la branche principale', 
   'head-changed':'relis les commits ajoutés après les contrôles du lanceur', technical:'comprends la panne de la livraison' };
 function resumePrompt(hd, pr, kind, reason) {
   const why = String(reason || '').replace(/^livraison refusée — /, '').replace(/\s+/g, ' ').trim();
-  return ['La livraison automatique de la PR #' + pr + ' (demande HD-' + hd + ') a été refusée par le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
+  return ['La livraison automatique de la PR #' + pr + ' (demande ' + refOf(hd) + ') a été refusée par le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
     'Reprends-la : pars de la branche de la PR à jour dans un worktree neuf, ' + (RESUME_WHAT[kind] || 'comprends ce qui bloque') + ', rebase sur la branche principale juste avant, rejoue build et tests.',
     'Ne merge rien sans mon go : montre-moi d’abord ce que tu as changé et le résultat des contrôles.', NO_PROD].join('\n\n');
 }
@@ -6552,7 +6554,7 @@ function resumePrompt(hd, pr, kind, reason) {
 // ouvrir ni merger sans le go de l'humain.
 function devResumePrompt(hd, runDir, reason) {
   const why = String(reason || '').replace(/\s+/g, ' ').trim();
-  return ['Le développement automatique de la demande HD-' + hd + ' a échoué chez le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
+  return ['Le développement automatique de la demande ' + refOf(hd) + ' a échoué chez le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
     'Comprends d’abord ce qui bloque' + (runDir ? ' : lis le dossier « ' + runDir + ' » des runs du lanceur (brief, diff d’une tentative précédente s’il y en a un)' : '') + '. Si c’est le reste d’une tentative précédente (dossier de worktree ou branche non nettoyés), dis-moi ce que tu comptes supprimer avant de le faire.',
     'N’ouvre aucune PR et ne merge rien sans mon go : montre-moi d’abord ce que tu as trouvé et ce que tu proposes.', NO_PROD].join('\n\n');
 }
@@ -6561,7 +6563,7 @@ function devResumePrompt(hd, runDir, reason) {
 // le demandeur »). Laissée vide, la session fait le point et propose la suite.
 function devAbandonedPrompt(hd, runDir, reason, decided) {
   const why = String(reason || '').replace(/\s+/g, ' ').trim(), said = String(decided || '').replace(/\s+/g, ' ').trim();
-  return ['Le développement automatique de la demande HD-' + hd + ' a été abandonné par le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
+  return ['Le développement automatique de la demande ' + refOf(hd) + ' a été abandonné par le lanceur' + (why ? ' : « ' + why.slice(0, 500) + ' »' : '') + '.',
     'Lis d’abord la demande' + (runDir ? ' et le dossier « ' + runDir + ' » des runs du lanceur (brief, résultat du dev)' : '') + ' pour savoir où il s’est arrêté et pourquoi.',
     // Carte répondue restée sans suite : la session part de ce qui est DÉJÀ décidé, au lieu de le redemander.
     ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + '), et aucun run n’a suivi cette réponse : elle reste à appliquer.'] : []),
@@ -6574,7 +6576,7 @@ function devAbandonedPrompt(hd, runDir, reason, decided) {
 // compléter : à qui, et par quel canal.
 function manualHandoffPrompt(hd, runDir, decided) {
   const said = String(decided || '').replace(/\s+/g, ' ').trim();
-  return ['Le diagnostic de la demande HD-' + hd + ' conclut à un geste à faire à la main (réglage, donnée, cause extérieure), pas à un correctif de code — et ce geste revient à quelqu’un d’autre que moi.',
+  return ['Le diagnostic de la demande ' + refOf(hd) + ' conclut à un geste à faire à la main (réglage, donnée, cause extérieure), pas à un correctif de code — et ce geste revient à quelqu’un d’autre que moi.',
     'Lis d’abord la demande et sa note de diagnostic' + (runDir ? ', ainsi que le dossier « ' + runDir + ' » des runs du lanceur' : '') + ', pour savoir quel geste est attendu, sur quoi et pourquoi. Vérifie ce que tu peux vérifier avant de le reprendre à ton compte.',
     ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + ').'] : []),
     'Prépare le message à envoyer à cette personne : le constat, un exemple qu’elle peut vérifier, ce qui lui est demandé en questions numérotées, et ce que tu n’as pas pu vérifier. Montre-le-moi d’abord : n’écris à personne, ne clos rien et ne modifie rien sans mon go.', NO_PROD,
@@ -6624,7 +6626,7 @@ async function sendStanding(it, on) {
     const r = await fetch('/api/launcher/standing', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, on }) });
     const j = await r.json().catch(() => ({}));
     res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('consigne refusée (' + r.status + ')', 'standing order refused (' + r.status + ')')) }
-      : { ok: true, text: on ? T('✅ Consigne posée : HD-' + hd + ' sera livrée seule dès que sa PR est relue ✅.', '✅ Standing order set: HD-' + hd + ' will ship by itself once its PR is reviewed ✅.') : T('✅ Consigne retirée : la livraison de HD-' + hd + ' t’attend de nouveau.', '✅ Standing order removed: the delivery of HD-' + hd + ' waits for you again.') };
+      : { ok: true, text: on ? T('✅ Consigne posée : ' + refOf(hd) + ' sera livrée seule dès que sa PR est relue ✅.', '✅ Standing order set: ' + refOf(hd) + ' will ship by itself once its PR is reviewed ✅.') : T('✅ Consigne retirée : la livraison de ' + refOf(hd) + ' t’attend de nouveau.', '✅ Standing order removed: the delivery of ' + refOf(hd) + ' waits for you again.') };
   } catch { res = { ok: false, text: T('⛔ serveur injoignable', '⛔ server unreachable') }; }
   if (res.ok) runsTell({ hd });
   await loadRuns();
@@ -6649,8 +6651,8 @@ function renderStanding(box, it) {
   if (!v.standing || !want || !canWrite || closedOf(req) || orderUi.open === 'go') return;
   if (orderUi.open === 'standing') {
     const f = el('div', 'orderform confirm');
-    f.append(el('div', null, T('🤖 Livrer HD-' + hd + ' seule : sa PR partira en PRODUCTION sans autre clic (rebase, contrôles rejoués, merge, déploiement) dès que sa dernière relecture conclut ✅ — et sa recette aussi, s’il y en a une — sur le dernier état de la PR.',
-      '🤖 Ship HD-' + hd + ' unattended: its PR will go to PRODUCTION with no further click (rebase, checks replayed, merge, deployment) as soon as its latest review concludes ✅ — and its testing too, if there is one — on the PR’s latest state.')));
+    f.append(el('div', null, T('🤖 Livrer ' + refOf(hd) + ' seule : sa PR partira en PRODUCTION sans autre clic (rebase, contrôles rejoués, merge, déploiement) dès que sa dernière relecture conclut ✅ — et sa recette aussi, s’il y en a une — sur le dernier état de la PR.',
+      '🤖 Ship ' + refOf(hd) + ' unattended: its PR will go to PRODUCTION with no further click (rebase, checks replayed, merge, deployment) as soon as its latest review concludes ✅ — and its testing too, if there is one — on the PR’s latest state.')));
     f.append(el('div', 'meta', T('La consigne ne vaut que pour cette demande. Elle tombe d’elle-même si une livraison est refusée, si la demande change de PR, si le développement échoue, ou au bout de deux semaines ; tu peux la retirer à tout moment.',
       'The order applies to this request only. It lapses by itself if a delivery is refused, if the request changes PR, if the development fails, or after two weeks; you can remove it at any time.')));
     const ok = el('button', 'primary', T('Poser la consigne', 'Set the standing order')); ok.disabled = orderUi.busy; ok.onclick = () => sendStanding(it, true);
@@ -6699,7 +6701,7 @@ function renderOrders(it) {
   const gone = abandonedOf(hd);
   if (gone) {
     const when = gone.at ? new Date(gone.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
-    box.append(el('h2', null, T('Piloter HD-' + hd, 'Control HD-' + hd)),
+    box.append(el('h2', null, T('Piloter ' + refOf(hd), 'Control ' + refOf(hd))),
       el('div', 'banner', (gone.noFix ? T('✔ Demande close sans correctif' + (when ? ' le ' + when : '') + ' — demandeur prévenu : « ', '✔ Request closed without a fix' + (when ? ' on ' + when : '') + ' — requester told: "')
         : T('🗑️ Sujet abandonné' + (when ? ' le ' + when : '') + ' — demande close, demandeur prévenu : « ', '🗑️ Subject dropped' + (when ? ' on ' + when : '') + ' — request closed, requester told: "')) + (gone.motive || '') + T(' »', '"')));
     return;
@@ -6727,7 +6729,7 @@ function renderOrders(it) {
   if (view.abandon) list.push('abandon');
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
   if (!list.length && !dec && !cards.length && !noToken) return;
-  box.append(el('h2', null, T('Piloter HD-' + hd, 'Control HD-' + hd)));
+  box.append(el('h2', null, T('Piloter ' + refOf(hd), 'Control ' + refOf(hd))));
   // Sujet repris dans une session : la suite s'y joue. On le dit avant les ordres, qui restent ceux du lanceur.
   if (it.carried) {
     const n = el('div', 'meta', T('↪ Le sujet est repris dans une session ouverte : la suite s’y joue, et c’est elle qui se signale quand elle t’attend. Les ordres ci-dessous restent ceux du lanceur' + (view.abandon && view.conclusion === 'manual' ? ' — « Geste fait — clore la demande » clôt la demande une fois le geste fait (ton mot prévient le demandeur).' : view.abandon ? ' — « Abandonner le sujet » sert aussi à clore la demande une fois le geste fait (ton mot prévient le demandeur).' : '.'),
@@ -6760,13 +6762,13 @@ function renderOrders(it) {
       : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : o === 'abandon' && byHand ? DONE_BY_HAND : ORDER_FR[o];
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
     b.onclick = () => o === 'scope' ? openNew(null, scopingTakeover(hd, view.scoping, r.title, r.dir))
-      : o === 'session' && stage === 'dev-failed' ? openNew(null, takeoverForm({ title: 'Reprendre le dev de HD-' + hd,
+      : o === 'session' && stage === 'dev-failed' ? openNew(null, takeoverForm({ title: 'Reprendre le dev de ' + refOf(hd),
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] }, hd))
-      : o === 'session' && stage === 'dev-abandoned' ? openNew(null, takeoverForm({ title: 'Suite du dev abandonné de HD-' + hd,
+      : o === 'session' && stage === 'dev-abandoned' ? openNew(null, takeoverForm({ title: 'Suite du dev abandonné de ' + refOf(hd),
         prompt: devAbandonedPrompt(hd, r.dir, r.detail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] }, hd))
-      : o === 'delegate' ? openNew(null, takeoverForm({ title: 'Confier le geste de HD-' + hd,
+      : o === 'delegate' ? openNew(null, takeoverForm({ title: 'Confier le geste de ' + refOf(hd),
         prompt: manualHandoffPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'geste-confie' }] }, hd))
-      : o === 'session' ? openNew(null, takeoverForm({ title: 'Reprendre la livraison de HD-' + hd + (pr ? ' (PR #' + pr + ')' : ''),
+      : o === 'session' ? openNew(null, takeoverForm({ title: 'Reprendre la livraison de ' + refOf(hd) + (pr ? ' (PR #' + pr + ')' : ''),
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] }, hd))
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
       : o === 'close' ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && !orderUi.text.trim() ? CLOSE_WORD : orderUi.text, renderOrders(it))
@@ -6803,10 +6805,10 @@ function renderOrders(it) {
   } else if (open === 'abandon') {
     // Le mot est obligatoire : il prévient le demandeur (mention dans la note) et sert de motif à l'abandon.
     const f = el('div', 'orderform confirm');
-    f.append(el('div', null, byHand ? T('✔ Clore HD-' + hd + ' : le geste est fait à la main. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close (issue « Abandonné », motif = ton mot).',
-      '✔ Close HD-' + hd + ': the action is done by hand. The requester is told with your note, the questions still open are closed and the request is closed (outcome "Dropped", reason = your note).')
-      : T('🗑️ Abandonner HD-' + hd + ' : le sujet n’a plus d’intérêt. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close « Abandonné ».',
-      '🗑️ Drop HD-' + hd + ': the subject is no longer worth pursuing. The requester is told with your note, the questions still open are closed and the request is closed as "Dropped".')));
+    f.append(el('div', null, byHand ? T('✔ Clore ' + refOf(hd) + ' : le geste est fait à la main. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close (issue « Abandonné », motif = ton mot).',
+      '✔ Close ' + refOf(hd) + ': the action is done by hand. The requester is told with your note, the questions still open are closed and the request is closed (outcome "Dropped", reason = your note).')
+      : T('🗑️ Abandonner ' + refOf(hd) + ' : le sujet n’a plus d’intérêt. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close « Abandonné ».',
+      '🗑️ Drop ' + refOf(hd) + ': the subject is no longer worth pursuing. The requester is told with your note, the questions still open are closed and the request is closed as "Dropped".')));
     // Motifs tout faits (modules.launcher.abandonReasons) : un clic remplit le mot, qui reste modifiable avant l'envoi.
     // En tête, le motif tiré du diagnostic par un petit modèle (aiChip), demandé à l'ouverture du formulaire.
     const reasons = (runData && Array.isArray(runData.abandonReasons)) ? runData.abandonReasons : [];
@@ -6848,8 +6850,8 @@ function renderOrders(it) {
     // Diagnostic sans rien à corriger : même clôture qu'un abandon (issue « Abandonné », demandeur prévenu), dite
     // autrement. Le mot est prérempli et se corrige : c'est lui que le demandeur lit, et le motif de la clôture.
     const f = el('div', 'orderform confirm');
-    f.append(el('div', null, T('✔ Clore HD-' + hd + ' : le diagnostic conclut qu’il n’y a rien à corriger. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close (issue « Abandonné », motif = ton mot).',
-      '✔ Close HD-' + hd + ': the diagnosis concludes there is nothing to fix. The requester is told with your note, the questions still open are closed and the request is closed (outcome "Dropped", reason = your note).')));
+    f.append(el('div', null, T('✔ Clore ' + refOf(hd) + ' : le diagnostic conclut qu’il n’y a rien à corriger. Le demandeur est prévenu par ton mot, les questions encore ouvertes sont fermées et la demande est close (issue « Abandonné », motif = ton mot).',
+      '✔ Close ' + refOf(hd) + ': the diagnosis concludes there is nothing to fix. The requester is told with your note, the questions still open are closed and the request is closed (outcome "Dropped", reason = your note).')));
     // Comme pour l'abandon : le mot tiré du diagnostic (✨) remplace le mot type dès qu'il arrive, si tu n'y as pas
     // touché ; le mot type reste à un clic.
     startAi('word', it, hd);
@@ -6876,7 +6878,7 @@ function renderOrders(it) {
     if (open === 'retry') f.append(el('div', 'meta', (it.wait && it.wait.refusalKind === 'technical'
       ? T('La livraison précédente a échoué pour une raison technique, sans rapport avec la PR : ', 'The previous delivery failed for a technical reason, unrelated to the PR: ')
       : T('La livraison précédente a été refusée, sans que le lanceur dise si la PR est en cause — si elle l’est, la relance échouera pareil : ', 'The previous delivery was refused, and the launcher does not say whether the PR is at fault — if it is, the retry will fail the same way: ')) + ((it.wait && it.wait.detail) || '') ));
-    f.append(el('div', null, T('🚀 Livrer ' + (pr ? 'la PR #' + pr : 'la PR du lanceur') + ' de HD-' + hd + ' : rebase sur master, contrôles rejoués (20 à 40 min), puis squash-merge — elle part en PRODUCTION.', '🚀 Ship ' + (pr ? 'PR #' + pr : 'the launcher PR') + ' of HD-' + hd + ': rebase on master, checks replayed (20 to 40 min), then squash-merge — it goes to PRODUCTION.')));
+    f.append(el('div', null, T('🚀 Livrer ' + (pr ? 'la PR #' + pr : 'la PR du lanceur') + ' de ' + refOf(hd) + ' : rebase sur master, contrôles rejoués (20 à 40 min), puis squash-merge — elle part en PRODUCTION.', '🚀 Ship ' + (pr ? 'PR #' + pr : 'the launcher PR') + ' of ' + refOf(hd) + ': rebase on master, checks replayed (20 to 40 min), then squash-merge — it goes to PRODUCTION.')));
     const link = prLink(it); if (link) { const m = el('div', 'meta'); m.append(T('Relire avant : ', 'Review first: '), link); f.append(m); }
     const ok = el('button', 'primary', T('Confirmer la livraison', 'Confirm the delivery')); ok.disabled = orderUi.busy; ok.onclick = () => sendOrder(it, { order: 'merge', confirm: true });
     const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { orderUi.open = null; renderOrders(it); };
@@ -8331,7 +8333,7 @@ function freshReview(it) {
 function runTakeover(it) {
   const r = it && it.kind === 'run' ? it.run : null;
   if (!r || r.running || !r.hd) return null;
-  const ref = 'HD-' + r.hd, what = String(r.title || '').replace(/\s+/g, ' ').trim().slice(0, 200), phase = r.phase || 'diagnostic';
+  const ref = refOf(r.hd), what = String(r.title || '').replace(/\s+/g, ' ').trim().slice(0, 200), phase = r.phase || 'diagnostic';
   const prompt = T(
     ref + (what ? ' — ' + what : '') + '\n\n'
     + 'Je reprends moi-même cette demande, sur laquelle le lanceur a déjà travaillé (run affiché : ' + phase + ').\n\n'
@@ -8353,7 +8355,7 @@ function runTakeover(it) {
 // demande d'origine, demande de cadrage, titre, dossier du run affiché → le formulaire « Nouvelle session » prérempli.
 // La première ligne cite la demande de cadrage : c'est à elle que la page reconnaît ensuite la session (scopingSession).
 function scopingTakeover(hd, ticket, title, dir) {
-  const ref = 'HD-' + ticket, from = 'HD-' + hd, what = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 200), folder = String(dir || '').split(/[\\/]/)[0];
+  const ref = refOf(ticket), from = refOf(hd), what = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 200), folder = String(dir || '').split(/[\\/]/)[0];
   const prompt = T(
     ref + ' — cadrage ouvert depuis ' + from + (what ? ' « ' + what + ' »' : '') + '\n\n'
     + 'Ce chantier est à cadrer avant tout développement : questions de décision, lots, document de cadrage.\n\n'
@@ -8381,7 +8383,7 @@ function actionsFor(it, ctx) {
     else if (!r.running && sid) { add('resume', T('↻ Reprendre dans un onglet', '↻ Resume in a tab'), 'claude --resume ' + sid + T(' — pour l’inspecter ou la questionner ; le lanceur ne la reprend pas', ' — to inspect or question it; the launcher does not resume it')); main = 'resume'; }
     // Run terminé d'une demande : reprendre le SUJET (pas la conversation) dans une session neuve, par le formulaire
     // « Nouvelle session » et ses amorces. Il n'écrit rien : jouable à distance en lecture seule, comme « freshReview ».
-    if (!r.running && r.hd) add('takeover', T('🧑‍💻 Reprendre dans une session neuve', '🧑‍💻 Take over in a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli avec la demande HD-' + r.hd + ' et le dossier de ce run : une session vierge reprend le sujet, et les amorces du formulaire (cadrage, flux de travail du dépôt et ses options) s’y appliquent. Rien n’est lancé avant « Lancer » ; le lanceur n’en est pas informé.', 'Opens the "New session" form prefilled with request HD-' + r.hd + ' and the folder of this run: a blank session takes the subject over, and the starters of the form (scoping, the repository’s workflow and its options) apply. Nothing is launched before "Launch"; the launcher is not told.'));
+    if (!r.running && r.hd) add('takeover', T('🧑‍💻 Reprendre dans une session neuve', '🧑‍💻 Take over in a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli avec la demande ' + refOf(r.hd) + ' et le dossier de ce run : une session vierge reprend le sujet, et les amorces du formulaire (cadrage, flux de travail du dépôt et ses options) s’y appliquent. Rien n’est lancé avant « Lancer » ; le lanceur n’en est pas informé.', 'Opens the "New session" form prefilled with request ' + refOf(r.hd) + ' and the folder of this run: a blank session takes the subject over, and the starters of the form (scoping, the repository’s workflow and its options) apply. Nothing is launched before "Launch"; the launcher is not told.'));
     add('launcher', T('Vue 🤖 Lanceur', '🤖 Launcher view'));
   } else if (it.kind === 'peer') {
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');   // session d'un autre poste : ni onglet, ni fermeture, ni relance d'ici
@@ -8828,7 +8830,7 @@ function renderNew() {
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true;
   if (newPrefill) { pr.value = newPrefill.prompt; pr.rows = 8; }
   if (draft && draft.attachments.length && Date.now() - draft.updatedAt > 25 * 864e5) say(T('brouillon de plus de 25 jours : ses pièces jointes sont purgées du poste au bout de 30', 'draft older than 25 days: its attachments are purged from the machine after 30'));
-  pr.placeholder = T('Facultatif — ex. « /cadrage HD-123456 » ou « regarde pourquoi … »', 'Optional — e.g. "/code-review" or "look at why …"');
+  pr.placeholder = T('Facultatif — ex. « /cadrage » ou « regarde pourquoi … »', 'Optional — e.g. "/code-review" or "look at why …"');
   // Amorces : un bouton par commande présente sur le poste (/api/commands sans session : commandes + amorces).
   const startBox = el('div', 'hint nf-starters'); startBox.hidden = true;
   // Options de l'amorce dont la commande ouvre le message : un groupe de boutons par option, relu du message à
@@ -9564,7 +9566,7 @@ function renderOverview() {
       const d = el('div', 'notif ' + (nf.kind === 'waiting' || nf.kind === 'automation' || nf.kind === 'event' || nf.kind === 'connection' ? 'waiting' : nf.kind === 'launcher' ? 'ask' : 'done'));
       d.append(el('span', 'dot'), el('span', 'when', new Date(nf.at).toLocaleString(LOCALE)), el('span', 'nt', (nf.kind === 'launcher' ? '🤖 ' : '') + nf.title), el('span', 'nx', nf.text));
       const does = notifClick(nf, nf.sessionId ? byKey(nf.sessionId) : null, canWrite);
-      d.title = { pass: T('Ouvrir cette passe', 'Open this pass'), run: T('Ouvrir le dernier run de HD-', 'Open the last run of HD-') + nf.hd, launcher: T('Ouvrir la vue Lanceur', 'Open the Launcher view'), none: '',
+      d.title = { pass: T('Ouvrir cette passe', 'Open this pass'), run: T('Ouvrir le dernier run de ', 'Open the last run of ') + refOf(nf.hd), launcher: T('Ouvrir la vue Lanceur', 'Open the Launcher view'), none: '',
         select: T('Sélectionner la session', 'Select the session'), reopen: T('Session fermée : la rouvrir dans un nouvel onglet et l’afficher', 'Closed session: reopen it in a new tab and show it'), gone: T('Cette session n’est plus listée', 'This session is no longer listed') }[does];
       d.onclick = () => {
         const it = nf.sessionId ? byKey(nf.sessionId) : null, act = notifClick(nf, it, canWrite);   // relu au clic : la session a pu se fermer depuis le dessin

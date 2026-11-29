@@ -1,5 +1,6 @@
 // Page : reprise du sujet d'une demande du lanceur par une session neuve — runTakeover (le formulaire prérempli), le
 // bouton d'actionsFor, et ce que les amorces du formulaire font de ce message. Fonctions PURES extraites de app.js.
+import { PAGE_TICKETS } from './page-tickets.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -8,7 +9,7 @@ import { PAGE_DIR } from './helpers.ts';
 const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const grab = (re: RegExp, name: string): string => { const m = re.exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const fn = (name: string): string => grab(new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`), name);
-const src = fn('runTakeover') + fn('withTakeoverNote') + fn('scopingTakeover') + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + fn('actionsFor')
+const src = PAGE_TICKETS + fn('runTakeover') + fn('withTakeoverNote') + fn('scopingTakeover') + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + fn('actionsFor')
   + fn('optionDefaults') + fn('starterHead') + fn('readHead') + fn('dropHead') + fn('withCommand') + fn('branchProposal');
 interface Form { title: string; prompt: string; tags: Array<{ axis: string; v: string }>; note: string }
 type Act = { id: string; label: string; primary: boolean; disabled: boolean };
@@ -32,6 +33,10 @@ describe('withTakeoverNote', () => {
     expect(f.prompt.split('\n\n').pop()).toBe('Rends compte sur HD-111111 : note 111111 --step <étape>.');
     expect(f.prompt.split('\n')[0]).toBe('HD-111111 — Le total du panier est faux');
     expect(f.title).toBe('Reprendre HD-111111');
+  });
+  test('{id} vaut {hd} (le numéro), {ref} la référence écrite par le module « tickets » du poste', () => {
+    const f = fr.withTakeoverNote(fr.runTakeover(run())!, 'Rends compte sur {ref} : note {id} --step <étape>.', '111111')!;
+    expect(f.prompt.split('\n\n').pop()).toBe('Rends compte sur HD-111111 : note 111111 --step <étape>.');
   });
   test('une ligne à compléter reste la dernière : la note se pose juste avant', () => {
     const f = fr.withTakeoverNote(form('Le dev a été abandonné.\n\nRien sans mon go.\n\nMa consigne pour la suite : '), 'Rends compte sur HD-{hd}.', '111111')!;
