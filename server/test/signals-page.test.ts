@@ -5,8 +5,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const m = /\nfunction signalsView\(autos, dep, flows, now, conns, mcp, peers\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('signalsView introuvable dans la page');
 const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown, mcp?: unknown, peers?: unknown) => { cells: any[] } | null;

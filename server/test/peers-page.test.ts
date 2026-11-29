@@ -4,8 +4,9 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 const grab = (re: RegExp, name: string): string => { const m = js.match(re); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
 const src = grab(/\nconst isLive = .*\n/, 'isLive') + grab(/\nconst sx = .*\n/, 'sx') + grab(/\nconst cmdKey = .*\n/, 'cmdKey')
   + grab(/\nfunction hostOf\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostOf') + grab(/\nfunction hostRows\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostRows')

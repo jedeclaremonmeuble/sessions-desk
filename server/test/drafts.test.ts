@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { cleanDraft, Drafts, MAX_DRAFTS } from '../src/drafts.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const ID1 = '11111111-1111-4111-8111-111111111111';
 const ID2 = '22222222-2222-4222-8222-222222222222';
@@ -70,7 +71,7 @@ describe('Drafts', () => {
 });
 
 describe('page : titre d’un brouillon', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const js = pageSource().replace(/\r\n/g, '\n');
   const m = /\nfunction draftTitle\(d\) \{[\s\S]*?\n\}\n/.exec(js);
   const draftTitle = new Function('T', `${m![0]}; return draftTitle;`)((fr: string) => fr) as (d: Record<string, unknown>) => string;
   test('première ligne non vide du message, coupée à 90', () => {

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { changedPaths, checkConfig, editFolders, jsonValueSpan, KEEP_BACKUPS, openConfig, protectedChanges, saveConfig, textHash, withFolders } from '../src/config-edit.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-cfgedit-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -162,7 +163,7 @@ describe('editFolders', () => {
 });
 
 describe('page : compte rendu (cfgLines)', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const js = pageSource().replace(/\r\n/g, '\n');
   const m = /\nfunction cfgLines\(r, kind\) \{[\s\S]*?\n\}\n/.exec(js);
   if (!m) throw new Error('cfgLines introuvable dans la page');
   const cfgLines = new Function(`${m[0]}; return cfgLines;`)() as (r: unknown, kind: string) => [string, string][];
@@ -188,7 +189,7 @@ describe('page : compte rendu (cfgLines)', () => {
 });
 
 describe('page : schémas donnés à l’éditeur (cfgSchemas)', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const js = pageSource().replace(/\r\n/g, '\n');
   const m = /\nfunction cfgSchemas\(schema, own, text\) \{[\s\S]*?\n\}\n/.exec(js);
   if (!m) throw new Error('cfgSchemas introuvable dans la page');
   const cfgSchemas = new Function(`${m[0]}; return cfgSchemas;`)() as (schema: unknown, own: string, text: string) => { uri: string; fileMatch?: string[]; schema: unknown }[];

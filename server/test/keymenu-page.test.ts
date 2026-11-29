@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const m = /\nfunction parseKeyMenu\(text\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('parseKeyMenu introuvable dans la page');
 const parseKeyMenu = new Function(`${m[0]}; return parseKeyMenu;`)() as (text: string) => { body: string; foot: string } | null;

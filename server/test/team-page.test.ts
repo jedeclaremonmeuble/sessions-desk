@@ -2,8 +2,9 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 const grab = (re: RegExp, name: string): string => { const m = js.match(re); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
 const src = grab(/\nfunction teamHistory\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamHistory') + grab(/\nfunction teamOf\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamOf') + grab(/\nfunction teamPending\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamPending') + grab(/\nfunction teamWhere\([^)]*\) \{[\s\S]*?\n\}\n/, 'teamWhere')
   + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + grab(/\nfunction actionsFor\([^)]*\) \{[\s\S]*?\n\}\n/, 'actionsFor');

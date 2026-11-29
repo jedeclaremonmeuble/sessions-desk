@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
 import { AskJudge, askPrompt, endsWithOffer } from '../src/asks-judge.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 const m = /\nfunction offers\(r\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('offers introuvable dans la page');
 const offers = new Function(`${m[0]}; return offers;`)() as (r: string) => boolean;

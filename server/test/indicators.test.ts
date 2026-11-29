@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { agentRun, citedNames, IndicatorReader, MAX_FILES, MAX_RECAPS, mergeOutputs, newCited, newOuts, newRecaps, resolveCited, scanCited, scanOutputs, scanRecaps, scanTurns, type TurnScan } from '../src/indicators.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-indicateurs-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -277,7 +278,7 @@ describe('lecture d\'une session', () => {
 });
 
 describe('page : ce qui s\'affiche', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const js = pageSource().replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
   const names = ['indicDur', 'agentState', 'agentLine', 'indicSummary', 'outName', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;

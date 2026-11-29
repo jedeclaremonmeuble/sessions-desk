@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { imagePathOk, MAX_IMAGE, readImage, sniffImage } from '../src/image.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 const m = /\nfunction imagePaths\(text\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('imagePaths introuvable dans la page');
 const imagePaths = new Function(`${m[0]}; return imagePaths;`)() as (t: unknown) => string[];
