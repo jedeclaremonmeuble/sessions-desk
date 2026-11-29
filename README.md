@@ -93,6 +93,7 @@ longer explanations.
 | `workflows` | The GitHub Actions runs of the repositories you follow |
 | `connections` | [Whether the command-line tools](#sign-in-of-command-line-tools) your sessions rely on are still signed in |
 | `environments` | The [test environment](#test-environments-per-branch) set up for a session's branch |
+| `aidlc` | For a session working under [AI-DLC](#sessions-under-ai-dlc): its stage, its plan and its deliverables |
 | `gestures` | The [engaging gestures](#gestures-journal) a session made that you did not ask for |
 | `team` | [Team handover](#team-handover) |
 | `events` | [Commands on events](#commands-on-events) |
@@ -659,6 +660,7 @@ machine itself, never remotely.
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with |
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
+| `aidlc` | For a session working under AI-DLC: a tag with its current stage and its progress on its line, and in its sheet the plan of its work — the stages played, the one in progress or awaiting your approval — with a link to each deliverable — see [Sessions under AI-DLC](#sessions-under-ai-dlc) | `enabled`: `true` |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
 | `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
 
@@ -829,6 +831,25 @@ shortly after you signed in again. A tool that was signed in at the previous che
 notification (and the `connection` [event](#commands-on-events)); one that is already signed out when the server
 starts only colours its cell. Folded, the status line shows every tool that needs attention. The setting applies
 without a restart.
+
+### Sessions under AI-DLC
+
+[AI-DLC](https://awslabs.github.io/aidlc-workflows/) walks a piece of work from stage to stage and keeps its record in
+an `aidlc/` folder of the project. With `modules.aidlc` (`{ "enabled": true }`), the server reads that record for each
+open session, every 15 seconds, and writes nothing:
+
+- the work is the one **the conversation selected** (`aidlc/.aidlc-sessions/<session id>.binding.json`), not the
+  folder's shared cursor: two sessions in one folder each show their own work, and a session that selected none
+  shows nothing;
+- its line and its tile carry a tag, `AI-DLC · functional-design · 8/11`: the stage in progress and the stages of
+  the plan already passed (skipped stages are not counted), in another colour when the stage awaits your approval;
+- its sheet has an **AI-DLC plan** section: the work, its scope, then each phase with the stages it plays and, under
+  a stage, the Markdown files it produced (`requirements.md`, `unit-of-work.md`…) as links that open in a tab.
+  The decision questionnaires (`*-questions.md`) are listed after the deliverables; the stage journals, reviews
+  and audit files are not listed.
+
+The `aidlc/` folder is looked for in the folder the session was started in and its parents, then in the worktree it
+works in. The setting applies without a restart.
 
 ### Test environments per branch
 

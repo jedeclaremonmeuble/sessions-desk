@@ -82,6 +82,9 @@
         "probe": "chrome"
       }
     ],
+    "aidlc": {
+      "enabled": true
+    },
     "environments": {
       "command": [
         "node",

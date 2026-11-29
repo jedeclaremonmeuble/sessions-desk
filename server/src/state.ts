@@ -262,6 +262,8 @@ export class Dashboard {
   linkedGen: (() => number) | null = null;
   /** Worktree relevé dont la branche porte une pull request, et si elle est encore ouverte (worktrees.ts) ; branché par http.ts. */
   prWorktree: ((url: string) => { dir: string; open: boolean } | null) | null = null;
+  /** Travail AI-DLC de la session (module `aidlc`, aidlc.ts) ; branché par http.ts, null module éteint ou sans travail. */
+  aidlcOf: ((sessionId: string) => unknown) | null = null;
   readonly wtExists = new Set<string>();
   prompts = new Map<string, Prompt[]>();
   histLen = -1;
@@ -812,6 +814,7 @@ export class Dashboard {
       const verdict = this.askJudge && !headless && (ieq(status, 'idle') || ieq(status, 'shell')) ? this.askJudge.verdict(sid, m.reply, pr.length ? pr[pr.length - 1]!.text : '') : undefined;
       // Étapes : la liste que cite la proposition montrée (celle de l'écran, sinon la réponse probable), ou la liste engagée.
       const browser = m.path && !headless ? browserView(this.browserScan.peek(m.path)) : null;
+      const aidlc = headless ? null : this.aidlcOf?.(sid) ?? null;
       const steps = m.path && !headless ? stepsView(this.stepsScan.peek(m.path), sug ?? (verdict?.v && verdict.reply ? verdict.reply : null)) : null;
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
@@ -838,6 +841,8 @@ export class Dashboard {
         ...(verdict !== undefined ? { askVerdict: verdict } : {}),
         // Étapes d'une liste numérotée de Claude (steps.ts) : absent tant qu'aucun prompt ni la proposition n'en cite un numéro.
         ...(steps ? { steps } : {}),
+        // Travail AI-DLC sélectionné par la conversation (aidlc.ts) : absent module éteint, ou sans travail.
+        ...(aidlc ? { aidlc } : {}),
       } as Session);
     }
     return out;
