@@ -232,7 +232,7 @@ export class Watch {
     // PR arrivée en production (module « deployments ») : le clic ramène à la session ; sans session ouverte sur cette
     // PR, à la dernière fermée qui la portait (cas courant : PR mergée, la session a pu se fermer avant la production).
     if (this.deployments?.enabled) try { for (const a of this.deployments.alerts(st.sessions, st.now, (url, open) => this.d.closedWithPr(url, open))) this.notify('deploy', a.session, a.title, a.text); } catch { /* idem */ }
-    if (cfg.modules.teams) try { for (const a of teamsAlertsDue(this.d.teamsWaits(), this.#teamsAlerted, st)) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }
+    if (cfg.modules.teams) try { for (const a of teamsAlertsGrouped(teamsAlertsDue(this.d.teamsWaits(), this.#teamsAlerted, st))) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }
     if (cfg.modules.teams) try { for (const a of teamsDigestsDue(this.d.teamsWaits(), this.#teamsAlerted, st.now)) this.notify('waiting', { sessionId: null, pid: 0 }, a.title, a.text); } catch { /* idem */ }
     try { await this.#seenFromForeground(st.sessions); } catch { /* idem */ }
     try { await this.#autoLaunch(st); } catch { /* idem */ }
@@ -284,12 +284,22 @@ export function teamsDigestsDue(summary: unknown, alerted: Set<string>, now: num
   return out;
 }
 
+export interface TeamsAlert { session: { sessionId: string | null; pid: number }; title: string; text: string; /** Qui n'a pas répondu (chat, ticket). */ who: string }
+/** Plusieurs alertes au même tour — les attentes sur ticket arrivent toutes à l'échéance du matin — ⇒ UNE notification,
+ * qui les compte et nomme les trois premières ; son clic ouvre la page. Une seule alerte : telle quelle. Pure. */
+export function teamsAlertsGrouped(list: TeamsAlert[]): TeamsAlert[] {
+  if (list.length < 2) return list;
+  const short = (s: string) => (s.length > 48 ? s.slice(0, 47) + '…' : s);
+  const names = [...new Set(list.map((a) => a.who))];
+  const text = names.slice(0, 3).map(short).join(' · ') + (names.length > 3 ? ` · +${names.length - 3}` : '');
+  return [{ session: { sessionId: null, pid: 0 }, title: `🔔 ${list.length} attentes restées sans réponse`, text, who: names.join(', ') }];
+}
+
 /** Send-TeamsAlerts : une attente Teams restée sans réponse après les relances (alertedAt posé par teams-watcher.ts)
  * ⇒ une notification Windows, une seule fois par message ; au démarrage, une alerte de plus de 10 min n'est pas
  * renotifiée. `alerted` est tenu par l'appelant (mémoire du process, comme $teamsAlerted du .ps1). Pure. */
-export function teamsAlertsDue(summary: unknown, alerted: Set<string>, st: { now: number; sessions: Session[] }):
-    { session: { sessionId: string; pid: number }; title: string; text: string }[] {
-  const out: { session: { sessionId: string; pid: number }; title: string; text: string }[] = [];
+export function teamsAlertsDue(summary: unknown, alerted: Set<string>, st: { now: number; sessions: Session[] }): TeamsAlert[] {
+  const out: TeamsAlert[] = [];
   const sessions = (summary as { sessions?: Record<string, unknown> } | null)?.sessions;
   if (!sessions || typeof sessions !== 'object') return out;
   for (const [sid, list] of Object.entries(sessions)) {
@@ -300,7 +310,7 @@ export function teamsAlertsDue(summary: unknown, alerted: Set<string>, st: { now
       const s = st.sessions.find((x) => x.sessionId === sid);
       const who = w.chatLabel ? psString(w.chatLabel) : 'le chat Teams';
       const label = s ? psString(s.title ?? s.name) : sid.slice(0, 8);
-      out.push({ session: { sessionId: sid, pid: s ? Number(s.pid) : 0 }, title: `🔔 ${who} n'a pas répondu (${psString(w.reminders)} relances)`, text: `${label} — « ${psString(w.excerpt)} »` });
+      out.push({ session: { sessionId: sid, pid: s ? Number(s.pid) : 0 }, title: `🔔 ${who} n'a pas répondu (${psString(w.reminders)} relances)`, text: `${label} — « ${psString(w.excerpt)} »`, who });
     }
   }
   return out;
