@@ -11,6 +11,12 @@ const MAX_READ = 64 * 1024 * 1024;
 const RX_CMD_NAME = /<command-name>([^<]*)<\/command-name>/;
 const RX_CMD_ARGS = /<command-args>([^<]*)<\/command-args>/s;
 const RX_STDOUT = /^<local-command-std(out|err)>(.*)<\/local-command-std(out|err)>$/s;
+// Commande shell tapée avec « ! » dans Claude Code, puis sa sortie : deux lignes « user » à balises, le texte échappé
+// comme du XML (`&&` écrit `&amp;&amp;`).
+const RX_BASH_IN = /^<bash-input>([\s\S]*)<\/bash-input>$/;
+const RX_BASH_OUT = /^<bash-stdout>([\s\S]*?)<\/bash-stdout>\s*<bash-stderr>([\s\S]*?)<\/bash-stderr>$/;
+const NO_OUTPUT = '(Bash completed with no output)';
+const unxml = (v: string): string => v.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 const nf = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 
 /** Cut : « […] (1 234 caractères de plus) », nombre au format N0 de la culture courante. */
@@ -47,9 +53,11 @@ function resultText(content: J): string {
   return netTrimEnd(sb);
 }
 
-/** `o` : provenance d'un message « user » qui ne vient PAS de la personne — 'task' (fin d'une tâche de fond, injectée par
+/** `n` : nom de l'outil (r = 'tool'), « ! » sur une commande shell tapée par la personne (r = 'user'). r = 'shell' : la
+ *  sortie de cette commande, `t` la sortie standard, `se` la sortie d'erreur.
+ *  `o` : provenance d'un message « user » qui ne vient PAS de la personne — 'task' (fin d'une tâche de fond, injectée par
  *  Claude Code) ou 'sdk' (consigne d'un lancement sans terminal, `claude -p`). Absent : tapé ou collé dans la session. */
-export interface Item { at: string; r: string; t: string; n?: string; e?: true; o?: 'task' | 'sdk' }
+export interface Item { at: string; r: string; t: string; n?: string; e?: true; o?: 'task' | 'sdk'; se?: string }
 function item(out: Item[], at: string | null, role: string, text: string | null, name: string | null, err: boolean, origin: 'task' | 'sdk' | null = null): void {
   const it: Item = { at: at ?? '', r: role, t: text ?? '' };
   if (name !== null) it.n = name;
@@ -90,6 +98,14 @@ export function transcriptLine(line: string, out: Item[]): void {
     let s = content;
     if (type === 'user') {
       if (s.startsWith('<local-command-caveat>')) return;
+      const t0 = netTrim(s); let b: RegExpExecArray | null;
+      if ((b = RX_BASH_IN.exec(t0))) { const c = netTrim(unxml(b[1]!)); if (c) item(out, at, 'user', cut(c, 30000), '!', false); return; }
+      if ((b = RX_BASH_OUT.exec(t0))) {
+        const o1 = netTrimEnd(unxml(b[1]!)), e1 = netTrimEnd(unxml(b[2]!));
+        const it: Item = { at: at ?? '', r: 'shell', t: o1 === NO_OUTPUT ? '' : cut(o1, 20000) };
+        if (e1) it.se = cut(e1, 20000);
+        out.push(it); return;
+      }
       const m = RX_CMD_NAME.exec(s);
       if (m) { const a = RX_CMD_ARGS.exec(s); s = netTrim(m[1] + ' ' + (a ? a[1] : '')); }
       else {

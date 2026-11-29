@@ -26,12 +26,15 @@ describe('promptOutline', () => {
       { r: 'user', t: 'brut', c: 'paste', x: 'texte collé', at: 20 },
       { r: 'user', t: 'brut', c: 'relay', w: '💬 Teams · Camille Martin', at: 30 },
       { r: 'user', t: 'brut', c: 'ses', w: '📨 Session « Tests »', x: 'où en es-tu ?', at: 40 },
+      { r: 'user', t: 'git status', n: '!', c: 'shell', x: '! git status', at: 50 },
+      { r: 'shell', t: 'sortie' },
     ];
     expect(page.promptOutline(items, origin)).toEqual([
       { i: 0, at: 10, kind: 'you', text: 'premier prompt' },
       { i: 5, at: 20, kind: 'paste', text: 'texte collé' },
       { i: 6, at: 30, kind: 'relay', text: '💬 Teams · Camille Martin' },
       { i: 7, at: 40, kind: 'ses', text: '📨 Session « Tests » : où en es-tu ?' },
+      { i: 8, at: 50, kind: 'shell', text: '! git status' },
     ]);
   });
   test('une ligne : espaces et retours à la ligne réduits, coupée à 160 caractères', () => {
