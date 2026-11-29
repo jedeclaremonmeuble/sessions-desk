@@ -145,7 +145,7 @@ body.ro .twaits .twb { display:none; }
 .awaiting .spin::before { content:'✻'; animation:sd-spin 1.2s linear infinite; }
 .awaiting .awt { font-size:16px; font-weight:600; }
 @media (prefers-reduced-motion: reduce) { .busy .dot::before, .spinv, .awaiting .spin::before { animation:none; } .spinv { -webkit-text-fill-color:currentColor; background:none; } }
-.idle { --c:var(--idle); } .busy { --c:var(--busy); } .waiting { --c:var(--waiting); } .ask { --c:var(--ask); } .done { --c:var(--done); } .shell { --c:var(--shell); } .teams { --c:var(--idle); } .closed { --c:var(--closed); }
+.idle { --c:var(--idle); } .busy { --c:var(--busy); } .waiting { --c:var(--waiting); } .ask { --c:var(--ask); } .done { --c:var(--done); } .shell { --c:var(--shell); } .teams { --c:var(--idle); } .draft { --c:var(--ask); } .closed { --c:var(--closed); }
 .waiting .t, .ask .t, .done .t { font-weight:600; }
 .row-s.run.done .t { font-weight:400; }   /* run du lanceur réussi : rien à relire en urgence (échec et PR à valider restent en gras) */
 /* « À toi » (runTodo) : ce que la demande du lanceur attend de l'utilisateur — pastille en tête de sa 2e ligne et dans l'en-tête du détail. */
