@@ -158,7 +158,7 @@ export interface SummaryWait {
 /** Récap proposé, tel que la page le montre. */
 export interface SummaryDigest { chatId: string; label: string | null; at: number; intro: string; outro: string; items: DigestItem[] }
 export interface SummaryInbound { chatId: string; chatLabel: string | null; from: string; at: number; openedAt: number }
-export interface Summary { at: number; enabled: boolean; reminders: boolean; sessions: Record<string, SummaryWait[]>; inbound?: Record<string, SummaryInbound>; validations?: Record<string, ValSummary>; /** compteurs de la vue par conversation (absents = vue éteinte). */ conversations?: { reply: number; unseen: number; total: number; at: number; /** Réponse depuis la page allumée. */ send: boolean }; /** récaps proposés (absent : aucun). */ digests?: SummaryDigest[] }
+export interface Summary { at: number; enabled: boolean; reminders: boolean; sessions: Record<string, SummaryWait[]>; inbound?: Record<string, SummaryInbound>; validations?: Record<string, ValSummary>; /** compteurs de la vue par conversation (absents = vue éteinte). */ conversations?: { reply: number; unseen: number; total: number; at: number; /** Réponse depuis la page allumée. */ send: boolean }; /** récaps proposés (absent : aucun). */ digests?: SummaryDigest[]; /** calendrier des relances du poste, gardé comme `reminders` : les boutons de la page et le hook ne lisent pas la configuration. */ calendar?: Calendar }
 
 export const TOOL = 'mcp__claude_ai_Microsoft_365__teams_send_chat_message';
 const M365 = 'mcp__claude_ai_Microsoft_365__';
@@ -1034,13 +1034,23 @@ function saveFromPass(dir: string, before: Wait, w: Wait): boolean {
   if (cur && ((cur.userActionAt ?? 0) !== (before.userActionAt ?? 0) || cur.status !== before.status)) return false;
   saveWait(dir, w); return true;
 }
+/** Calendrier relu d'un résumé précédent : chaque heure manquante ou mal formée reprend celle par défaut. */
+export function keptCalendar(raw: unknown): Calendar {
+  const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const out = { ...defaultCalendar };
+  for (const k of Object.keys(out) as (keyof Calendar)[]) { const v = o[k]; if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[k] = v; }
+  return out;
+}
 /** Interrupteur des relances autonomes, gardé dans le résumé pour que le hook (qui ne lit pas la configuration) le conserve. */
-export function writeSummary(dir: string, now: number, reminders?: boolean) {
-  const on = reminders ?? readJson<Summary>(join(dir, '_summary.json'))?.reminders ?? false;
+export function writeSummary(dir: string, now: number, reminders?: boolean, cal?: Calendar) {
+  const prev = readJson<Summary>(join(dir, '_summary.json'));
+  const on = reminders ?? prev?.reminders ?? false;
+  // Les échéances affichées suivent le calendrier du poste, pas celui par défaut : la passe le donne, les autres écritures le reprennent.
+  const calendar = cal ?? keptCalendar(prev?.calendar);
   const waits = loadWaits(dir);
   const inbound = readJson<InboundState>(join(dir, '_inbound.json'));
   const conv = readJson<ConvState>(join(dir, '_conversations.json'));
-  const sum: Summary = { ...summarize(waits, existsSync(join(dir, '_token.dpapi')), now, on, defaultCalendar, existsSync(digestsFile(dir)) ? readDigests(dir) : undefined), inbound: inboundSummary(inbound, now), validations: validationSummaries(validationsDir(dir), waits, now),
+  const sum: Summary = { ...summarize(waits, existsSync(join(dir, '_token.dpapi')), now, on, calendar, existsSync(digestsFile(dir)) ? readDigests(dir) : undefined), calendar, inbound: inboundSummary(inbound, now), validations: validationSummaries(validationsDir(dir), waits, now),
     ...(conv ? { conversations: conversationCounts(conversationRows(conv, readJson<ConvSeen>(join(dir, '_conv-seen.json')), waits, inbound, now, undefined, readJson<LinkState>(join(dir, '_links.json'))), conv.at, !!conv.reply) } : {}) };
   writeAtomic(join(dir, '_summary.json'), JSON.stringify(sum));
 }
@@ -2606,9 +2616,9 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
   }
   if (ticketTodo.length && cfg.ticketWatch) await runTickets(dir, cfg.ticketWatch, ticketTodo, all, deliver, res, { dryRun: opts.dryRun, now, cal, selfCmd: opts.selfCmd, exec: opts.ticketExec });
   const graphLive = live.filter((w) => w.channel !== 'ticket');
-  if ((!graphLive.length && !cfg.inbound.enabled && !cfg.conversations.enabled) || !existsSync(join(dir, '_token.dpapi'))) { writeSummary(dir, now, cfg.reminders); return res; }
+  if ((!graphLive.length && !cfg.inbound.enabled && !cfg.conversations.enabled) || !existsSync(join(dir, '_token.dpapi'))) { writeSummary(dir, now, cfg.reminders, cal); return res; }
   const me = readJson<{ id: string }>(join(dir, '_me.json'));
-  if (!me?.id) { res.errors.push('_me.json absent : relancer login'); writeSummary(dir, now, cfg.reminders); return res; }
+  if (!me?.id) { res.errors.push('_me.json absent : relancer login'); writeSummary(dir, now, cfg.reminders, cal); return res; }
   const sessionSent = new Set([...all.map((w) => w.messageId), ...digestMessageIds(dir)]);
   const token = await accessToken(cfg, dir);
   const byChat = new Map<string, Wait[]>();
@@ -2717,7 +2727,7 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
     if (r.marked) res.read = r.marked;
     res.errors.push(...r.errors);
   }
-  writeSummary(dir, now, cfg.reminders);
+  writeSummary(dir, now, cfg.reminders, cal);
   return res;
 }
 
@@ -2857,7 +2867,7 @@ async function main(argv: string[]): Promise<number> {
     const r0 = await runPass(dir, passCfg, { dryRun, selfCmd: `node "${self}"`, ...(preview ? { previewSince: t0 - hours * 3_600_000 } : {}) });
     // Recopie des validations : indépendante de Graph (elle tourne même jeton absent).
     const ex = cfg.export && Array.isArray(cfg.export.command) && cfg.export.command.length && cfg.export.ticketPattern ? runExports(dir, cfg.export, Date.now(), dryRun) : null;
-    if (ex?.posted) writeSummary(dir, Date.now(), cfg.reminders);
+    if (ex?.posted) writeSummary(dir, Date.now(), cfg.reminders, cfg.calendar);
     const r = ex && (ex.posted || ex.failed) ? { ...r0, exports: { posted: ex.posted, failed: ex.failed }, errors: [...r0.errors, ...ex.errors] } : r0;
     // Le journal ne porte ni texte de message ni nom : l'aperçu des demandes entrantes ne va qu'à la console.
     const i = r.inbound;

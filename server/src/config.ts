@@ -101,7 +101,7 @@ export function applySettings(cfg: Config, s: Settings): void {
   if (s.error) { cfg.configError = s.error; cfg.configErrorKept = true; return; }
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
   cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newAccounts = s.newAccounts; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen;
-  cfg.modules = { ...cfg.modules, tickets: s.modules.tickets, team: s.modules.team, events: s.modules.events, connections: s.modules.connections };
+  cfg.modules = { ...cfg.modules, tickets: s.modules.tickets, team: s.modules.team, events: s.modules.events, connections: s.modules.connections, aidlc: s.modules.aidlc };
   if (cfg.modules.launcher && s.modules.launcher) cfg.modules.launcher = { ...cfg.modules.launcher, abandonReasons: s.modules.launcher.abandonReasons, takeoverNote: s.modules.launcher.takeoverNote };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
   if (!cfg.pinned.notifyAfterSeconds) cfg.notifyAfterSeconds = s.delays.notifyAfterSeconds ?? DEFAULT_DELAYS.notifyAfterSeconds;

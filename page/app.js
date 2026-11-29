@@ -213,9 +213,12 @@ function soundTick() {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
   } }
 
-const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), closed:T('fermée', 'closed') };
+const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), draft:T('brouillon à envoyer', 'draft to send'), closed:T('fermée', 'closed') };
 const GROUPS = [
   { key:'todo',   title:T('À traiter', 'To handle'),  states:['waiting','ask','done'], asc:true },
+  // Sessions au repos (ou fermées) dont un email préparé attend dans les brouillons : personne n'a rien reçu, c'est à
+  // l'utilisateur de l'envoyer. Hors de « ⏳ Attente Teams », où l'on n'attend que les autres. Voir draftOwed.
+  { key:'draft',  title:T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), states:['draft'], asc:true },
   { key:'work',   title:T('Au travail', 'Working'), states:['busy','shell'] },
   // Sessions dont le tour est fini (ou fermées) et qui attendent la réponse d'un collègue sur Teams : rien à faire tant
   // qu'il n'a pas répondu (le veilleur injecte la réponse et la session repart seule). Voir teamsHeld.
@@ -1343,7 +1346,7 @@ function hostBlock(it) {
 // states: [état de chaque session], last: { at, n } | null, version }], maintenant) → { rows, total }. Une ligne :
 // { name, self, level, status, tip, n, counts: [{ state, n }], old (date du dernier relevé montré, 0 : en direct),
 // oldText, version, differs (autre version que ce poste) } ; `total` ne compte que ce qui est lu en direct.
-const HOST_STATES = ['waiting', 'ask', 'done', 'teams', 'busy', 'shell', 'idle', 'auto'];
+const HOST_STATES = ['waiting', 'ask', 'done', 'draft', 'teams', 'busy', 'shell', 'idle', 'auto'];
 function hostsView(ms, now) {
   const dur = t => { const m = Math.max(0, Math.round(t / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
   const rank = st => { const i = HOST_STATES.indexOf(st); return i < 0 ? HOST_STATES.length : i; };
@@ -1369,7 +1372,7 @@ function hostsView(ms, now) {
   rows.sort((a, b) => Number(b.self) - Number(a.self));
   const counts = tally(all), sum = list => counts.filter(c => list.includes(c.state)).reduce((n, c) => n + c.n, 0);
   return { rows, total: { machines: rows.length, up: rows.filter(r => r.level === 'busy').length, n: all.length, counts,
-    todo: sum(['waiting', 'ask', 'done']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams']) } };
+    todo: sum(['waiting', 'ask', 'done', 'draft']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams']) } };
 }
 let hostsMode = false;
 const hostsOff = () => !(data && Array.isArray(data.peers) && data.peers.length);
@@ -1458,7 +1461,7 @@ function allItems() {
   const ids = new Set(data.sessions.map(s => s.sessionId));
   const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean));     // un run « ↻ repris » n'est pas aussi une fermée
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
-  return open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
+  return open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
     hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
     .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? { ...it, owed: true } : it);
 }
@@ -2179,6 +2182,8 @@ function teamsWaitLine(w, now, remindersOn) {
   const at = t => (day(t) === day(now) ? '' : new Date(t).toLocaleDateString(LOCALE, { timeZone: 'Europe/Paris', weekday: 'short' }) + ' ')
     + new Date(t).toLocaleTimeString(LOCALE, { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' });
   const who = w.chatLabel || T('le chat Teams', 'the Teams chat');
+  // Email préparé, pas encore parti : personne n'attend rien de l'autre côté, c'est à l'utilisateur de l'envoyer.
+  if (w.pendingSend && w.status === 'open') return T('✉️ brouillon à envoyer — ' + who + ', préparé il y a ' + d(now - (w.firstSentAt ?? w.sentAt)), '✉️ draft to send — ' + who + ', prepared ' + d(now - (w.firstSentAt ?? w.sentAt)) + ' ago');
   if (w.status === 'replied') return T('💬 ' + (w.replyFrom || who) + ' a répondu il y a ' + d(now - (w.repliedAt ?? now)), '💬 ' + (w.replyFrom || who) + ' replied ' + d(now - (w.repliedAt ?? now)) + ' ago') + (w.lastError ? T(' · pas encore transmise (' + w.lastError + ')', ' · not passed on yet (' + w.lastError + ')') : T(' · transmission en cours', ' · passing it on'));
   let s = T('⏳ attend ' + who + ' depuis ' + d(now - (w.firstSentAt ?? w.sentAt)), '⏳ waiting for ' + who + ' for ' + d(now - (w.firstSentAt ?? w.sentAt)));
   if (w.reminders) s += ' · ' + w.reminders + (w.reminders > 1 ? T(' relances faites', ' reminders sent') : T(' relance faite', ' reminder sent'));
@@ -2201,9 +2206,15 @@ async function teamsWaitAction(it, w, action) {
 }
 // Rangée dans « ⏳ Attente Teams » : session terminée-à-relire, inactive ou fermée qui a au moins une attente OUVERTE
 // (pas encore de réponse). Une réponse arrivée (replied), une session au travail, bloquée ou qui attend ta décision
-// restent dans leur groupe : il y a quelque chose à voir. Pure (testée : server/test/page-pure.test.ts).
+// restent dans leur groupe : il y a quelque chose à voir. Un brouillon d'email pas encore envoyé n'est pas une attente :
+// personne n'a rien reçu (draftOwed). Pure (testée : server/test/page-pure.test.ts).
 function teamsHeld(state, waits) {
-  return ['done', 'idle', 'closed'].includes(state) && (waits || []).some(w => w.status === 'open');
+  return ['done', 'idle', 'closed'].includes(state) && (waits || []).some(w => w.status === 'open' && !w.pendingSend);
+}
+// Rangée dans « ✉️ Brouillons à envoyer » : même session au repos, dont un email préparé attend d'être envoyé par
+// l'utilisateur. Passe avant « Attente Teams » quand elle a les deux : c'est ce sur quoi il peut agir. Pure (même test).
+function draftOwed(state, waits) {
+  return ['done', 'idle', 'closed'].includes(state) && (waits || []).some(w => w.status === 'open' && !!w.pendingSend);
 }
 const teamsWaitsOf = it => { const t = hostOf(it, data).teams; return (t && t.sessions && it.sessionId && t.sessions[it.sessionId]) || []; };
 // Demande Teams ENTRANTE : la session a été ouverte par le veilleur pour un message reçu en direct. Elle
@@ -2665,13 +2676,13 @@ async function closeMany(list, rule) {
 function restartPlan(items) {
   const go = [], skip = [];
   for (const it of items) {
-    if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'teams', 'idle'].includes(it.state)) continue;
+    if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'draft', 'teams', 'idle'].includes(it.state)) continue;
     if (it.status === 'idle') go.push(it);
     else skip.push({ it, why: it.status === 'waiting' ? T('bloquée sur une question', 'waiting on a question') : it.status === 'shell' ? T('commande en arrière-plan en cours', 'background command running') : T('statut ', 'status ') + it.status });
   }
   return { go, skip };
 }
-const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('Inactives', 'Idle'), ['idle']]];
+const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), ['draft']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('Inactives', 'Idle'), ['idle']]];
 const restartCounts = list => RESTART_GROUPS.map(([t, st]) => [t, list.filter(it => st.includes(it.state)).length]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join(' · ');
 // À relancer PLUS TARD, à la fin de leur tour (serveur : relaunch-later.ts) : les sessions d'ici, avec terminal, qui ne
 // sont pas inactives — au travail, commande en arrière-plan, bloquées sur une question — et pas déjà demandées
@@ -10838,7 +10849,7 @@ function palRank(entries, query, max) {
   out.sort((a, b) => b.score - a.score || (order[a.e.type] ?? 9) - (order[b.e.type] ?? 9) || a.i - b.i);
   return out.slice(0, max).map(x => x.e);
 }
-const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'teams', 'busy', 'shell', 'idle'];
+const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'draft', 'teams', 'busy', 'shell', 'idle'];
 let palOpen = false, palIdx = 0, palShown = [], palWt = null, palWtAt = 0;
 function palEntries() {
   const E = [], sub = (...a) => a.filter(Boolean).join(' · ');
