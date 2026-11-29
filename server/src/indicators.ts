@@ -21,6 +21,7 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { pathKey } from './files.ts';
+import { HOOK_NEEDLE, hooksView, newHooks, scanHooks, type HookScan, type HooksView } from './session-hooks.ts';
 
 export interface AgentRun {
   id: string;
@@ -66,6 +67,8 @@ export interface Indicators {
   cited: CitedFile[];
   /** Résumés écrits par Claude Code, du plus récent au plus ancien ; `recapsHidden` plus anciens non listés. */
   recaps: Recap[]; recapsHidden: number;
+  /** Hooks de la session (session-hooks.ts) : temps cumulé, erreurs ; absent quand elle n'en a exécuté aucun. */
+  hooks?: HooksView;
 }
 /** Résumé de la session écrit par Claude Code (ligne `away_summary`). */
 export interface Recap { text: string; at: number | null }
@@ -323,6 +326,7 @@ interface TurnCache extends TurnScan { path: string }
 interface OutCache extends OutScan { path: string }
 interface CitedCache extends CitedScan { path: string }
 interface RecapCache extends RecapScan { path: string }
+interface HookCache extends HookScan { path: string }
 interface AgentCache { sig: string; run: AgentRun; outs: OutScan }
 
 /** Lecteur gardé par le serveur : une entrée par session demandée, les plus anciennes oubliées. */
@@ -332,6 +336,7 @@ export class IndicatorReader {
   #outs = new Map<string, OutCache>();
   #cited = new Map<string, CitedCache>();
   #recaps = new Map<string, RecapCache>();
+  #hooks = new Map<string, HookCache>();
   #known = new Map<string, Set<string>>();
   /** Tous les fichiers écrits par la session et ses sous-agents, d'après sa dernière lecture (sans le plafond de la page). */
   #written = new Map<string, FileOut[]>();
@@ -363,6 +368,7 @@ export class IndicatorReader {
     const o = await this.#outsOf(id, transcript);
     const cited = [...(await this.#citedOf(id, transcript)).cited.values()].reverse().slice(0, MAX_CITED);
     const rc = await this.#recapsOf(id, transcript);
+    const hooks = hooksView(await this.#hooksOf(id, transcript));
     const { agents, hidden, outs } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
     const whole = mergeOutputs([o, ...outs], Infinity);
     const merged = { ...whole, files: whole.files.slice(0, MAX_FILES), filesHidden: Math.max(0, whole.files.length - MAX_FILES) };
@@ -372,7 +378,7 @@ export class IndicatorReader {
     for (const p of [...merged.files.map((x) => x.path), ...cited.map((c) => c.name)]) if (isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p)) known.add(pathKey(p));
     this.#known.delete(id); this.#known.set(id, known);
     for (const k of [...this.#known.keys()].slice(0, Math.max(0, this.#known.size - 300))) this.#known.delete(k);
-    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped };
+    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}) };
   }
 
   async #turnsOf(id: string, path: string): Promise<TurnScan> {
@@ -424,6 +430,19 @@ export class IndicatorReader {
     if (size - c.offset <= RECAP.length) return c;
     const acc = c;
     await this.#scan(path, size, acc, (buf, base) => scanRecaps(buf, base, acc));
+    return c;
+  }
+
+  async #hooksOf(id: string, path: string): Promise<HookScan> {
+    let c = this.#hooks.get(id);
+    let size = 0;
+    try { size = (await stat(path)).size; } catch { return c ?? newHooks(); }
+    if (!c || c.path !== path || size < c.offset) c = { path, ...newHooks() };
+    this.#hooks.delete(id); this.#hooks.set(id, c);
+    for (const k of [...this.#hooks.keys()].slice(0, Math.max(0, this.#hooks.size - 300))) this.#hooks.delete(k);
+    if (size - c.offset <= HOOK_NEEDLE.length) return c;
+    const acc = c;
+    await this.#scan(path, size, acc, (buf, base) => scanHooks(buf, base, acc));
     return c;
   }
 

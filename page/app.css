@@ -121,6 +121,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .tw.navtag, .tag.navtag { color:var(--ask); font-weight:600; }
 .tw.navtag.bad, .tag.navtag.bad { color:var(--waiting); }
 .twaits.indic .tw.ag { color:var(--ink); } .twaits.indic .tw.ag.running { color:var(--busy); font-weight:600; } .twaits.indic .tw.ag.stopped { color:var(--mute); }
+.twaits.indic .tw.hk { color:var(--mute); overflow-wrap:anywhere; } .twaits.indic .tw.hk.bad { color:var(--ask); }
 .twaits .tw.val.wd { text-decoration:line-through; opacity:.6; } .twaits .tx.q { font-style:italic; }
 /* Tâches programmées par la session (scheduled.ts) : bien visibles, la session ne doit pas être fermée avant. */
 .tw.sched, .twaits .tw.sched { color:var(--shell); font-weight:600; } .tag.sched { color:var(--shell); font-weight:600; }
