@@ -2415,12 +2415,13 @@ function schedWhen(j, now) {
   return day + T('à ', 'at ') + hm + (j.at > now ? T(' (dans ' + ago(j.at - now) + ')', ' (in ' + ago(j.at - now) + ')') : T(' (maintenant)', ' (now)'));
 }
 function schedLine(j, now) {
+  if (j.kind === 'agent') return T('⏳ sous-agent d’arrière-plan au travail', '⏳ background subagent working');
   const what = j.kind === 'wakeup' ? T('réveil programmé', 'scheduled wake-up')
     : j.recurring ? T('tâche récurrente', 'recurring task') + (j.cron ? ' « ' + j.cron + ' »' : '') + T(', prochaine', ', next') : T('tâche programmée', 'scheduled task');
   return '⏰ ' + what + ' ' + schedWhen(j, now);
 }
 const schedList = it => schedOf(it).map(j => schedLine(j, data.now) + (j.prompt ? '\n  « ' + j.prompt.slice(0, 240) + ' »' : '')).join('\n');
-const SCHED_WARN = T('Liée à cette session : la fermer ou la relancer annule la tâche.', 'Tied to this session: closing or relaunching it cancels the task.');
+const SCHED_WARN = T('Lié à cette session : la fermer ou la relancer annule la tâche, interrompt le sous-agent.', 'Tied to this session: closing or relaunching it cancels the task, interrupts the subagent.');
 const prMerged = it => !!(it.prInfo && it.prInfo.state === 'MERGED');
 const closable = it => {
   const g = it.git; if (it.kind !== 'open' || it.headless || it.status !== 'idle' || !g || schedFragile(it).length) return false;
@@ -6429,7 +6430,7 @@ function renderDetail(force) {
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'));
   if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
-  if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', '⏰ ' + schedOf(it).map(j => j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?').join(', ')); t.title = schedList(it); chip.append(t); }
+  if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', schedOf(it).map(j => j.kind === 'agent' ? T('⏳ sous-agent', '⏳ subagent') : '⏰ ' + (j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?')).join(', ')); t.title = schedList(it); chip.append(t); }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = aidlcTagEl(it, 'tag'); if (t) chip.append(t); }

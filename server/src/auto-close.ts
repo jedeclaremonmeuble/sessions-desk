@@ -3,7 +3,7 @@
 //   "autoClose": { "afterMinutes": 30 }
 //
 // Une session « ✓ peut se fermer » (Actions.closable : au repos, rien à commiter ni à pousser, PR mergée ou branche
-// intégrée, aucune tâche programmée) garde son process, et sa mémoire, tant que personne ne la ferme. Avec ce réglage
+// intégrée, aucune tâche programmée ni sous-agent d'arrière-plan au travail) garde son process, et sa mémoire, tant que personne ne la ferme. Avec ce réglage
 // le serveur principal la ferme seul, comme le bouton de la page (/exit ; la conversation reste reprenable depuis
 // « Fermées »), une fois au repos depuis `afterMinutes`. Le délai repart de la dernière LECTURE (marque « vu » : clic
 // sur la session ou sa tuile, « Vu », son onglet au premier plan) : sans cela, ouvrir une question restée non lue plus

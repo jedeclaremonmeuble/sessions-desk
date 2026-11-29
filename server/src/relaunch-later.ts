@@ -4,7 +4,8 @@
 // changement de compte, celles qui travaillent restent donc sous l'ancien, et il faut y repenser. Ici l'utilisateur les
 // désigne une fois (POST /api/relaunch-later) ; le serveur principal relance chacune dès qu'elle est au repos, par la
 // même relance que le bouton (jamais forcée : une invite qui porte un brouillon, une tâche programmée en attente la
-// font refuser, et ce refus n'est pas retenté avant le tour suivant).
+// font refuser, et ce refus n'est pas retenté avant le tour suivant). « Au repos » ne suffit pas : tant qu'un
+// sous-agent d'arrière-plan travaille encore pour elle, la demande attend.
 //
 // Une demande tombe d'elle-même quand la session s'est fermée, a déjà redémarré depuis (relancée à la main, passation),
 // ou au bout de 12 h. La liste est gardée sur disque : fusionner, c'est redéployer, et le serveur redémarre alors.
@@ -33,6 +34,8 @@ export function laterStep(at: number, s: Session | undefined, refused: string | 
   if (!ieq(s.status, 'idle')) {
     return { kind: 'wait', why: ieq(s.status, 'waiting') ? T('bloquée sur une question', 'waiting on a question') : ieq(s.status, 'shell') ? T('commande en arrière-plan en cours', 'background command running') : T('au travail', 'working') };
   }
+  // Tour fini, travail en cours : son sous-agent d'arrière-plan mourrait avec le process (bg-agents.ts).
+  if (Array.isArray(s.scheduled) && (s.scheduled as { kind?: string }[]).some((j) => j.kind === 'agent')) return { kind: 'wait', why: T('sous-agent d’arrière-plan au travail', 'background subagent working') };
   return now - Number(s.statusSince || 0) >= LATER_SETTLE_MS ? { kind: 'due' } : { kind: 'wait', why: T('fin de tour', 'turn ending') };
 }
 

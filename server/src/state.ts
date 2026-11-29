@@ -15,6 +15,7 @@ import { lastNewsAt } from './quiet.ts';
 import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
 import { pendingSchedules, ScheduleScan } from './scheduled.ts';
+import { AgentScan } from './bg-agents.ts';
 import { readAccountsSeen, rememberAccount, type AccountsSeen } from './consumption.ts';
 import { accountSince, activeAccount, expectedAccount, markActiveAccount, onFormerAccount, readAccountSince, readClaudeUsage, promptSuggestionSetting, usageFile, type Account, type AccountSince } from './usage.ts';
 import { isProbeCwd } from './usage-probe.ts';
@@ -303,6 +304,8 @@ export class Dashboard {
   readonly browserScan = new BrowserScan();
   readonly mcpScan = new McpScan(undefined, [this.stepsScan, this.browserScan]);
   readonly schedScan: ScheduleScan = this.mcpScan.scan;
+  /** Sous-agents d'arrière-plan encore au travail (bg-agents.ts) : le tour est fini, pas le travail. */
+  readonly agentScan = new AgentScan();
   readonly #mcpConfig: McpConfigReader;
   #stamps = new Map<string, number>();
   /** Approbation des dossiers par Claude Code (trust.ts) : lue, jamais écrite. */
@@ -839,7 +842,8 @@ export class Dashboard {
         // En file : seulement tant qu'elle travaille (au repos, Claude Code a déjà pris la file).
         queued: ieq(status, 'busy') ? m.queued : [],
         // Tâches qu'elle s'est programmées (CronCreate, ScheduleWakeup) et qui attendent encore : la fermer les annule.
-        scheduled: m.path && !headless ? pendingSchedules(this.schedScan.lines(m.path, m.len), now, Number(s.startedAt) || 0) : [],
+        // Avec elles, ses sous-agents d'arrière-plan encore au travail : la fermer les interrompt.
+        scheduled: m.path && !headless ? [...pendingSchedules(this.schedScan.lines(m.path, m.len), now, Number(s.startedAt) || 0), ...this.agentScan.running(m.path, Number(s.startedAt) || 0, now, `${status}|${since}`)] : [],
         // Serveurs MCP tombés en cours de session (mcp.ts) : absent quand il n'y en a pas.
         ...(down.length ? { mcpDown: down } : {}),
         // Process démarré avant la bascule de compte et resté sous l'ancien (usage.ts) : absent sinon.
