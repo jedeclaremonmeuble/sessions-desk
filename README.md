@@ -138,7 +138,10 @@ longer explanations.
   summaries.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,
-  send the same message to several sessions.
+  send the same message to one or several other sessions: a search field finds them by title, pull request, branch or
+  folder, and a session that cannot receive it stays listed, greyed, with its state. "✉ Write to another session" opens
+  that form from the session you are reading and brings you back to it; `Tab` on a session of the go-to palette writes
+  to it instead of jumping to it.
 - **Slash commands** — type `/` in the reply box for the menu of the session’s commands (built-in, your skills and
   commands, the project’s, enabled plugins), with a warning for those that open a menu, cannot be undone or change
   a lasting setting. A mistyped command is refused instead of running its closest match.

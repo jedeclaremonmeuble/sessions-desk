@@ -19,7 +19,7 @@ const open = (status: string, more: object = {}) => ({ kind: 'open', key: 'k', s
 describe('actionsFor : session ouverte', () => {
   test('inactive : tout est jouable, l’onglet est le geste principal', () => {
     const l = actionsFor(open('idle'));
-    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'fork', 'close', 'relaunch', 'handoff', 'handoffAuto']);
+    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'fork', 'write', 'close', 'relaunch', 'handoff', 'handoffAuto']);
     expect(main(l)).toEqual(['focus']);
     expect(l.every((a) => !a.disabled)).toBe(true);
   });
@@ -67,7 +67,7 @@ describe('actionsFor : session ouverte', () => {
 describe('actionsFor : autres cas', () => {
   test('fermée : rouvrir en principal, masquer / ré-afficher, ni fermer ni relancer', () => {
     const l = actionsFor({ kind: 'closed', key: 'k' });
-    expect(ids(l)).toEqual(['reopen', 'copy', 'fav', 'fork', 'hide']);
+    expect(ids(l)).toEqual(['reopen', 'copy', 'fav', 'fork', 'write', 'hide']);
     expect(main(l)).toEqual(['reopen']);
     expect(get(actionsFor({ kind: 'closed', key: 'k', hidden: true }), 'hide').label).toBe('Ré-afficher dans la liste');
   });

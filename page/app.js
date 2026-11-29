@@ -5616,6 +5616,8 @@ function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
   const fav = () => add('fav', it.fav ? T('★ Favori', '★ Favourite') : T('☆ Favori', '☆ Favourite'), (it.fav ? T('Retirer des favoris', 'Remove from favourites') : T('Mettre en favori', 'Add to favourites')) + '  ( f )', { on: !!it.fav });
+  // « Écrire à une autre session » : le formulaire du message groupé, ouvert depuis la session qu'on lit et qui y ramène.
+  const write = () => add('write', T('✉ Écrire à une autre session', '✉ Write to another session'), T('Ouvre le formulaire de message avec un champ pour chercher la session destinataire ; le texte sélectionné dans la page y est repris. Fermer ou envoyer ramène ici. Rien n’est envoyé avant « Envoyer ».', 'Opens the message form with a field to find the receiving session; the text selected in the page is carried over. Closing or sending brings you back here. Nothing is sent before "Send".'));
   let main = null;
   if (it.kind === 'run') {
     const r = it.run || {}, sid = r.sessionId || it.sessionId;
@@ -5642,6 +5644,7 @@ function actionsFor(it, ctx) {
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
     // PR ouverte (ou d'état pas encore lu) : la faire relire par une session qui n'a pas écrit le code.
     if (it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
+    write();
     add('close', T('✕ Fermer la session', '✕ Close the session'), T('Quitte la session (/exit) ; la conversation reste reprenable  ( x )', 'Quits the session (/exit); the conversation can still be reopened  ( x )'));
     add('relaunch', T('↻ Fermer et rouvrir', '↻ Close and reopen'), T('Ferme la session (/exit) et la reprend aussitôt dans un nouvel onglet (claude --resume) ; la conversation est conservée', 'Closes the session (/exit) and resumes it right away in a new tab (claude --resume); the conversation is kept'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
@@ -5657,6 +5660,7 @@ function actionsFor(it, ctx) {
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
     fav();
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session)  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session)  ( d )'));
+    write();
     add('hide', it.hidden ? T('Ré-afficher dans la liste', 'Show in the list again') : T('Masquer', 'Hide'), it.hidden ? T('La remet dans « Fermées, reprenables »  ( x )', 'Puts it back in "Closed, reopenable"  ( x )') : T('La retire de la liste ; la recherche la retrouve, le transcript est intact  ( x )', 'Removes it from the list; search still finds it, the transcript is intact  ( x )'));
     main = 'reopen';
   }
@@ -5671,6 +5675,7 @@ const ACTION_RUN = {
   focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), session: it => select(it.resumed, true), launcher: () => openLauncher(),
   interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
+  write: it => writeFrom(it),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), transfer: it => transfer(it),
   freshReview: it => { const p = freshReview(it); if (p) openNew(null, p, (it.git && it.git.top) || it.cwd); else say(T('cette session n’a pas de PR ouverte', 'this session has no open PR')); },
   takeover: it => { const p = runTakeover(it); if (p) openNew(null, takeoverForm(p, it.run.hd)); else say(T('ce run est encore en cours', 'this run is still running')); },
@@ -5852,22 +5857,69 @@ async function deleteDraft() {
   } catch { say(T('échec de la demande', 'request failed')); }
 }
 
-// ── Message à plusieurs sessions (✉) : même texte tapé dans chaque session cochée — seulement les inactives ou
+// ── Message à une ou plusieurs sessions (✉) : même texte tapé dans chaque session choisie — seulement les inactives ou
 // celles qui attendent une commande en arrière-plan (invite libre) ; le serveur revérifie chacune. ──
-let bcMode = false, bcSending = false;
+// Le champ « Chercher une session » filtre la liste comme la palette (titre, PR, branche, dossier, identifiant) ; les
+// sessions choisies restent en pastilles au-dessus, quelle que soit la saisie. Une session ouverte qui ne peut pas
+// recevoir le message reste dans la liste, grisée, avec son état : elle ne disparaît plus sans raison.
+// Ouvert depuis une session (bouton « ✉ Écrire à une autre session », Tab dans la palette) : `bcFrom` la retient, et
+// fermer le formulaire ou réussir l'envoi y ramène.
+let bcMode = false, bcSending = false, bcFrom = null, bcSeed = null, bcQ = '', bcIdx = -1, bcShown = [];
 const bcPick = new Set();
+// Ce qui nomme une session dans une recherche (palette, sélecteur du message groupé), hors son libellé.
+const sesHay = it => [it.name, it.sessionId, it.cwd, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.git && it.git.branch, it.machine].filter(Boolean).join(' ');
+// bcRows est PURE (testée par server/test/bc-page.test.ts) : les sessions ouvertes { key, label, hay, ok, since } et la
+// saisie → les lignes du sélecteur. Sans saisie : toutes, la plus récemment arrêtée d'abord. Avec une saisie : celles
+// que la palette trouverait, dans son ordre (`rank` : palRank). Dans les deux cas, celles qui peuvent recevoir le
+// message (`ok`) passent avant les autres.
+function bcRows(sessions, query, rank) {
+  const hit = String(query == null ? '' : query).trim()
+    ? rank(sessions.map(s => ({ type: 'session', label: s.label, hay: s.hay, s })), query, sessions.length).map(e => e.s)
+    : sessions.slice().sort((a, b) => (b.since || 0) - (a.since || 0));
+  return hit.filter(s => s.ok).concat(hit.filter(s => !s.ok));
+}
+const bcSessions = () => allItems().filter(it => it.kind === 'open' && !it.headless && it.key !== bcFrom).map(it => ({ key: it.key, label: label(it), hay: sesHay(it), ok: it.status === 'idle' || it.status === 'shell', since: it.since, it }));
+const bcCannot = s => T('« ' + s.label + ' » ne peut pas recevoir de message pour l’instant : ' + (LABEL[s.it.state] || s.it.state), '"' + s.label + '" cannot receive a message for now: ' + (LABEL[s.it.state] || s.it.state));
 const bcEligible = () => allItems().filter(it => it.kind === 'open' && !it.headless && (it.status === 'idle' || it.status === 'shell'));
-function openBc() { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; setPane(true); renderList(); renderDetail(true); }
-function closeBc() { bcMode = false; setPane(false); renderDetail(true); }
+// `o` : { from: clé de la session d'où l'on écrit, to: clé de la session à qui écrire, text: message prérempli }.
+function openBc(o) { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; bcSeed = o || null; bcFrom = (o && o.from) || null; bcQ = ''; bcIdx = -1; setPane(true); renderList(); renderDetail(true); }
+function closeBc() {
+  const back = bcFrom; bcMode = false; bcFrom = null;
+  if (back && byKey(back)) { select(back); return; }
+  setPane(false); renderDetail(true);
+}
+// Depuis une session : le texte sélectionné dans la page (une phrase de sa réponse, un chemin) devient le début du message.
+function writeFrom(it) {
+  const sel = getSelection(), text = sel && !sel.isCollapsed ? selectionToCopy(sel.toString()) : '';
+  openBc({ from: it.key, text });
+}
 function renderBc() {
   detailKey = '__bc__'; const main = $('main'); main.replaceChildren();
-  main.append(el('div', 'dtitle', T('Écrire à plusieurs sessions', 'Write to several sessions')),
-              el('div', 'meta', T('Le même message est tapé dans chaque session cochée, comme « Répondre » : seulement si elle est inactive et son invite vide (sinon elle est sautée). Chaque envoi est journalisé.', 'The same message is typed into each ticked session, like "Reply": only if it is idle and its prompt is empty (otherwise it is skipped). Each send is logged.')));
+  const seed = bcSeed, from = bcFrom && byKey(bcFrom); bcSeed = null;
+  main.append(el('div', 'dtitle', T('Écrire à une ou plusieurs sessions', 'Write to one or several sessions')),
+              el('div', 'meta', T('Le même message est tapé dans chaque session choisie, comme « Répondre » : seulement si elle est inactive et son invite vide (sinon elle est sautée). Chaque envoi est journalisé.', 'The same message is typed into each chosen session, like "Reply": only if it is idle and its prompt is empty (otherwise it is skipped). Each send is logged.')
+                + (from ? T(' Fermer ou envoyer ramène à « ' + label(from) + ' ».', ' Closing or sending brings you back to "' + label(from) + '".') : '')));
   const f = el('div'); f.id = 'bcform';
   const tx = promptArea('bc-text'); tx.autocomplete = 'off'; tx.placeholder = T('ex. « rebase sur origin/master et dis-moi où tu en es »', 'e.g. "rebase on origin/master and tell me where you are"');
   const list = el('div', 'bclist'); list.id = 'bc-list';
+  const chips = el('div', 'bcchips'); chips.id = 'bc-chips';
+  // Recherche : ↑ ↓ parcourent la liste, Entrée coche ou décoche la ligne et vide la saisie, Échap vide la saisie d'abord.
+  const q = el('input'); q.type = 'text'; q.id = 'bc-q'; q.autocomplete = 'off'; q.spellcheck = false; q.value = bcQ;
+  q.placeholder = T('Chercher une session… titre, PR, branche, dossier', 'Find a session… title, PR, branch, folder'); q.setAttribute('aria-label', T('Chercher une session', 'Find a session'));
+  q.oninput = () => { bcQ = q.value; bcIdx = bcQ.trim() ? 0 : -1; fillBc(); };
+  q.onkeydown = e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = bcShown.length; if (n) { bcIdx = bcIdx < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (bcIdx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; fillBc(); } }
+    else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault(); const s = bcShown[bcIdx]; if (!s) return;
+      if (!s.ok) return say(bcCannot(s));
+      if (bcPick.has(s.key)) bcPick.delete(s.key); else bcPick.add(s.key);
+      bcQ = q.value = ''; bcIdx = -1; fillBc();
+    }
+    else if (e.key === 'Escape' && bcQ) { e.preventDefault(); e.stopPropagation(); bcQ = q.value = ''; bcIdx = -1; fillBc(); }
+  };
   const quick = el('div', 'actions');
-  const qa = el('button', null, T('Toutes', 'All')); qa.onclick = () => { bcEligible().forEach(it => bcPick.add(it.key)); fillBc(); };
+  // « Toutes » : celles que la saisie montre.
+  const qa = el('button', null, T('Toutes', 'All')); qa.onclick = () => { bcRows(bcSessions(), bcQ, palRank).filter(s => s.ok).forEach(s => bcPick.add(s.key)); fillBc(); };
   const qn = el('button', null, T('Aucune', 'None')); qn.onclick = () => { bcPick.clear(); fillBc(); };
   const qc = el('button', null, T('Celles qui peuvent se fermer', 'Those that can be closed')); qc.onclick = () => { bcPick.clear(); bcEligible().filter(closable).forEach(it => bcPick.add(it.key)); fillBc(); };
   quick.append(qa, qn, qc);
@@ -5877,27 +5929,51 @@ function renderBc() {
   const go = el('button', 'primary', T('Envoyer', 'Send')); go.id = 'bc-go'; go.onclick = () => sendBc();
   const cancel = el('button', null, T('Fermer', 'Close')); cancel.onclick = () => closeBc();
   const acts = el('div', 'actions'); acts.append(go, cancel);
-  const pick = el('div'); pick.append(quick, list);
+  const pick = el('div'); pick.append(chips, q, quick, list);
   f.append(el('label', null, 'Message'), tx, el('label', null, T('Pièces jointes', 'Attachments')), attachBar('bc'), el('label', null, 'Sessions'), pick, acts, el('div', 'hint', T('Ctrl+Entrée envoie · Échap ferme', 'Ctrl+Enter sends · Esc closes')));
-  main.append(f); fillBc(); tx.focus();
+  main.append(f);
+  // Ouverture adressée : la session demandée est choisie d'office ; si elle ne peut rien recevoir, la saisie la montre, grisée.
+  if (seed && seed.text) { tx.value = seed.text; growArea(tx); }
+  const to = seed && seed.to ? bcSessions().find(s => s.key === seed.to) : null;
+  if (to) bcPick.clear();
+  if (to && to.ok) bcPick.add(to.key);
+  else if (to) { bcQ = q.value = to.label; bcIdx = 0; say(bcCannot(to)); }
+  fillBc();
+  if (seed && seed.from && !seed.to) q.focus(); else tx.focus();   // depuis une session : d'abord à qui écrire
+}
+function bcChips() {
+  const box = $('bc-chips');
+  if (box) {
+    box.replaceChildren();
+    for (const k of bcPick) {
+      const it = byKey(k); if (!it) continue;
+      const b = el('button', 'bcchip', label(it) + '  ×'); b.type = 'button'; b.title = T('Retirer cette session', 'Remove this session');
+      b.onclick = () => { bcPick.delete(k); fillBc(); };
+      box.append(b);
+    }
+  }
+  const go = $('bc-go'); if (go) go.textContent = T('Envoyer à ' + plural(bcPick.size, 'session', 'sessions'), 'Send to ' + plural(bcPick.size, 'session', 'sessions'));
 }
 function fillBc() {
   const list = $('bc-list'); if (!list) return; list.replaceChildren();
-  const el2 = bcEligible().sort((a, b) => b.since - a.since);
-  for (const k of [...bcPick]) if (!el2.some(it => it.key === k)) bcPick.delete(k);
-  if (!el2.length) { list.append(el('div', 'empty', T('Aucune session inactive pour l’instant.', 'No idle session for now.'))); }
-  for (const it of el2) {
-    const lab = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = bcPick.has(it.key); cb.onchange = () => cb.checked ? bcPick.add(it.key) : bcPick.delete(it.key);
-    lab.append(cb, el('span', null, label(it)), el('span', 'rm', LABEL[it.state] + ' · ' + ago(data.now - it.since))); list.append(lab);
-  }
-  const go = $('bc-go'); if (go) go.textContent = T('Envoyer à ' + plural(bcPick.size, 'session', 'sessions'), 'Send to ' + plural(bcPick.size, 'session', 'sessions'));
-  list.onchange = () => { if ($('bc-go')) $('bc-go').textContent = T('Envoyer à ' + plural(bcPick.size, 'session', 'sessions'), 'Send to ' + plural(bcPick.size, 'session', 'sessions')); };
+  const all = bcSessions();
+  for (const k of [...bcPick]) if (!all.some(s => s.ok && s.key === k)) bcPick.delete(k);
+  bcShown = bcRows(all, bcQ, palRank); bcIdx = Math.min(bcIdx, bcShown.length - 1);
+  if (!bcShown.length) list.append(el('div', 'empty', bcQ.trim() ? T('Aucune session ouverte de ce nom.', 'No open session by that name.') : T('Aucune session ouverte pour l’instant.', 'No open session for now.')));
+  bcShown.forEach((s, i) => {
+    const lab = el('label', [s.ok ? '' : 'off', i === bcIdx ? 'on' : ''].filter(Boolean).join(' ') || null); const cb = el('input'); cb.type = 'checkbox'; cb.checked = bcPick.has(s.key); cb.disabled = !s.ok;
+    cb.onchange = () => { if (cb.checked) bcPick.add(s.key); else bcPick.delete(s.key); bcChips(); };
+    if (!s.ok) lab.title = T('Le message ne peut être tapé que dans une session inactive, ou qui attend une commande en arrière-plan. Pour celle-ci : « Répondre » dans la session.', 'The message can only be typed into a session that is idle, or waiting on a background command. For this one: "Reply" in the session.');
+    lab.append(cb, el('span', null, s.label), el('span', 'rm', (LABEL[s.it.state] || s.it.state) + ' · ' + ago(data.now - s.since))); list.append(lab);
+  });
+  const on = list.querySelector('.on'); if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+  bcChips();
 }
 async function sendBc(force = false) {
   const tx = $('bc-text'); if (!tx || bcSending) return;
   if (attBusy('bc')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   const text = withAttachments('bc', tx.value); const targets = bcEligible().filter(it => bcPick.has(it.key));
-  if (!text) return say(T('message vide', 'empty message')); if (!targets.length) return say(T('aucune session cochée', 'no session ticked'));
+  if (!text) return say(T('message vide', 'empty message')); if (!targets.length) return say(T('aucune session choisie', 'no session chosen'));
   if (!force && !await ask(T('Taper « ' + text + ' » dans ' + plural(targets.length, 'session', 'sessions') + ' ?\n\n', 'Type "' + text + '" into ' + plural(targets.length, 'session', 'sessions') + '?\n\n') + targets.map(it => '• ' + label(it)).join('\n'), T('Taper', 'Type'))) return;
   bcSending = true; $('bc-go').disabled = true; say(T('envoi à ' + plural(targets.length, 'session', 'sessions') + '…', 'sending to ' + plural(targets.length, 'session', 'sessions') + '…'));
   try {
@@ -5906,7 +5982,7 @@ async function sendBc(force = false) {
     if (unk && !force && await unknownAsk(unk.unknownCommand)) { bcSending = false; return sendBc(true); }
     const ok = r.results.filter(x => !x.error), ko = r.results.filter(x => x.error);
     say(T(plural(ok.length, 'envoi', 'envois'), plural(ok.length, 'send', 'sends')) + (ko.length ? T(' · ' + ko.length + ' sauté(s) : ', ' · ' + ko.length + ' skipped: ') + ko.map(x => (x.title || x.pid) + ' (' + x.error + ')').join(', ') : ''));
-    if (!ko.length) { tx.value = ''; growArea(tx); bcPick.clear(); clearAttachments('bc'); }
+    if (!ko.length) { tx.value = ''; growArea(tx); bcPick.clear(); clearAttachments('bc'); if (bcFrom) closeBc(); }
   } catch { say(T('échec de la demande', 'request failed')); }
   bcSending = false; if ($('bc-go')) $('bc-go').disabled = false; tick();
 }
@@ -8237,7 +8313,9 @@ function palEntries() {
   const rank = it => { const i = PAL_STATES.indexOf(it.state); return i < 0 ? PAL_STATES.length : i; };
   for (const it of allItems().filter(it => (it.kind === 'open' || it.kind === 'peer') && !it.headless).sort((a, b) => rank(a) - rank(b))) {
     E.push({ type: 'session', icon: '', dot: it.state, label: label(it), sub: sub(LABEL[it.state] || it.state, it.pr ? 'PR #' + it.pr : '', it.git && it.git.branch, short(it.cwd)),
-      hay: [it.name, it.sessionId, it.cwd, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.git && it.git.branch, it.machine].filter(Boolean).join(' '), go: () => select(it.key, true) });
+      hay: sesHay(it), go: () => select(it.key, true),
+      // Tab : lui écrire au lieu d'y sauter (session de ce poste seulement) ; fermer le formulaire ramène à la session qu'on lisait.
+      write: it.kind === 'open' ? () => openBc({ to: it.key, from: selected && selected !== it.key ? selected : null }) : null });
   }
   view('＋', T('Nouvelle session', 'New session'), '+', () => openNew(), 'new nouvelle lancer start');
   view('▦', T('Tableau par projet', 'Board by project'), 't', () => openBoard(), 'board tableau kanban');
@@ -8296,9 +8374,10 @@ function openPalette() {
     if (e.key === 'Escape' || (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); closePalette(); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = palShown.length; if (n) { palIdx = (palIdx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; palRender(); } }
     else if (e.key === 'Enter') { e.preventDefault(); palGo(palIdx); }
+    else if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); const en = palShown[palIdx]; if (en && en.write) { closePalette(); en.write(); } }
   };
   back.onmousedown = e => { if (e.target === back) closePalette(); };
-  card.append(q, list, el('div', 'palhint', T('↑ ↓ choisir · Entrée ouvrir · Échap fermer', '↑ ↓ choose · Enter open · Esc close')));
+  card.append(q, list, el('div', 'palhint', T('↑ ↓ choisir · Entrée ouvrir · Tab écrire à la session · Échap fermer', '↑ ↓ choose · Enter open · Tab write to the session · Esc close')));
   back.append(card); document.body.append(back); palRender(); q.focus();
   // Les worktrees ne sont lus par la page que dans leur écran : la palette les demande à l'ouverture (une fois par minute).
   if (!palWt || Date.now() - palWtAt > 60000) fetch('/api/worktrees', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { if (j && !j.off) { palWt = j; palWtAt = Date.now(); if (palOpen) palRender(); } }).catch(() => undefined);
