@@ -23,7 +23,9 @@ export interface Rule { v: string; re: string[] }
 export interface Root { re: RegExp; prefix: string }
 export interface TaggerConfig {
   rulesVersion: string; hdDomains: string[]; outils: Rule[]; domaines: Rule[]; claudeDocs: Record<string, string>;
-  outilsSansDomaine?: string[]; hdApi: string; maxBytesPerPass: number; maxHdLookupsPerPass: number;
+  outilsSansDomaine?: string[]; hdApi: string;
+  /** Connecteur tickets du poste (tickets.ts) : identifiant d'une référence et commande de lecture ; null : aucun. */
+  tickets: TaggerTickets | null; maxBytesPerPass: number; maxHdLookupsPerPass: number;
   /** Chemins → dépôt (relPath) et → nom de worktree (worktreeOf, groupe 1), dans l'ordre. */
   roots: Root[]; worktrees: RegExp[];
   /** Motif des références de ticket (modules.tickets.pattern) ; '' : aucune. */
@@ -70,7 +72,7 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep']);
 
 /** Section `tagger` absente : aucune règle, seuls les worktrees de Claude Code sont reconnus. */
 export const EMPTY_CONFIG: TaggerConfig = {
-  rulesVersion: '', hdDomains: [], outils: [], domaines: [], claudeDocs: {}, outilsSansDomaine: [], hdApi: '', maxBytesPerPass: 50 * 1024 * 1024,
+  rulesVersion: '', hdDomains: [], outils: [], domaines: [], claudeDocs: {}, outilsSansDomaine: [], hdApi: '', tickets: null, maxBytesPerPass: 50 * 1024 * 1024,
   maxHdLookupsPerPass: 20, roots: [{ re: /^.*\/\.claude\/worktrees\/[^/]+\/(.+)$/, prefix: '' }], worktrees: [/\/\.claude\/worktrees\/([^/]+)/],
   ticketPattern: '', deepDirs: [], genericWords: [], context: 'un projet logiciel', usageFile: '',
 };
@@ -104,7 +106,9 @@ export function taggerConfigFrom(raw: unknown, env: Record<string, string | unde
   const launcher = mods.launcher && typeof mods.launcher === 'object' ? mods.launcher : {};
   const ticketPattern = str(mods.tickets?.pattern);
   const launcherRoot = str(launcher.root) ? expandEnv(str(launcher.root), env) : '';
-  const base: TaggerConfig = { ...EMPTY_CONFIG, ticketPattern, hdApi: str(launcher.ticketApi) ? expandEnv(str(launcher.ticketApi), env) : '', usageFile: launcherRoot ? join(launcherRoot, 'claude-usage.json') : '' };
+  const hdApi = str(launcher.ticketApi) ? expandEnv(str(launcher.ticketApi), env) : '';
+  const tickets = taggerTickets(mods.tickets, hdApi, str(launcher.python) || 'python');
+  const base: TaggerConfig = { ...EMPTY_CONFIG, ticketPattern, hdApi, tickets, usageFile: launcherRoot ? join(launcherRoot, 'claude-usage.json') : '' };
   if (!t) return { ...base, rulesVersion: 'h:' + createHash('sha1').update(JSON.stringify([null, ticketPattern])).digest('hex').slice(0, 12) };
   const rx = (x: string, what: string): RegExp => { try { return new RegExp(x); } catch (e) { throw new Error(`tagger.${what} : expression invalide « ${x} » (${(e as Error).message})`); } };
   const roots: Root[] = Array.isArray(t.roots)
@@ -453,7 +457,7 @@ export function runPass(o: PassOptions): PassResult {
   let cacheDirty = false;
   // Une entrée sans `title` est relue pour avoir le titre de la demande, dans le budget de la passe.
   const hdOf = (hd: string): { info: HdInfo; pending: boolean } => {
-    const id = hd.replace(/^[^0-9]*/, '') || hd; const e = hdCache[id];
+    const id = o.cfg.tickets ? ticketIdOfRef(hd, o.cfg.tickets) : hd; const e = hdCache[id];
     const cached: HdInfo = { domain: e?.domain ?? null, title: e?.title ?? null };
     if (e && 'title' in e && now - e.at < (e.domain ? HD_TTL : HD_NULL_TTL)) return { info: cached, pending: false };
     if (res.hdLookups >= o.cfg.maxHdLookupsPerPass) return { info: cached, pending: !e };
@@ -573,18 +577,47 @@ export function runPass(o: PassOptions): PassResult {
   return res;
 }
 
-/** Domaine et titre d'un ticket par le script de tickets du lanceur (`python <ticketApi> ticket <id>`, lecture seule) :
- *  JSON avec `title` et `internalRequest.domain`. */
-export function hdApiLookup(hdApi: string): (id: string) => HdInfo | null | undefined {
+// ── Tickets : la part du connecteur « tickets » (server/src/tickets.ts) dont l'étiqueteur a besoin, recopiée ici
+// parce que ce fichier reste autonome. Mêmes règles : 1er groupe du motif = l'identifiant, sinon la référence sans ce
+// que `ref` met autour de {id} (à défaut, le début littéral du motif) ; `lookup`, sinon l'ancien launcher.ticketApi.
+export interface TaggerTickets { pattern: string; pre: string; post: string; lookup: string[] }
+export function taggerTickets(raw: unknown, ticketApi: string, python: string): TaggerTickets | null {
+  const t = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+  const pattern = typeof t?.pattern === 'string' ? t.pattern : '';
+  if (!pattern || pattern.length > 200) return null;
+  try { if (new RegExp(pattern).test('')) return null; } catch { return null; }
+  const lit = (/^(?:\^|\\b)?((?:[A-Za-z0-9_#/:-]|\\[-_#/:.])*)/.exec(pattern)?.[1] ?? '').replace(/\\(.)/g, '$1');
+  const ref = typeof t!.ref === 'string' && t!.ref.includes('{id}') ? t!.ref.trim() : lit + '{id}';
+  const [pre, post] = ref.split('{id}') as [string, string];
+  const raw2 = t!.lookup;
+  const lk = Array.isArray(raw2) && raw2.length > 0 && raw2.length <= 12 && raw2.every((a) => typeof a === 'string' && a.length > 0 && !/[\r\n"]/.test(a)) ? [...raw2 as string[]] : [];
+  return { pattern, pre, post: post ?? '', lookup: lk.length ? lk : ticketApi ? [python, '-X', 'utf8', ticketApi, 'ticket', '{id}'] : [] };
+}
+const escRx = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function ticketIdOfRef(ref: string, t: TaggerTickets): string {
+  const m = new RegExp('^(?:' + t.pattern + ')$', 'i').exec(ref.trim()); if (!m) return ref.trim();
+  if (m[1]) return m[1];
+  return new RegExp('^' + escRx(t.pre) + '(.+?)' + escRx(t.post) + '$', 'i').exec(m[0])?.[1] ?? m[0];
+}
+function lookupArgs(id: string, t: TaggerTickets): string[] | null {
+  if (!t.lookup.length || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(id)) return null;
+  const a = t.lookup.map((x) => x.split('{id}').join(id));
+  return t.lookup.some((x) => x.includes('{id}')) ? a : [...a, id];
+}
+
+/** Domaine et titre d'un ticket par la commande de lecture du module « tickets » (`lookup`, lecture seule) : JSON avec
+ *  `title` et, s'il y en a un, `domain` ou `internalRequest.domain`. */
+export function ticketLookup(t: TaggerTickets): (id: string) => HdInfo | null | undefined {
   return (id) => {
+    const a = lookupArgs(id, t); if (!a) return null;
     try {
-      const out = execFileSync('python', [hdApi, 'ticket', id], { encoding: 'utf8', timeout: 30000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+      const out = execFileSync(a[0]!, a.slice(1), { encoding: 'utf8', timeout: 30000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
       const j = JSON.parse(out);
-      const d = j?.internalRequest?.domain, t = j?.title;
-      return { domain: typeof d === 'string' && d ? d : null, title: typeof t === 'string' && t ? t.slice(0, 200) : null };
+      const d = j?.domain ?? j?.internalRequest?.domain, ti = j?.title;
+      return { domain: typeof d === 'string' && d ? d : null, title: typeof ti === 'string' && ti ? ti.slice(0, 200) : null };
     } catch {
       // Ticket introuvable, hors périmètre, réseau : null, mémorisé UN jour (sinon un ticket supprimé reprendrait le
-      // budget de chaque passe). Script absent : la passe n'appelle pas cette fonction (main).
+      // budget de chaque passe). Commande absente : la passe n'appelle pas cette fonction (main).
       return null;
     }
   };
@@ -604,7 +637,7 @@ function main(argv: string[]): number {
   }
   let cfg: TaggerConfig;
   try { cfg = taggerConfigFrom(raw); } catch (e) { console.error(`étiqueteur arrêté : ${(e as Error).message} (${file})`); return 1; }
-  if (process.env.SD_TAGGER_TICKET_API) cfg.hdApi = process.env.SD_TAGGER_TICKET_API;
+  if (process.env.SD_TAGGER_TICKET_API) { cfg.hdApi = process.env.SD_TAGGER_TICKET_API; if (cfg.tickets) cfg.tickets = { ...cfg.tickets, lookup: ['python', cfg.hdApi, 'ticket', '{id}'] }; }
   const claude = join(home, '.claude');
   const outDir = arg('--out') ?? join(claude, 'state', 'session-tags');
   mkdirSync(outDir, { recursive: true });
@@ -617,7 +650,7 @@ function main(argv: string[]): number {
   writeFileSync(lock, String(process.pid));
   const t0 = Date.now();
   try {
-    const hdLookup = cfg.hdApi && existsSync(cfg.hdApi) && !argv.includes('--no-hd') ? hdApiLookup(cfg.hdApi) : () => undefined;
+    const hdLookup = cfg.tickets && cfg.tickets.lookup.length && !argv.includes('--no-hd') ? ticketLookup(cfg.tickets) : () => undefined;
     // Petit modèle : ni en essai à blanc (--no-llm), ni quand le quota de la semaine atteint le seuil.
     const llmModel = cfg.llmModel ?? 'claude-haiku-5-5';
     const quota = cfg.usageFile ? weeklyQuotaPct(cfg.usageFile, llmModel) : null;

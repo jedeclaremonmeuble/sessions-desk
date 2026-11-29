@@ -349,13 +349,36 @@
           }
         },
         "tickets": {
+          "description": "Connector to this machine's ticket tool: how a reference is written, where a ticket lives, how to read one.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "pattern": {
               "type": "string",
-              "description": "Ticket references quoted in prompts (must not match the empty string).",
+              "description": "A ticket reference as written in prompts (must not match the empty string). Its first group, if any, is the ticket id.",
               "format": "regex"
+            },
+            "ref": {
+              "type": "string",
+              "description": "How a reference is written from its id: {id} becomes the id. Default: the literal start of pattern followed by {id}.",
+              "maxLength": 60,
+              "pattern": "\\{id\\}"
+            },
+            "url": {
+              "type": "string",
+              "description": "Address of a ticket: {id} becomes the id (appended when absent). Default: ui.ticketUrl followed by the id.",
+              "pattern": "^https?://[^\\s\"'<>]+$"
+            },
+            "label": {
+              "type": "string",
+              "description": "Name of the ticket tool in the page. Default: ui.ticketLabel.",
+              "maxLength": 30
+            },
+            "lookup": {
+              "type": "array",
+              "description": "Read-only command that prints one ticket as JSON: {id} becomes the id (appended when absent). Default: modules.launcher.ticketApi, run by python. Protected: not editable from the page.",
+              "maxItems": 12,
+              "items": { "type": "string", "minLength": 1, "maxLength": 400 }
             }
           },
           "required": [
