@@ -23,11 +23,11 @@ longer explanations.
 | | |
 |---|---|
 | **One list** | Every open session with its status (working, waiting for an answer, done and unread), title, folder, branch, pull request, model and its relative cost, context size |
-| **Status line** | The usage of the signed-in account, the machine's vitals and the signals (deployments, CI runs, sign-in of command-line tools) folded into one line that turns to colour past a threshold |
+| **Status line** | The usage of the signed-in account, the machine's vitals and the signals (deployments, CI runs, sign-in of command-line tools, the installed Claude Code version with the sessions still running an older one) folded into one line that turns to colour past a threshold |
 | **Mosaic** (`g`) | Everything that waits for you as tiles, made for a second screen; a dialog is answered and a reply typed from the tile |
 | **Board** (`t`) | One card per pull request (or ticket, or session), in the most advanced column: to scope → in progress → in review → to merge → shipped |
 | **Worktrees** (`w`) | Every git worktree of your repositories: branch, uncommitted and unpushed work, pull request, session; delivered ones are removed from there, each checked again by the server |
-| **Machines** (`o`) | With [several machines](#several-machines): each one on a line — reachable or not, sessions by status, usage of the account signed in there, vitals, version |
+| **Machines** (`o`) | With [several machines](#several-machines): each one on a line — reachable or not, sessions by status, usage of the account signed in there, vitals, version, installed Claude Code version |
 | **Read** | The live terminal screen of a session, or its full conversation rendered from the transcript |
 | **Why this status?** | Where a session's state comes from: the session file, the turn-end hook, the last screen read |
 | **Indicators and summary** | Time worked, turns, subagents with their cost; the sentence or two Claude Code writes about where the session stands |

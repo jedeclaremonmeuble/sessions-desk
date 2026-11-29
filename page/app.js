@@ -672,8 +672,9 @@ function renderVitals() {
 // Les AUTRES POSTES du propriétaire (`peers`) ont chacun leur case : joignable, ou injoignable depuis quand et
 // pourquoi — ses sessions quittent alors la liste, et rien d'autre ne le dirait. Un clic ouvre l'écran « Postes ».
 // signalsView est PURE (testée : server/test/signals-page.test.ts) : (automates, déploiement, exécutions, maintenant,
-// connexions, sessions aux serveurs MCP tombés ou arrêtées sur le navigateur [{ key, label, down, browser }], autres postes [{ name, ok, at, error, since, n }]) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
-function signalsView(autos, dep, flows, now, conns, mcp, peers) {
+// connexions, sessions aux serveurs MCP tombés ou arrêtées sur le navigateur [{ key, label, down, browser }], autres postes [{ name, ok, at, error, since, n }],
+// Claude Code du poste { version, at, update, late: [{ key, label, version }] }) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
+function signalsView(autos, dep, flows, now, conns, mcp, peers, cc) {
   const cells = [], SIGNAL_STALE = 5 * 60000;
   const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
   const read = at => T('relevé il y a ', 'read ') + since(now - at) + T('', ' ago');
@@ -742,6 +743,18 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers) {
     cells.push({ key: 'conn:' + c.id, icon: c.icon || '🔑', label: c.label, stale: !!c.error, tip: tip.join('\n'),
       big: never ? '…' : lost ? T('à reconnecter', 'sign in') : gone ? T('introuvable', 'not found') : '✓',
       level: never ? 'idle' : lost ? 'waiting' : gone ? 'ask' : 'busy', go: { copy: c.login || '', login: c.login ? c.id : '' } });
+  }
+  // Claude Code du poste : sa version installée ; orange quand sa dernière mise à jour automatique a échoué. Des
+  // sessions lancées sur une version plus ancienne ne sont pas une alerte (elles la gardent jusqu'à leur relance) :
+  // elles sont comptées, et un clic ouvre la première.
+  if (cc && cc.version) {
+    const late = cc.late || [], u = cc.update, tip = [T('Claude Code installé sur ce poste : v', 'Claude Code installed on this machine: v') + cc.version + (cc.at ? ' — ' + T('vérifié il y a ', 'checked ') + since(now - cc.at) + T('', ' ago') : '')];
+    if (u) tip.push((u.failed ? T('Dernière mise à jour automatique en échec', 'Last automatic update failed') + (u.error ? ' (' + u.error + ')' : u.outcome ? ' (' + u.outcome + ')' : '') : T('Dernière mise à jour automatique', 'Last automatic update'))
+      + (u.from && u.to ? T(' : v', ': v') + u.from + ' → v' + u.to : '') + T(', il y a ', ', ') + since(now - u.at) + T('', ' ago'));
+    if (late.length) tip.push('', T('Sessions lancées sur une version plus ancienne (' + late.length + ') :', 'Sessions started on an older version (' + late.length + '):'), ...late.slice(0, 6).map(s => s.label + ' — v' + s.version), ...(late.length > 6 ? ['…'] : []),
+      '', T('Une session garde sa version jusqu’à sa relance (vue d’ensemble : « Relancer les sessions »). Clic : ouvrir « ' + late[0].label + ' ».', 'A session keeps its version until it is restarted (overview: "Restart sessions"). Click: open "' + late[0].label + '".'));
+    cells.push({ key: 'claude', icon: '✳', label: 'Claude Code', stale: false, tip: tip.join('\n'), go: late.length ? { session: late[0].key } : {},
+      big: 'v' + cc.version + (late.length ? ' · ' + late.length + T(' en retard', ' behind') : ''), level: u && u.failed ? 'ask' : late.length ? 'idle' : 'busy' });
   }
   // Un autre poste : vert joignable, orange injoignable (éteint ou en veille : état normal, mais ses sessions manquent).
   for (const p of peers || []) {
@@ -827,7 +840,7 @@ function signalsNow() {
   return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), conns,
     allItems().map(it => ({ it, nav: isLive(it) ? browserTag(it.browser, chromeOf(it), browserPlace(it.browser, it.machine, browserPairs())) : null })).filter(x => isLive(x.it) && ((Array.isArray(x.it.mcpDown) && x.it.mcpDown.length) || x.nav))
       .map(x => ({ key: x.it.key, label: label(x.it), down: x.it.mcpDown || [], ...(x.nav ? { browser: x.nav } : {}) })),
-    ((data && data.peers) || []).filter(Boolean).map(p => ({ name: p.name, ok: p.ok, at: p.at, error: p.error, since: p.since, n: (p.sessions || []).length })));
+    ((data && data.peers) || []).filter(Boolean).map(p => ({ name: p.name, ok: p.ok, at: p.at, error: p.error, since: p.since, n: (p.sessions || []).length })), claudeNow());
 }
 // Terminal ouvert sur la commande de connexion d'un outil, sur CE poste (serveur : /api/connections/login).
 async function openLogin(id, cmd) {
@@ -1337,6 +1350,7 @@ function hostBlock(it) {
   const qs = hostQuotas(h, now);
   const vit = vitalsView(h.vitals, h.vitalsLevels, now);
   const r = hostRows(qs, suggestionMode(h.quota, h.promptSuggestion, now), vit, h.server && h.server.version, data.server && data.server.version, ((data && data.quota) || []).filter(q => q.active).map(q => q.uuid || q.alias));
+  if (h.claudeCode && h.claudeCode.version) r.sub.push('Claude Code v' + h.claudeCode.version);
   const box = el('div', 'gitbox hostbox'), line = el('div', 'gl');
   const w = el('span', 'gw', '🖧 ' + it.machine); w.title = T('Le poste qui porte cette session : son compte, son quota, son état', 'The machine that runs this session: its account, its quota, its state'); line.append(w);
   for (const p of r.parts) { const x = p.level ? el('span', 'tag ' + p.level, p.text) : el('span', null, ' · ' + p.text); if (p.tip) x.title = p.tip; line.append(x); }
@@ -1352,7 +1366,7 @@ function hostBlock(it) {
 // hostsView est PURE (testée par server/test/hosts-page.test.ts) : (postes [{ name, self, ok, error, since,
 // states: [état de chaque session], last: { at, n } | null, version }], maintenant) → { rows, total }. Une ligne :
 // { name, self, level, status, tip, n, counts: [{ state, n }], old (date du dernier relevé montré, 0 : en direct),
-// oldText, version, differs (autre version que ce poste) } ; `total` ne compte que ce qui est lu en direct.
+// oldText, version, differs (autre version que ce poste), claude (version de Claude Code installée là-bas, '' : pas lue) } ; `total` ne compte que ce qui est lu en direct.
 const HOST_STATES = ['waiting', 'ask', 'done', 'draft', 'teams', 'busy', 'shell', 'idle', 'auto'];
 function hostsView(ms, now) {
   const dur = t => { const m = Math.max(0, Math.round(t / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
@@ -1364,7 +1378,7 @@ function hostsView(ms, now) {
     if (!m || (!m.name && !m.self)) continue;
     const live = !!(m.self || m.ok), down = !live && !!m.error, last = !live && m.last && m.last.at ? m.last : null;
     const r = { name: m.name || '', self: !!m.self, level: live ? 'busy' : down ? 'ask' : 'idle', status: '', tip: '', n: live ? (m.states || []).length : last ? last.n || 0 : 0,
-      counts: live ? tally(m.states) : [], old: last ? last.at : 0, oldText: '', version: m.version || '', differs: !!(m.version && here && m.version !== here) };
+      counts: live ? tally(m.states) : [], old: last ? last.at : 0, oldText: '', version: m.version || '', differs: !!(m.version && here && m.version !== here), claude: m.claude || '' };
     if (m.self) { r.status = T('ce poste', 'this machine'); r.tip = T('Le poste dont tu lis la page', 'The machine whose page you are reading'); }
     else if (m.ok) { r.status = T('joignable', 'reachable'); r.tip = T('Lu à l’instant : ses sessions sont dans la liste', 'Just read: its sessions are in the list'); }
     else if (down) {
@@ -1393,12 +1407,12 @@ function closeHosts() { hostsMode = false; setPane(false); renderDetail(true); }
 function hostsNow() {
   if (!data) return [];
   const live = allItems().filter(it => isLive(it) && !it.headless), of = name => live.filter(it => (it.machine || '') === name).map(it => it.state);
-  const out = [{ name: selfHostName(), self: true, ok: true, states: of(''), last: null, version: (data.server && data.server.version) || '',
+  const out = [{ name: selfHostName(), self: true, ok: true, states: of(''), last: null, version: (data.server && data.server.version) || '', claude: (data.claudeCode && data.claudeCode.version) || '',
     host: { quota: data.quota, promptSuggestion: data.promptSuggestion, vitals: data.vitals, vitalsLevels: ui().vitals } }];
   for (const p of data.peers || []) {
     if (!p || !p.name) continue;
     const host = p.ok ? p.host || {} : (p.last && p.last.host) || {};
-    out.push({ name: p.name, self: false, ok: !!p.ok, error: p.error, since: p.since, states: p.ok ? of(p.name) : [], last: p.ok ? null : p.last || null, version: (host.server && host.server.version) || '', host });
+    out.push({ name: p.name, self: false, ok: !!p.ok, error: p.error, since: p.since, states: p.ok ? of(p.name) : [], last: p.ok ? null : p.last || null, version: (host.server && host.server.version) || '', claude: (host.claudeCode && host.claudeCode.version) || '', host });
   }
   return out;
 }
@@ -1446,7 +1460,7 @@ function renderHosts(force) {
     if (vit) { const lv = el('div', 'hl hvit' + (vit.stale ? ' stale' : '')); lv.title = vit.tip + (vit.stale ? '\n\n' + T('Relevé ancien.', 'Old reading.') : '');
       for (const c of vit.cells) { const s = el('span', 'vcell ' + c.level); s.append(el('b', null, c.big), ' ' + c.label); lv.append(s); } nx.append(lv); }
     else if (r.level === 'busy') nx.append(el('div', 'hl', T('signes vitaux non relevés', 'vitals not read')));
-    if (r.version) nx.append(el('div', 'hl', 'Sessions Desk v' + r.version));
+    if (r.version || r.claude) nx.append(el('div', 'hl', [r.version ? 'Sessions Desk v' + r.version : '', r.claude ? 'Claude Code v' + r.claude : ''].filter(Boolean).join(' · ')));
     const acts = el('div', 'wtacts');
     if (!r.self && r.level === 'busy' && r.n) { const b = el('button', null, T('Voir ses sessions', 'Show its sessions')); b.type = 'button'; b.title = T('Filtrer la liste sur ce poste (poste:' + r.name + ')', 'Filter the list on this machine (poste:' + r.name + ')');
       b.onclick = () => { $('q').value = 'poste:' + r.name; closeHosts(); renderList(); }; acts.append(b); }
@@ -2141,6 +2155,27 @@ function browserPairs() {
 }
 // La case « Chrome » du poste d'une session : celle d'ici pour une session d'ici, rien pour une session d'un autre poste.
 function chromeOf(it) { return it.machine ? null : (((data && data.connections && data.connections.list) || []).find(c => c.kind === 'chrome') || null); }
+// ── Version de Claude Code d'une session ──
+// Une session garde la version de SON process jusqu'à sa relance ; le serveur publie celle installée sur le poste
+// (`claudeCode` de l'état, serveur : claude-code.ts). verCmp et versionLag sont PURES (testées) : deux versions
+// « 2.1.332 » → -1, 0, 1 (une partie qui n'est pas un nombre arrête la comparaison : égales jusque-là) ; (version de la
+// session, version installée) → la session tourne-t-elle sur une version plus ancienne ?
+function verCmp(a, b) {
+  const p = v => String(v || '').split(/[.+-]/).map(x => /^\d+$/.test(x) ? Number(x) : NaN), x = p(a), y = p(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const m = i < x.length ? x[i] : 0, n = i < y.length ? y[i] : 0;
+    if (Number.isNaN(m) || Number.isNaN(n)) return 0;
+    if (m !== n) return m < n ? -1 : 1;
+  }
+  return 0;
+}
+function versionLag(ver, installed) { return !!ver && !!installed && verCmp(ver, installed) < 0; }
+// Version installée sur le poste de la session (le sien pour une session d'un autre poste) ; '' : pas lue.
+const installedFor = it => { const c = hostOf(it, data).claudeCode; return (c && c.version) || ''; };
+// Sessions d'ici, avec terminal, lancées sur une version plus ancienne que celle installée.
+const lateItems = () => allItems().filter(it => it.kind === 'open' && !it.headless && !it.machine && versionLag(it.version, installedFor(it)));
+// Ce que la case « Claude Code » de la ligne de signaux reçoit : le relevé du serveur et les sessions en retard.
+const claudeNow = () => { const c = data && data.claudeCode; return c ? { version: c.version, at: c.at, update: c.update, late: lateItems().map(it => ({ key: it.key, label: label(it), version: it.version })) } : null; };
 // ── Compte d'une session, relance à la fin du tour ──
 // Le serveur marque `formerAccount` la session dont le process a démarré avant la bascule de compte et qui n'a pas
 // retravaillé sous le nouveau (usage.ts), et tient les demandes de relance différée (`relaunchLater` de l'état, par
@@ -2734,7 +2769,7 @@ function laterPlan(items, pending) {
 const laterPending = () => { const p = (data && data.relaunchLater) || {}; return allItems().filter(it => it.kind === 'open' && it.sessionId && p[it.sessionId]).map(it => ({ it, why: p[it.sessionId].why || '' })); };
 const formerItems = () => allItems().filter(it => it.kind === 'open' && !it.headless && it.formerAccount);
 const restartSig = () => { const all = allItems(), p = restartPlan(all); return (canWrite ? 'w' : 'r') + (restartingMany ? '!' : '') + p.go.map(it => it.key + it.state).join(',') + '|' + p.skip.map(s => s.it.key).join(',')
-  + '|' + laterPlan(all, data && data.relaunchLater).map(it => it.key).join(',') + '|' + laterPending().map(x => x.it.key + x.why).join(',') + '|' + formerItems().map(it => it.key + it.status).join(','); };
+  + '|' + laterPlan(all, data && data.relaunchLater).map(it => it.key).join(',') + '|' + laterPending().map(x => x.it.key + x.why).join(',') + '|' + formerItems().map(it => it.key + it.status).join(',') + '|' + lateItems().map(it => it.key + it.status).join(','); };
 let restartingMany = false;
 // `o.lead` : ce qui amène la question (compte changé), devant elle ; `o.only` : ne garder que ces sessions ;
 // `o.later` : celles qui ne sont pas inactives sont demandées pour la fin de leur tour, dans la même question.
@@ -2775,7 +2810,7 @@ async function restartLater(list, on, quiet) {
 }
 function restartPanel() {
   if (!canWrite) return null;
-  const all = allItems(), { go, skip } = restartPlan(all), late = laterPlan(all, data && data.relaunchLater), pend = laterPending(), former = formerItems();
+  const all = allItems(), { go, skip } = restartPlan(all), late = laterPlan(all, data && data.relaunchLater), pend = laterPending(), former = formerItems(), old = lateItems();
   if (!go.length && !skip.length && !late.length && !pend.length) return null;
   const wrap = el('div');
   wrap.append(el('h2', null, T('Relancer les sessions — ', 'Restart sessions — ') + go.length));
@@ -2787,6 +2822,11 @@ function restartPanel() {
     const f = el('button', null, T('Restées sur l’ancien compte : ' + former.length + '…', 'Still on the former account: ' + former.length + '…')); f.type = 'button'; f.disabled = restartingMany;
     f.title = T('Ne relance que les sessions dont le process a démarré avant le changement de compte et qui n’ont pas retravaillé sous le nouveau : les inactives tout de suite, les autres à la fin de leur tour.', 'Restarts only the sessions whose process started before the account switch and that have not worked under the new one: the idle ones now, the others at the end of their turn.');
     f.onclick = () => void restartMany({ only: it => !!it.formerAccount, later: true }); act.append(f);
+  }
+  if (old.length) {                                        // lancées sur une version plus ancienne de Claude Code : celles-là seulement
+    const v = el('button', null, T('Sur une ancienne version de Claude Code : ' + old.length + '…', 'On an older Claude Code version: ' + old.length + '…')); v.type = 'button'; v.disabled = restartingMany;
+    v.title = T('Ne relance que les sessions dont le process a démarré sur une version plus ancienne que celle installée (v' + installedFor(old[0]) + ') : les inactives tout de suite, les autres à la fin de leur tour.', 'Restarts only the sessions whose process started on an older version than the installed one (v' + installedFor(old[0]) + '): the idle ones now, the others at the end of their turn.');
+    const keys = new Set(old.map(it => it.key)); v.onclick = () => void restartMany({ only: it => keys.has(it.key), later: true }); act.append(v);
   }
   if (late.length) {
     const l = el('button', null, T('À la fin de leur tour : ' + late.length + '…', 'At the end of their turn: ' + late.length + '…')); l.type = 'button';
@@ -6441,7 +6481,7 @@ function renderDetail(force) {
   if (it.cwd) { const f = el('span', 'hcwd', '📁 ' + (it.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || it.cwd)); f.title = T('Dossier de la session : ', 'Folder of the session: ') + it.cwd; sline.append(f); }
   if (it.model) sline.append(modelBadge(it.model, false, T('Modèle du dernier message de la session (suit un /model en cours de route)', 'Model of the last message of the session (follows a /model on the way)')));
   if (it.tokens) { sline.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens)); const hi = handoffInline(it); if (hi) sline.append(hi); }
-  const meta = el('div', 'meta', [it.machine ? '🖧 ' + it.machine : null, it.name, short(it.cwd), it.pid ? 'pid ' + it.pid : null, it.sessionId, it.version ? 'v' + it.version : null, it.startedAt ? T('lancée il y a ' + ago(data.now - it.startedAt), 'started ' + ago(data.now - it.startedAt) + ' ago') : null].filter(Boolean).join(' · '));
+  const meta = el('div', 'meta', [it.machine ? '🖧 ' + it.machine : null, it.name, short(it.cwd), it.pid ? 'pid ' + it.pid : null, it.sessionId, it.version ? 'v' + it.version + (versionLag(it.version, installedFor(it)) ? T(' (installée : v', ' (installed: v') + installedFor(it) + ')' : '') : null, it.startedAt ? T('lancée il y a ' + ago(data.now - it.startedAt), 'started ' + ago(data.now - it.startedAt) + ' ago') : null].filter(Boolean).join(' · '));
   meta.classList.add('dmeta');
   // Une ligne : tags, PR, et « détails » qui déplie le chemin, le pid, l'identifiant, la version et le dernier commit
   // (repli retenu pour toutes les sessions : cc.headmore).

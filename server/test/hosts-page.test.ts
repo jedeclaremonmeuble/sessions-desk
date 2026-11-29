@@ -8,7 +8,7 @@ import { pageSource } from './page-source.ts';
 const js = pageSource().replace(/\r\n/g, '\n');
 const grab = (re: RegExp, name: string): string => { const m = js.match(re); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
 const src = grab(/\nconst HOST_STATES = .*\n/, 'HOST_STATES') + grab(/\nfunction hostsView\(ms, now\) \{[\s\S]*?\n\}\n/, 'hostsView');
-type Row = { name: string; self: boolean; level: string; status: string; tip: string; n: number; counts: { state: string; n: number }[]; old: number; oldText: string; version: string; differs: boolean };
+type Row = { name: string; self: boolean; level: string; status: string; tip: string; n: number; counts: { state: string; n: number }[]; old: number; oldText: string; version: string; differs: boolean; claude: string };
 type View = { rows: Row[]; total: { machines: number; up: number; n: number; counts: { state: string; n: number }[]; todo: number; work: number; idle: number } };
 const hostsView = new Function('const T = (fr, en) => fr;' + src + '\nreturn hostsView;')() as (ms: unknown, now: number) => View;
 
@@ -17,6 +17,9 @@ const self = (over: object = {}) => ({ name: 'bureau', self: true, ok: true, sta
 const peer = (over: object = {}) => ({ name: 'portable', self: false, ok: true, error: null, since: 0, states: ['waiting', 'idle', 'idle'], last: null, version: '0.1.317', ...over });
 
 describe('une ligne par poste', () => {
+  test('version de Claude Code installée sur chaque poste, vide quand elle n’est pas lue', () => {
+    expect(hostsView([self({ claude: '2.1.332' }), peer({ claude: '2.1.329' }), peer({ name: 'maison' })], NOW).rows.map((r) => r.claude)).toEqual(['2.1.332', '2.1.329', '']);
+  });
   test('ce poste d’abord, quel que soit l’ordre reçu ; les autres dans l’ordre de la configuration', () => {
     const v = hostsView([peer(), peer({ name: 'maison' }), self()], NOW);
     expect(v.rows.map((r) => [r.name, r.self, r.status, r.level])).toEqual([['bureau', true, 'ce poste', 'busy'], ['portable', false, 'joignable', 'busy'], ['maison', false, 'joignable', 'busy']]);
