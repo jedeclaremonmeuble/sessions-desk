@@ -1186,6 +1186,14 @@ function claudeAsk(prompt: string): Promise<string | null> {
   });
 }
 
+/** Ligne d'un point sans l'apostrophe au destinataire (« Alex, peux-tu… » → « Peux-tu… ») : le récap part dans SON fil,
+ *  et le modèle la met souvent malgré la consigne. Retirée seulement si le mot est dans le nom du chat. Pure. */
+export function withoutAddressee(line: string, label: string | null): string {
+  const m = /^(\p{L}[\p{L}'’-]*),\s+(\S.*)$/u.exec(line);
+  if (!m || !label) return line;
+  const names = fold(label).split(/[^a-z0-9'’-]+/).filter((x) => x.length > 1);
+  return names.includes(fold(m[1]!)) ? m[2]!.charAt(0).toUpperCase() + m[2]!.slice(1) : line;
+}
 /** Tient le récap proposé d'un fil à jour après la lecture de ce fil : le crée à l'échéance, y ajoute les attentes
  *  neuves, retire celles qui ont eu leur réponse, le fait tomber quand il n'a plus lieu d'être. `textOf` : le message
  *  d'origine d'une attente, en entier, s'il est encore parmi les messages lus. */
@@ -1203,7 +1211,7 @@ export async function syncDigest(dir: string, chatId: string, label: string | nu
   if (plan.todo.length) {
     const ws = plan.todo.map((id) => fresh.find((w) => w.messageId === id)!);
     const lines = await summarize(ws.map((w) => clip(textOf(w) || w.excerpt, 2000))).catch(() => null);
-    digest = { ...digest, items: digest.items.map((i) => { const l = lines?.[plan.todo.indexOf(i.messageId)]; return l ? { n: i.n, sessionId: i.sessionId, messageId: i.messageId, line: l } : i; }) };
+    digest = { ...digest, items: digest.items.map((i) => { const l = lines?.[plan.todo.indexOf(i.messageId)]; return l ? { n: i.n, sessionId: i.sessionId, messageId: i.messageId, line: withoutAddressee(l, label) } : i; }) };
   }
   // Relu après le résumé (plusieurs secondes) : un envoi ou un « Pas maintenant » de la page a pu passer entre-temps.
   const cur = readDigests(dir);

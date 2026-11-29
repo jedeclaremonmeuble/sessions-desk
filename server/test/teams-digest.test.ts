@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   defaultCalendar, digestChat, digestHtml, digestMessageIds, digestPrompt, dismissDigest, judge, loadWaits, normDigest, parisAt, parseDigestLines, planDigest,
-  pruneDigests, readDigests, saveWait, sendDigest, summarize, syncDigest, loginScope, defaultConfig, type Digest, type GraphMessage, type Summarizer, type Wait,
+  pruneDigests, readDigests, saveWait, sendDigest, summarize, syncDigest, withoutAddressee, loginScope, defaultConfig, type Digest, type GraphMessage, type Summarizer, type Wait,
 } from '../src/teams-watcher.ts';
 import { teamsDigestsDue } from '../src/watch.ts';
 
@@ -83,6 +83,20 @@ describe('résumé des points', () => {
     expect(parseDigestLines('["une seule"]', 2)).toBeNull();
     expect(parseDigestLines('pas de tableau', 1)).toBeNull();
     expect(parseDigestLines(undefined, 1)).toBeNull();
+  });
+});
+
+describe('withoutAddressee', () => {
+  test('le prénom du destinataire en tête de ligne est retiré quand il est dans le nom du chat', () => {
+    expect(withoutAddressee('Alex, peux-tu valider le devis ?', 'Alex MARTIN')).toBe('Peux-tu valider le devis ?');
+    expect(withoutAddressee('MARTIN, valides-tu ?', 'Alex MARTIN')).toBe('Valides-tu ?');
+    expect(withoutAddressee('Élodie, où en est le lot 2 ?', 'Elodie Durand')).toBe('Où en est le lot 2 ?');
+  });
+  test('laissée telle quelle : autre mot, chat sans nom, pas de virgule', () => {
+    expect(withoutAddressee('Enfin, peux-tu valider ?', 'Alex MARTIN')).toBe('Enfin, peux-tu valider ?');
+    expect(withoutAddressee('Alex, peux-tu valider ?', null)).toBe('Alex, peux-tu valider ?');
+    expect(withoutAddressee('Alex peux-tu valider ?', 'Alex MARTIN')).toBe('Alex peux-tu valider ?');
+    expect(withoutAddressee('Alex, peux-tu valider ?', 'Devis du lot 2')).toBe('Alex, peux-tu valider ?');
   });
 });
 
