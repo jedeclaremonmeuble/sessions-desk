@@ -30,6 +30,8 @@ export interface PageModule {
 export const PAGE_MODULES: readonly PageModule[] = [
   { name: 'launcher', script: 'launcher.js', off: 'launcher-off.js', on: (m) => !!m.launcher },
   { name: 'teams', script: 'teams.js', off: 'teams-off.js', on: (m) => !!m.teams },
+  { name: 'deployments', script: 'deployments.js', off: 'deployments-off.js', on: (m) => !!m.deployments },
+  { name: 'automations', script: 'automations.js', off: 'automations-off.js', on: (m) => Array.isArray(m.automations) ? m.automations.length > 0 : !!m.automations },
 ];
 
 /** Les scripts de la page dans l'ordre où index.html les charge, tous modules allumés. */
