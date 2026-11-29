@@ -70,6 +70,26 @@ describe('dialogFull — la question entière, relue dans le transcript', () => 
   });
 });
 
+// ── Menu ouvert sous une réponse qui finit par une liste numérotée (relevé : « /mcp » après trois étapes proposées).
+const STEPS = ['● Trois pistes :', '', '  1. Dans ce menu : descends sur la ligne du serveur, puis Entrée.', '     Choisis « Reconnect ».', '  2. Si la croix reste : regarde le connecteur.',
+  '  3. Si le connecteur est bien là : le serveur est sans doute en panne.', '', '✻ Crunched for 13s · done 9:17'];
+const MENU = ['  MCP servers', '  3 servers', '', '    User MCPs (C:\\Users\\someone\\.claude.json)', '  ❯ ✔ notes                                       12 tools',
+  '    ⚠ billing                                     needs sign-in', '', '  Learn more: https://example.com/docs/mcp', '', '  ↑/↓ to navigate · Enter to view · Esc to close'];
+
+describe('parseDialog — menu ouvert sous une liste numérotée de la conversation', () => {
+  test('la liste de la réponse précédente n’est pas prise pour les options du menu', () => {
+    expect(parseDialog([...STEPS, BAR, ...MENU].join('\n'))).toBeNull();
+    expect(parseDialog([...STEPS, '▔'.repeat(60), ...MENU].join('\n'))).toBeNull();
+  });
+  test('un dialogue garde ses options : « Chat about this » sous son trait, numéroté ou non', () => {
+    expect(parseDialog(PLAIN)!.opts).toHaveLength(3); expect(parseDialog(PREVIEW)!.opts).toHaveLength(2);
+    expect(parseDialog(LONG)!.opts.map((o) => o.label)).toEqual(['Approve Plan', 'Request Changes', 'Type something.', 'Chat about this']);
+  });
+  test('la même liste sous un vrai dialogue ouvert plus bas : ce sont ses options à lui', () => {
+    expect(parseDialog([...STEPS, ...PLAIN.split('\n')].join('\n'))!.opts.map((o) => o.label)).toEqual(['Rouge', 'Bleu', 'Type something.']);
+  });
+});
+
 describe('parseDialog — question avec aperçu', () => {
   test('les libellés s\'arrêtent au cadre, la suite de libellé reste une description', () => {
     const d = parseDialog(PREVIEW)!;
