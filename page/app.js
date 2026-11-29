@@ -9262,7 +9262,7 @@ function parseDialog(text) {
   const R = text.split('\n'), L = R.map(s => s.replace(/^\s*│ ?/, '').replace(/\s*│\s*$/, ''));
   let end = L.length;
   for (let i = L.length - 1; i >= Math.max(0, L.length - 14); i--) if (/enter to (select|confirm|submit|view)|esc to (cancel|exit|go back|close)|to navigate/i.test(L[i])) { end = i; break; }
-  const opts = []; let first = -1, submit = false, preview = false;
+  const opts = []; let first = -1, last = -1, submit = false, preview = false;
   for (let i = Math.max(0, end - 45); i < end; i++) {
     if (opts.length && (/^\s{4,}[┌╭│└╰├]/.test(R[i]) || /^\s*Notes: press n\b/.test(R[i]))) { preview = true; continue; }   // cadre seul, pied de l'aperçu
     if (/\S\s+[┌╭│└╰├]/.test(R[i]) && !/^\s*│/.test(R[i])) { L[i] = R[i].replace(BOX, ''); preview = true; }
@@ -9270,13 +9270,22 @@ function parseDialog(text) {
     if (m) {
       const num = +m[2];
       if (num === 1) { opts.length = 0; first = i; }
-      if (num === opts.length + 1) { opts.push({ num, label: m[3], sel: !!m[1], expect: m[2] + '. ' + m[3], desc: [] }); continue; }
+      if (num === opts.length + 1) { opts.push({ num, label: m[3], sel: !!m[1], expect: m[2] + '. ' + m[3], desc: [] }); last = i; continue; }
     }
     const t = L[i].trim();
     if (opts.length && t === 'Submit') { submit = true; continue; }   // ligne « Submit » d'un choix multiple
     if (opts.length && t && !SEP.test(t) && /^\s{3,}/.test(L[i])) opts[opts.length - 1].desc.push(t);
   }
   if (!opts.length) return null;
+  // LISTE NUMÉROTÉE DE LA CONVERSATION, PUIS UN MENU : « /mcp » ouvert sous une réponse qui finit par « 1. … 2. … 3. … »
+  // donnait ces lignes pour les options du menu, et le menu lui-même n'était plus pilotable. Le trait qui ouvre le menu
+  // les sépare : après le dernier trait qui suit les options, un dialogue n'a plus qu'une ligne (« Chat about this »),
+  // un menu en a davantage (titre, lignes). null : parseKeyMenu prend alors l'écran.
+  for (let i = end - 1, n = 0; i > last; i--) {
+    const t = L[i].trim();
+    if (/^[▔─━═-]{8,}$/.test(t)) { if (n > 2) return null; break; }
+    if (t) n++;
+  }
   // LA QUESTION : tout ce qui précède les options, jusqu'au trait qui ouvre le dialogue (ou à ses onglets) — une
   // question longue (un plan à approuver) se lit en entier, avec ses paragraphes. Sans trait au-dessus (demande de
   // permission), rien ne borne le dialogue : on s'en tient alors aux 8 dernières lignes, sur 14 au plus.
