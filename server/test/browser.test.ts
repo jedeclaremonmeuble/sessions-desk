@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { applyBrowserPrompt, applyBrowserResult, applyBrowserUse, browserList, BrowserScan, browserView, newBrowser, pairedOf, readPaired, resultText } from '../src/browser.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const T0 = Date.UTC(2026, 10, 20, 14, 0), SEC = 1000;
 const iso = (t: number) => new Date(t).toISOString();
@@ -135,7 +136,7 @@ describe('navigateur apparié d’un poste', () => {
 });
 
 describe('page : ce qui s’affiche', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const js = pageSource().replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
   type Place = { id: string; sure: boolean; owners: string[]; level: string; text: string; tip: string };
   const page = new Function('T', `${cut('browserLine')}${cut('browserTag')}${cut('browserPlace')}${cut('browserClash')}${cut('browserOptionNote')}; return { browserLine, browserTag, browserPlace, browserClash, browserOptionNote };`)((fr: string) => fr) as {

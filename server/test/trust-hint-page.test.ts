@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const m = /\nfunction trustHintText\(branch, untrusted, branchUntrusted\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('trustHintText introuvable dans la page');
 const trustHintText = new Function(`const T = (fr) => fr; const untrustedHint = () => 'DOSSIER'; ${m[0]}; return trustHintText;`)() as

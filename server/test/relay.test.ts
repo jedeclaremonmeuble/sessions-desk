@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { parseIdentity, parseServePort, relayHealth, type RelayFacts } from '../src/relay.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const ORIGIN = 'https://poste.example.ts.net';
 const serve = (proxy: string, host = 'poste.example.ts.net:443') => JSON.stringify({ TCP: { 443: { HTTPS: true } }, Web: { [host]: { Handlers: { '/': { Proxy: proxy } } } } });
@@ -63,7 +64,7 @@ test('verdict : tailscale serve pas encore lu ⇒ pas d’alerte', () => {
 });
 
 test('page : l’indicateur est rendu à chaque passe et son clic relance le relais', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8');
+  const js = pageSource();
   expect(readFileSync(join(PAGE_DIR, 'index.html'), 'utf8')).toMatch(/id="relaybtn"/);
   expect(js).toMatch(/renderRelay\(data\.server && data\.server\.relay\)/);
   expect(js).toMatch(/post\('\/api\/relay\/restart'\)/);

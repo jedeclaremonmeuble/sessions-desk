@@ -67,6 +67,9 @@ const VERSION = versionReader(fileURLToPath(new URL('../..', import.meta.url)));
 const PAGE: Record<string, [string, string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  // Le module « launcher » de la page : launcher.js s'il est allumé, sinon son remplaçant vide (pageFile).
+  '/launcher.js': ['launcher.js', 'text/javascript; charset=utf-8'],
+  '/start.js': ['start.js', 'text/javascript; charset=utf-8'],
   '/app.css': ['app.css', 'text/css; charset=utf-8'],
   // Icône d'onglet, icônes d'écran d'accueil (iPhone, Android) et manifeste : de quoi installer la page comme une appli.
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
@@ -75,6 +78,13 @@ const PAGE: Record<string, [string, string]> = {
   '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
 };
+/** Remplaçant de launcher.js quand le module « launcher » est éteint : rien du lanceur n'arrive alors dans la page. */
+export const LAUNCHER_OFF = 'launcher-off.js';
+/** Fichier du dossier de la page servi pour une adresse de PAGE. PURE. */
+export function pageFile(path: string, modules: { launcher: unknown }): string {
+  const f = PAGE[path]?.[0] ?? '';
+  return f === 'launcher.js' && !modules.launcher ? LAUNCHER_OFF : f;
+}
 /** Éditeur Monaco embarqué (page/vendor/monaco, copié par scripts/vendor-monaco.mjs), chargé par l'éditeur de la
  *  configuration du poste. Chemin demandé → [fichier sous le dossier de la page, type], ou null : des scripts et des
  *  feuilles de style seulement, sous vs/, sans segment qui commence par un point. Absent de REMOTE_OK : l'éditeur ne
@@ -525,10 +535,10 @@ export class Server {
         reply(res, 200, vend[1], b); return;
       }
       switch (path) {
-        case '/': case '/app.js': case '/app.css': case '/favicon.svg': case '/icon-192.png': case '/icon-512.png': case '/apple-touch-icon.png': case '/manifest.webmanifest': {
-          const f = PAGE[path]!;
+        case '/': case '/app.js': case '/launcher.js': case '/start.js': case '/app.css': case '/favicon.svg': case '/icon-192.png': case '/icon-512.png': case '/apple-touch-icon.png': case '/manifest.webmanifest': {
+          const f = PAGE[path]!, file = pageFile(path, this.cfg.modules);
           let b: Buffer;
-          try { b = readFileSync(join(this.cfg.pageDir, f[0])); } catch (e) { reply(res, 500, 'text/plain; charset=utf-8', `${f[0]} illisible : ${(e as Error).message}`); return; }
+          try { b = readFileSync(join(this.cfg.pageDir, file)); } catch (e) { reply(res, 500, 'text/plain; charset=utf-8', `${file} illisible : ${(e as Error).message}`); return; }
           reply(res, 200, f[1], b); return;
         }
         // Schéma du fichier de configuration, pour l'éditeur du poste (`"$schema": "http://localhost:8765/config.schema.json"`).
@@ -648,7 +658,7 @@ export class Server {
   /** Empreinte des fichiers de la page (date + taille) : la page ouverte la compare à la sienne et se recharge, après
    *  un redémarrage, quand ce qu'elle exécute n'est plus ce que le serveur sert. */
   #pageVersion(): string {
-    return Object.values(PAGE).map(([f]) => { try { const st = statSync(join(this.cfg.pageDir, f)); return `${Math.round(st.mtimeMs)}.${st.size}`; } catch { return '-'; } }).join('/');
+    return [...Object.values(PAGE).map(([f]) => f), LAUNCHER_OFF].map((f) => { try { const st = statSync(join(this.cfg.pageDir, f)); return `${Math.round(st.mtimeMs)}.${st.size}`; } catch { return '-'; } }).join('/');
   }
 
   async #wait(get: () => Buffer | null, seconds: number): Promise<Buffer | null> {

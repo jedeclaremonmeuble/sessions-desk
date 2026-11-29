@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { transcriptLine, type Item } from '../src/transcript.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 const part = (re: RegExp): string => { const m = js.match(re); if (!m) throw new Error(re + ' introuvable dans la page'); return m[0]; };
 type Relay = { title: string; ctx: string; msgs: { at: string; from: string; text: string; files: string; mark: boolean }[]; rest: string };
 type Ses = { title: string; id: string; text: string; parts: { n: number; text: string }[] };

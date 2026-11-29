@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-fermeture-'));
 mkdirSync(join(dir, 'state')); mkdirSync(join(dir, 'sessions'));
@@ -60,7 +61,7 @@ describe('fermeture groupée', () => {
 });
 
 describe('page : fermeture groupée en fond', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8');
+  const js = pageSource();
   const cut = (re: RegExp): string => { const m = re.exec(js); expect(m).not.toBeNull(); return m![0]; };
   const T = (fr: string): string => fr;
   const plural = (n: number, one: string, many: string): string => n + ' ' + (n > 1 ? many : one);

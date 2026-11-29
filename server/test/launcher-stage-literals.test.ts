@@ -25,7 +25,7 @@ function without(code: string, re: RegExp, what: string): string {
 
 describe('noms d’étape du lanceur en chaîne littérale', () => {
   test('page : seulement dans les libellés, plus les exceptions listées', () => {
-    let js = read('../../page/app.js');
+    let js = read('../../page/app.js') + '\n' + read('../../page/launcher.js') + '\n' + read('../../page/start.js');
     // Libellés : le nom d'une étape (STAGE_FR) et les mots du bandeau de livraison, indexés par le CAS que dit le serveur.
     js = without(js, /\nconst STAGE_FR = [\s\S]*?;\n/, 'STAGE_FR');
     js = without(js, /\nfunction deliveryState\([^)]*\) \{[\s\S]*?\n\}\n/, 'deliveryState');

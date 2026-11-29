@@ -219,6 +219,10 @@ describe.each(KINDS)('serveur %s', (kind) => {
       const r = await call(s, '/app.js'); expect(r.code).toBe(200); expect(r.body).toBe(js); expect(r.headers['content-type']).toBe('text/javascript; charset=utf-8');
       expect(r.headers['cache-control']).toBe('no-store');
       expect((await call(s, '/app.css')).body).toContain('--bg');
+      // Module « launcher » allumé sur ce profil : son script de page est servi tel que sur disque, puis le démarrage.
+      for (const f of ['launcher.js', 'start.js']) {
+        const x = await call(s, '/' + f); expect(x.code, f).toBe(200); expect(x.body, f).toBe(readFileSync(join(PAGE_DIR, f), 'utf8'));
+      }
     });
     test('icônes et manifeste : servis avec leur type, et cités par index.html', async () => {
       const html = (await call(s, '/')).body;

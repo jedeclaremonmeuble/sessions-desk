@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 function grab(re: RegExp, what: string): string { const m = re.exec(js); if (!m) throw new Error(what + ' introuvable dans la page'); return m[0]; }
 const code = grab(/\nconst norm = [^\n]*\n/, 'norm') + grab(/\nconst tagSlug = [^\n]*\n/, 'tagSlug')
   + grab(/\nfunction searchSuggest\(value, items, L\) \{[\s\S]*?\n\}\n/, 'searchSuggest');
