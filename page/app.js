@@ -8203,15 +8203,45 @@ function sesMsg(t) {
   }
   return { title: x[1] || '', id: x[2] || '', text, parts };
 }
+// Fin d'une tâche de fond, telle que Claude Code l'injecte : <task-notification> avec <task-id>, <status>, <summary>,
+// <output-file> et, pour un sous-agent, son <result> (sa réponse) et son <usage> (tokens, appels d'outils, durée). Le
+// serveur coupe un texte trop long : une balise fermante peut manquer. PURE (testée) : { kind: 'agent' | 'cmd' |
+// 'other', name, status, exit, id, file, result, tokens, tools, ms } — name : la description du sous-agent ou de la
+// commande, sinon le résumé entier.
+function taskNote(t) {
+  t = String(t == null ? '' : t);
+  const unesc = v => v.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  const tag = k => { const x = new RegExp('<' + k + '>([\\s\\S]*?)(?:</' + k + '>|$)').exec(t); return x ? unesc(x[1]).trim() : ''; };
+  const ui = t.lastIndexOf('<usage>'), usage = ui < 0 ? '' : t.slice(ui);
+  const num = k => { const x = new RegExp('<' + k + '>\\s*(\\d+)').exec(usage); return x ? +x[1] : null; };
+  // La réponse du sous-agent peut citer ses propres balises : de la première <result> à la dernière </result>.
+  const ri = t.indexOf('<result>'), rj = t.lastIndexOf('</result>');
+  const result = ri < 0 ? '' : unesc(t.slice(ri + 8, rj > ri ? rj : ui > ri ? ui : t.length).replace(/<\/task-notification>\s*$/, '')).trim();
+  const sum = tag('summary'), n = { kind: 'other', name: sum, status: tag('status'), exit: null, id: tag('task-id'), file: tag('output-file'), result, tokens: num('total_tokens'), tools: num('tool_uses'), ms: num('duration_ms') };
+  let x;
+  if ((x = /^Agent "([\s\S]*)" [^"]*$/.exec(sum))) { n.kind = 'agent'; n.name = x[1]; }
+  else if ((x = /^Background command "([\s\S]*)" ([^"]*)$/.exec(sum))) { n.kind = 'cmd'; n.name = x[1]; const c = /\(exit code (-?\d+)\)/.exec(x[2]); if (c) n.exit = +c[1]; }
+  return n;
+}
+// Ce que la ligne repliée dit d'une fin de tâche : son état, puis ce qu'elle a coûté (sous-agent) ou son code de sortie
+// quand il dit autre chose que l'état (commande). Pure (testée).
+function taskLine(n) {
+  const f = n.kind === 'cmd' ? 'e' : '';
+  const st = n.status === 'completed' ? T('terminé' + f, 'done') : n.status === 'failed' ? T('en échec', 'failed') : /^(killed|stopped|cancell?ed)$/.test(n.status) ? T('arrêté' + f, 'stopped') : n.status;
+  const tok = n.tokens ? (n.tokens >= 1000 ? Math.round(n.tokens / 1000) + 'k' : n.tokens) + ' tokens' : null;
+  return [st + (n.exit != null && (n.exit !== 0 || n.status !== 'completed') ? T(' (code ' + n.exit + ')', ' (exit code ' + n.exit + ')') : ''),
+    n.ms != null ? indicDur(n.ms) : null,
+    n.tools ? n.tools + (n.tools > 1 ? T(' outils', ' tool uses') : T(' outil', ' tool use')) : null, tok].filter(Boolean).join(' · ');
+}
 function convOrigin(m, phase) {
   if (m.r === 'assistant') return phase ? { cls: 'agent ag-' + (AGENT_KIND[phase] || 'other'), who: '🤖 ' + (AGENT_FR[phase] || T('Agent du lanceur · ', 'Launcher agent · ') + phase) } : { cls: '', who: 'Claude' };
   const t = String(m.t == null ? '' : m.t).trim(); let x;
   if (m.o !== 'sdk' && m.o !== 'task' && (x = relayMsg(t))) return { cls: 'relay', who: x.title, relay: x };
   if (m.o !== 'sdk' && m.o !== 'task' && (x = sesMsg(t))) return { cls: 'ses', who: '📨 ' + (x.title ? 'Session « ' + x.title + ' »' : T('Autre session', 'Another session')), text: x.text, ses: x };
   if (m.o === 'task' || /^<task-notification>[\s\S]*<\/task-notification>$/.test(t)) {
-    const unesc = v => v.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
-    const st = /<status>([^<]*)<\/status>/.exec(t); x = /<summary>([\s\S]*?)<\/summary>/.exec(t);
-    return { cls: 'task', who: T('⚙ Tâche de fond', '⚙ Background task'), text: x ? unesc(x[1]).trim() : t, err: !!st && st[1].trim() !== 'completed' };
+    const n = taskNote(t), line = taskLine(n), err = !!n.status && n.status !== 'completed';
+    if (n.kind === 'other') return { cls: 'task', who: T('⚙ Tâche de fond', '⚙ Background task'), text: n.name || t, err, task: n };
+    return { cls: 'task', who: n.kind === 'agent' ? T('🤖 Sous-agent', '🤖 Subagent') : T('⚙ Commande de fond', '⚙ Background command'), text: n.name + (line ? ' — ' + line : ''), err, task: n };
   }
   if (m.n === '!') return { cls: 'shell', who: T('Toi · commande shell', 'You · shell command'), text: '! ' + t };
   if (m.o === 'sdk') return { cls: 'auto', who: phase ? T('🤖 Lanceur · consigne du run', '🤖 Launcher · run instructions') : T('🤖 Automate · consigne de lancement', '🤖 Automation · start instructions') };
@@ -8221,7 +8251,7 @@ function convOrigin(m, phase) {
 function convItem(m) {
   if (m.r === 'tool') {
     const d = el('div', 'cm tool'); const lines = m.t.split('\n');
-    d.append(el('span', 'tn', '⚙ ' + m.n), el('span', 'tx', ' ' + lines[0])); if (lines.length > 1) d.title = m.t;
+    d.append(el('span', 'tn', (m.n === 'Agent' || m.n === 'Task' ? '🤖 ' : '⚙ ') + m.n), el('span', 'tx', ' ' + lines[0])); if (lines.length > 1) d.title = m.t;
     return d;
   }
   if (m.r === 'result' || m.r === 'summary') {
@@ -8241,9 +8271,12 @@ function convItem(m) {
   if (og.cls === 'shell') {    // commande « ! » : la ligne telle que tapée, en police de terminal
     const d = el('div', 'cm user shell'); d.append(el('div', 'who', og.who + when), el('div', 'tx', og.text)); return d;
   }
-  if (og.cls === 'task') {     // une ligne repliée, comme un résultat d'outil : le détail brut reste à un clic
-    const d = el('details', 'cm res task' + (og.err ? ' err' : ''));
-    d.append(el('summary', null, og.who + when + ' — ' + (og.text.length > 160 ? og.text.slice(0, 160) + '…' : og.text)), el('pre', null, m.t));
+  if (og.cls === 'task') {     // une ligne repliée, comme un résultat d'outil ; dépliée, elle le reste d'un dessin à l'autre
+    const n = og.task, d = el('details', 'cm res task' + (n.kind === 'agent' ? ' sub' : '') + (og.err ? ' err' : ''));
+    const a = n.kind === 'agent' && n.id && indic.data && Array.isArray(indic.data.agents) ? indic.data.agents.find(g => g.id === n.id) : null;   // son type, si les indicateurs le connaissent
+    d.append(el('summary', null, og.who + (a && a.type ? ' · ' + a.type : '') + when + ' — ' + (og.text.length > 160 ? og.text.slice(0, 160) + '…' : og.text)));
+    const draw = () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = '1'; taskDraw(d, n, m); } };
+    d.open = !!m.open; draw(); d.ontoggle = () => { m.open = d.open; draw(); };
     return d;
   }
   const d = el('div', 'cm ' + m.r + (og.cls ? ' ' + og.cls : ''));
@@ -8253,6 +8286,16 @@ function convItem(m) {
   d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? withFiles(sess, m.t, () => { mdTopicSrc = convTopicSrc(); try { return mdRender(m); } finally { mdTopicSrc = null; } }) : withFiles(sess, tx, () => attachText(tx)));
   const imgs = convImages(og.text != null ? og.text : m.t); if (imgs) d.append(imgs);
   return d;
+}
+// Détail d'une fin de tâche de fond, dessiné à l'ouverture : la description entière et son bilan, la réponse du
+// sous-agent rendue comme une réponse de Claude, le fichier de sortie ; la notification brute reste à un clic.
+function taskDraw(d, n, m) {
+  const sess = conv && { sessionId: conv.id, machine: conv.machine }, line = taskLine(n);
+  if (n.kind !== 'other') d.append(el('div', 'thead', n.name + (line ? ' — ' + line : '')));
+  if (n.result) { const r = m.res || (m.res = { t: n.result }); const b = withFiles(sess, n.result, () => mdRender(r)); b.classList.add('tres'); d.append(b); }
+  else if (n.kind === 'agent') d.append(el('div', 'tnone', T('(pas de réponse dans la notification)', '(no answer in the notification)')));
+  if (n.file) { const o = withFiles(sess, n.file, () => attachText(T('Sortie : ', 'Output: ') + n.file)); o.classList.add('tfile'); d.append(o); }
+  const k = el('details', 'rrest'); k.append(el('summary', null, T('Notification brute', 'Raw notification')), el('pre', null, m.t)); d.append(k);
 }
 // Carte d'un message relayé : qui écrit en titre, le message auquel il répond, chaque message lisible, et la consigne
 // ajoutée pour Claude repliée (le texte brut, balises de collage comprises, reste à un clic).
