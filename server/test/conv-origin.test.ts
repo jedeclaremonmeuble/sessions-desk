@@ -38,6 +38,16 @@ describe('serveur : provenance d’une ligne « user »', () => {
     expect(q({ prompt: '   ' })).toEqual([]);
     expect(line({ type: 'attachment', attachment: { type: 'hook_success', stdout: '{}' } })).toEqual([]);
   });
+  test('commande « ! » tapée dans la session : la commande, puis sa sortie, sans balises ni échappement XML', () => {
+    expect(line({ type: 'user', timestamp: 't', message: { content: '<bash-input> gh pr merge 1 --squash &amp;&amp; echo ok</bash-input>' } }))
+      .toEqual([{ at: 't', r: 'user', t: 'gh pr merge 1 --squash && echo ok', n: '!' }]);
+    expect(line({ type: 'user', timestamp: 't', message: { content: '<bash-stdout></bash-stdout><bash-stderr>X refusé\n  a &amp;&amp; b &lt;x&gt;\n</bash-stderr>' } }))
+      .toEqual([{ at: 't', r: 'shell', t: '', se: 'X refusé\n  a && b <x>' }]);
+    expect(line({ type: 'user', message: { content: '<bash-stdout>ligne 1\nligne 2</bash-stdout><bash-stderr></bash-stderr>' } }))
+      .toEqual([{ at: '', r: 'shell', t: 'ligne 1\nligne 2' }]);
+    expect(line({ type: 'user', message: { content: '<bash-stdout>(Bash completed with no output)</bash-stdout><bash-stderr></bash-stderr>' } }))
+      .toEqual([{ at: '', r: 'shell', t: '' }]);
+  });
   test('jamais sur un résultat d’outil ni sur une réponse', () => {
     expect(line({ type: 'user', promptSource: 'sdk', message: { content: [{ type: 'tool_result', content: 'ok' }] } })).toEqual([{ at: '', r: 'result', t: 'ok' }]);
     expect(line({ type: 'assistant', promptSource: 'sdk', message: { content: [{ type: 'text', text: 'fait' }] } })).toEqual([{ at: '', r: 'assistant', t: 'fait' }]);
@@ -45,6 +55,9 @@ describe('serveur : provenance d’une ligne « user »', () => {
 });
 
 describe('page : libellé et couleur selon la provenance', () => {
+  test('commande « ! » : libellé à part, la ligne telle que tapée', () => {
+    expect(convOrigin({ r: 'user', t: 'git status', n: '!' }, null)).toEqual({ cls: 'shell', who: 'Toi · commande shell', text: '! git status' });
+  });
   test('session ordinaire : Toi / Claude, comme avant', () => {
     expect(convOrigin({ r: 'user', t: 'bonjour' }, null)).toEqual({ cls: '', who: 'Toi' });
     expect(convOrigin({ r: 'assistant', t: 'salut' }, null)).toEqual({ cls: '', who: 'Claude' });

@@ -9350,7 +9350,7 @@ function promptOutline(items, origin) {
   const out = [];
   (items || []).forEach((m, i) => {
     if (!m || m.r !== 'user') return;
-    const og = origin(m) || {}; if (og.cls !== '' && og.cls !== 'paste' && og.cls !== 'relay' && og.cls !== 'ses') return;
+    const og = origin(m) || {}; if (og.cls !== '' && og.cls !== 'paste' && og.cls !== 'relay' && og.cls !== 'ses' && og.cls !== 'shell') return;
     const raw = og.cls === 'relay' ? og.who : og.cls === 'ses' ? og.who + ' : ' + (og.text || '') : og.text != null ? og.text : m.t;
     const text = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim(); if (!text) return;
     out.push({ i, at: m.at || null, kind: og.cls || 'you', text: text.length > 160 ? text.slice(0, 160) + '…' : text });
@@ -10414,6 +10414,7 @@ function convOrigin(m, phase) {
     const st = /<status>([^<]*)<\/status>/.exec(t); x = /<summary>([\s\S]*?)<\/summary>/.exec(t);
     return { cls: 'task', who: T('⚙ Tâche de fond', '⚙ Background task'), text: x ? unesc(x[1]).trim() : t, err: !!st && st[1].trim() !== 'completed' };
   }
+  if (m.n === '!') return { cls: 'shell', who: T('Toi · commande shell', 'You · shell command'), text: '! ' + t };
   if (m.o === 'sdk') return { cls: 'auto', who: phase ? T('🤖 Lanceur · consigne du run', '🤖 Launcher · run instructions') : T('🤖 Automate · consigne de lancement', '🤖 Automation · start instructions') };
   if ((x = /^<pasted_content[^>]*>\n?([\s\S]*?)\n?<\/pasted_content[^>]*>$/.exec(t)) && !x[1].includes('<pasted_content')) return { cls: 'paste', who: T('📋 Collé dans la session', '📋 Pasted into the session'), text: x[1] };
   return { cls: '', who: T('Toi', 'You') };
@@ -10430,7 +10431,17 @@ function convItem(m) {
     d.append(el('summary', null, (m.r === 'summary' ? T('📋 Résumé de compactage — ', '📋 Compaction summary — ') : (m.e ? '✗ ' : '↳ ')) + (first.length > 160 ? first.slice(0, 160) + '…' : first)), el('pre', null, m.t));
     return d;
   }
+  if (m.r === 'shell') {       // sortie d'une commande « ! » : la sortie standard, puis la sortie d'erreur en couleur
+    const d = el('div', 'cm shellout'), out = String(m.t || ''), err = String(m.se || '');
+    if (out) d.append(el('pre', null, out));
+    if (err) d.append(el('pre', 'serr', err));
+    if (!out && !err) d.append(el('div', 'snone', T('(aucune sortie)', '(no output)')));
+    return d;
+  }
   const og = convOrigin(m, conv ? conv.phase : null), when = m.at ? ' · ' + convWhen(m.at) : '';
+  if (og.cls === 'shell') {    // commande « ! » : la ligne telle que tapée, en police de terminal
+    const d = el('div', 'cm user shell'); d.append(el('div', 'who', og.who + when), el('div', 'tx', og.text)); return d;
+  }
   if (og.cls === 'task') {     // une ligne repliée, comme un résultat d'outil : le détail brut reste à un clic
     const d = el('details', 'cm res task' + (og.err ? ' err' : ''));
     d.append(el('summary', null, og.who + when + ' — ' + (og.text.length > 160 ? og.text.slice(0, 160) + '…' : og.text)), el('pre', null, m.t));
