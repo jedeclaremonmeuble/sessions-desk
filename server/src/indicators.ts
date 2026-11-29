@@ -23,6 +23,7 @@ import { isAbsolute, join } from 'node:path';
 import { pathKey } from './files.ts';
 import { HOOK_NEEDLE, hooksView, newHooks, scanHooks, type HookScan, type HooksView } from './session-hooks.ts';
 import { CONTEXT_MIN, contextView, newContext, scanContext, type ContextScan, type ContextView } from './session-context.ts';
+import { DIAG_NEEDLE, diagnosticsView, newDiagnostics, scanDiagnostics, type DiagScan, type DiagnosticsView } from './session-diagnostics.ts';
 import { DENIAL_NEEDLE, denialsView, newDenials, scanDenials, type DenialScan, type DenialsView } from './session-denials.ts';
 import { TOTALS_MIN, compactionsView, newTotals, scanTotals, type CompactionsView, type CostState, type TotalScan } from './session-totals.ts';
 
@@ -80,6 +81,9 @@ export interface Indicators {
   /** Fichiers d'instructions chargés et sessions dont celle-ci est issue (session-context.ts) : absent quand le
    *  transcript ne dit ni l'un ni l'autre. */
   context?: ContextView;
+  /** Erreurs et avertissements que le serveur de langage a signalés à la session (session-diagnostics.ts) : absent
+   *  sans signalement. */
+  diagnostics?: DiagnosticsView;
 }
 /** Résumé de la session écrit par Claude Code (ligne `away_summary`). */
 export interface Recap { text: string; at: number | null }
@@ -340,6 +344,7 @@ interface RecapCache extends RecapScan { path: string }
 interface HookCache extends HookScan { path: string }
 interface TotalCache extends TotalScan { path: string }
 interface DenialCache extends DenialScan { path: string }
+interface DiagCache extends DiagScan { path: string }
 interface ContextCache extends ContextScan { path: string; statAt: number; mtimes: Map<string, number | null> }
 interface AgentCache { sig: string; run: AgentRun; outs: OutScan }
 
@@ -354,6 +359,7 @@ export class IndicatorReader {
   #totals = new Map<string, TotalCache>();
   #denials = new Map<string, DenialCache>();
   #contexts = new Map<string, ContextCache>();
+  #diags = new Map<string, DiagCache>();
   #known = new Map<string, Set<string>>();
   /** Tous les fichiers écrits par la session et ses sous-agents, d'après sa dernière lecture (sans le plafond de la page). */
   #written = new Map<string, FileOut[]>();
@@ -393,12 +399,15 @@ export class IndicatorReader {
     const whole = mergeOutputs([o, ...outs], Infinity);
     const merged = { ...whole, files: whole.files.slice(0, MAX_FILES), filesHidden: Math.max(0, whole.files.length - MAX_FILES) };
     this.#written.delete(id); this.#written.set(id, whole.files);
+    // Un fichier que la session (ou un de ses sous-agents) a écrit après son signalement est peut-être corrigé.
+    const wKey = (p: string): string => /^[A-Za-z]:[\\/]/.test(p) ? p.toLowerCase() : p, edited = new Map(whole.files.map((f) => [wKey(f.path), f.at] as const));
+    const diagnostics = diagnosticsView(await this.#diagsOf(id, transcript), (p) => edited.get(wKey(p)) ?? null);
     for (const k of [...this.#written.keys()].slice(0, Math.max(0, this.#written.size - 300))) this.#written.delete(k);
     const known = new Set<string>();
     for (const p of [...merged.files.map((x) => x.path), ...cited.map((c) => c.name)]) if (isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p)) known.add(pathKey(p));
     this.#known.delete(id); this.#known.set(id, known);
     for (const k of [...this.#known.keys()].slice(0, Math.max(0, this.#known.size - 300))) this.#known.delete(k);
-    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}), ...(compactions ? { compactions } : {}), ...(tot.cost ? { cost: tot.cost } : {}), ...(denials ? { denials } : {}), ...(context ? { context } : {}) };
+    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}), ...(compactions ? { compactions } : {}), ...(tot.cost ? { cost: tot.cost } : {}), ...(denials ? { denials } : {}), ...(context ? { context } : {}), ...(diagnostics ? { diagnostics } : {}) };
   }
 
   async #turnsOf(id: string, path: string): Promise<TurnScan> {
@@ -463,6 +472,19 @@ export class IndicatorReader {
     if (size - c.offset <= HOOK_NEEDLE.length) return c;
     const acc = c;
     await this.#scan(path, size, acc, (buf, base) => scanHooks(buf, base, acc));
+    return c;
+  }
+
+  async #diagsOf(id: string, path: string): Promise<DiagScan> {
+    let c = this.#diags.get(id);
+    let size = 0;
+    try { size = (await stat(path)).size; } catch { return c ?? newDiagnostics(); }
+    if (!c || c.path !== path || size < c.offset) c = { path, ...newDiagnostics() };
+    this.#diags.delete(id); this.#diags.set(id, c);
+    for (const k of [...this.#diags.keys()].slice(0, Math.max(0, this.#diags.size - 300))) this.#diags.delete(k);
+    if (size - c.offset <= DIAG_NEEDLE.length) return c;
+    const acc = c;
+    await this.#scan(path, size, acc, (buf, base) => scanDiagnostics(buf, base, acc));
     return c;
   }
 
