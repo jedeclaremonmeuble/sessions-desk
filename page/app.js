@@ -1750,6 +1750,13 @@ function agentLine(a, now, live) {
     a.tools ? a.tools + (a.tools > 1 ? T(' outils', ' tool uses') : T(' outil', ' tool use')) : null, tok,
     a.model ? String(a.model).replace(/^claude-/, '') : null, a.background ? T('arrière-plan', 'background') : null].filter(Boolean).join(' · ');
 }
+// Les sous-agents au travail, à montrer sous la conversation : ceux que agentState dit en cours, moins ceux lancés au
+// premier plan par la session quand son tour est fini (`turn` faux) — elle les a interrompus, leur fin n'a pas été
+// notée. Un sous-agent en arrière-plan, ou lancé par un autre sous-agent, travaille aussi entre deux tours. Pure (testée).
+function agentsRunning(ind, now, live, turn) {
+  const ag = ind && Array.isArray(ind.agents) ? ind.agents : [];
+  return ag.filter(a => agentState(a, now, live) === 'running' && (turn || a.background || a.depth > 1));
+}
 // Le résumé, toujours visible. Pure (testée).
 function indicSummary(ind, now, live) {
   const ag = Array.isArray(ind.agents) ? ind.agents : [], n = ag.length + (ind.agentsHidden || 0), run = ag.filter(a => agentState(a, now, live) === 'running').length;
@@ -1765,11 +1772,12 @@ function indicLoad(it) {
   const key = (it.machine || '') + '|' + it.sessionId, now = Date.now();
   if (indic.key !== key) indic = { key, at: 0, since: null, data: null, busy: false };
   const asked = !!recapAsk && recapAsk.key === key && now < recapAsk.until;   // résumé demandé : relu sans attendre
-  if (indic.busy || (indic.since === it.since && now - indic.at < (asked ? 2000 : it.state === 'busy' ? 5000 : 30000))) return;
+  const fast = it.state === 'busy' || agentsRunning(indic.data, now, it.kind !== 'closed', false).length > 0;   // un sous-agent en arrière-plan travaille aussi quand la session est au repos
+  if (indic.busy || (indic.since === it.since && now - indic.at < (asked ? 2000 : fast ? 5000 : 30000))) return;
   const mine = indic; mine.busy = true; mine.since = it.since;
   fetch(sx(it, '/api/indicators?id=' + encodeURIComponent(it.sessionId)), { cache:'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
     mine.at = Date.now(); mine.busy = false;
-    if (d && !d.error) { mine.data = d; if (indic === mine) { indicDraw(it); mcpDraw(it); outsDraw(it); recapDraw(it); ctxSync(); } }
+    if (d && !d.error) { mine.data = d; if (indic === mine) { indicDraw(it); convAgentsDraw(it); mcpDraw(it); outsDraw(it); recapDraw(it); ctxSync(); } }
   }).catch(() => { mine.at = Date.now(); mine.busy = false; });
 }
 // Remplit le bloc #indic de l'en-tête (créé par renderDetail) ; caché tant qu'il n'y a ni tour terminé ni sous-agent.
@@ -1790,6 +1798,29 @@ function indicDraw(it) {
     if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
     if (a.startedAt) l.title = T('Lancé le ', 'Started ') + new Date(a.startedAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
     if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
+    box.append(l);
+  }
+}
+// Sous la conversation (#convagents, créé par convPane) : les sous-agents au travail, que le terminal montre et que le
+// transcript de la session ne dit pas — leur ligne, ce qu'ils font en ce moment, leur consigne. Caché quand aucun ne
+// travaille ; redessiné seulement quand son texte change.
+function convAgentsDraw(it) {
+  const box = $('convagents'); if (!box) return;
+  const ind = indic.key === (it.machine || '') + '|' + it.sessionId ? indic.data : null, now = (data && data.now) || Date.now();
+  const run = agentsRunning(ind, now, it.kind !== 'closed', it.state === 'busy' || it.state === 'waiting');
+  const rows = run.slice(-8).map(a => ({ a, line: agentLine(a, now, true) }));
+  const sig = rows.map(r => r.line + '|' + (r.a.doing || '') + '|' + (r.a.description || '')).join('\n') + '#' + run.length;
+  box.hidden = !run.length;
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig; box.replaceChildren(); if (!run.length) return;
+  const h = el('div', 'cah', '🤖 ' + run.length + (run.length > 1 ? T(' sous-agents au travail', ' subagents working') : T(' sous-agent au travail', ' subagent working')));
+  if (run.length > rows.length) h.append(el('span', 'tx', T(' · les ' + rows.length + ' derniers', ' · the last ' + rows.length)));
+  box.append(h);
+  for (const { a, line } of rows) {
+    const l = el('div', 'cal', line);
+    if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
+    if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
+    if (a.doing) l.append(el('div', 'cad', '↳ ' + a.doing));
     box.append(l);
   }
 }
@@ -6519,7 +6550,7 @@ function renderDetail(force) {
     const ib = el('details', 'twaits indic'); ib.id = 'indic'; ib.hidden = true; fiche.append(ib);
     // Serveurs MCP de la session, rangés comme dans /mcp (mcpDraw).
     const mb = el('details', 'twaits indic mcp'); mb.id = 'mcpbox'; mb.hidden = true; fiche.append(mb);
-    indicDraw(it); mcpDraw(it); indicLoad(it);
+    indicDraw(it); convAgentsDraw(it); mcpDraw(it); indicLoad(it);
   }
   // « Pourquoi ce statut ? » : d'où vient l'état affiché (whyDraw), pour une session ouverte.
   if (isLive(it) && it.pid) { const wb = el('details', 'twaits indic why'); wb.id = 'whybox'; fiche.append(wb); whyDraw(it); }
@@ -7192,7 +7223,8 @@ function convPane() {
   // du téléphone) : lu jusqu'au bout, il reste sur son dernier message au lieu de le laisser passer dessous.
   let pinned = true; list.addEventListener('scroll', () => { pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 60; }, { passive: true });
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (pinned) list.scrollTop = list.scrollHeight; }).observe(list);
-  w.append(bar, list); return w;
+  const ag = el('div', 'convagents'); ag.id = 'convagents'; ag.hidden = true;   // sous-agents au travail (convAgentsDraw)
+  w.append(bar, list, ag); return w;
 }
 function setConvView(v) {
   localStorage.setItem('cc.view', v);

@@ -585,6 +585,8 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
 .convbar { display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); } .convbar .meta { margin:0; }
 .convbar button.quick { padding:2px 9px; font-size:calc(12px * var(--subk, 1)); }
 .convlist { max-height:var(--paneh); overflow:auto; display:flex; flex-direction:column; gap:6px; padding:10px; background:var(--side); border:1px solid var(--line); border-radius:8px; }
+.convagents { flex:none; margin-top:6px; padding:6px 10px; max-height:11em; overflow-y:auto; background:var(--side); border:1px solid var(--line); border-left:3px solid var(--busy); border-radius:8px; font-size:calc(12px * var(--subk, 1)); }
+.convagents .cah { font-weight:600; color:var(--busy); } .convagents .cal { margin-top:3px; overflow-wrap:anywhere; } .convagents .tx, .convagents .cad { color:var(--mute); font-weight:400; } .convagents .cad { padding-left:14px; }
 .convlist .older { align-self:center; } .convlist .convtop { text-align:center; margin:0 0 4px; }
 .cm { overflow-wrap:anywhere; } .cm .who { font-size:calc(11px * var(--subk, 1)); color:var(--mute); margin-bottom:2px; } .cm .tx { white-space:pre-wrap; }
 .cm.user, .cm.assistant { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }

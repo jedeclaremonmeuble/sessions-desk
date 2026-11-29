@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { agentRun, citedNames, IndicatorReader, MAX_FILES, MAX_RECAPS, mergeOutputs, newCited, newOuts, newRecaps, resolveCited, scanCited, scanOutputs, scanRecaps, scanTurns, type TurnScan } from '../src/indicators.ts';
+import { agentRun, lastTool, citedNames, IndicatorReader, MAX_FILES, MAX_RECAPS, mergeOutputs, newCited, newOuts, newRecaps, resolveCited, scanCited, scanOutputs, scanRecaps, scanTurns, type TurnScan } from '../src/indicators.ts';
 import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
@@ -203,8 +203,22 @@ describe('un sous-agent', () => {
   test('type, description et fin viennent du .meta.json ; durée, outils et tokens du transcript', () => {
     expect(agentRun('a1', text, { agentType: 'Explore', description: 'Chercher les appels', requestShape: 'background', spawnDepth: 2, finished: true })).toEqual({
       id: 'a1', type: 'Explore', description: 'Chercher les appels', model: 'claude-haiku-5-5', background: true, finished: true, depth: 2,
-      startedAt: Date.parse('2026-11-20T09:00:00.000Z'), lastAt: Date.parse('2026-11-20T09:01:04.000Z'), tools: 2, tokens: 91_000,
+      startedAt: Date.parse('2026-11-20T09:00:00.000Z'), lastAt: Date.parse('2026-11-20T09:01:04.000Z'), tools: 2, tokens: 91_000, doing: null,
     });
+  });
+  test('ce qu\'il fait : son dernier appel d\'outil, tant que sa fin n\'est pas notée', () => {
+    const call = (name: string, input: unknown): string => line({ timestamp: '2026-11-20T09:02:00.000Z', type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'je lis' }, { type: 'tool_use', id: 'toolu_01C', name, input }] } });
+    const read = call('Read', { file_path: 'C:\\work\\shop\\src\\app.ts' });
+    expect(agentRun('a1', text, null).doing).toBe('Read');                                  // outil sans rien à citer
+    expect(agentRun('a1', text + read, null).doing).toBe('Read src/app.ts');
+    expect(agentRun('a1', text + read, { finished: true }).doing).toBeNull();
+    expect(lastTool(text + call('Bash', { command: 'npm test\nnpm run lint', description: 'Lancer les tests' }))).toBe('Bash Lancer les tests');
+    expect(lastTool(text + call('Bash', { command: 'npm test\nnpm run lint' }))).toBe('Bash npm test');
+    expect(lastTool(text + call('Grep', { pattern: 'x'.repeat(300) }))).toBe('Grep ' + 'x'.repeat(100) + '…');
+    // Le même texte cité dans un message ne compte pas ; une ligne illisible non plus.
+    expect(lastTool(line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '{"type":"tool_use","name":"Bash"}' }] } }))).toBeNull();
+    expect(lastTool('{"type":"tool_use" coupé')).toBeNull();
+    expect(lastTool('')).toBeNull();
   });
   test('sans .meta.json, ou illisible : le transcript seul', () => {
     for (const meta of [null, 'x', [], { agentType: 3, spawnDepth: 'a' }])
@@ -280,7 +294,7 @@ describe('lecture d\'une session', () => {
 describe('page : ce qui s\'affiche', () => {
   const js = pageSource().replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const names = ['indicDur', 'agentState', 'agentLine', 'indicSummary', 'outName', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
+  const names = ['indicDur', 'agentState', 'agentLine', 'agentsRunning', 'indicSummary', 'outName', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
   const NOW = Date.UTC(2026, 10, 20, 9, 0), MIN = 60_000;
   const agent = (o: Record<string, unknown> = {}) => ({ id: 'a1', type: 'Explore', description: 'Chercher', model: 'claude-haiku-5-5', background: false, finished: true, depth: 1, startedAt: NOW - 10 * MIN, lastAt: NOW - 10 * MIN + 64_000, tools: 8, tokens: 91_000, ...o });
@@ -298,6 +312,15 @@ describe('page : ce qui s\'affiche', () => {
     expect(page.agentLine!(agent(), NOW, true)).toBe('✓ Explore · 1 min 04 · 8 outils · 91k tokens · haiku-5-5');
     expect(page.agentLine!(agent({ finished: false, background: true, lastAt: NOW - MIN, tools: 1, tokens: 800, model: null }), NOW, true)).toBe('⏳ Explore · en cours · 10 min · 1 outil · 800 tokens · arrière-plan');
     expect(page.agentLine!(agent({ type: null, finished: false, startedAt: null, lastAt: null, tools: 0, tokens: null, model: null }), NOW, true)).toBe('◌ sous-agent · fin non notée');
+  });
+  test('sous-agents au travail, sous la conversation', () => {
+    const fg = agent({ id: 'fg', finished: false, lastAt: NOW - MIN }), bg = agent({ id: 'bg', finished: false, background: true, lastAt: NOW - MIN });
+    const nested = agent({ id: 'n', finished: false, depth: 2, lastAt: NOW - MIN }), old = agent({ id: 'old', finished: false, background: true, lastAt: NOW - 31 * MIN });
+    const ids = (turn: boolean, live = true) => page.agentsRunning!({ agents: [agent(), fg, bg, nested, old] }, NOW, live, turn).map((a: { id: string }) => a.id);
+    expect(ids(true)).toEqual(['fg', 'bg', 'n']);
+    expect(ids(false)).toEqual(['bg', 'n']);            // tour fini : celui du premier plan a été interrompu
+    expect(ids(true, false)).toEqual([]);               // session fermée
+    expect(page.agentsRunning!(null, NOW, true, true)).toEqual([]);
   });
   test('résumé', () => {
     expect(page.indicSummary!({ workedMs: 4_330_000, turns: 44, longestMs: 720_000, agents: [agent(), agent({ finished: false, lastAt: NOW })], agentsHidden: 0 }, NOW, true))
