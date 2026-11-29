@@ -505,8 +505,9 @@ const quotas = () => quotaWithPeers(data && data.quota, data && data.peers).map(
 //   qu'il garde à sa remise est perdu), chaque remise le remplit ; elle dit quand il ne resterait plus rien (`block`),
 //   ce qui serait perdu à chaque remise (`losses`) et le compte à utiliser d'abord (`first`).
 // Le RYTHME additionne celui des comptes relevés depuis moins d'une heure (connectés ici ou sur un autre poste :
-// quotaWithPeers) — un compte que personne ne mesure n'est pas en usage — déduit de leur projection (weeklyProjectedPct),
-// à défaut de la moyenne depuis le début de leur semaine.
+// quotaWithPeers) — un compte que personne ne mesure n'est pas en usage. Celui d'un compte est sa MOYENNE depuis le début
+// de sa semaine, comptée sur un jour au moins : pas sa projection (weeklyProjectedPct), qui extrapole le rythme depuis sa
+// première mesure de la semaine et s'emballe quand ce compte vient d'être connecté en pleine rafale (1130 % vus).
 // Chaque limite propre à un modèle refait le calcul comme si tout l'usage allait à ce modèle (le moins favorable) ; la
 // limite la plus contraignante l'emporte (`model`). Un seul compte : null, ses propres chiffres suffisent.
 // PURE (testée : page-pure.test.ts) : (relevés après quotaWithPeers, maintenant) → null ou le plan.
@@ -516,10 +517,8 @@ function quotaPlan(quota, now) {
   const nextReset = r => { if (!r) return null; while (r <= now) r += WEEK; return r; };
   const left = (pct, r) => (r && r <= now ? 100 : Math.max(0, 100 - pct));
   const fresh = q => !!q.measuredAt && now - q.measuredAt <= 36e5;
-  const rateOf = q => { const r = q.weeklyResetsAt, p = q.weeklyProjectedPct;
-    if (!r || r <= now) return 0;
-    if (p == null) return q.weeklyPct / Math.max(1 / 24, (now - (r - WEEK)) / DAY);   // pas encore de projection : moyenne depuis le début de sa semaine
-    return p <= q.weeklyPct ? 0 : (p - q.weeklyPct) / Math.max(1 / 24, (r - now) / DAY); };
+  const rateOf = q => { const r = q.weeklyResetsAt;
+    return !r || r <= now ? 0 : q.weeklyPct / Math.max(1, (now - (r - WEEK)) / DAY); };
   const rate = qs.filter(fresh).reduce((s, q) => s + rateOf(q), 0);
   const acct = (q, model) => {
     const w = left(q.weeklyPct, q.weeklyResetsAt), l = model && (q.limits || []).find(x => x.model === model && x.pct != null);
