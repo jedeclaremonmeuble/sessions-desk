@@ -1788,6 +1788,27 @@ function hookRows(h) {
     text: T(h.cancelled + ' hook(s) interrompu(s)', h.cancelled + ' hook(s) interrupted') });
   return out;
 }
+// Compactions et relevé de coût de la session (serveur : session-totals.ts, `compactions` et `cost` des indicateurs).
+// totalRows est PURE (testée) : (indicateurs, maintenant) → les lignes du bloc déplié, { text, tip } — le relevé de
+// coût et ce qu'il détaille, puis les compactions de la plus récente à la plus ancienne.
+function totalRows(ind, now) {
+  const out = [], k = n => n >= 1000 ? Math.round(n / 1000) + 'k' : String(n), c = ind && ind.cost, cp = ind && ind.compactions;
+  const usd = v => v.toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $';
+  const day = t => new Date(t).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+  if (c) {
+    const tip = T('Cumul de la session depuis son premier démarrage, tel que Claude Code l’écrit dans le transcript par moments (fin de tour, arrêt) : ce n’est pas un compteur en direct. Le coût est celui du tarif de l’API ; sur un abonnement, il ne dit que l’ordre de grandeur.', 'Total of the session since its first start, as Claude Code writes it in the transcript now and then (end of turn, stop): not a live counter. The cost is the API price; on a subscription it only gives the order of magnitude.');
+    out.push({ tip, text: '💲 ' + usd(c.usd) + T(' au tarif de l’API', ' at API price') + (c.at ? T(' · relevé du ', ' · read ') + day(c.at) : '')
+      + (c.apiMs ? ' · API ' + indicDur(c.apiMs) : '') + (c.toolMs ? T(' · outils ', ' · tools ') + indicDur(c.toolMs) : '') + (c.added || c.removed ? ' · +' + c.added + ' −' + c.removed + T(' lignes', ' lines') : '') });
+    if ((c.models || []).length > 1) out.push({ tip, text: '   ' + c.models.map(m => String(m.model).replace(/^claude-/, '') + ' ' + usd(m.usd)).join(' · ') });
+  }
+  if (cp && cp.n) {
+    for (const x of cp.last || []) out.push({ tip: T('Compaction du contexte : la conversation est résumée, ses détails anciens ne sont plus sous les yeux du modèle.', 'Context compaction: the conversation is summed up, its older details are no longer in front of the model.'),
+      text: '🗜 ' + (x.trigger === 'auto' ? T('compaction automatique', 'automatic compaction') : x.trigger === 'manual' ? T('compaction demandée', 'requested compaction') : T('compaction', 'compaction'))
+        + (x.pre ? ' · ' + k(x.pre) + (x.post ? ' → ' + k(x.post) : '') + ' tokens' : '') + (x.at ? ' · ' + (now - x.at < 86400000 ? T('il y a ', '') + indicDur(now - x.at) + T('', ' ago') : day(x.at)) : '') });
+    if (cp.n > (cp.last || []).length) out.push({ tip: '', text: T('… et ' + (cp.n - cp.last.length) + ' compaction(s) plus ancienne(s)', '… and ' + (cp.n - cp.last.length) + ' older compaction(s)') });
+  }
+  return out;
+}
 // Le résumé, toujours visible. Pure (testée).
 function indicSummary(ind, now, live) {
   const ag = Array.isArray(ind.agents) ? ind.agents : [], n = ag.length + (ind.agentsHidden || 0), run = ag.filter(a => agentState(a, now, live) === 'running').length;
@@ -1799,6 +1820,10 @@ function indicSummary(ind, now, live) {
   const h = ind.hooks;
   if (h && (h.n || h.errorsN)) parts.push('🪝 ' + (h.n ? T('hooks ', 'hooks ') + indicDur(h.ms) + (ind.workedMs > 0 && h.ms >= ind.workedMs / 100 ? ' (' + Math.min(100, Math.round(h.ms * 100 / ind.workedMs)) + ' %)' : '') : 'hooks')
     + (h.errorsN ? ' · ⚠ ' + h.errorsN + (h.errorsN > 1 ? T(' erreurs', ' errors') : T(' erreur', ' error')) : ''));
+  // Compactions du contexte, et dernier relevé de coût écrit par Claude Code.
+  const cp = ind.compactions;
+  if (cp && cp.n) parts.push('🗜 ' + cp.n + (cp.n > 1 ? T(' compactions', ' compactions') : T(' compaction', ' compaction')));
+  if (ind.cost) parts.push('💲 ' + ind.cost.usd.toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $');
   return parts.join(' · ');
 }
 let indic = { key: null, at: 0, since: null, data: null, busy: false };
@@ -1822,8 +1847,8 @@ function indicDraw(it) {
   const sum = ind ? indicSummary(ind, now, live) : '';
   box.hidden = !sum; box.replaceChildren(); if (!sum) return;
   const sm = el('summary', 'vh', sum);
-  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed.');
-  const hk = hookRows(ind.hooks), more = !!ind.agents.length || !!hk.length;
+  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué. Compactions du contexte et dernier relevé de coût écrit par Claude Code.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed. Context compactions and the last cost reading Claude Code wrote.');
+  const hk = hookRows(ind.hooks), tot = totalRows(ind, now), more = !!ind.agents.length || !!hk.length || !!tot.length;
   box.classList.toggle('none', !more);
   box.open = more && localStorage.getItem('cc.indic') === '1';
   box.ontoggle = () => { if (more) localStorage.setItem('cc.indic', box.open ? '1' : '0'); };
@@ -1837,6 +1862,7 @@ function indicDraw(it) {
     box.append(l);
   }
   for (const r of hk) { const l = el('div', 'tw hk' + (r.bad ? ' bad' : ''), r.text); if (r.tip) l.title = r.tip; box.append(l); }
+  for (const r of tot) { const l = el('div', 'tw hk', r.text); if (r.tip) l.title = r.tip; box.append(l); }
 }
 // Sous la conversation (#convagents, créé par convPane) : les sous-agents au travail, que le terminal montre et que le
 // transcript de la session ne dit pas — leur ligne, ce qu'ils font en ce moment, leur consigne. Caché quand aucun ne

@@ -151,6 +151,13 @@ refusals, and the page shows the conversation as started by that session), then 
    the query string of an address (`hookCommand`). The hooks of subagents, written in their own transcripts, are not
    counted. Page side, `indicSummary` adds the total and its share of the time worked, and `hookRows` (pure) the
    lines of the unfolded block, errors first.
+   Compactions and cost (`session-totals.ts`, `compactions` and `cost` of the answer, each absent when the
+   transcript has none): a `compact_boundary` line is a compaction (`compactionOf`: trigger, context size before
+   and, when noted, after), counted, the last six kept; a `cost-state` line is the running total Claude Code writes
+   now and then (`costOf`: cost at API price, time in the API and in tools, lines added and removed, the four
+   costliest models) — only the last one counts, dated by `startTime + totalDuration` since the line has no time.
+   It is not a live counter, and the page says so. Page side, `indicSummary` adds the count and the cost,
+   `totalRows` (pure) the lines of the unfolded block.
    Last, the session's summaries (`scanRecaps`): what Claude Code writes when it sums the session up in a sentence
    or two. Two shapes: an `away_summary` line when it does so by itself, as the user comes back after an absence, and
    the output of a local command (`local_command` line whose `commandRun` is `recap`) on `/recap`. The last 20, newest

@@ -22,6 +22,7 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { pathKey } from './files.ts';
 import { HOOK_NEEDLE, hooksView, newHooks, scanHooks, type HookScan, type HooksView } from './session-hooks.ts';
+import { TOTALS_MIN, compactionsView, newTotals, scanTotals, type CompactionsView, type CostState, type TotalScan } from './session-totals.ts';
 
 export interface AgentRun {
   id: string;
@@ -69,6 +70,9 @@ export interface Indicators {
   recaps: Recap[]; recapsHidden: number;
   /** Hooks de la session (session-hooks.ts) : temps cumulé, erreurs ; absent quand elle n'en a exécuté aucun. */
   hooks?: HooksView;
+  /** Compactions du contexte et dernier relevé de coût écrit par Claude Code (session-totals.ts) : absents quand le
+   *  transcript n'en porte pas. */
+  compactions?: CompactionsView; cost?: CostState;
 }
 /** Résumé de la session écrit par Claude Code (ligne `away_summary`). */
 export interface Recap { text: string; at: number | null }
@@ -327,6 +331,7 @@ interface OutCache extends OutScan { path: string }
 interface CitedCache extends CitedScan { path: string }
 interface RecapCache extends RecapScan { path: string }
 interface HookCache extends HookScan { path: string }
+interface TotalCache extends TotalScan { path: string }
 interface AgentCache { sig: string; run: AgentRun; outs: OutScan }
 
 /** Lecteur gardé par le serveur : une entrée par session demandée, les plus anciennes oubliées. */
@@ -337,6 +342,7 @@ export class IndicatorReader {
   #cited = new Map<string, CitedCache>();
   #recaps = new Map<string, RecapCache>();
   #hooks = new Map<string, HookCache>();
+  #totals = new Map<string, TotalCache>();
   #known = new Map<string, Set<string>>();
   /** Tous les fichiers écrits par la session et ses sous-agents, d'après sa dernière lecture (sans le plafond de la page). */
   #written = new Map<string, FileOut[]>();
@@ -369,6 +375,7 @@ export class IndicatorReader {
     const cited = [...(await this.#citedOf(id, transcript)).cited.values()].reverse().slice(0, MAX_CITED);
     const rc = await this.#recapsOf(id, transcript);
     const hooks = hooksView(await this.#hooksOf(id, transcript));
+    const tot = await this.#totalsOf(id, transcript), compactions = compactionsView(tot);
     const { agents, hidden, outs } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
     const whole = mergeOutputs([o, ...outs], Infinity);
     const merged = { ...whole, files: whole.files.slice(0, MAX_FILES), filesHidden: Math.max(0, whole.files.length - MAX_FILES) };
@@ -378,7 +385,7 @@ export class IndicatorReader {
     for (const p of [...merged.files.map((x) => x.path), ...cited.map((c) => c.name)]) if (isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p)) known.add(pathKey(p));
     this.#known.delete(id); this.#known.set(id, known);
     for (const k of [...this.#known.keys()].slice(0, Math.max(0, this.#known.size - 300))) this.#known.delete(k);
-    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}) };
+    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}), ...(compactions ? { compactions } : {}), ...(tot.cost ? { cost: tot.cost } : {}) };
   }
 
   async #turnsOf(id: string, path: string): Promise<TurnScan> {
@@ -443,6 +450,19 @@ export class IndicatorReader {
     if (size - c.offset <= HOOK_NEEDLE.length) return c;
     const acc = c;
     await this.#scan(path, size, acc, (buf, base) => scanHooks(buf, base, acc));
+    return c;
+  }
+
+  async #totalsOf(id: string, path: string): Promise<TotalScan> {
+    let c = this.#totals.get(id);
+    let size = 0;
+    try { size = (await stat(path)).size; } catch { return c ?? newTotals(); }
+    if (!c || c.path !== path || size < c.offset) c = { path, ...newTotals() };
+    this.#totals.delete(id); this.#totals.set(id, c);
+    for (const k of [...this.#totals.keys()].slice(0, Math.max(0, this.#totals.size - 300))) this.#totals.delete(k);
+    if (size - c.offset <= TOTALS_MIN) return c;
+    const acc = c;
+    await this.#scan(path, size, acc, (buf, base) => scanTotals(buf, base, acc));
     return c;
   }
 
