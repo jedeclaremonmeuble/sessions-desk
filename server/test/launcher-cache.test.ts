@@ -6,7 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 import type { Dashboard } from '../src/state.ts';
-import { Launcher, ORDER_HOT_MS, ORDER_HOT_TTL_MS, runOfDir, runSessionTitle } from '../src/launcher.ts';
+import { Launcher, ORDER_HOT_MS, ORDER_HOT_TTL_MS, requestIdOfDir, runOfDir, runSessionTitle } from '../src/launcher.ts';
+import { parseTickets } from '../src/tickets.ts';
+
+/** Le module « tickets » du poste fictif : les demandes s'écrivent HD-<n>, leurs dossiers de runs aussi. */
+const HD = parseTickets({ pattern: 'HD-(\\d{4,10})' });
 
 describe('vue du lanceur : cache et ordre', () => {
   const root = mkdtempSync(join(tmpdir(), 'sd-lanceur-'));
@@ -15,7 +19,7 @@ describe('vue du lanceur : cache et ordre', () => {
     JSON.stringify({ sent: { '111111': JSON.stringify({ stage: s, waitingOn: 'runner', prNumber: 42, since: '2026-01-01T10:00:00Z' }) } }), 'utf8');
   // La liste des process est la seule attente de la vue : le test la tient ouverte le temps de passer un ordre.
   let gate: Promise<void> | null = null; let reads = 0;   // reads : une lecture complète de la vue = un appel au pilote
-  const d = { cfg: { modules: { launcher: { root, cli: '', python: '' }, quota: null }, temp: root, suffix: '' },
+  const d = { cfg: { modules: { launcher: { root, cli: '', python: '' }, quota: null, tickets: HD }, temp: root, suffix: '' },
     driver: { call: async () => { reads++; await gate; return []; } }, openSessions: async () => [], sessionTags: () => null } as unknown as Dashboard;
   const launcher = new Launcher(d);
   const seen = async (): Promise<unknown> => ((await launcher.view(24)).waiting as { stage: unknown }[])[0]?.stage;
@@ -139,11 +143,21 @@ describe('vue du lanceur : cache et ordre', () => {
     expect(await sid()).toBe('11111111-1111-4111-8111-111111111111');
   });
   test('titre de la session d’un run : celui de la ligne du run, par l’état du lanceur (tout âge) ou par le transcript', async () => {
-    expect(runSessionTitle('111111', 'dev', '  Corriger le calcul ')).toBe('HD-111111 · dev — Corriger le calcul');
-    expect(runSessionTitle('111111', 'dev', null)).toBe('HD-111111 · dev');
-    expect(runOfDir('C:\\lanceur\\runs\\HD-111111\\20260101-100000')).toEqual({ hd: '111111', phase: 'diagnostic' });
-    expect(runOfDir('/lanceur/runs/HD-111111/20260101-100000-dev-2/')).toEqual({ hd: '111111', phase: 'dev-2' });
-    expect(runOfDir('C:\\lanceur\\runs\\HD-111111')).toBeNull();
+    expect(runSessionTitle('111111', 'dev', '  Corriger le calcul ', HD)).toBe('HD-111111 · dev — Corriger le calcul');
+    expect(runSessionTitle('111111', 'dev', null, HD)).toBe('HD-111111 · dev');
+    expect(runSessionTitle('111111', 'dev', null, parseTickets({ pattern: 'TK_(\\d+)' }))).toBe('TK_111111 · dev');
+    expect(runSessionTitle('111111', 'dev', null, null)).toBe('111111 · dev');
+    expect(runOfDir('C:\\lanceur\\runs\\HD-111111\\20260101-100000', HD)).toEqual({ hd: '111111', phase: 'diagnostic' });
+    expect(runOfDir('/lanceur/runs/HD-111111/20260101-100000-dev-2/', HD)).toEqual({ hd: '111111', phase: 'dev-2' });
+    expect(runOfDir('C:\\lanceur\\runs\\HD-111111', HD)).toBeNull();
+    // Sans module « tickets » : les chiffres de la fin du nom du dossier ; un dossier sans chiffres n'est pas une demande.
+    expect(runOfDir('C:\\lanceur\\runs\\HD-111111\\20260101-100000', null)).toEqual({ hd: '111111', phase: 'diagnostic' });
+    expect(requestIdOfDir('TK_222222', null)).toBe('222222');
+    expect(requestIdOfDir('brouillons', null)).toBeNull();
+    expect(requestIdOfDir('TK_222222', HD)).toBeNull();
+    // Motif plus étroit que les numéros réels (six chiffres, la demande en a sept) : le gabarit `ref` la reconnaît.
+    expect(requestIdOfDir('HD-1111119', parseTickets({ pattern: 'HD-\\d{6}' }))).toBe('1111119');
+    expect(requestIdOfDir('HD-brouillon', parseTickets({ pattern: 'HD-\\d{6}' }))).toBeNull();
     // Le run de janvier est hors de la fenêtre : seul l'état du lanceur donne son identifiant de session.
     const old = '44444444-4444-4444-8444-444444444444', recent = '55555555-5555-4555-8555-555555555555';
     writeFileSync(join(root, 'state.json'), JSON.stringify({ requests: { '111111': { title: 'Corriger le calcul',

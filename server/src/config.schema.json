@@ -79,7 +79,7 @@
             },
             "takeoverNote": {
               "type": "string",
-              "description": "Text added to the prefilled first message of a session that takes a request over (dropped or failed development, delegated action, refused delivery, fresh session): what this machine expects from it, such as where to report. {hd} becomes the request number. Applied without a restart.",
+              "description": "Text added to the prefilled first message of a session that takes a request over (dropped or failed development, delegated action, refused delivery, fresh session): what this machine expects from it, such as where to report. {id} (or {hd}) becomes the request number, {ref} its reference as modules.tickets writes it. Applied without a restart.",
               "maxLength": 2000
             }
           },

@@ -14,7 +14,7 @@ import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
 import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, scopingOf, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type Standing, type ViewWait } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
-import { lookupArgs, lookupCwd, type TicketsModule } from './tickets.ts';
+import { lookupArgs, lookupCwd, ticketIdOfRef, ticketRef, type TicketsModule } from './tickets.ts';
 
 type Obj = Record<string, unknown>;
 const FILE_EXT = ['.md', '.html', '.json', '.png', '.patch', '.diff', '.txt', '.sql', '.log'];
@@ -37,15 +37,30 @@ function addRunInfo(index: Map<string, Obj>, o: unknown): void {
   for (const [k, v] of Object.entries(r)) if (k !== 'mcpServers' && typeof v !== 'string') addRunInfo(index, v);
 }
 
-/** Titre d'une session qui est la conversation d'un run : le même que celui de la ligne du run dans la liste. PURE. */
-export function runSessionTitle(hd: string, phase: string, title: unknown): string {
-  const t = typeof title === 'string' ? title.trim() : '';
-  return `HD-${hd} · ${phase}${t ? ' — ' + t : ''}`;
+// Une DEMANDE du lanceur est un ticket : son identifiant est numérique (le protocole du lanceur), sa référence et le nom
+// de son dossier de runs s'écrivent par le module « tickets » (tickets.ts). Aucune forme de référence n'est écrite ici.
+/** Identifiant d'une demande d'après le nom de son dossier de runs (« ABC-111111 » → « 111111 ») : lu par le motif du
+ *  module « tickets », sinon par son gabarit `ref` (un motif plus étroit que les numéros réels — six chiffres quand le
+ *  lanceur en est à sept — ne doit pas faire disparaître une demande) ; sans module, les chiffres de la fin du nom.
+ *  null : ce dossier n'est pas celui d'une demande. PURE. */
+export function requestIdOfDir(name: string, t: TicketsModule | null): string | null {
+  const num = (s: string): boolean => /^\d{1,10}$/.test(s);
+  if (!t) { const id = /(\d+)$/.exec(name)?.[1] ?? ''; return num(id) ? id : null; }
+  const id = ticketIdOfRef(name, t); if (num(id)) return id;
+  const [pre, post = ''] = t.ref.split('{id}') as [string, string?], n = name.trim(), low = n.toLowerCase();
+  const mid = low.startsWith(pre.toLowerCase()) && low.endsWith(post.toLowerCase()) && n.length > pre.length + post.length ? n.slice(pre.length, n.length - post.length) : '';
+  return num(mid) ? mid : null;
 }
-/** Demande et phase d'un run d'après son dossier (…\runs\HD-<n>\<horodatage>[-<phase>]) ; null si ce n'en est pas un. PURE. */
-export function runOfDir(dir: string): { hd: string; phase: string } | null {
-  const m = dir.match(/[\\/]HD-(\d+)[\\/]\d{8}-\d{6}(?:-([^\\/]+))?[\\/]?$/i);
-  return m ? { hd: m[1]!, phase: m[2] ?? 'diagnostic' } : null;
+/** Titre d'une session qui est la conversation d'un run : le même que celui de la ligne du run dans la liste. PURE. */
+export function runSessionTitle(hd: string, phase: string, title: unknown, tickets: TicketsModule | null): string {
+  const t = typeof title === 'string' ? title.trim() : '';
+  return `${ticketRef(hd, tickets)} · ${phase}${t ? ' — ' + t : ''}`;
+}
+/** Demande et phase d'un run d'après son dossier (…\runs\<demande>\<horodatage>[-<phase>]) ; null si ce n'en est pas un. PURE. */
+export function runOfDir(dir: string, t: TicketsModule | null): { hd: string; phase: string } | null {
+  const m = dir.match(/[\\/]([^\\/]+)[\\/]\d{8}-\d{6}(?:-([^\\/]+))?[\\/]?$/i);
+  const hd = m ? requestIdOfDir(m[1]!, t) : null;
+  return m && hd ? { hd, phase: m[2] ?? 'diagnostic' } : null;
 }
 
 /** Runs EN COURS que leur ligne de commande ne montre pas. Un lanceur qui tourne dans une autre session Windows (tâche
@@ -372,21 +387,34 @@ export class Launcher {
     this.root = mod?.root ?? join(d.cfg.temp, 'sessions-desk-sans-lanceur');
     this.runs = join(this.root, 'runs');
     this.suggest = mod && d.cfg.allowWrite && !d.cfg.noBackground && process.env.SD_ABANDON_SUGGEST !== '0'
-      ? new AbandonSuggest(d.sf(`sessions-dashboard-abandon-suggest${d.cfg.suffix}.json`), () => this.runs,
+      ? new AbandonSuggest(d.sf(`sessions-dashboard-abandon-suggest${d.cfg.suffix}.json`), (hd) => this.requestDir(hd),
         claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_ABANDON_MODEL ?? process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5'))
       : null;
-    // Un run en cours se reconnaît à sa ligne de commande : <dossier du lanceur>\runs\HD-<n>\<horodatage>…
+    // Un run en cours se reconnaît à sa ligne de commande : <dossier du lanceur>\runs\<demande>\<horodatage>…
     const base = basename(this.root).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    this.#runRe = new RegExp('\\\\' + base + '(\\\\runs\\\\HD-\\d+\\\\\\d{8}-\\d{6}[^\\\\"\\s]*)', 'i');
+    this.#runRe = new RegExp('\\\\' + base + '(\\\\runs\\\\[^\\\\"\\s]+\\\\\\d{8}-\\d{6}[^\\\\"\\s]*)', 'i');
     this.#busyRe = new RegExp(base + '\\\\runs', 'i');
     if (this.enabled) d.runTitle = (sid) => this.sessionTitle(sid);
+  }
+  /** Le module « tickets » en service (rechargé à chaud) : écriture des références, noms des dossiers de runs. */
+  get tickets(): TicketsModule | null { return this.d.cfg.modules.tickets ?? null; }
+  /** Référence d'une demande, pour un texte (notification, alerte, journal). */
+  ref(hd: string): string { return ticketRef(hd, this.tickets); }
+  /** Nom du dossier de runs de chaque demande, relevé à chaque vue (sans module « tickets », c'est la seule source). */
+  #dirNames = new Map<string, string>();
+  /** Dossier des runs d'une demande : nommé par sa référence (module « tickets ») ; sans module, celui qui porte cet
+   *  identifiant, sinon l'identifiant seul. */
+  requestDir(hd: string): string {
+    const t = this.tickets; if (t) return join(this.runs, ticketRef(hd, t));
+    if (!this.#dirNames.has(hd)) for (const x of listDirs(this.runs)) { const id = requestIdOfDir(x.name, null); if (id) this.#dirNames.set(id, x.name); }
+    return join(this.runs, this.#dirNames.get(hd) ?? hd);
   }
   /** Titre de la session si elle est la conversation d'un run connu, sinon null. */
   sessionTitle(sessionId: string): string | null { return this.#runTitles.get(sessionId.toLowerCase()) ?? null; }
   #noteRunTitle(sid: unknown, hd: string, phase: string, title: unknown): void {
     if (typeof sid !== 'string' || !sid) return;
     if (this.#runTitles.size > 20000) this.#runTitles.clear();
-    this.#runTitles.set(sid.toLowerCase(), runSessionTitle(hd, phase, title));
+    this.#runTitles.set(sid.toLowerCase(), runSessionTitle(hd, phase, title, this.tickets));
   }
   /** Après un ordre : la vue suivante relit l'état du lanceur (l'ordre qu'il vient de déposer, cf. #droppedOrders)
    *  au lieu du cache de 15 s. Une vue en cours de lecture (elle attend la liste des process) a lu l'état d'AVANT
@@ -485,7 +513,7 @@ export class Launcher {
       const step = standingStep(r, { stage, wait, closed: gone.has(r.hd) || psString(head?.waitingOn) === 'recap', now,
         runs: mine.map((x) => ({ phase: psString(x.phase), at: Number(x.at) || 0, running: x.running, outcome: x.outcome, verdict: x.verdict })) });
       const pr = r.pr ?? (Number(wait?.prNumber) || null);
-      if (step.act === 'drop') { all[r.hd] = { ...r, state: 'dropped', why: step.why, doneAt: now }; changed = true; notify(T(`Lanceur : consigne de livraison retirée — HD-${r.hd}`, `Launcher: standing delivery order removed — HD-${r.hd}`), STANDING_WHY[step.why] ?? step.why, r.hd); }
+      if (step.act === 'drop') { all[r.hd] = { ...r, state: 'dropped', why: step.why, doneAt: now }; changed = true; notify(T(`Lanceur : consigne de livraison retirée — ${this.ref(r.hd)}`, `Launcher: standing delivery order removed — ${this.ref(r.hd)}`), STANDING_WHY[step.why] ?? step.why, r.hd); }
       else if (step.act === 'wait') { if (r.why !== step.why || r.pr !== pr) { all[r.hd] = { ...r, pr, why: step.why }; changed = true; } }
       else if (!fire) { fire = all[r.hd] = { hd: r.hd, at: r.at, pr, state: 'firing', doneAt: now }; changed = true; }
     }
@@ -499,7 +527,7 @@ export class Launcher {
       if (cur[hd]) cur[hd] = { ...cur[hd]!, state: ok ? 'fired' : 'refused', doneAt: nowMs(), message: said };
       this.#standingWrite(cur);
       if (ok) { this.noteOrder(hd, 'merge'); this.noteGiven({ hd, order: 'merge', auto: true }, done); }
-      notify(ok ? T(`Lanceur : livraison lancée par ta consigne — HD-${hd}`, `Launcher: delivery started by your standing order — HD-${hd}`) : T(`Lanceur : consigne de livraison refusée — HD-${hd}`, `Launcher: standing delivery order refused — HD-${hd}`), said, hd);
+      notify(ok ? T(`Lanceur : livraison lancée par ta consigne — ${this.ref(hd)}`, `Launcher: delivery started by your standing order — ${this.ref(hd)}`) : T(`Lanceur : consigne de livraison refusée — ${this.ref(hd)}`, `Launcher: standing delivery order refused — ${this.ref(hd)}`), said, hd);
     }).finally(() => { this.#standingBusy = false; });
   }
 
@@ -581,8 +609,9 @@ export class Launcher {
     const standing = this.standing();
     if (whole) for (const r of standing) if (r.state === 'armed') awaited.add(r.hd);
     const runs: Obj[] = [];
-    for (const t of listDirs(this.runs).filter((x) => { const id = x.name.replace(/^HD-/i, ''); return x.mtime >= cut || carded.has(id) || awaited.has(id); })) {
-      const hd = t.name.replace(/^HD-/i, '');
+    const tk = this.tickets;
+    for (const t of listDirs(this.runs).filter((x) => { const id = requestIdOfDir(x.name, tk); if (id) this.#dirNames.set(id, x.name); return !!id && (x.mtime >= cut || carded.has(id) || awaited.has(id)); })) {
+      const hd = requestIdOfDir(t.name, tk)!;
       if (!titles.get(hd)) titles.set(hd, this.title(t.full));
       const dirs = listDirs(t.full);
       const kept = carded.has(hd) ? dirs.map((x) => x.name).filter((n) => /^\d{8}-\d{6}/.test(n)).sort().pop() ?? null : null;
@@ -645,7 +674,7 @@ export class Launcher {
     }
     // Titres des sessions de run : tous les runs que l'état du lanceur décrit (quel que soit leur âge), puis ceux de
     // la fenêtre, dont l'identifiant peut ne venir que du transcript.
-    for (const [dir, info] of index) { const r = runOfDir(dir); if (r) this.#noteRunTitle(info.sessionId, r.hd, r.phase, titles.get(r.hd)); }
+    for (const [dir, info] of index) { const r = runOfDir(dir, tk); if (r) this.#noteRunTitle(info.sessionId, r.hd, r.phase, titles.get(r.hd)); }
     for (const r of runs) this.#noteRunTitle(r.sessionId, psString(r.hd), psString(r.phase), r.title);
     runs.sort((a, b) => (b.at as number) - (a.at as number));
     // Process illisible (autre session Windows) : pas de pid — on ne sait pas lequel est celui du run.
@@ -655,7 +684,7 @@ export class Launcher {
       let g: Obj; try { g = JSON.parse(String(raw)) as Obj; } catch { continue; }
       const stg = psString(g.stage);
       if (publishesWait(stg, g.waitingOn)) {
-        waiting.push({ hd: name, title: titles.get(name) ?? this.title(join(this.runs, `HD-${name}`)), stage: g.stage ?? null, waitingOn: g.waitingOn ?? null, detail: g.detail ?? null,
+        waiting.push({ hd: name, title: titles.get(name) ?? this.title(join(this.runs, `${this.ref(name)}`)), stage: g.stage ?? null, waitingOn: g.waitingOn ?? null, detail: g.detail ?? null,
           prNumber: g.prNumber ?? null, prUrl: g.prUrl ?? null, since: launchMs(g.since),
           refusalKind: g.deliverRefusedKind ?? null, prHead: g.prHead ?? null });
       }
@@ -679,7 +708,7 @@ export class Launcher {
       r.view = view;
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
         this.#unknownStages.add(view.stage);
-        process.stderr.write(`Lanceur : étape « ${view.stage} » inconnue de cette version (HD-${psString(r.hd)}) — affichée telle quelle, aucun geste proposé.\n`);
+        process.stderr.write(`Lanceur : étape « ${view.stage} » inconnue de cette version (${this.ref(psString(r.hd))}) — affichée telle quelle, aucun geste proposé.\n`);
       }
     }
     // Décisions de la Tech en attente (tech_decision.py du lanceur) — Get-Launcher du .ps1, à l'identique : questions en
@@ -748,7 +777,7 @@ export class Launcher {
         const lf = leaf(k); const hd = k.match(/hd-(\d+)/i)?.[1] ?? '?';
         const phase = lf.match(/^\d{8}-\d{6}-(.+)$/)?.[1] ?? 'diagnostic';
         const det = psString(i.detail);
-        alerts.push({ key: `run:${k}`, title: `Lanceur : ${phase} en échec — HD-${hd}`, text: `${psString(i.outcome)}${i.verdict ? ` · ${psString(i.verdict)}` : ''}${netTrim(det) ? ' — ' + det.slice(0, Math.min(180, det.length)) : ''}` });
+        alerts.push({ key: `run:${k}`, title: `Lanceur : ${phase} en échec — ${this.ref(hd)}`, text: `${psString(i.outcome)}${i.verdict ? ` · ${psString(i.verdict)}` : ''}${netTrim(det) ? ' — ' + det.slice(0, Math.min(180, det.length)) : ''}` });
       }
     }
     // 3. Tickets passés « dev en échec ».
@@ -760,7 +789,7 @@ export class Launcher {
       // ÉCART VOULU : le .ps1 coupe le texte NETTOYÉ à la longueur du texte BRUT, et lève (aucune alerte de la passe)
       // dès qu'un détail de moins de 200 caractères contient des blancs répétés. Ici, coupe du texte nettoyé.
       const det = psString(g.detail).replace(/\s+/g, ' ');
-      alerts.push({ key, title: `Lanceur : dev en échec — HD-${name}`, text: det.slice(0, Math.min(200, det.length)) });
+      alerts.push({ key, title: `Lanceur : dev en échec — ${this.ref(name)}`, text: det.slice(0, Math.min(200, det.length)) });
     }
     // 3 ter. Une CARTE de questions attend l'opérateur (cards.ts) : une notification par carte, à la place du « t'attend »
     // de la même demande. Pas de fenêtre de 2 h : une carte ouverte est toujours à traiter, et n'est signalée qu'une fois.
@@ -772,7 +801,7 @@ export class Launcher {
       const key = `card:${hd}:${psString(c.id)}`; if (seen[key]) continue;
       const qs = Array.isArray(c.questions) ? (c.questions as Obj[]) : [];
       const first = psString(qs[0]?.question).replace(/\s+/g, ' ');
-      alerts.push({ key, hd, title: `Lanceur : HD-${hd} — ${qs.length > 1 ? qs.length + ' questions t’attendent' : 'une question t’attend'}`, text: first.slice(0, Math.min(200, first.length)) });
+      alerts.push({ key, hd, title: `Lanceur : ${this.ref(hd)} — ${qs.length > 1 ? qs.length + ' questions t’attendent' : 'une question t’attend'}`, text: first.slice(0, Math.min(200, first.length)) });
     }
     // 3 bis. Demande qui PASSE à une étape où c'est à l'utilisateur d'agir (waitingOn = actor) — cadrage L5. Seulement un passage
     // récent (< 2 h) ; exclues « dev en échec » (alerte 3) et « diagnostic écarté » (rien à décider).
@@ -785,7 +814,7 @@ export class Launcher {
       if (!since || now - since > 2 * 3600000) continue;
       const key = `wait:${name}:${stg}:${since}`; if (seen[key]) continue;
       const det = psString(g.detail).replace(/\s+/g, ' ');
-      alerts.push({ key, hd: name, title: `Lanceur : HD-${name} t'attend — ${WAIT_FR[stg] ?? stg}`, text: det.slice(0, Math.min(200, det.length)) });
+      alerts.push({ key, hd: name, title: `Lanceur : ${this.ref(name)} t'attend — ${WAIT_FR[stg] ?? stg}`, text: det.slice(0, Math.min(200, det.length)) });
     }
     // 4. Quota hebdomadaire ≥ seuil d'alerte (ui.quota.alert, 90 % par défaut) : une fois par compte et par période.
     try {
@@ -826,7 +855,7 @@ export class Launcher {
       if (burst && (a.key.startsWith('wait:') || a.key.startsWith('card:'))) continue;
       if (!first || a.key === 'down') notify(a.title, a.text, a.hd);
     }
-    if (burst && !first) notify(`Lanceur : ${waits.length} demandes t'attendent`, waits.map((a) => `HD-${a.hd}`).join(', '));
+    if (burst && !first) notify(`Lanceur : ${waits.length} demandes t'attendent`, waits.map((a) => this.ref(a.hd ?? '')).join(', '));
     if (alerts.length || first) { try { setContent(this.alertFile, JSON.stringify(seen)); } catch { /* idem */ } }
   }
 

@@ -1,6 +1,7 @@
 // Fonctions PURES d'app.js dont les tests étaient dans la suite PowerShell historique (absente de ce dépôt) : quota,
 // attentes Teams, runs du lanceur, en-tête d'une demande, livraison refusée, analyse markdown. Extraites du fichier
 // servi — la page n'est pas un module — et exécutées seules ; T rend le français (setup-page-globals.ts).
+import { PAGE_TICKETS } from './page-tickets.ts';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
@@ -19,7 +20,7 @@ function grabConst(name: string): string {
 }
 type Fn = (...a: any[]) => any;
 function load(code: string, names: string[]): Record<string, Fn> {
-  return new Function(code + '\nreturn { ' + names.join(', ') + ' };')() as Record<string, Fn>;
+  return new Function(PAGE_TICKETS + code + '\nreturn { ' + names.join(', ') + ' };')() as Record<string, Fn>;
 }
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;

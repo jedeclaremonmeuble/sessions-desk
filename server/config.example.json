@@ -10,7 +10,7 @@
         "Doublon d’une autre demande déjà suivie.",
         "Le besoin n’est plus d’actualité."
       ],
-      "takeoverNote": "Rends compte de l’avancement sur la demande HD-{hd}, par étapes : python C:\\path\\to\\tickets.py note {hd} <fichier> --step <étape>.",
+      "takeoverNote": "Rends compte de l’avancement sur la demande {ref}, par étapes : python C:\\path\\to\\tickets.py note {id} <fichier> --step <étape>.",
       "python": "python"
     },
     "teams": {

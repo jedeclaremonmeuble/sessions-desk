@@ -1,5 +1,6 @@
 // Panneau des cartes de questions dans la page : fonctions PURES d'app.js (shownRuns, withCards, cardForm, cardAnswers),
 // extraites du fichier servi — la page n'est pas un module.
+import { PAGE_TICKETS } from './page-tickets.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
@@ -23,7 +24,7 @@ type Fns = { shownRuns: (r: unknown[] | null, c: unknown[] | null, s: number, se
   decisionRefs: (d: unknown, hd: string) => string[];
   decisionElsewhere: (at: number, refs: string[], runs: unknown[] | null) => { hd: string; run: { dir: string } | null }[] };
 const decidedFr = js.match(/\nconst DECIDED_FR = \{.*\};\n/)![0];
-const fns = new Function(cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere'].map(grab).join('\n')
+const fns = new Function(PAGE_TICKETS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere'].map(grab).join('\n')
   + '\nreturn { shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere };')() as Fns;
 
 describe('après « Envoyer les réponses »', () => {

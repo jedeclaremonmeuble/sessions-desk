@@ -217,6 +217,11 @@ Only with the `launcher` module on. **sessions-desk does not own this state mach
 program, moves a request from stage to stage and writes the result to its own files. The server reads them, the page
 displays. An order given from the page is a command typed to the launcher, which runs its own guards.
 
+**A request is a ticket.** Its id is numeric (the launcher's protocol); how it is written — in a title, a notification,
+the name of its runs folder — comes from the `tickets` module (`ticketRef`; `refOf` and `citedIds` in the page). No
+reference format is written in the launcher's code, server or page; the page warns when the launcher is on without
+the `tickets` module (`moduleWarnings`). Page tests load a fictional module (`test/page-tickets.ts`).
+
 What is read, per request (`Launcher.view` in `launcher.ts`):
 
 | Source | Fields | Gives |
@@ -224,7 +229,7 @@ What is read, per request (`Launcher.view` in `launcher.ts`):
 | `stages.json` → `sent[<request>]` (a JSON string) | `stage`, `waitingOn`, `detail`, `prNumber`, `prUrl`, `since`, `deliverRefusedKind`, `prHead`, `conclusion`, `fixKinds`, `ask` | The request's stage, and the line of `waiting` when the launcher waits for something. `conclusion` (`fix`, `manual`, `none`; optional) says what a posted diagnosis concludes: with `none` the request reads "nothing to fix, to close" and offers "Close the request" (the launcher's `abandon --no-fix`) ahead of the go-ahead; with `manual`, "manual action needed"; without it, a go-ahead is awaited as before. `fixKinds` are the words behind it, shown in the banner. `waitingOn: recap` means nobody is awaited any more (subject dropped, or request handled in the ticket tool outside the launcher): the view then carries no "yours" (`todo`), whatever the stage, the last run of a dead development no longer colours the line (not even with its own failed or dropped result), and where the launcher delivered nothing itself the band reads "handled outside the launcher" (`handled`) instead of "nothing in production". `ask` (`{ referent, subject, channel }`; optional) says the posted diagnosis put a question to a colleague: with `channel: card` the question is already on the request, so the view carries no "yours" and the detail reads "waiting for <referent>"; with `channel: teams` it is written but not sent, and "question to send" is what the request awaits. The go-ahead stays offered in both cases |
 | `go/<action>-<request>.json` (`merge`, `review`, `recette-skip`, `recette`, `rework`) | `at` (else the file's date) | An order filed and not yet taken: the launcher's command files it, its next pass takes and deletes it, and only then writes the new stage. Until then the request reads, from the order, the stage the launcher will give it (`withDroppedOrders`, `dropped: <action>` on its `waiting` line, no orders offered): `delivering` for a delivery unless the stage is already a delivery one, `pr-review` for the others, only from a PR waiting for the user. Two orders for one request: the delivery wins. The launcher deletes the file when it takes the order but publishes its stages later in its pass: an order whose file is gone stays read (`heldOrders`, `taken` on the line) while the published stage is exactly the one from before, five minutes at most; an order given from the page is remembered even if no view saw its file (`Launcher.noteOrder`) |
 | `state.json` → any object with a `runDir` | `outcome` / `status`, `verdict`, `minutes`, `costUsd`, `sessionId` | What the launcher recorded about each run |
-| `runs/HD-<n>/<timestamp>[-<phase>]/` | folder name, files, `transcript.jsonl` | The runs, their phase, what a running one is doing; the launch folder of a finished run (`cwd` of the first lines), checked at each view: `cwdGone` greys "Resume in a tab" once the folder is removed |
+| `runs/<reference>/<timestamp>[-<phase>]/` (the request's reference as `modules.tickets` writes it; without that module, the digits at the end of the folder name) | folder name, files, `transcript.jsonl` | The runs, their phase, what a running one is doing; the launch folder of a finished run (`cwd` of the first lines), checked at each view: `cwdGone` greys "Resume in a tab" once the folder is removed |
 | `claude` processes (driver op `procs`) | command line, start time | Whether a run is running; a process whose command line cannot be read counts for a run the launcher records as `running` (`declaredRunning`) |
 
 Beside the requests, the launcher may publish `versions.json`: its own version (a number and a commit) and the
@@ -626,7 +631,7 @@ see `cards.ts`). A stage with no "your turn" at all (a request in production tha
 while the answer is `pending`: the header says the launcher has it instead of "done", and the requests screen lists it
 with what the launcher works on (`answered`). The header then recalls the decision, the order it expected stands out, and its text is offered in
 the form (note to the requester, instruction of the go-ahead, first message of the session). Requests the answer
-cites (`decisionRefs`: an option's `hd`, or `HD-…` in the text) are followed too: their first run since the answer
+cites (`decisionRefs`: an option's `hd`, or a ticket reference in the text, `citedIds`) are followed too: their first run since the answer
 shows under the decision (`decisionElsewhere`).
 
 The timeline (`renderTimeline`) is one vertical thread, newest first: the request's runs (a click shows that run
