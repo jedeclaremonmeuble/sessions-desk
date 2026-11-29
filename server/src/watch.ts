@@ -233,6 +233,7 @@ export class Watch {
     // PR, à la dernière fermée qui la portait (cas courant : PR mergée, la session a pu se fermer avant la production).
     if (this.deployments?.enabled) try { for (const a of this.deployments.alerts(st.sessions, st.now, (url, open) => this.d.closedWithPr(url, open))) this.notify('deploy', a.session, a.title, a.text); } catch { /* idem */ }
     if (cfg.modules.teams) try { for (const a of teamsAlertsDue(this.d.teamsWaits(), this.#teamsAlerted, st)) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }
+    if (cfg.modules.teams) try { for (const a of teamsDigestsDue(this.d.teamsWaits(), this.#teamsAlerted, st.now)) this.notify('waiting', { sessionId: null, pid: 0 }, a.title, a.text); } catch { /* idem */ }
     try { await this.#seenFromForeground(st.sessions); } catch { /* idem */ }
     try { await this.#autoLaunch(st); } catch { /* idem */ }
     try { this.#autoClose(st); } catch { /* idem */ }
@@ -262,6 +263,25 @@ export class Watch {
     }
     this.#seeded = true;
   }
+}
+
+/** Récap groupé proposé par teams-watcher.ts (`digests` du résumé) ⇒ une notification, une seule fois par récap ; au
+ * démarrage, un récap proposé depuis plus de 10 min n'est pas renotifié. Tant que l'utilisateur ne l'a ni envoyé ni
+ * écarté, les relances de ses points sont retenues : il faut qu'il le sache. `alerted` : tenu par l'appelant. Pure. */
+export function teamsDigestsDue(summary: unknown, alerted: Set<string>, now: number): { title: string; text: string }[] {
+  const out: { title: string; text: string }[] = [];
+  const list = (summary as { digests?: unknown } | null)?.digests;
+  if (!Array.isArray(list)) return out;
+  for (const d of list as Record<string, unknown>[]) {
+    if (!d || typeof d.chatId !== 'string' || !Array.isArray(d.items)) continue;
+    const key = `digest:${d.chatId}:${psString(d.at)}`;
+    if (alerted.has(key)) continue;
+    alerted.add(key);
+    if (now - Number(d.at) > 600000) continue;
+    const who = d.label ? psString(d.label) : 'un chat Teams';
+    out.push({ title: `📋 Récap à envoyer — ${who}`, text: `${d.items.length} points en attente de réponse : un seul message à la place des relances (💬 Conversations)` });
+  }
+  return out;
 }
 
 /** Send-TeamsAlerts : une attente Teams restée sans réponse après les relances (alertedAt posé par teams-watcher.ts)

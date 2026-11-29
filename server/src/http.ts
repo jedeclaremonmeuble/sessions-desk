@@ -58,7 +58,7 @@ import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from 
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { applyAction, conversationThread, conversationsView, linkConversation, markConversationSeen, moveSession, unlinkConversation } from './teams-watcher.ts';
+import { applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, unlinkConversation } from './teams-watcher.ts';
 
 /** Identifiant de CE démarrage du serveur : la page sait ainsi qu'il a redémarré, même entre deux lectures. */
 const BOOT = `${Date.now().toString(36)}-${process.pid}`;
@@ -88,11 +88,11 @@ export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
-export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
+export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
-const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link']);
+const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/order']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 const GESTURE_ROUTES = new Set(['/api/gestures']);
@@ -870,12 +870,14 @@ export class Server {
     spawn(process.execPath, [this.#watcherScript()], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, SD_CONFIG: this.cfg.configFile, SD_TEAMS_WAITS_DIR: dir } }).unref();
   }
   /** Envoi d'une réponse Teams par le veilleur. Texte sur stdin. */
-  #teamsSend(chatId: string, text: string): Promise<string | null> {
+  #teamsSend(chatId: string, text: string): Promise<string | null> { return this.#watcherRun(['send', chatId], text); }
+  /** Une commande du veilleur qui écrit dans Teams, attendue : sa demande sur stdin, son erreur (dernière ligne) en retour. */
+  #watcherRun(args: string[], text: string): Promise<string | null> {
     const script = this.#watcherScript();
     return new Promise((done) => {
       let err = '', over = false;
       const end = (v: string | null) => { if (!over) { over = true; clearTimeout(timer); done(v); } };
-      const p = spawn(process.execPath, [script, 'send', chatId], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'], env: { ...process.env, SD_CONFIG: this.cfg.configFile, SD_TEAMS_WAITS_DIR: this.d.sf('teams-waits') } });
+      const p = spawn(process.execPath, [script, ...args], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'], env: { ...process.env, SD_CONFIG: this.cfg.configFile, SD_TEAMS_WAITS_DIR: this.d.sf('teams-waits') } });
       const timer = setTimeout(() => { try { p.kill(); } catch { /* déjà fini */ } end(T('délai dépassé (45 s) : vérifier dans Teams avant de renvoyer', 'timed out (45 s): check in Teams before sending again')); }, 45_000);
       p.stderr.on('data', (b: Buffer) => { if (err.length < 2000) err += b.toString('utf8'); });
       p.on('error', (e) => end(T(`veilleur injoignable : ${e.message}`, `watcher unreachable: ${e.message}`)));
@@ -1115,6 +1117,21 @@ export class Server {
           const chatId = psString(pget(j, 'chatId')), text = psString(pget(j, 'text'));
           const err = chatId.length <= 240 && /^[\w:@.-]+$/.test(chatId) && text.trim() && text.length <= 8000
             ? await this.#teamsSend(chatId, text) : T('demande invalide', 'invalid request');
+          this.d.teamsCache = { k: '', value: null };
+          body = JSON.stringify({ error: err });
+          break;
+        }
+        case '/api/teams-digest': {                      // récap groupé d'un fil : « Envoyer le récap » (le veilleur poste, au nom de l'utilisateur) ou « Pas maintenant »
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          const action = psString(pget(j, 'action')), chatId = psString(pget(j, 'chatId'));
+          const items = arr(pget(j, 'items')).slice(0, 20).map((x) => ({ messageId: psString(pget(x, 'messageId')), line: psString(pget(x, 'line')).slice(0, 600) })).filter((x) => /^\d{6,24}$/.test(x.messageId) && x.line.trim());
+          const phrase = (k: string) => { const v = pget(j, k); return typeof v === 'string' ? { [k]: v.slice(0, 800) } : {}; };
+          let err: string | null = T('demande invalide', 'invalid request');
+          if (chatId.length <= 240 && /^[\w:@.-]+$/.test(chatId)) {
+            if (action === 'dismiss') err = dismissDigest(this.d.sf('teams-waits'), chatId, nowMs());
+            else if (action === 'send' && items.length) err = await this.#watcherRun(['digest', 'send', chatId], JSON.stringify({ items, ...phrase('intro'), ...phrase('outro') }));
+          }
           this.d.teamsCache = { k: '', value: null };
           body = JSON.stringify({ error: err });
           break;

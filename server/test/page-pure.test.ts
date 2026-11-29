@@ -257,6 +257,10 @@ describe('teamsWaitLine', () => {
     expect(teamsWaitLine({ status: 'open', sentAt: NOW - 2 * MIN }, NOW, true)).toBe('⏳ attend le chat Teams depuis 2 min');
   });
 
+  test('attente portée par un récap à envoyer : pas d’heure de relance, le récap la remplace', () => {
+    expect(teamsWaitLine({ ...open, digest: 'proposed', next: { kind: 'remind', at: NOW - 30 * MIN } }, NOW, true)).toBe('⏳ attend Alex depuis 1 h · dans un récap à envoyer (💬)');
+  });
+
   test('relances faites et prochaine relance, à l’heure de Paris', () => {
     const w = { ...open, reminders: 2, next: { kind: 'remind', at: NOW + 30 * MIN } };
     expect(teamsWaitLine(w, NOW, true)).toBe('⏳ attend Alex depuis 1 h · 2 relances faites · relance à 10:30');
@@ -1367,5 +1371,23 @@ describe('aiPrefill', () => {
     expect(aiPrefill({ ...ready, state: 'failed' }, open)).toBeNull();
     expect(aiPrefill({ ...ready, text: '' }, open)).toBeNull();
     expect(aiPrefill(ready, { open: null, text: '' })).toBeNull();
+  });
+});
+
+// ───── Récap groupé ─────
+const digestForm = load(grab('digestForm'), ['digestForm']).digestForm!;
+describe('digestForm', () => {
+  const d = { chatId: 'c1', intro: 'Bonjour,', outro: 'Merci', items: [{ n: 1, sessionId: 's1', messageId: '1001', line: 'Un ?' }, { n: 2, sessionId: 's2', messageId: '1002', line: 'Deux ?' }, { n: 3, sessionId: 's3', messageId: '1003', line: 'Trois ?' }] };
+  test('sans retouche : tous les points partent, tels que proposés', () => {
+    const f = digestForm(d, undefined);
+    expect(f.send).toEqual([{ messageId: '1001', line: 'Un ?' }, { messageId: '1002', line: 'Deux ?' }, { messageId: '1003', line: 'Trois ?' }]);
+    expect([f.intro, f.outro]).toEqual(['Bonjour,', 'Merci']);
+    expect(f.rows.map((r: { on: boolean }) => r.on)).toEqual([true, true, true]);
+  });
+  test('ligne corrigée, point décoché, ligne vidée, phrases changées', () => {
+    const f = digestForm(d, { lines: { '1001': ' Un, corrigé ? ', '1003': '  ' }, off: { '1002': true }, intro: 'Salut,', outro: '' });
+    expect(f.send).toEqual([{ messageId: '1001', line: 'Un, corrigé ?' }]);
+    expect(f.rows.map((r: { on: boolean; line: string }) => [r.on, r.line])).toEqual([[true, ' Un, corrigé ? '], [false, 'Deux ?'], [true, '  ']]);
+    expect([f.intro, f.outro]).toEqual(['Salut,', '']);
   });
 });
