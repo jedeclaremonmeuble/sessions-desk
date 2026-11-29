@@ -37,7 +37,7 @@ export function matchingLines(text: string, tokens: string[]): number[] {
 interface Hit { id: string; norm: string; m: number[]; at: number }
 
 /** Un filtre de tag dans une recherche : « axe:valeur » (« tag:valeur » = n'importe quel axe). */
-export const TAG_TOKEN = /^(domaine|outil|fonction|origine|hd|tag):.+$/;
+export const TAG_TOKEN = /^(domaine|outil|fonction|origine|hd|demandeur|tag):.+$/;
 /** Valeur d'un tag telle qu'un filtre l'écrit : sans accents, minuscules, « - » entre les mots (« Tickets & vues » → tickets-vues). */
 export const tagSlug = (v: string): string => norm(v).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 /** Test-TagTokens : la session porte-t-elle chacun des filtres ? */

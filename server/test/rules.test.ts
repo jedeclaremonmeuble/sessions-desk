@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'vitest';
 import { cleanLine } from '../src/actions.ts';
 import { formatLocal, psDateString } from '../src/launcher.ts';
-import { matchingLines, norm, splitN, tagSlug, tagsMatch } from '../src/search.ts';
+import { matchingLines, norm, splitN, TAG_TOKEN, tagSlug, tagsMatch } from '../src/search.ts';
 import { applyManual, checkTag, cleanTags, Dashboard, ntfsSort, parseManual } from '../src/state.ts';
 import { cut, transcriptLine, type Item } from '../src/transcript.ts';
 import { cleanName, extension, unescapeData } from '../src/upload.ts';
@@ -53,6 +53,11 @@ describe('filtres de tags dans la recherche (Test-TagTokens)', () => {
     expect(tagsMatch(tags, ['domaine:telephonie', 'outil:infra'])).toBe(false);
     expect(tagsMatch(tags, ['fonction:power'])).toBe(false);
     expect(tagsMatch(null, ['tag:x'])).toBe(false); expect(tagsMatch(null, [])).toBe(true);
+    // Le demandeur d'un ticket : un axe comme un autre, reconnu comme filtre et gardé à la lecture des tags.
+    const who = [{ axis: 'demandeur', v: 'MARTIN Camille' }];
+    expect(tagsMatch(who, ['demandeur:martin-camille'])).toBe(true); expect(tagsMatch(who, ['demandeur:martin'])).toBe(false);
+    expect(TAG_TOKEN.test('demandeur:martin-camille')).toBe(true); expect(TAG_TOKEN.test('demandeur:')).toBe(false);
+    expect(cleanTags([{ axis: 'demandeur', v: 'MARTIN Camille', src: 'hd' }])).toEqual([{ axis: 'demandeur', v: 'MARTIN Camille', src: 'hd' }]);
   });
 });
 

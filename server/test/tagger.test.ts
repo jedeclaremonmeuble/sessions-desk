@@ -128,6 +128,26 @@ describe('passe', () => {
     expect(r).toMatchObject({ updated: 0, skipped: 1 });
   });
 
+  test('demandeur : celui du ticket de la session, relu pour une entrée de cache qui ne le connaît pas ; jamais pour un automate', () => {
+    const { proj, out } = setup();
+    writeFileSync(join(proj, ID + '.jsonl'), user('HD-555555') + '\n');
+    const P = { projectsDir: join(root, 'projects'), outDir: out, cfg };
+    // Cache d'une version antérieure : ni le titre ni le domaine ne manquent, le demandeur si.
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, '_hd-domains.json'), JSON.stringify({ 555555: { domain: 'Compta', title: 'Export', at: Date.now() } }));
+    let r = runPass({ ...P, hdLookup: () => ({ domain: 'Compta', title: 'Export', requester: '  MARTIN   Camille ' }) });
+    expect(r.hdLookups).toBe(1);
+    expect(read(out).tags.filter((t: { axis: string }) => t.axis === 'demandeur')).toEqual([{ axis: 'demandeur', v: 'MARTIN Camille', src: 'hd' }]);
+    // En cache ensuite : plus de lecture, le tag reste.
+    r = runPass({ ...P, hdLookup: () => { throw new Error('relu'); } });
+    expect(r).toMatchObject({ skipped: 1, hdLookups: 0 }); expect(vals(read(out).tags, 'demandeur')).toEqual(['MARTIN Camille']);
+    const acc = feed([user('Regarde HD-555555')]);
+    expect(vals(decide(acc, null, cfg, null, 'DURAND Alex'), 'demandeur')).toEqual(['DURAND Alex']);
+    expect(vals(decide(acc, null, cfg), 'demandeur')).toEqual([]);                                   // demandeur inconnu
+    expect(vals(decide(feed([user('Bonjour')]), null, cfg, null, 'DURAND Alex'), 'demandeur')).toEqual([]);   // aucun ticket cité
+    expect(vals(decide({ ...acc, entrypoint: 'sdk-cli' }, null, cfg, null, 'DURAND Alex'), 'demandeur')).toEqual([]);   // automate : ses tickets sont des exemples
+  });
+
   test('budget de recherches HD épuisé ⇒ en attente, complété à la passe suivante ; rétention : purge', () => {
     const { proj, out } = setup();
     writeFileSync(join(proj, ID + '.jsonl'), user('HD-555555') + '\n');
