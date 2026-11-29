@@ -107,6 +107,9 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .tw.val.fold { cursor:pointer; } .tw.val.fold:not(.open) > .vx { display:none; }
 .tw.val.fold:not(.open) > .vq { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .twaits.vals .vexp { margin-left:8px; padding:0 6px; border:1px solid var(--line); border-radius:4px; background:none; color:var(--mute); font:inherit; cursor:pointer; } .twaits.vals .vexp:hover { color:var(--ink); }
+/* « Nommer le ticket » d'une décision sans note : sous la question, visible même repliée. */
+.tw.val .vtk { display:block; margin-top:3px; padding:0 6px; border:1px solid var(--line); border-radius:4px; background:none; color:var(--waiting); font:inherit; font-size:12px; cursor:pointer; } .tw.val .vtk:hover { color:var(--ink); }
+.teamdlg input[type=text] { width:100%; box-sizing:border-box; font:inherit; }
 .valsdlg .vbody { flex:1 1 auto; min-height:0; overflow-y:auto; margin-top:0; gap:10px; font-size:13px; padding-right:6px; } .valsdlg .vbody .tx { font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .valsdlg .vg { color:var(--mute); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; } .valsdlg .vg:not(:first-child) { margin-top:8px; }
 .valsdlg .askbtns { align-items:center; } .valsdlg .askbtns > .askbody { margin-right:auto; font-size:12px; }

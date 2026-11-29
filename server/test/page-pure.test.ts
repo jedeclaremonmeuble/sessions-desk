@@ -1497,3 +1497,33 @@ describe('digestForm', () => {
     expect([f.intro, f.outro]).toEqual(['Salut,', '']);
   });
 });
+
+// ───── Validations métier : la ligne dit sur quel ticket la décision est en note, ou qu'elle n'en a aucun ─────
+const valLine = load('const LOCALE = "fr-FR";\n' + grabConst('VAL_FR') + grabConst('VAL_CH') + grabConst('valAge') + grab('validationLine') + grab('valNeedsTicket'), ['validationLine', 'valNeedsTicket']);
+
+describe('validationLine : la recopie sur le ticket', () => {
+  const d = { q: 'Q1', state: 'tranchee', decision: 'valide', validator: 'Camille Martin', channel: 'teams', at: NOW, changes: 0, evt: 'e1' };
+  const line = (x: object) => valLine.validationLine!({ ...d, ...x }, NOW) as string;
+  test('recopiée : le ticket est nommé ; module éteint : rien', () => {
+    expect(line({ hd: 'HD-111111', exported: 'ok' })).toContain(' · 📌 recopiée sur HD-111111');
+    expect(line({ exported: 'ok' })).toContain('📌 recopiée sur le ticket');
+    expect(line({ hd: 'HD-111111' })).toMatch(/\(Teams\)$/);
+    expect(line({ hd: 'HD-111111', exported: 'echec' })).toContain('⚠️ recopie en échec sur HD-111111');
+  });
+  test('sans ticket nommé : alerte ; « aucun ticket » choisi : dit sans alerte ; nommé après coup : note à venir', () => {
+    expect(line({ exported: 'skip:sans --hd' })).toContain('⚠️ aucun ticket nommé : pas de note');
+    expect(line({ noTicket: true, exported: 'skip:aucun ticket' })).toMatch(/ · sans ticket$/);
+    expect(line({ noTicket: true, exported: 'skip:sans --hd' })).toMatch(/ · sans ticket$/);
+    expect(line({ hd: 'HD-111111', exported: 'a-venir' })).toContain('⏳ note à venir sur HD-111111');
+    expect(line({ hd: 'AUTRE-1', exported: 'skip:ticket non reconnu' })).toContain('non recopiée (ticket non reconnu)');
+    expect(line({ withdrawn: true, exported: 'skip:sans --hd' })).not.toContain('ticket');
+  });
+  test('valNeedsTicket : une décision pas en note, tant qu’elle peut encore l’être', () => {
+    const needs = (x: object) => valLine.valNeedsTicket!({ ...d, ...x });
+    expect(['skip:sans --hd', 'skip:aucun ticket', 'skip:ticket non reconnu', 'a-venir'].map((exported) => needs({ exported }))).toEqual([true, true, true, true]);
+    expect(['ok', 'echec', 'attente', undefined].map((exported) => needs({ exported }))).toEqual([false, false, false, false]);
+    expect(needs({ exported: 'skip:sans --hd', withdrawn: true })).toBe(false);
+    expect(needs({ exported: 'skip:sans --hd', evt: null })).toBe(false);   // attendue : pas encore de décision
+    expect(valLine.valNeedsTicket!(null)).toBe(false);
+  });
+});

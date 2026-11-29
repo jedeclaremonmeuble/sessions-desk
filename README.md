@@ -714,6 +714,28 @@ sign-in. Off by default.
 - **No automatic reminder**: a reminder on a ticket would be one more note that notifies people. Without an answer you
   are alerted the next working day; "Remind now" on the page wakes the session, which writes the follow-up note.
 
+### Business decisions copied to their ticket
+
+A reply that settles a business question (Teams, email, a ticket note, or reported by you) is recorded by the session
+with `validation record`, with the exact quote as proof. With `export` in the `teams` module, each decision is also
+written as an internal note on the ticket it names. Off by default.
+
+```json
+"teams": { "enabled": true, "export": { "command": ["python", "C:/tools/tickets.py", "validationnote"], "ticketPattern": "ABC-(\\d+)" } }
+```
+
+- **The ticket is a required choice.** `validation record` refuses a decision without `--hd <reference>` or
+  `--hd aucun` ("no ticket", said on purpose), and a reference `ticketPattern` does not recognise. The ticket is
+  the one the session names for that question, never one deduced from the session: a session often works on several
+  subjects. `validation expect --hd …` names it when the question is asked; the decision then takes it over.
+- **Naming it afterwards.** On the page, a decision recorded without a ticket is flagged ("⚠️ aucun ticket nommé")
+  and carries a "Nommer le ticket" button; `validation ticket --q Q1 --hd <reference>` does the same from a session.
+  The note leaves at the watcher's next pass, whatever the age of the decision. Once a decision is a note on a
+  ticket its ticket cannot change: a note is not taken back, record a new decision instead.
+- **`command`** receives `<ticket id> <HTML file of the note> --evt <event id>` and prints `POSTED` or `ALREADY`: it
+  alone guarantees one note per event. A failure is tried again 10 minutes later, three times at most. Decisions
+  older than 7 days are not copied, unless their ticket was named since.
+
 ### Commands on events
 
 With `modules.events`, the server runs your command each time it notifies, at the same moments as the desktop
