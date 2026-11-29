@@ -8,9 +8,9 @@ import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
-const m = /\nfunction signalsView\(autos, dep, flows, now, conns, mcp, peers\) \{[\s\S]*?\n\}\n/.exec(js);
+const m = /\nfunction signalsView\(autos, dep, flows, now, conns, mcp, peers, cc\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('signalsView introuvable dans la page');
-const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown, mcp?: unknown, peers?: unknown) => { cells: any[] } | null;
+const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown, mcp?: unknown, peers?: unknown, cc?: unknown) => { cells: any[] } | null;
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const MIN = 60000;
 const auto = (health: Record<string, unknown> | null, o: Record<string, unknown> = {}) => ({ id: 'sante', label: 'Santé prod', icon: '🩺', everyMinutes: 60,
@@ -202,5 +202,35 @@ describe('ligne de signaux', () => {
     const late = cell({ error: true });
     expect(late).toMatchObject({ big: '✓', stale: true });
     expect(late.tip).toContain('sans réponse');
+  });
+});
+
+describe('Claude Code du poste', () => {
+  const cc = (o: Record<string, unknown> = {}) => ({ version: '2.1.332', at: NOW - 3 * MIN, update: { at: NOW - 26 * 60 * MIN, failed: false, outcome: 'success', from: '2.1.331', to: '2.1.332', error: null }, late: [], ...o });
+  const cell = (o: Record<string, unknown> = {}) => signalsView(null, null, null, NOW, null, null, null, cc(o))!.cells[0];
+  test('à jour partout : la version, en vert, sans clic', () => {
+    const c = cell();
+    expect(c).toMatchObject({ key: 'claude', label: 'Claude Code', big: 'v2.1.332', level: 'busy', go: {} });
+    expect(c.tip.split('\n')).toEqual(['Claude Code installé sur ce poste : v2.1.332 — vérifié il y a 3 min', 'Dernière mise à jour automatique : v2.1.331 → v2.1.332, il y a 26 h']);
+  });
+  test('sessions sur une version plus ancienne : comptées, pas une alerte ; un clic ouvre la première', () => {
+    const c = cell({ late: [{ key: 'a', label: 'Refonte du panier', version: '2.1.329' }, { key: 'b', label: 'Factures', version: '2.1.331' }] });
+    expect(c).toMatchObject({ big: 'v2.1.332 · 2 en retard', level: 'idle', go: { session: 'a' } });
+    expect(c.tip).toContain('Refonte du panier — v2.1.329');
+    expect(c.tip).toContain('Factures — v2.1.331');
+    expect(c.tip).toContain('Clic : ouvrir « Refonte du panier »');
+  });
+  test('dernière mise à jour en échec : orange, avec son code', () => {
+    const c = cell({ update: { at: NOW - 40 * MIN, failed: true, outcome: 'install_failed', from: '2.1.332', to: null, error: 'EPERM' }, late: [{ key: 'a', label: 'S', version: '2.1.329' }] });
+    expect(c.level).toBe('ask');
+    expect(c.tip).toContain('Dernière mise à jour automatique en échec (EPERM), il y a 40 min');
+    expect(cell({ update: { at: NOW - MIN, failed: true, outcome: 'install_failed', from: null, to: null, error: null } }).tip).toContain('en échec (install_failed)');
+  });
+  test('version pas encore lue, ou relevé absent : pas de case', () => {
+    expect(signalsView(null, null, null, NOW, null, null, null, cc({ version: null }))).toBeNull();
+    expect(signalsView(null, null, null, NOW, null, null, null, null)).toBeNull();
+  });
+  test('entre les outils et les autres postes', () => {
+    expect(signalsView(null, null, null, NOW, { list: [conn()] }, null, [{ name: 'portable', ok: true, at: NOW, error: null, since: 0, n: 1 }], cc())!.cells.map((c) => c.key)).toEqual(['conn:nuage', 'claude', 'peer:portable']);
   });
 });

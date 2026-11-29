@@ -103,6 +103,13 @@ describe('le poste d’un pair', () => {
     expect(Object.keys(h).sort()).toEqual(['autoClose', 'handoffs', 'promptSuggestion', 'quota', 'server', 'teams', 'vitals', 'vitalsLevels']);
     expect(JSON.stringify(h)).not.toContain('privé');
   });
+  test('Claude Code installé là-bas : champs connus seulement, dates ramenées à l’horloge d’ici ; gardé au dernier relevé', () => {
+    const cc = { version: '2.1.332', at: 9_000, autre: 'privé', update: { at: 8_000, failed: false, outcome: 'success', from: '2.1.331', to: '2.1.332', error: null } };
+    const h = peerHost({ now: 10_000, sessions: [], claudeCode: cc }, new Set(), 10_250)!;
+    expect(h.claudeCode).toEqual({ version: '2.1.332', at: 9_250, update: { at: 8_250, failed: false, outcome: 'success', from: '2.1.331', to: '2.1.332', error: null } });
+    expect(lastHost(h).claudeCode).toEqual(h.claudeCode);
+    expect(peerHost({ now: 1, sessions: [], claudeCode: { version: 'x' } }, new Set(), 1)).not.toHaveProperty('claudeCode');
+  });
   test('état pauvre ou illisible', () => {
     expect(peerHost({ now: 1, sessions: [] }, new Set(), 1)).toEqual({ autoClose: {} });
     for (const st of [null, 'x', []]) expect(peerHost(st, new Set(), 1)).toBeNull();

@@ -8,6 +8,7 @@
 import { langOf, T, withLang } from './i18n.ts';
 import { UsageProbe } from './usage-probe.ts';
 import { VitalsProbe } from './vitals.ts';
+import { ClaudeCodeProbe } from './claude-code.ts';
 import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
 import { AidlcProbe } from './aidlc.ts';
@@ -208,6 +209,8 @@ export class Server {
   readonly usageProbe: UsageProbe | null;
   /** Signes vitaux du poste (vitals.ts) : tâches de fond permises ; sinon la page n'a pas la ligne. */
   readonly vitals: VitalsProbe | null;
+  /** Claude Code installé sur le poste (claude-code.ts) : sa version, sa dernière mise à jour ; tâches de fond permises. */
+  readonly claudeCode: ClaudeCodeProbe | null;
   /** Exécutions GitHub Actions des dépôts suivis (module « workflows ») : tâches de fond permises et module allumé. */
   readonly workflows: WorkflowsProbe | null;
   /** Environnements de test par branche (module « environments ») : tâches de fond permises et module allumé. */
@@ -278,6 +281,7 @@ export class Server {
     this.inbox = new Inbox(d.sf('team-inbox'));
     this.usageProbe = this.cfg.modules.quota?.probe && this.cfg.primary && !this.cfg.noBackground ? new UsageProbe(this.cfg) : null;
     this.vitals = this.cfg.noBackground ? null : new VitalsProbe();
+    this.claudeCode = this.cfg.noBackground ? null : new ClaudeCodeProbe({ file: join(this.cfg.claude, '.last-update-result.json'), exe: process.env.SD_CLAUDE_EXE ?? 'claude' });
     this.workflows = this.cfg.noBackground || !this.cfg.modules.workflows ? null : new WorkflowsProbe(this.cfg.modules.workflows.repos, undefined, this.cfg.modules.workflows.command ?? null);
     this.environments = this.cfg.noBackground || !this.cfg.modules.environments ? null : new EnvironmentsProbe(this.cfg.modules.environments, undefined, join(dirname(this.cfg.configFile), 'environments'));
     // Module « connections » : relu à chaud lui aussi (cfg.modules.connections). Une connexion perdue se notifie ;
@@ -665,7 +669,7 @@ export class Server {
     const paired = pairedOf(this.d.claudeJson.read(60_000));
     return JSON.stringify({ ...st, closing: this.actions.closeJob, autoClose: this.watch.closeView, relaunchLater: this.later.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(paired ? { pairedBrowser: paired } : {}),
-      ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view((repo) => this.worktrees.mainOf(repo)) } : {}), ...(this.environments ? { environments: this.environments.view() } : {}), ...(this.connections && this.cfg.modules.connections.length ? { connections: this.connections.view(this.cfg.modules.connections) } : {}) });
+      ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.claudeCode?.view() ? { claudeCode: this.claudeCode.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view((repo) => this.worktrees.mainOf(repo)) } : {}), ...(this.environments ? { environments: this.environments.view() } : {}), ...(this.connections && this.cfg.modules.connections.length ? { connections: this.connections.view(this.cfg.modules.connections) } : {}) });
   }
 
   /** Empreinte des fichiers de la page (date + taille) : la page ouverte la compare à la sienne et se recharge, après
@@ -857,6 +861,7 @@ export class Server {
             if (this.cfg.primary) this.search.maybeIndex();
             this.usageProbe?.maybeRun(now, this.usageProbe ? activeAccountUuid(this.cfg) : null);
             this.vitals?.maybeRun(now);
+            void this.claudeCode?.maybeRun(now);
             this.workflows?.maybeRun(now);
             this.environments?.maybeRun(now);
             this.connections?.maybeRun(this.cfg.modules.connections, now);

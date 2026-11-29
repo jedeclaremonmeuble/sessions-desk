@@ -24,6 +24,7 @@
 import { readFile } from 'node:fs/promises';
 import { T } from './i18n.ts';
 import { readPaired } from './browser.ts';
+import { readClaudeCode } from './claude-code.ts';
 import { MAX_UPLOAD, uploadedName } from './upload.ts';
 
 /** Nom d'un poste sur le tailnet : une étiquette DNS. */
@@ -116,6 +117,8 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   if (ui && obj(ui.vitals)) out.vitalsLevels = ui.vitals;
   const pb = readPaired(st.pairedBrowser);
   if (pb) out.pairedBrowser = pb;
+  const cc = readClaudeCode(st.claudeCode);   // absent d'un pair plus ancien
+  if (cc) out.claudeCode = { ...cc, ...(cc.at ? { at: cc.at + skew } : {}), ...(cc.update ? { update: { ...cc.update, at: cc.update.at + skew } } : {}) };
   const sv = obj(st.server);
   if (sv) out.server = { version: typeof sv.version === 'string' ? sv.version : null, commit: typeof sv.commit === 'string' ? sv.commit : null };
   const t = obj(st.teams);
@@ -137,7 +140,7 @@ export function lastHost(host: unknown): Record<string, unknown> {
   const h = obj(host), out: Record<string, unknown> = {};
   if (!h) return out;
   if (Array.isArray(h.quota)) out.quota = h.quota.filter((q) => obj(q) !== null).slice(0, MAX_ACCOUNTS);
-  for (const k of ['vitals', 'vitalsLevels', 'server']) if (obj(h[k])) out[k] = h[k];
+  for (const k of ['vitals', 'vitalsLevels', 'server', 'claudeCode']) if (obj(h[k])) out[k] = h[k];
   return out;
 }
 /** Derniers relevés relus du dossier d'état : ceux des postes configurés, bien formés ; le reste est ignoré. */
