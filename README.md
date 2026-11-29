@@ -990,8 +990,9 @@ claude -p /usage --output-format json --setting-sources project --strict-mcp-con
 percentages. It shows instead:
 
 - the **room**: what each account has left divided by the time to its reset, summed, in % of one account per day;
-- the **pace**: the consumption of the accounts read less than an hour ago (signed in here or on a peer), from
-  their projection to the reset;
+- the **pace**: the consumption of the accounts read less than an hour ago (signed in here or on a peer), each at
+  its average since the start of its week, counted over one day at least (not its projection, which extrapolates a
+  burst right after a sign-in);
 - a **simulation over one week** at that pace, drawing first on the account whose reset comes first (what an
   account keeps at its reset is lost) and refilling each account at its reset: when nothing would be left
   (`⛔ out <day>` in the status line, orange, red under a day), the account to use first, and what each reset
