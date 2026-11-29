@@ -22,6 +22,7 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { pathKey } from './files.ts';
 import { HOOK_NEEDLE, hooksView, newHooks, scanHooks, type HookScan, type HooksView } from './session-hooks.ts';
+import { DENIAL_NEEDLE, denialsView, newDenials, scanDenials, type DenialScan, type DenialsView } from './session-denials.ts';
 import { TOTALS_MIN, compactionsView, newTotals, scanTotals, type CompactionsView, type CostState, type TotalScan } from './session-totals.ts';
 
 export interface AgentRun {
@@ -73,6 +74,8 @@ export interface Indicators {
   /** Compactions du contexte et dernier relevé de coût écrit par Claude Code (session-totals.ts) : absents quand le
    *  transcript n'en porte pas. */
   compactions?: CompactionsView; cost?: CostState;
+  /** Outils refusés à la session (session-denials.ts) : absent quand rien ne lui a été refusé. */
+  denials?: DenialsView;
 }
 /** Résumé de la session écrit par Claude Code (ligne `away_summary`). */
 export interface Recap { text: string; at: number | null }
@@ -332,6 +335,7 @@ interface CitedCache extends CitedScan { path: string }
 interface RecapCache extends RecapScan { path: string }
 interface HookCache extends HookScan { path: string }
 interface TotalCache extends TotalScan { path: string }
+interface DenialCache extends DenialScan { path: string }
 interface AgentCache { sig: string; run: AgentRun; outs: OutScan }
 
 /** Lecteur gardé par le serveur : une entrée par session demandée, les plus anciennes oubliées. */
@@ -343,6 +347,7 @@ export class IndicatorReader {
   #recaps = new Map<string, RecapCache>();
   #hooks = new Map<string, HookCache>();
   #totals = new Map<string, TotalCache>();
+  #denials = new Map<string, DenialCache>();
   #known = new Map<string, Set<string>>();
   /** Tous les fichiers écrits par la session et ses sous-agents, d'après sa dernière lecture (sans le plafond de la page). */
   #written = new Map<string, FileOut[]>();
@@ -376,6 +381,7 @@ export class IndicatorReader {
     const rc = await this.#recapsOf(id, transcript);
     const hooks = hooksView(await this.#hooksOf(id, transcript));
     const tot = await this.#totalsOf(id, transcript), compactions = compactionsView(tot);
+    const denials = denialsView(await this.#denialsOf(id, transcript));
     const { agents, hidden, outs } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
     const whole = mergeOutputs([o, ...outs], Infinity);
     const merged = { ...whole, files: whole.files.slice(0, MAX_FILES), filesHidden: Math.max(0, whole.files.length - MAX_FILES) };
@@ -385,7 +391,7 @@ export class IndicatorReader {
     for (const p of [...merged.files.map((x) => x.path), ...cited.map((c) => c.name)]) if (isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p)) known.add(pathKey(p));
     this.#known.delete(id); this.#known.set(id, known);
     for (const k of [...this.#known.keys()].slice(0, Math.max(0, this.#known.size - 300))) this.#known.delete(k);
-    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}), ...(compactions ? { compactions } : {}), ...(tot.cost ? { cost: tot.cost } : {}) };
+    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}), ...(compactions ? { compactions } : {}), ...(tot.cost ? { cost: tot.cost } : {}), ...(denials ? { denials } : {}) };
   }
 
   async #turnsOf(id: string, path: string): Promise<TurnScan> {
@@ -450,6 +456,19 @@ export class IndicatorReader {
     if (size - c.offset <= HOOK_NEEDLE.length) return c;
     const acc = c;
     await this.#scan(path, size, acc, (buf, base) => scanHooks(buf, base, acc));
+    return c;
+  }
+
+  async #denialsOf(id: string, path: string): Promise<DenialScan> {
+    let c = this.#denials.get(id);
+    let size = 0;
+    try { size = (await stat(path)).size; } catch { return c ?? newDenials(); }
+    if (!c || c.path !== path || size < c.offset) c = { path, ...newDenials() };
+    this.#denials.delete(id); this.#denials.set(id, c);
+    for (const k of [...this.#denials.keys()].slice(0, Math.max(0, this.#denials.size - 300))) this.#denials.delete(k);
+    if (size - c.offset <= DENIAL_NEEDLE.length) return c;
+    const acc = c;
+    await this.#scan(path, size, acc, (buf, base) => scanDenials(buf, base, acc));
     return c;
   }
 

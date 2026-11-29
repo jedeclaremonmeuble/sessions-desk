@@ -1844,6 +1844,21 @@ function totalRows(ind, now) {
   }
   return out;
 }
+// Outils refusés à la session (serveur : session-denials.ts, `denials` des indicateurs). denialRows est PURE (testée) :
+// le relevé → les lignes du bloc déplié, { text, tip } — d'où viennent les refus, puis les derniers, du plus récent au
+// plus ancien : l'outil, qui a refusé, et ce qui a été dit au modèle.
+function denialRows(d) {
+  if (!d || !d.n) return [];
+  const who = { rule: T('une règle de permission', 'a permission rule'), mode: T('le mode de permission', 'the permission mode'), hook: T('un hook', 'a hook'),
+    classifier: T('le classifieur du mode auto', 'the auto-mode classifier'), safety: T('un contrôle de sécurité', 'a safety check'), user: T('toi', 'you') };
+  const by = w => who[w] || T('autre chose', 'something else'), out = [];
+  if ((d.by || []).length > 1) out.push({ tip: '', text: T('refusés par : ', 'refused by: ') + d.by.map(b => by(b.why) + ' × ' + b.n).join(' · ') });
+  for (const x of d.last || []) out.push({ tip: x.text || '',
+    text: '⛔ ' + (x.tool || T('outil', 'tool')) + T(' — refusé par ', ' — refused by ') + by(x.why) + (x.code && (x.why === 'other' || x.why === 'hook') ? ' (' + x.code.replace(/^hook:/, '') + ')' : '')
+      + (x.text ? T(' : ', ': ') + x.text.replace(/^Permission to use \S+ ?/, '') : '') + (x.at ? ' (' + new Date(x.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ')' : '') });
+  if (d.n > (d.last || []).length) out.push({ tip: '', text: T('… et ' + (d.n - d.last.length) + ' refus plus ancien(s)', '… and ' + (d.n - d.last.length) + ' older refusal(s)') });
+  return out;
+}
 // Le résumé, toujours visible. Pure (testée).
 function indicSummary(ind, now, live) {
   const ag = Array.isArray(ind.agents) ? ind.agents : [], n = ag.length + (ind.agentsHidden || 0), run = ag.filter(a => agentState(a, now, live) === 'running').length;
@@ -1856,6 +1871,7 @@ function indicSummary(ind, now, live) {
   if (h && (h.n || h.errorsN)) parts.push('🪝 ' + (h.n ? T('hooks ', 'hooks ') + indicDur(h.ms) + (ind.workedMs > 0 && h.ms >= ind.workedMs / 100 ? ' (' + Math.min(100, Math.round(h.ms * 100 / ind.workedMs)) + ' %)' : '') : 'hooks')
     + (h.errorsN ? ' · ⚠ ' + h.errorsN + (h.errorsN > 1 ? T(' erreurs', ' errors') : T(' erreur', ' error')) : ''));
   // Compactions du contexte, et dernier relevé de coût écrit par Claude Code.
+  if (ind.denials && ind.denials.n) parts.push('⛔ ' + ind.denials.n + T(' refus', ind.denials.n > 1 ? ' refusals' : ' refusal'));
   const cp = ind.compactions;
   if (cp && cp.n) parts.push('🗜 ' + cp.n + (cp.n > 1 ? T(' compactions', ' compactions') : T(' compaction', ' compaction')));
   if (ind.cost) parts.push('💲 ' + ind.cost.usd.toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $');
@@ -1882,8 +1898,8 @@ function indicDraw(it) {
   const sum = ind ? indicSummary(ind, now, live) : '';
   box.hidden = !sum; box.replaceChildren(); if (!sum) return;
   const sm = el('summary', 'vh', sum);
-  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué. Compactions du contexte et dernier relevé de coût écrit par Claude Code.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed. Context compactions and the last cost reading Claude Code wrote.');
-  const hk = hookRows(ind.hooks), tot = totalRows(ind, now), more = !!ind.agents.length || !!hk.length || !!tot.length;
+  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué. Refus : les outils qu’une règle, un hook, le classifieur ou un contrôle de sécurité lui ont refusés. Compactions du contexte et dernier relevé de coût écrit par Claude Code.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed. Refusals: the tools a rule, a hook, the classifier or a safety check refused it. Context compactions and the last cost reading Claude Code wrote.');
+  const hk = hookRows(ind.hooks), tot = totalRows(ind, now), den = denialRows(ind.denials), more = !!ind.agents.length || !!hk.length || !!tot.length || !!den.length;
   box.classList.toggle('none', !more);
   box.open = more && localStorage.getItem('cc.indic') === '1';
   box.ontoggle = () => { if (more) localStorage.setItem('cc.indic', box.open ? '1' : '0'); };
@@ -1897,6 +1913,7 @@ function indicDraw(it) {
     box.append(l);
   }
   for (const r of hk) { const l = el('div', 'tw hk' + (r.bad ? ' bad' : ''), r.text); if (r.tip) l.title = r.tip; box.append(l); }
+  for (const r of den) { const l = el('div', 'tw hk', r.text); if (r.tip) l.title = r.tip; box.append(l); }
   for (const r of tot) { const l = el('div', 'tw hk', r.text); if (r.tip) l.title = r.tip; box.append(l); }
 }
 // Sous la conversation (#convagents, créé par convPane) : les sous-agents au travail, que le terminal montre et que le

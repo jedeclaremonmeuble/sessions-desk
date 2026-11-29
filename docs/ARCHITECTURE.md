@@ -153,6 +153,13 @@ refusals, and the page shows the conversation as started by that session), then 
    the query string of an address (`hookCommand`). The hooks of subagents, written in their own transcripts, are not
    counted. Page side, `indicSummary` adds the total and its share of the time worked, and `hookRows` (pure) the
    lines of the unfolded block, errors first.
+   Refused tools (`session-denials.ts`, `denials` of the answer, absent when nothing was refused): the result of a
+   refused tool is a `user` line carrying `permissionDecision` with `decision: reject`. `denialOf` keeps the tool,
+   where the refusal came from (`denialWhy`: a permission rule, the permission mode, a hook, the auto-mode classifier,
+   a safety check, the person — `other` for what the file does not know, with the code as written) and the text given
+   to the model, without the general instruction that follows it; all are counted, the last eight kept. Refusals met
+   by a subagent are in its own transcript and are not counted. Page side, `indicSummary` adds the count and
+   `denialRows` (pure) the lines of the unfolded block.
    Compactions and cost (`session-totals.ts`, `compactions` and `cost` of the answer, each absent when the
    transcript has none): a `compact_boundary` line is a compaction (`compactionOf`: trigger, context size before
    and, when noted, after), counted, the last six kept; a `cost-state` line is the running total Claude Code writes
