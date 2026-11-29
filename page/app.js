@@ -475,6 +475,70 @@ function quotaWithPeers(quota, peers) {
   });
 }
 const quotas = () => quotaWithPeers(data && data.quota, data && data.peers).map(q => quotaView(q, Date.now()));
+// TOUS COMPTES : un pourcentage global n'a pas de sens quand chaque compte a sa remise. Deux grandeurs en ont un :
+// - la MARGE : ce qui reste à chaque compte divisé par le temps jusqu'à sa remise, additionné (en % d'un compte par jour) ;
+// - la SIMULATION sur une semaine au rythme actuel : on puise d'abord dans le compte dont la remise vient le plus tôt (ce
+//   qu'il garde à sa remise est perdu), chaque remise le remplit ; elle dit quand il ne resterait plus rien (`block`),
+//   ce qui serait perdu à chaque remise (`losses`) et le compte à utiliser d'abord (`first`).
+// Le RYTHME additionne celui des comptes relevés depuis moins d'une heure (connectés ici ou sur un autre poste :
+// quotaWithPeers) — un compte que personne ne mesure n'est pas en usage — déduit de leur projection (weeklyProjectedPct),
+// à défaut de la moyenne depuis le début de leur semaine.
+// Chaque limite propre à un modèle refait le calcul comme si tout l'usage allait à ce modèle (le moins favorable) ; la
+// limite la plus contraignante l'emporte (`model`). Un seul compte : null, ses propres chiffres suffisent.
+// PURE (testée : page-pure.test.ts) : (relevés après quotaWithPeers, maintenant) → null ou le plan.
+function quotaPlan(quota, now) {
+  const qs = (quota || []).filter(q => q && q.status === 'ok' && typeof q.weeklyPct === 'number');
+  if (qs.length < 2) return null;
+  const nextReset = r => { if (!r) return null; while (r <= now) r += WEEK; return r; };
+  const left = (pct, r) => (r && r <= now ? 100 : Math.max(0, 100 - pct));
+  const fresh = q => !!q.measuredAt && now - q.measuredAt <= 36e5;
+  const rateOf = q => { const r = q.weeklyResetsAt, p = q.weeklyProjectedPct;
+    if (!r || r <= now) return 0;
+    if (p == null) return q.weeklyPct / Math.max(1 / 24, (now - (r - WEEK)) / DAY);   // pas encore de projection : moyenne depuis le début de sa semaine
+    return p <= q.weeklyPct ? 0 : (p - q.weeklyPct) / Math.max(1 / 24, (r - now) / DAY); };
+  const rate = qs.filter(fresh).reduce((s, q) => s + rateOf(q), 0);
+  const acct = (q, model) => {
+    const w = left(q.weeklyPct, q.weeklyResetsAt), l = model && (q.limits || []).find(x => x.model === model && x.pct != null);
+    return { alias: q.alias || '', rem: l ? Math.min(w, left(l.pct, l.resetsAt || q.weeklyResetsAt)) : w, reset: nextReset(q.weeklyResetsAt) };
+  };
+  const byReset = (x, y) => (x.reset || Infinity) - (y.reset || Infinity);
+  const end = now + WEEK;
+  const drain = accts => {
+    const a = accts.map(x => ({ ...x }));
+    const margin = a.reduce((s, x) => (x.reset ? s + x.rem / Math.max(1 / 24, (x.reset - now) / DAY) : s), 0);
+    const first = (a.filter(x => x.rem >= 1).sort(byReset)[0] || {}).alias || null;
+    let t = now, block = null; const losses = [], seen = new Set();
+    while (t < end) {
+      const nx = Math.min(end, ...a.map(x => x.reset).filter(r => r && r > t)), want = rate * (nx - t) / DAY;
+      let need = want;
+      for (const x of a.slice().sort(byReset)) { const d = Math.min(x.rem, need); x.rem -= d; need -= d; if (need <= 0) break; }
+      if (need > 1e-9 && !block) block = { from: Math.round(t + (want - need) / rate * DAY), to: nx < end ? nx : null };
+      for (const x of a) if (x.reset === nx) {
+        if (!seen.has(x.alias)) { seen.add(x.alias); if (x.rem >= 1) losses.push({ alias: x.alias, at: nx, lost: Math.round(x.rem) }); }
+        x.rem = 100; x.reset += WEEK;
+      }
+      t = nx;
+    }
+    return { margin, first, block, losses };
+  };
+  const models = [...new Set(qs.flatMap(q => (q.limits || []).filter(l => l.model && l.pct != null).map(l => l.model)))];
+  const sims = [null, ...models].map(m => ({ model: m, ...drain(qs.map(q => acct(q, m))) }));
+  const blocked = sims.filter(s => s.block).sort((a, b) => a.block.from - b.block.from);
+  const bind = blocked[0] || sims.slice().sort((a, b) => a.margin - b.margin)[0];
+  return { accounts: qs.length, rate, margin: bind.margin, model: bind.model, block: bind.block, losses: rate > 0 ? bind.losses : [],
+           first: bind.first, until: end, unmeasured: qs.filter(q => !fresh(q)).map(q => q.alias || '') };
+}
+const quotaPlanNow = () => quotaPlan(quotaWithPeers(data && data.quota, data && data.peers), Date.now());
+// Le plan en une puce de la ligne d'état et une phrase du bandeau. PURE (testée) : (plan, maintenant) → { b, text, level, tip }.
+function planChip(p, now) {
+  const lim = p.model ? T(' (modèle ' + p.model + ')', ' (' + p.model + ' model)') : '';
+  const tip = T('Tous comptes — marge : ' + Math.round(p.margin) + ' %/jour (ce qui reste à chaque compte divisé par le temps jusqu\'à sa remise, additionné) · rythme : ' + Math.round(p.rate) + ' %/jour (comptes relevés depuis moins d\'une heure). La simulation suppose qu\'on passe toujours sur le compte dont la remise vient le plus tôt.',
+    'All accounts — room: ' + Math.round(p.margin) + '%/day (what each account has left divided by the time to its reset, summed) · pace: ' + Math.round(p.rate) + '%/day (accounts read less than an hour ago). The simulation assumes you always move to the account whose reset comes first.');
+  if (p.block) return { b: '⛔', text: T('à court ' + atFr(p.block.from), 'out ' + atFr(p.block.from)), level: p.block.from - now < DAY ? 'waiting' : 'ask',
+    tip: T('À ce rythme, plus rien ' + atFr(p.block.from) + (p.block.to ? ' jusqu\'à ' + atFr(p.block.to) : '') + lim + '. ', 'At this pace, nothing left ' + atFr(p.block.from) + (p.block.to ? ' until ' + atFr(p.block.to) : '') + lim + '. ') + tip };
+  return { b: '∑', text: T('marge ' + Math.round(p.margin) + ' %/j', 'room ' + Math.round(p.margin) + '%/d'), level: '',
+    tip: (p.rate > 0 ? T('À ce rythme, aucune coupure d\'ici ' + atFr(p.until) + '. ', 'At this pace, no cut before ' + atFr(p.until) + '. ') : T('Aucun compte en usage relevé : pas de rythme. ', 'No account in use measured: no pace. ')) + tip };
+}
 function quotaBar(v) {
   const b = el('div', 'qbar ' + v.level); const f = el('i'); f.style.width = Math.min(100, v.pct || 0) + '%'; b.append(f);
   if (v.elapsed != null) { const m = el('u'); m.style.left = v.elapsed + '%'; m.title = T(Math.round(v.elapsed) + ' % de la semaine écoulée', Math.round(v.elapsed) + '% of the week elapsed'); b.append(m); }
@@ -771,6 +835,7 @@ function renderStatus() {
   const now = Date.now(), qs = quotas().filter(v => v.ok).map(v => ({ ...v, resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }));
   const chips = statusChips(qs, suggestionMode(data && data.quota, data && data.promptSuggestion, now), vitalsView(data && data.vitals, ui().vitals, now), signalsNow());
   { const h = switchHintNow(); if (h) chips.splice(statusChips(qs, null, null, null).length, 0, { b: '', text: switchText(h), level: 'ask', tip: switchTip(h), sw: h.to }); }   // bascule suggérée : à côté du quota
+  { const p = quotaPlanNow(); if (p) chips.splice(statusChips(qs, null, null, null).length, 0, planChip(p, now)); }   // tous comptes : juste après le quota du compte connecté
   const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip, c.menu || '', c.sw || '', canWrite ? 1 : 0].join('\u0001')).join('\u0002');
   if (line.dataset.sig === sig) return; line.dataset.sig = sig;
   line.hidden = !chips.length; more.hidden = !chips.length || !statusOpen; line.setAttribute('aria-expanded', String(statusOpen));
@@ -793,8 +858,8 @@ function renderQuota() {
   const named = v => vs.length > 1 || (known && !v.active);                       // le nom dès qu'un relevé n'est pas celui des sessions
   const sm = suggestionMode(data && data.quota, data && data.promptSuggestion, Date.now());
   const sig = (wait ? 'wait:' + wait.alias + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
-  const sw = switchHintNow();
-  const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('') + '|' + (sw ? switchText(sw) + (canWrite ? 'w' : 'r') : '');           // compte connecté : la mise en avant suit la bascule /login
+  const sw = switchHintNow(), plan = quotaPlanNow(), pc = plan ? planChip(plan, Date.now()) : null;
+  const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('') + '|' + (sw ? switchText(sw) + (canWrite ? 'w' : 'r') : '') + '|' + (pc ? pc.text + pc.tip : '');           // compte connecté : la mise en avant suit la bascule /login
   if (box.dataset.sig === sigA) return; box.dataset.sig = sigA; box.replaceChildren();
   for (const v of vs) {
     const d = el('div', 'qline' + (v.stale ? ' stale' : '') + (v.active && vs.length > 1 ? ' active' : ''));
@@ -819,6 +884,11 @@ function renderQuota() {
     d.title = T('Compte connecté ' + wait.alias + ' : pas encore de relevé, la sonde le mesure (une minute au plus après la bascule).', 'Signed-in account ' + wait.alias + ': no reading yet, the probe is measuring it (within a minute of the switch).');
     const c = el('div', 'qcell'), t = el('span', 'qt'); t.append(el('b', null, '— %'), ' ' + wait.alias.split('@')[0]);
     c.append(t, el('span', 'qx', T('mesure en cours', 'measuring'))); d.append(c);
+    box.append(d);
+  }
+  if (pc) {                                                                     // tous comptes : la date où il ne resterait plus rien, ou la marge
+    const d = el('div', 'qdeg' + (pc.level ? ' ' + pc.level : '')); d.title = pc.tip;
+    d.append(el('span', null, pc.b + ' ' + T('tous comptes : ', 'all accounts: ') + pc.text), el('span', 'qx', plan.rate > 0 ? T('rythme ' + Math.round(plan.rate) + ' %/j', 'pace ' + Math.round(plan.rate) + '%/d') : ''));
     box.append(d);
   }
   if (sw) {                                                                     // bascule suggérée : un clic ouvre la connexion sur ce compte
@@ -847,6 +917,24 @@ function quotaSection() {
     const n = vs.filter(v => !v.active).length;
     more.append(el('summary', null, T('autres comptes (' + n + ')', 'other accounts (' + n + ')')));
     others = el('div', 'qcards'); more.append(others); wrap.append(more);
+  }
+  const plan = quotaPlanNow();
+  if (plan) {                                                                   // tous comptes : en tête, avant le compte connecté
+    const now = Date.now(), pc = planChip(plan, now), short = a => (a || '').split('@')[0];
+    const c = el('div', 'qcard ' + (pc.level || 'busy')); c.title = pc.tip;
+    const h = el('div', 'qhead'); h.append(el('b', null, Math.round(plan.margin) + T(' %/j', '%/d')), el('span', null, T('tous les comptes (' + plan.accounts + ') · marge', 'all accounts (' + plan.accounts + ') · room')));
+    c.append(h);
+    const lines = [];
+    lines.push([T('rythme', 'pace'), plan.rate > 0 ? T(Math.round(plan.rate) + ' %/jour, comptes relevés depuis moins d\'une heure', Math.round(plan.rate) + '%/day, accounts read less than an hour ago') : T('aucun compte en usage relevé', 'no account in use measured')]);
+    if (plan.rate > 0) lines.push([T('à ce rythme', 'at this pace'), plan.block
+      ? T('plus rien ' + atFr(plan.block.from) + ' (dans ' + inFr(plan.block.from - now) + ')' + (plan.block.to ? ' jusqu\'à ' + atFr(plan.block.to) : '') + (plan.model ? ' — modèle ' + plan.model : ''),
+          'nothing left ' + atFr(plan.block.from) + ' (in ' + inFr(plan.block.from - now) + ')' + (plan.block.to ? ' until ' + atFr(plan.block.to) : '') + (plan.model ? ' — ' + plan.model + ' model' : ''))
+      : T('aucune coupure d\'ici ' + atFr(plan.until), 'no cut before ' + atFr(plan.until))]);
+    if (plan.first) lines.push([T('d\'abord', 'first'), T(short(plan.first) + ' : sa remise vient le plus tôt', short(plan.first) + ': its reset comes first')]);
+    for (const l of plan.losses) lines.push([T('perdu', 'lost'), T('~' + l.lost + ' % de ' + short(l.alias) + ' à sa remise ' + atFr(l.at), '~' + l.lost + '% of ' + short(l.alias) + ' at its reset ' + atFr(l.at))]);
+    if (plan.unmeasured.length) lines.push([T('approximatif', 'approximate'), T('relevé ancien pour ' + plan.unmeasured.map(short).join(', ') + ' : connecté nulle part en ce moment, son chiffre est un minimum', 'old reading for ' + plan.unmeasured.map(short).join(', ') + ': signed in nowhere right now, its figure is a minimum')]);
+    const dl = el('dl'); for (const [k, x] of lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
+    box.append(c);
   }
   for (const v of vs) {
     const c = el('div', 'qcard ' + v.level + (v.active && vs.length > 1 ? ' active' : ''));

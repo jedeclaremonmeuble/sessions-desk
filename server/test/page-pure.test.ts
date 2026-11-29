@@ -159,6 +159,59 @@ describe('quotaWithPeers', () => {
   });
 });
 
+describe('quotaPlan', () => {
+  const { quotaPlan } = load(grabConst('WEEK') + grab('quotaPlan'), ['quotaPlan']);
+  const acc = (alias: string, pct: number, inDays: number, o: Record<string, unknown> = {}) =>
+    ({ alias, status: 'ok', weeklyPct: pct, weeklyResetsAt: NOW + inDays * DAY, measuredAt: NOW - 2 * HOUR, ...o });
+  test('un seul compte, ou aucun relevé : rien', () => {
+    expect(quotaPlan!([acc('a@example.com', 10, 2)], NOW)).toBeNull();
+    expect(quotaPlan!([acc('a@example.com', 10, 2), { alias: 'b', status: 'erreur' }], NOW)).toBeNull();
+    expect(quotaPlan!(null, NOW)).toBeNull();
+  });
+  test('aucun compte en usage : marge additionnée, pas de rythme, ni coupure ni perte ; d’abord celui dont la remise vient le plus tôt', () => {
+    const p = quotaPlan!([acc('b@example.com', 80, 4), acc('a@example.com', 40, 2)], NOW);
+    expect(p).toMatchObject({ accounts: 2, rate: 0, margin: 35, block: null, losses: [], first: 'a@example.com', model: null, unmeasured: ['b@example.com', 'a@example.com'] });
+  });
+  test('au rythme d’un compte relevé à l’instant, tout s’épuise avant sa remise : la coupure dit quand et jusqu’à quand', () => {
+    const p = quotaPlan!([acc('a@example.com', 40, 2, { measuredAt: NOW - 5 * MIN, weeklyProjectedPct: 140 }), acc('b@example.com', 80, 4)], NOW);
+    expect(p!.rate).toBe(50);
+    expect(p!.block).toEqual({ from: NOW + 1.6 * DAY, to: NOW + 2 * DAY });
+    expect(p!.unmeasured).toEqual(['b@example.com']);
+  });
+  test('compte relevé à l’instant sans projection encore : moyenne depuis le début de sa semaine', () => {
+    expect(quotaPlan!([acc('a@example.com', 20, 5, { measuredAt: NOW }), acc('b@example.com', 50, 3)], NOW)!.rate).toBe(10);
+  });
+  test('rythme faible : ce que chaque compte garde à sa remise est perdu', () => {
+    const p = quotaPlan!([acc('a@example.com', 10, 2, { measuredAt: NOW, weeklyProjectedPct: 20 }), acc('b@example.com', 50, 5)], NOW);
+    expect(p!.block).toBeNull();
+    expect(p!.losses).toEqual([{ alias: 'a@example.com', at: NOW + 2 * DAY, lost: 80 }, { alias: 'b@example.com', at: NOW + 5 * DAY, lost: 35 }]);
+  });
+  test('une limite propre à un modèle peut couper avant la semaine : elle l’emporte et se nomme', () => {
+    const p = quotaPlan!([acc('a@example.com', 40, 2, { measuredAt: NOW, weeklyProjectedPct: 60, limits: [{ model: 'Fable', pct: 95, resetsAt: NOW + 2 * DAY }] }), acc('b@example.com', 90, 4)], NOW);
+    expect(p).toMatchObject({ model: 'Fable', block: { from: NOW + 1.5 * DAY, to: NOW + 2 * DAY }, margin: 5 / 2 + 10 / 4 });
+  });
+  test('remise passée depuis le relevé : compte plein, prochaine remise une semaine plus tard', () => {
+    const p = quotaPlan!([acc('a@example.com', 99, -1), acc('b@example.com', 50, 3)], NOW);
+    expect(p!.margin).toBeCloseTo(100 / 6 + 50 / 3);
+    expect(p!.first).toBe('b@example.com');
+  });
+});
+
+describe('planChip', () => {
+  const { planChip } = load('const atFr = ms => "@" + ms; const DAY = 864e5;\n' + grab('planChip'), ['planChip']);
+  const base = { accounts: 2, rate: 20, margin: 54.4, model: null, block: null, losses: [], first: null, until: NOW + 7 * DAY, unmeasured: [] };
+  test('sans coupure : la marge, sans alerte', () => {
+    expect(planChip!(base, NOW)).toMatchObject({ b: '∑', text: 'marge 54 %/j', level: '' });
+    expect(planChip!(base, NOW).tip).toContain('aucune coupure');
+  });
+  test('coupure : sa date, en rouge à moins d’un jour, en orange au-delà ; le modèle dans l’infobulle', () => {
+    const near = planChip!({ ...base, model: 'Fable', block: { from: NOW + 5 * HOUR, to: NOW + DAY } }, NOW);
+    expect(near).toMatchObject({ b: '⛔', text: 'à court @' + (NOW + 5 * HOUR), level: 'waiting' });
+    expect(near.tip).toContain('modèle Fable');
+    expect(planChip!({ ...base, block: { from: NOW + 2 * DAY, to: null } }, NOW).level).toBe('ask');
+  });
+});
+
 // ───── Suggestion de bascule, compte attendu par dossier ─────
 describe('switchHint', () => {
   const { switchHint } = load(grab('switchHint'), ['switchHint']);
