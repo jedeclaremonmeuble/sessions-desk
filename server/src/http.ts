@@ -10,6 +10,7 @@ import { UsageProbe } from './usage-probe.ts';
 import { VitalsProbe } from './vitals.ts';
 import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
+import { AidlcProbe } from './aidlc.ts';
 import { chromeProbe, ConnectionsProbe } from './connections.ts';
 import { pairedOf } from './browser.ts';
 import { EventCommands } from './events.ts';
@@ -206,6 +207,8 @@ export class Server {
   readonly workflows: WorkflowsProbe | null;
   /** Environnements de test par branche (module « environments ») : tâches de fond permises et module allumé. */
   readonly environments: EnvironmentsProbe | null;
+  /** Travail AI-DLC des sessions (module « aidlc », lu à chaud dans la configuration) : lectures seules. */
+  readonly aidlc = new AidlcProbe();
   /** Connexion des outils en ligne de commande (module « connections », relu à chaud) : tâches de fond permises. */
   readonly connections: ConnectionsProbe | null;
   /** Autres postes du propriétaire (peers.ts) : serveur principal seulement. */
@@ -241,7 +244,7 @@ export class Server {
 
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
-    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); this.search = new Search(d); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
+    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); this.search = new Search(d); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
@@ -820,6 +823,8 @@ export class Server {
           const st = await this.d.state();
           void this.peers.tick(now);
           this.#state = Buffer.from(this.#stateJson(st, now)); this.beat();
+          // Module « aidlc » : passe détachée, lectures seules — aussi sur un serveur en lecture seule.
+          if (this.cfg.modules.aidlc) this.aidlc.maybeRun(now, ((st as { sessions?: { sessionId: string; cwd: string | null; wt: string | null; headless?: boolean }[] }).sessions ?? []).filter((x) => !x.headless).map((x) => ({ sessionId: x.sessionId, cwd: x.cwd, wt: x.wt }))); else this.aidlc.clear();
           this.#firstState();
           if (!this.cfg.noBackground && now - lastWatch >= 2000) {
             lastWatch = now; setPhase('veille'); lw.step('veille');

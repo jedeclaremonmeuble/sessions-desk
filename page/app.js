@@ -2380,6 +2380,81 @@ function gestBlock(it) {
   return box;
 }
 
+// ── AI-DLC (module « aidlc » : it.aidlc ; serveur : aidlc.ts) ──
+// Une session qui travaille sous AI-DLC porte le travail que sa conversation a sélectionné : étape en cours, plan
+// (étapes jouées ou sautées) et livrables. La page ne lit aucun fichier : le serveur le fait.
+// Avancement : étapes du plan (les sautées ne comptent pas) passées sur le total, étape en cours et sa case. PURE (testée).
+function aidlcProgress(a) {
+  const st = a && Array.isArray(a.stages) ? a.stages.filter(s => s && !s.skip) : [];
+  const done = st.filter(s => s.mark === 'done' || s.mark === 'jumped').length;
+  const cur = st.find(s => s.slug === a.stage && s.mark !== 'done' && s.mark !== 'jumped') || st.find(s => s.mark === 'gate' || s.mark === 'revising' || s.mark === 'doing') || null;
+  return { done, total: st.length, stage: cur ? cur.slug : '', mark: cur ? cur.mark : '', over: st.length > 0 && done === st.length };
+}
+// L'étiquette de la session : « AI-DLC · functional-design · 8/11 » ; `level` vaut 'gate' quand l'étape attend une
+// approbation, 'over' quand le plan est terminé. null sans travail. PURE (testée).
+function aidlcTag(a) {
+  if (!a || !Array.isArray(a.stages)) return null;
+  const p = aidlcProgress(a); if (!p.total) return null;
+  const what = p.over ? T('terminé', 'finished') : p.stage ? p.stage + (p.mark === 'gate' ? T(' · à approuver', ' · to approve') : p.mark === 'revising' ? T(' · en révision', ' · revising') : '') : T('aucune étape en cours', 'no stage in progress');
+  const tip = [T('Session sous AI-DLC — travail ', 'Session under AI-DLC — work ') + a.intent, a.scope ? T('portée ', 'scope ') + a.scope + (a.plan ? ' · plan ' + a.plan : '') : '',
+    a.phase ? T('phase ', 'phase ') + a.phase : '', p.done + '/' + p.total + T(' étapes du plan passées', ' stages of the plan passed'), a.next && !p.over ? T('ensuite : ', 'next: ') + a.next : ''].filter(Boolean).join('\n');
+  return { text: 'AI-DLC · ' + what + ' · ' + p.done + '/' + p.total, level: p.over ? 'over' : p.mark === 'gate' ? 'gate' : '', tip };
+}
+// Les lignes du bloc « Plan AI-DLC » : une ligne par phase qui joue au moins une étape (avec le nombre d'étapes
+// qu'elle saute), puis ses étapes jouées, chacune avec ses livrables (`label` : unité de construction et nom du
+// fichier). PURE (testée).
+function aidlcRows(a) {
+  const rows = []; if (!a || !Array.isArray(a.stages)) return rows;
+  const files = Array.isArray(a.files) ? a.files.filter(f => f && typeof f.path === 'string') : [], cur = aidlcProgress(a).stage;
+  for (const ph of [...new Set(a.stages.map(s => s.phase))]) {
+    const all = a.stages.filter(s => s.phase === ph), run = all.filter(s => !s.skip); if (!run.length) continue;
+    rows.push({ kind: 'phase', text: ph, skipped: all.length - run.length, done: run.every(s => s.mark === 'done' || s.mark === 'jumped') });
+    for (const s of run) rows.push({ kind: 'stage', slug: s.slug, mark: s.mark, cur: s.slug === cur,
+      files: files.filter(f => f.stage === s.slug).map(f => ({ path: f.path, questions: !!f.questions, label: (f.unit ? f.unit + '/' : '') + f.path.split(/[\\/]/).pop() })) });
+  }
+  return rows;
+}
+const AIDLC_MARK = { done: '✓', jumped: '⤼', doing: '▶', gate: '?', revising: '↺', todo: '·' };
+const AIDLC_MARK_TIP = () => ({ done: T('Étape terminée', 'Stage completed'), jumped: T('Étape passée par un saut', 'Stage passed by a jump'), doing: T('Étape en cours', 'Stage in progress'), gate: T('Étape à approuver : la session attend ta décision', 'Stage to approve: the session waits for your decision'), revising: T('Étape en révision après un refus', 'Stage being revised after a rejection'), todo: T('Étape pas encore commencée', 'Stage not started yet') });
+function aidlcTagEl(it, cls) { const g = isLive(it) ? aidlcTag(it.aidlc) : null; if (!g) return null; const x = el('span', cls + ' aidlctag' + (g.level ? ' ' + g.level : ''), '🧭 ' + g.text); x.title = g.tip; return x; }
+// Bloc « Plan AI-DLC » : le plan du travail, ses étapes et leurs livrables (liens vers les fichiers). Redessiné
+// seulement quand il change.
+function aidlcDraw(it) {
+  const box = $('aidlc'); if (!box) return;
+  const a = isLive(it) ? it.aidlc : null, rows = aidlcRows(a), col = box.tagName !== 'DETAILS', g = aidlcTag(a);
+  const sig = JSON.stringify([it.key, a || null]);
+  if (box.dataset.sig === sig) return;
+  const cnt = col ? $('ctxan') : null, p = g ? aidlcProgress(a) : null;
+  if (cnt) cnt.textContent = p ? ' · ' + p.done + '/' + p.total : '';
+  box.dataset.sig = sig; box.hidden = !g || !rows.length; box.replaceChildren(); if (box.hidden) return;
+  if (!col) {
+    const sm = el('summary', 'vh', '🧭 ' + g.text); sm.title = g.tip;
+    box.open = localStorage.getItem('cc.aidlc') === '1';
+    box.ontoggle = () => localStorage.setItem('cc.aidlc', box.open ? '1' : '0');
+    box.append(sm);
+  }
+  const hd = el('div', 'tw ah'); hd.title = [a.project, a.dir].filter(Boolean).join('\n');
+  hd.append(el('span', 'aw', a.intent));
+  for (const x of [a.scope ? T('portée ', 'scope ') + a.scope : '', a.plan ? 'plan ' + a.plan : '', a.unit ? T('unité ', 'unit ') + a.unit : '', a.updatedAt ? T('mis à jour il y a ' + ago(data.now - a.updatedAt), 'updated ' + ago(data.now - a.updatedAt) + ' ago') : ''].filter(Boolean)) hd.append(el('span', 'tx', ' · ' + x));
+  box.append(hd);
+  const tips = AIDLC_MARK_TIP();
+  withFiles(it, '', () => {
+    for (const r of rows) {
+      if (r.kind === 'phase') {
+        const l = el('div', 'tw ap' + (r.done ? ' done' : ''), r.text);
+        if (r.skipped) l.append(el('span', 'tx', T(' · ' + r.skipped + (r.skipped > 1 ? ' étapes sautées' : ' étape sautée'), ' · ' + r.skipped + (r.skipped > 1 ? ' stages skipped' : ' stage skipped'))));
+        box.append(l); continue;
+      }
+      const l = el('div', 'tw as ' + r.mark + (r.cur ? ' cur' : '')), sx = el('span', 'sx');
+      sx.append(el('span', 'an', r.slug));
+      for (const f of r.files) { const w = el('span', 'af' + (f.questions ? ' q' : '')); w.title = f.path + (f.questions ? T(' — questions de décision et leurs réponses', ' — decision questions and their answers') : ''); w.append(fileCode(f.path, f.label)); sx.append(w); }
+      const m = el('span', 'sn', AIDLC_MARK[r.mark] || '·'); m.title = tips[r.mark] || '';
+      l.append(m, sx); box.append(l);
+    }
+  });
+  if (a.filesHidden) box.append(el('div', 'tx', T(a.filesHidden + ' livrables de plus dans le dossier du travail', a.filesHidden + ' more deliverables in the work folder')));
+}
+
 // ── Environnement de test de la branche (module « environments » : data.environments ; serveur : environments.ts) ──
 // Ce que la session déclare utiliser (un emplacement ou un nom d'environnement, et ce qu'elle y teste) ; null sans
 // déclaration ou pour une session d'un autre poste. PURE (testée).
@@ -2960,6 +3035,7 @@ function mosaicTile(t) {
     sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
     if (mcpDownTag(it.mcpDown)) { const x = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); sub.append(' ', x); }
     { const x = browserTagEl(it, 'tag'); if (x) sub.append(' ', x); }
+    { const x = aidlcTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = accountTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     const fu = mosaicFull.get(t.key);
     const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text, it) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
@@ -7075,6 +7151,7 @@ function renderList() {
       const mdt = isLive(it) ? mcpDownTag(it.mcpDown) : '';
       if (mdt) { const x = el('span', 'tw mcpdown', mdt); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); r.append(x); }
       { const x = browserTagEl(it, 'tw'); if (x) r.append(x); }
+      { const x = aidlcTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = accountTagEl(it, 'tw'); if (x) r.append(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
       if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); r.append(x); }
@@ -8947,7 +9024,9 @@ function renderDetail(force) {
       const ft = el('span', null, T('Fichiers et livrables', 'Files and deliverables')), fn = el('span'); fn.id = 'ctxfn'; ft.append(fn);
       const ce = el('div', 'ctxsess'); ce.id = 'ctxsteps';
       const et = el('span', null, T('Étapes', 'Steps')), en = el('span'); en.id = 'ctxen'; et.append(en);
-      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('files', ft, cf), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
+      const ca = el('div', 'ctxsess'); ca.id = 'ctxaidlc';
+      const at = el('span', null, T('Plan AI-DLC', 'AI-DLC plan')), an = el('span'); an.id = 'ctxan'; at.append(an);
+      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('aidlc', at, ca), ctxSection('files', ft, cf), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -8965,6 +9044,7 @@ function renderDetail(force) {
   if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', '⏰ ' + schedOf(it).map(j => j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?').join(', ')); t.title = schedList(it); chip.append(t); }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
+  { const t = aidlcTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = accountTagEl(it, 'tag'); if (t) chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
@@ -9079,6 +9159,13 @@ function renderDetail(force) {
     else { if (ce) ce.replaceChildren(); sb = el('details', 'twaits indic steps'); sb.id = 'steps'; sb.hidden = true; head.append(sb); }
     stepsDraw(it);
   }
+  // Plan AI-DLC (module « aidlc ») : sa section de la colonne, sinon un bloc dépliable de l'en-tête.
+  {
+    const ca = $('ctxaidlc'); let ab = ca && ca.firstElementChild;
+    if (side && ca) { if (!ab) { ab = el('div', 'twaits aidlc'); ab.id = 'aidlc'; ab.hidden = true; ca.append(ab); } }
+    else { if (ca) ca.replaceChildren(); ab = el('details', 'twaits indic aidlc'); ab.id = 'aidlc'; ab.hidden = true; head.append(ab); }
+    aidlcDraw(it);
+  }
   ctxSync();
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
@@ -9129,7 +9216,7 @@ function ctxSection(name, title, content) {
 const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };
 // Une section disparaît quand elle n'a rien à montrer (contenu dans l'en-tête, rien d'attendu, indicateurs pas encore lus).
 function ctxSync() {
-  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles'], ['ctxs-steps', 'ctxsteps']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
+  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles'], ['ctxs-steps', 'ctxsteps'], ['ctxs-aidlc', 'ctxaidlc']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
 }
 // Rang, dans la conversation chargée, du message de Claude qui porte la liste des étapes ; -1 s'il n'y est pas (pas
 // encore chargé, ou conversation non affichée). Plusieurs blocs d'un même message ont la même date : le plus long.

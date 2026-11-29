@@ -106,6 +106,9 @@
 //   montés par branche, lus sur la sortie d'une commande du poste (environments.ts) : la fiche d'une session montre celui
 //   de sa branche (emplacement, adresses, expiration).
 //
+// - aidlc : `{ "enabled": true }` — où en est une session qui travaille sous AI-DLC (aidlc.ts) : son étape sur sa
+//   ligne, son plan et ses livrables dans sa fiche. Rien n'est lancé ni écrit ; rechargé à chaud.
+//
 // - connections : `[{ "id": "nuage", "label": "Nuage", "check": ["nuage", "account", "show"], "login": "nuage login" }]` —
 //   les outils en ligne de commande du poste sont-ils connectés (connections.ts) : une case chacun dans la ligne de signaux.
 //   `{ "id": "chrome", "probe": "chrome" }` à la place de `check` : un Chrome du poste fait-il tourner l'extension.
@@ -195,16 +198,18 @@ export interface Modules {
   team: TeamModule | null;
   /** Environnements de test par branche, lus sur la sortie d'une commande du poste (environments.ts). */
   environments: EnvironmentsModule | null;
+  /** Étape, plan et livrables des sessions qui travaillent sous AI-DLC (aidlc.ts). */
+  aidlc: boolean;
   /** Commandes du poste lancées quand le serveur notifie (events.ts) ; liste vide : module éteint. */
   events: EventEntry[];
   /** Outils en ligne de commande dont la connexion est vérifiée (connections.ts) ; liste vide : module éteint. */
   connections: ConnectionDef[];
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, events: [], connections: [] };
+export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: false, events: [], connections: [] };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, events: m.events.length > 0, connections: m.connections.length > 0 });
+  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: m.aidlc, events: m.events.length > 0, connections: m.connections.length > 0 });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -281,6 +286,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   const repos = parseWorkflowRepos(m.workflows); if (repos) out.workflows = { repos };
   out.team = parseTeam(m.team);
   out.environments = parseEnvironments(m.environments);
+  out.aidlc = obj(m.aidlc)?.enabled === true;
   out.events = parseEvents(m.events);
   out.connections = parseConnections(m.connections);
   return out;

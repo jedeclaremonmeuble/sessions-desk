@@ -529,6 +529,17 @@
             }
           }
         },
+        "aidlc": {
+          "description": "Sessions working under AI-DLC: the stage on the session's line, its plan and its deliverables in its sheet, read from the `aidlc/` folder of the session's project. Nothing is run or written.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Turns the AI-DLC module on."
+            }
+          }
+        },
         "environments": {
           "description": "Test environments set up per branch, read from the output of a command of this machine: the sheet of a session shows the one of its branch (slot, addresses, expiry).",
           "type": "object",
