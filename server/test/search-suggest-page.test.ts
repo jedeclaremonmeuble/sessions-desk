@@ -64,6 +64,13 @@ describe('searchSuggest : les valeurs', () => {
     const st = searchSuggest('tag:', ITEMS, L);
     expect(st.items.map((x: { insert: string; hint: string }) => x.insert + '/' + x.hint)).toEqual(expect.arrayContaining(['tag:telephonie/domaine', 'tag:twilio/outil', 'tag:hd-111111/hd', 'tag:power-dial/fonction']));
   });
+  test('demandeur: — qui a ouvert le ticket ; le nom tel qu’il s’affiche, le filtre en slug', () => {
+    const items = [...ITEMS, it({ state: 'idle', hay: 'export', tags: [{ axis: 'hd', v: 'HD-222222' }, { axis: 'demandeur', v: 'MARTIN Camille' }] })];
+    const L2 = { ...L, axes: [...L.axes, { name: 'demandeur', desc: 'demandeur (desc)' }] };
+    expect(searchSuggest('dem', items, L2).items.map((x: { insert: string }) => x.insert)).toEqual(['demandeur:']);
+    expect(searchSuggest('dem', ITEMS, L2)).toBeNull();                       // personne à proposer : l’axe ne s’offre pas
+    expect(searchSuggest('demandeur:cam', items, L2).items).toEqual([{ insert: 'demandeur:martin-camille', label: 'MARTIN Camille', hint: '', n: 1 }]);
+  });
   test('etat: et state: — libellés, l’alias garde le mot tapé', () => {
     expect(searchSuggest('etat:', ITEMS, L).items.map((x: { insert: string; label: string; n: number }) => [x.insert, x.label, x.n])).toEqual([['etat:idle', 'inactive', 2], ['etat:waiting', 'bloquée', 1]]);
     expect(ins('state:w')).toEqual(['state:waiting']);
