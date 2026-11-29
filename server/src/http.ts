@@ -848,8 +848,10 @@ export class Server {
           const st = await this.d.state();
           void this.peers.tick(now);
           this.#state = Buffer.from(this.#stateJson(st, now)); this.beat();
-          // Module « aidlc » : passe détachée, lectures seules — aussi sur un serveur en lecture seule.
-          if (this.cfg.modules.aidlc) this.aidlc.maybeRun(now, ((st as { sessions?: { sessionId: string; cwd: string | null; wt: string | null; headless?: boolean }[] }).sessions ?? []).filter((x) => !x.headless).map((x) => ({ sessionId: x.sessionId, cwd: x.cwd, wt: x.wt }))); else this.aidlc.clear();
+          // Module « aidlc » : passe détachée, lectures seules — aussi sur un serveur en lecture seule. Sa commande
+          // du poste, elle, est une tâche de fond : pas lancée quand elles sont interdites.
+          const am = this.cfg.modules.aidlc;
+          if (am && !(am.command.length && this.cfg.noBackground)) this.aidlc.maybeRun(now, ((st as { sessions?: { sessionId: string; cwd: string | null; wt: string | null; headless?: boolean }[] }).sessions ?? []).filter((x) => !x.headless).map((x) => ({ sessionId: x.sessionId, cwd: x.cwd, wt: x.wt })), am.command, am.everySeconds); else this.aidlc.clear();
           this.#firstState();
           if (!this.cfg.noBackground && now - lastWatch >= 2000) {
             lastWatch = now; setPhase('veille'); lw.step('veille');

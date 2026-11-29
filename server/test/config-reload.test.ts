@@ -38,12 +38,14 @@ describe('reloadConfig', () => {
   });
   test('module aidlc : allumé puis éteint sans redémarrage', () => {
     const { cfg, write } = boot({});
-    expect(cfg.modules.aidlc).toBe(false);
+    expect(cfg.modules.aidlc).toBeNull();
     write({ modules: { aidlc: { enabled: true } } });
     expect(reloadConfig(cfg)).toBe('config.json relu');
-    expect(cfg.modules.aidlc).toBe(true); expect(cfg.configRestart).toEqual([]);
+    expect(cfg.modules.aidlc).toEqual({ command: [], everySeconds: 0 }); expect(cfg.configRestart).toEqual([]);
+    write({ modules: { aidlc: { command: ['node', 'plan.mjs'] } } }); reloadConfig(cfg);
+    expect(cfg.modules.aidlc).toEqual({ command: ['node', 'plan.mjs'], everySeconds: 60 }); expect(cfg.configRestart).toEqual([]);
     write({}); reloadConfig(cfg);
-    expect(cfg.modules.aidlc).toBe(false);
+    expect(cfg.modules.aidlc).toBeNull();
   });
   test('une option de la ligne de commande garde la main', () => {
     const { cfg, write } = boot({ claudeArgs: '--model opus' }, ['--claude-args', '--model haiku', '--closed-days', '7']);

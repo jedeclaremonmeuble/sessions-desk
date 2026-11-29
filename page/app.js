@@ -2689,9 +2689,10 @@ function aidlcTag(a) {
   if (!a || !Array.isArray(a.stages)) return null;
   const p = aidlcProgress(a); if (!p.total) return null;
   const what = p.over ? T('terminé', 'finished') : p.stage ? p.stage + (p.mark === 'gate' ? T(' · à approuver', ' · to approve') : p.mark === 'revising' ? T(' · en révision', ' · revising') : '') : T('aucune étape en cours', 'no stage in progress');
-  const tip = [T('Session sous AI-DLC — travail ', 'Session under AI-DLC — work ') + a.intent, a.scope ? T('portée ', 'scope ') + a.scope + (a.plan ? ' · plan ' + a.plan : '') : '',
+  const name = typeof a.label === 'string' && a.label ? a.label : 'AI-DLC';
+  const tip = [T('Session sous ' + name + ' — travail ', 'Session under ' + name + ' — work ') + a.intent, a.scope ? T('portée ', 'scope ') + a.scope + (a.plan ? ' · plan ' + a.plan : '') : '',
     a.phase ? T('phase ', 'phase ') + a.phase : '', p.done + '/' + p.total + T(' étapes du plan passées', ' stages of the plan passed'), a.next && !p.over ? T('ensuite : ', 'next: ') + a.next : ''].filter(Boolean).join('\n');
-  return { text: 'AI-DLC · ' + what + ' · ' + p.done + '/' + p.total, level: p.over ? 'over' : p.mark === 'gate' ? 'gate' : '', tip };
+  return { text: name + ' · ' + what + ' · ' + p.done + '/' + p.total, name, level: p.over ? 'over' : p.mark === 'gate' ? 'gate' : '', tip };
 }
 // Les lignes du bloc « Plan AI-DLC » : une ligne par phase qui joue au moins une étape (avec le nombre d'étapes
 // qu'elle saute), puis ses étapes jouées, chacune avec ses livrables (`label` : unité de construction et nom du
@@ -2719,6 +2720,7 @@ function aidlcDraw(it) {
   if (box.dataset.sig === sig) return;
   const cnt = col ? $('ctxan') : null, p = g ? aidlcProgress(a) : null;
   if (cnt) cnt.textContent = p ? ' · ' + p.done + '/' + p.total : '';
+  { const nm = $('ctxat'), name = g ? g.name : 'AI-DLC'; if (nm) nm.textContent = T('Plan ' + name, name + ' plan'); }
   box.dataset.sig = sig; box.hidden = !g || !rows.length; box.replaceChildren(); if (box.hidden) return;
   if (!col) {
     const sm = el('summary', 'vh', '🧭 ' + g.text); sm.title = g.tip;
@@ -6630,7 +6632,7 @@ function renderDetail(force) {
       const ce = el('div', 'ctxsess'); ce.id = 'ctxsteps';
       const et = el('span', null, T('Étapes', 'Steps')), en = el('span'); en.id = 'ctxen'; et.append(en);
       const ca = el('div', 'ctxsess'); ca.id = 'ctxaidlc';
-      const at = el('span', null, T('Plan AI-DLC', 'AI-DLC plan')), an = el('span'); an.id = 'ctxan'; at.append(an);
+      const at = el('span'), atn = el('span', null, T('Plan AI-DLC', 'AI-DLC plan')), an = el('span'); atn.id = 'ctxat'; an.id = 'ctxan'; at.append(atn, an);
       const cd = el('div', 'ctxsess'); cd.id = 'ctxdeploy';
       const dt = el('span', null, T('Déploiement', 'Deployment')), dn = el('span'); dn.id = 'ctxdn'; dt.append(dn);
       ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('aidlc', at, ca), ctxSection('files', ft, cf), ctxSection('deploy', dt, cd), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
