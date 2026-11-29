@@ -798,7 +798,7 @@ knows no tool: each entry gives the command that answers "am I signed in?".
 | `id` | Short name, unique in the list (lowercase letters, digits, `-`) |
 | `label`, `icon` | What the cell shows (default: the id, 🔑) |
 | `check` | The program, then its arguments. Run without a shell, 30 s at most, nothing on its standard input |
-| `probe` | In place of `check`: a built-in check. `"chrome"`, see below |
+| `probe` | In place of `check`: the name of a built-in probe, for what no command can tell. `"chrome"`, see below |
 | `login` | The command that signs in again, as you would type it in a terminal. A click on the cell opens a terminal tab on it, on this machine only; through the tailnet or on a read-only server, the click copies it. The notification quotes it |
 | `everyMinutes` | Minutes between two checks while the tool is signed in (default 10, from 1 to 1440) |
 

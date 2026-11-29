@@ -18,6 +18,8 @@ const TOOL_NAMES: { name: string; re: RegExp; only: string[] }[] = [
   // Champs de la réponse d'un outil de tickets : plus aucun fichier. La commande de lecture rend le contrat de tickets.ts.
   { name: 'internalRequest', re: /internalRequest/, only: [] },
   { name: 'teamsWebUrl', re: /teamsWebUrl/, only: [] },
+  // Le tube de l'extension du navigateur : la sonde « chrome » du module « connections » (probes.ts).
+  { name: 'claude-mcp-browser-bridge', re: /claude-mcp-browser-bridge/, only: ['server/src/probe-chrome.ts'] },
   // L'API de la messagerie : le veilleur du module « teams ».
   { name: 'graph.microsoft', re: /graph\.microsoft/, only: ['server/src/teams-watcher.ts'] },
   // Le résumé des attentes du veilleur : le veilleur l'écrit, la source d'attentes du module le lit pour le cœur (waits.ts).

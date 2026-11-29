@@ -11,7 +11,8 @@ import { VitalsProbe } from './vitals.ts';
 import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
 import { AidlcProbe } from './aidlc.ts';
-import { chromeProbe, ConnectionsProbe } from './connections.ts';
+import { ConnectionsProbe } from './connections.ts';
+import { namedProbes } from './probes.ts';
 import { pairedOf } from './browser.ts';
 import { EventCommands } from './events.ts';
 import { activeAccountUuid, readClaudeUsage, usageFile } from './usage.ts';
@@ -283,7 +284,7 @@ export class Server {
     // un outil déjà déconnecté au démarrage ne fait que colorer sa case.
     this.connections = this.cfg.noBackground ? null : new ConnectionsProbe((def, detail) => this.watch.notify('connection', { sessionId: null, pid: 0 },
       T(`${def.label} : connexion perdue`, `${def.label}: signed out`), [detail, def.login && T(`À relancer : ${def.login}`, `Run: ${def.login}`)].filter(Boolean).join(' — ')),
-      undefined, chromeProbe(() => d.claudeJson.read(60_000)));
+      undefined, namedProbes({ claudeJson: () => d.claudeJson.read(60_000) }));
     // Module « events » : le réglage se relit à chaud (cfg.modules.events), l'objet existe donc toujours hors tests.
     if (!this.cfg.noBackground) {
       this.watch.events = new EventCommands((label, why) => this.watch.note('event', T(`Commande d’événement « ${label} » en échec`, `Event command “${label}” failed`), why));

@@ -1,7 +1,8 @@
 // Module « connections » : réglage, lecture d'une vérification (résultat injecté, rien n'est lancé), rythme des
 // vérifications, signalement d'une connexion perdue, relecture à chaud — puis une vraie commande, lancée sans shell.
 import { describe, expect, test } from 'vitest';
-import { bridgeUp, chromeProbe, ConnectionsProbe, MAX_CONNECTIONS, pairedBrowser, parseConnections, readCheck, readChrome, type CheckResult, type CheckRunner, type ChromeSeen, type ConnectionDef } from '../src/connections.ts';
+import { ConnectionsProbe, MAX_CONNECTIONS, parseConnections, readCheck, type CheckResult, type CheckRunner, type ConnectionDef } from '../src/connections.ts';
+import { bridgeUp, chromeProbe, pairedBrowser, readChrome, type ChromeSeen } from '../src/probe-chrome.ts';
 import { Actions } from '../src/actions.ts';
 import { PROTECTED } from '../src/config-edit.ts';
 import { applySettings, RESTART_KEYS } from '../src/config.ts';
@@ -143,7 +144,7 @@ describe('sonde', () => {
   test('sonde « chrome » : extension lancée, fermée, système non pris en charge — jamais de signalement', async () => {
     const chrome = parseConnections([{ id: 'chrome', label: 'Chrome', probe: 'chrome' }]);
     let seen: ChromeSeen = { running: true, name: 'Navigateur de test' }; const lost: string[] = [], ran: string[] = [];
-    const p = new ConnectionsProbe((d) => lost.push(d.id), async (c) => { ran.push(c.join(' ')); return res(); }, async () => seen);
+    const p = new ConnectionsProbe((d) => lost.push(d.id), async (c) => { ran.push(c.join(' ')); return res(); }, { chrome: async () => readChrome(seen) });
     expect(p.view(chrome).list[0]).toMatchObject({ id: 'chrome', kind: 'chrome', login: '', state: null });
     await p.pass(chrome, NOW, () => NOW);
     expect(p.view(chrome).list[0]).toMatchObject({ state: 'ok', detail: 'Navigateur de test', at: NOW, since: NOW });
@@ -160,7 +161,7 @@ describe('sonde', () => {
 
   test('sonde « chrome » sans réponse : l’état d’avant reste, marqué', async () => {
     const chrome = parseConnections([{ id: 'chrome', probe: 'chrome' }]); let fail = false;
-    const p = new ConnectionsProbe(() => undefined, async () => res(), async () => { if (fail) throw new Error('illisible'); return { running: true, name: '' }; });
+    const p = new ConnectionsProbe(() => undefined, async () => res(), { chrome: async () => { if (fail) throw new Error('illisible'); return readChrome({ running: true, name: '' }); } });
     await p.pass(chrome, NOW, () => NOW); fail = true; await p.pass(chrome, NOW + MIN, () => NOW + MIN);
     expect(p.view(chrome).list[0]).toMatchObject({ state: 'ok', at: NOW, error: true });
   });
