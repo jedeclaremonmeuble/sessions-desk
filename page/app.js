@@ -5439,8 +5439,32 @@ function notifClick(nf, it, write) {
 }
 async function reopen(it) {
   say(T('réouverture de « ' + label(it) + ' »…', 'reopening "' + label(it) + '"…'));
-  try { const r = await post('/api/reopen?id=' + it.sessionId); say(r.error ? T('refusé : ', 'refused: ') + r.error : T('nouvel onglet ouvert — la session apparaît dans quelques secondes', 'new tab opened — the session appears in a few seconds')); }
+  try {
+    const r = await post('/api/reopen?id=' + it.sessionId);
+    say(r.error ? T('refusé : ', 'refused: ') + r.error : T('nouvel onglet ouvert — la session s’affiche ici dès qu’elle est listée', 'new tab opened — the session shows here as soon as it is listed'));
+    if (r.error) return;
+    // Déjà dans la liste (fermée) : son détail s'affiche tout de suite, et devient celui de la session ouverte.
+    if (byKey(it.sessionId) && !reopenShown(it.sessionId)) select(it.sessionId, true);
+    reopening = { sid: it.sessionId, from: routeUrl(routeNow()), until: Date.now() + 90000 };
+  }
   catch { say(T('échec de la demande', 'request failed')); }
+}
+// Session rouverte depuis la page : la page l'affiche d'elle-même — tout de suite quand elle est dans la liste, sinon
+// (résultat de recherche hors liste, session masquée, notification) dès que l'état la liste — sauf si l'on a changé
+// d'écran entre-temps (`from` : l'adresse de l'écran au moment de la demande), ou passé 90 s.
+// reopenStep est PURE (testée : server/test/reopen-follow-page.test.ts) : 'show', 'wait' ou 'drop'.
+let reopening = null;   // { sid, from, until }
+const reopenShown = sid => routeUrl(routeNow()) === routeUrl({ sel: sid });
+function reopenStep(w, sessions, where, now) {
+  if (!w) return 'wait';
+  if (w.from !== where || now > w.until) return 'drop';
+  return (sessions || []).some(s => !s.headless && s.sessionId === w.sid) ? 'show' : 'wait';
+}
+function followReopen() {
+  const w = reopening, a = reopenStep(w, data && data.sessions, routeUrl(routeNow()), Date.now());
+  if (a === 'wait') return;
+  reopening = null;
+  if (a === 'show' && !reopenShown(w.sid)) select(w.sid, true);
 }
 const resumeCmd = it => (it.cwd ? 'cd "' + it.cwd + '"; ' : '') + 'claude --dangerously-skip-permissions --resume ' + it.sessionId;
 async function copyCmd(it) { try { await navigator.clipboard.writeText(resumeCmd(it)); say(T('commande de reprise copiée', 'resume command copied')); } catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); } }
@@ -7873,7 +7897,7 @@ async function tick() {
   try {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
-    followClose(); followRunOpen(); soundTick(); accountTick();
+    followClose(); followRunOpen(); followReopen(); soundTick(); accountTick();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu

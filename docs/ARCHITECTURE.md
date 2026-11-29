@@ -542,6 +542,11 @@ A click on a line of the recent notifications (`notifClick`, pure, `notif-click-
 since is reopened first (`/api/reopen`), except for a line about what the server did by itself (kind `auto`) and on a
 read-only page.
 
+**A session reopened from the page is shown by itself** (`reopen` in `page/app.js`): at once when the list holds it
+(closed), otherwise — a search result outside the list, a hidden session, a notification — once the state lists it
+(`reopenStep`, pure, `reopen-follow-page.test.ts`; `followReopen` at each state), unless the screen changed meanwhile
+(the address of the screen is compared) or 90 s passed.
+
 The page polls `/api/state` every 2 s; the state carries the server's boot id and a fingerprint of the page files,
 so the page reloads itself after a restart or a hot page swap by `Deploy.ps1`.
 
