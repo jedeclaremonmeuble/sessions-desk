@@ -1157,8 +1157,23 @@ function useView(r, list) {
       rest: a.count > ss.length ? Math.max(0, Math.round((1 - ss.reduce((n, s) => n + s.share, 0)) * 1000) / 10) : 0 };
   });
 }
+// Hooks du poste sur 7 jours (serveur : session-hooks.ts, `hooks` de /api/consumption). hooksCard est PURE (testée) :
+// le relevé → null, ou { head, rows: [{ pct, label, meta, tip }], notes: [{ text, bad, sid }] } ; `pct` : part du hook
+// dans le temps cumulé de tous les hooks.
+function hooksCard(h) {
+  if (!h) return null;
+  const dur = ms => ms < 1000 ? Math.round(ms) + ' ms' : ms < 60000 ? (Math.round(ms / 100) / 10).toLocaleString(LOCALE) + ' s' : indicDur(ms);
+  const rows = (h.rows || []).map(r => ({ pct: h.ms > 0 ? Math.round(r.ms * 1000 / h.ms) / 10 : 0, label: (r.event || 'hook') + (r.command ? ' · ' + r.command : ''), tip: r.command || '',
+    meta: dur(r.ms) + ' · ' + r.n.toLocaleString(LOCALE) + ' ×' + (r.n > 1 ? T(' · moy. ', ' · avg ') + dur(r.ms / r.n) + ' · max ' + dur(r.maxMs) : '') }));
+  const notes = [];
+  if (h.rowsHidden) notes.push({ bad: false, sid: '', text: T('… et ' + h.rowsHidden + ' autre(s) hook(s), moins coûteux', '… and ' + h.rowsHidden + ' other hook(s), cheaper') });
+  if (h.errorsN || h.cancelled) notes.push({ bad: !!h.errorsN, sid: '', text: [h.errorsN ? h.errorsN + T(' en erreur', ' failed') : '', h.cancelled ? h.cancelled + T(' interrompu(s)', ' interrupted') : ''].filter(Boolean).join(' · ') });
+  for (const e of (h.errors || []).slice(0, 4)) notes.push({ bad: true, sid: e.sid || '', text: '⚠ ' + (e.event || 'hook') + (e.command ? ' · ' + e.command : '') + (e.text ? T(' : ', ': ') + e.text : '')
+    + (e.title ? ' — ' + e.title : '') + (e.at ? ' (' + new Date(e.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ')' : '') });
+  return { head: indicDur(h.ms) + T(' sur 7 jours', ' over 7 days') + (h.day && h.day.n ? T(' · dont ', ' · of which ') + indicDur(h.day.ms) + T(' sur 24 h', ' over 24 h') : '') + ' · ' + (h.n || 0).toLocaleString(LOCALE) + T(' passages', ' runs'), rows, notes };
+}
 let useData = null, useAt = 0, useBusy = false, useTimer = null, useOpen = (() => { try { return sessionStorage.getItem('cc.use') === '1'; } catch { return false; } })();
-const useSig = () => useOpen ? 'u' + (useData ? [useData.at, useData.scanning ? useData.done + '.' + useData.total : '', useData.accounts.map(a => a.org + ':' + a.weight + ':' + a.sessions.map(s => s.title).join('\u0001')).join(',')].join('|') : '…') : '';
+const useSig = () => useOpen ? 'u' + (useData ? [useData.at, useData.scanning ? useData.done + '.' + useData.total : '', useData.accounts.map(a => a.org + ':' + a.weight + ':' + a.sessions.map(s => s.title).join('\u0001')).join(','), useData.hooks ? useData.hooks.ms + ':' + useData.hooks.n + ':' + useData.hooks.errorsN + ':' + useData.hooks.cancelled : ''].join('|') : '…') : '';
 async function loadUse() {
   if (useBusy) return; useBusy = true; clearTimeout(useTimer);
   try { const r = await (await fetch('/api/consumption', { cache:'no-store' })).json(); if (r && Array.isArray(r.accounts)) useData = r; } catch { /* au prochain essai */ }
@@ -1196,6 +1211,26 @@ function usePanel() {
       c.append(row);
     }
     if (a.count > a.rows.length) c.append(el('div', 'userow rest', T('… et ' + plural(a.count - a.rows.length, 'autre session', 'autres sessions') + ' : ' + pc(a.rest), '… and ' + plural(a.count - a.rows.length, 'other session', 'other sessions') + ': ' + pc(a.rest))));
+    wrap.append(c);
+  }
+  // Hooks du poste : le temps qu'ils prennent, tous comptes et toutes sessions confondus (sous-agents compris).
+  const hk = hooksCard(useData.hooks);
+  if (hk) {
+    const c = el('div', 'usecard'), h = el('div', 'usehead');
+    h.append(el('b', null, T('🪝 Hooks du poste', '🪝 Hooks of this machine')), el('span', null, hk.head));
+    h.title = T('Temps cumulé des hooks de Claude Code exécutés par les sessions de ce poste, sous-agents compris, d’après leurs transcripts. Un hook coûte peu, mais il passe avant et après chaque appel d’outil.', 'Total time of the Claude Code hooks run by the sessions of this machine, subagents included, from their transcripts. A hook costs little, but it runs before and after every tool call.');
+    c.append(h);
+    for (const r of hk.rows) {
+      const row = el('div', 'userow'), bar = el('span', 'ubar'), f = el('i');
+      f.style.width = Math.min(100, Math.max(1, r.pct)) + '%'; bar.append(f);
+      row.append(el('b', null, pc(r.pct)), bar, el('span', 'ut', r.label), el('span', 'um', r.meta)); row.title = r.tip;
+      c.append(row);
+    }
+    for (const n of hk.notes) {
+      const it = n.sid ? items.find(i => i.sessionId === n.sid) : null, row = el(it ? 'button' : 'div', 'userow rest' + (n.bad ? ' bad' : ''), n.text);
+      if (it) { row.type = 'button'; row.title = T('Clic : ouvrir la session', 'Click: open the session'); row.onclick = () => select(it.key, true); }
+      c.append(row);
+    }
     wrap.append(c);
   }
   wrap.append(el('div', 'usenote', T('Estimation d’après les transcripts de ce poste : tokens pondérés par leurs prix relatifs (cache lu 0,1 · entrée 1 · cache écrit 1,25 ou 2 · sortie 5) et par le coût du modèle (ui.models). Elle classe les sessions entre elles ; ce n’est pas le décompte du quota, et ce que le compte consomme ailleurs n’y figure pas.',
