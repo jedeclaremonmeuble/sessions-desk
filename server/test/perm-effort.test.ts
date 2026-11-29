@@ -1,0 +1,76 @@
+// Mode de permission et niveau d'effort d'une session : lus du transcript (permModeOf, effortOf, Dashboard.meta) et
+// dessinés par la page (permTag, effortLabel, PURES, extraites d'app.js).
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import type { Config } from '../src/config.ts';
+import type { Driver } from '../src/driver.ts';
+import { Dashboard, effortOf, permModeOf } from '../src/state.ts';
+import { pageSource } from './page-source.ts';
+
+const root = mkdtempSync(join(tmpdir(), 'sd-perm-'));
+afterAll(() => { rmSync(root, { recursive: true, force: true }); });
+
+const perm = (mode: unknown) => JSON.stringify({ type: 'permission-mode', permissionMode: mode, sessionId: 'x' });
+const answer = (over: object = {}, input: object = {}) => '{"parentUuid":null,' + JSON.stringify({ type: 'assistant',
+  message: { model: 'claude-test-9-9', content: [{ type: 'tool_use', name: 'Agent', input }, { type: 'text', text: 'fini' }], usage: { input_tokens: 10 } }, advisorModel: 'claude-test-9-9', ...over }).slice(1);
+
+describe('lignes du transcript', () => {
+  test('mode de permission : la ligne dédiée, et elle seule', () => {
+    expect(permModeOf(perm('bypassPermissions'))).toBe('bypassPermissions');
+    expect(permModeOf(perm('default'))).toBe('default');
+    for (const l of [perm(12), perm('a b'), perm(''), '{"type":"permission-mode"', '{"type":"user","permissionMode":"plan"}', '']) expect(permModeOf(l)).toBeNull();
+  });
+  test('effort : le champ de la ligne, pas celui de l’entrée d’un outil', () => {
+    expect(effortOf(answer({ effort: 'high', perTurnEffort: 'high' }))).toBe('high');
+    expect(effortOf(answer({ effort: 'medium', perTurnEffort: 'medium' }, { effort: 'max', prompt: 'x' }))).toBe('medium');
+    expect(effortOf(answer({}, { effort: 'max' }))).toBeNull();
+    expect(effortOf(answer())).toBeNull();
+  });
+});
+
+describe('ce que le serveur garde d’une session', () => {
+  const dir = join(root, 'projects', 'C--x'); mkdirSync(dir, { recursive: true });
+  const d = new Dashboard({ claude: root, allowWrite: false, noBackground: true, suffix: '' } as unknown as Config, {} as Driver);
+  const write = (id: string, lines: string[]) => { const p = join(dir, `${id}.jsonl`); writeFileSync(p, lines.join('\n') + '\n', 'utf8'); return p; };
+
+  test('le dernier mode et le dernier effort du transcript', () => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    const m = d.meta(id, write(id, [perm('default'), answer({ effort: 'low', perTurnEffort: 'low' }), perm('bypassPermissions'), answer({ effort: 'high', perTurnEffort: 'high' })]));
+    expect(m).toMatchObject({ model: 'claude-test-9-9', permMode: 'bypassPermissions', effort: 'high' });
+  });
+  test('transcript qui ne les dit pas : absents', () => {
+    const id = '00000000-0000-4000-8000-000000000002';
+    const m = d.meta(id, write(id, [answer()]));
+    expect(m.model).toBe('claude-test-9-9');
+    expect(m.permMode ?? null).toBeNull();
+    expect(m.effort ?? null).toBeNull();
+  });
+});
+
+describe('page', () => {
+  const js = pageSource().replace(/\r\n/g, '\n');
+  const grab = (name: string): string => { const m = js.match(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n')); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
+  const { permTag, effortLabel } = new Function('const T = (fr, en) => fr;' + grab('permTag') + grab('effortLabel') + '\nreturn { permTag, effortLabel };')() as
+    { permTag: (m: unknown) => { text: string; tip: string; cls: string } | null; effortLabel: (e: unknown) => string };
+
+  test('mode par défaut, ou pas de mode : rien', () => {
+    for (const m of ['default', '', null, undefined]) expect(permTag(m)).toBeNull();
+  });
+  test('sans permissions : en couleur ; les autres modes connus : discrets', () => {
+    expect(permTag('bypassPermissions')).toMatchObject({ text: '⚠ sans permissions', cls: 'pending' });
+    expect(permTag('acceptEdits')).toMatchObject({ text: '✎ modifications acceptées', cls: 'cl' });
+    expect(permTag('plan')).toMatchObject({ text: '📋 mode plan', cls: 'cl' });
+    expect(permTag('plan')!.tip).toContain('Mode de permission du dernier tour');
+  });
+  test('mode inconnu de la page : montré tel quel', () => {
+    expect(permTag('nouveauMode')).toMatchObject({ text: 'nouveauMode', cls: 'cl' });
+  });
+  test('effort : libellé connu, sinon le mot du transcript', () => {
+    expect(effortLabel('medium')).toBe('effort moyen');
+    expect(effortLabel('xhigh')).toBe('effort très élevé');
+    expect(effortLabel('nouveau')).toBe('effort nouveau');
+    expect(effortLabel(null)).toBe('');
+  });
+});

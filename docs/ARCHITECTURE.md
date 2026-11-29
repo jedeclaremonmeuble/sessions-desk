@@ -98,7 +98,11 @@ refusals, and the page shows the conversation as started by that session), then 
    process with that pid is alive (driver op `procs`). The file gives `sessionId`, `cwd`, `status`
    (`busy`, `idle`, `shell`…), `statusUpdatedAt`, `waitingFor`.
 2. **Metadata** (title, model, tokens, PR, last reply) is read from the transcript under `~/.claude/projects/`. The
-   model is the one of the last answer, or the one a later `/model` chose (`model-switch.ts`).
+   model is the one of the last answer, or the one a later `/model` chose (`model-switch.ts`). The same read keeps
+   the permission mode (`permModeOf`: the last `permission-mode` line, which Claude Code writes at each turn) and the
+   effort level of the last answer (`effortOf`), carried by a session of the state as `permMode` and `effort` when
+   the transcript says them; the page draws them on the state line of the detail (`permTag`, `effortLabel`, pure —
+   the default mode shows nothing, a mode the page does not know is shown as written).
    The conversation of a launcher run has no title in its transcript: reopened in a tab, it takes the title of its
    run (`Dashboard.runTitle`, set by the `launcher` module from the session ids its view has read).
 3. **Stale "busy" fix** (`Dashboard.busyFix`): Claude Code sometimes leaves `busy` after a turn ended. If the Stop
