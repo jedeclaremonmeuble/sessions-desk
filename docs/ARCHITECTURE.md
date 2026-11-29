@@ -601,9 +601,14 @@ the page's keyboard shortcuts. It reads `/api/files` (the resolved path) and `/a
 on the server, the same refusals. A Markdown file goes through `mdRender`, with an outline built from its headings and
 a "Source" toggle; its relative links (`mdRelLinks`, resolved against the document's folder by `fileRelPath`, both
 pure) are replaced before the analysis by a `code` span carrying a rank, which `mdInlineNodes` turns into the link of
-that file (`mdLinks`): the message parser itself is unchanged and still links `http(s)` only. Any other text is shown
-as source with line numbers, cut at 2 million characters. What the server does not serve as `text/plain` (image, PDF,
-binary) is handed to the browser; names with such an extension keep the plain link to `/api/file` (`fileViewKind`).
+that file (`mdLinks`): the message parser itself is unchanged and still links `http(s)` only. `fileViewKind` (pure)
+picks the view from the extension, each formatted view with the same "Source" toggle: a CSV or TSV file is a table
+(`csvSep`, `csvRows`, pure; 2,000 lines), a JSON or JSONL file a tree of `details` whose children are drawn when
+opened, 200 at a time (`jsonDoc`, `jsonBrief`, pure; `jsonNode`), an HTML file a preview in an `iframe` filled by
+`srcdoc` with an empty `sandbox` attribute — no script, no access to the server's origin, relative resources not
+loaded. An image or a PDF is an `img` or an `iframe` on `/api/file`, which checks the content. Any other text is
+shown as source with line numbers; text is cut at 2 million characters. An unreadable JSON falls back to the source.
+Names the window has no view for (archive, office document) keep the plain link to `/api/file`.
 On the machine itself (not remotely, not for another machine's file), 📂 posts `/api/reveal`, an action in
 `REMOTE_NEVER`: the same resolution, then `explorer.exe /select,"<path>"`, not waited for.
 

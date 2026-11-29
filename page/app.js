@@ -7513,8 +7513,8 @@ function openImage(p) {
 // ── Fichiers cités ──
 // Claude écrit « les scripts sont dans le scratchpad : `simulate.js` » ou « voir `server/src/http.ts` » : quand le nom
 // désigne un fichier de la session (son dossier, son scratchpad, celui d'une session citée par le début de son
-// identifiant), le `code` devient un lien : clic = le lire dans une fenêtre à lui (« Visionneuse de fichier » ; une image
-// ou un PDF : dans un onglet), ⬇ = le télécharger. Le serveur dit lesquels
+// identifiant), le `code` devient un lien : clic = le lire dans une fenêtre à lui (« Visionneuse de fichier »),
+// ⬇ = le télécharger. Le serveur dit lesquels
 // existent (/api/files, une demande groupée après le dessin) ; le lien est posé à la place du `code`, sans redessiner.
 // PURE (testée) : le texte d'un `code` peut-il être un nom de fichier ? Une extension, pas d'URL, pas d'espace hors
 // d'un chemin absolu, aucun caractère de code (parenthèse, =, virgule…).
@@ -7603,7 +7603,7 @@ function fileCode(name, label) {
 }
 function fileLink(f, name, path, label) {
   const w = el('span', 'mdfile' + (label ? ' lb' : '')), a = el('a'), d = el('a', 'mdfdl', '⬇'), stop = e => e.stopPropagation();   // tuile de la mosaïque : le clic n'ouvre pas la session
-  const view = fileViewKind(path || name);   // texte ou Markdown : la visionneuse ; image, PDF, binaire : l'onglet du navigateur
+  const view = fileViewKind(path || name);   // ce que la visionneuse sait montrer ; le reste (archive, document bureautique) : le navigateur
   a.href = view ? location.pathname + fileViewUrl(f, name) : fileUrl(f, name); a.target = '_blank'; a.rel = 'noopener'; a.append(el('code', null, label || name));
   a.title = path + (view ? T(' — clic : lire dans une fenêtre', ' — click: read in a window') : T(' — clic : ouvrir dans un onglet', ' — click: open in a tab'));
   a.onclick = view ? e => { e.stopPropagation(); if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openFileView(f, name); } : stop;
@@ -7647,15 +7647,23 @@ async function resolveFiles() {
 // ── Visionneuse de fichier (fenêtre à part, lecture seule) ──
 // Le clic sur un fichier cité l'ouvre dans une fenêtre du navigateur à lui : la page elle-même, à l'adresse
 // ?view=file&id=<session>&name=<nom>[&hints=…][&machine=…] (FILE_WIN). Un Markdown y est rendu comme un message de
-// Claude, avec son sommaire et une bascule « source » ; tout autre texte s'y lit avec ses numéros de ligne. Rien de
+// Claude, avec son sommaire ; un CSV en tableau, un JSON en arbre repliable, un HTML en aperçu sans script, chacun
+// avec sa bascule « Source » ; une image ou un PDF tels que le navigateur les affiche ; tout autre texte avec ses
+// numéros de ligne. Rien de
 // neuf côté serveur : la fenêtre lit /api/files (le chemin) et /api/file (le contenu), comme le lien d'avant, avec les
-// mêmes refus. Elle ne lit pas l'état du poste et ne dessine ni liste ni session (start.js). Ce que le serveur ne sert
-// pas en texte (image, PDF, binaire) est laissé au navigateur.
-// PURE (testée) : ce que la visionneuse fait d'un nom — 'md' (rendu), 'text' (source numérotée), '' (pas pour elle).
+// mêmes refus. Elle ne lit pas l'état du poste et ne dessine ni liste ni session (start.js). Une archive ou un
+// document bureautique gardent le lien d'avant : le navigateur les télécharge.
+// PURE (testée) : ce que la visionneuse fait d'un nom — 'md' (rendu), 'csv' (tableau), 'json' (arbre), 'html' (aperçu
+// sans script), 'image', 'pdf', 'text' (source numérotée), '' (pas pour elle : archive, document bureautique…).
 function fileViewKind(name) {
   const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(name == null ? '' : name)), x = m ? m[1].toLowerCase() : '';
   if (x === 'md' || x === 'markdown' || x === 'mdx') return 'md';
-  return /^(png|jpe?g|gif|webp|bmp|ico|svg|pdf|zip|7z|gz|tgz|rar|exe|dll|docx?|xlsx?|pptx?|mp[34]|wav|mov|woff2?|ttf)$/.test(x) ? '' : 'text';
+  if (x === 'csv' || x === 'tsv') return 'csv';
+  if (x === 'json' || x === 'jsonl' || x === 'ndjson') return 'json';
+  if (x === 'html' || x === 'htm') return 'html';
+  if (/^(png|jpe?g|gif|webp|bmp)$/.test(x)) return 'image';
+  if (x === 'pdf') return 'pdf';
+  return /^(ico|zip|7z|gz|tgz|rar|exe|dll|docx?|xlsx?|pptx?|mp[34]|wav|mov|woff2?|ttf)$/.test(x) ? '' : 'text';
 }
 // PURES (testées) : l'adresse de la fenêtre d'un fichier, et sa lecture (null : pas une telle adresse, ou mal formée).
 function fileViewUrl(f, name) {
@@ -7712,15 +7720,87 @@ function openFileView(f, name) {
   if (!window.open(url, 'sd-file-' + (h >>> 0).toString(36), 'popup,width=1040,height=920')) say(T('fenêtre bloquée par le navigateur', 'window blocked by the browser'));
 }
 const FILE_VIEW_MAX = 2000000;                        // caractères affichés ; au-delà, le début seulement (le fichier entier : « brut »)
+const CSV_VIEW_MAX = 2000;                            // lignes d'un tableau ; au-delà, « Source » ou « brut »
+// PURE (testée) : séparateur d'un CSV d'après sa première ligne — celui qui y revient le plus hors guillemets (le « ; »
+// des tableurs français, « , », la tabulation) ; la virgule à défaut.
+function csvSep(text) {
+  const line = String(text == null ? '' : text).split('\n', 1)[0], n = { ',': 0, ';': 0, '\t': 0 }; let q = false;
+  for (const c of line) { if (c === '"') q = !q; else if (!q && c in n) n[c]++; }
+  return n['\t'] > n[';'] && n['\t'] > n[','] ? '\t' : n[';'] > n[','] ? ';' : ',';
+}
+// PURE (testée) : les lignes d'un CSV, `max` au plus — champ entre guillemets, guillemet doublé, saut de ligne dans un
+// champ. Rend { rows, more } ; more : il reste du texte après la dernière ligne rendue.
+function csvRows(text, sep, max) {
+  const s = String(text == null ? '' : text), rows = []; let row = [], cell = '', q = false, i = 0;
+  const end = () => { row.push(cell); cell = ''; };
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c !== '"') cell += c; else if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; continue; }
+    if (c === '"' && cell === '') q = true;
+    else if (c === sep) end();
+    else if (c === '\n') { end(); rows.push(row); row = []; if (rows.length >= max) { i++; break; } }
+    else if (c !== '\r') cell += c;
+  }
+  if (i >= s.length && (cell !== '' || row.length)) { end(); rows.push(row); }
+  return { rows, more: i < s.length };
+}
+// PURE (testée) : le contenu d'un fichier JSON, ou d'un JSONL quand `lines` (une valeur par ligne non vide, rendues
+// en tableau). Rend { ok, value, bad } ; bad : lignes illisibles d'un JSONL (la dernière d'un fichier coupé).
+function jsonDoc(text, lines) {
+  const s = String(text == null ? '' : text);
+  if (!lines) { try { return { ok: true, value: JSON.parse(s), bad: 0 }; } catch { return { ok: false, value: null, bad: 0 }; } }
+  const value = []; let bad = 0;
+  for (const l of s.split('\n')) { if (!l.trim()) continue; try { value.push(JSON.parse(l)); } catch { bad++; } }
+  return { ok: value.length > 0, value, bad };
+}
+// PURE (testée) : ce qu'un objet ou un tableau replié dit de lui — « [ 12 ] », « { id, nom, … } ».
+function jsonBrief(v) {
+  if (Array.isArray(v)) return '[ ' + v.length + ' ]';
+  if (v && typeof v === 'object') { const k = Object.keys(v); return k.length ? '{ ' + (k.length > 4 ? k.slice(0, 4).join(', ') + ', …' : k.join(', ')) + ' }' : '{ }'; }
+  return JSON.stringify(v);
+}
+// Une valeur JSON : une ligne, ou un bloc repliable dont les enfants ne sont dessinés qu'à l'ouverture, 200 à la fois.
+function jsonNode(key, v, open) {
+  if (!v || typeof v !== 'object') {
+    const l = el('div', 'jl'); if (key !== null) l.append(el('span', 'jk', key), ': ');
+    l.append(el('span', 'jv ' + (v === null ? 'nul' : typeof v), typeof v === 'string' ? JSON.stringify(v) : String(v))); return l;
+  }
+  const d = el('details', 'jn'), sm = el('summary'), body = el('div', 'jc'), keys = Array.isArray(v) ? null : Object.keys(v), n = keys ? keys.length : v.length;
+  if (key !== null) sm.append(el('span', 'jk', key), ': ');
+  sm.append(el('span', 'jb', jsonBrief(v)));
+  let filled = 0;
+  const fill = () => {
+    const to = Math.min(n, filled + 200); body.querySelector(':scope > .jmore')?.remove();
+    for (; filled < to; filled++) body.append(keys ? jsonNode(keys[filled], v[keys[filled]], false) : jsonNode(String(filled), v[filled], false));
+    if (filled < n) { const b = el('button', 'quick jmore', T('… ' + (n - filled) + ' de plus', '… ' + (n - filled) + ' more')); b.onclick = fill; body.append(b); }
+  };
+  d.ontoggle = () => { if (d.open && !filled && n) fill(); };
+  d.append(sm, body); if (open) { d.open = true; fill(); }
+  return d;
+}
+// Le tableau d'un CSV : la première ligne en en-tête, les lignes numérotées.
+function csvTable(text, sep) {
+  const r = csvRows(text, sep, CSV_VIEW_MAX + 1), w = el('div', 'fvcsv'), tb = el('table');
+  if (!r.rows.length) return null;
+  const more = r.more || r.rows.length > CSV_VIEW_MAX, rows = r.rows.slice(0, CSV_VIEW_MAX);
+  rows.forEach((cells, i) => {
+    const tr = el('tr'); tr.append(el(i ? 'td' : 'th', 'n', i ? String(i) : ''));
+    for (const c of cells) tr.append(el(i ? 'td' : 'th', null, c));
+    tb.append(tr);
+  });
+  if (more) w.append(el('div', 'fvnote', T('Tableau long : les ' + (CSV_VIEW_MAX - 1) + ' premières lignes. « Source » ou « brut » montrent la suite.', 'Long table: the first ' + (CSV_VIEW_MAX - 1) + ' rows. "Source" or "raw" show the rest.')));
+  w.append(tb); return w;
+}
 // La fenêtre elle-même (appelée par start.js quand l'adresse est celle d'un fichier).
 function fileViewStart() {
   const f = { id: FILE_WIN.id, machine: FILE_WIN.machine, hints: FILE_WIN.hints }, name = FILE_WIN.name, short = name.split(/[\\/]/).pop();
-  const kind = fileViewKind(name), at = f.machine ? { machine: f.machine } : null;
-  let text = null, path = '', source = kind !== 'md';
+  const kind = fileViewKind(name) || 'text', media = kind === 'image' || kind === 'pdf', at = f.machine ? { machine: f.machine } : null;
+  const VIEW = { md: T('Rendu', 'Rendered'), csv: T('Tableau', 'Table'), json: T('Arbre', 'Tree'), html: T('Aperçu', 'Preview') };   // les types qui ont une vue mise en forme
+  let text = null, path = '', source = !VIEW[kind];
   document.body.classList.add('filewin'); document.title = appTitle(short, location.hostname);
   const root = el('div'), bar = el('div', 'fvbar'), body = el('div', 'fvbody'), toc = el('nav', 'fvtoc'), doc = el('div', 'fvdoc');
   const where = el('span', 'fvpath', name), sayBox = el('span', 'fvsay'), mode = el('button', 'quick'), again = el('button', 'quick', '↻'), raw = el('a', 'quick', T('brut ↗', 'raw ↗')), dl = el('a', 'quick', '⬇');
-  root.id = 'fview'; sayBox.id = 'fvsay'; sayBox.setAttribute('role', 'status'); toc.hidden = true; mode.hidden = kind !== 'md';
+  root.id = 'fview'; sayBox.id = 'fvsay'; sayBox.setAttribute('role', 'status'); toc.hidden = true; mode.hidden = !VIEW[kind];
   again.title = T('Relire le fichier', 'Read the file again');
   raw.href = fileUrl(f, name); raw.target = '_blank'; raw.rel = 'noopener'; raw.title = T('Le fichier tel quel, dans un onglet', 'The file as it is, in a tab');
   dl.href = fileUrl(f, name, true); dl.title = T('Télécharger', 'Download'); dl.setAttribute('download', short);
@@ -7729,20 +7809,13 @@ function fileViewStart() {
     const x = el('button', 'quick', '📂'); x.title = T('Ouvrir dans l’explorateur', 'Show in Explorer'); x.onclick = () => void revealFile(f, name); bar.append(x);
   }
   body.append(toc, doc); root.append(bar, body); document.body.append(root);
-  const note = t => doc.replaceChildren(el('div', 'fvnote', t));
+  const note = t => { doc.className = 'fvdoc'; doc.replaceChildren(el('div', 'fvnote', t)); };
   const modeLabel = () => {
-    mode.textContent = source ? T('Rendu', 'Rendered') : T('Source', 'Source');
-    mode.title = source ? T('Afficher le document mis en forme', 'Show the formatted document') : T('Afficher le texte du fichier', 'Show the text of the file');
+    mode.textContent = source ? VIEW[kind] || '' : T('Source', 'Source');
+    mode.title = source ? T('Afficher le fichier mis en forme', 'Show the formatted file') : T('Afficher le texte du fichier', 'Show the text of the file');
   };
-  const draw = () => {
-    modeLabel();
-    const cut = text.length > FILE_VIEW_MAX, shown = cut ? text.slice(0, FILE_VIEW_MAX) : text;
-    doc.replaceChildren(); toc.replaceChildren(); toc.hidden = true;
-    if (cut) doc.append(el('div', 'fvnote', T('Fichier long : seul le début est affiché. « brut » l’ouvre en entier.', 'Long file: only its beginning is shown. "raw" opens all of it.')));
-    if (source) {
-      const w = el('div', 'fvsrc'), n = shown.split('\n').length;
-      w.append(el('pre', 'fvnum', Array.from({ length: n }, (_, i) => i + 1).join('\n')), el('pre', 'fvtxt', shown)); doc.append(w); return;
-    }
+  // Markdown : le rendu des messages, les liens relatifs suivis (mdRelLinks), le sommaire à partir de trois titres.
+  const drawMd = shown => {
     const rel = mdRelLinks(shown, path), prevF = mdFiles, prevL = mdLinks;
     mdFiles = f; mdLinks = rel.links;
     try { doc.append(mdRender({ t: rel.text })); } finally { mdFiles = prevF; mdLinks = prevL; }
@@ -7755,16 +7828,51 @@ function fileViewStart() {
     }
     toc.hidden = false;
   };
+  // La vue mise en forme d'un texte ; false quand il n'y en a pas (JSON illisible, CSV vide) : la source la remplace.
+  const drawView = shown => {
+    if (kind === 'md') { drawMd(shown); return true; }
+    if (kind === 'html') {   // aperçu isolé : ni script, ni accès à l'origine du serveur (sandbox sans aucune permission)
+      const fr = el('iframe', 'fvframe'); fr.setAttribute('sandbox', ''); fr.setAttribute('referrerpolicy', 'no-referrer'); fr.title = short; fr.srcdoc = shown;
+      doc.classList.add('fvfull'); doc.append(fr); return true;
+    }
+    if (kind === 'csv') { const t = csvTable(shown, /\.tsv$/i.test(name) ? '\t' : csvSep(shown)); if (t) doc.append(t); return !!t; }
+    const j = jsonDoc(shown, /\.(jsonl|ndjson)$/i.test(name));
+    if (!j.ok) { doc.append(el('div', 'fvnote', T('JSON illisible : voici le texte du fichier.', 'Unreadable JSON: here is the text of the file.'))); return false; }
+    const w = el('div', 'fvjson');
+    if (j.bad) w.append(el('div', 'fvnote', T(j.bad + (j.bad > 1 ? ' lignes illisibles ignorées.' : ' ligne illisible ignorée.'), j.bad + (j.bad > 1 ? ' unreadable lines skipped.' : ' unreadable line skipped.'))));
+    w.append(jsonNode(null, j.value, true)); doc.append(w); return true;
+  };
+  const draw = () => {
+    modeLabel();
+    const cut = text.length > FILE_VIEW_MAX, shown = cut ? text.slice(0, FILE_VIEW_MAX) : text;
+    doc.className = 'fvdoc'; doc.replaceChildren(); toc.replaceChildren(); toc.hidden = true;
+    if (cut) doc.append(el('div', 'fvnote', T('Fichier long : seul le début est affiché. « brut » l’ouvre en entier.', 'Long file: only its beginning is shown. "raw" opens all of it.')));
+    if (!source && drawView(shown)) return;
+    const w = el('div', 'fvsrc'), n = shown.split('\n').length;
+    w.append(el('pre', 'fvnum', Array.from({ length: n }, (_, i) => i + 1).join('\n')), el('pre', 'fvtxt', shown)); doc.append(w);
+  };
+  // Image ou PDF : le navigateur l'affiche lui-même, dans la fenêtre ; le serveur en a vérifié le contenu (/api/file).
+  const drawMedia = () => {
+    const src = fileUrl(f, name) + '&t=' + Date.now();   // relu à chaque « ↻ »
+    doc.className = 'fvdoc fvfull'; doc.replaceChildren();
+    if (kind === 'pdf') { const fr = el('iframe', 'fvframe'); fr.title = short; fr.src = src; doc.append(fr); return; }
+    const img = el('img', 'fvimg'); img.alt = short; img.title = T('Clic : taille réelle ou ajustée à la fenêtre', 'Click: actual size or fitted to the window');
+    img.onclick = () => doc.classList.toggle('fvzoom');
+    img.onerror = () => note(T('image illisible ou introuvable dans les dossiers de la session', 'image unreadable or not found in the session\'s folders'));
+    img.src = src; doc.append(img);
+  };
   const load = async () => {
     const top = doc.scrollTop;
     if (text === null) note(T('Lecture…', 'Reading…'));
     try {
       const q = '?id=' + encodeURIComponent(f.id) + (f.hints ? '&hints=' + f.hints : '');
-      const [fr, r] = await Promise.all([fetch(sx(at, '/api/files' + q + '&names=' + encodeURIComponent(name)), { cache:'no-store' }).then(x => (x.ok ? x.json() : {})).catch(() => ({})), fetch(fileUrl(f, name), { cache:'no-store' })]);
+      const found = fetch(sx(at, '/api/files' + q + '&names=' + encodeURIComponent(name)), { cache:'no-store' }).then(x => (x.ok ? x.json() : {})).catch(() => ({}));
+      const named = fr => { path = (fr.found && fr.found[name]) || ''; where.textContent = path || name; where.title = path || name; };
+      if (media) { named(await found); if (path) drawMedia(); else note(T('fichier introuvable dans les dossiers de la session', 'file not found in the session\'s folders')); return; }
+      const [fr, r] = await Promise.all([found, fetch(fileUrl(f, name), { cache:'no-store' })]);
       if (!r.ok) { text = null; note((await r.text()) || T('fichier illisible', 'unreadable file')); return; }
-      if (!/^text\/plain/i.test(r.headers.get('content-type') || '')) { location.replace(fileUrl(f, name)); return; }   // image, PDF, binaire : au navigateur
-      text = (await r.text()).replace(/\r\n?/g, '\n'); path = (fr.found && fr.found[name]) || '';
-      where.textContent = path || name; where.title = path || name;
+      if (!/^text\/plain/i.test(r.headers.get('content-type') || '')) { location.replace(fileUrl(f, name)); return; }   // contenu qui n'est pas du texte : au navigateur
+      text = (await r.text()).replace(/\r\n?/g, '\n'); named(fr);
       draw(); doc.scrollTop = top;
     } catch { if (text === null) note(T('serveur injoignable', 'server unreachable')); else say(T('serveur injoignable', 'server unreachable')); }
   };

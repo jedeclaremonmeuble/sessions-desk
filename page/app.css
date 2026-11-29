@@ -631,6 +631,17 @@ body.filewin #app, body.filewin #offline { display:none; }
 .fvdoc .md pre.mdcode { max-height:none; } .fvdoc .md .mdh, .fvdoc .md p, .fvdoc .md .mdli, .fvdoc .md blockquote { max-width:none; }
 /* Lien d'un document vers un autre fichier : un lien dans le texte, sans l'allure d'un `code` ni ses boutons. */
 .fvdoc .md .mdfile.lb code, .fvdoc .md code[data-flabel] { font:inherit; background:none; border:0; padding:0; } .fvdoc .md .mdfile.lb .mdfdl { display:none; }
+/* Vues par type : aperçu HTML et PDF (cadre plein), image, tableau CSV, arbre JSON. */
+.fvdoc.fvfull { padding:0; display:flex; flex-direction:column; overflow:auto; } .fvdoc.fvfull > .fvnote { margin:8px 12px; }
+.fvframe { flex:1; min-height:0; width:100%; border:0; background:#fff; }
+.fvimg { margin:auto; max-width:100%; max-height:100%; object-fit:contain; cursor:zoom-in; } .fvdoc.fvzoom .fvimg { max-width:none; max-height:none; cursor:zoom-out; }
+.fvdoc .quick { font-size:12px; padding:2px 9px; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; cursor:pointer; }
+.fvcsv table { border-collapse:collapse; font-size:13px; } .fvcsv th, .fvcsv td { border:1px solid var(--line); padding:3px 8px; text-align:left; vertical-align:top; white-space:pre-wrap; max-width:60ch; overflow-wrap:anywhere; }
+.fvcsv th { position:sticky; top:-18px; background:var(--sel); } .fvcsv .n { color:var(--mute); text-align:right; user-select:none; font-variant-numeric:tabular-nums; }
+.fvcsv tr:nth-child(2n+3) td { background:color-mix(in srgb, var(--line) 40%, transparent); }
+.fvjson { font:12.5px/1.55 "Cascadia Mono", Consolas, ui-monospace, monospace; } .fvjson .jc { margin-left:18px; } .fvjson .jl { padding-left:14px; overflow-wrap:anywhere; white-space:pre-wrap; }
+.fvjson summary { cursor:pointer; } .fvjson .jk { color:var(--mute); } .fvjson .jb { color:var(--mute); opacity:.75; } .fvjson details[open] > summary .jb { opacity:.4; }
+.fvjson .jv.string { color:var(--done); } .fvjson .jv.number, .fvjson .jv.boolean, .fvjson .jv.nul { color:var(--shell); } .fvjson .jmore { margin:2px 0 2px 14px; }
 .fvnote { color:var(--mute); margin:0 0 12px; white-space:pre-wrap; }
 .fvsrc { display:flex; gap:14px; font:12.5px/1.5 "Cascadia Mono", Consolas, ui-monospace, monospace; }
 .fvsrc pre { margin:0; font:inherit; white-space:pre; } .fvsrc .fvnum { flex:none; text-align:right; color:var(--mute); user-select:none; }
