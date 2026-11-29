@@ -1,7 +1,7 @@
 // Cache de 15 s de la vue du lanceur : un ordre (livrer la PR…) le vide, et une vue qui LISAIT l'état pendant l'ordre
 // ne le remplit pas avec l'étape d'avant — la page gardait « PR à valider » et « Livrer la PR » après le clic.
 // Dossier du lanceur fictif, faux pilote : aucune session réelle, aucun port.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
@@ -211,7 +211,9 @@ describe('vue du lanceur : cache et ordre', () => {
       const r = ((await launcher.view(24)).runs as { hd: string; files: { name: string; size: number }[] }[]).find((x) => x.hd === '222222')!;
       return r.files.map((x) => `${x.name}:${x.size}`).join(' ');
     };
-    writeFileSync(join(run, 'transcript.jsonl'), 'a\n', 'utf8'); writeFileSync(join(run, 'result.md'), 'un', 'utf8');
+    // Un dossier modifié à l'instant n'est pas gardé (test suivant) : celui-ci le vieillit, à une date choisie.
+    const aged = (secs: number): void => { const t = new Date(Date.now() - secs * 1000); utimesSync(run, t, t); };
+    writeFileSync(join(run, 'transcript.jsonl'), 'a\n', 'utf8'); writeFileSync(join(run, 'result.md'), 'un', 'utf8'); aged(60);
     expect(await files()).toBe('result.md:2');
     // Fichier réécrit sur place, rien d'autre ne bouge : la liste gardée répond (limite connue, bornée à dix minutes).
     writeFileSync(join(run, 'result.md'), 'quatre', 'utf8');
@@ -220,12 +222,27 @@ describe('vue du lanceur : cache et ordre', () => {
     writeFileSync(join(run, 'transcript.jsonl'), 'a\nb\n', 'utf8');
     expect(await files()).toBe('result.md:6');
     // Un fichier de plus : la date du dossier change, la liste est relue.
-    writeFileSync(join(run, 'pr.md'), 'titre', 'utf8');
+    writeFileSync(join(run, 'pr.md'), 'titre', 'utf8'); aged(30);
     expect(await files()).toContain('pr.md:5');
     // Dix minutes plus tard, une réécriture sur place est vue.
     writeFileSync(join(run, 'result.md'), 'x', 'utf8');
     expect(await files()).toContain('result.md:6');
     vi.useFakeTimers({ now: Date.now() + 10 * 60000 + 1000, toFake: ['Date'] });
     try { expect(await files()).toContain('result.md:1'); } finally { vi.useRealTimers(); }
+  });
+  test('fichiers d’un run : un dossier modifié à l’instant n’est pas gardé — un fichier ajouté dans le même pas d’horloge est vu', async () => {
+    const stamp = new Date(Date.now() - 60000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    const run = join(root, 'runs', 'HD-444444', stamp + '-dev'); mkdirSync(run, { recursive: true });
+    const files = async (): Promise<string> => {
+      launcher.invalidate();
+      const r = ((await launcher.view(24)).runs as { hd: string; files: { name: string; size: number }[] }[]).find((x) => x.hd === '444444')!;
+      return r.files.map((x) => `${x.name}:${x.size}`).join(' ');
+    };
+    // La même date de dossier avant et après l'ajout : ce que donne une horloge de système de fichiers qui n'a pas avancé.
+    const t = new Date();
+    writeFileSync(join(run, 'transcript.jsonl'), 'a\n', 'utf8'); writeFileSync(join(run, 'result.md'), 'un', 'utf8'); utimesSync(run, t, t);
+    expect(await files()).toBe('result.md:2');
+    writeFileSync(join(run, 'pr.md'), 'titre', 'utf8'); utimesSync(run, t, t);
+    expect(await files()).toContain('pr.md:5');
   });
 });
