@@ -3,7 +3,8 @@
 //  - temps de travail : somme des lignes `turn_duration` du transcript, une par tour terminé. Le tour en cours n'y est
 //    pas : la page le dit à part (statut « au travail depuis… »).
 //  - sous-agents : un fichier `<transcript sans .jsonl>/subagents/agent-<id>.jsonl` par sous-agent, et à côté
-//    `agent-<id>.meta.json` (type, description, premier plan ou arrière-plan, fini ou non).
+//    `agent-<id>.meta.json` (type, description, premier plan ou arrière-plan, fini ou non). Pour un sous-agent dont la
+//    fin n'est pas notée, son dernier appel d'outil : la page le montre sous la conversation tant qu'il travaille.
 //  - fichiers et livrables : ce que les outils de la session (et de ses sous-agents) ont réellement écrit, lu dans le
 //    résultat de chaque outil (`toolUseResult` : `filePath` d'un Write ou d'un Edit réussi, `gitOperation.pr` d'une
 //    pull request créée). Un outil refusé n'y est pas.
@@ -38,6 +39,8 @@ export interface AgentRun {
   tools: number;
   /** Contexte de son dernier appel au modèle (entrée + cache + sortie), le chiffre que montre le terminal. */
   tokens: number | null;
+  /** Son dernier appel d'outil (« Read src/app.ts »), tant que sa fin n'est pas notée : ce qu'il fait en ce moment. */
+  doing: string | null;
 }
 /** Fichier écrit par un outil de la session. */
 export interface FileOut {
@@ -269,6 +272,31 @@ const num = (s: string, key: string): number => { const m = new RegExp(`"${key}"
 const when = (s: string | undefined): number | null => { const t = s ? Date.parse(s) : NaN; return Number.isFinite(t) ? t : null; };
 const str = (v: unknown, max: number): string | null => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null;
 
+const DOING_KEYS = ['description', 'command', 'file_path', 'pattern', 'path', 'url', 'query', 'skill', 'prompt'];
+/** Le dernier appel d'outil d'un transcript, en une ligne courte : le nom de l'outil et ce qu'il vise (un fichier par
+ *  ses deux derniers segments). Le même texte cité dans un message (guillemets échappés) ne compte pas. PURE. */
+export function lastTool(text: string): string | null {
+  const at = text.lastIndexOf('"type":"tool_use"');
+  if (at < 0) return null;
+  const start = text.lastIndexOf('\n', at) + 1, nl = text.indexOf('\n', at), end = nl < 0 ? text.length : nl;
+  if (end - start > 2_000_000) return null;
+  try {
+    const j = JSON.parse(text.slice(start, end)) as { message?: { content?: unknown } };
+    const blocks = Array.isArray(j.message?.content) ? j.message.content as Array<Record<string, unknown>> : [];
+    const b = blocks.filter((x) => x && typeof x === 'object' && x.type === 'tool_use').pop();
+    const name = b ? str(b.name, 60) : null;
+    if (!b || !name) return null;
+    const input = b.input && typeof b.input === 'object' ? b.input as Record<string, unknown> : {};
+    for (const k of DOING_KEYS) {
+      const v = str(input[k], 4000);
+      if (!v) continue;
+      const one = k === 'file_path' || k === 'path' ? v.split(/[\\/]/).filter(Boolean).slice(-2).join('/') : v.split(/\r?\n/)[0]!.trim();
+      return `${name} ${one.length > 100 ? one.slice(0, 100) + '…' : one}`;
+    }
+    return name;
+  } catch { return null; }
+}
+
 /** Ce que le transcript d'un sous-agent dit de lui (`text`) complété par son .meta.json (`meta`, null s'il manque). PURE. */
 export function agentRun(id: string, text: string, meta: unknown): AgentRun {
   const m = meta && typeof meta === 'object' && !Array.isArray(meta) ? meta as Record<string, unknown> : {};
@@ -282,9 +310,10 @@ export function agentRun(id: string, text: string, meta: unknown): AgentRun {
   const tokens = u ? num(u, 'input_tokens') + num(u, 'cache_creation_input_tokens') + num(u, 'cache_read_input_tokens') + num(u, 'output_tokens') : 0;
   let model = str(m.model, 80);
   if (!model) { const mI = text.lastIndexOf('"model":"claude-'); const mm = mI >= 0 ? /"model":"([^"]+)"/.exec(text.slice(mI, mI + 120)) : null; model = mm ? mm[1]! : null; }
+  const finished = m.finished === true;
   return {
     id, type: str(m.agentType, 80), description: str(m.description, 200), model,
-    background: m.requestShape === 'background', finished: m.finished === true,
+    background: m.requestShape === 'background', finished, doing: finished ? null : lastTool(text),
     depth: typeof m.spawnDepth === 'number' && m.spawnDepth >= 1 && m.spawnDepth <= 9 ? Math.floor(m.spawnDepth) : 1,
     startedAt: when(first?.[1]), lastAt: when(last?.[1]), tools: tools.size, tokens: tokens || null,
   };

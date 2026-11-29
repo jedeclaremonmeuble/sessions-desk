@@ -130,7 +130,8 @@ longer explanations.
   about "waiting for your decision". Nothing is read again to answer: it shows what the server knew at that moment.
 - **Indicators** — in the header of a session: the time it worked (sum of its finished turns, their number, the
   longest one) and the subagents it started, each with its type, duration, tool uses, context size and model, and
-  whether it is still running. What Claude Code only shows in its terminal.
+  whether it is still running. What Claude Code only shows in its terminal. In the conversation view, the subagents
+  at work are listed under the messages, each with what it is doing right now (its last tool call).
 - **Summary** — the sentence or two Claude Code writes about a session when you come back to it (where it stands,
   what comes next), with the earlier ones folded; "Sum up", on the title line of the section, asks for one (`/recap`). A long
   summary is cut to a few lines, "read all" unfolds it. Read from the transcript, so a closed session keeps its
