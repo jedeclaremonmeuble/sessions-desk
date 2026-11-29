@@ -151,7 +151,9 @@ export interface UiConfig { pathPrefix: string; prUrl: string; ticketUrl: string
   /** Boutons qui envoient une commande « / » toute faite. null : ceux par défaut (commands.ts) ; [] : aucun. */
   shortcuts: Shortcut[] | null;
   /** Motifs des serveurs MCP à ne pas montrer ni signaler (mcp.ts). */
-  mcpHidden: string[] }
+  mcpHidden: string[];
+  /** Nom court et couleur de chaque compte Claude (parseUiAccounts). */
+  accounts: AccountLook[] }
 /** Seuils du quota hebdomadaire (en %) : `warn` = orange, `alert` = rouge + alerte du lanceur. */
 export interface QuotaLevels { warn: number; alert: number }
 export const DEFAULT_QUOTA: QuotaLevels = Object.freeze({ warn: 75, alert: 90 });
@@ -170,7 +172,7 @@ export const DEFAULT_MODELS: readonly ModelCost[] = Object.freeze([
   { match: 'fable', label: 'Fable', cost: 2, note: '8 $ / 40 $', offer: true },
   { match: 'mythos', label: 'Mythos', cost: 2, note: '8 $ / 40 $', offer: false },
 ]);
-export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', ticketUrl: '', ticketLabel: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null, mcpHidden: [] };
+export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', ticketUrl: '', ticketLabel: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null, mcpHidden: [], accounts: [] };
 /** Ordre « Lancer maintenant » d'un automate : `python <cli> <args…>`. `confirm` non vide ⇒ la page demande avant. */
 export interface AutomationOrder { id: string; label: string; args: string[]; confirm: string }
 /** Ce qu'un automate dit de ce qu'il surveille : `field` = clé de la ligne d'historique, les listes = ses valeurs. */
@@ -298,7 +300,25 @@ export function parseUi(raw: unknown, env: PathEnv): UiConfig {
   const label = typeof u.ticketLabel === 'string' ? u.ticketLabel.trim().slice(0, 30) : '';
   // language : langue de la page sur ce poste ('en' ou 'fr') ; vide = celle du navigateur. Un choix fait dans la page l'emporte.
   const language = u.language === 'en' || u.language === 'fr' ? u.language : '';
-  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), ticketUrl: httpUrl(u.ticketUrl), ticketLabel: label, language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts), mcpHidden: parseMcpHidden(u.mcpHidden) };
+  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), ticketUrl: httpUrl(u.ticketUrl), ticketLabel: label, language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts), mcpHidden: parseMcpHidden(u.mcpHidden), accounts: parseUiAccounts(u.accounts) };
+}
+
+/** Clé `ui.accounts` : le nom court et la couleur sous lesquels la page montre un compte Claude —
+ *  `[{ "account": "moi@example.com", "name": "pro", "color": "#2563eb" }]`. `account` : l'adresse du compte, rendue en
+ *  minuscules ; `name` : 20 caractères au plus ; `color` : `#rgb` ou `#rrggbb`. L'un des deux suffit. 20 comptes au
+ *  plus ; une entrée invalide ou en double est ignorée sans éteindre les autres. Affichage seulement. */
+export interface AccountLook { account: string; name: string; color: string }
+export function parseUiAccounts(v: unknown): AccountLook[] {
+  if (!Array.isArray(v)) return [];
+  const out: AccountLook[] = [];
+  for (const x of v.slice(0, 20)) {
+    const o = obj(x), account = typeof o?.account === 'string' ? o.account.trim().toLowerCase() : '';
+    if (!o || account.length > 254 || !/^[^\s@'"`;]+@[^\s@'"`;]+$/.test(account) || out.some((e) => e.account === account)) continue;
+    const name = typeof o.name === 'string' ? o.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 20) : '';
+    const color = typeof o.color === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(o.color.trim()) ? o.color.trim().toLowerCase() : '';
+    if (name || color) out.push({ account, name, color });
+  }
+  return out;
 }
 
 /** `ui.models` : 30 entrées au plus ; une entrée sans `match` ou sans coût positif est ignorée. Liste absente,

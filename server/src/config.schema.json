@@ -933,6 +933,35 @@
           },
           "description": "MCP servers not to show nor flag: displayed name, case-insensitive, * = any run of characters.",
           "maxItems": 50
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["account"],
+            "properties": {
+              "account": {
+                "type": "string",
+                "description": "Address of the Claude account.",
+                "pattern": "^[^\\s@'\"`;]+@[^\\s@'\"`;]+$",
+                "maxLength": 254
+              },
+              "name": {
+                "type": "string",
+                "description": "Short name shown in place of the address.",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "color": {
+                "type": "string",
+                "description": "Colour of the dot shown before the name: #rgb or #rrggbb.",
+                "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"
+              }
+            }
+          },
+          "description": "Short name and colour of each Claude account, for display only.",
+          "maxItems": 20
         }
       }
     },

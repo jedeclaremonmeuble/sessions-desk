@@ -159,7 +159,14 @@
       "warn": 150000,
       "alert": 300000
     },
-    "mcpHidden": []
+    "mcpHidden": [],
+    "accounts": [
+      {
+        "account": "you@example.com",
+        "name": "pro",
+        "color": "#2563eb"
+      }
+    ]
   },
   "claudeArgs": "",
   "peers": [],
