@@ -12,9 +12,13 @@
 //
 // Rien n'est lu tant que personne ne demande la vue (/api/consumption) ; la lecture est alors incrémentale, par
 // morceaux, sans jamais retenir la file des actions : la route rend ce qui est déjà lu, avec l'avancement.
+//
+// La même lecture replie les HOOKS du poste (session-hooks.ts) : leurs lignes sont dans les mêmes transcripts, et les
+// relire à part doublerait le travail. La réponse les rend sur les 7 derniers jours (`hooks`), tous comptes confondus.
 import { open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ModelCost } from './modules.ts';
+import { HOOK_NEEDLE, applyHookHour, machineHooksView, newHookHours, pruneHookHours, type HookHours, type MachineHooks } from './session-hooks.ts';
 
 export const HOUR = 3600e3;
 export const WEEK = 7 * 24 * HOUR;
@@ -153,7 +157,7 @@ export function readAccountsSeen(v: unknown): AccountsSeen {
 const CHUNK = 4 * 1024 * 1024, MAX_LINE = 64 * 1024 * 1024;
 const N_USE = Buffer.from('"usage":{'), N_ORG = Buffer.from('"credential_org"');
 const SID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
-interface FileState { sid: string; sub: boolean; size: number; off: number; fold: UseFold }
+interface FileState { sid: string; sub: boolean; size: number; off: number; fold: UseFold; hooks: HookHours }
 
 /** Lecture incrémentale des transcripts récents d'un dossier `projects`. Tout est gardé en mémoire : relu depuis le
  *  début après un redémarrage, à la première demande. */
@@ -213,6 +217,7 @@ export class Consumption {
     for (const t of todo) { await this.#read(t.path, t.sid, t.sub); this.#done++; }
     const floor = Math.floor(since / HOUR);                                       // les heures sorties de toute fenêtre
     for (const f of this.#files.values()) for (const k of f.fold.cells.keys()) { const a = k.indexOf('|'); if (Number(k.slice(a + 1, k.indexOf('|', a + 1))) < floor) f.fold.cells.delete(k); }
+    for (const f of this.#files.values()) pruneHookHours(f.hooks, floor);
     this.#at = Date.now();
   }
 
@@ -221,7 +226,7 @@ export class Consumption {
     try {
       const size = (await fh.stat()).size;
       let st = this.#files.get(path);
-      if (!st || size < st.off) { if (st) this.#drop(path); st = { sid, sub, size: -1, off: 0, fold: newUseFold() }; this.#files.set(path, st); }   // réécrit plus court : du début
+      if (!st || size < st.off) { if (st) this.#drop(path); st = { sid, sub, size: -1, off: 0, fold: newUseFold(), hooks: newHookHours() }; this.#files.set(path, st); }   // réécrit plus court : du début
       const own = (id: string): boolean => { const o = this.#owner.get(id); if (o === undefined) { this.#owner.set(id, path); return true; } return o === path; };
       let len = CHUNK;
       while (st.off < size) {
@@ -233,7 +238,7 @@ export class Consumption {
           if (bytesRead < want || st.off + bytesRead >= size || len >= MAX_LINE) break;   // dernière ligne en cours d'écriture
           len *= 2; continue;
         }
-        foldChunk(st.fold, buf, end, own);
+        foldChunk(st.fold, buf, end, own, st.hooks);
         st.off += end + 1; len = CHUNK;
       }
       st.size = size;
@@ -246,27 +251,34 @@ export class Consumption {
     for (const f of this.#files.values()) if (!f.sub && f.fold.org) orgOf.set(f.sid, f.fold.org);
     return [...this.#files.values()].map((f) => ({ sid: f.sid, cells: f.fold.cells, fallback: f.sub ? orgOf.get(f.sid) ?? '' : '' }));
   }
+  /** Les hooks repliés de chaque transcript lu, pour `machineHooksView`. */
+  hookFiles(): { sid: string; hooks: HookHours }[] { return [...this.#files.values()].map((f) => ({ sid: f.sid, hooks: f.hooks })); }
 }
 
 /** Applique à `f` les lignes utiles de `buf[0..end]` (`end` : une fin de ligne). Seules les lignes qui portent un
- *  `usage` ou un `credential_org` sont décodées : les autres ne sont que survolées, en octets. */
-export function foldChunk(f: UseFold, buf: Buffer, end: number, mine?: (id: string) => boolean): void {
-  let a = buf.indexOf(N_USE), b = buf.indexOf(N_ORG);
+ *  `usage`, un `credential_org` ou, quand `hooks` est donné, un hook sont décodées : les autres ne sont que survolées,
+ *  en octets. */
+export function foldChunk(f: UseFold, buf: Buffer, end: number, mine?: (id: string) => boolean, hooks?: HookHours): void {
+  let a = buf.indexOf(N_USE), b = buf.indexOf(N_ORG), c = hooks ? buf.indexOf(HOOK_NEEDLE) : -1;
   for (;;) {
-    const ha = a >= 0 && a < end ? a : -1, hb = b >= 0 && b < end ? b : -1;
-    const h = ha < 0 ? hb : hb < 0 ? ha : Math.min(ha, hb);
+    let h = -1;
+    for (const x of [a, b, c]) if (x >= 0 && x < end && (h < 0 || x < h)) h = x;
     if (h < 0) return;
     const s = buf.lastIndexOf(10, h) + 1, e = buf.indexOf(10, h);
-    applyUseLine(f, buf.toString('utf8', s, e), mine);
+    if (h === c && hooks) applyHookHour(buf.toString('utf8', s, e), hooks);
+    else applyUseLine(f, buf.toString('utf8', s, e), mine);
     const next = e + 1;
     if (a >= 0 && a < next) a = buf.indexOf(N_USE, next);
     if (b >= 0 && b < next) b = buf.indexOf(N_ORG, next);
+    if (c >= 0 && c < next) c = buf.indexOf(HOOK_NEEDLE, next);
   }
 }
 
 export interface ConsumptionReport {
   now: number; scanning: boolean; done: number; total: number; at: number;
   accounts: (UseAccount & { email: string | null; sessions: (UseSession & { title: string | null; cwd: string | null })[] })[];
+  /** Hooks du poste sur les 7 derniers jours, tous comptes confondus ; null quand aucun n'a tourné. */
+  hooks: (Omit<MachineHooks, 'errors'> & { errors: (MachineHooks['errors'][number] & { title: string | null })[] }) | null;
 }
 /**
  * La réponse de /api/consumption : ce qui est déjà lu, et une lecture relancée en arrière-plan si la dernière date.
@@ -279,5 +291,7 @@ export function consumptionReport(c: Consumption, now: number, o: { seen: Accoun
   const win = (org: string): UseWindow => weekWindow(o.seen[org] ? o.resetOf(o.seen[org]!.uuid) : null, now);
   const accounts = consumptionView(c.files(), win, (m) => modelRate(o.models, m)).map((a) => ({ ...a, email: o.seen[a.org]?.email || null,
     sessions: a.sessions.map((s) => { let m = { title: null as string | null, cwd: null as string | null }; try { m = o.meta(s.sid); } catch { /* sans titre */ } return { ...s, title: m.title, cwd: m.cwd }; }) }));
-  return { now, ...c.progress, accounts };
+  const mh = machineHooksView(c.hookFiles(), now);
+  const hooks = mh ? { ...mh, errors: mh.errors.map((e) => { let title: string | null = null; try { title = o.meta(e.sid).title; } catch { /* sans titre */ } return { ...e, title }; }) } : null;
+  return { now, ...c.progress, accounts, hooks };
 }

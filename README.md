@@ -1128,6 +1128,11 @@ account"). It is an estimate, not the quota count: tokens are weighted by their 
 0.1, input 1, cache write 1.25 or 2, output 5) and by the cost of the model (`ui.models`), and what the account
 uses on another machine or on claude.ai is not in it.
 
+The same block ends with a **Hooks of this machine** card: the time the Claude Code hooks took over the last seven
+days (and the last 24 hours), all sessions and subagents together, from the costliest command down, with the hooks
+that failed or were interrupted. A hook costs little, but it runs before and after every tool call: this is where a
+plugin that slows every session shows.
+
 **Which sessions are still on the former account.** The server notes the time it sees the signed-in account change.
 A session whose process started before that, and whose transcript shows no turn under the new account since, carries
 a red **former account** tag in the list, the mosaic and its sheet; the overview has **Still on the former
