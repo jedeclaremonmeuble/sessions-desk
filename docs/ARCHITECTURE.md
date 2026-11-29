@@ -354,7 +354,7 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
 ## The HTTP server (`http.ts`)
 
 - **Two paths.** The *front* answers at once from snapshots: the page files, `/api/ping`, `/api/state` and
-  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/explain`, `/api/review`, `/api/review/file`, `/api/review/places`, `/api/transcript`, `/api/indicators`, `/api/find` (full-text search: asynchronous reads only, index kept in memory, no `stat` per file per query), `/api/image`, `/api/upload`,
+  `/api/closed` (recomputed every second / 15 s), `/api/screen`, `/api/explain`, `/api/review`, `/api/review/file`, `/api/review/places`, `/api/transcript`, `/api/indicators`, `/api/find` (full-text search: asynchronous reads only, index kept in memory, no `stat` per file per query; tag filters alone list the sessions that carry them, from the tag files kept in memory and reviewed only when their folder changes), `/api/image`, `/api/upload`,
   `/api/hook`. **Everything else goes through a queue handled one request at a time**, between two state computations,
   never during one. A slow handler there delays every action: keep it short or detach it.
 - **Route sets at the top of the file** decide access. When you add a route, decide for each set:

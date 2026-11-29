@@ -1162,7 +1162,7 @@ same `config.json` (see `server/config.example.json`):
 
 Ticket references use `modules.tickets.pattern`; the ticket title, domain, requester and assignee come from `modules.tickets.lookup`
 (`title`, `domain`, `requester` and `assignee` of the JSON described under [Reading a ticket](#reading-a-ticket)). A session that cites a ticket carries the name of who opened it as a `demandeur` tag: type `demandeur:` in the search to list the
-requesters and filter on one (`demandeur:martin-camille`), alone or with words searched in the conversations. The person the ticket is assigned to is a `responsable` tag, filtered the same way
+requesters and filter on one (`demandeur:martin-camille`), alone or with words searched in the conversations. A tag filter typed alone also lists the past sessions that carry it, most recent first. The person the ticket is assigned to is a `responsable` tag, filtered the same way
 (`responsable:`); it follows the ticket, re-read once a week. Changing the section recomputes every tag (its fingerprint is the rules version).
 An unreadable `config.json` stops the tagger with the reason, and the page shows it.
 

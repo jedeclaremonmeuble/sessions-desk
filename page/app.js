@@ -5854,10 +5854,11 @@ const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE,
 // texte côté serveur) ; la barre latérale continue de filtrer les sessions comme avant.
 let findMode = false, findQ = '', findRes = null, findTimer = null, findSeq = 0;
 function scheduleFind() {
-  // Des filtres de tags seuls (« domaine:telephonie ») ne filtrent que la liste ; avec des mots (« domaine:telephonie sms »),
-  // ils partent aussi au serveur, qui ne cherche les mots que dans les conversations portant ces tags.
+  // Des filtres de tags seuls (« demandeur:martin-camille ») filtrent la liste et partent au serveur, qui rend les sessions
+  // qui les portent, passées comprises ; avec des mots (« domaine:telephonie sms »), il ne cherche les mots que dans les
+  // conversations portant ces tags.
   clearTimeout(findTimer); const full = $('q').value.trim().split(/\s+/).filter(t => t && !isStateToken(t) && !isBareFilter(t)).join(' '), words = full.split(/\s+/).filter(t => !isTagToken(t)).join(' ');
-  const q = words.length < 3 ? '' : full;
+  const q = words.length >= 3 || (!words && full.split(/\s+/).some(isTagToken)) ? full : '';
   if (q.length < 3) { const was = findMode; findMode = false; findRes = null; findQ = ''; if (was) renderDetail(true); return; }
   findTimer = setTimeout(() => runFind(q), 350);
 }
@@ -5888,17 +5889,18 @@ function snipEl(s, q) {
 }
 function renderFind() {
   detailKey = '__find__'; const main = $('main'); main.replaceChildren();
-  main.append(el('div', 'dtitle', T('Dans les conversations — « ' + findQ + ' »', 'In conversations — "' + findQ + '"')));
-  const r = findRes;
+  const r = findRes, byTags = !!(r && r.byTags);
+  main.append(el('div', 'dtitle', byTags ? T('Sessions qui portent « ' + findQ + ' »', 'Sessions carrying "' + findQ + '"') : T('Dans les conversations — « ' + findQ + ' »', 'In conversations — "' + findQ + '"')));
   if (!r) { main.append(el('div', 'meta', T('recherche…', 'searching…'))); return; }
-  main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexés' + (r.indexing ? ' — indexation en cours, résultats partiels' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' plus récentes affichées' : ''), (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexed' + (r.indexing ? ' — indexing in progress, partial results' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' most recent shown' : ''))));
-  if (!r.hits.length) { main.append(el('h2', null, T('Aucun message ne contient tous ces mots', 'No message contains all these words'))); return; }
+  if (byTags) main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ', passées comprises · ' + r.ms + ' ms' + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' plus récentes affichées' : '') + ' · ajoute un mot pour chercher dans leurs conversations', (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ', past ones included · ' + r.ms + ' ms' + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' most recent shown' : '') + ' · add a word to search their conversations')));
+  else main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexés' + (r.indexing ? ' — indexation en cours, résultats partiels' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' plus récentes affichées' : ''), (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexed' + (r.indexing ? ' — indexing in progress, partial results' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' most recent shown' : ''))));
+  if (!r.hits.length) { main.append(el('h2', null, byTags ? T('Aucune session ne porte ces tags', 'No session carries these tags') : T('Aucun message ne contient tous ces mots', 'No message contains all these words'))); return; }
   const box = el('div'); box.style.marginTop = '16px';
   for (const h of r.hits) {
     const it = byKey(h.sessionId); const st = it ? it.state : 'closed';
     const c = el('div', 'fhit ' + st + (it ? ' go' : ''));
     const t = el('div', 'ft'); t.append(el('span', 'dot'), el('span', null, (it ? label(it) : h.title) || h.sessionId.slice(0, 8)),
-      el('span', 'n', h.count + ' message' + (h.count > 1 ? 's' : '') + ' · ' + LABEL[st] + (it ? '' : T(', hors liste', ', not in the list'))));
+      el('span', 'n', (byTags ? (h.last ? new Date(h.last).toLocaleDateString(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric' }) + ' · ' : '') : h.count + ' message' + (h.count > 1 ? 's' : '') + ' · ') + LABEL[st] + (it ? '' : T(', hors liste', ', not in the list'))));
     if (!it && !h.title) t.children[1].textContent = T('session sans titre (lancement automatique) · ', 'untitled session (automatic launch) · ') + h.sessionId.slice(0, 8);
     if (it && it.hidden) t.children[1].append(el('span', 'tag hid', T('masquée', 'hidden')));
     c.append(t);
