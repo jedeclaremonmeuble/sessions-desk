@@ -5,9 +5,9 @@
 import { closeSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Dashboard } from './state.ts';
+import type { Dashboard, SessionTag } from './state.ts';
 import { setPhase } from './stall.ts';
-import { ntfsSort } from './state.ts';
+import { applyManual, cleanTags, ntfsSort } from './state.ts';
 import { absorbedOf, maybeAbsorbed } from './queued.ts';
 import { imatch, leaf, netTrim, nowMs, parent, readJson, setContent, stripBom } from './util.ts';
 
@@ -67,6 +67,10 @@ export class Search {
   #syncing: Promise<string[]> | null = null;
   indexing = false;
   #lastRun = 0;
+  /** Tags de l'étiqueteur par session, pour une recherche par filtres seuls ; `k` : date/taille du fichier lu. */
+  #tags = new Map<string, { k: string; tags: SessionTag[] | null }>();
+  #tagsAt = -1;
+  #tagScan: Promise<void> | null = null;
 
   constructor(d: Dashboard) { this.d = d; this.dir = d.sf('search-index'); }
 
@@ -138,19 +142,69 @@ export class Search {
     return n;
   }
 
+  /** Met en mémoire les tags de TOUTES les sessions (state/session-tags). Lectures asynchrones seulement, et rien
+   *  n'est relu tant que la date du dossier ne change pas : l'étiqueteur écrit chaque fichier par renommage, ce qui la
+   *  change. Alors seulement chaque fichier est revu (un `stat`), et relu s'il a changé. Une passe à la fois. */
+  scanTags(): Promise<void> {
+    this.#tagScan ??= this.#scanTags().finally(() => { this.#tagScan = null; });
+    return this.#tagScan;
+  }
+  async #scanTags(): Promise<void> {
+    const dir = this.d.sf('session-tags');
+    let mt = 0; try { mt = (await stat(dir)).mtimeMs; } catch { this.#tags.clear(); this.#tagsAt = -1; return; }
+    if (mt === this.#tagsAt) return;
+    let names: string[]; try { names = await readdir(dir); } catch { return; }
+    const seen = new Set<string>();
+    for (const n of names) {
+      if (!n.toLowerCase().endsWith('.json') || n.startsWith('_')) continue;
+      const id = n.slice(0, -5); seen.add(id);
+      try {
+        const st = await stat(join(dir, n)); const k = `${st.mtimeMs}/${st.size}`;
+        if (this.#tags.get(id)?.k === k) continue;
+        const j = JSON.parse(stripBom(await readFile(join(dir, n), 'utf8'))) as { tags?: unknown } | null;
+        this.#tags.set(id, { k, tags: cleanTags(j?.tags) });
+      } catch { this.#tags.delete(id); }
+    }
+    for (const id of this.#tags.keys()) if (!seen.has(id)) this.#tags.delete(id);
+    this.#tagsAt = mt;
+  }
+  /** Des filtres de tags SEULS (« demandeur:martin-camille ») : les sessions indexées qui portent chacun d'eux, dernière
+   *  activité d'abord, sans passage (`byTags`, `count` 0). La liste de la page ne montre que les sessions ouvertes ou
+   *  récentes : c'est ici qu'une session passée se retrouve par son demandeur, son domaine, son ticket. */
+  async #findByTags(res: Record<string, unknown>, tagToks: string[], t0: number): Promise<Record<string, unknown>> {
+    await Promise.all([this.sync(), this.scanTags()]);
+    this.d.reloadTagsManual();
+    const paths = this.#paths;
+    const found: { id: string; at: number }[] = [];
+    for (const [id, e] of this.#tags) {
+      if (!paths[id] || !tagsMatch(applyManual(e.tags, this.d.tagsManual.get(id)), tagToks)) continue;
+      found.push({ id, at: this.#cache.get(join(this.dir, id + '.norm'))?.at ?? 0 });
+    }
+    found.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
+    const isAuto = (h: { id: string }): boolean => !!imatch(leaf(parent(paths[h.id] ?? '')), /-worktrees-auto-|AppData/);
+    const sorted = [...found.filter((h) => !isAuto(h)), ...found.filter(isAuto)];
+    res.hits = sorted.slice(0, 40).map((h) => {
+      const known = this.d.metaCache?.get(h.id);
+      const meta = known && known.len >= 0 ? known : this.d.meta(h.id, paths[h.id] ?? null);
+      return { sessionId: h.id, title: meta.title, cwd: meta.cwd, count: 0, last: h.at ? new Date(h.at).toISOString() : '', snippets: [] };
+    });
+    res.byTags = true; res.sessions = sorted.length; res.ms = Math.round(performance.now() - t0);
+    return res;
+  }
+
   /** Find-InConversations. Asynchrone de bout en bout : servie hors de la file des actions (http.ts), elle ne retient
    *  ni la boucle d'événements ni la boucle d'état, même quand le disque fait attendre chaque lecture. */
   async find(query: string): Promise<Record<string, unknown>> {
     const t0 = performance.now();
     // « domaine:telephonie sms » : les filtres de tags restreignent aux sessions qui portent CHACUN d'eux (valeur exacte),
-    // les autres mots sont cherchés dans les conversations comme avant.
+    // les autres mots sont cherchés dans les conversations comme avant. Des filtres seuls : les sessions qui les portent.
     const all = [...new Set(norm(query).split(' ').filter((x) => x.length >= 2))];
     const tagToks = all.filter((x) => TAG_TOKEN.test(x));
     const tokens = all.filter((x) => !TAG_TOKEN.test(x));
     await this.#manifest();
     const res: Record<string, unknown> = { q: query, indexed: Object.keys(this.#paths).length, indexing: this.indexing, hits: [], total: 0, ms: 0 };
     if (tagToks.length) res.tags = tagToks;
-    if (!tokens.length) return res;
+    if (!tokens.length) return tagToks.length ? this.#findByTags(res, tagToks, t0) : res;
     let found = await this.searchDir(tokens);
     const paths = this.#paths;
     if (tagToks.length) found = found.filter((h) => tagsMatch(this.d.sessionTags(h.id), tagToks));

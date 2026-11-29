@@ -1,5 +1,5 @@
 // Préchauffage de l'index de recherche (Search.warm) : il met l'index en mémoire sans figer la boucle d'événements.
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -63,6 +63,34 @@ describe('préchauffage de l\'index de recherche', () => {
     const d = { sf: () => dir, metaCache: new Map([['a', { len: 10, title: 'Titre', cwd: 'dossier' }]]), meta: () => { throw new Error('transcript relu'); }, sessionTags: () => null };
     const r = await new Search(d as unknown as Dashboard).find('Bonjour');
     expect(r).toMatchObject({ indexed: 1, total: 1, sessions: 1, hits: [{ sessionId: 'a', title: 'Titre', cwd: 'dossier', count: 1, last: 'T1', snippets: [{ at: 'T1', role: 'user', text: 'Bonjour le monde' }] }] });
+  });
+
+  it('find, des filtres de tags seuls : les sessions indexées qui les portent, dernière activité d\'abord, sans passage', async () => {
+    const tags = mkdtempSync(join(tmpdir(), 'sd-find-tags-'));
+    try {
+      const tag = (id: string, t: unknown[]): void => writeFileSync(join(tags, id + '.json'), JSON.stringify({ tags: t }));
+      const who = { axis: 'demandeur', v: 'MARTIN Camille', src: 'hd' };
+      put('a.norm', 'bonjour\r\n'); put('b.norm', 'bonsoir\r\n'); put('c.norm', 'salut\r\n');
+      utimesSync(join(dir, 'a.norm'), new Date(1000000), new Date(1000000)); utimesSync(join(dir, 'b.norm'), new Date(2000000), new Date(2000000));
+      put('manifest.json', JSON.stringify({ 'p/a.jsonl': { id: 'a', offset: 1 }, 'p/b.jsonl': { id: 'b', offset: 1 }, 'p/c.jsonl': { id: 'c', offset: 1 } }));
+      tag('a', [who]); tag('b', [who, { axis: 'domaine', v: 'Compta', src: 'hd' }]); tag('c', [{ axis: 'demandeur', v: 'DURAND Alex', src: 'hd' }]);
+      tag('z', [who]);                                    // taguée mais pas indexée : son transcript n'est pas connu
+      writeFileSync(join(tags, '_vocab.json'), '{}');
+      const d = { sf: (n: string) => (n === 'session-tags' ? tags : dir), metaCache: new Map(['a', 'b', 'c'].map((id) => [id, { len: 1, title: 'T' + id, cwd: 'dossier' }])),
+        meta: () => { throw new Error('transcript relu'); }, reloadTagsManual: () => undefined, tagsManual: new Map([['a', { add: [], remove: [] }]]) };
+      const s = new Search(d as unknown as Dashboard);
+      const r = await s.find('demandeur:martin-camille');
+      expect(r).toMatchObject({ byTags: true, sessions: 2, total: 0, tags: ['demandeur:martin-camille'] });
+      expect((r.hits as { sessionId: string; count: number; snippets: unknown[]; last: string }[]).map((h) => [h.sessionId, h.count, h.snippets.length, h.last])).toEqual([['b', 0, 0, new Date(2000000).toISOString()], ['a', 0, 0, new Date(1000000).toISOString()]]);
+      expect((await s.find('demandeur:martin-camille domaine:compta')).sessions).toBe(1);
+      expect(await s.find('demandeur:personne')).toMatchObject({ byTags: true, sessions: 0, hits: [] });
+      // Un tag retiré par l'étiqueteur (fichier réécrit par renommage) : la recherche suivante ne le rend plus.
+      writeFileSync(join(tags, 'b.json.tmp'), JSON.stringify({ tags: [] })); renameSync(join(tags, 'b.json.tmp'), join(tags, 'b.json'));
+      utimesSync(tags, new Date(), new Date(Date.now() + 5000));
+      expect(((await s.find('demandeur:martin-camille')).hits as { sessionId: string }[]).map((h) => h.sessionId)).toEqual(['a']);
+      // Sans filtre ni mot : rien, comme avant.
+      expect(await s.find('x')).toMatchObject({ hits: [], total: 0 }); expect((await s.find('x')).byTags).toBeUndefined();
+    } finally { rmSync(tags, { recursive: true, force: true }); }
   });
 
   it('un fichier déjà en mémoire n\'est pas relu', async () => {
