@@ -950,6 +950,17 @@ button.danger { color:var(--waiting); } button.danger:hover { border-color:var(-
 .cfgout { font-size:calc(12px * var(--subk, 1)); max-height:22vh; overflow:auto; }
 .cfgout .bad { color:var(--waiting); } .cfgout .ok { color:var(--busy); } .cfgout .warn { color:var(--ask); }
 .cfgbtns { display:flex; gap:8px; justify-content:flex-end; }
+/* Dossiers de « Nouvelle session » (newSession.folders), en tête de la fenêtre de configuration. */
+.cfgfold { border:1px solid var(--line); border-radius:6px; padding:6px 8px; max-height:30vh; overflow:auto; flex:none; }
+.cfgflist { list-style:none; margin:4px 0; padding:0; }
+.cfgflist li { display:flex; align-items:center; gap:8px; padding:2px 0; font:12px/1.45 ui-monospace, Consolas, monospace; }
+.cfgfpath { flex:1; min-width:0; word-break:break-all; }
+.cfgfpath.missing { color:var(--mute); text-decoration:line-through; }
+.cfgfmiss { color:var(--ask); font-family:inherit; font-size:11px; }
+.cfgfx { padding:0 6px; }
+.cfgfaddrow { display:flex; gap:6px; }
+.cfgfaddrow input { flex:1; min-width:0; font:12px ui-monospace, Consolas, monospace; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:4px 6px; }
+.hint .linkbtn { background:none; border:0; padding:0; color:var(--done); text-decoration:underline; cursor:pointer; font:inherit; }
 /* Blocs repliables du détail d'une demande (ce qui a été développé). */
 details.hdx { margin:8px 0; padding:6px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; font-size:13px; }
 details.hdx > summary { cursor:pointer; font-weight:600; }
