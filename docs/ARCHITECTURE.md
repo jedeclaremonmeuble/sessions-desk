@@ -153,6 +153,13 @@ refusals, and the page shows the conversation as started by that session), then 
    the query string of an address (`hookCommand`). The hooks of subagents, written in their own transcripts, are not
    counted. Page side, `indicSummary` adds the total and its share of the time worked, and `hookRows` (pure) the
    lines of the unfolded block, errors first.
+   Language-server diagnostics (`session-diagnostics.ts`, `diagnostics` of the answer, absent without a report):
+   Claude Code writes a `diagnostics` line when the language server reports errors or warnings in a file the session
+   touches. `scanDiagnostics` keeps the last report of each file (counts, its first three messages, errors first;
+   hints are left out). A fixed file is not reported again, so nothing ever says "clean": `diagnosticsView` (pure)
+   marks `stale` a file the session or one of its subagents wrote after its report (the write times of the outputs
+   scan), and counts only the others. Page side, `indicSummary` adds the errors still standing and `diagRows`
+   (pure) one line per file, a stale one said "maybe fixed".
    Loaded instructions and where the session comes from (`session-context.ts`, `context` of the answer, absent when
    the transcript says neither): Claude Code writes the instruction files it loads — at start and after a compaction
    (`instructions`), and those it finds on entering a folder (`nested_memory`). `scanContext` keeps each file's path,
