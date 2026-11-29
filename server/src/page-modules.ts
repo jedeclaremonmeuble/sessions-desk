@@ -29,6 +29,7 @@ export interface PageModule {
 /** Dans l'ordre de chargement (celui de index.html). */
 export const PAGE_MODULES: readonly PageModule[] = [
   { name: 'launcher', script: 'launcher.js', off: 'launcher-off.js', on: (m) => !!m.launcher },
+  { name: 'teams', script: 'teams.js', off: 'teams-off.js', on: (m) => !!m.teams },
 ];
 
 /** Les scripts de la page dans l'ordre où index.html les charge, tous modules allumés. */
