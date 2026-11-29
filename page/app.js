@@ -455,7 +455,7 @@ const TODO = ['waiting', 'ask', 'done'];
 // jusqu'à la remise, rythme récent (déduit de la projection du collecteur, faite sur les 30 dernières heures).
 const WEEK = 7 * 864e5, DAY = 864e5;
 function quotaView(q, now) {
-  const v = { alias: q.alias || '', active: !!q.active, status: q.status || '', pct: q.weeklyPct ?? null, projected: q.weeklyProjectedPct ?? null, age: q.measuredAt ? now - q.measuredAt : null };
+  const v = { alias: q.alias || '', active: !!q.active, status: q.status || '', pct: q.weeklyPct ?? null, projected: q.weeklyProjectedPct ?? null, age: q.measuredAt ? now - q.measuredAt : null, from: q.from || '' };
   v.ok = v.pct != null;
   v.expired = !!(q.weeklyResetsAt && q.weeklyResetsAt <= now);                 // remise passée : le relevé ne vaut plus
   v.stale = v.expired || (v.age != null && v.age > 30 * 60000) || (!!v.status && v.status !== 'ok');
@@ -484,7 +484,85 @@ const inFr = ms => { const m = Math.max(0, Math.round(ms / 60000)), d = Math.flo
 const leftFr = ms => { const m = Math.max(0, Math.floor(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m / 60);
   return d ? d + T(' j', ' d') : h ? h + ' h' : m + ' min'; };
 const pts = n => (n > 0 ? '+' : '') + n + ' pt' + (Math.abs(n) > 1 ? 's' : '');
-const quotas = () => ((data && data.quota) || []).map(q => quotaView(q, Date.now()));
+// Un compte NON connecté ici garde sa dernière mesure locale, parfois vieille de plusieurs jours, alors qu'un autre poste
+// où il est connecté le mesure toutes les 15 min. Pour chaque compte relevé ici (sauf le compte connecté, mesuré ici),
+// le relevé le plus récent l'emporte, qu'il vienne d'ici ou d'un pair (`host` lu en direct, sinon `last`) ; `from`
+// nomme le poste qui l'a pris. Aucun compte vu seulement ailleurs n'est ajouté. PURE (testée) : (data.quota, data.peers).
+function quotaWithPeers(quota, peers) {
+  const far = [];
+  for (const p of peers || []) for (const q of ((p && (p.host || p.last)) || {}).quota || []) if (q && typeof q === 'object' && q.measuredAt) far.push({ q, from: p.name || '' });
+  return (quota || []).map(q => {
+    if (!q || q.active) return q;
+    const same = far.filter(f => (q.uuid && f.q.uuid ? f.q.uuid === q.uuid : !!q.alias && f.q.alias === q.alias) && f.q.measuredAt > (q.measuredAt || 0))
+      .sort((a, b) => b.q.measuredAt - a.q.measuredAt)[0];
+    return same ? { ...same.q, alias: q.alias || same.q.alias, active: false, from: same.from } : q;
+  });
+}
+const quotas = () => quotaWithPeers(data && data.quota, data && data.peers).map(q => quotaView(q, Date.now()));
+// TOUS COMPTES : un pourcentage global n'a pas de sens quand chaque compte a sa remise. Deux grandeurs en ont un :
+// - la MARGE : ce qui reste à chaque compte divisé par le temps jusqu'à sa remise, additionné (en % d'un compte par jour) ;
+// - la SIMULATION sur une semaine au rythme actuel : on puise d'abord dans le compte dont la remise vient le plus tôt (ce
+//   qu'il garde à sa remise est perdu), chaque remise le remplit ; elle dit quand il ne resterait plus rien (`block`),
+//   ce qui serait perdu à chaque remise (`losses`) et le compte à utiliser d'abord (`first`).
+// Le RYTHME additionne celui des comptes relevés depuis moins d'une heure (connectés ici ou sur un autre poste :
+// quotaWithPeers) — un compte que personne ne mesure n'est pas en usage — déduit de leur projection (weeklyProjectedPct),
+// à défaut de la moyenne depuis le début de leur semaine.
+// Chaque limite propre à un modèle refait le calcul comme si tout l'usage allait à ce modèle (le moins favorable) ; la
+// limite la plus contraignante l'emporte (`model`). Un seul compte : null, ses propres chiffres suffisent.
+// PURE (testée : page-pure.test.ts) : (relevés après quotaWithPeers, maintenant) → null ou le plan.
+function quotaPlan(quota, now) {
+  const qs = (quota || []).filter(q => q && q.status === 'ok' && typeof q.weeklyPct === 'number');
+  if (qs.length < 2) return null;
+  const nextReset = r => { if (!r) return null; while (r <= now) r += WEEK; return r; };
+  const left = (pct, r) => (r && r <= now ? 100 : Math.max(0, 100 - pct));
+  const fresh = q => !!q.measuredAt && now - q.measuredAt <= 36e5;
+  const rateOf = q => { const r = q.weeklyResetsAt, p = q.weeklyProjectedPct;
+    if (!r || r <= now) return 0;
+    if (p == null) return q.weeklyPct / Math.max(1 / 24, (now - (r - WEEK)) / DAY);   // pas encore de projection : moyenne depuis le début de sa semaine
+    return p <= q.weeklyPct ? 0 : (p - q.weeklyPct) / Math.max(1 / 24, (r - now) / DAY); };
+  const rate = qs.filter(fresh).reduce((s, q) => s + rateOf(q), 0);
+  const acct = (q, model) => {
+    const w = left(q.weeklyPct, q.weeklyResetsAt), l = model && (q.limits || []).find(x => x.model === model && x.pct != null);
+    return { alias: q.alias || '', rem: l ? Math.min(w, left(l.pct, l.resetsAt || q.weeklyResetsAt)) : w, reset: nextReset(q.weeklyResetsAt) };
+  };
+  const byReset = (x, y) => (x.reset || Infinity) - (y.reset || Infinity);
+  const end = now + WEEK;
+  const drain = accts => {
+    const a = accts.map(x => ({ ...x }));
+    const margin = a.reduce((s, x) => (x.reset ? s + x.rem / Math.max(1 / 24, (x.reset - now) / DAY) : s), 0);
+    const first = (a.filter(x => x.rem >= 1).sort(byReset)[0] || {}).alias || null;
+    let t = now, block = null; const losses = [], seen = new Set();
+    while (t < end) {
+      const nx = Math.min(end, ...a.map(x => x.reset).filter(r => r && r > t)), want = rate * (nx - t) / DAY;
+      let need = want;
+      for (const x of a.slice().sort(byReset)) { const d = Math.min(x.rem, need); x.rem -= d; need -= d; if (need <= 0) break; }
+      if (need > 1e-9 && !block) block = { from: Math.round(t + (want - need) / rate * DAY), to: nx < end ? nx : null };
+      for (const x of a) if (x.reset === nx) {
+        if (!seen.has(x.alias)) { seen.add(x.alias); if (x.rem >= 1) losses.push({ alias: x.alias, at: nx, lost: Math.round(x.rem) }); }
+        x.rem = 100; x.reset += WEEK;
+      }
+      t = nx;
+    }
+    return { margin, first, block, losses };
+  };
+  const models = [...new Set(qs.flatMap(q => (q.limits || []).filter(l => l.model && l.pct != null).map(l => l.model)))];
+  const sims = [null, ...models].map(m => ({ model: m, ...drain(qs.map(q => acct(q, m))) }));
+  const blocked = sims.filter(s => s.block).sort((a, b) => a.block.from - b.block.from);
+  const bind = blocked[0] || sims.slice().sort((a, b) => a.margin - b.margin)[0];
+  return { accounts: qs.length, rate, margin: bind.margin, model: bind.model, block: bind.block, losses: rate > 0 ? bind.losses : [],
+           first: bind.first, until: end, unmeasured: qs.filter(q => !fresh(q)).map(q => q.alias || '') };
+}
+const quotaPlanNow = () => quotaPlan(quotaWithPeers(data && data.quota, data && data.peers), Date.now());
+// Le plan en une puce de la ligne d'état et une phrase du bandeau. PURE (testée) : (plan, maintenant) → { b, text, level, tip }.
+function planChip(p, now) {
+  const lim = p.model ? T(' (modèle ' + p.model + ')', ' (' + p.model + ' model)') : '';
+  const tip = T('Tous comptes — marge : ' + Math.round(p.margin) + ' %/jour (ce qui reste à chaque compte divisé par le temps jusqu\'à sa remise, additionné) · rythme : ' + Math.round(p.rate) + ' %/jour (comptes relevés depuis moins d\'une heure). La simulation suppose qu\'on passe toujours sur le compte dont la remise vient le plus tôt.',
+    'All accounts — room: ' + Math.round(p.margin) + '%/day (what each account has left divided by the time to its reset, summed) · pace: ' + Math.round(p.rate) + '%/day (accounts read less than an hour ago). The simulation assumes you always move to the account whose reset comes first.');
+  if (p.block) return { b: '⛔', text: T('à court ' + atFr(p.block.from), 'out ' + atFr(p.block.from)), level: p.block.from - now < DAY ? 'waiting' : 'ask',
+    tip: T('À ce rythme, plus rien ' + atFr(p.block.from) + (p.block.to ? ' jusqu\'à ' + atFr(p.block.to) : '') + lim + '. ', 'At this pace, nothing left ' + atFr(p.block.from) + (p.block.to ? ' until ' + atFr(p.block.to) : '') + lim + '. ') + tip };
+  return { b: '∑', text: T('marge ' + Math.round(p.margin) + ' %/j', 'room ' + Math.round(p.margin) + '%/d'), level: '',
+    tip: (p.rate > 0 ? T('À ce rythme, aucune coupure d\'ici ' + atFr(p.until) + '. ', 'At this pace, no cut before ' + atFr(p.until) + '. ') : T('Aucun compte en usage relevé : pas de rythme. ', 'No account in use measured: no pace. ')) + tip };
+}
 function quotaBar(v) {
   const b = el('div', 'qbar ' + v.level); const f = el('i'); f.style.width = Math.min(100, v.pct || 0) + '%'; b.append(f);
   if (v.elapsed != null) { const m = el('u'); m.style.left = v.elapsed + '%'; m.title = T(Math.round(v.elapsed) + ' % de la semaine écoulée', Math.round(v.elapsed) + '% of the week elapsed'); b.append(m); }
@@ -781,6 +859,7 @@ function renderStatus() {
   const now = Date.now(), qs = quotas().filter(v => v.ok).map(v => ({ ...v, resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }));
   const chips = statusChips(qs, suggestionMode(data && data.quota, data && data.promptSuggestion, now), vitalsView(data && data.vitals, ui().vitals, now), signalsNow());
   { const h = switchHintNow(); if (h) chips.splice(statusChips(qs, null, null, null).length, 0, { b: '', text: switchText(h), level: 'ask', tip: switchTip(h), sw: h.to }); }   // bascule suggérée : à côté du quota
+  { const p = quotaPlanNow(); if (p) chips.splice(statusChips(qs, null, null, null).length, 0, planChip(p, now)); }   // tous comptes : juste après le quota du compte connecté
   const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip, c.menu || '', c.sw || '', canWrite ? 1 : 0].join('\u0001')).join('\u0002');
   if (line.dataset.sig === sig) return; line.dataset.sig = sig;
   line.hidden = !chips.length; more.hidden = !chips.length || !statusOpen; line.setAttribute('aria-expanded', String(statusOpen));
@@ -803,8 +882,8 @@ function renderQuota() {
   const named = v => vs.length > 1 || (known && !v.active);                       // le nom dès qu'un relevé n'est pas celui des sessions
   const sm = suggestionMode(data && data.quota, data && data.promptSuggestion, Date.now());
   const sig = (wait ? 'wait:' + wait.alias + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
-  const sw = switchHintNow();
-  const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('') + '|' + (sw ? switchText(sw) + (canWrite ? 'w' : 'r') : '');           // compte connecté : la mise en avant suit la bascule /login
+  const sw = switchHintNow(), plan = quotaPlanNow(), pc = plan ? planChip(plan, Date.now()) : null;
+  const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('') + '|' + (sw ? switchText(sw) + (canWrite ? 'w' : 'r') : '') + '|' + (pc ? pc.text + pc.tip : '');           // compte connecté : la mise en avant suit la bascule /login
   if (box.dataset.sig === sigA) return; box.dataset.sig = sigA; box.replaceChildren();
   for (const v of vs) {
     const d = el('div', 'qline' + (v.stale ? ' stale' : '') + (v.active && vs.length > 1 ? ' active' : ''));
@@ -829,6 +908,11 @@ function renderQuota() {
     d.title = T('Compte connecté ' + wait.alias + ' : pas encore de relevé, la sonde le mesure (une minute au plus après la bascule).', 'Signed-in account ' + wait.alias + ': no reading yet, the probe is measuring it (within a minute of the switch).');
     const c = el('div', 'qcell'), t = el('span', 'qt'); t.append(el('b', null, '— %'), ' ' + wait.alias.split('@')[0]);
     c.append(t, el('span', 'qx', T('mesure en cours', 'measuring'))); d.append(c);
+    box.append(d);
+  }
+  if (pc) {                                                                     // tous comptes : la date où il ne resterait plus rien, ou la marge
+    const d = el('div', 'qdeg' + (pc.level ? ' ' + pc.level : '')); d.title = pc.tip;
+    d.append(el('span', null, pc.b + ' ' + T('tous comptes : ', 'all accounts: ') + pc.text), el('span', 'qx', plan.rate > 0 ? T('rythme ' + Math.round(plan.rate) + ' %/j', 'pace ' + Math.round(plan.rate) + '%/d') : ''));
     box.append(d);
   }
   if (sw) {                                                                     // bascule suggérée : un clic ouvre la connexion sur ce compte
@@ -858,6 +942,24 @@ function quotaSection() {
     more.append(el('summary', null, T('autres comptes (' + n + ')', 'other accounts (' + n + ')')));
     others = el('div', 'qcards'); more.append(others); wrap.append(more);
   }
+  const plan = quotaPlanNow();
+  if (plan) {                                                                   // tous comptes : en tête, avant le compte connecté
+    const now = Date.now(), pc = planChip(plan, now), short = a => (a || '').split('@')[0];
+    const c = el('div', 'qcard ' + (pc.level || 'busy')); c.title = pc.tip;
+    const h = el('div', 'qhead'); h.append(el('b', null, Math.round(plan.margin) + T(' %/j', '%/d')), el('span', null, T('tous les comptes (' + plan.accounts + ') · marge', 'all accounts (' + plan.accounts + ') · room')));
+    c.append(h);
+    const lines = [];
+    lines.push([T('rythme', 'pace'), plan.rate > 0 ? T(Math.round(plan.rate) + ' %/jour, comptes relevés depuis moins d\'une heure', Math.round(plan.rate) + '%/day, accounts read less than an hour ago') : T('aucun compte en usage relevé', 'no account in use measured')]);
+    if (plan.rate > 0) lines.push([T('à ce rythme', 'at this pace'), plan.block
+      ? T('plus rien ' + atFr(plan.block.from) + ' (dans ' + inFr(plan.block.from - now) + ')' + (plan.block.to ? ' jusqu\'à ' + atFr(plan.block.to) : '') + (plan.model ? ' — modèle ' + plan.model : ''),
+          'nothing left ' + atFr(plan.block.from) + ' (in ' + inFr(plan.block.from - now) + ')' + (plan.block.to ? ' until ' + atFr(plan.block.to) : '') + (plan.model ? ' — ' + plan.model + ' model' : ''))
+      : T('aucune coupure d\'ici ' + atFr(plan.until), 'no cut before ' + atFr(plan.until))]);
+    if (plan.first) lines.push([T('d\'abord', 'first'), T(short(plan.first) + ' : sa remise vient le plus tôt', short(plan.first) + ': its reset comes first')]);
+    for (const l of plan.losses) lines.push([T('perdu', 'lost'), T('~' + l.lost + ' % de ' + short(l.alias) + ' à sa remise ' + atFr(l.at), '~' + l.lost + '% of ' + short(l.alias) + ' at its reset ' + atFr(l.at))]);
+    if (plan.unmeasured.length) lines.push([T('approximatif', 'approximate'), T('relevé ancien pour ' + plan.unmeasured.map(short).join(', ') + ' : connecté nulle part en ce moment, son chiffre est un minimum', 'old reading for ' + plan.unmeasured.map(short).join(', ') + ': signed in nowhere right now, its figure is a minimum')]);
+    const dl = el('dl'); for (const [k, x] of lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
+    box.append(c);
+  }
   for (const v of vs) {
     const c = el('div', 'qcard ' + v.level + (v.active && vs.length > 1 ? ' active' : ''));
     const h = el('div', 'qhead'); h.append(el('b', null, v.ok ? Math.round(v.pct) + ' %' : '—'), el('span', null, v.alias + (data.quota.find(q => q.alias === v.alias)?.plan ? ' · ' + PLAN_FR(data.quota.find(q => q.alias === v.alias).plan) : '') + (v.active && vs.length > 1 ? T(' · connecté', ' · signed in') : '')));
@@ -876,7 +978,7 @@ function quotaSection() {
     if (v.budgetPerDay != null) lines.push([T('budget', 'budget'), T(Math.round(v.budgetPerDay) + ' %/jour jusqu\'à la remise' + (v.recentPerDay != null ? ' · rythme des 30 dernières heures : ' + Math.round(v.recentPerDay) + ' %/jour' : ''), Math.round(v.budgetPerDay) + '%/day until the reset' + (v.recentPerDay != null ? ' · pace over the last 30 hours: ' + Math.round(v.recentPerDay) + '%/day' : ''))]);
     if (v.projected != null && !v.expired) lines.push([T('projection', 'projection'), T(Math.round(v.projected) + ' % à la remise' + (v.fullAt ? ' — 100 % atteint ' + atFr(v.fullAt) + ' (dans ' + inFr(v.fullAt - Date.now()) + ')' : ''), Math.round(v.projected) + '% at the reset' + (v.fullAt ? ' — 100% reached ' + atFr(v.fullAt) + ' (in ' + inFr(v.fullAt - Date.now()) + ')' : ''))]);
     if (v.fiveHour) lines.push([T('fenêtre 5 h', '5 h window'), Math.round(v.fiveHour.pct) + ' %' + (v.fiveHour.reset ? T(' · remise ', ' · reset ') + atFr(v.fiveHour.reset) : '')]);
-    if (v.age != null) lines.push([T('relevé', 'reading'), T('il y a ' + ago(v.age), ago(v.age) + ' ago') + (v.status && v.status !== 'ok' ? T(' · dernière tentative : ', ' · last attempt: ') + v.status : '') + (v.stale && !v.expired && v.status === 'ok' ? T(' — le collecteur du lanceur tourne-t-il ?', ' — is the launcher collector running?') : '')]);
+    if (v.age != null) lines.push([T('relevé', 'reading'), T('il y a ' + ago(v.age), ago(v.age) + ' ago') + (v.from ? T(' · sur ' + v.from, ' · on ' + v.from) : '') + (v.status && v.status !== 'ok' ? T(' · dernière tentative : ', ' · last attempt: ') + v.status : '') + (v.stale && !v.expired && v.status === 'ok' ? T(' — le collecteur du lanceur tourne-t-il ?', ' — is the launcher collector running?') : '')]);
     const dl = el('dl'); for (const [k, x] of lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
     if (canWrite && known && !v.active && ACCOUNT_RX.test(v.alias)) {   // un autre compte déjà mesuré : y passer
       const act = el('div', 'actions'), b = el('button', null, T('Passer sur ce compte…', 'Switch to this account…')); b.type = 'button';
@@ -895,8 +997,8 @@ function quotaSection() {
 // fenêtre de proposer la relance des sessions, pas à toutes celles qui sont ouvertes.
 // SUGGESTION DE BASCULE : le compte connecté a franchi un seuil (semaine en alerte, pleine avant la remise, ou un modèle
 // presque épuisé) et un AUTRE compte déjà mesuré a de la marge — sa remise est passée depuis son relevé, ou il est sans
-// alerte et au moins 20 points sous le compte connecté. Seul le compte connecté est mesuré : le relevé de l'autre date
-// de sa dernière connexion (`age`), c'est un minimum s'il a servi ailleurs depuis. Le moins consommé l'emporte.
+// alerte et au moins 20 points sous le compte connecté. Seul le compte connecté est mesuré ici : le relevé de l'autre date
+// de sa dernière connexion, ou du dernier relevé d'un poste où il est connecté (quotaWithPeers, `age`). Le moins consommé l'emporte.
 // switchHint est PURE (testée) : (relevés [quotaView]) → null ou { to, pct, expired, age }.
 function switchHint(vs) {
   const act = (vs || []).find(v => v.active && v.ok && !v.expired); if (!act) return null;
@@ -908,8 +1010,8 @@ function switchHint(vs) {
 }
 const switchHintNow = () => switchHint(quotas());
 const switchText = h => '↔ ' + h.to.split('@')[0] + T(' : ', ': ') + (h.expired ? T('remise passée', 'reset passed') : Math.round(h.pct) + ' %');
-const switchTip = h => T('Le compte connecté approche de sa limite ; ' + h.to + (h.expired ? ' a passé sa remise depuis son dernier relevé (' + Math.round(h.pct) + ' % alors)' : ' en était à ' + Math.round(h.pct) + ' %') + (h.age != null ? ', relevé il y a ' + ago(h.age) : '') + '. Seul le compte connecté est mesuré : ce chiffre date de sa dernière connexion.',
-  'The signed-in account is close to its limit; ' + h.to + (h.expired ? ' has passed its reset since its last reading (' + Math.round(h.pct) + '% then)' : ' was at ' + Math.round(h.pct) + '%') + (h.age != null ? ', read ' + ago(h.age) + ' ago' : '') + '. Only the signed-in account is measured: this figure dates from its last sign-in.')
+const switchTip = h => T('Le compte connecté approche de sa limite ; ' + h.to + (h.expired ? ' a passé sa remise depuis son dernier relevé (' + Math.round(h.pct) + ' % alors)' : ' en était à ' + Math.round(h.pct) + ' %') + (h.age != null ? ', relevé il y a ' + ago(h.age) : '') + '. Seul le compte connecté est mesuré ici : ce chiffre vient de sa dernière connexion ici ou d\'un autre poste où il est connecté.',
+  'The signed-in account is close to its limit; ' + h.to + (h.expired ? ' has passed its reset since its last reading (' + Math.round(h.pct) + '% then)' : ' was at ' + Math.round(h.pct) + '%') + (h.age != null ? ', read ' + ago(h.age) + ' ago' : '') + '. Only the signed-in account is measured here: this figure comes from its last sign-in here or from another machine where it is signed in.')
   + (canWrite && !REMOTE ? T('\nClic : passer sur ce compte (claude auth login, à valider dans le navigateur).', '\nClick: switch to that account (claude auth login, to confirm in the browser).') : '');
 const ACCOUNT_RX = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 function accountSwitch(prev, cur, askedAt, now) {
@@ -2003,7 +2105,8 @@ function teamsWaitLine(w, now, remindersOn) {
   let s = T('⏳ attend ' + who + ' depuis ' + d(now - (w.firstSentAt ?? w.sentAt)), '⏳ waiting for ' + who + ' for ' + d(now - (w.firstSentAt ?? w.sentAt)));
   if (w.reminders) s += ' · ' + w.reminders + (w.reminders > 1 ? T(' relances faites', ' reminders sent') : T(' relance faite', ' reminder sent'));
   if (w.alertedAt) return T('🔔 ' + who + ' n’a pas répondu depuis ' + d(now - (w.firstSentAt ?? w.sentAt)) + (w.reminders ? ' malgré ' + w.reminders + (w.reminders > 1 ? ' relances' : ' relance') : ''), '🔔 ' + who + ' has not replied for ' + d(now - (w.firstSentAt ?? w.sentAt)) + (w.reminders ? ' despite ' + w.reminders + (w.reminders > 1 ? ' reminders' : ' reminder') : ''));
-  if (w.next && w.next.kind === 'remind' && remindersOn) s += T(' · relance à ', ' · reminder at ') + at(w.next.at);
+  if (w.digest === 'proposed') s += T(' · dans un récap à envoyer (💬)', ' · in a digest to send (💬)');
+  else if (w.next && w.next.kind === 'remind' && remindersOn) s += T(' · relance à ', ' · reminder at ') + at(w.next.at);
   else if (w.next && w.next.kind === 'alert') s += T(' · alerte à ', ' · alert at ') + at(w.next.at);
   if (w.lastError) s += ' (' + w.lastError + ')';
   return s;
@@ -2300,6 +2403,81 @@ function gestBlock(it) {
   }
   if (list.length > 6) { const more = el('div', 'gl gl2'); more.textContent = T('et ' + (list.length - 6) + ' autres dans les dernières 24 h', 'and ' + (list.length - 6) + ' more in the last 24 h'); box.append(more); }
   return box;
+}
+
+// ── AI-DLC (module « aidlc » : it.aidlc ; serveur : aidlc.ts) ──
+// Une session qui travaille sous AI-DLC porte le travail que sa conversation a sélectionné : étape en cours, plan
+// (étapes jouées ou sautées) et livrables. La page ne lit aucun fichier : le serveur le fait.
+// Avancement : étapes du plan (les sautées ne comptent pas) passées sur le total, étape en cours et sa case. PURE (testée).
+function aidlcProgress(a) {
+  const st = a && Array.isArray(a.stages) ? a.stages.filter(s => s && !s.skip) : [];
+  const done = st.filter(s => s.mark === 'done' || s.mark === 'jumped').length;
+  const cur = st.find(s => s.slug === a.stage && s.mark !== 'done' && s.mark !== 'jumped') || st.find(s => s.mark === 'gate' || s.mark === 'revising' || s.mark === 'doing') || null;
+  return { done, total: st.length, stage: cur ? cur.slug : '', mark: cur ? cur.mark : '', over: st.length > 0 && done === st.length };
+}
+// L'étiquette de la session : « AI-DLC · functional-design · 8/11 » ; `level` vaut 'gate' quand l'étape attend une
+// approbation, 'over' quand le plan est terminé. null sans travail. PURE (testée).
+function aidlcTag(a) {
+  if (!a || !Array.isArray(a.stages)) return null;
+  const p = aidlcProgress(a); if (!p.total) return null;
+  const what = p.over ? T('terminé', 'finished') : p.stage ? p.stage + (p.mark === 'gate' ? T(' · à approuver', ' · to approve') : p.mark === 'revising' ? T(' · en révision', ' · revising') : '') : T('aucune étape en cours', 'no stage in progress');
+  const tip = [T('Session sous AI-DLC — travail ', 'Session under AI-DLC — work ') + a.intent, a.scope ? T('portée ', 'scope ') + a.scope + (a.plan ? ' · plan ' + a.plan : '') : '',
+    a.phase ? T('phase ', 'phase ') + a.phase : '', p.done + '/' + p.total + T(' étapes du plan passées', ' stages of the plan passed'), a.next && !p.over ? T('ensuite : ', 'next: ') + a.next : ''].filter(Boolean).join('\n');
+  return { text: 'AI-DLC · ' + what + ' · ' + p.done + '/' + p.total, level: p.over ? 'over' : p.mark === 'gate' ? 'gate' : '', tip };
+}
+// Les lignes du bloc « Plan AI-DLC » : une ligne par phase qui joue au moins une étape (avec le nombre d'étapes
+// qu'elle saute), puis ses étapes jouées, chacune avec ses livrables (`label` : unité de construction et nom du
+// fichier). PURE (testée).
+function aidlcRows(a) {
+  const rows = []; if (!a || !Array.isArray(a.stages)) return rows;
+  const files = Array.isArray(a.files) ? a.files.filter(f => f && typeof f.path === 'string') : [], cur = aidlcProgress(a).stage;
+  for (const ph of [...new Set(a.stages.map(s => s.phase))]) {
+    const all = a.stages.filter(s => s.phase === ph), run = all.filter(s => !s.skip); if (!run.length) continue;
+    rows.push({ kind: 'phase', text: ph, skipped: all.length - run.length, done: run.every(s => s.mark === 'done' || s.mark === 'jumped') });
+    for (const s of run) rows.push({ kind: 'stage', slug: s.slug, mark: s.mark, cur: s.slug === cur,
+      files: files.filter(f => f.stage === s.slug).map(f => ({ path: f.path, questions: !!f.questions, label: (f.unit ? f.unit + '/' : '') + f.path.split(/[\\/]/).pop() })) });
+  }
+  return rows;
+}
+const AIDLC_MARK = { done: '✓', jumped: '⤼', doing: '▶', gate: '?', revising: '↺', todo: '·' };
+const AIDLC_MARK_TIP = () => ({ done: T('Étape terminée', 'Stage completed'), jumped: T('Étape passée par un saut', 'Stage passed by a jump'), doing: T('Étape en cours', 'Stage in progress'), gate: T('Étape à approuver : la session attend ta décision', 'Stage to approve: the session waits for your decision'), revising: T('Étape en révision après un refus', 'Stage being revised after a rejection'), todo: T('Étape pas encore commencée', 'Stage not started yet') });
+function aidlcTagEl(it, cls) { const g = isLive(it) ? aidlcTag(it.aidlc) : null; if (!g) return null; const x = el('span', cls + ' aidlctag' + (g.level ? ' ' + g.level : ''), '🧭 ' + g.text); x.title = g.tip; return x; }
+// Bloc « Plan AI-DLC » : le plan du travail, ses étapes et leurs livrables (liens vers les fichiers). Redessiné
+// seulement quand il change.
+function aidlcDraw(it) {
+  const box = $('aidlc'); if (!box) return;
+  const a = isLive(it) ? it.aidlc : null, rows = aidlcRows(a), col = box.tagName !== 'DETAILS', g = aidlcTag(a);
+  const sig = JSON.stringify([it.key, a || null]);
+  if (box.dataset.sig === sig) return;
+  const cnt = col ? $('ctxan') : null, p = g ? aidlcProgress(a) : null;
+  if (cnt) cnt.textContent = p ? ' · ' + p.done + '/' + p.total : '';
+  box.dataset.sig = sig; box.hidden = !g || !rows.length; box.replaceChildren(); if (box.hidden) return;
+  if (!col) {
+    const sm = el('summary', 'vh', '🧭 ' + g.text); sm.title = g.tip;
+    box.open = localStorage.getItem('cc.aidlc') === '1';
+    box.ontoggle = () => localStorage.setItem('cc.aidlc', box.open ? '1' : '0');
+    box.append(sm);
+  }
+  const hd = el('div', 'tw ah'); hd.title = [a.project, a.dir].filter(Boolean).join('\n');
+  hd.append(el('span', 'aw', a.intent));
+  for (const x of [a.scope ? T('portée ', 'scope ') + a.scope : '', a.plan ? 'plan ' + a.plan : '', a.unit ? T('unité ', 'unit ') + a.unit : '', a.updatedAt ? T('mis à jour il y a ' + ago(data.now - a.updatedAt), 'updated ' + ago(data.now - a.updatedAt) + ' ago') : ''].filter(Boolean)) hd.append(el('span', 'tx', ' · ' + x));
+  box.append(hd);
+  const tips = AIDLC_MARK_TIP();
+  withFiles(it, '', () => {
+    for (const r of rows) {
+      if (r.kind === 'phase') {
+        const l = el('div', 'tw ap' + (r.done ? ' done' : ''), r.text);
+        if (r.skipped) l.append(el('span', 'tx', T(' · ' + r.skipped + (r.skipped > 1 ? ' étapes sautées' : ' étape sautée'), ' · ' + r.skipped + (r.skipped > 1 ? ' stages skipped' : ' stage skipped'))));
+        box.append(l); continue;
+      }
+      const l = el('div', 'tw as ' + r.mark + (r.cur ? ' cur' : '')), sx = el('span', 'sx');
+      sx.append(el('span', 'an', r.slug));
+      for (const f of r.files) { const w = el('span', 'af' + (f.questions ? ' q' : '')); w.title = f.path + (f.questions ? T(' — questions de décision et leurs réponses', ' — decision questions and their answers') : ''); w.append(fileCode(f.path, f.label)); sx.append(w); }
+      const m = el('span', 'sn', AIDLC_MARK[r.mark] || '·'); m.title = tips[r.mark] || '';
+      l.append(m, sx); box.append(l);
+    }
+  });
+  if (a.filesHidden) box.append(el('div', 'tx', T(a.filesHidden + ' livrables de plus dans le dossier du travail', a.filesHidden + ' more deliverables in the work folder')));
 }
 
 // ── Environnement de test de la branche (module « environments » : data.environments ; serveur : environments.ts) ──
@@ -2882,6 +3060,7 @@ function mosaicTile(t) {
     sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
     if (mcpDownTag(it.mcpDown)) { const x = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); sub.append(' ', x); }
     { const x = browserTagEl(it, 'tag'); if (x) sub.append(' ', x); }
+    { const x = aidlcTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = accountTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     const fu = mosaicFull.get(t.key);
     const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text, it) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
@@ -3349,8 +3528,11 @@ function badgeText(n) {
 const chatsOff = () => !(data && data.teams && data.teams.conversations);
 function chatsBadge() {
   const c = data && data.teams && data.teams.conversations, b = $('chatsbtn'); b.hidden = !c; if (!c) return;
-  const n = c.reply + c.unseen; $('chatsn').textContent = badgeText(n);
+  const n = c.reply + c.unseen + digestsNow().length; $('chatsn').textContent = badgeText(n);
   if (chatsMode && chatsData && chatsData.at !== c.at) loadChats();   // le veilleur vient de refaire sa liste
+  // Un récap proposé, complété ou parti depuis le dernier rendu : la vue le suit sans attendre sa relecture.
+  const sig = JSON.stringify(digestsNow());
+  if (sig !== digestSig) { digestSig = sig; if (chatsMode && chatsData && !chatBusy()) renderChats(); }
 }
 function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; reviewMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
   clearInterval(chatsTimer); chatsTimer = setInterval(loadChats, 30000); renderList(); renderDetail(true); loadChats(); }
@@ -3421,7 +3603,7 @@ function chatPick(chatId, anchor) {
   renderChats();
   const i = $('main').querySelector('.cpick input[type=text]'); if (i && !anchor) i.focus();
 }
-const chatBusy = () => chatTyping() || !!chatPicking;
+const chatBusy = () => chatTyping() || digestTyping() || !!chatPicking;
 // chatTargets est PURE (testée par server/test/conversations-page.test.ts) : les sessions à qui confier un fil — ouvertes,
 // avec terminal, la plus récemment active d'abord.
 function chatTargets(items) {
@@ -3465,6 +3647,64 @@ async function chatSend(chatId) {
   } catch { say(T('échec de la demande — vérifie dans Teams avant de renvoyer', 'request failed — check in Teams before sending again')); }
   chatSending = null; await loadChats(true);
 }
+// ── Récap groupé (module « teams », réglage `digest`) : plusieurs sessions attendent la même personne dans le même fil
+// ⇒ le veilleur propose UN message numéroté à la place de leurs relances (data.teams.digests). Ici l'utilisateur corrige
+// les lignes, retire des points, puis l'envoie (/api/teams-digest) : rien ne part sans son clic. Ce qu'il a changé vit
+// dans digestDrafts (le rendu repart à chaque relecture) ; pendant la frappe, la liste n'est pas redessinée.
+const digestDrafts = new Map(); let digestSending = null, digestSig = '';
+const digestsNow = () => (data && data.teams && data.teams.digests) || [];
+const digestTyping = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.dgbox'));
+// digestForm est PURE (testée par server/test/page-pure.test.ts) : le récap proposé et ce que l'utilisateur y a changé →
+// les lignes affichées et ce qui part. Un point décoché ne part pas, une ligne vidée non plus.
+function digestForm(d, draft) {
+  const dr = draft || {}, lines = dr.lines || {}, off = dr.off || {};
+  const rows = (d.items || []).map(i => ({ messageId: i.messageId, sessionId: i.sessionId, on: !off[i.messageId], line: lines[i.messageId] !== undefined ? lines[i.messageId] : i.line }));
+  const send = rows.filter(r => r.on && r.line.trim()).map(r => ({ messageId: r.messageId, line: r.line.trim() }));
+  return { rows, send, intro: dr.intro !== undefined ? dr.intro : d.intro, outro: dr.outro !== undefined ? dr.outro : d.outro };
+}
+async function digestAct(d, action) {
+  if (!canWrite || digestSending) return;
+  const f = digestForm(d, digestDrafts.get(d.chatId));
+  if (action === 'send' && !f.send.length) { say(T('aucun point à envoyer', 'no point to send')); return; }
+  digestSending = d.chatId; renderChats();
+  try {
+    const r = await (await fetch('/api/teams-digest', { method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify(action === 'send' ? { chatId: d.chatId, action, items: f.send, intro: f.intro, outro: f.outro } : { chatId: d.chatId, action }) })).json();
+    if (r.error) say((action === 'send' ? T('non envoyé : ', 'not sent: ') : '') + r.error);
+    else { digestDrafts.delete(d.chatId); say(action === 'send' ? T('récap envoyé dans Teams', 'digest sent in Teams') : T('récap repoussé au prochain jour ouvré', 'digest postponed to the next working day')); }
+  } catch { say(action === 'send' ? T('échec de la demande — vérifie dans Teams avant de renvoyer', 'request failed — check in Teams before sending again') : T('action impossible', 'action failed')); }
+  digestSending = null; await tick(); await loadChats(true);
+}
+function digestBox(d) {
+  const f = digestForm(d, digestDrafts.get(d.chatId)), busy = digestSending === d.chatId, locked = busy || !canWrite;
+  const draft = () => { let x = digestDrafts.get(d.chatId); if (!x) digestDrafts.set(d.chatId, x = { lines:{}, off:{} }); return x; };
+  const row = el('div', 'crow g-reply dgbox');
+  const t = el('div', 'ct', '📋 ' + (d.label || T('(chat sans nom)', '(unnamed chat)'))); t.append(el('span', 'when', T(f.rows.length + ' points en attente', f.rows.length + ' points waiting'))); row.append(t);
+  const send = el('button'), no = el('button', null, T('Pas maintenant', 'Not now'));
+  // Le compteur du bouton suit la frappe sans redessiner la liste (un redessin au changement mangerait le clic qui suit).
+  const count = () => { const n = digestForm(d, digestDrafts.get(d.chatId)).send.length; send.textContent = busy ? T('Envoi…', 'Sending…') : T('Envoyer le récap', 'Send the digest') + ' (' + n + ')'; send.disabled = locked || !n; };
+  send.title = T('Part dans Teams en ton nom, en un seul message numéroté. Compte comme une relance de chaque point retenu ; les points décochés sont repoussés au prochain jour ouvré.', 'Goes to Teams on your behalf, as one numbered message. Counts as a reminder for each point kept; unticked points are postponed to the next working day.');
+  send.onclick = () => digestAct(d, 'send');
+  no.disabled = locked; no.title = T('Rien ne part : le récap sera reproposé le prochain jour ouvré', 'Nothing is sent: the digest will be offered again on the next working day'); no.onclick = () => digestAct(d, 'dismiss');
+  const bs = el('div', 'cb'); bs.append(send, no); row.append(bs);
+  const field = (val, set, max) => { const i = el('input'); i.type = 'text'; i.maxLength = max; i.value = val; i.title = val; i.disabled = locked; i.oninput = () => { set(i.value); i.title = i.value; count(); }; return i; };
+  const m = el('div', 'cm dg');
+  m.append(field(f.intro, v => { draft().intro = v; }, 600));
+  let n = 0;
+  for (const r of f.rows) {
+    const l = el('div', 'dgi' + (r.on ? '' : ' off')), cb = el('input'); cb.type = 'checkbox'; cb.checked = r.on; cb.disabled = locked;
+    cb.title = T('Décoché : ce point ne part pas dans ce récap, sa relance est repoussée au prochain jour ouvré', 'Unticked: this point is left out of this digest, its reminder is postponed to the next working day');
+    cb.onchange = () => { draft().off[r.messageId] = !cb.checked; renderChats(); };
+    l.append(cb, el('span', 'n', r.on ? (++n) + '.' : '–'), field(r.line, v => { draft().lines[r.messageId] = v; }, 400));
+    const it = allItems().find(i => i.sessionId === r.sessionId && i.kind !== 'run' && i.kind !== 'pass');
+    if (it) { const b = el('button', 'chip', label(it)); b.title = T('Ouvrir la session qui attend cette réponse', 'Open the session waiting for this answer'); b.onclick = () => select(it.key, true); l.append(b); }
+    else { const o = el('span', 'chip gone', T('session fermée', 'closed session')); o.title = r.sessionId; l.append(o); }
+    m.append(l);
+  }
+  m.append(field(f.outro, v => { draft().outro = v; }, 600));
+  row.append(m); count();
+  return row;
+}
 function renderChats() {
   const main = $('main'), keep = detailKey === '__chats__' ? main.scrollTop : 0;
   const foc = chatTyping() ? document.activeElement : null, focId = foc && foc.closest('.creply').dataset.chat, sel = foc && [foc.selectionStart, foc.selectionEnd];
@@ -3480,6 +3720,13 @@ function renderChats() {
     + (todo ? todo + ' to handle' : 'you are up to date everywhere') + '. "Seen" marks the last message shown: anything that arrives after comes back "to look at".'));
   main.append(meta);
   const box = el('div', 'chats');
+  const dgs = digestsNow();
+  if (dgs.length) {
+    const h = el('div', 'chead', T('Récaps à envoyer', 'Digests to send') + ' · ' + dgs.length);
+    h.append(el('span', 'tx', T('plusieurs sessions attendent la même personne : un seul message numéroté à la place de leurs relances — corrige, décoche, envoie', 'several sessions wait for the same person: one numbered message instead of their reminders — edit, untick, send')));
+    box.append(h);
+    for (const d of dgs) box.append(digestBox(d));
+  }
   for (const g of groups) {
     if (!g.rows.length && g.key !== 'reply') continue;
     const h = el('div', 'chead', g.title + ' · ' + g.rows.length); if (g.hint) h.append(el('span', 'tx', g.hint));
@@ -7001,6 +7248,7 @@ function renderList() {
       const mdt = isLive(it) ? mcpDownTag(it.mcpDown) : '';
       if (mdt) { const x = el('span', 'tw mcpdown', mdt); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); r.append(x); }
       { const x = browserTagEl(it, 'tw'); if (x) r.append(x); }
+      { const x = aidlcTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = accountTagEl(it, 'tw'); if (x) r.append(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
       if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); r.append(x); }
@@ -8873,7 +9121,9 @@ function renderDetail(force) {
       const ft = el('span', null, T('Fichiers et livrables', 'Files and deliverables')), fn = el('span'); fn.id = 'ctxfn'; ft.append(fn);
       const ce = el('div', 'ctxsess'); ce.id = 'ctxsteps';
       const et = el('span', null, T('Étapes', 'Steps')), en = el('span'); en.id = 'ctxen'; et.append(en);
-      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('files', ft, cf), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
+      const ca = el('div', 'ctxsess'); ca.id = 'ctxaidlc';
+      const at = el('span', null, T('Plan AI-DLC', 'AI-DLC plan')), an = el('span'); an.id = 'ctxan'; at.append(an);
+      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('aidlc', at, ca), ctxSection('files', ft, cf), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -8891,6 +9141,7 @@ function renderDetail(force) {
   if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', '⏰ ' + schedOf(it).map(j => j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?').join(', ')); t.title = schedList(it); chip.append(t); }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
+  { const t = aidlcTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = accountTagEl(it, 'tag'); if (t) chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
@@ -9005,6 +9256,13 @@ function renderDetail(force) {
     else { if (ce) ce.replaceChildren(); sb = el('details', 'twaits indic steps'); sb.id = 'steps'; sb.hidden = true; head.append(sb); }
     stepsDraw(it);
   }
+  // Plan AI-DLC (module « aidlc ») : sa section de la colonne, sinon un bloc dépliable de l'en-tête.
+  {
+    const ca = $('ctxaidlc'); let ab = ca && ca.firstElementChild;
+    if (side && ca) { if (!ab) { ab = el('div', 'twaits aidlc'); ab.id = 'aidlc'; ab.hidden = true; ca.append(ab); } }
+    else { if (ca) ca.replaceChildren(); ab = el('details', 'twaits indic aidlc'); ab.id = 'aidlc'; ab.hidden = true; head.append(ab); }
+    aidlcDraw(it);
+  }
   ctxSync();
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
@@ -9055,7 +9313,7 @@ function ctxSection(name, title, content) {
 const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };
 // Une section disparaît quand elle n'a rien à montrer (contenu dans l'en-tête, rien d'attendu, indicateurs pas encore lus).
 function ctxSync() {
-  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles'], ['ctxs-steps', 'ctxsteps']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
+  for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles'], ['ctxs-steps', 'ctxsteps'], ['ctxs-aidlc', 'ctxaidlc']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
 }
 // Rang, dans la conversation chargée, du message de Claude qui porte la liste des étapes ; -1 s'il n'y est pas (pas
 // encore chargé, ou conversation non affichée). Plusieurs blocs d'un même message ont la même date : le plus long.
@@ -9276,7 +9534,7 @@ function parseDialog(text) {
   const R = text.split('\n'), L = R.map(s => s.replace(/^\s*│ ?/, '').replace(/\s*│\s*$/, ''));
   let end = L.length;
   for (let i = L.length - 1; i >= Math.max(0, L.length - 14); i--) if (/enter to (select|confirm|submit|view)|esc to (cancel|exit|go back|close)|to navigate/i.test(L[i])) { end = i; break; }
-  const opts = []; let first = -1, submit = false, preview = false;
+  const opts = []; let first = -1, last = -1, submit = false, preview = false;
   for (let i = Math.max(0, end - 45); i < end; i++) {
     if (opts.length && (/^\s{4,}[┌╭│└╰├]/.test(R[i]) || /^\s*Notes: press n\b/.test(R[i]))) { preview = true; continue; }   // cadre seul, pied de l'aperçu
     if (/\S\s+[┌╭│└╰├]/.test(R[i]) && !/^\s*│/.test(R[i])) { L[i] = R[i].replace(BOX, ''); preview = true; }
@@ -9284,13 +9542,22 @@ function parseDialog(text) {
     if (m) {
       const num = +m[2];
       if (num === 1) { opts.length = 0; first = i; }
-      if (num === opts.length + 1) { opts.push({ num, label: m[3], sel: !!m[1], expect: m[2] + '. ' + m[3], desc: [] }); continue; }
+      if (num === opts.length + 1) { opts.push({ num, label: m[3], sel: !!m[1], expect: m[2] + '. ' + m[3], desc: [] }); last = i; continue; }
     }
     const t = L[i].trim();
     if (opts.length && t === 'Submit') { submit = true; continue; }   // ligne « Submit » d'un choix multiple
     if (opts.length && t && !SEP.test(t) && /^\s{3,}/.test(L[i])) opts[opts.length - 1].desc.push(t);
   }
   if (!opts.length) return null;
+  // LISTE NUMÉROTÉE DE LA CONVERSATION, PUIS UN MENU : « /mcp » ouvert sous une réponse qui finit par « 1. … 2. … 3. … »
+  // donnait ces lignes pour les options du menu, et le menu lui-même n'était plus pilotable. Le trait qui ouvre le menu
+  // les sépare : après le dernier trait qui suit les options, un dialogue n'a plus qu'une ligne (« Chat about this »),
+  // un menu en a davantage (titre, lignes). null : parseKeyMenu prend alors l'écran.
+  for (let i = end - 1, n = 0; i > last; i--) {
+    const t = L[i].trim();
+    if (/^[▔─━═-]{8,}$/.test(t)) { if (n > 2) return null; break; }
+    if (t) n++;
+  }
   // LA QUESTION : tout ce qui précède les options, jusqu'au trait qui ouvre le dialogue (ou à ses onglets) — une
   // question longue (un plan à approuver) se lit en entier, avec ses paragraphes. Sans trait au-dessus (demande de
   // permission), rien ne borne le dialogue : on s'en tient alors aux 8 dernières lignes, sur 14 au plus.

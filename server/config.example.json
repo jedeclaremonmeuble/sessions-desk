@@ -19,6 +19,10 @@
       "ownerName": "Alex",
       "mail": false,
       "markRead": false,
+      "digest": {
+        "enabled": false,
+        "min": 2
+      },
       "inbound": {
         "enabled": false,
         "cwd": "C:\\code\\my-repo",
@@ -91,6 +95,9 @@
         "probe": "chrome"
       }
     ],
+    "aidlc": {
+      "enabled": true
+    },
     "environments": {
       "command": [
         "node",

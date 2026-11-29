@@ -286,6 +286,15 @@ main { container-type:inline-size; }
 .twaits.steps .tw.st { display:flex; gap:6px; align-items:baseline; padding:1px 6px; border-left:3px solid transparent; border-radius:4px; color:var(--ink); }
 .twaits.steps .tw.st .sn { flex:none; width:1em; text-align:center; color:var(--mute); } .twaits.steps .tw.st .sx { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
 .twaits.steps .tw.st.done { color:var(--mute); } .twaits.steps .tw.st.done .sn { color:var(--done); }
+.tw.aidlctag, .tag.aidlctag { color:var(--shell); font-weight:600; } .tw.aidlctag.gate, .tag.aidlctag.gate { color:var(--ask); } .tw.aidlctag.over, .tag.aidlctag.over { color:var(--done); }
+.twaits.aidlc .tw.ah { color:var(--mute); overflow-wrap:anywhere; } .twaits.aidlc .tw.ah .aw { color:var(--ink); font-weight:600; }
+.twaits.aidlc .tw.ap { margin-top:6px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; font-size:calc(11px * var(--subk, 1)); } .twaits.aidlc .tw.ap .tx { text-transform:none; letter-spacing:0; }
+.twaits.aidlc .tw.as { display:flex; gap:6px; align-items:baseline; padding:1px 6px; border-left:3px solid transparent; border-radius:4px; color:var(--ink); }
+.twaits.aidlc .tw.as .sn { flex:none; width:1em; text-align:center; color:var(--mute); } .twaits.aidlc .tw.as .sx { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; display:flex; flex-wrap:wrap; gap:1px 8px; align-items:baseline; }
+.twaits.aidlc .tw.as.done .an, .twaits.aidlc .tw.as.jumped .an, .twaits.aidlc .tw.as.todo { color:var(--mute); } .twaits.aidlc .tw.as.done .sn { color:var(--done); }
+.twaits.aidlc .tw.as.cur { border-left-color:var(--shell); background:var(--card); } .twaits.aidlc .tw.as.cur .an { font-weight:600; } .twaits.aidlc .tw.as.cur .sn { color:var(--shell); }
+.twaits.aidlc .tw.as.gate { border-left-color:var(--ask); } .twaits.aidlc .tw.as.gate .sn { color:var(--ask); font-weight:700; }
+.twaits.aidlc .af { font-size:calc(12px * var(--subk, 1)); } .twaits.aidlc .af.q { opacity:.75; } .twaits.aidlc .af a { color:inherit; }
 .twaits.steps .tw.st.cur { border-left-color:var(--shell); background:var(--card); font-weight:600; } .twaits.steps .tw.st.cur .sn { color:var(--shell); }
 .sref { color:var(--mute); font-style:normal; overflow-wrap:anywhere; } .oline .ostep { color:var(--mute); }
 .prompts.outline .older { align-self:center; margin-top:6px; }
@@ -648,7 +657,7 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
   /* Fiche de la session (indicateurs, MCP, « pourquoi ce statut », git, environnements, résumé, fichiers) : repliée
      avec « détails », pour que la réponse de la session soit à l'écran dès l'ouverture. Ce qui est attendu (messages
      en file, réveils, Teams, validations) reste visible. */
-  #head:not(.more) :is(#indic, #mcpbox, #whybox, .gitbox, .envbox, #recap, #outs) { display:none; }
+  #head:not(.more) :is(#indic, #mcpbox, #whybox, .gitbox, .envbox, #recap, #outs, #aidlc) { display:none; }
   #head .hmore { padding:8px 6px; font-size:14px; } .twaits.indic > summary.vh { padding:6px 0; }
   /* Onglets de vue sur une ligne. */
   h2.viewtabs { flex-wrap:nowrap; margin:12px 0 8px; text-transform:none; letter-spacing:0; font-size:14px; } .viewtabs .vtab, .viewtabs .ptoggle { white-space:nowrap; padding:2px 12px; }
@@ -833,6 +842,12 @@ body.offline .actions, body.offline .sendbox button, body.offline .suggest, body
 .chats { margin-top:14px; display:flex; flex-direction:column; gap:6px; max-width:1100px; }
 .chats .chead { margin-top:12px; font-weight:600; display:flex; gap:10px; align-items:baseline; } .chats .chead .tx { color:var(--mute); font-weight:400; font-size:calc(12px * var(--subk, 1)); }
 .crow { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--line); border-radius:6px; padding:7px 10px; display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:2px 12px; align-items:start; }
+.dgbox .dg { display:flex; flex-direction:column; gap:4px; margin-top:4px; }
+.dgbox .dg input[type=text] { width:100%; min-width:0; font:inherit; font-size:13px; padding:2px 6px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:4px; }
+.dgbox .dgi { display:flex; gap:6px; align-items:center; } .dgbox .dgi .n { color:var(--mute); min-width:1.6em; text-align:right; } .dgbox .dgi input[type=text] { flex:1; }
+.dgbox .dgi.off input[type=text] { opacity:.5; text-decoration:line-through; }
+.dgbox .dgi .chip { font:inherit; font-size:calc(11px * var(--subk, 1)); padding:0 7px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--ink); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:none; }
+.dgbox .dgi button.chip { cursor:pointer; } .dgbox .dgi button.chip:hover { border-color:var(--shell); } .dgbox .dgi .chip.gone { color:var(--mute); border-style:dashed; }
 .crow.g-reply { border-left-color:var(--waiting); } .crow.g-unseen { border-left-color:var(--ask); } .crow.g-ok { opacity:.78; }
 .crow .ct { font-weight:600; overflow-wrap:anywhere; } .crow .ct .when { color:var(--mute); font-weight:400; font-size:calc(12px * var(--subk, 1)); margin-left:8px; }
 .crow .cm { grid-column:1; font-size:13px; overflow-wrap:anywhere; } .crow .cm .who { color:var(--mute); } .crow .cm .who.ses { color:var(--ask); }

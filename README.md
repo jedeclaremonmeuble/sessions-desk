@@ -93,6 +93,7 @@ longer explanations.
 | `workflows` | The GitHub Actions runs of the repositories you follow |
 | `connections` | [Whether the command-line tools](#sign-in-of-command-line-tools) your sessions rely on are still signed in |
 | `environments` | The [test environment](#test-environments-per-branch) set up for a session's branch |
+| `aidlc` | For a session working under [AI-DLC](#sessions-under-ai-dlc): its stage, its plan and its deliverables |
 | `gestures` | The [engaging gestures](#gestures-journal) a session made that you did not ask for |
 | `team` | [Team handover](#team-handover) |
 | `events` | [Commands on events](#commands-on-events) |
@@ -651,7 +652,7 @@ machine itself, never remotely.
 | Module | What it turns on | Settings |
 |---|---|---|
 | `launcher` | A view of runs started by an external orchestrator (headless sessions), their files, alerts and orders | `root`: the orchestrator's data folder · `cli`: the command that receives orders · `ticketApi`: former place of `modules.tickets.lookup` (a Python script run as `python <script> ticket <id>`), still read when that is absent · `cardsApi`: the command that lists and answers the question cards the orchestrator addresses to you (`pending`, `cards <ticket>`, `answer <ticket> <card> --answers-file <file>`, one JSON line each; it alone holds the ticket system's address and token; an option may carry `effect` — `close`, `go` or `none`: what choosing it expects of the request — and `hd`, the request it bears on when not the card's, so that an answer no run followed shows the action still owed instead of asking you to decide again) · `python` · `takeoverNote`: a text added to the prefilled first message of a session that takes a request over (dropped or failed development, delegated action, refused delivery, fresh session) — what your machine expects from it, such as where to report and with which command; `{hd}` becomes the request number; applied without a restart · `abandonReasons`: up to 20 ready-made reasons offered when you drop a subject — a click fills the note to the requester, which you can still edit; applied without a restart. When the drop form opens, a small model (Haiku by default, `SD_ABANDON_MODEL`; `SD_ABANDON_SUGGEST=0` turns it off) also drafts a ✨ reason from the request's last diagnosis report; the go-ahead form likewise gets a ✨ instruction for the development session. Each fills its empty field as soon as it arrives |
-| `teams` | Sessions that wait for a Microsoft Teams reply or an Outlook email reply (opt-in `"mail": true`), with reminders; and a per-conversation view (💬) of all your active Teams chats — yours to answer, to look at, up to date — whether or not a session follows them, with full messages and an optional reply box that posts in your name on your click, and a way to hand a thread over to a session that then receives what follows (an open one, or a new one whose folder and model you choose; reply is opt-in `"reply": true`; the view itself is opt-in `"conversations": { "enabled": true }`) | `enabled`, plus the watcher's settings: `reminders`, `ownerName`, `mail`, `markRead`, `inbound` (`enabled`, `cwd`, `domains`), `export` (`command`, `ticketPattern`), `ticketWatch` (see "Replies written on a ticket" below), `conversations` (`enabled`, `mute`, `reply`), `calendar` |
+| `teams` | Sessions that wait for a Microsoft Teams reply or an Outlook email reply (opt-in `"mail": true`), with reminders; and a per-conversation view (💬) of all your active Teams chats — yours to answer, to look at, up to date — whether or not a session follows them, with full messages and an optional reply box that posts in your name on your click, and a way to hand a thread over to a session that then receives what follows (an open one, or a new one whose folder and model you choose; reply is opt-in `"reply": true`; the view itself is opt-in `"conversations": { "enabled": true }`). With `"digest": { "enabled": true }`, a thread where several sessions wait for the same person (`min`, 2 by default) gets one numbered digest instead of one reminder per session: it is offered at the top of the 💬 view when a reminder is due, each point summed up in a line you can edit or untick, and it is posted in your name on your click only — until you send it or set it aside, those reminders are held | `enabled`, plus the watcher's settings: `reminders`, `ownerName`, `mail`, `markRead`, `digest` (`enabled`, `min`), `inbound` (`enabled`, `cwd`, `domains`), `export` (`command`, `ticketPattern`), `ticketWatch` (see "Replies written on a ticket" below), `conversations` (`enabled`, `mute`, `reply`), `calendar` |
 | `tickets` | The ticket a session is about, on its card, as a link to your ticket tool; its "current subject" when the prompts move on to another ticket. Nothing in sessions-desk knows a ticket tool: this module says how a reference looks, where a ticket lives and how to read one, and the launcher and the tagger go through it | `pattern`: a regular expression for a reference as you write it, whose first group is the ticket id (`"ABC-(\\d{4,10})"`) · `ref`: how a reference is written from its id (`"ABC-{id}"`; default: the literal start of `pattern`) · `url`: the address of a ticket (`"https://tickets.example.com/t/{id}"`) · `label`: the tool name shown in the page · `lookup`: a read-only command that prints one ticket as JSON (`["python", "C:/tools/tickets.py", "ticket", "{id}"]`; `{id}` is appended when absent); protected |
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
 | `automations` | Your scheduled scripts (cleanups, reports…): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`) · `health` (what the script watches, see below) |
@@ -660,6 +661,7 @@ machine itself, never remotely.
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with |
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
+| `aidlc` | For a session working under AI-DLC: a tag with its current stage and its progress on its line, and in its sheet the plan of its work — the stages played, the one in progress or awaiting your approval — with a link to each deliverable — see [Sessions under AI-DLC](#sessions-under-ai-dlc) | `enabled`: `true` |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
 | `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
 
@@ -831,6 +833,25 @@ notification (and the `connection` [event](#commands-on-events)); one that is al
 starts only colours its cell. Folded, the status line shows every tool that needs attention. The setting applies
 without a restart.
 
+### Sessions under AI-DLC
+
+[AI-DLC](https://awslabs.github.io/aidlc-workflows/) walks a piece of work from stage to stage and keeps its record in
+an `aidlc/` folder of the project. With `modules.aidlc` (`{ "enabled": true }`), the server reads that record for each
+open session, every 15 seconds, and writes nothing:
+
+- the work is the one **the conversation selected** (`aidlc/.aidlc-sessions/<session id>.binding.json`), not the
+  folder's shared cursor: two sessions in one folder each show their own work, and a session that selected none
+  shows nothing;
+- its line and its tile carry a tag, `AI-DLC · functional-design · 8/11`: the stage in progress and the stages of
+  the plan already passed (skipped stages are not counted), in another colour when the stage awaits your approval;
+- its sheet has an **AI-DLC plan** section: the work, its scope, then each phase with the stages it plays and, under
+  a stage, the Markdown files it produced (`requirements.md`, `unit-of-work.md`…) as links that open in a tab.
+  The decision questionnaires (`*-questions.md`) are listed after the deliverables; the stage journals, reviews
+  and audit files are not listed.
+
+The `aidlc/` folder is looked for in the folder the session was started in and its parents, then in the worktree it
+works in. The setting applies without a restart.
+
 ### Test environments per branch
 
 With `modules.environments`, the server runs your command (no shell, 60 s at most) every `everyMinutes` and reads
@@ -963,6 +984,23 @@ claude -p /usage --output-format json --setting-sources project --strict-mcp-con
   stops until the server restarts.
 - Several accounts on one profile (switching with `/login`): the signed-in account is measured, the others keep
   their last measure, shown with its age. After switching, "Restart sessions" puts every session on the new account.
+  When a machine listed in `peers` has a newer reading of such an account (it is signed in there), that reading is
+  shown instead, with the machine's name.
+
+**All accounts.** With two accounts measured or more, each with its own reset day, the page does not add up
+percentages. It shows instead:
+
+- the **room**: what each account has left divided by the time to its reset, summed, in % of one account per day;
+- the **pace**: the consumption of the accounts read less than an hour ago (signed in here or on a peer), from
+  their projection to the reset;
+- a **simulation over one week** at that pace, drawing first on the account whose reset comes first (what an
+  account keeps at its reset is lost) and refilling each account at its reset: when nothing would be left
+  (`⛔ out <day>` in the status line, orange, red under a day), the account to use first, and what each reset
+  would waste. A limit of its own for a model (Fable…) runs the same simulation as if all the usage went to that
+  model; the most constraining one wins and is named.
+
+The status line and the usage banner show the cut or the room; the overview gives the detail in an "all accounts"
+card. An account no machine measures right now keeps an old reading: the card says its figure is a minimum.
 
 ### Switching the Claude account
 
