@@ -540,6 +540,15 @@ body.dropping #main { background:color-mix(in srgb, var(--shell) 6%, transparent
 .qcards { display:flex; flex-wrap:wrap; gap:10px; }
 .laterrow { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; margin:6px 0; font-size:calc(13px * var(--subk, 1)); color:var(--mute); }
 .acct { display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px; margin-top:10px; } .acct .actions { margin:0; } .acct .empty { margin:0; padding:0; } .qcard .actions { margin:10px 0 0; }
+.adot { display:inline-block; flex:none; width:8px; height:8px; border-radius:50%; margin-right:5px; vertical-align:baseline; }
+.usebox { margin-top:14px; } .usebox > summary { cursor:pointer; width:max-content; font-size:calc(12px * var(--subk, 1)); color:var(--mute); } .usebox > summary:hover, .usebox[open] > summary { color:var(--ink); }
+.usecard { margin-top:10px; max-width:860px; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 16px; }
+.usehead { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; margin-bottom:8px; } .usehead span { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+.userow { display:grid; grid-template-columns:52px 90px minmax(0, 1fr) auto; align-items:center; gap:10px; width:100%; padding:3px 0; border:0; background:none; color:inherit; font:inherit; text-align:left; font-size:calc(13px * var(--subk, 1)); }
+button.userow { cursor:pointer; } button.userow:hover .ut { text-decoration:underline; }
+.userow b { text-align:right; font-variant-numeric:tabular-nums; } .userow .ut { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .userow .um { color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; }
+.userow .ubar { height:6px; border-radius:3px; background:var(--line); overflow:hidden; } .userow .ubar i { display:block; height:100%; background:var(--mute); }
+.userow.rest { display:block; color:var(--mute); padding-left:62px; } .usenote { margin-top:8px; max-width:860px; color:var(--mute); font-size:calc(11px * var(--subk, 1)); }
 .qmore { margin-top:8px; } .qmore > summary { cursor:pointer; width:max-content; font-size:calc(12px * var(--subk, 1)); color:var(--mute); } .qmore > summary:hover { color:var(--ink); } .qmore > .qcards { margin-top:8px; } .qmore .qcard { opacity:.6; } .qmore .qcard:hover { opacity:1; }
 .qcard { flex:1 1 340px; max-width:560px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:8px; padding:10px 16px; }
 .qcard .qhead { display:flex; align-items:baseline; gap:10px; margin-bottom:8px; } .qcard .qhead b { font-size:22px; font-variant-numeric:tabular-nums; } .qcard .qhead span { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }

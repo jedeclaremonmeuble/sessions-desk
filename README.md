@@ -546,6 +546,7 @@ nothing is fetched from the Internet. Should it fail to load, the plain text box
 | `ui.quota` | Weekly quota thresholds in %: `{ "warn": 75, "alert": 90 }` (orange, then red + launcher alert) |
 | `ui.vitals` | Machine vitals thresholds, in free GB: `{ "commitWarnGb": 12, "commitAlertGb": 8, "diskWarnGb": 20, "diskAlertGb": 15 }` (orange below the first, red below the second) |
 | `ui.context` | Session context thresholds in tokens: `{ "warn": 150000, "alert": 300000 }` (orange, then red and a handoff to a fresh session offered — see [Context handoff](#context-handoff)) |
+| `ui.accounts` | Short name and colour of each Claude account: `[{ "account": "you@example.com", "name": "pro", "color": "#2563eb" }]`. The name (20 characters at most) replaces the start of the address wherever the page names an account, and the colour (`#rgb` or `#rrggbb`) shows as a dot before it; one of the two is enough. 20 accounts at most. Display only |
 | `ui.mcpHidden` | MCP servers you do not want to see: `["plugin:demo:*", "claude.ai Calendar"]`. A hidden server is left out of a session's MCP list and is never flagged when it drops. Each entry is the name as the page shows it, case-insensitive; `*` stands for any run of characters. 50 at most. It changes nothing in Claude Code itself: the server still loads there (`/mcp`, or `/plugin` to remove the plugin that brings it) |
 | `ui.shortcuts` | Buttons under the reply box that send a ready-made slash command in one click: `[{ "label": "Reconnect MCP", "command": "/mcp reconnect all", "confirm": "" }]`, 8 at most. Absent: two defaults (reconnect MCP servers, compact). Empty list: no button |
 | `delays` | `{ "notifyAfterSeconds": 15, "notifyDoneAfterMinutes": 3, "closedDays": 14 }` — the command-line options of the same role win |
@@ -1032,6 +1033,20 @@ tooltip gives its age.
 **The account a folder expects.** With `newSession.accounts`, the new-session form warns when the chosen folder
 expects another account than the one signed in on the chosen machine, offers to switch (this machine only), and
 asks before launching anyway.
+
+**Short names and colours.** With `ui.accounts`, an account shows under a name of your choice ("pro", "perso")
+and a coloured dot: in the status line, the usage banner and its cards, the suggested switch, the signed-in
+account line and a session's machine. With a colour set, the dot also marks the week chip of the status line, so
+the signed-in account is recognised at a glance.
+
+**What weighed this week, per account.** Under the usage cards of the overview, a folded block lists, for each
+account, the sessions that weighed the most over its week (the seven days ending at its reset; the last seven
+days for an account with no reading): share, output tokens, models, and a click opens a session still listed.
+The server reads the transcripts of its own machine, only while the block is open, and names an account from the
+organization its transcripts cite once it has seen that account signed in (earlier usage shows as "unidentified
+account"). It is an estimate, not the quota count: tokens are weighted by their relative prices (cache read
+0.1, input 1, cache write 1.25 or 2, output 5) and by the cost of the model (`ui.models`), and what the account
+uses on another machine or on claude.ai is not in it.
 
 **Which sessions are still on the former account.** The server notes the time it sees the signed-in account change.
 A session whose process started before that, and whose transcript shows no turn under the new account since, carries

@@ -51,6 +51,9 @@ describe('changer de compte Claude (claude auth login)', () => {
       expect(REMOTE_NEVER.has(p), p).toBe(false);
     }
     expect(ACTIONS.has('/api/account/remote-state')).toBe(false);
+    // Consommation par compte : une lecture, comme la liste des sessions fermées.
+    expect(REMOTE_OK.has('/api/consumption')).toBe(true);
+    expect(ACTIONS.has('/api/consumption')).toBe(false);
     expect(REMOTE_OK.has('/api/account/remote-state')).toBe(true);
   });
   test('la commande : l’adresse entre apostrophes, rien d’autre qu’une adresse', () => {

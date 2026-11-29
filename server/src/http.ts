@@ -14,7 +14,8 @@ import { AidlcProbe } from './aidlc.ts';
 import { chromeProbe, ConnectionsProbe } from './connections.ts';
 import { pairedOf } from './browser.ts';
 import { EventCommands } from './events.ts';
-import { activeAccountUuid } from './usage.ts';
+import { activeAccountUuid, readClaudeUsage, usageFile } from './usage.ts';
+import { Consumption, consumptionReport } from './consumption.ts';
 import { PEER_ATTACH, PEER_GET, PEER_HEADER, PEER_POST, Peers, attachToPeer, peerRoute } from './peers.ts';
 import { relayHealth, tailscaleIdentity, tailscaleServePort, type RelayHealth } from './relay.ts';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
@@ -85,7 +86,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/consumption', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/config', '/api/config/check', '/api/config/save', '/api/reveal', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste seulement. */
 const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save']);
@@ -188,6 +189,8 @@ export class Server {
   readonly worktrees: Worktrees;
   readonly review = new Review();
   readonly search: Search;
+  /** Consommation par compte, lue dans les transcripts à la demande (consumption.ts). */
+  readonly consumption: Consumption;
   readonly actions: Actions;
   /** Connexion de Claude Code menée depuis la page, à distance aussi (account-login.ts). */
   readonly accountLogin = new AccountLogin();
@@ -244,7 +247,7 @@ export class Server {
 
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
-    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); this.search = new Search(d); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
+    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
@@ -916,6 +919,13 @@ export class Server {
       else switch (path) {
         case '/api/state': body = this.#stateJson(await this.d.state(), nowMs()); break;
         case '/api/closed': body = JSON.stringify(await this.d.closed()); break;
+        case '/api/consumption': {   // ce qui est déjà lu : la lecture des transcripts continue en arrière-plan, hors de cette file
+          const quota = (usageFile(this.cfg) ? readClaudeUsage(this.cfg) : []) as { uuid?: unknown; weeklyResetsAt?: unknown }[];
+          body = JSON.stringify(consumptionReport(this.consumption, nowMs(), { seen: this.d.accountsSeen(), models: this.cfg.ui.models,
+            resetOf: (uuid) => { const q = quota.find((x) => x.uuid === uuid); return q && typeof q.weeklyResetsAt === 'number' ? q.weeklyResetsAt : null; },
+            meta: (sid) => { const m = this.d.meta(sid); return { title: m.title, cwd: m.cwd }; } }));
+          break;
+        }
         case '/api/focus':
           if (knownPid) body = JSON.stringify({ code: await this.actions.focus(target) }); else { status = 400; body = '{}'; }
           break;

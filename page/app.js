@@ -474,7 +474,19 @@ function quotaWithPeers(quota, peers) {
     return same ? { ...same.q, alias: q.alias || same.q.alias, active: false, from: same.from } : q;
   });
 }
-const quotas = () => quotaWithPeers(data && data.quota, data && data.peers).map(q => quotaView(q, Date.now()));
+// NOM COURT ET COULEUR d'un compte (`ui.accounts` de config.json : [{ account, name, color }], l'adresse en minuscules).
+// Affichage seulement : partout où la page nomme un compte, le nom court remplace le début de l'adresse, et la couleur
+// le précède d'une pastille. accountLook est PURE (testée) : (adresse, ui.accounts) → { name, color } ; sans réglage,
+// le début de l'adresse et aucune couleur.
+function accountLook(alias, list) {
+  const a = String(alias || ''), k = a.toLowerCase(), e = (list || []).find(x => x && x.account === k);
+  return { name: (e && e.name) || a.split('@')[0], color: (e && e.color) || '' };
+}
+const acctLook = a => accountLook(a, ui().accounts);
+const acctDot = c => { const d = el('i', 'adot'); d.style.background = c; return d; };
+const acctFull = a => { const k = acctLook(a); return (k.name !== String(a).split('@')[0] ? k.name + ' — ' : '') + a; };   // « pro — adresse » quand un nom est réglé
+const acctSig = () => (ui().accounts || []).map(e => e.account + ':' + e.name + ':' + e.color).join(',');
+const quotas = () => quotaWithPeers(data && data.quota, data && data.peers).map(q => ({ ...quotaView(q, Date.now()), ...acctLook(q.alias) }));
 // TOUS COMPTES : un pourcentage global n'a pas de sens quand chaque compte a sa remise. Deux grandeurs en ont un :
 // - la MARGE : ce qui reste à chaque compte divisé par le temps jusqu'à sa remise, additionné (en % d'un compte par jour) ;
 // - la SIMULATION sur une semaine au rythme actuel : on puise d'abord dans le compte dont la remise vient le plus tôt (ce
@@ -818,7 +830,7 @@ function statusChips(qs, sm, vit, sig) {
   const out = [], alert = l => l === 'ask' || l === 'waiting' ? l : '';
   const mine = (qs || []).some(v => v.active) ? qs.filter(v => v.active) : qs || [];
   for (const v of mine) {
-    out.push({ b: Math.round(v.pct) + ' %', text: mine.length > 1 ? v.alias.split('@')[0] : T('semaine', 'week'), level: alert(v.level), tip: T('Quota hebdomadaire Claude', 'Claude weekly quota') });
+    out.push({ b: Math.round(v.pct) + ' %', text: mine.length > 1 ? v.name || v.alias.split('@')[0] : T('semaine', 'week'), level: alert(v.level), tip: T('Quota hebdomadaire Claude', 'Claude weekly quota'), ...(v.color ? { color: v.color } : {}) });
     for (const m of v.models || []) out.push({ b: Math.round(m.pct) + ' %', text: m.name, level: alert(m.level), tip: T('Quota hebdomadaire propre au modèle ', 'Weekly quota of the model ') + m.name });
     if (v.resetIn) out.push({ b: '', text: '↻ ' + v.resetIn, level: v.fullAt ? 'ask' : '', tip: v.fullAt ? T('Quota plein avant la remise', 'Quota full before the reset') : T('Remise du quota', 'Quota reset') });
   }
@@ -834,16 +846,16 @@ function renderStatus() {
   const line = $('statusline'), more = $('statusmore'); if (!line || !more) return;
   const now = Date.now(), qs = quotas().filter(v => v.ok).map(v => ({ ...v, resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }));
   const chips = statusChips(qs, suggestionMode(data && data.quota, data && data.promptSuggestion, now), vitalsView(data && data.vitals, ui().vitals, now), signalsNow());
-  { const h = switchHintNow(); if (h) chips.splice(statusChips(qs, null, null, null).length, 0, { b: '', text: switchText(h), level: 'ask', tip: switchTip(h), sw: h.to }); }   // bascule suggérée : à côté du quota
+  { const h = switchHintNow(); if (h) chips.splice(statusChips(qs, null, null, null).length, 0, { b: '', text: switchText(h), level: 'ask', tip: switchTip(h), sw: h.to, color: acctLook(h.to).color }); }   // bascule suggérée : à côté du quota
   { const p = quotaPlanNow(); if (p) chips.splice(statusChips(qs, null, null, null).length, 0, planChip(p, now)); }   // tous comptes : juste après le quota du compte connecté
-  const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip, c.menu || '', c.sw || '', canWrite ? 1 : 0].join('\u0001')).join('\u0002');
+  const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip, c.menu || '', c.sw || '', c.color || '', canWrite ? 1 : 0].join('\u0001')).join('\u0002');
   if (line.dataset.sig === sig) return; line.dataset.sig = sig;
   line.hidden = !chips.length; more.hidden = !chips.length || !statusOpen; line.setAttribute('aria-expanded', String(statusOpen));
   line.title = statusOpen ? T('Replier le quota, l’état du poste et les signaux', 'Fold the quota, the machine state and the signals') : T('Déplier le détail : quota, état du poste, signaux', 'Unfold the details: quota, machine state, signals');
   line.replaceChildren(el('span', 'car', statusOpen ? '▾' : '▸'));
   if (statusOpen) { line.append(el('span', 'stc', T('Quota, poste et signaux', 'Quota, machine and signals'))); return; }
   for (const c of chips) {
-    const s = el('span', 'stc' + (c.level ? ' ' + c.level : '')); if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; line.append(s);
+    const s = el('span', 'stc' + (c.level ? ' ' + c.level : '')); if (c.color) s.append(acctDot(c.color)); if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; line.append(s);
     // Un dépôt en échec : le clic déplie le détail et ouvre le menu de sa case (voir l'exécution, enquêter).
     if (c.sw && canWrite && !REMOTE) s.onclick = e => { e.stopPropagation(); void accountLogin(c.sw); };
     if (c.menu && canWrite) s.onclick = e => { e.stopPropagation(); if (!statusOpen) line.click(); renderSignals(); setTimeout(() => { const b = [...document.querySelectorAll('#signals .scell')].find(x => x.dataset.key === c.menu); if (b) b.click(); }, 0); };
@@ -857,7 +869,7 @@ function renderQuota() {
   const known = all.some(v => v.active), wait = all.find(v => v.active && !v.ok);   // compte connecté pas encore mesuré
   const named = v => vs.length > 1 || (known && !v.active);                       // le nom dès qu'un relevé n'est pas celui des sessions
   const sm = suggestionMode(data && data.quota, data && data.promptSuggestion, Date.now());
-  const sig = (wait ? 'wait:' + wait.alias + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
+  const sig = (wait ? 'wait:' + wait.alias + ':' + wait.name + wait.color + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.name, v.color, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
   const sw = switchHintNow(), plan = quotaPlanNow(), pc = plan ? planChip(plan, Date.now()) : null;
   const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('') + '|' + (sw ? switchText(sw) + (canWrite ? 'w' : 'r') : '') + '|' + (pc ? pc.text + pc.tip : '');           // compte connecté : la mise en avant suit la bascule /login
   if (box.dataset.sig === sigA) return; box.dataset.sig = sigA; box.replaceChildren();
@@ -865,7 +877,8 @@ function renderQuota() {
     const d = el('div', 'qline' + (v.stale ? ' stale' : '') + (v.active && vs.length > 1 ? ' active' : ''));
     d.title = T('Quota hebdomadaire Claude', 'Claude weekly quota') + (named(v) ? ' — ' + v.alias : '') + (v.active ? T(' (compte connecté, celui que consomment les sessions)', ' (signed-in account, the one sessions use)') : '') + T(' · cliquer : détail dans la vue d\'ensemble', ' · click: details in the overview');
     const txt = el('span', 'qt');
-    txt.append(el('b', null, Math.round(v.pct) + ' %'), (named(v) ? ' ' + v.alias.split('@')[0] : T(' semaine', ' week')));   // plusieurs comptes, ou pas le compte connecté : le nom prend la place de « semaine » (dit par l'infobulle)
+    if (v.color) txt.append(acctDot(v.color));
+    txt.append(el('b', null, Math.round(v.pct) + ' %'), (named(v) ? ' ' + v.name : T(' semaine', ' week')));   // plusieurs comptes, ou pas le compte connecté : le nom prend la place de « semaine » (dit par l'infobulle)
     // Bandeau étroit : toujours le compte à rebours jusqu'à la remise, orange si le quota sera plein avant ; les dates en infobulle.
     const info = v.expired ? T('relevé d\'avant la remise', 'reading from before the reset') : v.reset ? '↻ ' + leftFr(v.reset - Date.now()) : '';
     const qx = el('span', 'qx' + (v.fullAt ? ' warn' : ''), info);
@@ -882,7 +895,7 @@ function renderQuota() {
   if (wait) {                                                                   // juste après un /login : dire qu'on mesure, ne rien emprunter à l'ancien compte
     const d = el('div', 'qline stale');
     d.title = T('Compte connecté ' + wait.alias + ' : pas encore de relevé, la sonde le mesure (une minute au plus après la bascule).', 'Signed-in account ' + wait.alias + ': no reading yet, the probe is measuring it (within a minute of the switch).');
-    const c = el('div', 'qcell'), t = el('span', 'qt'); t.append(el('b', null, '— %'), ' ' + wait.alias.split('@')[0]);
+    const c = el('div', 'qcell'), t = el('span', 'qt'); if (wait.color) t.append(acctDot(wait.color)); t.append(el('b', null, '— %'), ' ' + wait.name);
     c.append(t, el('span', 'qx', T('mesure en cours', 'measuring'))); d.append(c);
     box.append(d);
   }
@@ -938,7 +951,7 @@ function quotaSection() {
   }
   for (const v of vs) {
     const c = el('div', 'qcard ' + v.level + (v.active && vs.length > 1 ? ' active' : ''));
-    const h = el('div', 'qhead'); h.append(el('b', null, v.ok ? Math.round(v.pct) + ' %' : '—'), el('span', null, v.alias + (data.quota.find(q => q.alias === v.alias)?.plan ? ' · ' + PLAN_FR(data.quota.find(q => q.alias === v.alias).plan) : '') + (v.active && vs.length > 1 ? T(' · connecté', ' · signed in') : '')));
+    const h = el('div', 'qhead'); if (v.color) h.append(acctDot(v.color)); h.append(el('b', null, v.ok ? Math.round(v.pct) + ' %' : '—'), el('span', null, acctFull(v.alias) + (data.quota.find(q => q.alias === v.alias)?.plan ? ' · ' + PLAN_FR(data.quota.find(q => q.alias === v.alias).plan) : '') + (v.active && vs.length > 1 ? T(' · connecté', ' · signed in') : '')));
     c.append(h);
     if (v.ok) {                                                                 // barres côte à côte : tous modèles, puis chaque modèle limité à part
       const row = el('div', 'qrow');
@@ -985,7 +998,7 @@ function switchHint(vs) {
   return best ? { to: best.alias, pct: best.pct, expired: !!best.expired, age: best.age } : null;
 }
 const switchHintNow = () => switchHint(quotas());
-const switchText = h => '↔ ' + h.to.split('@')[0] + T(' : ', ': ') + (h.expired ? T('remise passée', 'reset passed') : Math.round(h.pct) + ' %');
+const switchText = h => '↔ ' + acctLook(h.to).name + T(' : ', ': ') + (h.expired ? T('remise passée', 'reset passed') : Math.round(h.pct) + ' %');
 const switchTip = h => T('Le compte connecté approche de sa limite ; ' + h.to + (h.expired ? ' a passé sa remise depuis son dernier relevé (' + Math.round(h.pct) + ' % alors)' : ' en était à ' + Math.round(h.pct) + ' %') + (h.age != null ? ', relevé il y a ' + ago(h.age) : '') + '. Seul le compte connecté est mesuré ici : ce chiffre vient de sa dernière connexion ici ou d\'un autre poste où il est connecté.',
   'The signed-in account is close to its limit; ' + h.to + (h.expired ? ' has passed its reset since its last reading (' + Math.round(h.pct) + '% then)' : ' was at ' + Math.round(h.pct) + '%') + (h.age != null ? ', read ' + ago(h.age) + ' ago' : '') + '. Only the signed-in account is measured here: this figure comes from its last sign-in here or from another machine where it is signed in.')
   + (canWrite && !REMOTE ? T('\nClic : passer sur ce compte (claude auth login, à valider dans le navigateur).', '\nClick: switch to that account (claude auth login, to confirm in the browser).') : '');
@@ -1072,9 +1085,71 @@ async function remoteLogin(email) {
 function accountPanel() {
   if (!canWrite) return null;
   const a = data && data.account, wrap = el('div', 'acct'), act = el('div', 'actions');
+  if (a && a.email && acctLook(a.email).color) wrap.append(acctDot(acctLook(a.email).color));
   const b = el('button', null, a ? T('Changer de compte…', 'Switch account…') : T('Se connecter…', 'Sign in…')); b.type = 'button';
   b.title = accountTip(''); b.onclick = () => void accountLogin(''); act.append(b);
-  wrap.append(el('div', 'empty', a ? T('Compte connecté : ', 'Signed-in account: ') + (a.email || a.uuid.slice(0, 8)) : T('Aucun compte Claude connecté sur ce poste', 'No Claude account signed in on this machine')), act);
+  wrap.append(el('div', 'empty', a ? T('Compte connecté : ', 'Signed-in account: ') + (a.email ? acctFull(a.email) : a.uuid.slice(0, 8)) : T('Aucun compte Claude connecté sur ce poste', 'No Claude account signed in on this machine')), act);
+  return wrap;
+}
+// ── Consommation par compte ──
+// Quelles sessions ont pesé, sur la semaine de chaque compte (serveur : consumption.ts, /api/consumption). Le serveur lit
+// les transcripts de SON poste à la demande : la vue ne charge rien tant qu'elle est repliée, et se relit toutes les
+// 2 s pendant la lecture, puis à chaque minute tant qu'elle reste ouverte. C'est une ESTIMATION (tokens pondérés par
+// les prix relatifs), pas le décompte du quota. useView est PURE (testée) : (réponse du serveur, ui.accounts) →
+// [{ name, email, color, from, to, count, out, rows: [{ sid, label, pct, out, models }], rest }] ; `pct` et `rest`
+// (les sessions non listées) en % du poids du compte, au dixième.
+function useView(r, list) {
+  return ((r && r.accounts) || []).map(a => {
+    const e = list && a.email ? list.find(x => x && x.account === String(a.email).toLowerCase()) : null, ss = a.sessions || [];
+    const rows = ss.map(s => ({ sid: s.sid, label: s.title || [String(s.cwd || '').split(/[\\/]/).filter(Boolean).pop(), String(s.sid).slice(0, 8)].filter(Boolean).join(' · '),
+      pct: Math.round(s.share * 1000) / 10, out: s.out, models: s.models || [] }));
+    return { name: a.email ? (e && e.name) || String(a.email).split('@')[0] : '', email: a.email || '', color: (e && e.color) || '', from: a.from, to: a.to, count: a.count, out: a.out, rows,
+      rest: a.count > ss.length ? Math.max(0, Math.round((1 - ss.reduce((n, s) => n + s.share, 0)) * 1000) / 10) : 0 };
+  });
+}
+let useData = null, useAt = 0, useBusy = false, useTimer = null, useOpen = (() => { try { return sessionStorage.getItem('cc.use') === '1'; } catch { return false; } })();
+const useSig = () => useOpen ? 'u' + (useData ? [useData.at, useData.scanning ? useData.done + '.' + useData.total : '', useData.accounts.map(a => a.org + ':' + a.weight + ':' + a.sessions.map(s => s.title).join('\u0001')).join(',')].join('|') : '…') : '';
+async function loadUse() {
+  if (useBusy) return; useBusy = true; clearTimeout(useTimer);
+  try { const r = await (await fetch('/api/consumption', { cache:'no-store' })).json(); if (r && Array.isArray(r.accounts)) useData = r; } catch { /* au prochain essai */ }
+  useBusy = false; useAt = Date.now();
+  if (useOpen && useData && useData.scanning) useTimer = setTimeout(loadUse, 2000);
+  if (data && !selected) renderDetail();
+}
+function usePanel() {
+  const wrap = el('details', 'usebox'); wrap.open = useOpen;
+  const sum = el('summary', null, T('Ce qui a pesé cette semaine, par compte', 'What weighed this week, per account'));
+  sum.title = T('Estimation d’après les transcripts de ce poste', 'An estimate from the transcripts of this machine'); wrap.append(sum);
+  wrap.ontoggle = () => { if (wrap.open === useOpen) return; useOpen = wrap.open; try { sessionStorage.setItem('cc.use', useOpen ? '1' : '0'); } catch {} if (useOpen) void loadUse(); else clearTimeout(useTimer); renderDetail(); };
+  if (!useOpen) return wrap;
+  if (!useBusy && Date.now() - useAt > 55000) void loadUse();
+  if (!useData) { wrap.append(el('div', 'empty', T('lecture des transcripts…', 'reading the transcripts…'))); return wrap; }
+  if (useData.scanning) wrap.append(el('div', 'empty', T('lecture en cours : ' + useData.done + ' / ' + useData.total + ' transcripts — les chiffres se complètent', 'reading: ' + useData.done + ' / ' + useData.total + ' transcripts — the figures are filling in')));
+  const vs = useView(useData, ui().accounts), items = allItems();
+  if (!vs.length && !useData.scanning) wrap.append(el('div', 'empty', T('aucune consommation relevée sur les 7 derniers jours', 'no usage found over the last 7 days')));
+  const pc = n => n.toLocaleString(LOCALE, { maximumFractionDigits: 1 }) + ' %';
+  const day = ms => new Date(ms).toLocaleDateString(LOCALE, { weekday:'short', day:'numeric', month:'short' });   // une semaine entière : le jour seul ne suffit pas
+  for (const a of vs) {
+    const c = el('div', 'usecard'), h = el('div', 'usehead');
+    if (a.color) h.append(acctDot(a.color));
+    h.append(el('b', null, a.email ? (a.name !== a.email.split('@')[0] ? a.name + ' — ' + a.email : a.email) : T('compte non identifié', 'unidentified account')),
+      el('span', null, T('du ' + day(a.from) + ' au ' + day(a.to), day(a.from) + ' to ' + day(a.to)) + ' · ' + plural(a.count, 'session', 'sessions') + ' · ' + ktok(a.out) + T(' tokens de sortie', ' output tokens')));
+    if (!a.email) h.title = T('Ce poste n’a pas encore vu ce compte connecté, ou ces transcripts ne disent pas leur compte : il sera nommé après une connexion sur ce compte. Fenêtre : les 7 derniers jours.', 'This machine has not seen this account signed in yet, or these transcripts do not name their account: it gets its name after a sign-in on it. Window: the last 7 days.');
+    c.append(h);
+    for (const r of a.rows) {
+      const it = items.find(i => i.sessionId === r.sid), row = el(it ? 'button' : 'div', 'userow'), bar = el('span', 'ubar'), f = el('i');
+      f.style.width = Math.min(100, Math.max(1, r.pct)) + '%'; bar.append(f);
+      row.append(el('b', null, pc(r.pct)), bar, el('span', 'ut', r.label), el('span', 'um', r.models.map(m => (modelCost(m) || { label: m }).label).join(', ') + ' · ' + ktok(r.out)));
+      row.title = r.label + '\n' + T(pc(r.pct) + ' du poids estimé du compte sur sa semaine · ' + r.out.toLocaleString(LOCALE) + ' tokens de sortie · ' + r.models.join(', '), pc(r.pct) + ' of the estimated weight of the account over its week · ' + r.out.toLocaleString('en-GB') + ' output tokens · ' + r.models.join(', '))
+        + (it ? T('\nClic : ouvrir la session', '\nClick: open the session') : '');
+      if (it) { row.type = 'button'; row.onclick = () => select(it.key, true); }
+      c.append(row);
+    }
+    if (a.count > a.rows.length) c.append(el('div', 'userow rest', T('… et ' + plural(a.count - a.rows.length, 'autre session', 'autres sessions') + ' : ' + pc(a.rest), '… and ' + plural(a.count - a.rows.length, 'other session', 'other sessions') + ': ' + pc(a.rest))));
+    wrap.append(c);
+  }
+  wrap.append(el('div', 'usenote', T('Estimation d’après les transcripts de ce poste : tokens pondérés par leurs prix relatifs (cache lu 0,1 · entrée 1 · cache écrit 1,25 ou 2 · sortie 5) et par le coût du modèle (ui.models). Elle classe les sessions entre elles ; ce n’est pas le décompte du quota, et ce que le compte consomme ailleurs n’y figure pas.',
+    'An estimate from the transcripts of this machine: tokens weighted by their relative prices (cache read 0.1 · input 1 · cache write 1.25 or 2 · output 5) and by the cost of the model (ui.models). It ranks sessions against each other; it is not the quota count, and what the account uses elsewhere is not in it.')));
   return wrap;
 }
 // « shell » (tour fini, commande en arrière-plan) : si son dernier message te pose une question, c'est à toi ;
@@ -1199,7 +1274,7 @@ function hostRows(qs, sm, vit, ver, here, mine) {
   const all = qs || [], act = all.some(v => v.active) ? all.filter(v => v.active) : all;
   for (const v of act) {
     const same = (mine || []).includes(v.uuid || v.alias);
-    parts.push({ text: T('compte ', 'account ') + (v.alias.split('@')[0] || '?') + (v.plan ? ' · ' + v.plan : ''), level: '',
+    parts.push({ text: T('compte ', 'account ') + (v.name || v.alias.split('@')[0] || '?') + (v.plan ? ' · ' + v.plan : ''), level: '',
       tip: v.alias + (same ? T(' — le compte connecté sur ce poste-ci aussi : même quota', ' — also the account signed in on this machine: same quota') : (mine || []).length ? T(' — un autre compte que celui de ce poste-ci : son quota est à part', ' — another account than this machine’s: its quota is separate') : '') });
     if (!v.ok) { parts.push({ text: T('quota pas encore mesuré', 'quota not measured yet'), level: 'pending', tip: v.status || '' }); continue; }
     parts.push({ text: Math.round(v.pct) + T(' % semaine', '% week'), level: v.expired ? 'draft' : tag(v.level), tip: v.expired ? T('Relevé d’avant la remise du quota', 'Reading from before the quota reset') : T('Quota hebdomadaire du compte connecté sur ce poste', 'Weekly quota of the account signed in on that machine') });
@@ -1219,7 +1294,7 @@ function hostRows(qs, sm, vit, ver, here, mine) {
   return { parts, sub };
 }
 // Relevés de quota d'un poste prêts pour hostRows : quotaView, plus le compte, l'offre et le délai avant la remise.
-const hostQuotas = (h, now) => ((h && h.quota) || []).map(q => { const v = quotaView(q, now); return { ...v, uuid: q.uuid || '', plan: q.plan ? PLAN_FR(q.plan) : '', resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }; });
+const hostQuotas = (h, now) => ((h && h.quota) || []).map(q => { const v = quotaView(q, now); return { ...v, ...acctLook(q.alias), uuid: q.uuid || '', plan: q.plan ? PLAN_FR(q.plan) : '', resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }; });
 function hostBlock(it) {
   const h = hostOf(it, data), now = Date.now();
   const qs = hostQuotas(h, now);
@@ -9431,12 +9506,13 @@ function renderOverview() {
   head.append(tiles);
   const cl = allItems().filter(closable);
   const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
-    + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
+    + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + acctSig() + '/' + useSig() + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
   if (body.dataset.sig === 'overview' && body.dataset.n === nsig) return;
   body.dataset.sig = 'overview'; body.dataset.n = nsig; body.replaceChildren();
   const rp = rebootPanel(); if (rp) body.append(rp);
   const qs = quotaSection(); if (qs) body.append(el('h2', null, T('Quota Claude de la semaine', 'Claude quota this week')), qs);
   const ap = accountPanel(); if (ap) { if (!qs) body.append(el('h2', null, T('Compte Claude', 'Claude account'))); body.append(ap); }
+  body.append(usePanel());
   const sg = suggestPanel(); if (sg) body.append(sg);
   const sp = restartPanel(); if (sp) body.append(sp);
   const as = automationSection(); if (as) body.append(el('h2', null, T('Automates du poste', 'Automations on this machine')), as);

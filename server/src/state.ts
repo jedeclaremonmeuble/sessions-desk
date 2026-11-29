@@ -14,6 +14,7 @@ import { lastNewsAt } from './quiet.ts';
 import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
 import { pendingSchedules, ScheduleScan } from './scheduled.ts';
+import { readAccountsSeen, rememberAccount, type AccountsSeen } from './consumption.ts';
 import { accountSince, activeAccount, expectedAccount, markActiveAccount, onFormerAccount, readAccountSince, readClaudeUsage, promptSuggestionSetting, usageFile, type Account, type AccountSince } from './usage.ts';
 import { isProbeCwd } from './usage-probe.ts';
 import { AskJudge, claudeAskAsync } from './asks-judge.ts';
@@ -777,9 +778,15 @@ export class Dashboard {
   /** Compte Claude connecté et heure à laquelle ce serveur l'a vu changer (usage.ts, accountSince), gardée sur disque :
    *  un redémarrage du serveur n'efface pas « ces sessions sont restées sur l'ancien compte ». */
   #acctSince: AccountSince | null | undefined;
+  /** Comptes déjà vus connectés sur ce poste, par organisation (consumption.ts) : de quoi nommer l'organisation qu'un
+   *  transcript cite. Gardés sur disque : rien d'autre qu'un identifiant et une adresse par organisation. */
+  #acctSeen: AccountsSeen | undefined;
+  accountsSeen(): AccountsSeen { return this.#acctSeen ??= readAccountsSeen(readJson(this.sf('sessions-dashboard-accounts-seen.json'))); }
   accountNow(now: number): { account: Account | null; since: number } {
     let account: Account | null = null;
     try { account = activeAccount(this.cfg); } catch { /* illisible : inconnu */ }
+    { const seen = this.accountsSeen(), more = rememberAccount(seen, account);
+      if (more !== seen) { this.#acctSeen = more; try { setContentAtomic(this.sf('sessions-dashboard-accounts-seen.json'), JSON.stringify(more)); } catch { /* gardé en mémoire */ } } }
     const file = this.sf('sessions-dashboard-account.json');
     if (this.#acctSince === undefined) this.#acctSince = readAccountSince(readJson(file));
     const next = accountSince(this.#acctSince, account?.uuid ?? null, now);

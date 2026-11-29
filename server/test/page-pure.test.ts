@@ -213,6 +213,42 @@ describe('planChip', () => {
 });
 
 // ───── Suggestion de bascule, compte attendu par dossier ─────
+// ───── Nom court et couleur d'un compte, consommation par compte ─────
+describe('accountLook', () => {
+  const { accountLook } = load(grab('accountLook'), ['accountLook']);
+  const list = [{ account: 'alex@example.com', name: 'pro', color: '#2563eb' }, { account: 'sam@example.com', name: '', color: '#abc' }];
+  test('nom et couleur réglés, casse de l’adresse ignorée', () => {
+    expect(accountLook!('Alex@Example.com', list)).toEqual({ name: 'pro', color: '#2563eb' });
+  });
+  test('sans nom : le début de l’adresse ; sans réglage : ni nom choisi ni couleur', () => {
+    expect(accountLook!('sam@example.com', list)).toEqual({ name: 'sam', color: '#abc' });
+    expect(accountLook!('kim@example.com', list)).toEqual({ name: 'kim', color: '' });
+    expect(accountLook!('a1b2c3d4', undefined)).toEqual({ name: 'a1b2c3d4', color: '' });
+    expect(accountLook!(null, list)).toEqual({ name: '', color: '' });
+  });
+});
+
+describe('useView', () => {
+  const { useView } = load(grab('useView'), ['useView']);
+  const s = (o: Record<string, unknown>) => ({ sid: '11111111-1111-4111-8111-111111111111', weight: 10, share: 0.5, out: 1200, models: ['claude-opus-4'], title: null, cwd: null, ...o });
+  test('compte nommé par ui.accounts ; part au dixième ; titre, sinon dossier et début de l’identifiant', () => {
+    const v = useView!({ accounts: [{ org: 'o', email: 'Alex@example.com', from: 1, to: 2, weight: 100, out: 5000, count: 2,
+      sessions: [s({ title: 'Refonte du panier', share: 0.6667 }), s({ cwd: 'C:\\code\\appli\\', share: 0.3333 })] }] }, [{ account: 'alex@example.com', name: 'pro', color: '#2563eb' }]);
+    expect(v).toEqual([{ name: 'pro', email: 'Alex@example.com', color: '#2563eb', from: 1, to: 2, count: 2, out: 5000, rest: 0, rows: [
+      { sid: '11111111-1111-4111-8111-111111111111', label: 'Refonte du panier', pct: 66.7, out: 1200, models: ['claude-opus-4'] },
+      { sid: '11111111-1111-4111-8111-111111111111', label: 'appli · 11111111', pct: 33.3, out: 1200, models: ['claude-opus-4'] }] }]);
+  });
+  test('compte non identifié : ni nom ni couleur ; sessions non listées : leur part', () => {
+    const v = useView!({ accounts: [{ org: '', email: null, from: 1, to: 2, weight: 100, out: 1, count: 5, sessions: [s({ share: 0.4 }), s({ share: 0.35 })] }] }, undefined);
+    expect(v[0]).toMatchObject({ name: '', email: '', color: '', count: 5, rest: 25 });
+    expect(v[0].rows[0].label).toBe('11111111');
+  });
+  test('réponse vide ou absente : rien', () => {
+    expect(useView!(null, [])).toEqual([]);
+    expect(useView!({ accounts: [] }, [])).toEqual([]);
+  });
+});
+
 describe('switchHint', () => {
   const { switchHint } = load(grab('switchHint'), ['switchHint']);
   const v = (o: Record<string, unknown>) => ({ alias: 'moi@example.com', active: false, ok: true, expired: false, pct: 10, level: 'busy', models: [], age: 3 * HOUR, ...o });
