@@ -213,8 +213,11 @@ longer explanations.
 - **Reading the files a session names** — a file a message names between backticks, a file the session wrote, a
   deliverable of its AI-DLC plan: when it is in the session's folders, its name is a link. A click opens it in a
   window of its own, read-only: a Markdown file is shown formatted, with its outline on the left, a "Source" button,
-  and its links to neighbouring files followed in the same window; any other text file is shown with line numbers.
-  An image or a PDF opens in a browser tab. Ctrl+click opens the same view in a tab; ⬇ downloads the file.
+  and its links to neighbouring files followed in the same window. A CSV or TSV file is shown as a table (first
+  2,000 lines), a JSON or JSONL file as a tree that unfolds, an HTML file as a preview in which no script runs —
+  each with the same "Source" button. An image or a PDF is shown in that window too; any other text file is shown
+  with line numbers. Ctrl+click opens the same view in a tab; ⬇ downloads the file. An archive or an office
+  document is downloaded.
 - **Taking a launcher request over yourself** — with the `launcher` module, a finished run has "Resume in a tab",
   which reopens its conversation as it is, and "Take over in a fresh session", which opens the new-session form
   prefilled with the request and the folder of that run. There the starters apply (`newSession.starters`: a scoping

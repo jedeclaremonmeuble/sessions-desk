@@ -190,10 +190,11 @@ describe('page : la fenêtre d’un fichier (visionneuse)', () => {
   const fileRelPath = new Function(`${cut('fileRelPath')}; return fileRelPath;`)() as (base: unknown, rel: unknown) => string;
   const mdRelLinks = new Function(`${cut('fileRelPath')}${cut('mdRelLinks')}; return mdRelLinks;`)() as (t: unknown, base: string) => { text: string; links: { path: string; label: string }[] };
 
-  test('un Markdown est rendu, un autre texte lu en source, une image ou un PDF laissés au navigateur', () => {
+  test('chaque type a sa vue ; une archive ou un document bureautique sont laissés au navigateur', () => {
     for (const s of ['README.md', 'docs/Plan.MD', 'a.markdown', 'C:\\w\\notes.mdx']) expect(fileViewKind(s), s).toBe('md');
-    for (const s of ['server/src/http.ts', 'data.json', 'journal.log', 'x.csv', 'Dockerfile', 'script.ps1', 'page.html']) expect(fileViewKind(s), s).toBe('text');
-    for (const s of ['capture.PNG', 'photo.jpeg', 'rapport.pdf', 'schema.svg', 'export.xlsx', 'note.docx', 'archive.zip']) expect(fileViewKind(s), s).toBe('');
+    for (const s of ['server/src/http.ts', 'journal.log', 'Dockerfile', 'script.ps1', 'schema.svg', 'notes.txt']) expect(fileViewKind(s), s).toBe('text');
+    for (const [s, k] of [['x.csv', 'csv'], ['x.TSV', 'csv'], ['data.json', 'json'], ['transcript.jsonl', 'json'], ['page.html', 'html'], ['a.htm', 'html'], ['capture.PNG', 'image'], ['photo.jpeg', 'image'], ['rapport.pdf', 'pdf']] as const) expect(fileViewKind(s), s).toBe(k);
+    for (const s of ['export.xlsx', 'note.docx', 'archive.zip', 'outil.exe']) expect(fileViewKind(s), s).toBe('');
     expect(fileViewKind(null)).toBe('text');
   });
   test('l’adresse de la fenêtre se relit telle qu’elle a été écrite', () => {
@@ -225,5 +226,35 @@ describe('page : la fenêtre d’un fichier (visionneuse)', () => {
     expect(r.links).toEqual([{ path: 'C:\\w\\docs\\suite.md', label: 'la suite' }, { path: 'C:\\w\\docs\\img\\s.png', label: 'le schéma' }, { path: 'C:\\w\\c.md', label: 'c' }]);
     expect(r.text.split('\n')).toEqual(['Voir `\uE0000` et `\uE0001`, puis [le site](https://example.com).', '`[pas un lien](a.md)`', '```', '[dans un bloc](b.md)', '```', '| `\uE0002` | x |']);
     expect(mdRelLinks(doc, '')).toEqual({ text: doc, links: [] });
+  });
+  test('CSV : le séparateur se lit sur la première ligne, hors guillemets', () => {
+    const csvSep = new Function(`${cut('csvSep')}; return csvSep;`)() as (t: unknown) => string;
+    expect(csvSep('a,b,c\n1;2;3')).toBe(',');
+    expect(csvSep('nom;prix;"a,b,c,d"\n')).toBe(';');
+    expect(csvSep('a\tb\tc')).toBe('\t');
+    expect(csvSep('une seule colonne')).toBe(',');
+    expect(csvSep(null)).toBe(',');
+  });
+  test('CSV : guillemets, guillemet doublé, saut de ligne dans un champ, plafond de lignes', () => {
+    const csvRows = new Function(`${cut('csvRows')}; return csvRows;`)() as (t: unknown, sep: string, max: number) => { rows: string[][]; more: boolean };
+    expect(csvRows('a;b\r\n1;"x;y"\n2;"il dit ""oui"""\n', ';', 10)).toEqual({ rows: [['a', 'b'], ['1', 'x;y'], ['2', 'il dit "oui"']], more: false });
+    expect(csvRows('a,b\n"deux\nlignes",2', ',', 10)).toEqual({ rows: [['a', 'b'], ['deux\nlignes', '2']], more: false });
+    expect(csvRows('a,\n,', ',', 10).rows).toEqual([['a', ''], ['', '']]);
+    expect(csvRows('1\n2\n3\n', ',', 2)).toEqual({ rows: [['1'], ['2']], more: true });
+    expect(csvRows('1\n2\n', ',', 2)).toEqual({ rows: [['1'], ['2']], more: false });
+    expect(csvRows('', ',', 10)).toEqual({ rows: [], more: false });
+  });
+  test('JSON : un fichier entier, ou une valeur par ligne ; ce qu’un bloc replié dit de lui', () => {
+    const jsonDoc = new Function(`${cut('jsonDoc')}; return jsonDoc;`)() as (t: unknown, lines: boolean) => { ok: boolean; value: unknown; bad: number };
+    const jsonBrief = new Function(`${cut('jsonBrief')}; return jsonBrief;`)() as (v: unknown) => string;
+    expect(jsonDoc('{"a":[1,2]}', false)).toEqual({ ok: true, value: { a: [1, 2] }, bad: 0 });
+    expect(jsonDoc('{"a":', false)).toEqual({ ok: false, value: null, bad: 0 });
+    expect(jsonDoc('{"a":1}\n\n{"b":2}\n{"coupé', true)).toEqual({ ok: true, value: [{ a: 1 }, { b: 2 }], bad: 1 });
+    expect(jsonDoc('pas du json', true)).toEqual({ ok: false, value: [], bad: 1 });
+    expect(jsonBrief([1, 2, 3])).toBe('[ 3 ]');
+    expect(jsonBrief({ id: 1, nom: 'x' })).toBe('{ id, nom }');
+    expect(jsonBrief({ a: 1, b: 2, c: 3, d: 4, e: 5 })).toBe('{ a, b, c, d, … }');
+    expect(jsonBrief({})).toBe('{ }');
+    expect(jsonBrief('x')).toBe('"x"');
   });
 });
