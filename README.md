@@ -217,7 +217,8 @@ longer explanations.
   2,000 lines), a JSON or JSONL file as a tree that unfolds, an HTML file as a preview in which no script runs —
   each with the same "Source" button. An image or a PDF is shown in that window too; any other text file is shown
   with line numbers. Ctrl+click opens the same view in a tab; ⬇ downloads the file. An archive or an office
-  document is downloaded.
+  document is downloaded. The window only reads; with the `editor` setting, its ✎ button opens the file in that
+  program — on the machine itself, never remotely.
 - **Taking a launcher request over yourself** — with the `launcher` module, a finished run has "Resume in a tab",
   which reopens its conversation as it is, and "Take over in a fresh session", which opens the new-session form
   prefilled with the request and the folder of that run. There the starters apply (`newSession.starters`: a scoping
@@ -529,7 +530,7 @@ your file and an editor such as VS Code completes and checks it while the server
 checks the file the server reads, or the one given after `--`. The server reads a setting it does not understand as
 absent, without turning off the rest; the page lists those settings above the session list.
 
-The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `newSession`,
+The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `editor`, `newSession`,
 `autoLaunch`, `autoClose`, `autoReopen`, `modules.tickets`, `modules.events`, `modules.connections` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
 `modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.environments`, `tailscaleExe` or `peers` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
@@ -539,7 +540,7 @@ watcher read the file again at each pass.
 The ⚙ button of the page (in the `⋯` menu) opens the file in an editor, on this machine or remotely through the
 tailnet: remotely for the owner of the machine only, under the same rule as any remote write. The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
-`tailscaleExe`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
+`tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
 `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.events`, `modules.connections`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
@@ -573,6 +574,7 @@ nothing is fetched from the Internet. Should it fail to load, the plain text box
 | `autoClose` | Sessions closed without a click: `{ "afterMinutes": 30 }`. A session that can be closed (the page's "✓ can be closed": idle, nothing to commit or push, pull request merged or branch merged, no scheduled task) and has been idle for `afterMinutes` (default 30, from 1 minute to 7 days; counted again from the last time it was read — opened in the page, marked seen, or its tab brought to the front) is closed by the main server as the page's button does (`/exit`), one at a time; it stays reopenable from "Closed". Left open, with the reason shown beside "✓ can be closed": an unread last message that asks something, a pending Teams reply (or one that arrived and has not been handed to the session yet), a close refused during this turn (text typed in its prompt). Each close is listed in the notifications, without a toast. `"outsideWorktreeAfterMinutes": 480` also closes a session that works in no worktree — reading, diagnosing, answering in the main checkout: it has no pull request to merge, so it never shows as "can be closed" and such sessions pile up — once idle for that long (from 1 minute to 7 days), for the same reasons left open, and also while a pull request still open or a scheduled task is tied to it; its folder's uncommitted files do not count, since a shared checkout holds those of other sessions. Its git block then says when it will close. Absent: never. `"enabled": false` turns it off. Absent: nothing is closed |
 | `autoReopen` | Sessions reopened without a click after a restart of the machine: `{ "afterSeconds": 30, "max": 15 }`. The sessions that were open when the machine stopped — the ones the page offers for reopening — are reopened by the main server as the "Reopen selected" button does, one tab each, `afterSeconds` after it started (default 30, up to 600), so that the desktop is ready. Once per restart of the machine: a restart of the server alone reopens nothing, and neither does a server that starts more than 30 minutes after the machine. Above `max` sessions (default 15, up to 40) the most recent ones are reopened and the others stay offered. It is listed in the notifications, without a toast. Absent, or `"enabled": false`: the page offers them, as before |
 | `tailscaleExe` | Path to `tailscale.exe` (`""` turns remote access off); default: the standard install folder |
+| `editor` | The program that opens a file from its window, to change it: `["%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe", "--goto", "{path}"]` — its absolute path (the `.exe`, not a `.cmd`), then its arguments; `{path}` is replaced by the file, and without it the file is added last. Unset: no ✎ button |
 | `peers` | Your other machines whose sessions join this list: `["laptop"]` — see [Several machines](#several-machines) |
 | `ui.language` | `en` or `fr`: the page language on this machine (default: the browser's) |
 | `modules` | The optional modules below |

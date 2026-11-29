@@ -1,4 +1,4 @@
-// FICHIERS CITÉS PAR UNE SESSION (/api/files, /api/file ; /api/reveal ouvre l'explorateur dessus, depuis le poste). Claude écrit « les scripts sont dans le scratchpad :
+// FICHIERS CITÉS PAR UNE SESSION (/api/files, /api/file ; /api/reveal ouvre l'explorateur dessus et /api/edit l'éditeur déclaré, depuis le poste). Claude écrit « les scripts sont dans le scratchpad :
 // `simulate_snippet.js` » ou « voir `server/src/http.ts` » : la page en fait un lien qui ouvre ou télécharge le
 // fichier, au lieu d'un nom à retrouver à la main dans l'explorateur.
 // Un nom n'est cherché QUE dans les dossiers de la session : son dossier de travail (cwd), son scratchpad
@@ -138,6 +138,32 @@ export function revealFile(p: string, run: Run = runExplorer, platform: string =
   if (platform !== 'win32') return T('explorateur Windows seulement', 'Windows Explorer only');
   if (p.includes('"')) return T('chemin invalide', 'invalid path');
   try { run('explorer.exe', revealArgs(p)); return null; } catch (e) { return T(`explorateur non lancé : ${(e as Error).message}`, `explorer not started: ${(e as Error).message}`); }
+}
+
+/** Commande de l'éditeur pour le fichier `p` (réglage `editor`) : `{path}` remplacé dans les arguments, sinon le
+ *  chemin ajouté à la fin. PURE. */
+export function editorArgs(cmd: readonly string[], p: string): { exe: string; args: string[] } {
+  const rest = cmd.slice(1), named = rest.some((a) => a.includes('{path}'));
+  return { exe: cmd[0] ?? '', args: named ? rest.map((a) => a.split('{path}').join(p)) : [...rest, p] };
+}
+function isFile(p: string): boolean { try { return statSync(p).isFile(); } catch { return false; } }
+/** Un éditeur est-il déclaré, et son programme présent ? La fenêtre d'un fichier n'offre « ✎ » que dans ce cas. */
+export function editorReady(cmd: readonly string[] | null, exists: (f: string) => boolean = isFile): boolean {
+  return !!cmd && !!cmd[0] && !/\.(cmd|bat)$/i.test(cmd[0]) && exists(cmd[0]);
+}
+const runEditor: Run = (cmd, args) => {
+  const c = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: false });
+  c.on('error', () => { /* programme qui ne démarre pas : rien à faire de plus */ }); c.unref();
+};
+/** Ouvre le fichier (déjà résolu) dans l'éditeur déclaré. Rend un message d'erreur, ou null. Lancé sans interpréteur
+ *  de commandes : le chemin est un argument, jamais un morceau de ligne de commande — d'où le refus d'un .cmd ou d'un
+ *  .bat, que Windows ne lance qu'à travers cmd.exe. Le programme n'est pas attendu. */
+export function openInEditor(cmd: readonly string[] | null, p: string, run: Run = runEditor, exists: (f: string) => boolean = isFile): string | null {
+  if (!cmd || !cmd[0]) return T('aucun éditeur déclaré (réglage « editor »)', 'no editor declared ("editor" setting)');
+  const { exe, args } = editorArgs(cmd, p);
+  if (/\.(cmd|bat)$/i.test(exe)) return T('éditeur : nommer le programme (.exe), pas un .cmd ni un .bat', 'editor: name the program (.exe), not a .cmd or a .bat');
+  if (!exists(exe)) return T(`éditeur introuvable : ${exe}`, `editor not found: ${exe}`);
+  try { run(exe, args); return null; } catch (e) { return T(`éditeur non lancé : ${(e as Error).message}`, `editor not started: ${(e as Error).message}`); }
 }
 
 /** En-têtes d'un fichier servi : jamais exécuté sur l'origine du serveur ; un binaire inconnu est toujours un

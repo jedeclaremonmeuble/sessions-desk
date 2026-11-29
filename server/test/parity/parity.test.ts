@@ -345,6 +345,9 @@ describe.each(KINDS)('serveur %s', (kind) => {
       // Explorateur sur un fichier cité : jamais hors des dossiers de la session (aucun explorateur lancé ici).
       for (const n of ['absent.js', 'C%3A%5CWindows%5Cwin.ini', '..%5C..%5Cx.txt'])
         expect((await call(s, `/api/reveal?id=${fx.ids.A}&name=${n}`, { method: 'POST', origin: s.base, body: '' })).code, n).toBe(404);
+      // Éditeur du poste sur un fichier cité : même règle (aucun éditeur n'est déclaré ici, rien n'est lancé).
+      for (const n of ['absent.js', 'C%3A%5CWindows%5Cwin.ini', '..%5C..%5Cx.txt'])
+        expect((await call(s, `/api/edit?id=${fx.ids.A}&name=${n}`, { method: 'POST', origin: s.base, body: '' })).code, n).toBe(404);
       expect((await call(s, '/api/transcript?id=00000000-0000-4000-8000-000000000000')).code).toBe(404);
       const j = (await call(s, `/api/transcript?id=${fx.ids.A}`)).json();
       expect(j.items.map((i: any) => i.r)).toEqual(['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant', 'tool', 'assistant', 'assistant']);
@@ -669,6 +672,7 @@ describe.each(KINDS)('serveur %s', (kind) => {
       expect((await remote('GET', '/api/stop', null)).code).toBe(403);
       expect((await remote('POST', '/api/stop', TS_ORIGIN)).code).toBe(403);
       expect((await remote('POST', `/api/reveal?id=${fx.ids.A}&name=a.js`, TS_ORIGIN)).code).toBe(403);   // l'explorateur : sur le poste seulement
+      expect((await remote('POST', `/api/edit?id=${fx.ids.A}&name=a.js`, TS_ORIGIN)).code).toBe(403);   // l'éditeur du poste : de même
       expect((await remote('POST', '/api/worktree-remove', TS_ORIGIN)).code).toBe(403);   // supprimer un worktree : sur le poste seulement
       expect((await remote('GET', '/api/worktrees', null)).code).toBe(200);
       expect((await call(s, '/api/ping')).code).toBe(200);

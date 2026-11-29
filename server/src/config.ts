@@ -40,6 +40,8 @@ export interface Config {
   tmuxSocket: string | null;
   /** Tailscale : null = lire `tailscale status` ; '' = pas d'accès distant en écriture. */
   tailscaleExe: string;
+  /** Programme qui ouvre un fichier cité depuis sa fenêtre (réglage `editor`, modules.ts) ; null : aucun. */
+  editor: string[] | null;
   /** Intégrations optionnelles (modules.ts) : éteintes tant que le fichier de configuration ne les nomme pas. */
   modules: Modules;
   /** Réglages d'affichage propres au poste (modules.ts, UiConfig). */
@@ -100,7 +102,7 @@ export function restartKeys(s: Settings): Record<string, string> {
 export function applySettings(cfg: Config, s: Settings): void {
   if (s.error) { cfg.configError = s.error; cfg.configErrorKept = true; return; }
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
-  cfg.ui = s.ui; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newAccounts = s.newAccounts; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen;
+  cfg.ui = s.ui; cfg.editor = s.editor; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newAccounts = s.newAccounts; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen;
   cfg.modules = { ...cfg.modules, tickets: s.modules.tickets, team: s.modules.team, events: s.modules.events, connections: s.modules.connections, aidlc: s.modules.aidlc };
   if (cfg.modules.launcher && s.modules.launcher) cfg.modules.launcher = { ...cfg.modules.launcher, abandonReasons: s.modules.launcher.abandonReasons, takeoverNote: s.modules.launcher.takeoverNote };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
@@ -178,6 +180,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
     notifyDoneAfterMinutes: num('--notify-done-after', settings.delays.notifyDoneAfterMinutes ?? DEFAULT_DELAYS.notifyDoneAfterMinutes),
     closedDays: num('--closed-days', settings.delays.closedDays ?? DEFAULT_DELAYS.closedDays),
     claudeArgs,
+    editor: settings.editor,
     pageDir: resolve(opt('--page-dir') ?? (existsSync(join(REPO, 'page')) ? join(REPO, 'page') : join(legacyDir, 'sessions-dashboard-page'))),
     legacyDir,
     driverExe: resolve(opt('--driver') ?? env.SD_DRIVER_EXE ?? join(REPO, '.build', 'driver', 'sessions-desk-driver.exe')),

@@ -178,6 +178,11 @@
     ]
   },
   "claudeArgs": "",
+  "editor": [
+    "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe",
+    "--goto",
+    "{path}"
+  ],
   "peers": [],
   "newSession": {
     "folders": [

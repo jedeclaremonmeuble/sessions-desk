@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { fileHeaders, fileNameOk, MAX_FILE, parseHints, pathKey, readSessionFile, resolveFile, revealArgs, revealFile, scratchpads, secretPath } from '../src/files.ts';
+import { editorArgs, editorReady, fileHeaders, fileNameOk, MAX_FILE, openInEditor, parseHints, pathKey, readSessionFile, resolveFile, revealArgs, revealFile, scratchpads, secretPath } from '../src/files.ts';
 import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
@@ -180,6 +180,34 @@ describe('serveur : ouvrir dans l\'explorateur', () => {
     expect(revealFile('/tmp/x.txt', () => { throw new Error('jamais'); }, 'linux')).toMatch(/Windows/);
     expect(revealFile('C:\\a"b.txt', () => { throw new Error('jamais'); }, 'win32')).toMatch(/invalide/);
     expect(revealFile('C:\\a\\x.txt', () => { throw new Error('ENOENT'); }, 'win32')).toMatch(/ENOENT/);
+  });
+});
+
+describe('serveur : ouvrir dans l’éditeur déclaré', () => {
+  const CODE = 'C:\\apps\\Code.exe', FILE = 'C:\\a b\\x.md';
+  test('le chemin remplace {path}, ou s’ajoute à la fin', () => {
+    expect(editorArgs([CODE, '--goto', '{path}:1'], FILE)).toEqual({ exe: CODE, args: ['--goto', FILE + ':1'] });
+    expect(editorArgs([CODE, '-n'], FILE)).toEqual({ exe: CODE, args: ['-n', FILE] });
+    expect(editorArgs([CODE], FILE)).toEqual({ exe: CODE, args: [FILE] });
+  });
+  test('lancé sans interpréteur, le chemin en un seul argument', () => {
+    const calls: [string, string[]][] = [];
+    expect(openInEditor([CODE, '--goto', '{path}'], FILE, (c, a) => { calls.push([c, a]); }, () => true)).toBeNull();
+    expect(calls).toEqual([[CODE, ['--goto', FILE]]]);
+  });
+  test('aucun éditeur, programme absent, .cmd ou échec du lancement : un message, rien de lancé', () => {
+    const never = (): void => { throw new Error('jamais'); };
+    expect(openInEditor(null, FILE, never, () => true)).toMatch(/aucun éditeur/);
+    expect(openInEditor([], FILE, never, () => true)).toMatch(/aucun éditeur/);
+    expect(openInEditor([CODE], FILE, never, () => false)).toMatch(/introuvable/);
+    expect(openInEditor(['C:\\apps\\code.CMD'], FILE, never, () => true)).toMatch(/\.exe/);
+    expect(openInEditor([CODE], FILE, () => { throw new Error('EACCES'); }, () => true)).toMatch(/EACCES/);
+  });
+  test('la fenêtre n’offre le bouton que si le programme déclaré existe', () => {
+    expect(editorReady([CODE], () => true)).toBe(true);
+    expect(editorReady([CODE], () => false)).toBe(false);
+    expect(editorReady(['C:\\apps\\code.cmd'], () => true)).toBe(false);
+    expect(editorReady(null, () => true)).toBe(false);
   });
 });
 

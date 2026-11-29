@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { parseArgs } from '../src/config.ts';
 import { runLauncherOrder } from '../src/launcher.ts';
-import { DEFAULT_MODELS, DEFAULT_QUOTA, expandPath, loadModules, loadSettings, modulesView, NO_MODULES, NO_UI, parseDelays, parseModels, parseModules, parseQuotaLevels, parseTagVocab, parseTailscale, parseUi, ticketPattern } from '../src/modules.ts';
+import { DEFAULT_MODELS, DEFAULT_QUOTA, expandPath, loadModules, loadSettings, modulesView, NO_MODULES, NO_UI, parseDelays, parseModels, parseModules, parseQuotaLevels, parseTagVocab, parseEditor, parseTailscale, parseUi, ticketPattern } from '../src/modules.ts';
 import { readClaudeUsage, readUsageRaw } from '../src/usage.ts';
 
 const env = { home: 'C:\\Users\\moi', localAppData: 'C:\\Users\\moi\\AppData\\Local', temp: 'C:\\Temp' };
@@ -71,7 +71,7 @@ describe('réglages d\'affichage du poste (ui)', () => {
   test('absents ou mal décrits : rien n\'est affiché de plus', () => {
     expect(parseUi({}, env)).toEqual(NO_UI);
     expect(parseUi({ ui: { pathPrefix: 'relatif', prUrl: 'javascript:alert(1)' } }, env)).toEqual(NO_UI);
-    expect(loadSettings(join(dir, 'absent.json'), env)).toEqual({ modules: NO_MODULES, ui: NO_UI, claudeArgs: '', delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: { suggestions: [], afterSeconds: 20 }, autoClose: { enabled: false, afterMinutes: 30, outsideWorktreeAfterMinutes: null }, autoReopen: { enabled: false, afterSeconds: 30, max: 15 }, newFolders: [], newAccounts: [], newStarters: null, peers: [], error: null, warnings: [] });
+    expect(loadSettings(join(dir, 'absent.json'), env)).toEqual({ modules: NO_MODULES, ui: NO_UI, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: { suggestions: [], afterSeconds: 20 }, autoClose: { enabled: false, afterMinutes: 30, outsideWorktreeAfterMinutes: null }, autoReopen: { enabled: false, afterSeconds: 30, max: 15 }, newFolders: [], newAccounts: [], newStarters: null, peers: [], error: null, warnings: [] });
   });
   test('seules des adresses http(s) et un chemin absolu sont gardés', () => {
     expect(parseUi({ ui: { pathPrefix: '%USERPROFILE%\\code', prUrl: 'https://github.com/o/r/pull/' } }, env))
@@ -125,6 +125,10 @@ describe('autres réglages du poste (quota, délais, Tailscale)', () => {
     expect(parseTailscale({ tailscaleExe: '' }, env)).toBe('');
     expect(parseTailscale({ tailscaleExe: 'relatif.exe' }, env)).toBeUndefined();
     expect(parseTailscale({}, env)).toBeUndefined();
+    // editor : un programme par son chemin absolu, puis ses arguments ; tout le reste est ignoré (pas de bouton).
+    expect(parseEditor({ editor: ['%LOCALAPPDATA%\\vs\\Code.exe', '--goto', '{path}'] }, env)).toEqual([join(env.localAppData, 'vs', 'Code.exe'), '--goto', '{path}']);
+    for (const bad of [undefined, 'C:\\Code.exe', [], ['code'], ['C:\\Code.exe', 3], ['C:\\Code.exe', ''], ['C:\\Code.exe', 'a\nb'], ['C:\\Code.exe', 'x'.repeat(401)], Array.from({ length: 13 }, () => 'C:\\Code.exe')])
+      expect(parseEditor({ editor: bad }, env), JSON.stringify(bad)).toBeNull();
   });
   test('config.json alimente les délais et Tailscale ; la ligne de commande passe avant', () => {
     const f = join(dir, 'cfg-delays.json');

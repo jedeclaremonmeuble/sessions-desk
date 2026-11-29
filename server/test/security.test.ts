@@ -39,6 +39,16 @@ describe('connexion d’un outil (connections.ts)', () => {
   });
 });
 
+describe('fichier cité ouvert dans l’éditeur du poste (files.ts)', () => {
+  test('lancer un programme du poste : une action, jamais à distance', () => {
+    for (const p of ['/api/edit', '/api/reveal']) {
+      expect(ACTIONS.has(p), p).toBe(true);
+      expect(REMOTE_NEVER.has(p), p).toBe(true);
+      expect(REMOTE_OK.has(p), p).toBe(false);
+    }
+  });
+});
+
 describe('changer de compte Claude (claude auth login)', () => {
   test('ouvrir le terminal de connexion : une action, jamais à distance', () => {
     expect(ACTIONS.has('/api/account/login')).toBe(true);
