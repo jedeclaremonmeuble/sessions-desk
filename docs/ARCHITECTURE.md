@@ -204,6 +204,14 @@ refusals, and the page shows the conversation as started by that session), then 
    `explain.ts`): what was not observed is returned as absent, never guessed. The page adds what only it computes
    — its `asks()` heuristic and the dialog it reads on the screen — and turns the whole into lines (`whyLines`, pure).
 
+12. **Waiting on someone else, or a draft to send** (module `teams`, page only) — a session at rest (done, idle or
+   closed) with an open wait is listed under "Waiting on Teams" (`teamsHeld`, pure), its state shown as `teams`. A
+   prepared email that is still a draft (`pendingSend` on the wait) is not a wait: nobody received anything. Such a
+   session is listed under "Drafts to send" instead (`draftOwed`, pure; state `draft`, which wins when it has both),
+   and its line reads "draft to send" (`teamsWaitLine`). The reminder times of the summary follow the machine's
+   calendar: the watcher's pass writes it into `_summary.json` (`calendar`) and the writes that do not read the
+   configuration — the page's buttons, the hook — keep it (`keptCalendar`).
+
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.
 
@@ -325,7 +333,7 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
   - `ACTIONS` — writes; refused unless the server runs with write allowed (port 8765, `--primary` or `--allow-write`).
   - `REMOTE_OK` — read routes allowed through the tailnet relay. Anything not listed is refused remotely, except
     POSTs from the owner's own remote origin.
-  - `REMOTE_NEVER` — never through the relay, even for the owner (stop, hook, config edit…).
+  - `REMOTE_NEVER` — never through the relay, even for the owner (stop, hook, worktree removal…).
   - `HEADLESS_REFUSED` — actions that make no sense on a `claude -p` run with no terminal.
   - `LAUNCHER_ROUTES`, `TEAMS_ROUTES`, `AUTOMATION_ROUTES`, `DEPLOYMENT_ROUTES`, `TEAM_ROUTES`, `CONNECTION_ROUTES` — 404 when the module is off.
   - `TEAM_OFFER` (`/api/team/offer`) and `TEAM_HISTORY` (`/api/team/history`) — in none of the sets: a colleague's
@@ -419,7 +427,11 @@ a safe first look.
 - Hot reload: `watchConfig` / `reloadConfig` in `config.ts`. Keys listed by `restartKeys` need a restart and the page
   says so; the rest applies within a second. Command-line options keep precedence.
 - `PROTECTED` in `config-edit.ts`: keys that run a program or widen access. The page editor refuses to change them.
-  A new key that runs a program or names a folder to launch in belongs there.
+  A new key that runs a program or names a folder to launch in belongs there. The editor opens remotely for the owner
+  (`/api/config` and `/config.schema.json` in `REMOTE_OK`, the Monaco files through `vendorFile`, the writes outside
+  `REMOTE_NEVER`). `newSession.folders` has its own route, `/api/config/folders` (`editFolders`): one folder that
+  exists on the machine added, or one removed, at a time; only the list is rewritten in the text (`withFolders`,
+  `jsonValueSpan`, pure) and every other protected key is still compared.
 - Also update `server/config.example.json` and the README table.
 - **The page editor is Monaco** (`cfgMount` in `page/app.js`), loaded at the first opening from `page/vendor/monaco`;
   the textarea it replaces stays the fallback. It gets the schema from `/config.schema.json` (`cfgSchemas`, pure), so

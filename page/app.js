@@ -213,9 +213,12 @@ function soundTick() {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
   } }
 
-const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), closed:T('fermée', 'closed') };
+const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), draft:T('brouillon à envoyer', 'draft to send'), closed:T('fermée', 'closed') };
 const GROUPS = [
   { key:'todo',   title:T('À traiter', 'To handle'),  states:['waiting','ask','done'], asc:true },
+  // Sessions au repos (ou fermées) dont un email préparé attend dans les brouillons : personne n'a rien reçu, c'est à
+  // l'utilisateur de l'envoyer. Hors de « ⏳ Attente Teams », où l'on n'attend que les autres. Voir draftOwed.
+  { key:'draft',  title:T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), states:['draft'], asc:true },
   { key:'work',   title:T('Au travail', 'Working'), states:['busy','shell'] },
   // Sessions dont le tour est fini (ou fermées) et qui attendent la réponse d'un collègue sur Teams : rien à faire tant
   // qu'il n'a pas répondu (le veilleur injecte la réponse et la session repart seule). Voir teamsHeld.
@@ -1343,7 +1346,7 @@ function hostBlock(it) {
 // states: [état de chaque session], last: { at, n } | null, version }], maintenant) → { rows, total }. Une ligne :
 // { name, self, level, status, tip, n, counts: [{ state, n }], old (date du dernier relevé montré, 0 : en direct),
 // oldText, version, differs (autre version que ce poste) } ; `total` ne compte que ce qui est lu en direct.
-const HOST_STATES = ['waiting', 'ask', 'done', 'teams', 'busy', 'shell', 'idle', 'auto'];
+const HOST_STATES = ['waiting', 'ask', 'done', 'draft', 'teams', 'busy', 'shell', 'idle', 'auto'];
 function hostsView(ms, now) {
   const dur = t => { const m = Math.max(0, Math.round(t / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
   const rank = st => { const i = HOST_STATES.indexOf(st); return i < 0 ? HOST_STATES.length : i; };
@@ -1369,7 +1372,7 @@ function hostsView(ms, now) {
   rows.sort((a, b) => Number(b.self) - Number(a.self));
   const counts = tally(all), sum = list => counts.filter(c => list.includes(c.state)).reduce((n, c) => n + c.n, 0);
   return { rows, total: { machines: rows.length, up: rows.filter(r => r.level === 'busy').length, n: all.length, counts,
-    todo: sum(['waiting', 'ask', 'done']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams']) } };
+    todo: sum(['waiting', 'ask', 'done', 'draft']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams']) } };
 }
 let hostsMode = false;
 const hostsOff = () => !(data && Array.isArray(data.peers) && data.peers.length);
@@ -1458,7 +1461,7 @@ function allItems() {
   const ids = new Set(data.sessions.map(s => s.sessionId));
   const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean));     // un run « ↻ repris » n'est pas aussi une fermée
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
-  return open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
+  return open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
     hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
     .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? { ...it, owed: true } : it);
 }
@@ -2179,6 +2182,8 @@ function teamsWaitLine(w, now, remindersOn) {
   const at = t => (day(t) === day(now) ? '' : new Date(t).toLocaleDateString(LOCALE, { timeZone: 'Europe/Paris', weekday: 'short' }) + ' ')
     + new Date(t).toLocaleTimeString(LOCALE, { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' });
   const who = w.chatLabel || T('le chat Teams', 'the Teams chat');
+  // Email préparé, pas encore parti : personne n'attend rien de l'autre côté, c'est à l'utilisateur de l'envoyer.
+  if (w.pendingSend && w.status === 'open') return T('✉️ brouillon à envoyer — ' + who + ', préparé il y a ' + d(now - (w.firstSentAt ?? w.sentAt)), '✉️ draft to send — ' + who + ', prepared ' + d(now - (w.firstSentAt ?? w.sentAt)) + ' ago');
   if (w.status === 'replied') return T('💬 ' + (w.replyFrom || who) + ' a répondu il y a ' + d(now - (w.repliedAt ?? now)), '💬 ' + (w.replyFrom || who) + ' replied ' + d(now - (w.repliedAt ?? now)) + ' ago') + (w.lastError ? T(' · pas encore transmise (' + w.lastError + ')', ' · not passed on yet (' + w.lastError + ')') : T(' · transmission en cours', ' · passing it on'));
   let s = T('⏳ attend ' + who + ' depuis ' + d(now - (w.firstSentAt ?? w.sentAt)), '⏳ waiting for ' + who + ' for ' + d(now - (w.firstSentAt ?? w.sentAt)));
   if (w.reminders) s += ' · ' + w.reminders + (w.reminders > 1 ? T(' relances faites', ' reminders sent') : T(' relance faite', ' reminder sent'));
@@ -2201,9 +2206,15 @@ async function teamsWaitAction(it, w, action) {
 }
 // Rangée dans « ⏳ Attente Teams » : session terminée-à-relire, inactive ou fermée qui a au moins une attente OUVERTE
 // (pas encore de réponse). Une réponse arrivée (replied), une session au travail, bloquée ou qui attend ta décision
-// restent dans leur groupe : il y a quelque chose à voir. Pure (testée : server/test/page-pure.test.ts).
+// restent dans leur groupe : il y a quelque chose à voir. Un brouillon d'email pas encore envoyé n'est pas une attente :
+// personne n'a rien reçu (draftOwed). Pure (testée : server/test/page-pure.test.ts).
 function teamsHeld(state, waits) {
-  return ['done', 'idle', 'closed'].includes(state) && (waits || []).some(w => w.status === 'open');
+  return ['done', 'idle', 'closed'].includes(state) && (waits || []).some(w => w.status === 'open' && !w.pendingSend);
+}
+// Rangée dans « ✉️ Brouillons à envoyer » : même session au repos, dont un email préparé attend d'être envoyé par
+// l'utilisateur. Passe avant « Attente Teams » quand elle a les deux : c'est ce sur quoi il peut agir. Pure (même test).
+function draftOwed(state, waits) {
+  return ['done', 'idle', 'closed'].includes(state) && (waits || []).some(w => w.status === 'open' && !!w.pendingSend);
 }
 const teamsWaitsOf = it => { const t = hostOf(it, data).teams; return (t && t.sessions && it.sessionId && t.sessions[it.sessionId]) || []; };
 // Demande Teams ENTRANTE : la session a été ouverte par le veilleur pour un message reçu en direct. Elle
@@ -2665,13 +2676,13 @@ async function closeMany(list, rule) {
 function restartPlan(items) {
   const go = [], skip = [];
   for (const it of items) {
-    if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'teams', 'idle'].includes(it.state)) continue;
+    if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'draft', 'teams', 'idle'].includes(it.state)) continue;
     if (it.status === 'idle') go.push(it);
     else skip.push({ it, why: it.status === 'waiting' ? T('bloquée sur une question', 'waiting on a question') : it.status === 'shell' ? T('commande en arrière-plan en cours', 'background command running') : T('statut ', 'status ') + it.status });
   }
   return { go, skip };
 }
-const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('Inactives', 'Idle'), ['idle']]];
+const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), ['draft']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('Inactives', 'Idle'), ['idle']]];
 const restartCounts = list => RESTART_GROUPS.map(([t, st]) => [t, list.filter(it => st.includes(it.state)).length]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join(' · ');
 // À relancer PLUS TARD, à la fin de leur tour (serveur : relaunch-later.ts) : les sessions d'ici, avec terminal, qui ne
 // sont pas inactives — au travail, commande en arrière-plan, bloquées sur une question — et pas déjà demandées
@@ -5240,28 +5251,70 @@ function select(key, scroll) {
 const REMOTE = !!remoteHost(location.hostname);
 let canWrite = !REMOTE;
 function whoami() {
-  fetch('/api/whoami', { cache:'no-store' }).then(r => r.json()).then(w => { const was = canWrite; canWrite = !!w.write; document.body.classList.toggle('ro', !canWrite); if (canWrite && !was) say(T('écriture autorisée à distance (' + w.login + ')', 'remote writing allowed (' + w.login + ')')); renderDetail(true); }).catch(() => {});
+  fetch('/api/whoami', { cache:'no-store' }).then(r => r.json()).then(w => { const was = canWrite; canWrite = !!w.write; document.body.classList.toggle('ro', !canWrite); $('cfgbtn').hidden = !canWrite; if (canWrite && !was) say(T('écriture autorisée à distance (' + w.login + ')', 'remote writing allowed (' + w.login + ')')); renderDetail(true); }).catch(() => {});
 }
 if (REMOTE) { document.body.classList.add('ro', 'remote'); whoami(); }
-// ───────────── Configuration du poste (config.json), éditée depuis le poste seulement ─────────────
+// ───────────── Configuration du poste (config.json), sur le poste ou à distance par son propriétaire ─────────────
 // Le texte est vérifié par le serveur (JSON, schéma, clés protégées) avant d'être enregistré tel que tapé ; les clés
 // qui font exécuter un programme restent à changer dans le fichier. Enregistré : appliqué tout de suite, sauf ce qui
-// attend un redémarrage (dit dans le compte rendu).
-let cfgBase = null;
-async function openCfg() {
-  if (REMOTE) return;
+// attend un redémarrage (dit dans le compte rendu). Les dossiers de « Nouvelle session » (clé protégée pour le texte)
+// s'ajoutent et se retirent un à un, en tête de la fenêtre.
+let cfgBase = null, cfgLoaded = '';
+async function openCfg(focusFolders) {
+  if (!canWrite) return;
   const d = $('cfgdlg'), out = $('cfgout');
   let r;
   try { r = await (await fetch('/api/config', { cache:'no-store' })).json(); } catch { say(T('configuration illisible', 'configuration unreadable')); return; }
   if (!r || typeof r.text !== 'string') { say((r && r.error) || T('configuration illisible', 'configuration unreadable')); return; }
   cfgBase = r.base; cfgSetText(r.text);
   $('cfgfile').textContent = r.file + (r.exists ? '' : T(' (absent : il sera créé)', ' (missing: it will be created)'));
-  $('cfgprot').textContent = T('Non modifiables ici, à changer dans le fichier : ', 'Not editable here, change them in the file: ') + (r.protected || []).join(', ');
+  $('cfgprot').textContent = T('Non modifiables dans le texte, à changer dans le fichier : ', 'Not editable in the text, change them in the file: ') + (r.protected || []).filter(k => k !== 'newSession.folders').join(', ')
+    + T(' — newSession.folders : par la liste ci-dessus.', ' — newSession.folders: through the list above.');
   $('cfgsave').disabled = !r.writable; $('cfgsave').title = r.writable ? '' : T('serveur en lecture seule', 'read-only server');
   out.textContent = ''; out.className = 'cfgout';
+  cfgFolders(r.folders || [], !!r.writable);
   if (!d.open) d.showModal();
-  $('cfgtext').focus();
+  if (focusFolders) $('cfgfadd').focus(); else $('cfgtext').focus();
   void cfgMount();
+}
+// Dossiers de « Nouvelle session » (newSession.folders) : un dossier par ligne, ✕ pour le retirer ; un chemin à ajouter
+// doit exister sur le poste (le serveur le vérifie). Seule la liste du fichier change, le reste du texte est gardé.
+function cfgFolders(list, writable) {
+  const box = $('cfgfold'); box.replaceChildren();
+  const head = el('div', 'cfgfhead'); head.append(el('b', null, T('Dossiers de « Nouvelle session »', '"New session" folders')),
+    el('span', 'cfgfile', T(' (newSession.folders) — proposés par le formulaire même sans session récente ; le dossier doit aussi être approuvé dans Claude Code.', ' (newSession.folders) — offered by the form even with no recent session; the folder must also be trusted in Claude Code.')));
+  box.append(head);
+  const ul = el('ul', 'cfgflist');
+  if (!list.length) ul.append(el('li', 'cfgfile', T('Aucun dossier déclaré.', 'No folder declared.')));
+  for (const f of list) {
+    const li = el('li'), p = el('span', 'cfgfpath' + (f.missing ? ' missing' : ''), f.entry);
+    p.title = f.path + (f.missing ? T('\nIntrouvable sur le poste', '\nNot found on this machine') : '');
+    li.append(p); if (f.missing) li.append(el('span', 'cfgfmiss', T('introuvable', 'not found')));
+    const x = el('button', 'cfgfx', '✕'); x.type = 'button'; x.title = T('Retirer de la liste', 'Remove from the list'); x.disabled = !writable;
+    x.onclick = () => { void cfgFolderOp('remove', f.entry); };
+    li.append(x); ul.append(li);
+  }
+  const add = el('form', 'cfgfaddrow'), inp = el('input'); inp.id = 'cfgfadd'; inp.type = 'text'; inp.spellcheck = false; inp.autocomplete = 'off';
+  inp.placeholder = T('C:\\chemin\\du\\dossier ou ~\\dossier', 'C:\\path\\to\\folder or ~\\folder'); inp.disabled = !writable;
+  const go = el('button', null, T('Ajouter', 'Add')); go.type = 'submit'; go.disabled = !writable;
+  add.onsubmit = (e) => { e.preventDefault(); const v = inp.value.trim(); if (v) void cfgFolderOp('add', v); };
+  add.append(inp, go); box.append(ul, add);
+}
+async function cfgFolderOp(op, path) {
+  const out = $('cfgout');
+  const line = (cls, t) => { out.textContent = ''; const d = el('div', cls, t); out.append(d); };
+  // Le fichier va changer : un texte modifié et pas enregistré serait perdu au rechargement de l'éditeur.
+  if (cfgText().replace(/\r\n/g, '\n') !== cfgLoaded.replace(/\r\n/g, '\n')) { line('bad', T('Le texte a des modifications non enregistrées : enregistre-les (ou rouvre la fenêtre) avant de changer la liste des dossiers.', 'The text has unsaved changes: save them (or reopen the window) before changing the folder list.')); return; }
+  let r = null;
+  try { r = await (await fetch('/api/config/folders', { method:'POST', headers:{ 'content-type':'application/json' }, body: JSON.stringify({ op, path }) })).json(); } catch { r = null; }
+  if (!r) { line('bad', T('pas de réponse du serveur', 'no answer from the server')); return; }
+  if (Array.isArray(r.folders)) cfgFolders(r.folders, true);
+  if (!r.saved) { line('bad', r.error || T('non enregistré', 'not saved')); return; }
+  if (typeof r.text === 'string') { cfgBase = r.base; cfgSetText(r.text); }
+  line('ok', (op === 'add' ? T('Dossier ajouté : ', 'Folder added: ') : T('Dossier retiré : ', 'Folder removed: ')) + path + T(' — appliqué tout de suite', ' — applied at once') + (r.backup ? T('. Version précédente : ', '. Previous version: ') + r.backup : '.'));
+  if (op === 'add') $('cfgfadd').value = '';
+  if (newMode && newFoldersChanged) newFoldersChanged();
+  say(op === 'add' ? T('dossier ajouté', 'folder added') : T('dossier retiré', 'folder removed'));
 }
 // ÉDITEUR : Monaco (page/vendor/monaco, copié par server/scripts/vendor-monaco.mjs), chargé à la première ouverture
 // seulement — 5 Mo que la page n'a pas à lire tant qu'on ne touche pas à la configuration. Le textarea reste ce qui
@@ -5270,7 +5323,7 @@ async function openCfg() {
 // qui fait foi (clés protégées, ce qui change).
 let cfgEd = null, cfgEdLoad = null;
 function cfgText() { return cfgEd ? cfgEd.getValue() : $('cfgtext').value; }
-function cfgSetText(t) { $('cfgtext').value = t; if (cfgEd) cfgEd.setValue(t); }
+function cfgSetText(t) { cfgLoaded = t; $('cfgtext').value = t; if (cfgEd) cfgEd.setValue(t); }
 function cfgDark() { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; }
 // Schémas donnés à l'éditeur (PUR, testé) : celui du serveur pour tout texte, et le même sous l'adresse que le fichier
 // cite dans « $schema » quand elle diffère (autre port) — l'éditeur n'a ainsi jamais d'adresse à aller lire.
@@ -5335,7 +5388,7 @@ async function cfgSend(kind) {
   try { r = await (await fetch('/api/config/' + kind, { method:'POST', headers:{ 'content-type':'application/json' }, body })).json(); } catch { r = null; }
   out.textContent = '';
   for (const [cls, t] of cfgLines(r, kind)) { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = t; out.appendChild(d); }
-  if (r && r.saved && typeof r.text === 'string') { cfgBase = r.base; if (r.text !== text) cfgSetText(r.text); say(T('configuration enregistrée', 'configuration saved')); }
+  if (r && r.saved && typeof r.text === 'string') { cfgBase = r.base; if (r.text !== text) cfgSetText(r.text); else cfgLoaded = r.text; say(T('configuration enregistrée', 'configuration saved')); }
 }
 async function post(path) {
   if (!canWrite) return { error: T('lecture seule à distance', 'read-only remotely'), code: 4 };
@@ -6602,8 +6655,9 @@ function renderNew() {
   const acctWarn = el('div', 'hint warn'); acctWarn.id = 'nf-acct'; acctWarn.hidden = true;
   br.addEventListener('input', () => trustHint());
   if (hosts.length) f.append(el('label', null, T('Poste', 'Machine')), host, hostHint);
-  f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust, acctWarn,
-           el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json — un dossier absent s’y ajoute.', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json — add a missing folder there.')),
+  const fhint = el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json. ', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json. '));
+  if (canWrite) { const fl = el('button', 'linkbtn', T('Modifier les dossiers déclarés de ce poste…', 'Edit the declared folders of this machine…')); fl.type = 'button'; fl.onclick = () => { void openCfg(true); }; fhint.append(fl); }
+  f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust, acctWarn, fhint,
            el('label', null, T('Premier message', 'First message')), pr, startBox, optBox,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
@@ -6650,8 +6704,10 @@ function renderNew() {
     newHost = host.value;
     cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders();
   };
+  newFoldersChanged = () => { if (!newHost) loadFolders(); };   // liste des dossiers de ce poste modifiée (cfgFolderOp)
   loadFolders();
 }
+let newFoldersChanged = null;
 // Approbation des dossiers par Claude Code (/api/folders → untrusted ; serveur : trust.ts). Une session lancée dans un
 // dossier non approuvé attendrait, sans rien montrer ici, la question « Do you trust the files in this folder? ». Sans
 // branche, le serveur refuse ; avec une branche neuve, le worktree créé n'est approuvé que par son dépôt principal :
@@ -8502,7 +8558,7 @@ function palRank(entries, query, max) {
   out.sort((a, b) => b.score - a.score || (order[a.e.type] ?? 9) - (order[b.e.type] ?? 9) || a.i - b.i);
   return out.slice(0, max).map(x => x.e);
 }
-const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'teams', 'busy', 'shell', 'idle'];
+const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'draft', 'teams', 'busy', 'shell', 'idle'];
 let palOpen = false, palIdx = 0, palShown = [], palWt = null, palWtAt = 0;
 function palEntries() {
   const E = [], sub = (...a) => a.filter(Boolean).join(' · ');
@@ -8601,7 +8657,7 @@ $('bell').onclick = () => { localStorage.setItem('cc.notifSeen', String(Date.now
 $('mback').onclick = () => { if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (wtMode) closeWorktrees(); else if (hostsMode) closeHosts(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
 $('mfind').onclick = () => setPane(true);
 $('newbtn').onclick = () => newMode ? closeNew() : openNew();
-$('cfgbtn').hidden = REMOTE; $('cfgbtn').onclick = () => { void openCfg(); };
+$('cfgbtn').hidden = !canWrite; $('cfgbtn').onclick = () => { void openCfg(); };   // à distance : montré quand /api/whoami accorde l'écriture
 $('cfgcheck').onclick = () => { void cfgSend('check'); }; $('cfgsave').onclick = () => { void cfgSend('save'); }; $('cfgclose').onclick = () => $('cfgdlg').close();
 $('bcbtn').onclick = () => bcMode ? closeBc() : openBc();
 $('boardbtn').onclick = () => boardMode ? closeBoard() : openBoard();

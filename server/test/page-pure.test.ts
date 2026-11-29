@@ -328,8 +328,8 @@ describe('laterPlan', () => {
 });
 
 // ───── Attentes Teams ─────
-const teams = load(grab('teamsWaitLine') + grab('teamsHeld'), ['teamsWaitLine', 'teamsHeld']);
-const teamsWaitLine = teams.teamsWaitLine!, teamsHeld = teams.teamsHeld!;
+const teams = load(grab('teamsWaitLine') + grab('teamsHeld') + grab('draftOwed'), ['teamsWaitLine', 'teamsHeld', 'draftOwed']);
+const teamsWaitLine = teams.teamsWaitLine!, teamsHeld = teams.teamsHeld!, draftOwed = teams.draftOwed!;
 
 describe('teamsWaitLine', () => {
   const open = { status: 'open', chatLabel: 'Alex', sentAt: NOW - 90 * MIN };
@@ -386,6 +386,20 @@ describe('teamsHeld', () => {
     expect(teamsHeld('done', [{ status: 'replied' }])).toBe(false);
     expect(teamsHeld('done', [])).toBe(false);
     expect(teamsHeld('done', null)).toBe(false);
+  });
+  test('un brouillon d’email pas encore envoyé n’est pas une attente : la session passe dans « Brouillons à envoyer »', () => {
+    const draft = { status: 'open', channel: 'mail', pendingSend: true }, sent = { status: 'open', channel: 'mail', pendingSend: false };
+    for (const s of ['done', 'idle', 'closed']) { expect(teamsHeld(s, [draft])).toBe(false); expect(draftOwed(s, [draft])).toBe(true); }
+    expect(teamsHeld('idle', [sent])).toBe(true);
+    expect(draftOwed('idle', [sent])).toBe(false);
+    // Les deux à la fois : le brouillon se voit, et l'attente reste vraie.
+    expect([draftOwed('idle', [draft, { status: 'open' }]), teamsHeld('idle', [draft, { status: 'open' }])]).toEqual([true, true]);
+    for (const s of ['busy', 'ask', 'waiting']) expect(draftOwed(s, [draft])).toBe(false);
+    expect(draftOwed('done', [{ ...draft, status: 'replied' }])).toBe(false);
+    expect(draftOwed('done', null)).toBe(false);
+  });
+  test('ligne d’un brouillon : à envoyer, pas « attend »', () => {
+    expect(teamsWaitLine({ status: 'open', channel: 'mail', pendingSend: true, chatLabel: 'Alex (email « Devis »)', sentAt: NOW - 3 * DAY, next: { kind: 'expire', at: NOW + DAY } }, NOW, true)).toBe('✉️ brouillon à envoyer — Alex (email « Devis »), préparé il y a 3 j');
   });
 });
 

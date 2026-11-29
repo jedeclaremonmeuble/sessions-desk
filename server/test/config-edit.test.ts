@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { changedPaths, checkConfig, KEEP_BACKUPS, openConfig, protectedChanges, saveConfig, textHash } from '../src/config-edit.ts';
+import { changedPaths, checkConfig, editFolders, jsonValueSpan, KEEP_BACKUPS, openConfig, protectedChanges, saveConfig, textHash, withFolders } from '../src/config-edit.ts';
 import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
@@ -103,6 +103,62 @@ describe('saveConfig', () => {
     const baks = readdirSync(join(f, '..')).filter((x) => x.includes('.bak-page-')).sort();
     expect(baks).toHaveLength(KEEP_BACKUPS);
     expect(baks[0]).toBe('config.json.bak-page-20261121-100004');
+  });
+});
+
+describe('dossiers de « Nouvelle session » : seule la liste est réécrite (withFolders, jsonValueSpan)', () => {
+  test('liste présente : remplacée à son indentation, le reste du texte gardé octet pour octet', () => {
+    const t = '{\n  "ui": { "ticketLabel": "A" },\n  "newSession": {\n    "folders": ["C:\\\\a"],\n    "starters": []\n  },\n  "autoClose": { "afterMinutes": 30 }\n}';
+    expect(withFolders(t, ['C:\\a', 'C:\\b'])).toBe('{\n  "ui": { "ticketLabel": "A" },\n  "newSession": {\n    "folders": [\n      "C:\\\\a",\n      "C:\\\\b"\n    ],\n    "starters": []\n  },\n  "autoClose": { "afterMinutes": 30 }\n}');
+    expect(withFolders(t, [])).toContain('"folders": [],');
+  });
+  test('liste absente : ajoutée dans newSession, ou newSession créé ; le résultat se relit', () => {
+    const a = withFolders('{\n  "newSession": { "starters": [] }\n}', ['C:\\x']);
+    expect(JSON.parse(a)).toEqual({ newSession: { folders: ['C:\\x'], starters: [] } });
+    const b = withFolders('{\n  "ui": {}\n}\n', ['C:\\x']);
+    expect(JSON.parse(b)).toEqual({ newSession: { folders: ['C:\\x'] }, ui: {} });
+    expect(JSON.parse(withFolders('{}', ['C:\\x']))).toEqual({ newSession: { folders: ['C:\\x'] } });
+    expect(JSON.parse(withFolders('{ "newSession": {} }', ['C:\\x']))).toEqual({ newSession: { folders: ['C:\\x'] } });
+  });
+  test('une clé « folders » ailleurs, ou dans une chaîne, n’est pas prise pour la liste', () => {
+    const t = J({ note: '"newSession": { "folders": [] }', newSession: { accounts: [{ account: 'moi@example.com', folders: ['C:\\y'] }], folders: ['C:\\a'] } });
+    expect(JSON.parse(withFolders(t, ['C:\\b']))).toEqual({ note: '"newSession": { "folders": [] }', newSession: { accounts: [{ account: 'moi@example.com', folders: ['C:\\y'] }], folders: ['C:\\b'] } });
+    const t2 = '{ "a": [1, "]", {"b": 2}] }', sp = jsonValueSpan(t2, ['a'])!; expect(t2.slice(sp[0], sp[1])).toBe('[1, "]", {"b": 2}]');
+    expect(jsonValueSpan('{ oops', ['a'])).toBeNull();
+  });
+});
+
+describe('editFolders', () => {
+  const env = { home: root, localAppData: root, temp: root };
+  const dirA = join(root, 'depot-a'), dirB = join(root, 'depot-b'); mkdirSync(dirA); mkdirSync(dirB);
+  test('ajouter un dossier existant : enregistré avec sauvegarde, le reste du fichier intact', () => {
+    const cur = '{\n  "ui": { "ticketLabel": "A" },\n  "newSession": { "folders": [] }\n}\n'; const f = fresh(cur);
+    const r = editFolders(f, 'add', dirA + '\\', env, new Date('2026-11-21T10:20:30Z'));
+    expect(r).toMatchObject({ saved: true, error: null, folders: [{ entry: dirA, path: dirA, missing: false }] });
+    expect(readFileSync(r.backup!, 'utf8')).toBe(cur);
+    expect(readFileSync(f, 'utf8')).toBe(`{\n  "ui": { "ticketLabel": "A" },\n  "newSession": { "folders": [\n    ${JSON.stringify(dirA)}\n  ] }\n}\n`);
+  });
+  test('refus dits, rien d’écrit : introuvable, relatif, déjà là, guillemet, vide', () => {
+    const cur = J({ newSession: { folders: [dirA] } }); const f = fresh(cur);
+    expect(editFolders(f, 'add', join(root, 'absent'), env).error).toMatch(/introuvable/);
+    expect(editFolders(f, 'add', 'relatif\\x', env).error).toMatch(/absolu/);
+    expect(editFolders(f, 'add', dirA.toUpperCase(), env).error).toMatch(/déjà/);
+    expect(editFolders(f, 'add', 'C:\\a"b', env).error).toMatch(/« ; »/);
+    expect(editFolders(f, 'add', '  ', env).error).toMatch(/vide/);
+    expect(editFolders(f, 'remove', dirB, env).error).toMatch(/pas dans la liste/);
+    expect(readFileSync(f, 'utf8')).toBe(cur);
+    expect(readdirSync(join(f, '..')).filter((x) => x.includes('.bak-page-'))).toEqual([]);
+  });
+  test('retirer : par l’entrée écrite ou par le chemin qu’elle désigne ; un dossier disparu se retire aussi', () => {
+    const f = fresh(J({ newSession: { folders: ['~\\depot-a', dirB, join(root, 'disparu')] } }));
+    expect(editFolders(f, 'remove', '~\\depot-a', env)).toMatchObject({ saved: true });
+    expect(editFolders(f, 'remove', join(root, 'disparu'), env).folders).toEqual([{ entry: dirB, path: dirB, missing: false }]);
+  });
+  test('les autres clés protégées ne bougent pas, et le texte qui ne se lit pas est refusé', () => {
+    const f = fresh(J({ claudeArgs: '--model opus', newSession: { folders: [] } }));
+    expect(editFolders(f, 'add', dirB, env).saved).toBe(true);
+    expect(JSON.parse(readFileSync(f, 'utf8'))).toEqual({ claudeArgs: '--model opus', newSession: { folders: [dirB] } });
+    expect(editFolders(fresh('{ oops'), 'add', dirB, env).error).toMatch(/illisible/);
   });
 });
 

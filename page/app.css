@@ -145,7 +145,7 @@ body.ro .twaits .twb { display:none; }
 .awaiting .spin::before { content:'✻'; animation:sd-spin 1.2s linear infinite; }
 .awaiting .awt { font-size:16px; font-weight:600; }
 @media (prefers-reduced-motion: reduce) { .busy .dot::before, .spinv, .awaiting .spin::before { animation:none; } .spinv { -webkit-text-fill-color:currentColor; background:none; } }
-.idle { --c:var(--idle); } .busy { --c:var(--busy); } .waiting { --c:var(--waiting); } .ask { --c:var(--ask); } .done { --c:var(--done); } .shell { --c:var(--shell); } .teams { --c:var(--idle); } .closed { --c:var(--closed); }
+.idle { --c:var(--idle); } .busy { --c:var(--busy); } .waiting { --c:var(--waiting); } .ask { --c:var(--ask); } .done { --c:var(--done); } .shell { --c:var(--shell); } .teams { --c:var(--idle); } .draft { --c:var(--ask); } .closed { --c:var(--closed); }
 .waiting .t, .ask .t, .done .t { font-weight:600; }
 .row-s.run.done .t { font-weight:400; }   /* run du lanceur réussi : rien à relire en urgence (échec et PR à valider restent en gras) */
 /* « À toi » (runTodo) : ce que la demande du lanceur attend de l'utilisateur — pastille en tête de sa 2e ligne et dans l'en-tête du détail. */
@@ -950,6 +950,17 @@ button.danger { color:var(--waiting); } button.danger:hover { border-color:var(-
 .cfgout { font-size:calc(12px * var(--subk, 1)); max-height:22vh; overflow:auto; }
 .cfgout .bad { color:var(--waiting); } .cfgout .ok { color:var(--busy); } .cfgout .warn { color:var(--ask); }
 .cfgbtns { display:flex; gap:8px; justify-content:flex-end; }
+/* Dossiers de « Nouvelle session » (newSession.folders), en tête de la fenêtre de configuration. */
+.cfgfold { border:1px solid var(--line); border-radius:6px; padding:6px 8px; max-height:30vh; overflow:auto; flex:none; }
+.cfgflist { list-style:none; margin:4px 0; padding:0; }
+.cfgflist li { display:flex; align-items:center; gap:8px; padding:2px 0; font:12px/1.45 ui-monospace, Consolas, monospace; }
+.cfgfpath { flex:1; min-width:0; word-break:break-all; }
+.cfgfpath.missing { color:var(--mute); text-decoration:line-through; }
+.cfgfmiss { color:var(--ask); font-family:inherit; font-size:11px; }
+.cfgfx { padding:0 6px; }
+.cfgfaddrow { display:flex; gap:6px; }
+.cfgfaddrow input { flex:1; min-width:0; font:12px ui-monospace, Consolas, monospace; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:4px 6px; }
+.hint .linkbtn { background:none; border:0; padding:0; color:var(--done); text-decoration:underline; cursor:pointer; font:inherit; }
 /* Blocs repliables du détail d'une demande (ce qui a été développé). */
 details.hdx { margin:8px 0; padding:6px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; font-size:13px; }
 details.hdx > summary { cursor:pointer; font-weight:600; }
