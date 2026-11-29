@@ -204,6 +204,14 @@ refusals, and the page shows the conversation as started by that session), then 
    `explain.ts`): what was not observed is returned as absent, never guessed. The page adds what only it computes
    — its `asks()` heuristic and the dialog it reads on the screen — and turns the whole into lines (`whyLines`, pure).
 
+12. **Waiting on someone else, or a draft to send** (module `teams`, page only) — a session at rest (done, idle or
+   closed) with an open wait is listed under "Waiting on Teams" (`teamsHeld`, pure), its state shown as `teams`. A
+   prepared email that is still a draft (`pendingSend` on the wait) is not a wait: nobody received anything. Such a
+   session is listed under "Drafts to send" instead (`draftOwed`, pure; state `draft`, which wins when it has both),
+   and its line reads "draft to send" (`teamsWaitLine`). The reminder times of the summary follow the machine's
+   calendar: the watcher's pass writes it into `_summary.json` (`calendar`) and the writes that do not read the
+   configuration — the page's buttons, the hook — keep it (`keptCalendar`).
+
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.
 
