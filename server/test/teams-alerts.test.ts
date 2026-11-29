@@ -2,7 +2,7 @@
 // rien pour une alerte déjà ancienne au démarrage.
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/state.ts';
-import { teamsAlertsDue } from '../src/watch.ts';
+import { teamsAlertsDue, teamsAlertsGrouped } from '../src/watch.ts';
 
 const now = 1_800_000_000_000;
 const sess = [{ sessionId: 'aaaaaaaa-1111', pid: 42, title: 'Fil Camille', name: 'nom' } as unknown as Session];
@@ -13,7 +13,7 @@ describe('teamsAlertsDue', () => {
     const seen = new Set<string>();
     const summary = { sessions: { 'aaaaaaaa-1111': [wait({ alertedAt: now - 1000 })] } };
     const a = teamsAlertsDue(summary, seen, { now, sessions: sess });
-    expect(a).toEqual([{ session: { sessionId: 'aaaaaaaa-1111', pid: 42 }, title: "🔔 Camille n'a pas répondu (2 relances)", text: 'Fil Camille — « tu as vu ? »' }]);
+    expect(a).toEqual([{ session: { sessionId: 'aaaaaaaa-1111', pid: 42 }, title: "🔔 Camille n'a pas répondu (2 relances)", text: 'Fil Camille — « tu as vu ? »', who: 'Camille' }]);
     expect(teamsAlertsDue(summary, seen, { now, sessions: sess })).toEqual([]);
   });
   it('ignore les attentes non alertées et les alertes de plus de 10 min (sans les renotifier ensuite)', () => {
@@ -30,5 +30,25 @@ describe('teamsAlertsDue', () => {
   it('résumé absent ou mal formé : rien', () => {
     expect(teamsAlertsDue(null, new Set(), { now, sessions: [] })).toEqual([]);
     expect(teamsAlertsDue({ sessions: [] }, new Set(), { now, sessions: [] })).toEqual([]);
+  });
+});
+
+describe('teamsAlertsGrouped', () => {
+  const alert = (who: string, sid = 'aaaaaaaa-1111') => ({ session: { sessionId: sid, pid: 42 }, title: `🔔 ${who} n'a pas répondu (0 relances)`, text: 'Fil — « tu as vu ? »', who });
+  it('une seule alerte : telle quelle ; aucune : rien', () => {
+    expect(teamsAlertsGrouped([])).toEqual([]);
+    expect(teamsAlertsGrouped([alert('Camille')])).toEqual([alert('Camille')]);
+  });
+  it('plusieurs au même tour : une notification qui les compte, nomme les trois premières et ouvre la page', () => {
+    const many = ['ticket AB-111111 « Espace client »', 'Camille', 'Camille', 'ticket AB-222222 « ' + 'x'.repeat(60) + ' »', 'Dominique'].map((w) => alert(w));
+    expect(teamsAlertsGrouped(many)).toEqual([{ session: { sessionId: null, pid: 0 }, title: '🔔 5 attentes restées sans réponse',
+      text: 'ticket AB-111111 « Espace client » · Camille · ticket AB-222222 « ' + 'x'.repeat(28) + '… · +1', who: many.map((a) => a.who).filter((w, i, l) => l.indexOf(w) === i).join(', ') }]);
+    expect(teamsAlertsGrouped([alert('Camille'), alert('Dominique', 'bbbbbbbb-2222')])[0]).toMatchObject({ title: '🔔 2 attentes restées sans réponse', text: 'Camille · Dominique' });
+  });
+  it('alertes sorties d’un résumé : huit tickets à la même échéance ne font qu’une notification', () => {
+    const list = Array.from({ length: 8 }, (_, i) => wait({ messageId: 'm' + i, chatLabel: 'ticket AB-11111' + i, reminders: 0, alertedAt: now, channel: 'ticket' }));
+    const due = teamsAlertsDue({ sessions: { 'aaaaaaaa-1111': list } }, new Set(), { now, sessions: sess });
+    expect(due).toHaveLength(8);
+    expect(teamsAlertsGrouped(due)).toHaveLength(1);
   });
 });
