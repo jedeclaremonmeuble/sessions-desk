@@ -605,8 +605,9 @@ function lookupArgs(id: string, t: TaggerTickets): string[] | null {
   return t.lookup.some((x) => x.includes('{id}')) ? a : [...a, id];
 }
 
-/** Domaine et titre d'un ticket par la commande de lecture du module « tickets » (`lookup`, lecture seule) : JSON avec
- *  `title` et, s'il y en a un, `domain` ou `internalRequest.domain`. */
+/** Domaine et titre d'un ticket par la commande de lecture du module « tickets » (`lookup`, lecture seule) : `title` et
+ *  `domain` du contrat de lecture (tickets.ts). REPLI, le temps d'une version : l'ancienne réponse, qui rangeait le
+ *  domaine dans `internalRequest` — à retirer avec tickets-legacy.ts. */
 export function ticketLookup(t: TaggerTickets): (id: string) => HdInfo | null | undefined {
   return (id) => {
     const a = lookupArgs(id, t); if (!a) return null;

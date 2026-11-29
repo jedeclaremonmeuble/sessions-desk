@@ -1,0 +1,40 @@
+// Cadrage du cœur : un nom propre à un outil du poste (le champ d'une réponse de son outil de tickets, l'adresse d'une
+// API, une commande) ne s'écrit que dans le fichier du module qui parle à cet outil. Partout ailleurs le serveur et la
+// page lisent un contrat neutre (tickets.ts pour un ticket). Un nom qui apparaît dans un fichier absent de sa liste
+// casse ce test : passer par le contrat, ou ajouter le fichier ICI en disant pourquoi.
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, test } from 'vitest';
+
+const dir = (rel: string): string => fileURLToPath(new URL(rel, import.meta.url));
+const FILES = [
+  ...readdirSync(dir('../src/')).filter((f) => f.endsWith('.ts')).map((f) => 'server/src/' + f),
+  ...readdirSync(dir('../../page/')).filter((f) => f.endsWith('.js')).map((f) => 'page/' + f),
+];
+const read = (f: string): string => readFileSync(dir('../../' + f), 'utf8');
+
+/** Pour chaque nom d'outil, les seuls fichiers qui peuvent le porter. */
+const TOOL_NAMES: { name: string; re: RegExp; only: string[] }[] = [
+  // Ancienne réponse de la commande de lecture des tickets : le repli (tickets-legacy.ts) et, le temps d'une version,
+  // l'étiqueteur, fichier autonome qui ne peut pas l'importer.
+  { name: 'internalRequest', re: /internalRequest/, only: ['server/src/tickets-legacy.ts', 'server/src/tagger.ts'] },
+  { name: 'teamsWebUrl', re: /teamsWebUrl/, only: ['server/src/tickets-legacy.ts'] },
+  // L'API de la messagerie : le veilleur du module « teams ».
+  { name: 'graph.microsoft', re: /graph\.microsoft/, only: ['server/src/teams-watcher.ts'] },
+  // La commande des exécutions de workflows : le module « workflows », et la ligne de la page qui la donne à copier.
+  { name: 'gh run', re: /\bgh run\b/, only: ['server/src/workflows.ts', 'page/app.js'] },
+];
+
+describe('noms d\'outil hors du cœur', () => {
+  test('les fichiers du serveur et de la page sont bien lus', () => {
+    expect(FILES).toContain('server/src/tickets.ts');
+    expect(FILES).toContain('page/app.js');
+  });
+
+  test.each(TOOL_NAMES)('« $name » ne s\'écrit que dans les fichiers de son module', ({ re, only }) => {
+    const found = FILES.filter((f) => re.test(read(f)));
+    expect(found.filter((f) => !only.includes(f))).toEqual([]);
+    // Une exception qui ne sert plus se retire : la liste reste ce que le code fait.
+    expect(only.filter((f) => !found.includes(f))).toEqual([]);
+  });
+});

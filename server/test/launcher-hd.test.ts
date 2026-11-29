@@ -7,21 +7,19 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { hdExchanges, hdSummary, lookupHd } from '../src/launcher.ts';
 import { parseTickets } from '../src/tickets.ts';
 
+// Le contrat de lecture de tickets.ts, sur un ticket fictif.
 const TICKET = {
   id: 111111, title: 'Afficher le fuseau horaire', description: 'Le problème :\n\n  client en Chine', status: 'New', priority: 'Medium',
-  createdAt: '2026-11-19T12:52:00.815874', assignee: 'abc', requesterAgentId: 'a-1',
-  mentionable: [{ agentId: 'a-2', label: 'TECHNIQUE Assistant' }, { agentId: 'a-1', label: 'MARTIN Camille' }],
-  linkedClientIds: ['c-1'], autoNoteRefusal: 'x',
-  interactions: [
-    { id: 2, type: 'InternalNote', date: '2026-11-19T14:00:00', author: 'sam', isRequester: false, isDraft: false, isTeamsReply: false, attachments: [], text: 'Vu,\n\n\n\nje regarde  ' },
-    { id: 1, type: 'PublicResponse', date: '2026-11-19T13:00:00', author: 'cmartin', isRequester: true, isDraft: false, isTeamsReply: true, attachments: [{}], text: 'Précision' },
-    { id: 3, type: 'InternalNote', date: '2026-11-19T15:00:00', author: 'sam', isDraft: true, text: 'brouillon' },
+  createdAt: '2026-11-19T12:52:00.815874', assignee: 'abc', requester: 'MARTIN Camille',
+  kind: 'Idee', domain: null, severity: null, clients: 1, teamsUrl: 'https://teams.microsoft.com/l/message/1',
+  exchanges: [
+    { id: 2, type: 'InternalNote', date: '2026-11-19T14:00:00', author: 'sam', requester: false, draft: false, teams: false, files: 0, text: 'Vu,\n\n\n\nje regarde  ' },
+    { id: 1, type: 'PublicResponse', date: '2026-11-19T13:00:00', author: 'cmartin', requester: true, draft: false, teams: true, files: 1, text: 'Précision' },
+    { id: 3, type: 'InternalNote', date: '2026-11-19T15:00:00', author: 'sam', draft: true, text: 'brouillon' },
   ],
-  internalRequest: { kind: 'Idee', domain: null, severity: null, teamsWebUrl: 'https://teams.microsoft.com/l/message/1' },
 };
-
 describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
-  test('demandeur = libellé du participant qui a ouvert la demande ; description entière, paragraphes gardés', () => {
+  test('le demandeur signe ses échanges ; description entière, paragraphes gardés', () => {
     expect(hdSummary(TICKET)).toEqual({
       hd: 111111, title: 'Afficher le fuseau horaire', requester: 'MARTIN Camille', createdAt: '2026-11-19T12:52:00.815874',
       status: 'New', priority: 'Medium', assignee: 'abc', kind: 'Idee', domain: null, severity: null, clients: 1,
@@ -35,7 +33,7 @@ describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
   test('description longue gardée jusqu\'à 4000 caractères, lien Teams hors teams.microsoft.com écarté, demandeur inconnu = null', () => {
     expect(hdSummary({ ...TICKET, description: 'x'.repeat(1500) })!.description).toBe('x'.repeat(1500));
     expect(hdSummary({ ...TICKET, description: ' \r\n ' })!.description).toBeNull();
-    const s = hdSummary({ ...TICKET, description: 'x'.repeat(5000), requesterAgentId: 'zz', internalRequest: { teamsWebUrl: 'javascript:alert(1)' }, linkedClientIds: null })!;
+    const s = hdSummary({ ...TICKET, description: 'x'.repeat(5000), requester: ' ', teamsUrl: 'javascript:alert(1)', clients: null, kind: 7 })!;
     expect(String(s.description)).toHaveLength(4000);
     expect(String(s.description).endsWith('…')).toBe(true);
     expect(s.teamsUrl).toBeNull(); expect(s.requester).toBeNull(); expect(s.clients).toBe(0); expect(s.kind).toBeNull();
@@ -47,7 +45,7 @@ describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
 
 describe('hdExchanges : le fil de la demande', () => {
   test('brouillons et échanges vides écartés ; texte long coupé ; seuls les plus récents gardés', () => {
-    expect(hdExchanges([{ id: 1, text: '  ' }, { id: 2, text: '', attachments: [{}] }, null, 'x'], null).map((r) => r.id)).toEqual([2]);
+    expect(hdExchanges([{ id: 1, text: '  ' }, { id: 2, text: '', files: 1 }, { id: 4, text: '', files: -2 }, null, 'x'], null).map((r) => r.id)).toEqual([2]);
     expect(String(hdExchanges([{ id: 1, text: 'y'.repeat(5000) }], null)[0]!.text)).toHaveLength(4000);
     const many = Array.from({ length: 100 }, (_, k) => ({ id: k, date: `2026-11-19T10:${String(k % 60).padStart(2, '0')}:00`, text: 't' }));
     const kept = hdExchanges(many, null);
@@ -71,7 +69,7 @@ describe('lookupHd : contre un faux lecteur de tickets', () => {
 
   test('lit la demande et en rend le résumé', async () => {
     const v = await lookupHd('123', env);
-    expect(v.hd).toBe(123); expect(v.requester).toBe('MARTIN Camille'); expect(v).not.toHaveProperty('interactions'); expect(v.exchanges).toHaveLength(2);
+    expect(v.hd).toBe(123); expect(v.requester).toBe('MARTIN Camille'); expect(v.exchanges).toHaveLength(2);
   });
   test('échec de la lecture ⇒ erreur lisible ; numéro invalide ⇒ rien lancé', async () => {
     expect((await lookupHd('404', env)).error).toMatch(/demande illisible/);

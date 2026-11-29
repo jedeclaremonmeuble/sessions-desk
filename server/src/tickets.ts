@@ -16,9 +16,48 @@
 // anciennes clés ui.ticketUrl (préfixe auquel l'identifiant est collé) et ui.ticketLabel ; `lookup` = l'ancienne clé
 // modules.launcher.ticketApi (`python -X utf8 <ticketApi> ticket {id} --max-chars 4000`). Le lanceur et l'étiqueteur
 // passent par ce module : ils ne connaissent aucune forme de référence.
+//
+// ── LE CONTRAT DE LECTURE. `lookup` imprime sur sa sortie standard UN objet JSON (UTF-8), et sort avec un code non nul
+// quand le ticket est introuvable ou illisible. Aucun nom d'outil : un poste dont l'outil répond autrement place un
+// adaptateur entre les deux (un script du poste, hors de ce dépôt). Seul `id` est requis ; un champ absent ou nul ne
+// s'affiche pas.
+//
+//   { "id": 111111,                          // l'identifiant demandé
+//     "title": "…", "description": "…",      // texte brut, paragraphes séparés par une ligne vide
+//     "requester": "MARTIN Camille",         // qui a ouvert le ticket, tel qu'on l'affiche
+//     "assignee": "…", "createdAt": "2026-11-19T12:52:00",
+//     "status": "…", "priority": "…", "kind": "…", "domain": "…", "severity": "…",   // libellés de l'outil, affichés tels quels
+//     "clients": 1,                          // nombre de clients liés
+//     "teamsUrl": "https://teams.microsoft.com/…",   // le fil de discussion du ticket, s'il en a un
+//     "exchanges": [ {                       // les échanges, dans n'importe quel ordre
+//       "id": 1, "type": "…", "date": "2026-11-19T13:00:00", "author": "…", "text": "…",
+//       "requester": true,                   // écrit par le demandeur
+//       "teams": false,                      // arrivé par le fil de discussion
+//       "draft": false,                      // un brouillon n'est pas montré
+//       "files": 0                           // nombre de pièces jointes
+//     } ] }
+//
+// Le détail d'une demande du lanceur lit tout (launcher.ts, `hdSummary`) ; l'étiqueteur ne lit que `title` et `domain`.
+// L'ancienne réponse, celle de l'outil telle quelle, reste comprise le temps d'une version (tickets-legacy.ts).
 
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
+import { fromLegacyTicket, isLegacyTicket } from './tickets-legacy.ts';
+
+/** Un échange d'un ticket, tel que le contrat de lecture l'écrit. */
+export interface TicketExchange { id?: number | null; type?: string | null; date?: string | null; author?: string | null; text?: string | null;
+  requester?: boolean; teams?: boolean; draft?: boolean; files?: number }
+/** Un ticket, tel que le contrat de lecture l'écrit (voir l'en-tête du fichier). */
+export interface TicketDoc { id: number | string; title?: string | null; description?: string | null; requester?: string | null; assignee?: string | null;
+  createdAt?: string | null; status?: string | null; priority?: string | null; kind?: string | null; domain?: string | null; severity?: string | null;
+  clients?: number; teamsUrl?: string | null; exchanges?: TicketExchange[] }
+
+/** La réponse de la commande de lecture, ramenée au contrat : telle quelle si elle le suit, traduite si c'est l'ancienne
+ *  réponse ; null si ce n'est pas un objet. Les champs ne sont pas validés ici : chaque lecteur garde ce qu'il affiche. PURE. */
+export function ticketDoc(j: unknown): Record<string, unknown> | null {
+  const t = obj(j); if (!t) return null;
+  return isLegacyTicket(t) ? fromLegacyTicket(t) : t;
+}
 
 export interface TicketsModule {
   /** Motif d'une référence (sans drapeau ; lu sans égard à la casse). */
