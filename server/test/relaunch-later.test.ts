@@ -77,7 +77,7 @@ describe('Watch : relance à la fin du tour', () => {
   const fake = () => ({
     cfg: { primary: true, autoClose: parseAutoClose(null), autoLaunch: { suggestions: [], afterSeconds: 20 }, notifyAfterSeconds: 0, notifyDoneAfterMinutes: 0, modules: {}, url: 'http://localhost:1/' },
     notifs: [] as { kind: string; title: string; text: string }[], metaCache: new Map(), gitState: {}, stops: new Map(),
-    readPrState() { /* rien */ }, launches: { takeAlerts: () => [] }, sf: (x: string) => join(dir, x), teamsWaits: () => null,
+    readPrState() { /* rien */ }, launches: { takeAlerts: () => [] }, sf: (x: string) => join(dir, x), waits: null,
     driver: { call: async (op: string) => (op === 'idleSeconds' ? 9999 : null) }, setSeen() { /* rien */ }, seen: new Map<string, number>(),
   });
   const settle = (): Promise<void> => new Promise((ok) => setTimeout(ok, 10));

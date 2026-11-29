@@ -45,7 +45,7 @@ describe('Watch : réouverture sans clic', () => {
   const fake = (o: { fresh?: boolean; primary?: boolean; rule?: unknown; n?: number; uptimeMin?: number } = {}) => ({
     cfg: { primary: o.primary ?? true, autoReopen: parseAutoReopen(o.rule === undefined ? { autoReopen: { afterSeconds: 0, max: 3 } } : o.rule), autoClose: { enabled: false }, autoLaunch: { suggestions: [], afterSeconds: 20 }, notifyAfterSeconds: 0, notifyDoneAfterMinutes: 0, modules: {}, url: 'http://localhost:1/' },
     notifs: [] as { kind: string; title: string; text: string }[], metaCache: new Map(), gitState: {}, stops: new Map(),
-    readPrState() { /* rien */ }, launches: { takeAlerts: () => [] }, sf: (n: string) => join(dir, n), teamsWaits: () => null,
+    readPrState() { /* rien */ }, launches: { takeAlerts: () => [] }, sf: (n: string) => join(dir, n), waits: null,
     driver: { call: async (op: string) => (op === 'idleSeconds' ? 9999 : null) }, setSeen() { /* rien */ }, seen: new Map<string, number>(),
     rebootFresh: o.fresh ?? true, rebootView: { at: 5, value: null }, bootMs: Date.now() - (o.uptimeMin ?? 2) * MIN, rebootInfo: () => offered(o.n ?? 2),
   });

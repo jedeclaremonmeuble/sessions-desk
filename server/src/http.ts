@@ -60,6 +60,7 @@ import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from 
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { TeamsWaits } from './teams-waits.ts';
 import { PAGE_MODULES, PAGE_SCRIPTS, servedFile, type ModulesOn } from './page-modules.ts';
 import { applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, unlinkConversation } from './teams-watcher.ts';
 
@@ -256,6 +257,8 @@ export class Server {
 
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
+    // Les attentes sur quelqu'un d'autre (waits.ts) viennent du module « teams » : le cœur ne lit que ce contrat.
+    d.waits = new TeamsWaits(() => d.sf('teams-waits'), () => this.cfg.modules.teams);
     this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
@@ -1134,7 +1137,7 @@ export class Server {
           const err = ['dismiss', 'remind', 'snooze'].includes(action) && /^[\w-]+$/.test(sid) && /^\d+$/.test(mid)
             ? applyAction(this.d.sf('teams-waits'), sid, mid, action, nowMs()) : T('demande invalide', 'invalid request');
           if (!err && action === 'remind') spawn(process.execPath, [fileURLToPath(new URL('./teams-watcher.ts', import.meta.url))], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, SD_CONFIG: this.cfg.configFile, SD_TEAMS_WAITS_DIR: this.d.sf('teams-waits') } }).unref();
-          this.d.teamsCache = { k: '', value: null };
+          this.d.waits?.forget();
           body = JSON.stringify({ error: err });
           break;
         }
@@ -1154,7 +1157,7 @@ export class Server {
           const chatId = psString(pget(j, 'chatId')), text = psString(pget(j, 'text'));
           const err = chatId.length <= 240 && /^[\w:@.-]+$/.test(chatId) && text.trim() && text.length <= 8000
             ? await this.#teamsSend(chatId, text) : T('demande invalide', 'invalid request');
-          this.d.teamsCache = { k: '', value: null };
+          this.d.waits?.forget();
           body = JSON.stringify({ error: err });
           break;
         }
@@ -1169,7 +1172,7 @@ export class Server {
             if (action === 'dismiss') err = dismissDigest(this.d.sf('teams-waits'), chatId, nowMs());
             else if (action === 'send' && items.length) err = await this.#watcherRun(['digest', 'send', chatId], JSON.stringify({ items, ...phrase('intro'), ...phrase('outro') }));
           }
-          this.d.teamsCache = { k: '', value: null };
+          this.d.waits?.forget();
           body = JSON.stringify({ error: err });
           break;
         }
@@ -1194,7 +1197,7 @@ export class Server {
           }
           // Une passe tout de suite, détachée : la session reçoit le fil sans attendre les 2 min (si une passe tourne déjà, à la suivante).
           if (!err && action === 'attach') spawn(process.execPath, [this.#watcherScript()], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, SD_CONFIG: this.cfg.configFile, SD_TEAMS_WAITS_DIR: dir } }).unref();
-          this.d.teamsCache = { k: '', value: null };
+          this.d.waits?.forget();
           body = JSON.stringify({ error: err });
           break;
         }
@@ -1204,7 +1207,7 @@ export class Server {
           const action = psString(pget(j, 'action')), chatId = psString(pget(j, 'chatId')), at = Number(pget(j, 'at'));
           const err = ['seen', 'unseen'].includes(action) && chatId.length <= 240 && (chatId === '*' || /^[\w:@.-]+$/.test(chatId))
             ? markConversationSeen(this.d.sf('teams-waits'), chatId, action, at, nowMs()) : T('demande invalide', 'invalid request');
-          this.d.teamsCache = { k: '', value: null };
+          this.d.waits?.forget();
           body = JSON.stringify({ error: err });
           break;
         }

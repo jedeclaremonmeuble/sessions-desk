@@ -2,7 +2,8 @@
 // rien pour une alerte déjà ancienne au démarrage.
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/state.ts';
-import { teamsAlertsDue, teamsAlertsGrouped } from '../src/watch.ts';
+import { teamsAlertsDue } from '../src/teams-waits.ts';
+import { waitAlertsGrouped as teamsAlertsGrouped } from '../src/waits.ts';
 
 const now = 1_800_000_000_000;
 const sess = [{ sessionId: 'aaaaaaaa-1111', pid: 42, title: 'Fil Camille', name: 'nom' } as unknown as Session];
