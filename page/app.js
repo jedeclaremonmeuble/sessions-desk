@@ -2081,7 +2081,8 @@ function teamsWaitLine(w, now, remindersOn) {
   let s = T('⏳ attend ' + who + ' depuis ' + d(now - (w.firstSentAt ?? w.sentAt)), '⏳ waiting for ' + who + ' for ' + d(now - (w.firstSentAt ?? w.sentAt)));
   if (w.reminders) s += ' · ' + w.reminders + (w.reminders > 1 ? T(' relances faites', ' reminders sent') : T(' relance faite', ' reminder sent'));
   if (w.alertedAt) return T('🔔 ' + who + ' n’a pas répondu depuis ' + d(now - (w.firstSentAt ?? w.sentAt)) + (w.reminders ? ' malgré ' + w.reminders + (w.reminders > 1 ? ' relances' : ' relance') : ''), '🔔 ' + who + ' has not replied for ' + d(now - (w.firstSentAt ?? w.sentAt)) + (w.reminders ? ' despite ' + w.reminders + (w.reminders > 1 ? ' reminders' : ' reminder') : ''));
-  if (w.next && w.next.kind === 'remind' && remindersOn) s += T(' · relance à ', ' · reminder at ') + at(w.next.at);
+  if (w.digest === 'proposed') s += T(' · dans un récap à envoyer (💬)', ' · in a digest to send (💬)');
+  else if (w.next && w.next.kind === 'remind' && remindersOn) s += T(' · relance à ', ' · reminder at ') + at(w.next.at);
   else if (w.next && w.next.kind === 'alert') s += T(' · alerte à ', ' · alert at ') + at(w.next.at);
   if (w.lastError) s += ' (' + w.lastError + ')';
   return s;
@@ -3503,8 +3504,11 @@ function badgeText(n) {
 const chatsOff = () => !(data && data.teams && data.teams.conversations);
 function chatsBadge() {
   const c = data && data.teams && data.teams.conversations, b = $('chatsbtn'); b.hidden = !c; if (!c) return;
-  const n = c.reply + c.unseen; $('chatsn').textContent = badgeText(n);
+  const n = c.reply + c.unseen + digestsNow().length; $('chatsn').textContent = badgeText(n);
   if (chatsMode && chatsData && chatsData.at !== c.at) loadChats();   // le veilleur vient de refaire sa liste
+  // Un récap proposé, complété ou parti depuis le dernier rendu : la vue le suit sans attendre sa relecture.
+  const sig = JSON.stringify(digestsNow());
+  if (sig !== digestSig) { digestSig = sig; if (chatsMode && chatsData && !chatBusy()) renderChats(); }
 }
 function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; reviewMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
   clearInterval(chatsTimer); chatsTimer = setInterval(loadChats, 30000); renderList(); renderDetail(true); loadChats(); }
@@ -3575,7 +3579,7 @@ function chatPick(chatId, anchor) {
   renderChats();
   const i = $('main').querySelector('.cpick input[type=text]'); if (i && !anchor) i.focus();
 }
-const chatBusy = () => chatTyping() || !!chatPicking;
+const chatBusy = () => chatTyping() || digestTyping() || !!chatPicking;
 // chatTargets est PURE (testée par server/test/conversations-page.test.ts) : les sessions à qui confier un fil — ouvertes,
 // avec terminal, la plus récemment active d'abord.
 function chatTargets(items) {
@@ -3619,6 +3623,64 @@ async function chatSend(chatId) {
   } catch { say(T('échec de la demande — vérifie dans Teams avant de renvoyer', 'request failed — check in Teams before sending again')); }
   chatSending = null; await loadChats(true);
 }
+// ── Récap groupé (module « teams », réglage `digest`) : plusieurs sessions attendent la même personne dans le même fil
+// ⇒ le veilleur propose UN message numéroté à la place de leurs relances (data.teams.digests). Ici l'utilisateur corrige
+// les lignes, retire des points, puis l'envoie (/api/teams-digest) : rien ne part sans son clic. Ce qu'il a changé vit
+// dans digestDrafts (le rendu repart à chaque relecture) ; pendant la frappe, la liste n'est pas redessinée.
+const digestDrafts = new Map(); let digestSending = null, digestSig = '';
+const digestsNow = () => (data && data.teams && data.teams.digests) || [];
+const digestTyping = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.dgbox'));
+// digestForm est PURE (testée par server/test/page-pure.test.ts) : le récap proposé et ce que l'utilisateur y a changé →
+// les lignes affichées et ce qui part. Un point décoché ne part pas, une ligne vidée non plus.
+function digestForm(d, draft) {
+  const dr = draft || {}, lines = dr.lines || {}, off = dr.off || {};
+  const rows = (d.items || []).map(i => ({ messageId: i.messageId, sessionId: i.sessionId, on: !off[i.messageId], line: lines[i.messageId] !== undefined ? lines[i.messageId] : i.line }));
+  const send = rows.filter(r => r.on && r.line.trim()).map(r => ({ messageId: r.messageId, line: r.line.trim() }));
+  return { rows, send, intro: dr.intro !== undefined ? dr.intro : d.intro, outro: dr.outro !== undefined ? dr.outro : d.outro };
+}
+async function digestAct(d, action) {
+  if (!canWrite || digestSending) return;
+  const f = digestForm(d, digestDrafts.get(d.chatId));
+  if (action === 'send' && !f.send.length) { say(T('aucun point à envoyer', 'no point to send')); return; }
+  digestSending = d.chatId; renderChats();
+  try {
+    const r = await (await fetch('/api/teams-digest', { method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify(action === 'send' ? { chatId: d.chatId, action, items: f.send, intro: f.intro, outro: f.outro } : { chatId: d.chatId, action }) })).json();
+    if (r.error) say((action === 'send' ? T('non envoyé : ', 'not sent: ') : '') + r.error);
+    else { digestDrafts.delete(d.chatId); say(action === 'send' ? T('récap envoyé dans Teams', 'digest sent in Teams') : T('récap repoussé au prochain jour ouvré', 'digest postponed to the next working day')); }
+  } catch { say(action === 'send' ? T('échec de la demande — vérifie dans Teams avant de renvoyer', 'request failed — check in Teams before sending again') : T('action impossible', 'action failed')); }
+  digestSending = null; await tick(); await loadChats(true);
+}
+function digestBox(d) {
+  const f = digestForm(d, digestDrafts.get(d.chatId)), busy = digestSending === d.chatId, locked = busy || !canWrite;
+  const draft = () => { let x = digestDrafts.get(d.chatId); if (!x) digestDrafts.set(d.chatId, x = { lines:{}, off:{} }); return x; };
+  const row = el('div', 'crow g-reply dgbox');
+  const t = el('div', 'ct', '📋 ' + (d.label || T('(chat sans nom)', '(unnamed chat)'))); t.append(el('span', 'when', T(f.rows.length + ' points en attente', f.rows.length + ' points waiting'))); row.append(t);
+  const send = el('button'), no = el('button', null, T('Pas maintenant', 'Not now'));
+  // Le compteur du bouton suit la frappe sans redessiner la liste (un redessin au changement mangerait le clic qui suit).
+  const count = () => { const n = digestForm(d, digestDrafts.get(d.chatId)).send.length; send.textContent = busy ? T('Envoi…', 'Sending…') : T('Envoyer le récap', 'Send the digest') + ' (' + n + ')'; send.disabled = locked || !n; };
+  send.title = T('Part dans Teams en ton nom, en un seul message numéroté. Compte comme une relance de chaque point retenu ; les points décochés sont repoussés au prochain jour ouvré.', 'Goes to Teams on your behalf, as one numbered message. Counts as a reminder for each point kept; unticked points are postponed to the next working day.');
+  send.onclick = () => digestAct(d, 'send');
+  no.disabled = locked; no.title = T('Rien ne part : le récap sera reproposé le prochain jour ouvré', 'Nothing is sent: the digest will be offered again on the next working day'); no.onclick = () => digestAct(d, 'dismiss');
+  const bs = el('div', 'cb'); bs.append(send, no); row.append(bs);
+  const field = (val, set, max) => { const i = el('input'); i.type = 'text'; i.maxLength = max; i.value = val; i.title = val; i.disabled = locked; i.oninput = () => { set(i.value); i.title = i.value; count(); }; return i; };
+  const m = el('div', 'cm dg');
+  m.append(field(f.intro, v => { draft().intro = v; }, 600));
+  let n = 0;
+  for (const r of f.rows) {
+    const l = el('div', 'dgi' + (r.on ? '' : ' off')), cb = el('input'); cb.type = 'checkbox'; cb.checked = r.on; cb.disabled = locked;
+    cb.title = T('Décoché : ce point ne part pas dans ce récap, sa relance est repoussée au prochain jour ouvré', 'Unticked: this point is left out of this digest, its reminder is postponed to the next working day');
+    cb.onchange = () => { draft().off[r.messageId] = !cb.checked; renderChats(); };
+    l.append(cb, el('span', 'n', r.on ? (++n) + '.' : '–'), field(r.line, v => { draft().lines[r.messageId] = v; }, 400));
+    const it = allItems().find(i => i.sessionId === r.sessionId && i.kind !== 'run' && i.kind !== 'pass');
+    if (it) { const b = el('button', 'chip', label(it)); b.title = T('Ouvrir la session qui attend cette réponse', 'Open the session waiting for this answer'); b.onclick = () => select(it.key, true); l.append(b); }
+    else { const o = el('span', 'chip gone', T('session fermée', 'closed session')); o.title = r.sessionId; l.append(o); }
+    m.append(l);
+  }
+  m.append(field(f.outro, v => { draft().outro = v; }, 600));
+  row.append(m); count();
+  return row;
+}
 function renderChats() {
   const main = $('main'), keep = detailKey === '__chats__' ? main.scrollTop : 0;
   const foc = chatTyping() ? document.activeElement : null, focId = foc && foc.closest('.creply').dataset.chat, sel = foc && [foc.selectionStart, foc.selectionEnd];
@@ -3634,6 +3696,13 @@ function renderChats() {
     + (todo ? todo + ' to handle' : 'you are up to date everywhere') + '. "Seen" marks the last message shown: anything that arrives after comes back "to look at".'));
   main.append(meta);
   const box = el('div', 'chats');
+  const dgs = digestsNow();
+  if (dgs.length) {
+    const h = el('div', 'chead', T('Récaps à envoyer', 'Digests to send') + ' · ' + dgs.length);
+    h.append(el('span', 'tx', T('plusieurs sessions attendent la même personne : un seul message numéroté à la place de leurs relances — corrige, décoche, envoie', 'several sessions wait for the same person: one numbered message instead of their reminders — edit, untick, send')));
+    box.append(h);
+    for (const d of dgs) box.append(digestBox(d));
+  }
   for (const g of groups) {
     if (!g.rows.length && g.key !== 'reply') continue;
     const h = el('div', 'chead', g.title + ' · ' + g.rows.length); if (g.hint) h.append(el('span', 'tx', g.hint));

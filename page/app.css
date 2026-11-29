@@ -842,6 +842,12 @@ body.offline .actions, body.offline .sendbox button, body.offline .suggest, body
 .chats { margin-top:14px; display:flex; flex-direction:column; gap:6px; max-width:1100px; }
 .chats .chead { margin-top:12px; font-weight:600; display:flex; gap:10px; align-items:baseline; } .chats .chead .tx { color:var(--mute); font-weight:400; font-size:calc(12px * var(--subk, 1)); }
 .crow { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--line); border-radius:6px; padding:7px 10px; display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:2px 12px; align-items:start; }
+.dgbox .dg { display:flex; flex-direction:column; gap:4px; margin-top:4px; }
+.dgbox .dg input[type=text] { width:100%; min-width:0; font:inherit; font-size:13px; padding:2px 6px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:4px; }
+.dgbox .dgi { display:flex; gap:6px; align-items:center; } .dgbox .dgi .n { color:var(--mute); min-width:1.6em; text-align:right; } .dgbox .dgi input[type=text] { flex:1; }
+.dgbox .dgi.off input[type=text] { opacity:.5; text-decoration:line-through; }
+.dgbox .dgi .chip { font:inherit; font-size:calc(11px * var(--subk, 1)); padding:0 7px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--ink); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:none; }
+.dgbox .dgi button.chip { cursor:pointer; } .dgbox .dgi button.chip:hover { border-color:var(--shell); } .dgbox .dgi .chip.gone { color:var(--mute); border-style:dashed; }
 .crow.g-reply { border-left-color:var(--waiting); } .crow.g-unseen { border-left-color:var(--ask); } .crow.g-ok { opacity:.78; }
 .crow .ct { font-weight:600; overflow-wrap:anywhere; } .crow .ct .when { color:var(--mute); font-weight:400; font-size:calc(12px * var(--subk, 1)); margin-left:8px; }
 .crow .cm { grid-column:1; font-size:13px; overflow-wrap:anywhere; } .crow .cm .who { color:var(--mute); } .crow .cm .who.ses { color:var(--ask); }

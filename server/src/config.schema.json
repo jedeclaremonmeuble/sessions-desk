@@ -113,6 +113,23 @@
               "type": "boolean",
               "description": "Mark a thread read in Teams once a session has read it (asks Chat.ReadWrite)."
             },
+            "digest": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "One numbered message per thread instead of one reminder per session, offered in the page and sent on your click (asks ChatMessage.Send).",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Offer a digest when several sessions wait in the same thread and a reminder is due."
+                },
+                "min": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 20,
+                  "description": "Open waits in a thread from which the digest replaces the reminders (default 2)."
+                }
+              }
+            },
             "tenant": {
               "type": "string",
               "description": "Microsoft Entra tenant.",
