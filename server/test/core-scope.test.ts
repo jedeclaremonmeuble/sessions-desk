@@ -21,6 +21,8 @@ const TOOL_NAMES: { name: string; re: RegExp; only: string[] }[] = [
   { name: 'teamsWebUrl', re: /teamsWebUrl/, only: ['server/src/tickets-legacy.ts'] },
   // L'API de la messagerie : le veilleur du module « teams ».
   { name: 'graph.microsoft', re: /graph\.microsoft/, only: ['server/src/teams-watcher.ts'] },
+  // Le résumé des attentes du veilleur : le veilleur l'écrit, la source d'attentes du module le lit pour le cœur (waits.ts).
+  { name: '_summary.json', re: /_summary\.json/, only: ['server/src/teams-waits.ts', 'server/src/teams-watcher.ts'] },
   // La commande des exécutions de workflows : le module « workflows », et la ligne de la page qui la donne à copier.
   { name: 'gh run', re: /\bgh run\b/, only: ['server/src/workflows.ts', 'page/app.js'] },
 ];
@@ -36,5 +38,12 @@ describe('noms d\'outil hors du cœur', () => {
     expect(found.filter((f) => !only.includes(f))).toEqual([]);
     // Une exception qui ne sert plus se retire : la liste reste ce que le code fait.
     expect(only.filter((f) => !found.includes(f))).toEqual([]);
+  });
+
+  // Le cœur ne connaît d'un module que son contrat : seul celui qui assemble le serveur importe ses fichiers.
+  test('les fichiers du module « teams » ne sont importés que par http.ts', () => {
+    const TEAMS = /from '\.\/teams-(?:watcher|kick|waits)\.ts'/;
+    const own = ['server/src/teams-watcher.ts', 'server/src/teams-kick.ts', 'server/src/teams-waits.ts'];
+    expect(FILES.filter((f) => !own.includes(f) && TEAMS.test(read(f)))).toEqual(['server/src/http.ts']);
   });
 });

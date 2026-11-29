@@ -1,0 +1,43 @@
+// ATTENTES — le contrat entre le cœur et un module qui fait attendre une session sur quelqu'un d'autre.
+//
+// Une session peut être au repos parce qu'elle attend la réponse d'une personne, hors de la machine : un message
+// envoyé dans une messagerie, un email, une note sur un ticket. Le cœur ne sait ni où la question est partie ni comment
+// la réponse revient ; il a seulement besoin de savoir, d'un module qui le sait (`WaitsSource`) :
+//   · quelles sessions sont RETENUES (`holding`) — la fermeture automatique ne les ferme pas (auto-close.ts) ;
+//   · quoi NOTIFIER (`alerts`, `digests`) — une attente restée sans réponse, un récap à envoyer (watch.ts) ;
+//   · le RÉSUMÉ à publier dans l'état, tel quel (`summary`, state.ts) : c'est la page du module qui le lit.
+// Les textes des notifications sont ceux du module : le cœur les affiche sans les composer.
+//
+// Le cœur n'importe aucun module : celui qui assemble le serveur (http.ts) pose la source sur le tableau de bord
+// (`Dashboard.waits`). Sans source, ou module éteint : personne n'attend, rien à notifier, pas de résumé.
+
+/** Pourquoi une session est retenue : `open`, elle attend une réponse ; `replied`, une réponse est arrivée et ne lui a
+ *  pas encore été remise — fermée entre-temps, elle serait rouverte quelques minutes plus tard. */
+export type Hold = 'open' | 'replied';
+
+/** Une notification d'attente : la session qu'elle concerne (sessionId nul : aucune en particulier, le clic ouvre la
+ *  page), son titre, son texte, et qui n'a pas répondu. */
+export interface WaitAlert { session: { sessionId: string | null; pid: number }; title: string; text: string; who: string }
+
+export interface WaitsSource {
+  /** Le résumé du module, publié tel quel dans l'état (champ `teams`) ; null : rien à publier. */
+  summary(): unknown;
+  /** Le résumé vient de changer d'ici (une action de la page) : le relire à la prochaine demande. */
+  forget(): void;
+  /** Les sessions retenues, par identifiant de session. */
+  holding(): Map<string, Hold>;
+  /** Les attentes restées sans réponse à notifier MAINTENANT : chacune n'est rendue qu'une fois. */
+  alerts(st: { now: number; sessions: readonly { sessionId: string; pid: number; title?: unknown; name?: unknown }[] }): WaitAlert[];
+  /** Les récaps groupés à notifier maintenant, chacun une seule fois. */
+  digests(now: number): { title: string; text: string }[];
+}
+
+/** Plusieurs alertes au même tour — les attentes sur ticket arrivent toutes à l'échéance du matin — ⇒ UNE notification,
+ * qui les compte et nomme les trois premières ; son clic ouvre la page. Une seule alerte : telle quelle. Pure. */
+export function waitAlertsGrouped(list: WaitAlert[]): WaitAlert[] {
+  if (list.length < 2) return list;
+  const short = (s: string) => (s.length > 48 ? s.slice(0, 47) + '…' : s);
+  const names = [...new Set(list.map((a) => a.who))];
+  const text = names.slice(0, 3).map(short).join(' · ') + (names.length > 3 ? ` · +${names.length - 3}` : '');
+  return [{ session: { sessionId: null, pid: 0 }, title: `🔔 ${list.length} attentes restées sans réponse`, text, who: names.join(', ') }];
+}

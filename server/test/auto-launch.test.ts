@@ -63,7 +63,7 @@ describe('Watch : lancement sans clic', () => {
     const d = {
       cfg: { primary, autoLaunch: rule, notifyAfterSeconds: 0, notifyDoneAfterMinutes: 0, modules: {}, url: 'http://localhost:1/' },
       notifs: [] as { kind: string; title: string }[], metaCache: new Map(), gitState: {}, stops: new Map(),
-      readPrState() { /* rien */ }, launches: { takeAlerts: () => [] }, sf: (n: string) => join(dir, n), teamsWaits: () => null,
+      readPrState() { /* rien */ }, launches: { takeAlerts: () => [] }, sf: (n: string) => join(dir, n), waits: null,
       driver: { call: async (op: string, a: unknown) => { if (op === 'toast') toasts.push(a); return op === 'idleSeconds' ? 9999 : null; } },
       setSeen() { /* rien */ },
     };

@@ -8,7 +8,7 @@ import {
   defaultCalendar, digestChat, digestHtml, digestMessageIds, digestPrompt, dismissDigest, judge, loadWaits, normDigest, parisAt, parseDigestLines, planDigest,
   pruneDigests, readDigests, saveWait, sendDigest, summarize, syncDigest, withoutAddressee, loginScope, defaultConfig, type Digest, type GraphMessage, type Summarizer, type Wait,
 } from '../src/teams-watcher.ts';
-import { teamsDigestsDue } from '../src/watch.ts';
+import { teamsDigestsDue } from '../src/teams-waits.ts';
 
 const HOUR = 3_600_000;
 /** Mardi 10 mars 2026, 15 h à Paris : un message de 9 h a passé l'échéance de sa première relance (4 h ouvrées). */

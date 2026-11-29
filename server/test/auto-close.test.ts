@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
-import { autoCloseKey, autoClosePlan, closedBecause, idleOutsideWorktree, parseAutoClose, teamsHolding } from '../src/auto-close.ts';
+import { autoCloseKey, autoClosePlan, closedBecause, idleOutsideWorktree, parseAutoClose } from '../src/auto-close.ts';
+import { teamsHolding } from '../src/teams-waits.ts';
 import type { Session } from '../src/state.ts';
 import { Watch } from '../src/watch.ts';
 import { pageSource } from './page-source.ts';
@@ -146,7 +147,7 @@ describe('Watch : fermeture sans clic', () => {
   const fake = (primary = true, autoClose = rule) => ({
     cfg: { primary, autoClose, autoLaunch: { suggestions: [], afterSeconds: 20 }, notifyAfterSeconds: 0, notifyDoneAfterMinutes: 0, modules: {}, url: 'http://localhost:1/' },
     notifs: [] as { kind: string; title: string; text: string }[], metaCache: new Map(), gitState: {}, stops: new Map(),
-    readPrState() { /* rien */ }, launches: { takeAlerts: () => [] }, sf: (n: string) => join(dir, n), teamsWaits: () => null,
+    readPrState() { /* rien */ }, launches: { takeAlerts: () => [] }, sf: (n: string) => join(dir, n), waits: null,
     driver: { call: async (op: string) => (op === 'idleSeconds' ? 9999 : null) }, setSeen() { /* rien */ }, seen: new Map<string, number>(),
   });
   const settle = (): Promise<void> => new Promise((ok) => setTimeout(ok, 10));

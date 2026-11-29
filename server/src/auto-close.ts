@@ -24,6 +24,7 @@
 // qu'une PR ouverte lui est rattachée ou qu'une tâche programmée l'attend. Ses fichiers non commités ne comptent pas :
 // la copie principale porte ceux des autres sessions, rien n'y dit lesquels sont les siens.
 import type { Session } from './state.ts';
+import type { Hold } from './waits.ts';
 import type { Scheduled } from './scheduled.ts';
 import { ieq, psString } from './util.ts';
 import { T } from './i18n.ts';
@@ -56,28 +57,15 @@ export function idleOutsideWorktree(s: Session): boolean {
 /** Ce qui identifie « cette session, à ce tour » : une fermeture refusée n'est pas retentée avant le tour suivant. */
 export const autoCloseKey = (s: Pick<Session, 'sessionId' | 'statusSince'>): string => `${s.sessionId}|${s.statusSince}`;
 
-/** Sessions que Teams retient, d'après le résumé du veilleur : `replied`, une réponse est arrivée et le veilleur ne la
- *  leur a pas encore remise (il attend que la rafale se calme) — fermée entre-temps, elle serait rouverte quelques
- *  minutes plus tard ; sinon `open`, elles attendent une réponse. Pure. */
-export function teamsHolding(summary: unknown): Map<string, 'open' | 'replied'> {
-  const out = new Map<string, 'open' | 'replied'>();
-  const sessions = obj(obj(summary)?.sessions); if (!sessions) return out;
-  for (const [sid, list] of Object.entries(sessions)) {
-    const st = (Array.isArray(list) ? list : [list]).map((w) => obj(w)?.status);
-    if (st.includes('replied')) out.set(sid, 'replied'); else if (st.includes('open')) out.set(sid, 'open');
-  }
-  return out;
-}
-
 /** Ce que le serveur fera d'une session qui peut se fermer : la fermer à `at` (`due` : maintenant), ou la laisser
  *  ouverte (`why`). `outside` : retenue au titre de `outsideWorktreeAfterMinutes`, pas de « peut se fermer ». */
 export interface ClosePlan { session: Session; at: number | null; why: string | null; due: boolean; outside: boolean }
 
 /** Le sort de chaque session qui peut se fermer (`closable` : la règle de la page, Actions.closable), dans l'ordre des
- *  sessions. `held` : celles que Teams retient (teamsHolding) ; `failed` : refus de fermeture par autoCloseKey ;
+ *  sessions. `held` : celles qu'une attente retient (`WaitsSource.holding`, waits.ts) ; `failed` : refus de fermeture par autoCloseKey ;
  *  `seen` : dernière lecture de chaque session (marque « vu »), d'où le délai repart. Pure. */
 export function autoClosePlan(sessions: readonly Session[], rule: AutoClose, closable: (s: Session) => boolean,
-    held: ReadonlyMap<string, 'open' | 'replied'>, failed: ReadonlyMap<string, string>, seen: ReadonlyMap<string, number>, now: number): ClosePlan[] {
+    held: ReadonlyMap<string, Hold>, failed: ReadonlyMap<string, string>, seen: ReadonlyMap<string, number>, now: number): ClosePlan[] {
   if (!rule.enabled) return [];
   const out: ClosePlan[] = [];
   for (const s of sessions) {
