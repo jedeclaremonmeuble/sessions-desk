@@ -2207,6 +2207,28 @@ const installedFor = it => { const c = hostOf(it, data).claudeCode; return (c &&
 const lateItems = () => allItems().filter(it => it.kind === 'open' && !it.headless && !it.machine && versionLag(it.version, installedFor(it)));
 // Ce que la case « Claude Code » de la ligne de signaux reçoit : le relevé du serveur et les sessions en retard.
 const claudeNow = () => { const c = data && data.claudeCode; return c ? { version: c.version, at: c.at, update: c.update, late: lateItems().map(it => ({ key: it.key, label: label(it), version: it.version })) } : null; };
+// ── Mode de permission et niveau d'effort d'une session ──
+// Le serveur les lit du transcript (state.ts : `permMode`, `effort` d'une session de l'état). permTag et effortLabel
+// sont PURES (testées). permTag : le mode → null (mode par défaut, ou inconnu du transcript), ou { text, tip, cls } ;
+// « sans permissions » est en couleur — la session agit sans rien demander. Un mode que la page ne connaît pas est
+// montré tel quel. effortLabel : le niveau → son libellé, '' sans niveau.
+function permTag(mode) {
+  if (!mode || mode === 'default') return null;
+  const known = {
+    bypassPermissions: [T('⚠ sans permissions', '⚠ no permissions'), T('Mode « bypass permissions » : la session exécute ses outils sans demander d’autorisation.', '"Bypass permissions" mode: the session runs its tools without asking for permission.'), 'pending'],
+    acceptEdits: [T('✎ modifications acceptées', '✎ edits accepted'), T('Mode « accept edits » : les modifications de fichiers sont acceptées sans question ; le reste est demandé.', '"Accept edits" mode: file edits are accepted without asking; the rest is asked.'), 'cl'],
+    plan: [T('📋 mode plan', '📋 plan mode'), T('Mode plan : la session lit et propose, elle ne modifie rien.', 'Plan mode: the session reads and proposes, it changes nothing.'), 'cl'],
+    auto: [T('🤖 mode auto', '🤖 auto mode'), T('Mode auto : un classifieur décide de ce qui passe sans question.', 'Auto mode: a classifier decides what goes through without asking.'), 'cl'],
+    dontAsk: [T('🚫 sans question', '🚫 no questions'), T('Mode « don’t ask » : ce qui n’est pas déjà autorisé est refusé sans question.', '"Don’t ask" mode: what is not already allowed is refused without asking.'), 'cl'],
+  }[mode];
+  const tail = T('\nMode de permission du dernier tour de la session.', '\nPermission mode of the session’s last turn.');
+  return known ? { text: known[0], tip: known[1] + tail, cls: known[2] } : { text: String(mode), tip: T('Mode de permission : ', 'Permission mode: ') + mode + tail, cls: 'cl' };
+}
+function effortLabel(effort) {
+  if (!effort) return '';
+  const fr = { low: 'faible', medium: 'moyen', high: 'élevé', xhigh: 'très élevé', max: 'maximal' }[effort];
+  return T('effort ' + (fr || effort), effort + ' effort');
+}
 // ── Compte d'une session, relance à la fin du tour ──
 // Le serveur marque `formerAccount` la session dont le process a démarré avant la bascule de compte et qui n'a pas
 // retravaillé sous le nouveau (usage.ts), et tient les demandes de relance différée (`relaunchLater` de l'état, par
@@ -6588,6 +6610,8 @@ function renderDetail(force) {
   // l'infobulle et dans « détails ».
   if (it.cwd) { const f = el('span', 'hcwd', '📁 ' + (it.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || it.cwd)); f.title = T('Dossier de la session : ', 'Folder of the session: ') + it.cwd; sline.append(f); }
   if (it.model) sline.append(modelBadge(it.model, false, T('Modèle du dernier message de la session (suit un /model en cours de route)', 'Model of the last message of the session (follows a /model on the way)')));
+  if (isLive(it) && it.effort) { const e = el('span', 'tok', '  ·  ' + effortLabel(it.effort)); e.title = T('Niveau d’effort de la dernière réponse (/effort pour le changer)', 'Effort level of the last answer (/effort to change it)'); sline.append(e); }
+  { const p = isLive(it) ? permTag(it.permMode) : null; if (p) { const t = el('span', 'tag ' + p.cls, p.text); t.title = p.tip; sline.append(t); } }
   if (it.tokens) { sline.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens)); const hi = handoffInline(it); if (hi) sline.append(hi); }
   const meta = el('div', 'meta', [it.machine ? '🖧 ' + it.machine : null, it.name, short(it.cwd), it.pid ? 'pid ' + it.pid : null, it.sessionId, it.version ? 'v' + it.version + (versionLag(it.version, installedFor(it)) ? T(' (installée : v', ' (installed: v') + installedFor(it) + ')' : '') : null, it.startedAt ? T('lancée il y a ' + ago(data.now - it.startedAt), 'started ' + ago(data.now - it.startedAt) + ' ago') : null].filter(Boolean).join(' · '));
   meta.classList.add('dmeta');

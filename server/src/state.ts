@@ -60,6 +60,9 @@ export interface Meta {
   quiet: { at: number; why: string } | null;
   /** Création de la session (transcriptCreatedAt) : lue une fois, quand le transcript est trouvé. */
   createdAt: number | null;
+  /** Mode de permission (dernière ligne `permission-mode`) et niveau d'effort (dernière réponse) : absents tant que
+   *  le transcript ne les dit pas. */
+  permMode?: string | null; effort?: string | null;
 }
 export interface Prompt { at: unknown; text: string }
 export type Spin = { verb: string; tokens: string | null };
@@ -150,6 +153,18 @@ export function pickWorkWt(msgs: { cwd: string[]; tools: string[] }[]): string |
   };
   return pick('tools') ?? pick('cwd');
 }
+// Niveau d'effort d'une réponse : champ `effort` de la LIGNE, reconnu avec son voisin `perTurnEffort` — l'entrée d'un
+// outil peut porter un champ `effort` à elle, jamais les deux à la suite.
+const EFFORT_RX = /"effort":"([a-z]{1,20})","perTurnEffort":"/;
+const PERM_LINE = '{"type":"permission-mode"';
+/** Ligne `permission-mode` du transcript → le mode (« default », « acceptEdits », « bypassPermissions »…) ; null si
+ *  elle ne se lit pas. Pure. */
+export function permModeOf(line: string): string | null {
+  if (!line.startsWith(PERM_LINE)) return null;
+  try { const v = (JSON.parse(line) as { permissionMode?: unknown }).permissionMode; return typeof v === 'string' && /^[A-Za-z]{1,40}$/.test(v) ? v : null; } catch { return null; }
+}
+/** Ligne de réponse → son niveau d'effort (« low », « medium », « high »…) ; null si elle n'en porte pas. Pure. */
+export function effortOf(line: string): string | null { return line.match(EFFORT_RX)?.[1] ?? null; }
 const MODEL_RX = /"model":"(claude-[A-Za-z0-9.\-\[\]]+)"/i;
 const RECETTE_RX = /dev-deploy\.yml|branch-env\.yml|"skill":"(dev-deploy|deploy-dev|branch-env|brenv)"/i;
 // Chemin absolu de Windows (« C:\… ») ou POSIX (« /… », macOS et Linux).
@@ -478,12 +493,14 @@ export class Dashboard {
       if (l.startsWith('{"parentUuid"') && l.includes('"type":"assistant"') && !l.includes('"isSidechain":true')) {
         if (l.includes('"usage"')) usageLine = l;
         const mm = l.match(MODEL_RX); if (mm && mm[1] !== c.model) c.model = own(mm[1]!);
+        const ef = effortOf(l); if (ef && ef !== c.effort) c.effort = own(ef);
         if (l.includes('worktrees') || l.includes('"type":"tool_use"')) wtLines.push(l);
         if (!c.recette && l.includes('"type":"tool_use"') && RECETTE_RX.test(l)) c.recette = true;
         if (l.includes('"type":"text"')) replyLines.push(l);
         continue;
       }
       if (l.includes('<local-command-stdout>')) { const sw = modelSwitch(l); if (sw && sw !== c.model) c.model = own(sw); }
+      if (l.startsWith(PERM_LINE)) { const pm = permModeOf(l); if (pm && pm !== c.permMode) c.permMode = own(pm); continue; }
       if (l.startsWith('{"type":"ai-title"') || l.startsWith('{"type":"custom-title"')) {
         try { const j = JSON.parse(l) as Record<string, unknown>; const t = pickTitle(c.customTitle ?? null, j); c.customTitle = t.custom; if (t.title) c.title = t.title; } catch { /* ligne cassée */ }
       } else if (l.startsWith('{"type":"pr-link"')) {
@@ -838,6 +855,8 @@ export class Dashboard {
         ...(m.quiet ? { quiet: m.quiet.why } : {}),   // absent hors de ce cas : l'état reste celui du .ps1
         statusSince: since, startedAt: s.startedAt ?? null, createdAt: m.createdAt, cwd: s.cwd ?? null,
         sessionId: s.sessionId as string, version: s.version ?? null,
+        // Mode de permission et niveau d'effort, lus du transcript : absents tant qu'il ne les dit pas.
+        ...(m.permMode ? { permMode: m.permMode } : {}), ...(m.effort ? { effort: m.effort } : {}),
         lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, suggestion: sug, topicHd: this.topicHd(sid),
         // En file : seulement tant qu'elle travaille (au repos, Claude Code a déjà pris la file).
         queued: ieq(status, 'busy') ? m.queued : [],
