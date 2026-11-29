@@ -9,6 +9,7 @@ import { mcpIsHidden, parseMcpHidden } from '../src/mcp.ts';
 import { applyMcpLine, cleanError, emptyConfig, mcpConfig, McpConfigReader, projectRoot, mcpDown, mcpKey, McpScan, mcpServers, newFold, type McpFold } from '../src/mcp.ts';
 import { ClaudeJson, trustKey } from '../src/trust.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-mcp-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -365,7 +366,7 @@ describe('McpScan : lecture incrémentale', () => {
 });
 
 describe('page : ce qui s\'affiche', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const js = pageSource().replace(/\r\n/g, '\n');
   const cutFn = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
   const cutConst = (name: string): string => { const m = new RegExp(`\\nconst ${name} = [^\\n]*\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
   const consts = ['MCP_ORDER', 'mcpBad', 'mcpShort'], fns = ['mcpStatusText', 'mcpLine', 'mcpGroups', 'mcpSummary', 'mcpOkLine', 'mcpDownTag', 'mcpFix'];

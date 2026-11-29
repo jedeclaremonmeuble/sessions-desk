@@ -8,6 +8,7 @@ import { afterAll, afterEach, describe, expect, test } from 'vitest';
 import { Actions, SHELL_RESUME } from '../src/actions.ts';
 import { DriverClient } from '../src/driver.ts';
 import { DRIVER_EXE, PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-relance-'));
 const cwd = join(dir, "dossier d'essai"); mkdirSync(cwd); mkdirSync(join(dir, 'state')); mkdirSync(join(dir, 'sessions'));
@@ -101,7 +102,7 @@ describe('relance groupée', () => {
 });
 
 describe('page : sessions visées par le bouton', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8');
+  const js = pageSource();
   const src = /\nfunction restartPlan\(items\) \{[\s\S]*?\n\}\r?\n/.exec(js);
   test('« À traiter », « ⏳ Attente Teams » et « Inactives » ouvertes ; seule une session inactive est relancée', () => {
     expect(src).not.toBeNull();

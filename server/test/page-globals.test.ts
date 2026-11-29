@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 // Code seul : chaînes, gabarits, expressions régulières simples et commentaires retirés.
 const code = js
   .replace(/\/\/[^\n]*/g, '')

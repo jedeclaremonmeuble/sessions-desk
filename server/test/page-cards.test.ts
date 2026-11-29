@@ -1,12 +1,10 @@
 // Panneau des cartes de questions dans la page : fonctions PURES d'app.js (shownRuns, withCards, cardForm, cardAnswers),
 // extraites du fichier servi — la page n'est pas un module.
 import { PAGE_TICKETS } from './page-tickets.ts';
-import { existsSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { pageSource } from './page-source.ts';
 import { describe, expect, test } from 'vitest';
 
-const candidates = ['../../page/app.js', '../../page/app.js'].map((p) => fileURLToPath(new URL(p, import.meta.url)));
-const js = readFileSync(candidates.find((p) => existsSync(p))!, 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 function grab(name: string): string {
   const m = js.match(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n'));
   if (!m) throw new Error(name + ' introuvable dans la page');

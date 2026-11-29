@@ -9,6 +9,7 @@ import { Actions } from '../src/actions.ts';
 import { autoCloseKey, autoClosePlan, closedBecause, idleOutsideWorktree, parseAutoClose, teamsHolding } from '../src/auto-close.ts';
 import type { Session } from '../src/state.ts';
 import { Watch } from '../src/watch.ts';
+import { pageSource } from './page-source.ts';
 
 const NOW = 1_800_000_000_000, MIN = 60_000;
 const SID = '11111111-1111-1111-1111-111111111111', SID2 = '22222222-2222-2222-2222-222222222222';
@@ -209,7 +210,7 @@ describe('Watch : fermeture sans clic', () => {
 });
 
 describe('page : « ✓ peut se fermer » et la fermeture automatique', () => {
-  const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+  const js = pageSource().replace(/\r\n/g, '\n');
   const cut = (rx: RegExp): string => { const m = js.match(rx); if (!m) throw new Error(`${rx} introuvable dans la page`); return m[0]; };
   const closableLabel = new Function(cut(/\nconst ago = [^\n]*\n/) + cut(/\nfunction closableLabel\(plan, now\) \{[\s\S]*?\n\}\n/) + '\nreturn closableLabel;')() as (plan: unknown, now: number) => string;
 

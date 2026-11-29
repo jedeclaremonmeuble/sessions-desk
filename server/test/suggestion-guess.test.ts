@@ -8,6 +8,7 @@ import { Actions } from '../src/actions.ts';
 import { ASK_PROMPT_VERSION, AskJudge, askPrompt, parseAskAnswer, replyGuess } from '../src/asks-judge.ts';
 import type { Dashboard } from '../src/state.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -46,7 +47,7 @@ describe('réponse devinée par le juge', () => {
 });
 
 describe('page : suggestionOf', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const js = pageSource().replace(/\r\n/g, '\n');
   const m = /\nfunction suggestionOf\(it, screen\) \{[\s\S]*?\n\}\n/.exec(js);
   if (!m) throw new Error('suggestionOf introuvable dans la page');
   const suggestionOf = new Function(`${m[0]}; return suggestionOf;`)() as (it: unknown, screen: unknown) => unknown;

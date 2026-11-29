@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
 import { LiveState, runLive, runUsage, toolLabel } from '../src/run-live.ts';
+import { pageSource } from './page-source.ts';
 
 const sid = '11111111-2222-3333-4444-555555555555';
 const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 10, 0, s)).toISOString();
@@ -112,7 +113,7 @@ describe('runUsage (contexte et modèle d’un run)', () => {
 });
 
 // ── page : runLiveLine
-const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 const grab = (re: RegExp, name: string): string => { const m = js.match(re); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
 const src = [grab(/\nconst RUN_STALE_MS = .*\n/, 'RUN_STALE_MS'), grab(/\nconst TOOL_ICON = .*\n/, 'TOOL_ICON'),
   grab(/\nfunction runLiveLine\([^)]*\) \{[\s\S]*?\n\}\n/, 'runLiveLine')].join('');

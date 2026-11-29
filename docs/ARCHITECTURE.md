@@ -437,12 +437,14 @@ a safe first look.
   runs something, `config.example.json`, README.
 - **Optional module** — off by default; its routes in a `*_ROUTES` set (404 when off); its view in `modulesView`
   (`modules.ts`) so the page knows it is on; nothing about it in the core when it is off. A team-specific integration
-  is always a module, never core code.
+  is always a module, never core code. What is specific is the tool and how to reach it; the notion behind it (a
+  ticket, a conversation) belongs to the core, with the tool described in the machine's settings — see `tickets.ts`.
+  A module with a large page part gets its own page script, as the launcher does (below).
 - **Route** — the route sets above, a handler on the right path (front or queue), a test in `security.test.ts` for
   access, both languages for every message.
 - **Page text** — always `T('texte français', 'English text')`.
 - **Launcher stage** — its name in `STAGES` and its line in `STAGE_SPEC` (`launcher-view.ts`; the compiler refuses
-  one without the other), its cases in `server/test/launcher-view.test.ts`, its label in `STAGE_FR` (`page/app.js`).
+  one without the other), its cases in `server/test/launcher-view.test.ts`, its label in `STAGE_FR` (`page/launcher.js`).
   No rule on its name anywhere else.
 
 ## Tests (`server/test/`)
@@ -460,15 +462,28 @@ a safe first look.
   with `USERPROFILE` / `LOCALAPPDATA` pointed there, on a test port, `--no-background`.
 - `parity/` is the main integration suite. It was written to compare the historical PowerShell server with the Node
   one; without `legacy/` (this repository) it runs against Node only (`KINDS`).
-- **Page tests** (`*-page.test.ts`) do not run a browser: they cut a function out of `page/app.js` with a regular
+- **Page tests** (`*-page.test.ts`) do not run a browser: they cut a function out of the page scripts (`pageSource()`,
+  `test/page-source.ts`: `app.js`, `launcher.js` and `start.js` end to end) with a regular
   expression and run it with `new Function`. `setup-page-globals.ts` provides `T` (French) and `LOCALE`. So a page
   function under test must stay **pure** and findable by its signature; renaming or wrapping it breaks the test's
   extraction, not only its assertions.
 - `guard.test.ts` covers the CI guard itself.
 
-## The page (`page/app.js`)
+## The page (`page/app.js`, `page/launcher.js`, `page/start.js`)
 
-One file, sections marked by `// ── Title ──` comments. Search for those to find your way; the main ones, in order:
+Three classic scripts, loaded in this order by `index.html` and sharing one global scope:
+
+- `app.js` — the core: everything that does not depend on an optional module's tool.
+- `launcher.js` — the page part of the `launcher` module (its screen, its requests in the list and the mosaic, a
+  request's detail, its cards, orders and takeover forms). The server sends it only when the module is on
+  (`pageFile`, `http.ts`); otherwise `/launcher.js` serves `launcher-off.js`, which defines, empty, the few names the
+  core calls from the launcher (`runGroup`, `loadRuns`, `openLauncher`, `mosaicRunTile`, `sessionRequestOf`…).
+  `page-syntax.test.ts` keeps the two in step: every name of `launcher.js` the core cites must be in `launcher-off.js`,
+  and nothing else; and the scripts must compile together either way, with no name declared twice. A new call from
+  the core into the launcher therefore means a stand-in in `launcher-off.js`.
+- `start.js` — the start of the page (first state read, timers): it runs once the core and the module are defined.
+
+Sections are marked by `// ── Title ──` comments. Search for those to find your way; the main ones, in order:
 language and globals · quota banner · machine vitals · signals line · peers · machines screen · tags · git changes of a session · bulk close and relaunch · board · mosaic ·
 Teams conversations · launcher and its runs · deployments · worktrees · automations · reboot recovery · relay health · navigation (the address
 says which screen is open) · config editor · attachments · reply drafts · line editing · `/` commands · per-session

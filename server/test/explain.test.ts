@@ -9,6 +9,7 @@ import { AskJudge } from '../src/asks-judge.ts';
 import { explainStatus, type ExplainInput } from '../src/explain.ts';
 import { Dashboard } from '../src/state.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const NOW = 1_000_000;
 const input = (o: Partial<ExplainInput> = {}): ExplainInput => ({
@@ -131,7 +132,7 @@ describe('AskJudge.peek', () => {
 });
 
 describe('whyLines (page)', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const js = pageSource().replace(/\r\n/g, '\n');
   const m = /\nfunction whyLines\(ex, c\) \{[\s\S]*?\n\}\n/.exec(js);
   if (!m) throw new Error('whyLines introuvable dans la page');
   const ago = (ms: number): string => Math.round(ms / 1000) + ' s';

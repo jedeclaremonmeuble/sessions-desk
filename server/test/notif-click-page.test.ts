@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 const m = /\nfunction notifClick\(nf, it, write\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('notifClick introuvable dans la page');
 const notifClick = new Function(`${m[0]}; return notifClick;`)() as (nf: object, it: object | null, write: boolean) => string;

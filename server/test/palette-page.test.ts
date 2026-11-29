@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const m = /\nfunction palRank\(entries, query, max\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('palRank introuvable dans la page');
 interface Entry { type: string; label: string; hay?: string; rest?: boolean }

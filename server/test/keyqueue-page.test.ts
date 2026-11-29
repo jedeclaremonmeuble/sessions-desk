@@ -5,8 +5,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 function cut<F>(name: string, args: string): F {
   // Fonction d'une seule ligne d'abord : la forme sur plusieurs lignes irait jusqu'à la fin de la fonction suivante.
   const m = new RegExp(`\\nfunction ${name}\\(${args}\\) \\{.*\\}\\n`).exec(js) ?? new RegExp(`\\nfunction ${name}\\(${args}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js);

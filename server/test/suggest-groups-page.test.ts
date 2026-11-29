@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const m = /\nfunction suggestGroups\(items, write\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('suggestGroups introuvable dans la page');
 const suggestGroups = new Function(`${m[0]}; return suggestGroups;`)() as (items: unknown[], write: boolean) => { key: string; label: string; items: { key: string }[] }[];

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { askedFromLines, parkedFromLines, parkedQuestions, transcriptQuestions } from '../src/parked.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
 const ask = (id: string, questions: unknown[]): string => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }] } });
 const result = (id: string, text: string, err = true): string => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: err, content: text }] } });
@@ -81,7 +82,7 @@ describe('questions mises de côté', () => {
 });
 
 describe('page', () => {
-  const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const js = pageSource().replace(/\r\n/g, '\n');
   test('cliquer une option la recopie dans la réponse, à la suite de ce qui est déjà écrit', () => {
     const m = /\nfunction parkedPick\(v, q, n, o\) \{[\s\S]*?\n\}\n/.exec(js);
     expect(m).not.toBeNull();

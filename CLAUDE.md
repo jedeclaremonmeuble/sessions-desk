@@ -30,7 +30,9 @@ protocol, tests, and the traps below in more detail.
   `--no-background` and a throw-away profile (`buildFixture()`).
 - **Tests run one file at a time** (`fileParallelism: false`): the driver attaches to one console at a time. Do not
   turn parallelism on. `npm run typecheck` and `npm test` in `server/` before every pull request.
-- **Page tests cut functions out of `page/app.js`** by regular expression. Keep tested page functions pure and keep
+- **Page tests cut functions out of the page scripts** (`page/app.js`, `page/launcher.js`) by regular expression. The
+  launcher's page code lives in `page/launcher.js`, served only when its module is on; a new call to it from the core
+  needs its empty stand-in in `page/launcher-off.js` (`page-syntax.test.ts` says which). Keep tested page functions pure and keep
   their signature line when you edit them.
 - **A new route** goes in the route sets at the top of `server/src/http.ts` (actions, remote, never remote, module)
   and in `server/test/security.test.ts`. A slow handler blocks the queue that serves every action.

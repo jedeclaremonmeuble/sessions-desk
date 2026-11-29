@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { fileHeaders, fileNameOk, MAX_FILE, parseHints, pathKey, readSessionFile, resolveFile, revealArgs, revealFile, scratchpads, secretPath } from '../src/files.ts';
 import { PAGE_DIR } from './helpers.ts';
+import { pageSource } from './page-source.ts';
 
-const js = readFileSync(join(PAGE_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const fileRef = new Function(`${cut('fileRef')}; return fileRef;`)() as (s: unknown) => boolean;
 const sessionHints = new Function(`${cut('sessionHints')}; return sessionHints;`)() as (s: unknown) => string[];

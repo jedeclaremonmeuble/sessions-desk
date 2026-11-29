@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { DEFAULT_VITALS, parseVitalsLevels } from '../src/modules.ts';
 import { VitalsProbe, cpuPct, parseSystemSample, type SystemRunner } from '../src/vitals.ts';
+import { pageSource } from './page-source.ts';
 
 describe('relevé système', () => {
   test('mémoire engageable en Go, processus regroupés', () => {
@@ -94,7 +95,7 @@ describe('seuils ui.vitals', () => {
 });
 
 // ───── Page ─────
-const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+const js = pageSource().replace(/\r\n/g, '\n');
 const grab = (name: string): string => { const m = js.match(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n')); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
 const grabConst = (name: string): string => { const m = js.match(new RegExp('\\nconst ' + name + ' = [\\s\\S]*?;\\n')); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
 type Cell = { key: string; big: string; label: string; level: string; tip: string };
