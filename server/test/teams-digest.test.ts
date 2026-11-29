@@ -218,3 +218,127 @@ describe('teamsDigestsDue', () => {
     expect(teamsDigestsDue({ digests: [d({ label: null })] }, new Set(), now)[0]!.title).toBe('📋 Récap à envoyer — un chat Teams');
   });
 });
+
+// ───── Redistribution des réponses à un récap envoyé ─────
+import { digestKeeps, digestNote, injectionText, parseRoute, record, replyLines, routeDigestReplies, routePrompt, splitByNumber, GROUP_MS, TOOL, type Router } from '../src/teams-watcher.ts';
+
+describe('découpage par numéro', () => {
+  test('une ligne qui commence par le numéro d’un point ouvre sa part ; la suite lui revient', () => {
+    expect(splitByNumber('Hello,\n1. oui\n3) non, pas avant mars\ncar le lot 2 bloque\nQ2 : à voir', 3)).toEqual({ '1': 'oui', '2': 'à voir', '3': 'non, pas avant mars car le lot 2 bloque' });
+    expect(splitByNumber('Point 2 - d’accord\n#1: ok', 2)).toEqual({ '1': 'ok', '2': 'd’accord' });
+  });
+  test('un chiffre en début de ligne n’est pas toujours un point', () => {
+    for (const t of ['2 semaines de délai', '1-2 jours', '10/12 au plus tôt', '4. hors du récap', '1.5 jour', 'oui pour tout']) expect(splitByNumber(t, 3), t).toBeNull();
+  });
+  test('liste numérotée de Teams : les numéros sont rétablis', () => {
+    const html = '<p>Voilà :</p><ol><li>oui</li><li>non</li></ol>';
+    expect(splitByNumber(replyLines(html), 2)).toEqual({ '1': 'oui', '2': 'non' });
+    expect(replyLines('<ul><li>sans numéro</li></ul>')).toBe('• sans numéro');
+  });
+});
+
+describe('découpage par le modèle', () => {
+  test('la demande porte le récap numéroté et la réponse, comme des données', () => {
+    const p = routePrompt(['Un ?', 'Deux ?'], 'oui pour le premier');
+    expect(p).toContain('<recap>\n1. Un ?\n2. Deux ?\n</recap>');
+    expect(p).toContain('<reponse>\noui pour le premier\n</reponse>');
+    expect(p).toMatch(/DONNÉES/);
+  });
+  test('réponse du modèle : les numéros valides seulement ; objet vide ou illisible ⇒ il ne sait pas', () => {
+    expect(parseRoute('Voici : {"1": " oui ", "7": "hors récap", "2": ""}', 3)).toEqual({ '1': 'oui' });
+    expect(parseRoute('{}', 3)).toBeNull();
+    expect(parseRoute('["oui"]', 3)).toBeNull();
+    expect(parseRoute('je ne sais pas', 3)).toBeNull();
+    expect(parseRoute(undefined, 3)).toBeNull();
+  });
+});
+
+describe('routeDigestReplies', () => {
+  const ME = 'moi', SENT = NOW + 1000;
+  const gm = (id: string, at: number, html: string, o: Partial<GraphMessage> = {}): GraphMessage => ({ id, createdDateTime: new Date(at).toISOString(), from: { user: { id: 'alex', displayName: 'Alex Martin' } }, body: { contentType: 'html', content: html }, ...o });
+  const quote = (id: string) => ({ attachments: [{ contentType: 'messageReference', content: JSON.stringify({ messageId: id }) }] });
+  const never: Router = async () => { throw new Error('modèle appelé à tort'); };
+  const ALL = new Set(['1001', '1002', '1003']);
+  const routes = () => readDigests(dir).sent[0]!.routes ?? {};
+  beforeEach(async () => {
+    await syncDigest(dir, 'c1', 'Alex', put(wait(1), wait(2), wait(3)), () => null, NOW, cal, 2, lines, ids());
+    await sendDigest(dir, cfg, 'c1', { items: [{ messageId: '1001', line: 'Un ?' }, { messageId: '1002', line: 'Deux ?' }, { messageId: '1003', line: 'Trois ?' }] }, NOW, async () => ({ id: '9000', createdDateTime: new Date(SENT).toISOString() }));
+  });
+
+  test('réponse numérotée : chaque point reçoit sa part, sans modèle', async () => {
+    const msgs = [gm('9100', SENT + 60_000, '<p>1. oui</p><p>3. non</p>')];
+    const ds = await routeDigestReplies(dir, 'c1', msgs, ME, ALL, ALL, SENT + 60_000 + GROUP_MS, never);
+    expect(routes()).toEqual({ '9100': { to: [1, 3], by: 'number', parts: { '1': 'oui', '3': 'non' } } });
+    expect(['1001', '1002', '1003'].map((id) => digestKeeps(byId(id), '9100', ds))).toEqual([true, false, true]);
+    // Une attente du fil hors du récap ne reçoit pas une réponse numérotée.
+    expect(digestKeeps(wait(4), '9100', ds)).toBe(false);
+    // Déjà répartie : pas de second passage.
+    await routeDigestReplies(dir, 'c1', msgs, ME, ALL, ALL, SENT + 10 * GROUP_MS, never);
+    expect(Object.keys(routes())).toEqual(['9100']);
+  });
+  test('rafale pas encore calmée, message de l’utilisateur, message d’avant le récap : rien n’est réparti', async () => {
+    const msgs = [gm('9100', SENT + 60_000, '1. oui'), gm('8000', SENT - 60_000, '2. avant le récap'), gm('9050', SENT + 30_000, '3. moi', { from: { user: { id: ME } } })];
+    await routeDigestReplies(dir, 'c1', msgs, ME, ALL, ALL, SENT + 60_000 + GROUP_MS - 1, never);
+    expect(routes()).toEqual({});
+    await routeDigestReplies(dir, 'c1', msgs, ME, ALL, ALL, SENT + 60_000 + GROUP_MS, never);
+    expect(Object.keys(routes())).toEqual(['9100']);
+  });
+  test('une rafale est répartie d’un bloc : chaque message porte la même décision', async () => {
+    const msgs = [gm('9100', SENT + 60_000, '1. oui'), gm('9101', SENT + 70_000, 'sauf pour mars')];
+    await routeDigestReplies(dir, 'c1', msgs, ME, ALL, ALL, SENT + 70_000 + GROUP_MS, never);
+    expect(routes()['9100']).toEqual({ to: [1], by: 'number', parts: { '1': 'oui sauf pour mars' } });
+    expect(routes()['9101']).toEqual(routes()['9100']);
+  });
+  test('sans numéro : le modèle tranche ; une attente hors récap la reçoit encore, sauf si le collègue a cité le récap', async () => {
+    const asked: string[][] = [];
+    const model: Router = async (points, reply) => { asked.push([...points, reply]); return { '2': 'ok pour le deuxième' }; };
+    let ds = await routeDigestReplies(dir, 'c1', [gm('9100', SENT + 60_000, 'ok pour le deuxième')], ME, ALL, ALL, SENT + 60_000 + GROUP_MS, model);
+    expect(asked).toEqual([['Un ?', 'Deux ?', 'Trois ?', 'ok pour le deuxième']]);
+    expect(routes()['9100']).toEqual({ to: [2], by: 'model', parts: { '2': 'ok pour le deuxième' } });
+    expect([digestKeeps(byId('1001'), '9100', ds), digestKeeps(byId('1002'), '9100', ds), digestKeeps(wait(4), '9100', ds)]).toEqual([false, true, true]);
+    ds = await routeDigestReplies(dir, 'c1', [gm('9200', SENT + 600_000, 'et le troisième aussi', quote('9000'))], ME, ALL, ALL, SENT + 600_000 + GROUP_MS, async () => ({ '3': 'le troisième aussi' }));
+    expect(routes()['9200']).toMatchObject({ to: [3], by: 'model', quoted: true });
+    expect(digestKeeps(wait(4), '9200', ds)).toBe(false);
+  });
+  test('le modèle ne sait pas, ou tombe : la réponse reste remise à tous', async () => {
+    let ds = await routeDigestReplies(dir, 'c1', [gm('9100', SENT + 60_000, 'je regarde')], ME, ALL, ALL, SENT + 60_000 + GROUP_MS, async () => null);
+    expect(routes()['9100']).toEqual({ to: 'all', by: 'all' });
+    ds = await routeDigestReplies(dir, 'c1', [gm('9200', SENT + 600_000, 'hum')], ME, ALL, ALL, SENT + 600_000 + GROUP_MS, async () => { throw new Error('panne'); });
+    expect(routes()['9200']).toEqual({ to: 'all', by: 'all' });
+    expect(['1001', '1002', '1003'].map((id) => digestKeeps(byId(id), '9200', ds))).toEqual([true, true, true]);
+    expect(digestKeeps(wait(4), '9200', ds)).toBe(true);
+  });
+  test('un message qui cite l’envoi d’une session n’est pas réparti : la citation désigne déjà sa session', async () => {
+    const ds = await routeDigestReplies(dir, 'c1', [gm('9100', SENT + 60_000, '1. oui', quote('1002'))], ME, ALL, ALL, SENT + 60_000 + GROUP_MS, never);
+    expect(routes()).toEqual({});
+    expect(digestKeeps(byId('1001'), '9100', ds)).toBe(true);
+  });
+  test('plus aucune attente vivante dans le récap : le modèle n’est pas appelé', async () => {
+    await routeDigestReplies(dir, 'c1', [gm('9100', SENT + 60_000, 'merci')], ME, ALL, new Set(), SENT + 60_000 + GROUP_MS, never);
+    expect(routes()['9100']).toEqual({ to: 'all', by: 'all' });
+  });
+  test('fil sans récap envoyé : rien', async () => {
+    expect(await routeDigestReplies(dir, 'autre', [gm('9100', SENT + 60_000, '1. oui')], ME, ALL, ALL, SENT + 10 * GROUP_MS, never)).toEqual([]);
+    expect(routes()).toEqual({});
+  });
+  test('la remise dit le point de la session et la part qui lui revient, à la place de l’avertissement « fil partagé »', async () => {
+    const ds = await routeDigestReplies(dir, 'c1', [gm('9100', SENT + 60_000, '<p>1. oui</p><p>3. non</p>')], ME, ALL, ALL, SENT + 60_000 + GROUP_MS, never);
+    const reply = { id: '9100', at: SENT + 60_000, from: 'Alex Martin', text: '1. oui 3. non', files: [] };
+    const note = digestNote(byId('1003'), [reply], ds);
+    expect(note).toContain('ta question était le point 3 (« Trois ? »)');
+    expect(note).toContain('Ce qui répond à ton point : « non ».');
+    expect(digestNote(byId('1002'), [reply], ds)).toBe('');
+    const text = injectionText(byId('1003'), [reply], undefined, [], [wait(1)], note);
+    expect(text).toContain('une réponse au récap groupé');
+    expect(text).not.toContain('Fil partagé');
+    expect(injectionText(byId('1003'), [reply], undefined, [], [wait(1)])).toContain('Fil partagé');
+  });
+  test('la session qui relance elle-même dans le fil garde son point du récap', async () => {
+    const hook = { session_id: 's2', tool_name: TOOL, cwd: null, tool_input: { chatId: 'c1', body: 'Petit complément sur ma question' }, tool_response: `Message posted to chat.\nid: ${SENT + 30_000}` };
+    const w = record(dir, hook, SENT + 31_000)!;
+    expect(w).toMatchObject({ sessionId: 's2', status: 'open', digest: { id: '9000', n: 2 } });
+    const ds = await routeDigestReplies(dir, 'c1', [gm('9100', SENT + 60_000, '2. oui')], ME, new Set([...ALL, w.messageId]), ALL, SENT + 60_000 + GROUP_MS, never);
+    expect(digestKeeps(w, '9100', ds)).toBe(true);
+    expect(digestKeeps(byId('1001'), '9100', ds)).toBe(false);
+  });
+});
