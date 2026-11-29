@@ -933,7 +933,7 @@ function quotaSection() {
   }
   const plan = quotaPlanNow();
   if (plan) {                                                                   // tous comptes : en tête, avant le compte connecté
-    const now = Date.now(), pc = planChip(plan, now), short = a => (a || '').split('@')[0];
+    const now = Date.now(), pc = planChip(plan, now), short = a => acctLook(a).name;   // nom court du compte (ui.accounts), sinon le début de l'adresse
     const c = el('div', 'qcard ' + (pc.level || 'busy')); c.title = pc.tip;
     const h = el('div', 'qhead'); h.append(el('b', null, Math.round(plan.margin) + T(' %/j', '%/d')), el('span', null, T('tous les comptes (' + plan.accounts + ') · marge', 'all accounts (' + plan.accounts + ') · room')));
     c.append(h);
