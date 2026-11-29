@@ -134,7 +134,9 @@ refusals, and the page shows the conversation as started by that session), then 
    again only when they change; one whose end is not recorded also carries its last tool call (`doing`, `lastTool`,
    pure). Under the conversation, the page lists the subagents at work (`convAgentsDraw`; `agentsRunning`, pure: those
    still running, minus a foreground one once the session's turn is over), and reads the indicators every 5 s while
-   one of them runs. The same answer lists what the session produced: the files its tools (and its
+   one of them runs. The end of a subagent or of a background command reaches the conversation as a
+   `<task-notification>` message (`o: 'task'`): `taskNote` (pure) reads its kind, status, answer and usage,
+   `taskLine` the folded line, `taskDraw` the unfolded card. The same answer lists what the session produced: the files its tools (and its
    subagents' tools) wrote and the pull requests it created, read from the result Claude Code records for each tool
    (`toolUseResult`: `filePath` of a successful Write or Edit, `gitOperation.pr`). A file written by a shell command
    is not there: the transcript does not say so. It also lists the files Claude names between backticks in its

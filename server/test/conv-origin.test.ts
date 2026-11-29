@@ -10,11 +10,16 @@ const js = pageSource().replace(/\r\n/g, '\n');
 const part = (re: RegExp): string => { const m = js.match(re); if (!m) throw new Error(re + ' introuvable dans la page'); return m[0]; };
 type Relay = { title: string; ctx: string; msgs: { at: string; from: string; text: string; files: string; mark: boolean }[]; rest: string };
 type Ses = { title: string; id: string; text: string; parts: { n: number; text: string }[] };
-type Origin = { cls: string; who: string; text?: string; err?: boolean; relay?: Relay; ses?: Ses };
-const convOrigin = new Function(part(/\nconst AGENT_FR = \{[\s\S]*?\};\n/) + part(/\nconst AGENT_KIND = \{.*\};\n/)
-  + part(/\nfunction relayMsg\([^)]*\) \{[\s\S]*?\n\}\n/) + part(/\nfunction sesMsg\([^)]*\) \{[\s\S]*?\n\}\n/) + part(/\nfunction convOrigin\([^)]*\) \{[\s\S]*?\n\}\n/) + '\nreturn convOrigin;')() as (m: Partial<Item>, phase: string | null) => Origin;
+type Note = { kind: string; name: string; status: string; exit: number | null; id: string; file: string; result: string; tokens: number | null; tools: number | null; ms: number | null };
+type Origin = { cls: string; who: string; text?: string; err?: boolean; relay?: Relay; ses?: Ses; task?: Note };
+const fn = (name: string): string => part(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n'));
+const { convOrigin, taskNote } = new Function(part(/\nconst AGENT_FR = \{[\s\S]*?\};\n/) + part(/\nconst AGENT_KIND = \{.*\};\n/)
+  + ['indicDur', 'relayMsg', 'sesMsg', 'taskNote', 'taskLine', 'convOrigin'].map(fn).join('') + '\nreturn { convOrigin, taskNote };')() as { convOrigin: (m: Partial<Item>, phase: string | null) => Origin; taskNote: (t: string) => Note };
 
 const line = (o: Record<string, unknown>): Item[] => { const out: Item[] = []; transcriptLine(JSON.stringify(o), out); return out; };
+const AGENT = '<task-notification>\n<task-id>a1b2c3</task-id>\n<tool-use-id>toolu_01</tool-use-id>\n<output-file>C:\\tmp\\tasks\\a1b2c3.output</output-file>\n<status>completed</status>\n'
+  + '<summary>Agent "Construire la partie B HD-111111" finished</summary>\n<result>## Fait\n\nLa balise &lt;result&gt; et `a &amp;&amp; b`.</result>\n'
+  + '<usage><total_tokens>91204</total_tokens><tool_uses>8</tool_uses><duration_ms>64000</duration_ms></usage>\n</task-notification>';
 const NOTIF = '<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>\n<summary>Background command "a &amp;&amp; b" completed (exit code 0)</summary>\n</task-notification>';
 
 describe('serveur : provenance d’une ligne « user »', () => {
@@ -75,8 +80,35 @@ describe('page : libellé et couleur selon la provenance', () => {
     expect(convOrigin({ r: 'user', t: 'Session…', o: 'sdk' }, null).who).toBe('🤖 Automate · consigne de lancement');
   });
   test('fin de tâche de fond : le résumé seul, échec signalé — reconnue aussi sans marque du serveur', () => {
-    expect(convOrigin({ r: 'user', t: NOTIF, o: 'task' }, null)).toEqual({ cls: 'task', who: '⚙ Tâche de fond', text: 'Background command "a && b" completed (exit code 0)', err: false });
+    expect(convOrigin({ r: 'user', t: NOTIF, o: 'task' }, null)).toMatchObject({ cls: 'task', who: '⚙ Commande de fond', text: 'a && b — terminée', err: false });
     expect(convOrigin({ r: 'user', t: NOTIF.replace('completed</status>', 'failed</status>') }, null).err).toBe(true);
+    const ko = NOTIF.replace('completed</status>', 'failed</status>').replace('completed (exit code 0)', 'failed (exit code 2)');
+    expect(convOrigin({ r: 'user', t: ko }, null)).toMatchObject({ who: '⚙ Commande de fond', text: 'a && b — en échec (code 2)', err: true });
+    // Résumé d'une forme inconnue, texte sans balise : montrés tels quels, sous le libellé général.
+    expect(convOrigin({ r: 'user', t: '<task-notification>\n<status>completed</status>\n<summary>Monitor event: "x"</summary>\n</task-notification>', o: 'task' }, null))
+      .toMatchObject({ who: '⚙ Tâche de fond', text: 'Monitor event: "x"', err: false });
+    expect(convOrigin({ r: 'user', t: 'texte sans balise', o: 'task' }, null)).toMatchObject({ who: '⚙ Tâche de fond', text: 'texte sans balise', err: false });
+  });
+  test('fin d’un sous-agent : sa description, son état et ce qu’il a coûté ; sa réponse à part, sans échappement XML', () => {
+    const o = convOrigin({ r: 'user', t: AGENT, o: 'task' }, null);
+    expect(o).toMatchObject({ cls: 'task', who: '🤖 Sous-agent', text: 'Construire la partie B HD-111111 — terminé · 1 min 04 · 8 outils · 91k tokens', err: false });
+    expect(o.task).toEqual({ kind: 'agent', name: 'Construire la partie B HD-111111', status: 'completed', exit: null, id: 'a1b2c3', file: 'C:\\tmp\\tasks\\a1b2c3.output',
+      result: '## Fait\n\nLa balise <result> et `a && b`.', tokens: 91204, tools: 8, ms: 64000 });
+    // Échec, arrêt, description qui contient des guillemets.
+    expect(convOrigin({ r: 'user', t: AGENT.replace('completed</status>', 'failed</status>').replace('finished</summary>', 'failed: délai dépassé</summary>') }, null))
+      .toMatchObject({ who: '🤖 Sous-agent', text: 'Construire la partie B HD-111111 — en échec · 1 min 04 · 8 outils · 91k tokens', err: true });
+    expect(convOrigin({ r: 'user', t: AGENT.replace('completed</status>', 'killed</status>') }, null).text).toMatch(/ — arrêté · /);
+    expect(taskNote(AGENT.replace('partie B', 'partie &quot;B&quot;')).name).toBe('Construire la partie "B" HD-111111');
+  });
+  test('notification coupée par le serveur, réponse qui cite ses propres balises, sous-agent sans bilan', () => {
+    const n = taskNote(AGENT.slice(0, AGENT.indexOf(' et `a')) + ' […] (1 234 caractères de plus)');
+    expect(n).toMatchObject({ kind: 'agent', result: '## Fait\n\nLa balise <result> […] (1 234 caractères de plus)', tokens: null, tools: null, ms: null });
+    const quoting = taskNote(AGENT.replace('## Fait', 'avant </result> puis <usage><total_tokens>1</total_tokens></usage>'));
+    expect(quoting.result).toMatch(/^avant <\/result> puis <usage>[\s\S]*b`\.$/);
+    expect(quoting.tokens).toBe(91204);
+    const bare = '<task-notification>\n<task-id>z9</task-id>\n<status>completed</status>\n<summary>Agent "Chercher" completed</summary>\n</task-notification>';
+    expect(convOrigin({ r: 'user', t: bare }, null)).toMatchObject({ who: '🤖 Sous-agent', text: 'Chercher — terminé' });
+    expect(taskNote(bare).result).toBe('');
   });
   test('collage seul : libellé à part, balises retirées ; un collage au milieu d’un message reste « Toi »', () => {
     expect(convOrigin({ r: 'user', t: '<pasted_content id="a1">\nréponse reçue\nsuite\n</pasted_content>' }, null)).toEqual({ cls: 'paste', who: '📋 Collé dans la session', text: 'réponse reçue\nsuite' });
