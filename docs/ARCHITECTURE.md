@@ -521,7 +521,7 @@ Sections are marked by `// ── Title ──` comments. Search for those to fi
 language and globals · quota banner · machine vitals · signals line · peers · machines screen · tags · git changes of a session · bulk close and relaunch · board · mosaic ·
 Teams conversations · launcher and its runs · deployments · worktrees · automations · reboot recovery · relay health · navigation (the address
 says which screen is open) · config editor · attachments · reply drafts · line editing · `/` commands · per-session
-model · prompt suggestion · action buttons (`actionsFor`, pure; `freshReview`, pure: the prefilled form that has a pull request reviewed by a fresh session; `runTakeover`, pure: the one that takes a launcher request over in a fresh session) · search · go-to palette (`palRank`, pure) · new session and drafts · multi-send ·
+model · prompt suggestion · action buttons (`actionsFor`, pure; `freshReview`, pure: the prefilled form that has a pull request reviewed by a fresh session; `runTakeover`, pure: the one that takes a launcher request over in a fresh session) · search · go-to palette (`palRank`, pure) · new session and drafts · multi-send (`bcRows`, pure: the lines of its session picker, ranked by `palRank`; opened from a session by the `write` action or by `Tab` in the palette, `bcFrom` brings back to it) ·
 dialogs, menus and parked questions · full conversation and its Markdown · link with the server (disconnects,
 restarts, reload after a hot page swap) · copy on select.
 
