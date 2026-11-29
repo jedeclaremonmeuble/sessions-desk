@@ -365,6 +365,26 @@ describe('demande close : abandonnée par l’utilisateur, ou traitée hors du l
   });
 });
 
+describe('PR liée à la demande et mergée hors du lanceur', () => {
+  const DEAD = ['diagnosis-held', 'diagnosis-skipped', 'diagnosis-failed', 'dev-abandoned', 'dev-failed', 'pr-closed'];
+  test('rien de livré par le lanceur : « livrée hors du lanceur », sans feu vert, ni « à toi », ni abandon', () => {
+    for (const stage of DEAD) for (const waitingOn of ['actor', 'recap', null]) {
+      const v = view({ stage, waitingOn, phase: 'diagnostic', latest: true, outside: { pr: 4320 } });
+      expect(v, `${stage} ${waitingOn}`).toMatchObject({ band: { look: 'prod', kind: 'merged-outside', pr: 4320 }, closed: 'handled', todo: null, abandon: false, standing: false, ball: 'done' });
+      expect(v.orders.filter((o) => o !== 'session' && o !== 'verdict'), stage).toEqual([]);
+    }
+    // Le dernier run d'un dev mort ne colore plus la demande.
+    expect(view({ stage: 'dev-failed', waitingOn: 'actor', phase: 'dev', outcome: 'failed', latest: true, outside: { pr: 7 } }).look).toBe('idle');
+  });
+  test('ce que le lanceur livre, ou a en route, garde son bandeau ; un abandon reste un abandon ; PR illisible ignorée', () => {
+    expect(view({ stage: 'in-production', phase: 'production', outside: { pr: 7 } }).band).toEqual({ look: 'prod', kind: 'in-production' });
+    expect(view({ stage: 'pr-awaiting-approval', wait: { stage: 'pr-awaiting-approval', waitingOn: 'actor', prNumber: 8 }, phase: 'dev', outside: { pr: 7 } }).band).toEqual({ look: 'onway', kind: 'pr-open' });
+    expect(view({ stage: 'diagnosis-held', abandoned: true, outside: { pr: 7 } })).toMatchObject({ closed: 'dropped', band: { kind: 'merged-outside' } });
+    for (const pr of [0, -1, 1.5, NaN]) expect(view({ stage: 'diagnosis-held', waitingOn: 'actor', outside: { pr } }).band).toEqual({ look: 'none', kind: 'no-fix' });
+    expect(view({ stage: 'diagnosis-held', waitingOn: 'actor', outside: null }).todo).toMatchObject({ kind: 'go' });
+  });
+});
+
 describe('cohérence, sur toutes les combinaisons étape × phase × état du run × refus × PR', () => {
   test('pastille et gestes ne se contredisent jamais', () => {
     let n = 0;

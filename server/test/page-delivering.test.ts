@@ -37,6 +37,8 @@ describe('étape delivering', () => {
     expect(say('none', 'pr-closed')).toEqual({ look: 'none', text: '⛔ Rien en production — PR #42 fermée sans merge' });
     expect(say('none', 'dev-abandoned')!.text).toBe('⛔ Rien en production — dev abandonné');
     expect(say('none', 'handled', null)).toEqual({ look: 'none', text: '✔ Demande traitée hors du lanceur — plus rien n’est attendu' });
+    // PR mergée hors du lanceur : son numéro vient du bandeau, pas de l'attente (le lanceur n'en connaît pas).
+    expect(deliveryState({ look: 'prod', kind: 'merged-outside', pr: 4320 } as Band, 'diagnosis-held', null)).toEqual({ look: 'prod', text: '🚀 Livrée hors du lanceur — PR #4320 mergée' });
     expect(say('none', 'diagnosis-skipped')!.text).toBe('⛔ Rien en production — diagnostic écarté');
     expect(say('none', 'no-fix', null)).toEqual({ look: 'none', text: '⏳ Pas encore en production — aucun correctif prêt' });
     // Diagnostic sans correctif de code : le bandeau dit la conclusion au lieu de « pas encore en production ».

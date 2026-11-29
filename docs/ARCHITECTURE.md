@@ -262,9 +262,9 @@ published yet; `settled`), and everything else follows. Each run of `/api/launch
 | `abandon` | "Drop the subject" is offered |
 | `todo` | What the request expects from the user (the "your turn" pill), question cards aside |
 | `look` | The colour of the row |
-| `band` | The delivery band: its colour and which case it states |
+| `band` | The delivery band: its colour and which case it states. `merged-outside` (with `pr`): a pull request linked to the request in the ticket tool (`prs` of the ticket) is merged while the launcher delivered nothing itself — `outside-prs.ts` reads the ticket and asks `gh`, in the background, for the requests whose band reads nothing shipped |
 | `ball` | Who has the ball: `user` (the view carries a `todo`), `launcher` (run running or unsettled, order filed, or a stage where the launcher names itself as awaited), `other`, `done` (in production, or closed), `none` |
-| `closed` | The request is closed: `dropped` (the user dropped the subject or closed it without a fix: `abandoned` of the request in `state.json`, known before the stage file says so), `handled` (`waitingOn: recap` where the launcher delivered nothing itself), or `null` (open, or delivered) |
+| `closed` | The request is closed: `dropped` (the user dropped the subject or closed it without a fix: `abandoned` of the request in `state.json`, known before the stage file says so), `handled` (`waitingOn: recap` where the launcher delivered nothing itself, or a linked pull request merged outside it), or `null` (open, or delivered) |
 
 **A closed request is decided once, in the view.** `orders`, `abandon`, `todo`, `standing` and `ball` all follow
 `closed`: a dropped subject offers nothing at all; a request handled outside the launcher offers neither a go-ahead
