@@ -36,6 +36,15 @@ describe('reloadConfig', () => {
     expect(cfg.newStarters).toEqual([{ label: 'Revue', command: '/code-review', hint: '' }]);
     expect(cfg.configRestart).toEqual([]);
   });
+  test('module aidlc : allumé puis éteint sans redémarrage', () => {
+    const { cfg, write } = boot({});
+    expect(cfg.modules.aidlc).toBe(false);
+    write({ modules: { aidlc: { enabled: true } } });
+    expect(reloadConfig(cfg)).toBe('config.json relu');
+    expect(cfg.modules.aidlc).toBe(true); expect(cfg.configRestart).toEqual([]);
+    write({}); reloadConfig(cfg);
+    expect(cfg.modules.aidlc).toBe(false);
+  });
   test('une option de la ligne de commande garde la main', () => {
     const { cfg, write } = boot({ claudeArgs: '--model opus' }, ['--claude-args', '--model haiku', '--closed-days', '7']);
     write({ claudeArgs: '--model sonnet', delays: { closedDays: 30 } });
