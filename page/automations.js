@@ -103,27 +103,64 @@ function automationSection() {
   return box;
 }
 // « Lancer maintenant » : un bouton par ordre déclaré dans la configuration ; confirmation si l'ordre en demande une.
+// Pendant l'envoi, le bouton cliqué tourne et ceux de l'automate sont grisés (un double clic lançait deux passes) ; une
+// fois l'ordre accepté, une ligne dit qu'on attend la passe jusqu'à ce qu'elle démarre (autoOrderLine).
 function automationOrders(a) {
   if (!canWrite || !a.orders || !a.orders.length) return null;
-  const box = el('div', 'actions');
+  const box = el('div', 'actions'), st = autoOrderLine(autoOrder, a, Date.now());
   for (const o of a.orders) {
-    const b = el('button', null, '▶ ' + o.label);
+    const mine = st && st.look === 'sending' && autoOrder.order === o.id;
+    const b = el('button', mine ? 'sending' : null, mine ? T('Envoi…', 'Sending…') : '▶ ' + o.label);
     b.title = T('Lancer maintenant : ', 'Run now: ') + o.label + (a.week && a.week.costAvg != null ? T(' — coût moyen d’une passe sur 7 jours : ', ' — average cost of a pass over 7 days: ') + money(a.week.costAvg) : '');
+    b.disabled = !!st && st.look !== 'late';
     b.onclick = e => { e.stopPropagation(); runAutomationOrder(a, o); };
     box.append(b);
   }
+  if (st && st.look !== 'sending') { const l = el('span', 'meta aorder ' + st.look, st.text); l.dataset.auto = a.id; box.append(l); }
   return box;
 }
+// Ordre d'automate en route ({ id, order, phase: 'sending' | 'waiting', at, run }) — run : la dernière passe connue
+// avant l'ordre, pour voir la nouvelle arriver.
+let autoOrder = null, autoOrderTimer = null;
+// Ce que les boutons d'un automate disent de l'ordre en route. PURE (testée : server/test/page-automation-order.test.ts).
+// null : rien en route pour cet automate, ou la passe a démarré (automate au travail, ou passe plus récente que celle
+// d'avant l'ordre). { look: 'sending' | 'waiting' | 'late', text }.
+function autoOrderLine(st, a, now) {
+  if (!st || !a || st.id !== a.id) return null;
+  if (st.phase === 'sending') return { look: 'sending', text: '' };
+  const last = a.last ? a.last.run : null;
+  if (a.running || (last != null && last !== st.run)) return null;
+  const s = Math.max(0, Math.round((now - st.at) / 1000));
+  if (s > 180) return { look: 'late', text: T('Passe demandée à ' + hhmm(st.at) + ', pas encore démarrée.', 'Pass requested at ' + hhmm(st.at) + ', not started yet.') };
+  return { look: 'waiting', text: T('Passe lancée — en attente de sa session (' + s + ' s)…', 'Pass started — waiting for its session (' + s + ' s)…') };
+}
+// Redessine ce qui montre les automates (vue d'ensemble, détail d'une passe).
+function autoOrderRedraw() { if (data) { renderList(); renderDetail(true); } }
 async function runAutomationOrder(a, o) {
-  if (!canWrite) return;
+  if (!canWrite || (autoOrder && autoOrder.phase === 'sending')) return;
   if (o.confirm && !await ask(o.confirm, o.label)) return;
   say((a.icon ? a.icon + ' ' : '') + a.label + T(' : ', ': ') + o.label + '…');
+  autoOrder = { id: a.id, order: o.id, phase: 'sending', at: Date.now(), run: a.last ? a.last.run : null }; autoOrderRedraw();
+  let j = null;
   try {
     const r = await fetch('/api/automations/order', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: a.id, order: o.id }) });
-    const j = await r.json().catch(() => ({}));
+    j = await r.json().catch(() => ({}));
     say(j.error ? T('refusé : ', 'refused: ') + j.error : j.done ? a.label + T(' : terminé', ': done') + (j.output ? ' — ' + j.output : '') : a.label + T(' : passe lancée — elle apparaît dans son groupe dès que sa session démarre', ': pass started — it shows up in its group as soon as its session starts'));
   } catch { say(T('échec de la demande', 'request failed')); }
-  setTimeout(loadAutomations, 3000); setTimeout(loadAutomations, 15000);
+  // Acceptée sans être finie : on attend la passe, relue toutes les 5 s (trois minutes au plus) plutôt qu'à 3 s puis 15 s.
+  const wait = !!j && !j.error && !j.done;
+  autoOrder = wait ? { ...autoOrder, phase: 'waiting', at: Date.now() } : null; autoOrderRedraw();
+  clearInterval(autoOrderTimer);
+  if (!wait) { setTimeout(loadAutomations, 3000); return; }
+  const mine = autoOrder, until = Date.now() + 200000;
+  autoOrderTimer = setInterval(async () => {
+    if (autoOrder !== mine) return clearInterval(autoOrderTimer);
+    await loadAutomations();
+    const cur = autoData && (autoData.automations || []).find(x => x.id === mine.id), line = autoOrderLine(mine, cur, Date.now());
+    if (!line || Date.now() > until) { clearInterval(autoOrderTimer); if (!line) autoOrder = null; autoOrderRedraw(); return; }
+    // Le compteur suit sans tout redessiner.
+    for (const n of document.querySelectorAll('.aorder[data-auto="' + CSS.escape(mine.id) + '"]')) { n.textContent = line.text; n.className = 'meta aorder ' + line.look; }
+  }, 5000);
 }
 // Notification d'échec (cloche ou notification Windows ?pass=<automate>:<passe>) : la passe, si elle est du jour.
 let pendingPass = new URLSearchParams(location.search).get('pass');
