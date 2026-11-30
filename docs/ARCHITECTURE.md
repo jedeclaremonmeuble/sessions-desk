@@ -151,8 +151,12 @@ refusals, and the page shows the conversation as started by that session), then 
    (`hook_cancelled`). `scanHooks` folds them from the byte already read — count, total and longest time per event
    and command, the last errors — and `hooksView` keeps the costliest eight; a command loses the credentials and
    the query string of an address (`hookCommand`). The hooks of subagents, written in their own transcripts, are not
-   counted. Page side, `indicSummary` adds the total and its share of the time worked, and `hookRows` (pure) the
-   lines of the unfolded block, errors first.
+   counted. Page side, `hookRows` (pure) gives the lines of the unfolded block, errors first, then a total with its share
+   of the time worked when several hooks ran.
+   **The summary line is kept short** (`indicSummary`, pure): time worked, subagents, then only what needs a look —
+   hooks that weigh (10 % of the time worked or more) or failed, refused tools, errors reported, instructions changed
+   since they were loaded. The rest (hooks in detail, instruction files, compactions, cost) is in the unfolded block,
+   which stays there with a plain title when the line has nothing to say (`indicDraw`).
    Language-server diagnostics (`session-diagnostics.ts`, `diagnostics` of the answer, absent without a report):
    Claude Code writes a `diagnostics` line when the language server reports errors or warnings in a file the session
    touches. `scanDiagnostics` keeps the last report of each file (counts, its first three messages, errors first;
@@ -167,7 +171,7 @@ refusals, and the page shows the conversation as started by that session), then 
    which is not decoded); a `derived-from` line names the session this one comes from and how, kept only when it is
    another session. `IndicatorReader` reads the date on disk of the files shown, at most every 30 s: `contextView`
    (pure) flags a file changed since it was loaded, or gone — a session working with an earlier version of its
-   instructions. Page side, `indicSummary` adds the count and the changed ones, `contextRows` (pure) the lines of the
+   instructions. Page side, `indicSummary` adds the files changed since, `contextRows` (pure) the lines of the
    unfolded block; a session id written there becomes a link (`sesRefNodes`).
    Refused tools (`session-denials.ts`, `denials` of the answer, absent when nothing was refused): the result of a
    refused tool is a `user` line carrying `permissionDecision` with `decision: reject`. `denialOf` keeps the tool,
@@ -182,8 +186,8 @@ refusals, and the page shows the conversation as started by that session), then 
    now and then (`costOf`: cost at API price, time in the API and in tools, lines added and removed, the four
    costliest models) — only the last one counts, dated by the last timestamped line written before it since the line has no time
    (`startTime + totalDuration` would not do: the duration leaves out the time between a stop and a resume).
-   It is not a live counter, and the page says so. Page side, `indicSummary` adds the count and the cost,
-   `totalRows` (pure) the lines of the unfolded block.
+   It is not a live counter, and the page says so. Page side, `totalRows` (pure) gives the lines
+   of the unfolded block; neither is on the summary line.
    Last, the session's summaries (`scanRecaps`): what Claude Code writes when it sums the session up in a sentence
    or two. Two shapes: an `away_summary` line when it does so by itself, as the user comes back after an absence, and
    the output of a local command (`local_command` line whose `commandRun` is `recap`) on `/recap`. The last 20, newest

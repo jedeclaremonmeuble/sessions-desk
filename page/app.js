@@ -1808,14 +1808,17 @@ function agentsRunning(ind, now, live, turn) {
 }
 // Hooks de la session (serveur : session-hooks.ts, `hooks` des indicateurs). hookRows est PURE (testée) : le relevé →
 // les lignes du bloc déplié, { text, tip, bad } — les erreurs d'abord (les plus récentes), puis les hooks du plus
-// coûteux au moins coûteux, puis ceux qui ne sont pas listés et ceux qui ont été interrompus.
-function hookRows(h) {
+// coûteux au moins coûteux, puis ceux qui ne sont pas listés et ceux qui ont été interrompus. Avec plusieurs hooks, une
+// ligne de total les précède, avec sa part du temps de travail (`worked`, en ms) quand il est connu.
+function hookRows(h, worked) {
   if (!h) return [];
   const dur = ms => ms < 1000 ? Math.round(ms) + ' ms' : ms < 60000 ? (Math.round(ms / 100) / 10).toLocaleString(LOCALE) + ' s' : indicDur(ms), out = [];
   for (const e of h.errors || []) out.push({ bad: true, tip: e.command || '',
     text: '⚠ ' + (e.event || 'hook') + (e.command ? ' · ' + e.command : '') + T(' — en erreur', ' — failed') + (e.text ? T(' : ', ': ') + e.text : '')
       + (e.at ? ' (' + new Date(e.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ')' : '') });
   if ((h.errorsN || 0) > (h.errors || []).length) out.push({ bad: true, tip: '', text: T('… et ' + (h.errorsN - h.errors.length) + ' erreur(s) plus ancienne(s)', '… and ' + (h.errorsN - h.errors.length) + ' older error(s)') });
+  if ((h.rows || []).length > 1 || h.rowsHidden) out.push({ bad: false, tip: '', text: T('🪝 hooks : ', '🪝 hooks: ') + indicDur(h.ms) + T(' au total · ', ' in all · ') + h.n + ' ×'
+    + (worked > 0 ? T(' · ' + Math.min(100, Math.round(h.ms * 100 / worked)) + ' % du temps de travail', ' · ' + Math.min(100, Math.round(h.ms * 100 / worked)) + '% of the time worked') : '') });
   for (const r of h.rows || []) out.push({ bad: false, tip: r.command || '',
     text: '🪝 ' + (r.event || 'hook') + (r.command ? ' · ' + r.command : '') + ' — ' + r.n + ' × · ' + dur(r.ms) + (r.n > 1 ? T(' · moy. ', ' · avg ') + dur(r.ms / r.n) + ' · max ' + dur(r.maxMs) : '') });
   if (h.rowsHidden) out.push({ bad: false, tip: '', text: T('… et ' + h.rowsHidden + ' autre(s) hook(s), moins coûteux', '… and ' + h.rowsHidden + ' other hook(s), cheaper') });
@@ -1895,25 +1898,23 @@ function diagRows(d) {
   if (d.filesHidden) out.push({ bad: false, tip: '', text: T('… et ' + d.filesHidden + ' autre(s) fichier(s) signalé(s)', '… and ' + d.filesHidden + ' other reported file(s)') });
   return out;
 }
-// Le résumé, toujours visible. Pure (testée).
+// Le résumé, toujours visible : le temps de travail et les sous-agents, puis seulement ce qui demande un regard — des
+// hooks qui pèsent (au moins 10 % du temps de travail) ou en erreur, des outils refusés, des erreurs signalées, des
+// instructions modifiées depuis leur chargement. Le reste (détail des hooks, instructions, compactions, coût) est dans
+// le bloc déplié. Pure (testée).
 function indicSummary(ind, now, live) {
   const ag = Array.isArray(ind.agents) ? ind.agents : [], n = ag.length + (ind.agentsHidden || 0), run = ag.filter(a => agentState(a, now, live) === 'running').length;
   const parts = [];
   if (ind.turns) parts.push('⏱ ' + indicDur(ind.workedMs) + T(' de travail', ' worked') + ' · ' + ind.turns + (ind.turns > 1 ? T(' tours', ' turns') : T(' tour', ' turn'))
     + (ind.turns > 1 ? T(' (le plus long ' + indicDur(ind.longestMs) + ')', ' (longest ' + indicDur(ind.longestMs) + ')') : ''));
   if (n) parts.push('🤖 ' + n + (n > 1 ? T(' sous-agents', ' subagents') : T(' sous-agent', ' subagent')) + (run ? T(', ' + run + ' en cours', ', ' + run + ' running') : ''));
-  // Hooks : leur temps cumulé (et sa part du temps de travail), leurs erreurs.
-  const h = ind.hooks;
-  if (h && (h.n || h.errorsN)) parts.push('🪝 ' + (h.n ? T('hooks ', 'hooks ') + indicDur(h.ms) + (ind.workedMs > 0 && h.ms >= ind.workedMs / 100 ? ' (' + Math.min(100, Math.round(h.ms * 100 / ind.workedMs)) + ' %)' : '') : 'hooks')
-    + (h.errorsN ? ' · ⚠ ' + h.errorsN + (h.errorsN > 1 ? T(' erreurs', ' errors') : T(' erreur', ' error')) : ''));
-  // Compactions du contexte, et dernier relevé de coût écrit par Claude Code.
+  const h = ind.hooks, share = h && h.n && ind.workedMs > 0 ? Math.min(100, Math.round(h.ms * 100 / ind.workedMs)) : 0;
+  if (share >= 10) parts.push('🪝 hooks ' + share + ' %');
+  if (h && h.errorsN) parts.push('⚠ ' + h.errorsN + T(h.errorsN > 1 ? ' hooks en erreur' : ' hook en erreur', h.errorsN > 1 ? ' hooks failed' : ' hook failed'));
   if (ind.denials && ind.denials.n) parts.push('⛔ ' + ind.denials.n + T(' refus', ind.denials.n > 1 ? ' refusals' : ' refusal'));
   if (ind.diagnostics && ind.diagnostics.errors) parts.push('🩺 ' + ind.diagnostics.errors + T(ind.diagnostics.errors > 1 ? ' erreurs signalées' : ' erreur signalée', ind.diagnostics.errors > 1 ? ' errors reported' : ' error reported'));
-  { const fs = (ind.context && ind.context.files) || [], stale = fs.filter(f => f.changed || f.gone).length;
-    if (fs.length) parts.push('📜 ' + (fs.length + (ind.context.filesHidden || 0)) + T(' instructions', ' instructions') + (stale ? ' · ✎ ' + stale + T(stale > 1 ? ' modifiées depuis' : ' modifiée depuis', ' changed since') : '')); }
-  const cp = ind.compactions;
-  if (cp && cp.n) parts.push('🗜 ' + cp.n + (cp.n > 1 ? T(' compactions', ' compactions') : T(' compaction', ' compaction')));
-  if (ind.cost) parts.push('💲 ' + ind.cost.usd.toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $');
+  const stale = ((ind.context && ind.context.files) || []).filter(f => f.changed || f.gone).length;
+  if (stale) parts.push('✎ ' + stale + T(stale > 1 ? ' instructions modifiées depuis' : ' instruction modifiée depuis', stale > 1 ? ' instructions changed since' : ' instruction changed since'));
   return parts.join(' · ');
 }
 let indic = { key: null, at: 0, since: null, data: null, busy: false };
@@ -1934,11 +1935,13 @@ function indicLoad(it) {
 function indicDraw(it) {
   const box = $('indic'); if (!box) return;
   const ind = indic.key === (it.machine || '') + '|' + it.sessionId ? indic.data : null, now = (data && data.now) || Date.now(), live = it.kind !== 'closed';
-  const sum = ind ? indicSummary(ind, now, live) : '';
+  const hk = ind ? hookRows(ind.hooks, ind.workedMs) : [], tot = ind ? totalRows(ind, now) : [], den = ind ? denialRows(ind.denials) : [], ctx = ind ? contextRows(ind.context) : [], dg = ind ? diagRows(ind.diagnostics) : [];
+  const more = !!ind && (!!ind.agents.length || !!hk.length || !!tot.length || !!den.length || !!ctx.length || !!dg.length);
+  // Rien à dire sur la ligne, mais du détail à déplier : le bloc reste là.
+  const sum = ind ? indicSummary(ind, now, live) || (more ? T('indicateurs de la session', 'session indicators') : '') : '';
   box.hidden = !sum; box.replaceChildren(); if (!sum) return;
   const sm = el('summary', 'vh', sum);
-  sm.title = T('Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué. Erreurs signalées : celles du serveur de langage dans les fichiers qu’elle n’a pas modifiés depuis (un fichier corrigé n’est pas re-signalé). Instructions : les fichiers CLAUDE.md et la mémoire qu’elle a chargés, signalés quand ils ont changé depuis. Refus : les outils qu’une règle, un hook, le classifieur ou un contrôle de sécurité lui ont refusés. Compactions du contexte et dernier relevé de coût écrit par Claude Code.', 'Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed. Errors reported: those of the language server in the files it has not changed since (a fixed file is not reported again). Instructions: the CLAUDE.md files and the memory it loaded, flagged when they changed since. Refusals: the tools a rule, a hook, the classifier or a safety check refused it. Context compactions and the last cost reading Claude Code wrote.');
-  const hk = hookRows(ind.hooks), tot = totalRows(ind, now), den = denialRows(ind.denials), ctx = contextRows(ind.context), dg = diagRows(ind.diagnostics), more = !!ind.agents.length || !!hk.length || !!tot.length || !!den.length || !!ctx.length || !!dg.length;
+  sm.title = T('Sur cette ligne : le travail, les sous-agents et ce qui demande un regard ; le reste se déplie. Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué. Erreurs signalées : celles du serveur de langage dans les fichiers qu’elle n’a pas modifiés depuis (un fichier corrigé n’est pas re-signalé). Instructions : les fichiers CLAUDE.md et la mémoire qu’elle a chargés, signalés quand ils ont changé depuis. Refus : les outils qu’une règle, un hook, le classifieur ou un contrôle de sécurité lui ont refusés. Compactions du contexte et dernier relevé de coût écrit par Claude Code.', 'On this line: the work, the subagents and what needs a look; the rest unfolds. Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed. Errors reported: those of the language server in the files it has not changed since (a fixed file is not reported again). Instructions: the CLAUDE.md files and the memory it loaded, flagged when they changed since. Refusals: the tools a rule, a hook, the classifier or a safety check refused it. Context compactions and the last cost reading Claude Code wrote.');
   box.classList.toggle('none', !more);
   box.open = more && localStorage.getItem('cc.indic') === '1';
   box.ontoggle = () => { if (more) localStorage.setItem('cc.indic', box.open ? '1' : '0'); };

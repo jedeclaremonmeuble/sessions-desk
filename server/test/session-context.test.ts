@@ -112,9 +112,10 @@ describe('page', () => {
   const C = { filesHidden: 2, from: [{ id: OTHER, via: 'fork' }, { id: SELF, via: 'autre' }],
     files: [f({ path: 'C:\\u\\CLAUDE.md', kind: 'User' }), f({ changed: true }), f({ path: 'C:\\code\\MEMORY.md', kind: 'AutoMem', gone: true }), f({ path: 'C:\\code\\sous\\CLAUDE.md', nested: true }), f({ path: 'x.md', kind: 'Nouveau' })] };
 
-  test('résumé : le nombre d’instructions, et celles qui ont changé depuis', () => {
-    expect(page.indicSummary!(ind({ context: C }), 0, true)).toBe('⏱ 1 min de travail · 1 tour · 📜 7 instructions · ✎ 2 modifiées depuis');
-    expect(page.indicSummary!(ind({ context: { files: [f({})], filesHidden: 0, from: [] } }), 0, true)).toBe('⏱ 1 min de travail · 1 tour · 📜 1 instructions');
+  test('résumé : seulement les instructions qui ont changé depuis leur chargement', () => {
+    expect(page.indicSummary!(ind({ context: C }), 0, true)).toBe('⏱ 1 min de travail · 1 tour · ✎ 2 instructions modifiées depuis');
+    expect(page.indicSummary!(ind({ context: { files: [f({ gone: true })], filesHidden: 0, from: [] } }), 0, true)).toBe('⏱ 1 min de travail · 1 tour · ✎ 1 instruction modifiée depuis');
+    expect(page.indicSummary!(ind({ context: { files: [f({})], filesHidden: 0, from: [] } }), 0, true)).toBe('⏱ 1 min de travail · 1 tour');
     expect(page.indicSummary!(ind({ context: { files: [], filesHidden: 0, from: [{ id: OTHER, via: 'fork' }] } }), 0, true)).not.toContain('📜');
   });
   test('lignes : la filiation, puis les fichiers', () => {
