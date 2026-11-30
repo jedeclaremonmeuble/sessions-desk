@@ -285,6 +285,8 @@ export class Dashboard {
   prWorktree: ((url: string) => { dir: string; open: boolean } | null) | null = null;
   /** Travail AI-DLC de la session (module `aidlc`, aidlc.ts) ; branché par http.ts, null module éteint ou sans travail. */
   aidlcOf: ((sessionId: string) => unknown) | null = null;
+  /** Feature flags de la session (module `flags`, flags.ts) ; branché par http.ts, null module éteint ou sans flag. */
+  flagsOf: ((sessionId: string) => unknown) | null = null;
   readonly wtExists = new Set<string>();
   prompts = new Map<string, Prompt[]>();
   histLen = -1;
@@ -876,6 +878,7 @@ export class Dashboard {
       // Étapes : la liste que cite la proposition montrée (celle de l'écran, sinon la réponse probable), ou la liste engagée.
       const browser = m.path && !headless ? browserView(this.browserScan.peek(m.path)) : null;
       const aidlc = headless ? null : this.aidlcOf?.(sid) ?? null;
+      const flags = headless ? null : this.flagsOf?.(sid) ?? null;
       const steps = m.path && !headless ? stepsView(this.stepsScan.peek(m.path), sug ?? (verdict?.v && verdict.reply ? verdict.reply : null)) : null;
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
@@ -907,6 +910,8 @@ export class Dashboard {
         ...(steps ? { steps } : {}),
         // Travail AI-DLC sélectionné par la conversation (aidlc.ts) : absent module éteint, ou sans travail.
         ...(aidlc ? { aidlc } : {}),
+        // Feature flags que la session concerne (flags.ts) : absent module éteint, ou sans flag.
+        ...(flags ? { flags } : {}),
       } as Session);
     }
     return out;

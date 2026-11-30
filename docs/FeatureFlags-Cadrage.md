@@ -4,7 +4,8 @@
   interrupteur tenu ailleurs (Unleash, ou un autre outil). La page montre la branche, la pull request, l'environnement
   de test et le déploiement d'une session, mais rien de cet interrupteur : pour savoir si le flag existe, s'il est
   allumé en test, s'il l'est en production, il faut ouvrir l'outil de flags et y chercher le nom.
-- Date : 30/11/2026. **Rien n'est fait.**
+- Date : 30/11/2026. **Le lot 1 est fait** (`server/src/flags.ts`, `page/app.js` section « Feature flags de la
+  session », `server/test/flags.test.ts`, `server/test/flags-page.test.ts`).
 - Voisins : `docs/ARCHITECTURE.md` (lignes « Test environments », « Sessions under AI-DLC », « Tickets », section
   « Where a launcher request's state comes from »), `server/src/environments.ts`, `server/src/aidlc.ts`,
   `server/src/tickets.ts`, `server/src/launcher-view.ts`, `page/app.js` (`envBlock`), `page/launcher.js`.
@@ -87,6 +88,18 @@ Chaque lot : une pull request, serveur et page.
 - Recette : profil de démonstration avec une commande fictive — un flag créé et éteint partout, un flag en rampe avec
   restrictions, un flag `missing`, une commande qui échoue, une sortie illisible.
 - Valeur seule : voir d'un coup d'œil, depuis la session, si le flag qu'elle livre existe et où il est allumé.
+
+Retenu au lot 1 (30/11/2026) :
+
+- **Le code de la page est dans `page/app.js`**, à côté du bloc de l'environnement de test, et non dans un script de
+  module : il tient en six fonctions et le cœur les appelle depuis la ligne et la fiche, comme `aidlc`.
+- **L'entrée ne porte pas encore `tickets`** : la liste des demandes du lanceur arrive avec le lot 2.
+- **Deux cas signalés, pas trois** : le flag absent de l'outil (rouge) et le flag créé encore éteint dans le dernier
+  environnement une fois la pull request mergée (orange). « Allumé dans un environnement, éteint dans l'autre » n'est
+  pas signalé : c'est l'état normal d'une recette (question 2).
+- **Le dernier environnement de la liste est pris pour la production** : la commande donne l'ordre, le serveur ne
+  connaît aucun nom d'environnement.
+- **Pas de profil de démonstration** : la recette se fait par les tests et, sur un poste, avec sa commande.
 
 ### Lot 2 — le détail d'une demande du lanceur
 

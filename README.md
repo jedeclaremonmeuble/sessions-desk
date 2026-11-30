@@ -94,6 +94,7 @@ longer explanations.
 | `connections` | [Whether the command-line tools](#sign-in-of-command-line-tools) your sessions rely on are still signed in |
 | `environments` | The [test environment](#test-environments-per-branch) set up for a session's branch |
 | `aidlc` | For a session working under [AI-DLC](#sessions-under-ai-dlc): its stage, its plan and its deliverables |
+| `flags` | The state of the [feature flags](#feature-flags-of-a-session) a session concerns, per environment |
 | `gestures` | The [engaging gestures](#gestures-journal) a session made that you did not ask for |
 | `team` | [Team handover](#team-handover) |
 | `events` | [Commands on events](#commands-on-events) |
@@ -547,7 +548,7 @@ The ⚙ button of the page (in the `⋯` menu) opens the file in an editor, on t
 tailnet: remotely for the owner of the machine only, under the same rule as any remote write. The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
-`modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.events`, `modules.connections`,
+`modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.events`, `modules.connections`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -687,6 +688,7 @@ machine itself, never remotely.
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with · `command`: a command of your machine that reads the runs in place of `gh`, for another forge or CI tool (see [A command of your own for workflow runs](#a-command-of-your-own-for-workflow-runs)) |
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
 | `aidlc` | For a session working under AI-DLC: a tag with its current stage and its progress on its line, and in its sheet the plan of its work — the stages played, the one in progress or awaiting your approval — with a link to each deliverable — see [Sessions under AI-DLC](#sessions-under-ai-dlc) | `enabled`: `true`; or `command` (and `everySeconds`): a command of the machine reads the plan, for another framework |
+| `flags` | The feature flags a session concerns, in its sheet: one tag per environment (on, partial, off, unknown) and how each flag is tied to the session; on its line, a tag when a declared flag is missing from the flag tool, or still off in production once the pull request is merged. A command of yours reads them; nothing is written. |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
 | `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
 
@@ -934,6 +936,44 @@ the sessions that have one:
 
 A command that fails, runs longer than 30 seconds or prints something else keeps the previous reading. The command
 is a protected setting: the settings page does not change it. It applies without a restart.
+
+### Feature flags of a session
+
+A session that adds or touches a feature flag ships code whose effect depends on a switch kept in another tool.
+With `modules.flags`, the server runs your command (no shell, 60 s at most) every `everyMinutes` (5 by default),
+gives it the open sessions on its input and reads the JSON it prints. The server never calls the flag tool, and
+nothing here creates or switches a flag.
+
+The input, one JSON line:
+
+```json
+{ "sessions": [ { "id": "…", "cwd": "C:\\code\\my-repo", "workDir": "C:\\code\\my-repo\\.claude\\worktrees\\x",
+                  "branch": "feat/x", "pr": 42, "prState": "OPEN", "ticket": "111111" } ] }
+```
+
+The output:
+
+```json
+{ "flags": [
+    { "name": "my-flag", "url": "https://flags.example.com/my-flag", "missing": false,
+      "envs": [ { "name": "dev", "state": "on" },
+                { "name": "prod", "state": "partial", "detail": "10 %", "restrictions": ["userId in a, b"] } ] } ],
+  "sessions": [ { "id": "…", "flags": [ { "name": "my-flag", "why": ["created", "plan"] } ] } ] }
+```
+
+- `state` is `on`, `off` or `partial`; anything else is shown as "unknown", never as "off". `envs` keeps your order,
+  and the last one is taken as the furthest (production).
+- `missing: true` says the flag tool does not know the flag: the code that reads it gets "off".
+- `why` says how the flag is tied to the session: `created` (the branch declares it), `touched` (the diff reads or
+  changes it), `plan` (the pull request announces it), `ticket` (the ticket carries it). Recognising the flags of a
+  branch depends on how your repository declares them: that is your command's job.
+
+The sheet of a session lists its flags (🚩, under the test environment) with one tag per environment and the
+restrictions on hover. Its line carries a tag in two cases only: a flag that is `created`, `plan` or `ticket` and
+`missing` (red), and a `created` flag still `off` in the last environment once the pull request is merged (orange).
+A flag that is only `touched` is never flagged: detection in a diff can be wrong. A command that fails or prints
+something else leaves the last reading in place, flagged. `modules.flags` is a protected setting; it applies without
+a restart.
 
 ### Test environments per branch
 

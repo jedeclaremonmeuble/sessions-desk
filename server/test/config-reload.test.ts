@@ -47,6 +47,15 @@ describe('reloadConfig', () => {
     write({}); reloadConfig(cfg);
     expect(cfg.modules.aidlc).toBeNull();
   });
+  test('module flags : allumé puis éteint sans redémarrage', () => {
+    const { cfg, write } = boot({});
+    expect(cfg.modules.flags).toBeNull();
+    write({ modules: { flags: { command: ['python', 'flags.py'], everyMinutes: 10 } } });
+    expect(reloadConfig(cfg)).toBe('config.json relu');
+    expect(cfg.modules.flags).toEqual({ command: ['python', 'flags.py'], everyMinutes: 10 }); expect(cfg.configRestart).toEqual([]);
+    write({}); reloadConfig(cfg);
+    expect(cfg.modules.flags).toBeNull();
+  });
   test('une option de la ligne de commande garde la main', () => {
     const { cfg, write } = boot({ claudeArgs: '--model opus' }, ['--claude-args', '--model haiku', '--closed-days', '7']);
     write({ claudeArgs: '--model sonnet', delays: { closedDays: 30 } });
