@@ -237,7 +237,9 @@ pre#screen a { color:inherit; text-decoration:underline dotted; text-underline-o
 .dlg .row input, .dlg .row textarea { flex:1; min-width:200px; padding:6px 10px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
 .dlg .keys button { padding:3px 10px; font-size:calc(12px * var(--subk, 1)); } .dlg .hint { color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin-top:8px; }
 /* Écran du terminal et derniers prompts côte à côte ; empilés quand la zone de détail est étroite. */
-main { container-type:inline-size; }
+/* Place de la barre de défilement toujours réservée : sinon la barre qui apparaît rétrécit la zone, la fait passer
+   sous le seuil de 980 px, la colonne passe sous le fil et revient, et la colonne comme le fil remontent en haut. */
+main { container-type:inline-size; scrollbar-gutter:stable; }
 .split { display:flex; gap:18px; align-items:flex-start; }
 .split > .cterm { flex:1 1 auto; min-width:0; } .split > .cprompts { flex:0 0 var(--promptw, clamp(260px, 28%, 460px)); min-width:0; max-width:36%; }   /* largeur retenue (px) bornée : la fenêtre a pu rétrécir depuis */
 .split { gap:0; } .split > .cterm { margin-right:6px; } .split > .cprompts { margin-left:6px; }
