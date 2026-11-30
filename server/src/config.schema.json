@@ -92,6 +92,11 @@
               "type": "boolean",
               "description": "Turns the Teams module on."
             },
+            "hub": {
+              "type": "string",
+              "pattern": "^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)?$",
+              "description": "Several machines: the machine (listed in peers) that reads Teams and Outlook for this one. Empty or absent: this machine reads them itself."
+            },
             "reminders": {
               "type": "boolean",
               "description": "Automatic reminders to colleagues."

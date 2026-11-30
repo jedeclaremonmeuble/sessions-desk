@@ -31,6 +31,15 @@ describe('relais : Host d\'origine', () => {
   });
 });
 
+describe('module teams sur plusieurs postes', () => {
+  test('ce que ses sessions ont écrit se lit à distance (propriétaire) ; les lectures Teams ne sont ni une action ni une lecture ordinaire', () => {
+    expect(REMOTE_OK.has('/api/teams-share')).toBe(true);
+    expect(ACTIONS.has('/api/teams-share')).toBe(false);
+    expect(REMOTE_OK.has('/api/teams-graph')).toBe(false);
+    expect(ACTIONS.has('/api/teams-graph')).toBe(false);   // POST traité hors de la file, avec ses propres contrôles d'origine (http.ts)
+  });
+});
+
 describe('connexion d’un outil (connections.ts)', () => {
   test('ouvrir un terminal sur la commande de connexion : une action, jamais à distance', () => {
     expect(ACTIONS.has('/api/connections/login')).toBe(true);

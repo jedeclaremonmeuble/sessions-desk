@@ -10,11 +10,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, unlinkConversation } from './teams-watcher.ts';
+import { applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
+/** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
+export const TEAMS_GRAPH = '/api/teams-graph';
+const GRAPH_MAX = 8 * 1024 * 1024;
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest']);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', TEAMS_GRAPH]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -84,6 +87,26 @@ export class TeamsHttp {
     });
   }
 
+  /** /api/teams-graph : les lectures demandées par un autre poste, faites par le veilleur (c'est lui qui a le jeton et la
+   *  liste des lectures admises) ; sa réponse telle quelle, ou son erreur. */
+  graph(raw: string): Promise<{ status: number; body: string }> {
+    if (!this.#c.on()) return Promise.resolve({ status: 404, body: '{}' });
+    const script = this.#script();
+    return new Promise((done) => {
+      const out: Buffer[] = []; let size = 0, err = '', over = false;
+      const end = (status: number, body: string) => { if (!over) { over = true; clearTimeout(timer); done({ status, body }); } };
+      const fail = (e: string) => end(502, JSON.stringify({ error: e }));
+      const p = spawn(process.execPath, [script, 'graph'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, SD_CONFIG: this.#c.configFile, SD_TEAMS_WAITS_DIR: this.#dir() } });
+      const timer = setTimeout(() => { try { p.kill(); } catch { /* déjà fini */ } fail(T('délai dépassé', 'timed out')); }, 27_000);
+      p.stdout.on('data', (b: Buffer) => { size += b.length; if (size > GRAPH_MAX) { try { p.kill(); } catch { /* déjà fini */ } fail(T('réponse trop grosse', 'answer too large')); } else out.push(b); });
+      p.stderr.on('data', (b: Buffer) => { if (err.length < 2000) err += b.toString('utf8'); });
+      p.on('error', (e) => fail(T(`veilleur injoignable : ${e.message}`, `watcher unreachable: ${e.message}`)));
+      p.on('close', (code) => { if (code === 0) end(200, Buffer.concat(out).toString('utf8')); else fail(err.trim().split(/\r?\n/).pop() || T(`échec (code ${code})`, `failed (code ${code})`)); });
+      p.stdin.on('error', () => { /* le veilleur a fermé avant de lire */ });
+      p.stdin.end(raw);
+    });
+  }
+
   /** Une requête de TEAMS_ROUTES, module allumé. `payload` : le corps JSON, lu à la demande. */
   async handle(path: string, q: URLSearchParams, payload: () => Promise<unknown>): Promise<{ status: number; body: string }> {
     let status = 200, body = '{}';
@@ -110,6 +133,10 @@ export class TeamsHttp {
         ? nameTicket(this.#dir(), sid, vq, hd, nowMs(), randomUUID(), typeof pat === 'string' && pat ? pat : null, 'owner') : T('demande invalide', 'invalid request');
       this.#c.changed();
       body = JSON.stringify({ error: err });
+      break;
+    }
+    case '/api/teams-share': {                       // ce que ce poste dit aux autres de ses sessions : envois et attentes (poste veilleur)
+      body = JSON.stringify(shareWaits(this.#dir(), nowMs()));
       break;
     }
     case '/api/teams-conversations': {               // vue par conversation : tous les chats actifs, calculée à la demande

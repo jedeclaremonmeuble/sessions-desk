@@ -7,6 +7,9 @@
 // celle-là seulement) ; lancer une session neuve là-bas (`new`, dans un dossier que LE PAIR propose : `folders`). Fermer et relancer ne sont pas relayés — et le pair applique de toute façon ses
 // propres refus à distance.
 //
+// Module « teams » sur plusieurs postes (teams-watcher.ts, `hub`) : `teams-graph` fait lire Teams par le poste veilleur,
+// `teams-share` lui dit ce que les sessions d'ici ont écrit et attendent. Deux LECTURES ; la remise reste à chaque poste.
+//
 // Les pièces jointes d'une session lancée là-bas y sont RECOPIÉES (`attach`, route de ce poste et non du pair) : seuls
 // des fichiers déjà déposés ici par la page (upload.ts) partent, vers le `/api/upload` du pair qui applique ses propres
 // garde-fous (taille, types, nom) et rend SON chemin.
@@ -31,8 +34,8 @@ import { MAX_UPLOAD, uploadedName } from './upload.ts';
 export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MAX_PEERS = 8;
 /** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
-export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders']);
-export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model']);
+export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders', 'teams-share']);
+export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'teams-graph']);
 /** `/api/peer/<poste>/attach` : traitée ICI (recopie de pièces jointes vers le pair), jamais relayée telle quelle. */
 export const PEER_ATTACH = 'attach';
 export const MAX_ATTACH = 10;
@@ -70,7 +73,7 @@ export function peerOrigin(name: string, selfOrigin: string | null): string | nu
 
 /** `/api/peer/<poste>/<route>` ⇒ poste et route ; null si le chemin n'a pas cette forme. */
 export function peerRoute(path: string): { name: string; op: string } | null {
-  const m = /^\/api\/peer\/([^/]+)\/([a-z]+)$/.exec(path);
+  const m = /^\/api\/peer\/([^/]+)\/([a-z]+(?:-[a-z]+)*)$/.exec(path);
   return m ? { name: m[1]!.toLowerCase(), op: m[2]! } : null;
 }
 
@@ -122,7 +125,7 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   const sv = obj(st.server);
   if (sv) out.server = { version: typeof sv.version === 'string' ? sv.version : null, commit: typeof sv.commit === 'string' ? sv.commit : null };
   const t = obj(st.teams);
-  if (t) out.teams = { enabled: t.enabled, reminders: t.reminders, sessions: own(t.sessions, ids), inbound: own(t.inbound, ids), validations: own(t.validations, ids) };
+  if (t) out.teams = { enabled: t.enabled, reminders: t.reminders, ...(obj(t.hub) ? { hub: t.hub } : {}), sessions: own(t.sessions, ids), inbound: own(t.inbound, ids), validations: own(t.validations, ids) };
   out.autoClose = own(st.autoClose, ids);
   if (obj(st.relaunchLater)) out.relaunchLater = own(st.relaunchLater, ids);   // absent d'un pair plus ancien
   const h = obj(st.handoffs);

@@ -7115,7 +7115,8 @@ function renderDetail(force) {
       b(T('Ne plus attendre', 'Stop waiting'), 'dismiss', T('Ferme l’attente : plus de relance, et une réponse éventuelle ne sera pas transmise', 'Closes the wait: no more reminders, and any reply will not be passed on'));
       l.append(bs); box.append(l);
     }
-    if (!ht.enabled) box.append(el('div', 'tx', T('Surveillance éteinte : aucune réponse ne sera lue tant que « node teams-watcher.ts login » n’a pas été fait.', 'Watching is off: no reply will be read until "node teams-watcher.ts login" has been run.')));
+    if (ht.hub && ht.hub.error) box.append(el('div', 'tx', T('Réponses pas lues en ce moment — ', 'Replies not read at the moment — ') + ht.hub.error + (ht.hub.at ? T(' · dernière lecture ', ' · last read ') + atFr(ht.hub.at) : '')));
+    else if (!ht.enabled) box.append(el('div', 'tx', T('Surveillance éteinte : aucune réponse ne sera lue tant que « node teams-watcher.ts login » n’a pas été fait.', 'Watching is off: no reply will be read until "node teams-watcher.ts login" has been run.')));
     else if (!ht.reminders && !far) box.append(el('div', 'tx', T('Relances automatiques éteintes (modules.teams de config.json) : seul « Relancer maintenant » écrit au collègue.', 'Automatic reminders are off (modules.teams in config.json): only "Remind now" writes to your colleague.')));
     wait.append(box);
   }
