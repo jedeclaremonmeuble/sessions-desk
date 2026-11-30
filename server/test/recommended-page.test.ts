@@ -7,7 +7,7 @@ const js = pageSource().replace(/\r\n/g, '\n');
 const cut = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0]; };
 const fn = (name: string, sig: string): string => cut(new RegExp(`\\n(?:async )?function ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`));
 const SRC = cut(/\nconst SEP = [^\n]*\nfunction parseDialog\(text\) \{[\s\S]*?\n\}\n/) + fn('reviewSubmit', 'd') + fn('recommendedOf', 'q') + fn('recommendedStep', 'd, asked')
-  + fn('recommendedPlan', 'd, asked') + fn('mosaicOptionKeys', 'dlg, num') + cut(/\nconst submitRuns = [^\n]*\n/) + cut(/\nfunction submitStop\(key\) [^\n]*\n/) + fn('answerRecommended', 'it, id, send');
+  + fn('recommendedPlan', 'd, asked') + fn('mosaicOptionKeys', 'dlg, num') + cut(/\nconst submitRuns = [^\n]*\n/) + cut(/\nfunction submitStop\(key\) [^\n]*\n/) + fn('answerRecommended', 'it, id, send, here');
 const { parseDialog, recommendedStep, recommendedPlan } = new Function(`${SRC}; return { parseDialog, recommendedStep, recommendedPlan };`)() as any;
 
 const BAR = '─'.repeat(60);
@@ -62,16 +62,26 @@ interface Play { auto?: boolean; id?: (n: number) => string; asked?: unknown; on
 /** Joue answerRecommended : `screens[n]` est l'écran après n envois ; rend les `expect` envoyés. */
 async function play(screens: string[], o: Play = {}): Promise<string[]> {
   const sent: string[] = [], st = { selected: 's' };
-  const src = SRC.replaceAll('selected !== it.key', 'st.selected !== it.key');
-  const api = new Function('ui', 'sx', 'fetch', 'setTimeout', 'T', 'st', `${src}; return { answerRecommended, submitStop };`)(
+  const api = new Function('ui', 'sx', 'fetch', 'setTimeout', 'T', `${SRC}; return { answerRecommended, submitStop };`)(
     () => ({ autoSubmitAnswers: !!o.auto }), (_i: unknown, u: string) => u,
     async () => ({ json: async () => ({ text: screens[Math.min(sent.length, screens.length - 1)], asked: { ...((o.asked ?? ASKED) as object), id: o.id ? o.id(sent.length) : 'toolu_1' } }) }),
-    (f: () => void) => queueMicrotask(f), (fr: string) => fr, st) as any;
-  await api.answerRecommended({ key: 's', pid: 1 }, 'toolu_1', async (_k: unknown, text: string) => { sent.push(text); o.onSend?.(api, st); return o.ok !== false; });
+    (f: () => void) => queueMicrotask(f), (fr: string) => fr) as any;
+  await api.answerRecommended({ key: 's', pid: 1 }, 'toolu_1', async (_k: unknown, text: string) => { sent.push(text); o.onSend?.(api, st); return o.ok !== false; }, () => st.selected === 's');
   return sent;
 }
 const ALL = [screen(0, []), screen(1, [0]), screen(2, [0, 1]), recap()];
 const THREE = ['2. Lot 2 (Recommandé)', '1. Lundi (Recommended)', '1. alpha (Recommandé)'];
+
+describe('mosaicDlgSig : la tuile est refaite quand le bouton peut apparaître', () => {
+  const mosaicDlgSig = new Function(`${cut(/\nfunction mosaicDlgSig\(dlg\) [^\n]*\n/)}; return mosaicDlgSig;`)() as (d: unknown) => string;
+  test('même dialogue, réponses recommandées connues ensuite : autre signature', () => {
+    expect(mosaicDlgSig(null)).toBe(''); expect(mosaicDlgSig({ sig: 'a' })).toBe('a');
+    expect(mosaicDlgSig({ sig: 'a', rec: { id: 'x', plan: [] } })).not.toBe('a');
+  });
+  test('le dialogue gardé dans la signature de la tuile suffit à calculer les réponses', () => {
+    const d = parseDialog(screen(0, [])); expect(recommendedPlan(JSON.parse(JSON.stringify(d)), ASKED)).toEqual(recommendedPlan(d, ASKED));
+  });
+});
 
 describe('answerRecommended', () => {
   test('chaque question une fois ; le récapitulatif reste à confirmer, sauf réglage', async () => {
