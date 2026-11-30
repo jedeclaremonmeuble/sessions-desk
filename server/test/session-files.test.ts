@@ -218,6 +218,11 @@ describe('page : la fenêtre d’un fichier (visionneuse)', () => {
   const fileRelPath = new Function(`${cut('fileRelPath')}; return fileRelPath;`)() as (base: unknown, rel: unknown) => string;
   const mdRelLinks = new Function(`${cut('fileRelPath')}${cut('mdRelLinks')}; return mdRelLinks;`)() as (t: unknown, base: string) => { text: string; links: { path: string; label: string }[] };
 
+  test('un fichier de code se reconnaît à son nom ; un document, un journal ou des données n’en sont pas', () => {
+    const fileIsCode = new Function(`${cut('fileIsCode')}; return fileIsCode;`)() as (s: unknown) => boolean;
+    for (const s of ['server/src/http.ts', 'C:\\w\\Models\\CallModels.cs', 'script.PS1', 'app.csproj', 'deploy.yml', 'style.css', 'Dockerfile', 'src/Makefile']) expect(fileIsCode(s), s).toBe(true);
+    for (const s of ['README.md', 'data.json', 'x.csv', 'page.html', 'journal.log', 'notes.txt', 'capture.png', 'archive.zip', 'LICENSE', 'dossier.ts/notes', '', null]) expect(fileIsCode(s), String(s)).toBe(false);
+  });
   test('chaque type a sa vue ; une archive ou un document bureautique sont laissés au navigateur', () => {
     for (const s of ['README.md', 'docs/Plan.MD', 'a.markdown', 'C:\\w\\notes.mdx']) expect(fileViewKind(s), s).toBe('md');
     for (const s of ['server/src/http.ts', 'journal.log', 'Dockerfile', 'script.ps1', 'schema.svg', 'notes.txt']) expect(fileViewKind(s), s).toBe('text');
