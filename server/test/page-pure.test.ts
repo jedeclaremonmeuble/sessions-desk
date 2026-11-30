@@ -1574,6 +1574,12 @@ describe('validationLine : la recopie sur le ticket', () => {
     expect(line({ hd: 'AUTRE-1', exported: 'skip:ticket non reconnu' })).toContain('non recopiée (ticket non reconnu)');
     expect(line({ withdrawn: true, exported: 'skip:sans --hd' })).not.toContain('ticket');
   });
+  test('non qualifiée : la ligne nomme l’auteur du message transmis, jamais le destinataire à sa place', () => {
+    const q = { q: 'Q1', state: 'non-qualifiee', to: 'Camille Martin', at: NOW, expectedAt: NOW, changes: 0, evt: null };
+    expect(valLine.validationLine!({ ...q, repliedBy: ['Compte Technique'] }, NOW)).toBe('Q1 · ⚠️ message de Compte Technique transmis, la session n’a rien enregistré');
+    expect(valLine.validationLine!(q, NOW)).toBe('Q1 · ⚠️ une réponse a été transmise, la session n’a rien enregistré');
+    expect(valLine.validationLine!(q, NOW)).not.toContain('Camille Martin');
+  });
   test('valNeedsTicket : une décision pas en note, tant qu’elle peut encore l’être', () => {
     const needs = (x: object) => valLine.valNeedsTicket!({ ...d, ...x });
     expect(['skip:sans --hd', 'skip:aucun ticket', 'skip:ticket non reconnu', 'a-venir'].map((exported) => needs({ exported }))).toEqual([true, true, true, true]);
