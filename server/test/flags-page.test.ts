@@ -35,6 +35,7 @@ describe('origine', () => {
   test('en mots, une origine inconnue telle quelle', () => {
     expect(page.flagWhy(['created', 'plan'])).toBe('créé par la branche, annoncé par la PR');
     expect(page.flagWhy(['touched', 'ticket', 'autre'])).toBe('touché par le diff, porté par le ticket, autre');
+    expect(page.flagWhy(['diagnostic'])).toBe('nommé par le diagnostic');
     expect(page.flagWhy([])).toBe(''); expect(page.flagWhy(null)).toBe('');
   });
 });
@@ -74,5 +75,19 @@ describe('lignes du bloc', () => {
   });
   test('relevé absent ou mal formé : aucune ligne', () => {
     expect(page.flagRows(null)).toEqual([]); expect(page.flagRows({})).toEqual([]); expect(page.flagRows(fl(null, { name: 3 }))).toEqual([]);
+  });
+});
+
+describe('flags nommés par un diagnostic', () => {
+  const launcher = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'launcher.js'), 'utf8').replace(/\r\n/g, '\n');
+  const src = /\nfunction flagsNamed\([^)]*\) \{[\s\S]*?\n\}\n/.exec(launcher)![0];
+  const flagsNamed = new Function(`const T = (fr) => fr;${cut('flagEnvView')}${src}; return flagsNamed;`)() as (names: unknown, f: unknown) => string;
+  test('avec leur état quand il a été lu, sinon le nom seul', () => {
+    expect(flagsNamed(['a'], fl(flag('a', ['diagnostic'])))).toBe('a — dev allumé, prod éteint');
+    expect(flagsNamed(['a', 'b'], fl(flag('a', [])))).toBe('a — dev allumé, prod éteint · b');
+    expect(flagsNamed(['a'], fl(flag('a', [], { envs: [env('prod', 'unknown')] })))).toBe('a — prod inconnu');
+    expect(flagsNamed(['a'], fl(flag('a', [], { missing: true })))).toBe('a — absent de l’outil');
+    expect(flagsNamed(['a'], null)).toBe('a');
+    expect(flagsNamed([], fl(flag('a', [])))).toBe(''); expect(flagsNamed(undefined, null)).toBe('');
   });
 });

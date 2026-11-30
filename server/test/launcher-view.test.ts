@@ -209,6 +209,11 @@ describe('« à toi » : ce que la demande attend de l’utilisateur', () => {
     expect(held('none').band).toEqual({ look: 'none', kind: 'nothing-to-fix' });
     expect(held('manual').band).toEqual({ look: 'none', kind: 'manual-fix' });
     expect(held('none').fixKinds).toEqual(['none', 'external']);
+    // Les flags que la note nomme : filtrés, sans doublon, seulement avec une conclusion.
+    expect(held('manual', { fixKinds: ['flag'], fixFlags: ['mon-flag', 'mon-flag', 'a b', '', 7, '<x>'] }).fixFlags).toEqual(['mon-flag']);
+    expect(held('manual', { fixFlags: 'mon-flag' }).fixFlags).toEqual([]);
+    expect(held('bidule', { fixFlags: ['mon-flag'] }).fixFlags).toEqual([]);
+    expect(held('manual').fixFlags).toEqual([]);
     expect(held('bidule')).toMatchObject({ conclusion: null, fixKinds: [], band: { kind: 'no-fix' } });
     // Feu vert déjà pris (run `go`), run en cours : ni « clore », ni pastille — et l'abandon revient où il était offert.
     expect(held('none', { phase: 'go' })).toMatchObject({ orders: [], todo: null, abandon: true });

@@ -109,6 +109,15 @@ Retenu au lot 1 (30/11/2026) :
   flag) », le bandeau nomme le flag et son état au lieu du seul mot.
 - Dépend, côté lanceur, de ce qu'il nomme le flag de sa conclusion (hors de ce dépôt).
 
+Retenu au lot 2 (30/11/2026) :
+
+- Le lanceur publie `fixFlags` (des noms) à côté de `fixKinds` dans `stages.json` ; l'état vient de la commande, qui
+  reçoit `tickets`. Sans relevé, le bandeau nomme le flag seul.
+- **Demandes passées** : celles que la page a listées et qui ne sont ni closes ni en production, 30 au plus. Tant que
+  personne n'a ouvert la page : aucune.
+- Les flags voyagent dans la vue de la demande (`view.flags`), absents sans relevé.
+- L'origine `diagnostic` a ses mots.
+
 ### Lot 3 — notifier un changement (à décider après usage)
 
 - Un flag d'une session ouverte qui change d'état entre deux passes : une ligne des notifications (genre `flag`, que
