@@ -1,6 +1,6 @@
 ---
 name: sessions-desk
-description: Work with the other Claude Code sessions open on this machine, through Sessions Desk — list them, read what one last answered, send one a message, wait for one to finish, ask one a question and get its reply, or start new ones on a task. Use when the user asks to check on, coordinate with, hand something to or get an answer from another session ("ask the session that works on X", "what did the other session conclude?", "tell session Y to rebase", "wait until Z is done", "start a session in that folder to do W"). Start a new session only when the user asked for one — several only when they asked for several — and never answer a permission dialog in another session.
+description: Work with the other Claude Code sessions open on this machine, or on the user's other machines, through Sessions Desk — list them, read what one last answered, send one a message, wait for one to finish, ask one a question and get its reply, or start new ones on a task. Use when the user asks to check on, coordinate with, hand something to or get an answer from another session ("ask the session that works on X", "what did the other session conclude?", "tell session Y to rebase", "wait until Z is done", "start a session in that folder to do W"). Start a new session only when the user asked for one — several only when they asked for several — and never answer a permission dialog in another session.
 ---
 
 # Sessions Desk: talk to the other sessions
@@ -22,7 +22,8 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
 | `new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message; prints its id once it is listed. |
 
 `<session>` is the start of its id (as `list` prints it), its pid, or a piece of its title when only one session
-matches. States: `working`, `blocked` (a dialog is waiting for the person), `idle` (ready for a message).
+matches. Sessions of the user's other machines are listed with `@machine`: write to them the same way, or name the
+machine to be sure (`3f2a91c0@laptop`); a pid alone is always a session of this machine. States: `working`, `blocked` (a dialog is waiting for the person), `idle` (ready for a message).
 
 Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out · `4` the session is blocked.
 
@@ -33,6 +34,9 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   Write it as a complete request: the other session has none of your context. Say what you need back.
 - **You cannot answer a dialog for the user.** A `blocked` session waits on a permission prompt or a question that
   only the person can answer: tell the user which session is blocked and stop. Nothing here sends keys.
+- **On another machine**, paths and branches are that machine's: say so in your message when it matters. A machine that
+  does not answer is named by `list`; its sessions cannot be reached until it is back. `new`, closed sessions and
+  `--reopen` work on this machine only. A message you receive signed `(id@machine)` is answered with `send id@machine`.
 - **A closed session is not reopened for you.** `list` shows open sessions only. When the session you name is
   closed, `read` still prints its last reply, and `send` or `ask` stop and name it. Add `--reopen` only when it
   is the session the user pointed at: it opens a new terminal tab on that conversation, waits until it is ready

@@ -195,14 +195,19 @@ describe('gestes', () => {
     expect(page.isLive({ kind: 'open' })).toBe(true);
     for (const it of [{ kind: 'closed' }, { kind: 'run' }, { kind: 'pass' }, null, undefined]) expect(page.isLive(it)).toBe(false);
   });
-  test('barre d’actions : copier et favori seulement — ni onglet, ni fermeture, ni relance, ni dérivation', () => {
+  test('barre d’actions : copier, écrire à une autre session et favori seulement — ni onglet, ni fermeture, ni relance, ni dérivation', () => {
     const l = page.actionsFor({ kind: 'peer', key: A, machine: 'portable', status: 'idle', state: 'idle' }, { canWrite: true });
-    expect(l.map((a) => a.id)).toEqual(['copy', 'fav']);
+    expect(l.map((a) => a.id)).toEqual(['copy', 'write', 'fav']);
     expect(l.some((a) => a.primary)).toBe(false);
   });
   test('garde-fou : tout ce qui agit par pid sur le poste d’ici ne retient que le genre « open »', () => {
     // Envoi groupé, fermeture groupée, relance groupée, sessions inactives : leurs listes ; onglet, fermeture, relance : leur garde.
-    expect(js).toMatch(/\nconst bcEligible = \(\) => allItems\(\)\.filter\(it => it\.kind === 'open' &&/);
+    // L'envoi groupé admet les autres postes : seuls les pid d'ici vont au serveur d'ici (bcPlan, bc-page.test.ts), le reste passe par le relais.
+    expect([...js.matchAll(/'\/api\/send-many'/g)]).toHaveLength(1);
+    expect(js).toMatch(/fetch\('\/api\/send-many', \{ \.\.\.head, body: JSON\.stringify\(\{ pids: plan\.here,/);
+    expect(js).toMatch(/plan = bcPlan\(targets\)/);
+    expect(js).toMatch(/\nasync function bcFar\(machine, its, text, force\) \{\n  const call = async \(path, body\) => \{ try \{ return await \(await fetch\(sx\(\{ machine \}, path\)/);
+    expect(js).toMatch(/bcEligible\(\)\.filter\(it => it\.kind === 'open' && closable\(it\)\)/);
     expect(js).toMatch(/\nconst idleList = \(\) => allItems\(\)\.filter\(it => it\.kind === 'open' &&/);
     expect(js).toMatch(/\nconst closable = it => \{\n  const g = it\.git; if \(it\.kind !== 'open' \|\|/);
     expect(js).toMatch(/\nfunction restartPlan\(items\) \{[\s\S]{0,120}?if \(it\.kind !== 'open' \|\|/);

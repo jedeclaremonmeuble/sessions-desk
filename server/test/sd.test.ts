@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { lastReply, NO_OPEN, parseArgs, pick, pickClosed, row, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
+import { allSessions, lastReply, NO_OPEN, parseArgs, peersPending, pick, pickClosed, routeOf, row, splitRef, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
 import { FROM_SESSION_MARK, isFromSession, isRelance } from '../src/quiet.ts';
 import { FILES, installSkill, uninstallSkill } from '../scripts/install-skill.ts';
 
@@ -133,6 +133,39 @@ describe('choix de la session', () => {
   test('état et ligne de liste', () => {
     expect([stateOf(A), stateOf(B), stateOf(C), stateOf({ status: 'shell' }), stateOf({ status: null })]).toEqual(['idle', 'working', 'blocked', 'idle', 'blocked']);
     expect(row(B)).toBe('bbbb2222  working  Tests du panier  —  C:\\code\\depot');
+  });
+});
+
+describe('sessions des autres postes', () => {
+  const F = s(101, 'ffff1111-0000-4000-8000-000000000009', 'Refonte du tunnel'), twin = { ...A, title: 'Doublon' };
+  const peers = [{ name: 'portable', ok: true, sessions: [F, twin] }, { name: 'maison', ok: false, error: 'ENOTFOUND', sessions: [B] }];
+  const all = allSessions(ALL, peers), far = all.find((x) => x.sessionId === F.sessionId)!;
+  test('celles des postes qui répondent, marquées ; une session déjà ici n’est pas doublée', () => {
+    expect(all.slice(ALL.length)).toEqual([{ ...F, machine: 'portable' }]);
+    expect(peersPending(peers)).toBe(false);
+    expect(peersPending([{ name: 'portable', ok: false, error: null }])).toBe(true);   // pas encore lu
+  });
+  test('un pid seul est toujours d’ici ; « ref@poste » ne cherche que là-bas', () => {
+    const names = ['portable', 'maison'];
+    expect(pick(all, '101', null, names, 'bureau')).toBe(A);
+    expect(pick(all, '101@portable', null, names, 'bureau')).toBe(far);
+    expect(pick(all, 'refonte', null, names, 'bureau')).toMatch(/aaaa1111 .*ffff1111@portable/);
+    expect(pick(all, 'refonte@Portable', null, names, 'bureau')).toBe(far);
+    expect(pick(all, 'refonte@bureau', null, names, 'bureau')).toBe(A);
+    expect(pick(all, 'ffff', null, names, 'bureau')).toBe(far);
+    expect(pick(all, 'panier@maison', null, names, 'bureau')).toMatch(/no open session/);
+  });
+  test('un « @ » qui ne nomme pas un poste fait partie du titre', () => {
+    expect(splitRef('notes@example.com', ['portable'])).toEqual({ ref: 'notes@example.com', machine: null });
+    expect(splitRef('notes@portable', ['portable'])).toEqual({ ref: 'notes', machine: 'portable' });
+  });
+  test('route : le relais du serveur ; ligne : le poste dit ; message signé de quoi répondre', () => {
+    expect(routeOf(A, '/api/send?pid=101')).toBe('/api/send?pid=101');
+    expect(routeOf(far, '/api/send?pid=101')).toBe('/api/peer/portable/send?pid=101');
+    expect(row(far)).toContain('Refonte du tunnel  @portable  —');
+    const m = wrap(A, 'où en es-tu ?', 'bureau');
+    expect(m).toBe('📨 Session « Refonte du panier » (aaaa1111@bureau) : où en es-tu ?');
+    expect(isFromSession(m)).toBe(true);
   });
 });
 

@@ -382,7 +382,10 @@ npm run install-skill   # in server/: copies the skill and the command to ~/.cla
 A closed session can still be read. `send` and `ask` name it and stop; with `--reopen` they reopen it in a new tab
 first, wait until it is ready, then send.
 
-A session is named by its pid, the start of its id or a piece of its title. From then on you can say "ask the
+A session is named by its pid, the start of its id or a piece of its title. With [`peers`](#several-machines), the
+open sessions of your other machines are listed too, marked `@machine`, and can be read, written to and waited for the
+same way; `<session>@<machine>` names one machine, and a pid alone is always a session of this one. Starting a session
+and reopening a closed one stay on this machine. From then on you can say "ask the
 session that works on the search endpoint whether it is merged" in any session started afterwards.
 
 - **Every message is marked.** It starts with `📨 Session « title » (id)`, the session that wrote it: the one that
@@ -625,6 +628,10 @@ screen or a conversation, reply, answer a dialog, mark as seen, change the model
   quota. The attachments of the first message are copied to that machine at launch, and the message names their
   path there. Drafts stay on the machine you are on, and a fork starts on the machine that runs the session it
   comes from: for a fork, open that machine's own page.
+- **Writing from one session to another** works across machines: "✉ Write to another session" (and the message to
+  several sessions) lists the sessions of the other machines with their 🖧 badge, and the
+  [`sd` command](#sessions-that-talk-to-each-other) reaches them too. Attachments of such a message are copied to the
+  machine that receives it.
 - Nothing else is copied: transcripts, favourites and tags stay on the machine that runs the session.
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
   browser. Closing or restarting a session, and attaching a file to a reply, are not relayed — do them on that
