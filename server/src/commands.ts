@@ -334,13 +334,16 @@ export class Commands {
 }
 
 // ── Raccourcis ──
-/** Bouton de la page qui envoie une commande toute faite. `confirm` non vide ⇒ la page demande avant. */
+/** Bouton de la page qui envoie une commande toute faite, ou un message (clé `text` du réglage). `command` : ce qui est
+ *  envoyé, dans les deux cas. `confirm` non vide ⇒ la page demande avant. */
 export interface Shortcut { label: string; command: string; confirm: string }
 export const defaultShortcuts = (): Shortcut[] => [
   { label: T('Reconnecter les MCP', 'Reconnect MCP servers'), command: '/mcp reconnect all', confirm: '' },
   { label: T('Compacter', 'Compact'), command: '/compact', confirm: '' },
 ];
-/** `ui.shortcuts` de config.json : 8 boutons au plus, chacun une ligne de commande « /… » de 200 caractères au plus.
+/** `ui.shortcuts` de config.json : 8 boutons au plus, chacun une ligne de commande « /… » de 200 caractères au plus
+ *  (`command`), ou un message d'une ligne de 400 caractères au plus (`text`). Un message ne commence ni par « / », ni par
+ *  « ! » (Claude Code en ferait une commande du système), ni par « # ». Les deux clés à la fois : ignoré.
  *  Clé absente ⇒ null (les raccourcis par défaut) ; liste vide ⇒ aucun bouton. */
 export function parseShortcuts(v: unknown): Shortcut[] | null {
   if (!Array.isArray(v)) return null;
@@ -348,8 +351,9 @@ export function parseShortcuts(v: unknown): Shortcut[] | null {
   for (const e of v.slice(0, 8)) {
     if (!e || typeof e !== 'object') continue;
     const o = e as Record<string, unknown>; const txt = (x: unknown, n: number): string => (typeof x === 'string' ? x.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, n) : '');
-    const command = txt(o.command, 200), label = txt(o.label, 40);
-    if (label && commandOf(command)) out.push({ label, command, confirm: txt(o.confirm, 200) });
+    const command = txt(o.command, 200), text = txt(o.text, 400), label = txt(o.label, 40);
+    const sent = command ? (!text && commandOf(command) ? command : '') : /^[/!#]/.test(text) ? '' : text;
+    if (label && sent) out.push({ label, command: sent, confirm: txt(o.confirm, 200) });
   }
   return out;
 }

@@ -940,17 +940,22 @@
                 "pattern": "^/",
                 "maxLength": 200
               },
+              "text": {
+                "type": "string",
+                "description": "A ready-made message, instead of a command; not starting with /, ! or #.",
+                "pattern": "^\\s*[^\\s/!#]",
+                "maxLength": 400
+              },
               "confirm": {
                 "type": "string",
                 "maxLength": 200
               }
             },
             "required": [
-              "label",
-              "command"
+              "label"
             ]
           },
-          "description": "Buttons that send a ready-made \"/\" command; [] = none.",
+          "description": "Buttons that send a ready-made \"/\" command or message; [] = none.",
           "maxItems": 8
         },
         "autoSubmitAnswers": {

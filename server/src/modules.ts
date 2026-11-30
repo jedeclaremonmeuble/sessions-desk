@@ -58,7 +58,7 @@
 //   l'emporte), `cost` = multiplicateur par rapport au modèle de référence (celui à 1), `note` = précision affichée
 //   au survol (tarif…). Absente : la table publique ci-dessous (DEFAULT_MODELS). Présente, elle la REMPLACE.
 //
-// - ui.shortcuts : boutons de la page qui envoient une commande « / » toute faite à une session —
+// - ui.shortcuts : boutons de la page qui envoient une commande « / », ou un message (`text`), tout fait à une session —
 //   [{ "label": "Reconnecter", "command": "/mcp reconnect all", "confirm": "" }], 8 au plus. Absente : deux
 //   raccourcis par défaut (reconnecter les serveurs MCP, compacter). Liste vide : aucun bouton.
 //

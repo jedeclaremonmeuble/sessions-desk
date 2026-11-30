@@ -5668,7 +5668,7 @@ async function slashConfirm(text, pid, who) {
   return !why || ask(T('Envoyer « ' + text.trim() + ' » à ' + who + ' ?\n\n' + (st.cmd.desc ? st.cmd.desc + '. ' : '') + why, 'Send "' + text.trim() + '" to ' + who + '?\n\n' + (st.cmd.desc ? st.cmd.desc + '. ' : '') + why), T('Envoyer', 'Send'));
 }
 const unknownAsk = name => ask(T('« ' + name + ' » n’est pas dans la liste des commandes de cette session (faute de frappe ?).\n\nDans le terminal, Entrée lancerait la commande la plus proche. L’envoyer quand même ?', '"' + name + '" is not in this session’s command list (typo?).\n\nIn the terminal, Enter would run the closest command. Send it anyway?'), T('Envoyer quand même', 'Send anyway'));
-// Boutons de raccourci (ui.shortcuts de config.json, ou ceux par défaut) : une commande toute faite, en un clic.
+// Boutons de raccourci (ui.shortcuts de config.json, ou ceux par défaut) : une commande ou un message tout fait, en un clic.
 async function shortcutBar(bar, pid, run) {
   const { shortcuts } = await loadCommands(pid); if (!document.contains(bar)) return;
   bar.replaceChildren();

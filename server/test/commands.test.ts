@@ -199,7 +199,18 @@ describe('raccourcis (ui.shortcuts)', () => {
   test('une entrée sans libellé ou qui n\'est pas une commande est ignorée ; 8 au plus', () => {
     expect(parseShortcuts([{ label: 'Reconnecter', command: '/mcp reconnect all' }, { label: '', command: '/compact' }, { label: 'Texte', command: 'bonjour' }, 'x']))
       .toEqual([{ label: 'Reconnecter', command: '/mcp reconnect all', confirm: '' }]);
+    expect(parseShortcuts([{ label: 'Trop', command: '/compact', text: 'bonjour' }])).toEqual([]);
     expect(parseShortcuts(Array.from({ length: 12 }, (_, i) => ({ label: 'B' + i, command: '/compact' })))).toHaveLength(8);
+  });
+});
+
+describe('raccourcis : un message tout fait (clé text)', () => {
+  test('une ligne, envoyée telle quelle', () => {
+    expect(parseShortcuts([{ label: 'Merge', text: ' merge la PR\nquand c’est vert ', confirm: 'Sûr ?' }])).toEqual([{ label: 'Merge', command: 'merge la PR quand c’est vert', confirm: 'Sûr ?' }]);
+    expect(parseShortcuts([{ label: 'Long', text: 'x'.repeat(500) }])![0]!.command).toHaveLength(400);
+  });
+  test('jamais une commande, une ligne de shell ni une note de mémoire : ignoré', () => {
+    for (const text of ['/clear', '!git push', '  ! git push', '#retiens', '', '   ', 5]) expect(parseShortcuts([{ label: 'B', text }])).toEqual([]);
   });
 });
 

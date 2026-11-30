@@ -38,6 +38,8 @@ group('validate', () => {
     expect(lines({ ui: { quota: { alert: 120 } } })).toEqual(['ui.quota.alert : 100 au plus (120)']);
     expect(lines({ ui: { models: [{ match: 'opus', cost: 0 }] } })).toEqual(['ui.models[0].cost : plus de 0 (0)']);
     expect(lines({ ui: { language: 'de' } })).toEqual(['ui.language : valeur refusée "de" (admis : "", "en", "fr")']);
+    expect(lines({ ui: { shortcuts: [{ label: 'x', text: 'merge la PR' }] } })).toEqual([]);
+    for (const text of ['/clear', '! git push', ' #note']) expect(lines({ ui: { shortcuts: [{ label: 'x', text }] } })).toHaveLength(1);
     expect(lines({ ui: { shortcuts: Array.from({ length: 9 }, () => ({ label: 'x', command: '/compact' })) } })).toEqual(['ui.shortcuts : 8 éléments au plus (9)']);
     expect(lines({ newSession: { starters: [{ label: 'Revue', command: '/code-review' }, { label: 'x', command: '/revue tout' }] } })[0]).toMatch(/^newSession\.starters\[1\]\.command : forme refusée/);
     expect(lines({ newSession: { starters: [{ label: 'Flux', command: '/flux', options: [{ label: 'Profondeur', default: 'minimal', choices: [{ label: 'minimal', text: '--depth minimal' }, { label: 'auto', text: '' }] }] }] } })).toEqual([]);
