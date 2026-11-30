@@ -56,6 +56,16 @@ describe('aidlcTag', () => {
   });
   test('rien sans travail ni plan', () => {
     expect(page.aidlcTag(null)).toBeNull(); expect(page.aidlcTag({})).toBeNull();
+  });
+  test('questions attendues d’un collègue : « attend le métier », sauf plan terminé ; l’approbation garde sa couleur', () => {
+    const tag = page.aidlcTag as unknown as (a: unknown, biz?: number) => { text: string; level: string; tip: string } | null;
+    const g = tag(work(), 2)!;
+    expect(g.text).toContain(' · attend le métier · '); expect(g.level).toBe('biz'); expect(g.tip).toContain('2 questions attendues du métier');
+    expect(tag(work(), 0)!.text).not.toContain('métier'); expect(tag(work(), 0)!.level).toBe('');
+    const w = work(); (w.stages as { mark: string }[]).forEach((s) => { if (s.mark === 'doing') s.mark = 'gate'; });
+    expect(tag(w, 1)!.level).toBe('gate'); expect(tag(w, 1)!.text).toContain('attend le métier');
+    (w.stages as { mark: string }[]).forEach((s) => { s.mark = 'done'; });
+    expect(tag(w, 3)!.text).not.toContain('métier');
     expect(page.aidlcTag(work({ stages: [st('ideation', 'market-research', 'todo', true)] }))).toBeNull();
   });
 });
