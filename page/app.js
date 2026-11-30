@@ -5645,16 +5645,18 @@ async function sendShortcut(it, command) {
 }
 // MODÈLE POUR CETTE SESSION SEULEMENT. « /model <nom> » change aussi le réglage par défaut des prochaines sessions ;
 // le serveur rejoue donc le menu /model du terminal (curseur sur le modèle, touche « s ») en relisant l'écran à chaque
-// pas (/api/model). Proposés : les modèles de ui.models marqués `offer`, comme dans « Nouvelle session ».
+// pas (/api/model ; session d'un autre poste : relayé, le menu est rejoué LÀ-BAS).
+// Proposés : les modèles de ui.models marqués `offer`, comme dans « Nouvelle session ».
 const offeredModels = () => (ui().models || []).filter(e => e.offer !== false);
 const MODEL_HINT = () => T('Change le modèle de CETTE session seulement : le réglage par défaut des prochaines sessions ne bouge pas. Session inactive requise ; la conversation est relue par le nouveau modèle (réponse suivante plus lente).', 'Changes the model of THIS session only: the default for future sessions is untouched. The session must be idle; the conversation is re-read by the new model (slower next answer).');
 async function setSessionModel(it, match, name) {
-  if (!it || it.kind !== 'open' || sending) return;
+  if (!isLive(it) || sending) return;
   if (link.down) return say(T('serveur injoignable', 'server unreachable'));
   sending = true; say(T('« ' + label(it) + ' » : passage sur ' + name + '…', '"' + label(it) + '": switching to ' + name + '…'));
   try {
-    const r = await (await fetch('/api/model?pid=' + it.pid, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ model: match }) })).json();
-    say(r.error ? T('modèle non changé : ', 'model not changed: ') + r.error : T('« ' + label(it) + ' » passe sur ' + name + ' — cette session seulement', '"' + label(it) + '" now uses ' + name + ' — this session only'));
+    const a = await fetch(sx(it, '/api/model?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ model: match }) }), r = await a.json();
+    const err = r.error || (a.ok ? '' : T('session introuvable', 'session not found'));   // 400 « {} » : le process n'est plus connu
+    say(err ? T('modèle non changé : ', 'model not changed: ') + err : T('« ' + label(it) + ' » passe sur ' + name + ' — cette session seulement', '"' + label(it) + '" now uses ' + name + ' — this session only'));
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; tick(); setTimeout(refreshScreen, 400);
 }
@@ -6703,7 +6705,7 @@ function renderDetail(force) {
       const box = el('div', 'sendbox'); const inp = promptArea('sendtext', 1);
       inp.dataset.key = it.key; inp.value = draftLoad(sessionStorage, it.key); inp.addEventListener('input', () => { keepDraft(); draftTell(it.key, inp.value); syncSendBtn(byKey(it.key) || it); });
       const btn = el('button', 'primary', T('Envoyer', 'Send')); btn.id = 'sendbtn'; btn.onclick = () => sendReply();
-      // Autre poste : ni changement de modèle ni pièce jointe (le fichier serait posé ici, pas là-bas).
+      // Autre poste : pas de pièce jointe (le fichier serait posé ici, pas là-bas).
       if (it.kind === 'open') box.append(attachBar('reply:' + it.key));
       // ✎ : recopie la proposition dans la zone (comme Tab), là où il n'y a pas de clavier ; visible seulement zone vide.
       const ed = el('button', 'quick', '✎'); ed.id = 'sugedit'; ed.hidden = true; ed.type = 'button'; ed.setAttribute('aria-label', T('Modifier la proposition', 'Edit the suggestion'));
@@ -6715,10 +6717,9 @@ function renderDetail(force) {
       slashAttach(inp, () => ({ pid: cmdKey(live()), busy: live().status === 'busy', many: false, it: live() }));
       const tg = el('button', 'quick moretg', '⋯'); tg.type = 'button'; tg.title = T('Afficher ou masquer les commandes raccourcies et le choix du modèle', 'Show or hide the shortcut commands and the model picker');
       tg.onclick = () => { const on = compose.classList.toggle('more'); localStorage.setItem('cc.composemore', on ? '1' : '0'); };
-      const extra = el('div', 'cextra'), sc = el('span', 'shortcuts'); extra.append(sc); if (it.kind === 'open') extra.append(modelPicker(live));
+      const extra = el('div', 'cextra'), sc = el('span', 'shortcuts'); extra.append(sc, modelPicker(live));
       box.append(tg, extra);
-      tg.hidden = it.kind !== 'open';   // rien à déplier tant qu'aucun raccourci n'est arrivé
-      Promise.resolve(shortcutBar(sc, cmdKey(it), c => sendShortcut(live(), c))).then(() => { if (sc.childElementCount) tg.hidden = false; }, () => {});
+      Promise.resolve(shortcutBar(sc, cmdKey(it), c => sendShortcut(live(), c))).catch(() => {});
       const hint = el('div', 'hint'); hint.id = 'sendhint'; box.append(hint); compose.append(box);
       if (inp.value) requestAnimationFrame(() => growArea(inp));   // brouillon repris : la zone reprend sa hauteur (une fois dans la page)
     }

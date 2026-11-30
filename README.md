@@ -597,7 +597,7 @@ machine, name the others by their tailnet machine name:
 
 Each machine must run its own server on 8765 and be served on the tailnet (`tailscale serve --bg 8766`). The server
 then reads the session list of its peers while a page is open, and relays a closed list of requests to them: read a
-screen or a conversation, reply, answer a dialog, mark as seen, start a new session. Sessions of another machine carry a 🖧 badge; type
+screen or a conversation, reply, answer a dialog, mark as seen, change the model of a session, start a new session. Sessions of another machine carry a 🖧 badge; type
 `poste:laptop` in the search box (or click the badge) to show one machine only.
 
 - The detail of such a session shows what its own machine read: git state, scheduled tasks, pending Teams replies
@@ -1352,7 +1352,7 @@ Read this before you run it.
   among the things that can: a session reading untrusted content could be talked into messaging another one. The
   message is marked and cannot answer a dialog, but the receiving session will read it as a request.
 - **With `peers` set, machines trust each other.** Whatever can call the local API of one machine can read and type
-  into the sessions of your other machines through the relay, and start a new session there in any folder that
+  into the sessions of your other machines through the relay, change their model, and start a new session there in any folder that
   machine offers, and copy to it a file already attached on this one. List only machines you would let do that.
 - **Screens and transcripts contain secrets.** Whatever a session printed is readable through the dashboard.
 - The server listens on loopback only, checks the `Origin` of every action, and serves remote requests only

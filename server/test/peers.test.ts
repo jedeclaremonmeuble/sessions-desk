@@ -41,10 +41,10 @@ describe('routes relayées', () => {
     expect(peerRoute('/api/peer/Portable/screen')).toEqual({ name: 'portable', op: 'screen' });
     for (const p of ['/api/peer/portable', '/api/peer/portable/', '/api/peer//screen', '/api/peer/portable/screen/x', '/api/peer/portable/launcher/order', '/api/screen', '/peer/portable/screen']) expect(peerRoute(p), p).toBeNull();
   });
-  test('liste fermée : lire, répondre, lancer une session neuve — ni fermer, ni relancer, ni arrêter', () => {
+  test('liste fermée : lire, répondre, changer le modèle d’une session, lancer une session neuve — ni fermer, ni relancer, ni arrêter', () => {
     expect([...PEER_GET].sort()).toEqual(['commands', 'explain', 'file', 'files', 'folders', 'image', 'indicators', 'screen', 'transcript']);
-    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'new', 'send']);
-    for (const op of ['close', 'relaunch', 'handoff', 'close-many', 'stop', 'focus', 'model', 'upload', 'hook', 'state', 'peer']) { expect(PEER_GET.has(op), op).toBe(false); expect(PEER_POST.has(op), op).toBe(false); }
+    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'model', 'new', 'send']);
+    for (const op of ['close', 'relaunch', 'handoff', 'close-many', 'stop', 'focus', 'upload', 'hook', 'state', 'peer']) { expect(PEER_GET.has(op), op).toBe(false); expect(PEER_POST.has(op), op).toBe(false); }
   });
 });
 
