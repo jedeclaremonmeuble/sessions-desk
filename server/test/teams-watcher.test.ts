@@ -1,6 +1,6 @@
 // Surveillance des réponses Teams : règles pures et
 // fichiers d'attente sur un dossier temporaire. Aucun appel réseau.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -207,6 +207,47 @@ describe('fichiers', () => {
     const s = JSON.parse(readFileSync(p, 'utf8'));
     expect(s.model).toBe('x'); expect(s.hooks.Stop).toHaveLength(1);
     expect(s.hooks.PostToolUse).toEqual([{ matcher: HOOK_MATCHER, hooks: [{ type: 'command', command: '"node" "teams-watcher.ts" record', timeout: 15 }] }]);
+  });
+  const refused = (code: string) => Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+  test('installation du hook : settings.json tenu un instant par un autre programme, on retente en le relisant', () => {
+    dir = mkdtempSync(join(tmpdir(), 'tw-'));
+    const p = join(dir, 'settings.json'); writeFileSync(p, JSON.stringify({ model: 'x' }));
+    const waits: number[] = []; let n = 0;
+    expect(installHook(p, 'cmd teams-watcher record', HOOK_MATCHER, {
+      rename: (a, b) => { if (n++ < 2) throw refused('EPERM'); renameSync(a, b); },
+      sleep: (ms) => { waits.push(ms); writeFileSync(p, JSON.stringify({ model: 'y' })); },   // écrit entre-temps par l'autre programme
+    })).toBe(true);
+    expect(waits).toHaveLength(2);
+    const s = JSON.parse(readFileSync(p, 'utf8'));
+    expect(s.model).toBe('y'); expect(s.hooks.PostToolUse).toHaveLength(1);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+  test('installation du hook : refus qui dure, on lève sans rien changer ni laisser de copie temporaire', () => {
+    dir = mkdtempSync(join(tmpdir(), 'tw-'));
+    const p = join(dir, 'settings.json'), text = JSON.stringify({ model: 'x' }); writeFileSync(p, text);
+    let waited = 0;
+    expect(() => installHook(p, 'cmd teams-watcher record', HOOK_MATCHER, { rename: () => { throw refused('EPERM'); }, sleep: (ms) => { waited += ms; } })).toThrow(/EPERM/);
+    expect(waited).toBeGreaterThan(1000); expect(waited).toBeLessThan(10_000);
+    expect(readFileSync(p, 'utf8')).toBe(text);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    // une autre erreur ne se retente pas
+    expect(() => installHook(p, 'cmd teams-watcher record', HOOK_MATCHER, { rename: () => { throw refused('ENOSPC'); }, sleep: () => { throw new Error('attente inutile'); } })).toThrow(/ENOSPC/);
+  });
+  test('installation du hook : une copie .bak en lecture seule ne bloque pas', () => {
+    dir = mkdtempSync(join(tmpdir(), 'tw-'));
+    const p = join(dir, 'settings.json'); writeFileSync(p, JSON.stringify({ model: 'x' }));
+    writeFileSync(p + '.bak', '{}'); chmodSync(p + '.bak', 0o444);
+    expect(installHook(p, 'cmd teams-watcher record')).toBe(true);
+    expect(JSON.parse(readFileSync(p + '.bak', 'utf8'))).toEqual({ model: 'x' });
+  });
+  test('installation du hook : fichier illisible jamais remplacé', () => {
+    dir = mkdtempSync(join(tmpdir(), 'tw-'));
+    const p = join(dir, 'settings.json');
+    for (const text of ['{ "model": "x", ', '[]', 'null']) {
+      writeFileSync(p, text);
+      expect(() => installHook(p, 'cmd teams-watcher record')).toThrow();
+      expect(readFileSync(p, 'utf8')).toBe(text);
+    }
   });
   test('installation du hook : le premier (Teams seul) est élargi aux outils Outlook, une fois', () => {
     dir = mkdtempSync(join(tmpdir(), 'tw-'));

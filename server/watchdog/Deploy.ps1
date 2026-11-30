@@ -45,6 +45,7 @@ $branch = git -C $repo rev-parse --abbrev-ref HEAD
 
 . (Join-Path $PSScriptRoot 'Deploy-Plan.ps1')
 $short = $head.Substring(0, 10)
+$hookFailed = $false
 $lock = Enter-DeployLock 8765 "Deploy.ps1 $short ($branch)"
 try {
 
@@ -78,6 +79,7 @@ Register-HiddenNodeTask 'Claude - étiqueteur des sessions' (Join-Path $tTag 'ta
 $tTw = Join-Path $Target 'teams-watcher'; $null = New-Item -ItemType Directory -Force $tTw
 Copy-Item (Join-Path $src 'teams-watcher.ts') (Join-Path $tTw 'teams-watcher.ts') -Force
 & $nodeExe (Join-Path $tTw 'teams-watcher.ts') install-hook
+if ($LASTEXITCODE) { $hookFailed = $true }   # le reste se pose quand même ; redit à la fin, où on le voit
 Register-HiddenNodeTask 'Claude - réponses Teams des sessions' (Join-Path $tTw 'teams-watcher.ts') 2 10 'Réponses Teams attendues par les sessions Claude Code (sessions-desk) : ~/.claude/state/teams-waits'
 
 Copy-Item (Join-Path $scripts 'restart-idle-sessions.ps1') (Join-Path $Target 'restart-idle-sessions.ps1') -Force
@@ -128,4 +130,10 @@ Write-Host "Production (8765) redéployée sur le commit $short ($branch)." -For
 } catch {
     Write-DeployLog 8765 "$short EN ÉCHEC : $($_.Exception.Message)"
     throw
-} finally { Exit-DeployLock $lock }
+} finally {
+    Exit-DeployLock $lock
+    if ($hookFailed) {
+        Write-DeployLog 8765 "$short : hook Teams NON posé dans settings.json"
+        Write-Warning "Hook Teams NON posé dans ~/.claude/settings.json (raison plus haut) : les sessions de ce poste n'enregistrent aucune attente. À relancer : node `"$(Join-Path $Target 'teams-watcher\teams-watcher.ts')`" install-hook"
+    }
+}
