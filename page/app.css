@@ -638,9 +638,9 @@ body.filewin #app, body.filewin #offline { display:none; }
 .fvtoc a { display:block; padding:2px 6px; border-radius:4px; color:inherit; text-decoration:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .fvtoc a:hover { background:var(--sel); } .fvtoc .l1 { font-weight:600; } .fvtoc .l3 { padding-left:18px; } .fvtoc .l4, .fvtoc .l5, .fvtoc .l6 { padding-left:30px; color:var(--mute); }
 .fvdoc { flex:1; min-width:0; overflow:auto; padding:18px 28px 48px; }
-.fvdoc > .md { max-width:112ch; margin:0 auto; font-size:15px; line-height:1.55; } .fvdoc .md > * { margin-bottom:10px; }
+.fvdoc > .md { font-size:15px; line-height:1.55; } .fvdoc .md > * { margin-bottom:10px; }
 .fvdoc .md .mdh { margin-top:20px; scroll-margin-top:8px; } .fvdoc .md .mdh1 { font-size:1.7em; margin-top:4px; } .fvdoc .md .mdh2 { font-size:1.35em; padding-bottom:3px; border-bottom:1px solid var(--line); } .fvdoc .md .mdh3 { font-size:1.15em; }
-.fvdoc .md pre.mdcode { max-height:none; } .fvdoc .md .mdh, .fvdoc .md p, .fvdoc .md .mdli, .fvdoc .md blockquote { max-width:none; }
+.fvdoc .md pre.mdcode { max-height:none; }
 /* Lien d'un document vers un autre fichier : un lien dans le texte, sans l'allure d'un `code` ni ses boutons. */
 .fvdoc .md .mdfile.lb code, .fvdoc .md code[data-flabel] { font:inherit; background:none; border:0; padding:0; } .fvdoc .md .mdfile.lb .mdfdl { display:none; }
 /* Vues par type : aperçu HTML et PDF (cadre plein), image, tableau CSV, arbre JSON. */
