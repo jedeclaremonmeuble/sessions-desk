@@ -98,7 +98,7 @@ async function chatLink(chatId, action, sessionId) {
   if (!canWrite) return;
   const fresh = action === 'attach' && sessionId === 'new';
   const extra = action === 'attach' ? { anchors: [...chatPickAnchors.keys()], note: chatPickNote, once: !chatPickFollow, ...(fresh ? { cwd: chatPickCwd, model: chatPickModel } : {}) } : {};
-  if (fresh) { localStorage.setItem('cc.chatcwd', chatPickCwd); localStorage.setItem('cc.chatmodel', chatPickModel); }
+  if (fresh) { sharedSet('cc.chatcwd', chatPickCwd); sharedSet('cc.chatmodel', chatPickModel); }
   try {
     const r = await (await fetch('/api/teams-link', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, action, sessionId, ...extra }) })).json();
     if (r.error) say(T('refusé : ', 'refused: ') + r.error); else say(action === 'detach' ? T('fil détaché', 'thread detached') : sessionId === 'new' ? T('fil confié : une nouvelle session s’ouvre', 'thread handed over: a new session is opening') : T('fil confié : la session le reçoit dans un instant', 'thread handed over: the session gets it in a moment'));
