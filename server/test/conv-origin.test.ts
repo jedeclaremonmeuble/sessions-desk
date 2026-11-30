@@ -168,6 +168,18 @@ describe('page : message remis par la veille de messagerie', () => {
     ]);
     expect(o.relay!.rest).toBe(HINT.trim());
   });
+  test('retours à la ligne « ⏎ » redessinés ; « ⚠ Fil partagé » rangé avec la consigne', () => {
+    const SHARED = " ⚠ Fil partagé : une autre session attend aussi une réponse dans ce fil (son message : « Bonjour… ») et reçoit ce même texte.";
+    const t = TEAMS.split(' [23/11 09:46]')[0] + ' [23/11 09:46] Marie Exemple : « Voici le bilan ⏎ Rôles ⏎ • Les 4 propriétaires restent ⏎ • Deux retirés »' + SHARED + HINT;
+    const o = convOrigin({ r: 'user', t }, null);
+    expect(o.relay!.msgs).toEqual([{ at: '23/11 09:46', from: 'Marie Exemple', text: 'Voici le bilan\nRôles\n• Les 4 propriétaires restent\n• Deux retirés', files: '', mark: false }]);
+    expect(o.relay!.rest).toBe((SHARED + HINT).trim());
+  });
+  test('message remis avant « ⏎ » : une liste « - … - … » retrouve ses lignes, un tiret seul reste en place', () => {
+    const t = (s: string) => convOrigin({ r: 'user', t: TEAMS.split(' [23/11 09:46]')[0] + ' [23/11 09:46] Marie Exemple : « ' + s + ' »' + HINT }, null).relay!.msgs[0]!.text;
+    expect(t('Rôles Azure - Les 4 restent. - Deux retirés.')).toBe('Rôles Azure\n- Les 4 restent.\n- Deux retirés.');
+    expect(t('Paris - Lyon demain')).toBe('Paris - Lyon demain');
+  });
   test('coupée par Claude Code entre un bloc collé (balise fermante avec id) et la suite : recollée', () => {
     const cut = TEAMS.indexOf('|r') + 2;
     const t = '<pasted_content id="1e4a">\n' + TEAMS.slice(0, cut) + '\n</pasted_content id="1e4a">\n\n' + TEAMS.slice(cut);

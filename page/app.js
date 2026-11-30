@@ -8630,7 +8630,8 @@ const AGENT_FR = { diagnostic:T('Agent de diagnostic', 'Diagnosis agent'), suite
   dev:T('Agent de développement', 'Development agent'), reprise:T('Agent de développement · reprise', 'Development agent · resume'), relecture:T('Agent de relecture', 'Review agent'), recette:T('Agent de recette', 'Testing agent') };
 const AGENT_KIND = { diagnostic:'diag', suite:'diag', relance:'diag', reveil:'diag', dev:'dev', reprise:'dev', relecture:'review', recette:'recette' };
 // Message remis à la session par une veille de messagerie (module teams : réponse Teams ou email, relance, fil confié).
-// Le texte est une seule ligne : en-tête, messages « [jj/mm hh:mm] Nom : « texte » », puis la consigne pour Claude.
+// Le texte est une seule ligne : en-tête, messages « [jj/mm hh:mm] Nom : « texte » » (retours à la ligne écrits « ⏎ »),
+// puis la consigne pour Claude (« ⚠ Fil partagé », « C'est une information de… »).
 // Claude Code le range souvent en partie dans un bloc <pasted_content> (coupé au milieu d'un mot) : on recolle. PURE
 // (testée) : renvoie { title, ctx, msgs: [{ at, from, text, files, mark }], rest } ou null.
 function relayMsg(t) {
@@ -8641,7 +8642,7 @@ function relayMsg(t) {
   if (first < 0) { const k = head.search(/(?<=(?:chatId|conversationId) \S+?\)?\.) /); if (k > 0) { rest = head.slice(k + 1); head = head.slice(0, k); } }
   else {
     const after = t.slice(first), nl = after.indexOf('\n');
-    const end = after.search(/(?<=»|\)) +(?=(?:C'est une information de|Ce sont des données) )/iu);
+    const end = after.search(/(?<=»|\)) +(?=(?:C'est une information de|Ce sont des données) |⚠ Fil partagé :|📋 C'est une réponse au récap)/iu);
     const cut = [end, nl].filter(i => i >= 0).reduce((a, b) => Math.min(a, b), after.length);
     body = after.slice(0, cut); rest = after.slice(cut).trim();
   }
@@ -8669,9 +8670,11 @@ function relayMsg(t) {
   else if ((x = /^🔗 [\s\S]*?« (.+?) »(?: \(([^,()]+), chatId)?/u.exec(head)))   // (chat de groupe, chatId …) : la nature du fil, à la première remise
     { title = '🔗 ' + T('Fil Teams « ', 'Teams thread « ') + x[1] + ' »'; ctx = /Suite du fil/.test(head) ? T('suite du fil', 'thread follow-up') : T('fil confié à la session', 'thread handed to the session') + (x[2] ? ' · ' + x[2] : ''); }
   else if (head.length > 90) { rest = (head.slice(90) + ' ' + rest).trim(); title = head.slice(0, 90) + '…'; }
+  // La veille écrit chaque retour à la ligne « ⏎ » ; avant elle les perdait : une liste « - … - … » retrouve ses lignes.
+  const lines = s => s.includes(' ⏎ ') ? s.split(' ⏎ ').join('\n') : (s.match(/ - (?=\S)/g) || []).length >= 2 ? s.replace(/ - (?=\S)/g, '\n- ') : s;
   const msgs = body ? body.split(/(?<!➤) (?=(?:➤ )?\[\d\d\/\d\d \d\d:\d\d\] )/).map(s => {
     const y = /^(➤ )?\[(\d\d\/\d\d \d\d:\d\d)\] (?:(.+?) : )?« ([\s\S]*?)(?: »(?: \(pièces jointes : ([\s\S]*)\))?)?$/u.exec(s.trim());
-    return y ? { at: y[2], from: y[3] || sender, text: y[4], files: y[5] || '', mark: !!y[1] } : { at: '', from: '', text: s.trim(), files: '', mark: false };
+    return y ? { at: y[2], from: y[3] || sender, text: lines(y[4]), files: y[5] || '', mark: !!y[1] } : { at: '', from: '', text: lines(s.trim()), files: '', mark: false };
   }) : [];
   if (own) msgs.unshift(own);
   return { title, ctx, msgs, rest };
