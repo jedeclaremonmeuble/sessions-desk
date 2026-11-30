@@ -1951,15 +1951,18 @@ function manualHandoffPrompt(hd, runDir, decided) {
 // diagnostic conclut à un changement de configuration, et l'utilisateur demande qu'il soit fait tel que proposé. Son clic
 // est le go pour CE changement, et lui seul : la session relève ce qui est proposé, vérifie l'état de départ, passe par
 // l'outil du réglage (essai à blanc d'abord), applique puis constate. Elle s'arrête dès que la proposition, l'état de
-// départ ou l'essai ne se recoupent pas. Rien d'autre n'est couvert : ni code, ni données, ni message, ni clôture.
+// départ ou l'essai ne se recoupent pas. Une nouvelle version du script d'un formulaire est un réglage comme un autre :
+// sans essai à blanc, la relecture de la version en vigueur et le bail sur cette version en tiennent lieu. Rien d'autre
+// n'est couvert : ni code, ni script à exécuter, ni données, ni message, ni clôture.
 function configApplyPrompt(hd, runDir, decided) {
   const said = String(decided || '').replace(/\s+/g, ' ').trim();
   return ['Le diagnostic de la demande ' + refOf(hd) + ' conclut à un changement de configuration (un réglage), pas à un correctif de code. Applique la mise à jour de configuration telle qu’il la propose : mon clic sur ce bouton est mon go pour ce changement-là, et pour lui seul.',
     'Lis d’abord la demande et sa note de diagnostic' + (runDir ? ', ainsi que le dossier « ' + runDir + ' » des runs du lanceur' : '') + ', et relève exactement ce qui est proposé : quel réglage, sa valeur actuelle, sa valeur après. Vérifie que l’état actuel est bien celui que le diagnostic décrit.',
     ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + ') : tiens-en compte.'] : []),
     'Passe par l’outil prévu pour ce réglage, avec un essai à blanc d’abord quand il en offre un. Si l’essai donne ce que le diagnostic propose, applique sans me redemander, puis relis le réglage pour constater le résultat.',
+    'Une nouvelle version du script d’un formulaire, publiée par l’outil ou la route prévus pour ce formulaire, est un réglage au même titre qu’une clé de configuration : ce go la couvre. Si l’outil n’offre pas d’essai à blanc, relis la version en vigueur et vérifie que c’est bien celle d’où part la version proposée, puis publie en donnant cette version comme bail. Pour défaire, on republie la version précédente.',
     'Arrête-toi et demande-moi avant d’écrire si la proposition est ambiguë ou laisse plusieurs options, si l’état actuel ou l’essai à blanc diffère de ce que le diagnostic annonce, ou si le changement touche plus que ce qui est proposé.',
-    'Ce go ne couvre rien d’autre : ni code, ni PR, ni migration, ni script, ni correction de données en production. N’envoie aucun message à qui que ce soit et ne clos pas la demande. À la fin, dis-moi ce qui a changé (avant → après) et comment le défaire : je clos la demande moi-même.'].join('\n\n');
+    'Ce go ne couvre rien d’autre : ni code, ni PR, ni migration, ni script à exécuter, ni correction de données en production. N’envoie aucun message à qui que ce soit et ne clos pas la demande. À la fin, dis-moi ce qui a changé (avant → après) et comment le défaire : je clos la demande moi-même.'].join('\n\n');
 }
 // Ce que dit l'en-tête du bloc de relecture (PURE, testée : server/test/page-pure.test.ts) : commits ajoutés, ou PR réécrite (rebase,
 // force-push) dont il faut tout relire, ou rien à relire (la PR porte de nouveau la tête contrôlée). Refus pour conflit et
