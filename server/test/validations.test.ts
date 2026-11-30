@@ -164,6 +164,11 @@ describe('validations attendues', () => {
     expect(foldValidations([expectEv('Q2')], [inj], NOW + 3.5 * H)).toMatchObject({ unqualified: 1, items: [{ state: 'non-qualifiee' }] });
     expect(foldValidations([expectEv('Q2')], [w0({ status: 'expired' })], NOW + 9 * H)).toMatchObject({ unanswered: 1, items: [{ state: 'sans-reponse' }] });
   });
+  test('non qualifiée : la question dit qui a écrit le message transmis, pas seulement à qui elle était posée', () => {
+    const inj = w0({ status: 'injected', injectedAt: NOW + H, replies: [{ id: 'n1', at: NOW + H, from: 'Compte Technique', text: 'Recette conforme', files: [] }] });
+    expect(foldValidations([expectEv('Q2')], [inj], NOW + 3.5 * H).items[0]).toMatchObject({ state: 'non-qualifiee', to: 'Camille Martin', repliedBy: ['Compte Technique'] });
+    expect(foldValidations([expectEv('Q2')], [w0({ status: 'injected', injectedAt: NOW + H })], NOW + 3.5 * H).items[0]!.repliedBy).toBeUndefined();
+  });
   test('une déclaration tardive ne rouvre pas une question tranchée', () => {
     const s = foldValidations([answer('Q1', NOW), expectEv('Q1', NOW + H)], [], NOW + 2 * H);
     expect(s.items[0]).toMatchObject({ state: 'tranchee', to: 'Camille Martin', changes: 0 });

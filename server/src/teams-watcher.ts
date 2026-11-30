@@ -1686,6 +1686,7 @@ export interface ValItem {
   state: ValState; to: string | null; expectedAt: number | null; chatId: string | null;
   /** ticket que la décision nomme (`--hd`), tel qu'écrit ; null sans ticket. */ hd?: string | null;
   /** « aucun ticket » dit explicitement (`--hd aucun`) : rien à recopier, et ce n'est pas un oubli. */ noTicket?: boolean;
+  /** non-qualifiee : auteurs des messages transmis, qui ne sont pas forcément la personne à qui la question est posée. */ repliedBy?: string[];
   /** dernière décision et sa recopie sur le ticket ('ok', 'skip:<raison>', 'echec', 'attente' ; 'a-venir' : ticket nommé après coup, pas encore recopiée). */ evt: string | null; exported?: string;
 }
 export interface ValSummary { total: number; settled: number; refused: number; pending: number; expected: number; unqualified: number; unanswered: number; /** questions aux avis divergents */ diverging: number; items: ValItem[] }
@@ -1923,7 +1924,11 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
     // Déclarée sans décision : l'attente de son fil dit si la réponse est venue, a été oubliée, ou n'est jamais venue.
     const w = linkedWait({ sessionId: events[0]!.sessionId, at: it.expectedAt ?? it.at, chat: it.chatId }, waits);
     if (w?.status === 'expired') it.state = 'sans-reponse';
-    else if (w?.status === 'injected' && w.injectedAt && now - w.injectedAt >= UNQUALIFIED_MS) it.state = 'non-qualifiee';
+    else if (w?.status === 'injected' && w.injectedAt && now - w.injectedAt >= UNQUALIFIED_MS) {
+      it.state = 'non-qualifiee';
+      const from = [...new Set((w.replies ?? []).map((r) => r.from).filter(Boolean))];
+      if (from.length) it.repliedBy = from;
+    }
   }
   return { all, find };
 }

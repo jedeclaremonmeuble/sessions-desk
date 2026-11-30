@@ -1736,7 +1736,9 @@ function validationLine(i, now) {
   const since = i.expectedAt ? T(' depuis ', ' for ') + valAge((now || Date.now()) - i.expectedAt) : '';
   if (!i.withdrawn && (i.state === 'attendue' || i.state === 'non-qualifiee' || i.state === 'sans-reponse'))
     return i.q + ' · ' + (i.state === 'attendue' ? T('⏳ attendue de ', '⏳ expected from ') + (i.to || '?') + since
-      : i.state === 'non-qualifiee' ? T('⚠️ ' + (i.to || '?') + ' a répondu, la session n’a rien enregistré', '⚠️ ' + (i.to || '?') + ' replied, the session recorded nothing')
+      : i.state === 'non-qualifiee' ? (i.repliedBy && i.repliedBy.length
+        ? T('⚠️ message de ' + i.repliedBy.join(', ') + ' transmis, la session n’a rien enregistré', '⚠️ message from ' + i.repliedBy.join(', ') + ' passed on, the session recorded nothing')
+        : T('⚠️ une réponse a été transmise, la session n’a rien enregistré', '⚠️ a reply was passed on, the session recorded nothing'))
       : T('sans réponse de ' + (i.to || '?') + ' (attente expirée)', 'no reply from ' + (i.to || '?') + ' (wait expired)'));
   // Plusieurs personnes : qui a dit quoi, et l'alerte quand un accord et un refus se font face. Le détail de chacune
   // (date, canal, recopie) est dans la question dépliée.
