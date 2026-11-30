@@ -20,7 +20,7 @@ import { describe, validate } from './schema.ts';
 /** Chemins protégés : leur valeur (présente, absente ou changée) doit rester celle du fichier sur disque. */
 export const PROTECTED = [
   'claudeArgs', 'tailscaleExe', 'editor', 'peers', 'newSession.folders', 'autoLaunch', 'autoReopen',
-  'modules.launcher', 'modules.tickets.lookup', 'modules.automations', 'modules.quota.file', 'modules.deployments', 'modules.gestures', 'modules.workflows', 'modules.team', 'modules.environments', 'modules.aidlc.command', 'modules.events', 'modules.connections',
+  'modules.launcher', 'modules.tickets.lookup', 'modules.automations', 'modules.quota.file', 'modules.deployments', 'modules.gestures', 'modules.workflows', 'modules.team', 'modules.environments', 'modules.aidlc.command', 'modules.flags', 'modules.events', 'modules.connections',
   'modules.teams.export', 'modules.teams.ticketWatch','modules.teams.inbound.cwd', 'modules.teams.inbound.domains',
   'modules.teams.tenant', 'modules.teams.clientId', 'modules.teams.scope', 'modules.teams.mailScope',
   'modules.teams.readScope', 'modules.teams.sendScope', 'modules.teams.serverUrl',

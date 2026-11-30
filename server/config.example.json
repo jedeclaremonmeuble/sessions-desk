@@ -98,6 +98,13 @@
     "aidlc": {
       "enabled": true
     },
+    "flags": {
+      "command": [
+        "python",
+        "C:\\tools\\flags.py"
+      ],
+      "everyMinutes": 5
+    },
     "environments": {
       "command": [
         "node",

@@ -595,6 +595,32 @@
             }
           }
         },
+        "flags": {
+          "description": "The state of the feature flags each session concerns, read from the output of a command of this machine: the sheet of a session shows them per environment, its line flags one the flag tool does not know. Read-only: nothing creates or switches a flag.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "command"
+          ],
+          "properties": {
+            "command": {
+              "type": "array",
+              "description": "The program, then its arguments. It receives the open sessions as JSON on its input (folder, work worktree, branch, pull request, ticket) and prints their flags and the state of each as JSON (format in the README).",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400
+              },
+              "maxItems": 20
+            },
+            "everyMinutes": {
+              "type": "number",
+              "description": "How often the command runs, in minutes (5 by default).",
+              "minimum": 1,
+              "maximum": 1440
+            }
+          }
+        },
         "environments": {
           "description": "Test environments set up per branch, read from the output of a command of this machine: the sheet of a session shows the one of its branch (slot, addresses, expiry).",
           "type": "object",

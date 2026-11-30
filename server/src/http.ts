@@ -12,6 +12,7 @@ import { ClaudeCodeProbe } from './claude-code.ts';
 import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
 import { AidlcProbe } from './aidlc.ts';
+import { FlagsProbe, type FlagsSession } from './flags.ts';
 import { ConnectionsProbe } from './connections.ts';
 import { namedProbes } from './probes.ts';
 import { pairedOf } from './browser.ts';
@@ -217,6 +218,8 @@ export class Server {
   readonly environments: EnvironmentsProbe | null;
   /** Travail AI-DLC des sessions (module « aidlc », lu à chaud dans la configuration) : lectures seules. */
   readonly aidlc = new AidlcProbe();
+  /** Feature flags des sessions (module « flags », lu à chaud dans la configuration) : une commande du poste, lecture seule. */
+  readonly flags = new FlagsProbe();
   /** Connexion des outils en ligne de commande (module « connections », relu à chaud) : tâches de fond permises. */
   readonly connections: ConnectionsProbe | null;
   /** Autres postes du propriétaire (peers.ts) : serveur principal seulement. */
@@ -257,7 +260,7 @@ export class Server {
     d.waits = new TeamsWaits(() => d.sf('teams-waits'), () => this.cfg.modules.teams);
     this.teams = new TeamsHttp({ dir: () => d.sf('teams-waits'), on: () => this.cfg.modules.teams, primary: this.cfg.primary, claude: this.cfg.claude, configFile: this.cfg.configFile,
       folders: () => d.newFolders(), changed: () => d.waits?.forget() });
-    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
+    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
@@ -852,6 +855,9 @@ export class Server {
           // du poste, elle, est une tâche de fond : pas lancée quand elles sont interdites.
           const am = this.cfg.modules.aidlc;
           if (am && !(am.command.length && this.cfg.noBackground)) this.aidlc.maybeRun(now, ((st as { sessions?: { sessionId: string; cwd: string | null; wt: string | null; headless?: boolean }[] }).sessions ?? []).filter((x) => !x.headless).map((x) => ({ sessionId: x.sessionId, cwd: x.cwd, wt: x.wt })), am.command, am.everySeconds); else this.aidlc.clear();
+          // Module « flags » : la commande du poste est une tâche de fond — pas lancée quand elles sont interdites.
+          const fm = this.cfg.modules.flags;
+          if (fm && !this.cfg.noBackground) this.flags.maybeRun(now, flagsSessions(st), fm); else this.flags.clear();
           this.#firstState();
           if (!this.cfg.noBackground && now - lastWatch >= 2000) {
             lastWatch = now; setPhase('veille'); lw.step('veille');
@@ -1215,3 +1221,18 @@ export class Server {
 const arr = psArray;
 /** [int]"0$x" ; lève (500) si ce n'est pas un entier, comme le .ps1. */
 function parseIntZero(s: string | null): number { return psIntZero(s); }
+
+/** Ce que la commande du module « flags » reçoit des sessions ouvertes avec terminal : dossier de lancement, worktree
+ *  de travail, branche, pull request et ticket quand le serveur les connaît. PURE. */
+export function flagsSessions(st: unknown): FlagsSession[] {
+  const list = (st as { sessions?: unknown } | null)?.sessions;
+  const out: FlagsSession[] = [];
+  for (const x of Array.isArray(list) ? list as Record<string, unknown>[] : []) {
+    if (!x || x.headless || typeof x.sessionId !== 'string') continue;
+    const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+    const git = x.git as { branch?: unknown } | null | undefined, pr = Number(x.pr);
+    out.push({ id: x.sessionId, cwd: str(x.cwd), workDir: str(x.wt), branch: str(git?.branch), pr: Number.isInteger(pr) && pr > 0 ? pr : null,
+      prState: str((x.prInfo as { state?: unknown } | null | undefined)?.state), ticket: str(x.topicHd) });
+  }
+  return out;
+}

@@ -2906,6 +2906,68 @@ function envBlock(it) {
   return box;
 }
 
+// ── Feature flags de la session (module « flags » : it.flags ; serveur : flags.ts) ──
+// L'état d'un flag dans un environnement : ce qu'on en dit et sa couleur. Un état que la page ne connaît pas (ou un
+// environnement pas lu) est « inconnu », jamais « éteint ». PURE (testée).
+function flagEnvView(e) {
+  const s = e && e.state;
+  if (s === 'on') return { level: 'ok', text: T('allumé', 'on') };
+  if (s === 'partial') return { level: 'pending', text: (e.detail || T('partiel', 'partial')) };
+  if (s === 'off') return { level: 'draft', text: T('éteint', 'off') };
+  return { level: 'draft', text: T('inconnu', 'unknown') };
+}
+// Pourquoi un flag est rattaché à la session, en mots ; une origine que la page ne connaît pas est montrée telle
+// quelle. PURE (testée).
+function flagWhy(why) {
+  const words = { created: T('créé par la branche', 'created by the branch'), touched: T('touché par le diff', 'touched by the diff'), plan: T('annoncé par la PR', 'announced by the PR'), ticket: T('porté par le ticket', 'carried by the ticket') };
+  return (Array.isArray(why) ? why : []).map(w => words[w] || w).join(', ');
+}
+// Un flag est DÉCLARÉ quand la branche le crée, que la PR l'annonce ou que le ticket le porte : seul celui-là est
+// signalé. Un flag seulement « touché » vient d'une détection dans le diff, qui peut se tromper. PURE (testée).
+function flagDeclared(f) { return Array.isArray(f.why) && f.why.some(w => w !== 'touched'); }
+// Ce que la ligne de la session signale : un flag déclaré que l'outil ne connaît pas (rouge : le code qui le lit
+// obtient « éteint »), sinon un flag créé par la branche et encore éteint dans le DERNIER environnement de la liste
+// alors que la PR est mergée (orange). null quand il n'y a rien à signaler. PURE (testée).
+function flagTag(fl, merged) {
+  const list = fl && Array.isArray(fl.list) ? fl.list : [];
+  const gone = list.filter(f => f.missing && flagDeclared(f));
+  if (gone.length) return { level: 'ko', text: gone.length > 1 ? T(gone.length + ' flags absents', gone.length + ' flags missing') : T('flag absent', 'flag missing'),
+    tip: T('Flag inconnu de l’outil de flags — le code qui le lit obtient « éteint » :\n', 'Flag unknown to the flag tool — the code that reads it gets "off":\n') + gone.map(f => f.name).join('\n') };
+  if (!merged) return null;
+  const last = f => (Array.isArray(f.envs) && f.envs.length ? f.envs[f.envs.length - 1] : null);
+  const off = list.filter(f => !f.missing && Array.isArray(f.why) && f.why.includes('created') && last(f) && last(f).state === 'off');
+  if (!off.length) return null;
+  return { level: 'pending', text: T('flag éteint en ' + last(off[0]).name, 'flag off in ' + last(off[0]).name),
+    tip: T('PR mergée, flag créé par la branche encore éteint en ' + last(off[0]).name + ' :\n', 'Pull request merged, flag created by the branch still off in ' + last(off[0]).name + ':\n') + off.map(f => f.name).join('\n') };
+}
+// Les lignes du bloc : un flag absent d'abord, puis l'ordre reçu ; chacune avec ses environnements (couleur, texte,
+// restrictions au survol) et son origine. PURE (testée).
+function flagRows(fl) {
+  const list = fl && Array.isArray(fl.list) ? fl.list.filter(f => f && typeof f.name === 'string') : [];
+  return list.map((f, i) => ({ f, i })).sort((a, b) => (a.f.missing ? 0 : 1) - (b.f.missing ? 0 : 1) || a.i - b.i).map(({ f }) => ({
+    name: f.name, url: typeof f.url === 'string' ? f.url : '', missing: !!f.missing, why: flagWhy(f.why),
+    envs: (Array.isArray(f.envs) ? f.envs : []).map(e => ({ name: e.name, ...flagEnvView(e), tip: (Array.isArray(e.restrictions) ? e.restrictions : []).join('\n') })),
+  }));
+}
+function flagTagEl(it, cls) { const g = isLive(it) ? flagTag(it.flags, prMerged(it)) : null; if (!g) return null; const x = el('span', cls + ' ' + g.level, '🚩 ' + g.text); x.title = g.tip; return x; }
+function flagBlock(it) {
+  const fl = it.flags, rows = flagRows(fl); if (!rows.length) return null;
+  const box = el('div', 'envbox flagbox');
+  for (const r of rows) {
+    const line = el('div', 'gl');
+    const w = el(r.url ? 'a' : 'span', 'gw', '🚩 ' + r.name); if (r.url) { w.href = r.url; w.target = '_blank'; w.rel = 'noopener'; }
+    w.title = T('Feature flag que la session concerne', 'Feature flag the session concerns'); line.append(w);
+    if (r.missing) { const t = el('span', 'tag ko', T('absent de l’outil', 'not in the flag tool')); t.title = T('L’outil de flags ne connaît pas ce flag : le code qui le lit obtient « éteint »', 'The flag tool does not know this flag: the code that reads it gets "off"'); line.append(t); }
+    else for (const e of r.envs) { const t = el('span', 'tag ' + e.level, e.name + ' ' + e.text + (e.tip ? ' *' : '')); if (e.tip) t.title = e.tip; line.append(t); }
+    if (r.why) line.append(' · ' + r.why);
+    box.append(line);
+  }
+  const l2 = el('div', 'gl gl2'); l2.textContent = fl.at ? T('lu il y a ' + ago(data.now - fl.at), 'read ' + ago(data.now - fl.at) + ' ago') : '';
+  if (fl.error) { const t = el('span', 'tag ko', T('relevé en échec', 'reading failed')); t.title = T('La commande du module « flags » a échoué : ce qui est affiché date du dernier relevé réussi', 'The command of the "flags" module failed: what is shown dates from the last successful reading'); l2.append(t); }
+  box.append(l2);
+  return box;
+}
+
 // ── Ménage : fermer d'un coup les sessions qui peuvent se fermer (le serveur revérifie la règle) ──
 // La fermeture tourne EN FOND sur le serveur (jusqu'à 15 s par session) : la demande répond tout de suite, l'état
 // publie l'avancement (`closing`) et la page annonce le résultat quand il arrive. Une seule fermeture groupée à la fois.
@@ -3359,6 +3421,7 @@ function mosaicTile(t) {
     if (mcpDownTag(it.mcpDown)) { const x = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); sub.append(' ', x); }
     { const x = browserTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = aidlcTagEl(it, 'tag'); if (x) sub.append(' ', x); }
+    { const x = flagTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = accountTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     const fu = mosaicFull.get(t.key);
     const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text, it) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
@@ -4724,6 +4787,7 @@ function renderList() {
       if (mdt) { const x = el('span', 'tw mcpdown', mdt); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); r.append(x); }
       { const x = browserTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = aidlcTagEl(it, 'tw'); if (x) r.append(x); }
+      { const x = flagTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = accountTagEl(it, 'tw'); if (x) r.append(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
       if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); r.append(x); }
@@ -6904,6 +6968,7 @@ function renderDetail(force) {
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = aidlcTagEl(it, 'tag'); if (t) chip.append(t); }
+  { const t = flagTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = accountTagEl(it, 'tag'); if (t) chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
@@ -6998,6 +7063,7 @@ function renderDetail(force) {
   if (it.kind === 'peer') fiche.append(hostBlock(it));
   if (isLive(it)) fiche.append(gitBlock(it));
   { const eb = it.kind === 'open' && data.environments ? envBlock(it) : null; if (eb) fiche.append(eb); }
+  { const fb = isLive(it) && it.flags ? flagBlock(it) : null; if (fb) fiche.append(fb); }
   { const gb = gestData ? gestBlock(it) : null; if (gb) fiche.append(gb); }
   // Résumé de la session : sa section de la colonne, sinon un bloc dépliable de l'en-tête.
   if (it.sessionId) {
