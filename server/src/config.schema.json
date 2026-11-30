@@ -394,7 +394,7 @@
             },
             "lookup": {
               "type": "array",
-              "description": "Read-only command that prints one ticket as JSON: {id} becomes the id (appended when absent). The JSON is tool-neutral — id, title, description, requester, assignee, createdAt, status, priority, kind, domain, severity, clients (a number), teamsUrl, exchanges (id, type, date, author, text, requester, teams, draft, files) — see \"Reading a ticket\" in the README. Absent: no ticket is read. Protected: not editable from the page.",
+              "description": "Read-only command that prints one ticket as JSON: {id} becomes the id (appended when absent). The JSON is tool-neutral — id, title, description, requester, assignee, createdAt, status, priority, kind, domain, severity, clients (a number), teamsUrl, people (name, role), exchanges (id, type, date, author, text, requester, teams, draft, files) — see \"Reading a ticket\" in the README. Absent: no ticket is read. Protected: not editable from the page.",
               "maxItems": 12,
               "items": { "type": "string", "minLength": 1, "maxLength": 400 }
             }

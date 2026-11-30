@@ -282,6 +282,9 @@ refusals, and the page shows the conversation as started by that session), then 
    question, or a question with a preview, and `asideKeys` finds "Chat about this": a numbered option, or the line
    under the last option of a preview, reached with the arrows): its button picks that line, keeps the
    instruction (`baskPending`, two minutes) and drops it into the reply box when the card of the same call shows.
+   The recipient comes from a list (`baskPeople`): the people the session's ticket concerns — `people` of the
+   read contract, which the tagger writes in the session's tag file and `sessionPeople` (`state.ts`) puts on the
+   session as `it.people` — the requester first, then the requester and assignee tags; a free field otherwise.
    While questions declared by a session under AI-DLC are still expected (`validations[…].expected`, `aidlcBiz`),
    `aidlcTag(a, biz)` adds "waits for a colleague" to its tag (level `biz`) and the plan block says how many.
 

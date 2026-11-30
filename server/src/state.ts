@@ -3,7 +3,7 @@
 // Get-RebootInfo, Write-StatusChanges, Get-State, Get-Closed, Get-NewFolders, favoris, masquées, « vu »).
 // Chaque fonction garde le nom de son original en commentaire ; les règles invisibles (ordre, troncatures,
 // caches) sont couvertes par les tests de parité (test/parity/).
-import { ticketsView } from './tickets.ts';
+import { ticketPeople, ticketsView, type TicketPerson } from './tickets.ts';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -472,7 +472,7 @@ export class Dashboard {
 
   // ───── Get-SessionTags ─────
   // Écrits par l'étiqueteur (tagger.ts, tâche planifiée) dans state/session-tags/<id>.json ; relus quand le fichier change.
-  tagsCache = new Map<string, { k: string; tags: SessionTag[] | null }>();
+  tagsCache = new Map<string, { k: string; tags: SessionTag[] | null; people: TicketPerson[] | null }>();
   /** Tags de la session : ceux de l'étiqueteur, corrigés à la main (Get-SessionTags). */
   sessionTags(id: string): SessionTag[] | null {
     this.reloadTagsManual();
@@ -486,8 +486,13 @@ export class Dashboard {
     if (!st) { this.tagsCache.delete(id); return null; }
     const k = `${st.mtimeMs}/${st.size}`;
     let c = this.tagsCache.get(id);
-    if (!c || c.k !== k) { c = { k, tags: cleanTags((readJson(p) as { tags?: unknown } | undefined)?.tags) }; this.tagsCache.set(id, c); }
+    if (!c || c.k !== k) { const j = readJson(p) as { tags?: unknown; people?: unknown } | undefined; c = { k, tags: cleanTags(j?.tags), people: ticketPeople(j?.people) }; this.tagsCache.set(id, c); }
     return c.tags;
+  }
+  /** Qui le ticket de la session concerne, tel que l'étiqueteur l'a lu (`people` du contrat de lecture). */
+  sessionPeople(id: string): TicketPerson[] | undefined {
+    this.autoTags(id);
+    return this.tagsCache.get(id)?.people ?? undefined;
   }
 
   // ───── Correction à la main : sessions-dashboard-tags-manual.json, écrit par le serveur principal ─────
@@ -917,7 +922,7 @@ export class Dashboard {
       const steps = m.path && !headless ? stepsView(this.stepsScan.peek(m.path), sug ?? kept ?? (verdict?.v && verdict.reply ? verdict.reply : null)) : null;
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
-        wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
+        wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), people: this.sessionPeople(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
         status, stale, spin: ieq(status, 'busy') ? this.spinOf(s) : null, bg: null, headless, entrypoint: s.entrypoint ?? null, hookStop: this.stops.get(sid) ?? 0, waitingFor: s.waitingFor ?? null,
         // « À relire » : fin de tour après le dernier « vu » — sauf tour sans nouveauté (réveil programmé à réponse
         // identique, relance du veilleur), où c'est la fin du dernier tour qui comptait qui fait foi.

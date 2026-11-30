@@ -50,7 +50,21 @@ export interface LlmResult { at: number; title: string | null; fonction: string[
 export const LLM_VERSION = 3;
 /** `requester` : qui a ouvert le ticket, `assignee` : à qui il est confié (contrat de lecture, tickets.ts) ; absent ou
  *  null : inconnu. */
-export interface HdInfo { domain: string | null; title: string | null; requester?: string | null; assignee?: string | null }
+/** Une personne que le ticket concerne (`people` du contrat de lecture, tickets.ts). */
+export interface TicketPerson { name: string; role: 'requester' | 'owner' | 'follower' }
+/** `people` du contrat de lecture, nettoyé — même règle que `ticketPeople` de tickets.ts, recopiée ici : ce fichier
+ *  n'importe rien de local. null : personne. PURE. */
+export function hdPeople(raw: unknown): TicketPerson[] | null {
+  const out: TicketPerson[] = [], seen = new Set<string>();
+  for (const x of Array.isArray(raw) ? raw : []) {
+    const p = x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : null; if (!p || typeof p.name !== 'string') continue;
+    const name = p.name.replace(/\s+/g, ' ').trim().slice(0, 60), k = name.toLowerCase();
+    if (!name || seen.has(k) || out.length >= 12) continue;
+    seen.add(k); out.push({ name, role: p.role === 'requester' || p.role === 'owner' ? p.role : 'follower' });
+  }
+  return out.length ? out : null;
+}
+export interface HdInfo { domain: string | null; title: string | null; requester?: string | null; assignee?: string | null; people?: TicketPerson[] | null }
 /** Ce que la lecture a relevé d'un transcript. `files` : chemin relatif → 'w' (écrit) ou 'r' (lu seulement). */
 export interface Acc {
   offset: number; cwd: string | null; entrypoint: string | null; branch: string | null;
@@ -68,6 +82,8 @@ export const ACC_VERSION = 2;
 export interface TagFile {
   sessionId: string; rulesVersion: number | string; accVersion?: number; computedAt: number; transcriptLen: number; acc: Acc; hdPending: boolean;
   llm?: LlmResult | null; tags: Tag[];
+  /** Qui le ticket de la session concerne (`people` du contrat de lecture) ; absent : personne de connu. */
+  people?: TicketPerson[] | undefined;
 }
 
 const MAX_FILES = 3000;
@@ -461,7 +477,7 @@ export interface PassResult {
 }
 
 const HD_TTL = 7 * 86400000, HD_NULL_TTL = 86400000;
-type HdEntry = { domain: string | null; title?: string | null; requester?: string | null; assignee?: string | null; at: number };
+type HdEntry = { domain: string | null; title?: string | null; requester?: string | null; assignee?: string | null; people?: TicketPerson[] | null; at: number };
 
 /** Une passe : chaque transcript changé (ou en attente d'un domaine HD) est relu depuis son dernier octet et re-tagué ;
  *  puis les sessions qui attendent une proposition du petit modèle la reçoivent, par lots. */
@@ -474,17 +490,17 @@ export function runPass(o: PassOptions): PassResult {
   let hdCache: Record<string, HdEntry> = {};
   try { hdCache = JSON.parse(readFileSync(cachePath, 'utf8')); } catch { /* premier passage */ }
   let cacheDirty = false;
-  // Une entrée sans `title`, `requester` ou `assignee` (cache d'une version antérieure) est relue pour avoir le titre,
-  // le demandeur et le responsable de la demande, dans le budget de la passe.
+  // Une entrée sans `title`, `requester`, `assignee` ou `people` (cache d'une version antérieure) est relue pour avoir
+  // le titre, le demandeur, le responsable et les personnes concernées de la demande, dans le budget de la passe.
   const hdOf = (hd: string): { info: HdInfo; pending: boolean } => {
     const id = o.cfg.tickets ? ticketIdOfRef(hd, o.cfg.tickets) : hd; const e = hdCache[id];
-    const cached: HdInfo = { domain: e?.domain ?? null, title: e?.title ?? null, requester: e?.requester ?? null, assignee: e?.assignee ?? null };
-    if (e && 'title' in e && 'requester' in e && 'assignee' in e && now - e.at < (e.domain ? HD_TTL : HD_NULL_TTL)) return { info: cached, pending: false };
+    const cached: HdInfo = { domain: e?.domain ?? null, title: e?.title ?? null, requester: e?.requester ?? null, assignee: e?.assignee ?? null, people: e?.people ?? null };
+    if (e && 'title' in e && 'requester' in e && 'assignee' in e && 'people' in e && now - e.at < (e.domain ? HD_TTL : HD_NULL_TTL)) return { info: cached, pending: false };
     if (res.hdLookups >= o.cfg.maxHdLookupsPerPass) return { info: cached, pending: !e };
     res.hdLookups++;
     const d = o.hdLookup(id);
     if (d === undefined) return { info: cached, pending: !e };
-    const info: HdInfo = { domain: d?.domain ?? null, title: d?.title ?? null, requester: d?.requester ?? null, assignee: d?.assignee ?? null };
+    const info: HdInfo = { domain: d?.domain ?? null, title: d?.title ?? null, requester: d?.requester ?? null, assignee: d?.assignee ?? null, people: d?.people ?? null };
     hdCache[id] = { ...info, at: now }; cacheDirty = true;
     return { info, pending: false };
   };
@@ -523,8 +539,8 @@ export function runPass(o: PassOptions): PassResult {
       if (tf.acc.hd.length) {
         // Par hdOf, pas le cache seul : une session inchangée dont la demande n'a pas de titre en cache le fait relire.
         const r = hdOf(tf.acc.hd[0]!); hdDomain = r.info.domain; hdTitle = r.info.title; hdRequester = r.info.requester ?? null; hdAssignee = r.info.assignee ?? null;
-        const tags = decide(tf.acc, hdDomain, o.cfg, tf.llm, hdRequester, hdAssignee);
-        if (JSON.stringify(tags) !== JSON.stringify(tf.tags)) { tf = { ...tf, tags, computedAt: now }; write(out, tf); }
+        const tags = decide(tf.acc, hdDomain, o.cfg, tf.llm, hdRequester, hdAssignee), people = r.info.people ?? undefined;
+        if (JSON.stringify(tags) !== JSON.stringify(tf.tags) || JSON.stringify(people ?? null) !== JSON.stringify(tf.people ?? null)) { tf = { ...tf, tags, people, computedAt: now }; write(out, tf); }
       }
     } else {
       const left = o.cfg.maxBytesPerPass - res.bytes;
@@ -536,11 +552,11 @@ export function runPass(o: PassOptions): PassResult {
         res.bytes += readFrom(f.path, acc, f.size, left);
         if (cut) res.budgetHit = true;
       }
-      let pending = false;
-      if (acc.hd.length) { const r = hdOf(acc.hd[0]!); hdDomain = r.info.domain; hdTitle = r.info.title; hdRequester = r.info.requester ?? null; hdAssignee = r.info.assignee ?? null; pending = r.pending; }
+      let pending = false, people: TicketPerson[] | undefined;
+      if (acc.hd.length) { const r = hdOf(acc.hd[0]!); people = r.info.people ?? undefined; hdDomain = r.info.domain; hdTitle = r.info.title; hdRequester = r.info.requester ?? null; hdAssignee = r.info.assignee ?? null; pending = r.pending; }
       if (pending) res.pending++;
       const llm = prev?.llm ?? null;
-      tf = { sessionId: f.id, rulesVersion: o.cfg.rulesVersion, accVersion: ACC_VERSION, computedAt: now, transcriptLen: cut ? -1 : f.size, acc, hdPending: pending, llm, tags: decide(acc, hdDomain, o.cfg, llm, hdRequester, hdAssignee) };
+      tf = { sessionId: f.id, rulesVersion: o.cfg.rulesVersion, accVersion: ACC_VERSION, computedAt: now, transcriptLen: cut ? -1 : f.size, acc, hdPending: pending, llm, tags: decide(acc, hdDomain, o.cfg, llm, hdRequester, hdAssignee), people };
       write(out, tf);
       res.updated++;
     }
@@ -626,8 +642,9 @@ function lookupArgs(id: string, t: TaggerTickets): string[] | null {
   return t.lookup.some((x) => x.includes('{id}')) ? a : [...a, id];
 }
 
-/** Domaine, titre, demandeur et responsable d'un ticket par la commande de lecture du module « tickets » (`lookup`,
- *  lecture seule) : `title`, `domain`, `requester` et `assignee` du contrat de lecture (tickets.ts). */
+/** Domaine, titre, demandeur, responsable et personnes concernées d'un ticket par la commande de lecture du module
+ *  « tickets » (`lookup`, lecture seule) : `title`, `domain`, `requester`, `assignee` et `people` du contrat de lecture
+ *  (tickets.ts). */
 export function ticketLookup(t: TaggerTickets): (id: string) => HdInfo | null | undefined {
   return (id) => {
     const a = lookupArgs(id, t); if (!a) return null;
@@ -636,7 +653,7 @@ export function ticketLookup(t: TaggerTickets): (id: string) => HdInfo | null | 
       const j = JSON.parse(out);
       const d = j?.domain, ti = j?.title;
       const person = (x: unknown): string | null => (typeof x === 'string' && x.trim() ? x.trim().slice(0, 60) : null);
-      return { domain: typeof d === 'string' && d ? d : null, title: typeof ti === 'string' && ti ? ti.slice(0, 200) : null, requester: person(j?.requester), assignee: person(j?.assignee) };
+      return { domain: typeof d === 'string' && d ? d : null, title: typeof ti === 'string' && ti ? ti.slice(0, 200) : null, requester: person(j?.requester), assignee: person(j?.assignee), people: hdPeople(j?.people) };
     } catch {
       // Ticket introuvable, hors périmètre, réseau : null, mémorisé UN jour (sinon un ticket supprimé reprendrait le
       // budget de chaque passe). Commande absente : la passe n'appelle pas cette fonction (main).

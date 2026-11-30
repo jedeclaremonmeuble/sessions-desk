@@ -3,7 +3,8 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { classify, decide, featureSlug, feedLine, isFeatureSlug, launchKind, LLM_VERSION, newAcc, parseLlm, relPath, runPass, taggerConfigFrom, topDirs, useConfig, weeklyQuotaPct, worktreeOf, type Acc, type TaggerConfig } from '../src/tagger.ts';
+import { ticketPeople } from '../src/tickets.ts';
+import { classify, decide, featureSlug, feedLine, hdPeople, isFeatureSlug, launchKind, LLM_VERSION, newAcc, parseLlm, relPath, runPass, taggerConfigFrom, topDirs, useConfig, weeklyQuotaPct, worktreeOf, type Acc, type TaggerConfig } from '../src/tagger.ts';
 
 const cfg = taggerConfigFrom(JSON.parse(readFileSync(new URL('./fixtures/tagger-config.json', import.meta.url), 'utf8')));
 useConfig(cfg);
@@ -152,6 +153,19 @@ describe('passe', () => {
     expect(vals(decide({ ...acc, entrypoint: 'sdk-cli' }, null, cfg, null, 'DURAND Alex'), 'demandeur')).toEqual([]);   // automate : ses tickets sont des exemples
   });
 
+  test('personnes du ticket : écrites dans le fichier de la session, relues pour une entrée de cache qui ne les connaît pas', () => {
+    const { proj, out } = setup();
+    writeFileSync(join(proj, ID + '.jsonl'), user('HD-555555') + '\n');
+    const P = { projectsDir: join(root, 'projects'), outDir: out, cfg };
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, '_hd-domains.json'), JSON.stringify({ 555555: { domain: 'Compta', title: 'Export', requester: 'MARTIN Camille', assignee: null, at: Date.now() } }));
+    const people = [{ name: 'MARTIN Camille', role: 'requester' as const }, { name: 'PETIT Sam', role: 'owner' as const }];
+    let r = runPass({ ...P, hdLookup: () => ({ domain: 'Compta', title: 'Export', requester: 'MARTIN Camille', assignee: null, people }) });
+    expect(r.hdLookups).toBe(1); expect(read(out).people).toEqual(people);
+    r = runPass({ ...P, hdLookup: () => { throw new Error('relu'); } });
+    expect(r).toMatchObject({ skipped: 1, hdLookups: 0 }); expect(read(out).people).toEqual(people);
+  });
+
   test('responsable : à qui le ticket est confié, relu pour une entrée de cache qui ne le connaît pas ; jamais pour un automate', () => {
     const { proj, out } = setup();
     writeFileSync(join(proj, ID + '.jsonl'), user('HD-555555') + '\n');
@@ -165,6 +179,10 @@ describe('passe', () => {
     expect(vals(read(out).tags, 'demandeur')).toEqual(['MARTIN Camille']);
     r = runPass({ ...P, hdLookup: () => { throw new Error('relu'); } });
     expect(r).toMatchObject({ skipped: 1, hdLookups: 0 }); expect(vals(read(out).tags, 'responsable')).toEqual(['DURAND Alex']);
+    expect(read(out).people).toBeUndefined();
+    expect(hdPeople([{ name: '  MARTIN   Camille ', role: 'requester' }, { name: 'martin camille', role: 'owner' }, { name: 'PETIT Sam', role: 'inconnu' }, { name: '' }, null, 'x']))
+      .toEqual(ticketPeople([{ name: 'MARTIN Camille', role: 'requester' }, { name: 'PETIT Sam' }]));
+    expect(hdPeople(undefined)).toBeNull(); expect(ticketPeople([])).toBeNull();
     const acc = feed([user('Regarde HD-555555')]);
     expect(vals(decide(acc, null, cfg, null, null, 'DURAND Alex'), 'responsable')).toEqual(['DURAND Alex']);
     expect(vals(decide(acc, null, cfg, null, 'MARTIN Camille'), 'responsable')).toEqual([]);                      // ticket confié à personne

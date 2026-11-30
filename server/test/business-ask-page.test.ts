@@ -39,3 +39,26 @@ describe('businessAsk', () => {
     expect(t).toContain('questionnaire of the current stage of the work 261120-rappel');
   });
 });
+
+// ── À qui demander : les personnes du ticket, le demandeur d'abord.
+const pm = /\nfunction baskPeople\(people, tags\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!pm) throw new Error('baskPeople introuvable dans la page');
+const baskPeople = new Function(`${pm[0]}; return baskPeople;`)() as (people: unknown, tags: unknown) => Array<{ name: string; role: string }>;
+
+describe('baskPeople — les destinataires proposés', () => {
+  test('le demandeur d’abord, puis le référent du domaine, puis ceux qui suivent le ticket', () => {
+    expect(baskPeople([{ name: 'DURAND Alex', role: 'follower' }, { name: 'PETIT Sam', role: 'owner' }, { name: 'MARTIN Camille', role: 'requester' }], [])).toEqual([
+      { name: 'MARTIN Camille', role: 'requester' }, { name: 'PETIT Sam', role: 'owner' }, { name: 'DURAND Alex', role: 'follower' }]);
+  });
+  test('sans `people` : le demandeur et le responsable des tags de la session', () => {
+    expect(baskPeople(undefined, [{ axis: 'responsable', v: 'DURAND Alex', src: 'hd' }, { axis: 'domaine', v: 'compta', src: 'hd' }, { axis: 'demandeur', v: 'MARTIN Camille', src: 'hd' }])).toEqual([
+      { name: 'MARTIN Camille', role: 'requester' }, { name: 'DURAND Alex', role: 'assignee' }]);
+  });
+  test('une même personne n’est proposée qu’une fois, sous son premier rôle', () => {
+    expect(baskPeople([{ name: 'MARTIN  Camille', role: 'requester' }, { name: 'martin camille', role: 'follower' }], [{ axis: 'demandeur', v: 'MARTIN Camille', src: 'hd' }, { axis: 'responsable', v: 'Martin Camille', src: 'hd' }]))
+      .toEqual([{ name: 'MARTIN Camille', role: 'requester' }]);
+  });
+  test('rien de connu : liste vide, le champ libre reste seul', () => {
+    expect(baskPeople(null, null)).toEqual([]); expect(baskPeople([{ name: ' ' }, null, 'x'], [null])).toEqual([]);
+  });
+});

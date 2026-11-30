@@ -786,6 +786,11 @@ declares each question (`validation expect`) and ends its turn: it is listed und
 free. When the reply is handed to it, it records each decision, writes it down in the questionnaire of its AI-DLC
 stage when it works under AI-DLC, and resumes by itself.
 
+The recipient is picked from a list when the session's ticket names the people it concerns (`people` of
+[Reading a ticket](#reading-a-ticket)): the requester first, selected by default, then who answers for its domain,
+then who follows it; without `people`, the requester and the assignee the session's tags already carry. "Someone
+else…" brings back the free field.
+
 The dialog still open carries the same block: "Set aside and prepare the request" picks "Chat about this" for you
 and leaves the instruction in the reply box. On a question shown with a preview, where that line has no number, the
 cursor is walked down to it. While the questions are awaited, the AI-DLC tag of the session reads `… · waits for a colleague · 8/11`
@@ -1370,7 +1375,7 @@ address of the failed run and suggests no `gh` command.
 ### Reading a ticket
 
 `modules.tickets.lookup` is the one command sessions-desk runs to read a ticket: the detail of a launcher request
-shows what it returns, and the tagger takes the ticket's title, domain, requester and assignee from it. It is read-only, receives the
+shows what it returns, and the tagger takes the ticket's title, domain, requester, assignee and people from it. It is read-only, receives the
 ticket id, prints **one JSON object** (UTF-8) on its standard output and exits with a non-zero code when the ticket
 cannot be read. No field is named after a ticket tool; when yours answers in another shape, `lookup` is a small
 script of your machine that calls it and prints this:
@@ -1387,6 +1392,11 @@ script of your machine that calls it and prints this:
   "clients": 1,
   "teamsUrl": "https://teams.microsoft.com/l/message/1",
   "prs": ["https://github.com/example/repo/pull/42"],
+  "people": [
+    { "name": "MARTIN Camille", "role": "requester" },
+    { "name": "PETIT Sam", "role": "owner" },
+    { "name": "DURAND Alex", "role": "follower" }
+  ],
   "exchanges": [
     { "id": 1, "type": "PublicResponse", "date": "2026-11-19T13:00:00", "author": "cmartin", "text": "…",
       "requester": true, "teams": false, "draft": false, "files": 1 }
@@ -1395,7 +1405,9 @@ script of your machine that calls it and prints this:
 ```
 
 Only `id` is required; a missing or `null` field is not shown. `status`, `priority`, `kind`, `domain`, `severity` and
-an exchange's `type` are your tool's own labels, shown as written. `clients` is the number of customers the ticket is
+an exchange's `type` are your tool's own labels, shown as written. `people` names who the ticket concerns, each with a `role`: `requester` (opened it), `owner`
+(answers for its domain) or `follower` (any other role reads as `follower`); the form that hands a session's questions
+to a colleague offers them as recipients. `clients` is the number of customers the ticket is
 linked to, `teamsUrl` the chat thread of the ticket when it has one. `prs` lists the GitHub pull requests linked to the
 ticket: when the launcher delivered nothing itself on a request and one of them is merged (asked to `gh`, by the main
 server, every 10 minutes at most), the request reads "shipped outside the launcher", with no go-ahead awaited. Of `exchanges`, in any order: `requester` marks
