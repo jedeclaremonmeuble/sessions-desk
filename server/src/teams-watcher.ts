@@ -104,7 +104,7 @@
 //   _token.dpapi                  jeton de rafraîchissement chiffré par DPAPI (utilisateur Windows) — jamais en clair
 //   _watcher.log                  une ligne JSON par passe (jamais de jeton, jamais de texte de message)
 // Fichier autonome (aucun import local) : -Deploy le copie tel quel dans ~/.claude/scripts/teams-watcher/.
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -3252,17 +3252,45 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
 
 // ─────────────── installation du hook ───────────────
 
-export function installHook(settingsPath: string, command: string, matcher: string = HOOK_MATCHER): boolean {
-  const s = (readJson<Record<string, unknown>>(settingsPath) ?? {}) as { hooks?: Record<string, { matcher?: string; hooks: { type: string; command?: string; timeout?: number }[] }[]> };
+/** Attentes avant de retenter le remplacement de settings.json, tenu un instant par un autre programme (Windows). */
+const HOOK_RETRY_MS = [100, 250, 500, 1000, 2000];
+const BUSY_FILE = new Set(['EPERM', 'EACCES', 'EBUSY']);
+export interface HookFs { rename: (from: string, to: string) => void; sleep: (ms: number) => void }
+const hookFs: HookFs = { rename: renameSync, sleep: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } };
+
+/** Pose le hook dans settings.json (false : déjà là). Le fichier est relu à chaque essai : ce qu'un autre programme y a
+ *  écrit entre-temps reste. Présent mais illisible : jamais touché. Échec : lève, sans laisser de copie temporaire. */
+export function installHook(settingsPath: string, command: string, matcher: string = HOOK_MATCHER, fs: HookFs = hookFs): boolean {
+  for (let n = 0; ; n++) {
+    const tmp = `${settingsPath}.${process.pid}.tmp`;
+    try {
+      const next = withHook(settingsPath, command, matcher);
+      if (next === null) return false;
+      // Réécrite, pas copiée : une copie garderait la lecture seule de l'original, et refuserait la suivante.
+      if (existsSync(settingsPath)) { rmSync(settingsPath + '.bak', { force: true }); writeFileSync(settingsPath + '.bak', readFileSync(settingsPath)); }
+      writeFileSync(tmp, next, 'utf8');
+      fs.rename(tmp, settingsPath);
+      return true;
+    } catch (e) {
+      try { rmSync(tmp, { force: true }); } catch { /* l'erreur d'origine est celle à dire */ }
+      const wait = HOOK_RETRY_MS[n];
+      if (wait === undefined || !BUSY_FILE.has((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      fs.sleep(wait);
+    }
+  }
+}
+/** Texte de settings.json avec le hook, ou null s'il y est déjà. */
+function withHook(settingsPath: string, command: string, matcher: string): string | null {
+  const text = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8').replace(/^\uFEFF/, '') : '';
+  const s = (text.trim() ? JSON.parse(text) : {}) as { hooks?: Record<string, { matcher?: string; hooks: { type: string; command?: string; timeout?: number }[] }[]> };
+  if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error('un objet { … } est attendu');
   const hooks = (s.hooks ??= {});
   const post = (hooks.PostToolUse ??= []);
   const mine = post.find((e) => e.hooks?.some((h) => h.command?.includes('teams-watcher')));
-  if (mine && mine.matcher === matcher) return false;
+  if (mine && mine.matcher === matcher) return null;
   if (mine) mine.matcher = matcher;   // premier hook (Teams seul) : élargi aux outils Outlook, puis aux outils de notes déclarés
   else post.push({ matcher, hooks: [{ type: 'command', command, timeout: 15 }] });
-  if (existsSync(settingsPath)) copyFileSync(settingsPath, settingsPath + '.bak');
-  writeAtomic(settingsPath, JSON.stringify(s, null, 2));
-  return true;
+  return JSON.stringify(s, null, 2);
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -3383,7 +3411,13 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'install-hook') {
     const settings = join(home(), '.claude', 'settings.json');
     const node = process.execPath;
-    const changed = installHook(settings, `"${node}" "${join(here, 'teams-watcher.ts')}" record`, hookMatcher(cfg.ticketWatch));
+    let changed: boolean;
+    try { changed = installHook(settings, `"${node}" "${join(here, 'teams-watcher.ts')}" record`, hookMatcher(cfg.ticketWatch)); }
+    catch (e) {
+      console.error(`Hook PostToolUse NON posé : ${settings} — ${(e as Error).message}`);
+      if (BUSY_FILE.has((e as NodeJS.ErrnoException).code ?? '')) console.error('Fichier en lecture seule, ou tenu par un autre programme : le libérer, puis relancer « node teams-watcher.ts install-hook ».');
+      return 1;
+    }
     console.log(changed ? `Hook PostToolUse posé dans ${settings} (Teams + Outlook${cfg.ticketWatch?.tools.length ? ' + notes de ticket' : ''}, copie .bak).` : 'Hook déjà présent.');
     return 0;
   }
