@@ -1029,7 +1029,7 @@ button.danger { color:var(--waiting); } button.danger:hover { border-color:var(-
 /* Blocs repliables du détail d'une demande (ce qui a été développé). */
 details.hdx { margin:8px 0; padding:6px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; font-size:13px; }
 details.hdx > summary { cursor:pointer; font-weight:600; }
-details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top:6px; border-top:1px solid var(--line); } details.devr > summary { cursor:pointer; color:var(--mute); }
+details.diagx .lnote { margin-top:6px; } details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top:6px; border-top:1px solid var(--line); } details.devr > summary { cursor:pointer; color:var(--mute); }
 /* Réglages d'affichage (bouton Aa, propres au navigateur) : panneau, puis densité. Taille globale = zoom de la page,
    texte secondaire = --subk, thème = data-theme (voir le haut du fichier). */
 #disp { position:absolute; top:calc(100% + 6px); right:0; z-index:45; width:min(340px, calc(100vw / var(--zoom, 1) - 28px)); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; box-shadow:0 6px 24px rgba(0,0,0,.22); display:flex; flex-direction:column; gap:8px; }

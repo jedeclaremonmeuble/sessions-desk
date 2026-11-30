@@ -1145,7 +1145,8 @@ function renderRunDetail(it, force) {
     const hx = el('div'); hx.id = 'hdx'; body.append(hx); hdxSig = null;
     const tl = el('div'); tl.id = 'tl'; body.append(tl); tlSig = null; tlAll = false; renderTimeline(it);
     const hr = el('div'); hr.id = 'hdr'; body.append(hr); hdrSig = null;
-    // Ce qui a été développé, quel que soit le run affiché.
+    // Ce qui a été diagnostiqué, puis développé, quel que soit le run affiché.
+    const gx = el('div'); gx.id = 'diagx'; body.append(gx); diagxSig = null;
     const dx = el('div'); dx.id = 'devx'; body.append(dx); devxSig = null;
     // Le RUN affiché : ce qu'il a coûté, ses fichiers, sa conversation, et ce qu'on peut en faire (la reprendre dans un onglet).
     body.append(el('h2', null, T('Run affiché — ', 'Run shown — ') + (RUN_FR[r.phase] || r.phase) + T(' du ', ' of ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })));
@@ -1207,6 +1208,7 @@ function renderRunDetail(it, force) {
     } }
   fillExchanges(String(r.hd));
   fillRequest(String(r.hd));
+  fillDiagRecap(it);
   fillDevRecap(it);
   // LE RUN AFFICHÉ (plus bas, sous la chronologie) : son état, ce qu'il a coûté, sa conversation à reprendre.
   const rh = $('runhead');
@@ -1367,6 +1369,43 @@ function fillDevRecap(it) {
     r.append(el('summary', null, T('Compte rendu de la session de développement', 'Report of the development session')), part(d.recap));
     det.append(r);
   }
+  box.append(det);
+}
+// ── Ce qui a été DIAGNOSTIQUÉ pour la demande, lisible quel que soit le run affiché : la note que le diagnostic a
+// posée sur le ticket (note.html). Sans ce bloc, elle ne se relisait qu'en retrouvant le run de diagnostic dans la
+// frise, une fois la demande passée au développement. diagRecapOf est PURE (testée : server/test/page-pure.test.ts) :
+// runs = les runs de la demande → { dir, phase, at, note } ou null — le dernier diagnostic (ou sa suite, après une
+// réponse du demandeur) TERMINÉ qui a écrit une note. shown = le run affiché : déjà lisible plus bas, pas de doublon.
+function diagRecapOf(runs, shown) {
+  const d = (runs || []).filter(r => r && r.dir && !r.running && (r.phase === 'diagnostic' || r.phase === 'suite') && (r.files || []).some(f => f.name === 'note.html'))
+    .sort((a, b) => b.at - a.at)[0];
+  return d && d.dir !== shown ? { dir: d.dir, phase: d.phase, at: d.at, note: 'note.html' } : null;
+}
+const diagTexts = new Map();                    // 'dir/nom' → texte (null : lecture en cours ; '' : illisible). Run terminé : lu une fois.
+let diagxOpen = (() => { try { return localStorage.getItem('sd-diagx-open') === '1'; } catch { return false; } })();
+let diagxSig = null;
+function fillDiagRecap(it) {
+  const box = $('diagx'); if (!box) return;
+  const d = diagRecapOf((it.runs || [it]).map(x => x.run), it.run && it.run.dir), key = d ? d.dir + '/' + d.note : '';
+  if (d && !diagTexts.has(key)) {
+    diagTexts.set(key, null);
+    fetch('/api/launcher/file?path=' + encodeURIComponent(d.dir + '\\' + d.note), { cache:'no-store' }).then(x => (x.ok ? x.text() : '')).catch(() => '')
+      .then(t => { diagTexts.set(key, t); renderDetail(); });
+  }
+  const got = d ? diagTexts.get(key) : null;
+  const sig = d ? key + ':' + (got == null ? '…' : got.length) : '';
+  if (sig === diagxSig) return;
+  diagxSig = sig; box.replaceChildren();
+  if (!d) return;
+  const det = el('details', 'hdx diagx'); det.open = diagxOpen;
+  // Note chargée repliée : son cadre n'a pas pu prendre sa hauteur (noteFrame la mesure au chargement) — on la reprend à l'ouverture.
+  det.ontoggle = e => {
+    if (e.target !== det) return; diagxOpen = det.open; try { localStorage.setItem('sd-diagx-open', diagxOpen ? '1' : '0'); } catch {}
+    const f = det.open && det.querySelector('iframe'); if (f) try { f.style.height = Math.min(1200, f.contentDocument.documentElement.scrollHeight + 8) + 'px'; } catch {}
+  };
+  const when = new Date(d.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+  det.append(el('summary', null, T('🔍 Diagnostic — ce qui a été trouvé', '🔍 Diagnosis — what was found') + ' · ' + (RUN_FR[d.phase] || d.phase) + T(' du ', ' of ') + when));
+  det.append(got == null ? el('div', 'mute', T('lecture…', 'loading…')) : got.trim() ? noteFrame(got) : el('div', 'mute', T('(illisible)', '(unreadable)')));
   box.append(det);
 }
 // Bandeau du détail d'un run : il ne parle de conversation (ni de « Reprendre ») que si le run en a une — une étape

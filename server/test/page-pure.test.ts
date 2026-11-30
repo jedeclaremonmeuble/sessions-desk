@@ -1089,6 +1089,27 @@ describe('devRecapOf', () => {
     expect(devRecapOf(null)).toBeNull();
   });
 });
+// ───── Ce qui a été diagnostiqué pour la demande ─────
+const diagRecapOf = load(grab('diagRecapOf'), ['diagRecapOf']).diagRecapOf!;
+
+describe('diagRecapOf', () => {
+  const f = (...names: string[]) => names.map((name) => ({ name, size: 1 }));
+  const runs = [
+    { dir: 'HD-111111\d1-diag', at: 10, phase: 'diagnostic', files: f('result.md', 'note.html') },
+    { dir: 'HD-111111\d2-suite', at: 20, phase: 'suite', files: f('result.md', 'note.html') },
+    { dir: 'HD-111111\d3-dev', at: 30, phase: 'dev', files: f('pr.md', 'devnote.html') },
+    { dir: 'HD-111111\d4-suite', at: 40, phase: 'suite', running: true, files: f('note.html') },
+  ];
+  test('le dernier diagnostic (ou sa suite) terminé qui a écrit une note', () => {
+    expect(diagRecapOf(runs, 'HD-111111\d3-dev')).toEqual({ dir: 'HD-111111\d2-suite', phase: 'suite', at: 20, note: 'note.html' });
+  });
+  test('rien quand ce diagnostic est déjà le run affiché, sans note, ou sans run', () => {
+    expect(diagRecapOf(runs, 'HD-111111\d2-suite')).toBeNull();
+    expect(diagRecapOf([{ dir: 'a', at: 1, phase: 'diagnostic', files: f('result.md') }], 'b')).toBeNull();
+    expect(diagRecapOf([{ dir: 'a', at: 1, phase: 'dev', files: f('note.html') }], 'b')).toBeNull();
+    expect(diagRecapOf(null, null)).toBeNull();
+  });
+});
 describe('devDescText', () => {
   test('la première ligne de pr.md devient un titre ; un texte déjà titré ou un autre fichier restent tels quels', () => {
     expect(devDescText('pr.md', 'fix: le titre\n\n## Le besoin')).toBe('# fix: le titre\n\n## Le besoin');
