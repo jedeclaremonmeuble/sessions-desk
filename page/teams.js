@@ -10,9 +10,9 @@
 // sert pas : le veilleur marque lu ce qu'une session a traité. Lue par /api/teams-conversations, relue toutes les 30 s
 // et dès que le veilleur a refait sa liste ; les compteurs du bouton viennent de l'état (data.teams.conversations).
 let chatsMode = false, chatsData = null, chatsTimer = null;
-const chatsOff = () => !(data && data.teams && data.teams.conversations);
+const chatsOff = () => { const b = teamsBoard(data); return !(b && b.conversations); };
 function chatsBadge() {
-  const c = data && data.teams && data.teams.conversations, b = $('chatsbtn'); b.hidden = !c; if (!c) return;
+  const t = teamsBoard(data), c = t && t.conversations, b = $('chatsbtn'); b.hidden = !c; if (!c) return;
   const n = c.reply + c.unseen + digestsNow().length; $('chatsn').textContent = badgeText(n);
   if (chatsMode && chatsData && chatsData.at !== c.at) loadChats();   // le veilleur vient de refaire sa liste
   // Un récap proposé, complété ou parti depuis le dernier rendu : la vue le suit sans attendre sa relecture.
@@ -25,7 +25,7 @@ function closeChats() { chatsMode = false; setPane(false); clearInterval(chatsTi
 async function loadChats(force) {
   if (!chatsMode) { clearInterval(chatsTimer); return; }
   // Pendant qu'on tape une réponse, la liste n'est pas redessinée sous les doigts (elle l'est à l'envoi, ou à la relecture suivante).
-  try { const r = await fetch('/api/teams-conversations', { cache:'no-store' }); chatsData = r.ok ? await r.json() : null; if (chatsMode && (force === true || !chatBusy())) renderChats(); } catch { say(T('conversations illisibles', 'could not read the conversations')); }
+  try { const r = await fetch(teamsApi('/api/teams-conversations'), { cache:'no-store' }); chatsData = r.ok ? await r.json() : null; if (chatsMode && (force === true || !chatBusy())) renderChats(); } catch { say(T('conversations illisibles', 'could not read the conversations')); }
 }
 // chatGroups est PURE (testée par server/test/conversations-page.test.ts) : lignes du serveur → les trois groupes de la vue.
 function chatGroups(rows) {
@@ -41,7 +41,7 @@ function chatGroups(rows) {
 async function chatSeen(chatId, action, at) {
   if (!canWrite) return;
   try {
-    const r = await (await fetch('/api/teams-seen', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, action, at }) })).json();
+    const r = await (await fetch(teamsApi('/api/teams-seen'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, action, at }) })).json();
     if (r.error) say(T('refusé : ', 'refused: ') + r.error);
   } catch { say(T('échec de la demande', 'request failed')); }
   loadChats(true);
@@ -75,7 +75,7 @@ function chatFillFolders(sel) {
   sel.value = known ? chatPickCwd : '';
 }
 async function loadChatFolders() {
-  try { const r = await (await fetch('/api/folders', { cache:'no-store' })).json(); chatFolders = r.folders || []; } catch { return; }
+  try { const r = await (await fetch(teamsApi('/api/folders'), { cache:'no-store' })).json(); chatFolders = r.folders || []; } catch { return; }
   const s = $('main').querySelector('.cpick select.cwd'); if (s) chatFillFolders(s);
 }
 // « Confier » (anchor absent) ouvre ou referme le choix pour ce fil ; « → session » retient ou enlève un message, sans
@@ -90,18 +90,24 @@ function chatPick(chatId, anchor) {
 }
 const chatBusy = () => chatTyping() || digestTyping() || !!chatPicking;
 // chatTargets est PURE (testée par server/test/conversations-page.test.ts) : les sessions à qui confier un fil — ouvertes,
-// avec terminal, la plus récemment active d'abord.
-function chatTargets(items) {
-  return (items || []).filter(i => i.kind === 'open' && !i.headless && i.sessionId).sort((a, b) => (b.since || 0) - (a.since || 0));
+// avec terminal, la plus récemment active d'abord ; celles d'un autre poste s'il lit par le même veilleur (`machines`).
+function chatTargets(items, machines) {
+  return (items || []).filter(i => (i.kind === 'open' || (i.kind === 'peer' && (machines || []).includes(i.machine))) && !i.headless && i.sessionId).sort((a, b) => (b.since || 0) - (a.since || 0));
+}
+// chatMachines est PURE (testée) : les autres postes dont une session peut recevoir un fil — le veilleur, et ceux qui lisent par lui.
+function chatMachines(peers, hub, me) {
+  return (peers || []).filter(p => p && p.ok && (p.name === hub || (p.host && p.host.teams && p.host.teams.hub && p.host.teams.hub.name === (hub || me)))).map(p => p.name);
 }
 async function chatLink(chatId, action, sessionId) {
   if (!canWrite) return;
+  const it = action === 'attach' && sessionId !== 'new' ? allItems().find(i => isLive(i) && i.sessionId === sessionId) : null;
+  const machine = it ? linkMachine(it.machine, teamsHub(data), selfMachine()) : '';
   const fresh = action === 'attach' && sessionId === 'new';
   const extra = action === 'attach' ? { anchors: [...chatPickAnchors.keys()], note: chatPickNote, once: !chatPickFollow, ...(fresh ? { cwd: chatPickCwd, model: chatPickModel } : {}) } : {};
   if (fresh) { sharedSet('cc.chatcwd', chatPickCwd); sharedSet('cc.chatmodel', chatPickModel); }
   try {
-    const r = await (await fetch('/api/teams-link', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, action, sessionId, ...extra }) })).json();
-    if (r.error) say(T('refusé : ', 'refused: ') + r.error); else say(action === 'detach' ? T('fil détaché', 'thread detached') : sessionId === 'new' ? T('fil confié : une nouvelle session s’ouvre', 'thread handed over: a new session is opening') : T('fil confié : la session le reçoit dans un instant', 'thread handed over: the session gets it in a moment'));
+    const r = await (await fetch(teamsApi('/api/teams-link'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, action, sessionId, ...(machine ? { machine } : {}), ...extra }) })).json();
+    if (r.error) say(T('refusé : ', 'refused: ') + r.error); else say(action === 'detach' ? T('fil détaché', 'thread detached') : sessionId === 'new' ? T('fil confié : une nouvelle session s’ouvre', 'thread handed over: a new session is opening') : machine ? T('fil confié : « ' + machine + ' » le remet à la session dans les 2 à 4 minutes', 'thread handed over: "' + machine + '" delivers it to the session within 2 to 4 minutes') : T('fil confié : la session le reçoit dans un instant', 'thread handed over: the session gets it in a moment'));
   } catch { say(T('échec de la demande', 'request failed')); }
   chatPickClose(); loadChats(true);
 }
@@ -119,7 +125,7 @@ function chatMsg(m, when, chatId, linked) {
 async function chatToggleThread(chatId) {
   if (chatThreads.has(chatId)) { chatThreads.delete(chatId); return renderChats(); }
   chatThreads.set(chatId, null); renderChats();
-  try { const r = await fetch('/api/teams-thread?chatId=' + encodeURIComponent(chatId), { cache:'no-store' }); if (chatThreads.has(chatId)) chatThreads.set(chatId, r.ok ? await r.json() : { fresh:false, messages:[] }); }
+  try { const r = await fetch(teamsApi('/api/teams-thread?chatId=' + encodeURIComponent(chatId)), { cache:'no-store' }); if (chatThreads.has(chatId)) chatThreads.set(chatId, r.ok ? await r.json() : { fresh:false, messages:[] }); }
   catch { chatThreads.delete(chatId); say(T('fil illisible', 'could not read the thread')); }
   if (chatsMode) renderChats();
 }
@@ -127,7 +133,7 @@ async function chatSend(chatId) {
   const text = (chatDrafts.get(chatId) || '').trim(); if (!text || chatSending || !canWrite) return;
   chatSending = chatId; renderChats();
   try {
-    const r = await (await fetch('/api/teams-reply', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, text }) })).json();
+    const r = await (await fetch(teamsApi('/api/teams-reply'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, text }) })).json();
     if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { chatDrafts.delete(chatId); chatReplying.delete(chatId); chatThreads.delete(chatId); say(T('envoyé dans Teams', 'sent in Teams')); }
   } catch { say(T('échec de la demande — vérifie dans Teams avant de renvoyer', 'request failed — check in Teams before sending again')); }
   chatSending = null; await loadChats(true);
@@ -137,7 +143,7 @@ async function chatSend(chatId) {
 // les lignes, retire des points, puis l'envoie (/api/teams-digest) : rien ne part sans son clic. Ce qu'il a changé vit
 // dans digestDrafts (le rendu repart à chaque relecture) ; pendant la frappe, la liste n'est pas redessinée.
 const digestDrafts = new Map(); let digestSending = null, digestSig = '';
-const digestsNow = () => (data && data.teams && data.teams.digests) || [];
+const digestsNow = () => { const b = teamsBoard(data); return (b && b.digests) || []; };
 const digestTyping = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.dgbox'));
 // digestForm est PURE (testée par server/test/page-pure.test.ts) : le récap proposé et ce que l'utilisateur y a changé →
 // les lignes affichées et ce qui part. Un point décoché ne part pas, une ligne vidée non plus.
@@ -153,7 +159,7 @@ async function digestAct(d, action) {
   if (action === 'send' && !f.send.length) { say(T('aucun point à envoyer', 'no point to send')); return; }
   digestSending = d.chatId; renderChats();
   try {
-    const r = await (await fetch('/api/teams-digest', { method:'POST', headers:{ 'Content-Type':'application/json' },
+    const r = await (await fetch(teamsApi('/api/teams-digest'), { method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify(action === 'send' ? { chatId: d.chatId, action, items: f.send, intro: f.intro, outro: f.outro } : { chatId: d.chatId, action }) })).json();
     if (r.error) say((action === 'send' ? T('non envoyé : ', 'not sent: ') : '') + r.error);
     else { digestDrafts.delete(d.chatId); say(action === 'send' ? T('récap envoyé dans Teams', 'digest sent in Teams') : T('récap repoussé au prochain jour ouvré', 'digest postponed to the next working day')); }
@@ -196,10 +202,11 @@ function renderChats() {
   detailKey = '__chats__'; main.replaceChildren();
   const D = chatsData, rows = D && D.rows;
   main.append(el('div', 'dtitle', T('Conversations Teams', 'Teams conversations')));
+  if (teamsHub(data)) main.append(el('div', 'meta', T('Lues par « ' + teamsHub(data) + ' », qui lit Teams pour ce poste : une réponse ou un fil confié passe par lui.', 'Read by "' + teamsHub(data) + '", which reads Teams for this machine: a reply or a thread handed over goes through it.')));
   if (!D) { main.append(el('div', 'meta', T('Chargement…', 'Loading…'))); return; }
   if (!rows) { main.append(el('div', 'meta', T('Vue éteinte : le veilleur n’a encore rien listé ({ "conversations": { "enabled": true } } dans modules.teams de config.json).', 'View off: the watcher has not listed anything yet ({ "conversations": { "enabled": true } } in modules.teams of config.json).'))); return; }
   const groups = chatGroups(rows), todo = groups[0].rows.length + groups[1].rows.length;
-  const canSend = canWrite && !!(data.teams && data.teams.conversations && data.teams.conversations.send);
+  const tb = teamsBoard(data), canSend = canWrite && !!(tb && tb.conversations && tb.conversations.send);
   const meta = el('div', 'meta', T(rows.length + ' chats actifs sur 14 jours (1:1, groupes, réunions), qu’une session les suive ou non · liste d’il y a ' + ago(data.now - D.at) + ' · '
     + (todo ? todo + ' à traiter' : 'tu es à jour partout') + '. « Vu » pointe le dernier message affiché : ce qui arrive ensuite revient « à voir ».', rows.length + ' active chats over 14 days (1:1, groups, meetings), whether a session follows them or not · list from ' + ago(data.now - D.at) + ' ago · '
     + (todo ? todo + ' to handle' : 'you are up to date everywhere') + '. "Seen" marks the last message shown: anything that arrives after comes back "to look at".'));
@@ -265,7 +272,7 @@ function renderChats() {
       if (canWrite && chatPicking === r.chatId && !r.link) {
         const f = el('div', 'cpick'), sel = el('select');
         const o0 = el('option', null, T('➕ Nouvelle session', '➕ New session')); o0.value = 'new'; sel.append(o0);
-        for (const it of chatTargets(allItems())) { const o = el('option', null, label(it) + ' — ' + LABEL[it.state]); o.value = it.sessionId; sel.append(o); }
+        for (const it of chatTargets(allItems(), chatMachines(data.peers, teamsHub(data), selfMachine()))) { const o = el('option', null, label(it) + ' — ' + LABEL[it.state] + (it.machine ? '  🖧 ' + it.machine : '')); o.value = it.sessionId; sel.append(o); }
         sel.value = [...sel.options].some(o => o.value === chatPickValue) ? chatPickValue : 'new';
         // Nouvelle session seulement : son dossier et son modèle.
         const cw = el('select', 'cwd'); cw.title = T('Dossier où s’ouvre la nouvelle session. « Par défaut » : celui des demandes entrantes (inbound.cwd dans modules.teams de config.json).', 'Folder the new session opens in. "Default": the one of inbound requests (inbound.cwd in modules.teams of config.json).');

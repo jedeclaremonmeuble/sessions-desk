@@ -1512,6 +1512,15 @@ function renderHosts(force) {
   main.scrollTop = keepScroll;
 }
 
+// Module « teams » sur plusieurs postes : le poste qui lit Teams pour celui-ci ('' : lui-même), ce que l'état dit de ses
+// conversations, et le chemin à appeler (par le relais quand elles sont tenues là-bas). teamsHub, teamsBoard et linkMachine
+// sont PURES (testées par server/test/conversations-page.test.ts).
+function teamsHub(d) { const h = d && d.teams && d.teams.hub; return h && typeof h.name === 'string' ? h.name : ''; }
+function teamsBoard(d) { const m = teamsHub(d); return (m ? hostOf({ machine: m }, d).teams : d && d.teams) || null; }
+const teamsApi = path => sx({ machine: teamsHub(data) }, path);
+// Poste à nommer au veilleur pour une session : '' quand il la porte lui-même. `me` : le nom de ce poste-ci.
+function linkMachine(machine, hub, me) { const m = machine || (hub ? me : ''); return m === hub ? '' : m; }
+const selfMachine = () => { const x = /^https:\/\/([^./]+)\./.exec((data && data.server && data.server.relay && data.server.relay.url) || ''); return x ? x[1].toLowerCase() : ''; };
 function allItems() {
   if (!data) return [];
   const rg = runGroup();          // runs du lanceur : la session headless d'un run en cours est absorbée par lui
@@ -2475,7 +2484,7 @@ function teamsWaitLine(w, now, remindersOn) {
 async function teamsWaitAction(it, w, action) {
   if (!canWrite) return;
   try {
-    const r = await fetch('/api/teams-wait', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ sessionId: it.sessionId, messageId: w.messageId, action }) });
+    const r = await fetch(sx(it, '/api/teams-wait'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ sessionId: it.sessionId, messageId: w.messageId, action }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.error) { say(j.error || T('action refusée', 'action refused')); return; }
     say(action === 'dismiss' ? T('attente fermée', 'wait closed') : action === 'remind' ? T('relance demandée : la session va écrire dans le chat', 'reminder requested: the session will write in the chat') : T('relance repoussée au prochain jour ouvré, 10 h', 'reminder postponed to the next working day, 10:00')); tick();
@@ -3359,10 +3368,10 @@ function leaveDetail() { if (mosaicBack) openMosaic(); else select(null); }
 // Conversations Teams : relues quand le veilleur a refait sa liste (data.teams.conversations.at), sans ouvrir l'écran 💬.
 // Un échec se retente au bout de 30 s, pas à chaque tour de 2 s.
 async function mosaicChats() {
-  const c = data && data.teams && data.teams.conversations;
+  const b = teamsBoard(data), c = b && b.conversations;
   if (!c || mosaicChatsAt === c.at || Date.now() - mosaicChatsTry < 30000) return;
   mosaicChatsTry = Date.now();
-  try { const r = await fetch('/api/teams-conversations', { cache:'no-store' }); if (!r.ok) return; chatsData = await r.json(); mosaicChatsAt = c.at; mosaicChatsTry = 0; if (mosaicMode) renderMosaic(); } catch {}
+  try { const r = await fetch(teamsApi('/api/teams-conversations'), { cache:'no-store' }); if (!r.ok) return; chatsData = await r.json(); mosaicChatsAt = c.at; mosaicChatsTry = 0; if (mosaicMode) renderMosaic(); } catch {}
 }
 async function mosaicSeen(it) {
   try { await post(sx(it, '/api/ack?id=' + it.sessionId)); tick(); } catch { say(T('échec de la demande', 'request failed')); }
@@ -7102,12 +7111,11 @@ function renderDetail(force) {
   }
   const dtws = teamsWaitsOf(it);
   if (dtws.length) {
-    const box = el('div', 'twaits'), ht = hostOf(it, data).teams, far = !!it.machine;   // session d'ailleurs : les attentes se lisent, elles se pilotent sur son poste
+    const box = el('div', 'twaits'), ht = hostOf(it, data).teams, far = !!it.machine;   // session d'ailleurs : ses boutons agissent sur son poste, par le relais
     for (const w of dtws) {
       const l = el('div', 'tw' + (w.status === 'replied' ? ' rep' : w.alertedAt ? ' alert' : ''), teamsWaitLine(w, data.now, ht.reminders)); l.append(el('span', 'tx', T(' — « ' + w.excerpt + ' »', ' — "' + w.excerpt + '"')));
       const bs = el('span', 'twb');
       const b = (txt, action, tip) => { const x = el('button', null, txt); x.title = tip; x.onclick = () => teamsWaitAction(it, w, action); bs.append(x); };
-      if (far) { box.append(l); continue; }
       if (w.status === 'open') {
         b(T('Relancer maintenant', 'Remind now'), 'remind', T('La session écrit tout de suite une relance courte dans le chat (envoi autonome), même hors calendrier', 'The session writes a short reminder in the chat right away (sent on its own), even outside the schedule'));
         b(T('Repousser', 'Snooze'), 'snooze', T('Pas de relance avant le prochain jour ouvré à 10 h', 'No reminder before the next working day at 10 am'));

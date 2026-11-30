@@ -216,10 +216,10 @@ describe('gestes', () => {
     expect(js).toMatch(/fetch\(sx\(it, '\/api\/model\?pid=' \+ it\.pid\)/);
     expect([...js.matchAll(/\/api\/model\?/g)]).toHaveLength(1);
   });
-  test('ce qui se LIT d’une session d’ailleurs ne se commande pas d’ici : ni relecture git, ni relance Teams', () => {
+  test('ce qui se LIT d’une session d’ailleurs ne se commande pas d’ici : pas de relecture git ; une attente Teams se pilote sur SON poste, par le relais', () => {
     expect(js).toMatch(/const refresh = it\.machine \? el\('span', null, T\('sur ' \+ it\.machine/);
     expect(js).toMatch(/if \(!it\.machine\) refresh\.onclick = /);
-    expect(js).toMatch(/if \(far\) \{ box\.append\(l\); continue; \}\n      if \(w\.status === 'open'\) \{\n        b\(T\('Relancer maintenant'/);
+    expect([...js.matchAll(/fetch\((.{0,12}'\/api\/teams-wait')/g)].map((m) => m[1])).toEqual(["sx(it, '/api/teams-wait'"]);
     expect(js).toMatch(/\nconst closableShown = it => closable\(it && it\.kind === 'peer' \? \{ \.\.\.it, kind: 'open' \} : it\);/);
     expect([...js.matchAll(/closableShown\(it\)/g)]).toHaveLength(2);   // les deux lignes du bloc git, rien qui ferme
   });

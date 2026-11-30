@@ -13,7 +13,8 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 }
 const chatGroups = extract('chatGroups', 'rows');
 const chatWho = extract('chatWho', 'm');
-const chatTargets = extract('chatTargets', 'items');
+const chatTargets = extract('chatTargets', 'items, machines');
+const chatMachines = extract('chatMachines', 'peers, hub, me');
 const row = (o: Record<string, unknown>) => ({ chatId: 'c', lastAt: 1000, ball: null, unseen: false, sessions: [], ...o });
 
 describe('chatGroups', () => {
@@ -41,5 +42,34 @@ describe('chatTargets', () => {
     const items = [{ kind: 'open', sessionId: 'a', since: 1 }, { kind: 'closed', sessionId: 'b', since: 9 }, { kind: 'open', sessionId: 'c', since: 5, headless: true }, { kind: 'open', sessionId: 'd', since: 3 }, { kind: 'run', since: 8 }];
     expect(chatTargets(items).map((i: any) => i.sessionId)).toEqual(['d', 'a']);
     expect(chatTargets(null)).toEqual([]);
+  });
+  test('autre poste : seulement le veilleur, ou un poste qui lit par le même', () => {
+    const reads = (hub: string) => ({ ok: true, host: { teams: { hub: { name: hub } } } });
+    const peers = [{ name: 'portable', ...reads('bureau') }, { name: 'maison', ok: true, host: { teams: {} } }, { name: 'bureau', ok: true, host: {} }, { name: 'eteint', ...reads('bureau'), ok: false }, null];
+    expect(chatMachines(peers, '', 'bureau')).toEqual(['portable']);            // vu du veilleur
+    expect(chatMachines(peers, 'bureau', 'salon')).toEqual(['portable', 'bureau']);   // vu d'un poste qui lit par lui
+    expect(chatMachines(peers, '', '')).toEqual([]);
+    const items = [{ kind: 'peer', machine: 'portable', sessionId: 'a', since: 1 }, { kind: 'peer', machine: 'maison', sessionId: 'b', since: 2 }, { kind: 'open', sessionId: 'c', since: 3 }];
+    expect(chatTargets(items, ['portable']).map((i: any) => i.sessionId)).toEqual(['c', 'a']);
+    expect(chatTargets(items).map((i: any) => i.sessionId)).toEqual(['c']);
+  });
+});
+
+describe('la vue tenue par un autre poste', () => {
+  const fns = new Function(['hostOf', 'teamsHub', 'teamsBoard', 'linkMachine'].map((n) => new RegExp(`\\nfunction ${n}\\([^)]*\\) \\{(?:.*\\}\\n|[\\s\\S]*?\\n\\}\\n)`).exec(js)![0]).join('') + 'return { teamsHub, teamsBoard, linkMachine };')() as any;
+  test('ce poste lit lui-même : son état ; sinon celui du veilleur, rien s’il ne répond pas', () => {
+    const own = { teams: { conversations: { reply: 1 } } };
+    expect(fns.teamsHub(own)).toBe(''); expect(fns.teamsBoard(own)).toBe(own.teams);
+    const far = { teams: { hub: { name: 'bureau' } }, peers: [{ name: 'bureau', host: { teams: { conversations: { reply: 2 } } } }] };
+    expect(fns.teamsHub(far)).toBe('bureau'); expect(fns.teamsBoard(far)).toEqual({ conversations: { reply: 2 } });
+    expect(fns.teamsBoard({ ...far, peers: [] })).toBeNull();
+    for (const d of [null, {}, { teams: null }]) { expect(fns.teamsHub(d)).toBe(''); expect(fns.teamsBoard(d)).toBeNull(); }
+  });
+  test('poste nommé au veilleur : aucun pour une session qu’il porte', () => {
+    expect(fns.linkMachine('', '', 'bureau')).toBe('');            // ici, qui lit
+    expect(fns.linkMachine('portable', '', 'bureau')).toBe('portable');
+    expect(fns.linkMachine('', 'bureau', 'portable')).toBe('portable');   // ici, qui lit par « bureau »
+    expect(fns.linkMachine('bureau', 'bureau', 'portable')).toBe('');
+    expect(fns.linkMachine('maison', 'bureau', 'portable')).toBe('maison');
   });
 });

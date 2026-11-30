@@ -9,6 +9,8 @@
 //
 // Module « teams » sur plusieurs postes (teams-watcher.ts, `hub`) : `teams-graph` fait lire Teams par le poste veilleur,
 // `teams-share` lui dit ce que les sessions d'ici ont écrit et attendent. Deux LECTURES ; la remise reste à chaque poste.
+// La page d'un poste tient aussi la vue 💬 du veilleur (`teams-conversations`, `-thread`, `-seen`, `-reply`, `-digest`,
+// `-link`) et les boutons d'une attente d'ailleurs (`teams-wait`) : des gestes de la personne, sur sa page.
 //
 // Les pièces jointes d'une session lancée là-bas y sont RECOPIÉES (`attach`, route de ce poste et non du pair) : seuls
 // des fichiers déjà déposés ici par la page (upload.ts) partent, vers le `/api/upload` du pair qui applique ses propres
@@ -34,8 +36,8 @@ import { MAX_UPLOAD, uploadedName } from './upload.ts';
 export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MAX_PEERS = 8;
 /** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
-export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders', 'teams-share']);
-export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'teams-graph']);
+export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders', 'teams-share', 'teams-conversations', 'teams-thread']);
+export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'teams-graph', 'teams-wait', 'teams-seen', 'teams-reply', 'teams-digest', 'teams-link']);
 /** `/api/peer/<poste>/attach` : traitée ICI (recopie de pièces jointes vers le pair), jamais relayée telle quelle. */
 export const PEER_ATTACH = 'attach';
 export const MAX_ATTACH = 10;
@@ -102,6 +104,12 @@ function own(v: unknown, ids: Set<string>): Record<string, unknown> {
   if (o) for (const k of Object.keys(o)) if (ids.has(k)) out[k] = o[k];
   return out;
 }
+/** Vue 💬 d'un pair : ses compteurs seulement (le bouton de la page) ; les conversations se lisent par leur route. */
+function chatCounts(v: unknown): Record<string, unknown> | null {
+  const c = obj(v); if (!c || typeof c.at !== 'number') return null;
+  const n = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+  return { reply: n(c.reply), unseen: n(c.unseen), total: n(c.total), at: c.at, send: c.send === true };
+}
 const MAX_ACCOUNTS = 8;
 
 /** Ce qu'on garde de l'état d'un pair en plus de ses sessions : le poste (quota du compte connecté là-bas, signes
@@ -125,7 +133,8 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   const sv = obj(st.server);
   if (sv) out.server = { version: typeof sv.version === 'string' ? sv.version : null, commit: typeof sv.commit === 'string' ? sv.commit : null };
   const t = obj(st.teams);
-  if (t) out.teams = { enabled: t.enabled, reminders: t.reminders, ...(obj(t.hub) ? { hub: t.hub } : {}), sessions: own(t.sessions, ids), inbound: own(t.inbound, ids), validations: own(t.validations, ids) };
+  const chats = t ? chatCounts(t.conversations) : null;
+  if (t) out.teams = { enabled: t.enabled, reminders: t.reminders, ...(obj(t.hub) ? { hub: t.hub } : {}), ...(chats ? { conversations: chats } : {}), ...(Array.isArray(t.digests) ? { digests: t.digests } : {}), sessions: own(t.sessions, ids), inbound: own(t.inbound, ids), validations: own(t.validations, ids) };
   out.autoClose = own(st.autoClose, ids);
   if (obj(st.relaunchLater)) out.relaunchLater = own(st.relaunchLater, ids);   // absent d'un pair plus ancien
   const h = obj(st.handoffs);

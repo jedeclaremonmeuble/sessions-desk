@@ -182,7 +182,9 @@ export class TeamsHttp {
       // Facultatifs : message de référence, consigne de l'utilisateur, remise unique (sans suivre la suite du fil).
       const note = psString(pget(j, 'note'));
       const anchors = arr(pget(j, 'anchors')).map((x) => psString(x)).filter((x) => /^\d{6,24}$/.test(x)).slice(0, 20);
-      const more = { ...(anchors.length ? { anchors } : {}), ...(note.trim() ? { note } : {}), ...(psTruthy(pget(j, 'once')) ? { once: true } : {}) };
+      const more = { ...(anchors.length ? { anchors } : {}), ...(note.trim() ? { note } : {}), ...(psTruthy(pget(j, 'once')) ? { once: true } : {}), ...(psTruthy(pget(j, 'fromNow')) ? { fromNow: true } : {}) };
+      // Session d'un autre poste (vide : d'ici) : le lien est tenu ici, ce poste-là remet le fil.
+      const machine = psString(pget(j, 'machine')).trim().toLowerCase();
       // Nouvelle session : dossier (parmi ceux proposés, comme /api/new) et modèle choisis dans la page ; vides : ceux de inbound.
       const cwd = psString(pget(j, 'cwd')).replace(/\\+$/, ''), model = psString(pget(j, 'model')).trim();
       const dirOk = action !== 'attach' || sid !== 'new' || !cwd ? null : (await this.#c.folders()).find((f) => f.path.toLowerCase() === cwd.toLowerCase()) ?? false;
@@ -190,8 +192,8 @@ export class TeamsHttp {
       if (dirOk === false) err = T('dossier non proposé', 'folder not offered');
       else if (chatId.length <= 240 && /^[\w:@.-]+$/.test(chatId)) {
         if (action === 'detach') err = unlinkConversation(dir, chatId, nowMs());
-        else if (action === 'attach' && sid === 'new') err = linkConversation(dir, chatId, randomUUID(), nowMs(), { fresh: true, ...more, ...(dirOk ? { cwd: dirOk.path } : {}), ...(model ? { model } : {}) });
-        else if (action === 'attach' && /^[\w-]{1,80}$/.test(sid)) err = linkConversation(dir, chatId, sid, nowMs(), more);
+        else if (action === 'attach' && sid === 'new') err = linkConversation(dir, chatId, randomUUID(), nowMs(), { fresh: true, ...more, ...(machine ? { machine } : {}), ...(dirOk ? { cwd: dirOk.path } : {}), ...(model ? { model } : {}) });
+        else if (action === 'attach' && /^[\w-]{1,80}$/.test(sid)) err = linkConversation(dir, chatId, sid, nowMs(), { ...more, ...(machine ? { machine } : {}) });
       }
       // Une passe tout de suite, détachée : la session reçoit le fil sans attendre les 2 min (si une passe tourne déjà, à la suivante).
       if (!err && action === 'attach') this.#pass();
