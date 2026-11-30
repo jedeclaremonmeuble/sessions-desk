@@ -90,6 +90,18 @@ describe('page', () => {
     expect(pick('', { header: 'Reprise' }, 1, { label: 'Native' })).toBe('Reprise : Native');
     expect(pick('déjà écrit\n\n', { header: '' }, 2, { label: 'Journal complet' })).toBe('déjà écrit\nQuestion 2 : Journal complet');
   });
+  test('une option se montre sous le repère que son libellé porte déjà, la recommandation à part', () => {
+    const m = /\nfunction parkedOption\(label, j\) \{[\s\S]*?\n\}\n/.exec(js);
+    expect(m).not.toBeNull();
+    const opt = new Function(`${m![0]}; return parkedOption;`)() as (label: unknown, j: number) => { mark: string; text: string; rec: boolean };
+    expect(opt('A. Rien ne bouge (Recommandé)', 0)).toEqual({ mark: 'A', text: 'Rien ne bouge', rec: true });
+    expect(opt('b) Autre unité', 1)).toEqual({ mark: 'B', text: 'Autre unité', rec: false });
+    expect(opt('2. Journal complet (Recommended)', 0)).toEqual({ mark: '2', text: 'Journal complet', rec: true });
+    expect(opt('Native', 2)).toEqual({ mark: '3', text: 'Native', rec: false });           // pas de repère : son rang
+    expect(opt('A partir de demain', 0)).toEqual({ mark: '1', text: 'A partir de demain', rec: false });   // « A » n'est pas un repère sans point
+    expect(opt('2 lits', 1).mark).toBe('2'); expect(opt('2 lits', 1).text).toBe('2 lits');
+    expect(opt(undefined, 0)).toEqual({ mark: '1', text: '', rec: false });
+  });
   test('la carte ne tape rien dans le terminal, et les touches 1 à 9 ne la visent pas', () => {
     const m = /\nfunction renderParked\(box, p\) \{[\s\S]*?\n\}\n/.exec(js);
     expect(m).not.toBeNull();

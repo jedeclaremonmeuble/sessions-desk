@@ -369,7 +369,7 @@ function businessAskForm(qs, it, label, title, hint, use) {
   box.append(el('summary', null, T('💬 Demander au métier sur Teams', '💬 Ask a colleague on Teams')));
   if (qs.length > 1) qs.forEach((q, i) => {
     const l = el('label', 'bq'), cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; picks.push(cb);
-    l.append(cb, el('span', null, ' ' + (q.header || 'Question ' + (i + 1)) + ' — ' + q.question)); box.append(l);
+    l.append(cb, el('b', null, ' ' + (q.header || 'Question ' + (i + 1))), el('span', null, ' — ' + q.question)); box.append(l);
   });
   const row = el('div', 'row'), to = document.createElement('input'); to.type = 'text'; to.placeholder = T('À qui ? Prénom Nom', 'To whom? First Last');
   try { to.value = localStorage.getItem('cc.bask.to') || ''; } catch {}

@@ -7708,16 +7708,32 @@ function parkedPick(v, q, n, o) {
   const line = (q.header || T('Question ' + n, 'Question ' + n)) + T(' : ', ': ') + o.label;
   return v && v.trim() ? v.replace(/\s+$/, '') + '\n' + line : line;
 }
+// Une option telle qu'on la montre : son repère (la lettre ou le chiffre que son libellé porte déjà — « A. … », « 2) … » —
+// sinon son rang), son libellé sans ce repère, et si elle est la recommandée (« (Recommandé) » sort du libellé pour
+// devenir une pastille). PURE (testée).
+function parkedOption(label, j) {
+  let text = String(label || '').replace(/\s+/g, ' ').trim(), rec = false;
+  const r = /\s*\((recommand[ée]e?s?|recommended)\)\s*/i;
+  if (r.test(text)) { rec = true; text = text.replace(r, ' ').trim(); }
+  const m = /^([A-Za-z]|\d{1,2})[.)]\s+(\S.*)$/.exec(text);
+  return m ? { mark: m[1].toUpperCase(), text: m[2], rec } : { mark: String(j + 1), text, rec };
+}
 function renderParked(box, p) {
   box.append(el('h2', null, T('Questions mises de côté — tu as choisi d’en discuter', 'Questions set aside — you chose to chat about them')));
   const c = el('details', 'dlg qcard parked'); c.open = !p.replies;
-  c.append(el('summary', null, p.questions.length > 1 ? T(p.questions.length + ' questions et leurs options', p.questions.length + ' questions and their options') : T('La question et ses options', 'The question and its options')));
+  const n = p.questions.length;
+  c.append(el('summary', null, n > 1 ? T(n + ' questions mises de côté', n + ' questions set aside') : T('Une question mise de côté', 'One question set aside')));
+  c.append(el('div', 'lead', T('Le dialogue est fermé dans le terminal : la session attend ton message, plus un choix. Clique un choix pour le recopier dans ta réponse — rien ne part tant que tu n’envoies pas — ou écris librement.', 'The dialog is closed in the terminal: the session waits for your message, not a choice. Click a choice to copy it into your reply — nothing leaves until you send it — or write freely.')));
   p.questions.forEach((q, i) => {
-    const blk = el('div', 'qblock');
-    blk.append(el('div', 'q', (q.header ? q.header + ' — ' : '') + q.question));
+    const blk = el('div', 'qblock'), qh = el('div', 'qh');
+    qh.append(el('span', 'qtag', q.header || T('Question ' + (i + 1), 'Question ' + (i + 1))));
+    if (n > 1) qh.append(el('span', 'qn', (i + 1) + ' / ' + n));
+    blk.append(qh, el('div', 'q', q.question));
     const os = el('div', 'opts');
     q.options.forEach((o, j) => {
-      const b = el('button', 'opt pk'); b.type = 'button'; b.append(el('span', 'n', (j + 1) + '.'), el('span', null, o.label));
+      const v = parkedOption(o.label, j), b = el('button', 'opt pk'), l = el('span', 'ol', v.text); b.type = 'button';
+      if (v.rec) l.append(el('span', 'rec', T('recommandé', 'recommended')));
+      b.append(el('span', 'n', v.mark), l);
       if (o.description) b.append(el('span', 'd', o.description));
       b.title = T('Recopie ce choix dans ta réponse — rien n’est envoyé', 'Copies this choice into your reply — nothing is sent');
       b.onclick = () => { const t = $('sendtext'); if (!t || t.disabled) return; t.value = parkedPick(t.value, q, i + 1, o); t.dispatchEvent(new Event('input')); t.focus(); };
@@ -7726,9 +7742,9 @@ function renderParked(box, p) {
     blk.append(os); c.append(blk);
   });
   const row = el('div', 'row'); const hide = el('button', null, T('Masquer', 'Hide'));
+  hide.title = T('Retire cette carte de la page ; la session, elle, attend toujours', 'Removes this card from the page; the session still waits');
   hide.onclick = () => { sharedSet('cc.parked.hide', p.id); lastDialogSig = null; refreshScreen(); };
   row.append(hide); c.append(row);
-  c.append(el('div', 'hint', T('« Chat about this » a fermé le dialogue dans le terminal : la session attend maintenant ton message, plus un choix. Clique une option pour la recopier dans ta réponse, ou écris librement.', '"Chat about this" closed the dialog in the terminal: the session now waits for your message, not a choice. Click an option to copy it into your reply, or write freely.')));
   box.append(c);
 }
 // Touche Échap du clavier : un dialogue ou un menu ouvert dans le terminal la reçoit (bouton « Échap » du pavé) avant
