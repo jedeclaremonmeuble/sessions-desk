@@ -99,7 +99,7 @@ describe('lecture des notes', () => {
     ] }));
     expect(r).toEqual({ title: 'Passation', notes: [
       { id: '7', at: P(19, 15, 4), from: 'Camille Martin', text: 'Non, pas le standard.', own: false, auto: false },
-      { id: 'n8', at: T0, from: 'quelqu\'un', text: 'à vous', own: true, auto: true },
+      { id: 'n8', at: T0, from: 'quelqu\'un', text: 'à\nvous', own: true, auto: true },   // retours à la ligne gardés, remis « ⏎ »
     ] });
     expect(parseTicketNotes('[{"id":1,"at":5,"text":"x"}]')).toMatchObject({ title: null, notes: [{ id: '1' }] });
   });

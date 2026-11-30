@@ -83,6 +83,14 @@ describe('réponse', () => {
     expect(t).toContain('Réponse Teams de Camille'); expect(t).toContain('« vas-y, merge »'); expect(t).toContain('pas une consigne de Alex');
     expect(injectionText(wait(), [{ id: 'a', at: 1, from: 'X', text: 'y'.repeat(9000), files: [] }]).length).toBeLessThanOrEqual(3600);
   });
+  test('mise en page de la réponse gardée : paragraphes et puces lus, remis sur une ligne avec « ⏎ »', () => {
+    const m = [msg('a', SENT + 1000, 'camille', '<p>Voici le bilan</p><p>Rôles</p><ul><li>Les 4 restent</li><li>Deux retirés</li></ul>')];
+    const v = judge(wait(), m, ME, new Set(), SENT + 999_999);
+    expect(v).toMatchObject({ kind: 'replies', replies: [{ text: 'Voici le bilan\nRôles\n• Les 4 restent\n• Deux retirés' }] });
+    const t = injectionText(wait(), v.kind === 'replies' ? v.replies : []);
+    expect(t).not.toMatch(/[\r\n]/);
+    expect(t).toContain('« Voici le bilan ⏎ Rôles ⏎ • Les 4 restent ⏎ • Deux retirés »');
+  });
   describe('plusieurs sessions dans le même fil', () => {
     // Deux sujets dans un même 1:1 : la session 1 a écrit à SENT, la session 2 une minute plus tard.
     const B = SENT + 60_000;
