@@ -4612,14 +4612,14 @@ function renderList() {
       const head = el('div', 'grp');
       head.append(el('span', 'car', isCollapsed ? '▸' : '▾'), el('span', null, T('Consultées récemment', 'Recently viewed')), el('span', 'n', rec.length));
       head.dataset.key = 'g:recent';
-      head.title = T('Les dernières sessions ouvertes dans cette page  ( b : revenir à la précédente )', 'The last sessions opened in this page  ( b: back to the previous one )');
+      head.title = T('Les dernières sessions ouvertes dans la page, depuis n’importe quel appareil  ( b : revenir à la précédente )', 'The last sessions opened in the page, from any device  ( b: back to the previous one )');
       head.onclick = () => { collapsed.has('recent') ? collapsed.delete('recent') : collapsed.add('recent'); localStorage.setItem('cc.collapsed', JSON.stringify([...collapsed])); renderList(); };
       list.append(head);
       if (!isCollapsed) for (const r of rec) {
         const it = all.get(r.k);
         const row = el('div', 'row-s ' + (it.look || it.state) + (it.key === selected ? ' sel' : ''));
         const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); tt.append(label(it));
-        row.append(el('span', 'dot'), tt, el('span', 'age', T('vue il y a ' + ago(Date.now() - r.at), 'viewed ' + ago(Date.now() - r.at) + ' ago')));
+        row.append(el('span', 'dot'), tt, el('span', 'age', T('vue il y a ' + ago(Math.max(0, Date.now() - skew - r.at)), 'viewed ' + ago(Math.max(0, Date.now() - skew - r.at)) + ' ago')));
         row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : LABEL[it.state]) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')), it));
         row.title = label(it); row.onclick = () => select(it.key); row.ondblclick = () => primary(it);
         list.append(row);
@@ -4845,13 +4845,35 @@ $('list').addEventListener('click', () => { hoverMuted = hoverKey; hideHoverCard
 
 // Sessions consultées : une session compte comme « vue » si elle reste sélectionnée 1,5 s (parcourir la
 // liste au clavier ne pollue pas l'historique), ou aussitôt qu'on agit dessus (onglet, réouverture, réponse).
+// La liste est tenue par le SERVEUR (/api/recent, rendue dans l'état) : toutes les pages de ce poste — ici, à distance,
+// sur un autre appareil — montrent les mêmes. Le navigateur en garde une copie, seule source d'une page en lecture
+// seule ou coupée du serveur. Dates à l'horloge du serveur.
 const RECENT_KEEP = 30, RECENT_SHOWN = 6;
 let recent = (() => { try { return JSON.parse(localStorage.getItem('cc.recent') || '[]').filter(r => r && r.k); } catch { return []; } })();
 let recentTimer = null;
+// Liste de cette page et liste du serveur → une seule : une ligne par session, à sa consultation la plus récente,
+// la plus récente d'abord. PURE.
+function recentMerge(local, remote, keep) {
+  const best = new Map();
+  for (const r of [].concat(local || [], remote || [])) {
+    if (!r || typeof r.k !== 'string' || !r.k) continue;
+    const at = Number(r.at) || 0;
+    if (!(best.get(r.k) >= at)) best.set(r.k, at);
+  }
+  return [...best].map(([k, at]) => ({ k, at })).sort((a, b) => b.at - a.at).slice(0, keep);
+}
+function recentStore() { try { localStorage.setItem('cc.recent', JSON.stringify(recent)); } catch {} }
+function adoptRecent(remote) {                     // à chaque état reçu : ce qu'une autre page a consulté entre-temps
+  if (!Array.isArray(remote)) return;
+  const next = recentMerge(recent, remote, RECENT_KEEP);
+  if (JSON.stringify(next) === JSON.stringify(recent)) return;
+  recent = next; recentStore();
+}
 function touchRecent(key) {
   if (!key) return;
-  recent = [{ k:key, at:Date.now() }].concat(recent.filter(r => r.k !== key)).slice(0, RECENT_KEEP);
-  localStorage.setItem('cc.recent', JSON.stringify(recent));
+  recent = [{ k:key, at:Date.now() - skew }].concat(recent.filter(r => r.k !== key)).slice(0, RECENT_KEEP);
+  recentStore();
+  post('/api/recent?k=' + encodeURIComponent(key)).catch(() => {});   // refusé (lecture seule) ou perdu : la copie du navigateur suffit ici
 }
 function back() {                                  // revenir à la session consultée juste avant
   const keys = new Set(allItems().map(it => it.key));
@@ -8584,7 +8606,7 @@ async function tick() {
     ticking = false; return;
   }
   try {
-    data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
+    data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose(); followRunOpen(); followReopen(); soundTick(); accountTick();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }

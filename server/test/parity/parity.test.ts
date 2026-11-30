@@ -503,6 +503,14 @@ describe.each(KINDS)('serveur %s', (kind) => {
       await waitState(s, (st) => !st.favs.includes(fx.ids.B));
       expect((await post(s, '/api/fav?id=pas-un-id&on=1')).code).toBe(200);
     });
+    test('consultée : en tête de la liste rendue à toutes les pages (fichier et état), clé vide refusée', async () => {
+      expect((await post(s, `/api/recent?k=${fx.ids.B}`)).body).toBe('{"ok":true}');
+      expect((await post(s, `/api/recent?k=${fx.ids.A}`)).body).toBe('{"ok":true}');
+      const st = await waitState(s, (x) => (x.recent?.[0]?.k === fx.ids.A ? x : null));
+      expect(st.recent.map((r: any) => r.k)).toEqual([fx.ids.A, fx.ids.B]);
+      expect(JSON.parse(readFileSync(join(fx.claude, 'state', 'sessions-dashboard-recent.json'), 'utf8').replace(/^\uFEFF/, '')).map((r: any) => r.k)).toEqual([fx.ids.A, fx.ids.B]);
+      expect((await post(s, '/api/recent?k=')).code).toBe(400);
+    });
     test('tags corrigés à la main : ajout, retrait d’un tag automatique, refus nommés, fichier', async () => {
       const tagsOf = async (id: string) => { const st = await waitState(s, (x) => x); return (st.sessions.find((x: any) => x.sessionId === id))?.tags; };
       expect((await post(s, '/api/tags', { id: fx.ids.B, axis: 'outil', v: 'infra', on: true })).json()).toEqual({ tags: [{ axis: 'outil', v: 'infra', src: 'manuel' }] });
