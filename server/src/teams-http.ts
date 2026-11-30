@@ -125,12 +125,13 @@ export class TeamsHttp {
     case '/api/teams-validation-ticket': {           // « Nommer le ticket » d'une décision métier enregistrée sans ticket : la recopie en note suit à la passe du veilleur
       const j = await payload();
       if (!isObjBody(j)) { status = 400; body = '{}'; break; }
-      const sid = psString(pget(j, 'sessionId')), vq = psString(pget(j, 'q')), hd = psString(pget(j, 'hd')).trim();
+      // `evt` : la décision visée, quand la page en montre plusieurs pour un même identifiant (une par personne, ou par fil).
+      const sid = psString(pget(j, 'sessionId')), vq = psString(pget(j, 'q')), hd = psString(pget(j, 'hd')).trim(), dec = psString(pget(j, 'evt')).trim();
       // Le motif d'une référence est celui de la recopie (modules.teams.export) : une référence qu'elle ne reconnaîtrait pas est refusée ici.
       const conf = readJson(this.#c.configFile) as { modules?: { teams?: { export?: { ticketPattern?: unknown } } } } | undefined;
       const pat = conf?.modules?.teams?.export?.ticketPattern;
-      const err = /^[\w-]{1,80}$/.test(sid) && vq.length <= 40 && hd.length > 0 && hd.length <= 40
-        ? nameTicket(this.#dir(), sid, vq, hd, nowMs(), randomUUID(), typeof pat === 'string' && pat ? pat : null, 'owner') : T('demande invalide', 'invalid request');
+      const err = /^[\w-]{1,80}$/.test(sid) && vq.length <= 40 && hd.length > 0 && hd.length <= 40 && dec.length <= 80
+        ? nameTicket(this.#dir(), sid, vq, hd, nowMs(), randomUUID(), typeof pat === 'string' && pat ? pat : null, 'owner', dec ? { evt: dec } : {}) : T('demande invalide', 'invalid request');
       this.#c.changed();
       body = JSON.stringify({ error: err });
       break;

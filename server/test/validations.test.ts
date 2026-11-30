@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  appendValEvent, buildValEvent, exportTarget, foldValidations, nameTicket, parseHd, runExports, ticketOverrides, validationNoteHtml, validationSummaries, injectionText, inboundPrompt, linkedWait, loadValEvents, mailInjectionText, normDecision, openQuestions, parseFlags, reminderQuestions, saveEvidence, saveWait,
+  appendValEvent, buildValEvent, exportTarget, foldValidations, nameTicket, parseHd, runExports, ticketOverrides, validationNoteHtml, validationSummaries, injectionText, inboundPrompt, linkedWait, loadValEvents, mailInjectionText, normDecision, openQuestions, parseFlags, reminderQuestions, samePerson, sameQuestion, saveEvidence, saveWait,
   setOwner, validationCommand, validationHint, validationsDir, waitFromHook, TOOL, type Evidence, type Reply, type ValDecision, type ValEvent, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -340,6 +340,159 @@ describe('ticket de la décision : un choix obligatoire', () => {
       expect(runExports(dir, cfg, NOW + 4000, false, exec)).toMatchObject({ posted: 0, skipped: 1 });
       expect(n).toBe(0);
       expect(first()).toMatchObject({ noTicket: true, exported: 'skip:aucun ticket' });
+    });
+  });
+});
+
+describe('un identifiant, plusieurs questions ; une question, plusieurs personnes', () => {
+  const PAT = 'TCK-(\\d{6})';
+  const A = '19:fil-a', B = '19:fil-b', CAM = 'Camille Martin', DOM = 'Dominique Petit';
+  /** Décision écrite dans un fil (`chat`), ou rapportée sans écrit (`chat` nul). */
+  const dec = (evt: string, at: number, who: string, decision: ValDecision, chat: string | null, question = 'On sort le client ?', extra: Partial<ValEvent> = {}): ValEvent => ({
+    v: 1, evt, kind: 'answer', at, sessionId: SID, q: 'Q1', question, decision, validator: who, channel: chat ? 'teams' : 'relayed', evidence: chat ? { chatId: chat, messageId: 'm' + evt, at } : null, quote: 'x', scope: { hd: null }, recordedBy: 'session', ...extra,
+  });
+  const exp = (evt: string, at: number, to: string, chat: string | null, question = 'On sort le client ?'): ValEvent => ({ v: 1, evt, kind: 'expect', at, sessionId: SID, q: 'Q1', question, to, chat, recordedBy: 'session' });
+  const rows = (events: ValEvent[]) => foldValidations(events).items.map((i) => [i.key, i.state, i.validator, i.decision, i.changes]);
+
+  test('même personne, même texte : dits de plusieurs façons', () => {
+    expect([samePerson('Camille', CAM), samePerson('camille MARTIN', CAM), samePerson(CAM, DOM), samePerson('', CAM), samePerson(null, null)]).toEqual([true, true, false, false, false]);
+    expect([sameQuestion('On sort le client ?', 'on sort le client'), sameQuestion('On sort le client des salves jusqu’à', 'On sort le client des salves jusqu’à la date ?'), sameQuestion('On sort le client ?', 'On garde l’offre ?'), sameQuestion('', 'x')]).toEqual([true, true, false, false]);
+  });
+  test('le même identifiant dans deux fils : deux questions, aucune n’écrase l’autre', () => {
+    const s = foldValidations([dec('e1', 1, CAM, 'valide', A), dec('e2', 2, DOM, 'refuse', B, 'On garde l’offre ?')]);
+    expect(s.items.map((i) => [i.key, i.q, i.question, i.validator, i.decision, i.changes, i.chatId])).toEqual([
+      ['Q1', 'Q1', 'On sort le client ?', CAM, 'valide', 0, A], ['Q1~2', 'Q1', 'On garde l’offre ?', DOM, 'refuse', 0, B]]);
+    expect(s).toMatchObject({ total: 2, settled: 2, refused: 1, diverging: 0 });
+    expect(s.items.some((i) => i.answers)).toBe(false);
+  });
+  test('deux personnes sur la même question : chacune sa décision, un accord et un refus = avis divergents', () => {
+    const s = foldValidations([dec('e1', 1, CAM, 'valide', A), dec('e2', 2, DOM, 'refuse', A)]);
+    expect(s).toMatchObject({ total: 1, settled: 0, refused: 0, diverging: 1 });
+    expect(s.items[0]).toMatchObject({ key: 'Q1', state: 'divergente', changes: 0, validator: DOM, decision: 'refuse', evt: 'e2' });
+    expect(s.items[0]!.answers!.map((a) => [a.validator, a.decision, a.evt, a.changes])).toEqual([[CAM, 'valide', 'e1', 0], [DOM, 'refuse', 'e2', 0]]);
+    // dans l'autre ordre, le refus ne disparaît pas derrière l'accord
+    expect(foldValidations([dec('e1', 1, DOM, 'refuse', A), dec('e2', 2, CAM, 'valide', A)]).items[0]).toMatchObject({ state: 'divergente' });
+    // « modifiée » ne compte que les changements d'une même personne
+    const t = foldValidations([dec('e1', 1, CAM, 'valide', A), dec('e2', 2, DOM, 'refuse', A), dec('e3', 3, DOM, 'valide-reserve', A, 'On sort le client ?', { reserve: 'pas avant lundi' })]);
+    expect(t).toMatchObject({ settled: 1, diverging: 0, items: [{ state: 'tranchee', changes: 1 }] });
+    expect(t.items[0]!.answers!.map((a) => [a.validator, a.decision, a.changes, a.reserve])).toEqual([[CAM, 'valide', 0, null], [DOM, 'valide-reserve', 1, 'pas avant lundi']]);
+    // une demande de précision à côté d'un accord : la question reste à préciser
+    expect(foldValidations([dec('e1', 1, CAM, 'valide', A), dec('e2', 2, DOM, 'a-preciser', A)])).toMatchObject({ pending: 1, diverging: 0, items: [{ state: 'a-preciser' }] });
+  });
+  test('rapportées, sans fil : la même personne ou le même texte = la même question ; sinon une autre', () => {
+    expect(rows([dec('e1', 1, CAM, 'valide', null), dec('e2', 2, DOM, 'refuse', null)])).toEqual([['Q1', 'divergente', DOM, 'refuse', 0]]);
+    expect(rows([dec('e1', 1, CAM, 'valide', null), dec('e2', 2, DOM, 'refuse', null, 'On garde l’offre ?')])).toEqual([['Q1', 'tranchee', CAM, 'valide', 0], ['Q1~2', 'tranchee', DOM, 'refuse', 0]]);
+    expect(rows([dec('e1', 1, CAM, 'valide', null), dec('e2', 2, 'Camille', 'refuse', null, 'Finalement, on le sort ?')])).toEqual([['Q1', 'tranchee', 'Camille', 'refuse', 1]]);
+    // posée dans un fil, tranchée de vive voix par son destinataire : la même question, même redite autrement
+    expect(rows([exp('x1', 1, CAM, A), dec('e1', 2, 'Camille', 'valide', null, 'Le client sort des salves ?')])).toEqual([['Q1', 'tranchee', 'Camille', 'valide', 0]]);
+  });
+  test('déclaration d’un identifiant déjà tranché : autre texte = une nouvelle question, qui reçoit les réponses suivantes', () => {
+    const ev = [exp('x1', 1, CAM, A), dec('e1', 2, CAM, 'valide', A), exp('x2', 3, CAM, A, 'On garde l’offre ?')];
+    expect(foldValidations(ev).items.map((i) => [i.key, i.state, i.question])).toEqual([['Q1', 'tranchee', 'On sort le client ?'], ['Q1~2', 'attendue', 'On garde l’offre ?']]);
+    expect(openQuestions(foldValidations(ev), { chatId: A }).map((i) => i.key)).toEqual(['Q1~2']);
+    expect(rows([...ev, dec('e2', 4, CAM, 'refuse', A, 'On garde l’offre ?')])).toEqual([['Q1', 'tranchee', CAM, 'valide', 0], ['Q1~2', 'tranchee', CAM, 'refuse', 0]]);
+    // même texte : la déclaration tardive ne rouvre rien
+    expect(rows([dec('e1', 2, CAM, 'valide', A), exp('x2', 3, CAM, A)])).toEqual([['Q1', 'tranchee', CAM, 'valide', 0]]);
+  });
+  test('« à préciser », reformulée puis redéclarée : la même question, qui prend le nouveau texte et la réponse', () => {
+    const ev = [exp('x1', 1, CAM, null), dec('e1', 2, CAM, 'a-preciser', A, 'Le client, on le sort ?'), exp('x2', 3, CAM, null, 'On sort le client des salves jusqu’au 15 ?')];
+    expect(foldValidations(ev).items.map((i) => [i.key, i.state, i.question, i.chatId])).toEqual([['Q1', 'a-preciser', 'On sort le client des salves jusqu’au 15 ?', A]]);
+    expect(rows([...ev, dec('e2', 4, CAM, 'valide', A, 'On sort le client des salves jusqu’au 15 ?')])).toEqual([['Q1', 'tranchee', CAM, 'valide', 1]]);
+  });
+  test('fil de la déclaration inconnu : la réponse arrivée dans un fil la retrouve par son texte, sans doublon', () => {
+    // tranchée dans un fil, puis l'identifiant est repris : déclaré deux fois (sans fil, puis avec), répondu dans le fil
+    const ev = [exp('x1', 1, CAM, null), dec('e1', 2, CAM, 'valide', A), exp('x2', 3, CAM, null, 'On garde l’offre ?'), exp('x3', 4, CAM, A, 'On garde l’offre ?'), dec('e2', 5, CAM, 'refuse', A, 'On garde l’offre ?')];
+    expect(foldValidations(ev).items.map((i) => [i.key, i.state, i.decision, i.chatId])).toEqual([['Q1', 'tranchee', 'valide', A], ['Q1~2', 'tranchee', 'refuse', A]]);
+    // la même question posée à deux personnes, chacune dans son fil : la décision rapportée va à la sienne
+    const two = [exp('x1', 1, CAM, A), exp('x2', 2, DOM, B), dec('e1', 3, CAM, 'valide', null), dec('e2', 4, 'Dominique', 'refuse', null)];
+    expect(rows(two)).toEqual([['Q1', 'tranchee', CAM, 'valide', 0], ['Q1~2', 'tranchee', 'Dominique', 'refuse', 0]]);
+  });
+  test('fil seulement deviné (le message le plus proche) : la redéclaration ou la réponse dit le vrai, sans doublon', () => {
+    // un message part dans le fil A juste avant la déclaration : la question s'y rattache, faute de mieux
+    const sent = waitFromHook({ session_id: SID, cwd: null, tool_name: TOOL, tool_input: { chatId: A, body: '<p>autre sujet</p>' }, tool_response: `id: ${NOW}` }, NOW + 1000)!;
+    const guess = exp('x1', NOW + 60_000, CAM, null), fold = (ev: ValEvent[]) => foldValidations(ev, [sent], NOW + 3_600_000).items.map((i) => [i.key, i.state, i.chatId, i.changes]);
+    expect(fold([guess])).toEqual([['Q1', 'attendue', A, 0]]);
+    // redéclarée en disant son fil : la même question, dans le bon fil
+    expect(fold([guess, exp('x2', NOW + 120_000, CAM, B)])).toEqual([['Q1', 'attendue', B, 0]]);
+    // la réponse arrive dans un autre fil : il est prouvé, la question le prend
+    expect(fold([guess, dec('e1', NOW + 180_000, CAM, 'valide', B)])).toEqual([['Q1', 'tranchee', B, 0]]);
+    // retirée (« mauvais fil »), redéclarée dans le bon : rouverte, pas une seconde ligne
+    expect(fold([guess, { v: 1, evt: 'w', kind: 'withdraw', at: NOW + 90_000, sessionId: SID, q: 'Q1', recordedBy: 'session' }, exp('x2', NOW + 120_000, CAM, B)])).toEqual([['Q1', 'attendue', B, 2]]);
+    // un fil DIT par la session ne se déplace pas : le même texte dans un autre fil est une autre question
+    expect(fold([exp('x1', NOW + 60_000, CAM, A), dec('e1', NOW + 180_000, DOM, 'valide', B)])).toEqual([['Q1', 'attendue', A, 0], ['Q1~2', 'tranchee', B, 0]]);
+  });
+  test('deux fils déclarés : chaque réponse va à la question de son fil, le ticket ne passe pas de l’une à l’autre', () => {
+    const ev = [{ ...exp('x1', 1, CAM, A), scope: { hd: 'TCK-111111' } }, exp('x2', 2, DOM, B, 'On garde l’offre ?'), dec('e2', 3, DOM, 'refuse', B, 'On garde l’offre ?'), dec('e1', 4, CAM, 'valide', A)];
+    expect(foldValidations(ev).items.map((i) => [i.key, i.to, i.validator, i.decision, i.hd])).toEqual([['Q1', CAM, CAM, 'valide', 'TCK-111111'], ['Q1~2', DOM, DOM, 'refuse', null]]);
+  });
+  test('journal d’avant (retrait et ticket sans référence) : la question touchée en dernier', () => {
+    const tk: ValEvent = { v: 1, evt: 't1', kind: 'ticket', at: 3, sessionId: SID, q: 'Q1', scope: { hd: 'TCK-222222' }, recordedBy: 'owner' };
+    const two = [dec('e1', 1, CAM, 'valide', A), dec('e2', 2, DOM, 'refuse', B, 'On garde l’offre ?')];
+    expect(foldValidations([...two, tk]).items.map((i) => i.hd)).toEqual([null, 'TCK-222222']);
+    expect([...ticketOverrides([...two, tk]).keys()]).toEqual(['e2']);
+    expect(foldValidations([...two, { v: 1, evt: 'w', kind: 'withdraw', at: 3, sessionId: SID, q: 'Q1', recordedBy: 'session' }]).items.map((i) => i.withdrawn)).toEqual([false, true]);
+  });
+
+  describe('fichiers', () => {
+    let root = '', dir = '', n = 0;
+    beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'tq-')); dir = join(root, 'teams-waits'); n = 0; });
+    afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+    const run = (...argv: string[]) => validationCommand(dir, argv, { CLAUDE_CODE_SESSION_ID: SID, CLAUDE_CODE_ENTRYPOINT: 'cli' }, NOW + ++n, 'evt-' + n, null, PAT);
+    const args = (f: Record<string, string>) => Object.entries(f).flatMap(([k, v]) => ['--' + k, v]);
+    const RA = reply('m-a', CAM, 'Oui, on le sort.'), RB = reply('m-b', DOM, 'Non, on ne garde pas l’offre.'), RA2 = reply('m-a2', DOM, 'Non, pas d’accord pour le sortir.');
+    const recA = { q: 'Q1', question: 'On sort le client ?', decision: 'valide', channel: 'teams', message: 'm-a', quote: 'on le sort' };
+    const recB = { q: 'Q1', question: 'On garde l’offre ?', decision: 'refuse', channel: 'teams', message: 'm-b', quote: 'on ne garde pas' };
+    const recA2 = { q: 'Q1', question: 'On sort le client ?', decision: 'refuse', channel: 'teams', message: 'm-a2', quote: 'pas d’accord' };
+    const seed = () => { const v = validationsDir(dir); saveEvidence(v, SID, 'teams', A, [RA, RA2]); saveEvidence(v, SID, 'teams', B, [RB]); };
+    const items = () => JSON.parse(run('list')[1]).items as { key: string; state: string; withdrawn: boolean; hd: string | null; answers?: { validator: string; hd: string | null; exported?: string }[] }[];
+
+    test('le ticket dit pour une question n’est pas repris par celle d’un autre fil', () => {
+      seed();
+      expect(run('record', ...args({ ...recA, hd: 'TCK-111111' }))[0]).toBe(0);
+      expect(run('record', ...args(recB))).toEqual([1, expect.stringContaining('--hd requis')]);
+      // la même question, une autre personne : le ticket de la question est repris
+      expect(run('record', ...args(recA2))).toEqual([0, expect.stringContaining('sera recopiée sur TCK-111111 (repris de la question)')]);
+      expect(run('record', ...args({ ...recB, hd: 'TCK-222222' }))[0]).toBe(0);
+      expect(items().map((i) => [i.key, i.state, i.hd])).toEqual([['Q1', 'divergente', 'TCK-111111'], ['Q1~2', 'tranchee', 'TCK-222222']]);
+    });
+    test('retrait : refusé tant que l’identifiant nomme deux questions ; la personne dit laquelle', () => {
+      seed();
+      run('record', ...args({ ...recA, hd: 'aucun' })); run('record', ...args({ ...recB, hd: 'aucun' }));
+      const [code, out] = run('withdraw', '--q', 'Q1', '--note', 'doublon');
+      expect(code).toBe(1); expect(out).toContain('Q1 désigne 2 questions'); expect(out).toContain(CAM); expect(out).toContain(DOM); expect(out).toContain('--validator');
+      expect(run('withdraw', '--q', 'Q1', '--note', 'doublon', '--validator', 'Dominique')).toEqual([0, 'Q1 retirée']);
+      expect(items().map((i) => [i.key, i.withdrawn])).toEqual([['Q1', false], ['Q1~2', true]]);
+      // il n'en reste qu'une : l'identifiant suffit de nouveau
+      expect(run('withdraw', '--q', 'Q1', '--note', 'doublon', '--chat', B)).toEqual([1, expect.stringContaining('aucune validation Q1')]);
+      expect(run('withdraw', '--q', 'Q1', '--note', 'erreur')).toEqual([0, 'Q1 retirée']);
+    });
+    test('retrait de la décision d’une personne : les autres restent', () => {
+      seed();
+      run('record', ...args({ ...recA, hd: 'aucun' })); run('record', ...args({ ...recA2, hd: 'aucun' }));
+      expect(items()[0]).toMatchObject({ state: 'divergente' });
+      expect(run('withdraw', '--q', 'Q1', '--note', 'mal compris', '--validator', DOM)).toEqual([0, `Q1 : décision de ${DOM} retirée`]);
+      expect(items()).toMatchObject([{ key: 'Q1', state: 'tranchee', withdrawn: false, validator: CAM, decision: 'valide', changes: 1 }]);
+      expect(items()[0]!.answers).toBeUndefined();
+    });
+    test('nommer le ticket : la décision visée, et une note par personne', () => {
+      seed();
+      run('record', ...args({ ...recA, hd: 'aucun' })); run('record', ...args({ ...recB, hd: 'aucun' })); run('record', ...args({ ...recA2, hd: 'aucun' }));
+      expect(nameTicket(dir, SID, 'Q1', 'TCK-333333', NOW + 10, 't1', PAT, 'owner')).toContain('Q1 désigne 2 questions');
+      expect(run('ticket', '--q', 'Q1', '--hd', 'TCK-333333')[0]).toBe(1);
+      // depuis la page : la décision (evt) ; depuis la session : la personne
+      const evB = loadValEvents(validationsDir(dir), SID).find((e) => e.validator === DOM && e.evidence?.chatId === B)!.evt;
+      expect(nameTicket(dir, SID, 'Q1', 'TCK-222222', NOW + 11, 't2', PAT, 'owner', { evt: evB })).toBeNull();
+      expect(run('ticket', '--q', 'Q1', '--hd', 'TCK-111111', '--validator', CAM)).toEqual([0, expect.stringContaining('ticket TCK-111111')]);
+      const calls: string[][] = []; const exec = (a: string[]) => { calls.push(a); return { code: 0, out: 'POSTED' }; };
+      runExports(dir, { command: ['tool', 'note'], ticketPattern: PAT }, NOW + 1000, false, exec);
+      expect(calls.map((a) => a[2]).sort()).toEqual(['111111', '222222']);
+      const sum = validationSummaries(validationsDir(dir), [], NOW + 2000)[SID]!.items;
+      expect(sum.map((i) => [i.key, i.hd, i.exported])).toEqual([['Q1', null, 'skip:aucun ticket'], ['Q1~2', 'TCK-222222', 'ok']]);
+      expect(sum[0]!.answers!.map((a) => [a.validator, a.hd, a.exported])).toEqual([[CAM, 'TCK-111111', 'ok'], [DOM, null, 'skip:aucun ticket']]);
+      // la décision déjà en note ne se renomme pas ; celle de l'autre personne, si
+      expect(nameTicket(dir, SID, 'Q1', 'TCK-333333', NOW + 3000, 't3', PAT, 'owner', { validator: CAM })).toContain('déjà en note sur TCK-111111');
+      expect(nameTicket(dir, SID, 'Q1', 'TCK-333333', NOW + 3001, 't4', PAT, 'owner', { chat: A })).toBeNull();
+      expect(loadValEvents(validationsDir(dir), SID).find((e) => e.evt === 't4')!.refs).toHaveLength(1);
     });
   });
 });

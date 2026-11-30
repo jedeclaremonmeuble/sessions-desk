@@ -1131,6 +1131,10 @@ describe('hdValidations', () => {
     expect(hdValidations(all, '111111').map((i: { sessionId: string; q: string }) => i.sessionId + ':' + i.q)).toEqual(['s2:Q1', 's1:Q1']);
     expect(hdValidations(all, '1111')).toEqual([]);
   });
+  test('plusieurs personnes sur une question : elle est du ticket dès qu’une des décisions l’est', () => {
+    const all = { s1: { items: [{ q: 'Q1', hd: null, at: 1, answers: [{ hd: 'HD-111111' }, { hd: null }] }, { q: 'Q2', hd: 'HD-222222', at: 2, answers: [{ hd: 'HD-222222' }, null] }] } };
+    expect(hdValidations(all, '111111').map((i: { q: string }) => i.q)).toEqual(['Q1']);
+  });
   test('rien de lisible ⇒ aucune', () => {
     expect(hdValidations(null, '1')).toEqual([]);
     expect(hdValidations({ s: null, t: { items: 'x' } }, '1')).toEqual([]);
@@ -1149,6 +1153,7 @@ describe('valsFoldSig', () => {
     expect(valsFoldSig([a, { ...a, q: 'Q2' }])).not.toBe(s);
     expect(valsFoldSig([{ ...a, decision: 'refuse', at: 20 }])).not.toBe(s);
     expect(valsFoldSig([{ ...a, withdrawn: true }])).not.toBe(s);
+    expect(valsFoldSig([{ ...a, key: 'Q1~2' }])).not.toBe(s);   // même identifiant, autre question
   });
   test('rien de lisible ⇒ signature vide', () => {
     expect(valsFoldSig(null)).toBe('');
@@ -1499,7 +1504,7 @@ describe('digestForm', () => {
 });
 
 // ───── Validations métier : la ligne dit sur quel ticket la décision est en note, ou qu'elle n'en a aucun ─────
-const valLine = load('const LOCALE = "fr-FR";\n' + grabConst('VAL_FR') + grabConst('VAL_CH') + grabConst('valAge') + grab('validationLine') + grab('valNeedsTicket'), ['validationLine', 'valNeedsTicket']);
+const valLine = load('const LOCALE = "fr-FR";\n' + grabConst('VAL_FR') + grabConst('VAL_CH') + grabConst('valAge') + grab('valCopyNote') + grab('valChanged') + grab('valMany') + grab('valAnswerLine') + grab('validationLine') + grab('valNeedsTicket'), ['validationLine', 'valNeedsTicket', 'valAnswerLine']);
 
 describe('validationLine : la recopie sur le ticket', () => {
   const d = { q: 'Q1', state: 'tranchee', decision: 'valide', validator: 'Camille Martin', channel: 'teams', at: NOW, changes: 0, evt: 'e1' };
@@ -1525,5 +1530,20 @@ describe('validationLine : la recopie sur le ticket', () => {
     expect(needs({ exported: 'skip:sans --hd', withdrawn: true })).toBe(false);
     expect(needs({ exported: 'skip:sans --hd', evt: null })).toBe(false);   // attendue : pas encore de décision
     expect(valLine.valNeedsTicket!(null)).toBe(false);
+  });
+  test('plusieurs personnes : la ligne dit qui a dit quoi, l’alerte quand un accord et un refus se font face', () => {
+    const a1 = { validator: 'Camille Martin', decision: 'valide', channel: 'teams', at: NOW, evt: 'e1', changes: 0, hd: 'HD-111111', exported: 'ok' };
+    const a2 = { validator: 'Dominique Petit', decision: 'refuse', channel: 'relayed', at: NOW, evt: 'e2', changes: 1, hd: null, exported: 'skip:sans --hd' };
+    expect(line({ state: 'divergente', decision: 'refuse', answers: [a1, a2] })).toBe('Q1 · ⚠️ avis divergents · Camille Martin : validé · Dominique Petit : refusé');
+    expect(line({ answers: [a1, { ...a2, decision: 'valide-reserve' }], changes: 1 })).toBe('Q1 · 2 avis · Camille Martin : validé · Dominique Petit : validé sous réserve · modifiée 1 fois');
+    expect(line({ state: 'a-preciser', answers: [a1, { ...a2, decision: 'a-preciser' }] })).toContain('Q1 · à préciser · Camille Martin : validé');
+    // une seule décision, ou une question retirée : la ligne d'avant
+    expect(line({ answers: [a1] })).toMatch(/^Q1 · validé · Camille Martin · /);
+    expect(line({ withdrawn: true, answers: [a1, a2] })).toMatch(/^Q1 · retirée · /);
+    // dépliée : chaque personne a sa ligne, avec sa recopie
+    expect(valLine.valAnswerLine!(a1)).toMatch(/^Camille Martin · validé · .+ \(Teams\) · 📌 recopiée sur HD-111111$/);
+    expect(valLine.valAnswerLine!(a2)).toMatch(/^Dominique Petit · refusé · .+ \(rapportée, sans écrit\) · modifiée 1 fois · ⚠️ aucun ticket nommé : pas de note$/);
+    expect(valLine.valNeedsTicket!(a2)).toBe(true);
+    expect(valLine.valNeedsTicket!(a1)).toBe(false);
   });
 });
