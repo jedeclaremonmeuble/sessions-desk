@@ -1932,7 +1932,7 @@ const standingOf = hd => ((runData && runData.standing) || []).find(x => String(
 const standingSig = hd => { const s = standingOf(hd); return s ? [s.state, s.why, s.at, s.doneAt].join(':') : ''; };
 async function sendStanding(it, on) {
   if (!canWrite || orderUi.busy) return false;
-  const key = it.key, hd = String(it.run.hd); orderUi.busy = true; renderOrders(it);
+  const key = it.key, hd = String(it.run.hd); orderUi.label = clickedLabel() || ''; orderUi.busy = true; renderOrders(it);
   let res;
   try {
     const r = await fetch('/api/launcher/standing', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, on }) });
@@ -1987,6 +1987,8 @@ function renderOrders(it) {
   // Le mot proposé pour la clôture ne doit pas devenir la consigne d'un feu vert ou le mot d'un abandon.
   if (orderUi.open !== 'close' && orderUi.text === CLOSE_WORD) orderUi.text = '';
   box.replaceChildren();
+  // En TÊTE, avant tout retour anticipé : l'ordre part, puis attend le lanceur. Le bas du bloc sortait souvent de l'écran.
+  { const p = orderPending(orderUi.busy ? orderUi.label : null, orderWatchOf(hd), Date.now()); if (p) box.append(pendingLine(p)); }
   // Les gestes sont ceux de la DEMANDE, quel que soit le run affiché : un run plus ancien choisi dans la frise porte
   // donc aussi son attente et sa PR (le dernier run seul les tient) — ses formulaires en ont besoin.
   if (it.picked && !it.wait) { const h = (it.runs || []).find(x => x.wait); if (h) it = { ...it, wait: h.wait, pr: it.pr || h.pr, prUrl: it.prUrl || h.prUrl }; }
@@ -2198,8 +2200,34 @@ function renderOrders(it) {
     box.append(f);
   }
   if (cardUi.busy) box.append(el('div', 'meta', T('Réponse en cours d’envoi…', 'Sending the answer…')));
-  if (orderUi.busy) box.append(el('div', 'meta', T('Ordre en cours de transmission au lanceur…', 'Sending the order to the launcher…')));
+  if (orderUi.busy) markSending(box, orderUi.label);
   else if (orderUi.result) box.append(el('pre', 'orderres ' + (orderUi.result.ok ? 'ok' : 'ko'), orderUi.result.text));
+}
+// Le bouton cliqué, retrouvé après reconstruction du bloc par son libellé : il tourne pendant l'envoi.
+function markSending(box, label) {
+  if (!label) return;
+  for (const b of box.querySelectorAll('button')) if (b.textContent.trim() === label) { b.classList.add('sending'); b.setAttribute('aria-busy', 'true'); }
+}
+// Libellé du bouton qui vient d'être cliqué dans le bloc « Piloter » (pour le dire et le faire tourner), sinon null.
+function clickedLabel() {
+  const a = document.activeElement, box = $('orders');
+  return a && a.tagName === 'BUTTON' && box && box.contains(a) ? a.textContent.trim() || null : null;
+}
+// Ce que la tête du bloc « Piloter » dit d'un ordre en route. PURE (testée : server/test/page-order-pending.test.ts).
+// sending = libellé du geste en cours d'envoi ('' si inconnu), null s'il n'y en a pas ; watch = { at, until, timedOut }
+// de l'ordre accepté que la page surveille pour cette demande, null sinon. { look, text } ou null.
+function orderPending(sending, watch, now) {
+  if (sending != null) return { look: 'sending', text: sending ? T('Envoi de « ' + sending + ' » au lanceur…', 'Sending "' + sending + '" to the launcher…') : T('Envoi de l’ordre au lanceur…', 'Sending the order to the launcher…') };
+  if (!watch) return null;
+  if (watch.timedOut) return { look: 'late', text: T('⏳ Ordre transmis à ' + hhmm(watch.at) + ', pas encore pris par le lanceur : il le prend à sa prochaine passe, la page suivra d’elle-même.', '⏳ Order sent at ' + hhmm(watch.at) + ', not yet taken by the launcher: it takes it on its next pass, the page will follow by itself.') };
+  const s = Math.max(0, Math.round((now - watch.at) / 1000));
+  return { look: 'waiting', text: T('Ordre transmis à ' + hhmm(watch.at) + ' — en attente du lanceur (' + s + ' s)…', 'Order sent at ' + hhmm(watch.at) + ' — waiting for the launcher (' + s + ' s)…') };
+}
+function pendingLine(p) {
+  const d = el('div', 'orderpend ' + p.look); d.id = 'orderpend';
+  if (p.look !== 'late') d.append(el('span', 'spin'));
+  d.append(el('span', 'pt', p.text)); d.setAttribute('role', 'status');
+  return d;
 }
 // « J'ai relu, livrer » : le diff est relu à chaque ouverture (jamais un cache) — le sha envoyé est celui affiché.
 async function toggleAdopt(it) {
@@ -2311,7 +2339,7 @@ function aiChip(kind, it) {
 }
 async function sendOrder(it, o) {
   if (!canWrite || orderUi.busy) return;
-  const key = it.key; orderUi.busy = true; orderUi.result = null; renderOrders(it);
+  const key = it.key, pre = waitSig(String(it.run.hd)); orderUi.label = clickedLabel() || ''; orderUi.busy = true; orderUi.result = null; renderOrders(it);
   let res;
   try {
     const r = await fetch('/api/launcher/order', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd: String(it.run.hd), ...o }) });
@@ -2324,6 +2352,8 @@ async function sendOrder(it, o) {
   // D'ici là la vue relue redisait « Feu vert attendu » et reproposait le geste : retenu comme pour une carte (goHeldFor).
   if (res.ok && o.order === 'go') goHeld.set(String(it.run.hd), headDirOf(byKey(key) || it));
   orderUi.busy = false; orderUi.result = { ...res, order: o.order, at: Date.now() }; if (res.ok) { orderUi.open = null; orderUi.text = ''; orderUi.arm = false; }
+  // Accepté : la tête du bloc dit qu'on attend le lanceur, jusqu'à ce que la demande bouge par rapport à AVANT l'ordre.
+  if (res.ok) orderWatched = { hd: String(it.run.hd), at: Date.now(), pre, timedOut: false };
   if (arm) await sendStanding(it, true);
   say(res.text.split('\n')[0]);
   renderOrders(it);
@@ -2335,16 +2365,41 @@ async function sendOrder(it, o) {
 }
 // Après un ordre accepté : la demande relue toutes les 5 s, trois minutes au plus, jusqu'à ce que son attente change
 // (étape, date, ordre pris par le lanceur) par rapport à celle lue juste après l'ordre.
-let orderWatch = null;
+// orderWatched : l'ordre accepté DANS CETTE FENÊTRE ({ hd, at, pre = waitSig avant l'ordre, timedOut }), dit en tête du bloc.
+let orderWatch = null, orderWatched = null, orderTick = null;
+// La demande a bougé depuis AVANT l'ordre (ordre vu déposé, pris, abandon fait…) : plus rien à attendre ici.
+function orderWatchOf(hd) {
+  if (!orderWatched || orderWatched.hd !== String(hd)) return null;
+  if (waitSig(String(hd)) !== orderWatched.pre) { orderWatched = null; return null; }
+  return orderWatched;
+}
 // Un abandon ne change pas l'attente (souvent aucune) : son issue, faite ou refusée, compte aussi.
 const waitSig = hd => { const w = ((runData && runData.waiting) || []).find(x => String(x.hd) === hd), of = l => ((runData && runData[l]) || []).find(x => String(x.hd) === hd);
   return [w ? [w.stage, w.since, !!w.dropped].join('|') : '', (of('abandoned') || {}).at, (of('abandonRefused') || {}).at].join('#'); };
 function watchOrder(hd) {
   if (orderWatch) clearInterval(orderWatch);
   const sig = waitSig(hd), until = Date.now() + 180000; let reading = false;
+  // Ligne d'attente : comptée chaque seconde, en place (une saisie en cours n'est pas dérangée) ; elle s'efface dès que la
+  // demande a bougé (orderWatchOf), le bloc relu disant alors la suite.
+  if (orderTick) clearInterval(orderTick);
+  const tick = orderTick = setInterval(() => { const w = orderWatchOf(hd); showPending(hd); if (!w || w.timedOut) clearInterval(tick); }, 1000);
   orderWatch = setInterval(async () => {
     if (reading) return;
     reading = true; try { await loadRuns(); } finally { reading = false; }
-    if (Date.now() > until || waitSig(hd) !== sig) { clearInterval(orderWatch); orderWatch = null; }
+    showPending(hd);
+    if (Date.now() > until || waitSig(hd) !== sig) {
+      clearInterval(orderWatch); orderWatch = null; clearInterval(tick);
+      const w = orderWatchOf(hd); if (w) { w.timedOut = true; showPending(hd); }
+    }
   }, 5000);
+}
+// Met à jour la ligne d'attente en place, sans toucher au reste du bloc « Piloter ».
+function showPending(hd) {
+  const box = $('orders'); if (!box || !orderUi.key || orderUi.busy) return;
+  const cur = $('orderpend'), item = byKey(orderUi.key);
+  if (!item || String(item.run.hd) !== String(hd)) return;
+  const p = orderPending(null, orderWatchOf(hd), Date.now());
+  if (!p) { if (cur) cur.remove(); return; }
+  const line = pendingLine(p);
+  if (cur) cur.replaceWith(line); else box.prepend(line);
 }
