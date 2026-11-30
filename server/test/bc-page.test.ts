@@ -74,3 +74,27 @@ describe('envoi à des sessions de plusieurs postes', () => {
     expect(js).toContain("bcEligible().filter(it => it.kind === 'open' && closable(it))");
   });
 });
+
+describe('« → session » sur une carte de la conversation', () => {
+  type Card = { from: string; who: string; at: string; text?: string; relay?: { msgs: { from?: string; at?: string; text: string }[] } | null };
+  const cardQuote = new Function('const T = (fr, en) => fr;' + grab(/\nfunction cardQuote\(card, sel\) \{[\s\S]*?\n\}\n/, 'cardQuote') + '; return cardQuote;')() as (c: Card, sel?: string | null) => string;
+  test('la carte entière, avec en tête la session, l’auteur et l’heure', () => {
+    expect(cardQuote({ from: 'Refonte du panier', who: 'Claude', at: '21:38', text: '  Le total est arrondi.\n' }))
+      .toBe('Transmis depuis la session « Refonte du panier » — Claude · 21:38 :\n\nLe total est arrondi.');
+    expect(cardQuote({ from: 'Panier', who: 'Toi', at: '', text: 'go' })).toBe('Transmis depuis la session « Panier » — Toi :\n\ngo');
+  });
+  test('un fil Teams : chaque message avec son auteur et son heure, sans la consigne pour Claude', () => {
+    const relay = { msgs: [{ from: 'Alice Martin', at: '30/11 21:34', text: 'Je reviens vers toi' }, { text: 'sans en-tête' }] };
+    expect(cardQuote({ from: 'Panier', who: '🔗 Fil Teams « Alice Martin »', at: '21:38', text: '<brut>', relay }))
+      .toBe('Transmis depuis la session « Panier » — 🔗 Fil Teams « Alice Martin » · 21:38 :\n\nAlice Martin · 30/11 21:34\nJe reviens vers toi\n\nsans en-tête');
+  });
+  test('un texte sélectionné dans la carte remplace la carte entière ; une sélection vide ne compte pas', () => {
+    const c = { from: 'Panier', who: 'Claude', at: '21:38', text: 'tout le texte' };
+    expect(cardQuote(c, ' une phrase ')).toBe('Transmis depuis la session « Panier » — Claude · 21:38 :\n\nune phrase');
+    expect(cardQuote(c, '  ')).toBe('Transmis depuis la session « Panier » — Claude · 21:38 :\n\ntout le texte');
+  });
+  test('le bouton est posé sur les cartes de message, en écriture seulement, et ouvre le formulaire depuis la session lue', () => {
+    expect(js).toContain("if (canWrite && conv) cardSend(d, { who: og.who, at: m.at ? convWhen(m.at) : '', text: tx, relay: og.relay || null });");
+    expect(js).toContain('openBc({ from: it.key, text: cardQuote(Object.assign({ from: label(it) }, card), part) });');
+  });
+});

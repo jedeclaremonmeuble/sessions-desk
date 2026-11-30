@@ -8975,12 +8975,42 @@ function convItem(m) {
     return d;
   }
   const d = el('div', 'cm ' + m.r + (og.cls ? ' ' + og.cls : ''));
-  if (og.relay) { relayDraw(d, og, when, m.t); return d; }
-  if (og.ses) { sesDraw(d, og, when, m.t); return d; }
-  const sess = conv && { sessionId: conv.id, machine: conv.machine }, tx = og.text != null ? og.text : m.t;
-  d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? withFiles(sess, m.t, () => { mdTopicSrc = convTopicSrc(); try { return mdRender(m); } finally { mdTopicSrc = null; } }) : withFiles(sess, tx, () => attachText(tx)));
-  const imgs = convImages(og.text != null ? og.text : m.t); if (imgs) d.append(imgs);
+  const tx = og.ses ? og.ses.text : m.r === 'assistant' ? m.t : og.text != null ? og.text : m.t;
+  if (og.relay) relayDraw(d, og, when, m.t);
+  else if (og.ses) sesDraw(d, og, when, m.t);
+  else {
+    const sess = conv && { sessionId: conv.id, machine: conv.machine };
+    d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? withFiles(sess, m.t, () => { mdTopicSrc = convTopicSrc(); try { return mdRender(m); } finally { mdTopicSrc = null; } }) : withFiles(sess, tx, () => attachText(tx)));
+    const imgs = convImages(tx); if (imgs) d.append(imgs);
+  }
+  if (canWrite && conv) cardSend(d, { who: og.who, at: m.at ? convWhen(m.at) : '', text: tx, relay: og.relay || null });
   return d;
+}
+// cardQuote est PURE (testée par server/test/bc-page.test.ts) : le texte d'une carte de la conversation tel qu'il part
+// vers une autre session (bouton « → session » de la carte). En tête, d'où il vient (session, auteur, heure) ; puis le
+// texte sélectionné dans la carte (`sel`) s'il y en a un, sinon la carte entière — pour un fil Teams, chaque message
+// avec son auteur et son heure, sans la consigne ajoutée pour Claude.
+function cardQuote(card, sel) {
+  const part = String(sel == null ? '' : sel).trim(), r = card.relay;
+  const body = part ? part
+    : r ? r.msgs.map(g => { const h = [g.from, g.at].filter(Boolean).join(' · '); return (h ? h + '\n' : '') + g.text; }).join('\n\n')
+    : String(card.text == null ? '' : card.text).trim();
+  const src = card.who + (card.at ? ' · ' + card.at : '');
+  return T('Transmis depuis la session « ' + card.from + ' » — ' + src + ' :', 'Passed on from the session "' + card.from + '" — ' + src + ':') + '\n\n' + body;
+}
+// Bouton « → session » d'une carte : ouvre « Écrire à une autre session » prérempli avec la carte (ou la partie qui y
+// est sélectionnée). Le clic ne prend pas le focus, pour garder la sélection. Rien n'est envoyé avant « Envoyer ».
+function cardSend(d, card) {
+  const b = el('button', 'csend', '→ session'); b.type = 'button';
+  b.title = T('Transmettre cette carte à une autre session : ouvre le formulaire de message, prérempli avec son texte (ou la partie sélectionnée dans la carte). Rien n’est envoyé avant « Envoyer ».', 'Pass this card on to another session: opens the message form, prefilled with its text (or the part selected in the card). Nothing is sent before "Send".');
+  b.onmousedown = e => e.preventDefault();
+  b.onclick = e => {
+    e.stopPropagation();
+    const it = conv && byKey(conv.key); if (!it) return say(T('session introuvable dans la liste', 'session not in the list'));
+    const sel = getSelection(), part = sel && !sel.isCollapsed && d.contains(sel.anchorNode) && d.contains(sel.focusNode) ? selectionToCopy(sel.toString()) : '';
+    openBc({ from: it.key, text: cardQuote(Object.assign({ from: label(it) }, card), part) });
+  };
+  d.prepend(b);
 }
 // Détail d'une fin de tâche de fond, dessiné à l'ouverture : la description entière et son bilan, la réponse du
 // sous-agent rendue comme une réponse de Claude, le fichier de sortie ; la notification brute reste à un clic.

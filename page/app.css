@@ -602,6 +602,8 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
 .convlist .older { align-self:center; } .convlist .convtop { text-align:center; margin:0 0 4px; }
 .cm { overflow-wrap:anywhere; } .cm .who { font-size:calc(11px * var(--subk, 1)); color:var(--mute); margin-bottom:2px; } .cm .tx { white-space:pre-wrap; }
 .cm.user, .cm.assistant { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
+/* « → session » d'une carte : discret, visible au survol ou au clavier ; jamais pris dans une sélection de texte. */
+.cm .csend { float:right; margin:-2px -4px 0 8px; padding:1px 8px; font-size:calc(11px * var(--subk, 1)); color:var(--mute); background:none; border:1px solid transparent; border-radius:6px; cursor:pointer; user-select:none; opacity:.45; } .cm:hover .csend, .cm .csend:focus-visible { opacity:1; border-color:var(--line); } .cm .csend:hover { color:var(--ink); }
 .tx.md { white-space:normal; } .md > * { margin:0 0 6px; } .md > :last-child { margin-bottom:0; }
 .md p, .md .mdlitx { white-space:pre-wrap; }
 .md code { font:12px "Cascadia Mono", Consolas, ui-monospace, monospace; background:var(--bg); border:1px solid var(--line); border-radius:4px; padding:0 4px; }
