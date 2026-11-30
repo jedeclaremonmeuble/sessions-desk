@@ -768,7 +768,9 @@ over in a session" instead of "your turn" and links to it (`takeoverSession`), a
 When the diagnosis concludes to a manual action of kind `config` (`view.fixKinds`), the "Control" block offers
 "Apply the configuration update as proposed" first: the same prefilled form, with `configApplyPrompt` (pure) — the
 click is the go-ahead for that one change, the session dry-runs it, applies it, checks it, and stops whenever the
-proposal, the current state and the dry run do not agree; it sends no message and closes nothing (tag
+proposal, the current state and the dry run do not agree. A new version of a form's script counts as a setting: when
+its tool has no dry run, reading the version in force and publishing with it as the lease stand in for one, and the
+way back is to publish the previous version again. The session sends no message and closes nothing (tag
 `fonction: reglage-applique`, one of `TAKEN_FN`). The launcher is not told: closing stays the user's order.
 The session's sheet shows the way back (`sessionRequest`, pure; `ticketLink`): on the line of its tags, the request's
 reference as a link to the ticket (module `tickets`) and its stage with the launcher, which opens the request in the page.

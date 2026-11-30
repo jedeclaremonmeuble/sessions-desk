@@ -791,17 +791,26 @@ describe('configApplyPrompt', () => {
   const configApplyPrompt = load(grab('configApplyPrompt'), ['configApplyPrompt']).configApplyPrompt!;
   test('le réglage proposé : le clic vaut go pour lui seul, essai à blanc, arrêt si rien ne se recoupe, ni message ni clôture', () => {
     const parts = configApplyPrompt('111111', 'HD-111111\\20261118-090000-diagnostic', '').split('\n\n');
-    expect(parts).toHaveLength(5);
+    expect(parts).toHaveLength(6);
     expect(parts[0]).toContain('HD-111111 conclut à un changement de configuration');
     expect(parts[0]).toContain('mon go pour ce changement-là, et pour lui seul');
     expect(parts[1]).toContain('le dossier « HD-111111\\20261118-090000-diagnostic » des runs du lanceur');
     expect(parts[2]).toContain('essai à blanc d’abord');
-    expect(parts[3]).toMatch(/^Arrête-toi et demande-moi avant d’écrire/);
-    expect(parts[4]).toContain('N’envoie aucun message à qui que ce soit et ne clos pas la demande');
+    expect(parts[4]).toMatch(/^Arrête-toi et demande-moi avant d’écrire/);
+    expect(parts[5]).toContain('N’envoie aucun message à qui que ce soit et ne clos pas la demande');
+  });
+  test('une nouvelle version du script d’un formulaire est un réglage : couverte par le go, bail sur la version relue', () => {
+    const parts = configApplyPrompt('111111', null, '').split('\n\n');
+    expect(parts[3]).toMatch(/^Une nouvelle version du script d’un formulaire/);
+    expect(parts[3]).toContain('au même titre qu’une clé de configuration : ce go la couvre');
+    expect(parts[3]).toContain('publie en donnant cette version comme bail');
+    expect(parts[3]).toContain('on republie la version précédente');
+    expect(parts[5]).toContain('ni script à exécuter');
+    expect(parts[5]).not.toMatch(/ni script,/);
   });
   test('carte déjà répondue : la session en tient compte ; sans dossier de run', () => {
     const parts = configApplyPrompt('111111', null, '21/11 15:54 — Suite → Appliquer\n le réglage').split('\n\n');
-    expect(parts).toHaveLength(6);
+    expect(parts).toHaveLength(7);
     expect(parts[1]).toMatch(/^Lis d’abord la demande et sa note de diagnostic, et relève/);
     expect(parts[2]).toBe('J’ai déjà répondu à la carte du lanceur (21/11 15:54 — Suite → Appliquer le réglage) : tiens-en compte.');
   });
