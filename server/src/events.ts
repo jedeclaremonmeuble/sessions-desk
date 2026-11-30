@@ -13,6 +13,13 @@
 // - et dans son environnement : SD_EVENT_KIND, SD_EVENT_TITLE, SD_EVENT_TEXT, SD_EVENT_SESSION_ID, SD_EVENT_URL
 //   (l'adresse distante quand il y en a une, sinon la locale) — de quoi écrire un script d'une ligne.
 // Jamais dans ses arguments : le texte vient de ce qu'une session a écrit.
+// - sorte `aidlc` — le plan d'une session avance (module « aidlc », aidlc.ts) : pas une notification du bureau, une
+//   ligne de la page seulement. L'événement porte alors `ticket` (la référence du sujet de la session, module
+//   « tickets » ; absent sans ticket — aussi dans SD_EVENT_TICKET) et `aidlc` :
+//     { "step": "phase", "label": "AI-DLC", "intent": "261128-mon-sujet", "project": "…", "scope": "…", "plan": "…",
+//       "phase": "inception", "done": 5, "total": 8, "files": [ { "path": "…", "stage": "…", "questions": false } ] }
+//   `step` : start (le travail commence), phase (`phase` est terminée), end (le plan est terminé) ; `files` : les
+//   livrables de la phase terminée (`end` : tous ; `start` : aucun).
 // - `on` : les sortes d'événement voulues (KINDS) ; absente ou vide : toutes.
 // - 30 s au plus par lancement ; QUATRE lancements en cours au plus, les suivants sont abandonnés (une rafale ne noie
 //   pas le poste). Rien n'est attendu par la boucle d'état.
@@ -24,13 +31,21 @@ const TIMEOUT_MS = 30_000;
 export const MAX_ENTRIES = 8, MAX_RUNNING = 4;
 /** Les sortes de notification du serveur (`Watch.notify`). `event` — l'échec d'une de ces commandes — n'en fait pas
  *  partie : une commande en échec ne se relance pas elle-même. */
-export const KINDS = ['waiting', 'done', 'launch', 'handoff', 'team', 'deploy', 'automation', 'launcher', 'connection'] as const;
+export const KINDS = ['waiting', 'done', 'launch', 'handoff', 'team', 'deploy', 'automation', 'launcher', 'connection', 'aidlc'] as const;
 export type EventKind = (typeof KINDS)[number];
 
 export interface EventEntry { label: string; on: EventKind[]; command: string[] }
 export interface SdEvent {
   kind: string; at: number; title: string; text: string; sessionId: string | null;
   url: string; remoteUrl: string | null; machine: string;
+  /** Référence du ticket du sujet (sorte `aidlc`). */
+  ticket?: string;
+  /** Jalon du plan d'une session (sorte `aidlc`). */
+  aidlc?: AidlcEvent;
+}
+export interface AidlcEvent {
+  step: 'start' | 'phase' | 'end'; label: string; intent: string; project: string; scope: string; plan: string;
+  phase: string; done: number; total: number; files: { path: string; stage: string; questions: boolean }[];
 }
 
 type Obj = Record<string, unknown>;
@@ -63,7 +78,7 @@ export const matching = (entries: EventEntry[], kind: string): EventEntry[] =>
 
 /** Pur : ce que la commande reçoit dans son environnement. */
 export function eventEnv(e: SdEvent): Record<string, string> {
-  return { SD_EVENT_KIND: e.kind, SD_EVENT_TITLE: e.title, SD_EVENT_TEXT: e.text, SD_EVENT_SESSION_ID: e.sessionId ?? '', SD_EVENT_URL: e.remoteUrl ?? e.url };
+  return { SD_EVENT_KIND: e.kind, SD_EVENT_TITLE: e.title, SD_EVENT_TEXT: e.text, SD_EVENT_SESSION_ID: e.sessionId ?? '', SD_EVENT_URL: e.remoteUrl ?? e.url, ...(e.ticket ? { SD_EVENT_TICKET: e.ticket } : {}) };
 }
 
 /** Lance la commande avec l'événement ; rend null si elle a réussi, sinon la raison en quelques mots. */

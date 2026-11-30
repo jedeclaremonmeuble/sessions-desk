@@ -830,6 +830,7 @@ notification and with the same delays (`delays.notifyAfterSeconds`, `delays.noti
 | `team` | A subject was handed over to a colleague, or one arrived |
 | `deploy`, `automation`, `launcher` | The alerts of those modules |
 | `connection` | A command-line tool lost its sign-in (`connections` module) |
+| `aidlc` | The plan of a session moved on (`aidlc` module): its work started, a phase is finished, the plan is finished — see [Milestones of a plan](#milestones-of-a-plan). No desktop notification: a line in the page's notifications only |
 
 Without `on`, the command runs for all of them. It is run without a shell, once per event, 30 s at most, four at a
 time at most (the rest of a burst is dropped). It gets the event as JSON on its standard input:
@@ -955,6 +956,44 @@ open session, every 15 seconds, and writes nothing:
 
 The `aidlc/` folder is looked for in the folder the session was started in and its parents, then in the worktree it
 works in. The setting applies without a restart.
+
+#### Milestones of a plan
+
+A plan that moves on is an event of the [`events` module](#commands-on-events), of kind `aidlc`: a command of yours
+can carry it where the people who asked for the work will read it — a note on the ticket, a message. The server
+itself writes nowhere. Three milestones, one at most per reading of the plan:
+
+| `step` | When |
+|---|---|
+| `start` | The session selected a work the server had not seen it on |
+| `phase` | Every stage a phase plays is passed (`done` or `jumped`); a phase the plan skips entirely is never announced |
+| `end` | Every stage the plan plays is passed; said instead of the end of its last phase |
+
+```json
+"events": [ { "label": "Ticket", "on": ["aidlc"], "command": ["node", "C:\tools\milestone.mjs"] } ]
+```
+
+The command gets the usual event, plus `ticket` and `aidlc`:
+
+```json
+{ "kind": "aidlc", "at": 1795453394000, "title": "Callback: AI-DLC, phase “inception” finished",
+  "text": "261128-callback — 5 of 8 stages", "sessionId": "…", "url": "http://localhost:8765/?sel=…",
+  "remoteUrl": null, "machine": "my-pc", "ticket": "HD-111111",
+  "aidlc": { "step": "phase", "label": "AI-DLC", "intent": "261128-callback", "project": "HD-111111 — callback",
+    "scope": "feature", "plan": "…", "phase": "inception", "done": 5, "total": 8,
+    "files": [ { "path": "C:\code\my-repo\aidlc\…\requirements.md", "stage": "requirements-analysis", "questions": false } ] } }
+```
+
+- `ticket` (also `SD_EVENT_TICKET`) is the reference of the session's subject ([`tickets` module](#modules)): the
+  ticket the session follows, otherwise the first one its title or the description of the work names. Absent when
+  there is none;
+- `phase` is the phase that just finished (`start`: the one in progress); `done` of `total` counts the stages the
+  plan plays; `files` lists the deliverables of the finished phase (`end`: all of them, `start`: none).
+
+What was announced is kept across restarts (`sessions-dashboard-aidlc-milestones.json` in the server's state
+folder), per session and per work: a milestone is said once. The first time the server runs with this file missing,
+the works in progress are taken as already announced — turning the feature on does not tell the past. Milestones
+are announced by the main server only, and work the same with the `command` variant below.
 
 **Another framework.** A team that works under another framework, or one of its own, keeps its plan elsewhere and in
 another shape. With `"aidlc": { "command": ["node", "C:\\tools\\plan.mjs"], "everySeconds": 60 }`, a command of the

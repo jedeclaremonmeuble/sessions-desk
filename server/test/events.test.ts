@@ -49,6 +49,7 @@ describe('ce qu’un événement déclenche', () => {
     expect(eventEnv(ev())).toEqual({ SD_EVENT_KIND: 'waiting', SD_EVENT_TITLE: 'Refonte du panier attend une réponse', SD_EVENT_TEXT: 'Je lance la migration ?',
       SD_EVENT_SESSION_ID: 'aaaa1111-0000-4000-8000-000000000001', SD_EVENT_URL: 'http://localhost:8881/?sel=aaaa1111-0000-4000-8000-000000000001' });
     expect(eventEnv(ev({ sessionId: null, remoteUrl: 'https://poste.example.ts.net/?view=launcher' }))).toMatchObject({ SD_EVENT_SESSION_ID: '', SD_EVENT_URL: 'https://poste.example.ts.net/?view=launcher' });
+    expect(eventEnv(ev({ kind: 'aidlc', ticket: 'HD-111111' }))).toMatchObject({ SD_EVENT_KIND: 'aidlc', SD_EVENT_TICKET: 'HD-111111' });
   });
 });
 
@@ -107,6 +108,18 @@ describe('depuis la surveillance', () => {
       ['launcher', 'http://localhost:8881/?run=111111', 'https://poste.example.ts.net/?run=111111'],
       ['launcher', 'http://localhost:8881/?view=launcher', 'https://poste.example.ts.net/?view=launcher']]);
     expect(sent[0]).toMatchObject({ title: 'Refonte du panier attend une réponse', text: 'Je lance ?', sessionId: 'aaaa1111' });
+  });
+  test('un jalon AI-DLC : une ligne de la page sans toast, et la commande reçoit le jalon et le ticket', () => {
+    const toasts: unknown[] = [];
+    const { w, sent, kept } = watch([{ label: 'ticket', on: ['aidlc'], command: CMD }, { label: 'attente', on: ['waiting'], command: CMD }]);
+    (w.d as unknown as { driver: { call: (...a: unknown[]) => Promise<void> } }).driver.call = async (...a) => { toasts.push(a); };
+    const aidlc = { step: 'phase' as const, label: 'AI-DLC', intent: '261128-rappel', project: 'HD-111111 — rappel', scope: 'feature', plan: '', phase: 'inception', done: 5, total: 8,
+      files: [{ path: 'C:\\depot\\aidlc\\exigences.md', stage: 'exigences', questions: false }] };
+    w.signal('aidlc', 'aaaa1111', 'Rappel : AI-DLC, phase « inception » terminée', '261128-rappel — 5 étapes sur 8', { ticket: 'HD-111111', aidlc });
+    expect(toasts).toEqual([]);
+    expect(kept).toMatchObject([{ kind: 'aidlc', sessionId: 'aaaa1111', title: 'Rappel : AI-DLC, phase « inception » terminée' }]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ kind: 'aidlc', sessionId: 'aaaa1111', url: 'http://localhost:8881/?sel=aaaa1111', ticket: 'HD-111111', aidlc });
   });
   test('module éteint (liste vide) : rien ne part ; l’échec d’une commande se note sans rien relancer', () => {
     const off = watch([]); off.w.notify('done', { sessionId: 'aaaa1111', pid: 101 }, 'fini', '');

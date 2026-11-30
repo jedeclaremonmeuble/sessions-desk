@@ -115,7 +115,8 @@
 //   de sa branche (emplacement, adresses, expiration).
 //
 // - aidlc : `{ "enabled": true }` — où en est une session qui travaille sous AI-DLC (aidlc.ts) : son étape sur sa
-//   ligne, son plan et ses livrables dans sa fiche. Rien n'est lancé ni écrit ; rechargé à chaud.
+//   ligne, son plan et ses livrables dans sa fiche. Rien n'est lancé ni écrit ; rechargé à chaud. Un plan qui avance
+//   (travail commencé, phase terminée, plan terminé) est un événement `aidlc` du module « events ».
 //   `{ "command": ["node", "C:\outils\plan.mjs"], "everySeconds": 60 }` à la place : une commande du poste lit le plan
 //   (autre cadre de travail, cadre maison) et imprime ce que la page montre.
 //

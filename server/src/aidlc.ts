@@ -30,6 +30,11 @@
 // - label : le nom du cadre, montré à la place de « AI-DLC » ; `files[].stage` : une étape du plan.
 // Une passe toutes les `everySeconds` (15 à 3600, 60 par défaut). Une commande qui échoue ou dont la sortie ne se lit
 // pas garde la lecture précédente. Le dossier `aidlc/` n'est alors pas lu.
+//
+// JALONS — le plan qui avance est aussi un événement du module « events » (sorte `aidlc`, events.ts) : le travail
+// commence (`start`), une phase est terminée (`phase`), le plan est terminé (`end`). Le serveur n'écrit toujours rien
+// ailleurs que chez lui : il retient ce qu'il a déjà annoncé (`AidlcMilestones`) et lance la commande du poste, qui
+// en fait ce qu'elle veut (une note sur le ticket du sujet, un message…).
 import { execFile } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, normalize, sep } from 'node:path';
@@ -175,6 +180,95 @@ export async function readWork(sessionId: string, cwd: string | null, wt: string
   return null;
 }
 
+/** Un jalon du plan : le travail commence, une phase est terminée, le plan est terminé. */
+export type MilestoneStep = 'start' | 'phase' | 'end';
+/** `phase` : celle qui vient de se terminer (`phase`, `end`) ou celle en cours (`start`) ; `done` sur `total` : étapes
+ *  jouées par le plan et passées. */
+export interface AidlcMilestone { step: MilestoneStep; phase: string; done: number; total: number }
+/** Ce qui a déjà été annoncé d'un travail : ses phases terminées, et sa fin. */
+export interface MilestoneSeen { at: number; phases: string[]; end: boolean }
+
+const passed = (s: AidlcStage): boolean => s.mark === 'done' || s.mark === 'jumped';
+
+/** Pur : les phases terminées, dans l'ordre du plan — au moins une étape jouée, et toutes celles jouées passées. */
+export function phasesDone(stages: readonly AidlcStage[]): string[] {
+  const out: string[] = [];
+  for (const phase of new Set(stages.map((s) => s.phase))) {
+    const played = stages.filter((s) => s.phase === phase && !s.skip);
+    if (phase && played.length && played.every(passed)) out.push(phase);
+  }
+  return out;
+}
+
+/** Pur : le jalon qu'une lecture du plan apporte, et ce qui est désormais annoncé. Un travail vu pour la première
+ *  fois (`seen` null) ne donne que `start` : ses phases déjà terminées sont tenues pour dites. Un jalon au plus par
+ *  lecture — la fin du plan passe devant la fin de sa dernière phase, et de plusieurs phases la dernière. */
+export function milestone(seen: MilestoneSeen | null, work: Pick<AidlcWork, 'phase' | 'stages'>, now: number): { seen: MilestoneSeen; m: AidlcMilestone | null } {
+  const played = work.stages.filter((s) => !s.skip), done = played.filter(passed).length, total = played.length;
+  const phases = phasesDone(work.stages), end = total > 0 && done === total;
+  if (!seen) return { seen: { at: now, phases, end }, m: { step: 'start', phase: work.phase, done, total } };
+  const news = phases.filter((p) => !seen.phases.includes(p));
+  if (!news.length && (seen.end || !end)) return { seen, m: null };
+  const last = news[news.length - 1] ?? phases[phases.length - 1] ?? work.phase;
+  // Une phase rouverte puis refermée ne se redit pas, une fin de plan non plus.
+  return { seen: { at: now, phases: [...seen.phases, ...news], end: seen.end || end },
+    m: end && !seen.end ? { step: 'end', phase: last, done, total } : end ? null : { step: 'phase', phase: last, done, total } };
+}
+
+/** Pur : le ticket du sujet — celui que la session suit (`topic`), sinon le premier que citent ces textes (titre de
+ *  la session, description du travail) ; null sans motif (module « tickets » éteint) ou sans référence. */
+export function ticketIn(pattern: string | undefined, topic: string | null, ...texts: string[]): string | null {
+  if (!pattern) return null;
+  if (topic) return topic;
+  let rx: RegExp; try { rx = new RegExp('\\b(?:' + pattern + ')\\b', 'i'); } catch { return null; }
+  for (const t of texts) { const m = rx.exec(t); if (m) return m[0].toUpperCase(); }
+  return null;
+}
+
+const MAX_SEEN = 400;
+/** Les jalons déjà annoncés, par session et par travail, gardés d'un redémarrage à l'autre (merger redémarre le
+ *  serveur : sans cela une phase terminée pendant l'arrêt ne serait jamais dite, et un début le serait deux fois).
+ *  PREMIÈRE lecture sans fichier : tout ce qui est en cours est tenu pour dit — allumer les jalons n'annonce pas le
+ *  passé. */
+export class AidlcMilestones {
+  readonly #file: { read: () => unknown; write: (text: string) => void };
+  readonly #emit: (sessionId: string, work: AidlcWork, m: AidlcMilestone) => void;
+  #seen: Map<string, MilestoneSeen> | null = null;
+  #fresh = false;
+
+  constructor(file: { read: () => unknown; write: (text: string) => void }, emit: (sessionId: string, work: AidlcWork, m: AidlcMilestone) => void) { this.#file = file; this.#emit = emit; }
+
+  #load(): Map<string, MilestoneSeen> {
+    if (this.#seen) return this.#seen;
+    const j = asObj(this.#file.read()), seen = new Map<string, MilestoneSeen>();
+    this.#fresh = !j;
+    for (const k of Object.keys(j ?? {})) {
+      const v = asObj(j![k]); if (!v) continue;
+      seen.set(k, { at: Number(v.at) || 0, phases: Array.isArray(v.phases) ? v.phases.filter((p): p is string => typeof p === 'string').slice(0, MAX_STAGES) : [], end: v.end === true });
+    }
+    return (this.#seen = seen);
+  }
+
+  /** Après une passe de la sonde : retient ce qui est dit, puis annonce le jalon de chaque travail. Le fichier est
+   *  écrit AVANT d'annoncer : un jalon perdu vaut mieux qu'un jalon redit à chaque redémarrage. */
+  note(works: ReadonlyMap<string, AidlcWork>, now: number): void {
+    const seen = this.#load(), due: Array<[string, AidlcWork, AidlcMilestone]> = [];
+    let changed = this.#fresh;
+    for (const [sessionId, work] of works) {
+      const key = `${sessionId}|${work.intent}`, before = seen.get(key) ?? null;
+      const r = milestone(before, work, now);
+      if (r.seen !== before) { seen.set(key, r.seen); changed = true; }
+      if (r.m && !this.#fresh) due.push([sessionId, work, r.m]);
+    }
+    this.#fresh = false;
+    if (!changed) return;
+    if (seen.size > MAX_SEEN) for (const [k] of [...seen].sort((a, b) => a[1].at - b[1].at).slice(0, seen.size - MAX_SEEN)) seen.delete(k);
+    this.#file.write(JSON.stringify(Object.fromEntries(seen)));
+    for (const [sessionId, work, m] of due) this.#emit(sessionId, work, m);
+  }
+}
+const asObj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
+
 export interface AidlcSession { sessionId: string; cwd: string | null; wt: string | null }
 export type AidlcReader = (sessionId: string, cwd: string | null, wt: string | null) => Promise<AidlcWork | null>;
 
@@ -256,6 +350,8 @@ export class AidlcProbe {
   readonly #run: AidlcRunner;
   #works = new Map<string, AidlcWork>();
   #started = 0; #running = false; #source = '[]';
+  /** Appelée après chaque passe lue (jalons, `AidlcMilestones`) ; null : personne n'écoute. */
+  onPass: ((works: ReadonlyMap<string, AidlcWork>) => void) | null = null;
 
   constructor(read: AidlcReader = readWork, run: AidlcRunner = runner) { this.#read = read; this.#run = run; }
 
@@ -280,8 +376,10 @@ export class AidlcProbe {
   async passCommand(command: string[], sessions: AidlcSession[]): Promise<void> {
     const out = await this.#run(command, JSON.stringify({ sessions }));
     const works = out === null ? null : readWorks(out, new Set(sessions.map((s) => s.sessionId)));
-    if (works) this.#works = works;
+    if (works) { this.#works = works; this.#passed(); }
   }
+
+  #passed(): void { try { this.onPass?.(this.#works); } catch { /* un jalon manqué ne casse pas la lecture */ } }
 
   async pass(sessions: AidlcSession[]): Promise<void> {
     const next = new Map<string, AidlcWork>();
@@ -290,6 +388,6 @@ export class AidlcProbe {
       try { w = await this.#read(s.sessionId, s.cwd, s.wt); } catch { w = this.#works.get(s.sessionId) ?? null; }   // lecture manquée : la précédente reste
       if (w) next.set(s.sessionId, w);
     }
-    this.#works = next;
+    this.#works = next; this.#passed();
   }
 }

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { AidlcProbe, candidates, fileOf, parseAidlc, parseAidlcState, readBinding, readWork, readWorks, type AidlcWork } from '../src/aidlc.ts';
+import { AidlcMilestones, AidlcProbe, candidates, fileOf, milestone, parseAidlc, parseAidlcState, phasesDone, readBinding, readWork, readWorks, ticketIn, type AidlcMilestone, type AidlcStage, type AidlcWork, type StageMark } from '../src/aidlc.ts';
 import { PROTECTED } from '../src/config-edit.ts';
 
 const SID = '11111111-2222-3333-4444-555555555555';
@@ -159,6 +159,84 @@ describe('sonde', () => {
     await p.pass([ses('a')]); fail = true; await p.pass([ses('a')]);
     expect(p.of('a')?.intent).toBe('un');
     p.clear(); expect(p.of('a')).toBeNull();
+  });
+});
+
+describe('jalons du plan', () => {
+  // Trois phases : la première jouée en entier, la deuxième sautée par le plan, la troisième à deux étapes.
+  const plan = (a: StageMark, b: StageMark, c: StageMark): AidlcStage[] => [
+    { phase: 'ideation', slug: 'intent', mark: a, skip: false }, { phase: 'ideation', slug: 'etude', mark: 'todo', skip: true },
+    { phase: 'pause', slug: 'maquettes', mark: 'todo', skip: true },
+    { phase: 'inception', slug: 'exigences', mark: b, skip: false }, { phase: 'inception', slug: 'unites', mark: c, skip: false }];
+  const work = (stages: AidlcStage[], intent = 'un'): AidlcWork => ({ intent, dir: 'd', project: 'HD-111111 — rappel', scope: '', plan: '', phase: 'ideation', stage: '', next: '', status: '', unit: '', updatedAt: null, stages, files: [], filesHidden: 0 });
+
+  test('phase terminée : toutes ses étapes jouées sont passées ; une phase que le plan saute ne l’est jamais', () => {
+    expect(phasesDone(plan('doing', 'todo', 'todo'))).toEqual([]);
+    expect(phasesDone(plan('done', 'gate', 'todo'))).toEqual(['ideation']);
+    expect(phasesDone(plan('done', 'jumped', 'done'))).toEqual(['ideation', 'inception']);
+  });
+  test('première vue : le travail commence, ses phases déjà terminées sont tenues pour dites', () => {
+    const r = milestone(null, work(plan('done', 'doing', 'todo')), 5);
+    expect(r).toEqual({ seen: { at: 5, phases: ['ideation'], end: false }, m: { step: 'start', phase: 'ideation', done: 1, total: 3 } });
+    expect(milestone(r.seen, work(plan('done', 'doing', 'todo')), 9)).toEqual({ seen: r.seen, m: null });
+  });
+  test('une phase se termine, puis le plan : la fin du plan passe devant celle de sa dernière phase', () => {
+    let seen = milestone(null, work(plan('doing', 'todo', 'todo')), 1).seen;
+    const a = milestone(seen, work(plan('done', 'todo', 'todo')), 2); seen = a.seen;
+    expect(a.m).toEqual({ step: 'phase', phase: 'ideation', done: 1, total: 3 });
+    expect(milestone(seen, work(plan('done', 'done', 'gate')), 3)).toEqual({ seen, m: null });
+    const b = milestone(seen, work(plan('done', 'done', 'done')), 4);
+    expect(b).toEqual({ seen: { at: 4, phases: ['ideation', 'inception'], end: true }, m: { step: 'end', phase: 'inception', done: 3, total: 3 } });
+  });
+  test('une phase rouverte puis refermée ne se redit pas, une fin de plan non plus', () => {
+    const seen = { at: 1, phases: ['ideation', 'inception'], end: true };
+    expect(milestone(seen, work(plan('revising', 'done', 'done')), 2).m).toBeNull();
+    expect(milestone(seen, work(plan('done', 'done', 'done')), 3)).toEqual({ seen, m: null });
+  });
+  test('ticket du sujet : celui que la session suit, sinon le premier cité ; rien sans module « tickets »', () => {
+    expect(ticketIn('HD-\\d{6}', 'HD-222222', 'Cadrage HD-111111')).toBe('HD-222222');
+    expect(ticketIn('HD-\\d{6}', null, 'Cadrage', 'hd-111111 — rappel, puis HD-333333')).toBe('HD-111111');
+    expect(ticketIn('HD-\\d{6}', null, 'Cadrage', 'XHD-1111112')).toBeNull();
+    expect(ticketIn(undefined, 'HD-222222', 'HD-111111')).toBeNull();
+    expect(ticketIn('HD-(', null, 'HD-111111')).toBeNull();
+  });
+
+  const store = (first: unknown = undefined) => {
+    const said: Array<[string, string, AidlcMilestone['step'], string]> = []; let text: string | null = first === undefined ? null : JSON.stringify(first), writes = 0;
+    const open = () => new AidlcMilestones({ read: () => (text === null ? undefined : JSON.parse(text)), write: (t) => { text = t; writes++; } }, (id, w, m) => said.push([id, w.intent, m.step, m.phase]));
+    return { said, open, writes: () => writes, kept: () => JSON.parse(text ?? 'null') as Record<string, unknown> | null };
+  };
+  test('sans fichier : la première passe ne dit rien, ce qui est en cours est tenu pour dit', () => {
+    const s = store(), m = s.open();
+    m.note(new Map([['a', work(plan('done', 'doing', 'todo'))]]), 1);
+    expect(s.said).toEqual([]); expect(s.kept()).toEqual({ 'a|un': { at: 1, phases: ['ideation'], end: false } });
+    m.note(new Map([['a', work(plan('done', 'done', 'done'))], ['b', work(plan('doing', 'todo', 'todo'), 'deux')]]), 2);
+    expect(s.said).toEqual([['a', 'un', 'end', 'inception'], ['b', 'deux', 'start', 'ideation']]);
+  });
+  test('gardé d’un redémarrage à l’autre : rien n’est redit, la phase terminée pendant l’arrêt est dite', () => {
+    const s = store({});
+    s.open().note(new Map([['a', work(plan('doing', 'todo', 'todo'))]]), 1);
+    expect(s.said).toEqual([['a', 'un', 'start', 'ideation']]);
+    const again = s.open(); again.note(new Map([['a', work(plan('done', 'todo', 'todo'))]]), 2);
+    expect(s.said.slice(1)).toEqual([['a', 'un', 'phase', 'ideation']]);
+    const n = s.writes(); again.note(new Map([['a', work(plan('done', 'todo', 'todo'))]]), 3);
+    expect(s.said).toHaveLength(2); expect(s.writes()).toBe(n);
+  });
+  test('un autre travail de la même session, ou une autre session sur le même travail : un début chacun', () => {
+    const s = store({}), m = s.open();
+    m.note(new Map([['a', work(plan('done', 'todo', 'todo'))]]), 1);
+    m.note(new Map([['a', work(plan('doing', 'todo', 'todo'), 'deux')], ['b', work(plan('done', 'todo', 'todo'))]]), 2);
+    expect(s.said.map((x) => x.slice(0, 3))).toEqual([['a', 'un', 'start'], ['a', 'deux', 'start'], ['b', 'un', 'start']]);
+  });
+  test('fichier illisible : comme absent ; la sonde appelle après chaque passe lue, sans rien casser', async () => {
+    const s = store('pas un objet'); s.open().note(new Map([['a', work(plan('doing', 'todo', 'todo'))]]), 1);
+    expect(s.said).toEqual([]);
+    const seen: number[] = [];
+    const p = new AidlcProbe(async () => work(plan('doing', 'todo', 'todo')), async () => null);
+    p.onPass = (works) => { seen.push(works.size); throw new Error('commande en panne'); };
+    await p.pass([{ sessionId: 'a', cwd: 'c', wt: null }]);
+    await p.passCommand(['x'], [{ sessionId: 'a', cwd: 'c', wt: null }]);   // commande en échec : pas de passe lue
+    expect(seen).toEqual([1]); expect(p.of('a')?.intent).toBe('un');
   });
 });
 
