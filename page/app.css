@@ -833,6 +833,13 @@ body.filewin #app, body.filewin #offline { display:none; }
 .orderform.adopt .difffile summary { cursor:pointer; overflow-wrap:anywhere; } .orderform.adopt { min-width:0; max-width:100%; } .orderform.adopt pre.diff { max-width:100%; } .orderform.adopt pre.diff { margin:4px 0 8px; padding:8px 10px; max-height:420px; overflow:auto; font-size:calc(12px * var(--subk, 1)); background:var(--side); border-radius:6px; white-space:pre; }
 pre.diff .add { color:var(--busy); } pre.diff .del { color:var(--waiting); } pre.diff .hunk { color:var(--shell); }
 .orderres { white-space:pre-wrap; margin:8px 0; padding:8px 12px; border-radius:6px; border:1px solid var(--line); } .orderres.ko { border-color:var(--ask, var(--mute)); }
+/* Ordre en route : en tête du bloc, le temps de l'envoi puis de l'attente du lanceur ; le bouton cliqué tourne. */
+.orderpend { display:flex; align-items:center; gap:8px; margin:4px 0 10px; padding:8px 12px; border-radius:6px; border:1px solid var(--busy); color:var(--ink); background:color-mix(in srgb, var(--busy) 10%, transparent); }
+.orderpend .spin { color:var(--busy); } .orderpend .spin::before { content:'✻'; display:inline-block; animation:sd-spin 1.2s linear infinite; }
+.orderpend.late { border-color:var(--line); background:none; color:var(--mute); }
+.orders button.sending::before { content:'✻'; display:inline-block; margin-right:6px; animation:sd-spin 1.2s linear infinite; }
+.orders button.sending { opacity:1; cursor:progress; }
+@media (prefers-reduced-motion: reduce) { .orderpend .spin::before, .orders button.sending::before { animation:none; } }
 .ro .orders { display:none !important; }
 /* Détail d'une demande du lanceur : où on en est et quoi faire (en tête), puis sa chronologie — un fil vertical, le plus
    récent en haut : runs (cliquables, couleur de leur verdict), réponses de l'utilisateur, échanges de la demande. */
