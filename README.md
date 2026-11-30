@@ -76,7 +76,7 @@ longer explanations.
 | | |
 |---|---|
 | **[Configuration](#configuration)** | One JSON file with its schema, read again while the server runs, editable from the page on the machine itself |
-| **Display** | Text size, theme, density and a sound on notifications, per browser; the page is in English or French |
+| **Display** | Text size, theme, density, a sound on notifications, answers sent without a confirmation, per browser; the page is in English or French |
 | **[At logon](#running-it-at-logon) and [up to date](#keeping-machines-up-to-date)** | A scheduled task starts the server and restarts it if it stops answering; another follows the main branch once its checks are green |
 | **[macOS and Linux](#macos-and-linux-preview)** | A preview that drives sessions running inside tmux |
 
@@ -118,8 +118,10 @@ longer explanations.
   window on a second screen ("↗ In a window", or Shift+click on `⊞`): a click on a tile then opens the session
   in the usual page of the other window, and the mosaic outlines the tile shown there. A session blocked on a
   dialog (a permission request, one question, or several questions in a row) is answered from its tile; a
-  multiple-choice one (checkboxes) opens the detail. A session whose turn is over gets a "Reply" button that
-  unfolds a text box in the tile (Enter sends), and the suggested prompt can be launched from the tile; a `/`
+  multiple-choice one (checkboxes) opens the detail. After several questions in a row, Claude Code asks to confirm
+  the recap ("Submit answers"): `Aa` → "Sending answers: automatic" confirms it as soon as the last answer was given
+  from the page, unless an answer is missing (per browser, off by default). A session whose turn is over gets a
+  "Reply" button that unfolds a text box in the tile (Enter sends), and the suggested prompt can be launched from the tile; a `/`
   command is launched from the detail. A reply draft follows between windows. The
   screen is read again at the click, and nothing is sent if the dialog is no longer the one shown. Showing a tile marks
   nothing as read: "Seen" on the tile or opening the session does.
