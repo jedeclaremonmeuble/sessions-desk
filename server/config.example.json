@@ -15,6 +15,7 @@
     },
     "teams": {
       "enabled": true,
+      "hub": "",
       "reminders": false,
       "ownerName": "Alex",
       "mail": false,

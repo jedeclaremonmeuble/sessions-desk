@@ -23,13 +23,18 @@ const INVALID = { error: 'demande invalide' };
 
 describe('TeamsHttp : les routes du module teams', () => {
   test('les routes du module, et elles seules', () => {
-    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-conversations', '/api/teams-digest', '/api/teams-link', '/api/teams-reply', '/api/teams-seen', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
+    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-conversations', '/api/teams-digest', '/api/teams-graph', '/api/teams-link', '/api/teams-reply', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
   });
 
   test('lectures sur un dossier d\'état vide : liste absente, fil inconnu', async () => {
     const { t } = make();
     expect(await t.handle('/api/teams-conversations', none, body(null))).toEqual({ status: 200, body: JSON.stringify({ at: 0, since: 0, rows: null }) });
     expect(await t.handle('/api/teams-thread', new URLSearchParams('chatId=19:abc@thread.v2'), body(null))).toEqual({ status: 404, body: '{}' });
+  });
+
+  test('ce que ce poste dit aux autres ; module éteint : aucune lecture Teams lancée pour un autre poste', async () => {
+    expect(JSON.parse((await make().t.handle('/api/teams-share', none, body(null))).body)).toMatchObject({ v: 1, sent: [], mailSent: [], waits: [], read: {} });
+    expect(await make(false).t.graph('{"items":[]}')).toEqual({ status: 404, body: '{}' });
   });
 
   test('corps illisible ⇒ 400, sans rien changer', async () => {

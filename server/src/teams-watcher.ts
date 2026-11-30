@@ -72,6 +72,16 @@
 // répond à SON point, avec la part qui lui revient ; celles dont le point n'est pas traité ne sont pas réveillées, et
 // leur point repart dans le récap suivant.
 //
+// PLUSIEURS POSTES : un seul poste, le VEILLEUR, lit Teams et Outlook (lui seul a le jeton). Les autres (`"hub": "<poste>"`
+// dans modules.teams, le poste étant dans `peers`) gardent leurs attentes, les jugent et les remettent à LEURS sessions :
+// ils lisent Graph par le veilleur (commande `graph`, liste fermée de lectures, par le relais des serveurs) et ne font ni
+// demandes entrantes, ni vue par conversation, ni récap. Rien n'est remis à travers le réseau : une réponse ne peut être
+// ni perdue ni remise deux fois parce qu'un poste a mal répondu. Chaque poste connaît les envois des sessions des autres
+// (`_peer-<poste>.json` : le veilleur lit leur /api/teams-share à chaque passe, et les leur rend avec ses lectures) : un
+// message écrit par une session d'ailleurs n'est pas pris pour l'utilisateur qui reprend la main, une réponse qu'elle
+// attend n'ouvre pas de session pour une demande entrante. Le message de l'utilisateur doit donc dater de HOLD_MS avant de
+// compter (HOLD_AWAY_MS quand un poste connu ne répond pas) : d'ici là, rien n'est remis ni relancé dans ce fil.
+//
 //   node teams-watcher.ts digest send <chatId>      envoie le récap proposé (JSON sur stdin : points retenus, textes)
 //   node teams-watcher.ts digest dismiss <chatId>   l'écarte : reproposé le jour ouvré suivant
 //
@@ -86,6 +96,8 @@
 //   _conv-seen.json               pointages « Vu » de l'utilisateur par chat — écrit par les boutons de la page seulement
 //   _digests.json                 récaps groupés : proposés (un par fil) et envoyés (30 jours), avec le lien point → attente
 //   _read.json                    fils à marquer lus, rejoués 30 min après un échec (ids de chat seulement)
+//   _peer-<poste>.json            autres postes : envois et attentes Teams de leurs sessions (foreignShares), tels que lus la dernière fois
+//   _hub.json                     poste veilleur : dernière lecture réussie par lui, et son erreur en cours
 //   _moved.json                   passations de contexte récentes (ancienne session → neuve), rejouées 10 min (moveSession)
 //   _token.dpapi                  jeton de rafraîchissement chiffré par DPAPI (utilisateur Windows) — jamais en clair
 //   _watcher.log                  une ligne JSON par passe (jamais de jeton, jamais de texte de message)
@@ -158,7 +170,7 @@ export interface SummaryWait {
 /** Récap proposé, tel que la page le montre. */
 export interface SummaryDigest { chatId: string; label: string | null; at: number; intro: string; outro: string; items: DigestItem[] }
 export interface SummaryInbound { chatId: string; chatLabel: string | null; from: string; at: number; openedAt: number }
-export interface Summary { at: number; enabled: boolean; reminders: boolean; sessions: Record<string, SummaryWait[]>; inbound?: Record<string, SummaryInbound>; validations?: Record<string, ValSummary>; /** compteurs de la vue par conversation (absents = vue éteinte). */ conversations?: { reply: number; unseen: number; total: number; at: number; /** Réponse depuis la page allumée. */ send: boolean }; /** récaps proposés (absent : aucun). */ digests?: SummaryDigest[]; /** calendrier des relances du poste, gardé comme `reminders` : les boutons de la page et le hook ne lisent pas la configuration. */ calendar?: Calendar }
+export interface Summary { at: number; enabled: boolean; /** Poste veilleur qui lit pour celui-ci ; absent : ce poste lit lui-même. */ hub?: HubState; reminders: boolean; sessions: Record<string, SummaryWait[]>; inbound?: Record<string, SummaryInbound>; validations?: Record<string, ValSummary>; /** compteurs de la vue par conversation (absents = vue éteinte). */ conversations?: { reply: number; unseen: number; total: number; at: number; /** Réponse depuis la page allumée. */ send: boolean }; /** récaps proposés (absent : aucun). */ digests?: SummaryDigest[]; /** calendrier des relances du poste, gardé comme `reminders` : les boutons de la page et le hook ne lisent pas la configuration. */ calendar?: Calendar }
 
 export const TOOL = 'mcp__claude_ai_Microsoft_365__teams_send_chat_message';
 const M365 = 'mcp__claude_ai_Microsoft_365__';
@@ -305,6 +317,8 @@ export function waitFromHook(hook: unknown, now: number): Wait | null {
 
 export type Verdict =
   | { kind: 'none' }
+  /** Un message de l'utilisateur trop récent pour savoir si une session d'un autre poste l'a écrit (plusieurs postes). */
+  | { kind: 'hold' }
   | { kind: 'taken-over'; at: number }
   | { kind: 'replies'; replies: Reply[]; settled: boolean; /** Attentes d'AUTRES sessions du même fil (messageId) qui reçoivent aussi une de ces réponses, faute de citation. */ shared: string[] };
 
@@ -326,8 +340,9 @@ export function quotedIds(m: GraphMessage): string[] {
  *  PLUSIEURS SESSIONS DANS LE MÊME FIL (chat = les attentes de ce chat, toutes sessions) : un fil 1:1 porte souvent
  *  plusieurs sujets. Un message qui CITE l'envoi d'une autre session est pour elle : ni réponse ni reprise en main
  *  ici. Sans citation rien ne dit à qui il s'adresse : il reste remis à chacune, et `shared` nomme les autres attentes
- *  qui le reçoivent aussi, pour que la remise le dise. */
-export function judge(w: Wait, messages: GraphMessage[], meId: string, sessionSent: ReadonlySet<string>, now: number, chat: readonly Wait[] = []): Verdict {
+ *  qui le reçoivent aussi, pour que la remise le dise.
+ *  `holdMs` (plusieurs postes) : un message de l'utilisateur plus récent ne conclut encore rien. */
+export function judge(w: Wait, messages: GraphMessage[], meId: string, sessionSent: ReadonlySet<string>, now: number, chat: readonly Wait[] = [], holdMs = 0): Verdict {
   const after = messages
     .filter((m) => m.id !== w.messageId && (m.messageType ?? 'message') === 'message' && !m.deletedDateTime && Date.parse(m.createdDateTime) > Math.min(w.since ?? w.sentAt, w.sentAt))
     .sort((a, b) => Date.parse(a.createdDateTime) - Date.parse(b.createdDateTime));
@@ -344,6 +359,7 @@ export function judge(w: Wait, messages: GraphMessage[], meId: string, sessionSe
     if (uid === meId) {
       if (sessionSent.has(m.id)) continue; // une session (celle-ci ou une autre) : D9 se règle à l'enregistrement
       if (forOther(m)) continue; // il répond lui-même à la place d'une AUTRE session
+      if (now - at < holdMs) return { kind: 'hold' };
       if (at <= w.sentAt) { replies.length = 0; open.clear(); continue; } // avant notre envoi : il a répondu lui-même à ce qui précède
       return { kind: 'taken-over', at };
     }
@@ -1054,21 +1070,22 @@ export function writeSummary(dir: string, now: number, reminders?: boolean, cal?
   const waits = loadWaits(dir);
   const inbound = readJson<InboundState>(join(dir, '_inbound.json'));
   const conv = readJson<ConvState>(join(dir, '_conversations.json'));
-  const sum: Summary = { ...summarize(waits, existsSync(join(dir, '_token.dpapi')), now, on, calendar, existsSync(digestsFile(dir)) ? readDigests(dir) : undefined), calendar, inbound: inboundSummary(inbound, now), validations: validationSummaries(validationsDir(dir), waits, now),
-    ...(conv ? { conversations: conversationCounts(conversationRows(conv, readJson<ConvSeen>(join(dir, '_conv-seen.json')), waits, inbound, now, undefined, readJson<LinkState>(join(dir, '_links.json'))), conv.at, !!conv.reply) } : {}) };
+  const hub = readJson<HubState>(join(dir, '_hub.json'));
+  const sum: Summary = { ...summarize(waits, hub ? hub.at > 0 : existsSync(join(dir, '_token.dpapi')), now, on, calendar, existsSync(digestsFile(dir)) ? readDigests(dir) : undefined), calendar, ...(hub ? { hub } : {}), inbound: inboundSummary(inbound, now), validations: validationSummaries(validationsDir(dir), waits, now),
+    ...(conv ? { conversations: conversationCounts(conversationRows(conv, readJson<ConvSeen>(join(dir, '_conv-seen.json')), [...waits, ...foreignWaits(dir, now)], inbound, now, undefined, readJson<LinkState>(join(dir, '_links.json'))), conv.at, !!conv.reply) } : {}) };
   writeAtomic(join(dir, '_summary.json'), JSON.stringify(sum));
 }
 /** Vue par conversation pour la page : null tant que la passe n'a rien listé (vue éteinte). */
 export function conversationsView(dir: string, now: number): { at: number; since: number; rows: ConvRow[] } | null {
   const conv = readJson<ConvState>(join(dir, '_conversations.json'));
   if (!conv || conv.v !== 1) return null;
-  return { at: conv.at, since: conv.since, rows: conversationRows(conv, readJson<ConvSeen>(join(dir, '_conv-seen.json')), loadWaits(dir), readJson<InboundState>(join(dir, '_inbound.json')), now, undefined, readJson<LinkState>(join(dir, '_links.json'))) };
+  return { at: conv.at, since: conv.since, rows: conversationRows(conv, readJson<ConvSeen>(join(dir, '_conv-seen.json')), [...loadWaits(dir), ...foreignWaits(dir, now)], readJson<InboundState>(join(dir, '_inbound.json')), now, undefined, readJson<LinkState>(join(dir, '_links.json'))) };
 }
 /** Fil d'une conversation pour la page : les derniers messages lus par la passe, en entier. */
 export function conversationThread(dir: string, chatId: string): { fresh: boolean; messages: ConvShown[] } | null {
   const c = readJson<ConvState>(join(dir, '_conversations.json'))?.chats[chatId];
   if (!c) return null;
-  const sent = new Set(loadWaits(dir).map((w) => w.messageId));
+  const sent = new Set([...loadWaits(dir).map((w) => w.messageId), ...foreignShares(dir).flatMap((f) => f.sent)]);
   return { fresh: c.recentFor === c.lastId, messages: (c.recent ?? []).map((m) => ({ id: m.id, at: m.at, from: m.from, by: m.who === 'me' ? (sent.has(m.id) ? 'session' : 'me') : m.who, text: m.text })) };
 }
 const escapeHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -2214,6 +2231,10 @@ export interface WatcherConfig {
   sendScope: string;
   /** récap groupé à la place des relances d'un fil chargé. Éteint par défaut ; allumé, il demande ChatMessage.Send au « login ». */
   digest: DigestConfig;
+  /** PLUSIEURS POSTES : le poste veilleur, qui lit pour celui-ci ; null : ce poste lit lui-même. */
+  hub: string | null;
+  /** Autres postes (clé `peers` du fichier de configuration) : ceux dont le veilleur demande les envois. */
+  peers: string[];
 }
 export const defaultConfig: WatcherConfig = {
   tenant: 'organizations',
@@ -2226,7 +2247,7 @@ export const defaultConfig: WatcherConfig = {
   export: null, ticketWatch: null,
   markRead: false, readScope: 'Chat.ReadWrite User.Read offline_access',
   conversations: defaultConversations, sendScope: 'ChatMessage.Send User.Read offline_access',
-  digest: defaultDigest,
+  digest: defaultDigest, hub: null, peers: [],
 };
 /** Portée demandée au « login » : celles des emails et des fils lus en plus quand ils sont allumés (le jeton de rafraîchissement les couvre alors toutes). */
 export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest'>>): string =>
@@ -2323,6 +2344,149 @@ export async function runMarkRead(dir: string, chats: Iterable<string>, now: num
 /** Les ids rendus par le connecteur Outlook sont IMMUABLES (« AAk… ») : Graph les accepte en entrée, et les rend tels quels avec cet en-tête. */
 const IMMUTABLE = { prefer: 'IdType="ImmutableId"' };
 const TEXT_BODY = { prefer: 'IdType="ImmutableId", outlook.body-content-type="text"' };
+
+// ─────────────── plusieurs postes ───────────────
+
+/** Un message de l'utilisateur plus récent que cela ne conclut rien : une session d'un autre poste a pu l'écrire, et le
+ *  veilleur ne relit ses envois qu'à chaque passe (2 min). */
+export const HOLD_MS = 5 * 60_000;
+/** Idem quand un poste connu ne répond pas : il a pu écrire juste avant de se taire. */
+export const HOLD_AWAY_MS = 30 * 60_000;
+/** Attentes d'un autre poste gardées : passé ce délai depuis l'envoi, elles ne retiennent plus rien ici. */
+const FOREIGN_MAX_AGE_MS = 30 * 86_400_000;
+const MAX_SHARED = 400;
+const MACHINE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+export const normMachine = (raw: unknown): string | null => { const n = typeof raw === 'string' ? raw.trim().toLowerCase() : ''; return MACHINE.test(n) ? n : null; };
+export const normPeers = (raw: unknown): string[] => [...new Set((Array.isArray(raw) ? raw : []).map(normMachine).filter((x): x is string => !!x))].slice(0, 8);
+
+/** Dernière lecture par le poste veilleur (`_hub.json`). */
+export interface HubState { v: 1; name: string; /** Dernière lecture réussie ; 0 : aucune. */ at: number; error: string | null }
+/** Ce qu'un poste dit aux autres de ses sessions : ses envois, et ses attentes Teams sans texte de réponse. */
+export interface Share { v: 1; at: number; sent: string[]; mailSent: string[]; waits: Wait[]; /** Fils qu'une session a lus ou auxquels elle a répondu (chatId → instant) : le veilleur les marque lus. */ read: Record<string, number> }
+
+/** Forme connue d'un partage reçu ; null : illisible. Tout le reste est écarté. */
+export function readShare(raw: unknown): Share | null {
+  const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+  if (!o || o.v !== 1 || !Array.isArray(o.sent) || !Array.isArray(o.waits)) return null;
+  const ids = (x: unknown) => (Array.isArray(x) ? x : []).filter((i): i is string => typeof i === 'string' && i.length <= 400).slice(0, 5000);
+  const waits: Wait[] = [];
+  for (const x of (o.waits as unknown[]).slice(0, MAX_SHARED)) {
+    const w = x as Partial<Wait> | null;
+    if (!w || typeof w !== 'object' || typeof w.sessionId !== 'string' || typeof w.chatId !== 'string' || typeof w.messageId !== 'string' || typeof w.sentAt !== 'number' || typeof w.status !== 'string') continue;
+    const replies = (Array.isArray(w.replies) ? w.replies : []).filter((r) => r && typeof r.id === 'string' && typeof r.at === 'number').map((r) => ({ id: r.id, at: r.at, from: '', text: '', files: [] }));
+    waits.push({ v: 1, sessionId: w.sessionId, chatId: w.chatId, messageId: w.messageId, sentAt: w.sentAt, cwd: null, excerpt: typeof w.excerpt === 'string' ? clip(w.excerpt, 200) : '', status: w.status as WaitStatus,
+      ...(typeof w.since === 'number' ? { since: w.since } : {}), ...(typeof w.repliedAt === 'number' ? { repliedAt: w.repliedAt } : {}), ...(replies.length ? { replies } : {}) });
+  }
+  const read: Record<string, number> = {};
+  if (o.read && typeof o.read === 'object' && !Array.isArray(o.read)) for (const [k, v] of Object.entries(o.read).slice(0, 200)) if (typeof v === 'number' && Number.isFinite(v)) read[k] = v;
+  return { v: 1, at: typeof o.at === 'number' ? o.at : 0, sent: ids(o.sent), mailSent: ids(o.mailSent), waits, read };
+}
+/** Ce que CE poste dit aux autres (route /api/teams-share). */
+export function shareWaits(dir: string, now: number): Share {
+  const all = loadWaits(dir), teams = all.filter((w) => w.channel === undefined && w.chatId);
+  const recent = teams.filter((w) => now - w.sentAt < FOREIGN_MAX_AGE_MS).sort((a, b) => b.sentAt - a.sentAt);
+  return readShare({ v: 1, at: now, sent: [...teams.map((w) => w.messageId), ...digestMessageIds(dir)], mailSent: all.map((w) => w.mail?.sentId).filter(Boolean),
+    waits: [...recent.filter((w) => LIVE.has(w.status)), ...recent.filter((w) => !LIVE.has(w.status))], read: readJson<ReadQueue>(join(dir, '_read.json'))?.chats ?? {} })!;
+}
+const peerFile = (dir: string, machine: string) => join(dir, `_peer-${machine}.json`);
+/** Les partages des autres postes, tels que lus la dernière fois. */
+export function foreignShares(dir: string): Share[] {
+  let names: string[] = []; try { names = readdirSync(dir); } catch { return []; }
+  return names.filter((n) => /^_peer-[a-z0-9-]+\.json$/.test(n)).map((n) => readShare(readJson(join(dir, n)))).filter((x): x is Share => !!x);
+}
+/** Les attentes des autres postes, sans celles d'ici (une attente qui a suivi sa session d'un poste à l'autre n'existe qu'une fois). */
+export function foreignWaits(dir: string, now: number): Wait[] {
+  const seen = new Set<string>(), out: Wait[] = [];
+  for (const w of foreignShares(dir).flatMap((f) => f.waits)) {
+    const k = `${w.sessionId}_${w.messageId}`;
+    if (seen.has(k) || now - w.sentAt > FOREIGN_MAX_AGE_MS || existsSync(waitFile(dir, w))) continue;
+    seen.add(k); out.push(w);
+  }
+  return out;
+}
+/** Poste veilleur, en début de passe : relit les envois des autres postes. `away` : un poste déjà lu un jour ne répond
+ *  pas — ses derniers envois connus restent. Un poste qui n'a pas la route (module éteint, version ancienne) n'en a pas. */
+export async function pullShares(dir: string, peers: readonly string[], get: (machine: string) => Promise<{ status: number; body: unknown }>): Promise<{ known: number; away: string[]; read: string[] }> {
+  // Un poste retiré de `peers` ne compte plus.
+  let names: string[] = []; try { names = readdirSync(dir); } catch { /* dossier neuf */ }
+  for (const n of names) { const m = /^_peer-([a-z0-9-]+)\.json$/.exec(n); if (m && !peers.includes(m[1]!)) rmSync(join(dir, n), { force: true }); }
+  const away: string[] = [], read = new Set<string>();
+  await Promise.all(peers.map(async (m) => {
+    const before = readShare(readJson(peerFile(dir, m)));
+    let share: Share | null = null, status = 0;
+    try { const r = await get(m); status = r.status; share = r.status === 200 ? readShare(r.body) : null; } catch { /* injoignable */ }
+    if (share) {
+      for (const [chat, at] of Object.entries(share.read)) if (at > (before?.read[chat] ?? 0)) read.add(chat);
+      writeAtomic(peerFile(dir, m), JSON.stringify(share));
+    } else if (before && status !== 404) away.push(m);
+  }));
+  return { known: foreignShares(dir).length, away, read: [...read] };
+}
+
+/** Lectures Graph qu'un autre poste peut demander au veilleur : celles d'une passe, et elles seules. */
+const GID = '(?!\\.|%2[eE])[^/?#]+';
+const GRAPH_CHAT = [new RegExp(`^/chats/${GID}/messages\\?\\$top=\\d{1,2}&\\$orderby=createdDateTime desc$`), new RegExp(`^/chats/${GID}\\?\\$expand=members$`)];
+const GRAPH_MAIL = [new RegExp(`^/me/messages/${GID}\\?\\$select=[A-Za-z,]+$`), new RegExp(`^/me/messages/${GID}/attachments\\?\\$select=name$`),
+  /^\/me\/messages\?\$filter=[^&#]+&\$select=[A-Za-z,]+&\$top=\d{1,2}$/, /^\/me\/mailFolders\/sentitems\/messages\?\$top=\d{1,2}&\$orderby=sentDateTime desc&\$select=[A-Za-z,]+$/];
+export const graphKind = (path: string): 'chat' | 'mail' | null => (path.length > 2000 ? null : GRAPH_CHAT.some((r) => r.test(path)) ? 'chat' : GRAPH_MAIL.some((r) => r.test(path)) ? 'mail' : null);
+export const MAX_READS = 20;
+export interface GraphItem { path: string; h?: 'immutable' | 'text' | undefined }
+export interface GraphResult { value?: unknown; error?: string; status?: number }
+export interface GraphAnswer { v: 1; me: { id: string; displayName?: string; mail?: string | null; upn?: string | null }; results: GraphResult[]; shares: Share[] }
+/** Poste veilleur : les lectures demandées par un autre poste (commande `graph`), et les envois des sessions de tous les
+ *  postes qu'il connaît. Une erreur de lecture est rendue à sa place, les autres lectures restent. */
+export async function serveGraph(dir: string, cfg: Pick<WatcherConfig, 'hub' | 'mail'>, req: unknown, now: number, read: (kind: 'chat' | 'mail', path: string, headers: Record<string, string>) => Promise<unknown>): Promise<GraphAnswer | { error: string }> {
+  if (cfg.hub) return { error: `ce poste lit lui-même par « ${cfg.hub} » : ce n'est pas le veilleur` };
+  const items = (req as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items) || items.length > MAX_READS) return { error: 'demande invalide' };
+  const me = readJson<GraphAnswer['me']>(join(dir, '_me.json'));
+  if (!me?.id || !existsSync(join(dir, '_token.dpapi'))) return { error: 'le veilleur n\'est pas connecté (login)' };
+  const results = await Promise.all((items as Partial<GraphItem>[]).map(async (it): Promise<GraphResult> => {
+    const path = typeof it?.path === 'string' ? it.path : '', kind = graphKind(path);
+    if (!kind) return { error: 'lecture refusée', status: 403 };
+    if (kind === 'mail' && !cfg.mail) return { error: 'emails non surveillés par le poste veilleur ("mail": true)', status: 403 };
+    try { return { value: await read(kind, path, it.h === 'immutable' ? IMMUTABLE : it.h === 'text' ? TEXT_BODY : {}) }; }
+    catch (e) { const st = (e as { status?: unknown }).status; return { error: String((e as Error).message), ...(typeof st === 'number' ? { status: st } : {}) }; }
+  }));
+  return { v: 1, me: { id: me.id, displayName: me.displayName ?? '', mail: me.mail ?? null, upn: me.upn ?? null }, results, shares: [shareWaits(dir, now), ...foreignShares(dir)] };
+}
+type GraphGet = <T>(path: string, headers?: Record<string, string>) => Promise<T>;
+/** Autre poste : Graph lu par le veilleur. `open` charge les premières lectures et rend ce qui les accompagne. */
+export function hubReader(ask: (items: GraphItem[]) => Promise<unknown>): { open: (items: GraphItem[]) => Promise<Pick<GraphAnswer, 'me' | 'shares'>>; get: GraphGet } {
+  const seen = new Map<string, GraphResult>();
+  const key = (i: GraphItem) => `${i.h ?? ''} ${i.path}`;
+  const load = async (items: GraphItem[]): Promise<GraphAnswer> => {
+    const a = await ask(items) as Partial<GraphAnswer> & { error?: string };
+    if (!a || a.v !== 1 || !a.me?.id || !Array.isArray(a.results) || a.results.length !== items.length) throw new Error(a?.error || 'réponse inattendue');
+    items.forEach((i, n) => seen.set(key(i), a.results![n]!));
+    return a as GraphAnswer;
+  };
+  return {
+    open: async (items) => {
+      const a = await load(items.slice(0, MAX_READS));
+      for (let i = MAX_READS; i < items.length; i += MAX_READS) await load(items.slice(i, i + MAX_READS));
+      return { me: a.me, shares: (Array.isArray(a.shares) ? a.shares : []).map(readShare).filter((x): x is Share => !!x) };
+    },
+    get: async <T>(path: string, headers: Record<string, string> = {}): Promise<T> => {
+      const it: GraphItem = { path, h: headers === IMMUTABLE ? 'immutable' : headers === TEXT_BODY ? 'text' : undefined };
+      if (!seen.has(key(it))) await load([it]);
+      const r = seen.get(key(it))!;
+      if (r.error !== undefined) throw Object.assign(new Error(r.error), { status: r.status });
+      return r.value as T;
+    },
+  };
+}
+/** La demande au veilleur, par le serveur d'ici et son relais. */
+async function askHub(cfg: WatcherConfig, items: GraphItem[]): Promise<unknown> {
+  const r = await fetch(`${cfg.serverUrl}/api/peer/${cfg.hub}/teams-graph`, { method: 'POST', headers: { origin: cfg.serverUrl, 'content-type': 'application/json' }, body: JSON.stringify({ items }), signal: AbortSignal.timeout(35_000) });
+  const j = await r.json().catch(() => ({})) as { error?: unknown };
+  if (!r.ok) throw new Error(typeof j.error === 'string' && j.error ? j.error : r.status === 404 ? 'module teams éteint là-bas, poste absent de `peers` ici, ou serveur trop ancien' : `HTTP ${r.status}`);
+  return j;
+}
+async function askShare(cfg: WatcherConfig, machine: string): Promise<{ status: number; body: unknown }> {
+  const r = await fetch(`${cfg.serverUrl}/api/peer/${machine}/teams-share`, { signal: AbortSignal.timeout(8000) });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}
 
 // ─────────────── passe ───────────────
 
@@ -2481,26 +2645,27 @@ export async function runConversations(dir: string, cfg: Pick<WatcherConfig, 'co
   return res;
 }
 
+const chatMessagesPath = (chatId: string) => `/chats/${encodeURIComponent(chatId)}/messages?$top=50&$orderby=createdDateTime desc`;
 type Deliver = (w: Wait, text: string) => Promise<{ w: Wait; ok: boolean }>;
 interface GraphMailFull extends GraphMail {
   conversationId?: string; createdDateTime?: string | null; toRecipients?: { emailAddress?: { name?: string | null; address?: string | null } | null }[] | null;
 }
 /** Passe des attentes d'EMAIL : conversation résolue, envoi du brouillon constaté, réponses lues, relance = brouillon. */
-async function runMail(dir: string, cfg: WatcherConfig, todo: Wait[], all: Wait[], deliver: Deliver, res: PassResult, opts: { dryRun: boolean; now: number; selfCmd?: string | undefined }): Promise<void> {
+async function runMail(dir: string, cfg: WatcherConfig, todo: Wait[], all: Wait[], deliver: Deliver, res: PassResult, opts: { dryRun: boolean; now: number; selfCmd?: string | undefined; /** Lecture par le poste veilleur. */ get?: GraphGet | undefined }): Promise<void> {
   const { now } = opts, cal = cfg.calendar;
-  let token: string;
-  try { token = await accessToken(cfg, dir, cfg.mailScope); }
+  let token = '';
+  try { if (!opts.get) token = await accessToken(cfg, dir, cfg.mailScope); }
   catch (e) {
     const err = `emails : ${(e as Error).message} — relancer « login » pour accorder Mail.Read`;
     res.errors.push(err);
     for (const w of todo) saveFromPass(dir, w, { ...w, lastError: err, lastCheckAt: now });
     return;
   }
-  const mg = <T>(path: string, h: Record<string, string> = IMMUTABLE) => graph<T>(token, path, h);
+  const mg = <T>(path: string, h: Record<string, string> = IMMUTABLE) => (opts.get ? opts.get<T>(path, h) : graph<T>(token, path, h));
   // Adresses de l'utilisateur : celles des emails qu'il envoie.
   const meFile = join(dir, '_me.json');
   let me = readJson<{ id: string; displayName?: string; mail?: string | null; upn?: string | null }>(meFile) ?? { id: '' };
-  if (!me.mail && !me.upn) {
+  if (!me.mail && !me.upn && !opts.get) {
     const r = await mg<{ mail?: string | null; userPrincipalName?: string | null }>('/me?$select=mail,userPrincipalName', {});
     me = { ...me, mail: r.mail ?? null, upn: r.userPrincipalName ?? null };
     writeAtomic(meFile, JSON.stringify(me));
@@ -2549,7 +2714,7 @@ async function runMail(dir: string, cfg: WatcherConfig, todo: Wait[], all: Wait[
   for (const s of superseded) saveFromPass(dir, before.get(s.messageId)!, s);
 
   // 3. lecture des conversations
-  const known = new Set(all.map((w) => w.mail?.sentId).filter((x): x is string => !!x));
+  const known = new Set([...all.map((w) => w.mail?.sentId).filter((x): x is string => !!x), ...foreignShares(dir).flatMap((f) => f.mailSent)]);
   const byConv = new Map<string, Wait[]>();
   for (const w of keep) (byConv.get(w.chatId) ?? byConv.set(w.chatId, []).get(w.chatId)!).push(w);
   for (const [cid, waits] of byConv) {
@@ -2659,7 +2824,7 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
 }
 
 export interface PassResult { live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number } }
-export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
+export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Poste veilleur et autres postes (tests). */ hubAsk?: (items: GraphItem[]) => Promise<unknown>; shareAsk?: (machine: string) => Promise<{ status: number; body: unknown }>; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
 export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions): Promise<PassResult> {
   const now = opts.now ?? Date.now(), cal = cfg.calendar;
   const res: PassResult = { live: 0, checked: 0, replied: 0, injected: 0, reminded: 0, alerted: 0, reopened: 0, takenOver: 0, expired: 0, errors: [] };
@@ -2700,14 +2865,45 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
   }
   if (ticketTodo.length && cfg.ticketWatch) await runTickets(dir, cfg.ticketWatch, ticketTodo, all, deliver, res, { dryRun: opts.dryRun, now, cal, selfCmd: opts.selfCmd, exec: opts.ticketExec });
   const graphLive = live.filter((w) => w.channel !== 'ticket');
-  if ((!graphLive.length && !cfg.inbound.enabled && !cfg.conversations.enabled) || !existsSync(join(dir, '_token.dpapi'))) { writeSummary(dir, now, cfg.reminders, cal); return res; }
+  if (!cfg.hub) rmSync(join(dir, '_hub.json'), { force: true });
+  if (!cfg.hub && ((!graphLive.length && !cfg.inbound.enabled && !cfg.conversations.enabled) || !existsSync(join(dir, '_token.dpapi')))) { writeSummary(dir, now, cfg.reminders, cal); return res; }
+  // Plusieurs postes : ce que les sessions des autres postes ont écrit — lu chez eux (veilleur), ou rendu par le veilleur.
+  let reader: ReturnType<typeof hubReader> | null = null, away = false, peerRead: string[] = [];
+  if (cfg.hub) {
+    const hf = join(dir, '_hub.json'), prev = readJson<HubState>(hf);
+    reader = hubReader(opts.hubAsk ?? ((items) => askHub(cfg, items)));
+    const first = [...new Set(graphLive.filter((w) => w.channel === undefined).map((w) => w.chatId))].map((c) => ({ path: chatMessagesPath(c) }));
+    try {
+      const a = await reader.open(first);
+      const known = readJson<GraphAnswer['me']>(join(dir, '_me.json'));
+      if (known?.id !== a.me.id || known.mail !== a.me.mail || known.upn !== a.me.upn) writeAtomic(join(dir, '_me.json'), JSON.stringify(a.me));
+      // Un seul fichier : le veilleur rend déjà les envois de tous les postes, ceux d'ici compris (écartés à la lecture).
+      const merged = readShare({ v: 1, at: now, sent: a.shares.flatMap((x) => x.sent), mailSent: a.shares.flatMap((x) => x.mailSent),
+        waits: a.shares.flatMap((x) => x.waits).sort((x, y) => Number(LIVE.has(y.status)) - Number(LIVE.has(x.status)) || y.sentAt - x.sentAt), read: {} });
+      for (const n of readdirSync(dir)) if (/^_peer-[a-z0-9-]+\.json$/.test(n) && n !== `_peer-${cfg.hub}.json`) rmSync(join(dir, n), { force: true });
+      if (merged) writeAtomic(peerFile(dir, cfg.hub), JSON.stringify(merged));
+      writeAtomic(hf, JSON.stringify({ v: 1, name: cfg.hub, at: now, error: null } satisfies HubState));
+    } catch (e) {
+      // Le veilleur ne répond pas : rien n'est jugé, rien n'est relancé — la passe suivante reprend où on en est.
+      const error = `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`;
+      res.errors.push(error);
+      writeAtomic(hf, JSON.stringify({ v: 1, name: cfg.hub, at: prev?.name === cfg.hub ? prev.at : 0, error } satisfies HubState));
+      writeSummary(dir, now, cfg.reminders, cal); return res;
+    }
+  } else {
+    const p = await pullShares(dir, cfg.peers, opts.shareAsk ?? ((m) => askShare(cfg, m)));
+    away = p.away.length > 0; peerRead = p.read;
+  }
+  const shares = foreignShares(dir), foreign = foreignWaits(dir, now);
+  const holdMs = !cfg.hub && !shares.length ? 0 : away ? HOLD_AWAY_MS : HOLD_MS;
   const me = readJson<{ id: string }>(join(dir, '_me.json'));
   if (!me?.id) { res.errors.push('_me.json absent : relancer login'); writeSummary(dir, now, cfg.reminders, cal); return res; }
-  const sessionSent = new Set([...all.map((w) => w.messageId), ...digestMessageIds(dir)]);
-  const token = await accessToken(cfg, dir);
+  const sessionSent = new Set([...all.map((w) => w.messageId), ...digestMessageIds(dir), ...shares.flatMap((x) => x.sent)]);
+  const token = reader ? '' : await accessToken(cfg, dir);
+  const get: GraphGet = reader ? reader.get : (path, headers) => graph(token, path, headers);
   const byChat = new Map<string, Wait[]>();
-  /** Fils qu'une session a lus ou auxquels elle vient d'écrire pendant cette passe. */
-  const toRead = new Set<string>();
+  /** Fils qu'une session a lus ou auxquels elle vient d'écrire pendant cette passe (ici, ou sur un poste qui lit par celui-ci). */
+  const toRead = new Set<string>(peerRead);
   const mailTodo: Wait[] = [];
   for (const w of graphLive) {
     const st = nextStep(w, cal);
@@ -2715,19 +2911,19 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
     if (w.channel === 'mail') { mailTodo.push(w); continue; }
     (byChat.get(w.chatId) ?? byChat.set(w.chatId, []).get(w.chatId)!).push(w);
   }
-  if (mailTodo.length) await runMail(dir, cfg, mailTodo, all, deliver, res, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd });
+  if (mailTodo.length) await runMail(dir, cfg, mailTodo, all, deliver, res, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd, get: reader?.get });
   for (const [chatId, waits] of byChat) {
     let msgs: GraphMessage[];
     try {
-      msgs = (await graph<{ value: GraphMessage[] }>(token, `/chats/${encodeURIComponent(chatId)}/messages?$top=50&$orderby=createdDateTime desc`)).value;
+      msgs = (await get<{ value: GraphMessage[] }>(chatMessagesPath(chatId))).value;
       res.checked++;
     } catch (e) { res.errors.push(String((e as Error).message)); continue; }
     let label: string | null | undefined = waits.find((w) => w.chatLabel !== undefined)?.chatLabel;
     if (label === undefined) {
-      try { label = chatLabel(await graph(token, `/chats/${encodeURIComponent(chatId)}?$expand=members`), me.id); } catch { label = null; }
+      try { label = chatLabel(await get(`/chats/${encodeURIComponent(chatId)}?$expand=members`), me.id); } catch { label = null; }
     }
     // Toutes les attentes Teams de ce fil, closes comprises : une citation désigne l'envoi d'une session, même servie.
-    const inChat = all.filter((x) => x.chatId === chatId && x.channel === undefined);
+    const inChat = [...all, ...foreign].filter((x) => x.chatId === chatId && x.channel === undefined);
     // Récap groupé : assez d'attentes ouvertes dans ce fil — leurs relances individuelles sont retenues, le récap les porte.
     const grouped = digestChat(waits, now, cfg.digest);
     const pending: Wait[] = [];
@@ -2741,7 +2937,8 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
       let w: Wait = { ...w0, chatLabel: label ?? null, lastCheckAt: now };
       // Première passe sur cette attente : la session vient d'écrire dans le fil, elle l'a donc lu.
       if (w0.lastCheckAt === undefined) toRead.add(chatId);
-      const v = judge(w, sentDigests.length ? msgs.filter((m) => digestKeeps(w, m.id, sentDigests)) : msgs, me.id, sessionSent, now, inChat);
+      const v = judge(w, sentDigests.length ? msgs.filter((m) => digestKeeps(w, m.id, sentDigests)) : msgs, me.id, sessionSent, now, inChat, holdMs);
+      if (v.kind === 'hold') { saveFromPass(dir, w0, w); pending.push(...(grouped && digestable(w, now) ? [w] : [])); continue; }
       if (v.kind === 'taken-over') { w = { ...w, status: 'taken-over', closedAt: now }; res.takenOver++; }
       else if (v.kind === 'replies') {
         if (w0.status === 'open') res.replied++;
@@ -2782,7 +2979,7 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
   // Fils confiés : leur session reçoit la suite — les demandes entrantes n'ouvrent rien pour eux.
   const linked = new Set(cfg.conversations.enabled ? Object.keys(readJson<LinkState>(linksFile(dir))?.chats ?? {}) : []);
   if (cfg.inbound.enabled) {
-    const { errors, read, ...inb } = await runInbound(dir, cfg, me.id, new Set([...live.map((w) => w.chatId), ...linked]), {
+    const { errors, read, ...inb } = await runInbound(dir, cfg, me.id, new Set([...[...live, ...foreign.filter((w) => LIVE.has(w.status))].map((w) => w.chatId), ...linked]), {
       graph: (path) => graph(token, path), sessions: getSessions,
       send: (pid, text) => send(cfg, pid, text), open: (sid, prompt) => newSession(cfg, sid, prompt), newId: () => randomUUID(),
     }, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd, ...(opts.previewSince !== undefined ? { previewSince: opts.previewSince } : {}) });
@@ -2799,7 +2996,14 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
       for (const id of l.read) toRead.add(id);
     }
   }
-  if (cfg.markRead && !opts.dryRun) {
+  // Poste qui lit par le veilleur : c'est lui qui marque les fils lus — ils lui sont dits (shareWaits).
+  if (cfg.hub && !opts.dryRun && toRead.size) {
+    const q: ReadQueue = readJson<ReadQueue>(join(dir, '_read.json')) ?? { v: 1, chats: {} };
+    for (const [c2, at] of Object.entries(q.chats)) if (now - at > READ_MAX_AGE_MS) delete q.chats[c2];
+    for (const c2 of toRead) q.chats[c2] = now;
+    writeAtomic(join(dir, '_read.json'), JSON.stringify(q, null, 1));
+  }
+  if (cfg.markRead && !cfg.hub && !opts.dryRun) {
     // Portée à part (Chat.ReadWrite) : refusée, la surveillance a déjà tourné — seul le marquage manque, et la passe le dit.
     let tok: Promise<string> | undefined;
     const r = await runMarkRead(dir, toRead, now, async (chatId) => {
@@ -2837,7 +3041,7 @@ async function main(argv: string[]): Promise<number> {
   // ~/.claude/sessions-desk/config.json). Absent : tout reste éteint. Illisible : on s'arrête en le disant.
   const ci = argv.indexOf('--config');
   const cfgFile = (ci >= 0 ? argv[ci + 1] : undefined) ?? process.env.SD_CONFIG ?? join(process.env.USERPROFILE ?? homedir(), '.claude', 'sessions-desk', 'config.json');
-  let file: Partial<WatcherConfig> = {};
+  let file: Partial<WatcherConfig> = {}, peers: string[] = [];
   if (existsSync(cfgFile)) {
     let raw: any;
     try { raw = JSON.parse(readFileSync(cfgFile, 'utf8').replace(/^\uFEFF/, '')); } catch (e) {
@@ -2845,9 +3049,13 @@ async function main(argv: string[]): Promise<number> {
     }
     const t = raw?.modules?.teams;
     if (t && typeof t === 'object' && !Array.isArray(t)) file = t as Partial<WatcherConfig>;
+    peers = normPeers(raw?.peers);
   }
   const cfg: WatcherConfig = { ...defaultConfig, ...file, calendar: { ...defaultCalendar, ...(file.calendar ?? {}) }, inbound: { ...defaultInbound, ...(file.inbound ?? {}) }, conversations: { ...defaultConversations, ...(file.conversations ?? {}) }, digest: normDigest(file.digest) };
   cfg.ticketWatch = normTicketWatch(file.ticketWatch);
+  cfg.hub = normMachine(file.hub); cfg.peers = cfg.hub ? [] : peers;
+  // Un autre poste lit Teams pour celui-ci : ce qui porte sur tous les fils (entrantes, vue, récap) est à lui.
+  if (cfg.hub) { cfg.inbound = { ...cfg.inbound, enabled: false }; cfg.conversations = { ...cfg.conversations, enabled: false }; cfg.digest = { ...cfg.digest, enabled: false }; }
   if (file.ticketWatch && !cfg.ticketWatch) process.stderr.write('tickets non surveillés : ticketWatch.command et ticketWatch.ticketPattern (un motif valide) sont à renseigner dans modules.teams (config.json)\n');
   if (typeof cfg.ownerName === 'string') setOwner(cfg.ownerName);
   // Demandes entrantes allumées sans dossier de session ou sans domaine interne : rien ne peut s'ouvrir, on le dit.
@@ -2926,6 +3134,19 @@ async function main(argv: string[]): Promise<number> {
     if (err) { console.error(err); return 1; }
     console.log(argv[1] === 'send' ? 'envoyé' : 'ok'); return 0;
   }
+  if (cmd === 'graph') {
+    // node teams-watcher.ts graph — lectures demandées par un autre poste ({ items } sur stdin), réponse JSON sur stdout (route /api/teams-graph).
+    let req: unknown; try { req = JSON.parse(readFileSync(0, 'utf8')); } catch { console.error('demande illisible'); return 1; }
+    const tokens: Record<string, Promise<string>> = {};
+    const a = await serveGraph(dir, cfg, req, Date.now(), async (kind, path, headers) => {
+      // L'un après l'autre : le jeton de rafraîchissement tourne à chaque appel.
+      if (kind === 'mail') { try { await tokens.chat; } catch { /* dit par sa lecture */ } } else if (tokens.mail) { try { await tokens.mail; } catch { /* idem */ } }
+      return graph(await (tokens[kind] ??= accessToken(cfg, dir, kind === 'mail' ? cfg.mailScope : cfg.scope)), path, headers);
+    });
+    if ('error' in a) { console.error(a.error); return 1; }
+    process.stdout.write(JSON.stringify(a)); return 0;
+  }
+  if (cmd === 'login' && cfg.hub) { console.error(`« ${cfg.hub} » lit Teams pour ce poste (modules.teams.hub de config.json) : la connexion se fait là-bas`); return 1; }
   if (cmd === 'login') return login(cfg, dir);
   if (cmd === 'logout') { rmSync(join(dir, '_token.dpapi'), { force: true }); writeSummary(dir, Date.now()); console.log('Jeton oublié : surveillance éteinte.'); return 0; }
   if (cmd === 'install-hook') {

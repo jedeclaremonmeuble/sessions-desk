@@ -63,7 +63,7 @@ import { LoopWatch } from './loop-watch.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
+import { TEAMS_GRAPH, TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
 import { TeamsWaits } from './teams-waits.ts';
 import { PAGE_MODULES, PAGE_SCRIPTS, servedFile, type ModulesOn } from './page-modules.ts';
 
@@ -99,7 +99,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/closed', '/api/consumption', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/closed', '/api/consumption', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders']);
@@ -521,6 +521,12 @@ export class Server {
     if (method === 'POST' && path !== '/api/upload' && Number(header(req, 'content-length') ?? 0) > MAX_BODY) { tooBig(req, res); return; }
     const peer = peerRoute(path);
     if (peer) { await this.#peer(req, res, peer, method, origin, remote, url); return; }
+    if (path === TEAMS_GRAPH) {   // lectures Teams demandées par un autre poste : hors de la file, elles attendent Microsoft
+      const fromPage = origin !== undefined && (origin === this.cfg.origin || (remote && this.remoteOrigin !== null && origin === this.remoteOrigin));
+      if (method !== 'POST' || !fromPage || !this.cfg.allowWrite) { req.resume(); json(res, 403, '{}'); return; }
+      const raw = await readBody(req); if (raw === null) { tooBig(req, res); return; }
+      const r = await this.teams.graph(raw); reply(res, r.status, JSON_TYPE, r.body); return;
+    }
     if (path === '/api/hook') {
       if (method === 'POST' && origin === undefined) { await this.#hook(req, res); } else { req.resume(); json(res, 403, '{}'); }
       return;

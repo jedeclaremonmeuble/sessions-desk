@@ -1,0 +1,203 @@
+// Module « teams » sur plusieurs postes : un poste veilleur lit Teams pour les autres, chaque poste juge et remet SES
+// attentes. Aucun accès à Graph ni au réseau : le veilleur et le serveur d'ici sont remplacés.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+  conversationRows, defaultConfig, foreignWaits, graphKind, HOLD_AWAY_MS, HOLD_MS, judge, loadWaits, normMachine, normPeers, pullShares, readShare, runPass, saveWait, serveGraph, shareWaits,
+  type GraphAnswer, type GraphItem, type GraphMessage, type Share, type Wait, type WatcherConfig,
+} from '../src/teams-watcher.ts';
+
+const NOW = 1_800_000_000_000, MIN = 60_000, ME = 'me-id', CHAT = '19:abc_def@unq.gbl.spaces';
+const wait = (id: number, o: Partial<Wait> = {}): Wait => ({ v: 1, sessionId: 'sess-1', chatId: CHAT, messageId: String(id), sentAt: id, cwd: null, excerpt: 'Une question', status: 'open', ...o });
+const msg = (id: number, uid: string, text: string): GraphMessage => ({ id: String(id), createdDateTime: new Date(id).toISOString(), from: { user: { id: uid, displayName: uid } }, body: { contentType: 'text', content: text } });
+const share = (o: Partial<Share> = {}): Share => ({ v: 1, at: NOW, sent: [], mailSent: [], waits: [], read: {}, ...o });
+
+let dir = '';
+beforeEach(() => { dir = join(mkdtempSync(join(tmpdir(), 'thub-')), 'teams-waits'); mkdirSync(dir); });
+afterEach(() => { vi.unstubAllGlobals(); rmSync(join(dir, '..'), { recursive: true, force: true }); });
+const readJ = (n: string) => JSON.parse(readFileSync(join(dir, n), 'utf8'));
+const putPeer = (machine: string, s: Share) => writeFileSync(join(dir, `_peer-${machine}.json`), JSON.stringify(s));
+
+describe('réglage', () => {
+  test('noms de poste : une étiquette DNS, en minuscules ; le reste est ignoré', () => {
+    expect(normMachine(' Portable ')).toBe('portable');
+    for (const x of ['', 'a.b', '../x', 'x/y', null, 3]) expect(normMachine(x)).toBeNull();
+    expect(normPeers(['Portable', 'portable', 'a.b', 'maison'])).toEqual(['portable', 'maison']);
+    expect(normPeers('portable')).toEqual([]);
+  });
+});
+
+describe('ce qu’un poste dit aux autres', () => {
+  test('ses envois et ses attentes Teams, sans le texte des réponses ; ni emails ni tickets parmi les attentes', () => {
+    saveWait(dir, wait(NOW - 10 * MIN, { status: 'replied', replies: [{ id: 'r1', at: NOW - MIN, from: 'Alex', text: 'secret', files: ['a.pdf'] }] }));
+    saveWait(dir, wait(NOW - 20 * MIN, { channel: 'mail', mail: { recordedAt: 1, pendingSend: false, sentId: 'AAkM' } }));
+    saveWait(dir, wait(NOW - 30 * MIN, { channel: 'ticket', chatId: 'ticket:111111' }));
+    const s = shareWaits(dir, NOW);
+    expect(s.sent).toEqual([String(NOW - 10 * MIN)]);
+    expect(s.mailSent).toEqual(['AAkM']);
+    expect(s.waits).toHaveLength(1);
+    expect(s.waits[0]).toMatchObject({ status: 'replied', replies: [{ id: 'r1', text: '', files: [] }] });
+    expect(JSON.stringify(s)).not.toContain('secret');
+  });
+  test('un partage reçu : forme connue seulement', () => {
+    for (const x of [null, [], {}, { v: 2, sent: [], waits: [] }, { v: 1, sent: 'x', waits: [] }]) expect(readShare(x)).toBeNull();
+    const s = readShare({ v: 1, at: 1, sent: ['1', 2], waits: [null, { sessionId: 's' }, { ...wait(5), extra: 'x', cwd: 'C:\\x' }], read: { c: 5, d: 'x' } })!;
+    expect(s.sent).toEqual(['1']); expect(s.read).toEqual({ c: 5 });
+    expect(s.waits).toHaveLength(1); expect(s.waits[0]).not.toHaveProperty('extra'); expect(s.waits[0]!.cwd).toBeNull();
+  });
+  test('une attente d’ici n’est pas comptée deux fois, une très ancienne ne retient plus rien', () => {
+    const mine = wait(NOW - MIN); saveWait(dir, mine);
+    putPeer('portable', share({ waits: [mine, wait(NOW - 2 * MIN, { sessionId: 'sess-2' }), wait(NOW - 40 * 86_400_000, { sessionId: 'sess-3' })] }));
+    expect(foreignWaits(dir, NOW).map((w) => w.sessionId)).toEqual(['sess-2']);
+  });
+});
+
+describe('poste veilleur : relire les autres postes', () => {
+  test('lu : gardé, et les fils à marquer lus ne sont dits qu’une fois', async () => {
+    const get = async () => ({ status: 200, body: share({ sent: ['7'], read: { [CHAT]: 5 } }) });
+    expect(await pullShares(dir, ['portable'], get)).toEqual({ known: 1, away: [], read: [CHAT] });
+    expect(await pullShares(dir, ['portable'], get)).toEqual({ known: 1, away: [], read: [] });
+  });
+  test('un poste déjà lu qui ne répond plus : ses envois restent, il est dit absent ; jamais lu : rien', async () => {
+    putPeer('portable', share({ sent: ['7'] }));
+    const down = async () => { throw new Error('ETIMEDOUT'); };
+    expect(await pullShares(dir, ['portable', 'maison'], down)).toEqual({ known: 1, away: ['portable'], read: [] });
+    expect(readJ('_peer-portable.json').sent).toEqual(['7']);
+    expect((await pullShares(dir, ['portable'], async () => ({ status: 502, body: { error: 'x' } }))).away).toEqual(['portable']);
+    expect((await pullShares(dir, ['portable'], async () => ({ status: 404, body: {} }))).away).toEqual([]);
+  });
+  test('un poste retiré de `peers` est oublié', async () => {
+    putPeer('portable', share());
+    await pullShares(dir, [], async () => ({ status: 404, body: null }));
+    expect(existsSync(join(dir, '_peer-portable.json'))).toBe(false);
+  });
+});
+
+describe('un message écrit par une session d’un autre poste', () => {
+  const w = wait(NOW - 60 * MIN), theirs = NOW - 10 * MIN;
+  test('connu : il n’est pas pris pour l’utilisateur', () => {
+    expect(judge(w, [msg(theirs, ME, 'x')], ME, new Set([w.messageId, String(theirs)]), NOW, [], HOLD_MS)).toEqual({ kind: 'none' });
+    expect(judge(w, [msg(theirs, ME, 'x')], ME, new Set([w.messageId]), NOW, [], HOLD_MS)).toEqual({ kind: 'taken-over', at: theirs });
+  });
+  test('trop récent pour le savoir : rien n’est conclu, rien n’est remis ; plus longtemps quand un poste ne répond pas', () => {
+    const l = [msg(NOW - 2 * MIN, ME, 'x'), msg(NOW - 1 * MIN, 'alex', 'oui')];
+    expect(judge(w, l, ME, new Set([w.messageId]), NOW, [], HOLD_MS)).toEqual({ kind: 'hold' });
+    expect(judge(w, [msg(theirs, ME, 'x')], ME, new Set([w.messageId]), NOW, [], HOLD_AWAY_MS)).toEqual({ kind: 'hold' });
+    expect(judge(w, l, ME, new Set([w.messageId]), NOW).kind).toBe('taken-over');   // un seul poste : inchangé
+  });
+  test('une réponse qui cite l’envoi d’une session d’ailleurs est pour elle', () => {
+    const other = wait(NOW - 50 * MIN, { sessionId: 'sess-2' });
+    const r = { ...msg(NOW - 10 * MIN, 'alex', 'oui'), attachments: [{ contentType: 'messageReference', content: JSON.stringify({ messageId: other.messageId }) }] };
+    expect(judge(w, [r], ME, new Set([w.messageId, other.messageId]), NOW, [w, other])).toEqual({ kind: 'none' });
+  });
+  test('la vue par conversation la dit d’une session, et en attente', () => {
+    const other = wait(NOW - 5 * MIN, { sessionId: 'sess-2' });
+    const st = { v: 1 as const, since: 0, at: NOW, chats: { [CHAT]: { label: 'Alex', type: 'oneOnOne' as const, webUrl: null, lastId: other.messageId, lastAt: other.sentAt, lastFrom: 'moi', who: 'me' as const, excerpt: 'x', ack: false, mention: false } } };
+    expect(conversationRows(st, undefined, [other], undefined, NOW)[0]).toMatchObject({ by: 'session', ball: 'waiting', sessions: [{ sessionId: 'sess-2', role: 'wait' }] });
+  });
+});
+
+describe('lectures qu’un autre poste peut demander', () => {
+  const chat = `/chats/${encodeURIComponent(CHAT)}`;
+  test('celles d’une passe, et elles seules', () => {
+    expect(graphKind(`${chat}/messages?$top=50&$orderby=createdDateTime desc`)).toBe('chat');
+    expect(graphKind(`${chat}?$expand=members`)).toBe('chat');
+    expect(graphKind('/me/messages/AAk?$select=id,subject')).toBe('mail');
+    expect(graphKind('/me/messages/AAk/attachments?$select=name')).toBe('mail');
+    expect(graphKind(`/me/messages?$filter=${encodeURIComponent("conversationId eq 'x'")}&$select=id&$top=50`)).toBe('mail');
+    expect(graphKind('/me/mailFolders/sentitems/messages?$top=25&$orderby=sentDateTime desc&$select=id')).toBe('mail');
+    for (const p of ['/me', '/users', '/me/chats', '/me/drive/root', `${chat}/messages`, `${chat}/messages?$top=50&$orderby=createdDateTime desc&x=1`, '/chats/../me?$expand=members', '/chats/%2e%2e?$expand=members',
+      '/chats/a/b?$expand=members', 'https://evil.example/chats/a?$expand=members', '/me/messages?$top=50', '/chats/a#?$expand=members', '']) expect(graphKind(p), p).toBeNull();
+  });
+  const items = (...paths: string[]) => ({ items: paths.map((path) => ({ path })) });
+  const ready = () => { writeFileSync(join(dir, '_me.json'), JSON.stringify({ id: ME })); writeFileSync(join(dir, '_token.dpapi'), 'x'); };
+  test('une lecture refusée ou en échec est rendue à sa place ; les envois de tous les postes viennent avec', async () => {
+    ready(); saveWait(dir, wait(NOW - MIN)); putPeer('portable', share({ sent: ['42'] }));
+    const asked: string[] = [];
+    const a = await serveGraph(dir, { hub: null, mail: false }, items(`${chat}?$expand=members`, '/users', '/me/messages/A?$select=id', `${chat}/messages?$top=50&$orderby=createdDateTime desc`), NOW, async (_k, path) => {
+      asked.push(path); if (path.includes('messages')) throw Object.assign(new Error('Graph 404'), { status: 404 }); return { ok: 1 };
+    }) as GraphAnswer;
+    expect(a.results).toEqual([{ value: { ok: 1 } }, { error: 'lecture refusée', status: 403 }, { error: expect.stringContaining('emails'), status: 403 }, { error: 'Graph 404', status: 404 }]);
+    expect(asked).toHaveLength(2);
+    expect(a.me.id).toBe(ME);
+    expect(a.shares.flatMap((s) => s.sent).sort()).toEqual(['42', String(NOW - MIN)].sort());
+  });
+  test('ni par un poste qui n’est pas le veilleur, ni sans connexion, ni au-delà de 20 lectures', async () => {
+    const no = async () => { throw new Error('jamais'); };
+    expect(await serveGraph(dir, { hub: null, mail: false }, items(), NOW, no)).toHaveProperty('error');
+    ready();
+    expect(await serveGraph(dir, { hub: 'bureau', mail: false }, items(), NOW, no)).toHaveProperty('error');
+    expect(await serveGraph(dir, { hub: null, mail: false }, items(...Array.from({ length: 21 }, () => `${chat}?$expand=members`)), NOW, no)).toHaveProperty('error');
+    expect(await serveGraph(dir, { hub: null, mail: false }, null, NOW, no)).toHaveProperty('error');
+  });
+});
+
+describe('passe d’un poste qui lit par le veilleur', () => {
+  const cfg: WatcherConfig = { ...defaultConfig, hub: 'bureau' };
+  const sent: { pid: string; text: string }[] = [];
+  let sessions: unknown[] = [];
+  beforeEach(() => {
+    sent.length = 0; sessions = [{ sessionId: 'sess-1', pid: 101, status: 'idle' }];
+    vi.stubGlobal('fetch', async (u: string, o?: { body?: string }) => {
+      if (u.endsWith('/api/state')) return new Response(JSON.stringify({ sessions }));
+      const m = /\/api\/send\?pid=(\d+)$/.exec(u);
+      if (m) { sent.push({ pid: m[1]!, text: JSON.parse(o!.body!).text }); return new Response('{"error":null}'); }
+      throw new Error('appel inattendu : ' + u);
+    });
+  });
+  const hub = (messages: GraphMessage[], shares: Share[] = [], seen: GraphItem[][] = []) => async (items: GraphItem[]): Promise<GraphAnswer> => {
+    seen.push(items);
+    return { v: 1, me: { id: ME, displayName: 'Moi', mail: null, upn: null }, shares, results: items.map((i) => (i.path.includes('/messages') ? { value: { value: messages } } : { value: { members: [{ userId: 'alex', displayName: 'Alex' }] } })) };
+  };
+  test('la réponse est lue par le veilleur et remise ICI, une fois', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN));
+    const seen: GraphItem[][] = [], ask = hub([msg(NOW - 10 * MIN, 'alex', 'oui, vendredi')], [share()], seen);
+    const r = await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: ask });
+    expect(r).toMatchObject({ injected: 1, errors: [] });
+    expect(sent).toHaveLength(1); expect(sent[0]).toMatchObject({ pid: '101' }); expect(sent[0]!.text).toContain('oui, vendredi');
+    expect(loadWaits(dir)[0]).toMatchObject({ status: 'injected', chatLabel: 'Alex' });
+    expect(seen[0]).toEqual([{ path: `/chats/${encodeURIComponent(CHAT)}/messages?$top=50&$orderby=createdDateTime desc` }]);   // lu d'avance, en un appel
+    expect(readJ('_hub.json')).toEqual({ v: 1, name: 'bureau', at: NOW, error: null });
+    expect(readJ('_summary.json')).toMatchObject({ enabled: true, hub: { name: 'bureau', error: null } });
+    expect(Object.keys(shareWaits(dir, NOW).read)).toEqual([CHAT]);   // le veilleur marquera le fil lu
+    await runPass(dir, cfg, { dryRun: false, now: NOW + 2 * MIN, hubAsk: ask });
+    expect(sent).toHaveLength(1);
+  });
+  test('le message d’une session d’un autre poste ne ferme pas l’attente', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN));
+    await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: hub([msg(NOW - 20 * MIN, ME, 'autre sujet')], [share({ sent: [String(NOW - 20 * MIN)] })]) });
+    expect(loadWaits(dir)[0]!.status).toBe('open');
+    await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: hub([msg(NOW - 20 * MIN, ME, 'autre sujet')], [share()]) });
+    expect(loadWaits(dir)[0]!.status).toBe('taken-over');
+  });
+  test('trop récent : ni remise ni relance, l’attente reste ouverte', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN, { forceRemindAt: NOW - MIN }));
+    await runPass(dir, { ...cfg, reminders: true }, { dryRun: false, now: NOW, hubAsk: hub([msg(NOW - 2 * MIN, ME, 'x')], [share()]) });
+    expect(sent).toEqual([]); expect(loadWaits(dir)[0]).toMatchObject({ status: 'open', forceRemindAt: NOW - MIN });
+  });
+  test('le veilleur ne répond pas : rien n’est jugé ni relancé, c’est dit, et la dernière lecture reste connue', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN, { forceRemindAt: NOW - MIN }));
+    writeFileSync(join(dir, '_hub.json'), JSON.stringify({ v: 1, name: 'bureau', at: NOW - 5 * MIN, error: null }));
+    const r = await runPass(dir, { ...cfg, reminders: true }, { dryRun: false, now: NOW, hubAsk: async () => { throw new Error('pas de réponse'); } });
+    expect(r.errors[0]).toContain('bureau'); expect(sent).toEqual([]);
+    expect(loadWaits(dir)[0]!.status).toBe('open');
+    expect(readJ('_hub.json')).toMatchObject({ at: NOW - 5 * MIN, error: expect.stringContaining('pas de réponse') });
+    expect(readJ('_summary.json')).toMatchObject({ enabled: true });
+  });
+  test('une lecture de fil en échec n’arrête pas la passe ; une réponse tronquée du veilleur, si', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN));
+    const ok = hub([]);
+    const r = await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: async (i) => ({ ...(await ok(i)), results: i.map(() => ({ error: 'Graph 429', status: 429 })) }) });
+    expect(r.errors).toEqual(['Graph 429']); expect(loadWaits(dir)[0]!.status).toBe('open');
+    const r2 = await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: async (i) => ({ ...(await ok(i)), results: [] }) });
+    expect(r2.errors[0]).toContain('réponse inattendue');
+  });
+  test('plus de veilleur réglé : son état est oublié', async () => {
+    writeFileSync(join(dir, '_hub.json'), JSON.stringify({ v: 1, name: 'bureau', at: 1, error: null }));
+    await runPass(dir, defaultConfig, { dryRun: false, now: NOW });
+    expect(existsSync(join(dir, '_hub.json'))).toBe(false);
+    expect(readJ('_summary.json').enabled).toBe(false);
+  });
+});

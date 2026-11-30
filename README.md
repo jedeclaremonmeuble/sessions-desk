@@ -604,7 +604,8 @@ machine, name the others by their tailnet machine name:
 
 Each machine must run its own server on 8765 and be served on the tailnet (`tailscale serve --bg 8766`). The server
 then reads the session list of its peers while a page is open, and relays a closed list of requests to them: read a
-screen or a conversation, reply, answer a dialog, mark as seen, change the model of a session, start a new session. Sessions of another machine carry a 🖧 badge; type
+screen or a conversation, reply, answer a dialog, mark as seen, change the model of a session, start a new session, and the
+Teams reads of [a hub machine](#sessions-of-several-machines-waiting-on-teams). Sessions of another machine carry a 🖧 badge; type
 `poste:laptop` in the search box (or click the badge) to show one machine only.
 
 - The detail of such a session shows what its own machine read: git state, scheduled tasks, pending Teams replies
@@ -709,6 +710,30 @@ A one-to-one chat often carries several subjects, so several sessions can wait f
 yourself, you take over that session's question, not the others'. Without a quote nothing says whom the message
 answers: every waiting session still receives it, with a line naming what the other sessions asked, so that each
 keeps only what answers its own message.
+
+### Sessions of several machines waiting on Teams
+
+With [several machines](#several-machines), let **one** of them read Teams and Outlook for all: the hub, the machine
+signed in with `login`, which must be on for replies to be read. On each other machine, name it — it must also be in
+`peers`, on both sides:
+
+```json
+{ "peers": ["desktop"], "modules": { "teams": { "enabled": true, "hub": "desktop" } } }
+```
+
+Each machine keeps the waits of its own sessions, judges the replies and hands them to its sessions itself; only the
+reading goes through the hub. So a machine needs no Microsoft sign-in of its own, a reply is never handed over twice
+because a machine answered badly, and a machine that was off catches up when it is back.
+
+- The machines know what each other's sessions wrote: a message sent by a session of another machine does not count as
+  you taking a thread over, and a reply it waits for opens no session for an incoming request. The price is a delay:
+  a message of yours is acted on once it is five minutes old (thirty when a machine stopped answering).
+- Incoming requests, the conversations view and grouped digests are the hub's; email waits need `"mail": true` on both.
+  Reminders follow the settings of each machine, automatic ones off by default. Reading marks (`markRead`) are the hub's.
+- The hub off or unreachable: nothing is read nor reminded, the page says so on each waiting session, and the waits
+  go on when it is back.
+- What another machine may ask the hub for is a closed list of reads: the messages and members of a chat, a message of
+  a mail conversation. Like every relayed request, it answers its owner only.
 
 ### Replies written on a ticket
 
