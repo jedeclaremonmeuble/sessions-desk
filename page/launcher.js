@@ -2363,8 +2363,11 @@ async function pollAi(kind, hd) {
 function aiChip(kind, it) {
   const ai = ais[kind], s = ai.state, t = ai.text, go = kind === 'go';
   if (s === 'pending') {
-    const c = el('button', 'quick', go ? T('✨ consigne tirée du diagnostic…', '✨ instruction from the diagnosis…') : T('✨ motif tiré du diagnostic…', '✨ reason from the diagnosis…'));
-    c.id = AI_ID[kind]; c.disabled = true; return c;
+    // Le petit modèle calcule (quelques secondes) : la puce tourne comme un ordre en route (button.sending).
+    const c = el('button', 'quick sending', go ? T('consigne tirée du diagnostic…', 'instruction from the diagnosis…') : T('motif tiré du diagnostic…', 'reason from the diagnosis…'));
+    c.id = AI_ID[kind]; c.disabled = true; c.setAttribute('aria-busy', 'true');
+    c.title = T('Un petit modèle rédige ce texte à partir du dernier compte rendu de la demande…', 'A small model is writing this text from the request’s last report…');
+    return c;
   }
   if (s !== 'ready' || !t) return null;
   const c = el('button', 'quick' + (orderUi.text === t ? ' primary' : ''), '✨ ' + (t.length > 60 ? t.slice(0, 57) + '…' : t)); c.id = AI_ID[kind];
