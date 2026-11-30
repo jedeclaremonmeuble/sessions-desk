@@ -51,6 +51,30 @@ describe('pastilles de la barre d’outils', () => {
   });
 });
 
+describe('changer le modèle d’une session', () => {
+  const fn = grab(/\nconst isLive = .*\n/, 'isLive') + grab(/\nconst sx = .*\n/, 'sx') + grab(/\nasync function setSessionModel\([^)]*\) \{[\s\S]*?\n\}\n/, 'setSessionModel');
+  const run = async (it: object, status = 200, answer: object = { error: null }): Promise<{ calls: [string, unknown][]; said: string[] }> => {
+    const calls: [string, unknown][] = [], said: string[] = [];
+    const fetch = async (url: string, init: { body: string }): Promise<object> => { calls.push([url, JSON.parse(init.body)]); return { ok: status === 200, json: async () => answer }; };
+    const set = new Function('fetch', 'say', 'const T = (fr, en) => fr, label = () => "essai", link = {}, tick = () => {}, refreshScreen = () => {}, setTimeout = () => {}; let sending = false;' + fn + '\nreturn setSessionModel;')(fetch, (t: string) => said.push(t)) as (it: object, match: string, name: string) => Promise<void>;
+    await set(it, 'opus', 'Opus');
+    return { calls, said };
+  };
+  test('session d’ici : sur ce poste ; session d’un autre poste : relayée vers le sien', async () => {
+    expect((await run({ kind: 'open', pid: 12 })).calls).toEqual([['/api/model?pid=12', { model: 'opus' }]]);
+    const far = await run({ kind: 'peer', machine: 'portable', pid: 4242 });
+    expect(far.calls).toEqual([['/api/peer/portable/model?pid=4242', { model: 'opus' }]]);
+    expect(far.said.at(-1)).toContain('passe sur Opus');
+  });
+  test('session fermée : rien ne part', async () => {
+    expect((await run({ kind: 'closed', pid: 12 })).calls).toEqual([]);
+  });
+  test('refus dit tel quel ; process inconnu (400 « {} ») : jamais annoncé comme réussi', async () => {
+    expect((await run({ kind: 'peer', machine: 'portable', pid: 1 }, 200, { error: 'pas inactive' })).said.at(-1)).toBe('modèle non changé : pas inactive');
+    expect((await run({ kind: 'peer', machine: 'portable', pid: 1 }, 400, {})).said.at(-1)).toBe('modèle non changé : session introuvable');
+  });
+});
+
 describe('chemins d’API', () => {
   test('session d’ici : chemin inchangé', () => {
     expect(page.sx({ kind: 'open', pid: 12 }, '/api/send?pid=12')).toBe('/api/send?pid=12');
@@ -183,7 +207,9 @@ describe('gestes', () => {
     expect(js).toMatch(/\nconst closable = it => \{\n  const g = it\.git; if \(it\.kind !== 'open' \|\|/);
     expect(js).toMatch(/\nfunction restartPlan\(items\) \{[\s\S]{0,120}?if \(it\.kind !== 'open' \|\|/);
     for (const f of ['openTab', 'interrupt', 'relaunch', 'closeSession']) expect(js, f).toMatch(new RegExp(`\\nasync function ${f}\\(it\\) \\{\\n  if \\(!it \\|\\| it\\.kind !== 'open'\\) return;`));
-    expect(js).toMatch(/if \(!it \|\| it\.kind !== 'open' \|\| sending\) return;\n  if \(link\.down\)[^\n]*\n  sending = true; say\(T\('« ' \+ label\(it\) \+ ' » : passage sur /);   // modèle de la session
+    // Modèle de la session : admis pour un autre poste, mais toujours par le relais (sx) — son pid ne part jamais vers l'API d'ici.
+    expect(js).toMatch(/fetch\(sx\(it, '\/api\/model\?pid=' \+ it\.pid\)/);
+    expect([...js.matchAll(/\/api\/model\?/g)]).toHaveLength(1);
   });
   test('ce qui se LIT d’une session d’ailleurs ne se commande pas d’ici : ni relecture git, ni relance Teams', () => {
     expect(js).toMatch(/const refresh = it\.machine \? el\('span', null, T\('sur ' \+ it\.machine/);
