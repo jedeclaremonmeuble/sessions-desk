@@ -19,3 +19,5 @@ let chatPicking = null;
 function chatPickClose() {}
 async function chatLink() {}
 async function chatSend() {}
+// Carte des questions mises de côté : pas de bloc « Demander au métier ».
+function businessAskBox() {}

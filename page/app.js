@@ -7916,7 +7916,7 @@ function renderDialog(it, text, draft, parked, asked) {
   const act = document.activeElement; if (act && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA') && box.contains(act) && act.value) return;
   lastDialogSig = sig; box.dataset.pid = it.pid; box.replaceChildren();
   if (menu) { renderKeyMenu(it, box, menu); return; }
-  if (pk) { renderParked(box, pk); return; }
+  if (pk) { renderParked(box, pk); businessAskBox(box.lastElementChild, pk, it); return; }   // module « teams » : transmettre ces questions à un collègue
   if (!d) return;
   box.append(el('h2', null, T('Dialogue en attente — réponds ici', 'Pending dialog — answer here')));
   const c = el('div', 'dlg');

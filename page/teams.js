@@ -309,3 +309,66 @@ function renderChats() {
   main.append(box); main.scrollTop = keep;
   if (focId) { const ta = main.querySelector('.creply[data-chat="' + CSS.escape(focId) + '"] textarea'); if (ta) { ta.focus(); try { ta.setSelectionRange(sel[0], sel[1]); } catch {} } }
 }
+
+// ── DEMANDER AU MÉTIER : des questions mises de côté vers Teams ──
+// Une session (sous AI-DLC ou non) pose ses questions de décision en dialogue à options. Quand la réponse appartient
+// à un collègue qu'on ne peut pas joindre sur le moment, « Chat about this » met le dialogue de côté, et ce bloc de la
+// carte prépare la consigne : la session écrit elle-même au collègue par son connecteur Teams, déclare chaque question
+// (`validation expect`), rend la main, puis reprend quand la réponse lui est remise. La page n'envoie rien : la
+// consigne est recopiée dans la zone de réponse, à relire avant de l'envoyer.
+// La consigne pour les questions retenues, le destinataire et le travail AI-DLC de la session (`work`, null hors
+// AI-DLC) ; '' sans question ou sans destinataire. PURE (testée : server/test/business-ask-page.test.ts).
+function businessAsk(qs, to, work, en) {
+  const who = String(to || '').replace(/\s+/g, ' ').trim(), list = (Array.isArray(qs) ? qs : []).filter(q => q && q.question);
+  if (!who || !list.length) return '';
+  const one = list.length === 1, out = [];
+  out.push(en ? 'I cannot answer ' + (one ? 'this question' : 'these questions') + ' myself: the decision belongs to ' + who + '. Ask them on Teams, in one message, and do not wait for me.'
+    : 'Je ne peux pas répondre moi-même à ' + (one ? 'cette question' : 'ces questions') + ' : la décision revient à ' + who + '. Pose-' + (one ? 'la' : 'les') + '-lui sur Teams, en un seul message, sans m’attendre.');
+  list.forEach((q, i) => {
+    out.push('');
+    out.push('Q' + (i + 1) + (q.header ? ' (' + q.header + ')' : '') + (en ? ': ' : ' : ') + String(q.question).trim());
+    for (const o of Array.isArray(q.options) ? q.options : []) if (o && o.label) out.push('  - ' + o.label + (o.description ? ' — ' + o.description : ''));
+  });
+  out.push('');
+  const where = work && work.intent ? (en ? ', write it down in the questionnaire of the current stage' + (work.stage ? ' (' + work.stage + ')' : '') + ' of the work ' + work.intent + ', as an answer given by ' + who + ','
+    : ', reporte-la dans le questionnaire de l’étape en cours' + (work.stage ? ' (' + work.stage + ')' : '') + ' du travail ' + work.intent + ', comme réponse donnée par ' + who + ',') : ',';
+  const steps = en ? [
+    'Write for someone who has not followed the work: the context in two sentences, then each question with its id (Q1, Q2…) and its options in plain words, without technical vocabulary.',
+    'Declare each question right after sending, with the same ids (`validation expect`).',
+    'Then end your turn: the reply will be handed to you here.',
+    'When it arrives, record each decision (`validation record`)' + where + ' and resume where you stopped, without asking me again. If the reply settles only some of the questions, go on with what does not depend on the others.',
+  ] : [
+    'Écris pour quelqu’un qui n’a pas suivi le travail : le contexte en deux phrases, puis chaque question avec son identifiant (Q1, Q2…) et ses options en mots simples, sans vocabulaire technique.',
+    'Déclare chaque question juste après l’envoi, avec les mêmes identifiants (`validation expect`).',
+    'Rends ensuite la main : la réponse te sera remise ici.',
+    'Quand elle arrive, enregistre chaque décision (`validation record`)' + where + ' puis reprends là où tu t’es arrêtée, sans me redemander. Si la réponse ne tranche qu’une partie des questions, avance sur ce qui ne dépend pas des autres.',
+  ];
+  steps.forEach((s, i) => out.push((i + 1) + '. ' + s));
+  return out.join('\n');
+}
+// Le bloc « Demander au métier » de la carte des questions mises de côté : les questions à transmettre (toutes
+// cochées), le destinataire (retenu d'une fois sur l'autre) et le bouton qui prépare la consigne.
+function businessAskBox(c, p, it) {
+  const qs = p && Array.isArray(p.questions) ? p.questions : []; if (!qs.length) return;
+  const box = el('details', 'bask'), picks = [];
+  box.append(el('summary', null, T('💬 Demander au métier sur Teams', '💬 Ask a colleague on Teams')));
+  if (qs.length > 1) qs.forEach((q, i) => {
+    const l = el('label', 'bq'), cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; picks.push(cb);
+    l.append(cb, el('span', null, ' ' + (q.header || 'Question ' + (i + 1)) + ' — ' + q.question)); box.append(l);
+  });
+  const row = el('div', 'row'), to = document.createElement('input'); to.type = 'text'; to.placeholder = T('À qui ? Prénom Nom', 'To whom? First Last');
+  try { to.value = localStorage.getItem('cc.bask.to') || ''; } catch {}
+  const go = el('button', null, T('Préparer la demande', 'Prepare the request'));
+  go.title = T('Recopie la consigne dans ta réponse — rien n’est envoyé tant que tu ne l’envoies pas', 'Copies the instruction into your reply — nothing is sent until you send it');
+  const fill = () => {
+    const t = $('sendtext'); if (!t || t.disabled) return;
+    const msg = businessAsk(qs.filter((_, i) => !picks.length || picks[i].checked), to.value, isLive(it) && it.aidlc ? it.aidlc : null, T(false, true));
+    if (!msg) { to.focus(); return; }
+    try { localStorage.setItem('cc.bask.to', to.value.trim()); } catch {}
+    t.value = msg; t.dispatchEvent(new Event('input')); t.focus();
+  };
+  go.onclick = fill; to.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); fill(); } };
+  row.append(to, go); box.append(row);
+  box.append(el('div', 'hint', T('La session écrit elle-même au collègue, déclare les questions, puis attend sa réponse sans te bloquer : elle passe sous « En attente sur Teams » et reprend quand la réponse arrive.', 'The session writes to your colleague itself, declares the questions, then waits for the reply without blocking you: it moves under "Waiting on Teams" and resumes when the reply arrives.')));
+  c.append(box);
+}

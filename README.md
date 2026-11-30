@@ -773,6 +773,17 @@ sign-in. Off by default.
 - **No automatic reminder**: a reminder on a ticket would be one more note that notifies people. Without an answer you
   are alerted the next working day; "Remind now" on the page wakes the session, which writes the follow-up note.
 
+### Handing a session's questions to a colleague
+
+A session that asks decision questions as a dialog with options — an [AI-DLC](#sessions-under-ai-dlc) stage does —
+blocks until someone answers. When the answer belongs to a colleague you cannot reach right now, choose "Chat about
+this" in the dialog: the questions stay on the page as a card, and with the `teams` module on that card carries
+**Ask a colleague on Teams**. Tick the questions to hand over, name the person, and "Prepare the request" writes the
+instruction into the reply box; nothing leaves until you send it. The session then writes to your colleague itself,
+declares each question (`validation expect`) and ends its turn: it is listed under "Waiting on Teams" and you are
+free. When the reply is handed to it, it records each decision, writes it down in the questionnaire of its AI-DLC
+stage when it works under AI-DLC, and resumes by itself.
+
 ### Business decisions copied to their ticket
 
 A reply that settles a business question (Teams, email, a ticket note, or reported by you) is recorded by the session
