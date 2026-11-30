@@ -24,13 +24,13 @@ function mosaicDismiss(it) {
   const seen = runSeenRead(), live = new Set(allItems().concat(runGroup().aside).filter(x => x.kind === 'run' && x.todo).map(x => x.key)), keep = {};
   for (const k of Object.keys(seen)) if (live.has(k)) keep[k] = seen[k];
   keep[it.key] = runSeenSig(it);
-  try { localStorage.setItem(RUN_SEEN_KEY, JSON.stringify(keep)); } catch {}
+  sharedSet(RUN_SEEN_KEY, JSON.stringify(keep));
   runSeenChanged();
 }
 // Remettre une demande écartée parmi celles qui t'attendent.
 function runUndismiss(it) {
   const seen = runSeenRead(); delete seen[it.key];
-  try { localStorage.setItem(RUN_SEEN_KEY, JSON.stringify(seen)); } catch {}
+  sharedSet(RUN_SEEN_KEY, JSON.stringify(seen));
   runSeenChanged();
 }
 function runSeenChanged() { if (!data) return; if (mosaicMode) renderMosaic(); else { renderList(); if (launchMode) renderLauncher(); } }

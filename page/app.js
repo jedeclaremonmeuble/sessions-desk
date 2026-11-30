@@ -4872,6 +4872,48 @@ function adoptRecent(remote) {                     // à chaque état reçu : ce
   if (JSON.stringify(next) === JSON.stringify(recent)) return;
   recent = next; recentStore();
 }
+// ── Mémoire de la page : ce qui suit l'utilisateur d'un appareil à l'autre, au-delà des sessions consultées — les
+// notifications lues, le dernier dossier et le dernier modèle des formulaires, les demandes écartées, la question mise
+// de côté masquée. Chaque valeur reste dans localStorage, où le reste de la page la lit ; sharedSet la donne en plus au
+// serveur (/api/page-memory), qui rend la dernière écrite dans l'état. Les réglages propres à un écran (largeurs,
+// thème, panneaux repliés) n'en font pas partie.
+const SHARED_EXACT = ['cc.notifSeen', 'cc.newcwd', 'cc.newmodel', 'cc.chatcwd', 'cc.chatmodel', 'cc.parked.hide', 'cc.runSeen'];
+// Cette clé de localStorage est-elle partagée ? « cc.newcwd:<poste> » : le dernier dossier choisi pour un autre poste. PURE.
+function sharedKey(k) {
+  return typeof k === 'string' && (SHARED_EXACT.includes(k) || k.startsWith('cc.newcwd:'));
+}
+// Mémoire rendue par le serveur, date de la dernière valeur prise par clé, valeurs de ce navigateur → take : ce que
+// le serveur a de plus récent ([clé, valeur, date]) ; give : ce que ce navigateur a et que le serveur n'a jamais reçu
+// ([clé, valeur]). Sans mémoire rendue (serveur ancien) : rien. PURE.
+function sharedPlan(memory, known, local) {
+  const take = [], give = [];
+  if (!memory || typeof memory !== 'object') return { take, give };
+  for (const k of Object.keys(memory)) {
+    const e = memory[k];
+    if (sharedKey(k) && e && typeof e.v === 'string' && e.at > ((known && known[k]) || 0)) take.push([k, e.v, e.at]);
+  }
+  for (const k of Object.keys(local || {})) if (sharedKey(k) && !memory[k] && local[k]) give.push([k, local[k]]);
+  return { take, give };
+}
+let sharedGiven = false;
+function sharedSet(key, value) {
+  value = String(value == null ? '' : value);
+  try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch {}
+  postJson('/api/page-memory', { k: key, v: value }).catch(() => {});   // refusé ou perdu : ce navigateur garde la sienne
+}
+function adoptShared(memory) {                     // à chaque état reçu
+  let known = {}, local = {};
+  try { known = JSON.parse(localStorage.getItem('sd.shared.at') || '{}') || {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (sharedKey(k)) local[k] = localStorage.getItem(k); } } catch { return; }
+  const plan = sharedPlan(memory, known, local);
+  for (const [k, v, at] of plan.take) {
+    known[k] = at;
+    if ((local[k] || '') === v) continue;
+    try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch {}
+    try { dispatchEvent(new StorageEvent('storage', { key: k, newValue: v || null })); } catch {}   // comme une écriture d'une autre fenêtre
+  }
+  if (plan.take.length) { try { localStorage.setItem('sd.shared.at', JSON.stringify(known)); } catch {} }
+  if (!sharedGiven && canWrite && memory && typeof memory === 'object') { sharedGiven = true; for (const [k, v] of plan.give) postJson('/api/page-memory', { k, v }).catch(() => {}); }
+}
 function touchRecent(key) {
   if (!key) return;
   recent = [{ k:key, at:Date.now() - skew }].concat(recent.filter(r => r.k !== key)).slice(0, RECENT_KEEP);
@@ -6606,7 +6648,7 @@ async function launchNew() {
     const prompt = [pr.value.trim(), refs].filter(Boolean).join('\n\n');
     const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt, model: mo.value.trim(), branch: br.value.trim(), forkFrom: newFork ? newFork.sessionId : '', tags: newTags, draftId: draft ? draft.id : '' })) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error);
-    else { clearAttachments('new'); localStorage.setItem('cc.newcwd' + (far ? ':' + far : ''), cwd.value); localStorage.setItem('cc.newmodel', mo.value.trim());
+    else { clearAttachments('new'); sharedSet('cc.newcwd' + (far ? ':' + far : ''), cwd.value); sharedSet('cc.newmodel', mo.value.trim());
       // Brouillon lancé sur un autre poste : il a servi, mais c'est ce poste-ci qui le garde — retiré d'ici.
       if (far && draft) await fetch('/api/draft-delete', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: draft.id }) }).catch(() => {});
       if (draft) tick(); const wt = !!br.value.trim(); launching = false; closeNew();
@@ -7308,7 +7350,7 @@ function renderParked(box, p) {
     blk.append(os); c.append(blk);
   });
   const row = el('div', 'row'); const hide = el('button', null, T('Masquer', 'Hide'));
-  hide.onclick = () => { try { localStorage.setItem('cc.parked.hide', p.id); } catch {} lastDialogSig = null; refreshScreen(); };
+  hide.onclick = () => { sharedSet('cc.parked.hide', p.id); lastDialogSig = null; refreshScreen(); };
   row.append(hide); c.append(row);
   c.append(el('div', 'hint', T('« Chat about this » a fermé le dialogue dans le terminal : la session attend maintenant ton message, plus un choix. Clique une option pour la recopier dans ta réponse, ou écris librement.', '"Chat about this" closed the dialog in the terminal: the session now waits for your message, not a choice. Click an option to copy it into your reply, or write freely.')));
   box.append(c);
@@ -8645,7 +8687,7 @@ async function tick() {
     ticking = false; return;
   }
   try {
-    data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
+    data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose(); followRunOpen(); followReopen(); soundTick(); accountTick();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
@@ -8859,7 +8901,7 @@ document.addEventListener('mouseup', e => {
 });
 $('q').addEventListener('input', () => { renderList(); scheduleFind(); });
 qAttach();
-$('bell').onclick = () => { localStorage.setItem('cc.notifSeen', String(Date.now())); select(null); setPane(true); $('main').scrollTop = 0; };
+$('bell').onclick = () => { sharedSet('cc.notifSeen', String(Date.now())); select(null); setPane(true); $('main').scrollTop = 0; };
 $('mback').onclick = () => { if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (wtMode) closeWorktrees(); else if (hostsMode) closeHosts(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
 $('mfind').onclick = () => setPane(true);
 $('newbtn').onclick = () => newMode ? closeNew() : openNew();

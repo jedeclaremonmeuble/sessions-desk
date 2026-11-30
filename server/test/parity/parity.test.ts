@@ -511,6 +511,14 @@ describe.each(KINDS)('serveur %s', (kind) => {
       expect(JSON.parse(readFileSync(join(fx.claude, 'state', 'sessions-dashboard-recent.json'), 'utf8').replace(/^\uFEFF/, '')).map((r: any) => r.k)).toEqual([fx.ids.A, fx.ids.B]);
       expect((await post(s, '/api/recent?k=')).code).toBe(400);
     });
+    test('mémoire de la page : une valeur écrite est rendue à toutes les pages (fichier et état), valeur refusée', async () => {
+      expect((await post(s, '/api/page-memory', { k: 'cc.newmodel', v: 'modele-de-test' })).body).toBe('{"ok":true}');
+      const st = await waitState(s, (x) => (x.memory?.['cc.newmodel'] ? x : null));
+      expect(st.memory['cc.newmodel'].v).toBe('modele-de-test');
+      expect(JSON.parse(readFileSync(join(fx.claude, 'state', 'sessions-dashboard-page-memory.json'), 'utf8').trim())['cc.newmodel'].v).toBe('modele-de-test');
+      expect((await post(s, '/api/page-memory', { k: 'cc.newmodel', v: 3 })).code).toBe(400);
+      expect((await post(s, '/api/page-memory', { k: '', v: 'x' })).code).toBe(400);
+    });
     test('tags corrigés à la main : ajout, retrait d’un tag automatique, refus nommés, fichier', async () => {
       const tagsOf = async (id: string) => { const st = await waitState(s, (x) => x); return (st.sessions.find((x: any) => x.sessionId === id))?.tags; };
       expect((await post(s, '/api/tags', { id: fx.ids.B, axis: 'outil', v: 'infra', on: true })).json()).toEqual({ tags: [{ axis: 'outil', v: 'infra', src: 'manuel' }] });
