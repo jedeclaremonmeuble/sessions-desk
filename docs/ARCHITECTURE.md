@@ -273,6 +273,12 @@ refusals, and the page shows the conversation as started by that session), then 
    and its line reads "draft to send" (`teamsWaitLine`). The reminder times of the summary follow the machine's
    calendar: the watcher's pass writes it into `_summary.json` (`calendar`) and the writes that do not read the
    configuration — the page's buttons, the hook — keep it (`keptCalendar`).
+   **From a dialog to a wait**: under the card of the questions set aside, `renderDialog` calls `businessAskBox`
+   (`page/teams.js`, empty in `teams-off.js`), which writes into the reply box the instruction `businessAsk` (pure,
+   `business-ask-page.test.ts`) builds from the ticked questions, the person named and the session's AI-DLC work
+   (`it.aidlc`): ask on Teams, declare each question, end the turn, then record the reply, report it in the stage's
+   questionnaire and resume. The page sends nothing and adds no route: the session writes, and the wait opens the
+   usual way.
 
 All of this relies on undocumented Claude Code behaviour (file layout, transcript format, screen text). When a
 Claude Code update breaks the list, look here first.
