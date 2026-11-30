@@ -7723,7 +7723,7 @@ function renderParked(box, p) {
   const c = el('details', 'dlg qcard parked'); c.open = !p.replies;
   const n = p.questions.length;
   c.append(el('summary', null, n > 1 ? T(n + ' questions mises de côté', n + ' questions set aside') : T('Une question mise de côté', 'One question set aside')));
-  c.append(el('div', 'lead', T('Le dialogue est fermé dans le terminal : la session attend ton message, plus un choix. Clique un choix pour le recopier dans ta réponse — rien ne part tant que tu n’envoies pas — ou écris librement.', 'The dialog is closed in the terminal: the session waits for your message, not a choice. Click a choice to copy it into your reply — nothing leaves until you send it — or write freely.')));
+  c.append(el('div', 'lead', T('Le dialogue est fermé dans le terminal : la session attend ton message, plus un choix. Pour répondre toi-même, clique un choix : il est recopié dans ta réponse, et rien ne part tant que tu n’envoies pas. Tu peux aussi écrire librement.', 'The dialog is closed in the terminal: the session waits for your message, not a choice. To answer yourself, click a choice: it is copied into your reply, and nothing leaves until you send it. You can also write freely.')));
   p.questions.forEach((q, i) => {
     const blk = el('div', 'qblock'), qh = el('div', 'qh');
     qh.append(el('span', 'qtag', q.header || T('Question ' + (i + 1), 'Question ' + (i + 1))));

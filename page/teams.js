@@ -393,7 +393,7 @@ function businessAskForm(qs, it, label, title, hint, use) {
   row.append(to, go); box.append(row, el('div', 'hint', hint));
   return box;
 }
-const BASK_HINT = () => T('La session écrit elle-même au collègue, déclare les questions, puis attend sa réponse sans te bloquer : elle passe sous « En attente sur Teams » et reprend quand la réponse arrive.', 'The session writes to your colleague itself, declares the questions, then waits for the reply without blocking you: it moves under "Waiting on Teams" and resumes when the reply arrives.');
+const BASK_HINT = () => T('La session écrit elle-même au collègue, déclare les questions, puis attend sa réponse sans te bloquer : elle passe sous « En attente sur Teams ». À la réponse, rien à cliquer : la session l’enregistre et reprend seule. Si le collègue te répond ailleurs que sur Teams, rapporte sa réponse à la session.', 'The session writes to your colleague itself, declares the questions, then waits for the reply without blocking you: it moves under "Waiting on Teams". On the reply, nothing to click: the session records it and resumes by itself. If your colleague answers you elsewhere than on Teams, tell the session what they said.');
 // La consigne dans la zone de réponse ; false si elle n'est pas disponible.
 function businessAskFill(msg) {
   const t = $('sendtext'); if (!t || t.disabled) return false;
