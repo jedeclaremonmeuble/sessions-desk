@@ -36,6 +36,7 @@ import {
 } from './util.ts';
 import { recentRead, recentTouch, type Recent } from './recent.ts';
 import { memoryRead, memorySet, type PageMemory } from './page-memory.ts';
+import { docsRead, docsSet, docsStamps, type Doc, type PageDocs } from './page-docs.ts';
 import { cleanLink, cleanWt, inheritJson, parseInherit, type Inherited } from './pr-inherit.ts';
 import { metaStamp, packMeta, parseMeta } from './meta-store.ts';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
@@ -295,6 +296,8 @@ export class Dashboard {
   recent: Recent[] = [];
   /** Mémoire de la page (page-memory.ts) : ce qu'elle retrouve d'un appareil à l'autre. */
   memory: PageMemory = {};
+  /** Documents de la page (page-docs.ts) : textes longs, dont l'état ne rend que les dates. */
+  docs: PageDocs = {};
   notifs: Record<string, unknown>[] = [];
   prState: Record<string, PrInfo> = {};
   /** PR et worktree hérités d'une session qui a passé la main (pr-inherit.ts) : le défaut d'une session dont le transcript ne dit rien. */
@@ -339,7 +342,7 @@ export class Dashboard {
     this.driver = driver;
     // [Environment]::TickCount64 : millisecondes depuis le démarrage de Windows.
     this.bootMs = Date.now() - Math.round(uptime() * 1000);
-    this.reloadSeen(true); this.reloadFavs(true); this.reloadHidden(true); this.reloadRecent(true); this.reloadMemory(true); this.reloadTagsManual(true); this.reloadPrInherit(true);
+    this.reloadSeen(true); this.reloadFavs(true); this.reloadHidden(true); this.reloadRecent(true); this.reloadMemory(true); this.reloadDocs(true); this.reloadTagsManual(true); this.reloadPrInherit(true);
     this.notifs = this.readNotifsFile();
     this.drafts = new Drafts(this.sf('sessions-new-drafts.json'));
     this.launches = new LaunchWatch(this.sf('sessions-new-launches.json'));
@@ -420,6 +423,21 @@ export class Dashboard {
     this.memory = next;
     try { const p = this.sf('sessions-dashboard-page-memory.json'); setContent(p, JSON.stringify(next)); this.#changed(p, true); } catch { /* gardé en mémoire */ }
     return true;
+  }
+  reloadDocs(force = false): void {
+    const p = this.sf('sessions-dashboard-page-docs.json');
+    if (!this.#changed(p, force)) return;
+    this.docs = docsRead(readJson(p));
+  }
+  /** Le texte gardé sous une clé et sa date ; rien : texte vide, date 0. */
+  doc(key: string): Doc { this.reloadDocs(); return (Object.hasOwn(this.docs, key) ? this.docs[key] : undefined) ?? { v: '', at: 0 }; }
+  /** La page écrit un texte pour toutes les pages de ce poste (vide : elle l'efface). Rend la date de l'écriture ; null : clé ou texte refusé. */
+  setDoc(key: unknown, value: unknown): number | null {
+    const at = nowMs(), next = docsSet(this.docs, key, value, at);
+    if (!next) return null;
+    this.docs = next;
+    try { const p = this.sf('sessions-dashboard-page-docs.json'); setContentAtomic(p, JSON.stringify(next)); this.#changed(p, true); } catch { /* gardé en mémoire */ }
+    return at;
   }
   reloadHidden(force = false): void {
     const p = this.sf('sessions-dashboard-hidden.json');
@@ -994,7 +1012,7 @@ export class Dashboard {
   async state(): Promise<Record<string, unknown>> {
     this.updatePrompts();
     this.readGitState();
-    this.reloadSeen(); this.reloadFavs(); this.reloadHidden(); this.reloadRecent(); this.reloadMemory();
+    this.reloadSeen(); this.reloadFavs(); this.reloadHidden(); this.reloadRecent(); this.reloadMemory(); this.reloadDocs();
     if (!this.cfg.primary) this.notifs = this.readNotifsFile();
     const restarts: unknown[] = [];
     for (const l of readTail(this.sf('restart-idle-sessions.jsonl'), 64 * 1024)) { try { restarts.push(JSON.parse(l)); } catch { /* idem */ } }
@@ -1007,7 +1025,7 @@ export class Dashboard {
     // Compte Claude connecté, module « quota » ou non : la page y lit la bascule (« Changer de compte »).
     let account: (Account & { since: number }) | null = null;
     try { const a = this.accountNow(nowMs()); account = a.account ? { ...a.account, since: a.since } : null; } catch { /* idem */ }
-    return { now: nowMs(), sessions: sess, reboot: this.rebootInfo(sess), restarts: restarts.slice(-40), favs: [...this.favs], hidden: [...this.hidden], recent: this.recent, memory: this.memory, drafts: this.drafts.list(), notifs: this.notifs.slice(-60), launches: this.launches.view((p) => this.trusted(p)), quota, account, promptSuggestion: promptSuggestionSetting(this.cfg), teams: this.waits?.summary() ?? null, modules: modulesView(this.cfg.modules), ui: this.cfg.ui, tickets: ticketsView(this.cfg.modules.tickets), configError: this.cfg.configError, configWarnings: this.cfg.configWarnings, configErrorKept: this.cfg.configErrorKept, configRestart: this.cfg.configRestart };
+    return { now: nowMs(), sessions: sess, reboot: this.rebootInfo(sess), restarts: restarts.slice(-40), favs: [...this.favs], hidden: [...this.hidden], recent: this.recent, memory: this.memory, docs: docsStamps(this.docs), drafts: this.drafts.list(), notifs: this.notifs.slice(-60), launches: this.launches.view((p) => this.trusted(p)), quota, account, promptSuggestion: promptSuggestionSetting(this.cfg), teams: this.waits?.summary() ?? null, modules: modulesView(this.cfg.modules), ui: this.cfg.ui, tickets: ticketsView(this.cfg.modules.tickets), configError: this.cfg.configError, configWarnings: this.cfg.configWarnings, configErrorKept: this.cfg.configErrorKept, configRestart: this.cfg.configRestart };
   }
 
   /** Les attentes sur quelqu'un d'autre (waits.ts) : posée par le serveur HTTP quand un module en tient ; null : aucune.
