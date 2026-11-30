@@ -534,7 +534,16 @@ export class Dashboard {
     if (!c.path) { c.path = this.findTranscript(id); if (!c.path) return c; }
     if (c.createdAt == null) c.createdAt = transcriptCreatedAt(c.path);
     let size: number;
-    try { size = statSync(c.path).size; } catch { return c; }
+    try { size = statSync(c.path).size; }
+    catch (e) {
+      // Transcript déplacé (Claude Code le range sous le dossier de projet du worktree où la session est entrée) : le
+      // chemin retenu n'existe plus, on le recherche. Toute autre erreur (disque muet…) garde ce qu'on savait.
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return c;
+      const moved = this.findTranscript(id);
+      if (!moved) return c;
+      c.path = moved; c.len = -1;
+      try { size = statSync(moved).size; } catch { return c; }
+    }
     // Transcript inchangé, mais la liste des worktrees du poste a changé : le worktree de travail se redéduit des
     // citations gardées (une session au repos n'écrit plus rien, elle garderait sinon ce qu'on savait d'elle).
     if (size === c.len) { if (c.workCites && this.linkedGen && c.workGen !== this.linkedGen()) this.#workWt(c); return c; }
