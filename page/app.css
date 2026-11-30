@@ -616,8 +616,6 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
 .md .mdli:hover .mdnew, .md .mdnew:focus-visible { opacity:1; } .md .mdnew:hover { color:var(--ink); }
 .md blockquote { margin-left:0; padding-left:10px; border-left:3px solid var(--line); color:var(--mute); }
 .md hr { border:0; border-top:1px solid var(--line); }
-/* Lignes de texte limitées à ~100 caractères sur grand écran ; tableaux et blocs de code gardent toute la largeur. */
-.md p, .md .mdli, .md .mdh, .md blockquote { max-width:100ch; }
 .md tr:nth-child(2n+3) td { background:color-mix(in srgb, var(--line) 40%, transparent); } .md tr:hover td { background:var(--sel); }
 .md .mdtable { overflow-x:auto; } .md table { border-collapse:collapse; font-size:13px; }
 .md th, .md td { border:1px solid var(--line); padding:3px 8px; text-align:left; vertical-align:top; white-space:normal; overflow-wrap:break-word; } /* annule le nowrap global des td : une cellule longue revient à la ligne au lieu d'élargir le tableau */
