@@ -3,8 +3,8 @@
 // Chaque poste fait tourner son propre serveur, servi sur le tailnet par `tailscale serve`, qui ne répond à distance
 // qu'à son propriétaire (http.ts). Ce module s'appuie sur cet accès, DE SERVEUR À SERVEUR : aucun secret, aucun port
 // de plus. Il lit l'état des pairs (`/api/state`) tant qu'une page le demande, et relaie vers un pair une LISTE FERMÉE
-// de routes : lire un écran, une conversation ; répondre ; lancer une session neuve là-bas (`new`, dans un dossier
-// que LE PAIR propose : `folders`). Fermer et relancer ne sont pas relayés — et le pair applique de toute façon ses
+// de routes : lire un écran, une conversation ; répondre ; changer le modèle d'une session (`model` :
+// celle-là seulement) ; lancer une session neuve là-bas (`new`, dans un dossier que LE PAIR propose : `folders`). Fermer et relancer ne sont pas relayés — et le pair applique de toute façon ses
 // propres refus à distance.
 //
 // Les pièces jointes d'une session lancée là-bas y sont RECOPIÉES (`attach`, route de ce poste et non du pair) : seuls
@@ -32,7 +32,7 @@ export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MAX_PEERS = 8;
 /** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
 export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders']);
-export const PEER_POST = new Set(['send', 'keys', 'ack', 'new']);
+export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model']);
 /** `/api/peer/<poste>/attach` : traitée ICI (recopie de pièces jointes vers le pair), jamais relayée telle quelle. */
 export const PEER_ATTACH = 'attach';
 export const MAX_ATTACH = 10;

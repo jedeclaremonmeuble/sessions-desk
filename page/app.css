@@ -712,9 +712,9 @@ body.filewin #app, body.filewin #offline { display:none; }
   #compose textarea.parea { flex:1 1 calc(100% - 60px); min-width:0; } #compose .attach .bl { display:none; } #compose .attach:has(.achip) { flex-basis:100%; }
   #compose.dlgwait { display:none; }
   /* Une seule ligne : trombone, saisie, Envoyer, « ⋯ ». Les réponses toutes faites (go, oui, non, continue) se
-     déplient avec « ⋯ », comme les raccourcis et le modèle — sauf s'il n'y a pas de « ⋯ » (session d'un autre poste). */
+     déplient avec « ⋯ », comme les raccourcis et le modèle. */
   #compose textarea.parea { flex:1 1 60px; } #compose .sendbox > button.primary { flex:none; }
-  #compose:not(.more) .sendbox:has(> .moretg:not([hidden])) > .quick:not(.moretg) { display:none; }
+  #compose:not(.more) .sendbox > .quick:not(.moretg) { display:none; }
   #compose.more .sendbox::before { content:''; order:2; flex-basis:100%; }   /* dépliées : sur leur propre ligne */
   #compose .sendbox > .quick:not(.moretg) { order:3; } #compose .cextra { order:4; }
 
