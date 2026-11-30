@@ -1,6 +1,6 @@
 // Documents de la page tenus par le serveur (page-docs.ts, fonctions pures).
 import { describe, expect, test } from 'vitest';
-import { DOC_VALUE, DOCS_KEYS, docKey, docsRead, docsSet, docsStamps } from '../src/page-docs.ts';
+import { DOC_KEPT_MS, DOC_VALUE, DOCS_KEYS, docKey, docsRead, docsSet, docsStamps } from '../src/page-docs.ts';
 
 describe('documents de la page : côté serveur', () => {
   test('une écriture remplace le texte de sa clé et garde les autres ; l’état n’en rend que les dates', () => {
@@ -24,7 +24,13 @@ describe('documents de la page : côté serveur', () => {
     expect('k0' in m).toBe(false); expect('k' + (DOCS_KEYS + 1) in m).toBe(true);
   });
   test('fichier relu : entrées invalides ou vides écartées, autre chose qu’un objet = rien', () => {
-    expect(docsRead({ a: { v: 'un', at: 4 }, b: { v: '', at: 4 }, c: { v: 'x' }, d: 'x', e: null, f: { v: 3, at: 2 } })).toEqual({ a: { v: 'un', at: 4 } });
-    for (const j of [undefined, null, [], 'texte', 3]) expect(docsRead(j)).toEqual({});
+    expect(docsRead({ a: { v: 'un', at: 4 }, b: { v: '', at: 4 }, c: { v: 'x' }, d: 'x', e: null, f: { v: 3, at: 2 } }, 10)).toEqual({ a: { v: 'un', at: 4 } });
+    for (const j of [undefined, null, [], 'texte', 3]) expect(docsRead(j, 10)).toEqual({});
+  });
+  test('un document que personne n’a réécrit depuis longtemps est oublié, à la lecture comme à l’écriture suivante', () => {
+    const old = { vieux: { v: 'x', at: 1000 }, neuf: { v: 'y', at: 1000 + DOC_KEPT_MS } };
+    expect(Object.keys(docsRead(old, 1001 + DOC_KEPT_MS))).toEqual(['neuf']);
+    expect(Object.keys(docsRead(old, 1000 + DOC_KEPT_MS))).toEqual(['vieux', 'neuf']);
+    expect(Object.keys(docsSet(old, 'autre', 'z', 2000 + DOC_KEPT_MS)!).sort()).toEqual(['autre', 'neuf']);
   });
 });

@@ -14,6 +14,7 @@ function extract(name: string, sig: string): (...a: any[]) => any {
 }
 const draftSave = extract('draftSave', 'store, key, text');
 const draftLoad = extract('draftLoad', 'store, key');
+const draftDocKeys = extract('draftDocKeys', 'entries, stamps');
 
 /** Stockage façon sessionStorage. */
 function store(full = false) {
@@ -27,6 +28,10 @@ function store(full = false) {
 }
 
 describe('brouillon de réponse', () => {
+  test('brouillons suivis d’un appareil à l’autre : ceux de cet onglet et ceux que le serveur date, une fois chacun', () => {
+    expect(draftDocKeys([['b', 'x'], ['a', 'y']], { 'cc.draft.a': 5, 'cc.draft.c': 7, 'sd.rv.dossier': 9 })).toEqual(['cc.draft.a', 'cc.draft.b', 'cc.draft.c']);
+    expect(draftDocKeys([], undefined)).toEqual([]);
+  });
   test('gardé par session : chacune retrouve le sien', () => {
     const s = store();
     draftSave(s, 'open:a', 'réponse pour A\nsur deux lignes');

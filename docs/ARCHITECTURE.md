@@ -469,7 +469,7 @@ a safe first look.
 
 ## Files written outside the repository
 
-- `~/.claude/state/` — server state: `sessions-dashboard-seen.json`, `-favs.json`, `-hidden.json`, `-recent.json` (sessions viewed lately in the page, shared by every page of the machine), `-page-memory.json` (short values the page finds again on another device: notifications read, last folder and model of the forms, requests set aside — `page-memory.ts`, `sharedSet` in the page), `-page-docs.json` (longer texts shared the same way — review comments being written; the state carries their dates only and the page asks for a text whose date moved: `page-docs.ts`, `docPut` / `adoptDocs` in the page), `-notifs.jsonl`,
+- `~/.claude/state/` — server state: `sessions-dashboard-seen.json`, `-favs.json`, `-hidden.json`, `-recent.json` (sessions viewed lately in the page, shared by every page of the machine), `-page-memory.json` (short values the page finds again on another device: notifications read, last folder and model of the forms, requests set aside — `page-memory.ts`, `sharedSet` in the page), `-page-docs.json` (longer texts shared the same way — review comments being written, reply drafts, forgotten 90 days after their last write; the state carries their dates only and the page asks for a text whose date moved: `page-docs.ts`, `docPut` / `adoptDocs` in the page), `-notifs.jsonl`,
   `-status*.jsonl`, `-stale.jsonl`, `-deployments.json`, `-launcher-given.jsonl` (orders and card answers given from
   the page), `-launcher-standing.json` (standing delivery orders, per request), `-meta-cache.json` (what the server knows of each conversation, kept between two starts), `-pr-inherit.json` (pull request and worktree a session inherited at a handoff), `-account.json` (the signed-in account and when the server saw it change), `-relaunch-later.json` (sessions to restart at the end of their turn), `sessions-new-drafts.json`, `sessions-ask-verdicts.json`,
   `sessions-dashboard-peers-last.json` (last successful reading of each other machine), `sessions-dashboard-team-out.json` with `team-out/` (transfers sent and their notes), `team-inbox/` (transfers received), and
@@ -798,7 +798,7 @@ After several questions, Claude Code shows a recap ("Submit answers" / "Cancel")
 `reviewSubmit` (pure) recognises that recap only, with every question answered; any other key sent to the same
 session meanwhile stops it.
 
-"★ All recommended" (detail only) answers several questions with the option marked "(Recommended)": `recommendedPlan`
+"★ All recommended" (detail and tile) answers several questions with the option marked "(Recommended)": `recommendedPlan`
 says which, `answerRecommended` reads the screen before each key and stops on anything but the next unanswered question
 of the same call (`asked.id`). The question on screen is matched to the transcript's by its options; its rank gives
 its tab, and a tab already answered is left alone (`recommendedStep`, pure).
