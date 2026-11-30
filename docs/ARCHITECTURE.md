@@ -118,7 +118,12 @@ refusals, and the page shows the conversation as started by that session), then 
    falls back to its own heuristic `asks()` until the verdict is there. When the answer is yes and the likely reply
    is obvious, the same call returns it (`askVerdict.reply`): the page shows it as a fallback suggestion (💭,
    `suggestionOf`) only when Claude Code shows none on screen — it generates none when its terminal is unfocused at
-   the end of the turn. Sent as typed text (`guessed`), refused if the verdict changed meanwhile. A message whose last
+   the end of the turn. Before it comes the kept suggestion (`keptSuggestion`, `kept-suggestion.ts`): a local command
+   (`/model`, `/recap`…) clears Claude Code's suggestion from the screen though the conversation did not move, so the
+   server keeps the last one read, in memory, until the transcript holds a new turn (local commands are not turns) or
+   a message is sent. Sent as typed text (`kept`); never typed when it was cut off. `suggestion` itself stays what
+   the screen shows: automatic launches and the grouped panel ignore a kept one.
+   The fallback is sent as typed text (`guessed`), refused if the verdict changed meanwhile. A message whose last
    sentence is an offer ("Je peux … si tu veux") waits for the user whatever the model says (`endsWithOffer`, and
    `offers()` in the page, same rule). Once the user has seen such a session without answering, it is idle again:
    the page marks it (`owed` on the item, `owedIdle`, pure, `owed-page.test.ts`) — first in the "Idle" group with a

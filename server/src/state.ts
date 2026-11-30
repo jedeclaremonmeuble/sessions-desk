@@ -12,6 +12,7 @@ import type { Config } from './config.ts';
 import type { Driver } from './driver.ts';
 import { modulesView } from './modules.ts';
 import { lastNewsAt } from './quiet.ts';
+import { KeptSuggestions, lastTurn } from './kept-suggestion.ts';
 import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
 import { pendingSchedules, ScheduleScan } from './scheduled.ts';
@@ -66,6 +67,8 @@ export interface Meta {
   /** Mode de permission (dernière ligne `permission-mode`) et niveau d'effort (dernière réponse) : absents tant que
    *  le transcript ne les dit pas. */
   permMode?: string | null; effort?: string | null;
+  /** Dernier tour du transcript, commandes locales exclues (kept-suggestion.ts). */
+  turn?: string | null;
 }
 export interface Prompt { at: unknown; text: string }
 export type Spin = { verb: string; tokens: string | null };
@@ -308,6 +311,9 @@ export class Dashboard {
   /** Dernière lecture d'écran d'un « busy » à vérifier. `read` et `proof` : ce que cette lecture a vu (explain.ts). */
   screenChk = new Map<string, { mark: number; at: number; idleSince: number; logged: boolean; hookRead: boolean; spin?: Spin | null; read?: 'ok' | 'unreadable'; proof?: string | null }>();
   sugCache = new Map<string, { mark: number; at: number; text: string | null }>();
+  kept = new KeptSuggestions();
+  /** Un message est parti : la proposition gardée est périmée, avant même que son tour soit dans le transcript. */
+  dropSuggestion(pid: number, sid: string): void { this.sugCache.delete(String(pid)); this.kept.drop(sid); }
   openSeen = new Map<string, number>();
   openSaved = 0;
   reboot: { at: number; ids: string[] } | null = null;
@@ -541,6 +547,7 @@ export class Dashboard {
     const tail = read.lines;
     try { c.quiet = lastNewsAt(tail); } catch { c.quiet = null; }
     c.queued = pendingQueue(tail);
+    const turn = lastTurn(tail); c.turn = turn ? own(turn) : null;
     for (const l of tail) {
       if (l.startsWith('{"parentUuid"') && l.includes('"type":"assistant"') && !l.includes('"isSidechain":true')) {
         if (l.includes('"usage"')) usageLine = l;
@@ -887,6 +894,7 @@ export class Dashboard {
       const fix = headless ? null : await this.busyFix(s, now);
       if (fix) { status = 'idle'; since = fix.since; stale = fix.via; }
       const sug = headless ? null : await this.cachedSuggestion(s, status ?? '', now, budget);
+      const kept = !headless && (ieq(status, 'idle') || ieq(status, 'shell')) ? this.kept.note(sid, m.turn ?? null, sug) : null;
       const gd = Dashboard.gitDir(m, s, m.prUrl ? this.prWorktree?.(m.prUrl) ?? null : null);
       const mcwd = psString(s.cwd) || null;
       const fold = m.path && !headless ? this.mcpScan.fold(m.path, m.len, mcwd) : null;
@@ -897,7 +905,7 @@ export class Dashboard {
       const browser = m.path && !headless ? browserView(this.browserScan.peek(m.path)) : null;
       const aidlc = headless ? null : this.aidlcOf?.(sid) ?? null;
       const flags = headless ? null : this.flagsOf?.(sid) ?? null;
-      const steps = m.path && !headless ? stepsView(this.stepsScan.peek(m.path), sug ?? (verdict?.v && verdict.reply ? verdict.reply : null)) : null;
+      const steps = m.path && !headless ? stepsView(this.stepsScan.peek(m.path), sug ?? kept ?? (verdict?.v && verdict.reply ? verdict.reply : null)) : null;
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
         wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
@@ -922,6 +930,8 @@ export class Dashboard {
         ...(former ? { formerAccount: true } : {}),
         // Navigateur piloté par l'extension (browser.ts) : absent tant que la session ne lui a rien demandé.
         ...(browser ? { browser } : {}),
+        // Proposition de prompt de ce tour, même effacée de l'écran par une commande locale (kept-suggestion.ts).
+        ...(kept ? { keptSuggestion: kept } : {}),
         // Verdict du juge (« attend l'utilisateur ? ») sur une session au repos : absent tant qu'il n'est pas rendu.
         ...(verdict !== undefined ? { askVerdict: verdict } : {}),
         // Étapes d'une liste numérotée de Claude (steps.ts) : absent tant qu'aucun prompt ni la proposition n'en cite un numéro.
@@ -932,6 +942,7 @@ export class Dashboard {
         ...(flags ? { flags } : {}),
       } as Session);
     }
+    this.kept.prune(new Set(out.map((x) => x.sessionId)));
     return out;
   }
 
