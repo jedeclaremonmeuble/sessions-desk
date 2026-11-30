@@ -82,7 +82,8 @@
 // - teams    : attentes de réponse Teams tenues par teams-watcher.ts (state/teams-waits).
 // - tickets  : connecteur vers l'outil de tickets (tickets.ts) — motif d'une référence (le « sujet actuel » d'une
 //              session), son écriture (`ref`), l'adresse d'un ticket (`url`), son nom (`label`), la commande qui le lit
-//              (`lookup`).
+//              (`lookup`), les outils dont le résultat nomme un ticket que la session prend (`fromTools`, lu par
+//              l'étiqueteur : tagger.ts).
 // - quota    : relevé du quota par compte Claude — `{ "source": "usage-probe" }` : la sonde intégrée
 //              (usage-probe.ts, écran /usage de Claude Code, sans jeton) ; ou `{ "file": … }` : le relevé d'un
 //              collecteur extérieur.

@@ -76,6 +76,11 @@ export interface Acc {
   title: string | null; firstText: string; users: number;
   /** Le titre vient d'un custom-title (/rename, --name) : un ai-title lu ensuite ne le remplace plus. */
   titleCustom?: boolean;
+  /** Tickets que la session a pris par un outil (modules.tickets.fromTools : un ticket qu'elle a créé…), lus dans le
+   *  résultat de l'outil ; `hdWait` : appels de ces outils dont le résultat n'est pas encore lu (id → champ). */
+  hdTools?: string[]; hdWait?: Record<string, string>;
+  /** Empreinte de modules.tickets.fromTools à la lecture : une autre empreinte relit le transcript. */
+  toolsKey?: string;
 }
 /** Version de la forme de `acc` : un fichier plus ancien est relu depuis le début (les champs manquants n'y sont pas). */
 export const ACC_VERSION = 2;
@@ -100,8 +105,11 @@ export const EMPTY_CONFIG: TaggerConfig = {
 let active: TaggerConfig = EMPTY_CONFIG;
 let ticketRe: RegExp | null = null;
 let ticketSlugRe: RegExp | null = null;
+/** Outil → champ de son résultat qui nomme le ticket pris (modules.tickets.fromTools). */
+let fromTools = new Map<string, string>();
 export function useConfig(cfg: TaggerConfig): void {
   active = cfg;
+  fromTools = new Map((cfg.tickets?.fromTools ?? []).map((r) => [r.tool, r.field]));
   ticketRe = cfg.ticketPattern ? new RegExp('\\b(?:' + cfg.ticketPattern + ')\\b', 'g') : null;
   // Dans un nom de worktree, la référence s'écrit en minuscules, tiret facultatif (« hd-123456 » ou « hd123456 »).
   ticketSlugRe = cfg.ticketPattern ? new RegExp('(^|-)(?:' + cfg.ticketPattern.toLowerCase().replace(/-/g, '-?') + ')(?=-|$)', 'g') : null;
@@ -156,6 +164,27 @@ export function taggerConfigFrom(raw: unknown, env: Record<string, string | unde
 }
 
 export const newAcc = (): Acc => ({ offset: 0, cwd: null, entrypoint: null, branch: null, firstUser: false, hd: [], files: {}, kind: null, title: null, firstText: '', users: 0 });
+/** Empreinte de modules.tickets.fromTools ('' : aucun outil), gardée dans `acc` : la changer relit les transcripts. */
+export const toolsKeyOf = (t: TaggerTickets | null): string => (t && t.fromTools.length ? createHash('sha1').update(JSON.stringify(t.fromTools)).digest('hex').slice(0, 12) : '');
+/** Le ticket d'une session : le 1er cité par son 1er message, sinon le 1er qu'elle a pris par un outil. */
+export const mainHd = (acc: Acc): string | null => acc.hd[0] ?? acc.hdTools?.[0] ?? null;
+/** La référence du ticket que nomme le résultat d'un outil : le champ `field` de l'objet JSON qu'il rend (texte),
+ *  référence entière ou identifiant seul (complété par le gabarit `ref`). null : pas d'objet, pas de champ (une
+ *  simulation qui n'a rien créé), ou valeur qui n'est pas une référence. PURE. */
+export function ticketFromResult(content: unknown, field: string, t: TaggerTickets | null): string | null {
+  if (!t) return null;
+  const text = typeof content === 'string' ? content
+    : Array.isArray(content) ? content.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text ?? '')).join('') : '';
+  let j: unknown; try { j = JSON.parse(text); } catch { return null; }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+  const v = (j as Record<string, unknown>)[field];
+  const s = typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? String(v) : typeof v === 'string' ? v.trim() : '';
+  if (!s || s.length > 60) return null;
+  const whole = new RegExp('^(?:' + t.pattern + ')$');
+  if (whole.test(s)) return s;
+  const ref = t.pre + s + t.post;
+  return whole.test(ref) ? ref : null;
+}
 
 /** Chemin absolu → chemin relatif à la racine du dépôt (minuscules, « / »), ou null s'il ne dit rien du sujet
  *  (mémoire de Claude, %TEMP%, profil…). Racines : `tagger.roots`, dans l'ordre ; un relatif sous `.claude/` ne compte pas. */
@@ -211,7 +240,9 @@ export function feedLine(acc: Acc, line: string): void {
   const isTaken = acc.firstUser && acc.users < 99 && line.includes('"type":"queued_command"');
   const isTool = line.includes('"type":"tool_use"');
   const isTitle = line.startsWith('{"type":"ai-title"') || line.startsWith('{"type":"custom-title"');
-  if (!needHead && !isUser && !isTaken && !isTool && !isTitle && (acc.branch !== null || !line.includes('"gitBranch"'))) return;
+  // Résultat d'un outil qui prend un ticket (modules.tickets.fromTools), attendu depuis son appel.
+  const isResult = !!acc.hdWait && line.includes('"tool_result"') && Object.keys(acc.hdWait).some((id) => line.includes(id));
+  if (!needHead && !isUser && !isTaken && !isTool && !isTitle && !isResult && (acc.branch !== null || !line.includes('"gitBranch"'))) return;
   let j: any; try { j = JSON.parse(line); } catch { return; }
   // Le titre posé à la main (custom-title) prime sur le titre généré, réécrit pourtant après lui dans le transcript.
   if (isTitle) {
@@ -238,9 +269,22 @@ export function feedLine(acc: Acc, line: string): void {
       if (ticketRe) for (const m of body.slice(0, 8000).matchAll(ticketRe)) { const id = m[0]; if (!acc.hd.includes(id) && acc.hd.length < 3) acc.hd.push(id); }
     }
   }
+  if (isResult && j.type === 'user' && !j.isSidechain && Array.isArray(j.message?.content)) {
+    for (const b of j.message.content) {
+      if (b?.type !== 'tool_result' || typeof b.tool_use_id !== 'string' || !acc.hdWait || !(b.tool_use_id in acc.hdWait)) continue;
+      const field = acc.hdWait[b.tool_use_id]!;
+      delete acc.hdWait[b.tool_use_id];
+      if (!Object.keys(acc.hdWait).length) delete acc.hdWait;
+      const ref = b.is_error ? null : ticketFromResult(b.content, field, active.tickets);
+      if (ref && !acc.hd.includes(ref) && !(acc.hdTools ?? []).includes(ref) && (acc.hdTools?.length ?? 0) < 3) (acc.hdTools ??= []).push(ref);
+    }
+  }
   if (isTool && j.type === 'assistant' && Array.isArray(j.message?.content)) {
     for (const b of j.message.content) {
       if (b?.type !== 'tool_use') continue;
+      // Un outil qui prend un ticket : son résultat, lu plus loin, dit lequel (un sous-agent n'engage pas la session).
+      const field = fromTools.get(b.name);
+      if (field !== undefined && !j.isSidechain && typeof b.id === 'string' && Object.keys(acc.hdWait ?? {}).length < 20) (acc.hdWait ??= {})[b.id] = field;
       const w = WRITE_TOOLS.has(b.name), r = READ_TOOLS.has(b.name);
       if (!w && !r) continue;
       for (const k of ['file_path', 'notebook_path', 'path']) {
@@ -340,12 +384,13 @@ export function decide(acc: Acc, hdDomain: string | null, cfg: TaggerConfig, llm
   }
 
   if (!automate) for (const h of acc.hd) tags.push({ axis: 'hd', v: h, src: 'prompt' });
+  if (!automate) for (const h of acc.hdTools ?? []) if (!acc.hd.includes(h)) tags.push({ axis: 'hd', v: h, src: 'outil' });
   // demandeur : qui a ouvert le ticket de la session (le 1er cité), tel que la commande de lecture le nomme.
   // responsable : à qui ce ticket est confié.
   const person = (s: string | null): string => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
   const who = person(hdRequester), owner = person(hdAssignee);
-  if (who && acc.hd.length) tags.push({ axis: 'demandeur', v: who, src: 'hd' });
-  if (owner && acc.hd.length) tags.push({ axis: 'responsable', v: owner, src: 'hd' });
+  if (who && mainHd(acc)) tags.push({ axis: 'demandeur', v: who, src: 'hd' });
+  if (owner && mainHd(acc)) tags.push({ axis: 'responsable', v: owner, src: 'hd' });
   return tags;
 }
 
@@ -484,6 +529,7 @@ type HdEntry = { domain: string | null; title?: string | null; requester?: strin
 export function runPass(o: PassOptions): PassResult {
   const now = o.now ?? Date.now();
   useConfig(o.cfg);
+  const toolsKey = toolsKeyOf(o.cfg.tickets);
   const res: PassResult = { sessions: 0, updated: 0, skipped: 0, bytes: 0, hdLookups: 0, pending: 0, purged: 0, budgetHit: false, llmCalls: 0, llmTagged: 0, llmFailed: 0, llmWaiting: 0 };
   mkdirSync(o.outDir, { recursive: true });
   const cachePath = join(o.outDir, '_hd-domains.json');
@@ -529,22 +575,23 @@ export function runPass(o: PassOptions): PassResult {
     const out = join(o.outDir, f.id + '.json');
     let prev: TagFile | null = null;
     try { prev = JSON.parse(readFileSync(out, 'utf8')); } catch { /* jamais tagué */ }
-    if (prev && prev.accVersion !== ACC_VERSION) prev = { ...prev, acc: newAcc(), llm: prev.llm ?? null };   // forme ancienne : relire
+    if (prev && (prev.accVersion !== ACC_VERSION || (prev.acc?.toolsKey ?? '') !== toolsKey)) prev = { ...prev, acc: newAcc(), llm: prev.llm ?? null };   // forme ancienne : relire
     let tf: TagFile, hdDomain: string | null = null, hdTitle: string | null = null, hdRequester: string | null = null, hdAssignee: string | null = null;
     // v3 : la demande HD dont le titre n'est pas encore connu (ancien cache, budget épuisé) retient la question au
     // petit modèle — sans lui, une session du lanceur n'offre que la consigne du lanceur (« demande-sans-titre »).
     const titleKnown = (hd: string): boolean => { const e = hdCache[hd.slice(3)]; return !!e && 'title' in e; };
     if (prev && prev.transcriptLen === f.size && prev.rulesVersion === o.cfg.rulesVersion && !prev.hdPending && prev.acc.offset === f.size) {
       res.skipped++; tf = prev;
-      if (tf.acc.hd.length) {
+      if (mainHd(tf.acc)) {
         // Par hdOf, pas le cache seul : une session inchangée dont la demande n'a pas de titre en cache le fait relire.
-        const r = hdOf(tf.acc.hd[0]!); hdDomain = r.info.domain; hdTitle = r.info.title; hdRequester = r.info.requester ?? null; hdAssignee = r.info.assignee ?? null;
+        const r = hdOf(mainHd(tf.acc)!); hdDomain = r.info.domain; hdTitle = r.info.title; hdRequester = r.info.requester ?? null; hdAssignee = r.info.assignee ?? null;
         const tags = decide(tf.acc, hdDomain, o.cfg, tf.llm, hdRequester, hdAssignee), people = r.info.people ?? undefined;
         if (JSON.stringify(tags) !== JSON.stringify(tf.tags) || JSON.stringify(people ?? null) !== JSON.stringify(tf.people ?? null)) { tf = { ...tf, tags, people, computedAt: now }; write(out, tf); }
       }
     } else {
       const left = o.cfg.maxBytesPerPass - res.bytes;
       const acc = prev && prev.acc ? prev.acc : newAcc();
+      if (toolsKey) acc.toolsKey = toolsKey; else delete acc.toolsKey;
       let cut = false;                                 // lecture arrêtée par le budget : à reprendre à la passe suivante
       if (acc.offset !== f.size) {
         if (left <= 0) { res.budgetHit = true; continue; }
@@ -553,7 +600,7 @@ export function runPass(o: PassOptions): PassResult {
         if (cut) res.budgetHit = true;
       }
       let pending = false, people: TicketPerson[] | undefined;
-      if (acc.hd.length) { const r = hdOf(acc.hd[0]!); people = r.info.people ?? undefined; hdDomain = r.info.domain; hdTitle = r.info.title; hdRequester = r.info.requester ?? null; hdAssignee = r.info.assignee ?? null; pending = r.pending; }
+      if (mainHd(acc)) { const r = hdOf(mainHd(acc)!); people = r.info.people ?? undefined; hdDomain = r.info.domain; hdTitle = r.info.title; hdRequester = r.info.requester ?? null; hdAssignee = r.info.assignee ?? null; pending = r.pending; }
       if (pending) res.pending++;
       const llm = prev?.llm ?? null;
       tf = { sessionId: f.id, rulesVersion: o.cfg.rulesVersion, accVersion: ACC_VERSION, computedAt: now, transcriptLen: cut ? -1 : f.size, acc, hdPending: pending, llm, tags: decide(acc, hdDomain, o.cfg, llm, hdRequester, hdAssignee), people };
@@ -564,7 +611,7 @@ export function runPass(o: PassOptions): PassResult {
     // En attente d'une proposition : ni automate, un 1er message lu, jamais demandée ou titre changé depuis, et la
     // session a un titre ou ne bouge plus (une session sans tête n'a pas de titre : on attend qu'elle ait fini).
     const automate = tf.tags.some((t) => t.axis === 'origine' && t.v === 'automate');
-    if (!automate && tf.acc.firstUser && tf.transcriptLen !== -1 && (!tf.llm || tf.llm.title !== tf.acc.title || (tf.llm.v ?? 1) !== LLM_VERSION) && (tf.acc.title || now - f.mtime > idleMs) && (!tf.acc.hd.length || titleKnown(tf.acc.hd[0]!))) {
+    if (!automate && tf.acc.firstUser && tf.transcriptLen !== -1 && (!tf.llm || tf.llm.title !== tf.acc.title || (tf.llm.v ?? 1) !== LLM_VERSION) && (tf.acc.title || now - f.mtime > idleMs) && (!mainHd(tf.acc) || titleKnown(mainHd(tf.acc)!))) {
       waiting.push({ out, tf, hdDomain, hdTitle, hdRequester, hdAssignee });
     }
   }
@@ -580,7 +627,7 @@ export function runPass(o: PassOptions): PassResult {
       // Clés courtes (s1, s2…) : avec des UUID presque semblables, le modèle attribuait une réponse à la mauvaise session.
       const key = (k: number) => 's' + (k + 1);
       const items: LlmItem[] = batch.map((w, k) => ({
-        id: key(k), origine: w.tf.tags.find((t) => t.axis === 'origine')?.v ?? 'interactive', titre: w.tf.acc.title, demande: w.hdTitle ? `${w.tf.acc.hd[0]} — ${w.hdTitle}` : null,
+        id: key(k), origine: w.tf.tags.find((t) => t.axis === 'origine')?.v ?? 'interactive', titre: w.tf.acc.title, demande: w.hdTitle ? `${mainHd(w.tf.acc)} — ${w.hdTitle}` : null,
         message: w.tf.acc.firstText, dossiers: topDirs(w.tf.acc), worktree: w.tf.tags.find((t) => t.axis === 'fonction' && t.src === 'worktree')?.v ?? null,
       }));
       res.llmCalls++;
@@ -617,7 +664,8 @@ export function runPass(o: PassOptions): PassResult {
 // ── Tickets : la part du connecteur « tickets » (server/src/tickets.ts) dont l'étiqueteur a besoin, recopiée ici
 // parce que ce fichier reste autonome. Mêmes règles : 1er groupe du motif = l'identifiant, sinon la référence sans ce
 // que `ref` met autour de {id} (à défaut, le début littéral du motif) ; `lookup`, la commande de lecture.
-export interface TaggerTickets { pattern: string; pre: string; post: string; lookup: string[] }
+/** `fromTools` : outils dont le résultat nomme un ticket que la session prend (modules.tickets.fromTools). */
+export interface TaggerTickets { pattern: string; pre: string; post: string; lookup: string[]; fromTools: { tool: string; field: string }[] }
 export function taggerTickets(raw: unknown): TaggerTickets | null {
   const t = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
   const pattern = typeof t?.pattern === 'string' ? t.pattern : '';
@@ -628,7 +676,10 @@ export function taggerTickets(raw: unknown): TaggerTickets | null {
   const [pre, post] = ref.split('{id}') as [string, string];
   const raw2 = t!.lookup;
   const lk = Array.isArray(raw2) && raw2.length > 0 && raw2.length <= 12 && raw2.every((a) => typeof a === 'string' && a.length > 0 && !/[\r\n"]/.test(a)) ? [...raw2 as string[]] : [];
-  return { pattern, pre, post: post ?? '', lookup: lk };
+  const ft: unknown[] = Array.isArray(t!.fromTools) ? t!.fromTools : [];
+  const fromTools = ft.filter((r: any) => r && typeof r.tool === 'string' && r.tool.trim() && typeof r.field === 'string' && r.field.trim())
+    .slice(0, 20).map((r: any) => ({ tool: r.tool.trim() as string, field: r.field.trim() as string }));
+  return { pattern, pre, post: post ?? '', lookup: lk, fromTools };
 }
 const escRx = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function ticketIdOfRef(ref: string, t: TaggerTickets): string {
