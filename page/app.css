@@ -1175,3 +1175,6 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 .toast .tt { overflow-wrap:anywhere; } .toast .tx { border:0; background:none; color:var(--mute); cursor:pointer; font-size:16px; padding:0 4px; }
 .toast .spin { display:none; } .toast.run .spin { display:inline-block; color:var(--shell); } .toast.run .spin::before { content:'✻'; display:inline-block; animation:sd-spin 1.2s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .toast.run .spin::before { animation:none; } }
+/* Ordre d'automate accepté : on attend que sa passe démarre (automations.js, autoOrderLine). */
+.aorder { margin:0 0 0 8px; } .aorder.waiting::before { content:'✻'; display:inline-block; margin-right:6px; color:var(--busy); animation:sd-spin 1.2s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .aorder.waiting::before { animation:none; } }
