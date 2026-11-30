@@ -8774,18 +8774,20 @@ const AGENT_KIND = { diagnostic:'diag', suite:'diag', relance:'diag', reveil:'di
 // (testée) : renvoie { title, ctx, msgs: [{ at, from, text, files, mark }], rest } ou null.
 function relayMsg(t) {
   t = String(t == null ? '' : t).replace(/\n*<\/?pasted_content\b[^>]*>\n*/g, '').trim();
-  if (!/^(💬|📧|🔔|📥|🔗) /u.test(t)) return null;
+  if (!/^(💬|📧|🔔|📥|🔗|🎫) /u.test(t)) return null;
   const first = t.search(/(?:➤ )?\[\d\d\/\d\d \d\d:\d\d\] /);
   let head = first < 0 ? t : t.slice(0, first), body = '', rest = '';
   if (first < 0) { const k = head.search(/(?<=(?:chatId|conversationId) \S+?\)?\.) /); if (k > 0) { rest = head.slice(k + 1); head = head.slice(0, k); } }
   else {
     const after = t.slice(first), nl = after.indexOf('\n');
-    const end = after.search(/(?<=»|\)) +(?=(?:C'est une information de|Ce sont des données) |⚠ Fil partagé :|📋 C'est une réponse au récap)/iu);
+    const end = after.search(/(?<=»|\)) +(?=(?:C'est une information (?:de|écrite)|Ce sont des données) |⚠ Fil partagé :|📋 C'est une réponse au récap)/iu);
     const cut = [end, nl].filter(i => i >= 0).reduce((a, b) => Math.min(a, b), after.length);
     body = after.slice(0, cut); rest = after.slice(cut).trim();
   }
   head = head.trim().replace(/\s*(?:Ses messages|Les derniers messages)\s*:$/, '');
   let x, title = head, ctx = '', sender = '', own = null;
+  // Relance demandée sur un ticket : une seule phrase d'en-tête, puis la consigne (pas de message daté).
+  if (first < 0 && (x = /^(🔔 Relance sur le [\s\S]*?« [\s\S]*? »\.) ([\s\S]*)$/u.exec(head))) { head = x[1]; rest = (x[2] + ' ' + rest).trim(); }
   // Libellé d'un email côté veille : « destinataires (email « objet ») », « email « objet » » ou un nom seul.
   const mailLbl = s => { const m = /^(?:(.+?) \()?email(?: « ([\s\S]*) »)?(?:\))?$/u.exec(s || ''); return m ? { to: m[1] || '', subj: m[2] || '' } : { to: s || '', subj: '' }; };
   if ((x = /^💬 Réponse Teams de (.+?)(?: \(chat « (.+?) »\))? à ton message du (\S+ \S+) « ([\s\S]*) » — chatId \S+?\.?$/u.exec(head)))
@@ -8802,6 +8804,13 @@ function relayMsg(t) {
     title = '🔔 ' + T('Relance ', 'Reminder ') + x[1] + ' ' + x[2] + (name && !/^ton (?:interlocuteur|destinataire)$/.test(name) ? ' · ' + name : ''); ctx = x[3];
     if (l) ctx = (l.subj ? T('objet « ', 'subject « ') + l.subj + ' » · ' : '') + T('pas de réponse depuis ', 'no reply since ') + to[3];
     own = { at: '', from: T('Ton message', 'Your message'), text: x[4], files: '', mark: false, own: true };
+  }
+  // Note d'un ticket (veille des tickets) : « 🎫 Note de Nom sur le ticket HD-… « sujet », depuis ta question du … « … ». »
+  else if ((x = /^🎫 Note de (.+?) sur le (.+?), depuis ta question du (\S+ \S+) « ([\s\S]*) »\.?$/u.exec(head)))
+    { title = '🎫 Ticket · ' + x[1] + ' — ' + x[2].replace(/^ticket /, ''); ctx = T('en réponse à ta question du ', 'replying to your question of ') + x[3] + ' : « ' + x[4] + ' »'; }
+  else if ((x = /^🔔 Relance sur le (.+?) — [\s\S]*?, à ta question du (\S+ \S+) « ([\s\S]*) »\.$/u.exec(head))) {
+    title = '🔔 ' + T('Relance', 'Reminder') + ' · ' + x[1].replace(/^ticket /, ''); ctx = T('relance demandée sur ta question du ', 'reminder requested on your question of ') + x[2];
+    own = { at: '', from: T('Ta question', 'Your question'), text: x[3], files: '', mark: false, own: true };
   }
   else if ((x = /^📥 Suite de (.+?) sur sa demande Teams :?$/u.exec(head))) { title = '📥 Teams · ' + x[1]; ctx = T('suite de sa demande', 'follow-up to their request'); sender = x[1]; }
   else if ((x = /^📥 Demande Teams de (.+?) — /u.exec(head))) { title = '📥 ' + T('Demande Teams · ', 'Teams request · ') + x[1]; ctx = T('reçue en direct, sans session qui l’attende', 'received directly, no session waiting for it'); sender = x[1]; }
