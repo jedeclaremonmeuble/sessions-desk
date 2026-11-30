@@ -753,10 +753,15 @@ request and its title on the first line, then the folder of the run shown — so
 to the subject; a starter put in front keeps that first line as its subject and the proposed branch name comes from
 it. Nothing is launched from there and the launcher is not told: the request keeps its stage. The machine's
 `modules.launcher.takeoverNote`, carried by `/api/launcher`, is added to that message and to the other prefilled
-takeover messages (dropped or failed development, delegated action, refused delivery) by `withTakeoverNote` (pure):
+takeover messages (dropped or failed development, delegated action, proposed setting, refused delivery) by `withTakeoverNote` (pure):
 what the session must report, and how, is the machine's business, not the page's. The form sets the tag
 `fonction: reprise-demande`: while a session that carries it and cites the request is open, the request reads "taken
 over in a session" instead of "your turn" and links to it (`takeoverSession`), as for a reopened conversation.
+When the diagnosis concludes to a manual action of kind `config` (`view.fixKinds`), the "Control" block offers
+"Apply the configuration update as proposed" first: the same prefilled form, with `configApplyPrompt` (pure) — the
+click is the go-ahead for that one change, the session dry-runs it, applies it, checks it, and stops whenever the
+proposal, the current state and the dry run do not agree; it sends no message and closes nothing (tag
+`fonction: reglage-applique`, one of `TAKEN_FN`). The launcher is not told: closing stays the user's order.
 The session's sheet shows the way back (`sessionRequest`, pure; `ticketLink`): on the line of its tags, the request's
 reference as a link to the ticket (module `tickets`) and its stage with the launcher, which opens the request in the page.
 The link itself is core: without the launcher, `ticketLink` shows the ticket the session cites (`sessionTicket`); the

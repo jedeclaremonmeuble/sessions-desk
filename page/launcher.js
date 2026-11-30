@@ -648,12 +648,12 @@ function scopingSession(ticket, open) {
   return null;
 }
 // Session OUVERTE (onglet) qui a repris le SUJET d'une demande du lanceur par le formulaire « Nouvelle session »
-// (« Reprendre dans une session neuve », « Confier le geste », dev en échec ou abandonné) : ce n'est pas la conversation
+// (« Reprendre dans une session neuve », « Confier le geste », « Lancer la mise à jour de la configuration », dev en échec ou abandonné) : ce n'est pas la conversation
 // d'un run, rien ne la reliait donc à la demande, qui restait « à toi » sans la citer. Ces formulaires posent un tag
 // `fonction` (TAKEN_FN), qui suit la session d'une passation à l'autre ; une session qui cite seulement le numéro — on y
 // parle de la demande — n'est pas une reprise. PURE (testée par server/test/page-pure.test.ts) : numéro de la demande,
 // sessions ouvertes → l'identifiant de la session, ou null. Un numéro plus long qui commence pareil n'est pas le même.
-const TAKEN_FN = ['reprise-demande', 'geste-confie', 'dev-en-echec', 'dev-abandonne'];
+const TAKEN_FN = ['reprise-demande', 'geste-confie', 'reglage-applique', 'dev-en-echec', 'dev-abandonne'];
 function takeoverSession(hd, open) {
   if (!/^\d{4,10}$/.test(String(hd || ''))) return null;
   for (const s of open || []) {
@@ -1823,7 +1823,8 @@ const DONE_BY_HAND = T('✔ Geste fait — clore la demande', '✔ Action done �
 const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
   abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), scope:T('📐 Démarrer une session de cadrage', '📐 Start a scoping session'), close:T('✔ Clore la demande', '✔ Close the request'),
   adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
-  resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session'), delegate:T('🤝 Confier le geste à quelqu’un', '🤝 Hand the action to someone') };
+  resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session'), delegate:T('🤝 Confier le geste à quelqu’un', '🤝 Hand the action to someone'),
+  apply:T('⚙️ Lancer la mise à jour de la configuration telle que proposée', '⚙️ Apply the configuration update as proposed') };
 // Livraison refusée : la NATURE du refus, publiée par le lanceur (stages.json → waiting.refusalKind), remplace « Livrer
 // la PR » par la suite qui a un sens (adopt, retry, session, resolved) — choisie par le serveur avec les autres gestes.
 // « resolved » se dit selon le refus (PURE, testée : server/test/page-pure.test.ts) : conflit résolu, ou PR corrigée
@@ -1894,6 +1895,20 @@ function manualHandoffPrompt(hd, runDir, decided) {
     ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + ').'] : []),
     'Prépare le message à envoyer à cette personne : le constat, un exemple qu’elle peut vérifier, ce qui lui est demandé en questions numérotées, et ce que tu n’as pas pu vérifier. Montre-le-moi d’abord : n’écris à personne, ne clos rien et ne modifie rien sans mon go.', NO_PROD,
     'À qui confier le geste, et par quel canal : '].join('\n\n');
+}
+// Premier message de la session qui APPLIQUE LE RÉGLAGE PROPOSÉ (PURE, testée : server/test/page-pure.test.ts) : le
+// diagnostic conclut à un changement de configuration, et l'utilisateur demande qu'il soit fait tel que proposé. Son clic
+// est le go pour CE changement, et lui seul : la session relève ce qui est proposé, vérifie l'état de départ, passe par
+// l'outil du réglage (essai à blanc d'abord), applique puis constate. Elle s'arrête dès que la proposition, l'état de
+// départ ou l'essai ne se recoupent pas. Rien d'autre n'est couvert : ni code, ni données, ni message, ni clôture.
+function configApplyPrompt(hd, runDir, decided) {
+  const said = String(decided || '').replace(/\s+/g, ' ').trim();
+  return ['Le diagnostic de la demande ' + refOf(hd) + ' conclut à un changement de configuration (un réglage), pas à un correctif de code. Applique la mise à jour de configuration telle qu’il la propose : mon clic sur ce bouton est mon go pour ce changement-là, et pour lui seul.',
+    'Lis d’abord la demande et sa note de diagnostic' + (runDir ? ', ainsi que le dossier « ' + runDir + ' » des runs du lanceur' : '') + ', et relève exactement ce qui est proposé : quel réglage, sa valeur actuelle, sa valeur après. Vérifie que l’état actuel est bien celui que le diagnostic décrit.',
+    ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + ') : tiens-en compte.'] : []),
+    'Passe par l’outil prévu pour ce réglage, avec un essai à blanc d’abord quand il en offre un. Si l’essai donne ce que le diagnostic propose, applique sans me redemander, puis relis le réglage pour constater le résultat.',
+    'Arrête-toi et demande-moi avant d’écrire si la proposition est ambiguë ou laisse plusieurs options, si l’état actuel ou l’essai à blanc diffère de ce que le diagnostic annonce, ou si le changement touche plus que ce qui est proposé.',
+    'Ce go ne couvre rien d’autre : ni code, ni PR, ni migration, ni script, ni correction de données en production. N’envoie aucun message à qui que ce soit et ne clos pas la demande. À la fin, dis-moi ce qui a changé (avant → après) et comment le défaire : je clos la demande moi-même.'].join('\n\n');
 }
 // Ce que dit l'en-tête du bloc de relecture (PURE, testée : server/test/page-pure.test.ts) : commits ajoutés, ou PR réécrite (rebase,
 // force-push) dont il faut tout relire, ou rien à relire (la PR porte de nouveau la tête contrôlée). Refus pour conflit et
@@ -2039,6 +2054,10 @@ function renderOrders(it) {
   const list = view.orders.filter(o => !((dec || answerPending || cards.some(c => c.kind === 'validation') || goHeldFor(goHeld, hd, headDirOf(it))) && o === 'go'));
   // Geste manuel qui revient à quelqu'un d'autre : une session prépare le message à cette personne (manualHandoffPrompt).
   if (view.conclusion === 'manual' && view.abandon && !it.carried) list.push('delegate');
+  // Le geste est un RÉGLAGE que le diagnostic propose : une session l'applique tel que proposé (configApplyPrompt). En
+  // tête : c'est ce que la demande attend. Sujet déjà repris dans une session : le geste s'y joue, on ne le relance pas.
+  const applies = view.conclusion === 'manual' && (view.fixKinds || []).includes('config') && view.abandon && !it.carried;
+  if (applies) list.unshift('apply');
   // Cadrage ouvert depuis la demande, pas encore mené en session : le geste attendu est d'ouvrir sa session.
   if (view.scoping && !it.carried && list.includes('go')) list.unshift('scope');
   if (view.abandon) list.push('abandon');
@@ -2065,7 +2084,7 @@ function renderOrders(it) {
   const dt = decidedTodo(req), dd = dt && dt.state === 'unapplied' ? decidedState(req).all[0] : null;
   const fill = dd ? { abandon: dt.effect === 'close' ? decidedText(dt.line) : '', go: dt.effect === 'go' ? decidedText(dt.line) : '' } : {};
   const lead = dd && dt.effect === 'close' ? (list.includes('close') ? 'close' : 'abandon') : dd && dt.effect === 'go' ? 'go' : dd && dt.effect === 'ask' ? null
-    : !want ? null : { pr:'merge', go:'go', close:'close', manual:'abandon', scope:'scope' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
+    : !want ? null : { pr:'merge', go:'go', close:'close', manual:applies ? 'apply' : 'abandon', scope:'scope' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
   for (const o of list) {
     if (o === 'verdict') {
       row.append(el('span', 'meta vlabel', T('Verdict du diagnostic :', 'Diagnosis verdict:')));   // .vlabel, .vd : sur leur propre ligne en écran étroit
@@ -2083,6 +2102,10 @@ function renderOrders(it) {
         prompt: devAbandonedPrompt(hd, r.dir, r.detail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] }, hd))
       : o === 'delegate' ? openNew(null, takeoverForm({ title: 'Confier le geste de ' + refOf(hd),
         prompt: manualHandoffPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'geste-confie' }] }, hd))
+      : o === 'apply' ? openNew(null, takeoverForm({ title: 'Appliquer le réglage proposé pour ' + refOf(hd),
+        prompt: configApplyPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'reglage-applique' }],
+        note: T('Premier message d’une session neuve, qui applique la mise à jour de configuration proposée par le diagnostic de ' + refOf(hd) + ' : choisis le dossier du dépôt concerné, puis « Lancer ». Ton clic sur « Lancer » est le go pour ce changement, et lui seul ; la session s’arrête si l’état actuel ou l’essai à blanc ne correspond pas à la proposition. Une fois le réglage constaté, « Geste fait — clore la demande » clôt la demande.',
+          'First message of a fresh session, which applies the configuration update proposed by the diagnosis of ' + refOf(hd) + ': choose the folder of the repository concerned, then "Launch". Your click on "Launch" is the go-ahead for this change, and this change only; the session stops if the current state or the dry run does not match the proposal. Once the setting is checked, "Action done — close the request" closes the request.') }, hd))
       : o === 'session' ? openNew(null, takeoverForm({ title: 'Reprendre la livraison de ' + refOf(hd) + (pr ? ' (PR #' + pr + ')' : ''),
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] }, hd))
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)

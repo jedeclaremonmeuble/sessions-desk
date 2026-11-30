@@ -648,6 +648,7 @@ describe('runTodo', () => {
     expect(takeoverSession('111111', open)).toBe('s-4');
     expect(takeoverSession('111111', open.slice(0, 3))).toBeNull();
     expect(takeoverSession('111111', [open[4]])).toBe('s-5');
+    expect(takeoverSession('111111', [{ sessionId: 's-6', title: 'Réglage', tags: [fn('reglage-applique'), { axis: 'hd', v: 'HD-111111' }] }])).toBe('s-6');
     expect(takeoverSession('111111', [{ sessionId: 's-6', title: 'Dev', topicHd: 'HD-111111', tags: [fn('dev-abandonne')] }])).toBe('s-6');
     expect(takeoverSession('111111', [{ sessionId: 's-7', title: 'Reprendre HD-111111', tags: [fn('cadrage')] }])).toBeNull();
     for (const bad of [null, '', 'abc', '11.*', undefined]) expect(takeoverSession(bad, open), String(bad)).toBeNull();
@@ -783,6 +784,26 @@ describe('manualHandoffPrompt', () => {
     expect(parts).toHaveLength(6);
     expect(parts[1]).toMatch(/^Lis d’abord la demande et sa note de diagnostic, pour savoir/);
     expect(parts[2]).toBe('J’ai déjà répondu à la carte du lanceur (21/11 15:54 — Suite → Demander la correction).');
+  });
+});
+
+describe('configApplyPrompt', () => {
+  const configApplyPrompt = load(grab('configApplyPrompt'), ['configApplyPrompt']).configApplyPrompt!;
+  test('le réglage proposé : le clic vaut go pour lui seul, essai à blanc, arrêt si rien ne se recoupe, ni message ni clôture', () => {
+    const parts = configApplyPrompt('111111', 'HD-111111\\20261118-090000-diagnostic', '').split('\n\n');
+    expect(parts).toHaveLength(5);
+    expect(parts[0]).toContain('HD-111111 conclut à un changement de configuration');
+    expect(parts[0]).toContain('mon go pour ce changement-là, et pour lui seul');
+    expect(parts[1]).toContain('le dossier « HD-111111\\20261118-090000-diagnostic » des runs du lanceur');
+    expect(parts[2]).toContain('essai à blanc d’abord');
+    expect(parts[3]).toMatch(/^Arrête-toi et demande-moi avant d’écrire/);
+    expect(parts[4]).toContain('N’envoie aucun message à qui que ce soit et ne clos pas la demande');
+  });
+  test('carte déjà répondue : la session en tient compte ; sans dossier de run', () => {
+    const parts = configApplyPrompt('111111', null, '21/11 15:54 — Suite → Appliquer\n le réglage').split('\n\n');
+    expect(parts).toHaveLength(6);
+    expect(parts[1]).toMatch(/^Lis d’abord la demande et sa note de diagnostic, et relève/);
+    expect(parts[2]).toBe('J’ai déjà répondu à la carte du lanceur (21/11 15:54 — Suite → Appliquer le réglage) : tiens-en compte.');
   });
 });
 
