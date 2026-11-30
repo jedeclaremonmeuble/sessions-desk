@@ -7904,6 +7904,18 @@ function dialogFull(d, asked) {
   }
   return null;
 }
+// METTRE LE DIALOGUE DE CÔTÉ : les touches qui choisissent « Chat about this », et le texte à retrouver à l'écran.
+// Numérotée, la ligne est une option comme une autre. Sans numéro (question avec aperçu), elle se trouve sous la
+// dernière option : un ↓ de plus que pour atteindre celle-ci, puis Entrée — ou Entrée seule si le curseur y est déjà.
+// PURE (testée : server/test/dialog-preview-page.test.ts). null : la ligne n'est pas à l'écran, ou le curseur introuvable.
+function asideKeys(d, text) {
+  const at = d.opts.findIndex(o => o.sel), arrows = d.preview && at >= 0;
+  const o = d.opts.find(x => /^chat about this/i.test(x.label));
+  if (o) return { keys: arrows ? Array.from({ length: Math.abs(o.num - 1 - at) }, () => ({ k: o.num - 1 > at ? 'Down' : 'Up' })).concat([{ k: 'Enter' }]) : [{ t: String(o.num) }], expect: o.expect };
+  const m = d.preview ? /^[ \t│]*(❯[ \t]*)?Chat about this[ \t│]*$/m.exec(String(text || '').replace(/\r/g, '')) : null;
+  if (!m || (!m[1] && at < 0)) return null;
+  return { keys: (m[1] ? [] : Array.from({ length: d.opts.length - at }, () => ({ k: 'Down' }))).concat([{ k: 'Enter' }]), expect: 'Chat about this' };
+}
 function renderDialog(it, text, draft, parked, asked) {
   const box = $('dialog'); if (!box) return;
   const free = it.status === 'idle' || it.status === 'shell';
@@ -7947,8 +7959,10 @@ function renderDialog(it, text, draft, parked, asked) {
   c.append(os);
   // Au moins deux questions à répondre par leur option recommandée : d'un clic, et la ligne dessous dit lesquelles.
   // Module « teams » : mettre ces questions de côté et les transmettre à un collègue, d'un seul geste.
-  { const chat = full && asked ? d.opts.find(o => /^chat about this/i.test(o.label)) : null;
-    if (chat) businessAskLive(c, asked, it, () => sendKeys(it, arrows ? reach(chat).concat([{ k: 'Enter' }]) : reach(chat), chat.expect, T('questions mises de côté', 'questions set aside'))); }
+  // Question avec aperçu : ses libellés, coupés au cadre, ne se comparent pas à ceux du transcript ; la ligne « Chat
+  // about this » à l'écran suffit à dire que le dialogue ouvert est bien cette question.
+  { const chat = asked && (full || d.preview) ? asideKeys(d, text) : null;
+    if (chat) businessAskLive(c, asked, it, () => sendKeys(it, chat.keys, chat.expect, T('questions mises de côté', 'questions set aside'))); }
   if (plan.length > 1) recommendedBox(c, plan, () => answerRecommended(it, asked.id, (keys, expect, what) => sendKeys(it, keys, expect, what), () => selected === it.key));
   // Choix multiple : le chiffre coche / décoche ; « Submit » se valide à part. Avec plusieurs questions, → mène à
   // l'onglet Submit (récapitulatif) ; sinon on descend du curseur jusqu'à la ligne Submit puis Entrée.

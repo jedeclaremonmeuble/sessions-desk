@@ -279,7 +279,8 @@ refusals, and the page shows the conversation as started by that session), then 
    (`it.aidlc`): ask on Teams, declare each question, end the turn, then record the reply, report it in the stage's
    questionnaire and resume. The page sends nothing and adds no route: the session writes, and the wait opens the
    usual way. The dialog still open carries the same form (`businessAskLive`, when the dialog is the transcript's
-   question and "Chat about this" is one of its numbered options): its button types that option, keeps the
+   question, or a question with a preview, and `asideKeys` finds "Chat about this": a numbered option, or the line
+   under the last option of a preview, reached with the arrows): its button picks that line, keeps the
    instruction (`baskPending`, two minutes) and drops it into the reply box when the card of the same call shows.
    While questions declared by a session under AI-DLC are still expected (`validations[…].expected`, `aidlcBiz`),
    `aidlcTag(a, biz)` adds "waits for a colleague" to its tag (level `biz`) and the plan block says how many.

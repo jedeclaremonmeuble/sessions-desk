@@ -71,6 +71,34 @@ describe('dialogFull — la question entière, relue dans le transcript', () => 
   });
 });
 
+// ── Mettre le dialogue de côté : les touches qui choisissent « Chat about this ».
+const am = /\nfunction asideKeys\(d, text\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!am) throw new Error('asideKeys introuvable dans la page');
+const asideKeys = new Function(`${am[0]}; return asideKeys;`)() as (d: unknown, text: string) => { keys: Array<{ k?: string; t?: string }>; expect: string } | null;
+
+describe('asideKeys — choisir « Chat about this »', () => {
+  const down = { k: 'Down' }, enter = { k: 'Enter' };
+  test('ligne numérotée : son chiffre', () => {
+    expect(asideKeys(parseDialog(LONG)!, LONG)).toEqual({ keys: [{ t: '4' }], expect: '4. Chat about this' });
+  });
+  test('question avec aperçu : un ↓ de plus que pour la dernière option, puis Entrée', () => {
+    expect(asideKeys(parseDialog(PREVIEW)!, PREVIEW)).toEqual({ keys: [down, down, enter], expect: 'Chat about this' });
+    const second = PREVIEW.replace('❯ 1. ', '  1. ').replace('  2. Dans', '❯ 2. Dans');
+    expect(asideKeys(parseDialog(second)!, second)).toEqual({ keys: [down, enter], expect: 'Chat about this' });
+  });
+  test('curseur déjà sur la ligne : Entrée seule', () => {
+    const on = PREVIEW.replace('❯ 1. ', '  1. ').replace('  Chat about this', '❯ Chat about this');
+    expect(asideKeys(parseDialog(on)!, on)).toEqual({ keys: [enter], expect: 'Chat about this' });
+  });
+  test('ligne absente, curseur introuvable, ou ligne sans numéro hors aperçu : rien', () => {
+    const none = PREVIEW.replace('  Chat about this', '');
+    expect(asideKeys(parseDialog(none)!, none)).toBeNull();
+    const lost = PREVIEW.replace('❯ 1. ', '  1. ');
+    expect(asideKeys(parseDialog(lost)!, lost)).toBeNull();
+    expect(asideKeys(parseDialog(PLAIN)!, PLAIN)).toBeNull();
+  });
+});
+
 // ── Menu ouvert sous une réponse qui finit par une liste numérotée (relevé : « /mcp » après trois étapes proposées).
 const STEPS = ['● Trois pistes :', '', '  1. Dans ce menu : descends sur la ligne du serveur, puis Entrée.', '     Choisis « Reconnect ».', '  2. Si la croix reste : regarde le connecteur.',
   '  3. Si le connecteur est bien là : le serveur est sans doute en panne.', '', '✻ Crunched for 13s · done 9:17'];
