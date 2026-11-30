@@ -109,9 +109,9 @@ describe('page', () => {
   const ind = (o: object = {}) => ({ workedMs: 60_000, turns: 1, longestMs: 60_000, agents: [], agentsHidden: 0, ...o });
   const C = { usd: 66.72, at: null, apiMs: 5_280_000, toolMs: 3_960_000, added: 791, removed: 22, models: [{ model: 'claude-test-big', usd: 66.7, out: 1 }, { model: 'claude-test-small', usd: 0.02, out: 1 }] };
 
-  test('résumé : nombre de compactions et coût relevé', () => {
-    expect(page.indicSummary!(ind({ compactions: { n: 3, auto: 3, last: [] }, cost: C }), NOW, true)).toBe('⏱ 1 min de travail · 1 tour · 🗜 3 compactions · 💲 66,72 $');
-    expect(page.indicSummary!(ind({ compactions: { n: 1, auto: 0, last: [] } }), NOW, true)).toBe('⏱ 1 min de travail · 1 tour · 🗜 1 compaction');
+  test('résumé : ni les compactions ni le coût n’y figurent, ils sont dans le bloc déplié', () => {
+    expect(page.indicSummary!(ind({ compactions: { n: 3, auto: 3, last: [] }, cost: C }), NOW, true)).toBe('⏱ 1 min de travail · 1 tour');
+    expect(page.indicSummary!({ workedMs: 0, turns: 0, longestMs: 0, agents: [], agentsHidden: 0, cost: C }, NOW, true)).toBe('');
     expect(page.indicSummary!(ind(), NOW, true)).toBe('⏱ 1 min de travail · 1 tour');
   });
   test('lignes : le coût et ses modèles, puis les compactions de la plus récente à la plus ancienne', () => {

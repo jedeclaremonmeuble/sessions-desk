@@ -102,10 +102,11 @@ describe('page', () => {
   const hooks = (o: object = {}) => ({ n: 1840, ms: 602_000, rowsHidden: 0, cancelled: 0, errors: [], errorsN: 0, rows: [{ event: 'PreToolUse', command: 'python3 pre.py', n: 1840, ms: 602_000, maxMs: 9757 }], ...o });
   const ind = (o: object = {}) => ({ workedMs: 7_200_000, turns: 12, longestMs: 900_000, agents: [], agentsHidden: 0, ...o });
 
-  test('résumé : le temps des hooks et sa part du temps de travail, leurs erreurs', () => {
-    expect(page.indicSummary!(ind({ hooks: hooks() }), NOW, true)).toBe('⏱ 2 h 00 de travail · 12 tours (le plus long 15 min) · 🪝 hooks 10 min 02 (8 %)');
-    expect(page.indicSummary!(ind({ hooks: hooks({ ms: 30_000, errorsN: 2 }) }), NOW, true)).toContain('🪝 hooks 30 s · ⚠ 2 erreurs');
-    expect(page.indicSummary!(ind({ workedMs: 0, turns: 0, hooks: hooks({ n: 0, ms: 0, rows: [], errorsN: 1 }) }), NOW, true)).toBe('🪝 hooks · ⚠ 1 erreur');
+  test('résumé : les hooks seulement quand ils pèsent (10 % du temps de travail) ou sont en erreur', () => {
+    expect(page.indicSummary!(ind({ hooks: hooks() }), NOW, true)).toBe('⏱ 2 h 00 de travail · 12 tours (le plus long 15 min)');   // 8 % : rien sur la ligne
+    expect(page.indicSummary!(ind({ hooks: hooks({ ms: 900_000 }) }), NOW, true)).toBe('⏱ 2 h 00 de travail · 12 tours (le plus long 15 min) · 🪝 hooks 13 %');
+    expect(page.indicSummary!(ind({ hooks: hooks({ ms: 30_000, errorsN: 2 }) }), NOW, true)).toBe('⏱ 2 h 00 de travail · 12 tours (le plus long 15 min) · ⚠ 2 hooks en erreur');
+    expect(page.indicSummary!(ind({ workedMs: 0, turns: 0, hooks: hooks({ n: 0, ms: 0, rows: [], errorsN: 1 }) }), NOW, true)).toBe('⚠ 1 hook en erreur');
     expect(page.indicSummary!(ind(), NOW, true)).not.toContain('🪝');
     expect(page.indicSummary!(ind({ hooks: hooks({ n: 0, ms: 0, rows: [], cancelled: 3 }) }), NOW, true)).not.toContain('🪝');
   });
@@ -114,10 +115,17 @@ describe('page', () => {
     expect(rows.map((r: { text: string }) => r.text)).toEqual([
       '⚠ Stop · http://localhost/hook — en erreur : pas de réponse',
       '… et 2 erreur(s) plus ancienne(s)',
+      '🪝 hooks : 10 min 02 au total · 1840 ×',
       '🪝 PreToolUse · python3 pre.py — 1840 × · 10 min 02 · moy. 327 ms · max 9,8 s',
       '… et 4 autre(s) hook(s), moins coûteux',
       '2 hook(s) interrompu(s)']);
-    expect(rows.map((r: { bad: boolean }) => r.bad)).toEqual([true, true, false, false, false]);
+    expect(rows.map((r: { bad: boolean }) => r.bad)).toEqual([true, true, false, false, false, false]);
+  });
+  test('plusieurs hooks : une ligne de total avant eux, avec sa part du temps de travail quand il est connu', () => {
+    const two = hooks({ n: 1845, ms: 603_500, rows: [{ event: 'PreToolUse', command: 'python3 pre.py', n: 1840, ms: 602_000, maxMs: 9757 }, { event: 'Stop', command: 'stop', n: 5, ms: 1500, maxMs: 400 }] });
+    expect(page.hookRows!(two, 7_200_000).map((r: { text: string }) => r.text)[0]).toBe('🪝 hooks : 10 min 04 au total · 1845 × · 8 % du temps de travail');
+    expect(page.hookRows!(two).map((r: { text: string }) => r.text)[0]).toBe('🪝 hooks : 10 min 04 au total · 1845 ×');
+    expect(page.hookRows!(two, 7_200_000)).toHaveLength(3);
   });
   test('un seul passage : ni moyenne ni maximum ; pas de relevé : rien', () => {
     expect(page.hookRows!(hooks({ rows: [{ event: 'Stop', command: '', n: 1, ms: 241, maxMs: 241 }] }))[0].text).toBe('🪝 Stop — 1 × · 241 ms');
