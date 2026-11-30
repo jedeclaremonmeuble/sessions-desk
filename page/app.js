@@ -3611,8 +3611,13 @@ const mosaicDlg = new Map();   // clé de session → { dlg, sent } : dialogue l
 let mosaicReading = false, mosaicSending = false;
 async function mosaicScreen(it) {
   const r = await (await fetch(sx(it, '/api/screen?pid=' + it.pid), { cache:'no-store' })).json();
-  return mosaicDialog(r.text);
+  const dlg = mosaicDialog(r.text), plan = dlg ? recommendedPlan(JSON.parse(dlg.sig), r.asked) : [];
+  if (plan.length > 1) dlg.rec = { id: r.asked.id, plan };
+  return dlg;
 }
+// Ce qui fait refaire la tuile : le dialogue, et ce que « Tout recommandé » y répondrait (lu dans le transcript, il peut
+// arriver après l'écran).
+function mosaicDlgSig(dlg) { return dlg ? dlg.sig + (dlg.rec ? JSON.stringify(dlg.rec) : '') : ''; }
 async function mosaicScreens() {
   if (mosaicReading || mosaicSending || !mosaicMode || document.visibilityState === 'hidden' || link.down) return;
   mosaicReading = true; let changed = false;
@@ -3625,26 +3630,40 @@ async function mosaicScreens() {
       const cur = mosaicDlg.get(it.key);
       // Réponse partie d'ici il y a moins de 3 s et écran pas encore changé : la tuile garde « réponse envoyée ».
       if (cur && cur.sent && Date.now() - cur.sent < 3000 && cur.dlg && dlg && cur.dlg.sig === dlg.sig) continue;
-      if (!cur || cur.sent || (cur.dlg ? cur.dlg.sig : '') !== (dlg ? dlg.sig : '')) { mosaicDlg.set(it.key, { dlg, sent: 0 }); changed = true; }
+      if (!cur || cur.sent || mosaicDlgSig(cur.dlg) !== mosaicDlgSig(dlg)) { mosaicDlg.set(it.key, { dlg, sent: 0 }); changed = true; }
     }
   } finally { mosaicReading = false; }
   if (changed && mosaicMode && data) renderMosaic();
 }
-async function mosaicAnswer(it, shownSig, keys, expect, what) {
-  if (mosaicSending || !keys) return;
+// Les touches d'une tuile. Rend le dialogue auquel elles ont répondu, ou null si rien n'est parti.
+async function mosaicKeys(it, shownSig, keys, expect, what) {
+  if (mosaicSending || !keys) return null;
   mosaicSending = true; $('main').querySelectorAll('.mdlg button').forEach(b => { b.disabled = true; });
   submitStop(it.key); let answered = null;
   try {
     const now = await mosaicScreen(it);
-    if (!mosaicSameDialog(shownSig, now)) { mosaicDlg.set(it.key, { dlg: now, sent: 0 }); mosaicNote(T('Le dialogue a changé : rien n’a été envoyé — « ', 'The dialog changed: nothing was sent — "') + label(it) + T(' ».', '".')); return; }
+    if (!mosaicSameDialog(shownSig, now)) { mosaicDlg.set(it.key, { dlg: now, sent: 0 }); mosaicNote(T('Le dialogue a changé : rien n’a été envoyé — « ', 'The dialog changed: nothing was sent — "') + label(it) + T(' ».', '".')); return null; }
     const r = await (await fetch(sx(it, '/api/keys?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ keys, expect }) })).json();
     if (r.error) mosaicNote(T('Non envoyé : ', 'Not sent: ') + r.error);
     else { answered = now; mosaicDlg.set(it.key, { dlg: now, sent: Date.now() }); mosaicNote(what + T(' — « ', ' — "') + label(it) + T(' »', '"')); }
   } catch { mosaicNote(T('Échec de la demande.', 'Request failed.')); }
   // Les boutons de TOUTES les tuiles ont été désactivés le temps de l'envoi : leurs tuiles sont refaites.
   finally { mosaicSending = false; for (const k of mosaicDlg.keys()) mosaicNodes.delete(k); if (mosaicMode && data) renderMosaic(); setTimeout(() => { if (!ticking) tick(); }, 400); }
+  return answered;
+}
+async function mosaicAnswer(it, shownSig, keys, expect, what) {
+  const answered = await mosaicKeys(it, shownSig, keys, expect, what);
   // Une option choisie (Échap part sans `expect`) : le récapitulatif se valide tout seul si le réglage le demande.
   if (answered && expect) await submitAfterAnswer(it, answered, (o, sig) => mosaicAnswer(it, sig, [{ t: String(o.num) }], o.expect, T('Réponses envoyées', 'Answers sent')));
+}
+// « Tout recommandé » dans la tuile : les mêmes gardes que le détail, par les touches de la mosaïque. Une autre tuile est en
+// train d'envoyer : on attend son tour (5 s au plus), puis on renonce si la session a reçu une touche entre-temps.
+function mosaicRecommended(it, id) {
+  return answerRecommended(it, id, async (keys, expect, what, sig) => {
+    const run = submitRuns.get(it.key);
+    for (let n = 0; mosaicSending && n < 25; n++) await new Promise(ok => setTimeout(ok, 200));
+    return submitRuns.get(it.key) === run && mosaicMode ? mosaicKeys(it, sig, keys, expect, what) : null;
+  }, () => mosaicMode);
 }
 function mosaicDialogBox(it, entry) {
   const dlg = entry && entry.dlg;
@@ -3664,6 +3683,7 @@ function mosaicDialogBox(it, entry) {
     os.append(b);
   }
   box.append(os);
+  if (can && dlg.rec) recommendedBox(box, dlg.rec.plan, () => mosaicRecommended(it, dlg.rec.id));
   if (can) { const row = el('div', 'row keys'), b = el('button', null, T('Échap', 'Esc')); b.title = T('Annuler le dialogue dans le terminal', 'Cancel the dialog in the terminal'); b.onclick = () => mosaicAnswer(it, dlg.sig, [{ k: 'Esc' }], null, T('Échap envoyé', 'Esc sent')); row.append(b); box.append(row); }
   else box.append(el('div', 'hint', canWrite ? T('Choix multiple (cases à cocher) : clic pour y répondre dans le détail.', 'Multiple choice (checkboxes): click to answer it in the detail.') : T('Lecture seule : réponds depuis le poste.', 'Read-only: answer from the machine.')));
   return box;
@@ -3821,7 +3841,7 @@ function renderMosaic(force) {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
     const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
-    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? dl.dlg.sig : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
+    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
     c.node.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since));
@@ -7589,21 +7609,28 @@ function recommendedPlan(d, asked) {
   }
   return out;
 }
+// Le bouton, et sous lui ce qu'il choisirait (détail et tuile de la mosaïque).
+function recommendedBox(c, plan, run) {
+  const row = el('div', 'row'), b = el('button', 'primary', T('★ Tout recommandé (' + plan.length + ')', '★ All recommended (' + plan.length + ')'));
+  b.title = T('Répond à ces ' + plan.length + ' questions par leur option recommandée, l’une après l’autre ; chaque question est relue à l’écran juste avant', 'Answers these ' + plan.length + ' questions with their recommended option, one after the other; each question is read on screen just before');
+  b.onclick = run; row.append(b);
+  c.append(row, el('div', 'hint', plan.map(p => p.header + T(' : ', ': ') + p.label.replace(/\s*\((?:recommended|recommandée?)\)\s*$/i, '')).join(' · ')));
+}
 // Un clic : chaque question est relue à l'écran avant sa touche, et rien ne part sur autre chose que le même appel (`id`).
-// Autre touche vers la session, session quittée, question sans recommandation, demande de permission : on s'arrête là.
-async function answerRecommended(it, id, send) {
+// `here` : la session (ou la mosaïque) est-elle encore affichée ? Autre touche vers la session, vue quittée, question sans recommandation, demande de permission : on s'arrête là.
+async function answerRecommended(it, id, send, here) {
   let last = -1, was = null, run = submitStop(it.key);
   for (let miss = 0; miss < 14;) {
     let r = null; try { r = await (await fetch(sx(it, '/api/screen?pid=' + it.pid), { cache:'no-store' })).json(); } catch {}
-    if (submitRuns.get(it.key) !== run || selected !== it.key) return;
+    if (submitRuns.get(it.key) !== run || !here()) return;
     const d = r ? parseDialog(r.text || '') : null, s = d && r.asked && r.asked.id === id ? recommendedStep(d, r.asked) : null;
     if (s && s.i > last) {
       const keys = mosaicOptionKeys({ preview: d.preview, at: d.opts.findIndex(o => o.sel), opts: d.opts }, s.o.num);
-      if (!await send(keys, s.o.expect, T('« ' + s.label + ' »', '"' + s.label + '"'))) return;
+      if (!await send(keys, s.o.expect, T('« ' + s.label + ' »', '"' + s.label + '"'), JSON.stringify(d))) return;
       last = s.i; was = d.q; miss = 0; run = submitStop(it.key);
     } else {
       const o = last >= 0 && ui().autoSubmitAnswers && r && (!r.asked || r.asked.id === id) ? reviewSubmit(d) : null;
-      if (o) { await send([{ t: String(o.num) }], o.expect, T('réponses envoyées', 'answers sent')); return; }
+      if (o) { await send([{ t: String(o.num) }], o.expect, T('réponses envoyées', 'answers sent'), JSON.stringify(d)); return; }
       if (last < 0 || (d && d.q !== was)) return;
       miss++;
     }
@@ -7713,13 +7740,7 @@ function renderDialog(it, text, draft, parked, asked) {
   }
   c.append(os);
   // Au moins deux questions à répondre par leur option recommandée : d'un clic, et la ligne dessous dit lesquelles.
-  if (plan.length > 1) {
-    const row = el('div', 'row'), b = el('button', 'primary', T('★ Tout recommandé (' + plan.length + ')', '★ All recommended (' + plan.length + ')'));
-    b.title = T('Répond à ces ' + plan.length + ' questions par leur option recommandée, l’une après l’autre ; chaque question est relue à l’écran juste avant', 'Answers these ' + plan.length + ' questions with their recommended option, one after the other; each question is read on screen just before');
-    b.onclick = () => answerRecommended(it, asked.id, (keys, expect, what) => sendKeys(it, keys, expect, what));
-    row.append(b); c.append(row);
-    c.append(el('div', 'hint', plan.map(p => p.header + T(' : ', ': ') + p.label.replace(/\s*\((?:recommended|recommandée?)\)\s*$/i, '')).join(' · ')));
-  }
+  if (plan.length > 1) recommendedBox(c, plan, () => answerRecommended(it, asked.id, (keys, expect, what) => sendKeys(it, keys, expect, what), () => selected === it.key));
   // Choix multiple : le chiffre coche / décoche ; « Submit » se valide à part. Avec plusieurs questions, → mène à
   // l'onglet Submit (récapitulatif) ; sinon on descend du curseur jusqu'à la ligne Submit puis Entrée.
   if (d.multi && d.submit) {

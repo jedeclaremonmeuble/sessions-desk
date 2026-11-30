@@ -793,7 +793,7 @@ After several questions, Claude Code shows a recap ("Submit answers" / "Cancel")
 `reviewSubmit` (pure) recognises that recap only, with every question answered; any other key sent to the same
 session meanwhile stops it.
 
-"★ All recommended" (detail only) answers several questions with the option marked "(Recommended)": `recommendedPlan`
+"★ All recommended" (detail and tile) answers several questions with the option marked "(Recommended)": `recommendedPlan`
 says which, `answerRecommended` reads the screen before each key and stops on anything but the next unanswered question
 of the same call (`asked.id`). The question on screen is matched to the transcript's by its options; its rank gives
 its tab, and a tab already answered is left alone (`recommendedStep`, pure).
