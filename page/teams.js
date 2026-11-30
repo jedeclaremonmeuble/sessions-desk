@@ -346,10 +346,9 @@ function businessAsk(qs, to, work, en) {
   steps.forEach((s, i) => out.push((i + 1) + '. ' + s));
   return out.join('\n');
 }
-// Le bloc « Demander au métier » de la carte des questions mises de côté : les questions à transmettre (toutes
-// cochées), le destinataire (retenu d'une fois sur l'autre) et le bouton qui prépare la consigne.
-function businessAskBox(c, p, it) {
-  const qs = p && Array.isArray(p.questions) ? p.questions : []; if (!qs.length) return;
+// Le formulaire « Demander au métier » : les questions à transmettre (toutes cochées), le destinataire (retenu d'une
+// fois sur l'autre) et le bouton, qui remet la consigne à `use`.
+function businessAskForm(qs, it, label, title, hint, use) {
   const box = el('details', 'bask'), picks = [];
   box.append(el('summary', null, T('💬 Demander au métier sur Teams', '💬 Ask a colleague on Teams')));
   if (qs.length > 1) qs.forEach((q, i) => {
@@ -358,17 +357,38 @@ function businessAskBox(c, p, it) {
   });
   const row = el('div', 'row'), to = document.createElement('input'); to.type = 'text'; to.placeholder = T('À qui ? Prénom Nom', 'To whom? First Last');
   try { to.value = localStorage.getItem('cc.bask.to') || ''; } catch {}
-  const go = el('button', null, T('Préparer la demande', 'Prepare the request'));
-  go.title = T('Recopie la consigne dans ta réponse — rien n’est envoyé tant que tu ne l’envoies pas', 'Copies the instruction into your reply — nothing is sent until you send it');
-  const fill = () => {
-    const t = $('sendtext'); if (!t || t.disabled) return;
+  const go = el('button', null, label); go.title = title;
+  const fire = () => {
     const msg = businessAsk(qs.filter((_, i) => !picks.length || picks[i].checked), to.value, isLive(it) && it.aidlc ? it.aidlc : null, T(false, true));
     if (!msg) { to.focus(); return; }
     try { localStorage.setItem('cc.bask.to', to.value.trim()); } catch {}
-    t.value = msg; t.dispatchEvent(new Event('input')); t.focus();
+    use(msg);
   };
-  go.onclick = fill; to.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); fill(); } };
-  row.append(to, go); box.append(row);
-  box.append(el('div', 'hint', T('La session écrit elle-même au collègue, déclare les questions, puis attend sa réponse sans te bloquer : elle passe sous « En attente sur Teams » et reprend quand la réponse arrive.', 'The session writes to your colleague itself, declares the questions, then waits for the reply without blocking you: it moves under "Waiting on Teams" and resumes when the reply arrives.')));
-  c.append(box);
+  go.onclick = fire; to.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); fire(); } };
+  row.append(to, go); box.append(row, el('div', 'hint', hint));
+  return box;
+}
+const BASK_HINT = () => T('La session écrit elle-même au collègue, déclare les questions, puis attend sa réponse sans te bloquer : elle passe sous « En attente sur Teams » et reprend quand la réponse arrive.', 'The session writes to your colleague itself, declares the questions, then waits for the reply without blocking you: it moves under "Waiting on Teams" and resumes when the reply arrives.');
+// La consigne dans la zone de réponse ; false si elle n'est pas disponible.
+function businessAskFill(msg) {
+  const t = $('sendtext'); if (!t || t.disabled) return false;
+  t.value = msg; t.dispatchEvent(new Event('input')); t.focus(); return true;
+}
+// Consigne préparée depuis un dialogue encore ouvert, en attente de la carte des questions mises de côté (même
+// identifiant d'appel) : { key, id, text, at }. Oubliée après deux minutes.
+let baskPending = null;
+// Le bloc de la carte des questions mises de côté. Une consigne préparée depuis le dialogue y est déposée.
+function businessAskBox(c, p, it) {
+  const qs = p && Array.isArray(p.questions) ? p.questions : []; if (!qs.length || !c) return;
+  if (baskPending && baskPending.key === it.key && baskPending.id === p.id) { if (Date.now() - baskPending.at > 120000 || businessAskFill(baskPending.text)) baskPending = null; }
+  c.append(businessAskForm(qs, it, T('Préparer la demande', 'Prepare the request'), T('Recopie la consigne dans ta réponse — rien n’est envoyé tant que tu ne l’envoies pas', 'Copies the instruction into your reply — nothing is sent until you send it'), BASK_HINT(), businessAskFill));
+}
+// Le bloc du dialogue encore ouvert : le bouton choisit « Chat about this » dans le terminal (`aside`), ce qui met le
+// dialogue de côté, et la consigne attend dans la zone de réponse — rien n'est envoyé au collègue ni à la session.
+function businessAskLive(c, asked, it, aside) {
+  const qs = asked && Array.isArray(asked.questions) ? asked.questions : []; if (!qs.length) return;
+  c.append(businessAskForm(qs, it, T('Mettre de côté et préparer la demande', 'Set aside and prepare the request'),
+    T('Choisit « Chat about this » dans le terminal, puis recopie la consigne dans ta réponse — elle ne part que quand tu l’envoies', 'Picks "Chat about this" in the terminal, then copies the instruction into your reply — it leaves only when you send it'),
+    T('Le dialogue est mis de côté sans réponse. ', 'The dialog is set aside unanswered. ') + BASK_HINT(),
+    msg => { baskPending = { key: it.key, id: asked.id, text: msg, at: Date.now() }; businessAskFill(msg); aside(); }));
 }

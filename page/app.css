@@ -293,7 +293,7 @@ main { container-type:inline-size; scrollbar-gutter:stable; }
 .twaits.steps .tw.st { display:flex; gap:6px; align-items:baseline; padding:1px 6px; border-left:3px solid transparent; border-radius:4px; color:var(--ink); }
 .twaits.steps .tw.st .sn { flex:none; width:1em; text-align:center; color:var(--mute); } .twaits.steps .tw.st .sx { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
 .twaits.steps .tw.st.done { color:var(--mute); } .twaits.steps .tw.st.done .sn { color:var(--done); }
-.tw.aidlctag, .tag.aidlctag { color:var(--shell); font-weight:600; } .tw.aidlctag.gate, .tag.aidlctag.gate { color:var(--ask); } .tw.aidlctag.over, .tag.aidlctag.over { color:var(--done); }
+.tw.aidlctag, .tag.aidlctag { color:var(--shell); font-weight:600; } .tw.aidlctag.gate, .tag.aidlctag.gate { color:var(--ask); } .tw.aidlctag.over, .tag.aidlctag.over { color:var(--done); } .tw.aidlctag.biz, .tag.aidlctag.biz, .aidlc .tw.ab { color:var(--waiting); }
 .twaits.aidlc .tw.ah { color:var(--mute); overflow-wrap:anywhere; } .twaits.aidlc .tw.ah .aw { color:var(--ink); font-weight:600; }
 .twaits.aidlc .tw.ap { margin-top:6px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; font-size:calc(11px * var(--subk, 1)); } .twaits.aidlc .tw.ap .tx { text-transform:none; letter-spacing:0; }
 .twaits.aidlc .tw.as { display:flex; gap:6px; align-items:baseline; padding:1px 6px; border-left:3px solid transparent; border-radius:4px; color:var(--ink); }

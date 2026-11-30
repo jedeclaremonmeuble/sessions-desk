@@ -2866,15 +2866,18 @@ function aidlcProgress(a) {
   return { done, total: st.length, stage: cur ? cur.slug : '', mark: cur ? cur.mark : '', over: st.length > 0 && done === st.length };
 }
 // L'étiquette de la session : « AI-DLC · functional-design · 8/11 » ; `level` vaut 'gate' quand l'étape attend une
-// approbation, 'over' quand le plan est terminé. null sans travail. PURE (testée).
-function aidlcTag(a) {
+// approbation, 'over' quand le plan est terminé, 'biz' quand `biz` questions posées à un collègue attendent encore
+// leur réponse (« · attend le métier »). null sans travail. PURE (testée).
+function aidlcTag(a, biz) {
   if (!a || !Array.isArray(a.stages)) return null;
   const p = aidlcProgress(a); if (!p.total) return null;
-  const what = p.over ? T('terminé', 'finished') : p.stage ? p.stage + (p.mark === 'gate' ? T(' · à approuver', ' · to approve') : p.mark === 'revising' ? T(' · en révision', ' · revising') : '') : T('aucune étape en cours', 'no stage in progress');
+  const held = !p.over && biz > 0 ? biz : 0;
+  const what = p.over ? T('terminé', 'finished') : p.stage ? p.stage + (p.mark === 'gate' ? T(' · à approuver', ' · to approve') : p.mark === 'revising' ? T(' · en révision', ' · revising') : '') + (held ? T(' · attend le métier', ' · waits for a colleague') : '') : T('aucune étape en cours', 'no stage in progress');
   const name = typeof a.label === 'string' && a.label ? a.label : 'AI-DLC';
   const tip = [T('Session sous ' + name + ' — travail ', 'Session under ' + name + ' — work ') + a.intent, a.scope ? T('portée ', 'scope ') + a.scope + (a.plan ? ' · plan ' + a.plan : '') : '',
-    a.phase ? T('phase ', 'phase ') + a.phase : '', p.done + '/' + p.total + T(' étapes du plan passées', ' stages of the plan passed'), a.next && !p.over ? T('ensuite : ', 'next: ') + a.next : ''].filter(Boolean).join('\n');
-  return { text: name + ' · ' + what + ' · ' + p.done + '/' + p.total, name, level: p.over ? 'over' : p.mark === 'gate' ? 'gate' : '', tip };
+    a.phase ? T('phase ', 'phase ') + a.phase : '', p.done + '/' + p.total + T(' étapes du plan passées', ' stages of the plan passed'), a.next && !p.over ? T('ensuite : ', 'next: ') + a.next : '',
+    held ? T(held + (held > 1 ? ' questions attendues' : ' question attendue') + ' du métier : la session reprendra à la réponse', held + (held > 1 ? ' questions' : ' question') + ' awaiting a colleague: the session resumes on the reply') : ''].filter(Boolean).join('\n');
+  return { text: name + ' · ' + what + ' · ' + p.done + '/' + p.total, name, level: p.over ? 'over' : p.mark === 'gate' ? 'gate' : held ? 'biz' : '', tip };
 }
 // Les lignes du bloc « Plan AI-DLC » : une ligne par phase qui joue au moins une étape (avec le nombre d'étapes
 // qu'elle saute), puis ses étapes jouées, chacune avec ses livrables (`label` : unité de construction et nom du
@@ -2892,13 +2895,15 @@ function aidlcRows(a) {
 }
 const AIDLC_MARK = { done: '✓', jumped: '⤼', doing: '▶', gate: '?', revising: '↺', todo: '·' };
 const AIDLC_MARK_TIP = () => ({ done: T('Étape terminée', 'Stage completed'), jumped: T('Étape passée par un saut', 'Stage passed by a jump'), doing: T('Étape en cours', 'Stage in progress'), gate: T('Étape à approuver : la session attend ta décision', 'Stage to approve: the session waits for your decision'), revising: T('Étape en révision après un refus', 'Stage being revised after a rejection'), todo: T('Étape pas encore commencée', 'Stage not started yet') });
-function aidlcTagEl(it, cls) { const g = isLive(it) ? aidlcTag(it.aidlc) : null; if (!g) return null; const x = el('span', cls + ' aidlctag' + (g.level ? ' ' + g.level : ''), '🧭 ' + g.text); x.title = g.tip; return x; }
+// Questions de la session déclarées à un collègue et encore sans réponse (module « teams » ; 0 module éteint).
+const aidlcBiz = it => { const v = validationsOf(it); return (v && v.expected) || 0; };
+function aidlcTagEl(it, cls) { const g = isLive(it) ? aidlcTag(it.aidlc, aidlcBiz(it)) : null; if (!g) return null; const x = el('span', cls + ' aidlctag' + (g.level ? ' ' + g.level : ''), '🧭 ' + g.text); x.title = g.tip; return x; }
 // Bloc « Plan AI-DLC » : le plan du travail, ses étapes et leurs livrables (liens vers les fichiers). Redessiné
 // seulement quand il change.
 function aidlcDraw(it) {
   const box = $('aidlc'); if (!box) return;
-  const a = isLive(it) ? it.aidlc : null, rows = aidlcRows(a), col = box.tagName !== 'DETAILS', g = aidlcTag(a);
-  const sig = JSON.stringify([it.key, a || null]);
+  const a = isLive(it) ? it.aidlc : null, rows = aidlcRows(a), col = box.tagName !== 'DETAILS', biz = aidlcBiz(it), g = aidlcTag(a, biz);
+  const sig = JSON.stringify([it.key, a || null, biz]);
   if (box.dataset.sig === sig) return;
   const cnt = col ? $('ctxan') : null, p = g ? aidlcProgress(a) : null;
   if (cnt) cnt.textContent = p ? ' · ' + p.done + '/' + p.total : '';
@@ -2914,6 +2919,7 @@ function aidlcDraw(it) {
   hd.append(el('span', 'aw', a.intent));
   for (const x of [a.scope ? T('portée ', 'scope ') + a.scope : '', a.plan ? 'plan ' + a.plan : '', a.unit ? T('unité ', 'unit ') + a.unit : '', a.updatedAt ? T('mis à jour il y a ' + ago(data.now - a.updatedAt), 'updated ' + ago(data.now - a.updatedAt) + ' ago') : ''].filter(Boolean)) hd.append(el('span', 'tx', ' · ' + x));
   box.append(hd);
+  if (g.level === 'biz') box.append(el('div', 'tw ab', T('⏳ ' + biz + (biz > 1 ? ' questions attendues' : ' question attendue') + ' du métier — la session reprendra à la réponse', '⏳ ' + biz + (biz > 1 ? ' questions' : ' question') + ' awaiting a colleague — the session resumes on the reply')));
   const tips = AIDLC_MARK_TIP();
   withFiles(it, '', () => {
     for (const r of rows) {
@@ -7940,6 +7946,9 @@ function renderDialog(it, text, draft, parked, asked) {
   }
   c.append(os);
   // Au moins deux questions à répondre par leur option recommandée : d'un clic, et la ligne dessous dit lesquelles.
+  // Module « teams » : mettre ces questions de côté et les transmettre à un collègue, d'un seul geste.
+  { const chat = full && asked ? d.opts.find(o => /^chat about this/i.test(o.label)) : null;
+    if (chat) businessAskLive(c, asked, it, () => sendKeys(it, arrows ? reach(chat).concat([{ k: 'Enter' }]) : reach(chat), chat.expect, T('questions mises de côté', 'questions set aside'))); }
   if (plan.length > 1) recommendedBox(c, plan, () => answerRecommended(it, asked.id, (keys, expect, what) => sendKeys(it, keys, expect, what), () => selected === it.key));
   // Choix multiple : le chiffre coche / décoche ; « Submit » se valide à part. Avec plusieurs questions, → mène à
   // l'onglet Submit (récapitulatif) ; sinon on descend du curseur jusqu'à la ligne Submit puis Entrée.

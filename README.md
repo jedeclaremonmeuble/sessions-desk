@@ -784,6 +784,11 @@ declares each question (`validation expect`) and ends its turn: it is listed und
 free. When the reply is handed to it, it records each decision, writes it down in the questionnaire of its AI-DLC
 stage when it works under AI-DLC, and resumes by itself.
 
+The dialog still open carries the same block: "Set aside and prepare the request" picks "Chat about this" for you
+and leaves the instruction in the reply box (not on a question shown with a preview, where that option has no
+number). While the questions are awaited, the AI-DLC tag of the session reads `… · waits for a colleague · 8/11`
+and its plan says how many questions are expected.
+
 ### Business decisions copied to their ticket
 
 A reply that settles a business question (Teams, email, a ticket note, or reported by you) is recorded by the session
