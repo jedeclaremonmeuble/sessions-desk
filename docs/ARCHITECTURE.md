@@ -787,8 +787,7 @@ The mosaic reads `/api/screen` for the sessions blocked on a question only, one 
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
 dialog is still the one shown (`mosaicSameDialog`); the server then checks the option's text again (`expect`).
 
-After several questions, Claude Code shows a recap ("Submit answers" / "Cancel"). With the browser's `submit: auto`
-display setting, an answer clicked in the page (detail or tile, never a key of the pad) is followed by
+After several questions, Claude Code shows a recap ("Submit answers" / "Cancel"). With `ui.autoSubmitAnswers`, an answer clicked in the page (detail or tile, never a key of the pad) is followed by
 `submitAfterAnswer`: it reads the screen until the recap shows and sends its first option by the ordinary path.
 `reviewSubmit` (pure) recognises that recap only, with every question answered; any other key sent to the same
 session meanwhile stops it.

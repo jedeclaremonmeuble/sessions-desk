@@ -75,8 +75,12 @@ describe('réglages d\'affichage du poste (ui)', () => {
   });
   test('seules des adresses http(s) et un chemin absolu sont gardés', () => {
     expect(parseUi({ ui: { pathPrefix: '%USERPROFILE%\\code', prUrl: 'https://github.com/o/r/pull/' } }, env))
-      .toEqual({ pathPrefix: 'C:\\Users\\moi\\code', prUrl: 'https://github.com/o/r/pull/', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { commitWarnGb: 12, commitAlertGb: 8, diskWarnGb: 20, diskAlertGb: 15 }, context: { warn: 150_000, alert: 300_000 }, shortcuts: null, mcpHidden: [], accounts: [] });
+      .toEqual({ pathPrefix: 'C:\\Users\\moi\\code', prUrl: 'https://github.com/o/r/pull/', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { commitWarnGb: 12, commitAlertGb: 8, diskWarnGb: 20, diskAlertGb: 15 }, context: { warn: 150_000, alert: 300_000 }, shortcuts: null, mcpHidden: [], autoSubmitAnswers: false, accounts: [] });
     expect(parseUi({ ui: { prUrl: 'https://x/"onmouseover="y' } }, env).prUrl).toBe('');
+  });
+  test('ui.autoSubmitAnswers : seul true l’allume', () => {
+    for (const v of [undefined, false, 'true', 1, null]) expect(parseUi({ ui: { autoSubmitAnswers: v } }, env).autoSubmitAnswers).toBe(false);
+    expect(parseUi({ ui: { autoSubmitAnswers: true } }, env).autoSubmitAnswers).toBe(true);
   });
   test('seuils du contexte (ui.context) : gardés s’ils sont valables, sinon 150k / 300k', () => {
     expect(parseUi({ ui: { context: { warn: 100_000, alert: 200_000 } } }, env).context).toEqual({ warn: 100_000, alert: 200_000 });

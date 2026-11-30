@@ -1,4 +1,4 @@
-// Page : le récapitulatif « Submit answers » validé tout seul après la dernière réponse (réglage « Envoi des réponses »).
+// Page : le récapitulatif « Submit answers » validé tout seul après la dernière réponse (réglage `ui.autoSubmitAnswers`).
 // Fonctions extraites de app.js et exécutées seules, avec un faux écran.
 import { describe, expect, test } from 'vitest';
 import { pageSource } from './page-source.ts';
@@ -33,11 +33,11 @@ describe('reviewSubmit : reconnaître le récapitulatif complet, et lui seul', (
 });
 
 /** Joue submitAfterAnswer sur une suite d'écrans (le dernier se répète) ; rend les options envoyées et les lectures. */
-async function play(screens: string[], mode = 'auto', was: any = parseDialog(QUESTION), onRead?: (stop: (k: string) => void) => void) {
+async function play(screens: string[], on = true, was: any = parseDialog(QUESTION), onRead?: (stop: (k: string) => void) => void) {
   let reads = 0; const sent: string[] = [];
   const fetchFake = async () => { const text = screens[Math.min(reads++, screens.length - 1)]; onRead?.(api.submitStop); return { json: async () => ({ text }) }; };
-  const api = new Function('display', 'sx', 'fetch', 'setTimeout', `${parse}${review}${after}; return { submitAfterAnswer, submitStop };`)(
-    { submit: mode }, (_it: unknown, u: string) => u, fetchFake, (f: () => void) => queueMicrotask(f)) as any;
+  const api = new Function('ui', 'sx', 'fetch', 'setTimeout', `${parse}${review}${after}; return { submitAfterAnswer, submitStop };`)(
+    () => ({ autoSubmitAnswers: on }), (_it: unknown, u: string) => u, fetchFake, (f: () => void) => queueMicrotask(f)) as any;
   await api.submitAfterAnswer({ key: 's', pid: 1 }, was, async (o: any) => { sent.push(o.expect); });
   return { sent, reads };
 }
@@ -46,17 +46,17 @@ describe('submitAfterAnswer', () => {
   test('le récapitulatif apparaît après la réponse : validé une fois', async () => {
     expect(await play([QUESTION, '', RECAP])).toEqual({ sent: ['1. Submit answers'], reads: 3 });
   });
-  test('réglage « à confirmer » ou question seule : l’écran n’est même pas lu', async () => {
-    expect(await play([RECAP], 'ask')).toEqual({ sent: [], reads: 0 });
-    expect(await play([RECAP], 'auto', parseDialog(PERMISSION))).toEqual({ sent: [], reads: 0 });
+  test('réglage éteint ou question seule : l’écran n’est même pas lu', async () => {
+    expect(await play([RECAP], false)).toEqual({ sent: [], reads: 0 });
+    expect(await play([RECAP], true, parseDialog(PERMISSION))).toEqual({ sent: [], reads: 0 });
   });
   test('question suivante ou demande de permission : on s’arrête, même si un récapitulatif vient ensuite', async () => {
     expect(await play([NEXT, RECAP])).toEqual({ sent: [], reads: 1 });
     expect(await play([PERMISSION, RECAP])).toEqual({ sent: [], reads: 1 });
   });
   test('autre touche partie entre-temps vers la même session : rien ne part', async () => {
-    expect((await play([RECAP], 'auto', undefined, (stop) => stop('s'))).sent).toEqual([]);
-    expect((await play([RECAP], 'auto', undefined, (stop) => stop('autre'))).sent).toEqual(['1. Submit answers']);
+    expect((await play([RECAP], true, undefined, (stop) => stop('s'))).sent).toEqual([]);
+    expect((await play([RECAP], true, undefined, (stop) => stop('autre'))).sent).toEqual(['1. Submit answers']);
   });
   test('l’écran ne change jamais : on renonce', async () => {
     expect(await play([QUESTION])).toEqual({ sent: [], reads: 6 });

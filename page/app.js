@@ -88,11 +88,10 @@ applyStaticText();
 // AFFICHAGE (bouton Aa) : réglages propres à CE navigateur, gardés dans localStorage comme le tri ou la langue.
 // Taille globale = zoom de la page ; texte secondaire = --subk (toute taille de 12,5px ou moins dans app.css) ;
 // thème = data-theme (absent : celui du système) ; densité = data-density (absent : normale) ; son = un signal
-// quand une session attend une réponse ou finit un long tour (soundDue, plus bas) ; envoi des réponses = le récapitulatif
-// « Submit answers » validé à la main, ou tout seul après la dernière réponse (submitAfterAnswer, plus bas).
+// quand une session attend une réponse ou finit un long tour (soundDue, plus bas).
 const DISPLAY_KEY = 'sd.display';
-const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'], sound:['off', 'on'], submit:['ask', 'auto'] };
-const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal', sound:'off', submit:'ask' };
+const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'], sound:['off', 'on'] };
+const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal', sound:'off' };
 // Ramène ce qui est lu (texte JSON, objet, rien, n'importe quoi) à un réglage valide : toute valeur inconnue prend
 // sa valeur par défaut, une clé de trop est ignorée.
 function displayPrefs(raw) {
@@ -132,8 +131,7 @@ function renderDisplayPanel() {
     ['sub', T('Texte secondaire', 'Secondary text'), T('Le petit texte gris : descriptions des options, notes, âges, sous-titres', 'The small grey text: option descriptions, notes, ages, subtitles'), pct],
     ['theme', T('Thème', 'Theme'), T('« système » suit le réglage clair/sombre de l’ordinateur', '"system" follows the computer’s light/dark setting'), v => ({ auto:T('système', 'system'), light:T('clair', 'light'), dark:T('sombre', 'dark') })[v]],
     ['density', T('Densité', 'Density'), T('Espacement des lignes, cartes et boutons', 'Spacing of rows, cards and buttons'), v => ({ compact:T('compacte', 'compact'), normal:T('normale', 'normal'), roomy:T('aérée', 'roomy') })[v]],
-    ['sound', T('Son', 'Sound'), T('Un signal quand une session attend une réponse (deux notes qui descendent) ou finit un long tour (deux notes qui montent), aux mêmes moments que la notification. Le navigateur ne joue rien tant que tu n’as pas cliqué dans la page depuis son ouverture.', 'A signal when a session waits for an answer (two falling notes) or ends a long turn (two rising notes), at the same moments as the notification. The browser plays nothing until you have clicked in the page since it was opened.'), v => ({ off:T('coupé', 'off'), on:T('activé', 'on') })[v]],
-    ['submit', T('Envoi des réponses', 'Sending answers'), T('Plusieurs questions à la suite : « automatique » valide le récapitulatif (« Submit answers ») dès que tu as répondu à la dernière depuis la page. Il reste à l’écran s’il manque une réponse.', 'Several questions in a row: "automatic" confirms the recap ("Submit answers") as soon as you answered the last one from the page. It stays on screen if an answer is missing.'), v => ({ ask:T('à confirmer', 'to confirm'), auto:T('automatique', 'automatic') })[v]] ];
+    ['sound', T('Son', 'Sound'), T('Un signal quand une session attend une réponse (deux notes qui descendent) ou finit un long tour (deux notes qui montent), aux mêmes moments que la notification. Le navigateur ne joue rien tant que tu n’as pas cliqué dans la page depuis son ouverture.', 'A signal when a session waits for an answer (two falling notes) or ends a long turn (two rising notes), at the same moments as the notification. The browser plays nothing until you have clicked in the page since it was opened.'), v => ({ off:T('coupé', 'off'), on:T('activé', 'on') })[v]] ];
   const head = el('div', 'dh', T('Affichage', 'Display')); head.append(el('span', null, T('ce navigateur seulement', 'this browser only')));
   box.replaceChildren(head);
   for (const [k, label, help, fmt] of rows) {
@@ -7343,14 +7341,14 @@ function reviewSubmit(d) {
   const tabs = (d.tabs.match(/☒/g) || []).length, answers = (d.q.match(/^●/gm) || []).length;
   return tabs && tabs === answers ? d.opts[0] : null;
 }
-// Réglage « Envoi des réponses : automatique » : après une RÉPONSE donnée depuis la page (jamais une touche du pavé, qui
+// Réglage du poste `ui.autoSubmitAnswers` : après une RÉPONSE donnée depuis la page (jamais une touche du pavé, qui
 // peut servir à se relire), l'écran est relu jusqu'à ce que le récapitulatif s'affiche, et `send` le valide par le chemin
 // ordinaire — le serveur revérifie « 1. Submit answers » à l'écran. Question suivante, ou autre touche partie vers la même
 // session entre-temps : on s'arrête, rien ne part.
 const submitRuns = new Map();   // clé de session → rang du dernier envoi
 function submitStop(key) { const n = (submitRuns.get(key) || 0) + 1; submitRuns.set(key, n); return n; }
 async function submitAfterAnswer(it, was, send) {
-  if (display.submit !== 'auto' || !was.tabs) return;
+  if (!ui().autoSubmitAnswers || !was.tabs) return;
   const run = submitStop(it.key);
   for (const ms of [120, 200, 300, 500, 800, 1200]) {
     await new Promise(ok => setTimeout(ok, ms));

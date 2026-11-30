@@ -953,6 +953,10 @@
           "description": "Buttons that send a ready-made \"/\" command; [] = none.",
           "maxItems": 8
         },
+        "autoSubmitAnswers": {
+          "type": "boolean",
+          "description": "After several questions answered from the page, confirm the recap (Submit answers) by itself; false by default."
+        },
         "mcpHidden": {
           "type": "array",
           "items": {
