@@ -6038,17 +6038,31 @@ function notifClick(nf, it, write) {
   return it ? 'select' : 'gone';
 }
 async function reopen(it) {
+  if (reopenBusy === it.sessionId) return;   // second clic pendant l'envoi : la première demande suffit
   say(T('réouverture de « ' + label(it) + ' »…', 'reopening "' + label(it) + '"…'));
+  reopenBusy = it.sessionId; renderDetail(true);
   try {
     const r = await post('/api/reopen?id=' + it.sessionId);
     say(r.error ? T('refusé : ', 'refused: ') + r.error : T('nouvel onglet ouvert — la session s’affiche ici dès qu’elle est listée', 'new tab opened — the session shows here as soon as it is listed'));
     if (r.error) return;
-    // Déjà dans la liste (fermée) : son détail s'affiche tout de suite, et devient celui de la session ouverte.
-    if (byKey(it.sessionId) && !reopenShown(it.sessionId)) select(it.sessionId, true);
-    reopening = { sid: it.sessionId, from: routeUrl(routeNow()), until: Date.now() + 90000 };
+    if (byKey(it.sessionId)) {
+      // Déjà dans la liste (fermée) : son détail s'affiche tout de suite, et devient celui de la session ouverte ; d'ici
+      // là son bouton dit que la réouverture est en cours (actionsFor, ctx.reopening).
+      if (!reopenShown(it.sessionId)) select(it.sessionId, true);
+      reopening = { sid: it.sessionId, from: routeUrl(routeNow()), until: Date.now() + 90000 };
+    } else {
+      // Hors liste (résultat de recherche, masquée, notification) : l'écran d'attente de la relance, plutôt que de rester
+      // sur l'écran d'avant sans rien qui bouge jusqu'à ce qu'elle apparaisse.
+      relaunching = { key: it.sessionId, until: Date.now() + 90000, at: Date.now(), reopen: true };
+      select(it.sessionId);
+    }
   }
   catch { say(T('échec de la demande', 'request failed')); }
+  finally { reopenBusy = null; renderDetail(true); }
 }
+let reopenBusy = null;   // sessionId dont la demande de réouverture est en cours d'envoi
+// Réouverture en cours pour cette session (envoi, ou demande acceptée et session pas encore listée ouverte).
+const reopenPending = sid => !!sid && (reopenBusy === sid || (!!reopening && reopening.sid === sid && Date.now() < reopening.until));
 // Session rouverte depuis la page : la page l'affiche d'elle-même — tout de suite quand elle est dans la liste, sinon
 // (résultat de recherche hors liste, session masquée, notification) dès que l'état la liste — sauf si l'on a changé
 // d'écran entre-temps (`from` : l'adresse de l'écran au moment de la demande), ou passé 90 s.
@@ -6184,7 +6198,9 @@ function actionsFor(it, ctx) {
     // Onglet introuvable : la relance devient le geste principal (si elle est possible), sinon on retente l'onglet.
     main = c.noTab && idle ? 'relaunch' : !c.remote ? 'focus' : null;
   } else {
-    add('reopen', T('Rouvrir dans un nouvel onglet', 'Reopen in a new tab'), T('Reprend la conversation là où elle s’était arrêtée (claude --resume)  ( Entrée )', 'Picks the conversation up where it left off (claude --resume)  ( Enter )'));
+    // Réouverture demandée, session pas encore listée ouverte : le bouton le dit (et tourne) au lieu de se reproposer.
+    if (c.reopening) add('reopen', T('Réouverture en cours…', 'Reopening…'), '', { disabled: true, busy: true, why: T('nouvel onglet en cours d’ouverture — la session s’affiche ici dès qu’elle est listée', 'new tab opening — the session shows here as soon as it is listed') });
+    else add('reopen', T('Rouvrir dans un nouvel onglet', 'Reopen in a new tab'), T('Reprend la conversation là où elle s’était arrêtée (claude --resume)  ( Entrée )', 'Picks the conversation up where it left off (claude --resume)  ( Enter )'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
     fav();
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session)  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session)  ( d )'));
@@ -6233,8 +6249,8 @@ function actionBar(holder, it, list) {
   holder.dataset.sig = sig;
   const key = it.key, box = el('div', 'actions');
   const button = a => {
-    const b = el('button', a.primary ? 'primary' : null, a.label);
-    b.dataset.act = a.id;
+    const b = el('button', a.primary ? 'primary' : a.busy ? 'sending' : null, a.label);
+    b.dataset.act = a.id; if (a.busy) b.setAttribute('aria-busy', 'true');
     b.title = a.disabled && a.why ? a.why : a.title;
     b.disabled = a.disabled;
     if (a.id === 'fav' && a.on) b.style.color = 'var(--fav)';
@@ -6262,7 +6278,7 @@ const ACTIONS_IN_VIEW = new Set(['focus', 'interrupt', 'close', 'reopen', 'resum
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
-const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, team: teamOn() });
+const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId) });
 
 // ── Recherche dans les conversations ──
 // Dès 3 caractères dans la recherche, le panneau de droite liste les passages des conversations (index plein
@@ -6962,7 +6978,7 @@ function renderAwaiting(force) {
   if (detailKey !== '__wait__' || force) {
     detailKey = '__wait__';
     const box = el('div', 'awaiting'), sp = el('span', 'spin');
-    const t = el('div', 'awt', w.fresh ? T('Lancement de la nouvelle session…', 'Starting the new session…') : T('Relance de la session…', 'Restarting the session…'));
+    const t = el('div', 'awt', w.fresh ? T('Lancement de la nouvelle session…', 'Starting the new session…') : w.reopen ? T('Réouverture de la session…', 'Reopening the session…') : T('Relance de la session…', 'Restarting the session…'));
     const h = el('div', 'meta', w.wt ? T('Création du worktree puis démarrage de Claude dans le nouvel onglet — la page l’affiche dès qu’elle apparaît.', 'Creating the worktree then starting Claude in the new tab — the page shows it as soon as it appears.')
       : T('Démarrage de Claude dans le nouvel onglet — la page l’affiche dès qu’elle apparaît.', 'Starting Claude in the new tab — the page shows it as soon as it appears.'));
     const n = el('div', 'meta spinm'); n.id = 'awn';

@@ -71,6 +71,11 @@ describe('actionsFor : autres cas', () => {
     expect(main(l)).toEqual(['reopen']);
     expect(get(actionsFor({ kind: 'closed', key: 'k', hidden: true }), 'hide').label).toBe('Ré-afficher dans la liste');
   });
+  test('fermée, réouverture en cours : le bouton le dit, grisé, et ne se repropose pas', () => {
+    const l = actionsFor({ kind: 'closed', key: 'k' }, { reopening: true });
+    expect(get(l, 'reopen')).toMatchObject({ label: 'Réouverture en cours…', disabled: true, busy: true, primary: false });
+    expect(ids(l)).toEqual(['reopen', 'copy', 'fav', 'fork', 'write', 'hide']);
+  });
   test('automate sans terminal : seulement le favori, aucune principale', () => {
     const l = actionsFor(open('busy', { headless: true }));
     expect(ids(l)).toEqual(['fav']);

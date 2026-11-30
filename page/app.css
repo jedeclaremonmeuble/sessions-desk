@@ -838,9 +838,9 @@ pre.diff .add { color:var(--busy); } pre.diff .del { color:var(--waiting); } pre
 .orderpend { display:flex; align-items:center; gap:8px; margin:4px 0 10px; padding:8px 12px; border-radius:6px; border:1px solid var(--busy); color:var(--ink); background:color-mix(in srgb, var(--busy) 10%, transparent); }
 .orderpend .spin { color:var(--busy); } .orderpend .spin::before { content:'✻'; display:inline-block; animation:sd-spin 1.2s linear infinite; }
 .orderpend.late { border-color:var(--line); background:none; color:var(--mute); }
-.orders button.sending::before { content:'✻'; display:inline-block; margin-right:6px; animation:sd-spin 1.2s linear infinite; }
-.orders button.sending { opacity:1; cursor:progress; }
-@media (prefers-reduced-motion: reduce) { .orderpend .spin::before, .orders button.sending::before { animation:none; } }
+button.sending::before { content:'✻'; display:inline-block; margin-right:6px; animation:sd-spin 1.2s linear infinite; }
+button.sending, button.sending:disabled { opacity:1; cursor:progress; }
+@media (prefers-reduced-motion: reduce) { .orderpend .spin::before, button.sending::before { animation:none; } }
 .ro .orders { display:none !important; }
 /* Détail d'une demande du lanceur : où on en est et quoi faire (en tête), puis sa chronologie — un fil vertical, le plus
    récent en haut : runs (cliquables, couleur de leur verdict), réponses de l'utilisateur, échanges de la demande. */
