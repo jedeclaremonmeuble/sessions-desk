@@ -64,6 +64,13 @@ describe('actionsFor : session ouverte', () => {
   });
 });
 
+describe('actionsFor : fermeture en cours', () => {
+  test('le bouton le dit, grisé, et ne se repropose pas', () => {
+    expect(get(actionsFor(open('idle'), { closing: true }), 'close')).toMatchObject({ label: 'Fermeture en cours…', disabled: true, busy: true, primary: false });
+    expect(get(actionsFor(open('idle')), 'close').disabled).toBe(false);
+  });
+});
+
 describe('actionsFor : autres cas', () => {
   test('fermée : rouvrir en principal, masquer / ré-afficher, ni fermer ni relancer', () => {
     const l = actionsFor({ kind: 'closed', key: 'k' });
