@@ -1142,6 +1142,9 @@ claude -p /usage --output-format json --setting-sources project --strict-mcp-con
   servers) is discarded.
 - If Claude Code ever answers with a model call instead (a version that would no longer know `/usage`), the probe
   stops until the server restarts.
+- **↻ Measure now**, under the quota and on the signed-in account's card, runs the probe right away instead of
+  waiting for the next one (after the quota was reset by hand, for instance); the regular 15 minutes start again
+  from there. One measurement at a time; refused once the probe has stopped.
 - Several accounts on one profile (switching with `/login`): the signed-in account is measured, the others keep
   their last measure, shown with its age. After switching, "Restart sessions" puts every session on the new account.
   When a machine listed in `peers` has a newer reading of such an account (it is signed in there), that reading is

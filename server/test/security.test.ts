@@ -82,6 +82,11 @@ describe('changer de compte Claude (claude auth login)', () => {
     expect(ACTIONS.has('/api/consumption')).toBe(false);
     expect(REMOTE_OK.has('/api/account/remote-state')).toBe(true);
   });
+  test('remesurer le quota tout de suite : une action (lance la sonde), permise au propriétaire à distance', () => {
+    expect(ACTIONS.has('/api/quota-refresh')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/quota-refresh')).toBe(false);
+    expect(REMOTE_OK.has('/api/quota-refresh')).toBe(false);
+  });
   test('la commande : l’adresse entre apostrophes, rien d’autre qu’une adresse', () => {
     expect(accountLoginScript('', true)).toBe('claude auth login');
     expect(accountLoginScript('alex@example.com', true)).toBe("claude auth login --email 'alex@example.com'");
