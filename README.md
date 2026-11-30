@@ -785,8 +785,8 @@ free. When the reply is handed to it, it records each decision, writes it down i
 stage when it works under AI-DLC, and resumes by itself.
 
 The dialog still open carries the same block: "Set aside and prepare the request" picks "Chat about this" for you
-and leaves the instruction in the reply box (not on a question shown with a preview, where that option has no
-number). While the questions are awaited, the AI-DLC tag of the session reads `… · waits for a colleague · 8/11`
+and leaves the instruction in the reply box. On a question shown with a preview, where that line has no number, the
+cursor is walked down to it. While the questions are awaited, the AI-DLC tag of the session reads `… · waits for a colleague · 8/11`
 and its plan says how many questions are expected.
 
 ### Business decisions copied to their ticket
