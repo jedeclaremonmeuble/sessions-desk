@@ -2754,7 +2754,7 @@ function gitBlock(it) {
   const line = el('div', 'gl');
   // Session d'un autre poste : l'état git est celui que SON serveur a lu ; il ne se relit pas d'ici.
   const refresh = it.machine ? el('span', null, T('sur ' + it.machine, 'on ' + it.machine)) : el('a', null, T('actualiser', 'refresh')); if (!it.machine) refresh.href = '#';
-  if (!it.machine) refresh.onclick = async e => { e.preventDefault(); try { await post('/api/git-refresh?pid=' + it.pid); say(T('lecture de l\'état git…', 'reading git status…')); } catch { say(T('échec de la demande', 'request failed')); } };
+  if (!it.machine) refresh.onclick = async e => { e.preventDefault(); say(T('lecture de l\'état git…', 'reading git status…')); try { const r = await post('/api/git-refresh?pid=' + it.pid); if (r && r.error) say(T('état git non relu : ', 'git status not read: ') + r.error); } catch { say(T('échec de la demande', 'request failed')); } };
   if (!g) { line.append(el('span', null, T('Changements : ' + (it.gitDir ? 'pas encore lus (' + short(it.gitDir) + ')' : 'dossier inconnu') + ' · ', 'Changes: ' + (it.gitDir ? 'not read yet (' + short(it.gitDir) + ')' : 'unknown folder') + ' · ')), refresh); const rv0 = rvLink(it); if (rv0) line.append(' · ', rv0); box.append(line); return box; }
   if (!g.worktree) {
     line.append(el('span', 'gw', T('pas de worktree', 'no worktree')), T(' · aucun worktree existant dans ses dernières commandes (jamais créé, ou déjà purgé) : elle travaille dans la copie principale, partagée — ses changements n\'y sont pas isolables', ' · no existing worktree in its recent commands (never created, or already removed): it works in the main, shared checkout — its changes cannot be isolated there'));
@@ -5439,11 +5439,19 @@ async function relaunch(it) {
 // Interrompre : sans confirmation, rien ne se perd (le serveur ne tape Échap que si l'écran montre le tour en cours).
 async function interrupt(it) {
   if (!it || it.kind !== 'open') return;
+  if (interruptingOf(it)) return;   // second clic : Échap est déjà parti
+  // Le tour continue d'afficher « au travail » jusqu'à la relecture : le bouton dit que l'interruption est en route.
+  interrupting.set(it.key, Date.now()); renderDetail();
   try { const r = await post('/api/interrupt?pid=' + it.pid);
+    if (r.error) interrupting.delete(it.key);
     say(r.error ? T('non interrompue : ', 'not interrupted: ') + r.error : T('tour interrompu — « ' + label(it) + ' » attend ton message', 'turn interrupted — "' + label(it) + '" waits for your message')); }
-  catch { say(T('échec de la demande', 'request failed')); }
-  tick(); refreshScreen();
+  catch { interrupting.delete(it.key); say(T('échec de la demande', 'request failed')); }
+  renderDetail(); tick(); refreshScreen();
 }
+// Interruption demandée (clé → heure) : vraie tant que la session est encore lue au travail, 20 s au plus.
+const interrupting = new Map();
+const interruptingOf = it => { const at = it && interrupting.get(it.key); if (!at) return false;
+  if (it.status !== 'busy' || Date.now() - at > 20000) { interrupting.delete(it.key); return false; } return true; };
 // Entre la fermeture et la réapparition dans le nouvel onglet, la session n'est dans aucune liste pendant quelques
 // secondes : la sélection est gardée, pour que son détail revienne tout seul au lieu de la chercher dans la liste.
 let relaunching = null;
@@ -5494,9 +5502,18 @@ async function handoff(it) {
   if (!await ask(T('Passer la main à une session neuve ?\n\n1. « ' + label(it) + ' » écrit une note de passation avec le skill /handoff.\n2. Une session neuve s’ouvre dans le même dossier et reprend à partir de cette note.\n3. Celle-ci se ferme ; sa conversation reste reprenable depuis « Fermées ».',
     'Hand over to a fresh session?\n\n1. "' + label(it) + '" writes a handoff note with the /handoff skill.\n2. A fresh session opens in the same folder and picks up from that note.\n3. This one closes; its conversation stays reopenable from "Closed".'), T('Passer la main', 'Hand over'))) return;
   say(T('passation de « ' + label(it) + ' »…', 'handing over "' + label(it) + '"…'));
-  try { const r = await post('/api/handoff?pid=' + it.pid); say(r.error ? T('passation non lancée : ', 'handoff not started: ') + r.error : T('passation lancée — la session écrit sa note', 'handoff started — the session is writing its note')); }
-  catch { say(T('échec de la demande', 'request failed')); }
-  tick();
+  handoffAsked = { sid: it.sessionId, at: Date.now() }; renderDetail(true);
+  try { const r = await post('/api/handoff?pid=' + it.pid); if (r.error) handoffAsked = null; say(r.error ? T('passation non lancée : ', 'handoff not started: ') + r.error : T('passation lancée — la session écrit sa note', 'handoff started — the session is writing its note')); }
+  catch { handoffAsked = null; say(T('échec de la demande', 'request failed')); }
+  renderDetail(true); tick();
+}
+// Passation demandée depuis la page ({ sid, at }) : le bandeau la dit avant que le serveur publie sa première étape.
+let handoffAsked = null;
+// Vraie si une passation vient d'être demandée pour cette session et que le serveur n'en publie pas encore de plus
+// récente (out : sa dernière passation, { stage, at }). Une minute au plus. PURE (testée : server/test/page-pending-small.test.ts).
+function handoffAsk(sid, out, now, asked = handoffAsked) {
+  if (!asked || asked.sid !== sid || now - asked.at > 60000) return false;
+  return !out || !out.at || out.at < asked.at - 5000;
 }
 async function toggleHandoffAuto(it) {
   if (!it || !it.sessionId) return;
@@ -5517,7 +5534,9 @@ function handoffBlock(it) {
   if (h.in) line('in', T('↩ Reprise de ', '↩ Takes over from '), go(h.in.from, '« ' + (h.in.title || h.in.from.slice(0, 8)) + ' »'),
     T(' — passation ' + (h.in.auto ? 'automatique ' : '') + (h.in.tokens ? 'à ' + ktok(h.in.tokens) + ' ' : '') + 'le ' + when(h.in.at), ' — ' + (h.in.auto ? 'automatic ' : '') + 'handoff ' + (h.in.tokens ? 'at ' + ktok(h.in.tokens) + ' ' : '') + 'on ' + when(h.in.at)));
   const o = h.out, running = !!o && !!HANDOFF_STAGE[o.stage];
+  const asked = !running && handoffAsk(it.sessionId, o, Date.now());
   if (running) line('run', T('⇢ Passation en cours : ', '⇢ Handoff running: ') + T(HANDOFF_STAGE[o.stage][0], HANDOFF_STAGE[o.stage][1]));
+  else if (asked) line('run', T('⇢ Passation demandée : la session va écrire sa note…', '⇢ Handoff requested: the session is about to write its note…'));
   else if (o && o.stage === 'done') line('done', T('⇢ Suite dans une session neuve : ', '⇢ Continued in a fresh session: '), go(o.to, T('l’afficher', 'show it')), o.note ? ' — ' + o.note : '');
   else if (o && o.stage === 'failed') line('bad', T('✕ Passation ratée : ', '✕ Handoff failed: ') + (o.note || '?') + (o.auto ? T(' — pas de nouvel essai automatique ; « Passer la main » la relance', ' — no automatic retry; "Hand over" tries again') : ''));
   const lv = ctxLevels();
@@ -5653,7 +5672,8 @@ function handoffInline(it) {
 async function toggleFav(it) {
   const on = !favs.has(it.key); on ? favs.add(it.key) : favs.delete(it.key);
   renderList(); renderDetail();
-  try { await post('/api/fav?id=' + it.sessionId + '&on=' + (on ? 1 : 0)); say(on ? T('ajoutée aux favoris', 'added to favourites') : T('retirée des favoris', 'removed from favourites')); } catch { say(T('échec de la demande', 'request failed')); }
+  const undo = why => { on ? favs.delete(it.key) : favs.add(it.key); renderList(); renderDetail(); say(T('favori non enregistré : ', 'favourite not saved: ') + why); };
+  try { const r = await post('/api/fav?id=' + it.sessionId + '&on=' + (on ? 1 : 0)); if (r && r.error) undo(r.error); else say(on ? T('ajoutée aux favoris', 'added to favourites') : T('retirée des favoris', 'removed from favourites')); } catch { undo(T('échec de la demande', 'request failed')); }
 }
 // ── Pièces jointes : glisser-déposer n'importe où sur la page, coller une capture (Ctrl+V), bouton « Joindre » (téléphone).
 // Le fichier part au serveur dès qu'il est déposé (/api/upload, écrit sous ~/.claude/uploads) ; le message envoyé porte
@@ -5954,18 +5974,28 @@ async function setSessionModel(it, match, name) {
   if (!isLive(it) || sending) return;
   if (link.down) return say(T('serveur injoignable', 'server unreachable'));
   sending = true; say(T('« ' + label(it) + ' » : passage sur ' + name + '…', '"' + label(it) + '": switching to ' + name + '…'));
+  modelBusy = name; syncModelPickers();
   try {
     const a = await fetch(sx(it, '/api/model?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ model: match }) }), r = await a.json();
     const err = r.error || (a.ok ? '' : T('session introuvable', 'session not found'));   // 400 « {} » : le process n'est plus connu
     say(err ? T('modèle non changé : ', 'model not changed: ') + err : T('« ' + label(it) + ' » passe sur ' + name + ' — cette session seulement', '"' + label(it) + '" now uses ' + name + ' — this session only'));
   } catch { say(T('échec de la demande', 'request failed')); }
-  sending = false; tick(); setTimeout(refreshScreen, 400);
+  sending = false; modelBusy = null; syncModelPickers(); tick(); setTimeout(refreshScreen, 400);
+}
+// Changement de modèle en cours (son nom), dit par le menu lui-même : il revenait tout de suite sur « Modèle… ».
+let modelBusy = null;
+function syncModelPickers() {
+  for (const s of document.querySelectorAll('select.modelpick')) {
+    s.disabled = !!modelBusy; s.classList.toggle('sending', !!modelBusy);
+    s.options[0].textContent = modelBusy ? T('Passage sur ' + modelBusy + '…', 'Switching to ' + modelBusy + '…') : T('Modèle (cette session)…', 'Model (this session)…');
+  }
 }
 function modelPicker(live) {
-  const s = el('select', 'quick'); s.title = MODEL_HINT();
+  const s = el('select', 'quick modelpick'); s.title = MODEL_HINT();
   const first = el('option', null, T('Modèle (cette session)…', 'Model (this session)…')); first.value = ''; s.append(first);
   for (const e of offeredModels()) { const o = el('option', null, e.label); o.value = e.match; s.append(o); }
   s.onchange = () => { const o = s.selectedOptions[0], v = s.value; s.value = ''; if (v) setSessionModel(live(), v, o.textContent); };
+  if (modelBusy) { s.disabled = true; s.classList.add('sending'); first.textContent = T('Passage sur ' + modelBusy + '…', 'Switching to ' + modelBusy + '…'); }
   return s;
 }
 async function sendReply(force = false) {
@@ -6191,7 +6221,8 @@ function actionsFor(it, ctx) {
     const idle = it.status === 'idle';
     if (!c.remote) add('focus', T('Afficher l\'onglet', 'Show the tab'), T('Met l’onglet de la session au premier plan  ( Entrée )', 'Brings the session tab to the front  ( Enter )'));
     // Au travail seulement : Échap dans son terminal arrête le tour, la session reste ouverte et attend un message.
-    if (it.status === 'busy') add('interrupt', T('⏹ Interrompre', '⏹ Interrupt'), T('Arrête le tour en cours, comme Échap dans le terminal ; la session reste ouverte et attend ton message', 'Stops the current turn, like Esc in the terminal; the session stays open and waits for your message'));
+    if (it.status === 'busy' && c.interrupting) add('interrupt', T('Interruption…', 'Interrupting…'), '', { disabled: true, busy: true, why: T('Échap envoyé — la session s’arrête à la fin de l’action en cours', 'Esc sent — the session stops at the end of the current action') });
+    else if (it.status === 'busy') add('interrupt', T('⏹ Interrompre', '⏹ Interrupt'), T('Arrête le tour en cours, comme Échap dans le terminal ; la session reste ouverte et attend ton message', 'Stops the current turn, like Esc in the terminal; the session stays open and waits for your message'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
     fav();
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
@@ -6202,7 +6233,8 @@ function actionsFor(it, ctx) {
     else add('close', T('✕ Fermer la session', '✕ Close the session'), T('Quitte la session (/exit) ; la conversation reste reprenable  ( x )', 'Quits the session (/exit); the conversation can still be reopened  ( x )'));
     add('relaunch', T('↻ Fermer et rouvrir', '↻ Close and reopen'), T('Ferme la session (/exit) et la reprend aussitôt dans un nouvel onglet (claude --resume) ; la conversation est conservée', 'Closes the session (/exit) and resumes it right away in a new tab (claude --resume); the conversation is kept'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
-    add('handoff', T('⇢ Passer la main à une session neuve', '⇢ Hand over to a fresh session'), T('La session écrit une note de passation (skill /handoff), une session neuve s’ouvre dans le même dossier et reprend à partir de cette note, puis celle-ci se ferme (reprenable depuis « Fermées »)', 'The session writes a handoff note (/handoff skill), a fresh session opens in the same folder and picks up from that note, then this one closes (reopenable from "Closed")'),
+    if (c.handing) add('handoff', T('Passation demandée…', 'Handoff requested…'), '', { disabled: true, busy: true, why: T('la session écrit sa note de passation', 'the session is writing its handoff note') });
+    else add('handoff', T('⇢ Passer la main à une session neuve', '⇢ Hand over to a fresh session'), T('La session écrit une note de passation (skill /handoff), une session neuve s’ouvre dans le même dossier et reprend à partir de cette note, puis celle-ci se ferme (reprenable depuis « Fermées »)', 'The session writes a handoff note (/handoff skill), a fresh session opens in the same folder and picks up from that note, then this one closes (reopenable from "Closed")'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
     add('handoffAuto', c.handoffAuto ? T('⟳ Passation auto : oui', '⟳ Auto handoff: on') : T('⟳ Passation auto : non', '⟳ Auto handoff: off'), T('Oui : au-delà du seuil rouge du contexte, la passation se fait seule dès que la session est au repos depuis 30 s, sans question en attente ; la case suit la session neuve', 'On: past the red context threshold, the handoff runs by itself once the session has been idle for 30 s with no pending question; the setting follows the fresh session'), { on: !!c.handoffAuto });
     if (c.team) add('transfer', T('📨 Transférer à un collègue', '📨 Hand over to a colleague'), T('La session écrit une note de passation (skill /handoff), envoyée au poste d’un collègue de l’équipe avec le dépôt, la branche et le commit — et la conversation complète si tu la joins ; il la lit puis ouvre une session dessus. Cette session reste ouverte', 'The session writes a handoff note (/handoff skill), sent to a team colleague’s machine with the repository, branch and commit — and the full conversation if you attach it; they read it, then open a session on it. This session stays open'),
@@ -6290,7 +6322,7 @@ const ACTIONS_IN_VIEW = new Set(['focus', 'interrupt', 'close', 'reopen', 'resum
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
-const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it) });
+const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it), interrupting: interruptingOf(it), handing: handoffAsk(it.sessionId, handoffOf(it.sessionId, data && data.handoffs).out, Date.now()) });
 
 // ── Recherche dans les conversations ──
 // Dès 3 caractères dans la recherche, le panneau de droite liste les passages des conversations (index plein

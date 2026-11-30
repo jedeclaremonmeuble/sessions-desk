@@ -1180,3 +1180,5 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 @media (prefers-reduced-motion: reduce) { .aorder.waiting::before { animation:none; } }
 /* Session dont la fermeture est demandée, encore listée ouverte le temps que le process sorte (closingOf). */
 .row-s.closing { opacity:.55; }
+/* Menu du modèle pendant un changement en cours (syncModelPickers). */
+select.modelpick.sending { cursor:progress; color:var(--shell); }
