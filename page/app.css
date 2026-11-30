@@ -1178,3 +1178,5 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 /* Ordre d'automate accepté : on attend que sa passe démarre (automations.js, autoOrderLine). */
 .aorder { margin:0 0 0 8px; } .aorder.waiting::before { content:'✻'; display:inline-block; margin-right:6px; color:var(--busy); animation:sd-spin 1.2s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .aorder.waiting::before { animation:none; } }
+/* Session dont la fermeture est demandée, encore listée ouverte le temps que le process sorte (closingOf). */
+.row-s.closing { opacity:.55; }

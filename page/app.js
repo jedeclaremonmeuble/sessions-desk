@@ -4854,11 +4854,12 @@ function renderList() {
     if (!rows.length) { const e = el('div', 'row-s empty'); e.append(el('span'), el('span', 'sub', T('rien à traiter', 'nothing to handle'))); e.style.cursor = 'default'; list.append(e); continue; }
     for (const it of isCollapsed ? urgent : rows) {
       flat.push(it.key);
-      const r = el('div', 'row-s ' + (it.look || it.state) + (it.kind === 'run' || it.kind === 'pass' ? ' run' : '') + (it.key === selected ? ' sel' : ''));
+      const r = el('div', 'row-s ' + (it.look || it.state) + (it.kind === 'run' || it.kind === 'pass' ? ' run' : '') + (it.key === selected ? ' sel' : '') + (closingOf(it) ? ' closing' : ''));
       r.dataset.key = it.key;
       const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); tt.append(label(it));
       { const d = driftTag(it); if (d) tt.append(d); }
       if (it.hidden) tt.append(el('span', 'tag hid', T('masquée', 'hidden')));
+      if (closingOf(it)) tt.append(el('span', 'tag closing', T('fermeture…', 'closing…')));
       if (it.machine) tt.append(machineTag(it));
       const age = el('span', 'age'); if (it.model) age.append(modelBadge(it.model, true)); r.append(el('span', 'dot'), tt, age); if (it.tokens) age.append(ctxGauge(it.tokens, true), ' · '); age.append((sortMode === 'created' ? T('créée il y a ' + ago(data.now - createdOf(it)), 'created ' + ago(data.now - createdOf(it)) + ' ago') : ago(data.now - it.since)));
       const merged = (closable(it) ? closableText(it) + ' · ' : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
@@ -5451,19 +5452,29 @@ async function closeSession(it) {
   if (!it || it.kind !== 'open') return;
   if (!await ask(T('Fermer « ' + label(it) + ' » ?\n\nLa conversation est conservée : elle passe dans « Fermées, reprenables ». L’onglet du terminal reste ouvert sur une invite PowerShell.', 'Close "' + label(it) + '"?\n\nThe conversation is kept: it moves to "Closed, reopenable". The terminal tab stays open on a PowerShell prompt.'), T('Fermer', 'Close'))) return;
   say(T('fermeture de « ' + label(it) + ' »…', 'closing "' + label(it) + '"…'));
+  // Fermeture en cours : la session reste listée « ouverte » le temps que le process sorte et que l'état soit relu —
+  // sa ligne et son bouton le disent (closingOf). Rien pendant une question : elle n'est pas encore décidée.
+  const busy = on => { if (on) closing.set(it.key, Date.now()); else closing.delete(it.key); renderList(); renderDetail(); };
+  busy(true);
   try {
     let r = await post('/api/close?pid=' + it.pid);
+    if (r.needForce) busy(false);
     if (r.needForce && r.jobs) {
       if (!await ask(T(r.error + '.\n\n' + schedList(it) + '\n\nFermer quand même ? Elle ne s’exécutera pas.', r.error + '.\n\n' + schedList(it) + '\n\nClose anyway? It will not run.'), T('Fermer quand même', 'Close anyway'))) { say(T('fermeture annulée', 'close cancelled')); return; }
-      r = await post('/api/close?pid=' + it.pid + '&force=1');
+      busy(true); r = await post('/api/close?pid=' + it.pid + '&force=1');
     } else if (r.needForce) {
       if (!await ask(T(r.error + '.\n\nL’arrêter de force ? Le travail en cours dans ce tour sera perdu ; la conversation reste reprenable.', r.error + '.\n\nForce it to stop? The work in progress in this turn will be lost; the conversation stays reopenable.'), T('Arrêter de force', 'Force stop'), true)) { say(T('fermeture annulée', 'close cancelled')); return; }
-      r = await post('/api/close?pid=' + it.pid + '&force=1');
+      busy(true); r = await post('/api/close?pid=' + it.pid + '&force=1');
     }
+    if (r.error) busy(false);
     say(r.error ? T('non fermée : ', 'not closed: ') + r.error : T((r.forced ? 'session arrêtée' : 'session fermée') + ' — reprenable depuis « Fermées »', (r.forced ? 'session stopped' : 'session closed') + ' — reopenable from "Closed"'));
-  } catch { say(T('échec de la demande', 'request failed')); }
+  } catch { busy(false); say(T('échec de la demande', 'request failed')); }
   tick(); loadClosed();
 }
+// Sessions dont la fermeture est demandée (clé → heure) : vraie tant qu'elles sont encore listées ouvertes, une minute au plus.
+const closing = new Map();
+const closingOf = it => { const at = it && closing.get(it.key); if (!at) return false;
+  if (it.kind !== 'open' || Date.now() - at > 60000) { closing.delete(it.key); return false; } return true; };
 // Masquer des sessions FERMÉES : elles sortent de la liste, des consultées et des compteurs ; la recherche les retrouve.
 let hiddenSet = new Set();
 async function setHidden(list, on) {
@@ -6187,7 +6198,8 @@ function actionsFor(it, ctx) {
     // PR ouverte (ou d'état pas encore lu) : la faire relire par une session qui n'a pas écrit le code.
     if (it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
     write();
-    add('close', T('✕ Fermer la session', '✕ Close the session'), T('Quitte la session (/exit) ; la conversation reste reprenable  ( x )', 'Quits the session (/exit); the conversation can still be reopened  ( x )'));
+    if (c.closing) add('close', T('Fermeture en cours…', 'Closing…'), '', { disabled: true, busy: true, why: T('la session sort ; elle passe dans « Fermées » dès que son état est relu', 'the session is exiting; it moves to "Closed" as soon as its state is read again') });
+    else add('close', T('✕ Fermer la session', '✕ Close the session'), T('Quitte la session (/exit) ; la conversation reste reprenable  ( x )', 'Quits the session (/exit); the conversation can still be reopened  ( x )'));
     add('relaunch', T('↻ Fermer et rouvrir', '↻ Close and reopen'), T('Ferme la session (/exit) et la reprend aussitôt dans un nouvel onglet (claude --resume) ; la conversation est conservée', 'Closes the session (/exit) and resumes it right away in a new tab (claude --resume); the conversation is kept'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
     add('handoff', T('⇢ Passer la main à une session neuve', '⇢ Hand over to a fresh session'), T('La session écrit une note de passation (skill /handoff), une session neuve s’ouvre dans le même dossier et reprend à partir de cette note, puis celle-ci se ferme (reprenable depuis « Fermées »)', 'The session writes a handoff note (/handoff skill), a fresh session opens in the same folder and picks up from that note, then this one closes (reopenable from "Closed")'),
@@ -6278,7 +6290,7 @@ const ACTIONS_IN_VIEW = new Set(['focus', 'interrupt', 'close', 'reopen', 'resum
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
-const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId) });
+const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it) });
 
 // ── Recherche dans les conversations ──
 // Dès 3 caractères dans la recherche, le panneau de droite liste les passages des conversations (index plein
