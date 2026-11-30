@@ -792,6 +792,11 @@ After several questions, Claude Code shows a recap ("Submit answers" / "Cancel")
 `reviewSubmit` (pure) recognises that recap only, with every question answered; any other key sent to the same
 session meanwhile stops it.
 
+"★ All recommended" (detail only) answers several questions with the option marked "(Recommended)": `recommendedPlan`
+says which, `answerRecommended` reads the screen before each key and stops on anything but the next unanswered question
+of the same call (`asked.id`). The question on screen is matched to the transcript's by its options; its rank gives
+its tab, and a tab already answered is left alone (`recommendedStep`, pure).
+
 The terminal screen of the open session (`/api/screen`) is read on the same 2 s tick, every 500 ms while a dialog or
 menu is open in the detail, and right after a key is sent, at short intervals until the screen changes
 (`settleScreen`). Keys clicked while a send is in flight are queued and sent as one call if they only move the cursor

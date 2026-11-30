@@ -7407,6 +7407,59 @@ async function submitAfterAnswer(it, was, send) {
 async function answerKeys(it, d, keys, expect, what) {
   if (await sendKeys(it, keys, expect, what)) await submitAfterAnswer(it, d, o => sendKeys(it, [{ t: String(o.num) }], o.expect, T('réponses envoyées', 'answers sent')));
 }
+// « TOUT RECOMMANDÉ » : plusieurs questions à la suite, répondues chacune par l'option que Claude marque « (Recommandé) ».
+// La question à l'écran est retrouvée dans celles du transcript (`asked`) par ses options : son rang dit quel onglet est
+// le sien. { i, o, label } : son rang, l'option à choisir à l'écran, ce qu'elle dit. null — à la personne de répondre — si
+// la question n'est pas retrouvée à coup sûr, est déjà répondue (☒ : son choix n'est pas écrasé), est à cases à cocher, ou
+// n'a pas exactement une option recommandée. PURES (testées : server/test/recommended-page.test.ts).
+function recommendedOf(q) {
+  if (!q || q.multi) return -1;
+  const k = q.options.map((o, j) => /\((?:recommended|recommandée?)\)\s*$/i.test(o.label) ? j : -1).filter(j => j >= 0);
+  return k.length === 1 ? k[0] : -1;
+}
+function recommendedStep(d, asked) {
+  const qs = (asked && asked.questions) || [], boxes = d && d.tabs ? d.tabs.match(/[☐☒]/g) || [] : [];
+  if (!d || d.multi || qs.length < 2 || boxes.length !== qs.length) return null;
+  const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+  // Libellé long : replié à l'écran, sa suite est lue comme la description de l'option.
+  const same = (o, x) => { const l = norm(x.label), t = norm(o.label + ' ' + o.desc.join(' ')); return norm(o.label) === l || t === l || t.startsWith(l + ' '); };
+  let hits = qs.map((q, i) => i).filter(i => qs[i].options.length && qs[i].options.length <= d.opts.length && qs[i].options.every((x, j) => same(d.opts[j], x)));
+  if (hits.length > 1) hits = hits.filter(i => norm(d.q) === norm(qs[i].question));   // mêmes options (oui / non) : l'énoncé tranche
+  if (hits.length !== 1) return null;
+  const i = hits[0], j = recommendedOf(qs[i]);
+  return j < 0 || boxes[i] !== '☐' ? null : { i, o: d.opts[j], label: qs[i].options[j].label };
+}
+// Les questions que le bouton répondrait : celle à l'écran et les suivantes, jusqu'à la première qui revient à la personne.
+function recommendedPlan(d, asked) {
+  const s = recommendedStep(d, asked), out = []; if (!s) return out;
+  const boxes = d.tabs.match(/[☐☒]/g);
+  for (let i = s.i; i < asked.questions.length; i++) {
+    const q = asked.questions[i], j = recommendedOf(q); if (j < 0 || boxes[i] !== '☐') break;
+    out.push({ header: q.header || q.question, label: q.options[j].label });
+  }
+  return out;
+}
+// Un clic : chaque question est relue à l'écran avant sa touche, et rien ne part sur autre chose que le même appel (`id`).
+// Autre touche vers la session, session quittée, question sans recommandation, demande de permission : on s'arrête là.
+async function answerRecommended(it, id, send) {
+  let last = -1, was = null, run = submitStop(it.key);
+  for (let miss = 0; miss < 14;) {
+    let r = null; try { r = await (await fetch(sx(it, '/api/screen?pid=' + it.pid), { cache:'no-store' })).json(); } catch {}
+    if (submitRuns.get(it.key) !== run || selected !== it.key) return;
+    const d = r ? parseDialog(r.text || '') : null, s = d && r.asked && r.asked.id === id ? recommendedStep(d, r.asked) : null;
+    if (s && s.i > last) {
+      const keys = mosaicOptionKeys({ preview: d.preview, at: d.opts.findIndex(o => o.sel), opts: d.opts }, s.o.num);
+      if (!await send(keys, s.o.expect, T('« ' + s.label + ' »', '"' + s.label + '"'))) return;
+      last = s.i; was = d.q; miss = 0; run = submitStop(it.key);
+    } else {
+      const o = last >= 0 && ui().autoSubmitAnswers && r && (!r.asked || r.asked.id === id) ? reviewSubmit(d) : null;
+      if (o) { await send([{ t: String(o.num) }], o.expect, T('réponses envoyées', 'answers sent')); return; }
+      if (last < 0 || (d && d.q !== was)) return;
+      miss++;
+    }
+    await new Promise(ok => setTimeout(ok, 180));
+  }
+}
 let keying = false, lastDialogSig = null, keyQueue = [], settleRun = 0;
 // TOUCHE DE DÉPLACEMENT : une seule touche du pavé, qui ne valide ni ne ferme rien. Cliquée pendant un envoi, elle est
 // mise en attente au lieu d'être perdue. Entrée et Échap n'en sont pas : tapées d'avance, elles répondraient au dialogue
@@ -7479,7 +7532,8 @@ function renderDialog(it, text, draft, parked, asked) {
   if (!d && !menu && it.status === 'waiting' && text.trim()) menu = parseBlindMenu(text);
   const pk = !d && !menu && parked && parked.questions && parked.questions.length && parkedHidden() !== parked.id ? parked : null;
   const full = d ? dialogFull(d, asked) : null;
-  const sig = d ? JSON.stringify(d) + (full || '') : menu ? 'menu:' + JSON.stringify(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
+  const plan = d ? recommendedPlan(d, asked) : [];
+  const sig = d ? JSON.stringify(d) + (full || '') + (plan.length > 1 ? JSON.stringify(plan) + asked.id : '') : menu ? 'menu:' + JSON.stringify(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
   if (sig === lastDialogSig && box.dataset.pid === String(it.pid)) return;
   // Ne pas écraser une saisie en cours dans le panneau.
   const act = document.activeElement; if (act && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA') && box.contains(act) && act.value) return;
@@ -7508,6 +7562,14 @@ function renderDialog(it, text, draft, parked, asked) {
     os.append(b);
   }
   c.append(os);
+  // Au moins deux questions à répondre par leur option recommandée : d'un clic, et la ligne dessous dit lesquelles.
+  if (plan.length > 1) {
+    const row = el('div', 'row'), b = el('button', 'primary', T('★ Tout recommandé (' + plan.length + ')', '★ All recommended (' + plan.length + ')'));
+    b.title = T('Répond à ces ' + plan.length + ' questions par leur option recommandée, l’une après l’autre ; chaque question est relue à l’écran juste avant', 'Answers these ' + plan.length + ' questions with their recommended option, one after the other; each question is read on screen just before');
+    b.onclick = () => answerRecommended(it, asked.id, (keys, expect, what) => sendKeys(it, keys, expect, what));
+    row.append(b); c.append(row);
+    c.append(el('div', 'hint', plan.map(p => p.header + T(' : ', ': ') + p.label.replace(/\s*\((?:recommended|recommandée?)\)\s*$/i, '')).join(' · ')));
+  }
   // Choix multiple : le chiffre coche / décoche ; « Submit » se valide à part. Avec plusieurs questions, → mène à
   // l'onglet Submit (récapitulatif) ; sinon on descend du curseur jusqu'à la ligne Submit puis Entrée.
   if (d.multi && d.submit) {
