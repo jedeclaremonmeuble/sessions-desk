@@ -19,6 +19,11 @@
 // rend la main dès que l'UNE d'elles a fini, ou quand TOUTES ont fini avec `--all`, et écrit une ligne par session.
 // Une session fermée pendant l'attente compte comme finie (état `closed`).
 //
+// AUTRES POSTES (clé `peers`) : leurs sessions ouvertes sont dans la liste, marquées du poste (« @poste »), et se lisent,
+// s'attendent et reçoivent un message comme celles d'ici, par le relais du serveur (/api/peer/<poste>/…). « <ref>@<poste> »
+// ne cherche que sur ce poste ; un pid seul désigne toujours une session d'ici. `new` et les sessions fermées restent
+// à ce poste-ci. Un poste qui ne répond plus pendant une attente n'est pas une session fermée : on continue d'attendre.
+//
 // SESSION FERMÉE : quand aucune session ouverte ne correspond, la cible est cherchée parmi les sessions fermées
 // (/api/closed). `read` la lit telle quelle. `send` et `ask` la nomment et s'arrêtent ; avec `--reopen` ils la
 // rouvrent d'abord dans un nouvel onglet (/api/reopen, comme le bouton de la page), attendent qu'elle soit prête, puis
@@ -44,7 +49,9 @@ import { pathToFileURL } from 'node:url';
  *  « vue » la réponse que la personne n'a pas encore lue). */
 export const SESSION_MARK = '📨 Session ';
 
-export interface Sess { pid: number; sessionId: string; title?: string | null; name?: string | null; status?: string | null; cwd?: string | null; headless?: boolean; statusSince?: number | null; /** Session fermée (/api/closed) : dernière activité. */ lastActivity?: number | null }
+export interface Sess { pid: number; sessionId: string; title?: string | null; name?: string | null; status?: string | null; cwd?: string | null; headless?: boolean; statusSince?: number | null; /** Session fermée (/api/closed) : dernière activité. */ lastActivity?: number | null; /** Autre poste qui la porte ; absent : ce poste-ci. */ machine?: string }
+/** Un autre poste, tel que l'état le donne. */
+export interface PeerState { name: string; ok: boolean; error?: string | null; sessions?: Sess[] }
 export type State = 'working' | 'blocked' | 'idle';
 export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'help'; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
@@ -57,7 +64,9 @@ export const USAGE = `sd — work with the other Claude Code sessions of this ma
   sd ask  <session> <message…> [--timeout <seconds>] [--reopen]   send, wait for its turn to end, print its reply
   sd new  <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]   start a new session on that first message
 
-<session>: its pid, the start of its id (4 characters or more), or a piece of its title (one match only).
+<session>: its pid, the start of its id (4 characters or more), or a piece of its title (one match only). Sessions of
+your other machines ("peers") are listed too, marked @machine; <session>@<machine> looks there only (a pid alone is
+always a session of this machine). Closed sessions and new: this machine only.
 States: working, blocked (a dialog waits for the person), idle (ready).
 A closed session: read works as is; send and ask name it and stop, unless --reopen is given — it is then reopened
 in a new tab first.
@@ -125,15 +134,35 @@ export function pickClosed(closed: Sess[], ref: string): Sess | string | null {
   if (hit.length > 1) return `no open session matches "${ref}", and it matches ${hit.length} closed sessions: ${hit.slice(0, 6).map((s) => `${s.sessionId.slice(0, 8)} "${titleOf(s)}"`).join(', ')} — use the id`;
   return { ...hit[0]!, pid: 0, status: 'closed' };
 }
-/** La session que `ref` désigne parmi les sessions ouvertes (jamais une session sans terminal, jamais soi-même). */
-export function pick(sessions: Sess[], ref: string, self: string | null): Sess | string {
-  const open = sessions.filter((s) => !s.headless), r = ref.trim().toLowerCase();
+/** Les sessions ouvertes d'ici et des autres postes qui répondent ; une session vue des deux côtés est celle d'ici. */
+export function allSessions(local: Sess[], peers: PeerState[]): Sess[] {
+  const ids = new Set(local.map((s) => s.sessionId));
+  return [...local, ...peers.flatMap((p) => (p.ok ? (p.sessions ?? []).filter((s) => !ids.has(s.sessionId)).map((s) => ({ ...s, machine: p.name })) : []))];
+}
+/** Un autre poste n'est pas encore lu : le serveur ne les lit que tant qu'on le lui demande, et le premier état ne
+ *  porte que ce qu'il savait. */
+export const peersPending = (peers: PeerState[]): boolean => peers.some((p) => !p.ok && !p.error);
+/** « <ref>@<poste> » : la référence et le poste, quand ce poste est connu (sinon le « @ » fait partie du titre cherché). */
+export function splitRef(ref: string, machines: string[]): { ref: string; machine: string | null } {
+  const m = /^(.+)@([A-Za-z0-9-]+)$/.exec(ref.trim()), name = m?.[2]!.toLowerCase();
+  return m && machines.some((x) => x.toLowerCase() === name) ? { ref: m[1]!.trim(), machine: name! } : { ref: ref.trim(), machine: null };
+}
+/** Le poste dans une ligne : « @poste » ; rien pour ce poste-ci. */
+const at = (s: Pick<Sess, 'machine'>): string => (s.machine ? `@${s.machine}` : '');
+/** La route d'une session : celle d'ici, ou le relais vers son poste. */
+export const routeOf = (s: Pick<Sess, 'machine'>, path: string): string => (s.machine ? `/api/peer/${encodeURIComponent(s.machine)}${path.slice(4)}` : path);
+/** La session que `ref` désigne parmi les sessions ouvertes (jamais une session sans terminal, jamais soi-même).
+ *  `machines` : les autres postes ; `me` : le nom de celui-ci (« <ref>@<ce poste> » ne cherche qu'ici). */
+export function pick(sessions: Sess[], ref: string, self: string | null, machines: string[] = [], me: string | null = null): Sess | string {
+  const t = splitRef(ref, me ? [...machines, me] : machines), here = !!t.machine && !!me && t.machine === me.toLowerCase();
+  const open = sessions.filter((s) => !s.headless && (t.machine ? (here ? !s.machine : s.machine?.toLowerCase() === t.machine) : true)), r = t.ref.toLowerCase();
   // Dans l'ordre : le pid exact, puis le début de l'identifiant (qui peut n'être fait que de chiffres), puis le titre.
-  let hit: Sess[] = /^\d+$/.test(r) ? open.filter((s) => String(s.pid) === r) : [];
+  // Un pid ne vaut que sur son poste : sans poste nommé, celui d'ici.
+  let hit: Sess[] = /^\d+$/.test(r) ? open.filter((s) => String(s.pid) === r && (t.machine || !s.machine)) : [];
   if (!hit.length && /^[0-9a-f-]{4,36}$/.test(r)) hit = open.filter((s) => s.sessionId.toLowerCase().startsWith(r));
   if (!hit.length) hit = open.filter((s) => titleOf(s).toLowerCase().includes(r));
   if (!hit.length) return `${NO_OPEN} "${ref}" (sd list)`;
-  if (hit.length > 1) return `"${ref}" matches ${hit.length} sessions: ${hit.slice(0, 6).map((s) => `${s.sessionId.slice(0, 8)} "${titleOf(s)}"`).join(', ')} — use the id`;
+  if (hit.length > 1) return `"${ref}" matches ${hit.length} sessions: ${hit.slice(0, 6).map((s) => `${s.sessionId.slice(0, 8)}${at(s)} "${titleOf(s)}"`).join(', ')} — use the id`;
   if (self && hit[0]!.sessionId.toLowerCase() === self.toLowerCase()) return 'that is this very session';
   return hit[0]!;
 }
@@ -148,9 +177,10 @@ export function taskName(text: string): string {
   return (sp > 30 ? cut.slice(0, sp) : cut).replace(/[\s,;:]+$/, '') + '…';
 }
 
-/** Le message tel qu'il est tapé : marqué, signé de la session qui l'envoie, sur une ligne. */
-export function wrap(from: Sess | null, text: string): string {
-  const who = from ? `« ${titleOf(from).replace(/[«»]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80)} » (${from.sessionId.slice(0, 8)})` : '(unknown)';
+/** Le message tel qu'il est tapé : marqué, signé de la session qui l'envoie, sur une ligne. `machine` : le poste d'où il
+ *  part, quand il va sur un autre (« id@poste » : de quoi lui répondre). */
+export function wrap(from: Sess | null, text: string, machine: string | null = null): string {
+  const who = from ? `« ${titleOf(from).replace(/[«»]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80)} » (${from.sessionId.slice(0, 8)}${machine ? `@${machine}` : ''})` : '(unknown)';
   return `${SESSION_MARK}${who} : ${text.replace(/\s+/g, ' ').trim()}`;
 }
 
@@ -168,7 +198,7 @@ export function lastReply(items: Item[], strict = true): string {
 }
 
 export function row(s: Sess): string {
-  return `${s.sessionId.slice(0, 8)}  ${stateOf(s).padEnd(7)}  ${titleOf(s)}${s.cwd ? `  —  ${s.cwd}` : ''}`;
+  return `${s.sessionId.slice(0, 8)}  ${stateOf(s).padEnd(7)}  ${titleOf(s)}${s.machine ? `  ${at(s)}` : ''}${s.cwd ? `  —  ${s.cwd}` : ''}`;
 }
 
 export type WaitEnd = { end: 'ok'; state: State } | { end: 'timeout'; state: State | null } | { end: 'gone' } | { end: 'stalled' };
@@ -255,13 +285,28 @@ async function main(argv: string[]): Promise<number> {
     if (!r.ok && !j.error) throw new Error(`${path.split('?')[0]}: HTTP ${r.status}`);
     return j;
   };
-  let sessions: Sess[];
-  try { sessions = ((await api('/api/state')).sessions ?? []) as Sess[]; }
+  let sessions: Sess[] = [], peers: PeerState[] = [], here: string | null = null;
+  // Dernier état lu de chaque session d'un autre poste : son poste peut cesser de répondre sans qu'elle soit fermée.
+  const seenFar = new Map<string, Sess>();
+  const read = async (): Promise<Sess[]> => {
+    const st = await api('/api/state');
+    peers = (st.peers ?? []) as PeerState[];
+    here = /^https:\/\/([^./]+)\./.exec(String(st.server?.relay?.url ?? ''))?.[1]?.toLowerCase() ?? null;
+    const all = allSessions((st.sessions ?? []) as Sess[], peers), ids = new Set(all.map((s) => s.sessionId));
+    for (const s of all) if (s.machine) seenFar.set(s.sessionId, s);
+    for (const s of seenFar.values()) if (!ids.has(s.sessionId) && peers.some((p) => p.name === s.machine && !p.ok)) all.push(s);
+    return all;
+  };
+  try {
+    sessions = await read();
+    for (let i = 0; i < 12 && peersPending(peers); i++) { await new Promise((r) => setTimeout(r, 500)); sessions = await read(); }
+  }
   catch (e) { err(`sd: Sessions Desk does not answer on ${base} (${(e as Error).message})`); return 1; }
   if (a.cmd === 'list') {
     const open = sessions.filter((s) => !s.headless);
-    if (a.json) say(JSON.stringify(open.map((s) => ({ id: s.sessionId, pid: s.pid, state: stateOf(s), title: titleOf(s), cwd: s.cwd ?? null, self: !!self && s.sessionId === self }))));
+    if (a.json) say(JSON.stringify(open.map((s) => ({ id: s.sessionId, pid: s.pid, state: stateOf(s), title: titleOf(s), cwd: s.cwd ?? null, machine: s.machine ?? null, self: !!self && s.sessionId === self }))));
     else for (const s of open) say(row(s) + (self && s.sessionId === self ? '  (this session)' : ''));
+    for (const p of peers) if (!p.ok) err(`sd: machine ${p.name} does not answer${p.error ? ` (${p.error})` : ''}: its sessions are not listed`);
     return 0;
   }
   if (a.cmd === 'new') {
@@ -280,30 +325,31 @@ Folders offered: ${offered.slice(0, 15).join(' · ')}${offered.length > 15 ? ' �
     say(`started ${id.slice(0, 8)} in ${seen.cwd ?? cwd} — it works on your message; its reply: sd wait ${id.slice(0, 8)}, then sd read ${id.slice(0, 8)}`);
     return 0;
   }
+  const names = peers.map((p) => p.name);
   if (a.cmd === 'wait' && a.targets.length > 1) {
     const picked = new Map<string, Sess>();
     for (const ref of a.targets) {
-      const p = pick(sessions, ref, self);
+      const p = pick(sessions, ref, self, names, here);
       if (typeof p === 'string') { err(`sd: ${p.startsWith(NO_OPEN) ? `${p} — wait takes open sessions only` : p}`); return 1; }
       picked.set(p.sessionId, p);
     }
     const ids = [...picked.keys()];
-    const w = await waitMany(async () => ((await api('/api/state')).sessions ?? []) as Sess[], ids, { until: a.until, all: a.all, timeoutMs: a.timeout * 1000 });
+    const w = await waitMany(read, ids, { until: a.until, all: a.all, timeoutMs: a.timeout * 1000 });
     for (const id of ids) say(`${id.slice(0, 8)}  ${String(w.states.get(id)).padEnd(7)}  ${titleOf(picked.get(id)!)}`);
     if (w.end === 'ok') return 0;
     err(`sd: timed out after ${a.timeout} s — ${w.done.size} of ${ids.length} done`); return 3;
   }
-  const found = pick(sessions, a.target, a.cmd === 'read' ? null : self);
+  const found = pick(sessions, a.target, a.cmd === 'read' ? null : self, names, here);
   let t: Sess, closed = false;
   if (typeof found !== 'string') t = found;
   else {
     // Aucune session ouverte : la cible est peut-être fermée.
     const was = found.startsWith(NO_OPEN) ? pickClosed((((await api('/api/closed').catch(() => ({}))).closed ?? []) as Sess[]), a.target) : null;
-    if (was === null) { err(`sd: ${found}`); return 1; }
+    if (was === null) { const down = peers.filter((p) => !p.ok).map((p) => p.name); err(`sd: ${found}${down.length ? ` — not answering, so not searched: ${down.join(', ')}` : ''}`); return 1; }
     if (typeof was === 'string') { err(`sd: ${was}`); return 1; }
     t = was; closed = true;
   }
-  const fresh = async (): Promise<Sess | null> => (((await api('/api/state')).sessions ?? []) as Sess[]).find((s) => s.sessionId === t.sessionId) ?? null;
+  const fresh = async (): Promise<Sess | null> => (await read()).find((s) => s.sessionId === t.sessionId) ?? null;
   const stateNow = (): string => (closed ? 'closed' : stateOf(t));
   if (closed && a.cmd === 'wait') { err(`sd: the session is closed (${t.sessionId.slice(0, 8)} "${titleOf(t)}")`); return 1; }
   if (closed && a.cmd === 'read' && a.screen) { err(`sd: ${t.sessionId.slice(0, 8)} "${titleOf(t)}" is closed: it has no screen (sd read without --screen prints its last reply)`); return 1; }
@@ -316,13 +362,18 @@ Folders offered: ${offered.slice(0, 15).join(' · ')}${offered.length > 15 ? ' �
     if (o.end === 'timeout') { err(`sd: ${what} was reopened but is not ready after 120 s (state: ${o.state ?? 'not listed yet'}) — nothing was sent; send again once it is idle (sd list)`); return o.state === 'blocked' ? 4 : 3; }
     t = o.session; closed = false;
   }
-  const reply = async (): Promise<string> => lastReply(((await api('/api/transcript?id=' + t.sessionId)).items ?? []) as Item[]);
+  const transcript = async (): Promise<Item[]> => {
+    const j = await api(routeOf(t, '/api/transcript?id=' + t.sessionId));
+    if (t.machine && j.error) throw new Error(String(j.error));   // poste injoignable : jamais « pas de réponse »
+    return (j.items ?? []) as Item[];
+  };
+  const reply = async (): Promise<string> => lastReply(await transcript());
   if (a.cmd === 'read') {
-    if (a.screen) { const s = await api('/api/screen?pid=' + t.pid); say(a.json ? JSON.stringify({ id: t.sessionId, state: stateOf(t), screen: s.text ?? null }) : String(s.text ?? '(screen unreadable)')); return 0; }
-    const items = ((await api('/api/transcript?id=' + t.sessionId)).items ?? []) as Item[];
+    if (a.screen) { const s = await api(routeOf(t, '/api/screen?pid=' + t.pid)); say(a.json ? JSON.stringify({ id: t.sessionId, state: stateOf(t), screen: s.text ?? null }) : String(s.text ?? '(screen unreadable)')); return 0; }
+    const items = await transcript();
     const now = lastReply(items), text = now || lastReply(items, false), old = !now && !!text;   // en plein tour : la réponse du tour d'avant, dite comme telle
     say(a.json ? JSON.stringify({ id: t.sessionId, state: stateNow(), title: titleOf(t), reply: text, previousTurn: old })
-      : `[${t.sessionId.slice(0, 8)} "${titleOf(t)}" — ${stateNow()}${old ? ' — nothing written since its last message yet: this is the reply of the previous turn' : ''}]\n${text || '(no reply yet)'}`);
+      : `[${t.sessionId.slice(0, 8)}${at(t)} "${titleOf(t)}" — ${stateNow()}${old ? ' — nothing written since its last message yet: this is the reply of the previous turn' : ''}]\n${text || '(no reply yet)'}`);
     return 0;
   }
   if (a.cmd === 'wait') {
@@ -333,9 +384,9 @@ Folders offered: ${offered.slice(0, 15).join(' · ')}${offered.length > 15 ? ' �
   }
   // send, ask
   const me = self ? sessions.find((s) => s.sessionId === self) ?? null : null;
-  const r = await api('/api/send?pid=' + t.pid, { text: wrap(me, a.text) });
+  const r = await api(routeOf(t, '/api/send?pid=' + t.pid), { text: wrap(me, a.text, t.machine ? here : null) });
   if (r.error) { err(`sd: not sent — ${r.error}`); return stateOf((await fresh()) ?? t) === 'blocked' ? 4 : 1; }
-  if (a.cmd === 'send') { say(`sent to ${t.sessionId.slice(0, 8)} "${titleOf(t)}"${stateOf(t) === 'working' ? ' (queued: it is working)' : ''}`); return 0; }
+  if (a.cmd === 'send') { say(`sent to ${t.sessionId.slice(0, 8)}${at(t)} "${titleOf(t)}"${stateOf(t) === 'working' ? ' (queued: it is working)' : ''}`); return 0; }
   const w = await waitFor(fresh, { until: 'idle', timeoutMs: a.timeout * 1000, started: true, since: t.statusSince ?? null });
   if (w.end === 'gone') { err('sd: the session closed before answering'); return 1; }
   if (w.end === 'stalled') { err('sd: sent, but the session did not start working — read it (sd read) before sending again'); return 3; }

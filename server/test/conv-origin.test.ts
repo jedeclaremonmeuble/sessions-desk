@@ -120,6 +120,9 @@ describe('page : libellé et couleur selon la provenance', () => {
 
 describe('page : message tapé par une autre session (commande sd)', () => {
   const HEAD = '📨 Session « Refonte du panier » (aaaa1111) : ';
+  test('venue d’un autre poste : son identifiant et son poste', () => {
+    expect(convOrigin({ r: 'user', t: '📨 Session « Refonte du panier » (aaaa1111@portable) : où en es-tu ?' }, null)).toMatchObject({ cls: 'ses', text: 'où en es-tu ?', ses: { id: 'aaaa1111', machine: 'portable' } });
+  });
   test('la session qui écrit en titre, son texte sans la marque', () => {
     const o = convOrigin({ r: 'user', t: HEAD + 'où en es-tu ?' }, null);
     expect(o.cls).toBe('ses');

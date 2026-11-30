@@ -53,12 +53,24 @@ describe('ce qui ouvre le formulaire', () => {
   test('la palette et le sélecteur cherchent dans les mêmes champs d’une session', () => {
     expect(js).toMatch(/\nconst sesHay = it => \[it\.name, it\.sessionId, it\.cwd,/);
     expect(js).toMatch(/hay: sesHay\(it\), go: \(\) => select\(it\.key, true\),/);
-    expect(js).toMatch(/\nconst bcSessions = \(\) => allItems\(\)\.filter\(it => it\.kind === 'open' && !it\.headless && it\.key !== bcFrom\)\.map\(it => \(\{ key: it\.key, label: label\(it\), hay: sesHay\(it\),/);
+    expect(js).toMatch(/\nconst bcSessions = \(\) => allItems\(\)\.filter\(it => isLive\(it\) && !it\.headless && it\.key !== bcFrom\)\.map\(it => \(\{ key: it\.key, label: label\(it\), hay: sesHay\(it\),/);
   });
-  test('Tab dans la palette n’écrit qu’à une session de ce poste', () => {
-    expect(js).toMatch(/write: it\.kind === 'open' \? \(\) => openBc\(\{ to: it\.key,/);
+  test('Tab dans la palette écrit à une session ouverte, d’ici ou d’un autre poste', () => {
+    expect(js).toMatch(/write: isLive\(it\) && !it\.headless \? \(\) => openBc\(\{ to: it\.key,/);
   });
   test('l’envoi ne part qu’aux sessions qui peuvent recevoir, même choisies avant de se remettre au travail', () => {
     expect(js).toMatch(/const targets = bcEligible\(\)\.filter\(it => bcPick\.has\(it\.key\)\);/);
+  });
+});
+
+describe('envoi à des sessions de plusieurs postes', () => {
+  const bcPlan = new Function(grab(/\nfunction bcPlan\([^)]*\) \{[\s\S]*?\n\}\n/, 'bcPlan') + '; return bcPlan;')() as (t: unknown) => { here: number[]; far: Record<string, unknown[]> };
+  test('un pid d’un autre poste ne va jamais dans l’envoi groupé d’ici', () => {
+    const far = { pid: 101, machine: 'portable', key: 'b' }, far2 = { pid: 7, machine: 'portable', key: 'c' }, m = { pid: 101, machine: 'maison', key: 'd' };
+    expect(bcPlan([{ pid: 101, key: 'a' }, far, far2, m])).toEqual({ here: [101], far: { portable: [far, far2], maison: [m] } });
+    expect(bcPlan([])).toEqual({ here: [], far: {} });
+  });
+  test('« celles qui peuvent se fermer » ne choisit que des sessions de ce poste', () => {
+    expect(js).toContain("bcEligible().filter(it => it.kind === 'open' && closable(it))");
   });
 });
