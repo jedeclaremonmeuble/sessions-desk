@@ -663,6 +663,9 @@ On the machine itself (not remotely, not for another machine's file), 📂 posts
 posts `/api/edit`, under the same rules: the file is opened by the program of the `editor` setting (`openInEditor`,
 `files.ts`), started without a shell — the path is an argument, never a piece of a command line — and not waited
 for. The window shows the button only when `/api/files` answers `editor: true` (a program is declared and exists).
+With that answer, a click on the link of a code file (`fileIsCode`, pure: by extension, not the types the window has
+a view for) posts `/api/edit` straight away (`editFile`) instead of opening the window, which 👁 next to the link
+still opens; if the editor does not start, the window opens.
 
 A session id in a message Claude wrote — its first 8 characters, or the whole id, in plain text or in a `code`
 span — becomes a link that shows that session when the page lists it: open, closed recently, or on another machine

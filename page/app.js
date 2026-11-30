@@ -7895,6 +7895,7 @@ const fileHits = new Map(), fileMeta = new Map();     // clé -> chemin trouvé 
 const fileMiss = new Map();                           // clé -> heure du « rien » : redemandé après une minute (fichier écrit depuis)
 const fileWait = new Map(), filePending = new Set();  // groupe -> { f, names } à demander ; clés demandées
 let fileTimer = null;
+let fileEditor = false;                               // ce poste a un éditeur déclaré (réglage `editor`), d'après /api/files
 function withFiles(it, text, draw) {
   if (!it || !it.sessionId) return draw();
   const prev = mdFiles; mdFiles = { id: it.sessionId, machine: it.machine || null, hints: sessionHints(text).join(',') };
@@ -7919,14 +7920,30 @@ function fileCode(name, label) {
   }
   return c;
 }
+// PURE (testée) : un fichier de code ou de configuration, d'après son nom — celui qu'on lit mieux dans son éditeur que
+// dans la fenêtre d'un fichier. Ni un Markdown, un CSV, un JSON ou un HTML (la fenêtre a une vue pour eux), ni un
+// journal ou un texte simple.
+function fileIsCode(name) {
+  const s = String(name == null ? '' : name).split(/[\\/]/).pop(), m = /\.([A-Za-z0-9]{1,12})$/.exec(s);
+  if (!m) return /^(dockerfile|makefile|jenkinsfile|gemfile|rakefile)$/i.test(s);
+  return /^(cs|csx|csproj|sln|slnx|props|targets|razor|cshtml|vb|fs|fsx|ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|py|rb|go|rs|java|kt|kts|scala|swift|c|h|cpp|cc|cxx|hpp|php|pl|lua|r|dart|sql|ps1|psm1|psd1|sh|bash|zsh|bat|cmd|css|scss|sass|less|xml|xaml|yml|yaml|toml|ini|tf|proto|graphql|gradle)$/.test(m[1].toLowerCase());
+}
 function fileLink(f, name, path, label) {
   const w = el('span', 'mdfile' + (label ? ' lb' : '')), a = el('a'), d = el('a', 'mdfdl', '⬇'), stop = e => e.stopPropagation();   // tuile de la mosaïque : le clic n'ouvre pas la session
   const view = fileViewKind(path || name);   // ce que la visionneuse sait montrer ; le reste (archive, document bureautique) : le navigateur
   a.href = view ? location.pathname + fileViewUrl(f, name) : fileUrl(f, name); a.target = '_blank'; a.rel = 'noopener'; a.append(el('code', null, label || name));
-  a.title = path + (view ? T(' — clic : lire dans une fenêtre', ' — click: read in a window') : T(' — clic : ouvrir dans un onglet', ' — click: open in a tab'));
-  a.onclick = view ? e => { e.stopPropagation(); if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openFileView(f, name); } : stop;
+  // Un fichier de code s'ouvre droit dans l'éditeur du poste quand il y en a un (réglage `editor`), sur CE poste
+  // seulement ; 👁 garde alors sa fenêtre de lecture à un clic.
+  const direct = !!view && fileEditor && !REMOTE && canWrite && !f.machine && fileIsCode(path || name);
+  a.title = path + (direct ? T(' — clic : ouvrir dans l’éditeur du poste', ' — click: open in the editor of this machine') : view ? T(' — clic : lire dans une fenêtre', ' — click: read in a window') : T(' — clic : ouvrir dans un onglet', ' — click: open in a tab'));
+  a.onclick = view ? e => { e.stopPropagation(); if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); if (direct) void editFile(f, name); else openFileView(f, name); } : stop;
   d.href = fileUrl(f, name, true); d.title = T('Télécharger ', 'Download ') + path; d.setAttribute('download', name.split(/[\\/]/).pop()); d.onclick = stop;
   w.append(a, d);
+  if (direct) {
+    const v = el('a', 'mdfdl', '👁'); v.href = a.href; v.title = T('Lire dans une fenêtre : ', 'Read in a window: ') + path;
+    v.onclick = e => { e.preventDefault(); e.stopPropagation(); openFileView(f, name); };
+    w.append(v);
+  }
   // 📂 : l'explorateur s'ouvre sur le fichier, sur CE poste — ni à distance, ni pour le fichier d'un autre poste.
   if (!REMOTE && canWrite && !f.machine) {
     const x = el('a', 'mdfdl', '📂'); x.href = '#'; x.title = T('Ouvrir dans l’explorateur : ', 'Show in Explorer: ') + path;
@@ -7934,6 +7951,13 @@ function fileLink(f, name, path, label) {
     w.append(x);
   }
   return w;
+}
+// Ouvre le fichier dans l'éditeur du poste (/api/edit) ; si l'éditeur ne part pas, sa fenêtre de lecture le remplace.
+async function editFile(f, name) {
+  try {
+    const r = await post('/api/edit?id=' + encodeURIComponent(f.id) + '&name=' + encodeURIComponent(name) + (f.hints ? '&hints=' + f.hints : ''));
+    if (r.error) { say(r.error); openFileView(f, name); } else say(T('ouvert dans l’éditeur : ' + name, 'opened in the editor: ' + name));
+  } catch { say(T('échec de la demande', 'request failed')); }
 }
 async function revealFile(f, name) {
   try {
@@ -7951,7 +7975,7 @@ async function resolveFiles() {
     let found = {};
     try {
       const r = await fetch(sx(f.machine ? { machine: f.machine } : null, '/api/files?id=' + encodeURIComponent(f.id) + '&names=' + encodeURIComponent(list.join('\n')) + (f.hints ? '&hints=' + f.hints : '')), { cache:'no-store' });
-      if (r.ok) found = (await r.json()).found || {};
+      if (r.ok) { const j = await r.json(); found = j.found || {}; if (!f.machine) fileEditor = !!j.editor; }
     } catch { /* serveur absent : les noms restent du texte */ }
     list.forEach((n, i) => { fileHits.set(keys[i], found[n] || ''); if (!found[n]) fileMiss.set(keys[i], Date.now()); });
     keys.forEach(k => filePending.delete(k));

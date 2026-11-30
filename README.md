@@ -221,7 +221,8 @@ longer explanations.
   each with the same "Source" button. An image or a PDF is shown in that window too; any other text file is shown
   with line numbers. Ctrl+click opens the same view in a tab; ⬇ downloads the file. An archive or an office
   document is downloaded. The window only reads; with the `editor` setting, its ✎ button opens the file in that
-  program — on the machine itself, never remotely.
+  program — on the machine itself, never remotely. With that setting, a click on a code file (`.ts`, `.cs`, `.py`,
+  `.sql`, `.yml`…) opens it in that program directly, and 👁 next to its name opens the read-only window.
 - **Taking a launcher request over yourself** — with the `launcher` module, a finished run has "Resume in a tab",
   which reopens its conversation as it is, and "Take over in a fresh session", which opens the new-session form
   prefilled with the request and the folder of that run. There the starters apply (`newSession.starters`: a scoping
