@@ -29,6 +29,8 @@
 //     "clients": 1,                          // nombre de clients liés
 //     "teamsUrl": "https://teams.microsoft.com/…",   // le fil de discussion du ticket, s'il en a un
 //     "prs": ["https://github.com/org/depot/pull/42"],   // les PR liées au ticket ; une mergée le dit livré
+//     "people": [ { "name": "MARTIN Camille", "role": "requester" } ],   // qui le ticket concerne : `requester` (l'a
+//                                            // ouvert), `owner` (répond de son domaine), `follower` (le suit)
 //     "exchanges": [ {                       // les échanges, dans n'importe quel ordre
 //       "id": 1, "type": "…", "date": "2026-11-19T13:00:00", "author": "…", "text": "…",
 //       "requester": true,                   // écrit par le demandeur
@@ -37,7 +39,7 @@
 //       "files": 0                           // nombre de pièces jointes
 //     } ] }
 //
-// Le détail d'une demande du lanceur lit tout (launcher.ts, `hdSummary`) ; l'étiqueteur ne lit que `title`, `domain`, `requester` et `assignee`.
+// Le détail d'une demande du lanceur lit tout (launcher.ts, `hdSummary`) ; l'étiqueteur ne lit que `title`, `domain`, `requester`, `assignee` et `people`.
 
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
@@ -45,10 +47,24 @@ import { dirname, isAbsolute } from 'node:path';
 /** Un échange d'un ticket, tel que le contrat de lecture l'écrit. */
 export interface TicketExchange { id?: number | null; type?: string | null; date?: string | null; author?: string | null; text?: string | null;
   requester?: boolean; teams?: boolean; draft?: boolean; files?: number }
+/** Une personne que le ticket concerne : qui l'a ouvert, qui répond de son domaine, qui le suit. */
+export interface TicketPerson { name: string; role: 'requester' | 'owner' | 'follower' }
+/** `people` du contrat de lecture, nettoyé : noms non vides (60 caractères), sans doublon, 12 personnes au plus ; un
+ *  rôle inconnu vaut `follower`. null : personne. PURE. */
+export function ticketPeople(raw: unknown): TicketPerson[] | null {
+  const out: TicketPerson[] = [], seen = new Set<string>();
+  for (const x of Array.isArray(raw) ? raw : []) {
+    const p = obj(x); if (!p || typeof p.name !== 'string') continue;
+    const name = p.name.replace(/\s+/g, ' ').trim().slice(0, 60), k = name.toLowerCase();
+    if (!name || seen.has(k) || out.length >= 12) continue;
+    seen.add(k); out.push({ name, role: p.role === 'requester' || p.role === 'owner' ? p.role : 'follower' });
+  }
+  return out.length ? out : null;
+}
 /** Un ticket, tel que le contrat de lecture l'écrit (voir l'en-tête du fichier). */
 export interface TicketDoc { id: number | string; title?: string | null; description?: string | null; requester?: string | null; assignee?: string | null;
   createdAt?: string | null; prs?: string[] | null; status?: string | null; priority?: string | null; kind?: string | null; domain?: string | null; severity?: string | null;
-  clients?: number; teamsUrl?: string | null; exchanges?: TicketExchange[] }
+  clients?: number; teamsUrl?: string | null; people?: TicketPerson[] | null; exchanges?: TicketExchange[] }
 
 /** La réponse de la commande de lecture : l'objet du contrat, ou null si ce n'en est pas un. Les champs ne sont pas
  *  validés ici : chaque lecteur garde ce qu'il affiche. PURE. */

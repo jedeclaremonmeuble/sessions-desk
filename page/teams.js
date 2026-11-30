@@ -346,8 +346,24 @@ function businessAsk(qs, to, work, en) {
   steps.forEach((s, i) => out.push((i + 1) + '. ' + s));
   return out.join('\n');
 }
-// Le formulaire « Demander au métier » : les questions à transmettre (toutes cochées), le destinataire (retenu d'une
-// fois sur l'autre) et le bouton, qui remet la consigne à `use`.
+// À QUI DEMANDER : les personnes que le ticket de la session concerne (`people`, lues par l'étiqueteur), le demandeur
+// d'abord, puis qui répond du domaine, puis qui suit le ticket ; à défaut, ou en complément, le demandeur et le
+// responsable des tags de la session. Sans doublon. PURE (testée).
+function baskPeople(people, tags) {
+  const out = [], seen = new Set();
+  const add = (name, role) => { const n = String(name || '').replace(/\s+/g, ' ').trim(), k = n.toLowerCase(); if (!n || seen.has(k)) return; seen.add(k); out.push({ name: n, role }); };
+  const list = (Array.isArray(people) ? people : []).filter(p => p && typeof p === 'object'), ts = (Array.isArray(tags) ? tags : []).filter(t => t && typeof t === 'object');
+  for (const p of list) if (p.role === 'requester') add(p.name, 'requester');
+  for (const t of ts) if (t.axis === 'demandeur') add(t.v, 'requester');
+  for (const p of list) if (p.role === 'owner') add(p.name, 'owner');
+  for (const p of list) if (p.role !== 'requester' && p.role !== 'owner') add(p.name, 'follower');
+  for (const t of ts) if (t.axis === 'responsable') add(t.v, 'assignee');
+  return out;
+}
+const BASK_ROLE = () => ({ requester: T('demandeur', 'requester'), owner: T('référent du domaine', 'domain owner'), follower: T('suit le ticket', 'follows the ticket'), assignee: T('responsable du ticket', 'ticket assignee') });
+// Le formulaire « Demander au métier » : les questions à transmettre (toutes cochées), le destinataire — choisi dans
+// la liste des personnes du ticket, le demandeur par défaut, ou tapé (retenu d'une fois sur l'autre) — et le bouton,
+// qui remet la consigne à `use`.
 function businessAskForm(qs, it, label, title, hint, use) {
   const box = el('details', 'bask'), picks = [];
   box.append(el('summary', null, T('💬 Demander au métier sur Teams', '💬 Ask a colleague on Teams')));
@@ -357,14 +373,23 @@ function businessAskForm(qs, it, label, title, hint, use) {
   });
   const row = el('div', 'row'), to = document.createElement('input'); to.type = 'text'; to.placeholder = T('À qui ? Prénom Nom', 'To whom? First Last');
   try { to.value = localStorage.getItem('cc.bask.to') || ''; } catch {}
+  const who = baskPeople(it.people, it.tags), roles = BASK_ROLE(), sel = who.length ? document.createElement('select') : null;
+  if (sel) {
+    sel.title = T('Les personnes que le ticket de la session concerne', 'The people the session’s ticket concerns');
+    for (const p of who) { const o = document.createElement('option'); o.value = p.name; o.textContent = p.name + ' — ' + roles[p.role]; sel.append(o); }
+    const o = document.createElement('option'); o.value = ''; o.textContent = T('Quelqu’un d’autre…', 'Someone else…'); sel.append(o);
+    to.hidden = true; sel.onchange = () => { to.hidden = !!sel.value; if (!sel.value) to.focus(); };
+  }
   const go = el('button', null, label); go.title = title;
   const fire = () => {
-    const msg = businessAsk(qs.filter((_, i) => !picks.length || picks[i].checked), to.value, isLive(it) && it.aidlc ? it.aidlc : null, T(false, true));
+    const name = sel && sel.value ? sel.value : to.value;
+    const msg = businessAsk(qs.filter((_, i) => !picks.length || picks[i].checked), name, isLive(it) && it.aidlc ? it.aidlc : null, T(false, true));
     if (!msg) { to.focus(); return; }
-    try { localStorage.setItem('cc.bask.to', to.value.trim()); } catch {}
+    if (!(sel && sel.value)) try { localStorage.setItem('cc.bask.to', to.value.trim()); } catch {}
     use(msg);
   };
   go.onclick = fire; to.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); fire(); } };
+  if (sel) row.append(sel);
   row.append(to, go); box.append(row, el('div', 'hint', hint));
   return box;
 }

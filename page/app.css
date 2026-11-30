@@ -997,7 +997,7 @@ body.ro .crow .cb button { display:none; }
 .runlive.stale { border-left-color:var(--ask); }
 .runlive-l.stale { color:var(--ask); }
 /* Questions mises de côté (« Chat about this ») : la carte de questions, sans attente — repliable. */
-.dlg .bask { margin-top:12px; } .dlg .bask > summary { cursor:pointer; width:max-content; } .dlg .bask .bq { display:block; margin-top:6px; font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
+.dlg .bask { margin-top:12px; } .dlg .bask select { flex:1 1 220px; min-width:0; } .dlg .bask > summary { cursor:pointer; width:max-content; } .dlg .bask .bq { display:block; margin-top:6px; font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
 .dlg.parked { border-left-color:var(--line); } .dlg.parked > summary { cursor:pointer; color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .dlg.parked[open] > summary { margin-bottom:10px; }
 /* Brouillons de nouvelle session : en tête de liste, puce en pointillés (rien ne tourne), bouton de suppression en rouge. */
 .row-s.draft { --c:var(--idle); } .row-s.draft .dot { background:transparent; border:1.5px dashed var(--c); box-sizing:border-box; }
