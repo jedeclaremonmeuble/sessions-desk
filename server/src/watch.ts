@@ -20,7 +20,7 @@ import { Actions } from './actions.ts';
 import { laterKey, laterStep, type RelaunchLater } from './relaunch-later.ts';
 import { T } from './i18n.ts';
 import { hostname } from 'node:os';
-import type { EventCommands } from './events.ts';
+import type { EventCommands, SdEvent } from './events.ts';
 
 export class Watch {
   readonly d: Dashboard;
@@ -53,12 +53,21 @@ export class Watch {
     // hd : le clic ouvre le dernier run ; pass (« automate:passe ») : le clic ouvre la passe d'un automate
     this.#keep({ at: nowMs(), kind, sessionId: session.sessionId, title, text, ...(hd ? { hd } : {}), ...(pass ? { pass } : {}) });
     this.d.driver.call('toast', { title, text, launch: toastLaunch(this.d.cfg.url, kind, session, hd, pass) }).catch(() => undefined);
+    this.#emit(kind, session.sessionId, title, text, hd, pass);
+  }
+  /** Un événement sans toast : une ligne dans les notifications de la page, et les commandes d'événement — avec ce
+   *  que sa sorte ajoute à l'événement (`extra` : jalon AI-DLC, ticket). */
+  signal(kind: string, sessionId: string | null, title: string, text: string, extra: Partial<SdEvent> = {}): void {
+    this.#keep({ at: nowMs(), kind, sessionId, title, text });
+    this.#emit(kind, sessionId, title, text, undefined, undefined, extra);
+  }
+  #emit(kind: string, sessionId: string | null, title: string, text: string, hd?: string, pass?: string, extra: Partial<SdEvent> = {}): void {
     const entries = this.d.cfg.modules.events;
     if (this.events && entries.length) {
       // Le lien de la page (pas cc-focus://, qui n'ouvre rien ailleurs que sur ce poste).
-      const q = pass ? `?pass=${encodeURIComponent(pass)}` : hd ? `?run=${hd}` : kind === 'launcher' ? '?view=launcher' : session.sessionId ? `?sel=${encodeURIComponent(session.sessionId)}` : '';
+      const q = pass ? `?pass=${encodeURIComponent(pass)}` : hd ? `?run=${hd}` : kind === 'launcher' ? '?view=launcher' : sessionId ? `?sel=${encodeURIComponent(sessionId)}` : '';
       const remote = this.remoteOrigin();
-      this.events.emit(entries, { kind, at: nowMs(), title, text, sessionId: session.sessionId, url: this.d.cfg.url + q, remoteUrl: remote ? `${remote.replace(/\/+$/, '')}/${q}` : null, machine: hostname() });
+      this.events.emit(entries, { ...extra, kind, at: nowMs(), title, text, sessionId, url: this.d.cfg.url + q, remoteUrl: remote ? `${remote.replace(/\/+$/, '')}/${q}` : null, machine: hostname() });
     }
   }
   /** Une ligne dans les notifications de la page, sans toast et sans commande d'événement (échec d'une de ces commandes). */

@@ -11,7 +11,7 @@ import { VitalsProbe } from './vitals.ts';
 import { ClaudeCodeProbe } from './claude-code.ts';
 import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
-import { AidlcProbe } from './aidlc.ts';
+import { AidlcMilestones, AidlcProbe, ticketIn, type AidlcMilestone, type AidlcWork } from './aidlc.ts';
 import { FlagsProbe, type FlagsSession } from './flags.ts';
 import { ConnectionsProbe } from './connections.ts';
 import { namedProbes } from './probes.ts';
@@ -218,6 +218,8 @@ export class Server {
   readonly environments: EnvironmentsProbe | null;
   /** Travail AI-DLC des sessions (module « aidlc », lu à chaud dans la configuration) : lectures seules. */
   readonly aidlc = new AidlcProbe();
+  /** Titre et sujet des sessions du dernier état, pour dire de qui est un jalon AI-DLC. */
+  #aidlcWho = new Map<string, { label: string; topic: string | null }>();
   /** Feature flags des sessions (module « flags », lu à chaud dans la configuration) : une commande du poste, lecture seule. */
   readonly flags = new FlagsProbe();
   /** Connexion des outils en ligne de commande (module « connections », relu à chaud) : tâches de fond permises. */
@@ -297,6 +299,12 @@ export class Server {
       this.watch.events = new EventCommands((label, why) => this.watch.note('event', T(`Commande d’événement « ${label} » en échec`, `Event command “${label}” failed`), why));
       this.watch.remoteOrigin = () => this.remoteOrigin;
     }
+    // Jalons AI-DLC (aidlc.ts) : sur le serveur principal seulement — une seule annonce par poste.
+    if (!this.cfg.noBackground && this.cfg.primary) {
+      const file = d.sf('sessions-dashboard-aidlc-milestones.json');
+      const seen = new AidlcMilestones({ read: () => readJson(file), write: (t) => setContentAtomic(file, t) }, (sid, w, m) => this.#aidlcMilestone(sid, w, m));
+      this.aidlc.onPass = (works) => { try { seen.note(works, nowMs()); } catch (e) { this.logError(`jalons aidlc : ${(e as Error).message}`); } };
+    }
     this.uploadDir = join(this.cfg.claude, `uploads${this.cfg.suffix}`);
     { const last = d.sf('sessions-dashboard-peers-last.json');   // dernier relevé de chaque poste, pour le dire quand il ne répond plus
       this.peers = new Peers(this.cfg.primary ? this.cfg.peers : [], () => this.remoteOrigin, undefined, { read: () => readJson(last), write: (t) => setContentAtomic(last, t) }); }
@@ -341,6 +349,18 @@ export class Server {
   #loopWatch = new LoopWatch({ now: nowMs, log: perfNote });
   beat(): void { this.#beat = nowMs(); this.#loopWatch.beat(); }
   get errorsLog(): string { return this.d.sf(`sessions-dashboard-errors${this.cfg.suffix}.log`); }
+  /** Un jalon du plan d'une session : une ligne de la page et l'événement `aidlc` du module « events ». */
+  #aidlcMilestone(sessionId: string, w: AidlcWork, m: AidlcMilestone): void {
+    const who = this.#aidlcWho.get(sessionId), name = w.label ?? 'AI-DLC';
+    const what = m.step === 'start' ? T('travail commencé', 'work started') : m.step === 'end' ? T('plan terminé', 'plan finished') : T(`phase « ${m.phase} » terminée`, `phase “${m.phase}” finished`);
+    const ticket = ticketIn(this.cfg.modules.tickets?.pattern, who?.topic ?? null, who?.label ?? '', w.project, w.intent);
+    const stages = new Set(w.stages.filter((s) => m.step === 'end' || (m.step === 'phase' && s.phase === m.phase)).map((s) => s.slug));
+    this.watch.signal('aidlc', sessionId, `${who?.label || w.intent} : ${name}, ${what}`, T(`${w.intent} — ${m.done} étapes sur ${m.total}`, `${w.intent} — ${m.done} of ${m.total} stages`), {
+      ...(ticket ? { ticket } : {}),
+      aidlc: { step: m.step, label: name, intent: w.intent, project: w.project, scope: w.scope, plan: w.plan, phase: m.phase, done: m.done, total: m.total,
+        files: w.files.filter((f) => stages.has(f.stage)).map((f) => ({ path: f.path, stage: f.stage, questions: f.questions })) },
+    });
+  }
   logError(msg: string): void { try { addContent(this.errorsLog, `${new Date().toISOString().slice(0, 19)} ${msg}`); } catch { /* idem */ } }
 
   // ───────────── démarrage, arrêt ─────────────
@@ -862,7 +882,11 @@ export class Server {
           // Module « aidlc » : passe détachée, lectures seules — aussi sur un serveur en lecture seule. Sa commande
           // du poste, elle, est une tâche de fond : pas lancée quand elles sont interdites.
           const am = this.cfg.modules.aidlc;
-          if (am && !(am.command.length && this.cfg.noBackground)) this.aidlc.maybeRun(now, ((st as { sessions?: { sessionId: string; cwd: string | null; wt: string | null; headless?: boolean }[] }).sessions ?? []).filter((x) => !x.headless).map((x) => ({ sessionId: x.sessionId, cwd: x.cwd, wt: x.wt })), am.command, am.everySeconds); else this.aidlc.clear();
+          if (am && !(am.command.length && this.cfg.noBackground)) {
+            const open = ((st as { sessions?: { sessionId: string; cwd: string | null; wt: string | null; headless?: boolean; title?: string | null; name?: string | null; topicHd?: string | null }[] }).sessions ?? []).filter((x) => !x.headless);
+            this.#aidlcWho = new Map(open.map((x) => [x.sessionId, { label: psString(x.title ?? x.name), topic: x.topicHd ?? null }]));
+            this.aidlc.maybeRun(now, open.map((x) => ({ sessionId: x.sessionId, cwd: x.cwd, wt: x.wt })), am.command, am.everySeconds);
+          } else this.aidlc.clear();
           // Module « flags » : la commande du poste est une tâche de fond — pas lancée quand elles sont interdites.
           const fm = this.cfg.modules.flags;
           if (fm && !this.cfg.noBackground) this.flags.maybeRun(now, flagsSessions(st), fm); else this.flags.clear();
