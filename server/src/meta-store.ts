@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import type { Meta } from './state.ts';
 
 /** Les fichiers dont dépend le calcul d'un Meta. Un fichier ajouté à cette chaîne se déclare ici. */
-export const META_SOURCES = ['state.ts', 'quiet.ts', 'queued.ts', 'util.ts', 'meta-store.ts', 'pr-inherit.ts'];
+export const META_SOURCES = ['state.ts', 'quiet.ts', 'kept-suggestion.ts', 'queued.ts', 'util.ts', 'meta-store.ts', 'pr-inherit.ts'];
 
 let stamp: string | null = null;
 /** Empreinte du code qui calcule un Meta ; calculée une fois. Un fichier illisible donne une empreinte qui ne se
@@ -57,7 +57,7 @@ export function parseMeta(text: string | null | undefined, stampOf: string): Map
     if (!v || typeof v !== 'object') continue;
     const m = v as Record<string, unknown>;
     if (typeof m.path !== 'string' || !m.path || typeof m.len !== 'number' || !(m.len >= 0)) continue;
-    if (!str(m.title) || !str(m.customTitle) || !str(m.prUrl) || !str(m.cwd) || !str(m.reply) || !str(m.model) || !str(m.wt)) continue;
+    if (!str(m.title) || !str(m.customTitle) || !str(m.prUrl) || !str(m.cwd) || !str(m.reply) || !str(m.model) || !str(m.wt) || !str(m.turn)) continue;
     if (!num(m.pr) || !num(m.tokens) || !num(m.createdAt)) continue;
     const quiet = m.quiet as { at?: unknown; why?: unknown } | null | undefined;
     if (quiet != null && (typeof quiet !== 'object' || typeof quiet.at !== 'number' || typeof quiet.why !== 'string')) continue;
@@ -70,6 +70,7 @@ export function parseMeta(text: string | null | undefined, stampOf: string): Map
       pr: m.pr ?? null, prUrl: m.prUrl ?? null, cwd: m.cwd ?? null, reply: m.reply ?? null, tokens: m.tokens ?? null, model: m.model ?? null,
       wt: m.wt ?? null, recette: m.recette === true, ...(cites !== undefined ? { workCites: cites as NonNullable<Meta['workCites']> } : {}),
       queued: queued as Meta['queued'], quiet: quiet ? { at: quiet.at as number, why: quiet.why as string } : null, createdAt: m.createdAt ?? null,
+      ...(m.turn ? { turn: m.turn } : {}),
     });
   }
   return out;

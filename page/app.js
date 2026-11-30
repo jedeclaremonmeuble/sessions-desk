@@ -1246,9 +1246,12 @@ const asksOf = it => asks(it.reply) || !!(it.askVerdict && it.askVerdict.v);
 // PROPOSITION MONTRÉE pour une session : celle de Claude Code si l'écran en porte une (`screen`), sinon la PROPOSITION DE
 // REPLI du petit modèle (askVerdict.reply : la réponse la plus probable, seulement quand la session t'attend). Claude
 // Code n'en génère pas quand son terminal n'a pas le focus à la fin du tour — le cas courant quand on travaille d'ici.
+// Entre les deux, la PROPOSITION GARDÉE (keptSuggestion) : celle de Claude Code à ce tour, effacée de l'écran par une
+// commande locale (/model, /recap…) ; `kept` : tapée comme un texte, jamais telle quelle si elle était coupée (« … »).
 // `guessed` change la marque (💭 au lieu de 💡) et l'envoi : texte tapé, rien à revérifier à l'écran. Pure.
 function suggestionOf(it, screen) {
   if (screen) return { text: screen, guessed: false };
+  if (it && it.keptSuggestion) return { text: it.keptSuggestion, guessed: false, kept: true };
   const v = it && it.askVerdict;
   return v && v.v && v.reply ? { text: v.reply, guessed: true } : null;
 }
@@ -3749,15 +3752,15 @@ function mosaicReplyBox(it) {
 function mosaicSuggestBox(it, sug) {
   const box = el('div', 'msug'), go = el('button', 'primary', sug.guessed ? T('▶ Envoyer', '▶ Send') : T('▶ Lancer', '▶ Launch'));
   const lab = el('span', 'slabel', sug.guessed ? T('💭 Réponse probable', '💭 Likely reply') : T('💡 Proposition de Claude Code', '💡 Claude Code suggestion')); if (sug.guessed) lab.title = GUESS_TIP();
-  go.title = sug.guessed ? T('Tape cette réponse dans la session et l’envoie', 'Types this reply into the session and sends it') : T('Lance cette proposition dans la session ; le serveur revérifie qu’elle est encore à l’écran', 'Launches this suggestion in the session; the server checks again that it is still on screen');
-  go.onclick = async e => { e.stopPropagation(); go.disabled = true; await launchSuggestion(it, sug.text, sug.guessed); if (notice) mosaicNote(notice); };
+  go.title = sug.guessed || sug.kept ? T('Tape cette réponse dans la session et l’envoie', 'Types this reply into the session and sends it') : T('Lance cette proposition dans la session ; le serveur revérifie qu’elle est encore à l’écran', 'Launches this suggestion in the session; the server checks again that it is still on screen');
+  go.onclick = async e => { e.stopPropagation(); go.disabled = true; await launchSuggestion(it, sug.text, sug.guessed, sug.kept); if (notice) mosaicNote(notice); };
   const ed = el('button', null, T('✎ Modifier', '✎ Edit')); ed.title = T('Recopie la proposition dans la zone de réponse', 'Copies the suggestion into the reply box');
   ed.onclick = e => {
     e.stopPropagation(); const text = sug.text.endsWith('…') ? sug.text.slice(0, -1).trimEnd() : sug.text;
     draftSave(sessionStorage, it.key, text); draftTell(it.key, text); mosaicReplying.add(it.key); mosaicNodes.delete(it.key); renderMosaic(); const ta = mosaicArea(it.key); if (ta) ta.focus();
   };
   const tx = el('span', 'stext', sug.text), ref = stepRef(it, sug.text); if (ref) tx.append(' ', ref);
-  box.append(lab, tx, go, ed);
+  box.append(lab, tx, ...(sug.kept && sug.text.endsWith('…') ? [] : [go]), ed);   // gardée et coupée : seulement à compléter
   return box;
 }
 // Tuile de REPLI pour un élément dont la tuile n'a pas pu être construite : elle dit qu'il attend, reste cliquable, et
@@ -3820,7 +3823,7 @@ function renderMosaic(force) {
    try {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
-    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
+    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + (t.it.keptSuggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
     const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? dl.dlg.sig : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
@@ -4811,11 +4814,11 @@ function renderList() {
       if (sg) {                                          // proposition de Claude Code : ▶ la lance sans ouvrir la session
         const line = el('span', 'sug'), cut = sg.endsWith('…');
         const go = el('button', 'sgo', '▶');
-        go.title = cut ? T('Coupée à l’écran : lancée telle que Claude Code l’a écrite (Tab puis Entrée dans le terminal)', 'Cut off on screen: launched as Claude Code wrote it (Tab then Enter in the terminal)') : T('Lancer cette proposition (revérifiée à l’écran juste avant)', 'Launch this suggestion (checked again on screen just before)');
-        go.onclick = e => { e.stopPropagation(); launchSuggestion(it, sg); };
+        go.title = sp.kept ? T('Envoyer cette proposition', 'Send this suggestion') : cut ? T('Coupée à l’écran : lancée telle que Claude Code l’a écrite (Tab puis Entrée dans le terminal)', 'Cut off on screen: launched as Claude Code wrote it (Tab then Enter in the terminal)') : T('Lancer cette proposition (revérifiée à l’écran juste avant)', 'Launch this suggestion (checked again on screen just before)');
+        go.onclick = e => { e.stopPropagation(); launchSuggestion(it, sg, false, sp.kept); };
         go.ondblclick = e => e.stopPropagation();
         const sh = stepHint(it.steps, sg);
-        line.append(go, el('span', 'stx', '💡 ' + sg + (sh ? ' → ' + sh : ''))); line.title = T('Proposition de Claude Code : ' + sg, 'Claude Code suggestion: ' + sg) + (sh ? '\n→ ' + sh : ''); r.append(line);
+        line.append(...(sp.kept && cut ? [] : [go]), el('span', 'stx', '💡 ' + sg + (sh ? ' → ' + sh : ''))); line.title = T('Proposition de Claude Code : ' + sg, 'Claude Code suggestion: ' + sg) + (sh ? '\n→ ' + sh : ''); r.append(line);
       }
       r.title = label(it) + (it.model ? T('\nmodèle : ', '\nmodel: ') + it.model : '') + (it.tokens ? T('\ncontexte : ' + it.tokens.toLocaleString(LOCALE) + ' tokens', '\ncontext: ' + it.tokens.toLocaleString('en-GB') + ' tokens') : '');
       r.onclick = () => select(it.key);
@@ -5867,7 +5870,7 @@ async function sendReply(force = false) {
   const akey = 'reply:' + it.key;
   if (attBusy(akey)) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   const text = withAttachments(akey, inp.value);
-  if (!text) { const sg = suggestShown(it, inp); if (sg) launchSuggestion(it, sg, suggestGuessed); return; }
+  if (!text) { const sg = suggestShown(it, inp); if (sg) { if (suggestKept && sg.endsWith('…')) fillSuggestion(); else launchSuggestion(it, sg, suggestGuessed, suggestKept); } return; }
   if (!force && !await slashConfirm(text, cmdKey(it), '« ' + label(it) + ' »')) return;
   const queued = it.status === 'busy';
   sending = true; inp.disabled = $('sendbtn').disabled = true; say(T((queued ? 'mise en file pour « ' : 'envoi à « ') + label(it) + ' »…', (queued ? 'queueing for "' : 'sending to "') + label(it) + '"…'));
@@ -5885,14 +5888,15 @@ async function sendReply(force = false) {
 // à l'écran. Coupée à l'écran (« … »), elle n'est pas tapée mais acceptée dans le terminal (Tab, Entrée) : le serveur
 // n'en connaît pas la fin. Tab dans la zone vide, ✎ ou la touche p la recopient dans la zone pour l'ajuster.
 // PROPOSITION DE REPLI (suggestionOf) : même place, marquée 💭 ; « ▶ Envoyer » la tape comme une réponse ordinaire.
-let suggestion = null, suggestKey = null, suggestGuessed = false, suggestHint = '', promptSugSig = '';
+// PROPOSITION GARDÉE (suggestionOf, kept) : même place et même marque 💡 ; coupée, Entrée la recopie pour la compléter.
+let suggestion = null, suggestKey = null, suggestGuessed = false, suggestKept = false, suggestHint = '', promptSugSig = '';
 function renderSuggest(it, s) {
   const live = byKey(it.key) || it, p = canWrite && (it.status === 'idle' || it.status === 'shell') ? suggestionOf(live, s) : null;
   s = p ? p.text : null;
   const hint = p ? stepHint(live.steps, s) : '';
-  const sig = p ? (p.guessed ? '💭' : '') + s + (hint ? '\n→' + hint : '') : '';
+  const sig = p ? (p.guessed ? '💭' : p.kept ? '💡' : '') + s + (hint ? '\n→' + hint : '') : '';
   if (suggestKey === it.key && promptSugSig === sig) return;
-  suggestKey = it.key; suggestion = s; suggestGuessed = !!(p && p.guessed); suggestHint = hint; promptSugSig = sig;
+  suggestKey = it.key; suggestion = s; suggestGuessed = !!(p && p.guessed); suggestKept = !!(p && p.kept); suggestHint = hint; promptSugSig = sig;
   renderDetail();                                        // texte grisé et bouton de la zone de réponse
 }
 // La proposition à montrer dans la zone de réponse de `it`, ou null (zone non vide : on y tape autre chose).
@@ -5903,8 +5907,11 @@ function suggestShown(it, inp) {
 function syncSendBtn(it) {
   const inp = $('sendtext'), btn = $('sendbtn'), ed = $('sugedit'); if (!inp || !btn) return;
   const s = suggestShown(it, inp), queue = it && it.status === 'busy';
-  btn.textContent = s ? (suggestGuessed ? T('▶ Envoyer', '▶ Send') : T('▶ Lancer', '▶ Launch')) : queue ? T('Mettre en file', 'Queue') : T('Envoyer', 'Send');
+  const fill = suggestKept && s && s.endsWith('…');
+  btn.textContent = fill ? T('✎ Compléter', '✎ Complete') : s ? (suggestGuessed ? T('▶ Envoyer', '▶ Send') : T('▶ Lancer', '▶ Launch')) : queue ? T('Mettre en file', 'Queue') : T('Envoyer', 'Send');
   btn.title = !s ? '' : suggestGuessed ? T('Tape cette réponse probable dans la session et l’envoie  ( Entrée )', 'Types this likely reply into the session and sends it  ( Enter )')
+    : fill ? T('Recopie la proposition dans la zone : elle était coupée à l’écran, sa fin est à écrire  ( Entrée )', 'Copies the suggestion into the box: it was cut off on screen, its end is yours to write  ( Enter )')
+    : suggestKept ? T('Tape cette proposition dans la session et l’envoie  ( Entrée )', 'Types this suggestion into the session and sends it  ( Enter )')
     : s.endsWith('…') ? T('Accepte la proposition dans le terminal (Tab puis Entrée) : c’est son texte complet qui part, pas la version coupée', 'Accepts the suggestion in the terminal (Tab then Enter): its full text is sent, not the cut-off version')
     : T('Tape cette proposition dans la session et l’envoie (revérifiée à l’écran juste avant)  ( Entrée )', 'Types this suggestion into the session and sends it (checked again on screen just before)  ( Enter )');
   if (ed) ed.hidden = !s;
@@ -5913,11 +5920,11 @@ function fillSuggestion() {
   const inp = $('sendtext'); if (!inp || inp.disabled || !suggestion) return false;
   inp.value = suggestion.endsWith('…') ? suggestion.slice(0, -1).trimEnd() : suggestion; growArea(inp); syncSendBtn(selected && byKey(selected)); inp.focus(); return true;
 }
-async function launchSuggestion(it, text, guessed) {
+async function launchSuggestion(it, text, guessed, kept) {
   if (!text || sending) return;
   sending = true; say(T('lancement de la proposition dans « ' + label(it) + ' »…', 'launching the suggestion in "' + label(it) + '"…'));
   try {
-    const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(guessed ? { text, guessed: true } : { text, suggestion: true }) })).json();
+    const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(guessed ? { text, guessed: true } : kept ? { text, kept: true } : { text, suggestion: true }) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error); else say(T('proposition lancée dans « ' + label(it) + ' »', 'suggestion launched in "' + label(it) + '"'));
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; tick();
@@ -7125,7 +7132,7 @@ function renderDetail(force) {
     // Proposition : sur une ligne, comme dans le terminal (coupée par « … » en CSS) ; l'étape visée passe au survol.
     const sg = suggestKey === it.key && !queue && can ? suggestion : null;
     syncSendBtn(it); inp.classList.toggle('sugph', !!sg);
-    inp.placeholder = sg ? (suggestGuessed ? '💭 ' : '💡 ') + sg + (tiny ? '' : T('   ( Entrée : ' + (suggestGuessed ? 'envoyer' : 'lancer') + ' · Tab : modifier )', '   ( Enter: ' + (suggestGuessed ? 'send' : 'launch') + ' · Tab: edit )'))
+    inp.placeholder = sg ? (suggestGuessed ? '💭 ' : '💡 ') + sg + (tiny ? '' : T('   ( Entrée : ' + (suggestGuessed ? 'envoyer' : suggestKept && sg.endsWith('…') ? 'compléter' : 'lancer') + ' · Tab : modifier )', '   ( Enter: ' + (suggestGuessed ? 'send' : suggestKept && sg.endsWith('…') ? 'complete' : 'launch') + ' · Tab: edit )'))
       : tiny ? (queue ? T('Message…', 'Message…') : can ? T('Répondre…', 'Reply…') : T('Pas d’invite libre', 'No free prompt'))
       : queue ? T('La session travaille : ton message sera mis en file  ( r )  — Entrée pour l’ajouter · Maj+Entrée : à la ligne', 'The session is working: your message will be queued  ( r )  — Enter to add it · Shift+Enter: new line')
       : can ? T('Répondre à cette session…  ( r )  — Entrée pour envoyer · Maj+Entrée : à la ligne', 'Reply to this session…  ( r )  — Enter to send · Shift+Enter: new line')
@@ -7133,7 +7140,7 @@ function renderDetail(force) {
     $('sendhint').textContent = queue ? T('Tapé dans l’invite de la session pendant qu’elle travaille : Claude Code le met en file et le prend dès qu’il peut (comme dans le terminal). Seulement si son invite est vide — les retours à la ligne y deviennent des espaces.', 'Typed into the session prompt while it works: Claude Code queues it and takes it as soon as it can (as in the terminal). Only if its prompt is empty — line breaks become spaces.')
       : can ? T('Tapé dans le terminal de la session, seulement si son invite est vide — les retours à la ligne y deviennent des espaces.', 'Typed into the session terminal, only if its prompt is empty — line breaks become spaces.') : '';
     inp.title = (sg ? (suggestGuessed ? T('Réponse probable : ', 'Likely reply: ') + sg + '\n' + GUESS_TIP() : T('Proposition de Claude Code : ', 'Claude Code suggestion: ') + sg
-      + (sg.endsWith('…') ? T('\nCoupée à l’écran (…) : Entrée envoie son texte complet, que la page ne peut pas lire ; Tab pour la réécrire.', '\nCut off on screen (…): Enter sends its full text, which the page cannot read; Tab to rewrite it.') : ''))
+      + (suggestKept ? T('\nEffacée du terminal par une commande (/model, /recap…), gardée ici jusqu’au prochain tour.', '\nCleared from the terminal by a command (/model, /recap…), kept here until the next turn.') : sg.endsWith('…') ? T('\nCoupée à l’écran (…) : Entrée envoie son texte complet, que la page ne peut pas lire ; Tab pour la réécrire.', '\nCut off on screen (…): Enter sends its full text, which the page cannot read; Tab to rewrite it.') : ''))
       + (suggestHint ? '\n→ ' + suggestHint : '') + '\n\n' : '') + $('sendhint').textContent;   // l'aide n'occupe plus une ligne sous la zone : elle passe au survol
   }
   renderPromptsOnly(it);
