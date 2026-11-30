@@ -1701,11 +1701,36 @@ function validationBadge(v) {
   const ok = v.settled - v.refused, pl = (n, one, many) => n + ' ' + (n > 1 ? many : one);
   const parts = [ok ? pl(ok, T('validée', 'approved'), T('validées', 'approved')) : null, v.refused ? v.refused + T(' refus', ' refused') : null, v.pending ? v.pending + T(' à préciser', ' to clarify') : null,
     v.expected ? '⏳ ' + pl(v.expected, T('attendue', 'expected'), T('attendues', 'expected')) : null, v.unqualified ? '⚠️ ' + pl(v.unqualified, T('réponse non qualifiée', 'unqualified reply'), T('réponses non qualifiées', 'unqualified replies')) : null,
-    v.unanswered ? pl(v.unanswered, T('sans réponse', 'unanswered'), T('sans réponse', 'unanswered')) : null].filter(Boolean);
+    v.unanswered ? pl(v.unanswered, T('sans réponse', 'unanswered'), T('sans réponse', 'unanswered')) : null,
+    v.diverging ? '⚠️ ' + pl(v.diverging, T('aux avis divergents', 'with diverging answers'), T('aux avis divergents', 'with diverging answers')) : null].filter(Boolean);
   return (ok || v.refused || v.pending ? '✅ ' : '') + (parts.join(' · ') || pl(v.total, 'question', 'questions'));
 }
 // Âge court (comme teamsWaitLine) : « 40 min », « 3 h », « 2 j ».
 const valAge = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
+// La recopie d'une décision sur son ticket, dite en fin de ligne : rien tant que le module est éteint. Le ticket est
+// celui que la décision nomme ; sans ticket nommé, la ligne le dit en alerte (la note n'existe nulle part) — « aucun
+// ticket » choisi n'en est pas une. Pure (testée : server/test/page-pure.test.ts).
+function valCopyNote(i) {
+  return !i.exported || i.withdrawn ? '' : i.exported === 'ok' ? T(' · 📌 recopiée sur ' + (i.hd || 'le ticket'), ' · 📌 copied to ' + (i.hd || 'the ticket'))
+    : i.exported === 'echec' ? T(' · ⚠️ recopie en échec' + (i.hd ? ' sur ' + i.hd : ''), ' · ⚠️ copy to ' + (i.hd || 'the ticket') + ' failed')
+    : i.exported === 'attente' ? T(' · recopie à réessayer', ' · copy to retry')
+    : i.exported === 'a-venir' ? T(' · ⏳ note à venir sur ' + i.hd, ' · ⏳ note coming on ' + i.hd)
+    : i.noTicket ? T(' · sans ticket', ' · no ticket')
+    : i.exported === 'skip:sans --hd' ? T(' · ⚠️ aucun ticket nommé : pas de note', ' · ⚠️ no ticket named: no note') : T(' · non recopiée (' + i.exported.slice(5) + ')', ' · not copied (' + i.exported.slice(5) + ')');
+}
+// « modifiée n fois » : la même personne a changé de décision (ou la question a été retirée puis reprise). Pure.
+function valChanged(n) {
+  return n ? T(' · modifiée ' + n + ' fois', ' · changed ' + n + (n > 1 ? ' times' : ' time')) : '';
+}
+// Plusieurs personnes ont tranché la même question : chacune a sa décision (`answers`). Pure.
+function valMany(i) {
+  return !!i && !i.withdrawn && Array.isArray(i.answers) && i.answers.length > 1;
+}
+// La décision d'une personne, dans une question que plusieurs ont tranchée. Pure (testée : server/test/page-pure.test.ts).
+function valAnswerLine(a) {
+  const at = new Date(a.at).toLocaleString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return (a.validator || '?') + ' · ' + (VAL_FR[a.decision] || a.decision) + ' · ' + at + ' (' + (VAL_CH[a.channel] || a.channel) + ')' + valChanged(a.changes) + valCopyNote(a);
+}
 function validationLine(i, now) {
   const at = new Date(i.at).toLocaleString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const since = i.expectedAt ? T(' depuis ', ' for ') + valAge((now || Date.now()) - i.expectedAt) : '';
@@ -1713,16 +1738,13 @@ function validationLine(i, now) {
     return i.q + ' · ' + (i.state === 'attendue' ? T('⏳ attendue de ', '⏳ expected from ') + (i.to || '?') + since
       : i.state === 'non-qualifiee' ? T('⚠️ ' + (i.to || '?') + ' a répondu, la session n’a rien enregistré', '⚠️ ' + (i.to || '?') + ' replied, the session recorded nothing')
       : T('sans réponse de ' + (i.to || '?') + ' (attente expirée)', 'no reply from ' + (i.to || '?') + ' (wait expired)'));
+  // Plusieurs personnes : qui a dit quoi, et l'alerte quand un accord et un refus se font face. Le détail de chacune
+  // (date, canal, recopie) est dans la question dépliée.
+  if (valMany(i))
+    return i.q + ' · ' + (i.state === 'divergente' ? T('⚠️ avis divergents', '⚠️ diverging answers') : i.state === 'a-preciser' ? VAL_FR['a-preciser'] : T(i.answers.length + ' avis', i.answers.length + ' answers'))
+      + ' · ' + i.answers.map(a => (a.validator || '?') + T(' : ', ': ') + (VAL_FR[a.decision] || a.decision)).join(' · ') + valChanged(i.changes);
   return i.q + ' · ' + (i.withdrawn ? T('retirée', 'withdrawn') : VAL_FR[i.decision] || i.decision) + ' · ' + (i.validator || '?') + ' · ' + at + ' (' + (VAL_CH[i.channel] || i.channel) + ')'
-    + (i.changes ? T(' · modifiée ' + i.changes + ' fois', ' · changed ' + i.changes + (i.changes > 1 ? ' times' : ' time')) : '')
-    // Recopie sur le ticket : rien tant que le module est éteint. Le ticket est celui que la décision nomme ; sans
-    // ticket nommé, la ligne le dit en alerte (la note n'existe nulle part) — « aucun ticket » choisi n'en est pas une.
-    + (!i.exported || i.withdrawn ? '' : i.exported === 'ok' ? T(' · 📌 recopiée sur ' + (i.hd || 'le ticket'), ' · 📌 copied to ' + (i.hd || 'the ticket'))
-      : i.exported === 'echec' ? T(' · ⚠️ recopie en échec' + (i.hd ? ' sur ' + i.hd : ''), ' · ⚠️ copy to ' + (i.hd || 'the ticket') + ' failed')
-      : i.exported === 'attente' ? T(' · recopie à réessayer', ' · copy to retry')
-      : i.exported === 'a-venir' ? T(' · ⏳ note à venir sur ' + i.hd, ' · ⏳ note coming on ' + i.hd)
-      : i.noTicket ? T(' · sans ticket', ' · no ticket')
-      : i.exported === 'skip:sans --hd' ? T(' · ⚠️ aucun ticket nommé : pas de note', ' · ⚠️ no ticket named: no note') : T(' · non recopiée (' + i.exported.slice(5) + ')', ' · not copied (' + i.exported.slice(5) + ')'));
+    + valChanged(i.changes) + valCopyNote(i);
 }
 // Une décision à laquelle on peut encore nommer un ticket : tranchée, pas en note quelque part (la recopie l'a écartée).
 // Pure (testée : server/test/page-pure.test.ts).
@@ -1730,27 +1752,30 @@ function valNeedsTicket(i) {
   return !!i && !i.withdrawn && !!i.evt && typeof i.exported === 'string' && (i.exported.startsWith('skip:') || i.exported === 'a-venir');
 }
 // « Nommer le ticket » : la décision est recopiée en note interne sur ce ticket à la passe suivante du veilleur.
-async function nameValTicket(i, sid) {
+// `a` : la décision d'une personne, quand la question en porte plusieurs (chacune a sa note).
+async function nameValTicket(i, sid, a) {
   if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const d0 = a || i;
   const hd = await formDialog('teamdlg', (d, end) => {
-    d.append(el('div', 'askq', T('Ticket de la décision ' + i.q, 'Ticket of decision ' + i.q)), el('div', 'askbody', i.question));
+    d.append(el('div', 'askq', T('Ticket de la décision ' + i.q, 'Ticket of decision ' + i.q) + (a ? ' · ' + a.validator : '')), el('div', 'askbody', i.question));
     d.append(el('div', 'askbody', T('La décision sera recopiée en note interne sur ce ticket. Une note écrite ne se retire pas.', 'The decision will be copied as an internal note on this ticket. A written note cannot be taken back.')));
-    const inp = el('input'); inp.type = 'text'; inp.value = i.hd || ''; inp.placeholder = T('référence du ticket', 'ticket reference'); inp.maxLength = 40;
+    const inp = el('input'); inp.type = 'text'; inp.value = d0.hd || ''; inp.placeholder = T('référence du ticket', 'ticket reference'); inp.maxLength = 40;
     const none = el('button', '', T('Aucun ticket', 'No ticket')), no = el('button', '', T('Annuler', 'Cancel')), ok = el('button', 'primary', T('Nommer le ticket', 'Name the ticket'));
     none.title = T('Cette question ne relève d’aucun ticket : rien n’est recopié, et la ligne n’est plus en alerte', 'This question belongs to no ticket: nothing is copied, and the line is no longer flagged');
     none.onclick = () => end('aucun'); no.onclick = () => end(null); ok.onclick = () => { if (inp.value.trim()) end(inp.value.trim()); };
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') ok.click(); });
-    const btns = el('div', 'askbtns'); btns.append(...(i.noTicket ? [] : [none]), no, ok);
+    const btns = el('div', 'askbtns'); btns.append(...(d0.noTicket ? [] : [none]), no, ok);
     d.append(inp, btns); setTimeout(() => inp.focus(), 0);
   });
   if (!hd) return;
-  const r = await postJson('/api/teams-validation-ticket', { sessionId: i.sessionId || sid, q: i.q, hd });
+  // `evt` : un identifiant peut nommer plusieurs questions d'une session, la décision n'en nomme qu'une.
+  const r = await postJson('/api/teams-validation-ticket', { sessionId: i.sessionId || sid, q: i.q, hd, evt: d0.evt });
   say(r && r.error ? r.error : hd === 'aucun' ? T(i.q + ' : aucun ticket', i.q + ': no ticket') : T(i.q + ' : note à venir sur ' + hd, i.q + ': note coming on ' + hd));
 }
 // Bloc des validations repliable. Replié, il le reste tant que ses décisions ne changent pas : une décision
 // nouvelle, modifiée ou retirée change sa signature et le rouvre. Pure (testée : server/test/page-pure.test.ts).
 function valsFoldSig(items) {
-  return (Array.isArray(items) ? items : []).map(i => [i.sessionId || '', i.q, i.state, i.decision, i.at, i.withdrawn ? 'w' : ''].join(':')).join('|');
+  return (Array.isArray(items) ? items : []).map(i => [i.sessionId || '', i.key || i.q, i.state, i.decision, i.at, i.withdrawn ? 'w' : ''].join(':')).join('|');
 }
 const VALS_FOLD_KEY = 'sd.valsFolded';
 let valsFolded = (() => { try { const o = JSON.parse(localStorage.getItem(VALS_FOLD_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } })();
@@ -1768,18 +1793,25 @@ function valGroups(items) {
 // le bloc est reconstruit à chaque rafraîchissement.
 const valsOpen = new Set();
 function valRow(i, full, sess, sid) {
-  const id = (i.sessionId || '') + ':' + i.q;
-  const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.decision === 'refuse' || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre') + (full ? '' : ' fold' + (valsOpen.has(id) ? ' open' : '')), validationLine(i, data.now));
+  const id = (i.sessionId || '') + ':' + (i.key || i.q), many = valMany(i);
+  const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.state === 'divergente' || (!many && i.decision === 'refuse') || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre') + (full ? '' : ' fold' + (valsOpen.has(id) ? ' open' : '')), validationLine(i, data.now));
   l.append(el('div', 'tx vq', i.question));
-  if (i.reserve) l.append(el('div', 'tx vx', T('Réserve : ', 'Reservation: ') + i.reserve));
-  if (i.quote) l.append(el('div', 'tx vx q', T('« ' + i.quote + ' »', '"' + i.quote + '"')));
-  if (sess) { const s = data.sessions.find(x => x.sessionId === i.sessionId); l.append(el('div', 'tx vx', T('Session : ', 'Session: ') + (s ? label(s) : String(i.sessionId || '?').slice(0, 8)))); }
-  if (canWrite && valNeedsTicket(i) && (i.sessionId || sid)) {
-    const b = el('button', 'vtk', i.hd || i.noTicket ? T('Changer le ticket', 'Change the ticket') : T('Nommer le ticket', 'Name the ticket'));
+  const tkBtn = d => {
+    const b = el('button', 'vtk', d.hd || d.noTicket ? T('Changer le ticket', 'Change the ticket') : T('Nommer le ticket', 'Name the ticket'));
     b.title = T('Dire sur quel ticket cette décision doit être recopiée en note interne', 'Say which ticket this decision must be copied to as an internal note');
-    b.onclick = e => { e.stopPropagation(); void nameValTicket(i, sid); };
-    l.append(b);
+    b.onclick = e => { e.stopPropagation(); void nameValTicket(i, sid, many ? d : null); };
+    return b;
+  };
+  const tkOk = canWrite && (i.sessionId || sid);
+  // Une décision par personne : sa ligne, sa réserve, sa citation, sa note sur le ticket.
+  for (const d of many ? i.answers : [i]) {
+    if (many) l.append(el('div', 'tx vx va', valAnswerLine(d)));
+    if (d.reserve) l.append(el('div', 'tx vx', T('Réserve : ', 'Reservation: ') + d.reserve));
+    if (d.quote) l.append(el('div', 'tx vx q', T('« ' + d.quote + ' »', '"' + d.quote + '"')));
+    if (many && tkOk && valNeedsTicket(d)) l.append(tkBtn(d));
   }
+  if (sess) { const s = data.sessions.find(x => x.sessionId === i.sessionId); l.append(el('div', 'tx vx', T('Session : ', 'Session: ') + (s ? label(s) : String(i.sessionId || '?').slice(0, 8)))); }
+  if (!many && tkOk && valNeedsTicket(i)) l.append(tkBtn(i));
   if (!full) {
     l.title = T('Cliquer pour déplier ou replier cette question', 'Click to unfold or fold this question');
     l.onclick = () => {

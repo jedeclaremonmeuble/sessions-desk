@@ -779,6 +779,23 @@ A reply that settles a business question (Teams, email, a ticket note, or report
 with `validation record`, with the exact quote as proof. With `export` in the `teams` module, each decision is also
 written as an internal note on the ticket it names. Off by default.
 
+A question is an id **in a thread**, and each person has their own decision on it:
+
+- **The same id in two threads is two questions.** Ids (`Q1`, `Q2`…) restart with each message, so a `Q1` asked in
+  another chat, email or ticket is another line on the page, with its own text, state and ticket. A decision
+  reported without a written reply joins the question with the same text, or the one addressed to that person or
+  already settled by them; otherwise it is a question of its own. Declaring (`validation expect`) an id that is
+  already settled, with another text, opens a new question, which takes the replies that follow in that thread;
+  after a "to clarify" it is the same question, reworded. A question declared without `--chat` or `--ticket` is
+  attached to the message sent closest to it, which is a guess: declaring it again with its thread, or the reply
+  arriving in another thread, moves it there instead of adding a line.
+- **Several people on one question.** The last decision wins for the same person only ("modifiée n fois" counts
+  those changes). When one person approves and another refuses, the question is flagged "⚠️ avis divergents" and
+  leaves the settled count; unfolded, it shows each person's decision, quote and note on the ticket.
+- **When an id names several questions**, `validation withdraw` and `validation ticket` refuse and list them: add
+  `--validator "<First Last>"` (or `--chat <thread>`). On a question several people settled,
+  `validation withdraw --validator …` takes back that person's decision only.
+
 ```json
 "teams": { "enabled": true, "export": { "command": ["python", "C:/tools/tickets.py", "validationnote"], "ticketPattern": "ABC-(\\d+)" } }
 ```

@@ -1666,18 +1666,29 @@ export interface ValEvent {
   evidence?: { chatId: string; messageId: string; at: number } | null; quote?: string;
   /** hd : le ticket que la question nomme ; none : « aucun ticket », dit explicitement (`--hd aucun`). */
   scope?: { hd?: string | null; none?: boolean; doc?: string | null; pr?: string | null }; recordedBy: 'session' | 'owner'; note?: string | null;
+  /** withdraw, ticket : les événements visés (`evt` d'une déclaration ou d'une décision) — un identifiant peut nommer
+   *  plusieurs questions, une référence n'en nomme qu'une. Absent d'un journal plus ancien : la question touchée en dernier. */
+  refs?: string[];
 }
 /** attendue : posée, rien de tranché · non-qualifiee : une réponse a été transmise il y a plus de 2 h et la session n'a rien
- *  enregistré · sans-reponse : l'attente du fil a expiré · tranchee / a-preciser : décision enregistrée · retiree. */
-export type ValState = 'attendue' | 'non-qualifiee' | 'sans-reponse' | 'tranchee' | 'a-preciser' | 'retiree';
+ *  enregistré · sans-reponse : l'attente du fil a expiré · tranchee / a-preciser : décision enregistrée · divergente :
+ *  une personne a validé, une autre refusé · retiree. */
+export type ValState = 'attendue' | 'non-qualifiee' | 'sans-reponse' | 'tranchee' | 'a-preciser' | 'divergente' | 'retiree';
+/** La décision en cours d'une personne sur une question (sa dernière), et sa recopie sur le ticket. */
+export interface ValAnswer {
+  validator: string; decision: ValDecision; reserve: string | null; channel: ValChannel | null; at: number; quote: string; evt: string;
+  hd: string | null; noTicket: boolean; /** fois où cette personne a changé de décision */ changes: number; exported?: string;
+}
 export interface ValItem {
+  /** identité de la question dans la session : son identifiant, suivi de « ~2 », « ~3 »… quand il nomme plusieurs questions. */ key: string;
+  /** une décision par personne quand plusieurs ont tranché ; les champs de la ligne sont alors ceux de la plus récente. */ answers?: ValAnswer[];
   q: string; question: string; decision: ValDecision | null; reserve: string | null; validator: string | null; channel: ValChannel | null; at: number; quote: string; withdrawn: boolean; changes: number;
   state: ValState; to: string | null; expectedAt: number | null; chatId: string | null;
   /** ticket que la décision nomme (`--hd`), tel qu'écrit ; null sans ticket. */ hd?: string | null;
   /** « aucun ticket » dit explicitement (`--hd aucun`) : rien à recopier, et ce n'est pas un oubli. */ noTicket?: boolean;
   /** dernière décision et sa recopie sur le ticket ('ok', 'skip:<raison>', 'echec', 'attente' ; 'a-venir' : ticket nommé après coup, pas encore recopiée). */ evt: string | null; exported?: string;
 }
-export interface ValSummary { total: number; settled: number; refused: number; pending: number; expected: number; unqualified: number; unanswered: number; items: ValItem[] }
+export interface ValSummary { total: number; settled: number; refused: number; pending: number; expected: number; unqualified: number; unanswered: number; /** questions aux avis divergents */ diverging: number; items: ValItem[] }
 /** Une réponse transmise sans validation enregistrée depuis ce délai : la session a oublié de qualifier. */
 export const UNQUALIFIED_MS = 2 * 3_600_000;
 /** Une question déclarée se rattache à l'attente de la même session envoyée à moins de ce délai (avant ou après). */
@@ -1774,7 +1785,6 @@ export function buildValEvent(kind: string, f: Record<string, string>, sessionId
   return { event: { v: 1, evt, kind: 'answer', at: now, sessionId, q, question: clip(question, 300), decision, reserve: reserve ? clip(reserve, 300) : null, validator: clip(validator, 80), channel, evidence: ev, quote, scope, recordedBy } };
 }
 
-/** État courant de chaque question : son dernier événement l'emporte, les changements sont comptés. Ordre : 1re apparition. Pur. */
 /** Attente où une question déclarée a été posée : même session (et même fil si précisé), envoyée au plus près de la
  *  déclaration, à EXPECT_LINK_MS au plus ; puis la plus récente du même fil (une relance remplace l'attente). Pur. */
 export function linkedWait(e: Pick<ValEvent, 'sessionId' | 'at' | 'chat'>, waits: Wait[]): Wait | null {
@@ -1785,42 +1795,160 @@ export function linkedWait(e: Pick<ValEvent, 'sessionId' | 'at' | 'chat'>, waits
   const chain = mine.filter((w) => w.chatId === best!.chatId && w.chatId && w.sentAt >= best!.sentAt).sort((a, b) => b.sentAt - a.sentAt);
   return chain[0] ?? best;
 }
-/** État courant de chaque question : son dernier événement l'emporte, les changements sont comptés. Ordre : 1re apparition.
- *  Les questions déclarées (expect) sans décision prennent l'état de l'attente du fil. Pur. */
-export function foldValidations(events: ValEvent[], waits: Wait[] = [], now = Date.now()): ValSummary {
-  const by = new Map<string, ValItem>();
+const nameWords = (s: string | null | undefined) => squash(s ?? '').split(' ').filter(Boolean);
+/** Même personne : mêmes mots, ou un nom court contenu dans le nom complet (« Camille » et « Camille Martin »). Pur. */
+export function samePerson(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = nameWords(a), y = nameWords(b);
+  if (!x.length || !y.length) return false;
+  const [few, many] = x.length <= y.length ? [x, y] : [y, x];
+  return few.every((w) => many.includes(w));
+}
+const bareText = (s: string) => squash(s).replace(/[^\p{L}\p{N}]+/gu, '');
+/** Même question : même texte à la ponctuation près, ou l'un coupé de l'autre ; un texte absent n'est celui d'aucune. Pur. */
+export function sameQuestion(a: string, b: string): boolean {
+  const x = bareText(a), y = bareText(b);
+  return !!x && !!y && (x.startsWith(y) || y.startsWith(x));
+}
+
+/** Une question en cours de lecture : sa ligne, les événements qu'elle a absorbés, ses destinataires, la décision en
+ *  cours de chaque personne (la plus récente en dernier). `soft` : son fil n'est que deviné (le message envoyé au plus
+ *  près de sa déclaration, linkedWait) — ni dit par la session (`--chat`, `--ticket`), ni prouvé par une réponse. */
+interface Quest { item: ValItem; evts: Set<string>; tos: string[]; by: Map<string, ValAnswer>; touched: number; soft: boolean }
+const ACCEPTS: ReadonlySet<ValDecision> = new Set<ValDecision>(['valide', 'valide-reserve']);
+/** État d'une question d'après les décisions en cours : un accord et un refus ensemble sont des avis divergents. Pur. */
+function answersState(live: ValAnswer[]): ValState {
+  if (live.some((a) => a.decision === 'refuse') && live.some((a) => ACCEPTS.has(a.decision))) return 'divergente';
+  return live.some((a) => a.decision === 'a-preciser') ? 'a-preciser' : 'tranchee';
+}
+
+/** Lecture du journal d'une session. Une question, c'est un identifiant DANS un fil : deux « Q1 » posés dans deux fils
+ *  sont deux questions, et dans une question chaque personne a sa décision (la dernière de CETTE personne l'emporte).
+ *  `find` dit à quelle question se rattacherait un événement. Seules comptent celles de son fil, et celles dont le
+ *  fil n'est pas connu (déclarée sans message retrouvé, décision rapportée) ; sans fil, toutes. Parmi elles : celle du
+ *  même texte ; sinon la plus récente de ce fil ; sinon celle qui s'adresse à cette personne ou qu'elle a déjà
+ *  tranchée. À égalité, celle de cette personne, puis la plus récente. À défaut aucune : c'est une autre question,
+ *  même si elle porte le même identifiant. Une question sans décision au fil seulement deviné est retrouvée par son
+ *  texte depuis un autre fil : la session la redéclare (retirée ou non) en disant le bon, ou la réponse le prouve. Pur. */
+function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now()): { all: Quest[]; find: (q: string, chat: string | null, who: string | null | undefined, text: string) => Quest | null } {
+  const all: Quest[] = [];
+  const near = (x: Quest, who: string | null | undefined) => x.tos.some((t) => samePerson(t, who)) || [...x.by.values()].some((a) => samePerson(a.validator, who));
+  const find = (q: string, chat: string | null, who: string | null | undefined, text: string): Quest | null => {
+    const here = (x: Quest) => !chat || !x.item.chatId || x.item.chatId === chat;
+    const pool = all.filter((x) => x.item.q === q && (here(x) || (x.soft && !x.by.size)));
+    const best = (l: Quest[]) => l.filter((x) => near(x, who)).pop() ?? l.pop();
+    return best(pool.filter((x) => sameQuestion(x.item.question, text)))
+      ?? (chat ? best(pool.filter((x) => x.item.chatId === chat)) : undefined)
+      ?? pool.filter((x) => here(x) && near(x, who)).pop() ?? null;
+  };
+  const add = (e: ValEvent, chat: string | null, soft = false): Quest => {
+    const n = all.filter((x) => x.item.q === e.q).length;
+    const x: Quest = {
+      item: { key: n ? `${e.q}~${n + 1}` : e.q, q: e.q, question: e.question ?? '', decision: null, reserve: null, validator: null, channel: null, at: e.at, quote: '', withdrawn: false, changes: 0, state: 'attendue', to: null, expectedAt: null, chatId: chat, evt: null, hd: null },
+      evts: new Set(), tos: [], by: new Map(), touched: e.at, soft,
+    };
+    all.push(x);
+    return x;
+  };
+  /** La question de cet identifiant touchée en dernier : ce que visait un retrait ou un ticket écrit sans référence. */
+  const latest = (q: string): Quest | undefined => all.filter((x) => x.item.q === q).reduce<Quest | undefined>((m, x) => (!m || x.touched >= m.touched ? x : m), undefined);
+  const withdraw = (x: Quest, at: number) => { x.item.withdrawn = true; x.item.at = at; x.item.changes++; x.touched = at; };
   for (const e of [...events].sort((a, b) => a.at - b.at)) {
-    const cur = by.get(e.q);
-    if (e.kind === 'withdraw') { if (cur) { cur.withdrawn = true; cur.state = 'retiree'; cur.at = e.at; cur.changes++; } continue; }
-    // Ticket nommé après coup : il vaut pour la décision en cours de la question (la recopie lit la même règle, ticketOverrides).
-    if (e.kind === 'ticket') { if (cur?.evt && !cur.withdrawn) { cur.hd = (e.scope?.hd ?? '').trim() || null; cur.noTicket = !cur.hd && e.scope?.none === true; } continue; }
-    if (e.kind === 'expect') {
-      const w = linkedWait(e, waits);
-      if (cur && cur.decision) { if (!cur.to) Object.assign(cur, { to: e.to ?? null, expectedAt: e.at }); continue; }   // déjà tranchée : la déclaration tardive ne la rouvre pas
-      by.set(e.q, { q: e.q, question: e.question ?? '', decision: null, reserve: null, validator: null, channel: null, at: e.at, quote: '', withdrawn: false, changes: cur ? cur.changes + 1 : 0, state: 'attendue', to: e.to ?? null, expectedAt: e.at, chatId: w?.chatId || e.chat || null, evt: null, hd: (e.scope?.hd ?? '').trim() || cur?.hd || null });
+    if (e.kind === 'withdraw') {
+      if (!e.refs?.length) { const x = latest(e.q); if (x) withdraw(x, e.at); continue; }
+      const x = all.find((y) => e.refs!.some((r) => y.evts.has(r)));
+      if (!x) continue;
+      const hit = [...x.by.entries()].filter(([, a]) => e.refs!.includes(a.evt));
+      // La décision d'une personne parmi d'autres : elle seule sort, la question garde les autres.
+      if (hit.length && hit.length < x.by.size) { for (const [k] of hit) x.by.delete(k); x.item.changes++; x.touched = e.at; } else withdraw(x, e.at);
       continue;
     }
-    by.set(e.q, {
-      q: e.q, question: e.question ?? cur?.question ?? '', decision: e.decision ?? null, reserve: e.reserve ?? null, validator: e.validator ?? null, channel: e.channel ?? null, at: e.at, quote: clip(e.quote ?? '', 300), withdrawn: false, changes: cur && (cur.decision || cur.withdrawn) ? cur.changes + 1 : cur?.changes ?? 0,
-      state: e.decision === 'a-preciser' ? 'a-preciser' : 'tranchee', to: cur?.to ?? null, expectedAt: cur?.expectedAt ?? null, chatId: e.evidence?.chatId ?? cur?.chatId ?? null, evt: e.evt,
-      hd: (e.scope?.hd ?? '').trim() || (e.scope?.none ? null : cur?.hd) || null, noTicket: !(e.scope?.hd ?? '').trim() && e.scope?.none === true,
-    });
+    if (e.kind === 'ticket') {
+      // Ticket nommé après coup : il vaut pour les décisions qu'il désigne (`refs`) ; sans référence (journal d'avant),
+      // pour la décision en cours de la question (la recopie lit la même règle, ticketOverrides).
+      const hd = (e.scope?.hd ?? '').trim() || null, noTicket = !hd && e.scope?.none === true;
+      const old = e.refs?.length ? undefined : latest(e.q);
+      const hit = e.refs?.length ? all.filter((x) => !x.item.withdrawn).flatMap((x) => [...x.by.values()]).filter((a) => e.refs!.includes(a.evt))
+        : old && !old.item.withdrawn ? [...old.by.values()].slice(-1) : [];
+      for (const a of hit) { a.hd = hd; a.noTicket = noTicket; }
+      continue;
+    }
+    if (e.kind === 'expect') {
+      const said = (e.chat ?? '').trim() || null, chat = linkedWait(e, waits)?.chatId || said;
+      const hd = (e.scope?.hd ?? '').trim() || null;
+      let x = find(e.q, chat, e.to, e.question ?? '');
+      // « À préciser », puis redéclarée : la même question, reformulée — elle reste à préciser jusqu'à sa réponse.
+      const unclear = !!x && x.by.size > 0 && !x.item.withdrawn && answersState([...x.by.values()]) === 'a-preciser';
+      if (x && x.by.size && (unclear || sameQuestion(x.item.question, e.question ?? ''))) {   // déjà tranchée : la déclaration tardive ne la rouvre pas
+        if (!x.tos.length && e.to) { x.tos.push(e.to); x.item.expectedAt = e.at; }
+        if (unclear) Object.assign(x.item, { question: e.question || x.item.question, expectedAt: e.at });
+        x.evts.add(e.evt);
+        continue;
+      }
+      // Tranchée, mais ce n'est pas le même texte : une autre question a repris l'identifiant.
+      if (!x || x.by.size) x = add(e, chat, !said && !!chat);
+      else {
+        // Encore sans décision : redéclarée. Le fil dit par la session l'emporte ; un fil deviné ne remplace qu'un fil deviné.
+        if (x.item.withdrawn || !sameQuestion(x.item.question, e.question ?? '')) x.item.changes++;
+        if (said) { x.item.chatId = said; x.soft = false; } else if (chat && (x.soft || !x.item.chatId)) { x.item.chatId = chat; x.soft = true; }
+        Object.assign(x.item, { question: e.question ?? '', at: e.at, withdrawn: false });
+      }
+      if (e.to && !x.tos.some((t) => samePerson(t, e.to))) x.tos.push(e.to);
+      Object.assign(x.item, { expectedAt: e.at, hd: hd ?? x.item.hd ?? null, noTicket: !hd && !x.item.hd && (e.scope?.none === true || x.item.noTicket === true) });
+      x.evts.add(e.evt); x.touched = e.at;
+      continue;
+    }
+    const chat = e.evidence?.chatId || null;
+    const x = find(e.q, chat, e.validator, e.question ?? '') ?? add(e, chat);
+    if (x.item.withdrawn) { x.by.clear(); x.item.changes++; x.item.withdrawn = false; }
+    const prev = [...x.by.entries()].find(([, a]) => samePerson(a.validator, e.validator));
+    const own = (e.scope?.hd ?? '').trim(), said = [...x.by.values()].pop();
+    const a: ValAnswer = {
+      validator: e.validator ?? '?', decision: e.decision ?? 'valide', reserve: e.reserve ?? null, channel: e.channel ?? null, at: e.at, quote: clip(e.quote ?? '', 300), evt: e.evt,
+      // Le ticket reste à la question : une décision qui n'en nomme pas reprend le dernier dit (déclaration ou décision).
+      hd: own || (e.scope?.none ? null : (said ? said.hd : x.item.hd)) || null, noTicket: !own && e.scope?.none === true, changes: prev ? prev[1].changes + 1 : 0,
+    };
+    if (prev) { x.by.delete(prev[0]); x.item.changes++; }
+    x.by.set(`${a.validator}\n${a.evt}`, a);
+    Object.assign(x.item, { question: e.question ?? x.item.question, at: e.at, chatId: chat ?? x.item.chatId });
+    if (chat) x.soft = false;   // la réponse est arrivée dans ce fil : il est prouvé
+    x.evts.add(e.evt); x.touched = e.at;
   }
-  // Questions déclarées sans décision : l'attente de leur fil dit si la réponse est venue, a été oubliée, ou n'est jamais venue.
-  for (const it of by.values()) {
+  for (const x of all) {
+    const it = x.item, live = [...x.by.values()], last = live[live.length - 1];
+    it.to = x.tos.join(', ') || null;
+    if (last) Object.assign(it, { decision: last.decision, reserve: last.reserve, validator: last.validator, channel: last.channel, quote: last.quote, evt: last.evt, hd: last.hd, noTicket: last.noTicket });
+    it.state = it.withdrawn ? 'retiree' : live.length ? answersState(live) : 'attendue';
+    if (live.length > 1) it.answers = live;
     if (it.state !== 'attendue') continue;
+    // Déclarée sans décision : l'attente de son fil dit si la réponse est venue, a été oubliée, ou n'est jamais venue.
     const w = linkedWait({ sessionId: events[0]!.sessionId, at: it.expectedAt ?? it.at, chat: it.chatId }, waits);
-    if (!w) continue;
-    if (w.status === 'expired') it.state = 'sans-reponse';
-    else if (w.status === 'injected' && w.injectedAt && now - w.injectedAt >= UNQUALIFIED_MS) it.state = 'non-qualifiee';
+    if (w?.status === 'expired') it.state = 'sans-reponse';
+    else if (w?.status === 'injected' && w.injectedAt && now - w.injectedAt >= UNQUALIFIED_MS) it.state = 'non-qualifiee';
   }
-  const items = [...by.values()];
+  return { all, find };
+}
+/** État courant de chaque question (voir foldQuestions), dans l'ordre de leur première apparition, et les compteurs de
+ *  la session. Les questions déclarées (expect) sans décision prennent l'état de l'attente de leur fil. Pur. */
+export function foldValidations(events: ValEvent[], waits: Wait[] = [], now = Date.now()): ValSummary {
+  const items = foldQuestions(events, waits, now).all.map((x) => x.item);
   const live = items.filter((i) => !i.withdrawn);
   const n = (s: ValState) => live.filter((i) => i.state === s).length;
   return {
-    total: live.length, settled: n('tranchee'), refused: live.filter((i) => i.decision === 'refuse').length, pending: n('a-preciser'),
-    expected: n('attendue'), unqualified: n('non-qualifiee'), unanswered: n('sans-reponse'), items: items.slice(-20),
+    total: live.length, settled: n('tranchee'), refused: live.filter((i) => i.decision === 'refuse' && i.state !== 'divergente').length, pending: n('a-preciser'),
+    expected: n('attendue'), unqualified: n('non-qualifiee'), unanswered: n('sans-reponse'), diverging: n('divergente'), items: items.slice(-20),
   };
+}
+/** Une question, dite en clair, pour le refus qui demande laquelle. */
+const questionLabel = (x: Quest) => `« ${clip(x.item.question, 60)} » (${x.by.size ? [...x.by.values()].map((a) => a.validator).join(', ') : T(`attendue de ${x.tos.join(', ') || '?'}`, `expected from ${x.tos.join(', ') || '?'}`)})`;
+const ambiguous = (q: string, c: Quest[]) => T(
+  `${q} désigne ${c.length} questions de cette session : ${c.map(questionLabel).join(' ; ')} — précise --validator "<Prénom Nom>" (ou --chat <fil>)`,
+  `${q} names ${c.length} questions of this session: ${c.map(questionLabel).join(' ; ')} — add --validator "<First Last>" (or --chat <thread>)`);
+/** Les questions de cet identifiant encore en vie, réduites à un fil ou à une personne si on les précise. */
+function questionsNamed(all: Quest[], q: string, t: { chat?: string; validator?: string; evt?: string }): Quest[] {
+  return all.filter((x) => x.item.q === q && !x.item.withdrawn
+    && (!t.chat || x.item.chatId === t.chat)
+    && (!t.validator || [...x.by.values()].some((a) => samePerson(a.validator, t.validator)))
+    && (!t.evt || [...x.by.values()].some((a) => a.evt === t.evt)));
 }
 /** Questions encore ouvertes (déclarées, pas tranchées) posées dans le fil de cette attente. Pur. */
 export function openQuestions(sum: ValSummary | undefined, w: Pick<Wait, 'chatId'>): ValItem[] {
@@ -1872,10 +2000,11 @@ export function validationSummaries(vdir: string, waits: Wait[] = [], now = Date
     const sid = n.slice(0, -6); const s = foldValidations(loadValEvents(vdir, sid), waits, now);
     const ex = readJson<ExportState>(join(vdir, `${sid}.exports.json`));
     const named = ex ? ticketOverrides(loadValEvents(vdir, sid)) : null;
-    if (ex) for (const i of s.items) {
-      const x = exportStatus(ex, i.evt); if (!x) continue;
+    // Chaque décision a sa note : la ligne porte l'état de la plus récente, chaque personne le sien.
+    if (ex) for (const i of s.items) for (const d of [i, ...(i.answers ?? [])]) {
+      const x = exportStatus(ex, d.evt); if (!x) continue;
       // Ticket nommé depuis la dernière passe : la raison gardée (« sans --hd ») est périmée, la note part à la suivante.
-      i.exported = (x === 'skip:sans --hd' || x === 'skip:aucun ticket') && named!.get(i.evt ?? '')?.scope.hd ? 'a-venir' : x;
+      d.exported = (x === 'skip:sans --hd' || x === 'skip:aucun ticket') && named!.get(d.evt ?? '')?.scope.hd ? 'a-venir' : x;
     }
     if (s.items.length) out[sid] = s;
   }
@@ -1994,18 +2123,30 @@ export function validationCommand(dir: string, argv: string[], env: Record<strin
   }
   if (sub === 'ticket') {
     const q = (f.q ?? '').trim(), hd = (f.hd ?? '').trim();
-    const err = nameTicket(dir, sid, q, hd, now, evt, hdPattern, f.by === 'owner' ? 'owner' : 'session');
+    const err = nameTicket(dir, sid, q, hd, now, evt, hdPattern, f.by === 'owner' ? 'owner' : 'session', { validator: (f.validator ?? '').trim(), chat: (f.chat ?? '').trim() });
     return err ? [1, err] : [0, `${q} : ${NO_TICKET.has(fold(hd)) ? 'aucun ticket' : `ticket ${hd} — la décision y sera recopiée à la prochaine passe`}`];
   }
-  // Une décision sans `--hd` reprend le ticket déjà dit pour la même question (à sa déclaration, ou à une décision précédente).
+  // Une décision sans `--hd` reprend le ticket déjà dit pour la même question (à sa déclaration, ou à une décision
+  // précédente) — la MÊME question : celle d'un autre fil qui porte le même identifiant a son propre ticket.
   let inherited = '';
   if (sub === 'record' && !(f.hd ?? '').trim()) {
-    const prev = loadValEvents(vdir, sid).filter((e) => e.q === (f.q ?? '').trim() && e.kind !== 'withdraw' && (e.scope?.hd || e.scope?.none)).sort((a, b) => a.at - b.at).pop();
-    if (prev) { f.hd = prev.scope!.hd || 'aucun'; inherited = ' (repris de la question)'; }
+    const msg = loadEvidence(vdir, sid).find((x) => x.messageId === (f.message ?? '').trim());
+    const it = foldQuestions(loadValEvents(vdir, sid), loadWaits(dir), now).find((f.q ?? '').trim(), msg?.chatId ?? null, msg?.from ?? f.validator, f.question ?? '')?.item;
+    if (it?.hd || it?.noTicket) { f.hd = it.hd || 'aucun'; inherited = ' (repris de la question)'; }
   }
   const r = buildValEvent(sub, f, sid, loadEvidence(vdir, sid), now, evt, hdPattern);
   if ('error' in r) return [1, r.error];
-  if (r.event.kind === 'withdraw' && !loadValEvents(vdir, sid).some((e) => e.q === r.event.q)) return [1, `aucune validation ${r.event.q} à retirer dans cette session`];
+  let partial = '';
+  if (r.event.kind === 'withdraw') {
+    // Un identifiant peut nommer plusieurs questions : le retrait dit laquelle (`refs`), ou est refusé.
+    const who = (f.validator ?? '').trim();
+    const c = questionsNamed(foldQuestions(loadValEvents(vdir, sid), loadWaits(dir), now).all, r.event.q, { validator: who, chat: (f.chat ?? '').trim() });
+    if (!c.length) return [1, `aucune validation ${r.event.q} à retirer dans cette session`];
+    if (c.length > 1) return [1, ambiguous(r.event.q, c)];
+    const live = [...c[0]!.by.values()], hit = who ? live.filter((a) => samePerson(a.validator, who)) : [];
+    // `--validator` sur une question que d'autres ont tranchée aussi : seule sa décision sort.
+    if (hit.length && hit.length < live.length) { r.event.refs = hit.map((a) => a.evt); partial = hit[0]!.validator; } else r.event.refs = [...c[0]!.evts];
+  }
   appendValEvent(vdir, r.event);
   mkdirSync(dir, { recursive: true }); writeSummary(dir, now);
   const e = r.event;
@@ -2013,21 +2154,30 @@ export function validationCommand(dir: string, argv: string[], env: Record<strin
     const w = linkedWait(e, loadWaits(dir));
     return [0, `${e.q} attendue de ${e.to}` + (w ? ` — rattachée au fil ${w.chatLabel ?? w.chatId}` : ' — pas encore de message envoyé dans les 30 min : elle se rattachera à celui qui part') + unwatched];
   }
-  return [0, e.kind === 'withdraw' ? `${e.q} retirée` : `${e.q} : ${DECISION_LABEL[e.decision!]} par ${e.validator} (${e.channel}) — enregistré` + (e.scope?.hd ? `, sera recopiée sur ${e.scope.hd}${inherited}` : `, aucun ticket${inherited} : recopiée nulle part`)];
+  return [0, e.kind === 'withdraw' ? (partial ? `${e.q} : décision de ${partial} retirée` : `${e.q} retirée`) :`${e.q} : ${DECISION_LABEL[e.decision!]} par ${e.validator} (${e.channel}) — enregistré` + (e.scope?.hd ? `, sera recopiée sur ${e.scope.hd}${inherited}` : `, aucun ticket${inherited} : recopiée nulle part`)];
 }
 
 /** Nomme après coup le ticket d'une décision déjà enregistrée (`validation ticket`, bouton de la page) : un événement
  *  de plus dans le journal, la recopie suit à la prochaine passe. Refusé si la décision est déjà en note sur un ticket
- *  (une note ne se retire pas : une nouvelle décision s'enregistre). Rend la raison du refus, ou null. */
-export function nameTicket(dir: string, sessionId: string, q: string, hd: string, now: number, evt: string, hdPattern: string | null, by: 'session' | 'owner'): string | null {
+ *  (une note ne se retire pas : une nouvelle décision s'enregistre). `target` dit laquelle quand l'identifiant nomme
+ *  plusieurs questions (fil, personne) ou une seule décision d'une question (`evt`, depuis la page) ; sans lui, toutes
+ *  les décisions en cours de la question pas encore en note. Rend la raison du refus, ou null. */
+export function nameTicket(dir: string, sessionId: string, q: string, hd: string, now: number, evt: string, hdPattern: string | null, by: 'session' | 'owner', target: { evt?: string; validator?: string; chat?: string } = {}): string | null {
   if (!safeSid(sessionId)) return T('session invalide', 'invalid session');
   const vdir = validationsDir(dir);
   const r = buildValEvent('ticket', { q, hd, by }, sessionId, [], now, evt, hdPattern);
   if ('error' in r) return r.error;
-  const cur = foldValidations(loadValEvents(vdir, sessionId), [], now).items.find((i) => i.q === q);
-  if (!cur?.evt || cur.withdrawn) return T(`aucune décision ${q} enregistrée dans cette session`, `no decision ${q} recorded in this session`);
-  const done = readJson<ExportState>(join(vdir, `${sessionId}.exports.json`))?.[cur.evt];
-  if (done?.ok) return T(`${q} est déjà en note sur ${done.ticket ?? 'un ticket'} : une note ne se retire pas, enregistre une nouvelle décision`, `${q} is already a note on ${done.ticket ?? 'a ticket'}: a note cannot be taken back, record a new decision`);
+  const c = questionsNamed(foldQuestions(loadValEvents(vdir, sessionId), [], now).all, q, target).filter((x) => x.by.size);
+  if (!c.length) return T(`aucune décision ${q} enregistrée dans cette session`, `no decision ${q} recorded in this session`);
+  if (c.length > 1) return ambiguous(q, c);
+  const named = [...c[0]!.by.values()].filter((a) => (!target.evt || a.evt === target.evt) && (!target.validator || samePerson(a.validator, target.validator)));
+  const st = readJson<ExportState>(join(vdir, `${sessionId}.exports.json`)) ?? {};
+  const open = named.filter((a) => !st[a.evt]?.ok);
+  if (!open.length) {
+    const done = st[named[named.length - 1]!.evt]!;
+    return T(`${q} est déjà en note sur ${done.ticket ?? 'un ticket'} : une note ne se retire pas, enregistre une nouvelle décision`, `${q} is already a note on ${done.ticket ?? 'a ticket'}: a note cannot be taken back, record a new decision`);
+  }
+  r.event.refs = open.map((a) => a.evt);
   appendValEvent(vdir, r.event);
   mkdirSync(dir, { recursive: true }); writeSummary(dir, now);
   return null;
@@ -2141,6 +2291,8 @@ export function ticketOverrides(events: ValEvent[]): Map<string, { scope: NonNul
   for (const e of [...events].sort((a, b) => a.at - b.at)) {
     if (e.kind === 'answer') last.set(e.q, e.evt);
     else if (e.kind === 'withdraw') last.delete(e.q);
+    // Les décisions désignées (`refs`) ; un journal plus ancien n'en dit pas : la dernière décision de l'identifiant.
+    else if (e.kind === 'ticket' && e.refs?.length) for (const r of e.refs) out.set(r, { scope: { hd: e.scope?.hd ?? null, ...(e.scope?.none ? { none: true } : {}) }, at: e.at });
     else if (e.kind === 'ticket' && last.has(e.q)) out.set(last.get(e.q)!, { scope: { hd: e.scope?.hd ?? null, ...(e.scope?.none ? { none: true } : {}) }, at: e.at });
   }
   return out;

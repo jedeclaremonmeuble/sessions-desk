@@ -1298,8 +1298,9 @@ function hdValidations(all, hd) {
   const out = [];
   for (const [sessionId, v] of Object.entries(all || {}))
     for (const i of (v && Array.isArray(v.items) ? v.items : [])) {
-      const m = String(i.hd || '').match(/\d+/);
-      if (m && m[0] === String(hd)) out.push({ ...i, sessionId });
+      // Une décision par personne, chacune avec son ticket : la question est du ticket dès qu'une d'elles l'est.
+      const on = r => { const m = String(r || '').match(/\d+/); return !!m && m[0] === String(hd); };
+      if (on(i.hd) || (Array.isArray(i.answers) && i.answers.some(a => a && on(a.hd)))) out.push({ ...i, sessionId });
     }
   return out.sort((a, b) => a.at - b.at);
 }
