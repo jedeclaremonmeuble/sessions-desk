@@ -56,7 +56,7 @@ describe('changer le modèle d’une session', () => {
   const run = async (it: object, status = 200, answer: object = { error: null }): Promise<{ calls: [string, unknown][]; said: string[] }> => {
     const calls: [string, unknown][] = [], said: string[] = [];
     const fetch = async (url: string, init: { body: string }): Promise<object> => { calls.push([url, JSON.parse(init.body)]); return { ok: status === 200, json: async () => answer }; };
-    const set = new Function('fetch', 'say', 'const T = (fr, en) => fr, label = () => "essai", link = {}, tick = () => {}, refreshScreen = () => {}, setTimeout = () => {}; let sending = false;' + fn + '\nreturn setSessionModel;')(fetch, (t: string) => said.push(t)) as (it: object, match: string, name: string) => Promise<void>;
+    const set = new Function('fetch', 'say', 'const T = (fr, en) => fr, label = () => "essai", link = {}, tick = () => {}, refreshScreen = () => {}, setTimeout = () => {}, syncModelPickers = () => {}; let sending = false, modelBusy = null;' + fn + '\nreturn setSessionModel;')(fetch, (t: string) => said.push(t)) as (it: object, match: string, name: string) => Promise<void>;
     await set(it, 'opus', 'Opus');
     return { calls, said };
   };
