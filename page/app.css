@@ -548,6 +548,7 @@ body.dropping #main { background:color-mix(in srgb, var(--shell) 6%, transparent
 #signals .scell.busy b { color:var(--busy); } #signals .scell.ask b { color:var(--ask); } #signals .scell.waiting b { color:var(--waiting); }
 #vitals .vcell.ask b { color:var(--ask); } #vitals .vcell.waiting b { color:var(--waiting); } #vitals.stale { opacity:.6; }
 .qdeg { display:flex; justify-content:space-between; gap:8px; font-size:calc(12px * var(--subk, 1)); padding:3px 6px; border-radius:4px; border:1px solid var(--c); color:var(--ink); cursor:help; }
+.qrefl { display:flex; justify-content:flex-end; } .qrefl .qref { font-size:calc(11px * var(--subk, 1)); padding:1px 8px; cursor:pointer; }
 .qdeg.qsw { cursor:pointer; } .qdeg.waiting { --c:var(--waiting); } .qdeg.ask { --c:var(--ask); } .qdeg .qx { color:var(--mute); white-space:nowrap; }
 .qbar { position:relative; height:5px; background:var(--line); border-radius:3px; overflow:visible; }
 .qbar i { position:absolute; left:0; top:0; bottom:0; border-radius:3px; background:var(--c, var(--busy)); }

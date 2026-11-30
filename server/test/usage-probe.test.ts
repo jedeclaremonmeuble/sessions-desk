@@ -137,6 +137,26 @@ describe('sonde', () => {
     p.maybeRun(NOW + 20_000, 'acct-2'); await settle(); expect(runs).toBe(2);   // une seule sonde par bascule
   });
 
+  test('« Remesurer » : mesure tout de suite, une à la fois, et la mesure régulière repart de là', async () => {
+    const cfg = setup();
+    let runs = 0; let release: () => void = () => undefined;
+    const p = new UsageProbe(cfg, () => new Promise<RunResult>((ok) => { runs++; release = () => ok({ ok: true, stdout: JSON.stringify({ num_turns: 0, total_cost_usd: 0, result: SCREEN }) }); }), NOW);
+    const r = p.runNow(NOW + 1000);
+    expect(r.status).toBe('started'); expect(p.running).toBe(true);
+    expect(p.runNow(NOW + 2000).status).toBe('busy');                       // déjà en cours : pas de seconde sonde
+    release(); await r.done;
+    expect(runs).toBe(1); expect(p.running).toBe(false); expect(p.last).toEqual({ status: 'ok', uuid: 'acct-1' });
+    p.maybeRun(NOW + 60_000, 'acct-1'); await Promise.resolve(); expect(runs).toBe(1);   // la prochaine mesure attend 15 min
+  });
+
+  test('« Remesurer » sur une sonde arrêtée (modèle appelé) : refusé, jamais de dépense', async () => {
+    const cfg = setup();
+    let runs = 0;
+    const p = new UsageProbe(cfg, async () => { runs++; return { ok: true, stdout: JSON.stringify({ num_turns: 1, total_cost_usd: 0.07, result: '?' }) }; }, NOW);
+    await p.runOnce(NOW); expect(p.halted).toBe(true);
+    expect(p.runNow(NOW + 1000).status).toBe('halted'); expect(runs).toBe(1);
+  });
+
   test('compte inconnu (déconnecté) ⇒ rien n’est lancé', async () => {
     const cfg = setup(null);
     let called = false;

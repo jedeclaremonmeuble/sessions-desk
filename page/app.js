@@ -913,6 +913,22 @@ function renderStatus() {
 }
 { const line = document.getElementById('statusline');
   if (line) line.onclick = () => { statusOpen = !statusOpen; try { if (statusOpen) localStorage.setItem(STATUS_KEY, 'open'); else localStorage.removeItem(STATUS_KEY); } catch {} renderStatus(); }; }
+// « Remesurer » : la sonde d'usage du poste tout de suite (/api/quota-refresh), sans attendre ses 15 min — après une
+// remise du quota faite à la main, par exemple. Offert quand le serveur a une sonde (data.quotaProbe) et qu'on peut écrire.
+const quotaProbeOk = () => !!(canWrite && data && data.quotaProbe && !data.quotaProbe.halted);
+const quotaProbeBusy = () => !!(data && data.quotaProbe && data.quotaProbe.running);
+async function quotaRefresh() {
+  say(T('mesure du quota en cours (une minute au plus)…', 'measuring the quota (a minute at most)…'));
+  try { const r = await post('/api/quota-refresh'); if (r.error) say(T('quota : ', 'quota: ') + r.error); else if (!r.started) say(T('une mesure du quota tourne déjà', 'a quota measurement is already running')); }
+  catch { say(T('échec de la demande', 'request failed')); }
+}
+function quotaRefreshButton() {
+  const b = el('button', 'qref', quotaProbeBusy() ? T('↻ mesure en cours…', '↻ measuring…') : T('↻ Remesurer', '↻ Measure now')); b.type = 'button';
+  b.disabled = quotaProbeBusy();
+  b.title = T('Relancer tout de suite la mesure du quota (claude /usage, sans appel au modèle) au lieu d’attendre la prochaine, toutes les 15 min', 'Measure the quota right now (claude /usage, no model call) instead of waiting for the next one, every 15 min');
+  b.onclick = e => { e.stopPropagation(); b.disabled = true; b.textContent = T('↻ mesure en cours…', '↻ measuring…'); void quotaRefresh(); };
+  return b;
+}
 function renderQuota() {
   const box = $('quota'); if (!box) return;
   const all = quotas(), vs = all.filter(v => v.ok);
@@ -921,7 +937,8 @@ function renderQuota() {
   const sm = suggestionMode(data && data.quota, data && data.promptSuggestion, Date.now());
   const sig = (wait ? 'wait:' + wait.alias + ':' + wait.name + wait.color + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.name, v.color, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
   const sw = switchHintNow(), plan = quotaPlanNow(), pc = plan ? planChip(plan, Date.now()) : null;
-  const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('') + '|' + (sw ? switchText(sw) + (canWrite ? 'w' : 'r') : '') + '|' + (pc ? pc.text + pc.tip : '');           // compte connecté : la mise en avant suit la bascule /login
+  const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('') + '|' + (sw ? switchText(sw) + (canWrite ? 'w' : 'r') : '') + '|' + (pc ? pc.text + pc.tip : '')           // compte connecté : la mise en avant suit la bascule /login
+    + '|' + (quotaProbeOk() ? (quotaProbeBusy() ? 'p1' : 'p0') : '');
   if (box.dataset.sig === sigA) return; box.dataset.sig = sigA; box.replaceChildren();
   for (const v of vs) {
     const d = el('div', 'qline' + (v.stale ? ' stale' : '') + (v.active && vs.length > 1 ? ' active' : ''));
@@ -965,6 +982,7 @@ function renderQuota() {
     d.append(el('span', null, sm.text), el('span', 'qx', sm.back ? T('retour ', 'back ') + atFr(sm.back) : ''));
     box.append(d);
   }
+  if (quotaProbeOk() && (vs.length || wait)) { const d = el('div', 'qrefl'); d.append(quotaRefreshButton()); box.append(d); }
 }
 // Détail dans la vue d'ensemble.
 // Par défaut, seul le compte CONNECTÉ (celui que consomment les sessions) : les autres sont repliés sous « autres comptes »,
@@ -1019,6 +1037,7 @@ function quotaSection() {
     if (v.fiveHour) lines.push([T('fenêtre 5 h', '5 h window'), Math.round(v.fiveHour.pct) + ' %' + (v.fiveHour.reset ? T(' · remise ', ' · reset ') + atFr(v.fiveHour.reset) : '')]);
     if (v.age != null) lines.push([T('relevé', 'reading'), T('il y a ' + ago(v.age), ago(v.age) + ' ago') + (v.from ? T(' · sur ' + v.from, ' · on ' + v.from) : '') + (v.status && v.status !== 'ok' ? T(' · dernière tentative : ', ' · last attempt: ') + v.status : '') + (v.stale && !v.expired && v.status === 'ok' ? T(' — le collecteur du lanceur tourne-t-il ?', ' — is the launcher collector running?') : '')]);
     const dl = el('dl'); for (const [k, x] of lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
+    if (quotaProbeOk() && (v.active || !known)) { const act = el('div', 'actions'); act.append(quotaRefreshButton()); c.append(act); }   // le compte connecté : la sonde ne mesure que lui
     if (canWrite && known && !v.active && ACCOUNT_RX.test(v.alias)) {   // un autre compte déjà mesuré : y passer
       const act = el('div', 'actions'), b = el('button', null, T('Passer sur ce compte…', 'Switch to this account…')); b.type = 'button';
       b.title = accountTip(v.alias); b.onclick = () => void accountLogin(v.alias); act.append(b); c.append(act);
@@ -7382,7 +7401,7 @@ function renderOverview() {
   head.append(tiles);
   const cl = allItems().filter(closable);
   const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
-    + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + acctSig() + '/' + useSig() + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
+    + '/' + (quotaProbeOk() ? (quotaProbeBusy() ? 'p1' : 'p0') : '') + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + acctSig() + '/' + useSig() + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
   if (body.dataset.sig === 'overview' && body.dataset.n === nsig) return;
   body.dataset.sig = 'overview'; body.dataset.n = nsig; body.replaceChildren();
   const rp = rebootPanel(); if (rp) body.append(rp);

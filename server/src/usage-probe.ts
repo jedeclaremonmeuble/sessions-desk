@@ -17,7 +17,8 @@
 //
 // Le compte mesuré est celui du profil courant (`oauthAccount` de `.claude.json` : identifiant, email, offre — pas de
 // secret). Un autre compte (bascule par /login) garde sa dernière mesure, affichée avec son âge. Une bascule relance la
-// sonde aussitôt, sans attendre les 15 min : le nouveau compte est mesuré dans la minute.
+// sonde aussitôt, sans attendre les 15 min : le nouveau compte est mesuré dans la minute. Le bouton « Remesurer » de la
+// page (/api/quota-refresh) la lance aussi à la demande, par exemple après une remise du quota faite à la main.
 // Le relevé est écrit au format que lit déjà `readClaudeUsage` (usage.ts) : la page ne change pas.
 import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -121,6 +122,19 @@ export class UsageProbe {
     this.cfg = cfg; this.#run = run ?? (() => runClaudeUsage(cfg)); this.#next = now + PROBE_FIRST_MS;
   }
   get halted(): boolean { return this.#halted; }
+  get running(): boolean { return this.#running; }
+
+  /**
+   * Mesure demandée depuis la page (« Remesurer ») : quota remis à zéro à la main, bascule de compte… Lancée sans
+   * l'attendre ; la prochaine mesure régulière repart de maintenant. Refusée si la sonde est arrêtée (jamais de
+   * dépense) ou si une mesure tourne déjà. `done` : la fin de la mesure lancée.
+   */
+  runNow(now = Date.now()): { status: 'started' | 'busy' | 'halted'; done?: Promise<unknown> } {
+    if (this.#halted) return { status: 'halted' };
+    if (this.#running) return { status: 'busy' };
+    this.#next = now + PROBE_EVERY_MS;
+    return { status: 'started', done: this.runOnce(now).catch(() => undefined) };
+  }
 
   /**
    * Appelée à chaque tour de la boucle du serveur : lance une sonde quand c'est l'heure (sans l'attendre), ou tout de
