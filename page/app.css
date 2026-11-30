@@ -999,6 +999,17 @@ body.ro .crow .cb button { display:none; }
 /* Questions mises de côté (« Chat about this ») : la carte de questions, sans attente — repliable. */
 .dlg .bask { margin-top:12px; } .dlg .bask select { flex:1 1 220px; min-width:0; } .dlg .bask > summary { cursor:pointer; width:max-content; } .dlg .bask .bq { display:block; margin-top:6px; font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
 .dlg.parked { border-left-color:var(--line); } .dlg.parked > summary { cursor:pointer; color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .dlg.parked[open] > summary { margin-bottom:10px; }
+.dlg.parked .lead { color:var(--mute); font-size:calc(12px * var(--subk, 1)); line-height:1.45; margin-bottom:14px; }
+.dlg.parked .qblock + .qblock { margin-top:20px; padding-top:16px; }
+.dlg.parked .qh { display:flex; align-items:baseline; gap:8px; margin-bottom:4px; }
+.dlg.parked .qtag { font-size:calc(11px * var(--subk, 1)); font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--ask); overflow-wrap:anywhere; }
+.dlg.parked .qn { margin-left:auto; flex:none; color:var(--mute); font-size:calc(11px * var(--subk, 1)); font-variant-numeric:tabular-nums; }
+.dlg.parked .q { font-weight:500; line-height:1.45; margin-bottom:10px; }
+.dlg.parked button.opt.pk { border-color:transparent; background:color-mix(in srgb, var(--ink) 5%, transparent); }
+.dlg.parked button.opt.pk:hover, .dlg.parked button.opt.pk:focus-visible { border-color:var(--ask); }
+.dlg.parked button.opt .n { color:var(--ask); font-weight:700; } .dlg.parked button.opt .ol { font-weight:600; }
+.dlg.parked .rec { margin-left:8px; padding:0 7px; border:1px solid currentColor; border-radius:999px; color:var(--busy); font-size:calc(11px * var(--subk, 1)); font-weight:500; white-space:nowrap; }
+.dlg .bask .bq b { font-weight:600; } .dlg .bask .bq span { color:var(--mute); }
 /* Brouillons de nouvelle session : en tête de liste, puce en pointillés (rien ne tourne), bouton de suppression en rouge. */
 .row-s.draft { --c:var(--idle); } .row-s.draft .dot { background:transparent; border:1.5px dashed var(--c); box-sizing:border-box; }
 .row-s.draft .t { font-weight:400; }
