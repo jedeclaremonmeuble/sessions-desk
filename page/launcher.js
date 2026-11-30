@@ -2139,6 +2139,7 @@ function renderOrders(it) {
   const fill = dd ? { abandon: dt.effect === 'close' ? decidedText(dt.line) : '', go: dt.effect === 'go' ? decidedText(dt.line) : '' } : {};
   const lead = dd && dt.effect === 'close' ? (list.includes('close') ? 'close' : 'abandon') : dd && dt.effect === 'go' ? 'go' : dd && dt.effect === 'ask' ? null
     : !want ? null : { pr:'merge', go:'go', close:'close', manual:applies ? 'apply' : 'abandon', scope:'scope' }[want.kind] || (want.kind === 'refused' ? list[0] : null);
+  const devFailed = stage === 'dev-failed';
   for (const o of list) {
     if (o === 'verdict') {
       row.append(el('span', 'meta vlabel', T('Verdict du diagnostic :', 'Diagnosis verdict:')));   // .vlabel, .vd : sur leur propre ligne en écran étroit
@@ -2146,11 +2147,13 @@ function renderOrders(it) {
       continue;
     }
     // Le diagnostic ne conclut pas à un correctif de code : le feu vert reste possible (il peut se tromper), dit comme tel.
-    const label = o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual' || view.scoping) ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway')
+    // Après un dev en échec, le feu vert est une RELANCE : le dire, au lieu d'un « Feu vert » qui ne promet rien.
+    const label = o === 'go' && devFailed ? T('↻ Relancer le correctif (go)', '↻ Restart the fix (go)')
+      : o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual' || view.scoping) ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway')
       : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : o === 'abandon' && byHand ? DONE_BY_HAND : ORDER_FR[o];
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
     b.onclick = () => o === 'scope' ? openNew(null, scopingTakeover(hd, view.scoping, r.title, r.dir))
-      : o === 'session' && stage === 'dev-failed' ? openNew(null, takeoverForm({ title: 'Reprendre le dev de ' + refOf(hd),
+      : o === 'session' && devFailed ? openNew(null, takeoverForm({ title: 'Reprendre le dev de ' + refOf(hd),
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] }, hd))
       : o === 'session' && stage === 'dev-abandoned' ? openNew(null, takeoverForm({ title: 'Suite du dev abandonné de ' + refOf(hd),
         prompt: devAbandonedPrompt(hd, r.dir, r.detail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] }, hd))
