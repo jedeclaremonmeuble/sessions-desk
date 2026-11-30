@@ -6,20 +6,25 @@
 //
 // ENTRÉE (JSON, une ligne) :
 //   { "sessions": [ { "id": "…", "cwd": "C:\\depot", "workDir": "C:\\depot\\.claude\\worktrees\\x", "branch": "feat/x",
-//                     "pr": 42, "prState": "OPEN", "ticket": "111111" } ] }
+//                     "pr": 42, "prState": "OPEN", "ticket": "111111" } ],
+//     "tickets": [ "111111", "222222" ] }
 // - workDir : le worktree de travail (null : aucun) ; branch, pr, prState, ticket : null quand le serveur ne les
-//   connaît pas. C'est la commande qui sait reconnaître les flags d'une branche : cela dépend du dépôt.
+//   connaît pas. C'est la commande qui sait reconnaître les flags d'une branche : cela dépend du dépôt ;
+// - tickets : les demandes du lanceur que la page liste et qui ne sont pas closes (module « launcher »), les plus
+//   récentes d'abord, MAX_TICKETS au plus ; vide sans lanceur, ou tant que personne n'a ouvert la page.
 //
 // CONTRAT de la sortie (JSON) :
 //   { "flags": [ { "name": "mon-flag", "url": "https://flags.example.com/mon-flag", "missing": false,
 //       "envs": [ { "name": "dev",  "state": "on" },
 //                 { "name": "prod", "state": "partial", "detail": "10 %", "restrictions": ["userId parmi a, b"] } ] } ],
-//     "sessions": [ { "id": "…", "flags": [ { "name": "mon-flag", "why": ["created", "plan"] } ] } ] }
+//     "sessions": [ { "id": "…", "flags": [ { "name": "mon-flag", "why": ["created", "plan"] } ] } ],
+//     "tickets": [ { "id": "111111", "flags": [ { "name": "mon-flag", "why": ["diagnostic"] } ] } ] }
 // - flags[].name : obligatoire ; missing : l'outil ne connaît pas ce flag (le code qui le lit obtient « éteint ») ;
 // - envs[].state : on, off, partial ; toute autre valeur est gardée telle quelle et montrée en gris (« inconnu ») ;
 // - sessions[].flags[].why : pourquoi le flag est rattaché à la session — created (la branche le déclare), touched
-//   (le diff le lit ou le modifie), plan (la pull request l'annonce), ticket (le ticket le porte). Une autre valeur
-//   est montrée telle quelle. Un flag cité par une session sans figurer dans `flags` est ignoré.
+//   (le diff le lit ou le modifie), plan (la pull request l'annonce), ticket (le ticket le porte), diagnostic (la
+//   conclusion du diagnostic le nomme). Une autre valeur est montrée telle quelle. Un flag cité sans figurer dans
+//   `flags` est ignoré ; tickets[] : même forme que sessions[], facultatif.
 //
 // Une passe toutes les `everyMinutes` (5 par défaut), détachée : la boucle d'état n'attend rien. Une commande qui
 // échoue ou dont la sortie ne se lit pas garde le dernier relevé, qui vieillit (`at`) et porte `error`.
@@ -28,8 +33,10 @@ import { execFile } from 'node:child_process';
 
 const TIMEOUT_MS = 60_000;
 const MAX_FLAGS = 200, MAX_ENVS = 6, MAX_RESTRICTIONS = 8, MAX_PER_SESSION = 12, MAX_WHY = 6;
+/** Demandes du lanceur passées à la commande : elle peut coûter un appel par demande. */
+export const MAX_TICKETS = 30;
 export const DEFAULT_EVERY_MIN = 5;
-const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/, TICKET_ID = /^[A-Za-z0-9-]{1,40}$/;
 const HTTP_URL = /^https?:\/\/[^\s"'<>]+$/i;
 
 export interface FlagEnv { name: string; state: string; detail: string; restrictions: string[] }
@@ -68,9 +75,12 @@ function readEnvs(v: unknown): FlagEnv[] {
   return envs;
 }
 
-/** Pur : la sortie de la commande → les flags de chaque session demandée ; null si ce n'est pas le contrat. Une
- *  entrée mal écrite est ignorée sans éteindre les autres ; une session sans flag n'est pas gardée. */
-export function readFlags(out: string, asked: ReadonlySet<string>): Map<string, SessionFlag[]> | null {
+/** Ce que la commande a rendu, par session et par demande du lanceur. */
+export interface FlagsRead { sessions: Map<string, SessionFlag[]>; tickets: Map<string, SessionFlag[]> }
+
+/** Pur : la sortie de la commande → les flags de chaque session et de chaque demande passées ; null si ce n'est pas
+ *  le contrat. Une entrée mal écrite est ignorée sans éteindre les autres ; une entrée sans flag n'est pas gardée. */
+export function readFlags(out: string, asked: ReadonlySet<string>, askedTickets: ReadonlySet<string> = new Set()): FlagsRead | null {
   let j: unknown; try { j = JSON.parse(out.charCodeAt(0) === 0xfeff ? out.slice(1) : out); } catch { return null; }
   const root = obj(j); if (!root || !Array.isArray(root.flags)) return null;
   const flags = new Map<string, Omit<SessionFlag, 'why'>>();
@@ -81,10 +91,14 @@ export function readFlags(out: string, asked: ReadonlySet<string>): Map<string, 
     flags.set(name, { name, url: HTTP_URL.test(url) ? url : '', missing: f.missing === true, envs: readEnvs(f.envs) });
     if (flags.size >= MAX_FLAGS) break;
   }
-  const sessions = new Map<string, SessionFlag[]>();
-  for (const x of Array.isArray(root.sessions) ? root.sessions : []) {
+  return { sessions: readOwners(root.sessions, flags, SESSION_ID, asked), tickets: readOwners(root.tickets, flags, TICKET_ID, askedTickets) };
+}
+
+function readOwners(v: unknown, flags: ReadonlyMap<string, Omit<SessionFlag, 'why'>>, shape: RegExp, asked: ReadonlySet<string>): Map<string, SessionFlag[]> {
+  const owners = new Map<string, SessionFlag[]>();
+  for (const x of Array.isArray(v) ? v : []) {
     const s = obj(x); const id = s ? text(s.id, 64) : '';
-    if (!s || !SESSION_ID.test(id) || !asked.has(id) || sessions.has(id)) continue;
+    if (!s || !shape.test(id) || !asked.has(id) || owners.has(id)) continue;
     const list: SessionFlag[] = [];
     for (const y of Array.isArray(s.flags) ? s.flags : []) {
       const r = obj(y); const flag = r ? flags.get(text(r.name, 100)) : undefined;
@@ -93,9 +107,9 @@ export function readFlags(out: string, asked: ReadonlySet<string>): Map<string, 
       list.push({ ...flag, why });
       if (list.length >= MAX_PER_SESSION) break;
     }
-    if (list.length) sessions.set(id, list);
+    if (list.length) owners.set(id, list);
   }
-  return sessions;
+  return owners;
 }
 
 /** Lance la commande, les sessions sur son entrée ; rend sa sortie, ou null si elle échoue. */
@@ -111,6 +125,7 @@ const runner: FlagsRunner = (command, input) => new Promise((ok) => {
 export class FlagsProbe {
   readonly #run: FlagsRunner;
   #sessions = new Map<string, SessionFlag[]>();
+  #tickets = new Map<string, SessionFlag[]>();
   #at = 0; #error = false;
   #started = 0; #running = false; #source = '';
 
@@ -122,24 +137,30 @@ export class FlagsProbe {
     return list ? { at: this.#at, error: this.#error, list } : null;
   }
 
+  /** Les flags d'une demande du lanceur ; null sans flag, ou avant le premier relevé. */
+  ofTicket(id: string): SessionFlags | null {
+    const list = this.#tickets.get(id);
+    return list ? { at: this.#at, error: this.#error, list } : null;
+  }
+
   /** Appelée par la boucle d'état : une passe détachée par période, jamais deux à la fois, ne lève jamais. */
-  maybeRun(now: number, sessions: FlagsSession[], mod: FlagsModule): void {
+  maybeRun(now: number, sessions: FlagsSession[], mod: FlagsModule, tickets: string[] = []): void {
     if (this.#running) return;
     // La commande a changé (réglage relu à chaud) : ce qu'elle a lu ne vaut plus.
     const source = JSON.stringify(mod.command); if (source !== this.#source) { this.clear(); this.#source = source; }
     if (this.#started && now - this.#started < mod.everyMinutes * 60_000) return;
     this.#started = now; this.#running = true;
-    void this.pass(mod.command, sessions, now).catch(() => { this.#error = true; }).finally(() => { this.#running = false; });
+    void this.pass(mod.command, sessions, now, tickets.slice(0, MAX_TICKETS)).catch(() => { this.#error = true; }).finally(() => { this.#running = false; });
   }
 
   /** Module éteint : plus rien n'est porté. */
-  clear(): void { this.#sessions = new Map(); this.#at = 0; this.#error = false; this.#started = 0; this.#source = ''; }
+  clear(): void { this.#sessions = new Map(); this.#tickets = new Map(); this.#at = 0; this.#error = false; this.#started = 0; this.#source = ''; }
 
   /** Une passe ; un échec ou une sortie illisible garde le relevé précédent et le marque `error`. */
-  async pass(command: string[], sessions: FlagsSession[], now: number): Promise<void> {
-    const out = await this.#run(command, JSON.stringify({ sessions }));
-    const read = out === null ? null : readFlags(out, new Set(sessions.map((s) => s.id)));
+  async pass(command: string[], sessions: FlagsSession[], now: number, tickets: string[] = []): Promise<void> {
+    const out = await this.#run(command, JSON.stringify({ sessions, tickets }));
+    const read = out === null ? null : readFlags(out, new Set(sessions.map((s) => s.id)), new Set(tickets));
     if (!read) { this.#error = true; return; }
-    this.#sessions = read; this.#at = now; this.#error = false;
+    this.#sessions = read.sessions; this.#tickets = read.tickets; this.#at = now; this.#error = false;
   }
 }

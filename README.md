@@ -1052,31 +1052,38 @@ The input, one JSON line:
 
 ```json
 { "sessions": [ { "id": "…", "cwd": "C:\\code\\my-repo", "workDir": "C:\\code\\my-repo\\.claude\\worktrees\\x",
-                  "branch": "feat/x", "pr": 42, "prState": "OPEN", "ticket": "111111" } ] }
+                  "branch": "feat/x", "pr": 42, "prState": "OPEN", "ticket": "111111" } ],
+  "tickets": ["111111", "222222"] }
 ```
 
-The output:
+`tickets` are the open requests the launcher's list shows (module `launcher`), most recent first, 30 at most: empty
+without a launcher, and until a page has listed them.
+
+The output (`tickets` is optional, same shape as `sessions`):
 
 ```json
 { "flags": [
     { "name": "my-flag", "url": "https://flags.example.com/my-flag", "missing": false,
       "envs": [ { "name": "dev", "state": "on" },
                 { "name": "prod", "state": "partial", "detail": "10 %", "restrictions": ["userId in a, b"] } ] } ],
-  "sessions": [ { "id": "…", "flags": [ { "name": "my-flag", "why": ["created", "plan"] } ] } ] }
+  "sessions": [ { "id": "…", "flags": [ { "name": "my-flag", "why": ["created", "plan"] } ] } ],
+  "tickets": [ { "id": "111111", "flags": [ { "name": "my-flag", "why": ["diagnostic"] } ] } ] }
 ```
 
 - `state` is `on`, `off` or `partial`; anything else is shown as "unknown", never as "off". `envs` keeps your order,
   and the last one is taken as the furthest (production).
 - `missing: true` says the flag tool does not know the flag: the code that reads it gets "off".
 - `why` says how the flag is tied to the session: `created` (the branch declares it), `touched` (the diff reads or
-  changes it), `plan` (the pull request announces it), `ticket` (the ticket carries it). Recognising the flags of a
-  branch depends on how your repository declares them: that is your command's job.
+  changes it), `plan` (the pull request announces it), `ticket` (the ticket carries it), `diagnostic` (the
+  diagnosis names it). Recognising the flags of a branch depends on how your repository declares them: that is your command's job.
 
 The sheet of a session lists its flags (🚩, under the test environment) with one tag per environment and the
 restrictions on hover. Its line carries a tag in two cases only: a flag that is `created`, `plan` or `ticket` and
 `missing` (red), and a `created` flag still `off` in the last environment once the pull request is merged (orange).
-A flag that is only `touched` is never flagged: detection in a diff can be wrong. A command that fails or prints
-something else leaves the last reading in place, flagged. `modules.flags` is a protected setting; it applies without
+A flag that is only `touched` is never flagged: detection in a diff can be wrong. The detail of a
+launcher request shows the same block, and when its diagnosis concludes to a flag to switch (`fixFlags` in the
+launcher's `stages.json`), the banner names the flag and its state. A command that fails or prints something else
+leaves the last reading in place, flagged. `modules.flags` is a protected setting; it applies without
 a restart.
 
 ### Test environments per branch

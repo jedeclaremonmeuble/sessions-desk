@@ -394,6 +394,12 @@ export class Launcher {
    *  seulement, et jamais sous --no-background (tests). null : éteint. */
   readonly #outside: OutsidePrs | null;
 
+  /** Flags d'une demande (module « flags »), posé par le serveur ; null : aucun relevé. */
+  flagsOf: ((hd: string) => unknown) | null = null;
+  #shown: string[] = [];
+  /** Les demandes ouvertes de la dernière liste servie à la page, la plus récente d'abord ; vide avant elle. */
+  shownRequests(): string[] { return this.#shown; }
+
   constructor(d: Dashboard) {
     this.d = d;
     const mod = d.cfg.modules.launcher;
@@ -682,13 +688,13 @@ export class Launcher {
           if (this.#runFiles.size > 5000) this.#runFiles.clear();
           this.#runFiles.set(key, { mtime: d.mtime, trSize, at: now, hasTr, files, use });
         }
-        let stage: unknown = null, conclusion: unknown = null, fixKinds: unknown = null, waitingOn: unknown = null, ask: unknown = null;
-        if (stages && stages[hd]) { try { const g = JSON.parse(String(stages[hd])) as Obj; stage = g.stage ?? null; conclusion = g.conclusion ?? null; fixKinds = g.fixKinds ?? null; waitingOn = g.waitingOn ?? null; ask = g.ask ?? null; } catch { stage = null; } }
+        let stage: unknown = null, conclusion: unknown = null, fixKinds: unknown = null, fixFlags: unknown = null, waitingOn: unknown = null, ask: unknown = null;
+        if (stages && stages[hd]) { try { const g = JSON.parse(String(stages[hd])) as Obj; stage = g.stage ?? null; conclusion = g.conclusion ?? null; fixKinds = g.fixKinds ?? null; fixFlags = g.fixFlags ?? null; waitingOn = g.waitingOn ?? null; ask = g.ask ?? null; } catch { stage = null; } }
         runs.push({ hd, title: titles.get(hd) ?? null, phase, at, dir: d.full.slice(this.runs.length + 1),
           running: !!lv, pid: lv?.pid ?? null, liveSessionId: os?.sessionId ?? null, tokens: os?.tokens ?? use?.tokens ?? null, model: os?.model ?? use?.model ?? null, reply: os ? os.reply ?? null : null,
           outcome: info?.outcome ?? null, verdict: info?.verdict ?? null, detail: info?.detail ?? null, minutes: info?.minutes ?? null, costUsd: info?.costUsd ?? null, turns: info?.turns ?? null,
           // Tags de l'étiqueteur, comme pour une session : la liste les affiche et la recherche les filtre.
-          sessionId: sid, cwdGone, tags: sid ? this.d.sessionTags(sid) : null, files, stage, conclusion, fixKinds, waitingOn, ask, scoping: scopings.get(hd) ?? null,
+          sessionId: sid, cwdGone, tags: sid ? this.d.sessionTags(sid) : null, files, stage, conclusion, fixKinds, fixFlags, waitingOn, ask, scoping: scopings.get(hd) ?? null,
           // Run en cours : ce qu'il fait maintenant, lu dans son transcript (pas d'écran à lire pour un claude -p).
           live: lv ? runLive(join(d.full, 'transcript.jsonl')) : null });
       }
@@ -720,14 +726,17 @@ export class Launcher {
     // Sujets abandonnés : connus de l'état du lanceur avant que son fichier d'étapes ne le dise.
     const dropped = new Set<string>();
     for (const [name, rec] of Object.entries(((st?.requests ?? {}) as Obj))) { const a = (rec as Obj | null)?.abandoned; if (a && typeof a === 'object') dropped.add(name); }
-    const seenHd = new Set<string>();
+    const seenHd = new Set<string>(), listed: string[] = [];
     for (const r of runs) {
       const hd = psString(r.hd), latest = !seenHd.has(hd); seenHd.add(hd);
       const outside = this.#outside?.merged(hd) ?? null;
       const view = requestView({ stage: typeof r.stage === 'string' && r.stage ? r.stage : null, wait: waitByHd.get(hd) ?? null,
         phase: psString(r.phase), running: !!r.running, outcome: r.outcome, verdict: r.verdict, at: r.at as number, latest, now,
-        conclusion: r.conclusion, fixKinds: r.fixKinds, waitingOn: r.waitingOn, ask: r.ask, scoping: r.scoping, abandoned: dropped.has(hd), outside });
-      r.view = view;
+        conclusion: r.conclusion, fixKinds: r.fixKinds, fixFlags: r.fixFlags, waitingOn: r.waitingOn, ask: r.ask, scoping: r.scoping, abandoned: dropped.has(hd), outside });
+      // Module « flags » : les flags de la demande, tels que la commande du poste les a lus ; rien sans relevé.
+      const flags = this.flagsOf?.(hd) ?? null;
+      r.view = flags ? { ...view, flags } : view;
+      if (latest && !view.closed && view.band?.look !== 'prod') listed.push(hd);
       // Rien de livré par le lanceur sur une demande ouverte : ses PR sont peut-être mergées par une autre voie.
       if (latest && this.#outside && view.band?.look === 'none' && view.closed !== 'dropped' && view.band.kind !== 'merged-outside') this.#outside.watch(hd);
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
@@ -763,6 +772,7 @@ export class Launcher {
       if (e && e.message) errors.push({ kind: k, message: psString(e.message), at: roundHalfEven(Number(e.at ?? 0) * 1000) });
     }
     errors.sort((a, b) => (b.at as number) - (a.at as number));
+    if (whole) this.#shown = listed;
     const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
       versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned, abandonRefused,
       given: this.#given(now), standing, cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,

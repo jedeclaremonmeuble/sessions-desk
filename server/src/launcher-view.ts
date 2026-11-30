@@ -144,6 +144,8 @@ export type ViewInput = {
   phase: string; running: boolean; outcome: unknown; verdict?: unknown; at: number; latest?: boolean;
   /** Conclusion du diagnostic et ses types (`fixKinds`), tels que le lanceur les publie avec l'étape ; absents : inconnus. */
   conclusion?: unknown; fixKinds?: unknown;
+  /** Flags que la conclusion nomme (`fixFlags`) ; absents : aucun, ou lanceur plus ancien. */
+  fixFlags?: unknown;
   /** Question posée à un collègue (`Ask`), telle que le lanceur la publie avec l'étape ; absente : personne n'est attendu. */
   ask?: unknown;
   /** Numéro de la demande de cadrage ouverte depuis celle-ci (`scopingOf`) ; absent : aucune. */
@@ -176,6 +178,8 @@ export type RequestView = {
   conclusion: Conclusion | null;
   /** Les types annoncés par la note (`none`, `external`, `config`…), pour les mots du bandeau. */
   fixKinds: string[];
+  /** Les flags que la note nomme (le geste à faire porte sur eux). */
+  fixFlags: string[];
   /** La demande attend la réponse d'un collègue, seulement à une étape qui porte une conclusion ; null : personne. */
   ask: Ask | null;
   /** Un cadrage a été ouvert depuis la demande (numéro de la demande de cadrage), seulement à une étape qui porte une
@@ -295,6 +299,7 @@ export function requestView(i: ViewInput): RequestView {
   if (closed) orders = closed === 'dropped' ? [] : orders.filter((o) => o === 'session' || o === 'verdict');
   const conclusion = spec?.concludes && CONCLUSIONS.includes(str(i.conclusion)) ? (i.conclusion as Conclusion) : null;
   const fixKinds = conclusion && Array.isArray(i.fixKinds) ? i.fixKinds.filter((k): k is string => typeof k === 'string' && /^[a-z]{1,20}$/.test(k)).slice(0, 9) : [];
+  const fixFlags = conclusion && Array.isArray(i.fixFlags) ? [...new Set(i.fixFlags.filter((k): k is string => typeof k === 'string' && /^[A-Za-z0-9][\w.-]{0,99}$/.test(k)))].slice(0, 5) : [];
   // Rien à corriger : « Clore la demande » passe devant le feu vert, et seulement là où le feu vert est offert — une
   // demande dont le go est déjà pris ou le correctif en route ne se clôt pas d'ici.
   const closable = !closed && conclusion === 'none' && orders.includes('go');
@@ -325,7 +330,7 @@ export function requestView(i: ViewInput): RequestView {
   const on = str(w?.waitingOn) || str(i.waitingOn);
   const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : closed || (kind && BAND_LOOK[kind] === 'prod') ? 'done'
     : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : ask || (on && on !== 'actor') ? 'other' : 'none';
-  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}) } : null, conclusion, fixKinds, ask, scoping, ball,
+  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}) } : null, conclusion, fixKinds, fixFlags, ask, scoping, ball,
     standing: standingOffered(i.stage, w) && !closed && str(i.waitingOn) !== 'recap', closed };
 }
 

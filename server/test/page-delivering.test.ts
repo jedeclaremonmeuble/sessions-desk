@@ -46,6 +46,10 @@ describe('étape delivering', () => {
     expect(say('none', 'nothing-to-fix', null)!.text).toBe('✔ Aucun correctif nécessaire : il ne reste qu’à clore la demande');
     expect(deliveryState({ look: 'none', kind: 'manual-fix' }, 'etape', null, null, ['config', 'data'])!.text).toBe('🔧 Pas de correctif de code — geste à faire à la main (configuration, données)');
     // Étape inconnue de cette version : dite telle quelle, rien n'est affirmé de la livraison.
+    const withFlags = deliveryState as unknown as (b: unknown, st: string, pr: unknown, pend: unknown, kinds: string[], flags: string) => { text: string };
+    expect(withFlags({ look: 'none', kind: 'manual-fix' }, 'etape', null, null, ['flag'], 'mon-flag — dev allumé').text).toBe('🔧 Pas de correctif de code — geste à faire à la main (feature flag : mon-flag — dev allumé)');
+    expect(withFlags({ look: 'none', kind: 'manual-fix' }, 'etape', null, null, ['flag'], '').text).toBe('🔧 Pas de correctif de code — geste à faire à la main (feature flag)');
+    expect(withFlags({ look: 'none', kind: 'manual-fix' }, 'etape', null, null, ['config'], 'mon-flag').text).not.toContain('mon-flag');
     expect(deliveryState({ look: 'none', kind: 'unknown' }, 'etape-nouvelle', 42)).toEqual({ look: 'none', text: '❔ Étape « etape-nouvelle » inconnue de cette version de la page' });
   });
   test('goHeldFor :pas de go tant que le dernier run est celui de la carte répondue', () => {

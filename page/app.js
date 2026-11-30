@@ -3005,7 +3005,7 @@ function flagEnvView(e) {
 // Pourquoi un flag est rattaché à la session, en mots ; une origine que la page ne connaît pas est montrée telle
 // quelle. PURE (testée).
 function flagWhy(why) {
-  const words = { created: T('créé par la branche', 'created by the branch'), touched: T('touché par le diff', 'touched by the diff'), plan: T('annoncé par la PR', 'announced by the PR'), ticket: T('porté par le ticket', 'carried by the ticket') };
+  const words = { created: T('créé par la branche', 'created by the branch'), touched: T('touché par le diff', 'touched by the diff'), plan: T('annoncé par la PR', 'announced by the PR'), ticket: T('porté par le ticket', 'carried by the ticket'), diagnostic: T('nommé par le diagnostic', 'named by the diagnosis') };
   return (Array.isArray(why) ? why : []).map(w => words[w] || w).join(', ');
 }
 // Un flag est DÉCLARÉ quand la branche le crée, que la PR l'annonce ou que le ticket le porte : seul celui-là est

@@ -59,7 +59,7 @@ function mosaicRunTile(t, node, head, title, sub, bs) {
   const body = el('div', 'mbody mrun'), r = it.run, vw = viewOf(it), wait = requestWait(it);
   // Où en est la demande, comme en tête du détail : conclusion du diagnostic, PR, livraison.
   const withPr = it.pr ? it : (it.runs || []).find(x => x.pr);
-  const ds = closedOf(it) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, wait), vw.fixKinds);
+  const ds = closedOf(it) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags));
   if (ds) body.append(el('div', 'dstate ' + ds.look, ds.text));
   if (wait && wait.detail) body.append(el('div', 'mline', T('Demande : ', 'Request: ') + wait.detail));
   // Les cartes : la question posée et ses options, en lecture (la réponse se donne dans le détail).
@@ -108,7 +108,7 @@ function runsHeard(m) {
 // Tout ce dont dépend le rendu d'une tuile du lanceur : la tuile n'est refaite que s'il change.
 function mosaicRunSig(it) {
   const r = it.run, vw = viewOf(it), wait = requestWait(it), h = hdInfo[r.hd];
-  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, vw.band && vw.band.pr, (vw.fixKinds || []).join(','), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
+  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, vw.band && vw.band.pr, (vw.fixKinds || []).join(','), flagsNamed(vw.fixFlags, vw.flags), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
     closedOf(it), JSON.stringify((h && h.value) || null)].join('|');
 }
 // ── Lanceur (🤖) : supervision des claude -p du diagnostic automatique — santé, runs en cours, tickets qui attendent,
@@ -1194,7 +1194,8 @@ function renderRunDetail(it, force) {
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
     if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
     head.append(box); }
-  { const ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
+  { const ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags)); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
+  { const fb = vw.flags ? flagBlock({ flags: vw.flags }) : null; if (fb) head.append(fb); }
   { const lv = r.running ? runLiveLine(r.live, Date.now()) : null;
     if (lv) {
       const box = el('div', 'runlive' + (lv.stale ? ' stale' : ''));
@@ -1397,11 +1398,22 @@ const viewOf = it => (it && it.run && it.run.view) || { stage: null, known: true
 // en violet (terminé) et « livraison en cours » en vert (au travail) — le vert se lisait « c'est livré ».
 // pend = pendingDelivery() : livraison demandée que le lanceur n'a pas encore prise. Le bandeau dit alors D'ABORD que
 // l'ordre est pris et attend (look `ordered`) — « pas encore en production » en tête se lisait « l'ordre n'est pas parti ».
-function deliveryState(band, stage, pr, pend, kinds) {
+// Les flags que la conclusion du diagnostic nomme, en mots, avec l'état que le module « flags » en a lu : sans relevé,
+// le nom seul — jamais « éteint » par défaut. PURE (testée).
+function flagsNamed(names, fl) {
+  const list = fl && Array.isArray(fl.list) ? fl.list : [];
+  return (Array.isArray(names) ? names : []).map(n => {
+    const f = list.find(x => x.name === n); if (!f) return n;
+    if (f.missing) return n + T(' — absent de l’outil', ' — not in the flag tool');
+    const envs = (Array.isArray(f.envs) ? f.envs : []).map(e => e.name + ' ' + flagEnvView(e).text).join(', ');
+    return envs ? n + ' — ' + envs : n;
+  }).join(' · ');
+}
+function deliveryState(band, stage, pr, pend, kinds, flags) {
   if (!band) return null;
   // Diagnostic sans correctif de code : ce que la note annonce (types du lanceur), en mots. Type inconnu : tu.
   const kindFr = { none:T('rien à corriger dans l’outil', 'nothing to fix in the tool'), usage:T('question d’usage', 'usage question'), external:T('cause extérieure', 'external cause'),
-    config:T('configuration', 'configuration'), data:T('données', 'data'), metabase:'Metabase', flag:T('feature flag', 'feature flag') };
+    config:T('configuration', 'configuration'), data:T('données', 'data'), metabase:'Metabase', flag:T('feature flag', 'feature flag') + (flags ? T(' : ', ': ') + flags : '') };
   const why = (kinds || []).map(k => kindFr[k]).filter(Boolean).join(', ');
   if (band.kind === 'delivering' && pend) return { look:'ordered', text:T('✅ Livraison demandée' + (pend.at ? ' à ' + hhmm(pend.at) : '') + ' — ordre pris, en attente du lanceur (prochaine passe) · PR' + (pr ? ' #' + pr : '') + ' pas encore en production',
     '✅ Delivery requested' + (pend.at ? ' at ' + hhmm(pend.at) : '') + ' — order taken, waiting for the launcher (next pass) · PR' + (pr ? ' #' + pr : '') + ' not in production yet') };
