@@ -3637,7 +3637,26 @@ let mosaicReplyBusy = false;
 const mosaicArea = key => [...$('main').querySelectorAll('.mrtext')].find(t => t.dataset.key === key) || null;
 // Dire un brouillon aux autres fenêtres ; en entendre un : le garder, et le montrer là où cette session a une zone
 // de réponse ouverte — sauf dans le champ où l'on est en train de taper.
-function draftTell(key, text) { if (winChan) winChan.postMessage({ t:'draft', key, text: String(text || '') }); }
+// Et au serveur (docPut) : le brouillon se retrouve sur un autre appareil ; vidé (envoi réussi), il part sans attendre.
+function draftTell(key, text) {
+  text = String(text || '');
+  if (winChan) winChan.postMessage({ t:'draft', key, text });
+  docPut('cc.draft.' + key, text.trim() ? text : '', text.trim() ? undefined : 0);
+}
+// Clés des brouillons à suivre : ceux de cet onglet ([[clé de session, texte]…]) et ceux dont le serveur rend une date. PURE.
+function draftDocKeys(entries, stamps) {
+  const keys = new Set((entries || []).map(e => 'cc.draft.' + e[0]));
+  for (const k of Object.keys(stamps || {})) if (k.startsWith('cc.draft.')) keys.add(k);
+  return [...keys].sort();
+}
+// Un brouillon écrit, envoyé ou vidé sur un autre appareil : gardé ici et montré dans les zones de réponse de cette
+// session, y compris celle où est le curseur — une frappe en cours ici n'arrive jamais jusque-là (adoptDocs l'écarte).
+function draftDocApply(k, v) {
+  const key = k.slice(9);
+  draftSave(sessionStorage, key, v);
+  for (const t of [$('sendtext'), mosaicMode ? mosaicArea(key) : null]) if (t && t.dataset.key === key && t.value !== v) { t.value = v; growArea(t); }
+  const it = byKey(key), main = $('sendtext'); if (it && main && main.dataset.key === key) syncSendBtn(it);
+}
 function draftHeard(key, text) {
   draftSave(sessionStorage, key, text);
   for (const t of [$('sendtext'), mosaicMode ? mosaicArea(key) : null]) if (t && t.dataset.key === key && t !== document.activeElement && t.value !== text) { t.value = text; growArea(t); }
@@ -4906,13 +4925,16 @@ function sharedPlan(memory, known, local) {
   for (const k of Object.keys(local || {})) if (sharedKey(k) && !memory[k] && local[k]) give.push([k, local[k]]);
   return { take, give };
 }
-// ── Documents de la page : des textes trop longs pour l'état (commentaires de relecture en cours). Le serveur garde
+// ── Documents de la page : des textes trop longs pour l'état (commentaires de relecture en cours, brouillons de
+// réponse). Le serveur garde
 // le dernier écrit sous chaque clé (/api/page-doc/save) ; l'état n'en rend que les dates (data.docs), et la page
 // demande le texte (/api/page-doc) quand une date a bougé. Chaque sorte dit où elle garde sa copie, quelles clés
 // l'intéressent à cet instant et quoi faire d'un texte reçu.
 function docKinds() {
   return [
     // Commentaires de relecture : ceux de la relecture ouverte, hors saisie en cours.
+    // Brouillons de réponse : gardés par onglet, comme leurs dates.
+    { prefix: 'cc.draft.', store: sessionStorage, keys: stamps => draftDocKeys(draftEntries(sessionStorage), stamps), read: k => draftLoad(sessionStorage, k.slice(9)), apply: draftDocApply },
     { prefix: 'sd.rv.', store: localStorage, keys: () => (reviewMode && rvDir && !rvEdit ? [rvStoreKey(rvDir)] : []), read: k => localStorage.getItem(k) || '', apply: rvDocApply },
   ];
 }
@@ -5494,7 +5516,8 @@ const attList = key => attachSets[key] || (attachSets[key] = []);
 const attBusy = key => attList(key).some(a => !a.path);
 // Texte envoyé : le message, puis un libellé + chemin entre guillemets par pièce (une seule ligne : l'envoi la tape telle quelle).
 // Zones de saisie de prompt : textarea de 4 lignes au moins, qui grandit avec le texte (jusqu'à ~12 lignes, puis défile).
-// ── Brouillon de réponse : gardé PAR SESSION dans l'onglet (sessionStorage). Il survit au passage à une autre
+// ── Brouillon de réponse : gardé PAR SESSION dans l'onglet (sessionStorage), et donné au serveur à chaque frappe
+// (draftTell) pour le retrouver sur un autre appareil. Il survit au passage à une autre
 // session, au re-rendu du détail et au rechargement de la page (nouvelle version déployée, reconnexion) ; il est
 // effacé à l'envoi réussi. Calcul pur (testé) sur un stockage passé en argument. ──
 function draftSave(store, key, text) {

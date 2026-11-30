@@ -427,7 +427,7 @@ export class Dashboard {
   reloadDocs(force = false): void {
     const p = this.sf('sessions-dashboard-page-docs.json');
     if (!this.#changed(p, force)) return;
-    this.docs = docsRead(readJson(p));
+    this.docs = docsRead(readJson(p), nowMs());
   }
   /** Le texte gardé sous une clé et sa date ; rien : texte vide, date 0. */
   doc(key: string): Doc { this.reloadDocs(); return (Object.hasOwn(this.docs, key) ? this.docs[key] : undefined) ?? { v: '', at: 0 }; }
