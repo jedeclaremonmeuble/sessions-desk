@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
-  conversationRows, defaultConfig, foreignWaits, graphKind, HOLD_AWAY_MS, HOLD_MS, judge, loadWaits, normMachine, normPeers, pullShares, readShare, runPass, saveWait, serveGraph, shareWaits,
-  type GraphAnswer, type GraphItem, type GraphMessage, type Share, type Wait, type WatcherConfig,
+  conversationRows, defaultConfig, foreignWaits, graphKind, HOLD_AWAY_MS, HOLD_MS, judge, linkConversation, loadWaits, mergeLinkReports, normMachine, normPeers, pullShares, readShare, runPass, saveWait, serveGraph, shareWaits, syncHubLinks,
+  type ConvLink, type GraphAnswer, type GraphItem, type GraphMessage, type Share, type Wait, type WatcherConfig,
 } from '../src/teams-watcher.ts';
 
 const NOW = 1_800_000_000_000, MIN = 60_000, ME = 'me-id', CHAT = '19:abc_def@unq.gbl.spaces';
 const wait = (id: number, o: Partial<Wait> = {}): Wait => ({ v: 1, sessionId: 'sess-1', chatId: CHAT, messageId: String(id), sentAt: id, cwd: null, excerpt: 'Une question', status: 'open', ...o });
 const msg = (id: number, uid: string, text: string): GraphMessage => ({ id: String(id), createdDateTime: new Date(id).toISOString(), from: { user: { id: uid, displayName: uid } }, body: { contentType: 'text', content: text } });
-const share = (o: Partial<Share> = {}): Share => ({ v: 1, at: NOW, sent: [], mailSent: [], waits: [], read: {}, ...o });
+const share = (o: Partial<Share> = {}): Share => ({ v: 1, at: NOW, sent: [], mailSent: [], waits: [], read: {}, hub: null, links: {}, ...o });
 
 let dir = '';
 beforeEach(() => { dir = join(mkdtempSync(join(tmpdir(), 'thub-')), 'teams-waits'); mkdirSync(dir); });
@@ -199,5 +199,68 @@ describe('passe d’un poste qui lit par le veilleur', () => {
     await runPass(dir, defaultConfig, { dryRun: false, now: NOW });
     expect(existsSync(join(dir, '_hub.json'))).toBe(false);
     expect(readJ('_summary.json').enabled).toBe(false);
+  });
+});
+
+describe('fil confié à une session d’un autre poste', () => {
+  const recent = [{ id: '1', at: NOW - 30 * MIN, from: 'Alex', who: 'other' as const, text: 'peux-tu regarder ?', ack: false, mention: false, quotesMe: false, named: false, question: true }];
+  const chat = { label: 'Alex', type: 'oneOnOne' as const, webUrl: null, lastId: '1', lastAt: NOW - 30 * MIN, lastFrom: 'Alex', who: 'other' as const, excerpt: 'x', ack: false, mention: false, recent, recentFor: '1' };
+  const link = (o: Partial<ConvLink> = {}): ConvLink => ({ sessionId: 'sess-1', at: 500, upTo: 0, n: 0, machine: 'portable', ...o });
+  const putConv = () => writeFileSync(join(dir, '_conversations.json'), JSON.stringify({ v: 1, since: 0, at: NOW, chats: { [CHAT]: chat } }));
+  const putLinks = (l: Record<string, ConvLink>) => writeFileSync(join(dir, '_links.json'), JSON.stringify({ v: 1, chats: l }));
+
+  test('veilleur : seulement à un poste qui lit par lui, jamais pour une session neuve', () => {
+    putConv();
+    expect(linkConversation(dir, CHAT, 'sess-1', NOW, { machine: 'portable' })).toContain('ne lit pas');
+    putPeer('portable', share());
+    expect(linkConversation(dir, CHAT, 'sess-1', NOW, { machine: 'portable' })).toContain('ne lit pas');   // il lit lui-même
+    putPeer('portable', share({ hub: 'bureau' }));
+    expect(linkConversation(dir, CHAT, 'sess-1', NOW, { machine: '../x' })).toContain('ne lit pas');
+    expect(linkConversation(dir, CHAT, 'sess-1', NOW, { machine: 'portable', fresh: true })).toContain('nouvelle session');
+    expect(linkConversation(dir, CHAT, 'sess-1', NOW, { machine: 'portable' })).toBeNull();
+    expect(readJ('_links.json').chats[CHAT]).toMatchObject({ sessionId: 'sess-1', machine: 'portable' });
+  });
+  test('veilleur : rend les fils des autres postes avec ses lectures, et eux seuls', async () => {
+    writeFileSync(join(dir, '_me.json'), JSON.stringify({ id: ME })); writeFileSync(join(dir, '_token.dpapi'), 'x'); putConv();
+    putLinks({ [CHAT]: link(), autre: link({ machine: undefined as never }) });
+    const a = await serveGraph(dir, { hub: null, mail: false }, { items: [] }, NOW, async () => ({})) as GraphAnswer;
+    expect(Object.keys(a.links!)).toEqual([CHAT]); expect(Object.keys(a.chats!)).toEqual([CHAT]);
+  });
+  test('veilleur : où en est la remise ; un autre lien, un autre poste ou un lien refait ne changent rien ; remise unique faite : retirée', () => {
+    const rep = { at: 500, sessionId: 'sess-9', upTo: 7, n: 2, lastError: null };
+    putLinks({ [CHAT]: link() });
+    mergeLinkReports(dir, 'maison', { [CHAT]: rep }); mergeLinkReports(dir, 'portable', { [CHAT]: { ...rep, at: 499 }, autre: rep });
+    expect(readJ('_links.json').chats[CHAT]).toMatchObject({ sessionId: 'sess-1', n: 0 });
+    mergeLinkReports(dir, 'portable', { [CHAT]: rep });
+    expect(readJ('_links.json').chats[CHAT]).toMatchObject({ sessionId: 'sess-9', upTo: 7, n: 2 });   // la session a changé (passation)
+    putLinks({ [CHAT]: link({ once: true }) }); mergeLinkReports(dir, 'portable', { [CHAT]: rep });
+    expect(readJ('_links.json').chats).toEqual({});
+  });
+  test('autre poste : garde où en est SA remise, oublie un fil détaché, repart de zéro sur un lien refait', () => {
+    putLinks({ [CHAT]: link({ sessionId: 'sess-9', upTo: 7, n: 2 }), vieux: link() });
+    expect(syncHubLinks(dir, 'portable', { [CHAT]: link({ note: 'consigne' }), ailleurs: link({ machine: 'maison' }) })).toBe(1);
+    expect(readJ('_links.json').chats).toEqual({ [CHAT]: expect.objectContaining({ sessionId: 'sess-9', upTo: 7, n: 2, note: 'consigne' }) });
+    syncHubLinks(dir, 'portable', { [CHAT]: link({ at: 900 }) });
+    expect(readJ('_links.json').chats[CHAT]).toMatchObject({ sessionId: 'sess-1', upTo: 0, n: 0 });
+  });
+  test('autre poste : le fil est remis à sa session une seule fois, même une remise unique que le veilleur n’a pas encore retirée', async () => {
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', async (u: string, o?: { body?: string }) => {
+      if (u.endsWith('/api/state')) return new Response(JSON.stringify({ sessions: [{ sessionId: 'sess-1', pid: 101, status: 'idle' }] }));
+      if (u.includes('/api/send?pid=101')) { sent.push(JSON.parse(o!.body!).text); return new Response('{"error":null}'); }
+      throw new Error('appel inattendu : ' + u);
+    });
+    const ask = async (items: GraphItem[]): Promise<GraphAnswer> => ({ v: 1, me: { id: ME }, shares: [share()], results: items.map(() => ({ value: { value: [] } })), links: { [CHAT]: link({ once: true }) }, chats: { [CHAT]: chat } });
+    const pass = (now: number) => runPass(dir, { ...defaultConfig, hub: 'bureau' }, { dryRun: false, now, hubAsk: ask, selfName: async () => 'portable' });
+    expect(await pass(NOW)).toMatchObject({ links: { delivered: 1 }, errors: [] });
+    expect(sent).toHaveLength(1); expect(sent[0]).toContain('peux-tu regarder');
+    await pass(NOW + 2 * MIN);
+    expect(sent).toHaveLength(1);
+    expect(shareWaits(dir, NOW)).toMatchObject({ hub: 'bureau', links: { [CHAT]: { at: 500, n: 1, lastError: null } } });
+  });
+  test('veilleur ancien, sans fils dans sa réponse : ceux d’ici ne sont pas touchés', async () => {
+    putLinks({ [CHAT]: link() });
+    await runPass(dir, { ...defaultConfig, hub: 'bureau' }, { dryRun: false, now: NOW, selfName: async () => 'portable', hubAsk: async (i) => ({ v: 1, me: { id: ME }, shares: [], results: i.map(() => ({ value: {} })) }) });
+    expect(Object.keys(readJ('_links.json').chats)).toEqual([CHAT]);
   });
 });

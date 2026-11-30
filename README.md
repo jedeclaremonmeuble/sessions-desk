@@ -609,7 +609,7 @@ Teams reads of [a hub machine](#sessions-of-several-machines-waiting-on-teams). 
 `poste:laptop` in the search box (or click the badge) to show one machine only.
 
 - The detail of such a session shows what its own machine read: git state, scheduled tasks, pending Teams replies
-  and validations, automatic close. A 🖧 line gives the machine itself: the account signed in there with its weekly
+  (their buttons act on its machine) and validations, automatic close. A 🖧 line gives the machine itself: the account signed in there with its weekly
   quota (the one that session uses, which may not be the quota of the banner), whatever crossed a threshold among
   its vitals, and its server version. All of it is read-only from here.
 - Each of these machines has a 🖧 cell in the signals line: green while it answers, orange with "unreachable", for
@@ -732,6 +732,11 @@ because a machine answered badly, and a machine that was off catches up when it 
   Reminders follow the settings of each machine, automatic ones off by default. Reading marks (`markRead`) are the hub's.
 - The hub off or unreachable: nothing is read nor reminded, the page says so on each waiting session, and the waits
   go on when it is back.
+- The conversations view (💬) opens on any of these machines: it is the hub's, and a reply, a digest or "seen" goes
+  through it. A thread can be handed to a session of any machine that reads through the hub (or of the hub): the hub
+  keeps the link, and that machine delivers the thread to its session, two to four minutes later. A new session opened
+  for a thread opens on the hub.
+- The buttons of a wait (remind, snooze, stop waiting) work from any page: they act on the machine of the session.
 - What another machine may ask the hub for is a closed list of reads: the messages and members of a chat, a message of
   a mail conversation. Like every relayed request, it answers its owner only.
 
@@ -1428,7 +1433,8 @@ Read this before you run it.
   message is marked and cannot answer a dialog, but the receiving session will read it as a request.
 - **With `peers` set, machines trust each other.** Whatever can call the local API of one machine can read and type
   into the sessions of your other machines through the relay, change their model, and start a new session there in any folder that
-  machine offers, and copy to it a file already attached on this one. List only machines you would let do that.
+  machine offers, and copy to it a file already attached on this one. With the `teams` module, it can also act on the
+  waits of their sessions and, on a machine that allows replies from the page, post in Teams in your name. List only machines you would let do that.
 - **Screens and transcripts contain secrets.** Whatever a session printed is readable through the dashboard.
 - The server listens on loopback only, checks the `Origin` of every action, and serves remote requests only
   through `tailscale serve`.

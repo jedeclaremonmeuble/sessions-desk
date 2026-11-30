@@ -44,8 +44,8 @@ describe('routes relayées', () => {
     for (const p of ['/api/peer/portable', '/api/peer/portable/', '/api/peer//screen', '/api/peer/portable/screen/x', '/api/peer/portable/launcher/order', '/api/screen', '/peer/portable/screen']) expect(peerRoute(p), p).toBeNull();
   });
   test('liste fermée : lire, répondre, changer le modèle d’une session, lancer une session neuve — ni fermer, ni relancer, ni arrêter', () => {
-    expect([...PEER_GET].sort()).toEqual(['commands', 'explain', 'file', 'files', 'folders', 'image', 'indicators', 'screen', 'teams-share', 'transcript']);
-    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'model', 'new', 'send', 'teams-graph']);
+    expect([...PEER_GET].sort()).toEqual(['commands', 'explain', 'file', 'files', 'folders', 'image', 'indicators', 'screen', 'teams-conversations', 'teams-share', 'teams-thread', 'transcript']);
+    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'model', 'new', 'send', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-seen', 'teams-wait']);
     for (const op of ['close', 'relaunch', 'handoff', 'close-many', 'stop', 'focus', 'upload', 'hook', 'state', 'peer']) { expect(PEER_GET.has(op), op).toBe(false); expect(PEER_POST.has(op), op).toBe(false); }
   });
 });
@@ -94,6 +94,10 @@ describe('le poste d’un pair', () => {
   test('tables par session : seulement les sessions gardées', () => {
     const h = peerHost(state, new Set([A, B]), 10_000)!;
     expect(h.teams).toEqual({ enabled: true, reminders: false, sessions: { [A]: [{ status: 'open' }] }, inbound: {}, validations: { [A]: { total: 1 } } });
+    // vue 💬 du poste veilleur : ses compteurs et ses récaps proposés ; jamais une conversation
+    expect(peerHost({ ...state, teams: { ...state.teams, hub: { name: 'bureau' }, digests: [], conversations: { reply: 1, unseen: 2, total: 9, at: 5, send: true, chats: ['privé'] } } }, new Set([A]), 10_000)!.teams)
+      .toMatchObject({ hub: { name: 'bureau' }, digests: [], conversations: { reply: 1, unseen: 2, total: 9, at: 5, send: true } });
+    expect(JSON.stringify(peerHost({ ...state, teams: { ...state.teams, conversations: { at: 5, chats: ['privé'] } } }, new Set([A]), 10_000))).not.toContain('privé');
     expect(h.autoClose).toEqual({ [A]: { at: 20_000 } });
     expect(h.handoffs).toEqual({ auto: [A], jobs: [{ from: Z, to: A, at: 1 }] });
     // relances à la fin du tour : même règle ; un pair plus ancien n'en envoie pas

@@ -81,6 +81,8 @@
 // message écrit par une session d'ailleurs n'est pas pris pour l'utilisateur qui reprend la main, une réponse qu'elle
 // attend n'ouvre pas de session pour une demande entrante. Le message de l'utilisateur doit donc dater de HOLD_MS avant de
 // compter (HOLD_AWAY_MS quand un poste connu ne répond pas) : d'ici là, rien n'est remis ni relancé dans ce fil.
+// Un FIL CONFIÉ à une session d'un autre poste est tenu par le veilleur (`machine` du lien) ; ce poste le reçoit avec ses
+// lectures, remet le fil à sa session et rend compte (syncHubLinks, mergeLinkReports).
 //
 //   node teams-watcher.ts digest send <chatId>      envoie le récap proposé (JSON sur stdin : points retenus, textes)
 //   node teams-watcher.ts digest dismiss <chatId>   l'écarte : reproposé le jour ouvré suivant
@@ -861,6 +863,8 @@ export interface ConvLink {
   note?: string;
   /** Remise unique : le lien tombe après la première remise (la session ne suit pas le fil). */
   once?: boolean;
+  /** Plusieurs postes : celui qui porte la session et lui remet le fil ; absent : le poste qui lit Teams. */
+  machine?: string;
 }
 export interface LinkState { v: 1; chats: Record<string, ConvLink> }
 export interface ConvRow {
@@ -879,7 +883,7 @@ export interface ConvRow {
   news: ConvShown[];
   sessions: ConvSession[];
   /** Fil confié à cette session : elle reçoit la suite jusqu'au détachement. */
-  link?: { sessionId: string; at: number; lastError: string | null; pending: boolean };
+  link?: { sessionId: string; at: number; lastError: string | null; pending: boolean; machine?: string };
 }
 
 /** Aperçu Graph du dernier message d'un chat (lastMessagePreview). */
@@ -1025,7 +1029,7 @@ export function conversationRows(st: ConvState | undefined, seen: ConvSeen | und
     rows.push({
       chatId, label: c.label, type: c.type, webUrl: c.webUrl, lastAt: c.lastAt, lastFrom: c.lastFrom, by, excerpt: c.excerpt, seenAt,
       unseen, ball, why, news,
-      ...(link ? { link: { sessionId: link.sessionId, at: link.at, lastError: link.lastError ?? null, pending: by === 'other' && c.lastAt > link.upTo } } : {}),
+      ...(link ? { link: { sessionId: link.sessionId, at: link.at, lastError: link.lastError ?? null, pending: by === 'other' && c.lastAt > link.upTo, ...(link.machine ? { machine: link.machine } : {}) } } : {}),
       sessions: [...bySession.values()].sort((a, b) => ROLE_RANK[a.role] - ROLE_RANK[b.role] || b.at - a.at).slice(0, 4),
     });
   }
@@ -1439,10 +1443,13 @@ export function digestSummaries(st: DigestState, waits: readonly Wait[]): Summar
 const linksFile = (dir: string) => join(dir, '_links.json');
 /** Confie un fil à une session (bouton « Confier » de la page, ou la session elle-même). `fresh` : session à ouvrir à la
  *  première remise. `fromNow` : la session connaît déjà le fil, seuls les messages à venir lui seront remis. */
-export function linkConversation(dir: string, chatId: string, sessionId: string, now: number, o: { fresh?: boolean; fromNow?: boolean; anchors?: string[]; note?: string; once?: boolean; cwd?: string; model?: string } = {}): string | null {
+export function linkConversation(dir: string, chatId: string, sessionId: string, now: number, o: { fresh?: boolean; fromNow?: boolean; anchors?: string[]; note?: string; once?: boolean; cwd?: string; model?: string; machine?: string } = {}): string | null {
   const c = readJson<ConvState>(join(dir, '_conversations.json'))?.chats[chatId];
   if (!c) return T('conversation introuvable (elle doit figurer dans la vue par conversation)', 'conversation not found (it must be in the conversations view)');
   if (!safeSid(sessionId)) return T('identifiant de session invalide', 'invalid session id');
+  // Session d'un autre poste : il faut qu'il lise par celui-ci, sinon personne ne lui remettrait le fil.
+  if (o.machine && (normMachine(o.machine) !== o.machine || !readShare(readJson(peerFile(dir, o.machine)))?.hub)) return T('ce poste ne lit pas Teams par celui-ci (modules.teams.hub là-bas)', 'that machine does not read Teams through this one (modules.teams.hub there)');
+  if (o.machine && o.fresh) return T('une nouvelle session s\'ouvre sur le poste qui lit Teams', 'a new session opens on the machine that reads Teams');
   const st: LinkState = readJson<LinkState>(linksFile(dir)) ?? { v: 1, chats: {} };
   const note = (o.note ?? '').replace(/\s+/g, ' ').trim();
   if (note.length > 1500) return T('consigne trop longue (1 500 caractères au plus)', 'instruction too long (1,500 characters at most)');
@@ -1452,7 +1459,7 @@ export function linkConversation(dir: string, chatId: string, sessionId: string,
   const cwd = o.fresh ? (o.cwd ?? '').trim() : '', model = o.fresh ? (o.model ?? '').trim() : '';
   if (cwd.length > 400) return T('dossier invalide', 'invalid folder');
   if (model && !/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{0,60}$/.test(model)) return T('modèle invalide', 'invalid model');
-  st.chats[chatId] = { sessionId, at: now, upTo: o.fromNow ? c.lastAt : 0, n: o.fromNow ? 1 : 0, ...(o.fresh ? { fresh: true } : {}), ...(cwd ? { cwd } : {}), ...(model ? { model } : {}), ...(anchors.length ? { anchors } : {}), ...(note ? { note } : {}), ...(o.once ? { once: true } : {}) };
+  st.chats[chatId] = { sessionId, at: now, upTo: o.fromNow ? c.lastAt : 0, n: o.fromNow ? 1 : 0, ...(o.machine ? { machine: o.machine } : {}), ...(o.fresh ? { fresh: true } : {}), ...(cwd ? { cwd } : {}), ...(model ? { model } : {}), ...(anchors.length ? { anchors } : {}), ...(note ? { note } : {}), ...(o.once ? { once: true } : {}) };
   writeAtomic(linksFile(dir), JSON.stringify(st));
   writeSummary(dir, now);
   return null;
@@ -1546,14 +1553,16 @@ export interface LinkDeps {
 }
 export interface LinkResult { delivered: number; deferred: number; errors: string[]; /** Fils remis à une session par cette passe (à marquer lus). */ read: string[] }
 /** Passe des fils confiés : remet à chaque session ce qui est arrivé dans son fil. Une rafale n'est remise qu'une fois calmée. */
-export async function runLinks(dir: string, cfg: Pick<WatcherConfig, 'inbound'>, waits: Wait[], deps: LinkDeps, opts: { dryRun: boolean; now: number; selfCmd?: string | undefined }): Promise<LinkResult> {
+export async function runLinks(dir: string, cfg: Pick<WatcherConfig, 'inbound'>, waits: Wait[], deps: LinkDeps, opts: { dryRun: boolean; now: number; selfCmd?: string | undefined; /** Autre poste : son nom, et les fils que le veilleur lui a rendus. */ far?: { machine: string; chats: Record<string, ConvChat> } | undefined }): Promise<LinkResult> {
   const { now } = opts;
   const res: LinkResult = { delivered: 0, deferred: 0, errors: [], read: [] };
   const st = readJson<LinkState>(linksFile(dir));
-  const conv = readJson<ConvState>(join(dir, '_conversations.json'));
+  const conv = opts.far ?? readJson<ConvState>(join(dir, '_conversations.json'));
   if (!st || !conv || !Object.keys(st.chats).length) return res;
   const done: Record<string, Partial<ConvLink>> = {};
   for (const [chatId, link] of Object.entries(st.chats)) {
+    if (link.machine !== opts.far?.machine) continue;   // remis par le poste qui porte la session
+    if (link.machine && link.once && (link.n ?? 0) > 0) continue;   // remise unique faite, pas encore relevée par le veilleur
     const c = conv.chats[chatId];
     if (!c?.recent || c.recentFor !== c.lastId) continue;   // fil pas encore relu : à la passe suivante
     const mine = waits.filter((w) => w.chatId === chatId && w.channel !== 'mail');
@@ -1605,7 +1614,8 @@ export async function runLinks(dir: string, cfg: Pick<WatcherConfig, 'inbound'>,
       const next: ConvLink = { ...l, ...d };
       if (!next.fresh) delete next.fresh;
       // Remise unique faite : le lien tombe (la session ne suit pas le fil).
-      if (next.once && (next.n ?? 0) > 0) delete cur.chats[chatId]; else cur.chats[chatId] = next;
+      // (Autre poste : gardé jusqu'à ce que le veilleur l'ait retiré, sinon il nous le rendrait comme neuf.)
+      if (next.once && (next.n ?? 0) > 0 && !next.machine) delete cur.chats[chatId]; else cur.chats[chatId] = next;
     }
     writeAtomic(linksFile(dir), JSON.stringify(cur));
   }
@@ -2362,7 +2372,10 @@ export const normPeers = (raw: unknown): string[] => [...new Set((Array.isArray(
 /** Dernière lecture par le poste veilleur (`_hub.json`). */
 export interface HubState { v: 1; name: string; /** Dernière lecture réussie ; 0 : aucune. */ at: number; error: string | null }
 /** Ce qu'un poste dit aux autres de ses sessions : ses envois, et ses attentes Teams sans texte de réponse. */
-export interface Share { v: 1; at: number; sent: string[]; mailSent: string[]; waits: Wait[]; /** Fils qu'une session a lus ou auxquels elle a répondu (chatId → instant) : le veilleur les marque lus. */ read: Record<string, number> }
+export interface Share { v: 1; at: number; sent: string[]; mailSent: string[]; waits: Wait[]; /** Fils qu'une session a lus ou auxquels elle a répondu (chatId → instant) : le veilleur les marque lus. */ read: Record<string, number>;
+  /** Poste qui lit pour lui ; null : il lit lui-même. */ hub: string | null;
+  /** Fils confiés à ses sessions : où en est la remise. */ links: Record<string, LinkReport> }
+export interface LinkReport { at: number; sessionId: string; upTo: number; n: number; lastError: string | null }
 
 /** Forme connue d'un partage reçu ; null : illisible. Tout le reste est écarté. */
 export function readShare(raw: unknown): Share | null {
@@ -2379,14 +2392,20 @@ export function readShare(raw: unknown): Share | null {
   }
   const read: Record<string, number> = {};
   if (o.read && typeof o.read === 'object' && !Array.isArray(o.read)) for (const [k, v] of Object.entries(o.read).slice(0, 200)) if (typeof v === 'number' && Number.isFinite(v)) read[k] = v;
-  return { v: 1, at: typeof o.at === 'number' ? o.at : 0, sent: ids(o.sent), mailSent: ids(o.mailSent), waits, read };
+  const links: Record<string, LinkReport> = {};
+  if (o.links && typeof o.links === 'object' && !Array.isArray(o.links)) for (const [k, v] of Object.entries(o.links as Record<string, Partial<LinkReport> | null>).slice(0, 200)) {
+    if (v && typeof v.at === 'number' && typeof v.sessionId === 'string' && safeSid(v.sessionId) && typeof v.upTo === 'number' && typeof v.n === 'number') links[k] = { at: v.at, sessionId: v.sessionId, upTo: v.upTo, n: v.n, lastError: typeof v.lastError === 'string' ? clip(v.lastError, 200) : null };
+  }
+  return { v: 1, at: typeof o.at === 'number' ? o.at : 0, sent: ids(o.sent), mailSent: ids(o.mailSent), waits, read, hub: normMachine(o.hub), links };
 }
 /** Ce que CE poste dit aux autres (route /api/teams-share). */
 export function shareWaits(dir: string, now: number): Share {
   const all = loadWaits(dir), teams = all.filter((w) => w.channel === undefined && w.chatId);
   const recent = teams.filter((w) => now - w.sentAt < FOREIGN_MAX_AGE_MS).sort((a, b) => b.sentAt - a.sentAt);
   return readShare({ v: 1, at: now, sent: [...teams.map((w) => w.messageId), ...digestMessageIds(dir)], mailSent: all.map((w) => w.mail?.sentId).filter(Boolean),
-    waits: [...recent.filter((w) => LIVE.has(w.status)), ...recent.filter((w) => !LIVE.has(w.status))], read: readJson<ReadQueue>(join(dir, '_read.json'))?.chats ?? {} })!;
+    waits: [...recent.filter((w) => LIVE.has(w.status)), ...recent.filter((w) => !LIVE.has(w.status))], read: readJson<ReadQueue>(join(dir, '_read.json'))?.chats ?? {},
+    hub: readJson<HubState>(join(dir, '_hub.json'))?.name ?? null,
+    links: Object.fromEntries(Object.entries(readJson<LinkState>(linksFile(dir))?.chats ?? {}).filter(([, l]) => l.machine).map(([k, l]) => [k, { at: l.at, sessionId: l.sessionId, upTo: l.upTo, n: l.n ?? 0, lastError: l.lastError ?? null }])) })!;
 }
 const peerFile = (dir: string, machine: string) => join(dir, `_peer-${machine}.json`);
 /** Les partages des autres postes, tels que lus la dernière fois. */
@@ -2418,9 +2437,38 @@ export async function pullShares(dir: string, peers: readonly string[], get: (ma
     if (share) {
       for (const [chat, at] of Object.entries(share.read)) if (at > (before?.read[chat] ?? 0)) read.add(chat);
       writeAtomic(peerFile(dir, m), JSON.stringify(share));
+      mergeLinkReports(dir, m, share.links);
     } else if (before && status !== 404) away.push(m);
   }));
   return { known: foreignShares(dir).length, away, read: [...read] };
+}
+
+/** Poste veilleur : où en sont les fils confiés aux sessions d'un autre poste. Seul le lien encore en vigueur (même poste,
+ *  même instant) est mis à jour ; une remise unique faite est retirée ici. */
+export function mergeLinkReports(dir: string, machine: string, reports: Record<string, LinkReport>): void {
+  const st = readJson<LinkState>(linksFile(dir));
+  let changed = false;
+  for (const [chat, r] of Object.entries(reports)) {
+    const l = st?.chats[chat];
+    if (!st || !l || l.machine !== machine || l.at !== r.at) continue;
+    if (l.once && r.n > 0) { delete st.chats[chat]; changed = true; continue; }
+    if (l.upTo === r.upTo && (l.n ?? 0) === r.n && (l.lastError ?? null) === r.lastError && l.sessionId === r.sessionId) continue;
+    st.chats[chat] = { ...l, sessionId: r.sessionId, upTo: r.upTo, n: r.n, lastError: r.lastError }; changed = true;
+  }
+  if (st && changed) writeAtomic(linksFile(dir), JSON.stringify(st));
+}
+/** Autre poste : les fils confiés à ses sessions, tels que le veilleur les tient. Où en est la remise est d'ici (même
+ *  lien : même instant) ; un fil détaché là-bas tombe ici, un lien neuf repart de zéro. */
+export function syncHubLinks(dir: string, machine: string, links: Record<string, ConvLink>): number {
+  const cur = readJson<LinkState>(linksFile(dir))?.chats ?? {}, chats: Record<string, ConvLink> = {};
+  for (const [chat, l] of Object.entries(links)) {
+    if (!l || l.machine !== machine || typeof l.sessionId !== 'string' || !safeSid(l.sessionId) || typeof l.at !== 'number' || l.fresh) continue;
+    const old = cur[chat];
+    chats[chat] = old && old.machine === machine && old.at === l.at ? { ...l, sessionId: old.sessionId, upTo: old.upTo, n: old.n ?? 0, lastError: old.lastError ?? null, ...(old.reopenedAt ? { reopenedAt: old.reopenedAt } : {}) } : { ...l };
+  }
+  const text = JSON.stringify({ v: 1, chats });
+  if (Object.keys(chats).length || Object.keys(cur).length) writeAtomic(linksFile(dir), text);
+  return Object.keys(chats).length;
 }
 
 /** Lectures Graph qu'un autre poste peut demander au veilleur : celles d'une passe, et elles seules. */
@@ -2432,7 +2480,8 @@ export const graphKind = (path: string): 'chat' | 'mail' | null => (path.length 
 export const MAX_READS = 20;
 export interface GraphItem { path: string; h?: 'immutable' | 'text' | undefined }
 export interface GraphResult { value?: unknown; error?: string; status?: number }
-export interface GraphAnswer { v: 1; me: { id: string; displayName?: string; mail?: string | null; upn?: string | null }; results: GraphResult[]; shares: Share[] }
+export interface GraphAnswer { v: 1; me: { id: string; displayName?: string; mail?: string | null; upn?: string | null }; results: GraphResult[]; shares: Share[];
+  /** Fils confiés à des sessions d'autres postes, et leurs derniers messages (absents d'un veilleur plus ancien). */ links?: Record<string, ConvLink>; chats?: Record<string, ConvChat> }
 /** Poste veilleur : les lectures demandées par un autre poste (commande `graph`), et les envois des sessions de tous les
  *  postes qu'il connaît. Une erreur de lecture est rendue à sa place, les autres lectures restent. */
 export async function serveGraph(dir: string, cfg: Pick<WatcherConfig, 'hub' | 'mail'>, req: unknown, now: number, read: (kind: 'chat' | 'mail', path: string, headers: Record<string, string>) => Promise<unknown>): Promise<GraphAnswer | { error: string }> {
@@ -2448,11 +2497,12 @@ export async function serveGraph(dir: string, cfg: Pick<WatcherConfig, 'hub' | '
     try { return { value: await read(kind, path, it.h === 'immutable' ? IMMUTABLE : it.h === 'text' ? TEXT_BODY : {}) }; }
     catch (e) { const st = (e as { status?: unknown }).status; return { error: String((e as Error).message), ...(typeof st === 'number' ? { status: st } : {}) }; }
   }));
-  return { v: 1, me: { id: me.id, displayName: me.displayName ?? '', mail: me.mail ?? null, upn: me.upn ?? null }, results, shares: [shareWaits(dir, now), ...foreignShares(dir)] };
+  const far = Object.entries(readJson<LinkState>(linksFile(dir))?.chats ?? {}).filter(([, l]) => l.machine), conv = far.length ? readJson<ConvState>(join(dir, '_conversations.json'))?.chats ?? {} : {};
+  return { links: Object.fromEntries(far), chats: Object.fromEntries(far.filter(([k]) => conv[k]).map(([k]) => [k, conv[k]!])), v: 1, me: { id: me.id, displayName: me.displayName ?? '', mail: me.mail ?? null, upn: me.upn ?? null }, results, shares: [shareWaits(dir, now), ...foreignShares(dir)] };
 }
 type GraphGet = <T>(path: string, headers?: Record<string, string>) => Promise<T>;
 /** Autre poste : Graph lu par le veilleur. `open` charge les premières lectures et rend ce qui les accompagne. */
-export function hubReader(ask: (items: GraphItem[]) => Promise<unknown>): { open: (items: GraphItem[]) => Promise<Pick<GraphAnswer, 'me' | 'shares'>>; get: GraphGet } {
+export function hubReader(ask: (items: GraphItem[]) => Promise<unknown>): { open: (items: GraphItem[]) => Promise<Pick<GraphAnswer, 'me' | 'shares' | 'links' | 'chats'>>; get: GraphGet } {
   const seen = new Map<string, GraphResult>();
   const key = (i: GraphItem) => `${i.h ?? ''} ${i.path}`;
   const load = async (items: GraphItem[]): Promise<GraphAnswer> => {
@@ -2465,7 +2515,7 @@ export function hubReader(ask: (items: GraphItem[]) => Promise<unknown>): { open
     open: async (items) => {
       const a = await load(items.slice(0, MAX_READS));
       for (let i = MAX_READS; i < items.length; i += MAX_READS) await load(items.slice(i, i + MAX_READS));
-      return { me: a.me, shares: (Array.isArray(a.shares) ? a.shares : []).map(readShare).filter((x): x is Share => !!x) };
+      return { me: a.me, shares: (Array.isArray(a.shares) ? a.shares : []).map(readShare).filter((x): x is Share => !!x), ...(a.links && typeof a.links === 'object' ? { links: a.links, chats: a.chats ?? {} } : {}) };
     },
     get: async <T>(path: string, headers: Record<string, string> = {}): Promise<T> => {
       const it: GraphItem = { path, h: headers === IMMUTABLE ? 'immutable' : headers === TEXT_BODY ? 'text' : undefined };
@@ -2482,6 +2532,23 @@ async function askHub(cfg: WatcherConfig, items: GraphItem[]): Promise<unknown> 
   const j = await r.json().catch(() => ({})) as { error?: unknown };
   if (!r.ok) throw new Error(typeof j.error === 'string' && j.error ? j.error : r.status === 404 ? 'module teams éteint là-bas, poste absent de `peers` ici, ou serveur trop ancien' : `HTTP ${r.status}`);
   return j;
+}
+/** Le nom de ce poste sur le tailnet, que son serveur connaît ; null : inconnu. */
+async function selfMachine(cfg: WatcherConfig): Promise<string | null> {
+  const r = await fetch(`${cfg.serverUrl}/api/state`, { signal: AbortSignal.timeout(10_000) });
+  const url = ((await r.json()) as { server?: { relay?: { url?: unknown } } }).server?.relay?.url;
+  return normMachine(/^https:\/\/([^./]+)\./.exec(typeof url === 'string' ? url : '')?.[1]);
+}
+/** « follow » / « unfollow » d'une session d'un autre poste : le lien est tenu par le veilleur. */
+async function followByHub(cfg: WatcherConfig, cmd: 'follow' | 'unfollow', chatId: string, sid: string): Promise<string | null> {
+  try {
+    const machine = await selfMachine(cfg);
+    if (!machine) return 'nom de ce poste inconnu';
+    const r = await fetch(`${cfg.serverUrl}/api/peer/${cfg.hub}/teams-link`, { method: 'POST', headers: { origin: cfg.serverUrl, 'content-type': 'application/json' },
+      body: JSON.stringify(cmd === 'follow' ? { chatId, action: 'attach', sessionId: sid, machine, fromNow: true } : { chatId, action: 'detach' }), signal: AbortSignal.timeout(35_000) });
+    const j = await r.json().catch(() => ({})) as { error?: string | null };
+    return j.error ?? (r.ok ? null : `HTTP ${r.status}`);
+  } catch (e) { return `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`; }
 }
 async function askShare(cfg: WatcherConfig, machine: string): Promise<{ status: number; body: unknown }> {
   const r = await fetch(`${cfg.serverUrl}/api/peer/${machine}/teams-share`, { signal: AbortSignal.timeout(8000) });
@@ -2824,7 +2891,7 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
 }
 
 export interface PassResult { live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number } }
-export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Poste veilleur et autres postes (tests). */ hubAsk?: (items: GraphItem[]) => Promise<unknown>; shareAsk?: (machine: string) => Promise<{ status: number; body: unknown }>; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
+export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Poste veilleur et autres postes (tests). */ hubAsk?: (items: GraphItem[]) => Promise<unknown>; shareAsk?: (machine: string) => Promise<{ status: number; body: unknown }>; selfName?: () => Promise<string | null>; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
 export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions): Promise<PassResult> {
   const now = opts.now ?? Date.now(), cal = cfg.calendar;
   const res: PassResult = { live: 0, checked: 0, replied: 0, injected: 0, reminded: 0, alerted: 0, reopened: 0, takenOver: 0, expired: 0, errors: [] };
@@ -2869,6 +2936,7 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
   if (!cfg.hub && ((!graphLive.length && !cfg.inbound.enabled && !cfg.conversations.enabled) || !existsSync(join(dir, '_token.dpapi')))) { writeSummary(dir, now, cfg.reminders, cal); return res; }
   // Plusieurs postes : ce que les sessions des autres postes ont écrit — lu chez eux (veilleur), ou rendu par le veilleur.
   let reader: ReturnType<typeof hubReader> | null = null, away = false, peerRead: string[] = [];
+  let far: { machine: string; chats: Record<string, ConvChat> } | null = null;
   if (cfg.hub) {
     const hf = join(dir, '_hub.json'), prev = readJson<HubState>(hf);
     reader = hubReader(opts.hubAsk ?? ((items) => askHub(cfg, items)));
@@ -2883,6 +2951,11 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
       for (const n of readdirSync(dir)) if (/^_peer-[a-z0-9-]+\.json$/.test(n) && n !== `_peer-${cfg.hub}.json`) rmSync(join(dir, n), { force: true });
       if (merged) writeAtomic(peerFile(dir, cfg.hub), JSON.stringify(merged));
       writeAtomic(hf, JSON.stringify({ v: 1, name: cfg.hub, at: now, error: null } satisfies HubState));
+      if (a.links && !opts.dryRun && (Object.keys(a.links).length || existsSync(linksFile(dir)))) {
+        const name = await (opts.selfName ?? (() => selfMachine(cfg)))().catch(() => null);
+        if (!name) res.errors.push('fils confiés : nom de ce poste inconnu');
+        else if (syncHubLinks(dir, name, a.links)) far = { machine: name, chats: a.chats ?? {} };
+      }
     } catch (e) {
       // Le veilleur ne répond pas : rien n'est jugé, rien n'est relancé — la passe suivante reprend où on en est.
       const error = `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`;
@@ -2986,11 +3059,17 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
     res.inbound = inb; res.errors.push(...errors);
     for (const c of read) toRead.add(c);
   }
+  if (far) {
+    const l = await runLinks(dir, cfg, [...loadWaits(dir), ...foreign], { sessions: getSessions, send: (pid, text) => send(cfg, pid, text), open: async () => 'session neuve : sur le poste veilleur', reopen: (sid) => reopen(cfg, sid) }, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd, far });
+    if (l.delivered || l.deferred) res.links = { delivered: l.delivered, deferred: l.deferred };
+    res.errors.push(...l.errors);
+    for (const id of l.read) toRead.add(id);
+  }
   if (cfg.conversations.enabled) {
     const c = await runConversations(dir, cfg, me.id, (path) => graph(token, path), { dryRun: opts.dryRun, now, always: linked });
     res.conversations = c.listed; res.errors.push(...c.errors);
     if (linked.size) {
-      const l = await runLinks(dir, cfg, all, { sessions: getSessions, send: (pid, text) => send(cfg, pid, text), open: (sid, prompt, where) => newSession(cfg, sid, prompt, where), reopen: (sid) => reopen(cfg, sid) }, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd });
+      const l = await runLinks(dir, cfg, [...all, ...foreign], { sessions: getSessions, send: (pid, text) => send(cfg, pid, text), open: (sid, prompt, where) => newSession(cfg, sid, prompt, where), reopen: (sid) => reopen(cfg, sid) }, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd });
       if (l.delivered || l.deferred) res.links = { delivered: l.delivered, deferred: l.deferred };
       res.errors.push(...l.errors);
       for (const id of l.read) toRead.add(id);
@@ -3109,7 +3188,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'follow' || cmd === 'unfollow') {
     // La session s'abonne elle-même à un fil (elle le connaît déjà : seuls les messages à venir lui seront remis).
     const sid = argv[2] ?? process.env.CLAUDE_CODE_SESSION_ID ?? '';
-    const err = cmd === 'follow' ? linkConversation(dir, argv[1] ?? '', sid, Date.now(), { fromNow: true }) : unlinkConversation(dir, argv[1] ?? '', Date.now());
+    const err = cfg.hub ? await followByHub(cfg, cmd, argv[1] ?? '', sid) : cmd === 'follow' ? linkConversation(dir, argv[1] ?? '', sid, Date.now(), { fromNow: true }) : unlinkConversation(dir, argv[1] ?? '', Date.now());
     if (err) { console.error(err); return 1; }
     console.log(cmd === 'follow' ? 'fil suivi : les prochains messages te seront remis' : 'fil détaché'); return 0;
   }
