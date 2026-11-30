@@ -1168,3 +1168,10 @@ details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top
 .palnone, .palhint { padding:10px 14px; color:var(--mute); font-size:12px; }
 .palhint { flex:none; border-top:1px solid var(--line); padding:6px 14px; }
 @media (max-width: 820px) { #pal { padding-top:8px; } .palcard { max-height:70vh; } .palhint { display:none; } }
+/* Message en bas de l’écran : le retour d’un geste (say() dans la minute qui suit un clic ou une touche) — au-dessus de la barre de saisie du détail, qu’il ne doit pas cacher. */
+.toast { position:fixed; z-index:70; left:50%; bottom:84px; transform:translateX(-50%); display:flex; align-items:center; gap:10px; max-width:min(640px, calc(100vw - 32px));
+  padding:9px 10px 9px 14px; background:var(--card); color:var(--ink); border:1px solid var(--line); border-left:4px solid var(--busy); border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.18); }
+.toast[hidden] { display:none; } .toast.ko { border-left-color:var(--waiting); } .toast.run { border-left-color:var(--shell); }
+.toast .tt { overflow-wrap:anywhere; } .toast .tx { border:0; background:none; color:var(--mute); cursor:pointer; font-size:16px; padding:0 4px; }
+.toast .spin { display:none; } .toast.run .spin { display:inline-block; color:var(--shell); } .toast.run .spin::before { content:'✻'; display:inline-block; animation:sd-spin 1.2s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .toast.run .spin::before { animation:none; } }
