@@ -66,6 +66,9 @@
 //   ["plugin:demo:*", "claude.ai Agenda"] : le nom tel que la page l'affiche, sans égard à la casse, `*` pour
 //   n'importe quelle suite de caractères ; 50 au plus. Absente ou vide : tous sont montrés. Ne change rien à Claude Code.
 //
+// - ui.autoSubmitAnswers : true ⇒ après plusieurs questions à la suite, le récapitulatif « Submit answers » est validé
+//   dès que la dernière réponse a été donnée depuis la page, s'il n'en manque aucune. false par défaut.
+//
 // - claudeArgs : options passées à `claude` quand la page ouvre, rouvre ou relance une session. Aucune par défaut ;
 //   l'option --claude-args de la ligne de commande passe avant.
 //
@@ -161,6 +164,8 @@ export interface UiConfig { pathPrefix: string; prUrl: string; language: '' | 'e
   shortcuts: Shortcut[] | null;
   /** Motifs des serveurs MCP à ne pas montrer ni signaler (mcp.ts). */
   mcpHidden: string[];
+  /** Récapitulatif « Submit answers » validé seul après la dernière réponse donnée depuis la page. */
+  autoSubmitAnswers: boolean;
   /** Nom court et couleur de chaque compte Claude (parseUiAccounts). */
   accounts: AccountLook[] }
 /** Seuils du quota hebdomadaire (en %) : `warn` = orange, `alert` = rouge + alerte du lanceur. */
@@ -181,7 +186,7 @@ export const DEFAULT_MODELS: readonly ModelCost[] = Object.freeze([
   { match: 'fable', label: 'Fable', cost: 2, note: '8 $ / 40 $', offer: true },
   { match: 'mythos', label: 'Mythos', cost: 2, note: '8 $ / 40 $', offer: false },
 ]);
-export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null, mcpHidden: [], accounts: [] };
+export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null, mcpHidden: [], autoSubmitAnswers: false, accounts: [] };
 /** Ordre « Lancer maintenant » d'un automate : `python <cli> <args…>`. `confirm` non vide ⇒ la page demande avant. */
 export interface AutomationOrder { id: string; label: string; args: string[]; confirm: string }
 /** Ce qu'un automate dit de ce qu'il surveille : `field` = clé de la ligne d'historique, les listes = ses valeurs. */
@@ -305,7 +310,7 @@ export function parseUi(raw: unknown, env: PathEnv): UiConfig {
   const u = obj(obj(raw)?.ui); if (!u) return { ...NO_UI };
   // language : langue de la page sur ce poste ('en' ou 'fr') ; vide = celle du navigateur. Un choix fait dans la page l'emporte.
   const language = u.language === 'en' || u.language === 'fr' ? u.language : '';
-  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts), mcpHidden: parseMcpHidden(u.mcpHidden), accounts: parseUiAccounts(u.accounts) };
+  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts), mcpHidden: parseMcpHidden(u.mcpHidden), autoSubmitAnswers: u.autoSubmitAnswers === true, accounts: parseUiAccounts(u.accounts) };
 }
 
 /** Clé `ui.accounts` : le nom court et la couleur sous lesquels la page montre un compte Claude —

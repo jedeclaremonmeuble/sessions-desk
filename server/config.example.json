@@ -169,6 +169,7 @@
       "alert": 300000
     },
     "mcpHidden": [],
+    "autoSubmitAnswers": false,
     "accounts": [
       {
         "account": "you@example.com",

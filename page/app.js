@@ -3570,15 +3570,18 @@ async function mosaicScreens() {
 async function mosaicAnswer(it, shownSig, keys, expect, what) {
   if (mosaicSending || !keys) return;
   mosaicSending = true; $('main').querySelectorAll('.mdlg button').forEach(b => { b.disabled = true; });
+  submitStop(it.key); let answered = null;
   try {
     const now = await mosaicScreen(it);
     if (!mosaicSameDialog(shownSig, now)) { mosaicDlg.set(it.key, { dlg: now, sent: 0 }); mosaicNote(T('Le dialogue a changé : rien n’a été envoyé — « ', 'The dialog changed: nothing was sent — "') + label(it) + T(' ».', '".')); return; }
     const r = await (await fetch(sx(it, '/api/keys?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ keys, expect }) })).json();
     if (r.error) mosaicNote(T('Non envoyé : ', 'Not sent: ') + r.error);
-    else { mosaicDlg.set(it.key, { dlg: now, sent: Date.now() }); mosaicNote(what + T(' — « ', ' — "') + label(it) + T(' »', '"')); }
+    else { answered = now; mosaicDlg.set(it.key, { dlg: now, sent: Date.now() }); mosaicNote(what + T(' — « ', ' — "') + label(it) + T(' »', '"')); }
   } catch { mosaicNote(T('Échec de la demande.', 'Request failed.')); }
   // Les boutons de TOUTES les tuiles ont été désactivés le temps de l'envoi : leurs tuiles sont refaites.
   finally { mosaicSending = false; for (const k of mosaicDlg.keys()) mosaicNodes.delete(k); if (mosaicMode && data) renderMosaic(); setTimeout(() => { if (!ticking) tick(); }, 400); }
+  // Une option choisie (Échap part sans `expect`) : le récapitulatif se valide tout seul si le réglage le demande.
+  if (answered && expect) await submitAfterAnswer(it, answered, (o, sig) => mosaicAnswer(it, sig, [{ t: String(o.num) }], o.expect, T('Réponses envoyées', 'Answers sent')));
 }
 function mosaicDialogBox(it, entry) {
   const dlg = entry && entry.dlg;
@@ -7329,6 +7332,39 @@ function dialogPadKey(e) {
   if (!/^(Up|Down|Left|Right)$/.test(k) && !free) return false;
   e.preventDefault(); if (!b.disabled) b.click(); return true;
 }
+// RÉCAPITULATIF DES RÉPONSES : après plusieurs questions à la suite, Claude Code demande « Submit answers / Cancel ».
+// L'option à choisir pour envoyer, ou null si l'écran n'est pas CE récapitulatif (une demande de permission, par exemple)
+// ou s'il manque une réponse : un onglet encore vide (☐), ou moins de réponses listées que d'onglets. PURE (testée :
+// server/test/submit-answers-page.test.ts).
+function reviewSubmit(d) {
+  if (!d || !d.tabs || d.multi || d.opts.length !== 2 || d.opts[0].label !== 'Submit answers' || d.opts[1].label !== 'Cancel') return null;
+  if (!/^Review your answers\s*$/m.test(d.q) || d.tabs.includes('☐')) return null;
+  const tabs = (d.tabs.match(/☒/g) || []).length, answers = (d.q.match(/^●/gm) || []).length;
+  return tabs && tabs === answers ? d.opts[0] : null;
+}
+// Réglage du poste `ui.autoSubmitAnswers` : après une RÉPONSE donnée depuis la page (jamais une touche du pavé, qui
+// peut servir à se relire), l'écran est relu jusqu'à ce que le récapitulatif s'affiche, et `send` le valide par le chemin
+// ordinaire — le serveur revérifie « 1. Submit answers » à l'écran. Question suivante, ou autre touche partie vers la même
+// session entre-temps : on s'arrête, rien ne part.
+const submitRuns = new Map();   // clé de session → rang du dernier envoi
+function submitStop(key) { const n = (submitRuns.get(key) || 0) + 1; submitRuns.set(key, n); return n; }
+async function submitAfterAnswer(it, was, send) {
+  if (!ui().autoSubmitAnswers || !was.tabs) return;
+  const run = submitStop(it.key);
+  for (const ms of [120, 200, 300, 500, 800, 1200]) {
+    await new Promise(ok => setTimeout(ok, ms));
+    let d = null;
+    try { d = parseDialog((await (await fetch(sx(it, '/api/screen?pid=' + it.pid), { cache:'no-store' })).json()).text || ''); } catch { continue; }
+    if (submitRuns.get(it.key) !== run) return;
+    const o = reviewSubmit(d);
+    if (o) { await send(o, JSON.stringify(d)); return; }
+    if (d && d.q !== was.q) return;
+  }
+}
+// Réponse donnée dans le détail : les touches, puis la validation du récapitulatif si le réglage le demande.
+async function answerKeys(it, d, keys, expect, what) {
+  if (await sendKeys(it, keys, expect, what)) await submitAfterAnswer(it, d, o => sendKeys(it, [{ t: String(o.num) }], o.expect, T('réponses envoyées', 'answers sent')));
+}
 let keying = false, lastDialogSig = null, keyQueue = [], settleRun = 0;
 // TOUCHE DE DÉPLACEMENT : une seule touche du pavé, qui ne valide ni ne ferme rien. Cliquée pendant un envoi, elle est
 // mise en attente au lieu d'être perdue. Entrée et Échap n'en sont pas : tapées d'avance, elles répondraient au dialogue
@@ -7360,8 +7396,8 @@ async function settleScreen(before) {
   if (run === settleRun) refreshScreen();
 }
 async function sendKeys(it, keys, expect, what) {
-  if (keying) { if (navKey(keys) && keyQueue.length < 20) keyQueue.push({ it, keys, expect, what }); return; }
-  keying = true; lockDialog();
+  if (keying) { if (navKey(keys) && keyQueue.length < 20) keyQueue.push({ it, keys, expect, what }); return false; }
+  keying = true; lockDialog(); submitStop(it.key);
   const before = lastScreen; let ok = false;
   try {
     const r = await (await fetch(sx(it, '/api/keys?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ keys, expect }) })).json();
@@ -7372,6 +7408,7 @@ async function sendKeys(it, keys, expect, what) {
   // Touches cliquées entre-temps : envoyées à la suite, sauf refus (le dialogue a changé) ou session quittée.
   const q = ok && selected === it.key ? keyQueue.filter(k => k.it.key === it.key) : []; keyQueue = [];
   if (q.length) { const b = nextKeyBatch(q); keyQueue = q.slice(b.n); await sendKeys(it, b.keys, b.expect, b.what); }
+  return ok;
 }
 // Session INACTIVE : deux blocages se lèvent aussi d'ici. Un DIALOGUE ouvert hors attente (plus d'invite à l'écran,
 // pied « Enter to select · Esc to cancel » présent) ; une INVITE OCCUPÉE — un texte y est resté (brouillon tapé dans
@@ -7417,6 +7454,7 @@ function renderDialog(it, text, draft, parked, asked) {
   // depuis le curseur. Le chiffre valide tout seul ; après les flèches il faut Entrée.
   const at = d.opts.findIndex(o => o.sel), arrows = d.preview && at >= 0;
   const reach = o => arrows ? Array.from({ length: Math.abs(o.num - 1 - at) }, () => ({ k: o.num - 1 > at ? 'Down' : 'Up' })) : [{ t: String(o.num) }];
+  const pick = (...a) => d.multi ? sendKeys(it, ...a) : answerKeys(it, d, ...a);   // cocher une case n'est pas encore répondre
   for (const o of d.opts) {
     const b = el('button', 'opt' + (o.sel ? ' sel' : '')); b.append(el('span', 'n', o.num + '.'), el('span', null, o.label));
     if (o.desc.length) b.append(el('span', 'd', o.desc.join(' ')));
@@ -7424,7 +7462,7 @@ function renderDialog(it, text, draft, parked, asked) {
     b.title = arrows ? T('Amène le curseur sur l’option ' + o.num + ' puis Entrée, dans le terminal  ( touche ' + o.num + ' )', 'Moves the cursor to option ' + o.num + ' then Enter, in the terminal  ( key ' + o.num + ' )')
       : T('Tape « ' + o.num + ' » dans le terminal  ( touche ' + o.num + ' )', 'Types "' + o.num + '" into the terminal  ( key ' + o.num + ' )');
     if (!d.multi && /^(type something|other|autre)/i.test(o.label)) other = o;
-    b.onclick = () => sendKeys(it, arrows ? reach(o).concat([{ k: 'Enter' }]) : reach(o), o.expect, T('option ' + o.num + ' « ' + o.label + ' »', 'option ' + o.num + ' "' + o.label + '"'));
+    b.onclick = () => pick(arrows ? reach(o).concat([{ k: 'Enter' }]) : reach(o), o.expect, T('option ' + o.num + ' « ' + o.label + ' »', 'option ' + o.num + ' "' + o.label + '"'));
     os.append(b);
   }
   c.append(os);
@@ -7435,12 +7473,12 @@ function renderDialog(it, text, draft, parked, asked) {
     const keys = d.tabs ? [{ k: 'Right' }] : Array.from({ length: last - cur + 1 }, () => ({ k: 'Down' })).concat([{ k: 'Enter' }]);
     const row = el('div', 'row'); const b = el('button', 'primary', d.tabs ? T('Valider la sélection → question suivante', 'Confirm the selection → next question') : T('Valider la sélection', 'Confirm the selection'));
     b.title = T('Le chiffre d’une option la coche ou la décoche ; ce bouton valide les cases cochées', 'An option’s number checks or unchecks it; this button confirms the checked boxes');
-    b.onclick = () => sendKeys(it, keys, d.opts[cur].expect, T('sélection validée', 'selection confirmed')); row.append(b); c.append(row);
+    b.onclick = () => answerKeys(it, d, keys, d.opts[cur].expect, T('sélection validée', 'selection confirmed')); row.append(b); c.append(row);
   }
   if (other) {
     const row = el('div', 'row'); const inp = promptArea('dlgother'); inp.placeholder = T('Ta réponse libre (option ' + other.num + ')… — Entrée pour envoyer · Maj+Entrée : à la ligne', 'Your free answer (option ' + other.num + ')… — Enter to send · Shift+Enter: new line'); inp.maxLength = 4000;
     const go = el('button', 'primary', T('Envoyer la réponse libre', 'Send the free answer'));
-    const fire = () => { const v = inp.value.trim(); if (!v) return; inp.value = ''; growArea(inp); inp.blur(); sendKeys(it, reach(other).concat([{ t: v }, { k: 'Enter' }]), other.expect, T('réponse libre', 'free answer')); };
+    const fire = () => { const v = inp.value.trim(); if (!v) return; inp.value = ''; growArea(inp); inp.blur(); answerKeys(it, d, reach(other).concat([{ t: v }, { k: 'Enter' }]), other.expect, T('réponse libre', 'free answer')); };
     go.onclick = fire; inp.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fire(); } else if (e.key === 'Escape') inp.blur(); };
     row.append(inp, go); c.append(row);
   }

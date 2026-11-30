@@ -118,7 +118,9 @@ longer explanations.
   window on a second screen ("↗ In a window", or Shift+click on `⊞`): a click on a tile then opens the session
   in the usual page of the other window, and the mosaic outlines the tile shown there. A session blocked on a
   dialog (a permission request, one question, or several questions in a row) is answered from its tile; a
-  multiple-choice one (checkboxes) opens the detail. A session whose turn is over gets a "Reply" button that
+  multiple-choice one (checkboxes) opens the detail. After several questions in a row, Claude Code asks to confirm
+  the recap ("Submit answers"): `ui.autoSubmitAnswers` confirms it as soon as the last answer was given from the
+  page, unless an answer is missing (off by default). A session whose turn is over gets a "Reply" button that
   unfolds a text box in the tile (Enter sends), and the suggested prompt can be launched from the tile; a `/`
   command is launched from the detail. A reply draft follows between windows. The
   screen is read again at the click, and nothing is sent if the dialog is no longer the one shown. Showing a tile marks
@@ -569,6 +571,7 @@ nothing is fetched from the Internet. Should it fail to load, the plain text box
 | `ui.context` | Session context thresholds in tokens: `{ "warn": 150000, "alert": 300000 }` (orange, then red and a handoff to a fresh session offered — see [Context handoff](#context-handoff)) |
 | `ui.accounts` | Short name and colour of each Claude account: `[{ "account": "you@example.com", "name": "pro", "color": "#2563eb" }]`. The name (20 characters at most) replaces the start of the address wherever the page names an account, and the colour (`#rgb` or `#rrggbb`) shows as a dot before it; one of the two is enough. 20 accounts at most. Display only |
 | `ui.mcpHidden` | MCP servers you do not want to see: `["plugin:demo:*", "claude.ai Calendar"]`. A hidden server is left out of a session's MCP list and is never flagged when it drops. Each entry is the name as the page shows it, case-insensitive; `*` stands for any run of characters. 50 at most. It changes nothing in Claude Code itself: the server still loads there (`/mcp`, or `/plugin` to remove the plugin that brings it) |
+| `ui.autoSubmitAnswers` | `true`: after several questions in a row, the recap ("Submit answers") is confirmed as soon as you gave the last answer from the page. It stays on screen if an answer is missing. `false` by default |
 | `ui.shortcuts` | Buttons under the reply box that send a ready-made slash command in one click: `[{ "label": "Reconnect MCP", "command": "/mcp reconnect all", "confirm": "" }]`, 8 at most. Absent: two defaults (reconnect MCP servers, compact). Empty list: no button |
 | `delays` | `{ "notifyAfterSeconds": 15, "notifyDoneAfterMinutes": 3, "closedDays": 14 }` — the command-line options of the same role win |
 | `newSession.folders` | Folders always offered by the new-session form, even with no recent session there: `["~\\code\\my-repo"]`, 50 at most. Without it the form only offers folders where a session ran recently — and only offered folders can be launched in. A folder must also be trusted in Claude Code (see [Folder trust](#folder-trust)). Editable from the page, one folder at a time (⚙, also remotely) |
