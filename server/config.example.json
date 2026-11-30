@@ -47,6 +47,9 @@
         "C:\\path\\to\\tickets.py",
         "ticket",
         "{id}"
+      ],
+      "fromTools": [
+        { "tool": "mcp__tickets__create_ticket", "field": "reference" }
       ]
     },
     "quota": {

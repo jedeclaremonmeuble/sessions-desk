@@ -332,6 +332,63 @@ describe('petit modèle', () => {
   });
 });
 
+describe('ticket pris par un outil (modules.tickets.fromTools)', () => {
+  const raw = JSON.parse(readFileSync(new URL('./fixtures/tagger-config.json', import.meta.url), 'utf8'));
+  const withTools = taggerConfigFrom({ ...raw, modules: { tickets: { pattern: 'HD-\\d{6}', fromTools: [{ tool: 'mcp__tk__creer', field: 'reference' }, { tool: 'mcp__tk__prendre', field: 'id' }] } } });
+  afterEach(() => useConfig(cfg));
+  const call = (name: string, id: string, extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input: { titre: 'x' } }] }, ...extra });
+  const result = (id: string, body: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: JSON.stringify(body) }], ...extra }] } });
+
+  test('le ticket créé par la session devient un tag hd, après ceux de son 1er message', () => {
+    useConfig(withTools);
+    const acc = feed([
+      user('Regarde HD-555555'),
+      call('mcp__tk__creer', 'toolu_a'), result('toolu_a', { ok: true, dryRun: true, wouldCreate: { title: 'x' }, duplicates: ['HD-444444'] }),
+      call('mcp__tk__creer', 'toolu_b'), result('toolu_b', { ok: true, dryRun: false, id: 777777, reference: 'HD-777777' }),
+      call('mcp__tk__prendre', 'toolu_c'), result('toolu_c', { id: 888888 }),
+    ]);
+    expect(acc.hdTools).toEqual(['HD-777777', 'HD-888888']);          // la simulation n'a rien créé ; un identifiant seul est complété
+    expect(acc.hdWait).toBeUndefined();
+    expect(decide(acc, null, withTools).filter((t) => t.axis === 'hd')).toEqual([
+      { axis: 'hd', v: 'HD-555555', src: 'prompt' }, { axis: 'hd', v: 'HD-777777', src: 'outil' }, { axis: 'hd', v: 'HD-888888', src: 'outil' }]);
+  });
+  test('ni erreur, ni sous-agent, ni outil non déclaré, ni valeur qui n’est pas une référence', () => {
+    useConfig(withTools);
+    const acc = feed([
+      user('x'),
+      call('mcp__tk__creer', 'toolu_a'), result('toolu_a', { reference: 'HD-777777' }, { is_error: true }),
+      call('mcp__tk__creer', 'toolu_b', { isSidechain: true }), result('toolu_b', { reference: 'HD-777777' }),
+      call('mcp__tk__noter', 'toolu_c'), result('toolu_c', { reference: 'HD-777777' }),
+      call('mcp__tk__creer', 'toolu_d'), result('toolu_d', { reference: 'ABC-12' }),
+      call('mcp__tk__creer', 'toolu_e'), JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_e', content: 'pas du JSON' }] } }),
+    ]);
+    expect(acc.hdTools).toBeUndefined();
+    expect(vals(decide(acc, null, withTools), 'hd')).toEqual([]);
+  });
+  test('sans fromTools : rien n’est relevé', () => {
+    const acc = feed([user('x'), call('mcp__tk__creer', 'toolu_a'), result('toolu_a', { reference: 'HD-777777' })]);
+    expect(acc.hdTools).toBeUndefined(); expect(acc.hdWait).toBeUndefined();
+  });
+  test('passe : le ticket créé donne le domaine ; déclarer l’outil après coup relit le transcript', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sd-tagger-'));
+    try {
+      const proj = join(root, 'projects', 'C--x'); mkdirSync(proj, { recursive: true });
+      const ID = '11111111-2222-3333-4444-555555555555', out = join(root, 'tags');
+      writeFileSync(join(proj, ID + '.jsonl'), [user('Erreurs du formulaire de RDV'), call('mcp__tk__creer', 'toolu_b'), result('toolu_b', { reference: 'HD-777777' })].join('\n') + '\n');
+      const look: string[] = [];
+      const P = { projectsDir: join(root, 'projects'), outDir: out, hdLookup: (id: string) => { look.push(id); return { domain: 'RDV & agendas', title: 'Formulaire de RDV' }; } };
+      runPass({ ...P, cfg });
+      const read = () => JSON.parse(readFileSync(join(out, ID + '.json'), 'utf8'));
+      expect(vals(read().tags, 'hd')).toEqual([]);
+      runPass({ ...P, cfg: withTools });
+      expect(vals(read().tags, 'hd')).toEqual(['HD-777777']);
+      expect(vals(read().tags, 'domaine')).toEqual(['RDV & agendas']);
+      expect(look).toEqual(['777777']);
+      expect(runPass({ ...P, cfg: withTools })).toMatchObject({ updated: 0, skipped: 1 });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
 describe('configuration (section tagger du fichier du poste)', () => {
   test('sans section : aucune règle, seuls les worktrees de Claude Code, aucune référence de ticket', () => {
     const c = taggerConfigFrom({});
