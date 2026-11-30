@@ -437,7 +437,30 @@ const norm = t => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u03
 const link = { boot: null, page: null, down: null, reload: false };   // down : { since, tries, why } pendant une coupure
 let ticking = false;
 const say = t => { notice = t; $('live').textContent = t; setTimeout(() => { if (notice === t) notice = null; }, 5000);
-  const fv = document.getElementById('fvsay'); if (fv) { fv.textContent = t; setTimeout(() => { if (fv.textContent === t) fv.textContent = ''; }, 5000); } };   // fenêtre d'un fichier : la liste et son bandeau n'y sont pas
+  const fv = document.getElementById('fvsay'); if (fv) { fv.textContent = t; setTimeout(() => { if (fv.textContent === t) fv.textContent = ''; }, 5000); }   // fenêtre d'un fichier : la liste et son bandeau n'y sont pas
+  else if (Date.now() - lastGesture < GESTURE_MS) toast(t); };
+// ── Message en bas de l'écran. `say` écrit dans #live : 11 px gris en haut de la colonne des sessions (masquée quand la
+// colonne est réduite), remplacé par « à jour » au bout de 5 s — loin du bouton cliqué, le retour d'un geste passait
+// inaperçu. Un message dit dans la minute qui suit un clic ou une touche répond à CE geste : il s'affiche aussi ici. Ce
+// que la page dit d'elle-même (relecture, alerte de fond) reste dans #live, sans rien surgir à l'écran.
+const GESTURE_MS = 60000;
+let lastGesture = 0, toastTimer = null;
+addEventListener('pointerdown', () => { lastGesture = Date.now(); }, true);
+addEventListener('keydown', () => { lastGesture = Date.now(); }, true);
+// Allure d'un message : refus ou échec (ko, reste le temps de le lire), en cours (run, « … » final : la suite le
+// remplace), sinon fait (ok). PURE (testée : server/test/page-toast.test.ts).
+function toastLook(t) {
+  const s = String(t || '').trim();
+  if (/^[⛔⚠]|échec|impossible|injoignable|introuvable|inaccessible|refusé|^non|\bnon (envoyé|fermée|relancée|interrompue|changé|lancée|copié)|\bfailed\b|unreachable|not found|refused|^not |\bnot (sent|closed|restarted|interrupted|changed|started)/i.test(s)) return 'ko';
+  return /(…|\.\.\.)$/.test(s) ? 'run' : 'ok';
+}
+function toast(t) {
+  let b = $('toast');
+  if (!b) { b = el('div', 'toast'); b.id = 'toast'; b.setAttribute('role', 'status'); b.setAttribute('aria-live', 'polite'); document.body.append(b); }
+  const look = toastLook(t), x = el('button', 'tx', '×'); x.title = T('Fermer', 'Close'); x.onclick = () => { b.hidden = true; };
+  b.className = 'toast ' + look; b.hidden = false; b.replaceChildren(el('span', 'spin'), el('span', 'tt', t), x);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { if (b.lastChild === x) b.hidden = true; }, look === 'ko' ? 12000 : look === 'run' ? 60000 : 4500);
+}
 const label = it => it.title || it.name || String(it.pid || it.sessionId.slice(0, 8));
 // Une session qui a fini son tour « demande » quelque chose si la fin de son dernier message est une
 // question ou sollicite un accord. Simple heuristique : sinon elle est « terminé, à relire ».
