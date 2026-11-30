@@ -1366,6 +1366,14 @@
             "maxLength": 60
           }
         },
+        "launchKinds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "description": "Launcher script -> session kind. Keys \"<folder>/<script>\" or \"<folder>/*\" (scripts/<folder>/<script>.py named in the session's first message); otherwise automate:<script>."
+        },
         "context": {
           "type": "string",
           "maxLength": 300

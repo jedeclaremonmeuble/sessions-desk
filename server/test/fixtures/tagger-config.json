@@ -27,7 +27,7 @@
       {
         "v": "lanceur",
         "re": [
-          "^acme_app/backend/scripts/(autodiagnostic|memoryhousekeeping)/"
+          "^acme_app/backend/scripts/(robots|memoryhousekeeping)/"
         ]
       },
       {

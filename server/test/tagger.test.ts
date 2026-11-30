@@ -38,21 +38,25 @@ describe('chemins', () => {
     expect(classify('acme_app/backend/partnerapi/a.cs', cfg)).toEqual({ outils: ['portail-partenaires'], domaines: ['Partenaires'] });
     expect(classify('acme_app/backend/docs/claude/telephony.md', cfg).domaines).toEqual(['Téléphonie']);
     expect(classify('acme_app/backend/docs/claude/platform.md', cfg).domaines).toEqual([]);
-    expect(classify('acme_app/backend/scripts/autodiagnostic/hd_tickets.py', cfg)).toEqual({ outils: ['lanceur'], domaines: [] });
+    expect(classify('acme_app/backend/scripts/robots/hd_tickets.py', cfg)).toEqual({ outils: ['lanceur'], domaines: [] });
     expect(classify('twilio-contact-center/src/calls/a.ts', cfg)).toEqual({ outils: ['contact-center'], domaines: ['Téléphonie'] });
   });
 });
 
 describe('lecture et décision', () => {
   test('nature d\'une session lancée par un script', () => {
-    expect(launchKind('Session de DÉVELOPPEMENT automatique, SANS personne devant, lancée par\n`scripts/AutoDiagnostic/auto_dev.py`')).toBe('dev');
+    expect(launchKind('Session de DÉVELOPPEMENT automatique, SANS personne devant, lancée par\n`scripts/Robots/robot_dev.py`')).toBe('dev');
     expect(launchKind('Session de RELECTURE automatique, SANS personne')).toBe('relecture');
-    expect(launchKind('Session de RÉSOLUTION DE CONFLIT automatique, SANS personne devant, lancée par\n`scripts/AutoDiagnostic/auto_conflict.py`')).toBe('conflit');
-    expect(launchKind('Session SANS personne devant, lancée par scripts/AutoDiagnostic/auto_conflict.py.')).toBe('conflit');
+    expect(launchKind('Session de RÉSOLUTION DE CONFLIT automatique, SANS personne devant, lancée par\n`scripts/Robots/robot_conflict.py`')).toBe('conflit');
     expect(launchKind('Session de REPRISE automatique, SANS personne')).toBe('reprise');
-    expect(launchKind('Session SANS personne devant, lancée par scripts/AutoDiagnostic/auto_triage.py. Applique')).toBe('diag');
     expect(launchKind('Session SANS personne devant, lancée par scripts/DatadogStatus/datadog_status.py.')).toBe('automate:datadog-status');
     expect(launchKind('Corrige le bug HD-444444')).toBeNull();
+    // Sans `tagger.launchKinds`, un script nommé n'est qu'un automate ; la table du poste le traduit.
+    expect(launchKind('Session SANS personne devant, lancée par scripts/Robots/robot_conflict.py.')).toBe('automate:robot-conflict');
+    const robots = taggerConfigFrom({ tagger: { launchKinds: { 'Robots/robot_conflict': 'conflit', 'robots/*': 'diag' } } });
+    expect(launchKind('Session SANS personne devant, lancée par scripts/Robots/robot_conflict.py.', robots)).toBe('conflit');
+    expect(launchKind('Session SANS personne devant, lancée par scripts/Robots/robot_triage.py. Applique', robots)).toBe('diag');
+    expect(launchKind('Session SANS personne devant, lancée par scripts/DatadogStatus/datadog_status.py.', robots)).toBe('automate:datadog-status');
   });
   test('session interactive : 1er message (pas /model ni les messages méta), fichiers écrits d\'abord', () => {
     const acc = feed([
@@ -81,7 +85,7 @@ describe('lecture et décision', () => {
     expect(vals(decide(acc, 'Inconnu', cfg), 'domaine')).toEqual(['Téléphonie']);
   });
   test('lanceur : origine par le prompt ; un automate ne garde ni ses HD d\'exemple ni le domaine', () => {
-    const dev = feed([user('Session de DÉVELOPPEMENT automatique, lancée par `scripts/AutoDiagnostic/auto_dev.py`. Demande HD-333333', { entrypoint: 'sdk-cli', gitBranch: 'auto-dev/hd-333333' })]);
+    const dev = feed([user('Session de DÉVELOPPEMENT automatique, lancée par `scripts/Robots/robot_dev.py`. Demande HD-333333', { entrypoint: 'sdk-cli', gitBranch: 'auto-dev/hd-333333' })]);
     expect(vals(decide(dev, 'Compta', cfg), 'origine')).toEqual(['lanceur-dev']);
     expect(vals(decide(dev, 'Compta', cfg), 'domaine')).toEqual(['Compta']);
     expect(vals(decide(dev, 'Compta', cfg), 'fonction')).toEqual([]);       // auto-dev/hd-… : rien de parlant
@@ -240,7 +244,7 @@ describe('petit modèle', () => {
     const proj = join(root, 'projects', 'C--x'); mkdirSync(proj, { recursive: true }); const out = join(root, 'tags');
     writeFileSync(join(proj, ID + '.jsonl'), [user('Bouton de rappel HD-555555'), title('Bouton rappel')].join('\n') + '\n');
     writeFileSync(join(proj, AUTO + '.jsonl'), user('<command-name>/datadog-error-status</command-name><command-args>Session SANS personne devant, lancée par scripts/DatadogStatus/datadog_status.py.</command-args>', { entrypoint: 'sdk-cli' }) + '\n');
-    writeFileSync(join(proj, NEW + '.jsonl'), user('Session de RELECTURE automatique, lancée par `scripts/AutoDiagnostic/auto_review.py` HD-333333', { entrypoint: 'sdk-cli' }) + '\n');
+    writeFileSync(join(proj, NEW + '.jsonl'), user('Session de RELECTURE automatique, lancée par `scripts/Robots/robot_review.py` HD-333333', { entrypoint: 'sdk-cli' }) + '\n');
     const prompts: string[] = [];
     const llm = (p: string) => { prompts.push(p); return JSON.stringify({ s1: { fonction: ['bouton-rappel'], domaine: null } }); };
     const hdLookup = () => ({ domain: 'RDV & agendas', title: 'Prochaine action et RDV' });
@@ -262,7 +266,7 @@ describe('petit modèle', () => {
     expect(JSON.parse(readFileSync(join(out, ID + '.json'), 'utf8')).llm.title).toBe('Bouton de rappel planifié');
   });
   test('session du lanceur : « auto-… » écarté (l’origine le dit déjà) ; une réponse d’une version antérieure est redemandée', () => {
-    const dev = feed([user('Session de DÉVELOPPEMENT automatique, lancée par `scripts/AutoDiagnostic/auto_dev.py`. HD-333333', { entrypoint: 'sdk-cli' })]);
+    const dev = feed([user('Session de DÉVELOPPEMENT automatique, lancée par `scripts/Robots/robot_dev.py`. HD-333333', { entrypoint: 'sdk-cli' })]);
     const llm = { at: 1, title: null, fonction: ['auto-diag-correctif', 'bdc-relance'], domaine: null, v: 2 };
     expect(decide(dev, null, cfg, llm).filter((t) => t.axis === 'fonction')).toEqual([{ axis: 'fonction', v: 'bdc-relance', src: 'ia' }]);
     const inter = feed([user('Travaille sur le lanceur')]);
@@ -282,7 +286,7 @@ describe('petit modèle', () => {
     root = mkdtempSync(join(tmpdir(), 'sd-tagger-'));
     const proj = join(root, 'projects', 'C--x'); mkdirSync(proj, { recursive: true }); const out = join(root, 'tags');
     mkdirSync(out, { recursive: true });
-    writeFileSync(join(proj, ID + '.jsonl'), [user('Session de DÉVELOPPEMENT automatique, lancée par `scripts/AutoDiagnostic/auto_dev.py`. HD-333333', { entrypoint: 'sdk-cli' }), title('Correctif')].join('\n') + '\n');
+    writeFileSync(join(proj, ID + '.jsonl'), [user('Session de DÉVELOPPEMENT automatique, lancée par `scripts/Robots/robot_dev.py`. HD-333333', { entrypoint: 'sdk-cli' }), title('Correctif')].join('\n') + '\n');
     writeFileSync(join(out, '_hd-domains.json'), JSON.stringify({ '333333': { domain: 'Partenaires', at: Date.now() } }));   // entrée de l’ancien format : sans titre
     const prompts: string[] = [];
     const llm = (p: string) => { prompts.push(p); return JSON.stringify({ s1: { fonction: ['lien-suivi-partenaire'] } }); };

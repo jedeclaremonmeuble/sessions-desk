@@ -32,6 +32,8 @@ export interface TaggerConfig {
   ticketPattern: string;
   /** Préfixes de chemin relatif dont topDirs garde 4 niveaux (au lieu de 2) ; mots qui ne disent rien d'une fonctionnalité. */
   deepDirs: string[]; genericWords: string[];
+  /** Script lanceur → nature de la session (launchKind) : clés « dossier/script » ou « dossier/* », en minuscules. */
+  launchKinds: Record<string, string>;
   /** Ce sur quoi portent les sessions, en une ligne, pour le petit modèle (« un logiciel de gestion », …). */
   context: string;
   /** Relevé du quota (claude-usage.json du lanceur) : '' si inconnu. */
@@ -76,7 +78,7 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep']);
 export const EMPTY_CONFIG: TaggerConfig = {
   rulesVersion: '', hdDomains: [], outils: [], domaines: [], claudeDocs: {}, outilsSansDomaine: [], tickets: null, maxBytesPerPass: 50 * 1024 * 1024,
   maxHdLookupsPerPass: 20, roots: [{ re: /^.*\/\.claude\/worktrees\/[^/]+\/(.+)$/, prefix: '' }], worktrees: [/\/\.claude\/worktrees\/([^/]+)/],
-  ticketPattern: '', deepDirs: [], genericWords: [], context: 'un projet logiciel', usageFile: '',
+  ticketPattern: '', deepDirs: [], genericWords: [], launchKinds: {}, context: 'un projet logiciel', usageFile: '',
 };
 /** Règles en service pour ce qui ne reçoit pas la configuration (lecture des lignes, chemins) : posées par runPass. */
 let active: TaggerConfig = EMPTY_CONFIG;
@@ -124,6 +126,9 @@ export function taggerConfigFrom(raw: unknown, env: Record<string, string | unde
     claudeDocs: t.docs && typeof t.docs === 'object' ? Object.fromEntries(Object.entries(t.docs).filter(([, v]) => typeof v === 'string')) as Record<string, string> : {},
     outilsSansDomaine: strs(t.toolsWithoutTopic), roots, worktrees,
     deepDirs: strs(t.deepDirs).map((d) => d.toLowerCase()), genericWords: strs(t.genericWords).map((w) => w.toLowerCase()),
+    launchKinds: t.launchKinds && typeof t.launchKinds === 'object'
+      ? Object.fromEntries(Object.entries(t.launchKinds).filter(([, v]) => typeof v === 'string' && v).map(([k, v]) => [k.toLowerCase(), v as string]))
+      : {},
     context: str(t.context, base.context) || base.context,
     maxBytesPerPass: num(t.maxBytesPerPass, base.maxBytesPerPass), maxHdLookupsPerPass: num(t.maxHdLookupsPerPass, base.maxHdLookupsPerPass),
   };
@@ -164,14 +169,19 @@ export function featureSlug(wt: string): string | null {
 }
 
 /** Nature d'une session lancée par un script, d'après l'en-tête que le script écrit dans son 1er message
- *  (« Session de DÉVELOPPEMENT automatique, SANS personne devant, lancée par `scripts/AutoDiagnostic/auto_dev.py` »). */
-export function launchKind(body: string): string | null {
+ *  (« Session de DÉVELOPPEMENT automatique, SANS personne devant, lancée par `scripts/Robots/robot_dev.py` »).
+ *  Le script nommé se traduit par `tagger.launchKinds` (« robots/robot_dev », puis « robots/* ») ; sinon
+ *  « automate:<script> ». */
+export function launchKind(body: string, cfg: TaggerConfig = active): string | null {
   const head = body.slice(0, 600);
   const by = /lanc[ée]e?\s+par\s+`?scripts[\\/]([A-Za-z]+)[\\/]([A-Za-z_]+)\.py/i.exec(head);
   const phase = /Session de (D[ÉE]VELOPPEMENT|RELECTURE|RECETTE|REPRISE|R[ÉE]SOLUTION DE CONFLIT)\b/i.exec(head)?.[1]?.toUpperCase();
   if (phase) return phase.startsWith('D') ? 'dev' : phase === 'RELECTURE' ? 'relecture' : phase === 'RECETTE' ? 'recette' : phase === 'REPRISE' ? 'reprise' : 'conflit';
-  if (by && by[1]!.toLowerCase() === 'autodiagnostic') { const s = by[2]!.toLowerCase(); return s === 'auto_dev' ? 'dev' : s === 'auto_rework' ? 'reprise' : s === 'auto_conflict' ? 'conflit' : 'diag'; }
-  if (by) return 'automate:' + by[2]!.toLowerCase().replace(/_/g, '-');
+  if (!by) return null;
+  const dir = by[1]!.toLowerCase(), script = by[2]!.toLowerCase();
+  const known = cfg.launchKinds[dir + '/' + script] ?? cfg.launchKinds[dir + '/*'];
+  if (known) return known;
+  return 'automate:' + script.replace(/_/g, '-');
   return null;
 }
 

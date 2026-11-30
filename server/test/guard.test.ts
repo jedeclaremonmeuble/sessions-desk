@@ -11,6 +11,9 @@ describe('garde : motifs génériques', () => {
   test('organisation, produit interne, chemin du poste', () => {
     expect(rulesOf(`dépôt ${ORG}/x`)).toEqual(['organisation']);
     expect(rulesOf(`lit ${TOOL.toUpperCase()}`)).toEqual(['produit interne']);
+    for (const name of ['auto', 'Auto'].flatMap((a) => ['_', '-', ''].map((sep) => a + sep + ['diag', 'nostic'].join('')))) {
+      expect(rulesOf(`scripts/${name}/x.py`), name).toEqual(['produit interne']);
+    }
     expect(rulesOf(`cd ${DISK}`)).toEqual(['chemin du poste']);
     expect(rulesOf('C:\\Users\\moi\\AppData et C:\\Users\\runneradmin')).toEqual([]);
   });

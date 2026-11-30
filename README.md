@@ -1313,6 +1313,7 @@ same `config.json` (see `server/config.example.json`):
 | `tagger.docs` | `docs/claude/<name>.md` → domain |
 | `tagger.roots` | `[{ "re": "<regex whose group 1 is the repo-relative path>", "prefix": "" }]`, tried in order; default: Claude Code worktrees only |
 | `tagger.worktrees` | Regexes whose group 1 is a worktree name (the "function" tag) |
+| `tagger.launchKinds` | `{ "<folder>/<script>": "<kind>", "<folder>/*": "<kind>" }` — a session whose first message says it was started by `scripts/<folder>/<script>.py` gets this kind (`dev`, `diag`…); otherwise `automate:<script>` |
 | `tagger.deepDirs`, `tagger.genericWords`, `tagger.context` | Prefixes summarised 4 levels deep, words that never name a feature, one line describing the project for the small model |
 | `tagger.llmModel`, `llmBatch`, `maxLlmBatchesPerPass`, `llmQuotaMaxPct`, `llmIdleMinutes` | Small model that suggests the function tag |
 

@@ -27,7 +27,7 @@ const FAKE_TICKET = /^(?:(\d)\1{5}|123456|654321)$/;
 /** [nom, expression, filtre facultatif sur la correspondance]. */
 export const RULES = [
   ['organisation', /jd2m|jedeclaremonmeuble|jedecelaremonmeuble|elm-conseil/gi],
-  ['produit interne', /hubdesk|hd_api|auto[_-]diagnostic/gi],
+  ['produit interne', /hubdesk|hd_api|auto[_-]?diagnostic/gi],
   ['chemin du poste', /[a-z]:[\\/]+sources\b|\bjunic\b|[\\/]users[\\/](?!moi\b|me\b|user\b|x\b|runner)[a-z0-9._-]+/gi],
   ['ticket réel', /\bHD-(\d{6})\b/gi, (m) => !FAKE_TICKET.test(m[1])],
   ['adresse', /[a-z0-9._%+-]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi, (m) => !/(^|\.)(example\.(com|org|net)|exemple\.fr|anthropic\.com|users\.noreply\.github\.com|unq\.gbl\.spaces|thread\.v2)$/i.test(m[1]) && !/^\d/.test(m[1])],
