@@ -519,6 +519,17 @@ describe.each(KINDS)('serveur %s', (kind) => {
       expect((await post(s, '/api/page-memory', { k: 'cc.newmodel', v: 3 })).code).toBe(400);
       expect((await post(s, '/api/page-memory', { k: '', v: 'x' })).code).toBe(400);
     });
+    test('document de la page : écrit, daté dans l’état, relu, effacé ; texte refusé', async () => {
+      const w = await post(s, '/api/page-doc/save', { k: 'sd.rv.essai', v: 'un texte long' });
+      const at = JSON.parse(w.body).at; expect(at).toBeGreaterThan(0);
+      const st = await waitState(s, (x) => (x.docs?.['sd.rv.essai'] ? x : null));
+      expect(st.docs['sd.rv.essai']).toBe(at);
+      expect(JSON.parse((await call(s, '/api/page-doc?k=sd.rv.essai')).body)).toEqual({ v: 'un texte long', at });
+      expect(JSON.parse((await call(s, '/api/page-doc?k=inconnue')).body)).toEqual({ v: '', at: 0 });
+      expect((await post(s, '/api/page-doc/save', { k: 'sd.rv.essai', v: 3 })).code).toBe(400);
+      await post(s, '/api/page-doc/save', { k: 'sd.rv.essai', v: '' });
+      await waitState(s, (x) => (x.docs && !x.docs['sd.rv.essai'] ? x : null));
+    });
     test('tags corrigés à la main : ajout, retrait d’un tag automatique, refus nommés, fichier', async () => {
       const tagsOf = async (id: string) => { const st = await waitState(s, (x) => x); return (st.sessions.find((x: any) => x.sessionId === id))?.tags; };
       expect((await post(s, '/api/tags', { id: fx.ids.B, axis: 'outil', v: 'infra', on: true })).json()).toEqual({ tags: [{ axis: 'outil', v: 'infra', src: 'manuel' }] });

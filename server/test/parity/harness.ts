@@ -303,6 +303,7 @@ export function resetState(fx: { claude: string; ids: typeof GUIDS; t0: number }
   st('sessions-dashboard-hidden.json', JSON.stringify([ids.I]));
   st('sessions-dashboard-recent.json', '[]');
   st('sessions-dashboard-page-memory.json', '{}');
+  st('sessions-dashboard-page-docs.json', '{}');
   // Correction à la main des tags : A perd « outil:infra » et gagne une fonctionnalité ; C (fichier automatique
   // invalide) n'a que son ajout ; entrées écartées : axe non modifiable, identifiant invalide.
   st('sessions-dashboard-tags-manual.json', JSON.stringify({

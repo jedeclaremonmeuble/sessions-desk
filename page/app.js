@@ -4065,7 +4065,18 @@ const RV_WORDS = () => ({ title: T('Relecture', 'Review'), folder: T('Dossier', 
             'Each comment is about the quoted lines (numbers of the new file; "−7": line 7 of the old file, deleted). "+" added line, "-" removed line.') });
 const rvStoreKey = dir => 'sd.rv.' + String(dir || '').replace(/\//g, '\\').toLowerCase() + (rvPr ? '#pr' + rvPr : '');
 function rvLoadNotes() { try { const a = JSON.parse(localStorage.getItem(rvStoreKey(rvDir)) || '[]'); rvNotes = Array.isArray(a) ? a.filter(c => c && c.file && Array.isArray(c.code)) : []; } catch { rvNotes = []; } }
-function rvSaveNotes() { try { if (rvNotes.length) localStorage.setItem(rvStoreKey(rvDir), JSON.stringify(rvNotes)); else localStorage.removeItem(rvStoreKey(rvDir)); } catch {} }
+function rvSaveNotes() {
+  const text = rvNotes.length ? JSON.stringify(rvNotes) : '';
+  try { if (text) localStorage.setItem(rvStoreKey(rvDir), text); else localStorage.removeItem(rvStoreKey(rvDir)); } catch {}
+  docPut(rvStoreKey(rvDir), text);                 // et au serveur : les mêmes commentaires sur un autre appareil
+}
+// Les commentaires de cette relecture ont changé sur un autre appareil (ou y ont été envoyés, donc effacés).
+function rvDocApply(k, v) {
+  let was = ''; try { was = localStorage.getItem(k) || ''; } catch {}
+  if (was === v) return;
+  try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch {}
+  if (reviewMode && rvDir && rvStoreKey(rvDir) === k) { rvLoadNotes(); renderDetail(true); }
+}
 const RV_STATUS = () => ({ A: T('ajouté', 'added'), M: T('modifié', 'modified'), D: T('supprimé', 'deleted'), R: T('renommé', 'renamed'), C: T('copié', 'copied'), T: T('type changé', 'type changed'), U: T('conflit', 'conflict'), '?': T('nouveau, non suivi', 'new, untracked') });
 const rvSameDir = (a, b) => String(a || '').replace(/\//g, '\\').toLowerCase() === String(b || '').replace(/\//g, '\\').toLowerCase();
 // Sessions ouvertes de ce dossier (cibles possibles de l'envoi), puis celle qu'on retient : celle choisie, sinon
@@ -4895,6 +4906,79 @@ function sharedPlan(memory, known, local) {
   for (const k of Object.keys(local || {})) if (sharedKey(k) && !memory[k] && local[k]) give.push([k, local[k]]);
   return { take, give };
 }
+// ── Documents de la page : des textes trop longs pour l'état (commentaires de relecture en cours). Le serveur garde
+// le dernier écrit sous chaque clé (/api/page-doc/save) ; l'état n'en rend que les dates (data.docs), et la page
+// demande le texte (/api/page-doc) quand une date a bougé. Chaque sorte dit où elle garde sa copie, quelles clés
+// l'intéressent à cet instant et quoi faire d'un texte reçu.
+function docKinds() {
+  return [
+    // Commentaires de relecture : ceux de la relecture ouverte, hors saisie en cours.
+    { prefix: 'sd.rv.', store: localStorage, keys: () => (reviewMode && rvDir && !rvEdit ? [rvStoreKey(rvDir)] : []), read: k => localStorage.getItem(k) || '', apply: rvDocApply },
+  ];
+}
+const docSeen = {}, docTimers = {}, docQueued = {}, docBusy = {}, docGiven = new Set();
+// Dates du serveur (stamps) dans un état calculé à now ; clés suivies ; dates lues par CETTE page (seen) ; dates
+// gardées avec la copie du navigateur (known : ce texte vient du serveur ou lui a été donné) ; textes du navigateur ;
+// clés en cours d'écriture ou de lecture → fetch : à demander ; drop : effacé ailleurs, à effacer ici ; give : le
+// serveur ne l'a jamais reçu, à lui donner. PURE.
+function docsPlan(stamps, now, keys, seen, known, local, pending) {
+  const plan = { fetch: [], drop: [], give: [] };
+  if (!stamps || typeof stamps !== 'object') return plan;
+  for (const k of keys) {
+    if (pending[k]) continue;
+    if (stamps[k]) { if (stamps[k] > (seen[k] || 0)) plan.fetch.push(k); continue; }
+    if (!local[k]) continue;
+    if (!known[k]) plan.give.push(k); else if (now > known[k]) plan.drop.push(k);
+  }
+  return plan;
+}
+const docKind = k => docKinds().find(d => k.startsWith(d.prefix)) || null;
+function docKnown(store) { try { const o = JSON.parse(store.getItem('sd.docs.at') || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
+function docKnow(k, at) {
+  const kind = docKind(k); if (!kind) return;
+  const o = docKnown(kind.store); if (at) o[k] = at; else delete o[k];
+  try { kind.store.setItem('sd.docs.at', JSON.stringify(o)); } catch {}
+}
+// Écrire un texte (vide : l'effacer) : envoyé après une courte pause, la frappe ne part pas lettre à lettre.
+function docPut(k, v, wait) {
+  clearTimeout(docTimers[k]); docQueued[k] = v;
+  docTimers[k] = setTimeout(() => { void docSend(k); }, wait === undefined ? 800 : wait);
+}
+async function docSend(k) {
+  const v = docQueued[k]; delete docTimers[k]; delete docQueued[k];
+  docBusy[k] = (docBusy[k] || 0) + 1;
+  let r = null; try { r = await postJson('/api/page-doc/save', { k, v }); } catch {}
+  docBusy[k]--;
+  if (docTimers[k] || !r || !r.at) return;         // réécrit entre-temps (le prochain envoi tranche), ou refusé
+  docSeen[k] = r.at; docKnow(k, v ? r.at : 0);
+}
+async function docFetch(k, kind) {
+  docBusy[k] = (docBusy[k] || 0) + 1;
+  let r = null; try { r = await (await fetch('/api/page-doc?k=' + encodeURIComponent(k), { cache:'no-store' })).json(); } catch {}
+  docBusy[k]--;
+  if (docTimers[k] || docBusy[k] || !r || typeof r.v !== 'string') return;   // réécrit ici entre-temps : ce qu'on a tapé l'emporte
+  docSeen[k] = Number(r.at) || 0; docKnow(k, r.v ? docSeen[k] : 0);
+  kind.apply(k, r.v);
+}
+function adoptDocs(stamps, now) {                  // à chaque état reçu
+  if (!stamps || typeof stamps !== 'object') return;
+  for (const kind of docKinds()) {
+    let keys = []; const local = {}, pending = {};
+    try { keys = kind.keys(stamps); for (const k of keys) { local[k] = kind.read(k); pending[k] = !!(docTimers[k] || docBusy[k]); } } catch { continue; }
+    if (!keys.length) continue;
+    const plan = docsPlan(stamps, now, keys, docSeen, docKnown(kind.store), local, pending);
+    for (const k of plan.fetch) void docFetch(k, kind);
+    for (const k of plan.drop) { docKnow(k, 0); delete docSeen[k]; kind.apply(k, ''); }
+    if (canWrite) for (const k of plan.give) if (!docGiven.has(k)) { docGiven.add(k); docPut(k, local[k], 0); }
+  }
+}
+// La page se ferme avec un texte pas encore parti : il part maintenant.
+addEventListener('pagehide', () => {
+  for (const k of Object.keys(docTimers)) {
+    clearTimeout(docTimers[k]); delete docTimers[k];
+    if (canWrite) { try { void fetch('/api/page-doc/save', { method:'POST', keepalive:true, headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ k, v: docQueued[k] }) }); } catch {} }
+  }
+});
 let sharedGiven = false;
 function sharedSet(key, value) {
   value = String(value == null ? '' : value);
@@ -8749,7 +8833,7 @@ async function tick() {
     ticking = false; return;
   }
   try {
-    data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
+    data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose(); followRunOpen(); followReopen(); soundTick(); accountTick();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
