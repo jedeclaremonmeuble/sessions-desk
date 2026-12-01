@@ -5,7 +5,8 @@
 // fois quand elle y est.
 //
 // Quelle pull request : celle que l'attente cite (adresse, « PR #42 » — un « #42 » seul ne compte pas, point-prs.ts),
-// sinon celle de la session elle-même (« après la mise en production », sans numéro, c'est la sienne).
+// sinon celle de la session elle-même (« après la mise en production », sans numéro, c'est la sienne) — seulement
+// quand l'attente parle bien d'une MISE en production : « relance du script en prod » attend autre chose.
 // D'où vient l'état : du module « deployments » (deployments.ts), qui sait pour un dépôt ce qui attend la
 // production, ce qui y bascule, et ce qui vient d'y arriver. Rien n'est lu ici. Une pull request d'un autre dépôt
 // que celui du relevé, ou un poste sans ce module : le point dit son état de merge et que la production n'est pas
@@ -23,21 +24,29 @@ import type { AwaitAlert, AwaitView, Awaiting } from './point-tickets.ts';
  *  `at` ; `absent` — ni en attente ni dans l'historique, relevé de `at` (`sure` faux : un composant d'état inconnu). */
 export interface ProdSeen { stage: 'pending' | 'rolling' | 'deployed' | 'absent'; at: number; sure?: boolean }
 
-const PROD = /(?<![\p{L}\d])(?:prod(?:uction)?|déploy\p{L}*|deploy\p{L}*|déploiements?|deployments?|mise en service|mis en service|release[ds]?|rollout|go[- ]live)(?![\p{L}\d])/iu;
+const PROD = /(?<![\p{L}\d])(?:prod(?:uction)?|déploy\p{L}*|deploy\p{L}*|déploiements?|deployments?|mises? en (?:service|ligne)|mis en (?:service|ligne)|release[ds]?|rollout|go[- ]live)(?![\p{L}\d])/iu;
 /** L'attente parle-t-elle d'une mise en production ? Pur : testé. */
 export const speaksOfProd = (wait: string): boolean => PROD.test(wait);
+/** L'attente parle-t-elle d'une MISE en production — l'événement, pas le lieu ? « après la mise en production »,
+ *  « une fois déployée », « quand ce sera en prod » : oui. « relance du script SQL en prod », « le test en
+ *  production » : non, « prod » y dit seulement où une autre chose se passe. C'est ce qui permet de prendre la PR de
+ *  la session quand l'attente n'en cite aucune. Pur : testé. */
+const RELEASE = /(?<![\p{L}\d])(?:(?:mises?|mis|passages?|passée?s?|arrivée?s?|livraisons?|livrée?s?|sera|seront) en prod(?:uction)?|mises? en (?:service|ligne)|mis en (?:service|ligne)|déploy\p{L}*|deploy\p{L}*|déploiements?|deployments?|release[ds]?|rollout|go[- ]live|(?:reach(?:es|ed)?|goes to|released to|shipped to|live in) prod(?:uction)?)(?![\p{L}\d])/iu;
+export const speaksOfRelease = (wait: string): boolean => RELEASE.test(wait);
 
 /** La pull request dont un point attend la mise en production : celle que l'attente cite, sinon celle de la
  *  session ; null si l'attente ne parle pas de production, ou sans pull request connue. Pur : testé. */
 export function prodPrUrl(wait: string, repo: string | null, ownPr: string | null): string | null { return prodPrUrls(wait, repo, ownPr)[0] ?? null; }
 /** Toutes celles que l'attente cite (« quand les PR #42 et #43 seront en production »), sinon celle de la session —
- *  sauf si l'attente porte un « #n » seul, qui ne compte pas comme une PR (point-prs.ts) mais dit qu'elle vise autre
- *  chose que la PR de la session : rien n'est alors suivi, plutôt que la mauvaise PR. Pur : testé. */
+ *  mais celle-ci seulement quand l'attente parle d'une MISE en production (speaksOfRelease) : « relance du script en
+ *  prod » attend autre chose que la PR de la session. Et jamais si l'attente porte un « #n » seul, qui ne compte pas
+ *  comme une PR (point-prs.ts) mais dit qu'elle vise quelque chose de précis : rien n'est alors suivi, plutôt que la
+ *  mauvaise PR. Pur : testé. */
 export function prodPrUrls(wait: string, repo: string | null, ownPr: string | null): string[] {
   if (!speaksOfProd(wait)) return [];
   const cited = awaitedPrUrls(wait, repo);
   if (cited.length) return cited;
-  return !looseNumber(wait) && !awaitedPrList(wait).length && repoOfPr(ownPr) ? [ownPr!] : [];
+  return speaksOfRelease(wait) && !looseNumber(wait) && !awaitedPrList(wait).length && repoOfPr(ownPr) ? [ownPr!] : [];
 }
 /** L'état en clair, et si le point peut être repris. `prod` null : production non suivie pour ce dépôt. Pur : testé. */
 export function prodStatus(pr: PrSeen | null | undefined, prod: ProdSeen | null | undefined, since = 0): { status: string; done: boolean } {

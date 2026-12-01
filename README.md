@@ -167,7 +167,9 @@ longer explanations.
   waits for a release** ("after the deployment", "once PR #42 is in production") shows where its pull request stands
   against production — not merged yet, merged and waiting, being rolled out, in production — from the `deployments`
   module, and is announced when it gets there after the point was noted. The pull request is the one the wait
-  names, else the session's own. Without that module, or for another repository than the one it reads, the point
+  names, else the session's own — the latter only when the wait speaks of a release as an event ("after the
+  deployment", "once it is in production"), not when "in prod" merely says where something else happens ("run the
+  script again in prod"). Without that module, or for another repository than the one it reads, the point
   says that production is not followed and is never marked ready. **Several pull requests** ("merge of PRs #42
   and #43", "once PRs #42 and #43 are in production"): each one is shown with its own state, up to six, and the point is
   ready — and announced, once — when all of them are.
