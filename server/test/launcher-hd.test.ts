@@ -22,7 +22,7 @@ describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
   test('le demandeur signe ses échanges ; description entière, paragraphes gardés', () => {
     expect(hdSummary(TICKET)).toEqual({
       hd: 111111, title: 'Afficher le fuseau horaire', requester: 'MARTIN Camille', createdAt: '2026-11-19T12:52:00.815874',
-      status: 'New', priority: 'Medium', assignee: 'abc', kind: 'Idee', domain: null, severity: null, clients: 1,
+      status: 'New', priority: 'Medium', assignee: 'abc', kind: 'Idee', domain: null, severity: null, owners: [], clients: 1,
       teamsUrl: 'https://teams.microsoft.com/l/message/1', description: 'Le problème :\n\n  client en Chine',
       exchanges: [
         { id: 1, type: 'PublicResponse', date: '2026-11-19T13:00:00', author: 'MARTIN Camille', requester: true, teams: true, files: 1, text: 'Précision' },
@@ -44,6 +44,12 @@ describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
       'https://github.com/exemple/depot/issues/1', 'javascript:alert(1)', 7, null];
     expect(hdSummary({ ...TICKET, prs })!.prs).toEqual(['https://github.com/exemple/depot/pull/42', 'https://github.com/exemple/depot/pull/43']);
     expect(hdSummary({ ...TICKET, prs: 'https://github.com/exemple/depot/pull/42' })!.prs).toEqual([]);
+  });
+  test('responsables du domaine : les personnes de rôle owner seulement, sans doublon', () => {
+    const people = [{ name: 'MARTIN Camille', role: 'requester' }, { name: 'DURAND Alex', role: 'owner' }, { name: ' durand alex ', role: 'owner' },
+      { name: 'PETIT Sam', role: 'owner' }, { name: 'LEROY Lou', role: 'follower' }, { name: '', role: 'owner' }, 'x', null];
+    expect(hdSummary({ ...TICKET, domain: 'Export', people })!.owners).toEqual(['DURAND Alex', 'PETIT Sam']);
+    expect(hdSummary({ ...TICKET, people: 'DURAND Alex' })!.owners).toEqual([]);
   });
   test('réponse inexploitable ⇒ null', () => {
     for (const j of [null, [], 'x', {}, { id: 0 }, { id: 'abc' }]) expect(hdSummary(j)).toBeNull();

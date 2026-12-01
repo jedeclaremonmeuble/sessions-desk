@@ -1620,13 +1620,24 @@ const isStateToken = s => STATE_TOKEN.test(norm(s));
 const isBareFilter = s => /^(domaine|outil|fonction|origine|hd|demandeur|responsable|tag|etat|state|poste|machine):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
 const stateToken = st => T('etat:', 'state:') + st;
 const tagMatch = (it, t) => isStateToken(t) ? stateHit(it, norm(t).match(STATE_TOKEN)[2]) :isTagToken(t) ? (' ' + tagHay(it) + ' ').includes(' ' + norm(t) + ' ') : undefined;
+// Les responsables du domaine du ticket de la session (`people`, rôle `owner`, lus par l'étiqueteur) : noms non vides,
+// sans doublon, trois au plus. PURE (testée).
+function domainOwners(people) {
+  const out = [];
+  for (const p of Array.isArray(people) ? people : []) {
+    const n = p && typeof p === 'object' && p.role === 'owner' && typeof p.name === 'string' ? p.name.trim() : '';
+    if (n && !out.includes(n) && out.length < 3) out.push(n);
+  }
+  return out;
+}
 function tagChips(it, cls) {
   // L'origine « interactive » (la majorité) et les HD (déjà dans le titre) ne prennent pas de place dans la liste.
   const ts = (it.tags || []).filter(t => TAG_AXES.includes(t.axis) && (cls === 'dtags' || (t.axis !== 'hd' && !(t.axis === 'origine' && t.v === 'interactive'))))
     .sort((a, b) => TAG_AXES.indexOf(a.axis) - TAG_AXES.indexOf(b.axis));
   // Détail : on corrige à la main — × retire un tag, « + tag » en ajoute un ; le manuel gagne sur l'étiqueteur.
   const edit = cls === 'dtags' && canWrite && it.sessionId;
-  if (!ts.length && !edit) return null;
+  const owners = domainOwners(it.people);
+  if (!ts.length && !owners.length && !edit) return null;
   const box = el('span', cls);
   for (const t of ts) {
     const c = el('span', 'chip ' + t.axis + (t.src === 'manuel' ? ' man' : ''), t.axis === 'origine' ? ORIGINE_FR[t.v] || t.v : t.v);
@@ -1638,6 +1649,14 @@ function tagChips(it, cls) {
       x.onclick = e => { e.stopPropagation(); postTag(it, t.axis, t.v, false); };
       c.append(x);
     }
+    box.append(c);
+  }
+  // Qui répond du domaine du ticket : une puce, pas un tag (rien à filtrer ni à corriger, la table vit dans l'outil de
+  // tickets). Distincte de la puce « responsable », qui est l'assigné du ticket.
+  if (owners.length) {
+    const c = el('span', 'chip domain-owner', T('resp. domaine ', 'domain owner ') + owners.join(', '));
+    c.title = T('Responsable du domaine du ticket : ', 'Owner of the ticket’s domain: ') + owners.join(', ');
+    c.onclick = e => e.stopPropagation();
     box.append(c);
   }
   if (edit) {

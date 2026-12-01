@@ -716,6 +716,13 @@ describe('hdParts', () => {
     expect(hdParts({ kind: 'Question', status: 'Draft', priority: 'P0' })).toEqual(['Question', 'Draft', 'priorité P0']);
   });
 
+  test('responsables du domaine : juste après le domaine, absents s’il n’y en a pas', () => {
+    expect(hdParts({ domain: 'Export', owners: ['DURAND Alex', 'PETIT Sam'], assignee: 'Sam' }))
+      .toEqual(['domaine Export', 'responsable du domaine DURAND Alex, PETIT Sam', 'assignée à Sam']);
+    expect(hdParts({ domain: 'Export', owners: [] })).toEqual(['domaine Export']);
+    expect(hdParts({ domain: 'Export', owners: 'DURAND Alex' })).toEqual(['domaine Export']);
+  });
+
   test('date avec fuseau, date illisible, un seul client, rien', () => {
     expect(hdParts({ createdAt: '2026-11-20T09:05:00+01:00' })[0]).toMatch(/^le 20\/11 \d\d:05$/);
     expect(hdParts({ createdAt: 'pas une date' })).toEqual([]);
@@ -1634,5 +1641,18 @@ describe('validationLine : la recopie sur le ticket', () => {
     expect(valLine.valAnswerLine!(a2)).toMatch(/^Dominique Petit · refusé · .+ \(rapportée, sans écrit\) · modifiée 1 fois · ⚠️ aucun ticket nommé : pas de note$/);
     expect(valLine.valNeedsTicket!(a2)).toBe(true);
     expect(valLine.valNeedsTicket!(a1)).toBe(false);
+  });
+});
+
+const domainOwners = load(grab('domainOwners'), ['domainOwners']).domainOwners!;
+
+describe('domainOwners : la puce « resp. domaine » d’une session', () => {
+  test('les personnes de rôle owner, sans doublon, trois au plus', () => {
+    expect(domainOwners([{ name: 'MARTIN Camille', role: 'requester' }, { name: ' DURAND Alex ', role: 'owner' }, { name: 'DURAND Alex', role: 'owner' },
+      { name: 'PETIT Sam', role: 'owner' }, { name: 'LEROY Lou', role: 'owner' }, { name: 'ROUX Max', role: 'owner' }, { name: 'BLANC Eva', role: 'follower' }]))
+      .toEqual(['DURAND Alex', 'PETIT Sam', 'LEROY Lou']);
+  });
+  test('rien d’exploitable ⇒ liste vide', () => {
+    for (const p of [undefined, null, 'x', [], [null, 7, { role: 'owner' }, { name: '  ', role: 'owner' }]]) expect(domainOwners(p)).toEqual([]);
   });
 });

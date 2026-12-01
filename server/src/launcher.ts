@@ -16,7 +16,7 @@ import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, scopingOf, sta
 import { readVersions } from './launcher-versions.ts';
 import { OutsidePrs, prStateOf, prUrls } from './outside-prs.ts';
 import { run as runCmd } from './gitpr.ts';
-import { lookupArgs, lookupCwd, ticketDoc, ticketIdOfRef, ticketRef, type TicketsModule } from './tickets.ts';
+import { lookupArgs, lookupCwd, ticketDoc, ticketIdOfRef, ticketPeople, ticketRef, type TicketsModule } from './tickets.ts';
 
 type Obj = Record<string, unknown>;
 const FILE_EXT = ['.md', '.html', '.json', '.png', '.patch', '.diff', '.txt', '.sql', '.log'];
@@ -282,6 +282,8 @@ export function hdSummary(j: unknown): Obj | null {
   return {
     hd: id, title: s(t.title), requester, createdAt: s(t.createdAt), status: s(t.status), priority: s(t.priority),
     assignee: s(t.assignee), kind: s(t.kind), domain: s(t.domain), severity: s(t.severity),
+    // Les responsables du domaine (`people`, rôle `owner`) : qui répond du sujet, à côté de qui traite le ticket.
+    owners: (ticketPeople(t.people) ?? []).filter((p) => p.role === 'owner').map((p) => p.name),
     clients: count(t.clients),
     teamsUrl: teams && teams.startsWith('https://teams.microsoft.com/') ? teams : null,
     description: desc || null,

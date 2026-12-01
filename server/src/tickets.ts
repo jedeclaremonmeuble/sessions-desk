@@ -41,6 +41,8 @@
 //     } ] }
 //
 // Le détail d'une demande du lanceur lit tout (launcher.ts, `hdSummary`) ; l'étiqueteur ne lit que `title`, `domain`, `requester`, `assignee` et `people`.
+// Les `owner` de `people` s'affichent comme responsables du domaine : dans le détail d'une demande, et en puce sur la
+// carte de la session (à côté de la puce « responsable », qui est l'assigné du ticket).
 
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
