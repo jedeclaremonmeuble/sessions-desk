@@ -48,8 +48,11 @@ export function scopingOf(v: unknown): string | null {
 export type Look = 'busy' | 'waiting' | 'ask' | 'done' | 'idle';
 /** Bandeau « où en est la livraison » : sa couleur (propre au bandeau) et ce qu'il dit — la page a les libellés. */
 export type BandKind = 'in-production' | 'merged-outside' | 'deploying' | 'delivering' | 'deploy-failed' | 'deploy-unknown' | 'rollback' | 'dev-abandoned' | 'pr-closed' | 'diagnosis-skipped' | 'pr-open' | 'no-fix' | 'nothing-to-fix' | 'manual-fix' | 'handled' | 'unknown';
-/** `pr` : seulement pour `merged-outside`, la PR mergée hors du lanceur. */
-export type Band = { look: 'prod' | 'onway' | 'failed' | 'none'; kind: BandKind; pr?: number };
+/** `pr` : seulement pour `merged-outside`, la PR mergée hors du lanceur.
+ *  `flagsOff` / `flagsOn` : seulement pour `in-production`, les flags de la livraison que le lanceur dit éteints ou
+ *  allumés en production. Un flag éteint : le code est déployé mais la fonction n'est pas active — look `dark`, pas
+ *  `prod`. Sans ces champs (livraison sans flag, lanceur qui ne les publie pas) : `prod`, comme avant. */
+export type Band = { look: 'prod' | 'dark' | 'onway' | 'failed' | 'none'; kind: BandKind; pr?: number; flagsOff?: string[]; flagsOn?: string[] };
 
 /** Famille de gestes d'une étape :
  *  - `phase`    : pas de règle propre — la phase du run décide (run de PR ⇒ gestes de PR, sinon feu vert) ;
@@ -108,6 +111,8 @@ const STAGE_SPEC = {
   'reverting': { orders: 'delivery', waits: 'named', abandon: false, band: 'rollback' },
 } as const satisfies Record<Stage, Spec>;
 
+/** Noms de flags publiés par le lanceur : chaînes plausibles, sans doublon, cinq au plus. */
+const flagNames = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((k): k is string => typeof k === 'string' && /^[A-Za-z0-9][\w.-]{0,99}$/.test(k)))].slice(0, 5) : []);
 const BAND_LOOK: Record<BandKind, Band['look']> = { 'in-production': 'prod', 'merged-outside': 'prod', 'deploying': 'onway', 'delivering': 'onway', 'pr-open': 'onway',
   'deploy-failed': 'failed', 'deploy-unknown': 'failed', 'rollback': 'failed', 'dev-abandoned': 'none', 'pr-closed': 'none', 'diagnosis-skipped': 'none', 'no-fix': 'none', 'nothing-to-fix': 'none', 'manual-fix': 'none', 'handled': 'none', 'unknown': 'none' };
 
@@ -146,6 +151,9 @@ export type ViewInput = {
   conclusion?: unknown; fixKinds?: unknown;
   /** Flags que la conclusion nomme (`fixFlags`) ; absents : aucun, ou lanceur plus ancien. */
   fixFlags?: unknown;
+  /** Flags de la livraison éteints (`flagsOff`) ou allumés (`flagsOn`) en production, publiés avec l'étape
+   *  `in-production` ; absents : livraison sans flag, ou lanceur qui ne les publie pas. */
+  flagsOff?: unknown; flagsOn?: unknown;
   /** Question posée à un collègue (`Ask`), telle que le lanceur la publie avec l'étape ; absente : personne n'est attendu. */
   ask?: unknown;
   /** Numéro de la demande de cadrage ouverte depuis celle-ci (`scopingOf`) ; absent : aucune. */
@@ -299,7 +307,12 @@ export function requestView(i: ViewInput): RequestView {
   if (closed) orders = closed === 'dropped' ? [] : orders.filter((o) => o === 'session' || o === 'verdict');
   const conclusion = spec?.concludes && CONCLUSIONS.includes(str(i.conclusion)) ? (i.conclusion as Conclusion) : null;
   const fixKinds = conclusion && Array.isArray(i.fixKinds) ? i.fixKinds.filter((k): k is string => typeof k === 'string' && /^[a-z]{1,20}$/.test(k)).slice(0, 9) : [];
-  const fixFlags = conclusion && Array.isArray(i.fixFlags) ? [...new Set(i.fixFlags.filter((k): k is string => typeof k === 'string' && /^[A-Za-z0-9][\w.-]{0,99}$/.test(k)))].slice(0, 5) : [];
+  const fixFlags = conclusion ? flagNames(i.fixFlags) : [];
+  // En production, mais un flag de la livraison y est éteint : le code est déployé, la fonction non. Le bandeau ne dit
+  // plus « livrée et déployée » et la demande n'est pas « terminée » : il reste un flag à allumer.
+  const flagsOff = kind === 'in-production' ? flagNames(i.flagsOff) : [];
+  const flagsOn = kind === 'in-production' ? flagNames(i.flagsOn).filter((n) => !flagsOff.includes(n)) : [];
+  const bandLook: Band['look'] | null = !kind ? null : flagsOff.length ? 'dark' : BAND_LOOK[kind];
   // Rien à corriger : « Clore la demande » passe devant le feu vert, et seulement là où le feu vert est offert — une
   // demande dont le go est déjà pris ou le correctif en route ne se clôt pas d'ici.
   const closable = !closed && conclusion === 'none' && orders.includes('go');
@@ -328,9 +341,9 @@ export function requestView(i: ViewInput): RequestView {
   const abandon = !held && !closable && !closed && (stage ? !!spec?.abandon : true);
   // Qui est attendu d'après le lanceur : sur l'attente publiée d'abord (un ordre déposé y met le lanceur), sinon sur l'étape.
   const on = str(w?.waitingOn) || str(i.waitingOn);
-  const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : closed || (kind && BAND_LOOK[kind] === 'prod') ? 'done'
-    : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : ask || (on && on !== 'actor') ? 'other' : 'none';
-  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: BAND_LOOK[kind], kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}) } : null, conclusion, fixKinds, fixFlags, ask, scoping, ball,
+  const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : closed || bandLook === 'prod' ? 'done'
+    : bandLook === 'dark' ? 'other' : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : ask || (on && on !== 'actor') ? 'other' : 'none';
+  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: bandLook!, kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}), ...(flagsOff.length ? { flagsOff } : {}), ...(flagsOn.length ? { flagsOn } : {}) } : null, conclusion, fixKinds, fixFlags, ask, scoping, ball,
     standing: standingOffered(i.stage, w) && !closed && str(i.waitingOn) !== 'recap', closed };
 }
 

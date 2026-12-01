@@ -27,6 +27,8 @@ describe('questions restées sans réponse à la livraison', () => {
     expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [flag])).toBeNull();
     expect(openAtDelivery({ look: 'onway', kind: 'pr-open' }, [go, flag])).toBeNull();
     expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [flag, q])).toMatchObject({ n: 1 });
+    // Code en production, flag éteint : la PR est livrée, les questions restées ouvertes se disent pareil.
+    expect(openAtDelivery({ look: 'dark', kind: 'in-production', flagsOff: ['mon-flag'] }, [flag, q])!.text).toContain('Livrée avec 1 question restée sans réponse');
   });
   test('rien n\'est livré, ou aucune carte : rien', () => {
     expect(openAtDelivery({ look: 'none', kind: 'no-fix' }, [q])).toBeNull();
@@ -44,6 +46,21 @@ describe('étape delivering', () => {
     // Demande sans étape, ou vue absente : pas de bandeau.
     expect(deliveryState(null, null, 42)).toBeNull();
     expect(say('prod', 'in-production')).toEqual({ look: 'prod', text: '🚀 En production — livrée et déployée' });
+    // Flags de la livraison, dits par le serveur : éteint — le code est déployé, la fonction n'est pas active ; allumé — nommé.
+    const flagged = deliveryState as unknown as (b: unknown, st: string, pr: unknown) => { look: string; text: string };
+    expect(flagged({ look: 'dark', kind: 'in-production', flagsOff: ['mon-flag'] }, 'in-production', 42)).toEqual({ look: 'dark', text: '📦 En production, inactive — code déployé, flag mon-flag éteint en production' });
+    expect(flagged({ look: 'dark', kind: 'in-production', flagsOff: ['a', 'b'], flagsOn: ['c'] }, 'in-production', 42).text).toBe('📦 En production, inactive — code déployé, flags a, b éteints en production');
+    expect(flagged({ look: 'prod', kind: 'in-production', flagsOn: ['mon-flag'] }, 'in-production', 42)).toEqual({ look: 'prod', text: '🚀 En production — livrée et déployée · flag mon-flag allumé' });
+    expect(flagged({ look: 'prod', kind: 'in-production', flagsOn: ['a', 'b'] }, 'in-production', 42).text).toBe('🚀 En production — livrée et déployée · flags a, b allumés');
+    // Hors production, ces champs ne disent rien.
+    expect(flagged({ look: 'onway', kind: 'deploying', flagsOff: ['mon-flag'] }, 'deploying', 42).text).not.toContain('mon-flag');
+    // L'étiquette de l'étape le dit aussi : « en production » seul se lisait « active ».
+    const stageWord = new Function("const STAGE_FR = { 'in-production': 'en production', 'deploying': 'en déploiement' };" + grab('stageWord') + '\nreturn stageWord;')() as (v: unknown) => string;
+    expect(stageWord({ stage: 'in-production', band: { look: 'dark', kind: 'in-production', flagsOff: ['mon-flag'] } })).toBe('en production, flag éteint');
+    expect(stageWord({ stage: 'in-production', band: { look: 'prod', kind: 'in-production', flagsOn: ['mon-flag'] } })).toBe('en production');
+    expect(stageWord({ stage: 'in-production', band: null })).toBe('en production');
+    expect(stageWord({ stage: 'etape-nouvelle' })).toBe('etape-nouvelle');
+    for (const v of [null, {}, { stage: null }]) expect(stageWord(v)).toBe('');
     // PR prête, recette ou relecture en cours : les boutons de livraison sont offerts, donc on dit que rien n'est livré.
     expect(say('onway', 'pr-open')).toEqual({ look: 'onway', text: '⏳ Pas encore en production — PR #42 ouverte, pas encore livrée' });
     expect(say('onway', 'delivering')).toEqual({ look: 'onway', text: '⏳ Pas encore en production — livraison de la PR #42 en cours' });
