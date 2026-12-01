@@ -12,7 +12,7 @@ import { exists, isDir, leaf, netTrim, nowMs, psString, readHead, readJson, read
 import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
-import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, scopingOf, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type Standing, type ViewWait } from './launcher-view.ts';
+import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, sameAsOf, sameGroups, sameView, scopingOf, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type SameInfo, type SameLink, type Standing, type ViewWait } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
 import { refusalCause, type RefusalCause } from './refusal-cause.ts';
 import { OutsidePrs, prStateOf, prUrls } from './outside-prs.ts';
@@ -154,6 +154,8 @@ export function orderArgs(j: unknown): string[] | null {
     case 'abandon': a = text ? ['abandon', hd, '--', text] : null; break;
     // Diagnostic sans rien à corriger : la même clôture, dite « sans correctif » — le mot prévient aussi le demandeur.
     case 'close': a = text ? ['abandon', hd, '--no-fix', '--', text] : null; break;
+    // « Ce n'est pas la même panne » : la demande sort de son groupe, un feu vert donné ailleurs ne la clôt plus.
+    case 'unlink': a = ['unlink', hd]; break;
     case 'review': a = ['review', hd]; break;
     case 'rework': a = ['rework', hd]; break;
     case 'recette-skip': a = ['recette', 'skip', hd]; break;
@@ -718,9 +720,15 @@ export class Launcher {
     // Process illisible (autre session Windows) : pas de pid — on ne sait pas lequel est celui du run.
     for (const r of declaredRunning(runs as (Obj & { at: number })[], blind)) { r.running = true; r.live = runLive(join(this.runs, psString(r.dir), 'transcript.jsonl')); }
     const waiting: Obj[] = [];
+    const sameLinks = new Map<string, SameLink[]>(), sameInfo = new Map<string, SameInfo>();
     if (stages) for (const [name, raw] of Object.entries(stages)) {
       let g: Obj; try { g = JSON.parse(String(raw)) as Obj; } catch { continue; }
       const stg = psString(g.stage);
+      // Demandes liées par le diagnostic (`sameAs`) : lues pour TOUTES les demandes du fichier d'étapes, y compris
+      // celles dont aucun run n'est dans la fenêtre — un groupe ne perd pas un membre parce qu'il est ancien.
+      const links = sameAsOf(g.sameAs, name);
+      if (links.length) sameLinks.set(name, links);
+      sameInfo.set(name, { stage: stg || null, waitingOn: g.waitingOn, pr: !!g.prNumber });
       if (publishesWait(stg, g.waitingOn)) {
         waiting.push({ hd: name, title: titles.get(name) ?? this.title(join(this.runs, `${this.ref(name)}`)), stage: g.stage ?? null, waitingOn: g.waitingOn ?? null, detail: g.detail ?? null,
           prNumber: g.prNumber ?? null, prUrl: g.prUrl ?? null, since: launchMs(g.since),
@@ -739,6 +747,13 @@ export class Launcher {
     const dropped = new Set<string>();
     for (const [name, rec] of Object.entries(((st?.requests ?? {}) as Obj))) { const a = (rec as Obj | null)?.abandoned; if (a && typeof a === 'object') dropped.add(name); }
     const seenHd = new Set<string>(), listed: string[] = [], listedAll: string[] = [];
+    // Groupes de demandes de la même panne : l'état de chaque membre vient de son étape, de son abandon, de ses runs.
+    const groups = sameLinks.size ? sameGroups(sameLinks) : null;
+    const busy = new Set(runs.filter((r) => r.running).map((r) => psString(r.hd)));
+    const sameInfoOf = (hd: string): SameInfo | null => {
+      const i = sameInfo.get(hd);
+      return i ? { ...i, abandoned: dropped.has(hd), running: busy.has(hd), outside: !!this.#outside?.merged(hd) } : dropped.has(hd) ? { stage: null, abandoned: true } : null;
+    };
     for (const r of runs) {
       const hd = psString(r.hd), latest = !seenHd.has(hd); seenHd.add(hd);
       const outside = this.#outside?.merged(hd) ?? null;
@@ -749,7 +764,8 @@ export class Launcher {
       const flags = this.flagsOf?.(hd) ?? null;
       // Module « tracking » : ses tableaux de suivi, de la même façon.
       const tracking = this.trackingOf?.(hd) ?? null;
-      r.view = flags || tracking ? { ...view, ...(flags ? { flags } : {}), ...(tracking ? { tracking } : {}) } : view;
+      const same = groups ? sameView(groups.get(hd), sameInfoOf) : null;
+      r.view = flags || tracking || same ? { ...view, ...(flags ? { flags } : {}), ...(tracking ? { tracking } : {}), ...(same ? { same } : {}) } : view;
       if (latest && !view.closed && view.band?.look !== 'prod') listed.push(hd);
       if (latest) listedAll.push(hd);
       // Rien de livré par le lanceur sur une demande ouverte : ses PR sont peut-être mergées par une autre voie.

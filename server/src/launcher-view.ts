@@ -450,3 +450,77 @@ export function withDroppedOrders(waiting: Wait[], dropped: DroppedOrder[]): Wai
   }
   return out.sort((a, b) => (Number(b.since) || 0) - (Number(a.since) || 0));
 }
+
+// ── DEMANDES LIÉES : le diagnostic d'une demande a reconnu la panne d'une autre. Le lanceur le publie avec l'étape
+// (`sameAs`) ; ici on en fait des GROUPES, que la page affiche. C'est le lanceur qui clôt les autres demandes du groupe
+// quand l'une reçoit le feu vert : la page annonce ce que ce feu vert emporte, elle ne clôt rien elle-même.
+/** Nature du lien : `same`, la même panne (le feu vert sur l'une clôt l'autre) ; `related`, un lien seulement (une
+ *  demande que la panne ne couvre qu'en partie) : affiché, jamais clos par cascade. */
+export type SameKind = 'same' | 'related';
+export type SameLink = { hd: string; kind: SameKind };
+/** Demandes d'un groupe, au plus : au-delà, ce n'est plus un doublon mais un incident, qui se pilote ailleurs. */
+export const SAME_MAX = 12;
+/** `sameAs` d'une étape, nettoyé : chaque entrée est un numéro de demande (même panne) ou `{ hd, kind }` ; sans la
+ *  demande elle-même, sans doublon (le premier lien d'une demande gagne), SAME_MAX au plus. PURE. */
+export function sameAsOf(v: unknown, self: string): SameLink[] {
+  const out: SameLink[] = [];
+  for (const e of Array.isArray(v) ? v : []) {
+    const o = e && typeof e === 'object' && !Array.isArray(e) ? (e as Record<string, unknown>) : null;
+    const raw = o ? o.hd : e, hd = typeof raw === 'number' ? String(raw) : str(raw).trim();
+    if (!/^[1-9]\d{0,8}$/.test(hd) || hd === self || out.some((l) => l.hd === hd)) continue;
+    if (o && o.kind !== undefined && o.kind !== 'same' && o.kind !== 'related') continue;
+    out.push({ hd, kind: o && o.kind === 'related' ? 'related' : 'same' });
+    if (out.length >= SAME_MAX) break;
+  }
+  return out;
+}
+/** Où en est une demande du groupe, pour dire ce qu'un feu vert donné ailleurs en fait : `open`, il la clôt ;
+ *  `engaged`, un travail y est engagé (run en cours, dev en file ou en cours, PR ouverte) — jamais close seule ;
+ *  `shipped`, livrée ou en livraison ; `closed`, déjà close ; `unknown`, le lanceur n'en publie pas d'étape connue. */
+export type SameState = 'open' | 'engaged' | 'shipped' | 'closed' | 'unknown';
+export type SameInfo = { stage: string | null; waitingOn?: unknown; pr?: boolean; abandoned?: boolean; running?: boolean; outside?: boolean };
+export function sameState(i: SameInfo | null): SameState {
+  if (!i) return 'unknown';
+  if (i.abandoned || i.outside || str(i.waitingOn) === 'recap') return 'closed';
+  if (i.running) return 'engaged';
+  const spec = specOf(i.stage);
+  if (!spec) return 'unknown';
+  if (spec.orders === 'delivery') return 'shipped';
+  return i.pr || spec.orders === 'working' || spec.orders === 'pr' || spec.band === 'pr-open' ? 'engaged' : 'open';
+}
+/** Le groupe d'une demande : les AUTRES demandes de la même panne, et celles qui lui sont seulement liées. */
+export type SameGroup = { same: string[]; related: string[] };
+/** Les groupes, par demande, à partir des liens publiés (`links` : demande → ses liens). « Même panne » est symétrique
+ *  et transitif : A cite B et C cite B font un seul groupe de trois, que B ait publié un lien ou non. « Lié » se lit
+ *  dans les deux sens, sans transitivité, et ne répète pas une demande du groupe. Une demande sans lien n'a pas
+ *  d'entrée. Groupe de plus de SAME_MAX demandes : les premières par numéro. PURE. */
+export function sameGroups(links: Map<string, SameLink[]>): Map<string, SameGroup> {
+  const root = new Map<string, string>();
+  const find = (x: string): string => { let r = x; while (root.has(r) && root.get(r) !== r) r = root.get(r)!; root.set(x, r); return r; };
+  const related = new Map<string, Set<string>>();
+  const tie = (a: string, b: string): void => { (related.get(a) ?? related.set(a, new Set()).get(a)!).add(b); };
+  for (const [hd, list] of links) for (const l of list) {
+    if (l.hd === hd) continue;
+    if (l.kind === 'same') { const a = find(hd), b = find(l.hd); if (a !== b) root.set(a, b); } else { tie(hd, l.hd); tie(l.hd, hd); }
+  }
+  const members = new Map<string, string[]>();
+  for (const hd of [...root.keys()]) { const r = find(hd); (members.get(r) ?? members.set(r, []).get(r)!).push(hd); }
+  const byNumber = (a: string, b: string): number => Number(a) - Number(b);
+  const out = new Map<string, SameGroup>();
+  for (const all of members.values()) {
+    const kept = all.sort(byNumber).slice(0, SAME_MAX);
+    if (kept.length > 1) for (const hd of kept) out.set(hd, { same: kept.filter((x) => x !== hd), related: [] });
+  }
+  for (const [hd, set] of related) {
+    const g = out.get(hd) ?? { same: [], related: [] };
+    g.related = [...set].filter((x) => !g.same.includes(x)).sort(byNumber).slice(0, SAME_MAX);
+    if (g.same.length || g.related.length) out.set(hd, g);
+  }
+  return out;
+}
+/** Le groupe tel que la vue d'une demande le porte : chaque demande de la même panne avec son état. */
+export type SameView = { same: { hd: string; state: SameState }[]; related: string[] };
+export function sameView(g: SameGroup | undefined, infoOf: (hd: string) => SameInfo | null): SameView | null {
+  if (!g || (!g.same.length && !g.related.length)) return null;
+  return { same: g.same.map((hd) => ({ hd, state: sameState(infoOf(hd)) })), related: g.related };
+}
