@@ -1,7 +1,7 @@
 // Les routes du module « teams » hors de http.ts (teams-http.ts) : ce que `TeamsHttp.handle` répond sur un dossier
 // d'état vide, les demandes qu'il refuse sans rien lancer, et ce qu'il ne fait pas quand le module est éteint.
 // Aucun de ces cas ne lance le veilleur : il posterait pour de vrai.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
@@ -10,12 +10,12 @@ import { TEAMS_ROUTES, TeamsHttp } from '../src/teams-http.ts';
 const root = mkdtempSync(join(tmpdir(), 'sd-teams-http-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function make(on = true): { t: TeamsHttp; changed: () => number } {
+function make(on = true, run?: (args: string[], text: string) => Promise<string | null>): { t: TeamsHttp; changed: () => number; dir: string; notes: string[][] } {
   let n = 0;
-  const dir = mkdtempSync(join(root, 'd-'));
+  const dir = mkdtempSync(join(root, 'd-')), notes: string[][] = [];
   const t = new TeamsHttp({ dir: () => dir, on: () => on, primary: false, claude: join(dir, 'claude'), configFile: join(dir, 'config.json'),
-    folders: async () => [{ path: 'C:\\code\\depot' }], changed: () => { n++; } });
-  return { t, changed: () => n };
+    folders: async () => [{ path: 'C:\\code\\depot' }], changed: () => { n++; }, notify: (a, b) => { notes.push([a, b]); }, ...(run ? { run } : {}) });
+  return { t, changed: () => n, dir, notes };
 }
 const none = new URLSearchParams();
 const body = (v: unknown) => async (): Promise<unknown> => v;
@@ -87,5 +87,34 @@ describe('TeamsHttp : les routes du module teams', () => {
     const { t } = make(true);
     expect(() => t.kick({ sessions: [{ sessionId: 'aaaa-1111', status: 'idle' }], teams: { sessions: { 'aaaa-1111': [{ status: 'replied' }] } } }, 1)).not.toThrow();
     expect(() => t.kick({ sessions: 'x' }, 1)).not.toThrow();
+  });
+
+  test('« Envoyer le récap » rend la main tout de suite ; l\'envoi se fait derrière, un second clic est refusé', async () => {
+    const chatId = '19:abc@thread.v2', calls: string[][] = [];
+    let finish: (e: string | null) => void = () => undefined;
+    const { t, dir, changed, notes } = make(true, (args) => { calls.push(args); return new Promise((ok) => { finish = ok; }); });
+    writeFileSync(join(dir, '_digests.json'), JSON.stringify({ v: 1, open: { [chatId]: { chatId, label: 'Camille Martin', at: 1, intro: '', outro: '', items: [] } }, sent: [] }));
+    const send = { action: 'send', chatId, items: [{ messageId: '1234567', line: 'Un ?' }] };
+    expect(JSON.parse((await t.handle('/api/teams-digest', none, body(send))).body)).toEqual({ error: null });
+    expect(calls).toEqual([['digest', 'send', chatId]]);
+    expect(t.digestSending).toEqual([chatId]);
+    expect(JSON.parse((await t.handle('/api/teams-digest', none, body(send))).body).error).toBe('envoi de ce récap déjà en cours');
+    expect(calls.length).toBe(1);
+    const before = changed();
+    finish('envoi refusé : 403');
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(t.digestSending).toEqual([]);
+    expect(changed()).toBe(before + 1);
+    expect(notes).toEqual([['Récap non envoyé : Camille Martin', 'envoi refusé : 403']]);
+  });
+
+  test('récap introuvable : refusé tout de suite, rien de lancé', async () => {
+    const calls: string[][] = [];
+    const { t } = make(true, async (args) => { calls.push(args); return null; });
+    for (const chatId of ['19:abc@thread.v2', '__proto__']) {
+      const r = JSON.parse((await t.handle('/api/teams-digest', none, body({ action: 'send', chatId, items: [{ messageId: '1234567', line: 'x' }] }))).body);
+      expect(r.error, chatId).toBe('récap introuvable (déjà envoyé ou écarté)');
+    }
+    expect(calls).toEqual([]);
   });
 });
