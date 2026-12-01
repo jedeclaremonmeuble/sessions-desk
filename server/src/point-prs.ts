@@ -17,8 +17,9 @@ export interface PrSeen { state?: string | null; draft?: boolean | null; mergedA
 
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/i;
 const REPO_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/i;
-/** Un numéro précédé du mot : « PR #42 », « PR 42 », « pull request n° 42 », « la PR#42 ». */
-const PR_WORD = /(?<![\p{L}\d])(?:PRs?|pull[ -]requests?)\s*(?:n[°o]\s*)?#?(\d{1,6})(?!\d)/iu;
+/** Un numéro précédé du mot : « PR #42 », « PR 42 », « pull request n° 42 », « la PR#42 » — et, avec le « # », un seul
+ *  mot entre les deux, le nom du dépôt le plus souvent : « PR shop #42 ». */
+const PR_WORD = /(?<![\p{L}\d])(?:PRs?|pull[ -]requests?)(?:\s*(?:n[°o]\s*)?#?|\s+[\w.-]{1,40}\s+#)(\d{1,6})(?!\d)/iu;
 /** Un numéro seul, « #42 » : il ne compte que s'il SUIT une PR dans une énumération (« PR #42 et #43 »,
  *  « PR #42, #43 puis #44 »). Seul, il désigne trop souvent autre chose (une carte, une fiche, une ligne). */
 const BARE = /(?<![\w#])#(\d{1,6})(?!\d)/;
