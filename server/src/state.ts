@@ -292,6 +292,8 @@ export class Dashboard {
   aidlcOf: ((sessionId: string) => unknown) | null = null;
   /** Feature flags de la session (module `flags`, flags.ts) ; branché par http.ts, null module éteint ou sans flag. */
   flagsOf: ((sessionId: string) => unknown) | null = null;
+  /** Tableaux de suivi de la session (module `tracking`, tracking.ts) ; branché par http.ts, null module éteint ou sans tableau. */
+  trackingOf: ((sessionId: string) => unknown) | null = null;
   readonly wtExists = new Set<string>();
   prompts = new Map<string, Prompt[]>();
   histLen = -1;
@@ -928,6 +930,7 @@ export class Dashboard {
       const browser = m.path && !headless ? browserView(this.browserScan.peek(m.path)) : null;
       const aidlc = headless ? null : this.aidlcOf?.(sid) ?? null;
       const flags = headless ? null : this.flagsOf?.(sid) ?? null;
+      const tracking = headless ? null : this.trackingOf?.(sid) ?? null;
       const steps = m.path && !headless ? stepsView(this.stepsScan.peek(m.path), sug ?? kept ?? (verdict?.v && verdict.reply ? verdict.reply : null)) : null;
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
@@ -965,6 +968,8 @@ export class Dashboard {
         ...(aidlc ? { aidlc } : {}),
         // Feature flags que la session concerne (flags.ts) : absent module éteint, ou sans flag.
         ...(flags ? { flags } : {}),
+        // Tableaux de suivi de ce que la session a livré (tracking.ts) : absent module éteint, ou sans tableau.
+        ...(tracking ? { tracking } : {}),
       } as Session);
     }
     this.kept.prune(new Set(out.map((x) => x.sessionId)));

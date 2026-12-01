@@ -246,6 +246,7 @@ export function moduleChecks(m: Modules, extra: { newFolders: string[]; pathPref
   else if (m.workflows) fine([program('error', 'workflows (lus par gh)', 'gh')], `workflows : gh présent (${m.workflows.repos.length} dépôt(s))`);
   if (m.environments) fine([program('error', 'environments.command', m.environments.command[0])], 'environments : commande présente');
   if (m.flags) fine([program('error', 'flags.command', m.flags.command[0])], 'flags : commande présente');
+  if (m.tracking) fine([program('error', 'tracking.command', m.tracking.command[0])], 'tracking : commande présente');
   if (m.events.length) fine(m.events.map((e) => program('error', `events « ${e.label} »`, e.command[0])), `events : ${m.events.length} commande(s) présente(s)`);
   if (m.connections.length) fine(m.connections.map((c) => program('warn', `connections « ${c.id} »`, c.check[0])), `connections : ${m.connections.length} outil(s) présent(s)`);
   for (const dir of extra.newFolders) need('warn', 'newSession.folders', dir);

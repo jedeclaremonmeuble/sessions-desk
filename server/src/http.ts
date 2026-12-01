@@ -13,6 +13,7 @@ import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
 import { AidlcMilestones, AidlcProbe, ticketIn, type AidlcMilestone, type AidlcWork } from './aidlc.ts';
 import { FlagsProbe, type FlagsSession } from './flags.ts';
+import { TrackingProbe } from './tracking.ts';
 import { ConnectionsProbe } from './connections.ts';
 import { namedProbes } from './probes.ts';
 import { pairedOf } from './browser.ts';
@@ -223,6 +224,8 @@ export class Server {
   #aidlcWho = new Map<string, { label: string; topic: string | null }>();
   /** Feature flags des sessions (module « flags », lu à chaud dans la configuration) : une commande du poste, lecture seule. */
   readonly flags = new FlagsProbe();
+  /** Tableaux de suivi des sessions (module « tracking », lu à chaud dans la configuration) : une commande du poste, lecture seule. */
+  readonly tracking = new TrackingProbe();
   /** Connexion des outils en ligne de commande (module « connections », relu à chaud) : tâches de fond permises. */
   readonly connections: ConnectionsProbe | null;
   /** Autres postes du propriétaire (peers.ts) : serveur principal seulement. */
@@ -265,7 +268,7 @@ export class Server {
     d.waits = new TeamsWaits(() => d.sf('teams-waits'), () => this.cfg.modules.teams);
     this.teams = new TeamsHttp({ dir: () => d.sf('teams-waits'), on: () => this.cfg.modules.teams, primary: this.cfg.primary, claude: this.cfg.claude, configFile: this.cfg.configFile,
       folders: () => d.newFolders(), changed: () => d.waits?.forget() });
-    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
+    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
@@ -899,6 +902,10 @@ export class Server {
           // Module « flags » : la commande du poste est une tâche de fond — pas lancée quand elles sont interdites.
           const fm = this.cfg.modules.flags;
           if (fm && !this.cfg.noBackground) this.flags.maybeRun(now, flagsSessions(st), fm, this.launcher.shownRequests()); else this.flags.clear();
+          // Module « tracking » : mêmes sessions que « flags », mais SA liste de demandes — livrées et closes comprises, un
+          // tableau de suivi servant surtout après la livraison. Rien n'est lancé module éteint ou tâches de fond interdites.
+          const tm = this.cfg.modules.tracking;
+          if (tm && !this.cfg.noBackground) this.tracking.maybeRun(now, flagsSessions(st), tm, this.launcher.shownAllRequests()); else this.tracking.clear();
           this.#firstState();
           if (!this.cfg.noBackground && now - lastWatch >= 2000) {
             lastWatch = now; setPhase('veille'); lw.step('veille');
@@ -1290,7 +1297,7 @@ const arr = psArray;
 /** [int]"0$x" ; lève (500) si ce n'est pas un entier, comme le .ps1. */
 function parseIntZero(s: string | null): number { return psIntZero(s); }
 
-/** Ce que la commande du module « flags » reçoit des sessions ouvertes avec terminal : dossier de lancement, worktree
+/** Ce que la commande du module « flags » (et celle du module « tracking ») reçoit des sessions ouvertes avec terminal : dossier de lancement, worktree
  *  de travail, branche, pull request et ticket quand le serveur les connaît. PURE. */
 export function flagsSessions(st: unknown): FlagsSession[] {
   const list = (st as { sessions?: unknown } | null)?.sessions;

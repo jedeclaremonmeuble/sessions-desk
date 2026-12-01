@@ -396,9 +396,15 @@ export class Launcher {
 
   /** Flags d'une demande (module « flags »), posé par le serveur ; null : aucun relevé. */
   flagsOf: ((hd: string) => unknown) | null = null;
+  /** Tableaux de suivi d'une demande (module « tracking »), posé par le serveur ; null : aucun relevé. */
+  trackingOf: ((hd: string) => unknown) | null = null;
   #shown: string[] = [];
   /** Les demandes ouvertes de la dernière liste servie à la page, la plus récente d'abord ; vide avant elle. */
   shownRequests(): string[] { return this.#shown; }
+  #shownAll: string[] = [];
+  /** Toutes les demandes de la dernière liste servie à la page, livrées et closes comprises (module « tracking » : un
+   *  tableau de suivi sert surtout après la livraison), la plus récente d'abord ; vide avant elle. */
+  shownAllRequests(): string[] { return this.#shownAll; }
 
   constructor(d: Dashboard) {
     this.d = d;
@@ -726,7 +732,7 @@ export class Launcher {
     // Sujets abandonnés : connus de l'état du lanceur avant que son fichier d'étapes ne le dise.
     const dropped = new Set<string>();
     for (const [name, rec] of Object.entries(((st?.requests ?? {}) as Obj))) { const a = (rec as Obj | null)?.abandoned; if (a && typeof a === 'object') dropped.add(name); }
-    const seenHd = new Set<string>(), listed: string[] = [];
+    const seenHd = new Set<string>(), listed: string[] = [], listedAll: string[] = [];
     for (const r of runs) {
       const hd = psString(r.hd), latest = !seenHd.has(hd); seenHd.add(hd);
       const outside = this.#outside?.merged(hd) ?? null;
@@ -735,8 +741,11 @@ export class Launcher {
         conclusion: r.conclusion, fixKinds: r.fixKinds, fixFlags: r.fixFlags, waitingOn: r.waitingOn, ask: r.ask, scoping: r.scoping, abandoned: dropped.has(hd), outside });
       // Module « flags » : les flags de la demande, tels que la commande du poste les a lus ; rien sans relevé.
       const flags = this.flagsOf?.(hd) ?? null;
-      r.view = flags ? { ...view, flags } : view;
+      // Module « tracking » : ses tableaux de suivi, de la même façon.
+      const tracking = this.trackingOf?.(hd) ?? null;
+      r.view = flags || tracking ? { ...view, ...(flags ? { flags } : {}), ...(tracking ? { tracking } : {}) } : view;
       if (latest && !view.closed && view.band?.look !== 'prod') listed.push(hd);
+      if (latest) listedAll.push(hd);
       // Rien de livré par le lanceur sur une demande ouverte : ses PR sont peut-être mergées par une autre voie.
       if (latest && this.#outside && view.band?.look === 'none' && view.closed !== 'dropped' && view.band.kind !== 'merged-outside') this.#outside.watch(hd);
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
@@ -772,7 +781,7 @@ export class Launcher {
       if (e && e.message) errors.push({ kind: k, message: psString(e.message), at: roundHalfEven(Number(e.at ?? 0) * 1000) });
     }
     errors.sort((a, b) => (b.at as number) - (a.at as number));
-    if (whole) this.#shown = listed;
+    if (whole) { this.#shown = listed; this.#shownAll = listedAll; }
     const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
       versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned, abandonRefused,
       given: this.#given(now), standing, cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
@@ -838,7 +847,7 @@ export class Launcher {
       // Carte que l'orchestrateur pose de lui-même après une livraison (`kind: flag`) : ce n'est pas une question
       // d'instruction, c'est la dernière étape — le titre de la notification le dit.
       // `kind: script` : même retour, pour un script livré dont la nouvelle version attend sa publication.
-      const what = psString(c.kind) === 'flag' ? 'un flag reste à allumer en production' : psString(c.kind) === 'script' ? 'un script reste à publier' : qs.length > 1 ? qs.length + ' questions t’attendent' : 'une question t’attend';
+      const what = psString(c.kind) === 'flag' ? 'un flag reste à allumer en production' : psString(c.kind) === 'script' ? 'un script reste à publier' : psString(c.kind) === 'kpi' ? 'un tableau de suivi est proposé' : qs.length > 1 ? qs.length + ' questions t’attendent' : 'une question t’attend';
       alerts.push({ key, hd, title: `Lanceur : ${this.ref(hd)} — ${what}`, text: first.slice(0, Math.min(200, first.length)) });
     }
     // 3 bis. Demande qui PASSE à une étape où c'est à l'utilisateur d'agir (waitingOn = actor) — cadrage L5. Seulement un passage

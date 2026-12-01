@@ -95,6 +95,7 @@ longer explanations.
 | `environments` | The [test environment](#test-environments-per-branch) set up for a session's branch |
 | `aidlc` | For a session working under [AI-DLC](#sessions-under-ai-dlc): its stage, its plan and its deliverables |
 | `flags` | The state of the [feature flags](#feature-flags-of-a-session) a session concerns, per environment |
+| `tracking` | The [tracking boards](#tracking-boards-of-a-session) of what a session delivered: the indicators that tell whether it works |
 | `gestures` | The [engaging gestures](#gestures-journal) a session made that you did not ask for |
 | `team` | [Team handover](#team-handover) |
 | `events` | [Commands on events](#commands-on-events) |
@@ -596,7 +597,7 @@ The ⚙ button of the page (in the `⋯` menu) opens the file in an editor, on t
 tailnet: remotely for the owner of the machine only, under the same rule as any remote write. The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
-`modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.events`, `modules.connections`,
+`modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.connections`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -741,7 +742,8 @@ machine itself, never remotely.
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with · `command`: a command of your machine that reads the runs in place of `gh`, for another forge or CI tool (see [A command of your own for workflow runs](#a-command-of-your-own-for-workflow-runs)) |
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
 | `aidlc` | For a session working under AI-DLC: a tag with its current stage and its progress on its line, and in its sheet the plan of its work — the stages played, the one in progress or awaiting your approval — with a link to each deliverable — see [Sessions under AI-DLC](#sessions-under-ai-dlc) | `enabled`: `true`; or `command` (and `everySeconds`): a command of the machine reads the plan, for another framework |
-| `flags` | The feature flags a session concerns, in its sheet: one tag per environment (on, partial, off, unknown) and how each flag is tied to the session; on its line, a tag when a declared flag is missing from the flag tool, or still off in production once the pull request is merged. A command of yours reads them; nothing is written. |
+| `flags` | The feature flags a session concerns, in its sheet: one tag per environment (on, partial, off, unknown) and how each flag is tied to the session; on its line, a tag when a declared flag is missing from the flag tool, or still off in production once the pull request is merged. A command of yours reads them; nothing is written. | `command`: the program and its arguments, run by the server; it prints the flags as JSON (see [Feature flags of a session](#feature-flags-of-a-session)) · `everyMinutes` (default 5) |
+| `tracking` | The tracking boards (dashboards) of what a session delivered, in its sheet: each board with its state (published, indicators proposed, being prepared, in review), since when, and the indicators that will tell whether the feature works, with their target; on its line, a 📊 link to the board once one is published, greyed until then. A command of yours reads them; nothing is written. | `command`: the program and its arguments, run by the server; it prints the boards as JSON (see [Tracking boards of a session](#tracking-boards-of-a-session)) · `everyMinutes` (default 10) |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
 | `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
 
@@ -1140,6 +1142,58 @@ launcher request shows the same block, and when its diagnosis concludes to a fla
 launcher's `stages.json`), the banner names the flag and its state. A command that fails or prints something else
 leaves the last reading in place, flagged. `modules.flags` is a protected setting; it applies without
 a restart.
+
+### Tracking boards of a session
+
+A session that ships a feature is not done when its pull request is merged: someone has to see whether the feature
+works. With `modules.tracking`, the sheet of a session shows the tracking boards (dashboards) of what it delivered —
+which indicators will tell whether it works, and the link to the board that follows them. The server knows nothing
+of the tool that holds the boards and never calls it: it runs your command (no shell, 60 s at most) every
+`everyMinutes` (10 by default), gives it the open sessions on its input and reads the JSON it prints. Nothing here
+creates or changes a board.
+
+```json
+"modules": { "tracking": { "command": ["python", "C:\\tools\\tracking.py"], "everyMinutes": 10 } }
+```
+
+The input, one JSON line, has the shape of the one of [`modules.flags`](#feature-flags-of-a-session): `sessions`
+(`id`, `cwd`, `workDir`, `branch`, `pr`, `prState`, `ticket`) and `tickets`. Here `tickets` is a list of its own:
+**every** request the launcher's list shows, delivered ones included — those in production and the closed ones the
+page still lists — since a board matters most once the feature is live. Most recent first, 60 at most; empty
+without a launcher, and until a page has listed them. (`flags` only gets the requests that are neither closed nor
+in production.)
+
+The output (`tickets` is optional, same shape as `sessions`):
+
+```json
+{ "boards": [
+    { "id": "612", "title": "Reminders — tracking", "url": "https://boards.example.com/dashboard/612",
+      "state": "live",
+      "kpis": [ { "name": "Reminders sent per day", "why": "none sent = the feature is not running",
+                  "target": "at least 5 per working day" } ],
+      "since": "2026-12-01T10:15:00Z", "pr": 42 } ],
+  "sessions": [ { "id": "…", "boards": ["612"] } ],
+  "tickets": [ { "id": "111111", "boards": ["612"] } ] }
+```
+
+- `id` (60 characters at most) and `title` (200) are required. `url` is optional and must be http(s): anything else
+  is dropped and the board is shown without a link.
+- `state` is `live` (published), `proposed` (indicators proposed, no board yet), `drafting` (being prepared) or
+  `review` (in review); anything else is kept and shown as is, in grey.
+- `kpis`: 12 at most; `name` is required (160 characters), `why` (what the indicator tells, 300) and `target` (160)
+  are optional.
+- `since` (ISO date, or epoch seconds) and `pr` (a number) are optional.
+- `sessions` and `tickets` name boards by `id`: an id that is not in `boards` is ignored. 8 boards at most per
+  session or request, 200 boards in all. A badly written entry is ignored without dropping the others.
+
+The sheet of a session shows a "📊 Tracking" block (under its feature flags): each board with its title (a link when
+it has a `url`), its state, since when, and its indicators with their target — `why` shows on hover. Its line
+carries a 📊 tag as soon as a board is tied to it: a direct link to the board when exactly one is `live` and has a
+`url`, greyed while none is `live`. The detail of a launcher request shows the same block, and its row (list,
+inbox, tile) the same tag — for a delivered request, the one place where the board is a click away. A command that fails or
+prints something else leaves the last reading in place, flagged. Module off: nothing is shown and nothing is run;
+the command is not run with `--no-background` either. `modules.tracking` is a protected setting; it applies
+without a restart.
 
 ### Test environments per branch
 

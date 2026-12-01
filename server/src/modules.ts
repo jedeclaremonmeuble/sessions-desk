@@ -125,6 +125,10 @@
 //   sessions concernent, lu sur la sortie d'une commande du poste (flags.ts) : la fiche d'une session les montre par
 //   environnement, sa ligne signale un flag absent de l'outil. Lecture seule ; rechargé à chaud.
 //
+// - tracking : `{ "command": ["python", "C:\outils\suivi.py"], "everyMinutes": 10 }` — les tableaux de suivi de ce que
+//   les sessions ont livré (indicateurs, lien), lus sur la sortie d'une commande du poste (tracking.ts) : la fiche d'une
+//   session les montre, sa ligne porte une pastille. Lecture seule ; rechargé à chaud.
+//
 // - connections : `[{ "id": "nuage", "label": "Nuage", "check": ["nuage", "account", "show"], "login": "nuage login" }]` —
 //   les outils en ligne de commande du poste sont-ils connectés (connections.ts) : une case chacun dans la ligne de signaux.
 //   `{ "id": "chrome", "probe": "chrome" }` à la place de `check` : un Chrome du poste fait-il tourner l'extension.
@@ -145,6 +149,7 @@ import { parseTeam, type TeamModule } from './team.ts';
 import { parseEnvironments, type EnvironmentsModule } from './environments.ts';
 import { parseAidlc, type AidlcModule } from './aidlc.ts';
 import { parseFlags, type FlagsModule } from './flags.ts';
+import { parseTracking, type TrackingModule } from './tracking.ts';
 import { parseEvents, type EventEntry } from './events.ts';
 import { parseConnections, type ConnectionDef } from './connections.ts';
 import { parseTickets, type TicketsModule } from './tickets.ts';
@@ -226,16 +231,18 @@ export interface Modules {
   aidlc: AidlcModule | null;
   /** État des feature flags que les sessions concernent, lu sur la sortie d'une commande du poste (flags.ts). */
   flags: FlagsModule | null;
+  /** Tableaux de suivi de ce que les sessions ont livré, lus sur la sortie d'une commande du poste (tracking.ts). */
+  tracking: TrackingModule | null;
   /** Commandes du poste lancées quand le serveur notifie (events.ts) ; liste vide : module éteint. */
   events: EventEntry[];
   /** Outils en ligne de commande dont la connexion est vérifiée (connections.ts) ; liste vide : module éteint. */
   connections: ConnectionDef[];
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, events: [], connections: [] };
+export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, tracking: null, events: [], connections: [] };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, events: m.events.length > 0, connections: m.connections.length > 0 });
+  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, tracking: !!m.tracking, events: m.events.length > 0, connections: m.connections.length > 0 });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -310,6 +317,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   out.environments = parseEnvironments(m.environments);
   out.aidlc = parseAidlc(m.aidlc);
   out.flags = parseFlags(m.flags);
+  out.tracking = parseTracking(m.tracking);
   out.events = parseEvents(m.events);
   out.connections = parseConnections(m.connections);
   return out;
