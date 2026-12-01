@@ -1594,7 +1594,7 @@ function owedIdle(it, asking) {
 }
 // Ce que retient un filtre d'état : l'état de la ligne, ou « owed » — les inactives dont la réponse est attendue. PURE (testée).
 function stateHit(it, st) {
-  if (st === 'points') return !!it && Array.isArray(it.openPoints) && it.openPoints.length > 0;   // « etat:points » : celles qui ont remis quelque chose à plus tard
+  if (st === 'points') return !!it && Array.isArray(it.points) && it.points.some(p => p && !p.kind && !p.state);   // « etat:points » : celles qui ont remis quelque chose à plus tard
   return st === 'owed' ? !!(it && it.owed) : !!it && it.state === st;
 }
 // Ordre du groupe « Inactives » avant tout autre critère : réponse attendue d'abord. PURE (testée).
@@ -2490,11 +2490,11 @@ function accountTagEl(it, cls) {
   const l = hostOf(it, data).relaunchLater, g = accountTag(!!it.formerAccount, (l && it.sessionId && l[it.sessionId]) || null); if (!g) return null;
   const x = el('span', cls + ' navtag' + (g.bad ? ' bad' : ''), g.text); x.title = g.tip; return x;
 }
-// POINTS D'ATTENTION d'une session (état `attention`, serveur : attention.ts) : ce qu'elle a déclaré en livrant
+// POINTS D'ATTENTION d'une session (parmi `it.points`, serveur : points.ts) : ce qu'elle a déclaré en livrant
 // (`sd caveat`) — une limite à connaître (`note`), ou une décision prise par défaut (`default`) — et que la personne
-// n'a pas encore vu. Une session d'un autre poste lit les siens dans l'état de son poste (hostOf). Ils se montrent
+// n'a pas encore vu. La session les porte elle-même : celle d'un autre poste apporte les siens. Ils se montrent
 // avec les points restés ouverts, dans une seule pastille et un seul bloc (pointsPill, pointsBlock).
-const attentionOf = it => { const a = hostOf(it, data).attention; return (a && it.sessionId && a[it.sessionId]) || []; };
+const attentionOf = it => caveatsOf(it && it.points);
 // Les lignes des points d'attention dans le bloc des points (pointsBlock), ceux à voir d'abord, chacun avec ce que la
 // personne peut en faire. Pure (testée : server/test/attention-page.test.ts).
 function attentionRows(points) {
@@ -2506,10 +2506,16 @@ function attentionRows(points) {
     acts: p.ack ? [] : p.kind === 'default' ? ['confirmed', 'ask'] : ['seen'],
   }));
 }
+// Les points déclarés, parmi les points d'une session, sous la forme que le bloc lit : `ack` dit le geste déjà fait
+// (`state` du point : vu ou confirmé). PURE (testée : server/test/attention-page.test.ts).
+function caveatsOf(points) {
+  return (Array.isArray(points) ? points : []).filter(p => p && p.id && p.text && (p.kind === 'note' || p.kind === 'default'))
+    .map(p => ({ id: p.id, kind: p.kind, text: p.text, ticket: p.ticket || '', ack: p.state ? { how: p.state } : null }));
+}
 async function attentionAck(it, p, how) {
   if (!canWrite) return;
   try {
-    const r = await fetch(sx(it, '/api/attention'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ op: 'ack', id: it.sessionId, point: p.id, how }) });
+    const r = await fetch(sx(it, '/api/point'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: it.sessionId, point: p.id, state: how }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.error) { say(j.error || T('action refusée', 'action refused')); return; }
     tick();
@@ -2762,18 +2768,18 @@ const byKey = key => allItems().find(it => it.key === key);
 // désordre n'est pas le sien — seule la PR compte.
 // ── Tâches PROGRAMMÉES par la session elle-même (CronCreate, réveil d'une boucle /loop) : le serveur rejoue son
 // transcript (scheduled.ts). Sauf « durable », elles vivent dans le process : fermer ou relancer la session les annule.
-// POINTS RESTÉS OUVERTS (it.openPoints, open-points.ts côté serveur) : ce que la session a remis à plus tard à la fin
+// POINTS RESTÉS OUVERTS (parmi `it.points`, points.ts côté serveur : ceux sans nature déclarée) : ce que la session a remis à plus tard à la fin
 // d'un message (« il reste à re-vérifier… », « à relancer quand… »). Ils ne vivaient que dans le texte : la page les
 // garde sous les yeux jusqu'à ce que la session les dise faits, ou que tu les coches ou les abandonnes. Avec les points
 // d'attention que la session déclare (attentionOf), ils font UNE pastille et UN bloc : pointsPill, pointsBlock.
-// Les points d'un élément de la liste. PURE (testée : server/test/open-points-page.test.ts).
+// Les points d'un élément de la liste. PURE (testée : server/test/points-page.test.ts).
 function pointsOf(it) {
-  return it && Array.isArray(it.openPoints) ? it.openPoints.filter(p => p && p.id && p.text) : [];
+  return it && Array.isArray(it.points) ? it.points.filter(p => p && p.id && p.text && (!p.kind || p.kind === 'todo') && !p.state) : [];
 }
 // LA PASTILLE des points d'une session, pour sa ligne, sa tuile et son en-tête : les points restés ouverts (`open`)
 // et les points d'attention pas encore vus (`caveats` : tous, vus compris) comptés ensemble, ou null. Un point
 // d'attention à lire change l'icône (⚠ au lieu de 📌) ; un choix par défaut à confirmer pèse plus (niveau `ko`).
-// L'infobulle dit chaque point, avec sa nature. PURE (testée : server/test/open-points-page.test.ts).
+// L'infobulle dit chaque point, avec sa nature. PURE (testée : server/test/points-page.test.ts).
 function pointsPill(open, caveats) {
   const todo = Array.isArray(open) ? open : [], unseen = (Array.isArray(caveats) ? caveats : []).filter(p => p && p.text && !p.ack);
   const n = todo.length + unseen.length; if (!n) return null;
@@ -2819,7 +2825,7 @@ function pointsBlock(it) {
     k.end();
   };
   unseen.forEach(caveat);
-  const here = it.kind === 'open';   // session d'un autre poste : ses points ouverts se lisent ici, ils se ferment là-bas
+  const here = it.kind === 'open' || it.kind === 'peer';   // d'un autre poste : le geste passe par le relais (sx)
   for (const p of pts) {
     const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait));
     l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
@@ -2837,7 +2843,7 @@ function pointsBlock(it) {
 // ÉCRAN « POINTS À TRAITER » (?view=points, touche i) : les points de toutes les sessions d'un seul regard — ce qu'elles
 // ont signalé en livrant et que tu n'as pas encore vu (points d'attention), et ce qu'elles ont remis à plus tard (points
 // ouverts). Les sessions ouvertes d'ici, celles des autres postes, puis les sessions fermées depuis (`pointsClosed` de
-// l'état : leurs points ouverts ne se voient nulle part ailleurs). Écran de la page seule : il lit l'état et n'ajoute
+// l'état : leurs points, restés ouverts ou déclarés et pas encore vus, ne se voient nulle part ailleurs). Écran de la page seule : il lit l'état et n'ajoute
 // aucune route.
 // Ce que l'écran montre : une entrée par session qui a un point à traiter (`items` : allItems ; `closed` :
 // pointsClosed ; `caveatsOf` : les points d'attention pas encore vus d'un élément), les sessions d'ici d'abord, puis
@@ -2851,8 +2857,8 @@ function pointsBoard(items, closed, caveatsOf) {
     if (pts.length || cav.length) { seen.add(it.sessionId); rows.push({ key: it.key, sessionId: it.sessionId, title: it.title || it.name || '', kind: it.kind, machine: it.machine || '', state: it.state || '', points: pts, caveats: cav }); }
   }
   for (const c of Array.isArray(closed) ? closed : []) {
-    const pts = c && c.sessionId && !seen.has(c.sessionId) ? pointsOf({ openPoints: c.points }) : [];
-    if (pts.length) rows.push({ key: c.sessionId, sessionId: c.sessionId, title: c.title || '', kind: 'closed', machine: '', state: 'closed', points: pts, caveats: [] });
+    const far = c && c.sessionId && !seen.has(c.sessionId) ? { points: c.points } : null, pts = far ? pointsOf(far) : [], cav = far && caveatsOf ? caveatsOf(far) || [] : [];
+    if (pts.length || cav.length) rows.push({ key: c.sessionId, sessionId: c.sessionId, title: c.title || '', kind: 'closed', machine: '', state: 'closed', points: pts, caveats: cav });
   }
   const rank = r => (r.kind === 'open' ? 0 : r.kind === 'peer' ? 1 : 2), oldest = r => (r.points.length ? Math.min(...r.points.map(p => Number(p.since) || 0)) : 0);
   rows.sort((a, b) => rank(a) - rank(b) || (b.caveats.length ? 1 : 0) - (a.caveats.length ? 1 : 0) || oldest(a) - oldest(b));
@@ -2896,10 +2902,9 @@ function renderPoints(force) {
       const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait));
       l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
       if (it && r.kind !== 'closed') k.b(T('Reprendre', 'Resume'), T('Ouvre la session avec ce point dans ta réponse — rien n’est envoyé', 'Opens the session with this point in your reply — nothing is sent'), () => { draftSave(sessionStorage, r.key, pointPick(draftLoad(sessionStorage, r.key), p)); select(r.key); });
-      if (r.kind !== 'peer') {   // session d'un autre poste : ses points ouverts se lisent ici, ils se ferment là-bas
-        k.b(T('Fait', 'Done'), T('Ce point est réglé : il quitte la liste', 'This point is settled: it leaves the list'), () => pointSet(who, p, 'done'));
-        k.b(T('Abandonner', 'Drop'), T('Ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'This point is not to be followed (or was not one): it leaves the list'), () => pointSet(who, p, 'dropped'));
-      }
+      // Session d'un autre poste : le geste passe par le relais (sx), comme dans le détail.
+      k.b(T('Fait', 'Done'), T('Ce point est réglé : il quitte la liste', 'This point is settled: it leaves the list'), () => pointSet(who, p, 'done'));
+      k.b(T('Abandonner', 'Drop'), T('Ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'This point is not to be followed (or was not one): it leaves the list'), () => pointSet(who, p, 'dropped'));
       card.append(k.end());
     }
     main.append(card);
@@ -2910,7 +2915,7 @@ function renderPoints(force) {
 async function pointSet(it, p, state) {
   if (!canWrite) return;
   try {
-    const r = await fetch('/api/point', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: it.sessionId, point: p.id, state }) });
+    const r = await fetch(sx(it, '/api/point'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: it.sessionId, point: p.id, state }) });
     if (!r.ok) say(T('ce point n’est plus dans la liste', 'this point is no longer in the list'));
   } catch { say(T('échec de la demande', 'request failed')); }
   tick();

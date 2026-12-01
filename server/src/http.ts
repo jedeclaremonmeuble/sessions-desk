@@ -29,7 +29,6 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { RelaunchLater } from './relaunch-later.ts';
-import { Attention } from './attention.ts';
 import { AccountLogin } from './account-login.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { BranchCommands } from './branch-commands.ts';
@@ -105,7 +104,7 @@ export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders']);
-export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/attention', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
+export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -259,8 +258,6 @@ export class Server {
   onStop: (() => void) | null = null;
   /** Sessions à relancer à la fin de leur tour (relaunch-later.ts). */
   readonly later: RelaunchLater;
-  /** Points d'attention déclarés par les sessions (attention.ts). */
-  readonly attention: Attention;
 
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
@@ -272,7 +269,6 @@ export class Server {
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
-    this.attention = new Attention(d.sf('sessions-dashboard-attention.json')); this.watch.attention = this.attention;
     this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]);
     this.handoffs = new Handoffs({
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
@@ -326,15 +322,13 @@ export class Server {
    *  - environnement de test déclaré (module `environments` : `environments/<id>.json` à côté de la configuration) ;
    *  - module `teams` : fils confiés, réponses attendues, demandes entrantes, validations métier (moveSession).
    *  - relance différée : la demande tombe, la session neuve est déjà un process neuf.
-   *  - points d'attention déclarés par la session (attention.ts) : ils la suivent.
    *  Un nouveau rangement par session a sa ligne ici. */
   #handoffFollow(from: string, to: string): void {
     const step = (what: string, f: () => void): void => { try { f(); } catch (e) { this.logError(`passation, ${what} : ${(e as Error).message}`); } };
     step('favori', () => { this.d.reloadFavs(); if (this.d.favs.has(from)) this.d.setFav(to, true); });
     step('pull request et worktree', () => { this.d.inheritPr(from, to); });
     step('relance différée', () => { this.later.drop(from); });
-    step('points ouverts', () => { this.d.openPoints.move(from, to); });
-    step('points d’attention', () => { this.attention.move(from, to); });
+    step('points', () => { this.d.points.move(from, to); });
     if (this.cfg.modules.environments) step('environnement', () => {
       const dir = join(dirname(this.cfg.configFile), 'environments'), old = join(dir, `${from}.json`), next = join(dir, `${to}.json`);
       if (GUID.test(from) && GUID.test(to) && exists(old) && !exists(next)) renameSync(old, next);
@@ -706,9 +700,9 @@ export class Server {
   #stateJson(st: object, now: number): string {
     // Navigateur auquel Claude Code de ce poste est apparié (browser.ts) : les autres postes le lisent pour dire où est un navigateur.
     const paired = pairedOf(this.d.claudeJson.read(60_000));
-    // Points restés ouverts de sessions fermées depuis (open-points.ts) : l'écran « Points ouverts » les montre aussi.
-    const pointsClosed = this.d.openPoints.others(new Set(((st as { sessions?: { sessionId: string }[] }).sessions ?? []).map((s) => s.sessionId)), (id) => this.d.metaCache.get(id)?.title ?? null);
-    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, autoClose: this.watch.closeView, relaunchLater: this.later.view(), attention: this.attention.view(nowMs()), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    // Points encore à traiter de sessions fermées depuis (points.ts) : l'écran « Points à traiter » les montre aussi.
+    const pointsClosed = this.d.points.others(new Set(((st as { sessions?: { sessionId: string }[] }).sessions ?? []).map((s) => s.sessionId)), (id) => this.d.metaCache.get(id)?.title ?? null);
+    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, autoClose: this.watch.closeView, relaunchLater: this.later.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(paired ? { pairedBrowser: paired } : {}),
       // Sonde d'usage présente : la page offre « Remesurer » (/api/quota-refresh) et dit qu'une mesure tourne.
       ...(this.usageProbe ? { quotaProbe: { running: this.usageProbe.running, halted: this.usageProbe.halted } } : {}),
@@ -1150,23 +1144,20 @@ export class Server {
           if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify({ ok: true, pending: this.later.set(arr(pget(j, 'ids')), pget(j, 'on') !== false, nowMs()) });
           break;
         }
-        case '/api/point': {                              // un point resté ouvert, fait ou abandonné par la personne (open-points.ts)
-          const j = await payload(); const st = isObjBody(j) ? pget(j, 'state') : null;
-          if (!isObjBody(j) || (st !== 'done' && st !== 'dropped')) { status = 400; body = '{}'; break; }
-          if (this.d.openPoints.set(String(pget(j, 'id') ?? ''), String(pget(j, 'point') ?? ''), st)) body = '{"ok":true}'; else { status = 404; body = '{}'; }
-          break;
-        }
-        case '/api/attention': {                          // points d'attention d'une session (attention.ts) : `op` add (défaut), ack, drop
+        case '/api/point': {                              // les points d'une session (points.ts) : un geste sur un point (`state`), ou une déclaration (`op: add`, `sd caveat`)
           const j = await payload();
           if (!isObjBody(j)) { status = 400; body = '{}'; break; }
-          const op = String(pget(j, 'op') ?? 'add'), sid = pget(j, 'id');
-          if (op === 'add') {
-            const p = this.attention.add(sid, pget(j, 'kind'), pget(j, 'text'), pget(j, 'ticket'), nowMs());
-            if (typeof p === 'string') { status = 400; body = JSON.stringify({ error: p }); } else body = JSON.stringify({ ok: true, point: p });
-          } else if (op === 'ack') body = JSON.stringify({ ok: true, acked: this.attention.ack(sid, pget(j, 'point'), pget(j, 'how'), nowMs()) });
-          else if (op === 'drop') body = JSON.stringify({ ok: true, dropped: this.attention.drop(sid, pget(j, 'point')) });
-          else { status = 400; body = JSON.stringify({ error: 'op: add, ack or drop' }); }
-          this.#dirty = true;
+          const sid = String(pget(j, 'id') ?? '');
+          if (pget(j, 'op') === 'add') {
+            const p = this.d.points.declare(sid, pget(j, 'kind'), pget(j, 'text'), pget(j, 'ticket'));
+            if (typeof p === 'string') { status = 400; body = JSON.stringify({ error: p }); } else body = JSON.stringify({ ok: true, point: { id: p.id, kind: p.kind, text: p.text } });
+            this.#dirty = true;
+            break;
+          }
+          const st = pget(j, 'state');
+          if (st !== 'done' && st !== 'dropped' && st !== 'seen' && st !== 'confirmed') { status = 400; body = '{}'; break; }
+          // `by: session` : la session retire le point qu'elle avait déclaré (sd caveat --drop).
+          if (this.d.points.set(sid, String(pget(j, 'point') ?? ''), st, pget(j, 'by') === 'session' ? 'session' : 'user')) { body = '{"ok":true}'; this.#dirty = true; } else { status = 404; body = JSON.stringify({ error: T('ce point n’est plus ouvert, ou ce geste ne vaut pas pour lui', 'this point is no longer open, or this gesture does not apply to it') }); }
           break;
         }
         case '/api/relaunch-many': { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify(await this.actions.relaunchMany(arr(pget(j, 'pids')))); break; }

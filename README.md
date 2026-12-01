@@ -392,7 +392,7 @@ npm run install-skill   # in server/: copies the skill and the command to ~/.cla
 | `sd wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working. With several sessions: until one of them is done, or all of them with `--all`; one line per session (id, state, title), and a session closed meanwhile counts as done |
 | `sd ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply |
 | `sd new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message, titled `--name` (default: the start of the message) |
-| `sd caveat <text…> [--default] [--ticket <ref>]` | Declares a caveat of the session that runs it (see [below](#caveats-a-session-declares)); `--drop <n>` removes one, `sd caveats` lists them |
+| `sd caveat <text…> [--default] [--ticket <ref>]` | Declares a caveat of the session that runs it (see [below](#caveats-a-session-declares)); `--drop <id>` removes one, `sd caveats` lists them |
 
 A closed session can still be read. `send` and `ask` name it and stop; with `--reopen` they reopen it in a new tab
 first, wait until it is ready, then send.
@@ -438,7 +438,7 @@ sd caveat "The form points at the case without guaranteeing it: a customer using
 sd caveat --default "Attached when the case is created: no replay of earlier ones." --ticket HD-111111
 ```
 
-- Caveats and open points share one pill and one block. The session's line, its mosaic tile and its header carry
+- Caveats and open points are one mechanism on the server (one store, one route) and share one pill and one block. The session's line, its mosaic tile and its header carry
   `⚠ 3 points` while a caveat is unseen (`📌` when only open points are left); the detail lists them under what
   the session waits for, as "Points of the session": what is to read first, then what is to resume, then what was
   already seen. Each line says what it is — "To know", "Default choice", "To resume" — and keeps its own buttons.
@@ -448,13 +448,14 @@ sd caveat --default "Attached when the case is created: no replay of earlier one
   you send it.
 - While a caveat is unseen, [`autoClose`](#configuration) leaves the session open and the page says why.
 - Caveats follow a [context handoff](#context-handoff) to the fresh session, and a session of another machine shows
-  its own, with the same buttons.
+  its own, with the same buttons — "Done" and "Drop" of its open points included.
+- `sd caveats` prints each caveat with its id; `sd caveat --drop <id>` takes one back while it is still unseen.
 
 They are listed together, yet a caveat is not an open point: an open point is something the session puts off, read
 from its message, and you resume it or tick it done; a caveat is something to have read, declared by the session,
 and you acknowledge it.
-Nothing is guessed from the text of a reply: a caveat that was not declared does not exist here. A seen caveat is
-kept a week, an unseen one two months.
+Nothing is guessed from the text of a reply: a caveat that was not declared does not exist here, and declaring works
+even with `SD_OPEN_POINTS=0`. A seen caveat stays readable a week; an unseen one stays until you act on it.
 
 ## How it works
 

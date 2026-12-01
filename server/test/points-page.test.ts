@@ -33,8 +33,11 @@ describe('points restés ouverts — page', () => {
   test('les points d\'un élément : rien sans liste, les entrées mal formées ignorées', () => {
     expect(pointsOf(null)).toEqual([]);
     expect(pointsOf({})).toEqual([]);
-    expect(pointsOf({ openPoints: 'x' })).toEqual([]);
-    expect(pointsOf({ openPoints: [P1, null, { id: 'c' }, P2] })).toEqual([P1, P2]);
+    expect(pointsOf({ points: 'x' })).toEqual([]);
+    expect(pointsOf({ points: [P1, null, { id: 'c' }, P2] })).toEqual([P1, P2]);
+  });
+  test('parmi les points de la session, seuls ceux restés ouverts : ni les points déclarés, ni ce qui est déjà vu', () => {
+    expect(pointsOf({ points: [P1, { id: 'n', kind: 'note', text: 'une limite' }, { id: 'd', kind: 'default', text: 'option A', state: 'confirmed' }, { ...P2, kind: 'todo' }] })).toEqual([P1, { ...P2, kind: 'todo' }]);
   });
   test('la pastille compte les points ouverts, et ne dit rien quand il n\'y en a pas', () => {
     for (const [o, c] of [[[], []], [null, null], [undefined, [note('vu', { ack: { at: 1, how: 'seen' } })]], [[], [null, { id: '9' }]]]) expect(pointsPill(o, c)).toBeNull();
@@ -58,18 +61,19 @@ describe('points restés ouverts — page', () => {
     expect(pointLine(P2)).toBe('Relancer la carte 10297 — attend : fin du ticket HD-111111');
   });
   test('filtre « etat:points » : les sessions qui ont au moins un point', () => {
-    expect(stateHit({ state: 'idle', openPoints: [P1] }, 'points')).toBe(true);
-    expect(stateHit({ state: 'idle', openPoints: [] }, 'points')).toBe(false);
+    expect(stateHit({ state: 'idle', points: [P1] }, 'points')).toBe(true);
+    expect(stateHit({ state: 'idle', points: [] }, 'points')).toBe(false);
     expect(stateHit({ state: 'idle' }, 'points')).toBe(false);
+    expect(stateHit({ state: 'idle', points: [{ id: 'n', kind: 'note', text: 'une limite' }, { ...P1, state: 'done' }] }, 'points')).toBe(false);   // un point déclaré se lit, il ne se reprend pas
     expect(stateHit(null, 'points')).toBe(false);
   });
   test('écran transverse : sessions de ce poste, puis des autres, puis fermées ; le point le plus ancien en premier', () => {
     const items = [
-      { key: 'a', sessionId: 'a', kind: 'open', title: 'Récent', state: 'idle', openPoints: [{ ...P1, since: 50 }] },
-      { key: 'b', sessionId: 'b', kind: 'open', title: 'Ancien', state: 'busy', openPoints: [{ ...P1, since: 9 }, P2] },
-      { key: 'c', sessionId: 'c', kind: 'peer', machine: 'portable', name: 'Ailleurs', state: 'idle', openPoints: [P2] },
+      { key: 'a', sessionId: 'a', kind: 'open', title: 'Récent', state: 'idle', points: [{ ...P1, since: 50 }] },
+      { key: 'b', sessionId: 'b', kind: 'open', title: 'Ancien', state: 'busy', points: [{ ...P1, since: 9 }, P2] },
+      { key: 'c', sessionId: 'c', kind: 'peer', machine: 'portable', name: 'Ailleurs', state: 'idle', points: [P2] },
       { key: 'd', sessionId: 'd', kind: 'open', title: 'Sans point', state: 'idle' },
-      { key: 'e', sessionId: 'e', kind: 'closed', title: 'Fermée de la liste', openPoints: [P1] },
+      { key: 'e', sessionId: 'e', kind: 'closed', title: 'Fermée de la liste', points: [P1] },
     ];
     const closed = [{ sessionId: 'z', title: 'Fermée hier', points: [P1] }, { sessionId: 'a', title: 'Déjà ouverte', points: [P2] }, { sessionId: 'y', title: 'Vide', points: [] }, null];
     const v = pointsBoard(items, closed);
@@ -81,6 +85,9 @@ describe('points restés ouverts — page', () => {
     const w = pointsBoard(items, closed, cav);
     expect(w.rows.map((r) => [r.key, r.points.length, r.caveats.length])).toEqual([['d', 0, 1], ['a', 1, 2], ['b', 2, 0], ['c', 1, 0], ['z', 1, 0]]);
     expect(w).toMatchObject({ total: 8, open: 5, caveats: 3 });
+    // Une session fermée qui n'a plus qu'un point déclaré pas encore vu apparaît aussi : il ne se voit nulle part ailleurs.
+    const only = pointsBoard([], [{ sessionId: 'q', title: 'Fermée, à lire', points: [{ id: 'n', kind: 'note', text: 'une limite' }] }], ((it: { points?: { kind?: string }[] }) => (it.points ?? []).filter((p) => p.kind)) as never);
+    expect(only.rows.map((r) => [r.key, r.kind, r.points.length, r.caveats.length])).toEqual([['q', 'closed', 0, 1]]);
   });
   test('câblage de l’écran : adresse, touche, menu ; ouvrir un autre écran ou une session le ferme', () => {
     expect(js).toMatch(/'hosts', 'chats', 'points',/);
