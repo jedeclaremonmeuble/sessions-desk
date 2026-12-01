@@ -48,7 +48,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
    se devine pas), la langue, l'accès distant quand il va, la version. */
 /* Sélecteur par id, pas par classe : « more » est aussi l’état déplié de #head, de #compose et d’une ligne de
    journal ; une règle .more en faisait des menus flottants (en-tête « détails » envoyé sous la fenêtre). */
-#more { position:absolute; top:calc(100% + 6px); right:0; z-index:44; width:min(290px, calc(100vw / var(--zoom, 1) - 28px)); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px; box-shadow:0 6px 24px rgba(0,0,0,.22); display:flex; flex-direction:column; gap:1px; max-height:calc(100vh / var(--zoom, 1) - 180px); overflow-y:auto; }
+#more { position:absolute; top:calc(100% + 6px); right:0; z-index:44; width:min(290px, calc(100vw / var(--zoom, 1) - 28px)); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px; box-shadow:0 6px 24px rgba(0,0,0,.22); display:flex; flex-direction:column; gap:1px; max-height:calc(100vh / var(--zoom, 1) - 180px); overflow-y:auto; overscroll-behavior:contain; }   /* max-height recalculé à l'ouverture (app.js) */
 #more[hidden] { display:none; }
 #more > button { display:flex; align-items:center; gap:10px; width:100%; padding:7px 9px; border:0; border-radius:6px; background:none; color:var(--ink); text-align:left; }
 #more > button[hidden] { display:none; }
