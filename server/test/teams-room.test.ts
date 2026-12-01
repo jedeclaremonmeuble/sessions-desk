@@ -378,6 +378,49 @@ describe('reprendre le fil qu’une session terminée a laissé', () => {
   });
 });
 
+describe('le sujet de la session change : son fil est renommé', () => {
+  const CHAT = '19:abc@thread.v2';
+  let root = '', dir = '';
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'tr4-')); dir = join(root, 'teams-waits'); });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  const rooms = () => (JSON.parse(readFileSync(join(dir, '_rooms.json'), 'utf8')) as RoomState).rooms;
+  const post: GraphSend = async () => { throw new Error('rien à créer'); };
+  const deps = (rename?: RoomReuse['rename']) => { const renamed: [string, string][] = []; return { renamed, r: { waits: [], last: async () => 0, rename: rename ?? (async (c: string, t: string) => { renamed.push([c, t]); }) } satisfies RoomReuse }; };
+  const again = (o: Partial<RoomAsk> = {}) => ask({ title: 'HD-222222 — Relance', rename: CHAT, ...o });
+
+  test('renommé chez Teams et dans ce que le poste garde ; le 1:1 qu’il remplace reste connu', async () => {
+    saveRoom(dir, ask(), CHAT, 'HD-111111 — Export des factures', NOW, false, '19:un-a-un@unq.gbl.spaces');
+    const d = deps();
+    expect(await openRoom(dir, again(), NOW + 1, ME, post, { reuse: d.r })).toEqual({ chatId: CHAT, title: 'HD-222222 — Relance', created: false, renamed: true });
+    expect(d.renamed).toEqual([[CHAT, 'HD-222222 — Relance']]);
+    expect(rooms()[roomKey(ask())]).toMatchObject({ chatId: CHAT, sessionId: SID, title: 'HD-222222 — Relance', from: '19:un-a-un@unq.gbl.spaces' });
+    // Même titre redemandé : rien n'est renommé.
+    expect(await openRoom(dir, again(), NOW + 2, ME, post, { reuse: d.r })).toEqual({ chatId: CHAT, title: 'HD-222222 — Relance', created: false });
+    expect(d.renamed.length).toBe(1);
+  });
+  test('session passée entre-temps (clé d’une autre session ici) : le fil renommé lui revient', async () => {
+    saveRoom(dir, ask(), CHAT, 'HD-111111 — Export des factures', NOW);
+    expect(await openRoom(dir, again({ sessionId: NEW }), NOW + 1, ME, post, { reuse: deps().r })).toMatchObject({ chatId: CHAT, renamed: true });
+    expect(Object.keys(rooms())).toEqual([roomKey(ask({ sessionId: NEW }))]);
+  });
+  test('fil inconnu ici, 1:1, autres personnes, réglage éteint, refus de Teams : dit, rien n’est créé ni changé', async () => {
+    saveRoom(dir, ask(), CHAT, 'HD-111111 — Export des factures', NOW);
+    saveRoom(dir, ask({ sessionId: NEW }), '19:un-a-un@unq.gbl.spaces', 'x', NOW, true);
+    const d = deps();
+    expect(await openRoom(dir, again({ rename: '19:inconnu@thread.v2' }), NOW, ME, post, { reuse: d.r })).toContain('inconnu');
+    expect(await openRoom(dir, again({ members: ['alex.durand@example.com'] }), NOW, ME, post, { reuse: d.r })).toContain('inconnu');
+    expect(await openRoom(dir, again(), NOW, ME, post)).toContain('"reuse"');
+    expect(await openRoom(dir, again(), NOW, ME, post, { reuse: deps(async () => { throw new Error('HTTP 403'); }).r })).toBe('fil non renommé : HTTP 403');
+    expect(d.renamed).toEqual([]);
+    expect(rooms()[roomKey(ask())]!.title).toBe('HD-111111 — Export des factures');
+  });
+  test('demande et texte : seul un id de chat de groupe passe, la session lit que son fil a été renommé', () => {
+    expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', rename: CHAT })).toMatchObject({ rename: CHAT });
+    for (const bad of ['19:un-a-un@unq.gbl.spaces', '../x', true]) expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', rename: bad })).not.toHaveProperty('rename');
+    expect(roomLine({ chatId: CHAT, title: 'HD-222222 — Relance', created: false, renamed: true }, 1)).toContain('fil dédié de cette session, renommé « HD-222222 — Relance »');
+  });
+});
+
 describe('la commande « room »', () => {
   const script = fileURLToPath(new URL('../src/teams-watcher.ts', import.meta.url));
   let root = '';
@@ -397,6 +440,18 @@ describe('la commande « room »', () => {
     const r = run(['room', CAMILLE, '--session', SID], { enabled: true, rooms: { enabled: true } });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('--title');
+  });
+  test('« --rename » sans le réglage « reuse » : refusé avec le réglage à allumer, où qu’il soit placé dans la commande', () => {
+    const waits = join(root, 'waits'); mkdirSync(waits);
+    writeFileSync(join(waits, '_rooms.json'), JSON.stringify({ v: 1, rooms: { [`${SID}|${CAMILLE}`]: { chatId: '19:abc@thread.v2', sessionId: SID, members: [CAMILLE], title: 'HD-111111 — Export', at: NOW } } } satisfies RoomState));
+    const on = { enabled: true, rooms: { enabled: true } };
+    for (const args of [['room', CAMILLE, '--title', 'HD-222222 — Relance', '--rename', '--session', SID], ['room', '--rename', CAMILLE, '--session', SID, '--title', 'HD-222222 — Relance']]) {
+      const r = run(args, on);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('"reuse"');
+    }
+    // Même titre : rien à renommer, le fil est rendu.
+    expect(run(['room', CAMILLE, '--title', 'HD-111111 — Export', '--rename', '--session', SID], on).stdout).toContain('chatId 19:abc@thread.v2');
   });
   test('un fil déjà connu est rendu sans jeton ni réseau, en texte ou en JSON', () => {
     const waits = join(root, 'waits'); mkdirSync(waits);

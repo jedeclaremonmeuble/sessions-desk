@@ -830,8 +830,10 @@ node ~/.claude/scripts/teams-watcher/teams-watcher.ts room camille.martin@exampl
 ```
 
 It gets a chat id back and posts there as in any other chat; the wait, the reminders and the delivery of the reply
-work as before. The person is named by sign-in address or directory id, the title is the session's to choose (ticket
-and subject, in a few words).
+work as before. The person is named by sign-in address or directory id, the title is the session's to choose: the
+ticket first, then the subject in a few words, so that your colleague recognises it in their chat list. When the
+session moves on to another subject, the same command with the new title and `--rename` renames its group chat
+(needs `reuse`, see below; a one-to-one chat has no name). Each rename leaves a line in the chat: not for a rewording.
 
 - A session that got the one-to-one chat asks again before each new question to that person: if another session
   waits there by then, it moves to a chat of its own, and keeps it. A one-to-one chat just given to a session is held
