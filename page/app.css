@@ -134,6 +134,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .twaits.sched .tx.warn { color:var(--ask); font-weight:600; }
 .tw.points, .tag.points { color:var(--ask); font-weight:600; }
 .twaits.points { border-left:3px solid var(--ask); padding:4px 8px; background:color-mix(in srgb, var(--ask) 8%, transparent); border-radius:0 6px 6px 0; }
+.twaits.points.ptcard { margin:10px 0; max-width:1000px; font-size:calc(13px * var(--subk, 1)); } .twaits.points.ptcard .vh .tx { color:var(--mute); font-weight:400; }
 .twaits.points .vh { font-weight:600; color:var(--ask); } .twaits.points .tw.pt { color:var(--ink); overflow-wrap:anywhere; }
 .twaits .twb { margin-left:8px; display:inline-flex; gap:4px; } .twaits .twb button { font-size:calc(11px * var(--subk, 1)); padding:1px 6px; }
 body.ro .twaits .twb { display:none; }

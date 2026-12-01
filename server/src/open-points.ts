@@ -201,6 +201,17 @@ export class OpenPoints {
       this.entries.set(sessionId, { points, key, at: this.now() }); this.save();
     }).catch(() => { j.fails++; }).finally(() => { j.running = false; this.running--; if (this.jobs.size > 800) this.pruneJobs(); });
   }
+  /** Vue transverse : les points ouverts des sessions qui ne sont PAS dans `openIds` (fermées depuis) — les sessions
+   *  ouvertes portent déjà les leurs. Les 60 touchées le plus récemment ; `titleOf` : le titre connu, sinon null. */
+  others(openIds: ReadonlySet<string>, titleOf: (sessionId: string) => string | null): { sessionId: string; title: string | null; points: PointView[] }[] {
+    if (!this.ask && this.now() - this.loadedAt > 15000) this.load();
+    const out: { sessionId: string; title: string | null; points: PointView[]; at: number }[] = [];
+    for (const [sid, e] of this.entries) {
+      if (openIds.has(sid) || !e.points.some((p) => p.state === 'open')) continue;
+      out.push({ sessionId: sid, title: titleOf(sid), points: this.view(sid), at: e.at });
+    }
+    return out.sort((a, b) => b.at - a.at).slice(0, 60).map(({ at: _at, ...r }) => r);
+  }
   /** Le geste de la personne ; false : point inconnu. */
   set(sessionId: string, id: string, state: 'done' | 'dropped'): boolean {
     if (!this.ask) this.load();
