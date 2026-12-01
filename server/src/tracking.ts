@@ -6,7 +6,8 @@
 //
 // ENTRÉE (JSON, une ligne) : les sessions du module « flags » (flags.ts), et une liste de demandes PROPRE à ce module :
 //   { "sessions": [ { "id": "…", "cwd": "C:\\depot", "workDir": "C:\\depot\\.claude\\worktrees\\x", "branch": "feat/x",
-//                     "pr": 42, "prState": "MERGED", "ticket": "111111" } ],
+//                     "pr": 42, "prUrl": "https://github.com/acme/app/pull/42", "prState": "MERGED",
+//                     "ticket": "111111" } ],
 //     "tickets": [ "111111", "222222" ] }
 // - tickets : TOUTES les demandes du lanceur que la page liste (module « launcher »), y compris celles en production
 //   et celles closes encore listées — c'est après la livraison qu'un tableau de suivi sert —, les plus récentes

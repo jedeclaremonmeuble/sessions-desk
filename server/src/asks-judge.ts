@@ -19,7 +19,7 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 export interface AskVerdict { v: boolean; why: string; at: number; reply?: string }
 interface Entry { key: string; verdict?: AskVerdict; fails: number; nextTry: number }
 
-export const ASK_PROMPT_VERSION = 5;
+export const ASK_PROMPT_VERSION = 6;
 /** Question posée au modèle. `lastPrompt` : le dernier prompt de l'utilisateur, pour la langue et le style de la
  *  proposition de repli. Pure : testée. */
 export function askPrompt(reply: string, lastPrompt = ''): string {
@@ -37,8 +37,10 @@ export function askPrompt(reply: string, lastPrompt = ''): string {
     'Si le message demande quelque chose à l\'utilisateur ET attend un tiers, réponds "utilisateur".',
     'Si "utilisateur" ET que sa réponse la plus probable est évidente (un go demandé, une seule action proposée, une option',
     'recommandée), ajoute "reponse" : ce qu\'il taperait, 1 à 12 mots, une seule phrase, sans question ni politesse, dans la',
-    'langue et le style de son dernier prompt (« go », « oui », « go option 2 », « commit et ouvre la PR »). Si le choix',
-    'n\'est pas évident (plusieurs options sans préférence, information que lui seul connaît) : "reponse": "".',
+    'langue et le style de son dernier prompt (« go », « oui », « go option 2 », « commit et ouvre la PR »). Plusieurs go',
+    'demandés ENSEMBLE, sans alternative entre eux (« Ce qui attend ton go : 1. le merge 2. la bascule ») : la réponse',
+    'évidente les accorde tous (« go les 2 », « go pour tout »). Si le choix n\'est pas évident (plusieurs options AU CHOIX',
+    'sans préférence, information que lui seul connaît) : "reponse": "".',
     'Réponds UNIQUEMENT par une ligne JSON, la raison d\'abord : {"raison": "<10 mots au plus>", "qui": "utilisateur"|"tiers"|"personne", "reponse": "<texte ou vide>"}',
     '',
     ...(last ? ['<dernier_prompt>', last, '</dernier_prompt>'] : []),

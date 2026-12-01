@@ -1300,7 +1300,7 @@ export function flagsSessions(st: unknown): FlagsSession[] {
     const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
     const git = x.git as { branch?: unknown } | null | undefined, pr = Number(x.pr);
     out.push({ id: x.sessionId, cwd: str(x.cwd), workDir: str(x.wt), branch: str(git?.branch), pr: Number.isInteger(pr) && pr > 0 ? pr : null,
-      prState: str((x.prInfo as { state?: unknown } | null | undefined)?.state), ticket: str(x.topicHd) });
+      prUrl: str(x.prUrl), prState: str((x.prInfo as { state?: unknown } | null | undefined)?.state), ticket: str(x.topicHd) });
   }
   return out;
 }

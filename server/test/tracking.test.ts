@@ -6,7 +6,7 @@ import { PROTECTED } from '../src/config-edit.ts';
 
 const S1 = 'aaaaaaaa-1111-4111-8111-111111111111', S2 = 'bbbbbbbb-2222-4222-8222-222222222222';
 const asked = new Set([S1, S2]);
-const session = (id: string, o: Partial<TrackingSession> = {}): TrackingSession => ({ id, cwd: 'C:\\depot', workDir: null, branch: 'feat/x', pr: null, prState: null, ticket: null, ...o });
+const session = (id: string, o: Partial<TrackingSession> = {}): TrackingSession => ({ id, cwd: 'C:\\depot', workDir: null, branch: 'feat/x', pr: null, prUrl: null, prState: null, ticket: null, ...o });
 const out = (o: unknown): string => JSON.stringify(o);
 const board = (id: string, o: Record<string, unknown> = {}) => ({ id, title: `Tableau ${id}`, state: 'live', kpis: [{ name: 'Envois par jour' }], ...o });
 
@@ -77,9 +77,9 @@ describe('relevé', () => {
     let input = '';
     const p = new TrackingProbe(async (_c, i) => { input = i; return good; });
     expect(p.of(S1)).toBeNull();
-    await p.pass(mod.command, [session(S1, { pr: 42, prState: 'MERGED', ticket: '111111' })], 1000);
+    await p.pass(mod.command, [session(S1, { pr: 42, prUrl: 'https://github.com/acme/app/pull/42', prState: 'MERGED', ticket: '111111' })], 1000);
     expect(input).not.toContain('\n');
-    expect(JSON.parse(input)).toEqual({ sessions: [{ id: S1, cwd: 'C:\\depot', workDir: null, branch: 'feat/x', pr: 42, prState: 'MERGED', ticket: '111111' }], tickets: [] });
+    expect(JSON.parse(input)).toEqual({ sessions: [{ id: S1, cwd: 'C:\\depot', workDir: null, branch: 'feat/x', pr: 42, prUrl: 'https://github.com/acme/app/pull/42', prState: 'MERGED', ticket: '111111' }], tickets: [] });
     expect(p.of(S1)).toMatchObject({ at: 1000, error: false, list: [{ id: 'a', state: 'live' }] });
     expect(p.of(S2)).toBeNull();
   });

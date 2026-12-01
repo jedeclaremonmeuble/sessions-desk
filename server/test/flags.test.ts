@@ -6,7 +6,7 @@ import { flagsSessions } from '../src/http.ts';
 
 const S1 = 'aaaaaaaa-1111-4111-8111-111111111111', S2 = 'bbbbbbbb-2222-4222-8222-222222222222';
 const asked = new Set([S1, S2]);
-const session = (id: string, o: Partial<FlagsSession> = {}): FlagsSession => ({ id, cwd: 'C:\\depot', workDir: null, branch: 'feat/x', pr: null, prState: null, ticket: null, ...o });
+const session = (id: string, o: Partial<FlagsSession> = {}): FlagsSession => ({ id, cwd: 'C:\\depot', workDir: null, branch: 'feat/x', pr: null, prUrl: null, prState: null, ticket: null, ...o });
 const out = (o: unknown): string => JSON.stringify(o);
 const flag = (name: string, o: Record<string, unknown> = {}) => ({ name, envs: [{ name: 'dev', state: 'on' }, { name: 'prod', state: 'off' }], ...o });
 
@@ -26,12 +26,12 @@ describe('ce que la commande reçoit', () => {
   test('réglage protégé : il lance un programme, la page ne le change pas', () => { expect(PROTECTED).toContain('modules.flags'); });
   test('les sessions ouvertes avec terminal, avec ce que le serveur en connaît', () => {
     expect(flagsSessions({ sessions: [
-      { sessionId: S1, cwd: 'C:\\depot', wt: 'C:\\depot\\.claude\\worktrees\\x', git: { branch: 'feat/x' }, pr: 42, prInfo: { state: 'MERGED' }, topicHd: '111111' },
+      { sessionId: S1, cwd: 'C:\\depot', wt: 'C:\\depot\\.claude\\worktrees\\x', git: { branch: 'feat/x' }, pr: 42, prUrl: 'https://github.com/acme/app/pull/42', prInfo: { state: 'MERGED' }, topicHd: '111111' },
       { sessionId: S2, cwd: null, wt: null, git: null, pr: null, prInfo: null, topicHd: null },
       { sessionId: 'cccccccc-3333-4333-8333-333333333333', headless: true, cwd: 'C:\\depot' }, null, { cwd: 'sans id' },
     ] })).toEqual([
-      { id: S1, cwd: 'C:\\depot', workDir: 'C:\\depot\\.claude\\worktrees\\x', branch: 'feat/x', pr: 42, prState: 'MERGED', ticket: '111111' },
-      { id: S2, cwd: null, workDir: null, branch: null, pr: null, prState: null, ticket: null },
+      { id: S1, cwd: 'C:\\depot', workDir: 'C:\\depot\\.claude\\worktrees\\x', branch: 'feat/x', pr: 42, prUrl: 'https://github.com/acme/app/pull/42', prState: 'MERGED', ticket: '111111' },
+      { id: S2, cwd: null, workDir: null, branch: null, pr: null, prUrl: null, prState: null, ticket: null },
     ]);
     expect(flagsSessions(null)).toEqual([]); expect(flagsSessions({})).toEqual([]);
   });
@@ -84,7 +84,7 @@ describe('relevé', () => {
     const p = new FlagsProbe(async (_c, i) => { input = i; return good; });
     expect(p.of(S1)).toBeNull();
     await p.pass(mod.command, [session(S1, { pr: 42, prState: 'OPEN', ticket: '111111' })], 1000);
-    expect(JSON.parse(input)).toEqual({ sessions: [{ id: S1, cwd: 'C:\\depot', workDir: null, branch: 'feat/x', pr: 42, prState: 'OPEN', ticket: '111111' }], tickets: [] });
+    expect(JSON.parse(input)).toEqual({ sessions: [{ id: S1, cwd: 'C:\\depot', workDir: null, branch: 'feat/x', pr: 42, prUrl: null, prState: 'OPEN', ticket: '111111' }], tickets: [] });
     expect(p.of(S1)).toMatchObject({ at: 1000, error: false, list: [{ name: 'a', why: ['touched'] }] });
     expect(p.of(S2)).toBeNull();
   });
