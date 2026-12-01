@@ -706,7 +706,9 @@ export class Server {
   #stateJson(st: object, now: number): string {
     // Navigateur auquel Claude Code de ce poste est apparié (browser.ts) : les autres postes le lisent pour dire où est un navigateur.
     const paired = pairedOf(this.d.claudeJson.read(60_000));
-    return JSON.stringify({ ...st, closing: this.actions.closeJob, autoClose: this.watch.closeView, relaunchLater: this.later.view(), attention: this.attention.view(nowMs()), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    // Points restés ouverts de sessions fermées depuis (open-points.ts) : l'écran « Points ouverts » les montre aussi.
+    const pointsClosed = this.d.openPoints.others(new Set(((st as { sessions?: { sessionId: string }[] }).sessions ?? []).map((s) => s.sessionId)), (id) => this.d.metaCache.get(id)?.title ?? null);
+    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, autoClose: this.watch.closeView, relaunchLater: this.later.view(), attention: this.attention.view(nowMs()), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(paired ? { pairedBrowser: paired } : {}),
       // Sonde d'usage présente : la page offre « Remesurer » (/api/quota-refresh) et dit qu'une mesure tourne.
       ...(this.usageProbe ? { quotaProbe: { running: this.usageProbe.running, halted: this.usageProbe.halted } } : {}),

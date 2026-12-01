@@ -181,7 +181,10 @@ writeFileSync(join(claude, 'state', 'sessions-dashboard-seen.json'), JSON.string
 // Points left open (open-points.ts): what the idle "Upgrade to Node 22" session put off at the end of its last message.
 writeFileSync(join(claude, 'state', 'sessions-dashboard-open-points.json'), JSON.stringify({ [demos[4]!.id]: { key: 'demo', at: t0, points: [
   { id: 'demo-1', text: 'Re-run the load test once the staging database is restored', wait: 'staging database restored', since: t0 - 26 * 60000, state: 'open' },
-  { id: 'demo-2', text: 'Remove the Node 20 image from the CI matrix', wait: '', since: t0 - 26 * 60000, state: 'open' }] } }));
+  { id: 'demo-2', text: 'Remove the Node 20 image from the CI matrix', wait: '', since: t0 - 26 * 60000, state: 'open' }] },
+  // A closed session keeps its points: the "Open points" screen is where they still show.
+  [closed]: { key: 'demo', at: t0 - 170 * 60000, points: [
+    { id: 'demo-3', text: 'Check the duplicate orders report after the next Stripe retry', wait: 'next retried webhook', since: t0 - 170 * 60000, state: 'open' }] } }));
 // Caveats (attention.ts): what the same session declared when delivering — shown in the same block as its open points.
 writeFileSync(join(claude, 'state', 'sessions-dashboard-attention.json'), JSON.stringify({ [demos[4]!.id]: [
   { id: '1', kind: 'note', text: 'Node 22 drops the legacy OpenSSL provider: the export to the old billing gateway is not covered by the tests', ticket: null, at: t0 - 26 * 60000, ack: null },

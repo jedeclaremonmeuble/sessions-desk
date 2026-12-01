@@ -19,7 +19,7 @@ function chatsBadge() {
   const sig = JSON.stringify(digestsNow());
   if (sig !== digestSig) { digestSig = sig; if (chatsMode && chatsData && !chatBusy()) renderChats(); }
 }
-function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; reviewMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
+function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
   clearInterval(chatsTimer); chatsTimer = setInterval(loadChats, 30000); renderList(); renderDetail(true); loadChats(); }
 function closeChats() { chatsMode = false; setPane(false); clearInterval(chatsTimer); renderDetail(true); }
 async function loadChats(force) {

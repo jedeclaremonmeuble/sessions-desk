@@ -148,7 +148,11 @@ longer explanations.
   waits for, in one block with the [caveats the session declared](#caveats-a-session-declares). "Resume" copies a point into your reply (several make one message, nothing is sent until you send),
   "Done" and "Drop" take it off the list. A small model reads the last message at the end of each turn (Haiku by
   default, `SD_POINTS_MODEL`; `SD_OPEN_POINTS=0` turns it off): it adds the new points and closes the ones the message
-  says are done. A point the session no longer mentions stays open. It is a reading of free text: expect a point
+  says are done. A point the session no longer mentions stays open. **Across sessions**: the "Points to handle"
+  screen (`⋯` menu, key `i`, address `?view=points`) lists every point, session by session — the caveats you have
+  not seen yet, then the open points — for this machine's sessions, your other machines', then the sessions closed
+  since, whose open points show nowhere else. Same buttons as in the detail ("Resume" opens the session with the
+  point in its reply); `state:points` in the search field keeps only the sessions that have an open point. It is a reading of free text: expect a point
   that is not one now and then, and drop it.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,

@@ -163,6 +163,9 @@ describe('magasin', () => {
     expect(s.set('autre', s.view('old')[0]!.id, 'done')).toBe(false);
     expect(s.set('old', s.view('old')[0]!.id, 'dropped')).toBe(true);
     expect(s.set('old', s.of('old')[0]!.id, 'done')).toBe(false);   // déjà fermé
+    // Vue transverse : les points des sessions qui ne sont plus ouvertes, avec le titre connu.
+    expect(s.others(new Set(['old']), () => 'Titre')).toEqual([]);
+    expect(s.others(new Set(['autre']), (id) => (id === 'old' ? 'Chantier A' : null))).toEqual([{ sessionId: 'old', title: 'Chantier A', points: s.view('old') }]);
     s.move('old', 'new');
     expect(s.view('old')).toEqual([]);
     expect(s.view('new').map((p) => p.text)).toEqual(['Relancer la carte 10297']);

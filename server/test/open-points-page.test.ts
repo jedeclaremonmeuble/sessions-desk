@@ -17,6 +17,14 @@ const pill = new RegExp('\\nfunction pointsPill\\(open, caveats\\) \\{[\\s\\S]*?
 if (!pill) throw new Error('pointsPill introuvable dans la page');
 const pointsPill = new Function('T', 'pointLine', `${pill[0]}; return pointsPill;`)((fr: string) => fr, pointLine) as (open: unknown, caveats: unknown) => { level: string; text: string; tip: string } | null;
 const note = (text: string, o: Record<string, unknown> = {}) => ({ id: '1', kind: 'note', text, ack: null, ...o });
+const stateHit = extract('stateHit', 'it, st');
+// pointsBoard appelle pointsOf : les deux sont découpées ensemble.
+const pointsBoard = (() => {
+  const src = [['pointsOf', 'it'], ['pointsBoard', 'items, closed, caveatsOf']].map(([name, sig]) => {
+    const m = new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0];
+  }).join(';');
+  return new Function(`${src}; return pointsBoard;`)() as (items: unknown, closed?: unknown, caveatsOf?: (it: { key: string }) => unknown[]) => { rows: { key: string; kind: string; title: string; points: unknown[]; caveats: unknown[] }[]; total: number; open: number; caveats: number; waiting: number; closed: number };
+})();
 
 const P1 = { id: 'a', text: 'Re-vérifier la fiche 111111111', wait: '', since: 1 };
 const P2 = { id: 'b', text: 'Relancer la carte 10297', wait: 'fin du ticket HD-111111', since: 2 };
@@ -48,6 +56,41 @@ describe('points restés ouverts — page', () => {
   test('la ligne d\'un point dit ce qu\'il attend', () => {
     expect(pointLine(P1)).toBe('Re-vérifier la fiche 111111111');
     expect(pointLine(P2)).toBe('Relancer la carte 10297 — attend : fin du ticket HD-111111');
+  });
+  test('filtre « etat:points » : les sessions qui ont au moins un point', () => {
+    expect(stateHit({ state: 'idle', openPoints: [P1] }, 'points')).toBe(true);
+    expect(stateHit({ state: 'idle', openPoints: [] }, 'points')).toBe(false);
+    expect(stateHit({ state: 'idle' }, 'points')).toBe(false);
+    expect(stateHit(null, 'points')).toBe(false);
+  });
+  test('écran transverse : sessions de ce poste, puis des autres, puis fermées ; le point le plus ancien en premier', () => {
+    const items = [
+      { key: 'a', sessionId: 'a', kind: 'open', title: 'Récent', state: 'idle', openPoints: [{ ...P1, since: 50 }] },
+      { key: 'b', sessionId: 'b', kind: 'open', title: 'Ancien', state: 'busy', openPoints: [{ ...P1, since: 9 }, P2] },
+      { key: 'c', sessionId: 'c', kind: 'peer', machine: 'portable', name: 'Ailleurs', state: 'idle', openPoints: [P2] },
+      { key: 'd', sessionId: 'd', kind: 'open', title: 'Sans point', state: 'idle' },
+      { key: 'e', sessionId: 'e', kind: 'closed', title: 'Fermée de la liste', openPoints: [P1] },
+    ];
+    const closed = [{ sessionId: 'z', title: 'Fermée hier', points: [P1] }, { sessionId: 'a', title: 'Déjà ouverte', points: [P2] }, { sessionId: 'y', title: 'Vide', points: [] }, null];
+    const v = pointsBoard(items, closed);
+    expect(v.rows.map((r) => [r.key, r.kind, r.title, r.points.length])).toEqual([['b', 'open', 'Ancien', 2], ['a', 'open', 'Récent', 1], ['c', 'peer', 'Ailleurs', 1], ['z', 'closed', 'Fermée hier', 1]]);
+    expect(v).toMatchObject({ total: 5, open: 5, caveats: 0, waiting: 2, closed: 1 });
+    expect(pointsBoard(null)).toEqual({ rows: [], total: 0, open: 0, caveats: 0, waiting: 0, closed: 0 });
+    // Avec les points d'attention pas encore vus : une session qui n'a que ça apparaît, et ce qui est à lire passe devant.
+    const cav = (it: { key: string }): unknown[] => (it.key === 'd' ? [{ id: '1', text: 'une limite' }] : it.key === 'a' ? [{ id: '2', text: 'option A' }, { id: '3', text: 'autre' }] : []);
+    const w = pointsBoard(items, closed, cav);
+    expect(w.rows.map((r) => [r.key, r.points.length, r.caveats.length])).toEqual([['d', 0, 1], ['a', 1, 2], ['b', 2, 0], ['c', 1, 0], ['z', 1, 0]]);
+    expect(w).toMatchObject({ total: 8, open: 5, caveats: 3 });
+  });
+  test('câblage de l’écran : adresse, touche, menu ; ouvrir un autre écran ou une session le ferme', () => {
+    expect(js).toMatch(/'hosts', 'chats', 'points',/);
+    expect(js).toContain("pointsMode ? 'points' :");
+    expect(js).toContain("else if (r.view === 'points') openPoints();");
+    expect(js).toContain("else if (e.key === 'i') { pointsMode ? closePoints() : openPoints(); }");
+    expect(js).toContain("$('pointsbtn').onclick = () => pointsMode ? closePoints() : openPoints();");
+    expect(js).toContain('if (pointsMode) { renderPoints(force); return; }');
+    for (const f of ['openBoard', 'openMosaic', 'openChats', 'openLauncher', 'openDeploys', 'openWorktrees', 'openHosts', 'openNew', 'openBc']) expect(js, f).toMatch(new RegExp(`\\nfunction ${f}\\([^)]*\\) \\{[^\\n]*\\n?[^\\n]*pointsMode = false;`));
+    expect(js).toMatch(/\n {2}selected = key; lastScreen = null;[^\n]*pointsMode = false;/);   // select : ouvrir une session
   });
   test('« Reprendre » : le point devient la réponse, ou s\'y ajoute sur une ligne', () => {
     expect(pointPick('', P1)).toBe('Re-vérifier la fiche 111111111');
