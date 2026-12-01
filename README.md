@@ -812,8 +812,10 @@ because a machine answered badly, and a machine that was off catches up when it 
 
 A one-to-one chat carries every subject you have with a colleague. When several sessions wait there, only a reply that
 quotes a message says which session it is for; a plain "yes, confirmed" is handed to all of them, and each one has to
-guess. With `rooms`, a session opens a chat of its own before it asks: a named group chat between you and the
-colleague, where every reply is for that session.
+guess. With `rooms`, a session asks for its thread before it writes. While the one-to-one chat is free — no other
+session waits there, none was handed it — the session gets that chat: a reply has one possible reader. When it is
+taken, the session gets a chat of its own: a named group chat between you and the colleague, where every reply is for
+that session. So a chat is only created when two sessions would otherwise wait in the same place.
 
 ```json
 { "modules": { "teams": { "enabled": true, "rooms": { "enabled": true } } } }
@@ -831,6 +833,10 @@ It gets a chat id back and posts there as in any other chat; the wait, the remin
 work as before. The person is named by sign-in address or directory id, the title is the session's to choose (ticket
 and subject, in a few words).
 
+- A session that got the one-to-one chat asks again before each new question to that person: if another session
+  waits there by then, it moves to a chat of its own, and keeps it. A one-to-one chat just given to a session is held
+  for it for ten minutes, the time for it to write. With several people there is no one-to-one chat: always a group.
+- `"rooms": { "enabled": true, "always": true }` creates a group chat every time, whatever the one-to-one chat holds.
 - The same session asking the same person again gets the same chat, and so does the session that takes over after a
   context handoff. Another session gets another chat.
 - Creating the chat sends nothing: the first message is the session's question.
