@@ -304,6 +304,44 @@ describe('passe, fil et réponse', () => {
     expect(calls.filter((c) => c.includes('/messages'))).toEqual(['/chats/b/messages?$top=30&$orderby=createdDateTime desc']);
     expect(readState().chats.b).toMatchObject({ lastId: '2000', recentFor: '2000' });
   });
+  test('message puis renommage entre deux passes : le fil est relu une fois, le message n’attend pas le suivant', async () => {
+    const calls: string[] = [];
+    const sysList = (id: string) => ({ value: [{ id: 'a', chatType: 'group', topic: 'Sujet renommé', lastMessagePreview: preview({ id, createdDateTime: iso(T0 + 2 * MIN), messageType: 'systemEventMessage' }) }] });
+    await runConversations(dir, cfgOf(), ME, graphOf({ [LIST]: list([['a', '1001']]), '/chats/a/messages': { value: [gm('1001', T0, OTHER, 'un')] } }, calls), { dryRun: false, now: NOW });
+    // Le collègue écrit (1500), puis le fil est renommé (2000) : l'aperçu ne montre que le renommage.
+    const after = { '/chats/a/messages': { value: [{ ...gm('2000', T0 + 2 * MIN, OTHER, 'renommé'), messageType: 'systemEventMessage' }, gm('1500', T0 + MIN, OTHER, 'deux'), gm('1001', T0, OTHER, 'un')] } };
+    calls.length = 0;
+    expect((await runConversations(dir, cfgOf(), ME, graphOf({ [LIST]: sysList('2000'), ...after }, calls), { dryRun: false, now: NOW + 4 * MIN })).threads).toBe(1);
+    expect(readState().chats.a).toMatchObject({ label: 'Sujet renommé', lastId: '1500', lastAt: T0 + MIN, who: 'other', excerpt: 'deux', recentFor: '1500', sysFor: '2000', recent: [{ id: '1001' }, { id: '1500', text: 'deux' }] });
+    // Même événement à la passe suivante : rien n'est relu.
+    calls.length = 0;
+    expect((await runConversations(dir, cfgOf(), ME, graphOf({ [LIST]: sysList('2000'), ...after }, calls), { dryRun: false, now: NOW + 6 * MIN })).threads).toBeUndefined();
+    expect(calls.filter((c) => c.includes('/messages'))).toEqual([]);
+    expect(readState().chats.a).toMatchObject({ lastId: '1500', sysFor: '2000' });
+    // Fil illisible sur un nouvel événement : l'état d'avant est gardé, et le fil relu à la passe suivante.
+    await runConversations(dir, cfgOf(), ME, graphOf({ [LIST]: sysList('3000') }, calls), { dryRun: false, now: NOW + 8 * MIN });
+    expect(readState().chats.a).toMatchObject({ lastId: '1500' });
+    expect(readState().chats.a!.sysFor).toBeUndefined();
+    calls.length = 0;
+    await runConversations(dir, cfgOf(), ME, graphOf({ [LIST]: sysList('3000'), ...after }, calls), { dryRun: false, now: NOW + 10 * MIN });
+    expect(calls.filter((c) => c.includes('/messages'))).toHaveLength(1);
+    expect(readState().chats.a).toMatchObject({ lastId: '1500', sysFor: '3000' });
+  });
+  test('événement système : un chat inconnu n’est relu que s’il est confié, un chat connu hors plafond ne l’est pas', async () => {
+    const calls: string[] = [];
+    const sysList = (id: string) => ({ value: [{ id: 'n', chatType: 'group', topic: 'Nouveau fil', lastMessagePreview: preview({ id, createdDateTime: iso(T0), messageType: 'systemEventMessage' }) }] });
+    const thread = { '/chats/n/messages': { value: [gm('1900', T0 - MIN, OTHER, 'bonjour')] } };
+    expect((await runConversations(dir, cfgOf(), ME, graphOf({ [LIST]: sysList('2000'), ...thread }, calls), { dryRun: false, now: NOW })).listed).toBe(0);
+    expect(calls.filter((c) => c.includes('/messages'))).toEqual([]);
+    expect((await runConversations(dir, cfgOf({ threads: 0 }), ME, graphOf({ [LIST]: sysList('2000'), ...thread }, calls), { dryRun: false, now: NOW, always: new Set(['n']) })).listed).toBe(1);
+    expect(readState().chats.n).toMatchObject({ lastId: '1900', recentFor: '1900', sysFor: '2000' });
+    // Chat connu, plafond à zéro, pas confié : l'état d'avant, sans lecture.
+    calls.length = 0;
+    await runConversations(dir, cfgOf({ threads: 0 }), ME, graphOf({ [LIST]: sysList('3000'), ...thread }, calls), { dryRun: false, now: NOW + 2 * MIN });
+    expect(calls.filter((c) => c.includes('/messages'))).toEqual([]);
+    expect(readState().chats.n).toMatchObject({ lastId: '1900' });
+    expect(readState().chats.n!.sysFor).toBeUndefined();
+  });
   test('fil illisible : l’ancien est gardé, périmé, et relu à la passe suivante', async () => {
     const calls: string[] = [];
     await runConversations(dir, cfgOf(), ME, graphOf({ [LIST]: list([['a', '1001']]), '/chats/a/messages': { value: [gm('1001', T0, OTHER, 'un')] } }, calls), { dryRun: false, now: NOW });
