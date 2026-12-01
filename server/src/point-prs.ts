@@ -25,16 +25,16 @@ const ABOUT_PR = /merg|fusion|(?<![\p{L}\d])PRs?(?![\p{L}\d])|pull[ -]request/iu
 
 /** La PR que cite ce dont un point dépend : son adresse, ou son numéro (à chercher dans le dépôt de la session) ;
  *  null si elle n'en cite aucune. Pur : testé. */
-export function awaitedPr(wait: string): { url: string } | { number: number } | null {
+export function awaitedPr(wait: string, bare = false): { url: string } | { number: number } | null {
   const u = PR_URL.exec(wait); if (u) return { url: u[0] };
   const w = PR_WORD.exec(wait); if (w) return { number: Number(w[1]) };
-  const b = ABOUT_PR.test(wait) ? BARE.exec(wait) : null;
+  const b = bare || ABOUT_PR.test(wait) ? BARE.exec(wait) : null;   // `bare` : l'appelant sait déjà qu'on parle d'une PR (une mise en production, point-prod.ts)
   return b ? { number: Number(b[1]) } : null;
 }
 /** L'adresse de la PR attendue ; `repo` : l'adresse du dépôt de la session (« https://github.com/org/depot »), null
  *  s'il n'est pas connu. Pur : testé. */
-export function awaitedPrUrl(wait: string, repo: string | null): string | null {
-  const p = awaitedPr(wait); if (!p) return null;
+export function awaitedPrUrl(wait: string, repo: string | null, bare = false): string | null {
+  const p = awaitedPr(wait, bare); if (!p) return null;
   if ('url' in p) return p.url;
   return repo && REPO_URL.test(repo) && p.number > 0 ? `${repo}/pull/${p.number}` : null;
 }

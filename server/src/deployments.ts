@@ -26,6 +26,7 @@
 import type { Dashboard } from './state.ts';
 import { nowMs, psString, readJson, setContentAtomic } from './util.ts';
 import { T } from './i18n.ts';
+import type { ProdSeen } from './point-prod.ts';
 
 type Obj = Record<string, unknown>;
 
@@ -151,6 +152,22 @@ export class Deployments {
     }
     if (step.arrived.length) this.#arrived.push(...step.arrived);
     return r;
+  }
+
+  /** Où en est cette pull request par rapport à la production (point-prod.ts), d'après le dernier relevé lu — relu
+   *  seulement s'il ne l'a jamais été : la boucle de surveillance le relit déjà. null : module éteint, relevé absent,
+   *  en erreur ou sans liste d'attente, ou pull request d'un autre dépôt que celui du relevé. */
+  stageOf(url: string): ProdSeen | null {
+    const r = this.#reading ?? this.refresh(), k = this.#kept;
+    if (!r || !k || r.error || r.pending === null) return null;
+    const m = /^(.+)\/pull\/(\d+)$/.exec(url); if (!m) return null;
+    const repo = r.repo || this.d.cfg.ui.prUrl.replace(/\/pull\/?$/, '');
+    if (!repo || m[1]!.toLowerCase() !== repo.toLowerCase()) return null;
+    const n = Number(m[2]);
+    if (r.pending.some((c) => c.pr === n)) return { stage: 'pending', at: r.at };
+    if (k.rolling.some((c) => c.pr === n)) return { stage: 'rolling', at: r.at };
+    const d = k.recent.find((c) => c.pr === n); if (d) return { stage: 'deployed', at: d.deployedAt };
+    return { stage: 'absent', at: r.at, sure: r.components.every((c) => c.pending !== null) };
   }
 
   /** Ce que la page reçoit (GET /api/deployments). */
