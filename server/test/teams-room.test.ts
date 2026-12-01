@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_HOLD_MS, ROOM_MEMBERS_MAX, ROOM_TITLE_MAX, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle, runLinks, saveWait,
-  type ConvMsg, type GraphSend, type LinkState, type RoomAsk, type RoomState, type Wait,
+  ROOM_HOLD_MS, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  type ConvMsg, type GraphSend, type LinkState, type RoomReuse, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
 const NOW = Date.UTC(2026, 10, 20, 10, 0);
@@ -245,6 +245,88 @@ describe('le chat 1:1 d’abord, tant qu’il est libre', () => {
     expect(l).toContain(`chatId ${ONE}`);
     expect(l).toContain('relance cette commande');
     expect(l).not.toContain('fil dédié créé');
+  });
+});
+
+describe('reprendre le fil qu’une session terminée a laissé', () => {
+  const OLD_CHAT = '19:ancien@thread.v2', NEW_CHAT = '19:neuf@thread.v2', DAY = 86_400_000;
+  let root = '', dir = '';
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'tr2-')); dir = join(root, 'teams-waits'); });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  const rooms = () => (JSON.parse(readFileSync(join(dir, '_rooms.json'), 'utf8')) as RoomState).rooms;
+  const post: GraphSend = async () => ({ id: NEW_CHAT });
+  const reuse = (last: number | null, o: Partial<RoomReuse> = {}) => { const renamed: [string, string][] = []; return { renamed, r: { waits: [], last: async () => last, rename: async (c: string, t: string) => { renamed.push([c, t]); }, ...o } satisfies RoomReuse }; };
+  const left = (at = NOW - 10 * DAY) => saveRoom(dir, ask(), OLD_CHAT, 'HD-111111 — Export des factures', at);
+  const next = (o: Partial<RoomAsk> = {}) => ask({ sessionId: NEW, title: 'HD-222222 — Relance', reuse: [OLD_CHAT], ...o });
+  const waiting = (chatId: string): Wait => ({ v: 1, sessionId: SID, chatId, messageId: '1000001', sentAt: NOW - 60_000, excerpt: 'question', cwd: null, status: 'open' });
+
+  test('fils à proposer : mêmes personnes, session fermée, aucune attente vivante — jamais le 1:1, jamais le sien', () => {
+    left();
+    saveRoom(dir, ask({ sessionId: 'dddddddd-1111-4222-8333-444444444444' }), '19:un-a-un@unq.gbl.spaces', 'x', NOW - 10 * DAY, true);
+    saveRoom(dir, ask({ sessionId: 'eeeeeeee-1111-4222-8333-444444444444', members: ['alex.durand@example.com'] }), '19:autre@thread.v2', 'x', NOW - 10 * DAY);
+    expect(reusableRooms(dir, ask({ sessionId: NEW }), new Set(), [])).toEqual([OLD_CHAT]);
+    expect(reusableRooms(dir, ask({ sessionId: NEW }), new Set([SID]), [])).toEqual([]);          // session encore ouverte
+    expect(reusableRooms(dir, ask({ sessionId: NEW }), new Set(), [waiting(OLD_CHAT)])).toEqual([]);   // une attente y vit
+    expect(reusableRooms(dir, ask(), new Set(), [])).toEqual([]);                                  // son propre fil
+  });
+  test('silencieux depuis trois jours : repris, renommé, et il quitte la session d’avant', async () => {
+    left();
+    const u = reuse(NOW - ROOM_QUIET_MS);
+    expect(await openRoom(dir, next(), NOW, ME, post, { reuse: u.r })).toEqual({ chatId: OLD_CHAT, title: 'HD-222222 — Relance', created: false, reused: true });
+    expect(u.renamed).toEqual([[OLD_CHAT, 'HD-222222 — Relance']]);
+    expect(Object.keys(rooms())).toEqual([roomKey(ask({ sessionId: NEW }))]);
+    expect(rooms()[roomKey(ask({ sessionId: NEW }))]).toMatchObject({ chatId: OLD_CHAT, sessionId: NEW, title: 'HD-222222 — Relance', at: NOW });
+    // La session le retrouve ensuite comme son fil, sans rien renommer.
+    expect(await openRoom(dir, next(), NOW + 1, ME, post, { reuse: u.r })).toEqual({ chatId: OLD_CHAT, title: 'HD-222222 — Relance', created: false });
+    expect(u.renamed.length).toBe(1);
+  });
+  test('pas encore silencieux, heure inconnue, attente vivante, renommage refusé : un fil neuf, l’ancien intact', async () => {
+    left();
+    for (const o of [reuse(NOW - ROOM_QUIET_MS + 1).r, reuse(null).r, reuse(0, { waits: [waiting(OLD_CHAT)] }).r, reuse(0, { rename: async () => { throw new Error('HTTP 403'); } }).r, reuse(0, { last: async () => { throw new Error('panne'); } }).r]) {
+      rmSync(dir, { recursive: true, force: true }); left();
+      expect(await openRoom(dir, next(), NOW, ME, post, { reuse: o })).toMatchObject({ chatId: NEW_CHAT, created: true });
+      expect(rooms()[roomKey(ask())]).toMatchObject({ chatId: OLD_CHAT, sessionId: SID });
+    }
+  });
+  test('fil sans aucun message : son silence compte depuis sa création', async () => {
+    left(NOW - DAY);
+    expect(await openRoom(dir, next(), NOW, ME, post, { reuse: reuse(0).r })).toMatchObject({ chatId: NEW_CHAT, created: true });
+    rmSync(dir, { recursive: true, force: true }); left(NOW - 4 * DAY);
+    expect(await openRoom(dir, next(), NOW, ME, post, { reuse: reuse(0).r })).toMatchObject({ chatId: OLD_CHAT, reused: true });
+  });
+  test('seul un fil de groupe connu ici pour ces personnes se reprend : ni un chat quelconque, ni un 1:1, ni sans le réglage', async () => {
+    left();
+    const u = reuse(0);
+    expect(await openRoom(dir, next({ reuse: ['19:inconnu@thread.v2'] }), NOW, ME, post, { reuse: u.r })).toMatchObject({ chatId: NEW_CHAT, created: true });
+    expect(await openRoom(dir, next({ sessionId: 'cccccccc-1111-4222-8333-444444444444', members: ['alex.durand@example.com'] }), NOW, ME, post, { reuse: u.r })).toMatchObject({ chatId: NEW_CHAT, created: true });
+    expect(await openRoom(dir, next({ sessionId: 'dddddddd-1111-4222-8333-444444444444' }), NOW, ME, post)).toMatchObject({ chatId: NEW_CHAT, created: true });   // réglage éteint
+    expect(u.renamed).toEqual([]);
+    expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', reuse: [OLD_CHAT, '19:un-a-un@unq.gbl.spaces', '../x', 7, OLD_CHAT] })).toMatchObject({ reuse: [OLD_CHAT] });
+    expect((roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', reuse: Array.from({ length: 9 }, (_, i) => `19:f${i}@thread.v2`) }) as RoomAsk).reuse!.length).toBe(ROOM_REUSE_MAX);
+    expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', reuse: [] })).not.toHaveProperty('reuse');
+  });
+  test('1:1 libre : c’est lui, le fil laissé n’est pas touché', async () => {
+    left();
+    const u = reuse(0);
+    const one: GraphSend = async (_p, body) => ({ id: (body as { chatType: string }).chatType === 'oneOnOne' ? '19:un-a-un@unq.gbl.spaces' : NEW_CHAT });
+    expect(await openRoom(dir, next(), NOW, ME, one, { waits: [], reuse: u.r })).toMatchObject({ direct: true });
+    expect(u.renamed).toEqual([]);
+  });
+  test('suivi : la session qui reprend le fil prend aussi son suivi', () => {
+    left();
+    followRoom(dir, OLD_CHAT, SID, NOW - 10 * DAY);
+    expect(followRoom(dir, OLD_CHAT, NEW, NOW)).toContain('autre session');
+    expect(followRoom(dir, OLD_CHAT, NEW, NOW, null, true)).toBeNull();
+    expect((JSON.parse(readFileSync(join(dir, '_links.json'), 'utf8')) as LinkState).chats[OLD_CHAT]).toMatchObject({ sessionId: NEW, at: NOW, upTo: NOW });
+  });
+  test('réglage et texte : Chat.ReadWrite n’est demandé qu’avec « reuse », la session sait que le fil porte un sujet clos', () => {
+    expect(normRooms({ enabled: true, reuse: true })).toEqual({ enabled: true, reuse: true });
+    expect(loginScope({ ...defaultConfig, rooms: { enabled: true } })).not.toContain('Chat.ReadWrite');
+    expect(loginScope({ ...defaultConfig, rooms: { enabled: true, reuse: true } })).toContain('Chat.ReadWrite');
+    expect(loginScope({ ...defaultConfig, rooms: { enabled: false, reuse: true } })).not.toContain('Chat.ReadWrite');
+    const l = roomLine({ chatId: OLD_CHAT, title: 'HD-222222 — Relance', created: false, reused: true }, 1);
+    expect(l).toContain('fil dédié repris d\'une session terminée, renommé « HD-222222 — Relance »');
+    expect(l).toContain('sujet clos');
   });
 });
 

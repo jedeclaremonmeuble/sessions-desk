@@ -143,6 +143,10 @@
                 "always": {
                   "type": "boolean",
                   "description": "Always create a group chat. By default the one-to-one chat is used while no other session waits in it."
+                },
+                "reuse": {
+                  "type": "boolean",
+                  "description": "Before creating a group chat, take over the one a finished session left with the same people, and rename it (asks Chat.ReadWrite)."
                 }
               }
             },

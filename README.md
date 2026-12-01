@@ -837,6 +837,11 @@ and subject, in a few words).
   waits there by then, it moves to a chat of its own, and keeps it. A one-to-one chat just given to a session is held
   for it for ten minutes, the time for it to write. With several people there is no one-to-one chat: always a group.
 - `"rooms": { "enabled": true, "always": true }` creates a group chat every time, whatever the one-to-one chat holds.
+- `"rooms": { "enabled": true, "reuse": true }` keeps the number of group chats down: before creating one, `room` takes
+  over the chat a finished session left with the same people, and renames it to the new session's title. A chat is
+  taken over only when its session is closed, no session waits in it and nothing was written there for three days;
+  the earlier exchange stays above, under the rename line Teams writes. Renaming asks for `Chat.ReadWrite`: sign in
+  again once. With a hub, turn it on on both machines; a machine only offers the chats of its own sessions.
 - The same session asking the same person again gets the same chat, and so does the session that takes over after a
   context handoff. Another session gets another chat.
 - Creating the chat sends nothing: the first message is the session's question.
