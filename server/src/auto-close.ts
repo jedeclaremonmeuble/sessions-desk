@@ -78,6 +78,8 @@ export function autoClosePlan(sessions: readonly Session[], rule: AutoClose, clo
     const teams = held.get(s.sessionId);
     if (teams) { stay(teams === 'replied' ? T('réponse Teams à lui remettre', 'a Teams reply is about to reach it') : T('attend une réponse Teams', 'awaits a Teams reply')); continue; }
     if (s.done && 'askVerdict' in s && (!s.askVerdict || (s.askVerdict as { v?: boolean }).v)) { stay(T('question non lue', 'unread question')); continue; }
+    const pts = Array.isArray(s.openPoints) ? s.openPoints.length : 0;
+    if (pts) { stay(pts > 1 ? T(`${pts} points restés ouverts`, `${pts} points left open`) : T('un point resté ouvert', 'one point left open')); continue; }
     const delay = outside ? rule.outsideWorktreeAfterMinutes! : rule.afterMinutes;
     const since = Number(s.statusSince || 0), at = Math.max(since, Number(seen.get(s.sessionId) || 0)) + delay * 60_000;
     out.push({ session: s, at, why: null, due: now >= at && Number(s.git?.at || 0) > since, outside });

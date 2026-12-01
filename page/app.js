@@ -2726,6 +2726,56 @@ const byKey = key => allItems().find(it => it.key === key);
 // désordre n'est pas le sien — seule la PR compte.
 // ── Tâches PROGRAMMÉES par la session elle-même (CronCreate, réveil d'une boucle /loop) : le serveur rejoue son
 // transcript (scheduled.ts). Sauf « durable », elles vivent dans le process : fermer ou relancer la session les annule.
+// POINTS RESTÉS OUVERTS (it.openPoints, open-points.ts côté serveur) : ce que la session a remis à plus tard à la fin
+// d'un message (« il reste à re-vérifier… », « à relancer quand… »). Ils ne vivaient que dans le texte : la page les
+// garde sous les yeux jusqu'à ce que la session les dise faits, ou que tu les coches ou les abandonnes.
+// Les points d'un élément de la liste. PURE (testée : server/test/open-points-page.test.ts).
+function pointsOf(it) {
+  return it && Array.isArray(it.openPoints) ? it.openPoints.filter(p => p && p.id && p.text) : [];
+}
+// La pastille : combien de points. PURE (testée).
+function pointsTag(n) {
+  return !n ? '' : n > 1 ? T('📌 ' + n + ' points ouverts', '📌 ' + n + ' open points') : T('📌 1 point ouvert', '📌 1 open point');
+}
+// Un point sur une ligne, avec ce qu'il attend. PURE (testée).
+function pointLine(p) {
+  return p.text + (p.wait ? T(' — attend : ', ' — waits for: ') + p.wait : '');
+}
+// « Reprendre » recopie le point dans la zone de réponse, à la suite de ce qui y est déjà : plusieurs points font un
+// seul message, et rien ne part tant que tu n'envoies pas. PURE (testée).
+function pointPick(v, p) {
+  const line = String(p.text || '').trim();
+  if (!v || !v.trim()) return line;
+  return v.split('\n').some(l => l.trim() === line) ? v : v.replace(/\s+$/, '') + '\n' + line;
+}
+function pointsBox(it, pts) {
+  const box = el('div', 'twaits points');
+  box.append(el('div', 'vh', pointsTag(pts.length) + T(' — remis à plus tard par la session', ' — put off by the session')));
+  const here = it.kind === 'open';   // session d'un autre poste : ses points se lisent ici, ils se ferment là-bas
+  for (const p of pts) {
+    const l = el('div', 'tw pt', p.text); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait));
+    l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
+    const bs = el('span', 'twb');
+    const b = (txt, tip, fn) => { const x = el('button', null, txt); x.type = 'button'; x.title = tip; x.onclick = fn; bs.append(x); };
+    b(T('Reprendre', 'Resume'), T('Recopie ce point dans ta réponse — rien n’est envoyé', 'Copies this point into your reply — nothing is sent'),
+      () => { const t = $('sendtext'); if (!t || t.disabled) return; t.value = pointPick(t.value, p); t.dispatchEvent(new Event('input')); t.focus(); });
+    if (here) {
+      b(T('Fait', 'Done'), T('Ce point est réglé : il quitte la liste', 'This point is settled: it leaves the list'), () => pointSet(it, p, 'done'));
+      b(T('Abandonner', 'Drop'), T('Ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'This point is not to be followed (or was not one): it leaves the list'), () => pointSet(it, p, 'dropped'));
+    }
+    l.append(bs); box.append(l);
+  }
+  return box;
+}
+// Fait ou abandonné (serveur : /api/point). La liste revient avec l'état suivant.
+async function pointSet(it, p, state) {
+  if (!canWrite) return;
+  try {
+    const r = await fetch('/api/point', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: it.sessionId, point: p.id, state }) });
+    if (!r.ok) say(T('ce point n’est plus dans la liste', 'this point is no longer in the list'));
+  } catch { say(T('échec de la demande', 'request failed')); }
+  tick();
+}
 const schedOf = it => (it && Array.isArray(it.scheduled) ? it.scheduled : []);
 const schedFragile = it => schedOf(it).filter(j => !j.durable);
 function schedWhen(j, now) {
@@ -4917,6 +4967,7 @@ function renderList() {
       }
       const sch = isLive(it) ? schedOf(it) : [];
       if (sch.length) { const x = el('span', 'tw sched', schedLine(sch[0], data.now) + (sch.length > 1 ? ' · +' + (sch.length - 1) : '')); x.title = schedList(it) + (schedFragile(it).length ? '\n\n' + SCHED_WARN : ''); r.append(x); }
+      { const pts = pointsOf(it); if (pts.length) { const x = el('span', 'tw points', pointsTag(pts.length)); x.title = pts.map(pointLine).join('\n'); r.append(x); } }
       const mdt = isLive(it) ? mcpDownTag(it.mcpDown) : '';
       if (mdt) { const x = el('span', 'tw mcpdown', mdt); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); r.append(x); }
       { const x = browserTagEl(it, 'tw'); if (x) r.append(x); }
@@ -7193,6 +7244,7 @@ function renderDetail(force) {
   if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
   if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', schedOf(it).map(j => j.kind === 'agent' ? T('⏳ sous-agent', '⏳ subagent') : '⏰ ' + (j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?')).join(', ')); t.title = schedList(it); chip.append(t); }
+  { const pts = pointsOf(it); if (pts.length) { const t = el('span', 'tag points', pointsTag(pts.length)); t.title = pts.map(pointLine).join('\n'); chip.append(t); } }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = aidlcTagEl(it, 'tag'); if (t) chip.append(t); }
@@ -7240,6 +7292,7 @@ function renderDetail(force) {
     if (schedFragile(it).length) box.append(el('div', 'tx warn', '⚠ ' + SCHED_WARN));
     wait.append(box);
   }
+  { const dpts = pointsOf(it); if (dpts.length) wait.append(pointsBox(it, dpts)); }
   const dinb = teamsInboundOf(it);
   if (dinb) {
     const box = el('div', 'twaits');

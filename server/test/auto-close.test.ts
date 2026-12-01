@@ -81,6 +81,10 @@ describe('autoClosePlan', () => {
   test('dernier message non lu qui pose une question, ou verdict pas encore rendu : laissée ouverte', () => {
     expect(plan([sess({ done: true, askVerdict: { v: true } })])).toEqual([{ id: SID, at: null, why: 'question non lue', due: false }]);
     expect(plan([sess({ done: true, askVerdict: null })])[0]!.why).toBe('question non lue');
+    // Des points remis à plus tard (open-points.ts) : la fermer les ferait oublier.
+    expect(plan([sess({ openPoints: [{ id: 'a', text: 'Re-vérifier la fiche 111111111', wait: '', since: 1 }] })])).toEqual([{ id: SID, at: null, why: 'un point resté ouvert', due: false }]);
+    expect(plan([sess({ openPoints: [{ id: 'a' }, { id: 'b' }] })])[0]!.why).toBe('2 points restés ouverts');
+    expect(plan([sess({ openPoints: [] })])[0]!.due).toBe(true);
   });
   test('non lu sans question, question déjà lue, ou pas de juge : à fermer', () => {
     for (const o of [{ done: true, askVerdict: { v: false } }, { done: false, askVerdict: { v: true } }, { done: true }]) expect(plan([sess(o)])[0]!.due).toBe(true);
