@@ -1114,9 +1114,12 @@ The input, one JSON line:
 
 ```json
 { "sessions": [ { "id": "…", "cwd": "C:\\code\\my-repo", "workDir": "C:\\code\\my-repo\\.claude\\worktrees\\x",
-                  "branch": "feat/x", "pr": 42, "prState": "OPEN", "ticket": "111111" } ],
+                  "branch": "feat/x", "pr": 42, "prUrl": "https://github.com/acme/app/pull/42", "prState": "OPEN",
+                  "ticket": "111111" } ],
   "tickets": ["111111", "222222"] }
 ```
+
+`prUrl` names the repository of the pull request, which is not always the one of the session's folder.
 
 `tickets` are the open requests the launcher's list shows (module `launcher`), most recent first, 30 at most: empty
 without a launcher, and until a page has listed them.
@@ -1162,7 +1165,7 @@ creates or changes a board.
 ```
 
 The input, one JSON line, has the shape of the one of [`modules.flags`](#feature-flags-of-a-session): `sessions`
-(`id`, `cwd`, `workDir`, `branch`, `pr`, `prState`, `ticket`) and `tickets`. Here `tickets` is a list of its own:
+(`id`, `cwd`, `workDir`, `branch`, `pr`, `prUrl`, `prState`, `ticket`) and `tickets`. Here `tickets` is a list of its own:
 **every** request the launcher's list shows, delivered ones included — those in production and the closed ones the
 page still lists — since a board matters most once the feature is live. Most recent first, 60 at most; empty
 without a launcher, and until a page has listed them. (`flags` only gets the requests that are neither closed nor

@@ -6,10 +6,12 @@
 //
 // ENTRÉE (JSON, une ligne) :
 //   { "sessions": [ { "id": "…", "cwd": "C:\\depot", "workDir": "C:\\depot\\.claude\\worktrees\\x", "branch": "feat/x",
-//                     "pr": 42, "prState": "OPEN", "ticket": "111111" } ],
+//                     "pr": 42, "prUrl": "https://github.com/acme/app/pull/42", "prState": "OPEN",
+//                     "ticket": "111111" } ],
 //     "tickets": [ "111111", "222222" ] }
-// - workDir : le worktree de travail (null : aucun) ; branch, pr, prState, ticket : null quand le serveur ne les
-//   connaît pas. C'est la commande qui sait reconnaître les flags d'une branche : cela dépend du dépôt ;
+// - workDir : le worktree de travail (null : aucun) ; branch, pr, prUrl, prState, ticket : null quand le serveur
+//   ne les connaît pas. prUrl nomme le dépôt de la pull request, qui n'est pas toujours celui du dossier de la session.
+//   C'est la commande qui sait reconnaître les flags d'une branche : cela dépend du dépôt ;
 // - tickets : les demandes du lanceur que la page liste et qui ne sont pas closes (module « launcher »), les plus
 //   récentes d'abord, MAX_TICKETS au plus ; vide sans lanceur, ou tant que personne n'a ouvert la page.
 //
@@ -46,7 +48,7 @@ export interface SessionFlag { name: string; url: string; missing: boolean; envs
 export interface SessionFlags { at: number; error: boolean; list: SessionFlag[] }
 export interface FlagsModule { command: string[]; everyMinutes: number }
 /** Ce que la commande reçoit d'une session. */
-export interface FlagsSession { id: string; cwd: string | null; workDir: string | null; branch: string | null; pr: number | null; prState: string | null; ticket: string | null }
+export interface FlagsSession { id: string; cwd: string | null; workDir: string | null; branch: string | null; pr: number | null; prUrl: string | null; prState: string | null; ticket: string | null }
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : null);
