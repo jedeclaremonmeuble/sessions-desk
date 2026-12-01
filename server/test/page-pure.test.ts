@@ -720,8 +720,8 @@ describe('hdParts', () => {
 
 // ───── Livraison refusée ─────
 const NO_PROD = 'Ne lance rien en production (migration, script, correction de données) sans mon go : montre-moi d’abord ce que tu comptes exécuter et le résultat d’un essai à blanc.';
-const delivery = load(grabConst('NO_PROD') + grabConst('RESUME_WHAT') + grab('resumePrompt') + grab('resolvedLabel') + grab('redeliverable') + grab('diffHeadline'), ['resumePrompt', 'diffHeadline', 'resolvedLabel', 'redeliverable']);
-const resumePrompt = delivery.resumePrompt!, diffHeadline = delivery.diffHeadline!, resolvedLabel = delivery.resolvedLabel!, redeliverable = delivery.redeliverable!;
+const delivery = load(grabConst('NO_PROD') + grabConst('RESUME_WHAT') + grab('resumePrompt') + grab('resolvedLabel') + grab('redeliverable') + grab('refusalLifted') + grab('diffHeadline'), ['resumePrompt', 'diffHeadline', 'resolvedLabel', 'redeliverable', 'refusalLifted']);
+const resumePrompt = delivery.resumePrompt!, diffHeadline = delivery.diffHeadline!, resolvedLabel = delivery.resolvedLabel!, redeliverable = delivery.redeliverable!, refusalLifted = delivery.refusalLifted!;
 
 
 describe('resumePrompt', () => {
@@ -832,6 +832,32 @@ describe('devResumePrompt', () => {
     expect(p[0]).toBe('Le développement automatique de la demande HD-111111 a échoué chez le lanceur.');
     expect(p[1]).toMatch(/^Comprends d’abord ce qui bloque\. /);
     expect(devResumePrompt('111111', null, 'x'.repeat(800)).split('\n\n')[0]).toContain('« ' + 'x'.repeat(500) + ' »');
+  });
+});
+
+describe('refusalLifted', () => {
+  const open = { state: 'open', merged: false, changed: false };
+  test('refus d’un contrôle, même commit, PR redevenue fusionnable : le refus ne tient plus', () => {
+    for (const m of ['clean', 'unstable', 'has_hooks']) expect(refusalLifted({ ...open, mergeableState: m }, 'other')).toBe(true);
+    expect(refusalLifted({ ...open, mergeableState: 'clean' }, 'quelque-chose-de-neuf')).toBe(true);
+  });
+  test('toujours bloquée, en calcul, ou état inconnu du lanceur : le refus tient', () => {
+    for (const m of ['blocked', 'dirty', 'behind', 'unknown', undefined]) expect(refusalLifted({ ...open, mergeableState: m }, 'other')).toBe(false);
+  });
+  test('commits ajoutés, PR mergée ou fermée, diff illisible : autre suite', () => {
+    expect(refusalLifted({ ...open, changed: true, mergeableState: 'clean' }, 'other')).toBe(false);
+    expect(refusalLifted({ ...open, merged: true, mergeableState: 'clean' }, 'other')).toBe(false);
+    expect(refusalLifted({ ...open, state: 'closed', mergeableState: 'clean' }, 'other')).toBe(false);
+    expect(refusalLifted({ error: 'x', mergeableState: 'clean' }, 'other')).toBe(false);
+    expect(refusalLifted(null, 'other')).toBe(false);
+    expect(refusalLifted({ loading: true }, 'other')).toBe(false);
+  });
+  test('conflit, doublon, ou refus déjà relançable : leur suite ne change pas', () => {
+    for (const k of ['conflict', 'duplicate', 'technical', 'head-changed', null]) expect(refusalLifted({ ...open, mergeableState: 'clean' }, k)).toBe(false);
+  });
+  test('le titre du diff le dit', () => {
+    expect(diffHeadline({ ...open, mergeableState: 'clean' }, 'other')).toBe('La PR est de nouveau fusionnable telle quelle (même commit, GitHub l’accepte) : le refus ne tient plus, relance la livraison.');
+    expect(diffHeadline({ ...open, mergeableState: 'blocked' }, 'other')).toMatch(/^Aucun commit n’est arrivé sur la PR depuis le refus/);
   });
 });
 

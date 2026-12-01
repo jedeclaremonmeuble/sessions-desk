@@ -1888,6 +1888,14 @@ function resolvedLabel(refusalKind) {
 function redeliverable(refusalKind) {
   return !refusalKind || refusalKind === 'head-changed' || refusalKind === 'technical';
 }
+// Refus qui ne tient plus : la PR porte toujours le commit contrôlé et GitHub la dit fusionnable MAINTENANT
+// (`mergeableState` du diff de livraison, quand le lanceur le publie). Typiquement un contrôle obligatoire qui tournait
+// encore au moment du refus. Relancer la livraison est alors la suite, pas une session. Un conflit ou un doublon gardent
+// leur suite (le lanceur résout le premier, le second ne se relivre pas). PURE (testée : server/test/page-pure.test.ts).
+function refusalLifted(d, refusalKind) {
+  return !!d && !d.error && !d.merged && d.state !== 'closed' && !d.changed && !redeliverable(refusalKind)
+    && refusalKind !== 'conflict' && refusalKind !== 'duplicate' && ['clean', 'unstable', 'has_hooks'].includes(d.mergeableState);
+}
 // Note de reprise du POSTE (modules.launcher.takeoverNote, portée par /api/launcher) : ce que ce poste attend d'une session
 // qui reprend une demande — où rendre compte, par quelle commande. La page n'en sait rien d'autre : elle l'ajoute au
 // premier message prérempli, `{hd}` devenant le numéro de la demande. Un message qui finit par une ligne à compléter
@@ -1970,6 +1978,7 @@ function configApplyPrompt(hd, runDir, decided) {
 function diffHeadline(d, refusalKind) {
   if (!d || d.error) return '⛔ ' + ((d && d.error) || T('diff illisible', 'unreadable diff'));
   if (d.merged || d.state === 'closed') return T('La PR n’est plus ouverte (' + (d.merged ? 'mergée' : 'fermée') + ') : rien à livrer.', 'The PR is no longer open (' + (d.merged ? 'merged' : 'closed') + '): nothing to ship.');
+  if (refusalLifted(d, refusalKind)) return T('La PR est de nouveau fusionnable telle quelle (même commit, GitHub l’accepte) : le refus ne tient plus, relance la livraison.', 'The PR can be merged again as it is (same commit, GitHub accepts it): the refusal no longer holds, restart the delivery.');
   if (!d.changed && refusalKind === 'conflict') return T('La PR porte toujours le commit refusé pour conflit : résous-le d’abord (« Reprendre en session »), puis reviens relire.', 'The PR still carries the commit refused for a conflict: resolve it first ("Resume in a session"), then come back to review.');
   if (!d.changed && !redeliverable(refusalKind)) return T('Aucun commit n’est arrivé sur la PR depuis le refus : rien à relire. Corrige-la d’abord (« Reprendre en session ») puis reviens relire, ou relance la livraison si le refus ne tenait pas à elle.', 'No commit was added to the PR since the refusal: nothing to review. Fix it first ("Resume in a session") then come back to review, or restart the delivery if the refusal was not about the PR.');
   if (!d.changed) return T('La PR porte de nouveau le commit contrôlé par le lanceur : rien à relire, la livraison simple suffit.', 'The PR carries the commit checked by the launcher again: nothing to review, a plain delivery is enough.');
@@ -2117,6 +2126,12 @@ function renderOrders(it) {
   if (view.abandon) list.push('abandon');
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
   if (!list.length && !dec && !cards.length && !noToken) return;
+  // Livraison refusée pour une raison qui peut ne plus tenir : l'état ACTUEL de la PR est relu une fois (diff de
+  // livraison, lecture seule) ; redevenue fusionnable, « Relancer la livraison » passe en tête.
+  const kindNow = wait && wait.refusalKind;
+  if (list.includes('retry') && kindNow && !redeliverable(kindNow)) probeRefusal(it);
+  const lifted = list.includes('retry') && refusalLifted(orderUi.probe, kindNow);
+  if (lifted) list.splice(0, 0, ...list.splice(list.indexOf('retry'), 1));
   box.append(el('h2', null, T('Piloter ' + refOf(hd), 'Control ' + refOf(hd))));
   // Sujet repris dans une session : la suite s'y joue. On le dit avant les ordres, qui restent ceux du lanceur.
   if (it.carried) {
@@ -2128,6 +2143,7 @@ function renderOrders(it) {
   for (const c of cards) renderCard(box, it, c);
   if (noToken) box.append(el('div', 'meta', T('Ce run a posé des questions : pour y répondre ici, range le jeton des cartes sur ce poste. En attendant, elles se traitent dans le ticket.', 'This run asked questions: to answer them here, store the cards token on this machine. Meanwhile, they are handled in the ticket.')));
   if (dec) renderDecision(box, it, dec);
+  if (lifted) box.append(el('div', 'meta', '✅ ' + diffHeadline(orderUi.probe, kindNow)));
   const row = el('div', 'actions');
   // Geste à faire à la main : une fois fait, la clôture est le même ordre « abandon » (le lanceur n'en a pas d'autre),
   // mais elle se dit pour ce qu'elle est — « abandonner » ne se lisait pas comme « c'est fait ».
@@ -2311,6 +2327,17 @@ function pendingLine(p) {
   return d;
 }
 // « J'ai relu, livrer » : le diff est relu à chaque ouverture (jamais un cache) — le sha envoyé est celui affiché.
+// Relecture de l'état actuel de la PR d'une livraison refusée (une fois par demande affichée) : `orderUi.probe`.
+async function probeRefusal(it) {
+  if (orderUi.probe !== undefined && orderUi.probe !== null) return;
+  const key = it.key; orderUi.probe = { loading: true };
+  let d;
+  try { const r = await fetch('/api/launcher/delivery-diff?hd=' + encodeURIComponent(String(it.run.hd))); d = await r.json().catch(() => ({ error: 'unreadable' })); }
+  catch { d = { error: 'unreachable' }; }
+  if (orderUi.key !== key) return;
+  orderUi.probe = d;
+  if (refusalLifted(d, it.wait && it.wait.refusalKind)) renderOrders(it);
+}
 async function toggleAdopt(it) {
   if (orderUi.open === 'adopt') { orderUi.open = null; renderOrders(it); return; }
   const key = it.key; orderUi.open = 'adopt'; orderUi.diff = { loading: true }; renderOrders(it);
