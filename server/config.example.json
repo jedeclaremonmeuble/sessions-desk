@@ -26,7 +26,8 @@
       },
       "rooms": {
         "enabled": false,
-        "always": false
+        "always": false,
+        "reuse": false
       },
       "inbound": {
         "enabled": false,
