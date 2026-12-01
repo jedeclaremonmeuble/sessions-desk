@@ -788,7 +788,10 @@ the user has decided on a card. `decisionTodo` (pure) reads the latest answered 
 list as in the header); past that, the answer went `unapplied`. `decidedHolds` says when this replaces the stage's
 "your turn": always for "next step to decide", and for a go-ahead, a closing or a manual action only when the card
 states what its options expect (`effect` on an option: `close`, `go`, `none`; `hd` when it bears on another request —
-see `cards.ts`). A stage with no "your turn" at all (a request in production that an answer reactivates) is held too
+see `cards.ts`). A card of `kind: flag` is not in the ticket: the launcher holds it itself once a delivered pull
+request leaves its feature flag off in production. The page only names it (`CARD_FR`, `DECIDED_FR`, the "your turn"
+pill of `runTodo`, the `flag` phase of the run the launcher writes for it) and the notification says a flag is left to
+turn on; the server turns nothing on and knows no flag tool. A stage with no "your turn" at all (a request in production that an answer reactivates) is held too
 while the answer is `pending`: the header says the launcher has it instead of "done", and the requests screen lists it
 with what the launcher works on (`answered`). The header then recalls the decision, the order it expected stands out, and its text is offered in
 the form (note to the requester, instruction of the go-ahead, first message of the session). Requests the answer

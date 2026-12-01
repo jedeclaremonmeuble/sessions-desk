@@ -117,7 +117,7 @@ const STAGE_FR = { 'pr-awaiting-approval':T('PR en attente de validation', 'PR a
   'in-production':T('en production', 'in production'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped'), 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR fermée', 'PR closed'),
   'diagnosing':T('diagnostic en cours', 'diagnosis in progress'), 'diagnosis-failed':T('diagnostic en échec', 'diagnosis failed'), 'dev-queued':T('dev en file', 'dev queued'), 'dev-running':T('dev en cours', 'dev in progress'),
   'deploy-failed':T('déploiement en échec', 'deployment failed'), 'deploy-unknown':T('pas vue en production', 'not seen in production'), 'rollback-requested':T('retour arrière demandé', 'rollback requested'), 'reverting':T('retour arrière en cours', 'rollback in progress') };
-const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge' };
+const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge', flag:T('flag en prod', 'flag in prod') };
 function openLauncher() { if (launcherOff()) return; deployMode = false; wtMode = false; hostsMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
   clearInterval(launchTimer); launchTimer = setInterval(loadLauncher, 10000); renderList(); renderDetail(true); loadLauncher(); }
 function closeLauncher() { launchMode = false; deployMode = false; setPane(false); clearInterval(launchTimer); renderDetail(true); }
@@ -767,6 +767,8 @@ function runTodo(it, goGiven) {
   const r = it && it.run; if (!r || r.running) return null;
   const cards = it.cards || [];
   if (cards.some(c => c.kind === 'validation')) return { kind:'go', text:T('▶ Feu vert à donner', '▶ Go-ahead to give') };
+  // Carte que l'orchestrateur pose de lui-même après une livraison : le flag de la PR est encore éteint en production.
+  if (cards.length && cards.every(c => c.kind === 'flag')) return { kind:'question', text:T('🚩 Flag à allumer en prod', '🚩 Flag to turn on in prod') };
   if (cards.length) return { kind:'question', text: cards.length > 1 ? T('❓ ' + cards.length + ' cartes pour toi', '❓ ' + cards.length + ' cards for you') : T('❓ Question pour toi', '❓ Question for you') };
   const t = r.view && r.view.todo;
   if (!t) return null;
@@ -1571,7 +1573,7 @@ function renderDecision(box, it, d) {
 // sont visibles ; rien ne part avant « Envoyer les réponses ». La réponse passe par la commande des cartes : dans le
 // ticket, c'est un clic de l'opérateur sur la carte. cardRuns, withCards, cardForm et cardAnswers sont PURES
 // (testées par server/test/page-cards.test.ts).
-const CARD_FR = { arbitrage:T('⚖️ Question pour toi', '⚖️ Question for you'), question:T('❓ Question pour toi', '❓ Question for you'), validation:T('✅ Validation — lancer le développement ?', '✅ Validation — start the development?'), cadrage:T('📐 Ouvrir un cadrage ?', '📐 Open a scoping?'), doc:T('📝 Mémoire de domaine', '📝 Domain memory') };
+const CARD_FR = { arbitrage:T('⚖️ Question pour toi', '⚖️ Question for you'), question:T('❓ Question pour toi', '❓ Question for you'), validation:T('✅ Validation — lancer le développement ?', '✅ Validation — start the development?'), cadrage:T('📐 Ouvrir un cadrage ?', '📐 Open a scoping?'), doc:T('📝 Mémoire de domaine', '📝 Domain memory'), flag:T('🚩 Flag à allumer en production ?', '🚩 Turn the feature flag on in production?') };
 // Les runs que la liste montre : ceux des demandes VIVANTES — un run en cours, un run depuis `since` (minuit), une carte
 // qui attend, ou un « à toi » du lanceur sur son dernier run — et alors TOUS les runs connus de la demande : sa
 // chronologie ne commence pas à minuit. Avant, seuls les runs du jour restaient : une PR à valider depuis la veille
@@ -1706,7 +1708,7 @@ function cardAnsweredText(hd, missing, j) {
 // Carte RÉPONDUE (relue dans le ticket, ou tout juste envoyée d'ici) → ce qu'on en garde à l'écran : quand, par qui, et
 // pour chaque question répondue son intitulé et le choix en clair (libellé de l'option, puis la précision libre).
 // PURE (testée : server/test/page-cards.test.ts).
-const DECIDED_FR = { arbitrage:T('⚖️ Arbitrage rendu', '⚖️ Ruling given'), validation:T('✅ Validation répondue', '✅ Validation answered'), cadrage:T('📐 Cadrage : réponse donnée', '📐 Scoping: answer given'), doc:T('📝 Mémoire de domaine : réponse donnée', '📝 Domain memory: answer given') };
+const DECIDED_FR = { arbitrage:T('⚖️ Arbitrage rendu', '⚖️ Ruling given'), validation:T('✅ Validation répondue', '✅ Validation answered'), cadrage:T('📐 Cadrage : réponse donnée', '📐 Scoping: answer given'), doc:T('📝 Mémoire de domaine : réponse donnée', '📝 Domain memory: answer given'), flag:T('🚩 Flag en production : réponse donnée', '🚩 Feature flag in production: answer given') };
 function cardDecision(card) {
   const f = cardForm(card), by = new Map((Array.isArray(card.answers) ? card.answers : []).filter(a => a && a.questionId != null).map(a => [String(a.questionId), a]));
   const lines = [];

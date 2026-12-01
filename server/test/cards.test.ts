@@ -14,6 +14,9 @@ describe('answerBody : ce que la commande reçoit', () => {
   test('demande invalide', () => {
     const ok = { hd: '42', card: '7', answers: [{ questionId: 'q', selected: ['a'] }] };
     expect(answerBody(ok)).not.toBeNull();
+    // Carte que l'orchestrateur tient lui-même (flag à allumer en production) : son numéro, hors de ceux du ticket, tient en 9 chiffres.
+    expect(answerBody({ ...ok, card: 900006300, answers: [{ questionId: 'decision', selected: ['plus-tard'] }] })?.card).toBe('900006300');
+    expect(answerBody({ ...ok, card: '9000063000' })).toBeNull();
     for (const j of [null, [ok], 'x', { ...ok, hd: '0' }, { ...ok, hd: '../1' }, { ...ok, card: 'abc' }, { ...ok, answers: [] }, { ...ok, answers: 'x' },
       { ...ok, answers: [{ selected: ['a'] }] }, { ...ok, answers: [{ questionId: '--dry-run', selected: ['a'] }] }, { ...ok, answers: [{ questionId: 'q', selected: 'a' }] },
       { ...ok, answers: [{ questionId: 'q', selected: ['a b'] }] }, { ...ok, answers: [{ questionId: 'q', other: 3 }] }, { ...ok, answers: [{ questionId: 'q', other: 'x'.repeat(2001) }] },

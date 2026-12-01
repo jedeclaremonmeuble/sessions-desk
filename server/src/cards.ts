@@ -11,6 +11,10 @@
 // lancer un correctif), `none` (rien) — et `hd`, la demande visée quand ce n'est pas celle de la carte. La page s'en
 // sert quand aucun run n'a suivi la réponse : elle dit le geste qui reste et le prépare (decisionTodo, page/app.js),
 // au lieu de redemander de décider. Ce serveur relaie les cartes telles quelles.
+// Une carte n'est pas forcément dans le ticket : la commande peut en servir une que l'orchestrateur tient lui-même.
+// `kind: flag` en est une — après une livraison, le feature flag de la PR est encore éteint en production, et la carte
+// propose de l'allumer. La page lui donne son titre et sa pastille (CARD_FR, runTodo) ; répondre passe par la même
+// commande `answer`, qui fait le geste ou le remet. Ce serveur n'allume rien et ne connaît pas l'outil de flags.
 // Chaque commande répond par UNE ligne JSON (la dernière de sa sortie). La vérité d'une carte est le ticket : la
 // commande le relit, et relit encore juste avant de répondre.
 import { execFile } from 'node:child_process';
