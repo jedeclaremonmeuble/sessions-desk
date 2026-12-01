@@ -161,7 +161,12 @@ longer explanations.
   5 minutes, and "merged" is what makes it ready. A pull request named by its number is looked for in the session's
   repository (the one of its own pull request, else of the folder it works in); GitHub only. A pull request merged
   before the point was noted is not what it waits for — a number looked for in the wrong repository lands on an old
-  one: the point then says "merged before this point — is it the right PR?" and nothing is announced.
+  one: the point then says "merged before this point — is it the right PR?" and nothing is announced. **A point that
+  waits for a release** ("after the deployment", "once #42 is in production") shows where its pull request stands
+  against production — not merged yet, merged and waiting, being rolled out, in production — from the `deployments`
+  module, and is announced when it gets there after the point was noted. The pull request is the one the wait
+  names, else the session's own. Without that module, or for another repository than the one it reads, the point
+  says that production is not followed and is never marked ready.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,
   send the same message to one or several other sessions: a search field finds them by title, pull request, branch or
@@ -907,7 +912,7 @@ notification and with the same delays (`delays.notifyAfterSeconds`, `delays.noti
 | `team` | A subject was handed over to a colleague, or one arrived |
 | `deploy`, `automation`, `launcher` | The alerts of those modules |
 | `connection` | A command-line tool lost its sign-in (`connections` module) |
-| `point` | The ticket a point left open was waiting for is finished (`modules.tickets.done`), or the pull request it was waiting for is merged: the point can be resumed |
+| `point` | The ticket a point left open was waiting for is finished (`modules.tickets.done`), or the pull request it was waiting for is merged, or in production when that is what it waited for: the point can be resumed |
 | `aidlc` | The plan of a session moved on (`aidlc` module): its work started, a phase is finished, the plan is finished — see [Milestones of a plan](#milestones-of-a-plan). No desktop notification: a line in the page's notifications only |
 
 Without `on`, the command runs for all of them. It is run without a shell, once per event, 30 s at most, four at a

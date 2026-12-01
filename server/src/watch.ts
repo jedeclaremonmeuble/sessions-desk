@@ -23,6 +23,7 @@ import { hostname } from 'node:os';
 import type { EventCommands, SdEvent } from './events.ts';
 import { awaitedTicket } from './point-tickets.ts';
 import { prAlerts } from './point-prs.ts';
+import { prodAlerts, prodPrUrl } from './point-prod.ts';
 
 export class Watch {
   readonly d: Dashboard;
@@ -251,8 +252,11 @@ export class Watch {
     // Pull request attendue par un point resté ouvert, mergée (point-prs.ts) : même annonce, même mémoire.
     if (this.d.cfg.primary) try {
       const tk = this.d.cfg.modules.tickets, title = (id: string): string | null => this.d.metaCache.get(id)?.title ?? null;
-      const items = prAlerts(this.d.points.awaiting(), (id) => this.d.prRepoOf(id), (url) => this.d.prInfo(url), title, (a) => !!awaitedTicket(a.wait, tk));
-      for (const a of this.d.pointTickets.once(st.now, items)) this.notify('point', { sessionId: a.sessionId, pid: 0 }, a.title, a.text);
+      const aw = this.d.points.awaiting(), repoOf = (id: string): string | null => this.d.prRepoOf(id), own = (id: string): string | null => this.d.metaCache.get(id)?.prUrl ?? null;
+      // Une mise en production attendue passe devant le merge (point-prod.ts) : « mise en production de la PR #42 » n'est pas prête au merge.
+      const prod = prodAlerts(aw, repoOf, own, (url) => this.d.prInfo(url), (url) => this.d.prodOf?.(url) ?? null, title, (a) => !!awaitedTicket(a.wait, tk));
+      const items = prAlerts(aw, repoOf, (url) => this.d.prInfo(url), title, (a) => !!awaitedTicket(a.wait, tk) || !!prodPrUrl(a.wait, repoOf(a.sessionId), own(a.sessionId)));
+      for (const a of this.d.pointTickets.once(st.now, [...prod, ...items])) this.notify('point', { sessionId: a.sessionId, pid: 0 }, a.title, a.text);
     } catch { /* idem */ }
     // Attentes sur quelqu'un d'autre (waits.ts) : restées sans réponse, puis récaps à envoyer. Textes du module.
     if (this.d.waits) try { for (const a of waitAlertsGrouped(this.d.waits.alerts(st))) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }

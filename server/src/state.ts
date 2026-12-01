@@ -24,6 +24,7 @@ import { AskJudge, claudeAskAsync } from './asks-judge.ts';
 import { lastMessageOf, Points } from './points.ts';
 import { awaitedTicket, awaitView, PointTickets } from './point-tickets.ts';
 import { awaitedPrUrl, prAwaitView, repoOfPr } from './point-prs.ts';
+import { prodAwaitView, prodPrUrl, type ProdSeen } from './point-prod.ts';
 import { T } from './i18n.ts';
 import type { WaitsSource } from './waits.ts';
 import { explainStatus, HOOK_SETTLE_MS, IDLE_CONFIRM_MS, SCREEN_AFTER_MS, type StatusExplain } from './explain.ts';
@@ -377,7 +378,9 @@ export class Dashboard {
       ? claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_POINTS_MODEL ?? process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5') : null,
       { legacy: { openPoints: this.sf('sessions-dashboard-open-points.json'), attention: this.sf('sessions-dashboard-attention.json') } });
     // Un ticket d'abord ; sinon une pull request (point-prs.ts), dans le dépôt de la session.
+    // Puis une mise en production (point-prod.ts) : avant le merge, car « mise en production de la PR #42 » cite aussi une PR.
     this.points.awaitOf = (wait, sid, since) => awaitView(wait, this.cfg.modules.tickets, (id) => this.pointTickets.reading(id))
+      ?? prodAwaitView(wait, this.prRepoOf(sid), this.metaCache.get(sid)?.prUrl ?? null, (url) => this.prInfo(url), (url) => this.prodOf?.(url) ?? null, since)
       ?? prAwaitView(wait, this.prRepoOf(sid), (url) => this.prInfo(url), since);
   }
 
@@ -764,6 +767,8 @@ export class Dashboard {
   prInfo(url: string | null): PrInfo | null { return url ? this.prState[url] ?? null : null; }
   /** Posé par qui assemble le serveur (http.ts) : « propriétaire/dépôt » du dépôt qui contient ce dossier (worktrees.ts). */
   repoSlug: ((dir: string) => string | null) | null = null;
+  /** Posé par qui assemble le serveur (http.ts) : où en est une PR par rapport à la production (module « deployments »). */
+  prodOf: ((url: string) => ProdSeen | null) | null = null;
   /** Le dépôt où chercher une PR qu'une session cite par son seul numéro : celui de sa propre PR, sinon celui du
    *  dossier où elle travaille ; null s'il n'est pas connu. */
   prRepoOf(sessionId: string): string | null {
@@ -778,7 +783,8 @@ export class Dashboard {
     const out = new Set<string>();
     for (const a of this.points.awaiting()) {
       if (awaitedTicket(a.wait, this.cfg.modules.tickets)) continue;
-      const u = awaitedPrUrl(a.wait, this.prRepoOf(a.sessionId)); if (u) out.add(u);
+      const repo = this.prRepoOf(a.sessionId);
+      const u = prodPrUrl(a.wait, repo, this.metaCache.get(a.sessionId)?.prUrl ?? null) ?? awaitedPrUrl(a.wait, repo); if (u) out.add(u);
     }
     return [...out];
   }
