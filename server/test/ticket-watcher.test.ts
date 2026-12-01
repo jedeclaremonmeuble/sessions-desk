@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   GROUP_MS, HOOK_MATCHER, defaultConfig, hookMatcher, installHook, judgeTicket, loadEvidence, loadWaits, nextStep, normTicketWatch, openTicketWait, parisAt, parseSeenBy, parseTicketNotes,
-  record, runPass, runTickets, saveWait, setOwner, summarize, ticketChat, ticketInjectionText, ticketReminderText, ticketTarget, ticketWait, ticketWaitFromHook,
+  appendValEvent, loadSeen, saveSeen, seenCase, seenOf, seenPhrase, ticketSeenText, validationSummaries, record, runPass, runTickets, saveWait, setOwner, summarize, ticketChat, ticketInjectionText, ticketReminderText, ticketTarget, ticketWait, ticketWaitFromHook,
   validationCommand, validationsDir, type ExportExec, type TicketNote, type TicketWatchConfig, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -120,6 +120,46 @@ describe('lecture des notes', () => {
   });
 });
 
+describe('lecture de la question face à qui elle est posée', () => {
+  const cm = { name: 'Camille Martin', at: P(19, 15, 5) }, dp = { name: 'Dominique Petit', at: P(19, 16) };
+  test('inconnue, vue par personne, par la personne attendue, par d\'autres, sans destinataire déclaré', () => {
+    expect(seenCase(undefined, ['Camille Martin'])).toEqual({ kind: 'unknown' });
+    expect(seenCase([], ['Camille Martin', null, ' '])).toEqual({ kind: 'nobody', to: ['Camille Martin'] });
+    expect(seenCase([dp, cm], ['camille MARTIN'])).toEqual({ kind: 'target', by: [cm] });
+    expect(seenCase([dp], ['Camille Martin'])).toEqual({ kind: 'others', to: ['Camille Martin'], by: [dp] });
+    expect(seenCase([dp], [])).toEqual({ kind: 'some', by: [dp] });
+  });
+  test('en quelques mots : « pas vue » nomme qui était attendu, « vue » dit par qui et quand', () => {
+    expect(seenPhrase(seenCase(undefined, []))).toBe('');
+    expect(seenPhrase(seenCase([], []))).toBe('vue par personne');
+    expect(seenPhrase(seenCase([], ['Camille Martin']))).toBe('pas vue par Camille Martin (vue par personne)');
+    expect(seenPhrase(seenCase([cm], ['Camille Martin']))).toBe('vue par Camille Martin (19/11 15:05)');
+    expect(seenPhrase(seenCase([dp], ['Camille Martin']))).toBe('pas vue par Camille Martin ; vue par Dominique Petit (19/11 16:00)');
+  });
+  test('le texte remis à la session : une relance qui ne compte pas comme une nouveauté, et qui n\'écrit à personne', () => {
+    const seenText = ticketSeenText(wait(), seenCase([cm], ['Camille Martin']), 'cmd dismiss');
+    expect(seenText.startsWith('🔔 Relance ')).toBe(true);
+    expect(seenText).toContain('est sans réponse, vue par Camille Martin (19/11 15:05). Ta question a été affichée');
+    expect(seenText).toContain('ni une réponse ni un accord');
+    expect(seenText).toContain('N\'écris à personne de ton propre chef');
+    expect(seenText).toContain('ferme l\'attente : cmd dismiss');
+    expect(ticketSeenText(wait(), seenCase([], ['Camille Martin']), 'x')).toContain('pas vue par Camille Martin (vue par personne). La personne attendue ne l\'a pas vue');
+    expect(seenText).not.toContain('\n');
+  });
+  test('la trace : chaque vue une fois, rattachée aux questions de son fil posées avant', () => {
+    fresh(); const vdir = validationsDir(dir);
+    saveSeen(vdir, 'sess-1', 'ticket', 'ticket:111111', [cm]);
+    saveSeen(vdir, 'sess-1', 'ticket', 'ticket:111111', [cm, dp]);
+    saveSeen(vdir, 'sess-1', 'ticket', 'ticket:222222', [dp]);
+    saveSeen(vdir, '../x', 'ticket', 'ticket:111111', [cm]);
+    expect(loadSeen(vdir, 'sess-1')).toHaveLength(3);
+    const all = loadSeen(vdir, 'sess-1');
+    expect(seenOf({ chatId: 'ticket:111111', expectedAt: T0, at: T0 }, all)).toEqual([cm, dp]);
+    expect(seenOf({ chatId: 'ticket:111111', expectedAt: P(19, 15, 50), at: T0 }, all)).toEqual([dp]);   // vue d'avant la question : pas la sienne
+    expect(seenOf({ chatId: null, expectedAt: T0, at: T0 }, all)).toEqual([]);
+  });
+});
+
 describe('jugement', () => {
   const asked = note('q', T0 - MIN, 'Alex', 'Faut-il inclure le standard ?', { own: true });
   test('les notes des autres, postérieures à la question, sont la réponse ; calmée après une minute', () => {
@@ -215,6 +255,33 @@ describe('passe', () => {
     expect(summarize(loadWaits(dir), true, T0 + 23 * MIN).sessions['sess-1']![0]).toMatchObject({ channel: 'ticket', status: 'open', seen: seenBy });
     await run(T0 + 32 * MIN, [QN]);
     expect(one().ticket!.seen).toEqual(seenBy);
+  });
+  test('échéance sans réponse : l\'alerte dit ce qu\'on sait de la lecture, la session l\'apprend une seule fois, la question en garde la trace', async () => {
+    fresh(); calls.length = 0; sent.length = 0;
+    saveWait(dir, wait());
+    appendValEvent(validationsDir(dir), { v: 1, evt: 'e1', kind: 'expect', at: T0, sessionId: 'sess-1', q: 'Q1', to: 'Camille Martin', chat: ticketChat('111111'), question: 'Faut-il inclure le standard ?', recordedBy: 'session' });
+    const seenBy = [{ name: 'Camille Martin', at: T0 + 5 * MIN }];
+    const run = async (now: number, ok: boolean) => { const r = res(); await runTickets(dir, TW, loadWaits(dir), loadWaits(dir), deliver(ok), r, opts(now, reader(out([{ ...QN, seenBy }])))); return r; };
+    await run(T0 + 12 * MIN, true);
+    expect(sent).toHaveLength(0);                                             // vue : rien n'est dit à la session avant l'échéance
+    expect(validationSummaries(validationsDir(dir), loadWaits(dir), T0 + 13 * MIN)['sess-1']!.items[0]).toMatchObject({ q: 'Q1', state: 'attendue', seenBy });
+    expect((await run(P(20, 10, 5), false)).alerted).toBe(1);                 // session occupée : l'alerte part, le mot à la session attend
+    expect(one()).toMatchObject({ status: 'open', alertedAt: P(20, 10, 5), seenNote: 'vue par Camille Martin (19/11 15:05)', seenTell: true });
+    expect(summarize(loadWaits(dir), true, P(20, 10, 6)).sessions['sess-1']![0]).toMatchObject({ seenNote: 'vue par Camille Martin (19/11 15:05)' });
+    await run(P(20, 10, 20), true);
+    expect(sent.filter((t) => t.startsWith('🔔 Relance — point de lecture'))).toHaveLength(2);   // la tentative refusée, puis la bonne
+    expect(one()).toMatchObject({ status: 'open', seenToldAt: P(20, 10, 20) }); expect(one().seenTell).toBeUndefined();
+    await run(P(20, 10, 40), true);
+    expect(sent).toHaveLength(2);                                             // dite une fois
+    expect(loadSeen(validationsDir(dir), 'sess-1')).toHaveLength(1);
+  });
+  test('échéance sans réponse, lecture inconnue : l\'alerte d\'avant, rien de plus pour la session', async () => {
+    fresh(); sent.length = 0;
+    saveWait(dir, wait());
+    const r = res();
+    await runTickets(dir, TW, loadWaits(dir), loadWaits(dir), deliver(true), r, opts(P(20, 10, 5), reader(out([QN]))));
+    expect(r.alerted).toBe(1); expect(sent).toHaveLength(0);
+    expect(one()).not.toHaveProperty('seenNote'); expect(one().seenTell).toBeUndefined();
   });
   test('commande en échec ou sortie illisible : l\'attente le dit et reste ouverte', async () => {
     fresh(); calls.length = 0;

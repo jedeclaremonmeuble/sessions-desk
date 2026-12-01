@@ -840,6 +840,10 @@ sign-in. Off by default.
   list). Leave the field out when the system does not say; seen is not read, and never counts as an answer. A ticket is read every `everyMinutes` (10 by default, 2 at least).
 - **No automatic reminder**: a reminder on a ticket would be one more note that notifies people. Without an answer you
   are alerted the next working day; "Remind now" on the page wakes the session, which writes the follow-up note.
+  When the command returns `seenBy`, that alert tells the two cases apart — "not seen by Camille Martin" (tell them
+  another way) or "seen by Camille Martin (10:42)" (remind them) — and the session is told once, at that moment, so
+  it can go on without the answer or say who to chase; it writes to nobody by itself. Each view is also kept with
+  the session’s business validations and shown under the question it concerns.
 
 ### Handing a session's questions to a colleague
 

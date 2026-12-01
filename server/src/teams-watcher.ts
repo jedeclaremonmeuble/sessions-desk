@@ -140,6 +140,9 @@ export interface Wait {
   ticket?: TicketRef;
   /** RÉCAP : le dernier récap envoyé qui porte cette attente (id du message Teams), et son numéro de point. */
   digest?: { id: string; n: number };
+  /** ÉCHÉANCE SANS RÉPONSE : ce qu'on savait de la lecture de la question quand l'alerte est partie (seenPhrase) ;
+   *  `seenTell` : reste à le dire à la session, une fois (`seenToldAt` : c'est fait). */
+  seenNote?: string; seenTell?: boolean | undefined; seenToldAt?: number;
 }
 /** Quelqu'un a vu une note (première vue, telle que l'outil de tickets la trace). « Vu » : affichée, pas forcément lue. */
 export interface Seen { name: string; at: number }
@@ -172,6 +175,8 @@ export interface SummaryWait {
   channel?: 'mail' | 'ticket'; pendingSend?: boolean;
   /** Ticket : qui a vu la note de la question (absent : inconnu ; vide : personne). */
   seen?: Seen[];
+  /** Alerte partie : ce qu'on savait alors de la lecture de la question (« pas vue par … », « vue par … »). */
+  seenNote?: string;
   /** Récap groupé : l'attente est un point d'un récap proposé (à envoyer par l'utilisateur) ou déjà envoyé. */
   digest?: 'proposed' | 'sent';
 }
@@ -638,6 +643,38 @@ export function parseTicketNotes(out: string): { title: string | null; notes: Ti
   return { title, notes };
 }
 
+/** Ce qu'on sait de la lecture d'une question, face aux personnes à qui elle est posée (`to` des questions déclarées).
+ *  unknown : la source ne le dit pas ; nobody : vue par personne ; target : vue par une personne attendue (`by` : elles) ;
+ *  others : vue, mais par aucune des personnes attendues ; some : vue, sans destinataire déclaré. Pur. */
+export type SeenCase = { kind: 'unknown' } | { kind: 'nobody'; to: string[] } | { kind: 'target' | 'some'; by: Seen[] } | { kind: 'others'; to: string[]; by: Seen[] };
+export function seenCase(seen: Seen[] | undefined, to: readonly (string | null | undefined)[]): SeenCase {
+  if (!seen) return { kind: 'unknown' };
+  const tos = [...new Set(to.map((t) => (t ?? '').trim()).filter(Boolean))];
+  if (!seen.length) return { kind: 'nobody', to: tos };
+  if (!tos.length) return { kind: 'some', by: seen };
+  const hit = seen.filter((s) => tos.some((t) => samePerson(t, s.name)));
+  return hit.length ? { kind: 'target', by: hit } : { kind: 'others', to: tos, by: seen };
+}
+/** Le cas, en quelques mots (alerte, injection). '' : lecture inconnue. « Vue » : affichée, pas forcément lue. Pur. */
+export function seenPhrase(c: SeenCase): string {
+  const names = (l: Seen[]) => clip(l.map((s) => `${s.name} (${hhmm(s.at)})`).join(', '), 160);
+  if (c.kind === 'unknown') return '';
+  if (c.kind === 'nobody') return c.to.length ? `pas vue par ${c.to.join(', ')} (vue par personne)` : 'vue par personne';
+  if (c.kind === 'others') return `pas vue par ${c.to.join(', ')} ; vue par ${names(c.by)}`;
+  return `vue par ${names(c.by)}`;
+}
+/** À l'échéance sans réponse, UNE fois : ce qu'on sait de la lecture de la question. Commence par la marque des relances
+ *  (quiet.ts) : ce tour ne compte pas comme une nouveauté. Aucune relance autonome sur un ticket : la session n'écrit
+ *  à personne, elle dit quoi faire. Pur. */
+export function ticketSeenText(w: Wait, c: SeenCase, dismissCmd: string): string {
+  const what = c.kind === 'target' || c.kind === 'some'
+    ? `Ta question a été affichée chez ces personnes sans qu'elles répondent : ce n'est ni une réponse ni un accord, et rien ne dit qu'elle a été lue.`
+    : `La personne attendue ne l'a pas vue dans le ticket (une notification lue ailleurs n'est pas comptée) : elle n'est peut-être pas au courant.`;
+  return `🔔 Relance — point de lecture sur le ${w.chatLabel ?? 'ticket'} : ta question du ${hhmm(w.firstSentAt ?? w.sentAt)} « ${clip(w.excerpt, 160)} » est sans réponse, ${seenPhrase(c)}. ${what}`
+    + ` N'écris à personne de ton propre chef. Si tu peux avancer sans cette réponse, continue et dis-le ; sinon dis à ${OWNER} qui relancer, et par quel moyen si la note n'a pas été vue.`
+    + ` Si tu n'en as plus besoin, ferme l'attente : ${dismissCmd}`;
+}
+
 /** Marge d'horloge entre le poste et l'outil de tickets. */
 export const TICKET_SKEW_MS = 2 * 60_000;
 /** La note de la question d'une attente : la dernière note du propriétaire écrite dans les 30 min qui précèdent
@@ -692,6 +729,7 @@ export function summarize(waits: Wait[], enabled: boolean, now: number, reminder
       firstSentAt: w.firstSentAt ?? w.sentAt, reminders: w.reminders ?? 0, next: st ? { kind: st.kind, at: st.at } : null, alertedAt: w.alertedAt ?? null, snoozeUntil: w.snoozeUntil ?? null,
       ...(w.channel === 'mail' ? { channel: 'mail' as const, pendingSend: !!w.mail?.pendingSend } : {}),
       ...(w.channel === 'ticket' ? { channel: 'ticket' as const, ...(w.ticket?.seen ? { seen: w.ticket.seen } : {}) } : {}),
+      ...(w.seenNote && w.alertedAt ? { seenNote: w.seenNote } : {}),
       ...(w.status === 'open' && proposed.has(w.messageId) ? { digest: 'proposed' as const } : w.status === 'open' && w.digest ? { digest: 'sent' as const } : {}),
     });
   }
@@ -1715,6 +1753,7 @@ export interface ValItem {
   state: ValState; to: string | null; expectedAt: number | null; chatId: string | null;
   /** ticket que la décision nomme (`--hd`), tel qu'écrit ; null sans ticket. */ hd?: string | null;
   /** « aucun ticket » dit explicitement (`--hd aucun`) : rien à recopier, et ce n'est pas un oubli. */ noTicket?: boolean;
+  /** qui a vu la question dans son fil (trace du veilleur) — une vue n'est pas une réponse. */ seenBy?: Seen[];
   /** non-qualifiee : auteurs des messages transmis, qui ne sont pas forcément la personne à qui la question est posée. */ repliedBy?: string[];
   /** dernière décision et sa recopie sur le ticket ('ok', 'skip:<raison>', 'echec', 'attente' ; 'a-venir' : ticket nommé après coup, pas encore recopiée). */ evt: string | null; exported?: string;
 }
@@ -2017,6 +2056,28 @@ export function saveEvidence(vdir: string, sid: string, channel: Evidence['chann
   const add = replies.filter((r) => !known.has(r.id)).map((r): Evidence => ({ v: 1, channel, chatId, messageId: r.id, from: r.from, at: r.at, text: clip(r.text, 4000) }));
   if (add.length) appendFileSync(join(vdir, `${sid}.evidence.jsonl`), add.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
 }
+/** Qui a vu la question posée dans un fil, tel que le veilleur l'a constaté : la trace gardée avec les validations de la
+ *  session (`<session>.seen.ndjson`, en ajout seul). Une vue n'est ni une réponse ni une décision. */
+export interface SeenRecord { v: 1; channel: 'ticket' | 'teams'; chatId: string; name: string; at: number }
+const seenFile = (vdir: string, sid: string) => join(vdir, `${sid}.seen.ndjson`);
+export const loadSeen = (vdir: string, sid: string): SeenRecord[] => (safeSid(sid) ? readJsonl<SeenRecord>(seenFile(vdir, sid)).filter((e) => e && e.v === 1 && typeof e.name === 'string' && typeof e.at === 'number') : []);
+/** Garde chaque vue une fois (par fil et par personne, à la même heure). */
+export function saveSeen(vdir: string, sid: string, channel: SeenRecord['channel'], chatId: string, seen: Seen[]): void {
+  if (!safeSid(sid) || !seen.length) return;
+  const key = (c: string, s: Seen) => `${c}|${s.name.toLowerCase()}|${s.at}`;
+  const known = new Set(loadSeen(vdir, sid).map((e) => key(e.chatId, e)));
+  const add = seen.filter((s) => !known.has(key(chatId, s))).map((s): SeenRecord => ({ v: 1, channel, chatId, name: s.name, at: s.at }));
+  if (!add.length) return;
+  mkdirSync(vdir, { recursive: true });
+  appendFileSync(seenFile(vdir, sid), add.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+}
+/** Les vues d'une question : celles de son fil, depuis sa déclaration (ou depuis la note écrite peu avant). Pur. */
+export function seenOf(i: Pick<ValItem, 'chatId' | 'expectedAt' | 'at'>, seen: SeenRecord[]): Seen[] {
+  if (!i.chatId) return [];
+  const from = (i.expectedAt ?? i.at) - EXPECT_LINK_MS, by = new Map<string, Seen>();
+  for (const s of [...seen].sort((a, b) => a.at - b.at)) if (s.chatId === i.chatId && s.at >= from && !by.has(s.name.toLowerCase())) by.set(s.name.toLowerCase(), { name: s.name, at: s.at });
+  return [...by.values()];
+}
 /** Questions ouvertes du fil d'une attente, relues sur disque (seulement au moment d'injecter ou de relancer). */
 function openFor(dir: string, w: Wait, now: number): ValItem[] {
   return openQuestions(foldValidations(loadValEvents(validationsDir(dir), w.sessionId), loadWaits(dir), now), w);
@@ -2040,6 +2101,8 @@ export function validationSummaries(vdir: string, waits: Wait[] = [], now = Date
       // Ticket nommé depuis la dernière passe : la raison gardée (« sans --hd ») est périmée, la note part à la suivante.
       d.exported = (x === 'skip:sans --hd' || x === 'skip:aucun ticket') && named!.get(d.evt ?? '')?.scope.hd ? 'a-venir' : x;
     }
+    const seen = loadSeen(vdir, sid);
+    if (seen.length) for (const i of s.items) { const l = seenOf(i, seen); if (l.length) i.seenBy = l; }
     if (s.items.length) out[sid] = s;
   }
   return out;
@@ -2102,6 +2165,10 @@ function moveOnce(dir: string, from: string, to: string): MoveResult {
     const add = readJsonl<Evidence>(pfOld).filter((e) => e && e.v === 1 && !known.has(e.messageId));
     if (add.length) writeAtomic(pfNew, lines([...add, ...cur]));
     rmSync(pfOld, { force: true });
+  }
+  if (existsSync(seenFile(vdir, from))) {
+    for (const e of loadSeen(vdir, from)) saveSeen(vdir, to, e.channel, e.chatId, [{ name: e.name, at: e.at }]);
+    rmSync(seenFile(vdir, from), { force: true });
   }
   const exOld = join(vdir, `${from}.exports.json`), exNew = join(vdir, `${to}.exports.json`);
   if (existsSync(exOld)) {
@@ -3050,7 +3117,7 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
       if (read.title) w.chatLabel = clip(`ticket ${w.ticket!.ref} « ${read.title} »`, 90);
       // Qui a vu la note de la question. Note introuvable ou commande muette : on garde ce qu'on savait.
       const seen = askedNote(w, read.notes)?.seenBy;
-      if (seen) w.ticket = { ...w.ticket!, seen };
+      if (seen) { w.ticket = { ...w.ticket!, seen }; if (!opts.dryRun) saveSeen(validationsDir(dir), w.sessionId, 'ticket', w.chatId, seen); }
       const delivered = new Set(all.filter((o) => o.sessionId === w.sessionId && o.chatId === w.chatId && o.status === 'injected').flatMap((o) => (o.replies ?? []).map((x) => x.id)));
       const v = judgeTicket(w, read.notes, delivered, now);
       if (v.kind === 'replies') {
@@ -3066,11 +3133,23 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
         const st = nextStep(w, cal);
         const forced = !!w.forceRemindAt;
         if (st && now >= st.at && (forced || inBusinessHours(now, cal))) {
-          if (st.kind === 'alert') { w = { ...w, alertedAt: now }; res.alerted++; }
+          if (st.kind === 'alert') {
+            // L'alerte dit ce qu'on sait de la lecture (pas vue / vue sans réponse) ; la session l'apprend une fois.
+            const note = seenPhrase(seenCase(w.ticket!.seen, openFor(dir, w, now).map((i) => i.to)));
+            w = { ...w, alertedAt: now, ...(note ? { seenNote: note, seenTell: true } : {}) }; res.alerted++;
+          }
           else if (st.kind === 'remind' && forced && !opts.dryRun) {
             const d = await deliver(w, ticketReminderText(w, `${self} act dismiss ${w.sessionId} ${w.messageId}`) + reminderQuestions(openFor(dir, w, now)));
             w = d.ok ? { ...d.w, reminders: st.n, lastRemindAt: now, forceRemindAt: undefined, snoozeUntil: undefined } : d.w;
             if (d.ok) res.reminded++;
+          }
+        }
+        if (w.seenTell && !opts.dryRun && inBusinessHours(now, cal)) {
+          const c = seenCase(w.ticket!.seen, openFor(dir, w, now).map((i) => i.to));
+          if (c.kind === 'unknown') w = { ...w, seenTell: undefined };
+          else {
+            const d = await deliver(w, ticketSeenText(w, c, `${self} act dismiss ${w.sessionId} ${w.messageId}`));
+            w = d.ok ? { ...d.w, seenTell: undefined, seenToldAt: now } : d.w;
           }
         }
       }

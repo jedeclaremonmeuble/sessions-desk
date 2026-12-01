@@ -1624,6 +1624,16 @@ describe('digestSettled : un récap envoyé en arrière-plan', () => {
 // ───── Validations métier : la ligne dit sur quel ticket la décision est en note, ou qu'elle n'en a aucun ─────
 const valLine = load('const LOCALE = "fr-FR";\n' + grabConst('VAL_FR') + grabConst('VAL_CH') + grabConst('valAge') + grab('valCopyNote') + grab('valChanged') + grab('valMany') + grab('valAnswerLine') + grab('validationLine') + grab('valNeedsTicket'), ['validationLine', 'valNeedsTicket', 'valAnswerLine']);
 
+describe('validationLine : qui a vu la question', () => {
+  const q = { q: 'Q1', state: 'attendue', to: 'Camille Martin', at: NOW, changes: 0, seenBy: [{ name: 'Camille Martin', at: NOW - 48 * MIN }] };
+  test('dit tant que la question attend ou a expiré ; jamais comme une décision', () => {
+    expect(valLine.validationLine!(q, NOW)).toBe('Q1 · ⏳ attendue de Camille Martin · 👁 vue par Camille Martin (20/11 09:12)');
+    expect(valLine.validationLine!({ ...q, state: 'sans-reponse' }, NOW)).toBe('Q1 · sans réponse de Camille Martin (attente expirée) · 👁 vue par Camille Martin (20/11 09:12)');
+    expect(valLine.validationLine!({ ...q, seenBy: [] }, NOW)).toBe('Q1 · ⏳ attendue de Camille Martin');
+    expect(valLine.validationLine!({ ...q, state: 'tranchee', decision: 'valide', validator: 'Camille Martin', channel: 'ticket' }, NOW)).not.toContain('👁');
+  });
+});
+
 describe('validationLine : la recopie sur le ticket', () => {
   const d = { q: 'Q1', state: 'tranchee', decision: 'valide', validator: 'Camille Martin', channel: 'teams', at: NOW, changes: 0, evt: 'e1' };
   const line = (x: object) => valLine.validationLine!({ ...d, ...x }, NOW) as string;
