@@ -836,6 +836,10 @@ and subject, in a few words).
 - A session that got the one-to-one chat asks again before each new question to that person: if another session
   waits there by then, it moves to a chat of its own, and keeps it. A one-to-one chat just given to a session is held
   for it for ten minutes, the time for it to write. With several people there is no one-to-one chat: always a group.
+- A session that moves from the taken one-to-one chat to a chat of its own takes its question along: its first
+  message there closes the wait it still had open in the one-to-one chat (reminder count kept). A reply already seen
+  in the one-to-one chat is still delivered. This is how sessions that share a one-to-one chat today spread out: each
+  one moves at its next reminder.
 - `"rooms": { "enabled": true, "always": true }` creates a group chat every time, whatever the one-to-one chat holds.
 - `"rooms": { "enabled": true, "reuse": true }` keeps the number of group chats down: before creating one, `room` takes
   over the chat a finished session left with the same people, and renames it to the new session's title. A chat is
