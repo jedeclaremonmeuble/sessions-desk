@@ -7,14 +7,72 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_MEMBERS_MAX, ROOM_TITLE_MAX, defaultConfig, knownRoom, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle,
-  type GraphSend, type RoomAsk, type RoomState,
+  ROOM_MEMBERS_MAX, ROOM_TITLE_MAX, defaultConfig, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  type ConvMsg, type GraphSend, type LinkState, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
 const NOW = Date.UTC(2026, 10, 20, 10, 0);
 const SID = 'aaaaaaaa-1111-4222-8333-444444444444', NEW = 'bbbbbbbb-1111-4222-8333-444444444444';
 const ME = '11111111-aaaa-4bbb-8ccc-222222222222', CAMILLE = '33333333-aaaa-4bbb-8ccc-444444444444';
 const ask = (o: Partial<RoomAsk> = {}): RoomAsk => ({ sessionId: SID, members: [CAMILLE], title: 'HD-111111 — Export des factures', ...o });
+
+describe('le fil dédié est suivi par sa session', () => {
+  const CHAT = '19:abc@thread.v2';
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'sd-room-suivi-')); });
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+  const links = () => (JSON.parse(readFileSync(join(dir, '_links.json'), 'utf8')) as LinkState).chats;
+  const msg = (id: string, at: number, who: ConvMsg['who'], text: string): ConvMsg => ({ id, at, who, from: who === 'me' ? null : 'Camille Martin', text, ack: false } as ConvMsg);
+  const listed = (recent: ConvMsg[]) => {
+    const last = recent.at(-1)!;
+    writeFileSync(join(dir, '_conversations.json'), JSON.stringify({ v: 1, since: NOW, at: NOW, chats: { [CHAT]: { label: 'HD-111111 — Export', type: 'group', webUrl: null, lastId: last.id, lastAt: last.at, lastFrom: last.from, who: last.who, excerpt: last.text, ack: false, mention: false, recent, recentFor: last.id } } }));
+  };
+  const pass = async (waits: Wait[], now: number) => {
+    const sent: string[] = [];
+    const r = await runLinks(dir, { inbound: defaultInbound }, waits, {
+      sessions: async () => [{ pid: 7, sessionId: SID, status: 'idle' }] as never, send: async (_pid, text) => { sent.push(text); return null; },
+      open: async () => 'pas attendu', reopen: async () => 'pas attendu',
+    }, { dryRun: false, now });
+    return { r, sent };
+  };
+
+  test('un fil que la vue par conversation n’a pas encore vu peut être suivi : il part de maintenant', () => {
+    expect(linkConversation(dir, CHAT, SID, NOW, { fromNow: true })).toMatch(/introuvable/);   // « follow » à la main : toujours refusé
+    expect(followRoom(dir, CHAT, SID, NOW)).toBeNull();
+    expect(links()[CHAT]).toMatchObject({ sessionId: SID, at: NOW, upTo: NOW, n: 1 });
+  });
+  test('redemander le fil ne remet pas le suivi à zéro ; un fil confié à une autre session le reste', () => {
+    followRoom(dir, CHAT, SID, NOW);
+    expect(followRoom(dir, CHAT, SID, NOW + 60_000)).toBeNull();
+    expect(links()[CHAT]!.at).toBe(NOW);
+    expect(followRoom(dir, CHAT, NEW, NOW + 60_000)).toContain('autre session');
+    expect(links()[CHAT]!.sessionId).toBe(SID);
+  });
+  test('session d’un autre poste : suivie seulement si ce poste lit par celui-ci', () => {
+    expect(followRoom(dir, CHAT, SID, NOW, 'portable')).toContain('ne lit pas');
+    expect(() => readFileSync(join(dir, '_links.json'))).toThrow();
+  });
+  test('tant que la session attend dans le fil, l’attente remet la réponse ; ce qui arrive ensuite lui est remis par le suivi', async () => {
+    followRoom(dir, CHAT, SID, NOW);
+    const question = msg('1000001', NOW + 1000, 'me', 'Peux-tu confirmer l’export ?'), answer = msg('1000002', NOW + 60_000, 'other', 'Oui, confirmé.');
+    const wait: Wait = { v: 1, sessionId: SID, chatId: CHAT, messageId: question.id, sentAt: question.at, excerpt: question.text, cwd: null, status: 'open' };
+    saveWait(dir, wait);
+    listed([question, answer]);
+    expect((await pass([wait], NOW + 30 * 60_000)).sent).toEqual([]);   // attente ouverte : rien en double
+    // Réponse remise par l'attente, puis un message tardif.
+    const done = { ...wait, status: 'injected', replies: [{ id: answer.id, at: answer.at, from: 'Camille Martin', text: answer.text, files: [] }] } as Wait;
+    const late = msg('1000003', NOW + 3 * 3_600_000, 'other', 'Finalement il manque une colonne.');
+    listed([question, answer]);
+    expect((await pass([done], NOW + 2 * 3_600_000)).sent).toEqual([]);   // rien de neuf depuis la réponse
+    listed([question, answer, late]);
+    const { r, sent } = await pass([done], NOW + 4 * 3_600_000);
+    expect(r.delivered).toBe(1);
+    expect(sent.length).toBe(1);
+    expect(sent[0]).toContain('Finalement il manque une colonne.');
+    expect(sent[0]).not.toContain('Oui, confirmé.');
+    expect(sent[0]).toContain('Suite du fil Teams');
+  });
+});
 
 describe('la demande d’un fil dédié', () => {
   test('personnes en minuscules, sans doublon, triées ; titre sur une ligne', () => {
@@ -57,6 +115,13 @@ describe('la demande d’un fil dédié', () => {
     expect(l).toContain('fil dédié créé « HD-111111 — Export » — chatId 19:abc@thread.v2');
     expect(l).toContain('teams_send_chat_message');
     expect(roomLine({ chatId: '19:abc@thread.v2', title: 'x', created: false }, 2)).toContain('fil dédié de cette session');
+  });
+  test('ce que la session lit sur le suivi : suivi, pas suivi, ou rien quand on ne le sait pas', () => {
+    const r = { chatId: '19:abc@thread.v2', title: 'x', created: true };
+    expect(roomLine({ ...r, followed: true }, 1)).toContain('Ce fil est suivi');
+    expect(roomLine({ ...r, followed: true }, 1)).toContain('unfollow 19:abc@thread.v2');
+    expect(roomLine({ ...r, followed: false }, 1)).toContain('PAS suivi');
+    expect(roomLine(r, 1)).not.toContain('suivi');
   });
 });
 
@@ -132,6 +197,19 @@ describe('la commande « room »', () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toContain('chatId 19:abc@thread.v2');
     const j = run(['room', '--stdin'], on, JSON.stringify({ sessionId: SID, members: [CAMILLE], title: 'peu importe' }));
-    expect(JSON.parse(j.stdout)).toEqual({ chatId: '19:abc@thread.v2', title: 'HD-111111 — Export', created: false });
+    expect(JSON.parse(j.stdout)).toEqual({ chatId: '19:abc@thread.v2', title: 'HD-111111 — Export', created: false, followed: false });
+    expect(r.stdout).toContain('PAS suivi');   // vue par conversation éteinte : personne ne remettrait la suite
+  });
+  test('vue par conversation allumée : le fil est suivi par la session, et la commande le dit ; demande d’un autre poste sans son nom : pas de suivi', () => {
+    const waits = join(root, 'waits'); mkdirSync(waits);
+    writeFileSync(join(waits, '_rooms.json'), JSON.stringify({ v: 1, rooms: { [`${SID}|${CAMILLE}`]: { chatId: '19:abc@thread.v2', sessionId: SID, members: [CAMILLE], title: 'HD-111111 — Export', at: NOW } } } satisfies RoomState));
+    const on = { enabled: true, rooms: { enabled: true }, conversations: { enabled: true } };
+    const j = run(['room', '--stdin'], on, JSON.stringify({ sessionId: SID, members: [CAMILLE], title: 'x' }));
+    expect(JSON.parse(j.stdout)).toMatchObject({ chatId: '19:abc@thread.v2', followed: false });
+    expect(() => readFileSync(join(waits, '_links.json'))).toThrow();
+    const r = run(['room', CAMILLE, '--title', 'x', '--session', SID], on);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('Ce fil est suivi');
+    expect((JSON.parse(readFileSync(join(waits, '_links.json'), 'utf8')) as LinkState).chats['19:abc@thread.v2']).toMatchObject({ sessionId: SID, n: 1 });
   });
 });

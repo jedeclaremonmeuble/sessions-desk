@@ -832,6 +832,10 @@ and subject, in a few words).
 - The same session asking the same person again gets the same chat, and so does the session that takes over after a
   context handoff. Another session gets another chat.
 - Creating the chat sends nothing: the first message is the session's question.
+- The session follows its chat from the start: once its question is answered, what is written there later is still
+  handed to it, and reopens it if it was closed. This is the thread hand-over of the 💬 view, so it needs
+  `"conversations": { "enabled": true }` on the machine that reads Teams; `room` says whether the chat is followed. It
+  lasts until the session runs `unfollow <chatId>` or you detach the thread from the 💬 view.
 - Nothing tells a session to do this by itself: say it where you tell your sessions how to write on Teams (your own
   instructions), for instance "before a question on Teams, open this session's thread with `room` and post there".
 - Your colleague gets one more chat per session that asks them something. A group chat cannot be deleted, only hidden
