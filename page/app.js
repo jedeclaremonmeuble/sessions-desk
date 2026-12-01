@@ -3167,6 +3167,63 @@ function flagBlock(it) {
   box.append(l2);
   return box;
 }
+// ── Tableaux de suivi de la session (module « tracking » : it.tracking ; serveur : tracking.ts) ──
+// L'état d'un tableau : ce qu'on en dit et sa couleur. Un état que la page ne connaît pas est montré tel quel, en
+// gris. PURE (testée).
+function trackStateView(state) {
+  if (state === 'live') return { level: 'ok', text: T('publié', 'published') };
+  if (state === 'proposed') return { level: 'pending', text: T('indicateurs proposés', 'indicators proposed') };
+  if (state === 'drafting') return { level: 'pending', text: T('en préparation', 'being prepared') };
+  if (state === 'review') return { level: 'pending', text: T('en relecture', 'in review') };
+  return { level: 'draft', text: typeof state === 'string' && state ? state : T('inconnu', 'unknown') };
+}
+// Les lignes du bloc, dans l'ordre reçu : le tableau (titre, adresse http(s) seulement, état, depuis quand, PR) et
+// ses indicateurs (nom, cible, ce qu'il dit). PURE (testée).
+function trackRows(tr) {
+  const list = tr && Array.isArray(tr.list) ? tr.list.filter(b => b && typeof b.id === 'string' && typeof b.title === 'string' && b.title) : [];
+  return list.map(b => ({
+    id: b.id, title: b.title, url: typeof b.url === 'string' && /^https?:\/\//i.test(b.url) ? b.url : '', live: b.state === 'live', ...trackStateView(b.state),
+    since: typeof b.since === 'number' && b.since > 0 ? b.since : null, pr: Number.isInteger(b.pr) && b.pr > 0 ? b.pr : null,
+    kpis: (Array.isArray(b.kpis) ? b.kpis : []).filter(k => k && typeof k.name === 'string' && k.name).map(k => ({ name: k.name, target: typeof k.target === 'string' ? k.target : '', why: typeof k.why === 'string' ? k.why : '' })),
+  }));
+}
+// La pastille de la ligne : présente dès qu'un tableau est rattaché ; grisée (draft) quand aucun n'est publié ; elle
+// mène droit au tableau quand un seul est publié et qu'il a une adresse. null sans tableau. PURE (testée).
+function trackTag(tr) {
+  const rows = trackRows(tr); if (!rows.length) return null;
+  const live = rows.filter(r => r.live);
+  return { level: live.length ? 'ok' : 'draft', url: live.length === 1 ? live[0].url : '', text: T('suivi', 'tracking'),
+    tip: (live.length ? T('Tableau de suivi de ce que la session a livré :\n', 'Tracking board of what the session delivered:\n') : T('Suivi pas encore publié :\n', 'Tracking not published yet:\n')) + rows.map(r => r.title + ' — ' + r.text).join('\n') };
+}
+function trackTagEl(it, cls) {
+  const g = isLive(it) ? trackTag(it.tracking) : null; if (!g) return null;
+  const x = el(g.url ? 'a' : 'span', cls + ' tracktag ' + g.level, '📊 ' + g.text); x.title = g.tip;
+  if (g.url) { x.href = g.url; x.target = '_blank'; x.rel = 'noopener'; x.addEventListener('click', e => e.stopPropagation()); }
+  return x;
+}
+function trackBlock(it) {
+  const tr = it.tracking, rows = trackRows(tr); if (!rows.length) return null;
+  const box = el('div', 'envbox flagbox trackbox');
+  { const h = el('div', 'gl'); const w = el('span', 'gw', '📊 ' + T('Suivi', 'Tracking')); w.title = T('Par quels indicateurs on saura si ce qui a été livré marche, et le tableau qui les suit', 'The indicators that will tell whether what was delivered works, and the board that follows them'); h.append(w); box.append(h); }
+  for (const r of rows) {
+    const line = el('div', 'gl');
+    const w = el(r.url ? 'a' : 'span', 'gw', r.title); if (r.url) { w.href = r.url; w.target = '_blank'; w.rel = 'noopener'; }
+    line.append(w, el('span', 'tag ' + r.level, r.text));
+    if (r.since) line.append(' · ' + T('depuis ' + ago(data.now - r.since), 'for ' + ago(data.now - r.since)));
+    if (r.pr) line.append(' · PR #' + r.pr);
+    box.append(line);
+    for (const k of r.kpis) {
+      const kl = el('div', 'gl tk'); kl.append(el('span', 'tkn', k.name));
+      if (k.target) kl.append(' — ' + T('cible : ', 'target: ') + k.target);
+      if (k.why) kl.title = k.why;
+      box.append(kl);
+    }
+  }
+  const l2 = el('div', 'gl gl2'); l2.textContent = tr.at ? T('lu il y a ' + ago(data.now - tr.at), 'read ' + ago(data.now - tr.at) + ' ago') : '';
+  if (tr.error) { const t = el('span', 'tag ko', T('relevé en échec', 'reading failed')); t.title = T('La commande du module « tracking » a échoué : ce qui est affiché date du dernier relevé réussi', 'The command of the "tracking" module failed: what is shown dates from the last successful reading'); l2.append(t); }
+  box.append(l2);
+  return box;
+}
 
 // ── Ménage : fermer d'un coup les sessions qui peuvent se fermer (le serveur revérifie la règle) ──
 // La fermeture tourne EN FOND sur le serveur (jusqu'à 15 s par session) : la demande répond tout de suite, l'état
@@ -3622,6 +3679,7 @@ function mosaicTile(t) {
     { const x = browserTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = aidlcTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = flagTagEl(it, 'tag'); if (x) sub.append(' ', x); }
+    { const x = trackTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = accountTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = attentionTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     const fu = mosaicFull.get(t.key);
@@ -5030,6 +5088,7 @@ function renderList() {
       { const x = browserTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = aidlcTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = flagTagEl(it, 'tw'); if (x) r.append(x); }
+      { const x = trackTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = accountTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = attentionTagEl(it, 'tw'); if (x) r.append(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
@@ -7307,6 +7366,7 @@ function renderDetail(force) {
   { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = aidlcTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = flagTagEl(it, 'tag'); if (t) chip.append(t); }
+  { const t = trackTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = accountTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = attentionTagEl(it, 'tag'); if (t) chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
@@ -7406,6 +7466,7 @@ function renderDetail(force) {
   if (isLive(it)) fiche.append(gitBlock(it));
   { const eb = it.kind === 'open' && data.environments ? envBlock(it) : null; if (eb) fiche.append(eb); }
   { const fb = isLive(it) && it.flags ? flagBlock(it) : null; if (fb) fiche.append(fb); }
+  { const tb = isLive(it) && it.tracking ? trackBlock(it) : null; if (tb) fiche.append(tb); }
   { const gb = gestData ? gestBlock(it) : null; if (gb) fiche.append(gb); }
   // Résumé de la session : sa section de la colonne, sinon un bloc dépliable de l'en-tête.
   if (it.sessionId) {

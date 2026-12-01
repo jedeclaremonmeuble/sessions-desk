@@ -396,6 +396,8 @@ export class Launcher {
 
   /** Flags d'une demande (module « flags »), posé par le serveur ; null : aucun relevé. */
   flagsOf: ((hd: string) => unknown) | null = null;
+  /** Tableaux de suivi d'une demande (module « tracking »), posé par le serveur ; null : aucun relevé. */
+  trackingOf: ((hd: string) => unknown) | null = null;
   #shown: string[] = [];
   /** Les demandes ouvertes de la dernière liste servie à la page, la plus récente d'abord ; vide avant elle. */
   shownRequests(): string[] { return this.#shown; }
@@ -735,7 +737,9 @@ export class Launcher {
         conclusion: r.conclusion, fixKinds: r.fixKinds, fixFlags: r.fixFlags, waitingOn: r.waitingOn, ask: r.ask, scoping: r.scoping, abandoned: dropped.has(hd), outside });
       // Module « flags » : les flags de la demande, tels que la commande du poste les a lus ; rien sans relevé.
       const flags = this.flagsOf?.(hd) ?? null;
-      r.view = flags ? { ...view, flags } : view;
+      // Module « tracking » : ses tableaux de suivi, de la même façon.
+      const tracking = this.trackingOf?.(hd) ?? null;
+      r.view = flags || tracking ? { ...view, ...(flags ? { flags } : {}), ...(tracking ? { tracking } : {}) } : view;
       if (latest && !view.closed && view.band?.look !== 'prod') listed.push(hd);
       // Rien de livré par le lanceur sur une demande ouverte : ses PR sont peut-être mergées par une autre voie.
       if (latest && this.#outside && view.band?.look === 'none' && view.closed !== 'dropped' && view.band.kind !== 'merged-outside') this.#outside.watch(hd);

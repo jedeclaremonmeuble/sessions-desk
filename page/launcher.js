@@ -1201,6 +1201,7 @@ function renderRunDetail(it, force) {
     head.append(box); }
   { const ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags)); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   { const fb = vw.flags ? flagBlock({ flags: vw.flags }) : null; if (fb) head.append(fb); }
+  { const tb = vw.tracking ? trackBlock({ tracking: vw.tracking }) : null; if (tb) head.append(tb); }
   { const lv = r.running ? runLiveLine(r.live, Date.now()) : null;
     if (lv) {
       const box = el('div', 'runlive' + (lv.stale ? ' stale' : ''));
