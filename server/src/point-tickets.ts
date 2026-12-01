@@ -121,6 +121,14 @@ export class PointTickets {
     if (out.length) this.#save();
     return out;
   }
+  /** Annonces d'une autre attente (une pull request mergée, point-prs.ts) : chaque clé n'est rendue qu'une fois, avec
+   *  la même mémoire que les tickets. */
+  once(now: number, items: readonly { key: string; alert: AwaitAlert }[]): AwaitAlert[] {
+    const out: AwaitAlert[] = [];
+    for (const it of items) { if (this.#told.has(it.key)) continue; this.#told.set(it.key, now); out.push(it.alert); }
+    if (out.length) this.#save();
+    return out;
+  }
   #save(): void {
     const last = <V>(m: Map<string, V>, at: (v: V) => number): [string, V][] => [...m.entries()].sort((a, b) => at(b[1]) - at(a[1])).slice(0, KEEP);
     const readings = last(this.#readings, (r) => r.at), told = last(this.#told, (t) => t);
