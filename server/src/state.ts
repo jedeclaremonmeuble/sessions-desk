@@ -22,6 +22,7 @@ import { accountSince, activeAccount, expectedAccount, markActiveAccount, onForm
 import { isProbeCwd } from './usage-probe.ts';
 import { AskJudge, claudeAskAsync } from './asks-judge.ts';
 import { lastMessageOf, Points } from './points.ts';
+import { awaitView, PointTickets } from './point-tickets.ts';
 import { T } from './i18n.ts';
 import type { WaitsSource } from './waits.ts';
 import { explainStatus, HOOK_SETTLE_MS, IDLE_CONFIRM_MS, SCREEN_AFTER_MS, type StatusExplain } from './explain.ts';
@@ -332,6 +333,8 @@ export class Dashboard {
   /** Points de chaque session — restés ouverts, ou déclarés par elle (points.ts) : le petit modèle n'est appelé que par le serveur principal
    *  en écriture, hors --no-background ; les autres relisent le fichier. `SD_OPEN_POINTS=0` l'éteint. */
   points!: Points;
+  /** L'état des tickets que des points attendent (point-tickets.ts). */
+  pointTickets!: PointTickets;
   /** Brouillons de nouvelle session (drafts.ts) : enregistrés sans être lancés. */
   readonly drafts: Drafts;
   /** Tâches programmées par les sessions elles-mêmes (scheduled.ts) : lignes utiles de chaque transcript. */
@@ -367,9 +370,12 @@ export class Dashboard {
     this.initReboot();
     if (cfg.allowWrite && !cfg.noBackground && process.env.SD_ASK_JUDGE !== '0')
       this.askJudge = new AskJudge(this.sf('sessions-ask-verdicts.json'), claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5'));
+    // Le ticket qu'un point attend (point-tickets.ts) : son état est joint au point ; lu par le serveur principal seulement.
+    this.pointTickets = new PointTickets(this.sf('sessions-dashboard-point-tickets.json'));
     this.points = new Points(this.sf('sessions-dashboard-points.json'), cfg.primary && cfg.allowWrite && !cfg.noBackground && process.env.SD_OPEN_POINTS !== '0'
       ? claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_POINTS_MODEL ?? process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5') : null,
       { legacy: { openPoints: this.sf('sessions-dashboard-open-points.json'), attention: this.sf('sessions-dashboard-attention.json') } });
+    this.points.awaitOf = (wait) => awaitView(wait, this.cfg.modules.tickets, (id) => this.pointTickets.reading(id));
   }
 
   // ───── chemins ─────

@@ -398,6 +398,12 @@
               "maxItems": 12,
               "items": { "type": "string", "minLength": 1, "maxLength": 400 }
             },
+            "done": {
+              "type": "array",
+              "description": "The status labels (the status field of the JSON that lookup prints) that mean a ticket is finished on this machine, compared without case. A point a session left open while waiting for a ticket shows that ticket's status; when it reaches one of these, the point is announced once (notification of kind point). Without it, the status is shown and nothing is announced.",
+              "maxItems": 20,
+              "items": { "type": "string", "minLength": 1, "maxLength": 60 }
+            },
             "fromTools": {
               "type": "array",
               "description": "Tools whose result names a ticket the session takes on (one it creates, one it declares it handles): the tagger gives the session that ticket, as if its first message cited it. field: a key of the JSON object the tool returns as text, holding a reference or an id. A result without that key (a dry run), an error or a subagent's call counts for nothing.",
@@ -514,7 +520,8 @@
                     "automation",
                     "launcher",
                     "connection",
-                    "aidlc"
+                    "aidlc",
+                    "point"
                   ]
                 }
               },

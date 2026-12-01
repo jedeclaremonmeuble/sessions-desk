@@ -21,11 +21,11 @@ describe('tickets : lecture du module', () => {
   });
   test('tout déclaré : gardé tel quel', () => {
     expect(parseTickets({ pattern: 'TK(\\d+)', ref: 'TK{id}', url: 'https://tickets.example.com/v/{id}/vue', label: ' Suivi ', lookup: ['node', 'C:\\outils\\t.mjs', 'lire', '{id}'] }))
-      .toEqual({ pattern: 'TK(\\d+)', ref: 'TK{id}', url: 'https://tickets.example.com/v/{id}/vue', label: 'Suivi', lookup: ['node', 'C:\\outils\\t.mjs', 'lire', '{id}'] });
+      .toEqual({ pattern: 'TK(\\d+)', ref: 'TK{id}', url: 'https://tickets.example.com/v/{id}/vue', label: 'Suivi', lookup: ['node', 'C:\\outils\\t.mjs', 'lire', '{id}'], done: [] });
   });
   test('sans adresse, nom ni commande : pas de lien, pas de lecture — aucune clé de secours', () => {
     const t = parseTickets({ pattern: 'ABC-\\d{6}' });
-    expect(t).toEqual({ pattern: 'ABC-\\d{6}', ref: 'ABC-{id}', url: '', label: '', lookup: [] });
+    expect(t).toEqual({ pattern: 'ABC-\\d{6}', ref: 'ABC-{id}', url: '', label: '', lookup: [], done: [] });
     expect(ticketsView(t)).toEqual({ pattern: 'ABC-\\d{6}', ref: 'ABC-{id}', url: '', label: '', lookup: false });
   });
   test('adresse sans {id} : l’identifiant est collé au bout ; adresse non http : ignorée', () => {

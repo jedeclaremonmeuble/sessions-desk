@@ -48,6 +48,7 @@
         "ticket",
         "{id}"
       ],
+      "done": ["Resolved", "Closed"],
       "fromTools": [
         { "tool": "mcp__tickets__create_ticket", "field": "reference" }
       ]

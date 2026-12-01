@@ -9,11 +9,12 @@
 //     "ref": "ABC-{id}",                             // comment écrire une référence à partir de l'identifiant
 //     "url": "https://tickets.example.com/t/{id}",   // l'adresse d'un ticket
 //     "label": "Ticket",                             // le nom de l'outil dans la page
-//     "lookup": ["python", "C:\\outils\\tickets.py", "ticket", "{id}"]   // lecture seule : JSON du ticket sur stdout
+//     "lookup": ["python", "C:\\outils\\tickets.py", "ticket", "{id}"],  // lecture seule : JSON du ticket sur stdout
+//     "done": ["Résolu", "Clos"]                     // les états qui valent « fini » : un point qui attend ce ticket est annoncé
 //   } }
 //
 // Absents : `ref` = le début littéral du motif suivi de {id} (« ABC-\d{4} » → « ABC-{id} ») ; `url` : pas de lien ;
-// `label` : « Ticket » ; `lookup` : aucun ticket n'est lu. Le lanceur et l'étiqueteur passent par ce module : ils ne
+// `label` : « Ticket » ; `lookup` : aucun ticket n'est lu ; `done` : aucun état ne vaut « fini ». Le lanceur et l'étiqueteur passent par ce module : ils ne
 // connaissent aucune forme de référence.
 //
 // ── LE CONTRAT DE LECTURE. `lookup` imprime sur sa sortie standard UN objet JSON (UTF-8), et sort avec un code non nul
@@ -81,6 +82,9 @@ export interface TicketsModule {
   label: string;
   /** Commande de lecture d'un ticket, `{id}` remplacé ([] : aucune). */
   lookup: string[];
+  /** Les états (`status` du contrat de lecture) qui valent « fini » sur ce poste ([] : aucun n'est tenu pour tel) :
+   *  un point qui attend un ticket est annoncé quand celui-ci y arrive (point-tickets.ts). */
+  done: string[];
 }
 /** Ce que la page reçoit : tout sauf la commande (elle ne la lance pas). */
 export interface TicketsView { pattern: string; ref: string; url: string; label: string; lookup: boolean }
@@ -117,6 +121,16 @@ function lookupCommand(v: unknown): string[] {
   return v.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 400 && !/[\r\n"]/.test(a)) ? [...v as string[]] : [];
 }
 
+/** États « finis » : 20 libellés au plus, 60 caractères, sans doublon (casse ignorée). PURE. */
+function doneStatuses(v: unknown): string[] {
+  const out: string[] = [];
+  for (const x of Array.isArray(v) ? v : []) {
+    const s = typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+    if (s && out.length < 20 && !out.some((o) => o.toLowerCase() === s.toLowerCase())) out.push(s);
+  }
+  return out;
+}
+
 /** Le module « tickets » d'après la section `modules.tickets`. Sans motif valable : null (module éteint). PURE. */
 export function parseTickets(raw: unknown): TicketsModule | null {
   const t = obj(raw); const pattern = ticketPattern(t?.pattern); if (!t || !pattern) return null;
@@ -125,7 +139,7 @@ export function parseTickets(raw: unknown): TicketsModule | null {
   let url = httpUrl(t.url);
   if (url && !url.includes('{id}')) url += '{id}';
   const label = typeof t.label === 'string' ? t.label.trim().slice(0, 30) : '';
-  return { pattern, ref, url, label, lookup: lookupCommand(t.lookup) };
+  return { pattern, ref, url, label, lookup: lookupCommand(t.lookup), done: doneStatuses(t.done) };
 }
 
 export const ticketsView = (t: TicketsModule | null): TicketsView | null =>
