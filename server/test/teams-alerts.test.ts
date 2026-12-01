@@ -17,6 +17,10 @@ describe('teamsAlertsDue', () => {
     expect(a).toEqual([{ session: { sessionId: 'aaaaaaaa-1111', pid: 42 }, title: "🔔 Camille n'a pas répondu (2 relances)", text: 'Fil Camille — « tu as vu ? »', who: 'Camille' }]);
     expect(teamsAlertsDue(summary, seen, { now, sessions: sess })).toEqual([]);
   });
+  it('lecture de la question connue à l’échéance : le titre dit « pas vue » ou « vue », pas un nombre de relances', () => {
+    const a = teamsAlertsDue({ sessions: { 'aaaaaaaa-1111': [wait({ chatLabel: 'ticket HD-111111', reminders: 0, alertedAt: now, seenNote: 'pas vue par Camille Martin (vue par personne)' })] } }, new Set(), { now, sessions: sess });
+    expect(a[0]!.title).toBe('🔔 ticket HD-111111 : sans réponse, pas vue par Camille Martin (vue par personne)');
+  });
   it('ignore les attentes non alertées et les alertes de plus de 10 min (sans les renotifier ensuite)', () => {
     const seen = new Set<string>();
     const summary = { sessions: { 'aaaaaaaa-1111': [wait({}), wait({ messageId: 'm2', alertedAt: now - 700000 })] } };

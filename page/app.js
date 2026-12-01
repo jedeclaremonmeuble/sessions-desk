@@ -1765,12 +1765,15 @@ function valAnswerLine(a) {
 function validationLine(i, now) {
   const at = new Date(i.at).toLocaleString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const since = i.expectedAt ? T(' depuis ', ' for ') + valAge((now || Date.now()) - i.expectedAt) : '';
+  // Qui a vu la question (trace du veilleur) : dit tant qu'elle attend. Une vue n'est pas une réponse.
+  const hm = t => new Date(t).toLocaleString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const seen = Array.isArray(i.seenBy) && i.seenBy.length ? T(' · 👁 vue par ', ' · 👁 seen by ') + i.seenBy.slice(0, 3).map(s => s.name + ' (' + hm(s.at) + ')').join(', ') + (i.seenBy.length > 3 ? ' +' + (i.seenBy.length - 3) : '') : '';
   if (!i.withdrawn && (i.state === 'attendue' || i.state === 'non-qualifiee' || i.state === 'sans-reponse'))
-    return i.q + ' · ' + (i.state === 'attendue' ? T('⏳ attendue de ', '⏳ expected from ') + (i.to || '?') + since
+    return i.q + ' · ' + (i.state === 'attendue' ? T('⏳ attendue de ', '⏳ expected from ') + (i.to || '?') + since + seen
       : i.state === 'non-qualifiee' ? (i.repliedBy && i.repliedBy.length
         ? T('⚠️ message de ' + i.repliedBy.join(', ') + ' transmis, la session n’a rien enregistré', '⚠️ message from ' + i.repliedBy.join(', ') + ' passed on, the session recorded nothing')
         : T('⚠️ une réponse a été transmise, la session n’a rien enregistré', '⚠️ a reply was passed on, the session recorded nothing'))
-      : T('sans réponse de ' + (i.to || '?') + ' (attente expirée)', 'no reply from ' + (i.to || '?') + ' (wait expired)'));
+      : T('sans réponse de ' + (i.to || '?') + ' (attente expirée)', 'no reply from ' + (i.to || '?') + ' (wait expired)') + seen);
   // Plusieurs personnes : qui a dit quoi, et l'alerte quand un accord et un refus se font face. Le détail de chacune
   // (date, canal, recopie) est dans la question dépliée.
   if (valMany(i))

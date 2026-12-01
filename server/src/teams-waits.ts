@@ -60,7 +60,9 @@ export function teamsAlertsDue(summary: unknown, alerted: Set<string>, st: Alert
       const s = st.sessions.find((x) => x.sessionId === sid);
       const who = w.chatLabel ? psString(w.chatLabel) : 'le chat Teams';
       const label = s ? psString(s.title ?? s.name) : sid.slice(0, 8);
-      out.push({ session: { sessionId: sid, pid: s ? Number(s.pid) : 0 }, title: `🔔 ${who} n'a pas répondu (${psString(w.reminders)} relances)`, text: `${label} — « ${psString(w.excerpt)} »`, who });
+      // Ce qu'on savait de la lecture de la question à l'échéance : « pas vue » (prévenir autrement) ou « vue » (relancer).
+      const seen = typeof w.seenNote === 'string' && w.seenNote ? psString(w.seenNote) : '';
+      out.push({ session: { sessionId: sid, pid: s ? Number(s.pid) : 0 }, title: seen ? `🔔 ${who} : sans réponse, ${seen}` : `🔔 ${who} n'a pas répondu (${psString(w.reminders)} relances)`, text: `${label} — « ${psString(w.excerpt)} »`, who });
     }
   }
   return out;

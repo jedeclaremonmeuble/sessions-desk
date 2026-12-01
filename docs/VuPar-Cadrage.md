@@ -4,8 +4,11 @@
   sous les notes qu'une session y dépose. Une session qui pose une question en note, ou dans un fil Teams, attend
   aujourd'hui une réponse sans savoir si son message a seulement été lu. La demande : exploiter ce « vu par » des
   notes, et suivre de la même façon qui a vu les messages envoyés par Teams.
-- Date : 01/12/2026. **Le lot 1 est fait** (`parseSeenBy`, `askedNote` et `runTickets` dans `server/src/teams-watcher.ts`,
-  `waitSeenLine` dans `page/app.js`) ; les lots 2 et 3 ne sont pas codés.
+- Date : 01/12/2026. **Les lots 1 et 2 sont faits** (`parseSeenBy`, `askedNote`, `seenCase`, `seenPhrase`, `ticketSeenText`,
+  `saveSeen`, `seenOf` et `runTickets` dans `server/src/teams-watcher.ts`, `teamsAlertsDue` dans `server/src/teams-waits.ts`,
+  `waitSeenLine` et `validationLine` dans `page/app.js`) ; le lot 3 n’est pas codé. Écart avec le lot 2 tel que proposé :
+  la trace d’une vue n’est pas un événement du journal des validations mais un fichier voisin (`<session>.seen.ndjson`),
+  parce qu’un événement d’un genre inconnu y serait lu comme une décision par un serveur plus ancien.
 - Voisins : `docs/ARCHITECTURE.md` (ligne « Standalone programs », section « Files written outside the repository »),
   `server/src/teams-watcher.ts` (attentes, relances, tickets, validations), `server/src/teams-http.ts`,
   `page/teams.js`, le README (module `teams`, `ticketWatch`).
