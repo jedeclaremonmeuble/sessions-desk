@@ -2795,6 +2795,19 @@ function pointsPillEl(it, cls) { const g = pointsPill(pointsOf(it), attentionOf(
 function pointLine(p) {
   return p.text + (p.wait ? T(' — attend : ', ' — waits for: ') + p.wait : '');
 }
+// LE TICKET QU'UN POINT ATTEND, tel que le serveur l'a lu (`p.awaits`, point-tickets.ts) : sa référence et son état ;
+// `done` quand cet état vaut « fini » sur ce poste (réglage modules.tickets.done) — le point peut être repris.
+// null : il n'attend aucun ticket. PURE (testée).
+function pointAwait(p) {
+  const a = p && p.awaits; if (!a || !a.ref) return null;
+  return { done: !!a.done, text: (a.done ? '✓ ' : '') + a.ref + T(' : ', ': ') + (a.status || T('état pas encore lu', 'status not read yet')) + (a.done ? T(' — à reprendre', ' — can be resumed') : '') };
+}
+function pointAwaitEl(l, p) {
+  const g = pointAwait(p); if (!g) return;
+  const x = el('span', 'tx aw' + (g.done ? ' ok' : ''), ' · ' + g.text);
+  if (p.awaits.at) x.title = T('État lu il y a ' + ago(data.now - p.awaits.at), 'Status read ' + ago(data.now - p.awaits.at) + ' ago');
+  l.append(x);
+}
 // « Reprendre » recopie le point dans la zone de réponse, à la suite de ce qui y est déjà : plusieurs points font un
 // seul message, et rien ne part tant que tu n'envoies pas. PURE (testée).
 function pointPick(v, p) {
@@ -2828,7 +2841,7 @@ function pointsBlock(it) {
   unseen.forEach(caveat);
   const here = it.kind === 'open' || it.kind === 'peer';   // d'un autre poste : le geste passe par le relais (sx)
   for (const p of pts) {
-    const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait));
+    const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait)); pointAwaitEl(l, p);
     l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
     k.b(T('Reprendre', 'Resume'), T('Recopie ce point dans ta réponse — rien n’est envoyé', 'Copies this point into your reply — nothing is sent'),
       () => { const t = $('sendtext'); if (!t || t.disabled) return; t.value = pointPick(t.value, p); t.dispatchEvent(new Event('input')); t.focus(); });
@@ -2848,8 +2861,8 @@ function pointsBlock(it) {
 // aucune route.
 // Ce que l'écran montre : une entrée par session qui a un point à traiter (`items` : allItems ; `closed` :
 // pointsClosed ; `caveatsOf` : les points d'attention pas encore vus d'un élément), les sessions d'ici d'abord, puis
-// celles d'ailleurs, puis les fermées ; dans chaque groupe, celles qui ont quelque chose à lire, puis le point ouvert
-// le plus ancien. PURE (testée, avec pointsOf).
+// celles d'ailleurs, puis les fermées ; dans chaque groupe, celles qui ont quelque chose à lire, puis celles dont un
+// point attendait un ticket maintenant fini, puis le point ouvert le plus ancien. PURE (testée, avec pointsOf).
 function pointsBoard(items, closed, caveatsOf) {
   const rows = [], seen = new Set();
   for (const it of items || []) {
@@ -2862,9 +2875,10 @@ function pointsBoard(items, closed, caveatsOf) {
     if (pts.length || cav.length) rows.push({ key: c.sessionId, sessionId: c.sessionId, title: c.title || '', kind: 'closed', machine: '', state: 'closed', points: pts, caveats: cav });
   }
   const rank = r => (r.kind === 'open' ? 0 : r.kind === 'peer' ? 1 : 2), oldest = r => (r.points.length ? Math.min(...r.points.map(p => Number(p.since) || 0)) : 0);
-  rows.sort((a, b) => rank(a) - rank(b) || (b.caveats.length ? 1 : 0) - (a.caveats.length ? 1 : 0) || oldest(a) - oldest(b));
+  const ready = p => !!(p.awaits && p.awaits.done), first = r => (r.caveats.length ? 2 : r.points.some(ready) ? 1 : 0);   // à lire, puis ce dont le ticket attendu est fini
+  rows.sort((a, b) => rank(a) - rank(b) || first(b) - first(a) || oldest(a) - oldest(b));
   const pts = rows.flatMap(r => r.points), cav = rows.reduce((n, r) => n + r.caveats.length, 0);
-  return { rows, total: pts.length + cav, open: pts.length, caveats: cav, waiting: pts.filter(p => p.wait).length, closed: rows.filter(r => r.kind === 'closed').length };
+  return { rows, total: pts.length + cav, open: pts.length, caveats: cav, waiting: pts.filter(p => p.wait).length, ready: pts.filter(ready).length, closed: rows.filter(r => r.kind === 'closed').length };
 }
 function openPoints() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); pointsMode = true; setPane(true);
   renderList(); renderDetail(true); }
@@ -2882,7 +2896,8 @@ function renderPoints(force) {
   if (!V.rows.length) { main.append(el('div', 'empty', T('Aucun point à traiter.', 'No point to handle.'))); return; }
   const sum = el('div', 'meta ptsum', '📌 ' + plural(V.total, 'point', 'points') + T(' sur ' + plural(V.rows.length, 'session', 'sessions'), ' across ' + plural(V.rows.length, 'session', 'sessions'))
     + (V.caveats ? T(' · ' + V.caveats + ' à lire', ' · ' + V.caveats + ' to read') : '') + (V.open ? T(' · ' + V.open + ' à reprendre', ' · ' + V.open + ' to resume') : '')
-    + (V.waiting ? T(' (dont ' + V.waiting + ' en attente d’autre chose)', ' (' + V.waiting + ' waiting for something else)') : '') + (V.closed ? T(' · ' + plural(V.closed, 'session fermée', 'sessions fermées'), ' · ' + plural(V.closed, 'closed session', 'closed sessions')) : ''));
+    + (V.waiting ? T(' (dont ' + V.waiting + ' en attente d’autre chose)', ' (' + V.waiting + ' waiting for something else)') : '')
+    + (V.ready ? T(' · ✓ ' + V.ready + ' dont le ticket attendu est fini', ' · ✓ ' + V.ready + ' whose awaited ticket is finished') : '') + (V.closed ? T(' · ' + plural(V.closed, 'session fermée', 'sessions fermées'), ' · ' + plural(V.closed, 'closed session', 'closed sessions')) : ''));
   if (V.rows.some(r => r.kind !== 'closed')) { const a = el('a', 'lnk', T('filtrer la liste sur ces sessions', 'filter the list on these sessions')); a.href = '#'; a.title = stateToken('points'); a.onclick = e => { e.preventDefault(); if (activeState() !== 'points') filterState('points'); }; sum.append(' · ', a); }
   main.append(sum);
   const line = (cls, label, text) => { const l = el('div', 'tw pt' + cls); l.append(el('b', null, label + T(' : ', ': ')), text); return l; };
@@ -2900,7 +2915,7 @@ function renderPoints(force) {
       card.append(k.end());
     }
     for (const p of r.points) {   // à reprendre : « Reprendre » met le point dans le brouillon de la session et l'ouvre — rien n'est envoyé
-      const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait));
+      const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait)); pointAwaitEl(l, p);
       l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
       if (it && r.kind !== 'closed') k.b(T('Reprendre', 'Resume'), T('Ouvre la session avec ce point dans ta réponse — rien n’est envoyé', 'Opens the session with this point in your reply — nothing is sent'), () => { draftSave(sessionStorage, r.key, pointPick(draftLoad(sessionStorage, r.key), p)); select(r.key); });
       // Session d'un autre poste : le geste passe par le relais (sx), comme dans le détail.

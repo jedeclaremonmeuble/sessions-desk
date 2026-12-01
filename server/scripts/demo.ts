@@ -181,13 +181,15 @@ writeFileSync(join(claude, 'state', 'sessions-dashboard-seen.json'), JSON.string
 // Points of the idle "Upgrade to Node 22" session (points.ts): what it put off at the end of its last message, and
 // the caveats it declared when delivering.
 writeFileSync(join(claude, 'state', 'sessions-dashboard-points.json'), JSON.stringify({ [demos[4]!.id]: { key: 'demo', at: t0, points: [
-  { id: 'demo-1', text: 'Re-run the load test once the staging database is restored', wait: 'staging database restored', since: t0 - 26 * 60000, state: 'open' },
+  { id: 'demo-1', text: 'Re-run the load test once the staging database is restored', wait: 'OPS-412 done (staging database restored)', since: t0 - 26 * 60000, state: 'open' },
   { id: 'demo-2', text: 'Remove the Node 20 image from the CI matrix', wait: '', since: t0 - 26 * 60000, state: 'open' },
   { id: 'demo-3', kind: 'note', from: 'session', text: 'Node 22 drops the legacy OpenSSL provider: the export to the old billing gateway is not covered by the tests', wait: '', since: t0 - 26 * 60000, state: 'open' },
   { id: 'demo-4', kind: 'default', from: 'session', text: 'Kept npm 10 rather than moving to npm 11, since nobody answered the question', wait: '', since: t0 - 26 * 60000, state: 'open' }] },
   // A closed session keeps its points: the "Points to handle" screen is where they still show.
   [closed]: { key: 'demo', at: t0 - 170 * 60000, points: [
     { id: 'demo-5', text: 'Check the duplicate orders report after the next Stripe retry', wait: 'next retried webhook', since: t0 - 170 * 60000, state: 'open' }] } }));
+// The ticket the first point waits for (point-tickets.ts): read as finished, so the point shows as ready to resume.
+writeFileSync(join(claude, 'state', 'sessions-dashboard-point-tickets.json'), JSON.stringify({ readings: { 412: { status: 'Done', title: 'Restore the staging database', at: t0 - 4 * 60000 } }, told: {} }));
 // Bandeau d'usage : un relevé au format de la sonde (usage-probe.ts), pour le compte « connecté » de la démo.
 const reset = new Date(t0 + 4.2 * 86_400_000).toISOString();
 writeFileSync(join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'demo-account', emailAddress: 'you@example.com', planDisplayName: 'Max' },
@@ -215,7 +217,7 @@ writeFileSync(join(claude, 'state', `sessions-dashboard-deployments-${PORT}.json
 // Ligne de signaux : un automate qui surveille la production (clé `state` de sa ligne, rangée par `health`).
 writeFileSync(join(root, 'health.jsonl'), [[185, 'calm', 'baseline, nothing new'], [125, 'degraded', '1 new error on checkout'], [65, 'degraded', 'checkout error still there'], [5, 'calm', 'back to baseline']]
   .map(([min, state, summary]) => { const startedAt = new Date(t0 - (min as number) * 60000).toISOString(); return JSON.stringify({ startedAt, state, pass: { v: 1, status: 'ok', level: 'ok', summary, startedAt, minutes: 2, quiet: false, dryRun: false } }); }).join('\n') + '\n');
-writeFileSync(join(root, 'config.json'), JSON.stringify({ modules: { quota: { file: join(root, 'usage.json') }, deployments: { file: join(root, 'deployments.json') },
+writeFileSync(join(root, 'config.json'), JSON.stringify({ modules: { tickets: { pattern: 'OPS-(\\d{3})', label: 'Ops ticket', done: ['Done'] }, quota: { file: join(root, 'usage.json') }, deployments: { file: join(root, 'deployments.json') },
   automations: [{ id: 'prod-health', label: 'Prod health', icon: '🩺', everyMinutes: 60, history: join(root, 'health.jsonl'), health: { field: 'state', ok: ['calm'], warn: ['degraded'], error: ['incident'] } }] } }));
 
 const env = { ...process.env, USERPROFILE: home, LOCALAPPDATA: lad };

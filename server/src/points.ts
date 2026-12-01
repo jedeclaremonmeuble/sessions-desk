@@ -18,6 +18,7 @@
 // serveur en écriture seulement, hors --no-background.
 import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import type { AwaitView, Awaiting } from './point-tickets.ts';
 
 export type PointKind = 'todo' | 'note' | 'default';
 /** `done`, `dropped` : un point resté ouvert, fait ou abandonné (un point déclaré : retiré) ; `seen`, `confirmed` : un
@@ -29,7 +30,9 @@ export type PointClose = Exclude<PointState, 'open'>;
 export interface OpenPoint { id: string; kind?: PointKind; text: string; wait: string; ticket?: string; since: number; from?: 'model' | 'session'; state: PointState; closedAt?: number; by?: 'model' | 'user' | 'session' }
 /** Ce que l'état porte d'un point. `kind` absent : `todo` ; `state` : seulement pour un point déclaré déjà vu ou
  *  confirmé, que la page garde lisible quelques jours. */
-export interface PointView { id: string; kind?: 'note' | 'default'; text: string; wait: string; ticket?: string; since: number; state?: 'seen' | 'confirmed' }
+export interface PointView { id: string; kind?: 'note' | 'default'; text: string; wait: string; ticket?: string; since: number; state?: 'seen' | 'confirmed';
+  /** Le ticket que ce point resté ouvert attend, et son état (point-tickets.ts) : absent quand il n'en attend aucun. */
+  awaits?: AwaitView }
 export interface PointsAnswer { done: number[]; fresh: { text: string; wait: string }[] }
 
 export const POINTS_PROMPT_VERSION = 1;
@@ -252,7 +255,18 @@ export class Points {
     return this.entries.get(sessionId)?.points ?? [];
   }
   /** Ce que l'état porte pour une session : ses points ouverts, et les points déclarés vus récemment. */
-  view(sessionId: string): PointView[] { return viewPoints(this.of(sessionId), this.now()); }
+  view(sessionId: string): PointView[] {
+    const v = viewPoints(this.of(sessionId), this.now()), aw = this.awaitOf;
+    return aw ? v.map((p) => { const a = !p.kind && p.wait ? aw(p.wait) : null; return a ? { ...p, awaits: a } : p; }) : v;
+  }
+  /** Posé par qui assemble le serveur (state.ts) : le ticket que cite ce dont un point dépend, et son état. */
+  awaitOf: ((wait: string) => AwaitView | null) | null = null;
+  /** Les points restés ouverts qui attendent quelque chose, toutes sessions confondues (fermées comprises). */
+  awaiting(): Awaiting[] {
+    const out: Awaiting[] = [];
+    for (const [sessionId, e] of this.entries) for (const p of todosOf(e.points)) if (p.wait) out.push({ sessionId, pointId: p.id, text: p.text, wait: p.wait });
+    return out;
+  }
   /** Fin de tour : `message` lit le dernier message (appelé seulement si `mark` — ce qui change quand le transcript
    *  change — n'a pas déjà été traité). Ne bloque jamais : l'appel au modèle part en arrière-plan. */
   note(sessionId: string, mark: string, message: () => string | null): void {

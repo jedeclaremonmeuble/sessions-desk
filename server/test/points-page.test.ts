@@ -13,6 +13,7 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 const pointsOf = extract('pointsOf', 'it');
 const pointLine = extract('pointLine', 'p');
 const pointPick = extract('pointPick', 'v, p');
+const pointAwait = extract('pointAwait', 'p');
 const pill = new RegExp('\\nfunction pointsPill\\(open, caveats\\) \\{[\\s\\S]*?\\n\\}\\n').exec(js);
 if (!pill) throw new Error('pointsPill introuvable dans la page');
 const pointsPill = new Function('T', 'pointLine', `${pill[0]}; return pointsPill;`)((fr: string) => fr, pointLine) as (open: unknown, caveats: unknown) => { level: string; text: string; tip: string } | null;
@@ -60,6 +61,13 @@ describe('points restés ouverts — page', () => {
     expect(pointLine(P1)).toBe('Re-vérifier la fiche 111111111');
     expect(pointLine(P2)).toBe('Relancer la carte 10297 — attend : fin du ticket HD-111111');
   });
+  test('le ticket qu’un point attend : sa référence et son état, marqué quand il est fini', () => {
+    expect(pointAwait(P1)).toBeNull();
+    expect(pointAwait({ ...P2, awaits: { ref: '', status: 'x', done: false, at: 1 } })).toBeNull();
+    expect(pointAwait({ ...P2, awaits: { ref: 'HD-111111', status: 'En cours', done: false, at: 1 } })).toEqual({ done: false, text: 'HD-111111 : En cours' });
+    expect(pointAwait({ ...P2, awaits: { ref: 'HD-111111', status: '', done: false, at: null } })).toEqual({ done: false, text: 'HD-111111 : état pas encore lu' });
+    expect(pointAwait({ ...P2, awaits: { ref: 'HD-111111', status: 'Résolu', done: true, at: 1 } })).toEqual({ done: true, text: '✓ HD-111111 : Résolu — à reprendre' });
+  });
   test('filtre « etat:points » : les sessions qui ont au moins un point', () => {
     expect(stateHit({ state: 'idle', points: [P1] }, 'points')).toBe(true);
     expect(stateHit({ state: 'idle', points: [] }, 'points')).toBe(false);
@@ -82,7 +90,12 @@ describe('points restés ouverts — page', () => {
     const v = pointsBoard(items, closed);
     expect(v.rows.map((r) => [r.key, r.kind, r.title, r.points.length])).toEqual([['b', 'open', 'Ancien', 2], ['a', 'open', 'Récent', 1], ['c', 'peer', 'Ailleurs', 1], ['z', 'closed', 'Fermée hier', 1]]);
     expect(v).toMatchObject({ total: 5, open: 5, caveats: 0, waiting: 2, closed: 1 });
-    expect(pointsBoard(null)).toEqual({ rows: [], total: 0, open: 0, caveats: 0, waiting: 0, closed: 0 });
+    expect(pointsBoard(null)).toEqual({ rows: [], total: 0, open: 0, caveats: 0, waiting: 0, ready: 0, closed: 0 });
+    // Un point dont le ticket attendu est fini fait passer sa session devant celles qui n'ont rien de prêt.
+    const fin = { ...P2, since: 60, awaits: { ref: 'HD-111111', status: 'Résolu', done: true, at: 1 } }, pas = { ...P2, awaits: { ref: 'HD-222222', status: 'En cours', done: false, at: 1 } };
+    const r = pointsBoard([{ key: 'b', sessionId: 'b', kind: 'open', title: 'Ancien', state: 'idle', points: [{ ...P1, since: 9 }, pas] }, { key: 'f', sessionId: 'f', kind: 'open', title: 'Prêt', state: 'idle', points: [fin] }]);
+    expect(r.rows.map((x) => x.key)).toEqual(['f', 'b']);
+    expect(r).toMatchObject({ open: 3, waiting: 2, ready: 1 });
     // Avec les points d'attention pas encore vus : une session qui n'a que ça apparaît, et ce qui est à lire passe devant.
     const cav = (it: { key: string }): unknown[] => (it.key === 'd' ? [{ id: '1', text: 'une limite' }] : it.key === 'a' ? [{ id: '2', text: 'option A' }, { id: '3', text: 'autre' }] : []);
     const w = pointsBoard(items, closed, cav);

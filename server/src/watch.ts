@@ -241,6 +241,8 @@ export class Watch {
     // PR arrivée en production (module « deployments ») : le clic ramène à la session ; sans session ouverte sur cette
     // PR, à la dernière fermée qui la portait (cas courant : PR mergée, la session a pu se fermer avant la production).
     if (this.deployments?.enabled) try { for (const a of this.deployments.alerts(st.sessions, st.now, (url, open) => this.d.closedWithPr(url, open))) this.notify('deploy', a.session, a.title, a.text); } catch { /* idem */ }
+    // Ticket attendu par un point resté ouvert, arrivé à un état « fini » (point-tickets.ts) : le clic ouvre l'écran des points.
+    if (this.d.cfg.primary) try { for (const a of this.d.pointTickets.alerts(st.now, this.d.cfg.modules.tickets, this.d.points.awaiting(), (id) => this.d.metaCache.get(id)?.title ?? null)) this.notify('point', { sessionId: a.sessionId, pid: 0 }, a.title, a.text); } catch { /* idem */ }
     // Attentes sur quelqu'un d'autre (waits.ts) : restées sans réponse, puis récaps à envoyer. Textes du module.
     if (this.d.waits) try { for (const a of waitAlertsGrouped(this.d.waits.alerts(st))) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }
     if (this.d.waits) try { for (const a of this.d.waits.digests(st.now)) this.notify('waiting', { sessionId: null, pid: 0 }, a.title, a.text); } catch { /* idem */ }
@@ -283,6 +285,7 @@ export function toastLaunch(url: string, kind: string, session: { sessionId: str
   if (pass) return `${url}?pass=${encodeURIComponent(pass)}`;
   if (hd) return `${url}?run=${hd}`;
   if (kind === 'launcher') return `${url}?view=launcher`;
+  if (kind === 'point') return `${url}?view=points`;   // un point peut être repris : l'écran des points, où il est marqué
   if (kind === 'launch' || kind === 'handoff' || kind === 'connection') return url;
   const sid = session.sessionId && /^[0-9a-f-]{36}$/i.test(session.sessionId) ? session.sessionId : null;
   if (!(session.pid > 0)) return sid ? `${url}?sel=${sid}` : url;
