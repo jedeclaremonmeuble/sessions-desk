@@ -48,7 +48,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
    se devine pas), la langue, l'accès distant quand il va, la version. */
 /* Sélecteur par id, pas par classe : « more » est aussi l’état déplié de #head, de #compose et d’une ligne de
    journal ; une règle .more en faisait des menus flottants (en-tête « détails » envoyé sous la fenêtre). */
-#more { position:absolute; top:calc(100% + 6px); right:0; z-index:44; width:min(290px, calc(100vw / var(--zoom, 1) - 28px)); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px; box-shadow:0 6px 24px rgba(0,0,0,.22); display:flex; flex-direction:column; gap:1px; max-height:calc(100vh / var(--zoom, 1) - 180px); overflow-y:auto; }
+#more { position:absolute; top:calc(100% + 6px); right:0; z-index:44; width:min(290px, calc(100vw / var(--zoom, 1) - 28px)); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px; box-shadow:0 6px 24px rgba(0,0,0,.22); display:flex; flex-direction:column; gap:1px; max-height:calc(100vh / var(--zoom, 1) - 180px); overflow-y:auto; overscroll-behavior:contain; }   /* max-height recalculé à l'ouverture (app.js) */
 #more[hidden] { display:none; }
 #more > button { display:flex; align-items:center; gap:10px; width:100%; padding:7px 9px; border:0; border-radius:6px; background:none; color:var(--ink); text-align:left; }
 #more > button[hidden] { display:none; }
@@ -119,10 +119,6 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .twaits.mcp .tw.ms { color:var(--ink); padding-left:8px; } .twaits.mcp .tw.ms.failed, .twaits.mcp .tw.ms.lost, .twaits.mcp .tw.ms.alert { color:var(--waiting); font-weight:600; }
 .twaits.mcp .tw.ms.pending, .twaits.mcp .tw.ms.needs-auth { color:var(--ask); } .twaits.mcp .tw.ms.disabled, .twaits.mcp .tw.ms.removed, .twaits.mcp .tw.ms.absent { color:var(--mute); }
 .tw.mcpdown, .tag.mcpdown { color:var(--waiting); font-weight:600; }
-.tw.att, .tag.att { color:var(--ask); font-weight:600; } .tw.att.ko, .tag.att.ko { color:var(--waiting); }
-.twaits.att { border-left:3px solid var(--ask); padding:4px 8px; background:color-mix(in srgb, var(--ask) 8%, transparent); border-radius:0 6px 6px 0; } .twaits.att.seen { border-left-color:var(--line); background:none; }
-.twaits.att .tw.ah { font-weight:600; } .twaits.att.seen .tw.ah { color:var(--mute); font-weight:400; }
-.twaits.att .tw.ap { color:var(--ink); overflow-wrap:anywhere; } .twaits.att .tw.ap.def > b { color:var(--waiting); } .twaits.att .tw.ap.ack, .twaits.att .tw.ap.ack > b { color:var(--mute); }
 .tw.navtag, .tag.navtag { color:var(--ask); font-weight:600; }
 .tw.navtag.bad, .tag.navtag.bad { color:var(--waiting); }
 .twaits.indic .tw.ag { color:var(--ink); } .twaits.indic .tw.ag.running { color:var(--busy); font-weight:600; } .twaits.indic .tw.ag.stopped { color:var(--mute); }
@@ -132,10 +128,11 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .tw.sched, .twaits .tw.sched { color:var(--shell); font-weight:600; } .tag.sched { color:var(--shell); font-weight:600; }
 .twaits.sched { border-left:3px solid var(--shell); padding:4px 8px; background:color-mix(in srgb, var(--shell) 8%, transparent); border-radius:0 6px 6px 0; }
 .twaits.sched .tx.warn { color:var(--ask); font-weight:600; }
-.tw.points, .tag.points { color:var(--ask); font-weight:600; }
-.twaits.points { border-left:3px solid var(--ask); padding:4px 8px; background:color-mix(in srgb, var(--ask) 8%, transparent); border-radius:0 6px 6px 0; }
+.tw.points, .tag.points { color:var(--ask); font-weight:600; } .tw.points.ko, .tag.points.ko { color:var(--waiting); }
+.twaits.points { border-left:3px solid var(--ask); padding:4px 8px; background:color-mix(in srgb, var(--ask) 8%, transparent); border-radius:0 6px 6px 0; } .twaits.points.seen { border-left-color:var(--line); background:none; }
+.twaits.points .vh { font-weight:600; color:var(--ask); } .twaits.points.seen .vh { color:var(--mute); font-weight:400; }
+.twaits.points .tw.pt { color:var(--ink); overflow-wrap:anywhere; } .twaits.points .tw.pt > b { color:var(--mute); font-weight:600; } .twaits.points .tw.pt.def > b { color:var(--waiting); } .twaits.points .tw.pt.ack, .twaits.points .tw.pt.ack > b { color:var(--mute); font-weight:400; }
 .twaits.points.ptcard { margin:10px 0; max-width:1000px; font-size:calc(13px * var(--subk, 1)); } .twaits.points.ptcard .vh .tx { color:var(--mute); font-weight:400; }
-.twaits.points .vh { font-weight:600; color:var(--ask); } .twaits.points .tw.pt { color:var(--ink); overflow-wrap:anywhere; }
 .twaits .twb { margin-left:8px; display:inline-flex; gap:4px; } .twaits .twb button { font-size:calc(11px * var(--subk, 1)); padding:1px 6px; }
 body.ro .twaits .twb { display:none; }
 .chip { font-size:calc(10px * var(--subk, 1)); line-height:15px; padding:0 6px; border-radius:999px; border:1px solid currentColor; white-space:nowrap; cursor:pointer; color:var(--mute); }

@@ -1,41 +1,20 @@
-// Page : les points d'attention d'une session (état `attention`) — ce que la ligne et la tuile signalent
-// (attentionTag) et les lignes du bloc du détail (attentionRows). Fonctions pures, découpées dans page/app.js.
+// Page : les points d'attention d'une session (état `attention`) — leurs lignes dans le bloc des points du détail
+// (attentionRows) et ce qu'ils comptent dans « En attente » (waitCount). Fonctions pures, découpées dans page/app.js.
+// La pastille, commune avec les points restés ouverts, est testée dans open-points-page.test.ts (pointsPill).
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'app.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-type Tag = { level: string; text: string; tip: string } | null;
 type Row = { id: string; def: boolean; open: boolean; text: string; ticket: string; label: string; state: string; acts: string[] };
-const page = new Function(`const T = (fr) => fr;${cut('attentionTag')}${cut('attentionRows')}${cut('waitCount')}; return { attentionTag, attentionRows, waitCount };`)() as {
-  attentionTag: (points: unknown) => Tag;
+const page = new Function(`const T = (fr) => fr;${cut('attentionRows')}${cut('waitCount')}; return { attentionRows, waitCount };`)() as {
   attentionRows: (points: unknown) => Row[];
   waitCount: (w: Record<string, unknown>) => number;
 };
 const note = (id: string, text: string, o: Record<string, unknown> = {}) => ({ id, kind: 'note', text, ticket: null, at: 1000, ack: null, ...o });
 const def = (id: string, text: string, o: Record<string, unknown> = {}) => note(id, text, { kind: 'default', ...o });
 const seen = { at: 2000, how: 'seen' }, confirmed = { at: 2000, how: 'confirmed' };
-
-describe('ce que la ligne signale', () => {
-  test('les points pas encore vus, comptés', () => {
-    expect(page.attentionTag([note('1', 'une limite')])).toMatchObject({ level: 'pending', text: '1 point d’attention' });
-    expect(page.attentionTag([note('1', 'une limite'), note('2', 'un coût'), note('3', 'déjà vu', { ack: seen })])).toMatchObject({ level: 'pending', text: '2 points d’attention' });
-  });
-  test('un choix par défaut pèse plus qu\'une réserve', () => {
-    expect(page.attentionTag([def('1', 'option A')])).toMatchObject({ level: 'ko', text: '1 choix par défaut' });
-    expect(page.attentionTag([def('1', 'option A'), def('2', 'option B')])).toMatchObject({ level: 'ko', text: '2 choix par défaut' });
-    expect(page.attentionTag([def('1', 'option A'), note('2', 'une limite')])).toMatchObject({ level: 'ko', text: '2 points d’attention' });
-    expect(page.attentionTag([def('1', 'option A', { ack: confirmed }), note('2', 'une limite')])).toMatchObject({ level: 'pending' });
-  });
-  test('l\'infobulle dit chaque point à voir', () => {
-    expect(page.attentionTag([def('1', 'option A'), note('2', 'une limite'), note('3', 'vu', { ack: seen })])!.tip).toBe('Choix par défaut : option A\nÀ savoir : une limite');
-  });
-  test('tout est vu, ou rien n\'est déclaré : rien', () => {
-    expect(page.attentionTag([note('1', 'une limite', { ack: seen })])).toBeNull();
-    for (const v of [[], null, undefined, {}, [null]]) expect(page.attentionTag(v)).toBeNull();
-  });
-});
 
 describe('les lignes du bloc', () => {
   test('les points à voir d\'abord, chacun avec ce qu\'on peut en faire', () => {
@@ -56,5 +35,9 @@ describe('compte de la section « En attente »', () => {
     expect(page.waitCount({ att: [note('1', 'une limite'), def('2', 'option A'), note('3', 'vu', { ack: seen })] })).toBe(2);
     expect(page.waitCount({ queued: [{ text: 'a' }], att: [note('1', 'une limite')] })).toBe(2);
     expect(page.waitCount({ att: null })).toBe(0);
+  });
+  test('les points restés ouverts comptent aussi : c\'est le même bloc', () => {
+    expect(page.waitCount({ pts: [{ id: 'a', text: 'à reprendre' }], att: [note('1', 'une limite'), note('2', 'vu', { ack: seen })] })).toBe(2);
+    expect(page.waitCount({ pts: null })).toBe(0);
   });
 });

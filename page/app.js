@@ -70,7 +70,7 @@ function applyStaticText() {
   set('dispbtn', 'title', 'Affichage : taille du texte, thème, densité (ce navigateur)', 'Display: text size, theme, density (this browser)');
   set('morebtn', 'title', 'Autres écrans et réglages', 'Other screens and settings');
   set('lb-wtbtn', '', 'Worktrees du poste', 'Worktrees on this machine'); set('lb-hostsbtn', '', 'Postes', 'Machines');
-  set('pointsbtn', 'title', 'Points ouverts : ce que tes sessions ont remis à plus tard, toutes sessions confondues  ( i )', 'Open points: what your sessions put off, across all sessions  ( i )');
+  set('pointsbtn', 'title', 'Points à traiter : ce que tes sessions ont signalé ou remis à plus tard, toutes sessions confondues  ( i )', 'Points to handle: what your sessions flagged or put off, across all sessions  ( i )');
   set('lb-palbtn', '', 'Aller à…', 'Go to…'); set('palbtn', 'title', 'Sauter à une session, une PR, un worktree ou un écran  ( Ctrl+K )', 'Jump to a session, a PR, a worktree or a screen  ( Ctrl+K )');
   set('lb-deploybtn', '', 'Déploiements', 'Deployments'); set('lb-bcbtn', '', 'Message à plusieurs sessions', 'Message to several sessions');
   set('lb-dispbtn', '', 'Affichage', 'Display'); set('lb-cfgbtn', '', 'Configuration du poste', 'Configuration of this machine');
@@ -204,10 +204,19 @@ function soundTick() {
   } }
 
 // Menu « ⋯ » de la barre d'outils : ouvert au clic, fermé par un clic ailleurs, par Échap, et dès qu'une de ses lignes
-// est choisie (en capture : certaines lignes arrêtent la propagation de leur clic).
+// est choisie (en capture : certaines lignes arrêtent la propagation de leur clic). Sa hauteur suit la place qui reste
+// sous le bouton : l'en-tête de la colonne (quota, signaux, poste) n'a pas de hauteur fixe, et un menu plus haut que
+// l'écran cachait ses dernières lignes, ascenseur compris.
 { const btn = document.getElementById('morebtn'), box = document.getElementById('more'), disp = document.getElementById('disp');
-  const show = on => { box.hidden = !on; btn.setAttribute('aria-expanded', String(on)); };
+  const fit = () => {
+    if (box.hidden) return;
+    box.style.maxHeight = '';
+    const r = box.getBoundingClientRect(), k = box.offsetHeight ? r.height / box.offsetHeight : 1;   // k : réglage Aa (zoom)
+    box.style.maxHeight = Math.max(120, Math.floor((window.innerHeight - r.top - 10) / (k || 1))) + 'px';
+  };
+  const show = on => { box.hidden = !on; btn.setAttribute('aria-expanded', String(on)); fit(); };
   if (btn && box) {
+    window.addEventListener('resize', fit);
     btn.onclick = e => { e.stopPropagation(); if (disp && !disp.hidden) { disp.hidden = true; document.getElementById('dispbtn')?.setAttribute('aria-expanded', 'false'); } show(box.hidden); };
     box.addEventListener('click', e => { if (e.target.closest('button')) show(false); }, true);
     document.addEventListener('click', e => { if (!box.hidden && !e.composedPath().some(n => n === box || n === btn)) show(false); });
@@ -2483,20 +2492,11 @@ function accountTagEl(it, cls) {
 }
 // POINTS D'ATTENTION d'une session (état `attention`, serveur : attention.ts) : ce qu'elle a déclaré en livrant
 // (`sd caveat`) — une limite à connaître (`note`), ou une décision prise par défaut (`default`) — et que la personne
-// n'a pas encore vu. Une session d'un autre poste lit les siens dans l'état de son poste (hostOf).
+// n'a pas encore vu. Une session d'un autre poste lit les siens dans l'état de son poste (hostOf). Ils se montrent
+// avec les points restés ouverts, dans une seule pastille et un seul bloc (pointsPill, pointsBlock).
 const attentionOf = it => { const a = hostOf(it, data).attention; return (a && it.sessionId && a[it.sessionId]) || []; };
-// Ce que la ligne et la tuile signalent : les points pas encore vus, ou null. Un choix par défaut pèse plus qu'une
-// simple réserve (niveau `ko`). Pure (testée : server/test/attention-page.test.ts).
-function attentionTag(points) {
-  const open = (Array.isArray(points) ? points : []).filter(p => p && !p.ack);
-  if (!open.length) return null;
-  const def = open.filter(p => p.kind === 'default').length;
-  const text = def === open.length ? (def > 1 ? T(def + ' choix par défaut', def + ' default choices') : T('1 choix par défaut', '1 default choice'))
-    : open.length > 1 ? T(open.length + ' points d’attention', open.length + ' caveats') : T('1 point d’attention', '1 caveat');
-  return { level: def ? 'ko' : 'pending', text, tip: open.map(p => (p.kind === 'default' ? T('Choix par défaut : ', 'Default choice: ') : T('À savoir : ', 'To know: ')) + p.text).join('\n') };
-}
-function attentionTagEl(it, cls) { const g = attentionTag(attentionOf(it)); if (!g) return null; const x = el('span', cls + ' att ' + g.level, '⚠ ' + g.text); x.title = g.tip; return x; }
-// Les lignes du bloc, les points à voir d'abord, chacun avec ce que la personne peut en faire. Pure (testée).
+// Les lignes des points d'attention dans le bloc des points (pointsBlock), ceux à voir d'abord, chacun avec ce que la
+// personne peut en faire. Pure (testée : server/test/attention-page.test.ts).
 function attentionRows(points) {
   const list = (Array.isArray(points) ? points : []).filter(p => p && p.text);
   return [...list.filter(p => !p.ack), ...list.filter(p => p.ack)].map(p => ({
@@ -2514,28 +2514,6 @@ async function attentionAck(it, p, how) {
     if (!r.ok || j.error) { say(j.error || T('action refusée', 'action refused')); return; }
     tick();
   } catch { say(T('action impossible', 'action failed')); }
-}
-// Le bloc « Points d'attention » du détail, avec ce que la session attend ; null sans point.
-function attentionBlock(it) {
-  const rows = attentionRows(attentionOf(it)); if (!rows.length) return null;
-  const todo = rows.filter(r => r.open).length, box = el('div', 'twaits att' + (todo ? '' : ' seen'));
-  const h = el('div', 'tw ah', T('⚠ Points d’attention — ', '⚠ Caveats — ') + (todo ? T(todo + ' à voir', todo + ' to see') : T('tous vus', 'all seen')));
-  h.title = T('Ce que la session a signalé en livrant (sd caveat). Tant qu’un point n’est pas vu, elle n’est pas fermée seule.', 'What the session flagged when delivering (sd caveat). While a caveat is unseen, the session is not closed by itself.');
-  box.append(h);
-  for (const r of rows) {
-    const l = el('div', 'tw ap' + (r.def ? ' def' : '') + (r.open ? '' : ' ack')); l.append(el('b', null, r.label + T(' : ', ': ')), r.text);
-    if (r.ticket) l.append(el('span', 'tx', ' · ' + r.ticket));
-    if (r.state) l.append(el('span', 'tx', ' — ✓ ' + r.state));
-    const bs = el('span', 'twb');
-    const b = (txt, tip, fn) => { const x = el('button', null, txt); x.title = tip; x.onclick = fn; bs.append(x); };
-    if (r.acts.includes('seen')) b(T('Vu', 'Seen'), T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the caveat no longer holds the session'), () => attentionAck(it, r, 'seen'));
-    if (r.acts.includes('confirmed')) b(T('Confirmer ce choix', 'Confirm this choice'), T('La décision prise par défaut est la bonne. Pour la changer, réponds à la session.', 'The decision taken by default is the right one. To change it, reply to the session.'), () => attentionAck(it, r, 'confirmed'));
-    if (r.acts.includes('ask') && it.kind === 'open' && data.teams) b(T('Demander à un collègue', 'Ask a colleague'), T('Prépare dans ta réponse la consigne qui fait poser la question sur Teams — rien n’est envoyé tant que tu ne l’envoies pas', 'Prepares in your reply the instruction that has the question asked on Teams — nothing is sent until you send it'),
-      () => { if (!businessAskPoint(it, r.text)) say(T('zone de réponse indisponible : réponds à la session quand elle est prête', 'reply box unavailable: reply to the session once it is ready')); });
-    if (bs.childElementCount) l.append(bs);
-    box.append(l);
-  }
-  return box;
 }
 function browserTagEl(it, cls) { const g = isLive(it) ? browserTag(it.browser, chromeOf(it), browserPlace(it.browser, it.machine, browserPairs())) : null; if (!g) return null; const x = el('span', cls + ' navtag' + (g.level === 'waiting' ? ' bad' : ''), '🌐 ' + g.text); x.title = g.tip; return x; }
 // Pastille d'une session dont un serveur MCP est tombé (état : it.mcpDown) ; '' sinon. Pure (testée).
@@ -2786,15 +2764,26 @@ const byKey = key => allItems().find(it => it.key === key);
 // transcript (scheduled.ts). Sauf « durable », elles vivent dans le process : fermer ou relancer la session les annule.
 // POINTS RESTÉS OUVERTS (it.openPoints, open-points.ts côté serveur) : ce que la session a remis à plus tard à la fin
 // d'un message (« il reste à re-vérifier… », « à relancer quand… »). Ils ne vivaient que dans le texte : la page les
-// garde sous les yeux jusqu'à ce que la session les dise faits, ou que tu les coches ou les abandonnes.
+// garde sous les yeux jusqu'à ce que la session les dise faits, ou que tu les coches ou les abandonnes. Avec les points
+// d'attention que la session déclare (attentionOf), ils font UNE pastille et UN bloc : pointsPill, pointsBlock.
 // Les points d'un élément de la liste. PURE (testée : server/test/open-points-page.test.ts).
 function pointsOf(it) {
   return it && Array.isArray(it.openPoints) ? it.openPoints.filter(p => p && p.id && p.text) : [];
 }
-// La pastille : combien de points. PURE (testée).
-function pointsTag(n) {
-  return !n ? '' : n > 1 ? T('📌 ' + n + ' points ouverts', '📌 ' + n + ' open points') : T('📌 1 point ouvert', '📌 1 open point');
+// LA PASTILLE des points d'une session, pour sa ligne, sa tuile et son en-tête : les points restés ouverts (`open`)
+// et les points d'attention pas encore vus (`caveats` : tous, vus compris) comptés ensemble, ou null. Un point
+// d'attention à lire change l'icône (⚠ au lieu de 📌) ; un choix par défaut à confirmer pèse plus (niveau `ko`).
+// L'infobulle dit chaque point, avec sa nature. PURE (testée : server/test/open-points-page.test.ts).
+function pointsPill(open, caveats) {
+  const todo = Array.isArray(open) ? open : [], unseen = (Array.isArray(caveats) ? caveats : []).filter(p => p && p.text && !p.ack);
+  const n = todo.length + unseen.length; if (!n) return null;
+  const def = unseen.some(p => p.kind === 'default');
+  return { level: def ? 'ko' : unseen.length ? 'pending' : 'todo',
+    text: (unseen.length ? '⚠ ' : '📌 ') + (n > 1 ? T(n + ' points', n + ' points') : T('1 point', '1 point')),
+    tip: [...unseen.map(p => (p.kind === 'default' ? T('Choix par défaut : ', 'Default choice: ') : T('À savoir : ', 'To know: ')) + p.text),
+      ...todo.map(p => T('À reprendre : ', 'To resume: ') + pointLine(p))].join('\n') };
 }
+function pointsPillEl(it, cls) { const g = pointsPill(pointsOf(it), attentionOf(it)); if (!g) return null; const x = el('span', cls + ' points ' + g.level, g.text); x.title = g.tip; return x; }
 // Un point sur une ligne, avec ce qu'il attend. PURE (testée).
 function pointLine(p) {
   return p.text + (p.wait ? T(' — attend : ', ' — waits for: ') + p.wait : '');
@@ -2806,75 +2795,113 @@ function pointPick(v, p) {
   if (!v || !v.trim()) return line;
   return v.split('\n').some(l => l.trim() === line) ? v : v.replace(/\s+$/, '') + '\n' + line;
 }
-// La ligne d'un point et ses boutons. `pick` : ce que fait « Reprendre » (absent : pas de bouton) ; « Fait » et
-// « Abandonner » seulement pour une session de ce poste — celle d'un autre poste se lit ici et se ferme là-bas.
-function pointRow(it, p, pick) {
-  const l = el('div', 'tw pt', p.text); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait));
-  l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
-  const bs = el('span', 'twb');
-  const b = (txt, tip, fn) => { const x = el('button', null, txt); x.type = 'button'; x.title = tip; x.onclick = fn; bs.append(x); };
-  if (pick) b(T('Reprendre', 'Resume'), T('Recopie ce point dans ta réponse — rien n’est envoyé', 'Copies this point into your reply — nothing is sent'), () => pick(p));
-  if (it.kind !== 'peer') {
-    b(T('Fait', 'Done'), T('Ce point est réglé : il quitte la liste', 'This point is settled: it leaves the list'), () => pointSet(it, p, 'done'));
-    b(T('Abandonner', 'Drop'), T('Ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'This point is not to be followed (or was not one): it leaves the list'), () => pointSet(it, p, 'dropped'));
+// LE BLOC DES POINTS du détail, avec ce que la session attend : ce qu'elle a remis à plus tard (points ouverts, lus
+// dans son message) et ce qu'elle a signalé en livrant (points d'attention, déclarés par `sd caveat`), dans une seule
+// liste — d'abord ce qui est à lire, puis ce qui est à reprendre, enfin ce qui a déjà été vu. Chaque ligne dit sa
+// nature et garde ses gestes. null sans aucun point.
+function pointsBlock(it) {
+  const pts = pointsOf(it), rows = attentionRows(attentionOf(it)); if (!pts.length && !rows.length) return null;
+  const unseen = rows.filter(r => r.open), todo = pts.length + unseen.length, box = el('div', 'twaits points' + (todo ? '' : ' seen'));
+  const h = el('div', 'vh', T('📌 Points de la session — ', '📌 Points of the session — ') + (todo ? T(todo + ' à traiter', todo + ' to handle') : T('tous vus', 'all seen')));
+  h.title = T('Ce que la session a remis à plus tard à la fin d’un message, et ce qu’elle a signalé en livrant (sd caveat). Tant qu’il en reste un à traiter, elle n’est pas fermée seule.',
+    'What the session put off at the end of a message, and what it flagged when delivering (sd caveat). While one is left to handle, the session is not closed by itself.');
+  box.append(h);
+  const line = (cls, label, text) => { const l = el('div', 'tw pt' + cls); l.append(el('b', null, label + T(' : ', ': ')), text); return l; };
+  const btns = l => { const bs = el('span', 'twb'); return { bs, b: (txt, tip, fn) => { const x = el('button', null, txt); x.type = 'button'; x.title = tip; x.onclick = fn; bs.append(x); }, end: () => { if (bs.childElementCount) l.append(bs); box.append(l); } }; };
+  const caveat = r => {
+    const l = line((r.def ? ' def' : '') + (r.open ? '' : ' ack'), r.label, r.text), k = btns(l);
+    if (r.ticket) l.append(el('span', 'tx', ' · ' + r.ticket));
+    if (r.state) l.append(el('span', 'tx', ' — ✓ ' + r.state));
+    if (r.acts.includes('seen')) k.b(T('Vu', 'Seen'), T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the point no longer holds the session'), () => attentionAck(it, r, 'seen'));
+    if (r.acts.includes('confirmed')) k.b(T('Confirmer ce choix', 'Confirm this choice'), T('La décision prise par défaut est la bonne. Pour la changer, réponds à la session.', 'The decision taken by default is the right one. To change it, reply to the session.'), () => attentionAck(it, r, 'confirmed'));
+    if (r.acts.includes('ask') && it.kind === 'open' && data.teams) k.b(T('Demander à un collègue', 'Ask a colleague'), T('Prépare dans ta réponse la consigne qui fait poser la question sur Teams — rien n’est envoyé tant que tu ne l’envoies pas', 'Prepares in your reply the instruction that has the question asked on Teams — nothing is sent until you send it'),
+      () => { if (!businessAskPoint(it, r.text)) say(T('zone de réponse indisponible : réponds à la session quand elle est prête', 'reply box unavailable: reply to the session once it is ready')); });
+    k.end();
+  };
+  unseen.forEach(caveat);
+  const here = it.kind === 'open';   // session d'un autre poste : ses points ouverts se lisent ici, ils se ferment là-bas
+  for (const p of pts) {
+    const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait));
+    l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
+    k.b(T('Reprendre', 'Resume'), T('Recopie ce point dans ta réponse — rien n’est envoyé', 'Copies this point into your reply — nothing is sent'),
+      () => { const t = $('sendtext'); if (!t || t.disabled) return; t.value = pointPick(t.value, p); t.dispatchEvent(new Event('input')); t.focus(); });
+    if (here) {
+      k.b(T('Fait', 'Done'), T('Ce point est réglé : il quitte la liste', 'This point is settled: it leaves the list'), () => pointSet(it, p, 'done'));
+      k.b(T('Abandonner', 'Drop'), T('Ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'This point is not to be followed (or was not one): it leaves the list'), () => pointSet(it, p, 'dropped'));
+    }
+    k.end();
   }
-  l.append(bs); return l;
-}
-function pointsBox(it, pts) {
-  const box = el('div', 'twaits points');
-  box.append(el('div', 'vh', pointsTag(pts.length) + T(' — remis à plus tard par la session', ' — put off by the session')));
-  const pick = p => { const t = $('sendtext'); if (!t || t.disabled) return; t.value = pointPick(t.value, p); t.dispatchEvent(new Event('input')); t.focus(); };
-  for (const p of pts) box.append(pointRow(it, p, pick));
+  rows.filter(r => !r.open).forEach(caveat);
   return box;
 }
-// ÉCRAN « POINTS OUVERTS » (?view=points, touche i) : tout ce que les sessions ont remis à plus tard, d'un seul regard —
-// les sessions ouvertes d'ici, celles des autres postes, puis les sessions fermées depuis (`pointsClosed` de l'état :
-// leurs points ne se voient nulle part ailleurs). Écran de la page seule : il lit l'état et n'ajoute aucune route.
-// Ce que l'écran montre : une entrée par session qui a des points (`items` : allItems ; `closed` : pointsClosed), les
-// sessions d'ici d'abord, puis celles d'ailleurs, puis les fermées ; dans chaque groupe, le point le plus ancien
-// d'abord. PURE (testée, avec pointsOf).
-function pointsBoard(items, closed) {
+// ÉCRAN « POINTS À TRAITER » (?view=points, touche i) : les points de toutes les sessions d'un seul regard — ce qu'elles
+// ont signalé en livrant et que tu n'as pas encore vu (points d'attention), et ce qu'elles ont remis à plus tard (points
+// ouverts). Les sessions ouvertes d'ici, celles des autres postes, puis les sessions fermées depuis (`pointsClosed` de
+// l'état : leurs points ouverts ne se voient nulle part ailleurs). Écran de la page seule : il lit l'état et n'ajoute
+// aucune route.
+// Ce que l'écran montre : une entrée par session qui a un point à traiter (`items` : allItems ; `closed` :
+// pointsClosed ; `caveatsOf` : les points d'attention pas encore vus d'un élément), les sessions d'ici d'abord, puis
+// celles d'ailleurs, puis les fermées ; dans chaque groupe, celles qui ont quelque chose à lire, puis le point ouvert
+// le plus ancien. PURE (testée, avec pointsOf).
+function pointsBoard(items, closed, caveatsOf) {
   const rows = [], seen = new Set();
   for (const it of items || []) {
-    const pts = it && (it.kind === 'open' || it.kind === 'peer') ? pointsOf(it) : [];
-    if (pts.length) { seen.add(it.sessionId); rows.push({ key: it.key, sessionId: it.sessionId, title: it.title || it.name || '', kind: it.kind, machine: it.machine || '', state: it.state || '', points: pts }); }
+    if (!it || (it.kind !== 'open' && it.kind !== 'peer')) continue;
+    const pts = pointsOf(it), cav = caveatsOf ? caveatsOf(it) || [] : [];
+    if (pts.length || cav.length) { seen.add(it.sessionId); rows.push({ key: it.key, sessionId: it.sessionId, title: it.title || it.name || '', kind: it.kind, machine: it.machine || '', state: it.state || '', points: pts, caveats: cav }); }
   }
   for (const c of Array.isArray(closed) ? closed : []) {
     const pts = c && c.sessionId && !seen.has(c.sessionId) ? pointsOf({ openPoints: c.points }) : [];
-    if (pts.length) rows.push({ key: c.sessionId, sessionId: c.sessionId, title: c.title || '', kind: 'closed', machine: '', state: 'closed', points: pts });
+    if (pts.length) rows.push({ key: c.sessionId, sessionId: c.sessionId, title: c.title || '', kind: 'closed', machine: '', state: 'closed', points: pts, caveats: [] });
   }
-  const rank = r => (r.kind === 'open' ? 0 : r.kind === 'peer' ? 1 : 2), oldest = r => Math.min(...r.points.map(p => Number(p.since) || 0));
-  rows.sort((a, b) => rank(a) - rank(b) || oldest(a) - oldest(b));
-  const all = rows.flatMap(r => r.points);
-  return { rows, total: all.length, waiting: all.filter(p => p.wait).length, closed: rows.filter(r => r.kind === 'closed').length };
+  const rank = r => (r.kind === 'open' ? 0 : r.kind === 'peer' ? 1 : 2), oldest = r => (r.points.length ? Math.min(...r.points.map(p => Number(p.since) || 0)) : 0);
+  rows.sort((a, b) => rank(a) - rank(b) || (b.caveats.length ? 1 : 0) - (a.caveats.length ? 1 : 0) || oldest(a) - oldest(b));
+  const pts = rows.flatMap(r => r.points), cav = rows.reduce((n, r) => n + r.caveats.length, 0);
+  return { rows, total: pts.length + cav, open: pts.length, caveats: cav, waiting: pts.filter(p => p.wait).length, closed: rows.filter(r => r.kind === 'closed').length };
 }
 function openPoints() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); pointsMode = true; setPane(true);
   renderList(); renderDetail(true); }
 function closePoints() { pointsMode = false; setPane(false); renderDetail(true); }
-const pointsNow = () => pointsBoard(data ? allItems() : [], data && data.pointsClosed);
+const pointsNow = () => pointsBoard(data ? allItems() : [], data && data.pointsClosed, it => attentionRows(attentionOf(it)).filter(r => r.open));
 function renderPoints(force) {
   const main = $('main'), V = pointsNow();
   const sig = JSON.stringify([V, !!data, canWrite]);
   if (detailKey === '__points__' && !force && main.dataset.points === sig) return;
   detailKey = '__points__'; main.dataset.points = sig;
   const keepScroll = main.scrollTop; main.replaceChildren();
-  main.append(el('div', 'dtitle', T('Points ouverts', 'Open points')));
+  main.append(el('div', 'dtitle', T('Points à traiter', 'Points to handle')));
   if (!data) { main.append(el('div', 'meta', T('chargement…', 'loading…'))); return; }
-  main.append(el('div', 'meta', T('Ce que tes sessions ont remis à plus tard à la fin d’un message, toutes sessions confondues. Un point reste ici tant que sa session ne le dit pas fait et que tu ne l’as ni coché ni abandonné.', 'What your sessions put off at the end of a message, across all sessions. A point stays here until its session says it is done or you tick or drop it.')));
-  if (!V.rows.length) { main.append(el('div', 'empty', T('Aucun point ouvert : aucune session n’a rien remis à plus tard.', 'No open point: no session put anything off.'))); return; }
-  const sum = el('div', 'meta ptsum', pointsTag(V.total) + T(' sur ' + plural(V.rows.length, 'session', 'sessions'), ' across ' + plural(V.rows.length, 'session', 'sessions'))
-    + (V.waiting ? T(' · ' + V.waiting + ' en attente d’autre chose', ' · ' + V.waiting + ' waiting for something else') : '') + (V.closed ? T(' · ' + plural(V.closed, 'session fermée', 'sessions fermées'), ' · ' + plural(V.closed, 'closed session', 'closed sessions')) : ''));
-  if (V.rows.some(r => r.kind !== 'closed')) { const a = el('a', 'lnk', T('filtrer la liste sur ces sessions', 'filter the list on these sessions')); a.href = '#'; a.title = stateToken('points'); a.onclick = e => { e.preventDefault(); if (activeState() !== 'points') filterState('points'); }; sum.append(' · ', a); }
+  main.append(el('div', 'meta', T('Les points de toutes tes sessions : ce qu’elles ont signalé en livrant et que tu n’as pas encore vu, et ce qu’elles ont remis à plus tard à la fin d’un message. Un point reste ici tant qu’il n’est ni vu, ni fait, ni abandonné.', 'The points of all your sessions: what they flagged when delivering and you have not seen yet, and what they put off at the end of a message. A point stays here until it is seen, done or dropped.')));
+  if (!V.rows.length) { main.append(el('div', 'empty', T('Aucun point à traiter.', 'No point to handle.'))); return; }
+  const sum = el('div', 'meta ptsum', '📌 ' + plural(V.total, 'point', 'points') + T(' sur ' + plural(V.rows.length, 'session', 'sessions'), ' across ' + plural(V.rows.length, 'session', 'sessions'))
+    + (V.caveats ? T(' · ' + V.caveats + ' à lire', ' · ' + V.caveats + ' to read') : '') + (V.open ? T(' · ' + V.open + ' à reprendre', ' · ' + V.open + ' to resume') : '')
+    + (V.waiting ? T(' (dont ' + V.waiting + ' en attente d’autre chose)', ' (' + V.waiting + ' waiting for something else)') : '') + (V.closed ? T(' · ' + plural(V.closed, 'session fermée', 'sessions fermées'), ' · ' + plural(V.closed, 'closed session', 'closed sessions')) : ''));
+  if (V.rows.some(r => r.kind !== 'closed' && r.points.length)) { const a = el('a', 'lnk', T('filtrer la liste sur les sessions qui ont un point à reprendre', 'filter the list on the sessions with a point to resume')); a.href = '#'; a.title = stateToken('points'); a.onclick = e => { e.preventDefault(); if (activeState() !== 'points') filterState('points'); }; sum.append(' · ', a); }
   main.append(sum);
+  const line = (cls, label, text) => { const l = el('div', 'tw pt' + cls); l.append(el('b', null, label + T(' : ', ': ')), text); return l; };
+  const btns = l => { const bs = el('span', 'twb'); return { b: (txt, tip, fn) => { const x = el('button', null, txt); x.type = 'button'; x.title = tip; x.onclick = fn; bs.append(x); }, end: () => { if (bs.childElementCount) l.append(bs); return l; } }; };
   for (const r of V.rows) {
-    const card = el('div', 'twaits points ptcard'), h = el('div', 'vh'), it = byKey(r.key);
+    const card = el('div', 'twaits points ptcard'), h = el('div', 'vh'), it = byKey(r.key), who = it || { kind: r.kind, sessionId: r.sessionId };
     const name = r.title || (it && label(it)) || r.sessionId.slice(0, 8);
     if (it) { const a = el('a', 'lnk', name); a.href = '#'; a.title = T('Ouvrir cette session', 'Open this session'); a.onclick = e => { e.preventDefault(); select(r.key); }; h.append(a); } else h.append(name);
     h.append(el('span', 'tx', ' — ' + (r.kind === 'closed' ? T('fermée', 'closed') : (LABEL[r.state] || r.state) + (r.machine ? ' · 🖧 ' + r.machine : ''))));
     card.append(h);
-    // « Reprendre » : le point rejoint le brouillon de la session, qui s'ouvre — rien n'est envoyé.
-    const pick = it && r.kind !== 'closed' ? p => { draftSave(sessionStorage, r.key, pointPick(draftLoad(sessionStorage, r.key), p)); select(r.key); } : null;
-    for (const p of r.points) card.append(pointRow({ kind: r.kind, sessionId: r.sessionId }, p, pick));
+    for (const c of r.caveats) {   // à lire : mêmes gestes que dans le bloc du détail (pointsBlock)
+      const l = line(c.def ? ' def' : '', c.label, c.text), k = btns(l); if (c.ticket) l.append(el('span', 'tx', ' · ' + c.ticket));
+      if (c.acts.includes('seen')) k.b(T('Vu', 'Seen'), T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the point no longer holds the session'), () => attentionAck(who, c, 'seen'));
+      if (c.acts.includes('confirmed')) k.b(T('Confirmer ce choix', 'Confirm this choice'), T('La décision prise par défaut est la bonne. Pour la changer, ouvre la session et réponds-lui.', 'The decision taken by default is the right one. To change it, open the session and reply to it.'), () => attentionAck(who, c, 'confirmed'));
+      card.append(k.end());
+    }
+    for (const p of r.points) {   // à reprendre : « Reprendre » met le point dans le brouillon de la session et l'ouvre — rien n'est envoyé
+      const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait));
+      l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
+      if (it && r.kind !== 'closed') k.b(T('Reprendre', 'Resume'), T('Ouvre la session avec ce point dans ta réponse — rien n’est envoyé', 'Opens the session with this point in your reply — nothing is sent'), () => { draftSave(sessionStorage, r.key, pointPick(draftLoad(sessionStorage, r.key), p)); select(r.key); });
+      if (r.kind !== 'peer') {   // session d'un autre poste : ses points ouverts se lisent ici, ils se ferment là-bas
+        k.b(T('Fait', 'Done'), T('Ce point est réglé : il quitte la liste', 'This point is settled: it leaves the list'), () => pointSet(who, p, 'done'));
+        k.b(T('Abandonner', 'Drop'), T('Ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'This point is not to be followed (or was not one): it leaves the list'), () => pointSet(who, p, 'dropped'));
+      }
+      card.append(k.end());
+    }
     main.append(card);
   }
   main.scrollTop = keepScroll;
@@ -3679,7 +3706,7 @@ function mosaicTile(t) {
     { const x = aidlcTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = flagTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = accountTagEl(it, 'tag'); if (x) sub.append(' ', x); }
-    { const x = attentionTagEl(it, 'tag'); if (x) sub.append(' ', x); }
+    { const x = pointsPillEl(it, 'tag'); if (x) sub.append(' ', x); }
     const fu = mosaicFull.get(t.key);
     const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text, it) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
     node.append(head, body);
@@ -4117,7 +4144,7 @@ function renderMosaic(force) {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
     const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + (t.it.keptSuggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
-    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + attentionOf(t.it).filter(p => !p.ack).length + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
+    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + ((pointsPill(pointsOf(t.it), attentionOf(t.it)) || {}).text || '') + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
     c.node.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since));
@@ -5080,14 +5107,13 @@ function renderList() {
       }
       const sch = isLive(it) ? schedOf(it) : [];
       if (sch.length) { const x = el('span', 'tw sched', schedLine(sch[0], data.now) + (sch.length > 1 ? ' · +' + (sch.length - 1) : '')); x.title = schedList(it) + (schedFragile(it).length ? '\n\n' + SCHED_WARN : ''); r.append(x); }
-      { const pts = pointsOf(it); if (pts.length) { const x = el('span', 'tw points', pointsTag(pts.length)); x.title = pts.map(pointLine).join('\n'); r.append(x); } }
+      { const x = pointsPillEl(it, 'tw'); if (x) r.append(x); }
       const mdt = isLive(it) ? mcpDownTag(it.mcpDown) : '';
       if (mdt) { const x = el('span', 'tw mcpdown', mdt); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); r.append(x); }
       { const x = browserTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = aidlcTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = flagTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = accountTagEl(it, 'tw'); if (x) r.append(x); }
-      { const x = attentionTagEl(it, 'tw'); if (x) r.append(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
       if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); r.append(x); }
       if (canWrite && closable(it)) {                    // « peut se fermer » (inactive, tout est mergé) : ✕ la ferme sans ouvrir la session
@@ -7247,12 +7273,12 @@ function renderDetail(force) {
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode);
   document.body.classList.toggle('mosaic', mosaicMode); winAnnounce();
   $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('wtbtn').classList.toggle('on', wtMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode);
-  { const n = data ? pointsNow().total : 0; $('lb-pointsbtn').textContent = T('Points ouverts', 'Open points') + (n ? ' · ' + n : ''); } $('chatsbtn').classList.toggle('on', chatsMode);
+  { const n = data ? pointsNow().total : 0; $('lb-pointsbtn').textContent = T('Points à traiter', 'Points to handle') + (n ? ' · ' + n : ''); } $('chatsbtn').classList.toggle('on', chatsMode);
   { const sig = [selected || '', newMode, bcMode, boardMode, launchMode, deployMode, wtMode, hostsMode, pointsMode, chatsMode, mosaicMode, reviewMode].join('|');   // une session ou un écran vient de s'ouvrir : la colonne dépliée par-dessus se replie
     if (railPeek && railSig !== null && sig !== railSig) setPeek(false); railSig = sig; }
   $('morebtn').classList.toggle('on', bcMode || deployMode || wtMode || hostsMode || pointsMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
-  const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : wtMode ? T('Worktrees', 'Worktrees') : hostsMode ? T('Postes', 'Machines') : pointsMode ? T('Points ouverts', 'Open points') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
+  const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : wtMode ? T('Worktrees', 'Worktrees') : hostsMode ? T('Postes', 'Machines') : pointsMode ? T('Points à traiter', 'Points to handle') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
   if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }   // redessinée à chaque relevé lu (30 s)
@@ -7360,13 +7386,12 @@ function renderDetail(force) {
   if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
   if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', schedOf(it).map(j => j.kind === 'agent' ? T('⏳ sous-agent', '⏳ subagent') : '⏰ ' + (j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?')).join(', ')); t.title = schedList(it); chip.append(t); }
-  { const pts = pointsOf(it); if (pts.length) { const t = el('span', 'tag points', pointsTag(pts.length)); t.title = pts.map(pointLine).join('\n'); chip.append(t); } }
+  { const t = pointsPillEl(it, 'tag'); if (t) chip.append(t); }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = aidlcTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = flagTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = accountTagEl(it, 'tag'); if (t) chip.append(t); }
-  { const t = attentionTagEl(it, 'tag'); if (t) chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
   // Dossier de la session, toujours visible : son nom seul (la ligne est étroite) ; le chemin complet est dans
@@ -7409,7 +7434,7 @@ function renderDetail(force) {
     if (schedFragile(it).length) box.append(el('div', 'tx warn', '⚠ ' + SCHED_WARN));
     wait.append(box);
   }
-  { const dpts = pointsOf(it); if (dpts.length) wait.append(pointsBox(it, dpts)); }
+  { const pb = pointsBlock(it); if (pb) wait.append(pb); }
   const dinb = teamsInboundOf(it);
   if (dinb) {
     const box = el('div', 'twaits');
@@ -7446,9 +7471,7 @@ function renderDetail(force) {
       () => { const v = validationsOf(it); return v ? v.items : []; }, false, it.sessionId);
     wait.append(box);
   }
-  const datt = attentionOf(it);
-  { const ab = attentionBlock(it); if (ab) wait.append(ab); }
-  { const n = $('ctxwn'); if (n) { const k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, att: datt }) : 0; n.textContent = k ? ' · ' + k : ''; } }
+  { const n = $('ctxwn'); if (n) { const k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; n.textContent = k ? ' · ' + k : ''; } }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
   { const tb = it.headless || !data.team ? null : teamBlock(it); if (tb) head.append(tb); }
   // Fiche de la session (temps de travail, sous-agents, git) : même règle que les attentes, plus haut.
@@ -7591,12 +7614,12 @@ function stepsDraw(it) {
   }
 }
 // Combien de choses sont attendues, pour le titre de la section « En attente » : messages en file, réveils programmés,
-// demande Teams entrante, réponses de collègues pas encore arrivées, validations attendues, points d'attention pas
-// encore vus. Une réponse arrivée, une validation tranchée ou un point vu ne compte plus. Pure (testée : server/test/prompt-outline-page.test.ts).
+// demande Teams entrante, réponses de collègues pas encore arrivées, validations attendues, points restés ouverts et
+// points d'attention pas encore vus. Une réponse arrivée, une validation tranchée ou un point vu ne compte plus. Pure (testée : server/test/prompt-outline-page.test.ts).
 function waitCount(w) {
   const n = l => (Array.isArray(l) ? l.length : 0);
   return n(w.queued) + n(w.sched) + (w.inbound ? 1 : 0) + (Array.isArray(w.waits) ? w.waits.filter(x => x && x.status === 'open').length : 0) + ((w.vals && w.vals.expected) || 0)
-    + (Array.isArray(w.att) ? w.att.filter(p => p && !p.ack).length : 0);
+    + n(w.pts) + (Array.isArray(w.att) ? w.att.filter(p => p && !p.ack).length : 0);
 }
 // Messages en file (tapés pendant que la session travaille) : pas encore dans l'historique, Claude Code les prendra
 // au tour suivant. Le plus récent en premier.
@@ -9510,7 +9533,7 @@ function palEntries() {
   view('▦', T('Tableau par projet', 'Board by project'), 't', () => openBoard(), 'board tableau kanban');
   view('⊞', T('Mosaïque', 'Mosaic'), 'g', () => openMosaic(), 'mosaic mosaique tuiles tiles');
   view('🌿', T('Worktrees du poste', 'Worktrees on this machine'), 'w', () => openWorktrees(), 'worktrees git');
-  view('📌', T('Points ouverts', 'Open points'), 'i', () => openPoints(), 'points ouverts open restes a faire todo taches tasks suivi');
+  view('📌', T('Points à traiter', 'Points to handle'), 'i', () => openPoints(), 'points a traiter ouverts attention reserves caveats restes a faire todo taches tasks suivi');
   if (!hostsOff()) view('🖧', T('Postes', 'Machines'), 'o', () => openHosts(), 'postes machines peers hosts ordinateurs computers');
   if (!launcherOff()) view('🤖', T('Lanceur', 'Launcher'), 'l', () => openLauncher(), 'launcher lanceur demandes requests runs');
   if (!deploysOff()) view('🚀', T('Déploiements', 'Deployments'), 'y', () => openDeploys(), 'deployments deploiements production');
