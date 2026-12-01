@@ -28,6 +28,8 @@
 // personne, et rend son chatId ; la même session, pour la même personne, retrouve le même fil. Un fil = une session :
 // toute réponse y est pour elle. Le chat est créé par Graph au nom de l'utilisateur (Chat.Create, « login » à refaire une
 // fois) ; aucun message ne part, c'est la session qui écrit ensuite, comme dans tout autre chat. Éteint par défaut.
+// Le fil est SUIVI par sa session dès sa création (le lien de « follow », posé par « room ») : ce qui y est écrit une
+// fois l'attente close lui est remis aussi, tant que la vue par conversation tourne sur le poste qui lit Teams.
 // DEMANDES ENTRANTES : un collègue interne écrit à l'utilisateur dans un chat 1:1 sans qu'aucune session n'attende sa
 // réponse ⇒ la passe ouvre une session (/api/new) qui diagnostique et PROPOSE une réponse ; rien ne part vers le
 // collègue sans le go de l'utilisateur. Éteint tant que modules.teams de config.json ne dit pas { "inbound": { "enabled": true } }.
@@ -1560,10 +1562,11 @@ export function digestSummaries(st: DigestState, waits: readonly Wait[]): Summar
 
 const linksFile = (dir: string) => join(dir, '_links.json');
 /** Confie un fil à une session (bouton « Confier » de la page, ou la session elle-même). `fresh` : session à ouvrir à la
- *  première remise. `fromNow` : la session connaît déjà le fil, seuls les messages à venir lui seront remis. */
-export function linkConversation(dir: string, chatId: string, sessionId: string, now: number, o: { fresh?: boolean; fromNow?: boolean; anchors?: string[]; note?: string; once?: boolean; cwd?: string; model?: string; machine?: string } = {}): string | null {
+ *  première remise. `fromNow` : la session connaît déjà le fil, seuls les messages à venir lui seront remis.
+ *  `unlisted` : fil tout juste créé, que la vue par conversation n'a pas encore vu (fil dédié) — il part de maintenant. */
+export function linkConversation(dir: string, chatId: string, sessionId: string, now: number, o: { fresh?: boolean; fromNow?: boolean; unlisted?: boolean; anchors?: string[]; note?: string; once?: boolean; cwd?: string; model?: string; machine?: string } = {}): string | null {
   const c = readJson<ConvState>(join(dir, '_conversations.json'))?.chats[chatId];
-  if (!c) return T('conversation introuvable (elle doit figurer dans la vue par conversation)', 'conversation not found (it must be in the conversations view)');
+  if (!c && !o.unlisted) return T('conversation introuvable (elle doit figurer dans la vue par conversation)', 'conversation not found (it must be in the conversations view)');
   if (!safeSid(sessionId)) return T('identifiant de session invalide', 'invalid session id');
   // Session d'un autre poste : il faut qu'il lise par celui-ci, sinon personne ne lui remettrait le fil.
   if (o.machine && (normMachine(o.machine) !== o.machine || !readShare(readJson(peerFile(dir, o.machine)))?.hub)) return T('ce poste ne lit pas Teams par celui-ci (modules.teams.hub là-bas)', 'that machine does not read Teams through this one (modules.teams.hub there)');
@@ -1577,7 +1580,7 @@ export function linkConversation(dir: string, chatId: string, sessionId: string,
   const cwd = o.fresh ? (o.cwd ?? '').trim() : '', model = o.fresh ? (o.model ?? '').trim() : '';
   if (cwd.length > 400) return T('dossier invalide', 'invalid folder');
   if (model && !/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{0,60}$/.test(model)) return T('modèle invalide', 'invalid model');
-  st.chats[chatId] = { sessionId, at: now, upTo: o.fromNow ? c.lastAt : 0, n: o.fromNow ? 1 : 0, ...(o.machine ? { machine: o.machine } : {}), ...(o.fresh ? { fresh: true } : {}), ...(cwd ? { cwd } : {}), ...(model ? { model } : {}), ...(anchors.length ? { anchors } : {}), ...(note ? { note } : {}), ...(o.once ? { once: true } : {}) };
+  st.chats[chatId] = { sessionId, at: now, upTo: o.fromNow ? c?.lastAt ?? now : 0, n: o.fromNow ? 1 : 0, ...(o.machine ? { machine: o.machine } : {}), ...(o.fresh ? { fresh: true } : {}), ...(cwd ? { cwd } : {}), ...(model ? { model } : {}), ...(anchors.length ? { anchors } : {}), ...(note ? { note } : {}), ...(o.once ? { once: true } : {}) };
   writeAtomic(linksFile(dir), JSON.stringify(st));
   writeSummary(dir, now);
   return null;
@@ -2872,7 +2875,7 @@ export interface Room { chatId: string; sessionId: string; members: string[]; ti
 export interface RoomState { v: 1; rooms: Record<string, Room> }
 /** Ce qu'une session demande : son id, les personnes (id Entra ou adresse de connexion), le titre du fil. */
 export interface RoomAsk { sessionId: string; members: string[]; title: string }
-export interface RoomAnswer { chatId: string; title: string; created: boolean }
+export interface RoomAnswer { chatId: string; title: string; created: boolean; /** Le fil est suivi par la session (absent : pas su, veilleur plus ancien ou fil déjà connu d'un poste qui lit par un autre). */ followed?: boolean }
 export const ROOM_MEMBERS_MAX = 10, ROOM_TITLE_MAX = 120;
 const roomsFile = (dir: string) => join(dir, '_rooms.json');
 /** Une personne : son id Entra (GUID) ou son adresse de connexion — rien d'autre n'entre dans l'adresse Graph. */
@@ -2928,20 +2931,32 @@ export async function openRoom(dir: string, a: RoomAsk, now: number, me: string 
   saveRoom(dir, a, chat.id, a.title, now);
   return { chatId: chat.id, title: a.title, created: true };
 }
-/** Poste sans jeton : le fil est créé par le poste veilleur, et gardé ici (c'est ici que la session vit, et se passe). */
+/** Le fil dédié est suivi par sa session : le lien de « follow », posé sans attendre que la vue par conversation ait vu
+ *  le fil. Un lien déjà là est laissé tel quel (où en est sa remise). `machine` : la session vit sur cet autre poste.
+ *  Rend null si le fil est suivi par cette session, sinon pourquoi il ne l'est pas. */
+export function followRoom(dir: string, chatId: string, sessionId: string, now: number, machine?: string | null): string | null {
+  const cur = readJson<LinkState>(linksFile(dir))?.chats[chatId];
+  if (cur) return cur.sessionId === sessionId ? null : 'fil déjà confié à une autre session';
+  return linkConversation(dir, chatId, sessionId, now, { fromNow: true, unlisted: true, ...(machine ? { machine } : {}) });
+}
+/** Poste sans jeton : le fil est créé par le poste veilleur, et gardé ici (c'est ici que la session vit, et se passe).
+ *  Le nom de ce poste part avec la demande : le veilleur tient le lien de suivi, et le remet à ce poste. */
 async function roomByHub(cfg: WatcherConfig, a: RoomAsk): Promise<RoomAnswer | string> {
   try {
-    const r = await fetch(`${cfg.serverUrl}/api/peer/${cfg.hub}/teams-room`, { method: 'POST', headers: { origin: cfg.serverUrl, 'content-type': 'application/json' }, body: JSON.stringify(a), signal: AbortSignal.timeout(35_000) });
-    const j = await r.json().catch(() => ({})) as { chatId?: unknown; title?: unknown; created?: unknown; error?: unknown };
+    const machine = await selfMachine(cfg).catch(() => null);
+    const r = await fetch(`${cfg.serverUrl}/api/peer/${cfg.hub}/teams-room`, { method: 'POST', headers: { origin: cfg.serverUrl, 'content-type': 'application/json' }, body: JSON.stringify({ ...a, ...(machine ? { machine } : {}) }), signal: AbortSignal.timeout(35_000) });
+    const j = await r.json().catch(() => ({})) as { chatId?: unknown; title?: unknown; created?: unknown; followed?: unknown; error?: unknown };
     if (typeof j.error === 'string' && j.error) return j.error;
     if (!r.ok || typeof j.chatId !== 'string' || !j.chatId) return r.status === 404 ? 'module teams éteint là-bas, poste absent de `peers` ici, ou serveur trop ancien' : `HTTP ${r.status}`;
-    return { chatId: j.chatId, title: typeof j.title === 'string' && j.title ? j.title : a.title, created: j.created === true };
+    return { chatId: j.chatId, title: typeof j.title === 'string' && j.title ? j.title : a.title, created: j.created === true, ...(typeof j.followed === 'boolean' ? { followed: j.followed } : {}) };
   } catch (e) { return `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`; }
 }
 /** Ce que la session lit en retour de « room ». */
 export function roomLine(r: RoomAnswer, people: number): string {
   return `${r.created ? 'fil dédié créé' : 'fil dédié de cette session'} « ${r.title} » — chatId ${r.chatId}. Pose ta question dans CE chat (teams_send_chat_message), pas dans le chat 1:1 :`
-    + ` il ne porte que cette session, toute réponse y est pour toi. Tes prochains messages à ${people > 1 ? 'ces personnes' : 'cette personne'} y retournent (même commande : même fil).`;
+    + ` il ne porte que cette session, toute réponse y est pour toi. Tes prochains messages à ${people > 1 ? 'ces personnes' : 'cette personne'} y retournent (même commande : même fil).`
+    + (r.followed === true ? ` Ce fil est suivi : ce qui y sera écrit après la réponse te sera remis aussi (pour arrêter : unfollow ${r.chatId}).`
+      : r.followed === false ? ' Ce fil n\'est PAS suivi (vue par conversation éteinte sur le poste qui lit Teams, ou fil confié à une autre session) : une fois ta réponse reçue, ce qui y sera écrit ensuite ne te sera pas remis.' : '');
 }
 
 async function askShare(cfg: WatcherConfig, machine: string): Promise<{ status: number; body: unknown }> {
@@ -3662,6 +3677,8 @@ async function main(argv: string[]): Promise<number> {
     }
     const ask = roomAsk(raw);
     if (typeof ask === 'string') { console.error(ask); return 1; }
+    // Demande d'un autre poste : son nom (la session vit là-bas, c'est lui qui recevra la suite du fil).
+    const machine = json ? normMachine((raw as { machine?: unknown } | null)?.machine) : null;
     let ans: RoomAnswer | string | null = knownRoom(dir, ask);
     if (!ans && cfg.hub) { ans = await roomByHub(cfg, ask); if (typeof ans !== 'string') saveRoom(dir, ask, ans.chatId, ans.title, Date.now()); }
     else if (!ans) {
@@ -3670,6 +3687,8 @@ async function main(argv: string[]): Promise<number> {
       ans = await openRoom(dir, ask, Date.now(), readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, post);
     }
     if (typeof ans === 'string') { console.error(ans); return 1; }
+    // Suivi : posé par le poste qui lit Teams (c'est lui qui tient les liens), à chaque demande — un lien perdu revient.
+    if (!cfg.hub) ans = { ...ans, followed: cfg.conversations.enabled && (!json || !!machine) && followRoom(dir, ans.chatId, ask.sessionId, Date.now(), machine) === null };
     if (json) process.stdout.write(JSON.stringify(ans)); else console.log(roomLine(ans, ask.members.length));
     return 0;
   }
