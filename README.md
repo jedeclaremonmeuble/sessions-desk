@@ -821,7 +821,9 @@ that session. So a chat is only created when two sessions would otherwise wait i
 { "modules": { "teams": { "enabled": true, "rooms": { "enabled": true } } } }
 ```
 
-Then sign in again once (`node teams-watcher.ts login`): creating a chat asks for `Chat.Create`.
+Then sign in again once (`node teams-watcher.ts login`): creating a chat asks for `Chat.Create`. Sign in with the
+account your sessions write with: a sign-in under another account than the one this machine watches — a browser left
+on a second account — is refused and changes nothing (`login --switch` to change account on purpose).
 
 The session runs, before its first question to someone:
 
