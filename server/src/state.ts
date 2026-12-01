@@ -23,8 +23,8 @@ import { isProbeCwd } from './usage-probe.ts';
 import { AskJudge, claudeAskAsync } from './asks-judge.ts';
 import { lastMessageOf, Points } from './points.ts';
 import { awaitedTicket, awaitView, PointTickets } from './point-tickets.ts';
-import { awaitedPrUrl, prAwaitView, repoOfPr } from './point-prs.ts';
-import { prodAwaitView, prodPrUrl, type ProdSeen } from './point-prod.ts';
+import { awaitedPrUrls, prAwaitView, repoOfPr } from './point-prs.ts';
+import { prodAwaitView, prodPrUrls, type ProdSeen } from './point-prod.ts';
 import { T } from './i18n.ts';
 import type { WaitsSource } from './waits.ts';
 import { explainStatus, HOOK_SETTLE_MS, IDLE_CONFIRM_MS, SCREEN_AFTER_MS, type StatusExplain } from './explain.ts';
@@ -784,7 +784,8 @@ export class Dashboard {
     for (const a of this.points.awaiting()) {
       if (awaitedTicket(a.wait, this.cfg.modules.tickets)) continue;
       const repo = this.prRepoOf(a.sessionId);
-      const u = prodPrUrl(a.wait, repo, this.metaCache.get(a.sessionId)?.prUrl ?? null) ?? awaitedPrUrl(a.wait, repo); if (u) out.add(u);
+      const prod = prodPrUrls(a.wait, repo, this.metaCache.get(a.sessionId)?.prUrl ?? null);
+      for (const u of prod.length ? prod : awaitedPrUrls(a.wait, repo)) out.add(u);
     }
     return [...out];
   }

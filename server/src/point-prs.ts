@@ -10,7 +10,7 @@
 // dossier où elle travaille. Sans dépôt connu, le point n'attend rien de lisible. Un ticket cité dans la même attente
 // passe devant.
 import { T } from './i18n.ts';
-import type { AwaitAlert, AwaitView, Awaiting } from './point-tickets.ts';
+import type { AwaitAlert, AwaitPart, AwaitView, Awaiting } from './point-tickets.ts';
 
 /** L'état d'une PR tel que le serveur le tient (`PrInfo`, state.ts) : ce qu'il faut ici. */
 export interface PrSeen { state?: string | null; draft?: boolean | null; mergedAt?: number | null }
@@ -30,6 +30,47 @@ export function awaitedPr(wait: string, bare = false): { url: string } | { numbe
   const w = PR_WORD.exec(wait); if (w) return { number: Number(w[1]) };
   const b = bare || ABOUT_PR.test(wait) ? BARE.exec(wait) : null;   // `bare` : l'appelant sait déjà qu'on parle d'une PR (une mise en production, point-prod.ts)
   return b ? { number: Number(b[1]) } : null;
+}
+/** Pas plus de PR suivies pour un même point. */
+export const MAX_PRS = 6;
+/** TOUTES les PR que cite une attente (« merges de #42 et #43 », « PR #42, PR #43 »), dans l'ordre où elles sont
+ *  citées, sans doublon, 6 au plus : adresses, numéros après le mot, et « #n » seuls quand l'attente parle de merge
+ *  ou de PR (ou que l'appelant le sait : `bare`). Pur : testé. */
+export function awaitedPrList(wait: string, bare = false): ({ url: string } | { number: number })[] {
+  const found: { at: number; url?: string; number?: number }[] = [];
+  for (const m of wait.matchAll(new RegExp(PR_URL.source, 'gi'))) found.push({ at: m.index, url: m[0] });
+  const inUrl = (i: number): boolean => found.some((f) => f.url !== undefined && i >= f.at && i < f.at + f.url.length);
+  for (const m of wait.matchAll(new RegExp(PR_WORD.source, 'giu'))) if (!inUrl(m.index)) found.push({ at: m.index, number: Number(m[1]) });
+  if (bare || ABOUT_PR.test(wait)) for (const m of wait.matchAll(new RegExp(BARE.source, 'g'))) if (!inUrl(m.index)) found.push({ at: m.index, number: Number(m[1]) });
+  const out: ({ url: string } | { number: number })[] = [], seen = new Set<string>();
+  for (const f of found.sort((a, b) => a.at - b.at)) {
+    const k = f.url !== undefined ? f.url.toLowerCase() : `#${f.number}`;
+    if (seen.has(k) || out.length >= MAX_PRS || (f.url === undefined && !(f.number! > 0))) continue;
+    seen.add(k); out.push(f.url !== undefined ? { url: f.url } : { number: f.number! });
+  }
+  return out;
+}
+/** Leurs adresses : un numéro est placé dans le dépôt de la session, et tombe quand ce dépôt n'est pas connu. Pur : testé. */
+export function awaitedPrUrls(wait: string, repo: string | null, bare = false): string[] {
+  const out: string[] = [];
+  for (const p of awaitedPrList(wait, bare)) {
+    const u = 'url' in p ? p.url : repo && REPO_URL.test(repo) ? `${repo}/pull/${p.number}` : null;
+    if (u && !out.some((x) => x.toLowerCase() === u.toLowerCase())) out.push(u);
+  }
+  return out;
+}
+/** La référence d'une PR telle qu'on la montre : « #42 » dans le dépôt de la session, « org/depot#42 » ailleurs. Pur. */
+export function prShort(url: string, repo: string | null): string {
+  const n = /\/pull\/(\d+)$/.exec(url)?.[1] ?? '', same = repo !== null && repoOfPr(url)?.toLowerCase() === repo.toLowerCase();
+  return same ? `#${n}` : `${url.replace(/^https:\/\/github\.com\//i, '').replace(/\/pull\/\d+$/, '')}#${n}`;
+}
+/** Plusieurs états en un : prêt quand tous le sont. `all`, `some` : comment le dire (« toutes mergées »,
+ *  « 1 sur 2 mergées »). Une seule partie : elle-même, sans `parts`. Pur : testé. */
+export function joinAwaits(parts: readonly AwaitPart[], shorts: readonly string[], at: number | null, all: string, some: (k: number, n: number) => string): AwaitView | null {
+  if (!parts.length) return null;
+  if (parts.length === 1) return { ...parts[0]!, at };
+  const k = parts.filter((p) => p.done).length;
+  return { ref: 'PR ' + shorts.join(', '), status: k === parts.length ? all : some(k, parts.length), done: k === parts.length, at, parts: [...parts] };
 }
 /** L'adresse de la PR attendue ; `repo` : l'adresse du dépôt de la session (« https://github.com/org/depot »), null
  *  s'il n'est pas connu. Pur : testé. */
@@ -60,10 +101,9 @@ export function prStatus(seen: PrSeen | null | undefined, since = 0): { status: 
 }
 /** Ce que la page reçoit pour un point qui attend une PR ; null s'il n'en attend aucune (ou sans dépôt connu). Pur : testé. */
 export function prAwaitView(wait: string, repo: string | null, seen: (url: string) => PrSeen | null | undefined, since = 0): AwaitView | null {
-  const url = awaitedPrUrl(wait, repo); if (!url) return null;
-  const n = /\/pull\/(\d+)$/.exec(url)![1]!, same = repo !== null && repoOfPr(url)?.toLowerCase() === repo.toLowerCase();
-  const ref = 'PR ' + (same ? `#${n}` : `${url.replace(/^https:\/\/github\.com\//i, '').replace(/\/pull\/\d+$/, '')}#${n}`);
-  return { ref, ...prStatus(seen(url), since), at: null };
+  const urls = awaitedPrUrls(wait, repo), shorts = urls.map((u) => prShort(u, repo));
+  return joinAwaits(urls.map((u, i) => ({ ref: 'PR ' + shorts[i], ...prStatus(seen(u), since) })), shorts, null,
+    T('toutes mergées', 'all merged'), (k, n) => T(`${k} sur ${n} mergées`, `${k} of ${n} merged`));
 }
 /** Les points dont la PR attendue est mergée, avec la clé qui les fait annoncer une seule fois (PointTickets.once).
  *  `skip` : ce point attend d'abord un ticket. Pur : testé. */
@@ -72,10 +112,10 @@ export function prAlerts(awaiting: readonly Awaiting[], repoOf: (sessionId: stri
   const out: { key: string; alert: AwaitAlert }[] = [];
   for (const a of awaiting) {
     if (skip(a)) continue;
-    const repo = repoOf(a.sessionId), url = awaitedPrUrl(a.wait, repo); if (!url) continue;
+    const repo = repoOf(a.sessionId), urls = awaitedPrUrls(a.wait, repo); if (!urls.length) continue;
     const v = prAwaitView(a.wait, repo, seen, a.since ?? 0); if (!v || !v.done) continue;
     const label = titleOf(a.sessionId) ?? a.sessionId.slice(0, 8);
-    out.push({ key: `${a.sessionId}|${a.pointId}|${url}`, alert: { sessionId: a.sessionId, ref: v.ref, title: `📌 ${v.ref} : ${v.status} — ${label}`, text: T(`Un point peut être repris : ${a.text}`, `A point can be resumed: ${a.text}`) } });
+    out.push({ key: `${a.sessionId}|${a.pointId}|${urls.join(',')}`, alert: { sessionId: a.sessionId, ref: v.ref, title: `📌 ${v.ref} : ${v.status} — ${label}`, text: T(`Un point peut être repris : ${a.text}`, `A point can be resumed: ${a.text}`) } });
   }
   return out;
 }

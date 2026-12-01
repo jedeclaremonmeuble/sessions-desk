@@ -15,7 +15,7 @@
 // n'est pas ce qu'il attendait (même garde que pour le merge). Arrivée que le serveur n'a pas constatée (elle n'est
 // ni en attente ni dans l'historique) : elle est en production ; c'est prêt si elle a été mergée après le point.
 import { T } from './i18n.ts';
-import { awaitedPrUrl, repoOfPr, type PrSeen } from './point-prs.ts';
+import { awaitedPrUrl, awaitedPrUrls, joinAwaits, prShort, repoOfPr, type PrSeen } from './point-prs.ts';
 import type { AwaitAlert, AwaitView, Awaiting } from './point-tickets.ts';
 
 /** Où en est une pull request par rapport à la production, d'après le relevé (Deployments.stageOf) :
@@ -32,6 +32,12 @@ export const speaksOfProd = (wait: string): boolean => PROD.test(wait);
 export function prodPrUrl(wait: string, repo: string | null, ownPr: string | null): string | null {
   if (!speaksOfProd(wait)) return null;
   return awaitedPrUrl(wait, repo, true) ?? (repoOfPr(ownPr) ? ownPr : null);
+}
+/** Toutes celles que l'attente cite (« quand #42 et #43 seront en production »), sinon celle de la session. Pur : testé. */
+export function prodPrUrls(wait: string, repo: string | null, ownPr: string | null): string[] {
+  if (!speaksOfProd(wait)) return [];
+  const cited = awaitedPrUrls(wait, repo, true);
+  return cited.length ? cited : repoOfPr(ownPr) ? [ownPr!] : [];
 }
 /** L'état en clair, et si le point peut être repris. `prod` null : production non suivie pour ce dépôt. Pur : testé. */
 export function prodStatus(pr: PrSeen | null | undefined, prod: ProdSeen | null | undefined, since = 0): { status: string; done: boolean } {
@@ -58,11 +64,10 @@ export function prodStatus(pr: PrSeen | null | undefined, prod: ProdSeen | null 
  *  request connue). Pur : testé. */
 export function prodAwaitView(wait: string, repo: string | null, ownPr: string | null, seen: (url: string) => PrSeen | null | undefined,
     prodOf: (url: string) => ProdSeen | null | undefined, since = 0): AwaitView | null {
-  const url = prodPrUrl(wait, repo, ownPr); if (!url) return null;
-  const n = /\/pull\/(\d+)$/.exec(url)![1]!, home = repo ?? repoOfPr(ownPr), same = home !== null && repoOfPr(url)?.toLowerCase() === home.toLowerCase();
-  const ref = 'PR ' + (same ? `#${n}` : `${url.replace(/^https:\/\/github\.com\//i, '').replace(/\/pull\/\d+$/, '')}#${n}`);
-  const prod = prodOf(url);
-  return { ref, ...prodStatus(seen(url), prod, since), at: prod?.at ?? null };
+  const urls = prodPrUrls(wait, repo, ownPr), home = repo ?? repoOfPr(ownPr), shorts = urls.map((u) => prShort(u, home));
+  const stages = urls.map((u) => prodOf(u)), at = stages.reduce<number | null>((m, s) => (s && (m === null || s.at > m) ? s.at : m), null);
+  return joinAwaits(urls.map((u, i) => ({ ref: 'PR ' + shorts[i], ...prodStatus(seen(u), stages[i], since) })), shorts, at,
+    T('toutes en production', 'all in production'), (k, n) => T(`${k} sur ${n} en production`, `${k} of ${n} in production`));
 }
 /** Les points dont la pull request est en production, avec la clé qui les fait annoncer une seule fois
  *  (PointTickets.once). `skip` : ce point attend d'abord un ticket. Pur : testé. */
@@ -72,10 +77,10 @@ export function prodAlerts(awaiting: readonly Awaiting[], repoOf: (sessionId: st
   const out: { key: string; alert: AwaitAlert }[] = [];
   for (const a of awaiting) {
     if (skip(a)) continue;
-    const repo = repoOf(a.sessionId), own = ownPrOf(a.sessionId), url = prodPrUrl(a.wait, repo, own); if (!url) continue;
+    const repo = repoOf(a.sessionId), own = ownPrOf(a.sessionId), urls = prodPrUrls(a.wait, repo, own); if (!urls.length) continue;
     const v = prodAwaitView(a.wait, repo, own, seen, prodOf, a.since ?? 0); if (!v || !v.done) continue;
     const label = titleOf(a.sessionId) ?? a.sessionId.slice(0, 8);
-    out.push({ key: `${a.sessionId}|${a.pointId}|prod|${url}`, alert: { sessionId: a.sessionId, ref: v.ref, title: `📌 ${v.ref} : ${v.status} — ${label}`, text: T(`Un point peut être repris : ${a.text}`, `A point can be resumed: ${a.text}`) } });
+    out.push({ key: `${a.sessionId}|${a.pointId}|prod|${urls.join(',')}`, alert: { sessionId: a.sessionId, ref: v.ref, title: `📌 ${v.ref} : ${v.status} — ${label}`, text: T(`Un point peut être repris : ${a.text}`, `A point can be resumed: ${a.text}`) } });
   }
   return out;
 }

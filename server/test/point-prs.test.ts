@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { awaitedPr, awaitedPrUrl, prAlerts, prAwaitView, prStatus, repoOfPr, type PrSeen } from '../src/point-prs.ts';
+import { awaitedPr, awaitedPrList, awaitedPrUrl, awaitedPrUrls, MAX_PRS, prAlerts, prAwaitView, prStatus, repoOfPr, type PrSeen } from '../src/point-prs.ts';
 import { PointTickets, type Awaiting } from '../src/point-tickets.ts';
 import { prRefreshDue } from '../src/gitpr.ts';
 
@@ -58,6 +58,44 @@ describe('état', () => {
     expect(prAwaitView('merge de la PR #43', REPO, seen)).toEqual({ ref: 'PR #43', status: '', done: false, at: null });   // pas encore lue
     expect(prAwaitView('merge de la PR #42', null, seen)).toBeNull();
     expect(prAwaitView('la fiche déverrouillée', REPO, seen)).toBeNull();
+  });
+});
+
+describe('plusieurs pull requests pour un même point', () => {
+  test('toutes celles que l\'attente cite, dans l\'ordre, sans doublon, six au plus', () => {
+    expect(awaitedPrList('merges of #42 and #43')).toEqual([{ number: 42 }, { number: 43 }]);
+    expect(awaitedPrList('merge des PR #43, #42 puis de la PR 42')).toEqual([{ number: 43 }, { number: 42 }]);
+    expect(awaitedPrList('merge de https://github.com/acme/api/pull/7 et de la PR #42')).toEqual([{ url: 'https://github.com/acme/api/pull/7' }, { number: 42 }]);
+    expect(awaitedPrList('la PR #42 puis la carte #10297')).toEqual([{ number: 42 }, { number: 10297 }]);   // l'attente parle de PR : « #n » compte
+    expect(awaitedPrList('la carte #10297 et la fiche #5')).toEqual([]);
+    expect(awaitedPrList('la carte #10297 et la fiche #5', true)).toEqual([{ number: 10297 }, { number: 5 }]);
+    expect(awaitedPrList('merge de ' + Array.from({ length: 9 }, (_, i) => `#${i + 1}`).join(', '))).toHaveLength(MAX_PRS);
+    expect(awaitedPrList('')).toEqual([]);
+  });
+  test('leurs adresses : un numéro sans dépôt connu tombe, une adresse reste', () => {
+    expect(awaitedPrUrls('merges of #42 and #43', REPO)).toEqual([REPO + '/pull/42', REPO + '/pull/43']);
+    expect(awaitedPrUrls('merge de https://github.com/acme/api/pull/7 et de la PR #42', null)).toEqual(['https://github.com/acme/api/pull/7']);
+    expect(awaitedPrUrls(`merge de la PR #42 (${REPO}/pull/42)`, REPO)).toEqual([REPO + '/pull/42']);
+    expect(awaitedPrUrls('la fiche déverrouillée', REPO)).toEqual([]);
+  });
+  test('le point porte l\'état de chacune ; il est prêt quand toutes sont mergées après lui', () => {
+    const seen = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 }, [REPO + '/pull/43']: { state: 'OPEN' } });
+    expect(prAwaitView('merges of #42 and #43', REPO, seen, 400)).toEqual({ ref: 'PR #42, #43', status: '1 sur 2 mergées', done: false, at: null,
+      parts: [{ ref: 'PR #42', status: 'mergée', done: true }, { ref: 'PR #43', status: 'ouverte', done: false }] });
+    const both = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 }, [REPO + '/pull/43']: { state: 'MERGED', mergedAt: 700 } });
+    expect(prAwaitView('merges of #42 and #43', REPO, both, 400)).toMatchObject({ ref: 'PR #42, #43', status: 'toutes mergées', done: true });
+    // L'une d'elles mergée avant le point : pas prêt.
+    expect(prAwaitView('merges of #42 and #43', REPO, both, 600)).toMatchObject({ status: '1 sur 2 mergées', done: false });
+    // Une seule PR : la vue d'avant, sans parties.
+    expect(prAwaitView('merge de la PR #42', REPO, both, 400)).toEqual({ ref: 'PR #42', status: 'mergée', done: true, at: null });
+  });
+  test('une seule annonce, quand la dernière est mergée', () => {
+    const aw: Awaiting[] = [{ sessionId: SID, pointId: 'p1', text: 'Vérifier le bandeau', wait: 'merges of #42 and #43', since: 400 }];
+    const one = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 }, [REPO + '/pull/43']: { state: 'OPEN' } });
+    expect(prAlerts(aw, () => REPO, one, () => 'Boutique')).toEqual([]);
+    const both = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 }, [REPO + '/pull/43']: { state: 'MERGED', mergedAt: 700 } });
+    expect(prAlerts(aw, () => REPO, both, () => 'Boutique')).toEqual([{ key: `${SID}|p1|${REPO}/pull/42,${REPO}/pull/43`,
+      alert: { sessionId: SID, ref: 'PR #42, #43', title: '📌 PR #42, #43 : toutes mergées — Boutique', text: 'Un point peut être repris : Vérifier le bandeau' } }]);
   });
 });
 

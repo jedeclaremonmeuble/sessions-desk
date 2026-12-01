@@ -2821,11 +2821,21 @@ function pointAwait(p) {
   const a = p && p.awaits; if (!a || !a.ref) return null;
   return { done: !!a.done, text: (a.done ? '✓ ' : '') + a.ref + T(' : ', ': ') + (a.status || T('état pas encore lu', 'status not read yet')) + (a.done ? T(' — à reprendre', ' — can be resumed') : '') };
 }
+// Quand un point attend PLUSIEURS choses (`p.awaits.parts` : des pull requests), chacune avec son état, la sienne
+// cochée quand elle est prête ; le point se reprend quand toutes le sont, ce que dit la dernière. Une seule : celle de
+// pointAwait. [] : il n'attend rien de suivi. PURE (testée).
+function pointAwaitParts(p) {
+  const a = p && p.awaits, parts = a && Array.isArray(a.parts) ? a.parts.filter(x => x && x.ref) : [];
+  if (parts.length < 2) { const one = pointAwait(p); return one ? [one] : []; }
+  return parts.map((x, i) => ({ done: !!x.done, text: (x.done ? '✓ ' : '') + x.ref + T(' : ', ': ') + (x.status || T('état pas encore lu', 'status not read yet'))
+    + (a.done && i === parts.length - 1 ? T(' — à reprendre', ' — can be resumed') : '') }));
+}
 function pointAwaitEl(l, p) {
-  const g = pointAwait(p); if (!g) return;
-  const x = el('span', 'tx aw' + (g.done ? ' ok' : ''), ' · ' + g.text);
-  if (p.awaits.at) x.title = T('État lu il y a ' + ago(data.now - p.awaits.at), 'Status read ' + ago(data.now - p.awaits.at) + ' ago');
-  l.append(x);
+  for (const g of pointAwaitParts(p)) {
+    const x = el('span', 'tx aw' + (g.done ? ' ok' : ''), ' · ' + g.text);
+    if (p.awaits.at) x.title = T('État lu il y a ' + ago(data.now - p.awaits.at), 'Status read ' + ago(data.now - p.awaits.at) + ' ago');
+    l.append(x);
+  }
 }
 // « Reprendre » recopie le point dans la zone de réponse, à la suite de ce qui y est déjà : plusieurs points font un
 // seul message, et rien ne part tant que tu n'envoies pas. PURE (testée).

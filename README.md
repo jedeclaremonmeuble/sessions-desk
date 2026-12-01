@@ -166,7 +166,9 @@ longer explanations.
   against production — not merged yet, merged and waiting, being rolled out, in production — from the `deployments`
   module, and is announced when it gets there after the point was noted. The pull request is the one the wait
   names, else the session's own. Without that module, or for another repository than the one it reads, the point
-  says that production is not followed and is never marked ready.
+  says that production is not followed and is never marked ready. **Several pull requests** ("merges of #42 and
+  #43", "once #42 and #43 are in production"): each one is shown with its own state, up to six, and the point is
+  ready — and announced, once — when all of them are.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,
   send the same message to one or several other sessions: a search field finds them by title, pull request, branch or
