@@ -28,7 +28,11 @@ export interface Awaiting { sessionId: string; pointId: string; text: string; wa
 export interface TicketReading { status: string; title: string; at: number }
 /** Ce que l'état porte sur un point : la référence du ticket attendu, son état, s'il est fini, l'âge du relevé.
  *  `status` vide : pas encore lu (ou illisible). */
-export interface AwaitView { ref: string; status: string; done: boolean; at: number | null }
+export interface AwaitView { ref: string; status: string; done: boolean; at: number | null;
+  /** Quand le point attend PLUSIEURS choses (des pull requests, point-prs.ts) : chacune, avec son état. `ref`,
+   *  `status` et `done` les résument alors — prêt quand toutes le sont. Absent : une seule. */
+  parts?: AwaitPart[] }
+export interface AwaitPart { ref: string; status: string; done: boolean }
 export interface AwaitAlert { sessionId: string; title: string; text: string; ref: string }
 
 /** Le ticket qu'un point attend : le premier que cite ce dont il dépend ; null s'il n'en cite aucun (ou sans module). Pur : testé. */

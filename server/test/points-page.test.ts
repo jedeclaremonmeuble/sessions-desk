@@ -14,6 +14,13 @@ const pointsOf = extract('pointsOf', 'it');
 const pointLine = extract('pointLine', 'p');
 const pointPick = extract('pointPick', 'v, p');
 const pointAwait = extract('pointAwait', 'p');
+// pointAwaitParts appelle pointAwait : les deux sont découpées ensemble.
+const pointAwaitParts = (() => {
+  const src = [['pointAwait', 'p'], ['pointAwaitParts', 'p']].map(([name, sig]) => {
+    const m = new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0];
+  }).join(';');
+  return new Function('T', `${src}; return pointAwaitParts;`)((fr: string) => fr) as (p: unknown) => { done: boolean; text: string }[];
+})();
 const pill = new RegExp('\\nfunction pointsPill\\(open, caveats\\) \\{[\\s\\S]*?\\n\\}\\n').exec(js);
 if (!pill) throw new Error('pointsPill introuvable dans la page');
 const pointsPill = new Function('T', 'pointLine', `${pill[0]}; return pointsPill;`)((fr: string) => fr, pointLine) as (open: unknown, caveats: unknown) => { level: string; text: string; tip: string } | null;
@@ -67,6 +74,16 @@ describe('points restés ouverts — page', () => {
     expect(pointAwait({ ...P2, awaits: { ref: 'HD-111111', status: 'En cours', done: false, at: 1 } })).toEqual({ done: false, text: 'HD-111111 : En cours' });
     expect(pointAwait({ ...P2, awaits: { ref: 'HD-111111', status: '', done: false, at: null } })).toEqual({ done: false, text: 'HD-111111 : état pas encore lu' });
     expect(pointAwait({ ...P2, awaits: { ref: 'HD-111111', status: 'Résolu', done: true, at: 1 } })).toEqual({ done: true, text: '✓ HD-111111 : Résolu — à reprendre' });
+  });
+  test('un point qui attend plusieurs pull requests : chacune avec son état, à reprendre quand toutes sont prêtes', () => {
+    expect(pointAwaitParts(P1)).toEqual([]);
+    expect(pointAwaitParts({ ...P2, awaits: { ref: 'PR #42', status: 'ouverte', done: false, at: null } })).toEqual([{ done: false, text: 'PR #42 : ouverte' }]);
+    const two = { ref: 'PR #42, #43', status: '1 sur 2 mergées', done: false, at: null, parts: [{ ref: 'PR #42', status: 'mergée', done: true }, { ref: 'PR #43', status: '', done: false }] };
+    expect(pointAwaitParts({ ...P2, awaits: two })).toEqual([{ done: true, text: '✓ PR #42 : mergée' }, { done: false, text: 'PR #43 : état pas encore lu' }]);
+    const all = { ...two, status: 'toutes mergées', done: true, parts: [{ ref: 'PR #42', status: 'mergée', done: true }, { ref: 'PR #43', status: 'mergée', done: true }] };
+    expect(pointAwaitParts({ ...P2, awaits: all })).toEqual([{ done: true, text: '✓ PR #42 : mergée' }, { done: true, text: '✓ PR #43 : mergée — à reprendre' }]);
+    // Une seule partie, ou des parties mal formées : la ligne unique.
+    expect(pointAwaitParts({ ...P2, awaits: { ref: 'PR #42', status: 'mergée', done: true, at: null, parts: [{ ref: 'PR #42', status: 'mergée', done: true }, null] } })).toEqual([{ done: true, text: '✓ PR #42 : mergée — à reprendre' }]);
   });
   test('filtre « etat:points » : les sessions qui ont au moins un point', () => {
     expect(stateHit({ state: 'idle', points: [P1] }, 'points')).toBe(true);
