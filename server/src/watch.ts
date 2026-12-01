@@ -193,10 +193,12 @@ export class Watch {
   #updatePrState(): void {
     if (this.#prRunning || nowMs() - this.#prAsked < 5 * 60000) return;
     // Les PR des sessions, et celles que des points restés ouverts attendent (point-prs.ts).
-    const urls = [...new Set([...[...this.d.metaCache.values()].map((m) => m.prUrl).filter((u): u is string => !!u), ...this.d.awaitedPrs()])].sort();
+    const awaited = this.d.awaitedPrs();
+    const urls = [...new Set([...[...this.d.metaCache.values()].map((m) => m.prUrl).filter((u): u is string => !!u), ...awaited])].sort();
     if (!urls.length) return;
     this.#prAsked = nowMs(); this.#prRunning = true;
-    refreshPrs(this.d, urls).catch(() => undefined).finally(() => { this.#prRunning = false; });
+    // Une PR attendue déjà mergée est redemandée une fois si sa date de merge manque : c'est elle qui dit si le point l'attendait.
+    refreshPrs(this.d, urls, new Set(awaited)).catch(() => undefined).finally(() => { this.#prRunning = false; });
   }
   /** Update-GitState : toutes les 3 min ; la première lecture d'un serveur qui a repris l'état du précédent attend 30 s (gitRefreshDue). */
   #updateGitState(sessions: Session[]): void {

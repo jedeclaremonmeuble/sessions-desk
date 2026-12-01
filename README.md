@@ -159,7 +159,9 @@ longer explanations.
   notification says so once (kind `point`; its click opens the screen). **A point that waits for a pull request**
   ("after PR #42 is merged") follows the same path, with no setting: its state is the one `gh` already reads every
   5 minutes, and "merged" is what makes it ready. A pull request named by its number is looked for in the session's
-  repository (the one of its own pull request, else of the folder it works in); GitHub only.
+  repository (the one of its own pull request, else of the folder it works in); GitHub only. A pull request merged
+  before the point was noted is not what it waits for — a number looked for in the wrong repository lands on an old
+  one: the point then says "merged before this point — is it the right PR?" and nothing is announced.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,
   send the same message to one or several other sessions: a search field finds them by title, pull request, branch or

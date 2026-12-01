@@ -257,14 +257,14 @@ export class Points {
   /** Ce que l'état porte pour une session : ses points ouverts, et les points déclarés vus récemment. */
   view(sessionId: string): PointView[] {
     const v = viewPoints(this.of(sessionId), this.now()), aw = this.awaitOf;
-    return aw ? v.map((p) => { const a = !p.kind && p.wait ? aw(p.wait, sessionId) : null; return a ? { ...p, awaits: a } : p; }) : v;
+    return aw ? v.map((p) => { const a = !p.kind && p.wait ? aw(p.wait, sessionId, p.since) : null; return a ? { ...p, awaits: a } : p; }) : v;
   }
   /** Posé par qui assemble le serveur (state.ts) : le ticket que cite ce dont un point dépend, et son état. */
-  awaitOf: ((wait: string, sessionId: string) => AwaitView | null) | null = null;
+  awaitOf: ((wait: string, sessionId: string, since: number) => AwaitView | null) | null = null;
   /** Les points restés ouverts qui attendent quelque chose, toutes sessions confondues (fermées comprises). */
   awaiting(): Awaiting[] {
     const out: Awaiting[] = [];
-    for (const [sessionId, e] of this.entries) for (const p of todosOf(e.points)) if (p.wait) out.push({ sessionId, pointId: p.id, text: p.text, wait: p.wait });
+    for (const [sessionId, e] of this.entries) for (const p of todosOf(e.points)) if (p.wait) out.push({ sessionId, pointId: p.id, text: p.text, wait: p.wait, since: p.since });
     return out;
   }
   /** Fin de tour : `message` lit le dernier message (appelé seulement si `mark` — ce qui change quand le transcript

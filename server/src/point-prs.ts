@@ -13,7 +13,7 @@ import { T } from './i18n.ts';
 import type { AwaitAlert, AwaitView, Awaiting } from './point-tickets.ts';
 
 /** L'état d'une PR tel que le serveur le tient (`PrInfo`, state.ts) : ce qu'il faut ici. */
-export interface PrSeen { state?: string | null; draft?: boolean | null }
+export interface PrSeen { state?: string | null; draft?: boolean | null; mergedAt?: number | null }
 
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/i;
 const REPO_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/i;
@@ -44,19 +44,26 @@ export function repoOfPr(url: string | null | undefined): string | null {
   return m ? m[1]! : null;
 }
 /** L'état d'une PR en clair ('' : pas encore lu) ; mergée = ce que le point attendait. Pur : testé. */
-export function prStatus(seen: PrSeen | null | undefined): { status: string; done: boolean } {
+export function prStatus(seen: PrSeen | null | undefined, since = 0): { status: string; done: boolean } {
   const s = String(seen?.state ?? '').toUpperCase();
-  if (s === 'MERGED') return { status: T('mergée', 'merged'), done: true };
+  if (s === 'MERGED') {
+    // Mergée AVANT que le point soit noté : ce n'est pas ce qu'il attendait — un numéro cherché dans le mauvais dépôt
+    // tombe ainsi sur une vieille PR. Date de merge pas encore lue : on ne conclut pas (elle arrive à la passe suivante).
+    const at = typeof seen?.mergedAt === 'number' ? seen.mergedAt : null;
+    if (at === null) return { status: T('mergée', 'merged'), done: false };
+    if (since > 0 && at < since) return { status: T('mergée avant ce point — est-ce la bonne PR ?', 'merged before this point — is it the right PR?'), done: false };
+    return { status: T('mergée', 'merged'), done: true };
+  }
   if (s === 'CLOSED') return { status: T('fermée sans merge', 'closed without merging'), done: false };
   if (s === 'OPEN') return { status: seen?.draft ? T('brouillon', 'draft') : T('ouverte', 'open'), done: false };
   return { status: '', done: false };
 }
 /** Ce que la page reçoit pour un point qui attend une PR ; null s'il n'en attend aucune (ou sans dépôt connu). Pur : testé. */
-export function prAwaitView(wait: string, repo: string | null, seen: (url: string) => PrSeen | null | undefined): AwaitView | null {
+export function prAwaitView(wait: string, repo: string | null, seen: (url: string) => PrSeen | null | undefined, since = 0): AwaitView | null {
   const url = awaitedPrUrl(wait, repo); if (!url) return null;
   const n = /\/pull\/(\d+)$/.exec(url)![1]!, same = repo !== null && repoOfPr(url)?.toLowerCase() === repo.toLowerCase();
   const ref = 'PR ' + (same ? `#${n}` : `${url.replace(/^https:\/\/github\.com\//i, '').replace(/\/pull\/\d+$/, '')}#${n}`);
-  return { ref, ...prStatus(seen(url)), at: null };
+  return { ref, ...prStatus(seen(url), since), at: null };
 }
 /** Les points dont la PR attendue est mergée, avec la clé qui les fait annoncer une seule fois (PointTickets.once).
  *  `skip` : ce point attend d'abord un ticket. Pur : testé. */
@@ -66,7 +73,7 @@ export function prAlerts(awaiting: readonly Awaiting[], repoOf: (sessionId: stri
   for (const a of awaiting) {
     if (skip(a)) continue;
     const repo = repoOf(a.sessionId), url = awaitedPrUrl(a.wait, repo); if (!url) continue;
-    const v = prAwaitView(a.wait, repo, seen); if (!v || !v.done) continue;
+    const v = prAwaitView(a.wait, repo, seen, a.since ?? 0); if (!v || !v.done) continue;
     const label = titleOf(a.sessionId) ?? a.sessionId.slice(0, 8);
     out.push({ key: `${a.sessionId}|${a.pointId}|${url}`, alert: { sessionId: a.sessionId, ref: v.ref, title: `📌 ${v.ref} : ${v.status} — ${label}`, text: T(`Un point peut être repris : ${a.text}`, `A point can be resumed: ${a.text}`) } });
   }

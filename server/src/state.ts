@@ -377,8 +377,8 @@ export class Dashboard {
       ? claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_POINTS_MODEL ?? process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5') : null,
       { legacy: { openPoints: this.sf('sessions-dashboard-open-points.json'), attention: this.sf('sessions-dashboard-attention.json') } });
     // Un ticket d'abord ; sinon une pull request (point-prs.ts), dans le dépôt de la session.
-    this.points.awaitOf = (wait, sid) => awaitView(wait, this.cfg.modules.tickets, (id) => this.pointTickets.reading(id))
-      ?? prAwaitView(wait, this.prRepoOf(sid), (url) => this.prInfo(url));
+    this.points.awaitOf = (wait, sid, since) => awaitView(wait, this.cfg.modules.tickets, (id) => this.pointTickets.reading(id))
+      ?? prAwaitView(wait, this.prRepoOf(sid), (url) => this.prInfo(url), since);
   }
 
   // ───── chemins ─────

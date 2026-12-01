@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { awaitedPr, awaitedPrUrl, prAlerts, prAwaitView, prStatus, repoOfPr, type PrSeen } from '../src/point-prs.ts';
 import { PointTickets, type Awaiting } from '../src/point-tickets.ts';
+import { prRefreshDue } from '../src/gitpr.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-point-prs-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -37,14 +38,20 @@ describe('la PR que cite une attente', () => {
 
 describe('état', () => {
   test('en clair ; seule une PR mergée est ce que le point attendait', () => {
-    expect(prStatus({ state: 'MERGED' })).toEqual({ status: 'mergée', done: true });
+    expect(prStatus({ state: 'MERGED', mergedAt: 500 })).toEqual({ status: 'mergée', done: true });
+    expect(prStatus({ state: 'MERGED', mergedAt: 500 }, 400)).toEqual({ status: 'mergée', done: true });
+    // Mergée avant que le point soit noté : ce n'est pas ce qu'il attendait (un numéro cherché dans le mauvais dépôt).
+    expect(prStatus({ state: 'MERGED', mergedAt: 500 }, 600)).toEqual({ status: 'mergée avant ce point — est-ce la bonne PR ?', done: false });
+    // Date de merge pas encore lue : l'état se montre, rien n'est conclu.
+    expect(prStatus({ state: 'MERGED' }, 400)).toEqual({ status: 'mergée', done: false });
+    expect(prStatus({ state: 'MERGED', mergedAt: null })).toEqual({ status: 'mergée', done: false });
     expect(prStatus({ state: 'open', draft: false })).toEqual({ status: 'ouverte', done: false });
     expect(prStatus({ state: 'OPEN', draft: true })).toEqual({ status: 'brouillon', done: false });
     expect(prStatus({ state: 'CLOSED' })).toEqual({ status: 'fermée sans merge', done: false });
     for (const s of [null, undefined, {}, { state: null }]) expect(prStatus(s)).toEqual({ status: '', done: false });
   });
   test('ce que l\'état porte sur le point : la référence courte dans le dépôt de la session, longue ailleurs', () => {
-    const seen = seenAs({ [REPO + '/pull/42']: { state: 'OPEN' }, 'https://github.com/acme/api/pull/7': { state: 'MERGED' } });
+    const seen = seenAs({ [REPO + '/pull/42']: { state: 'OPEN' }, 'https://github.com/acme/api/pull/7': { state: 'MERGED', mergedAt: 500 } });
     expect(prAwaitView('merge de la PR #42', REPO, seen)).toEqual({ ref: 'PR #42', status: 'ouverte', done: false, at: null });
     expect(prAwaitView('merge de https://github.com/acme/api/pull/7', REPO, seen)).toEqual({ ref: 'PR acme/api#7', status: 'mergée', done: true, at: null });
     expect(prAwaitView('merge de https://github.com/acme/api/pull/7', null, seen)).toEqual({ ref: 'PR acme/api#7', status: 'mergée', done: true, at: null });
@@ -64,12 +71,26 @@ describe('annonce', () => {
   const repoOf = (id: string): string | null => (id === SID ? REPO : null);
   const title = (id: string): string | null => (id === SID ? 'Boutique' : null);
   test('les points dont la PR est mergée, hors ceux qui attendent d\'abord un ticket ou dont le dépôt n\'est pas connu', () => {
-    const items = prAlerts(aw, repoOf, seenAs({ [REPO + '/pull/42']: { state: 'MERGED' }, [REPO + '/pull/43']: { state: 'OPEN' } }), title, (a) => a.wait.includes('HD-'));
+    const items = prAlerts(aw, repoOf, seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 }, [REPO + '/pull/43']: { state: 'OPEN' } }), title, (a) => a.wait.includes('HD-'));
     expect(items).toEqual([{ key: `${SID}|p1|${REPO}/pull/42`, alert: { sessionId: SID, ref: 'PR #42', title: '📌 PR #42 : mergée — Boutique', text: 'Un point peut être repris : Ré-appliquer le réglage' } }]);
     expect(prAlerts(aw, repoOf, seenAs({}), title)).toEqual([]);
+    // Une PR mergée avant que le point soit noté, ou dont la date de merge n'est pas encore lue, n'est pas annoncée.
+    const merged = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 } });
+    expect(prAlerts([{ ...aw[0]!, since: 600 }], repoOf, merged, title)).toEqual([]);
+    expect(prAlerts([{ ...aw[0]!, since: 400 }], repoOf, merged, title)).toHaveLength(1);
+    expect(prAlerts([{ ...aw[0]!, since: 400 }], repoOf, seenAs({ [REPO + '/pull/42']: { state: 'MERGED' } }), title)).toEqual([]);
+  });
+  test('une PR attendue déjà mergée est redemandée une fois, pour sa date de merge ; les autres états définitifs jamais', () => {
+    expect(prRefreshDue(undefined, false)).toBe(true);
+    expect(prRefreshDue({ state: 'OPEN' }, false)).toBe(true);
+    expect(prRefreshDue({ state: 'CLOSED' }, true)).toBe(false);
+    expect(prRefreshDue({ state: 'MERGED' }, false)).toBe(false);
+    expect(prRefreshDue({ state: 'MERGED' }, true)).toBe(true);
+    expect(prRefreshDue({ state: 'MERGED', mergedAt: null }, true)).toBe(true);
+    expect(prRefreshDue({ state: 'merged', mergedAt: 500 }, true)).toBe(false);
   });
   test('chaque point une seule fois, même après un redémarrage', () => {
-    const file = join(dir, 'told.json'), seen = seenAs({ [REPO + '/pull/42']: { state: 'MERGED' } });
+    const file = join(dir, 'told.json'), seen = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 } });
     const items = prAlerts(aw.slice(0, 2), repoOf, seen, title);
     const t = new PointTickets(file);
     expect(t.once(5, items).map((a) => a.ref)).toEqual(['PR #42']);
