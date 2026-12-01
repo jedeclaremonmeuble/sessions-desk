@@ -574,6 +574,7 @@ describe('runTodo', () => {
     expect(runTodo(it(null, {}, { cards: [{ kind: 'flag' }, { kind: 'arbitrage' }] }), false)).toEqual({ kind: 'question', text: '❓ 2 cartes pour toi' });
     expect(runTodo(it(null, {}, { cards: [{ kind: 'script' }] }), false)).toEqual({ kind: 'question', text: '📜 Script à publier' });
     expect(runTodo(it(null, {}, { cards: [{ kind: 'script' }, { kind: 'flag' }] }), false)).toEqual({ kind: 'question', text: '❓ 2 cartes pour toi' });
+    expect(runTodo(it(null, {}, { cards: [{ kind: 'kpi' }] }), false)).toEqual({ kind: 'question', text: '📊 Tableau de suivi à décider' });
     // Question rédigée pour un collègue, pas encore partie : la pastille dit à qui l'envoyer.
     const send = { kind: 'send', stage: 'diagnosis-held' }, ask = { referent: 'Alex Martin', subject: 'Facturation', channel: 'teams' };
     expect(runTodo(it(send, { view: { todo: send, ask } }), false)).toEqual({ kind: 'send', text: '✉️ Question à envoyer à Alex Martin' });

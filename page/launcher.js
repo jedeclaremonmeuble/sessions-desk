@@ -773,6 +773,7 @@ function runTodo(it, goGiven) {
   if (cards.length && cards.every(c => c.kind === 'flag')) return { kind:'question', text:T('🚩 Flag à allumer en prod', '🚩 Flag to turn on in prod') };
   // Même retour de l'orchestrateur après une livraison : la nouvelle version d'un script attend sa publication.
   if (cards.length && cards.every(c => c.kind === 'script')) return { kind:'question', text:T('📜 Script à publier', '📜 Script to publish') };
+  if (cards.length && cards.every(c => c.kind === 'kpi')) return { kind:'question', text:T('📊 Tableau de suivi à décider', '📊 Tracking board to decide') };
   if (cards.length) return { kind:'question', text: cards.length > 1 ? T('❓ ' + cards.length + ' cartes pour toi', '❓ ' + cards.length + ' cards for you') : T('❓ Question pour toi', '❓ Question for you') };
   const t = r.view && r.view.todo;
   if (!t) return null;
@@ -1578,7 +1579,7 @@ function renderDecision(box, it, d) {
 // sont visibles ; rien ne part avant « Envoyer les réponses ». La réponse passe par la commande des cartes : dans le
 // ticket, c'est un clic de l'opérateur sur la carte. cardRuns, withCards, cardForm et cardAnswers sont PURES
 // (testées par server/test/page-cards.test.ts).
-const CARD_FR = { arbitrage:T('⚖️ Question pour toi', '⚖️ Question for you'), question:T('❓ Question pour toi', '❓ Question for you'), validation:T('✅ Validation — lancer le développement ?', '✅ Validation — start the development?'), cadrage:T('📐 Ouvrir un cadrage ?', '📐 Open a scoping?'), doc:T('📝 Mémoire de domaine', '📝 Domain memory'), flag:T('🚩 Flag à allumer en production ?', '🚩 Turn the feature flag on in production?'), script:T('📜 Script à publier ?', '📜 Script to publish?') };
+const CARD_FR = { arbitrage:T('⚖️ Question pour toi', '⚖️ Question for you'), question:T('❓ Question pour toi', '❓ Question for you'), validation:T('✅ Validation — lancer le développement ?', '✅ Validation — start the development?'), cadrage:T('📐 Ouvrir un cadrage ?', '📐 Open a scoping?'), doc:T('📝 Mémoire de domaine', '📝 Domain memory'), flag:T('🚩 Flag à allumer en production ?', '🚩 Turn the feature flag on in production?'), script:T('📜 Script à publier ?', '📜 Script to publish?'), kpi:T('📊 Tableau de suivi ?', '📊 Tracking board?') };
 // Les runs que la liste montre : ceux des demandes VIVANTES — un run en cours, un run depuis `since` (minuit), une carte
 // qui attend, ou un « à toi » du lanceur sur son dernier run — et alors TOUS les runs connus de la demande : sa
 // chronologie ne commence pas à minuit. Avant, seuls les runs du jour restaient : une PR à valider depuis la veille
@@ -1713,7 +1714,7 @@ function cardAnsweredText(hd, missing, j) {
 // Carte RÉPONDUE (relue dans le ticket, ou tout juste envoyée d'ici) → ce qu'on en garde à l'écran : quand, par qui, et
 // pour chaque question répondue son intitulé et le choix en clair (libellé de l'option, puis la précision libre).
 // PURE (testée : server/test/page-cards.test.ts).
-const DECIDED_FR = { arbitrage:T('⚖️ Arbitrage rendu', '⚖️ Ruling given'), validation:T('✅ Validation répondue', '✅ Validation answered'), cadrage:T('📐 Cadrage : réponse donnée', '📐 Scoping: answer given'), doc:T('📝 Mémoire de domaine : réponse donnée', '📝 Domain memory: answer given'), flag:T('🚩 Flag en production : réponse donnée', '🚩 Feature flag in production: answer given'), script:T('📜 Script à publier : réponse donnée', '📜 Script to publish: answer given') };
+const DECIDED_FR = { arbitrage:T('⚖️ Arbitrage rendu', '⚖️ Ruling given'), validation:T('✅ Validation répondue', '✅ Validation answered'), cadrage:T('📐 Cadrage : réponse donnée', '📐 Scoping: answer given'), doc:T('📝 Mémoire de domaine : réponse donnée', '📝 Domain memory: answer given'), flag:T('🚩 Flag en production : réponse donnée', '🚩 Feature flag in production: answer given'), script:T('📜 Script à publier : réponse donnée', '📜 Script to publish: answer given'), kpi:T('📊 Tableau de suivi : réponse donnée', '📊 Tracking board: answer given') };
 function cardDecision(card) {
   const f = cardForm(card), by = new Map((Array.isArray(card.answers) ? card.answers : []).filter(a => a && a.questionId != null).map(a => [String(a.questionId), a]));
   const lines = [];
