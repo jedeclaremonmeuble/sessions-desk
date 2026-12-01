@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
-  conversationRows, defaultConfig, foreignWaits, graphKind, HOLD_AWAY_MS, HOLD_MS, judge, linkConversation, loadWaits, mergeLinkReports, normMachine, normPeers, pullShares, readShare, runPass, saveWait, serveGraph, shareWaits, syncHubLinks,
+  conversationRows, defaultConfig, foreignWaits, graphKind, HOLD_AWAY_MS, HOLD_MS, judge, linkConversation, loadSeen, loadWaits, mergeLinkReports, reactionsSeen, reactionsUnnamed, reminderSeen, seenCase, validationsDir, normMachine, normPeers, pullShares, readShare, runPass, saveWait, serveGraph, shareWaits, syncHubLinks,
   type ConvLink, type GraphAnswer, type GraphItem, type GraphMessage, type Share, type Wait, type WatcherConfig,
 } from '../src/teams-watcher.ts';
 
@@ -164,6 +164,72 @@ describe('passe d’un poste qui lit par le veilleur', () => {
     expect(Object.keys(shareWaits(dir, NOW).read)).toEqual([CHAT]);   // le veilleur marquera le fil lu
     await runPass(dir, cfg, { dryRun: false, now: NOW + 2 * MIN, hubAsk: ask });
     expect(sent).toHaveLength(1);
+  });
+  // ── « vu par » : une réaction au message de la question
+  const HOUR = 60 * MIN, LATER = NOW + 2 * HOUR, ASKED = LATER - 26 * HOUR;   // question de la veille : première relance échue
+  const reacted = (at: number, uid = 'alex', type = 'like', name?: string): GraphMessage => ({ ...msg(ASKED, ME, 'Une question'), reactions: [{ reactionType: type, createdDateTime: new Date(at).toISOString(), user: { user: { id: uid, ...(name ? { displayName: name } : {}) } } }] });
+  test('réactions → qui a vu : les autres seulement, une par personne (la première), nommées par le fil', () => {
+    const w = { messageId: String(ASKED) };
+    const m: GraphMessage = { ...msg(ASKED, ME, 'q'), reactions: [
+      { reactionType: 'like', createdDateTime: new Date(ASKED + 30 * MIN).toISOString(), user: { user: { id: 'alex' } } },
+      { reactionType: 'heart', createdDateTime: new Date(ASKED + 10 * MIN).toISOString(), user: { user: { id: 'alex' } } },
+      { reactionType: '🎉', createdDateTime: new Date(ASKED + 40 * MIN).toISOString(), user: { user: { id: 'cam', displayName: 'Camille Martin' } } },
+      { reactionType: 'like', createdDateTime: new Date(ASKED + 5 * MIN).toISOString(), user: { user: { id: ME } } },
+      { reactionType: 'like', createdDateTime: 'hier', user: { user: { id: 'dom' } } }, { reactionType: 'like', createdDateTime: new Date(ASKED).toISOString(), user: null },
+    ] };
+    expect(reactionsSeen(w, [m, msg(ASKED - HOUR, 'alex', 'avant')], ME)).toEqual([{ name: 'alex', at: ASKED + 10 * MIN, reaction: '❤️' }, { name: 'Camille Martin', at: ASKED + 40 * MIN, reaction: '🎉' }]);
+    expect(reactionsSeen(w, [m], ME, new Map([['alex', 'Alex Durand']]))[0]).toMatchObject({ name: 'Alex Durand' });
+    expect(reactionsSeen(w, [m], ME)[0]).toMatchObject({ name: 'quelqu\'un' });
+    expect(reactionsUnnamed(w, [m], ME)).toBe(true);
+    expect(reactionsUnnamed(w, [m, msg(ASKED - HOUR, 'alex', 'avant'), msg(ASKED - HOUR, 'dom', 'avant')], ME)).toBe(false);
+    expect(reactionsSeen(w, [msg(ASKED, ME, 'q')], ME)).toEqual([]);                    // aucune réaction : rien n'est su
+    expect(reactionsSeen(w, [{ ...m, id: 'autre' }], ME)).toEqual([]);                  // la réaction d'un autre message ne compte pas
+    expect(reminderSeen(seenCase(undefined, ['Alex']))).toBe('');
+    expect(reminderSeen(seenCase([{ name: 'Alex', at: ASKED + 10 * MIN, reaction: '👍' }], ['Alex']))).toContain('ta question est vue par Alex (👍 ');
+  });
+  test('une réaction ne ferme rien : l’attente reste ouverte, dit qui a vu, et en garde la trace', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN));
+    const q: GraphMessage = { ...msg(NOW - 60 * MIN, ME, 'Une question'), reactions: [{ reactionType: 'like', createdDateTime: new Date(NOW - 30 * MIN).toISOString(), user: { user: { id: 'alex' } } }] };
+    const r = await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: hub([q], [share()]) });
+    const seen = [{ name: 'Alex', at: NOW - 30 * MIN, reaction: '👍' }];               // nommé par les membres du fil
+    expect(r).toMatchObject({ replied: 0, injected: 0, errors: [] }); expect(sent).toEqual([]);
+    expect(loadWaits(dir)[0]).toMatchObject({ status: 'open', seen });
+    expect(readJ('_summary.json').sessions['sess-1'][0]).toMatchObject({ status: 'open', seen });
+    expect(loadSeen(validationsDir(dir), 'sess-1')).toMatchObject([{ channel: 'teams', chatId: CHAT, name: 'Alex' }]);
+    await runPass(dir, cfg, { dryRun: false, now: NOW + 2 * MIN, hubAsk: hub([msg(NOW - 60 * MIN, ME, 'Une question')], [share()]) });
+    expect(loadWaits(dir)[0]).toMatchObject({ status: 'open', seen });                  // réaction retirée : la vue constatée reste
+    expect(loadSeen(validationsDir(dir), 'sess-1')).toHaveLength(1);
+  });
+  test('sans réaction : rien n’est su, le résumé ne dit rien de la lecture', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN));
+    await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: hub([msg(NOW - 60 * MIN, ME, 'Une question')], [share()]) });
+    expect(loadWaits(dir)[0]).not.toHaveProperty('seen');
+    expect(readJ('_summary.json').sessions['sess-1'][0]).not.toHaveProperty('seen');
+  });
+  test('relance à l’échéance : elle dit qui a réagi sans répondre', async () => {
+    saveWait(dir, wait(ASKED));
+    const r = await runPass(dir, { ...cfg, reminders: true }, { dryRun: false, now: LATER, hubAsk: hub([reacted(ASKED + HOUR, 'alex', 'like', 'Alex')], [share()]) });
+    expect(r.reminded).toBe(1); expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain('🔔 Relance Teams 1/');
+    expect(sent[0]!.text).toContain('Lecture : ta question est vue par Alex (👍 ');
+    expect(sent[0]!.text).toContain('une réaction n\'est ni une réponse ni un accord');
+  });
+  test('relances autonomes éteintes : la session apprend une seule fois qui a réagi, et n’écrit à personne', async () => {
+    saveWait(dir, wait(ASKED));
+    const ask = hub([reacted(ASKED + HOUR, 'alex', 'like', 'Alex')], [share()]);
+    const r = await runPass(dir, cfg, { dryRun: false, now: LATER, hubAsk: ask });
+    expect(r.reminded).toBe(0); expect(sent).toHaveLength(1);
+    expect(sent[0]!.text.startsWith('🔔 Relance — point de lecture dans le fil « Alex »')).toBe(true);
+    expect(sent[0]!.text).toContain('N\'écris à personne de ton propre chef');
+    expect(loadWaits(dir)[0]).toMatchObject({ status: 'open', seenToldAt: LATER }); expect(loadWaits(dir)[0]!.reminders ?? 0).toBe(0);
+    sessions = [{ sessionId: 'sess-1', pid: 101, status: 'idle' }];
+    await runPass(dir, cfg, { dryRun: false, now: LATER + 2 * MIN, hubAsk: ask });
+    expect(sent).toHaveLength(1);
+  });
+  test('relances autonomes éteintes, aucune réaction : la session n’est pas réveillée', async () => {
+    saveWait(dir, wait(ASKED));
+    await runPass(dir, cfg, { dryRun: false, now: LATER, hubAsk: hub([msg(ASKED, ME, 'Une question')], [share()]) });
+    expect(sent).toEqual([]);
   });
   test('le message d’une session d’un autre poste ne ferme pas l’attente', async () => {
     saveWait(dir, wait(NOW - 60 * MIN));

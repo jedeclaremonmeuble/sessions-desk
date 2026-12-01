@@ -2601,8 +2601,8 @@ function mcpDraw(it) {
   }
 }
 
-// Qui a vu la question d'une attente (note de ticket : `w.seen`, rendu par la commande du poste). '' : attente
-// répondue, ou lecture inconnue (la commande ne le dit pas). « Vu » = affichée chez la personne, pas forcément lue.
+// Qui a vu la question d'une attente (`w.seen` — note de ticket : rendu par la commande du poste ; Teams : qui a réagi
+// au message, avec sa réaction). '' : attente répondue, ou lecture inconnue (la commande ne le dit pas, aucune réaction). « Vu » = affichée chez la personne, pas forcément lue.
 // Pure et autonome (testée : server/test/page-pure.test.ts).
 function waitSeenLine(w, now) {
   if (w.status !== 'open' || !Array.isArray(w.seen)) return '';
@@ -2610,7 +2610,7 @@ function waitSeenLine(w, now) {
   const day = t => new Date(t).toLocaleDateString(LOCALE, { timeZone: 'Europe/Paris' });
   const at = t => (day(t) === day(now) ? '' : new Date(t).toLocaleDateString(LOCALE, { timeZone: 'Europe/Paris', weekday: 'short' }) + ' ')
     + new Date(t).toLocaleTimeString(LOCALE, { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' });
-  const shown = w.seen.slice(0, 3).map(s => s.name + ' (' + at(s.at) + ')').join(', '), more = w.seen.length - 3;
+  const shown = w.seen.slice(0, 3).map(s => s.name + ' (' + (s.reaction ? s.reaction + ' ' : '') + at(s.at) + ')').join(', '), more = w.seen.length - 3;
   return T('👁 vue par ', '👁 seen by ') + shown + (more > 0 ? T(' et ' + more + (more > 1 ? ' autres' : ' autre'), ' and ' + more + (more > 1 ? ' others' : ' other')) : '');
 }
 
@@ -7589,7 +7589,7 @@ function renderDetail(force) {
     const box = el('div', 'twaits'), ht = hostOf(it, data).teams, far = !!it.machine;   // session d'ailleurs : ses boutons agissent sur son poste, par le relais
     for (const w of dtws) {
       const l = el('div', 'tw' + (w.status === 'replied' ? ' rep' : w.alertedAt ? ' alert' : ''), teamsWaitLine(w, data.now, ht.reminders)); l.append(el('span', 'tx', T(' — « ' + w.excerpt + ' »', ' — "' + w.excerpt + '"')));
-      const sl = waitSeenLine(w, data.now); if (sl) { const sx = el('span', 'tx', ' · ' + sl); sx.title = T('Première fois que la note de la question a été affichée chez chaque personne, d’après l’outil de tickets. Vue ne veut pas dire lue.', 'First time the question’s note was displayed for each person, according to the ticket tool. Seen does not mean read.'); l.append(sx); }
+      const sl = waitSeenLine(w, data.now); if (sl) { const sx = el('span', 'tx', ' · ' + sl); sx.title = w.channel === 'ticket' ? T('Première fois que la note de la question a été affichée chez chaque personne, d’après l’outil de tickets. Vue ne veut pas dire lue.', 'First time the question’s note was displayed for each person, according to the ticket tool. Seen does not mean read.') : T('Qui a réagi au message de la question. Teams ne dit pas qui l’a lu : sans réaction, rien n’est su. Une réaction n’est pas une réponse.', 'Who reacted to the question’s message. Teams does not say who read it: without a reaction nothing is known. A reaction is not an answer.'); l.append(sx); }
       const bs = el('span', 'twb');
       const b = (txt, action, tip) => { const x = el('button', null, txt); x.title = tip; x.onclick = () => teamsWaitAction(it, w, action); bs.append(x); };
       if (w.status === 'open') {
