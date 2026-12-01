@@ -1701,7 +1701,14 @@ function cardAnswers(card, picks, others) {
 }
 const cardsOn = () => !!(runData && runData.cardsToken === 'ok');
 const cardsFor = hd => cardsOn() ? (runData.cards || []).filter(c => String(c.hd) === String(hd)) : [];
-let cardUi = { key: null, picks: {}, others: {}, busy: false };
+// Ce que l'opérateur a coché et écrit, PAR CARTE de la demande ouverte : une demande porte souvent plusieurs cartes, et
+// un seul brouillon pour toutes était remis à zéro par le dessin de la carte suivante — un clic sur une option de la
+// première carte ne cochait rien. Changer de demande oublie les brouillons. PURE (testée).
+let cardUi = { hd: null, drafts: {}, busy: false };
+function cardDraft(ui, hd, id) {
+  if (ui.hd !== hd) { ui.hd = hd; ui.drafts = {}; }
+  return ui.drafts[id] || (ui.drafts[id] = { picks: {}, others: {} });
+}
 // Carte de validation répondue ICI : le lanceur met le correctif en file, mais le run `go` n'apparaît qu'à sa passe
 // suivante. D'ici là, le run affiché (le diagnostic) reproposait « Feu vert ». On retient, par demande, le dernier run
 // au moment de la réponse ; tant que c'est toujours lui, pas de go. Un nouveau run lève la retenue. PURE (testée).
@@ -1727,8 +1734,7 @@ async function refreshCards(it, hd) {
   } catch {}
 }
 function renderCard(box, it, card) {
-  const f = cardForm(card), hd = String(it.run.hd), key = hd + ':' + f.id;
-  if (cardUi.key !== key) cardUi = { key, picks: {}, others: {}, busy: false };
+  const f = cardForm(card), hd = String(it.run.hd), draft = cardDraft(cardUi, hd, f.id);
   const c = el('div', 'dlg qcard');
   const since = card.postedAt ? Date.parse(String(card.postedAt).replace(/Z?$/, 'Z')) : 0;
   c.append(el('div', 'tabs', f.title + (card.addressee ? ' · ' + card.addressee : '') + (since ? T(' · posée il y a ' + ago(Date.now() - since), ' · asked ' + ago(Date.now() - since) + ' ago') : '')));
@@ -1738,13 +1744,13 @@ function renderCard(box, it, card) {
     if (q.options.length) {
       const os = el('div', 'opts');
       for (const o of q.options) {
-        const on = (cardUi.picks[q.id] || []).includes(o.id);
+        const on = (draft.picks[q.id] || []).includes(o.id);
         const b = el('button', 'opt' + (on ? ' sel' : '')); b.type = 'button'; b.disabled = cardUi.busy;
         b.append(el('span', 'n', on ? '✔' : (q.options.indexOf(o) + 1) + '.'), el('span', null, o.label + (o.recommended ? T(' (recommandé)', ' (recommended)') : '')));
         if (o.description) b.append(el('span', 'd', o.description));
         b.onclick = () => {
-          const cur = cardUi.picks[q.id] || [];
-          cardUi.picks[q.id] = on ? cur.filter(v => v !== o.id) : q.multi ? cur.concat(o.id) : [o.id];
+          const cur = draft.picks[q.id] || [];
+          draft.picks[q.id] = on ? cur.filter(v => v !== o.id) : q.multi ? cur.concat(o.id) : [o.id];
           orderUi.result = null; renderOrders(it);
         };
         os.append(b);
@@ -1752,9 +1758,9 @@ function renderCard(box, it, card) {
       blk.append(os);
       if (q.multi) blk.append(el('div', 'hint', T('Plusieurs réponses possibles.', 'Several answers allowed.')));
     }
-    const row = el('div', 'row'); const ta = el('textarea'); ta.rows = q.open ? 2 : 1; ta.maxLength = 2000; ta.value = cardUi.others[q.id] || ''; ta.disabled = cardUi.busy;
+    const row = el('div', 'row'); const ta = el('textarea'); ta.rows = q.open ? 2 : 1; ta.maxLength = 2000; ta.value = draft.others[q.id] || ''; ta.disabled = cardUi.busy;
     ta.placeholder = q.open ? T('Ta réponse…', 'Your answer…') : q.required ? T('Consigne pour le développement (Lancer), ou motif (Ne pas faire : obligatoire, dit au demandeur)', 'Instruction for the development (Start), or reason (Do not do: required, told to the requester)') : T('Autre réponse, ou une précision (facultatif)', 'Other answer, or a detail (optional)');
-    ta.oninput = () => { cardUi.others[q.id] = ta.value; };
+    ta.oninput = () => { draft.others[q.id] = ta.value; };
     row.append(ta); blk.append(row);
     c.append(blk);
   }
@@ -1970,7 +1976,8 @@ function renderSame(box, it) {
 async function sendCard(it, card) {
   if (!canWrite || cardUi.busy) return;
   const hd = String(it.run.hd), key = it.key;
-  const body = cardAnswers(card, cardUi.picks, cardUi.others);
+  const draft = cardDraft(cardUi, hd, String(card.id));
+  const body = cardAnswers(card, draft.picks, draft.others);
   if (body.error) { orderUi.result = { ok: false, text: '⛔ ' + body.error }; renderOrders(it); return; }
   cardUi.busy = true; orderUi.result = null; renderOrders(it);
   let res, done = false;
@@ -1987,7 +1994,7 @@ async function sendCard(it, card) {
   const mine = res.ok ? { ...card, answers: body.answers, answeredAt: new Date().toISOString() } : null;
   if (mine) { answeredCards.set(hd, [mine].concat(answeredFor(hd).filter(c => String(c.id) !== String(card.id)))); cardFresh = null; delete hdInfo[hd]; }
   if (done) runsTell({ hd, held: card.kind === 'validation' ? headDirOf(it) : null, card: mine || { id: card.id } });
-  if (done && runData) { runData.cards = (runData.cards || []).filter(c => !(String(c.hd) === hd && String(c.id) === String(card.id))); cardUi = { key: null, picks: {}, others: {}, busy: false }; renderList(); }
+  if (done && runData) { runData.cards = (runData.cards || []).filter(c => !(String(c.hd) === hd && String(c.id) === String(card.id))); if (cardUi.hd === hd) delete cardUi.drafts[String(card.id)]; renderList(); }
   say(res.text.split('\n')[0]);
   if (orderUi.key !== key) return;
   orderUi.result = res; renderOrders(it); setTimeout(loadRuns, 3000);
