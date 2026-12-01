@@ -5,9 +5,9 @@
 //
 // Rien n'est lu ici : l'état des PR est celui que le serveur tient déjà (`Dashboard.prState`, relu par `gh` toutes
 // les 5 minutes — gitpr.ts) ; les PR attendues s'ajoutent à celles des sessions. GitHub seulement, comme lui.
-// Une PR citée par son adresse est prise telle quelle. Citée par son numéro (« PR #42 », « #42 » quand l'attente
-// parle de merge ou de PR), elle est cherchée dans le dépôt de la session : celui de sa propre PR, sinon celui du
-// dossier où elle travaille. Sans dépôt connu, le point n'attend rien de lisible. Un ticket cité dans la même attente
+// Une PR citée par son adresse est prise telle quelle. Citée par son numéro (« PR #42 » ; un « #43 » seul ne compte
+// que s'il en suit une : « PR #42 et #43 »), elle est cherchée dans le dépôt de la session : celui de sa propre PR,
+// sinon celui du dossier où elle travaille. Sans dépôt connu, le point n'attend rien de lisible. Un ticket cité dans la même attente
 // passe devant.
 import { T } from './i18n.ts';
 import type { AwaitAlert, AwaitPart, AwaitView, Awaiting } from './point-tickets.ts';
@@ -19,41 +19,44 @@ const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/i;
 const REPO_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/i;
 /** Un numéro précédé du mot : « PR #42 », « PR 42 », « pull request n° 42 », « la PR#42 ». */
 const PR_WORD = /(?<![\p{L}\d])(?:PRs?|pull[ -]requests?)\s*(?:n[°o]\s*)?#?(\d{1,6})(?!\d)/iu;
-/** Un numéro seul, « #42 » : compté seulement quand l'attente parle de merge ou de PR. */
+/** Un numéro seul, « #42 » : il ne compte que s'il SUIT une PR dans une énumération (« PR #42 et #43 »,
+ *  « PR #42, #43 puis #44 »). Seul, il désigne trop souvent autre chose (une carte, une fiche, une ligne). */
 const BARE = /(?<![\w#])#(\d{1,6})(?!\d)/;
-const ABOUT_PR = /merg|fusion|(?<![\p{L}\d])PRs?(?![\p{L}\d])|pull[ -]request/iu;
+/** Ce qui peut séparer deux PR d'une énumération : ponctuation, « et », « puis », « ou », un article. */
+const LINK = /^[\s,;/&+]*(?:(?:et|and|puis|then|ou|or)\s+)?(?:(?:de|des|du|of|la|les|the)\s+)?$/i;
 
-/** La PR que cite ce dont un point dépend : son adresse, ou son numéro (à chercher dans le dépôt de la session) ;
- *  null si elle n'en cite aucune. Pur : testé. */
-export function awaitedPr(wait: string, bare = false): { url: string } | { number: number } | null {
-  const u = PR_URL.exec(wait); if (u) return { url: u[0] };
-  const w = PR_WORD.exec(wait); if (w) return { number: Number(w[1]) };
-  const b = bare || ABOUT_PR.test(wait) ? BARE.exec(wait) : null;   // `bare` : l'appelant sait déjà qu'on parle d'une PR (une mise en production, point-prod.ts)
-  return b ? { number: Number(b[1]) } : null;
-}
 /** Pas plus de PR suivies pour un même point. */
 export const MAX_PRS = 6;
-/** TOUTES les PR que cite une attente (« merges de #42 et #43 », « PR #42, PR #43 »), dans l'ordre où elles sont
- *  citées, sans doublon, 6 au plus : adresses, numéros après le mot, et « #n » seuls quand l'attente parle de merge
- *  ou de PR (ou que l'appelant le sait : `bare`). Pur : testé. */
-export function awaitedPrList(wait: string, bare = false): ({ url: string } | { number: number })[] {
-  const found: { at: number; url?: string; number?: number }[] = [];
-  for (const m of wait.matchAll(new RegExp(PR_URL.source, 'gi'))) found.push({ at: m.index, url: m[0] });
-  const inUrl = (i: number): boolean => found.some((f) => f.url !== undefined && i >= f.at && i < f.at + f.url.length);
-  for (const m of wait.matchAll(new RegExp(PR_WORD.source, 'giu'))) if (!inUrl(m.index)) found.push({ at: m.index, number: Number(m[1]) });
-  if (bare || ABOUT_PR.test(wait)) for (const m of wait.matchAll(new RegExp(BARE.source, 'g'))) if (!inUrl(m.index)) found.push({ at: m.index, number: Number(m[1]) });
+/** TOUTES les PR que cite une attente (« merge des PR #42 et #43 », « PR #42, PR #43 »), dans l'ordre où elles sont
+ *  citées, sans doublon, 6 au plus : adresses, numéros après le mot, et « #n » seuls qui en suivent une. Pur : testé. */
+export function awaitedPrList(wait: string): ({ url: string } | { number: number })[] { return scan(wait).list; }
+function scan(wait: string): { list: ({ url: string } | { number: number })[]; skipped: number } {
+  const found: { at: number; end: number; url?: string; number?: number; bare?: boolean }[] = [];
+  for (const m of wait.matchAll(new RegExp(PR_URL.source, 'gi'))) found.push({ at: m.index, end: m.index + m[0].length, url: m[0] });
+  const inside = (i: number): boolean => found.some((f) => i >= f.at && i < f.end);
+  for (const m of wait.matchAll(new RegExp(PR_WORD.source, 'giu'))) if (!inside(m.index)) found.push({ at: m.index, end: m.index + m[0].length, number: Number(m[1]) });
+  for (const m of wait.matchAll(new RegExp(BARE.source, 'g'))) if (!inside(m.index)) found.push({ at: m.index, end: m.index + m[0].length, number: Number(m[1]), bare: true });
   const out: ({ url: string } | { number: number })[] = [], seen = new Set<string>();
+  let last: number | null = null, skipped = 0;   // fin de la dernière PR comptée : un « #n » seul doit la suivre
   for (const f of found.sort((a, b) => a.at - b.at)) {
+    if (f.bare && (last === null || !LINK.test(wait.slice(last, f.at)))) { skipped++; continue; }
+    if (f.url === undefined && !(f.number! > 0)) continue;
+    last = f.end;
     const k = f.url !== undefined ? f.url.toLowerCase() : `#${f.number}`;
-    if (seen.has(k) || out.length >= MAX_PRS || (f.url === undefined && !(f.number! > 0))) continue;
+    if (seen.has(k) || out.length >= MAX_PRS) continue;
     seen.add(k); out.push(f.url !== undefined ? { url: f.url } : { number: f.number! });
   }
-  return out;
+  return { list: out, skipped };
 }
+/** L'attente porte un « #n » seul qui ne suit aucune PR : il n'est pas compté, mais il dit qu'elle vise quelque
+ *  chose de précis, qui n'est pas forcément la PR de la session (point-prod.ts). Pur : testé. */
+export function looseNumber(wait: string): boolean { return scan(wait).skipped > 0; }
+/** La première (voir awaitedPrList) ; null si l'attente n'en cite aucune. Pur : testé. */
+export function awaitedPr(wait: string): { url: string } | { number: number } | null { return awaitedPrList(wait)[0] ?? null; }
 /** Leurs adresses : un numéro est placé dans le dépôt de la session, et tombe quand ce dépôt n'est pas connu. Pur : testé. */
-export function awaitedPrUrls(wait: string, repo: string | null, bare = false): string[] {
+export function awaitedPrUrls(wait: string, repo: string | null): string[] {
   const out: string[] = [];
-  for (const p of awaitedPrList(wait, bare)) {
+  for (const p of awaitedPrList(wait)) {
     const u = 'url' in p ? p.url : repo && REPO_URL.test(repo) ? `${repo}/pull/${p.number}` : null;
     if (u && !out.some((x) => x.toLowerCase() === u.toLowerCase())) out.push(u);
   }
@@ -74,8 +77,8 @@ export function joinAwaits(parts: readonly AwaitPart[], shorts: readonly string[
 }
 /** L'adresse de la PR attendue ; `repo` : l'adresse du dépôt de la session (« https://github.com/org/depot »), null
  *  s'il n'est pas connu. Pur : testé. */
-export function awaitedPrUrl(wait: string, repo: string | null, bare = false): string | null {
-  const p = awaitedPr(wait, bare); if (!p) return null;
+export function awaitedPrUrl(wait: string, repo: string | null): string | null {
+  const p = awaitedPr(wait); if (!p) return null;
   if ('url' in p) return p.url;
   return repo && REPO_URL.test(repo) && p.number > 0 ? `${repo}/pull/${p.number}` : null;
 }

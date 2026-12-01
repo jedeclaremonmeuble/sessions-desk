@@ -159,15 +159,17 @@ longer explanations.
   notification says so once (kind `point`; its click opens the screen). **A point that waits for a pull request**
   ("after PR #42 is merged") follows the same path, with no setting: its state is the one `gh` already reads every
   5 minutes, and "merged" is what makes it ready. A pull request named by its number is looked for in the session's
-  repository (the one of its own pull request, else of the folder it works in); GitHub only. A pull request merged
+  repository (the one of its own pull request, else of the folder it works in); GitHub only. A pull request is
+  named by its address or by "PR #42"; a bare "#43" counts only when it follows one ("PR #42 and #43"), since alone
+  it too often names something else. A pull request merged
   before the point was noted is not what it waits for — a number looked for in the wrong repository lands on an old
   one: the point then says "merged before this point — is it the right PR?" and nothing is announced. **A point that
-  waits for a release** ("after the deployment", "once #42 is in production") shows where its pull request stands
+  waits for a release** ("after the deployment", "once PR #42 is in production") shows where its pull request stands
   against production — not merged yet, merged and waiting, being rolled out, in production — from the `deployments`
   module, and is announced when it gets there after the point was noted. The pull request is the one the wait
   names, else the session's own. Without that module, or for another repository than the one it reads, the point
-  says that production is not followed and is never marked ready. **Several pull requests** ("merges of #42 and
-  #43", "once #42 and #43 are in production"): each one is shown with its own state, up to six, and the point is
+  says that production is not followed and is never marked ready. **Several pull requests** ("merge of PRs #42
+  and #43", "once PRs #42 and #43 are in production"): each one is shown with its own state, up to six, and the point is
   ready — and announced, once — when all of them are.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,

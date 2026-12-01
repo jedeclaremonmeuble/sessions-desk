@@ -4,7 +4,7 @@
 // ou de déploiement, le point porte l'état de SA pull request par rapport à la production, et il est annoncé UNE
 // fois quand elle y est.
 //
-// Quelle pull request : celle que l'attente cite (adresse, « PR #42 », ou « #42 » seul — on parle de production),
+// Quelle pull request : celle que l'attente cite (adresse, « PR #42 » — un « #42 » seul ne compte pas, point-prs.ts),
 // sinon celle de la session elle-même (« après la mise en production », sans numéro, c'est la sienne).
 // D'où vient l'état : du module « deployments » (deployments.ts), qui sait pour un dépôt ce qui attend la
 // production, ce qui y bascule, et ce qui vient d'y arriver. Rien n'est lu ici. Une pull request d'un autre dépôt
@@ -15,7 +15,7 @@
 // n'est pas ce qu'il attendait (même garde que pour le merge). Arrivée que le serveur n'a pas constatée (elle n'est
 // ni en attente ni dans l'historique) : elle est en production ; c'est prêt si elle a été mergée après le point.
 import { T } from './i18n.ts';
-import { awaitedPrUrl, awaitedPrUrls, joinAwaits, prShort, repoOfPr, type PrSeen } from './point-prs.ts';
+import { awaitedPrList, awaitedPrUrls, joinAwaits, looseNumber, prShort, repoOfPr, type PrSeen } from './point-prs.ts';
 import type { AwaitAlert, AwaitView, Awaiting } from './point-tickets.ts';
 
 /** Où en est une pull request par rapport à la production, d'après le relevé (Deployments.stageOf) :
@@ -29,15 +29,15 @@ export const speaksOfProd = (wait: string): boolean => PROD.test(wait);
 
 /** La pull request dont un point attend la mise en production : celle que l'attente cite, sinon celle de la
  *  session ; null si l'attente ne parle pas de production, ou sans pull request connue. Pur : testé. */
-export function prodPrUrl(wait: string, repo: string | null, ownPr: string | null): string | null {
-  if (!speaksOfProd(wait)) return null;
-  return awaitedPrUrl(wait, repo, true) ?? (repoOfPr(ownPr) ? ownPr : null);
-}
-/** Toutes celles que l'attente cite (« quand #42 et #43 seront en production »), sinon celle de la session. Pur : testé. */
+export function prodPrUrl(wait: string, repo: string | null, ownPr: string | null): string | null { return prodPrUrls(wait, repo, ownPr)[0] ?? null; }
+/** Toutes celles que l'attente cite (« quand les PR #42 et #43 seront en production »), sinon celle de la session —
+ *  sauf si l'attente porte un « #n » seul, qui ne compte pas comme une PR (point-prs.ts) mais dit qu'elle vise autre
+ *  chose que la PR de la session : rien n'est alors suivi, plutôt que la mauvaise PR. Pur : testé. */
 export function prodPrUrls(wait: string, repo: string | null, ownPr: string | null): string[] {
   if (!speaksOfProd(wait)) return [];
-  const cited = awaitedPrUrls(wait, repo, true);
-  return cited.length ? cited : repoOfPr(ownPr) ? [ownPr!] : [];
+  const cited = awaitedPrUrls(wait, repo);
+  if (cited.length) return cited;
+  return !looseNumber(wait) && !awaitedPrList(wait).length && repoOfPr(ownPr) ? [ownPr!] : [];
 }
 /** L'état en clair, et si le point peut être repris. `prod` null : production non suivie pour ce dépôt. Pur : testé. */
 export function prodStatus(pr: PrSeen | null | undefined, prod: ProdSeen | null | undefined, since = 0): { status: string; done: boolean } {

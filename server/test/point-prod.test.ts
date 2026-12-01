@@ -27,7 +27,10 @@ describe('une attente qui parle de production', () => {
   });
   test('la PR : celle que l\'attente cite, même par « #n » seul ; sinon celle de la session', () => {
     expect(prodPrUrl('mise en production de la PR #42', REPO, OWN)).toBe(REPO + '/pull/42');
-    expect(prodPrUrl('quand #42 sera déployée', REPO, OWN)).toBe(REPO + '/pull/42');
+    // Un « #42 » seul n'est pas compté comme une PR ; mais l'attente vise quelque chose de précis : pas la PR de la session non plus.
+    expect(prodPrUrl('quand #42 sera déployée', REPO, OWN)).toBeNull();
+    expect(prodPrUrls('mise en production de la carte #10297', REPO, OWN)).toEqual([]);
+    expect(prodPrUrl('quand la PR #42 puis #43 seront déployées', REPO, OWN)).toBe(REPO + '/pull/42');
     expect(prodPrUrl('déploiement de https://github.com/acme/api/pull/7', REPO, OWN)).toBe('https://github.com/acme/api/pull/7');
     expect(prodPrUrl('après la mise en production', REPO, OWN)).toBe(OWN);
     expect(prodPrUrl('après la mise en production', REPO, null)).toBeNull();
@@ -77,17 +80,17 @@ describe('état', () => {
 
 describe('plusieurs pull requests pour un même point', () => {
   test('toutes celles que l\'attente cite, sinon celle de la session ; prêt quand toutes sont en production', () => {
-    expect(prodPrUrls('quand #42 et #43 seront en production', REPO, OWN)).toEqual([REPO + '/pull/42', REPO + '/pull/43']);
+    expect(prodPrUrls('quand les PR #42 et #43 seront en production', REPO, OWN)).toEqual([REPO + '/pull/42', REPO + '/pull/43']);
     expect(prodPrUrls('après la mise en production', REPO, OWN)).toEqual([OWN]);
     expect(prodPrUrls('après la mise en production', REPO, null)).toEqual([]);
-    expect(prodPrUrls('merges of #42 and #43', REPO, OWN)).toEqual([]);
+    expect(prodPrUrls('merge of PRs #42 and #43', REPO, OWN)).toEqual([]);
     const seen = prs({ [REPO + '/pull/42']: MERGED, [REPO + '/pull/43']: MERGED });
     const half = prod({ [REPO + '/pull/42']: { stage: 'deployed', at: 900 }, [REPO + '/pull/43']: { stage: 'pending', at: 950 } });
-    expect(prodAwaitView('quand #42 et #43 seront en production', REPO, OWN, seen, half, 400)).toEqual({ ref: 'PR #42, #43', status: '1 sur 2 en production', done: false, at: 950,
+    expect(prodAwaitView('quand les PR #42 et #43 seront en production', REPO, OWN, seen, half, 400)).toEqual({ ref: 'PR #42, #43', status: '1 sur 2 en production', done: false, at: 950,
       parts: [{ ref: 'PR #42', status: 'en production', done: true }, { ref: 'PR #43', status: 'mergée, pas encore en production', done: false }] });
     const all = prod({ [REPO + '/pull/42']: { stage: 'deployed', at: 900 }, [REPO + '/pull/43']: { stage: 'deployed', at: 990 } });
-    expect(prodAwaitView('quand #42 et #43 seront en production', REPO, OWN, seen, all, 400)).toMatchObject({ status: 'toutes en production', done: true, at: 990 });
-    const aw: Awaiting[] = [{ sessionId: SID, pointId: 'p1', text: 'Allumer le réglage', wait: 'quand #42 et #43 seront en production', since: 400 }];
+    expect(prodAwaitView('quand les PR #42 et #43 seront en production', REPO, OWN, seen, all, 400)).toMatchObject({ status: 'toutes en production', done: true, at: 990 });
+    const aw: Awaiting[] = [{ sessionId: SID, pointId: 'p1', text: 'Allumer le réglage', wait: 'quand les PR #42 et #43 seront en production', since: 400 }];
     expect(prodAlerts(aw, () => REPO, () => OWN, seen, half, () => 'Boutique')).toEqual([]);
     expect(prodAlerts(aw, () => REPO, () => OWN, seen, all, () => 'Boutique').map((x) => [x.key, x.alert.title])).toEqual([[`${SID}|p1|prod|${REPO}/pull/42,${REPO}/pull/43`, '📌 PR #42, #43 : toutes en production — Boutique']]);
   });
