@@ -139,6 +139,10 @@
                 "enabled": {
                   "type": "boolean",
                   "description": "Let a session open its own thread with the watcher's room command."
+                },
+                "always": {
+                  "type": "boolean",
+                  "description": "Always create a group chat. By default the one-to-one chat is used while no other session waits in it."
                 }
               }
             },

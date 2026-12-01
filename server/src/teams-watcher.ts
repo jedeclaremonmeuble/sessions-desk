@@ -28,6 +28,9 @@
 // personne, et rend son chatId ; la même session, pour la même personne, retrouve le même fil. Un fil = une session :
 // toute réponse y est pour elle. Le chat est créé par Graph au nom de l'utilisateur (Chat.Create, « login » à refaire une
 // fois) ; aucun message ne part, c'est la session qui écrit ensuite, comme dans tout autre chat. Éteint par défaut.
+// Pas un fil par question pour autant : tant que le chat 1:1 avec la personne est LIBRE (aucune autre session n'y attend,
+// il n'est confié à aucune autre), « room » rend ce 1:1 — une réponse sans citation n'y a qu'un destinataire possible. Le
+// fil de groupe n'est créé que lorsque le 1:1 est pris ({ "rooms": { "always": true } } : toujours un fil de groupe).
 // Le fil est SUIVI par sa session dès sa création (le lien de « follow », posé par « room ») : ce qui y est écrit une
 // fois l'attente close lui est remis aussi, tant que la vue par conversation tourne sur le poste qui lit Teams.
 // DEMANDES ENTRANTES : un collègue interne écrit à l'utilisateur dans un chat 1:1 sans qu'aucune session n'attende sa
@@ -2868,14 +2871,17 @@ async function followByHub(cfg: WatcherConfig, cmd: 'follow' | 'unfollow', chatI
 }
 // ─────────────── fil dédié ───────────────
 
-export interface RoomsConfig { enabled: boolean }
-export const normRooms = (raw: unknown): RoomsConfig => ({ enabled: !!raw && typeof raw === 'object' && (raw as { enabled?: unknown }).enabled === true });
+export interface RoomsConfig { enabled: boolean; /** Toujours un fil de groupe, même quand le chat 1:1 est libre. */ always?: boolean }
+export const normRooms = (raw: unknown): RoomsConfig => {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; always?: unknown };
+  return { enabled: r.enabled === true, ...(r.always === true ? { always: true } : {}) };
+};
 /** Un fil dédié : le chat de groupe créé pour une session et ces personnes. */
-export interface Room { chatId: string; sessionId: string; members: string[]; title: string; at: number }
+export interface Room { chatId: string; sessionId: string; members: string[]; title: string; at: number; /** Le chat 1:1 avec la personne, libre quand la session l'a demandé — pas un fil créé pour elle. */ direct?: boolean }
 export interface RoomState { v: 1; rooms: Record<string, Room> }
 /** Ce qu'une session demande : son id, les personnes (id Entra ou adresse de connexion), le titre du fil. */
-export interface RoomAsk { sessionId: string; members: string[]; title: string }
-export interface RoomAnswer { chatId: string; title: string; created: boolean; /** Le fil est suivi par la session (absent : pas su, veilleur plus ancien ou fil déjà connu d'un poste qui lit par un autre). */ followed?: boolean }
+export interface RoomAsk { sessionId: string; members: string[]; title: string; /** Un fil de groupe, même si le 1:1 paraît libre à celui qui répond. */ group?: boolean }
+export interface RoomAnswer { chatId: string; title: string; created: boolean; /** C'est le chat 1:1, libre : aucun fil n'a été créé. */ direct?: boolean; /** Le fil est suivi par la session (absent : pas su, veilleur plus ancien ou fil déjà connu d'un poste qui lit par un autre). */ followed?: boolean }
 export const ROOM_MEMBERS_MAX = 10, ROOM_TITLE_MAX = 120;
 const roomsFile = (dir: string) => join(dir, '_rooms.json');
 /** Une personne : son id Entra (GUID) ou son adresse de connexion — rien d'autre n'entre dans l'adresse Graph. */
@@ -2884,7 +2890,7 @@ const ROOM_MEMBER = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export const roomTitle = (raw: string): string => clip(raw.replace(/\s*:\s*/g, ' - ').replace(/\s+/g, ' ').trim(), ROOM_TITLE_MAX);
 /** La demande, vérifiée et mise en forme (personnes en minuscules, sans doublon, triées) ; sinon ce qui manque. Pur. */
 export function roomAsk(raw: unknown): RoomAsk | string {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as { sessionId?: unknown; members?: unknown; title?: unknown };
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { sessionId?: unknown; members?: unknown; title?: unknown; group?: unknown };
   const sid = typeof r.sessionId === 'string' ? r.sessionId.trim() : '';
   if (!safeSid(sid)) return '--session : id de la session requis (ou CLAUDE_CODE_SESSION_ID)';
   const members = [...new Set((Array.isArray(r.members) ? r.members : []).map((m) => (typeof m === 'string' ? m.trim().toLowerCase() : '')))].sort();
@@ -2894,36 +2900,61 @@ export function roomAsk(raw: unknown): RoomAsk | string {
   if (bad !== undefined) return `« ${clip(bad, 60)} » n'est ni un id Entra ni une adresse de connexion`;
   const title = roomTitle(typeof r.title === 'string' ? r.title : '');
   if (!title) return '--title : titre du fil requis (le ticket et son sujet, en quelques mots)';
-  return { sessionId: sid, members, title };
+  return { sessionId: sid, members, title, ...(r.group === true ? { group: true } : {}) };
 }
 /** Un fil par session et par groupe de personnes. */
 export const roomKey = (a: Pick<RoomAsk, 'sessionId' | 'members'>): string => `${a.sessionId}|${a.members.join(',')}`;
 /** Clé Graph qui rattache un membre à son compte (écrite en deux morceaux : entière, elle a la forme d'une adresse). */
 const ROOM_BIND = 'user' + '@odata.bind';
 /** Le chat à créer : un GROUPE (seul un groupe porte un nom, et il peut n'avoir que deux membres), l'utilisateur compris. Pur. */
+const roomMember = (id: string) => ({ '@odata.type': '#microsoft.graph.aadUserConversationMember', roles: ['owner'], [ROOM_BIND]: `https://graph.microsoft.com/v1.0/users('${id}')` });
 export function roomBody(meId: string, a: Pick<RoomAsk, 'members' | 'title'>): { chatType: 'group'; topic: string; members: unknown[] } {
-  const member = (id: string) => ({ '@odata.type': '#microsoft.graph.aadUserConversationMember', roles: ['owner'], [ROOM_BIND]: `https://graph.microsoft.com/v1.0/users('${id}')` });
-  return { chatType: 'group', topic: a.title, members: [meId, ...a.members].map(member) };
+  return { chatType: 'group', topic: a.title, members: [meId, ...a.members].map(roomMember) };
+}
+/** Le chat 1:1 avec une personne, demandé à Graph de la même façon : il rend celui qui existe (il n'en crée un, vide, que
+ *  s'il n'y en avait pas). Pur. */
+export function directBody(meId: string, other: string): { chatType: 'oneOnOne'; members: unknown[] } {
+  return { chatType: 'oneOnOne', members: [meId, other].map(roomMember) };
+}
+/** Un 1:1 rendu à une session lui est gardé ce temps-là : le temps qu'elle y écrive (son attente le tient ensuite). */
+export const ROOM_HOLD_MS = 10 * 60_000;
+/** Le chat 1:1 est-il pris par une AUTRE session : elle y attend une réponse, il lui est confié, ou il vient de lui être
+ *  rendu. `waits` : les attentes connues de ce poste (les siennes, et celles des postes qui lisent par lui). */
+export function directBusy(dir: string, chatId: string, sessionId: string, now: number, waits: Wait[]): boolean {
+  if (waits.some((w) => w.chatId === chatId && w.channel !== 'mail' && w.sessionId !== sessionId && LIVE.has(w.status))) return true;
+  const l = readJson<LinkState>(linksFile(dir))?.chats[chatId];
+  if (l && l.sessionId !== sessionId) return true;
+  return Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}).some((r) => r.direct === true && r.chatId === chatId && r.sessionId !== sessionId && now - r.at < ROOM_HOLD_MS);
 }
 /** Le fil déjà créé pour cette session et ces personnes (son titre est celui de sa création). */
 export function knownRoom(dir: string, a: Pick<RoomAsk, 'sessionId' | 'members'>): RoomAnswer | null {
   const rooms = readJson<RoomState>(roomsFile(dir))?.rooms, r = rooms && Object.hasOwn(rooms, roomKey(a)) ? rooms[roomKey(a)] : undefined;
-  return r ? { chatId: r.chatId, title: r.title, created: false } : null;
+  return r ? { chatId: r.chatId, title: r.title, created: false, ...(r.direct === true ? { direct: true } : {}) } : null;
 }
-export function saveRoom(dir: string, a: RoomAsk, chatId: string, title: string, now: number): void {
+export function saveRoom(dir: string, a: RoomAsk, chatId: string, title: string, now: number, direct = false): void {
   mkdirSync(dir, { recursive: true });
   const st = readJson<RoomState>(roomsFile(dir));
   const rooms = st?.v === 1 && st.rooms && typeof st.rooms === 'object' ? st.rooms : {};
-  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [roomKey(a)]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now } } } satisfies RoomState));
+  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [roomKey(a)]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now, ...(direct ? { direct: true } : {}) } } } satisfies RoomState));
 }
 /** Le fil dédié de la session : retrouvé, sinon créé par Graph au nom de l'utilisateur (`me` : son id, `post` : l'appel).
- *  Aucun message n'est envoyé. Rend le fil, ou l'erreur. */
-export async function openRoom(dir: string, a: RoomAsk, now: number, me: string | null, post: GraphSend): Promise<RoomAnswer | string> {
+ *  Aucun message n'est envoyé. Rend le fil, ou l'erreur.
+ *  `waits` donné (les attentes connues de ce poste) : le chat 1:1 d'abord, tant qu'il est libre — une seule personne, et
+ *  aucune autre session qui le tienne (`directBusy`) ; la question est reposée à chaque demande, et la session passe à
+ *  un fil de groupe le jour où le 1:1 est pris. Sans `waits` : toujours un fil de groupe. */
+export async function openRoom(dir: string, a: RoomAsk, now: number, me: string | null, post: GraphSend, opts: { waits?: Wait[] } = {}): Promise<RoomAnswer | string> {
   const known = knownRoom(dir, a);
-  if (known) return known;
+  if (known && !known.direct) return known;
+  const others = a.members.filter((m) => m !== me?.toLowerCase());
+  const waits = !a.group && others.length === 1 ? opts.waits : undefined;
+  if (known && waits && !directBusy(dir, known.chatId, a.sessionId, now, waits)) { saveRoom(dir, a, known.chatId, known.title, now, true); return known; }
   if (!me) return '_me.json absent : relancer « login »';
-  const others = a.members.filter((m) => m !== me.toLowerCase());
   if (!others.length) return 'personne manquante : le fil se crée avec quelqu\'un d\'autre que toi';
+  if (waits && !known) {
+    // 1:1 introuvable (refus, panne) : un fil de groupe, comme si le 1:1 était pris.
+    const one = await post('/chats', directBody(me, others[0]!)).catch(() => null);
+    if (one?.id && !directBusy(dir, one.id, a.sessionId, now, waits)) { saveRoom(dir, a, one.id, a.title, now, true); return { chatId: one.id, title: a.title, created: false, direct: true }; }
+  }
   let chat: { id?: string };
   try { chat = await post('/chats', roomBody(me, { members: others, title: a.title })); }
   catch (e) { return `fil non créé : ${String((e as Error).message)}`; }
@@ -2945,14 +2976,16 @@ async function roomByHub(cfg: WatcherConfig, a: RoomAsk): Promise<RoomAnswer | s
   try {
     const machine = await selfMachine(cfg).catch(() => null);
     const r = await fetch(`${cfg.serverUrl}/api/peer/${cfg.hub}/teams-room`, { method: 'POST', headers: { origin: cfg.serverUrl, 'content-type': 'application/json' }, body: JSON.stringify({ ...a, ...(machine ? { machine } : {}) }), signal: AbortSignal.timeout(35_000) });
-    const j = await r.json().catch(() => ({})) as { chatId?: unknown; title?: unknown; created?: unknown; followed?: unknown; error?: unknown };
+    const j = await r.json().catch(() => ({})) as { chatId?: unknown; title?: unknown; created?: unknown; direct?: unknown; followed?: unknown; error?: unknown };
     if (typeof j.error === 'string' && j.error) return j.error;
     if (!r.ok || typeof j.chatId !== 'string' || !j.chatId) return r.status === 404 ? 'module teams éteint là-bas, poste absent de `peers` ici, ou serveur trop ancien' : `HTTP ${r.status}`;
-    return { chatId: j.chatId, title: typeof j.title === 'string' && j.title ? j.title : a.title, created: j.created === true, ...(typeof j.followed === 'boolean' ? { followed: j.followed } : {}) };
+    return { chatId: j.chatId, title: typeof j.title === 'string' && j.title ? j.title : a.title, created: j.created === true, ...(j.direct === true ? { direct: true } : {}), ...(typeof j.followed === 'boolean' ? { followed: j.followed } : {}) };
   } catch (e) { return `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`; }
 }
 /** Ce que la session lit en retour de « room ». */
 export function roomLine(r: RoomAnswer, people: number): string {
+  if (r.direct) return `le chat 1:1 avec cette personne est libre (aucune autre session n'y attend sa réponse) — chatId ${r.chatId}. Pose ta question dans CE chat (teams_send_chat_message), sans tarder : il t'est gardé dix minutes.`
+    + ' Avant une nouvelle question à cette personne, relance cette commande : si une autre session y attend entre-temps, tu recevras un fil dédié.';
   return `${r.created ? 'fil dédié créé' : 'fil dédié de cette session'} « ${r.title} » — chatId ${r.chatId}. Pose ta question dans CE chat (teams_send_chat_message), pas dans le chat 1:1 :`
     + ` il ne porte que cette session, toute réponse y est pour toi. Tes prochains messages à ${people > 1 ? 'ces personnes' : 'cette personne'} y retournent (même commande : même fil).`
     + (r.followed === true ? ` Ce fil est suivi : ce qui y sera écrit après la réponse te sera remis aussi (pour arrêter : unfollow ${r.chatId}).`
@@ -3679,16 +3712,24 @@ async function main(argv: string[]): Promise<number> {
     if (typeof ask === 'string') { console.error(ask); return 1; }
     // Demande d'un autre poste : son nom (la session vit là-bas, c'est lui qui recevra la suite du fil).
     const machine = json ? normMachine((raw as { machine?: unknown } | null)?.machine) : null;
-    let ans: RoomAnswer | string | null = knownRoom(dir, ask);
-    if (!ans && cfg.hub) { ans = await roomByHub(cfg, ask); if (typeof ans !== 'string') saveRoom(dir, ask, ans.chatId, ans.title, Date.now()); }
-    else if (!ans) {
+    // Le 1:1 d'abord, tant qu'il est libre : ce que ce poste sait des attentes (les siennes, celles des postes qui lisent par lui).
+    const waits = cfg.rooms.always ? undefined : [...loadWaits(dir), ...foreignWaits(dir, Date.now())];
+    const local = knownRoom(dir, ask);
+    let ans: RoomAnswer | string;
+    if (cfg.hub && local && !local.direct) ans = local;
+    else if (cfg.hub) {
+      // Le veilleur tranche (il connaît les attentes de tous les postes) ; ce poste connaît les siennes à la seconde près.
+      ans = await roomByHub(cfg, waits ? ask : { ...ask, group: true });
+      if (typeof ans !== 'string' && ans.direct && directBusy(dir, ans.chatId, ask.sessionId, Date.now(), waits ?? [])) ans = await roomByHub(cfg, { ...ask, group: true });
+      if (typeof ans !== 'string') saveRoom(dir, ask, ans.chatId, ans.title, Date.now(), ans.direct === true);
+    } else {
       let token = '';
       const post: GraphSend = async (path, body) => graphPostJson(token ||= await accessToken(cfg, dir, cfg.roomScope).catch((e: Error) => { throw new Error(`${e.message} — relancer « login » pour accorder Chat.Create`); }), path, body);
-      ans = await openRoom(dir, ask, Date.now(), readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, post);
+      ans = await openRoom(dir, ask, Date.now(), readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, post, waits ? { waits } : {});
     }
     if (typeof ans === 'string') { console.error(ans); return 1; }
     // Suivi : posé par le poste qui lit Teams (c'est lui qui tient les liens), à chaque demande — un lien perdu revient.
-    if (!cfg.hub) ans = { ...ans, followed: cfg.conversations.enabled && (!json || !!machine) && followRoom(dir, ans.chatId, ask.sessionId, Date.now(), machine) === null };
+    if (!cfg.hub && !ans.direct) ans = { ...ans, followed: cfg.conversations.enabled && (!json || !!machine) && followRoom(dir, ans.chatId, ask.sessionId, Date.now(), machine) === null };
     if (json) process.stdout.write(JSON.stringify(ans)); else console.log(roomLine(ans, ask.members.length));
     return 0;
   }
