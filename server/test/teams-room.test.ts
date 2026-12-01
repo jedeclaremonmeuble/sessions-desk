@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_HOLD_MS, TOOL, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  ROOM_HOLD_MS, TOOL, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle, runLinks, saveWait,
   type ConvMsg, type GraphSend, type LinkState, type RoomReuse, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -136,7 +136,7 @@ describe('ouvrir le fil', () => {
     const g = graph();
     expect(await openRoom(dir, ask(), NOW, ME, g.post)).toEqual({ chatId: '19:abc@thread.v2', title: 'HD-111111 — Export des factures', created: true });
     expect(g.calls).toEqual([['/chats', roomBody(ME, ask())]]);
-    expect(rooms()[roomKey(ask())]).toEqual({ chatId: '19:abc@thread.v2', sessionId: SID, members: [CAMILLE], title: 'HD-111111 — Export des factures', at: NOW });
+    expect(rooms()[roomKey(ask())]).toEqual({ chatId: '19:abc@thread.v2', sessionId: SID, members: [CAMILLE], title: 'HD-111111 — Export des factures', at: NOW, owner: ME });
     // Second appel, autre titre : le fil existant, avec son titre d'origine.
     expect(await openRoom(dir, ask({ title: 'autre titre' }), NOW + 1, ME, g.post)).toEqual({ chatId: '19:abc@thread.v2', title: 'HD-111111 — Export des factures', created: false });
     expect(g.calls.length).toBe(1);
@@ -418,6 +418,50 @@ describe('le sujet de la session change : son fil est renommé', () => {
     expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', rename: CHAT })).toMatchObject({ rename: CHAT });
     for (const bad of ['19:un-a-un@unq.gbl.spaces', '../x', true]) expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', rename: bad })).not.toHaveProperty('rename');
     expect(roomLine({ chatId: CHAT, title: 'HD-222222 — Relance', created: false, renamed: true }, 1)).toContain('fil dédié de cette session, renommé « HD-222222 — Relance »');
+  });
+});
+
+describe('connexion sous un autre compte', () => {
+  const ADMIN = '99999999-aaaa-4bbb-8ccc-999999999999';
+  let root = '', dir = '';
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'tr5-')); dir = join(root, 'teams-waits'); });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  const oneOf = (me: string) => `19:${[CAMILLE, me].sort().join('_')}@unq.gbl.spaces`;
+  const graph = (me: string, group: string) => { const kinds: string[] = []; const post: GraphSend = async (_p, body) => { const k = (body as { chatType: string }).chatType; kinds.push(k); return { id: k === 'oneOnOne' ? oneOf(me) : group }; }; return { kinds, post }; };
+
+  test('« login » : un compte différent de celui que le poste surveille est refusé, sauf « --switch » ; le même, ou un premier login, passe', () => {
+    const old = { id: ME, displayName: 'Alex Durand', upn: 'alex.durand@example.com' }, admin = { id: ADMIN, displayName: 'Alex Durand', upn: 'alex.admin@example.com' };
+    const r = loginRefusal(old, admin, false)!;
+    expect(r).toContain('Compte différent');
+    expect(r).toContain('alex.durand@example.com');
+    expect(r).toContain('alex.admin@example.com');
+    expect(r).toContain('--switch');
+    expect(loginRefusal(old, admin, true)).toBeNull();
+    expect(loginRefusal(old, { ...old }, false)).toBeNull();
+    expect(loginRefusal(undefined, admin, false)).toBeNull();
+    expect(loginRefusal({ displayName: 'sans id' }, admin, false)).toBeNull();
+  });
+  test('un 1:1 gardé sous un autre compte n’est pas rendu : celui du compte d’aujourd’hui est redemandé', async () => {
+    const before = graph(ADMIN, '19:g1@thread.v2');
+    expect(await openRoom(dir, ask(), NOW, ADMIN, before.post, { waits: [] })).toMatchObject({ chatId: oneOf(ADMIN), direct: true });
+    const after = graph(ME, '19:g2@thread.v2');
+    expect(await openRoom(dir, ask(), NOW + 1, ME, after.post, { waits: [] })).toMatchObject({ chatId: oneOf(ME), direct: true });
+    expect(after.kinds).toEqual(['oneOnOne']);
+    // Le même compte : le 1:1 gardé est rendu sans rien redemander.
+    expect(await openRoom(dir, ask(), NOW + 2, ME, after.post, { waits: [] })).toMatchObject({ chatId: oneOf(ME), direct: true });
+    expect(after.kinds.length).toBe(1);
+  });
+  test('un fil de groupe créé sous un autre compte n’est ni rendu, ni repris, ni renommé', async () => {
+    const before = graph(ADMIN, '19:g1@thread.v2');
+    await openRoom(dir, ask(), NOW, ADMIN, before.post);
+    const after = graph(ME, '19:g2@thread.v2');
+    const reuse: RoomReuse = { waits: [], last: async () => 0, rename: async () => { throw new Error('pas attendu'); } };
+    expect(await openRoom(dir, ask({ rename: '19:g1@thread.v2', title: 'autre' }), NOW + 1, ME, after.post, { reuse })).toContain('inconnu');
+    expect(await openRoom(dir, ask({ sessionId: NEW, reuse: ['19:g1@thread.v2'] }), NOW + 10 * 86_400_000, ME, after.post, { reuse })).toMatchObject({ chatId: '19:g2@thread.v2', created: true });
+    expect(await openRoom(dir, ask(), NOW + 2, ME, after.post)).toMatchObject({ chatId: '19:g2@thread.v2', created: true });
+    // Un fil gardé sans compte (poste qui lit par un autre, version d'avant) reste rendu.
+    saveRoom(dir, ask({ sessionId: 'cccccccc-1111-4222-8333-444444444444' }), '19:g3@thread.v2', 'x', NOW);
+    expect(await openRoom(dir, ask({ sessionId: 'cccccccc-1111-4222-8333-444444444444' }), NOW + 3, ME, after.post)).toMatchObject({ chatId: '19:g3@thread.v2', created: false });
   });
 });
 

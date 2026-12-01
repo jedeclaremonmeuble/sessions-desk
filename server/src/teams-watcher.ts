@@ -2612,7 +2612,16 @@ async function accessToken(cfg: WatcherConfig, dir: string, scope = cfg.scope): 
   if (typeof j.refresh_token === 'string') writeAtomic(f, protect(j.refresh_token));
   return j.access_token;
 }
-async function login(cfg: WatcherConfig, dir: string): Promise<number> {
+/** Connexion sous un AUTRE compte que celui que ce poste surveille (navigateur ouvert sur un second compte) : refusée
+ *  sans « --switch ». Sous un autre compte, la passe ne lit plus aucun chat des sessions et un fil rendu par « room »
+ *  n'est pas celui où elles écrivent. Rend le refus à afficher, ou null. Pur. */
+export function loginRefusal(old: { id?: string; displayName?: string; upn?: string | null } | undefined, me: { id: string; displayName: string; upn?: string | null }, sw: boolean): string | null {
+  if (sw || !old?.id || old.id === me.id) return null;
+  const name = (x: { displayName?: string; upn?: string | null }) => `« ${x.displayName ?? '?'} »${x.upn ? ` (${x.upn})` : ''}`;
+  return `Compte différent : ce poste surveille ${name(old)}, et la connexion vient d'être faite sous ${name(me)}. Rien n'est changé.`
+    + ' Recommence « login » dans un navigateur ouvert sur le bon compte ; pour changer de compte exprès : « login --switch ».';
+}
+async function login(cfg: WatcherConfig, dir: string, sw = false): Promise<number> {
   mkdirSync(dir, { recursive: true });
   const r = await fetch(`https://login.microsoftonline.com/${cfg.tenant}/oauth2/v2.0/devicecode`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: cfg.clientId, scope: loginScope(cfg) }) });
   const d = (await r.json()) as { device_code?: string; message?: string; interval?: number; expires_in?: number; error_description?: string };
@@ -2623,9 +2632,12 @@ async function login(cfg: WatcherConfig, dir: string): Promise<number> {
     await new Promise((res) => setTimeout(res, (d.interval ?? 5) * 1000));
     const j = await tokenPost(cfg, { client_id: cfg.clientId, grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: d.device_code });
     if (typeof j.refresh_token === 'string' && typeof j.access_token === 'string') {
+      const who = await graph<{ id: string; displayName: string; userPrincipalName?: string }>(j.access_token, '/me?$select=id,displayName,userPrincipalName');
+      const me = { id: who.id, displayName: who.displayName, ...(who.userPrincipalName ? { upn: who.userPrincipalName } : {}) };
+      const refusal = loginRefusal(readJson<GraphAnswer['me']>(join(dir, '_me.json')), me, sw);
+      if (refusal) { console.error(refusal); return 1; }
       writeAtomic(join(dir, '_token.dpapi'), protect(j.refresh_token));
-      const me = await graph<{ id: string; displayName: string }>(j.access_token, '/me?$select=id,displayName');
-      writeAtomic(join(dir, '_me.json'), JSON.stringify({ id: me.id, displayName: me.displayName }));
+      writeAtomic(join(dir, '_me.json'), JSON.stringify(me));
       writeSummary(dir, Date.now());
       console.log(`Connecté : ${me.displayName}. Surveillance allumée (la tâche planifiée passe toutes les 2 min).`);
       return 0;
@@ -2891,7 +2903,7 @@ export const normRooms = (raw: unknown): RoomsConfig => {
   return { enabled: r.enabled === true, ...(r.always === true ? { always: true } : {}), ...(r.reuse === true ? { reuse: true } : {}) };
 };
 /** Un fil dédié : le chat de groupe créé pour une session et ces personnes. */
-export interface Room { chatId: string; sessionId: string; members: string[]; title: string; at: number; /** Le chat 1:1 avec la personne, libre quand la session l'a demandé — pas un fil créé pour elle. */ direct?: boolean; /** Fil de groupe : le chat 1:1 qui était pris quand la session l'a reçu — elle en déménage. */ from?: string }
+export interface Room { chatId: string; sessionId: string; members: string[]; title: string; at: number; /** Le chat 1:1 avec la personne, libre quand la session l'a demandé — pas un fil créé pour elle. */ direct?: boolean; /** Fil de groupe : le chat 1:1 qui était pris quand la session l'a reçu — elle en déménage. */ from?: string; /** Le compte (id Entra) sous lequel le poste qui lit Teams a créé ou repris ce fil de groupe. */ owner?: string }
 export interface RoomState { v: 1; rooms: Record<string, Room> }
 /** Ce qu'une session demande : son id, les personnes (id Entra ou adresse de connexion), le titre du fil. */
 export interface RoomAsk { sessionId: string; members: string[]; title: string; /** Un fil de groupe, même si le 1:1 paraît libre à celui qui répond. */ group?: boolean; /** Fils de groupe que des sessions terminées du poste demandeur ont laissés avec ces personnes : à reprendre plutôt que d'en créer un. */ reuse?: string[]; /** Le fil de groupe de la session, à renommer au titre demandé (son sujet a changé). */ rename?: string }
@@ -2954,15 +2966,25 @@ export function knownRoom(dir: string, a: Pick<RoomAsk, 'sessionId' | 'members'>
   const rooms = readJson<RoomState>(roomsFile(dir))?.rooms, r = rooms && Object.hasOwn(rooms, roomKey(a)) ? rooms[roomKey(a)] : undefined;
   return r ? { chatId: r.chatId, title: r.title, created: false, ...(r.direct === true ? { direct: true } : {}) } : null;
 }
-export function saveRoom(dir: string, a: RoomAsk, chatId: string, title: string, now: number, direct = false, from?: string): void {
+/** Le fil est-il celui du compte `me` : un 1:1 porte les deux ids dans le sien, un fil de groupe garde qui l'a créé.
+ *  Après une connexion sous un autre compte, ce que l'ancien avait laissé n'est plus rendu à personne. */
+const roomMine = (r: Room, me: string | null): boolean => {
+  if (!me) return true;
+  if (!r.direct) return !r.owner || r.owner === me.toLowerCase();
+  // Id d'un 1:1 : « 19:<id>_<id>@… ». Une autre forme ne dit rien du compte : le fil est gardé.
+  const ids = r.chatId.toLowerCase().match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g);
+  return !ids || ids.length < 2 || ids.includes(me.toLowerCase());
+};
+export function saveRoom(dir: string, a: RoomAsk, chatId: string, title: string, now: number, direct = false, from?: string, owner?: string): void {
   mkdirSync(dir, { recursive: true });
   const st = readJson<RoomState>(roomsFile(dir));
   const rooms = st?.v === 1 && st.rooms && typeof st.rooms === 'object' ? st.rooms : {};
   // Même fil, même session (renommé, redemandé) : le 1:1 qu'il remplace reste connu.
   from ??= rooms[roomKey(a)]?.chatId === chatId ? rooms[roomKey(a)]!.from : undefined;
+  owner ??= Object.values(rooms).find((r) => r.chatId === chatId && !r.direct)?.owner;
   // Un fil de groupe n'a qu'une session : repris par celle-ci, il quitte celle qui l'avait.
   if (!direct) for (const [k, r] of Object.entries(rooms)) if (r.chatId === chatId && k !== roomKey(a)) delete rooms[k];
-  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [roomKey(a)]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now, ...(direct ? { direct: true } : {}), ...(from && !direct ? { from } : {}) } } } satisfies RoomState));
+  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [roomKey(a)]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now, ...(direct ? { direct: true } : {}), ...(from && !direct ? { from } : {}), ...(owner && !direct ? { owner } : {}) } } } satisfies RoomState));
 }
 const liveIn = (waits: Wait[], chatId: string) => waits.some((w) => w.chatId === chatId && w.channel !== 'mail' && LIVE.has(w.status));
 /** Fils de groupe de CE poste à reprendre pour cette demande : mêmes personnes, session fermée (`open` : les sessions
@@ -2987,14 +3009,16 @@ export async function openRoom(dir: string, a: RoomAsk, now: number, me: string 
   if (a.rename) {
     // Le sujet de la session a changé : son fil de groupe, connu ICI pour ces personnes, prend le titre demandé.
     const old = Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}).find((r) => r.chatId === a.rename);
-    if (!old || old.direct || old.members.join(',') !== a.members.join(',')) return 'fil à renommer inconnu du poste qui lit Teams pour ces personnes';
+    if (!old || old.direct || !roomMine(old, me) || old.members.join(',') !== a.members.join(',')) return 'fil à renommer inconnu du poste qui lit Teams pour ces personnes';
     if (!opts.reuse) return 'renommage éteint : { "rooms": { "reuse": true } } dans modules.teams (config.json) du poste qui lit Teams';
     const changed = old.title !== a.title;
     if (changed) { try { await opts.reuse.rename(old.chatId, a.title); } catch (e) { return `fil non renommé : ${String((e as Error).message)}`; } }
     saveRoom(dir, a, old.chatId, a.title, now, false, old.from);
     return { chatId: old.chatId, title: a.title, created: false, ...(changed ? { renamed: true } : {}) };
   }
-  const known = knownRoom(dir, a);
+  // Fil gardé sous un autre compte que celui d'aujourd'hui : comme s'il n'y en avait pas.
+  const kept = readJson<RoomState>(roomsFile(dir))?.rooms, entry = kept && Object.hasOwn(kept, roomKey(a)) ? kept[roomKey(a)] : undefined;
+  const known = entry && roomMine(entry, me) ? knownRoom(dir, a) : null;
   if (known && !known.direct) return known;
   const others = a.members.filter((m) => m !== me?.toLowerCase());
   const waits = !a.group && others.length === 1 ? opts.waits : undefined;
@@ -3011,18 +3035,18 @@ export async function openRoom(dir: string, a: RoomAsk, now: number, me: string 
   }
   for (const chatId of opts.reuse ? a.reuse ?? [] : []) {
     const old = Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}).find((r) => r.chatId === chatId);
-    if (!old || old.direct || old.sessionId === a.sessionId || old.members.join(',') !== a.members.join(',') || liveIn(opts.reuse!.waits, chatId)) continue;
+    if (!old || old.direct || !roomMine(old, me) || old.sessionId === a.sessionId || old.members.join(',') !== a.members.join(',') || liveIn(opts.reuse!.waits, chatId)) continue;
     const last = await opts.reuse!.last(chatId).catch(() => null);
     if (last === null || now - Math.max(last, old.at) < ROOM_QUIET_MS) continue;
     try { await opts.reuse!.rename(chatId, a.title); } catch { continue; }   // renommage refusé : un fil neuf
-    saveRoom(dir, a, chatId, a.title, now, false, from);
+    saveRoom(dir, a, chatId, a.title, now, false, from, me.toLowerCase());
     return { chatId, title: a.title, created: false, reused: true, ...(from ? { from } : {}) };
   }
   let chat: { id?: string };
   try { chat = await post('/chats', roomBody(me, { members: others, title: a.title })); }
   catch (e) { return `fil non créé : ${String((e as Error).message)}`; }
   if (!chat?.id) return 'fil non créé : réponse de Teams sans id de chat';
-  saveRoom(dir, a, chat.id, a.title, now, false, from);
+  saveRoom(dir, a, chat.id, a.title, now, false, from, me.toLowerCase());
   return { chatId: chat.id, title: a.title, created: true, ...(from ? { from } : {}) };
 }
 /** Le fil dédié est suivi par sa session : le lien de « follow », posé sans attendre que la vue par conversation ait vu
@@ -3855,7 +3879,7 @@ async function main(argv: string[]): Promise<number> {
     process.stdout.write(JSON.stringify(a)); return 0;
   }
   if (cmd === 'login' && cfg.hub) { console.error(`« ${cfg.hub} » lit Teams pour ce poste (modules.teams.hub de config.json) : la connexion se fait là-bas`); return 1; }
-  if (cmd === 'login') return login(cfg, dir);
+  if (cmd === 'login') return login(cfg, dir, argv.includes('--switch'));
   if (cmd === 'logout') { rmSync(join(dir, '_token.dpapi'), { force: true }); writeSummary(dir, Date.now()); console.log('Jeton oublié : surveillance éteinte.'); return 0; }
   if (cmd === 'install-hook') {
     const settings = join(home(), '.claude', 'settings.json');
