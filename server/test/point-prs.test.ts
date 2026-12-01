@@ -28,6 +28,11 @@ describe('la PR que cite une attente', () => {
     expect(awaitedPrList('PR #42, #43 puis #44')).toEqual([{ number: 42 }, { number: 43 }, { number: 44 }]);
     expect(awaitedPrList('the PRs #42 and #43 merged')).toEqual([{ number: 42 }, { number: 43 }]);
     expect(awaitedPrList('merge de https://github.com/acme/api/pull/7 / #43')).toEqual([{ url: 'https://github.com/acme/api/pull/7' }, { number: 43 }]);
+    // Un seul mot entre « PR » et le « #n » — le nom du dépôt — reste une PR ; plusieurs mots, non.
+    expect(awaitedPrList('merge de la PR shop #42')).toEqual([{ number: 42 }]);
+    expect(awaitedPrList('merge des PR acme-api #42 et #43')).toEqual([{ number: 42 }, { number: 43 }]);
+    expect(awaitedPrList('sessions des PR fusionnées juste avant #42')).toEqual([]);
+    expect(awaitedPrList('PR shop 42')).toEqual([]);   // sans « # », un mot puis un nombre ne dit rien
     // Dès qu'autre chose s'intercale, l'énumération est finie.
     expect(awaitedPrList('la PR #42 puis la carte #10297')).toEqual([{ number: 42 }]);
     expect(awaitedPrList('PR #42 mergée, et #43 relue')).toEqual([{ number: 42 }]);

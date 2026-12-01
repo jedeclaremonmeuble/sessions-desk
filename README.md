@@ -160,7 +160,7 @@ longer explanations.
   ("after PR #42 is merged") follows the same path, with no setting: its state is the one `gh` already reads every
   5 minutes, and "merged" is what makes it ready. A pull request named by its number is looked for in the session's
   repository (the one of its own pull request, else of the folder it works in); GitHub only. A pull request is
-  named by its address or by "PR #42"; a bare "#43" counts only when it follows one ("PR #42 and #43"), since alone
+  named by its address or by "PR #42" (one word may stand in between, as in "PR shop #42"); a bare "#43" counts only when it follows one ("PR #42 and #43"), since alone
   it too often names something else. A pull request merged
   before the point was noted is not what it waits for — a number looked for in the wrong repository lands on an old
   one: the point then says "merged before this point — is it the right PR?" and nothing is announced. **A point that
