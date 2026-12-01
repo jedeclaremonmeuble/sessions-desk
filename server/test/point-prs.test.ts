@@ -1,0 +1,79 @@
+// La pull request qu'un point attend (src/point-prs.ts) : quelle PR cite ce dont un point dépend, dans quel dépôt la
+// chercher, son état en clair, ce que l'état porte sur le point, et l'annonce — une seule fois, avec la mémoire des
+// tickets — quand elle est mergée. Aucune commande n'est lancée : l'état des PR est fourni par le test.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { awaitedPr, awaitedPrUrl, prAlerts, prAwaitView, prStatus, repoOfPr, type PrSeen } from '../src/point-prs.ts';
+import { PointTickets, type Awaiting } from '../src/point-tickets.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'sd-point-prs-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const REPO = 'https://github.com/acme/shop';
+const SID = '11111111-1111-1111-1111-111111111111';
+const seenAs = (m: Record<string, PrSeen>) => (url: string): PrSeen | null => m[url] ?? null;
+
+describe('la PR que cite une attente', () => {
+  test('par son adresse, par son numéro après le mot, ou par « #n » quand l\'attente parle de merge', () => {
+    expect(awaitedPr('merge de https://github.com/acme/api/pull/42 par une autre session')).toEqual({ url: 'https://github.com/acme/api/pull/42' });
+    for (const w of ['merge de la PR #42', 'la PR 42 mergée', 'PR#42', 'pull request n° 42', 'relecture de la pull-request 42', 'the PRs #42 and #43 merged']) expect(awaitedPr(w), w).toEqual({ number: 42 });
+    expect(awaitedPr('après le merge de #42')).toEqual({ number: 42 });
+    expect(awaitedPr('#42 fusionnée')).toEqual({ number: 42 });
+  });
+  test('un numéro qui n\'est pas une PR ne compte pas', () => {
+    for (const w of ['la carte #10297 relancée', 'fin du ticket HD-111111', 'la fiche déverrouillée', '', 'le SPRINT 42', 'APR 42', 'merge de la branche', 'PR #1234567']) expect(awaitedPr(w), w).toBeNull();
+  });
+  test('son adresse : telle quelle, ou dans le dépôt de la session ; sans dépôt connu, rien', () => {
+    expect(awaitedPrUrl('merge de https://github.com/acme/api/pull/42', REPO)).toBe('https://github.com/acme/api/pull/42');
+    expect(awaitedPrUrl('merge de la PR #42', REPO)).toBe(REPO + '/pull/42');
+    expect(awaitedPrUrl('merge de la PR #42', null)).toBeNull();
+    expect(awaitedPrUrl('merge de la PR #42', 'https://example.com/acme/shop')).toBeNull();
+    expect(awaitedPrUrl('la fiche déverrouillée', REPO)).toBeNull();
+    expect(repoOfPr(REPO + '/pull/7')).toBe(REPO);
+    for (const u of [null, undefined, '', REPO, REPO + '/issues/7']) expect(repoOfPr(u), String(u)).toBeNull();
+  });
+});
+
+describe('état', () => {
+  test('en clair ; seule une PR mergée est ce que le point attendait', () => {
+    expect(prStatus({ state: 'MERGED' })).toEqual({ status: 'mergée', done: true });
+    expect(prStatus({ state: 'open', draft: false })).toEqual({ status: 'ouverte', done: false });
+    expect(prStatus({ state: 'OPEN', draft: true })).toEqual({ status: 'brouillon', done: false });
+    expect(prStatus({ state: 'CLOSED' })).toEqual({ status: 'fermée sans merge', done: false });
+    for (const s of [null, undefined, {}, { state: null }]) expect(prStatus(s)).toEqual({ status: '', done: false });
+  });
+  test('ce que l\'état porte sur le point : la référence courte dans le dépôt de la session, longue ailleurs', () => {
+    const seen = seenAs({ [REPO + '/pull/42']: { state: 'OPEN' }, 'https://github.com/acme/api/pull/7': { state: 'MERGED' } });
+    expect(prAwaitView('merge de la PR #42', REPO, seen)).toEqual({ ref: 'PR #42', status: 'ouverte', done: false, at: null });
+    expect(prAwaitView('merge de https://github.com/acme/api/pull/7', REPO, seen)).toEqual({ ref: 'PR acme/api#7', status: 'mergée', done: true, at: null });
+    expect(prAwaitView('merge de https://github.com/acme/api/pull/7', null, seen)).toEqual({ ref: 'PR acme/api#7', status: 'mergée', done: true, at: null });
+    expect(prAwaitView('merge de la PR #43', REPO, seen)).toEqual({ ref: 'PR #43', status: '', done: false, at: null });   // pas encore lue
+    expect(prAwaitView('merge de la PR #42', null, seen)).toBeNull();
+    expect(prAwaitView('la fiche déverrouillée', REPO, seen)).toBeNull();
+  });
+});
+
+describe('annonce', () => {
+  const aw: Awaiting[] = [
+    { sessionId: SID, pointId: 'p1', text: 'Ré-appliquer le réglage', wait: 'merge de la PR #42' },
+    { sessionId: SID, pointId: 'p2', text: 'Purger le worktree', wait: 'merge de la PR #43' },
+    { sessionId: SID, pointId: 'p3', text: 'Relancer la carte', wait: 'fin du ticket HD-111111 puis merge de la PR #42' },
+    { sessionId: '22222222-2222-2222-2222-222222222222', pointId: 'p4', text: 'Sans dépôt', wait: 'merge de la PR #42' },
+  ];
+  const repoOf = (id: string): string | null => (id === SID ? REPO : null);
+  const title = (id: string): string | null => (id === SID ? 'Boutique' : null);
+  test('les points dont la PR est mergée, hors ceux qui attendent d\'abord un ticket ou dont le dépôt n\'est pas connu', () => {
+    const items = prAlerts(aw, repoOf, seenAs({ [REPO + '/pull/42']: { state: 'MERGED' }, [REPO + '/pull/43']: { state: 'OPEN' } }), title, (a) => a.wait.includes('HD-'));
+    expect(items).toEqual([{ key: `${SID}|p1|${REPO}/pull/42`, alert: { sessionId: SID, ref: 'PR #42', title: '📌 PR #42 : mergée — Boutique', text: 'Un point peut être repris : Ré-appliquer le réglage' } }]);
+    expect(prAlerts(aw, repoOf, seenAs({}), title)).toEqual([]);
+  });
+  test('chaque point une seule fois, même après un redémarrage', () => {
+    const file = join(dir, 'told.json'), seen = seenAs({ [REPO + '/pull/42']: { state: 'MERGED' } });
+    const items = prAlerts(aw.slice(0, 2), repoOf, seen, title);
+    const t = new PointTickets(file);
+    expect(t.once(5, items).map((a) => a.ref)).toEqual(['PR #42']);
+    expect(t.once(6, items)).toEqual([]);
+    expect(new PointTickets(file).once(7, items)).toEqual([]);
+  });
+});

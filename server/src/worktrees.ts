@@ -368,6 +368,12 @@ export class Worktrees {
   }
 
   /** Dossier d'un worktree connu (pour « Nouvelle session ici ») : son chemin tel que git l'écrit, ou null. */
+  /** « propriétaire/dépôt » du dépôt relevé dont un worktree contient ce dossier (point-prs.ts : où chercher une PR
+   *  citée par son seul numéro) ; null : dossier hors de tout dépôt relevé, ou origine inconnue. */
+  slugOf(path: string): string | null {
+    for (const repo of this.#repos.values()) if (repo.slug && repo.entries.some((e) => !e.bare && inside(path, e.path))) return repo.slug;
+    return null;
+  }
   known(path: string): string | null {
     for (const repo of this.#repos.values()) for (const e of repo.entries) if (!e.bare && e.prunable === null && inside(e.path, path) && inside(path, e.path)) return e.path;
     return null;

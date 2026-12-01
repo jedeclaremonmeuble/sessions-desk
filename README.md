@@ -156,7 +156,10 @@ longer explanations.
   that is not one now and then, and drop it. **A point that waits for a ticket** ("once ABC-1234 is done") shows that
   ticket's status, read every 10 minutes through `modules.tickets.lookup`; when it reaches a status that
   `modules.tickets.done` lists, the point is marked "✓ … can be resumed", its session moves up on the screen, and a
-  notification says so once (kind `point`; its click opens the screen).
+  notification says so once (kind `point`; its click opens the screen). **A point that waits for a pull request**
+  ("after PR #42 is merged") follows the same path, with no setting: its state is the one `gh` already reads every
+  5 minutes, and "merged" is what makes it ready. A pull request named by its number is looked for in the session's
+  repository (the one of its own pull request, else of the folder it works in); GitHub only.
 - **Answer** — type a reply, press a key, accept the suggested prompt (💡 Claude Code's own, or 💭 a likely reply
   guessed by the small model when Claude Code shows none), queue a message while the session works,
   send the same message to one or several other sessions: a search field finds them by title, pull request, branch or
@@ -902,7 +905,7 @@ notification and with the same delays (`delays.notifyAfterSeconds`, `delays.noti
 | `team` | A subject was handed over to a colleague, or one arrived |
 | `deploy`, `automation`, `launcher` | The alerts of those modules |
 | `connection` | A command-line tool lost its sign-in (`connections` module) |
-| `point` | The ticket a point left open was waiting for is finished (`modules.tickets.done`): the point can be resumed |
+| `point` | The ticket a point left open was waiting for is finished (`modules.tickets.done`), or the pull request it was waiting for is merged: the point can be resumed |
 | `aidlc` | The plan of a session moved on (`aidlc` module): its work started, a phase is finished, the plan is finished — see [Milestones of a plan](#milestones-of-a-plan). No desktop notification: a line in the page's notifications only |
 
 Without `on`, the command runs for all of them. It is run without a shell, once per event, 30 s at most, four at a

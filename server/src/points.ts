@@ -257,10 +257,10 @@ export class Points {
   /** Ce que l'état porte pour une session : ses points ouverts, et les points déclarés vus récemment. */
   view(sessionId: string): PointView[] {
     const v = viewPoints(this.of(sessionId), this.now()), aw = this.awaitOf;
-    return aw ? v.map((p) => { const a = !p.kind && p.wait ? aw(p.wait) : null; return a ? { ...p, awaits: a } : p; }) : v;
+    return aw ? v.map((p) => { const a = !p.kind && p.wait ? aw(p.wait, sessionId) : null; return a ? { ...p, awaits: a } : p; }) : v;
   }
   /** Posé par qui assemble le serveur (state.ts) : le ticket que cite ce dont un point dépend, et son état. */
-  awaitOf: ((wait: string) => AwaitView | null) | null = null;
+  awaitOf: ((wait: string, sessionId: string) => AwaitView | null) | null = null;
   /** Les points restés ouverts qui attendent quelque chose, toutes sessions confondues (fermées comprises). */
   awaiting(): Awaiting[] {
     const out: Awaiting[] = [];

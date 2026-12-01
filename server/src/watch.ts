@@ -21,6 +21,8 @@ import { laterKey, laterStep, type RelaunchLater } from './relaunch-later.ts';
 import { T } from './i18n.ts';
 import { hostname } from 'node:os';
 import type { EventCommands, SdEvent } from './events.ts';
+import { awaitedTicket } from './point-tickets.ts';
+import { prAlerts } from './point-prs.ts';
 
 export class Watch {
   readonly d: Dashboard;
@@ -190,7 +192,8 @@ export class Watch {
   /** Update-PrState : relance gh toutes les 5 min sur les PR connues. */
   #updatePrState(): void {
     if (this.#prRunning || nowMs() - this.#prAsked < 5 * 60000) return;
-    const urls = [...new Set([...this.d.metaCache.values()].map((m) => m.prUrl).filter((u): u is string => !!u))].sort();
+    // Les PR des sessions, et celles que des points restés ouverts attendent (point-prs.ts).
+    const urls = [...new Set([...[...this.d.metaCache.values()].map((m) => m.prUrl).filter((u): u is string => !!u), ...this.d.awaitedPrs()])].sort();
     if (!urls.length) return;
     this.#prAsked = nowMs(); this.#prRunning = true;
     refreshPrs(this.d, urls).catch(() => undefined).finally(() => { this.#prRunning = false; });
@@ -243,6 +246,12 @@ export class Watch {
     if (this.deployments?.enabled) try { for (const a of this.deployments.alerts(st.sessions, st.now, (url, open) => this.d.closedWithPr(url, open))) this.notify('deploy', a.session, a.title, a.text); } catch { /* idem */ }
     // Ticket attendu par un point resté ouvert, arrivé à un état « fini » (point-tickets.ts) : le clic ouvre l'écran des points.
     if (this.d.cfg.primary) try { for (const a of this.d.pointTickets.alerts(st.now, this.d.cfg.modules.tickets, this.d.points.awaiting(), (id) => this.d.metaCache.get(id)?.title ?? null)) this.notify('point', { sessionId: a.sessionId, pid: 0 }, a.title, a.text); } catch { /* idem */ }
+    // Pull request attendue par un point resté ouvert, mergée (point-prs.ts) : même annonce, même mémoire.
+    if (this.d.cfg.primary) try {
+      const tk = this.d.cfg.modules.tickets, title = (id: string): string | null => this.d.metaCache.get(id)?.title ?? null;
+      const items = prAlerts(this.d.points.awaiting(), (id) => this.d.prRepoOf(id), (url) => this.d.prInfo(url), title, (a) => !!awaitedTicket(a.wait, tk));
+      for (const a of this.d.pointTickets.once(st.now, items)) this.notify('point', { sessionId: a.sessionId, pid: 0 }, a.title, a.text);
+    } catch { /* idem */ }
     // Attentes sur quelqu'un d'autre (waits.ts) : restées sans réponse, puis récaps à envoyer. Textes du module.
     if (this.d.waits) try { for (const a of waitAlertsGrouped(this.d.waits.alerts(st))) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }
     if (this.d.waits) try { for (const a of this.d.waits.digests(st.now)) this.notify('waiting', { sessionId: null, pid: 0 }, a.title, a.text); } catch { /* idem */ }

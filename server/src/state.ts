@@ -22,7 +22,8 @@ import { accountSince, activeAccount, expectedAccount, markActiveAccount, onForm
 import { isProbeCwd } from './usage-probe.ts';
 import { AskJudge, claudeAskAsync } from './asks-judge.ts';
 import { lastMessageOf, Points } from './points.ts';
-import { awaitView, PointTickets } from './point-tickets.ts';
+import { awaitedTicket, awaitView, PointTickets } from './point-tickets.ts';
+import { awaitedPrUrl, prAwaitView, repoOfPr } from './point-prs.ts';
 import { T } from './i18n.ts';
 import type { WaitsSource } from './waits.ts';
 import { explainStatus, HOOK_SETTLE_MS, IDLE_CONFIRM_MS, SCREEN_AFTER_MS, type StatusExplain } from './explain.ts';
@@ -375,7 +376,9 @@ export class Dashboard {
     this.points = new Points(this.sf('sessions-dashboard-points.json'), cfg.primary && cfg.allowWrite && !cfg.noBackground && process.env.SD_OPEN_POINTS !== '0'
       ? claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_POINTS_MODEL ?? process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5') : null,
       { legacy: { openPoints: this.sf('sessions-dashboard-open-points.json'), attention: this.sf('sessions-dashboard-attention.json') } });
-    this.points.awaitOf = (wait) => awaitView(wait, this.cfg.modules.tickets, (id) => this.pointTickets.reading(id));
+    // Un ticket d'abord ; sinon une pull request (point-prs.ts), dans le dépôt de la session.
+    this.points.awaitOf = (wait, sid) => awaitView(wait, this.cfg.modules.tickets, (id) => this.pointTickets.reading(id))
+      ?? prAwaitView(wait, this.prRepoOf(sid), (url) => this.prInfo(url));
   }
 
   // ───── chemins ─────
@@ -759,6 +762,26 @@ export class Dashboard {
     return true;
   }
   prInfo(url: string | null): PrInfo | null { return url ? this.prState[url] ?? null : null; }
+  /** Posé par qui assemble le serveur (http.ts) : « propriétaire/dépôt » du dépôt qui contient ce dossier (worktrees.ts). */
+  repoSlug: ((dir: string) => string | null) | null = null;
+  /** Le dépôt où chercher une PR qu'une session cite par son seul numéro : celui de sa propre PR, sinon celui du
+   *  dossier où elle travaille ; null s'il n'est pas connu. */
+  prRepoOf(sessionId: string): string | null {
+    const m = this.metaCache.get(sessionId); if (!m) return null;
+    const own = repoOfPr(m.prUrl); if (own) return own;
+    const dir = m.wt ?? m.cwd, slug = dir ? this.repoSlug?.(dir) ?? null : null;
+    return slug ? `https://github.com/${slug}` : null;
+  }
+  /** Les PR que des points restés ouverts attendent (point-prs.ts), hors ceux qui attendent d'abord un ticket : leur
+   *  état est relu avec celui des PR des sessions (Watch). */
+  awaitedPrs(): string[] {
+    const out = new Set<string>();
+    for (const a of this.points.awaiting()) {
+      if (awaitedTicket(a.wait, this.cfg.modules.tickets)) continue;
+      const u = awaitedPrUrl(a.wait, this.prRepoOf(a.sessionId)); if (u) out.add(u);
+    }
+    return [...out];
+  }
   /** Read-GitState */
   readGitState(): void {
     if (!this.#changed(this.gitFile)) return;
