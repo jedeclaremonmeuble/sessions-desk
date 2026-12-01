@@ -14,6 +14,28 @@ function grab(name: string): string {
 type Fns = { deliveringNote: (stage: string | null, since: number | null, mergeAt: number | null, now: number) => string | null };
 const fns = new Function("const hhmm = t => 'HH:MM';" + grab('deliveringNote') + '\nreturn { deliveringNote };')() as Fns;
 
+describe('questions restées sans réponse à la livraison', () => {
+  type Open = { n: number; text: string } | null;
+  const openAtDelivery = new Function('const T = (fr) => fr;' + grab('openAtDelivery') + '\nreturn openAtDelivery;')() as (band: unknown, cards: unknown) => Open;
+  const q = { kind: 'question' }, arb = { kind: 'arbitrage' }, flag = { kind: 'flag' }, go = { kind: 'validation' };
+  test('PR ouverte ou livraison en cours, des cartes de questions attendent : dit, avec leur nombre', () => {
+    expect(openAtDelivery({ look: 'onway', kind: 'pr-open' }, [q])).toMatchObject({ n: 1 });
+    expect(openAtDelivery({ look: 'onway', kind: 'pr-open' }, [q])!.text).toContain('En livraison avec 1 question restée sans réponse');
+    expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [q, arb])!.text).toContain('Livrée avec 2 questions restées sans réponse');
+  });
+  test('le flag à allumer et le feu vert ne sont pas des questions sur ce qui a été codé', () => {
+    expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [flag])).toBeNull();
+    expect(openAtDelivery({ look: 'onway', kind: 'pr-open' }, [go, flag])).toBeNull();
+    expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [flag, q])).toMatchObject({ n: 1 });
+  });
+  test('rien n\'est livré, ou aucune carte : rien', () => {
+    expect(openAtDelivery({ look: 'none', kind: 'no-fix' }, [q])).toBeNull();
+    expect(openAtDelivery({ look: 'failed', kind: 'deploy-failed' }, [q])).toBeNull();
+    expect(openAtDelivery(null, [q])).toBeNull();
+    for (const c of [[], null, undefined, [null]]) expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, c)).toBeNull();
+  });
+});
+
 describe('étape delivering', () => {
   test('deliveryState : le cas dit par le serveur, mis en mots', () => {
     type Band = { look: string; kind: string };
