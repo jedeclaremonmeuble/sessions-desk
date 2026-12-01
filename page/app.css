@@ -456,7 +456,10 @@ body.mosaic #mflt { display:flex; flex:1; flex-wrap:wrap; align-items:center; ga
 #mflt .mfk { padding:2px 10px; font-size:12px; border-radius:999px; } #mflt .mfk.on { color:var(--shell); border-color:var(--shell); } #mflt .mfk.zero:not(.on) { opacity:.55; }
 #mflt .mfsortw { margin-left:auto; max-width:100%; display:flex; } #mflt .mfsi { display:none; }
 #mflt .mfbusy { color:var(--mute); } #mflt .mfsort { max-width:100%; padding:2px 6px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
-.mgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:12px; margin-top:14px; align-items:start; }
+body.mosaic main { padding-top:min(12px, var(--mp-t)); }   /* rien au-dessus des tuiles : l'écart du haut vaut celui entre deux tuiles */
+#mflt .mfshown { color:var(--mute); cursor:help; } #mflt .mfshown:empty, #mflt .mnotice:empty { display:none; }
+#mflt .mnotice { color:var(--shell); } #mflt .mpop { padding:2px 10px; font-size:12px; }
+.mgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:12px; align-items:start; }
 .mtile { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:8px; padding:10px 12px; cursor:pointer; display:flex; flex-direction:column; gap:6px; min-width:0; }
 .mtile:hover { border-color:var(--mute); border-left-color:var(--c); } .mtile.broken { border-style:dashed; border-left-style:solid; }
 .mth { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:2px 10px; align-items:start; }
@@ -468,8 +471,7 @@ body.mosaic #mflt { display:flex; flex:1; flex-wrap:wrap; align-items:center; ga
 .mtile .dstate { margin-bottom:0; padding:4px 8px; font-size:13px; } .mtile .hdreq { margin-bottom:0; padding:6px 8px; } .mtile .hdreq .hdd { display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; max-height:none; }
 .mopts { margin-bottom:0; padding-left:18px; color:var(--mute); font-size:12px; } .mtile iframe.lnote { margin-bottom:0; }
 .mcard { font-weight:600; margin-bottom:2px; } .mnote { font-size:12px; color:var(--waiting); font-weight:600; }
-.mtile.open { outline:2px solid var(--shell); outline-offset:1px; } .mnotice { min-height:16px; font-size:12px; color:var(--shell); }
-.mpop { font-size:12px; font-weight:400; vertical-align:middle; }
+.mtile.open { outline:2px solid var(--shell); outline-offset:1px; }
 .mdlg { padding:8px 10px; cursor:default; font-size:13px; } .mdlg .q { max-height:20vh; overflow:auto; margin-bottom:8px; } .mdlg button.opt { padding:5px 10px; } .mdlg .row { margin-top:8px; }
 .mnote.ok { color:var(--busy); }
 .mreply { cursor:default; } .mreply textarea { width:100%; box-sizing:border-box; padding:6px 10px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; resize:vertical; }
@@ -485,7 +487,7 @@ body.mosaic #mflt { display:flex; flex:1; flex-wrap:wrap; align-items:center; ga
   body.mosaic #mbar { flex-wrap:nowrap; gap:8px; } body.mosaic #mtitle { display:none; }
   body.mosaic #mflt { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; white-space:nowrap; }
   body.mosaic #mflt::-webkit-scrollbar { display:none; }
-  #mflt .mfk { flex:none; min-height:32px; } #mflt .mfbusy { flex:none; }
+  #mflt .mfk { flex:none; min-height:32px; } #mflt .mfbusy, #mflt .mfshown, #mflt .mnotice { flex:none; } #mflt .mpop { display:none; }
   #mflt .mfsortw { flex:none; position:sticky; right:0; padding-left:6px; background:var(--side); }
   #mflt .mfsi { display:flex; align-items:center; justify-content:center; width:36px; height:32px; font-size:16px; border:1px solid var(--line); border-radius:999px; background:var(--card); }
   #mflt .mfsortw.on .mfsi { color:var(--shell); border-color:var(--shell); }
@@ -825,11 +827,10 @@ body.filewin #app, body.filewin #offline { display:none; }
   /* Une attente Teams : ses gestes à la suite de la ligne, à leur taille, pas étirés sur une ligne à eux. */
   .twaits .twb button { flex:none; }
   /* Mosaïque : deux colonnes de tuiles dès que la place le permet (une seule sous 670 px environ), des tuiles et des
-     boutons resserrés, et le titre réduit — la barre du haut le porte déjà. */
-  .mgrid { grid-template-columns:repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap:8px; margin-top:8px; }
+     boutons resserrés. */
+  .mgrid { grid-template-columns:repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap:8px; }
   .mtile { padding:8px 10px; gap:4px; } .mbody { max-height:38vh; } .mbody.mrun { max-height:50vh; }
   .mtb { gap:4px; } .mtb button, .mtile .msug button, .mtile .mmore { padding:2px 10px; font-size:12px; }
-  body.mosaic main > .dtitle { font-size:15px; } body.mosaic main > .dtitle .mpop { padding:1px 8px; } body.mosaic main > .mmeta { margin-bottom:0; }
 }
 /* Correction à la main des tags (lot 3) : × sur une puce, « + tag », tag manuel en pointillés, fenêtre d'ajout. */
 .chip .x { margin-left:4px; opacity:.55; font-weight:600; } .chip .x:hover { opacity:1; }
