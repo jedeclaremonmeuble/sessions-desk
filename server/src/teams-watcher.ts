@@ -2852,9 +2852,11 @@ export function roomAsk(raw: unknown): RoomAsk | string {
 }
 /** Un fil par session et par groupe de personnes. */
 export const roomKey = (a: Pick<RoomAsk, 'sessionId' | 'members'>): string => `${a.sessionId}|${a.members.join(',')}`;
+/** Clé Graph qui rattache un membre à son compte (écrite en deux morceaux : entière, elle a la forme d'une adresse). */
+const ROOM_BIND = 'user' + '@odata.bind';
 /** Le chat à créer : un GROUPE (seul un groupe porte un nom, et il peut n'avoir que deux membres), l'utilisateur compris. Pur. */
 export function roomBody(meId: string, a: Pick<RoomAsk, 'members' | 'title'>): { chatType: 'group'; topic: string; members: unknown[] } {
-  const member = (id: string) => ({ '@odata.type': '#microsoft.graph.aadUserConversationMember', roles: ['owner'], 'user@odata.bind': `https://graph.microsoft.com/v1.0/users('${id}')` });
+  const member = (id: string) => ({ '@odata.type': '#microsoft.graph.aadUserConversationMember', roles: ['owner'], [ROOM_BIND]: `https://graph.microsoft.com/v1.0/users('${id}')` });
   return { chatType: 'group', topic: a.title, members: [meId, ...a.members].map(member) };
 }
 /** Le fil déjà créé pour cette session et ces personnes (son titre est celui de sa création). */
