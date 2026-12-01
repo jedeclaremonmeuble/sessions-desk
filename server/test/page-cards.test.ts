@@ -79,6 +79,20 @@ describe('cardForm : ce que le panneau affiche', () => {
     expect(fns.cardForm({ ...validation, flavor: 'cadrage' }).title).toContain('📐');
     expect(fns.cardForm({ id: 1, kind: 'arbitrage' }).questions).toEqual([]);
   });
+  test('carte « flag à allumer en production » : posée par l’orchestrateur après une livraison, sans option recommandée', () => {
+    const flag = { id: 900006300, hd: '44', kind: 'flag', flavor: 'flag', questions: [{ id: 'decision', header: 'Flag en production', question: 'L’allumer ?',
+      options: [{ id: 'go', label: 'Allumer en production', effect: 'none' }, { id: 'plus-tard', label: 'Pas maintenant', effect: 'none' }, { id: 'non', label: 'Laisser éteint', effect: 'none' }] }] };
+    const f = fns.cardForm(flag);
+    expect(f.title).toBe('🚩 Flag à allumer en production ?');
+    // Ni décision obligatoire ni motif exigé : ce n'est pas une validation de développement.
+    expect(f.questions[0]!.required).toBe(false);
+    expect(f.questions[0]!.options.map((o) => o.id)).toEqual(['go', 'plus-tard', 'non']);
+    expect(fns.cardAnswers(flag, { decision: ['non'] }, {})).toEqual({ answers: [{ questionId: 'decision', selected: ['non'], other: null }], missing: [] });
+    expect(fns.cardAnswers(flag, {}, {}).error).toBeDefined();
+    const d = fns.cardDecision({ ...flag, answeredAt: '2026-11-21T14:54:00', answers: [{ questionId: 'decision', selected: ['go'] }] });
+    expect(d.title).toBe('🚩 Flag en production : réponse donnée');
+    expect(d.lines[0]!.picked).toEqual(['Allumer en production']);
+  });
 });
 
 describe('cardAnswers : ce qui part', () => {

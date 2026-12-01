@@ -569,6 +569,9 @@ describe('runTodo', () => {
     expect(runTodo(it({ kind: 'close', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'close', text: '✔ Rien à corriger — à clore' });
     expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'manual', text: '🔧 Geste manuel à faire' });
     expect(runTodo(it({ kind: 'close', stage: 'diagnosis-held' }), true)).toBeNull();
+    // Carte « flag à allumer » posée par l'orchestrateur sur une demande livrée : elle prime sur l'étape, sans se dire « question ».
+    expect(runTodo(it(null, {}, { cards: [{ kind: 'flag' }] }), false)).toEqual({ kind: 'question', text: '🚩 Flag à allumer en prod' });
+    expect(runTodo(it(null, {}, { cards: [{ kind: 'flag' }, { kind: 'arbitrage' }] }), false)).toEqual({ kind: 'question', text: '❓ 2 cartes pour toi' });
     // Question rédigée pour un collègue, pas encore partie : la pastille dit à qui l'envoyer.
     const send = { kind: 'send', stage: 'diagnosis-held' }, ask = { referent: 'Alex Martin', subject: 'Facturation', channel: 'teams' };
     expect(runTodo(it(send, { view: { todo: send, ask } }), false)).toEqual({ kind: 'send', text: '✉️ Question à envoyer à Alex Martin' });

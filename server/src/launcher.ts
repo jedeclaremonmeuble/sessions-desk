@@ -835,7 +835,10 @@ export class Launcher {
       const key = `card:${hd}:${psString(c.id)}`; if (seen[key]) continue;
       const qs = Array.isArray(c.questions) ? (c.questions as Obj[]) : [];
       const first = psString(qs[0]?.question).replace(/\s+/g, ' ');
-      alerts.push({ key, hd, title: `Lanceur : ${this.ref(hd)} — ${qs.length > 1 ? qs.length + ' questions t’attendent' : 'une question t’attend'}`, text: first.slice(0, Math.min(200, first.length)) });
+      // Carte que l'orchestrateur pose de lui-même après une livraison (`kind: flag`) : ce n'est pas une question
+      // d'instruction, c'est la dernière étape — le titre de la notification le dit.
+      const what = psString(c.kind) === 'flag' ? 'un flag reste à allumer en production' : qs.length > 1 ? qs.length + ' questions t’attendent' : 'une question t’attend';
+      alerts.push({ key, hd, title: `Lanceur : ${this.ref(hd)} — ${what}`, text: first.slice(0, Math.min(200, first.length)) });
     }
     // 3 bis. Demande qui PASSE à une étape où c'est à l'utilisateur d'agir (waitingOn = actor) — cadrage L5. Seulement un passage
     // récent (< 2 h) ; exclues « dev en échec » (alerte 3) et « diagnostic écarté » (rien à décider).
