@@ -264,7 +264,8 @@ export class Server {
     // Les attentes sur quelqu'un d'autre (waits.ts) viennent du module « teams » : le cœur ne lit que ce contrat.
     d.waits = new TeamsWaits(() => d.sf('teams-waits'), () => this.cfg.modules.teams);
     this.teams = new TeamsHttp({ dir: () => d.sf('teams-waits'), on: () => this.cfg.modules.teams, primary: this.cfg.primary, claude: this.cfg.claude, configFile: this.cfg.configFile,
-      folders: () => d.newFolders(), changed: () => d.waits?.forget() });
+      folders: () => d.newFolders(), changed: () => d.waits?.forget(),
+      notify: (title, text) => this.watch.notify('waiting', { sessionId: null, pid: 0 }, title, text) });
     this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);

@@ -16,6 +16,7 @@ function chatsBadge() {
   const n = c.reply + c.unseen + digestsNow().length; $('chatsn').textContent = badgeText(n);
   if (chatsMode && chatsData && chatsData.at !== c.at) loadChats();   // le veilleur vient de refaire sa liste
   // Un récap proposé, complété ou parti depuis le dernier rendu : la vue le suit sans attendre sa relecture.
+  digestTrack();
   const sig = JSON.stringify(digestsNow());
   if (sig !== digestSig) { digestSig = sig; if (chatsMode && chatsData && !chatBusy()) renderChats(); }
 }
@@ -142,11 +143,29 @@ async function chatSend(chatId) {
 // ⇒ le veilleur propose UN message numéroté à la place de leurs relances (data.teams.digests). Ici l'utilisateur corrige
 // les lignes, retire des points, puis l'envoie (/api/teams-digest) : rien ne part sans son clic. Ce qu'il a changé vit
 // dans digestDrafts (le rendu repart à chaque relecture) ; pendant la frappe, la liste n'est pas redessinée.
-const digestDrafts = new Map(); let digestSending = null, digestSig = '';
+// L'envoi se fait en arrière-plan côté serveur (jeton, Graph : jusqu'à 30 s) : le clic rend la main tout de suite. Le
+// récap reste « en cours d'envoi » (digestPending : id du chat → heure du clic) jusqu'à ce qu'il quitte la liste — parti —
+// ou au bout de DIGEST_PENDING_MS — raté, le serveur l'a dit par une notification.
+const DIGEST_PENDING_MS = 90000;
+const digestDrafts = new Map(), digestPending = new Map(); let digestSending = null, digestSig = '';
 const digestsNow = () => { const b = teamsBoard(data); return (b && b.digests) || []; };
 const digestTyping = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.dgbox'));
 // digestForm est PURE (testée par server/test/page-pure.test.ts) : le récap proposé et ce que l'utilisateur y a changé →
 // les lignes affichées et ce qui part. Un point décoché ne part pas, une ligne vidée non plus.
+// digestSettled est PURE (testée par server/test/page-pure.test.ts) : récaps en cours d'envoi, récaps encore proposés →
+// ceux qui sont partis (sortis de la liste) et ceux dont l'envoi a échoué (toujours là après le délai).
+function digestSettled(pending, digests, now, maxMs) {
+  const open = new Set((digests || []).map(d => d.chatId)), sent = [], failed = [];
+  for (const [chatId, at] of pending) { if (!open.has(chatId)) sent.push(chatId); else if (now - at > maxMs) failed.push(chatId); }
+  return { sent, failed };
+}
+function digestTrack() {
+  if (!digestPending.size) return;
+  const s = digestSettled(digestPending, digestsNow(), Date.now(), DIGEST_PENDING_MS);
+  for (const c of s.sent.concat(s.failed)) digestPending.delete(c);
+  if (s.sent.length) say(s.sent.length > 1 ? T(s.sent.length + ' récaps envoyés dans Teams', s.sent.length + ' digests sent in Teams') : T('récap envoyé dans Teams', 'digest sent in Teams'));
+  if (s.failed.length && chatsMode && !chatBusy()) renderChats();
+}
 function digestForm(d, draft) {
   const dr = draft || {}, lines = dr.lines || {}, off = dr.off || {};
   const rows = (d.items || []).map(i => ({ messageId: i.messageId, sessionId: i.sessionId, on: !off[i.messageId], line: lines[i.messageId] !== undefined ? lines[i.messageId] : i.line }));
@@ -154,7 +173,7 @@ function digestForm(d, draft) {
   return { rows, send, intro: dr.intro !== undefined ? dr.intro : d.intro, outro: dr.outro !== undefined ? dr.outro : d.outro };
 }
 async function digestAct(d, action) {
-  if (!canWrite || digestSending) return;
+  if (!canWrite || digestSending === d.chatId || digestPending.has(d.chatId)) return;
   const f = digestForm(d, digestDrafts.get(d.chatId));
   if (action === 'send' && !f.send.length) { say(T('aucun point à envoyer', 'no point to send')); return; }
   digestSending = d.chatId; renderChats();
@@ -162,18 +181,20 @@ async function digestAct(d, action) {
     const r = await (await fetch(teamsApi('/api/teams-digest'), { method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify(action === 'send' ? { chatId: d.chatId, action, items: f.send, intro: f.intro, outro: f.outro } : { chatId: d.chatId, action }) })).json();
     if (r.error) say((action === 'send' ? T('non envoyé : ', 'not sent: ') : '') + r.error);
-    else { digestDrafts.delete(d.chatId); say(action === 'send' ? T('récap envoyé dans Teams', 'digest sent in Teams') : T('récap repoussé au prochain jour ouvré', 'digest postponed to the next working day')); }
+    else if (action === 'send') { digestDrafts.delete(d.chatId); digestPending.set(d.chatId, Date.now()); say(T('récap en cours d’envoi — tu peux passer à autre chose, un échec te sera notifié', 'digest being sent — you can move on, a failure will be notified')); }
+    else { digestDrafts.delete(d.chatId); say(T('récap repoussé au prochain jour ouvré', 'digest postponed to the next working day')); }
   } catch { say(action === 'send' ? T('échec de la demande — vérifie dans Teams avant de renvoyer', 'request failed — check in Teams before sending again') : T('action impossible', 'action failed')); }
-  digestSending = null; await tick(); await loadChats(true);
+  digestSending = null;
+  if (chatsMode) { await tick(); await loadChats(true); }
 }
 function digestBox(d) {
-  const f = digestForm(d, digestDrafts.get(d.chatId)), busy = digestSending === d.chatId, locked = busy || !canWrite;
+  const f = digestForm(d, digestDrafts.get(d.chatId)), busy = digestSending === d.chatId || digestPending.has(d.chatId), locked = busy || !canWrite;
   const draft = () => { let x = digestDrafts.get(d.chatId); if (!x) digestDrafts.set(d.chatId, x = { lines:{}, off:{} }); return x; };
   const row = el('div', 'crow g-reply dgbox');
   const t = el('div', 'ct', '📋 ' + (d.label || T('(chat sans nom)', '(unnamed chat)'))); t.append(el('span', 'when', T(f.rows.length + ' points en attente', f.rows.length + ' points waiting'))); row.append(t);
   const send = el('button'), no = el('button', null, T('Pas maintenant', 'Not now'));
   // Le compteur du bouton suit la frappe sans redessiner la liste (un redessin au changement mangerait le clic qui suit).
-  const count = () => { const n = digestForm(d, digestDrafts.get(d.chatId)).send.length; send.textContent = busy ? T('Envoi…', 'Sending…') : T('Envoyer le récap', 'Send the digest') + ' (' + n + ')'; send.disabled = locked || !n; };
+  const count = () => { const n = digestForm(d, digestDrafts.get(d.chatId)).send.length; send.textContent = busy ? T('Envoi en cours…', 'Sending…') : T('Envoyer le récap', 'Send the digest') + ' (' + n + ')'; send.disabled = locked || !n; };
   send.title = T('Part dans Teams en ton nom, en un seul message numéroté. Compte comme une relance de chaque point retenu ; les points décochés sont repoussés au prochain jour ouvré.', 'Goes to Teams on your behalf, as one numbered message. Counts as a reminder for each point kept; unticked points are postponed to the next working day.');
   send.onclick = () => digestAct(d, 'send');
   no.disabled = locked; no.title = T('Rien ne part : le récap sera reproposé le prochain jour ouvré', 'Nothing is sent: the digest will be offered again on the next working day'); no.onclick = () => digestAct(d, 'dismiss');

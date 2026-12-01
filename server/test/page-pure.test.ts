@@ -1609,6 +1609,18 @@ describe('digestForm', () => {
   });
 });
 
+const digestSettled = load(grab('digestSettled'), ['digestSettled']).digestSettled!;
+describe('digestSettled : un récap envoyé en arrière-plan', () => {
+  const pending = new Map([['c1', 1000], ['c2', 1000], ['c3', 50000]]);
+  test('sorti de la liste : parti ; toujours là après le délai : raté ; sinon toujours en cours', () => {
+    expect(digestSettled(pending, [{ chatId: 'c2' }, { chatId: 'c3' }], 92000, 90000)).toEqual({ sent: ['c1'], failed: ['c2'] });
+  });
+  test('liste absente : tous partis ; rien en cours : rien à dire', () => {
+    expect(digestSettled(pending, null, 2000, 90000)).toEqual({ sent: ['c1', 'c2', 'c3'], failed: [] });
+    expect(digestSettled(new Map(), [{ chatId: 'c1' }], 2000, 90000)).toEqual({ sent: [], failed: [] });
+  });
+});
+
 // ───── Validations métier : la ligne dit sur quel ticket la décision est en note, ou qu'elle n'en a aucun ─────
 const valLine = load('const LOCALE = "fr-FR";\n' + grabConst('VAL_FR') + grabConst('VAL_CH') + grabConst('valAge') + grab('valCopyNote') + grab('valChanged') + grab('valMany') + grab('valAnswerLine') + grab('validationLine') + grab('valNeedsTicket'), ['validationLine', 'valNeedsTicket', 'valAnswerLine']);
 

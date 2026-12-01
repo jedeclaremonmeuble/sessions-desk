@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, readDigests, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -33,11 +33,18 @@ export interface TeamsHttpDeps {
   folders: () => Promise<{ path: string }[]>;
   /** Une action vient de changer les attentes : le résumé gardé est à relire. */
   changed: () => void;
+  /** Toast et ligne des notifications de la page : un envoi fait en arrière-plan qui a échoué. */
+  notify: (title: string, text: string) => void;
+  /** Tests : remplace le lancement du veilleur (args, demande sur stdin → erreur ou null). */
+  run?: (args: string[], text: string) => Promise<string | null>;
 }
 
 export class TeamsHttp {
   readonly #c: TeamsHttpDeps;
   readonly #kick = new DeliveryKick();
+  /** Récaps en cours d'envoi (id du chat) : le clic rend la main tout de suite, l'envoi (jeton, Graph : jusqu'à 30 s)
+   *  se fait derrière, hors de la file des actions. Un second clic pendant ce temps est refusé. */
+  readonly #digestSends = new Set<string>();
   constructor(deps: TeamsHttpDeps) { this.#c = deps; }
   #dir(): string { return this.#c.dir(); }
 
@@ -73,6 +80,7 @@ export class TeamsHttp {
   #send(chatId: string, text: string): Promise<string | null> { return this.#run(['send', chatId], text); }
   /** Une commande du veilleur qui écrit dans Teams, attendue : sa demande sur stdin, son erreur (dernière ligne) en retour. */
   #run(args: string[], text: string): Promise<string | null> {
+    if (this.#c.run) return this.#c.run(args, text);
     const script = this.#script();
     return new Promise((done) => {
       let err = '', over = false;
@@ -86,6 +94,24 @@ export class TeamsHttp {
       p.stdin.end(text);
     });
   }
+
+  /** « Envoyer le récap » : lancé en arrière-plan. null : parti (le récap quitte la liste à la fin de l'envoi) ;
+   *  sinon l'erreur immédiate. Un échec de l'envoi lui-même arrive par une notification. */
+  #digestSend(chatId: string, req: string): string | null {
+    if (this.#digestSends.has(chatId)) return T('envoi de ce récap déjà en cours', 'this digest is already being sent');
+    const open = readDigests(this.#dir()).open, d = Object.hasOwn(open, chatId) ? open[chatId] : undefined;
+    if (!d) return T('récap introuvable (déjà envoyé ou écarté)', 'digest not found (already sent or dismissed)');
+    this.#digestSends.add(chatId);
+    const label = d.label || T('chat sans nom', 'unnamed chat');
+    void this.#run(['digest', 'send', chatId], req).catch((e: Error) => e.message).then((err) => {
+      this.#digestSends.delete(chatId);
+      this.#c.changed();
+      if (err) try { this.#c.notify(T(`Récap non envoyé : ${label}`, `Digest not sent: ${label}`), err); } catch { /* notification seulement */ }
+    });
+    return null;
+  }
+  /** Récaps en cours d'envoi (tests). */
+  get digestSending(): string[] { return [...this.#digestSends]; }
 
   /** /api/teams-graph : les lectures demandées par un autre poste, faites par le veilleur (c'est lui qui a le jeton et la
    *  liste des lectures admises) ; sa réponse telle quelle, ou son erreur. */
@@ -160,7 +186,7 @@ export class TeamsHttp {
       body = JSON.stringify({ error: err });
       break;
     }
-    case '/api/teams-digest': {                      // récap groupé d'un fil : « Envoyer le récap » (le veilleur poste, au nom de l'utilisateur) ou « Pas maintenant »
+    case '/api/teams-digest': {                      // récap groupé d'un fil : « Envoyer le récap » (le veilleur poste en arrière-plan, au nom de l'utilisateur) ou « Pas maintenant »
       const j = await payload();
       if (!isObjBody(j)) { status = 400; body = '{}'; break; }
       const action = psString(pget(j, 'action')), chatId = psString(pget(j, 'chatId'));
@@ -169,7 +195,7 @@ export class TeamsHttp {
       let err: string | null = T('demande invalide', 'invalid request');
       if (chatId.length <= 240 && /^[\w:@.-]+$/.test(chatId)) {
         if (action === 'dismiss') err = dismissDigest(this.#dir(), chatId, nowMs());
-        else if (action === 'send' && items.length) err = await this.#run(['digest', 'send', chatId], JSON.stringify({ items, ...phrase('intro'), ...phrase('outro') }));
+        else if (action === 'send' && items.length) err = this.#digestSend(chatId, JSON.stringify({ items, ...phrase('intro'), ...phrase('outro') }));
       }
       this.#c.changed();
       body = JSON.stringify({ error: err });
