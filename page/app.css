@@ -850,6 +850,7 @@ pre.diff .add { color:var(--busy); } pre.diff .del { color:var(--waiting); } pre
 .orderpend { display:flex; align-items:center; gap:8px; margin:4px 0 10px; padding:8px 12px; border-radius:6px; border:1px solid var(--busy); color:var(--ink); background:color-mix(in srgb, var(--busy) 10%, transparent); }
 .orderpend .spin { color:var(--busy); } .orderpend .spin::before { content:'✻'; display:inline-block; animation:sd-spin 1.2s linear infinite; }
 .orderpend.late { border-color:var(--line); background:none; color:var(--mute); }
+.mrun .orderpend { margin:0; padding:5px 9px; }   /* dans une tuile de la mosaïque : la même ligne, plus serrée */
 button.sending::before { content:'✻'; display:inline-block; margin-right:6px; animation:sd-spin 1.2s linear infinite; }
 button.sending, button.sending:disabled { opacity:1; cursor:progress; }
 @media (prefers-reduced-motion: reduce) { .orderpend .spin::before, button.sending::before { animation:none; } }
