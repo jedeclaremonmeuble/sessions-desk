@@ -1594,7 +1594,8 @@ function owedIdle(it, asking) {
 }
 // Ce que retient un filtre d'état : l'état de la ligne, ou « owed » — les inactives dont la réponse est attendue. PURE (testée).
 function stateHit(it, st) {
-  if (st === 'points') return !!it && Array.isArray(it.points) && it.points.some(p => p && !p.kind && !p.state);   // « etat:points » : celles qui ont remis quelque chose à plus tard
+  // « etat:points » : celles qui ont un point à traiter — remis à plus tard, ou signalé en livrant et pas encore vu (ce que compte la pastille, pointsPill).
+  if (st === 'points') return !!it && Array.isArray(it.points) && it.points.some(p => p && p.text && !p.state);
   return st === 'owed' ? !!(it && it.owed) : !!it && it.state === st;
 }
 // Ordre du groupe « Inactives » avant tout autre critère : réponse attendue d'abord. PURE (testée).
@@ -2897,7 +2898,7 @@ function renderPoints(force) {
     + (V.caveats ? T(' · ' + V.caveats + ' à lire', ' · ' + V.caveats + ' to read') : '') + (V.open ? T(' · ' + V.open + ' à reprendre', ' · ' + V.open + ' to resume') : '')
     + (V.waiting ? T(' (dont ' + V.waiting + ' en attente d’autre chose)', ' (' + V.waiting + ' waiting for something else)') : '')
     + (V.ready ? T(' · ✓ ' + V.ready + ' dont le ticket attendu est fini', ' · ✓ ' + V.ready + ' whose awaited ticket is finished') : '') + (V.closed ? T(' · ' + plural(V.closed, 'session fermée', 'sessions fermées'), ' · ' + plural(V.closed, 'closed session', 'closed sessions')) : ''));
-  if (V.rows.some(r => r.kind !== 'closed' && r.points.length)) { const a = el('a', 'lnk', T('filtrer la liste sur les sessions qui ont un point à reprendre', 'filter the list on the sessions with a point to resume')); a.href = '#'; a.title = stateToken('points'); a.onclick = e => { e.preventDefault(); if (activeState() !== 'points') filterState('points'); }; sum.append(' · ', a); }
+  if (V.rows.some(r => r.kind !== 'closed')) { const a = el('a', 'lnk', T('filtrer la liste sur ces sessions', 'filter the list on these sessions')); a.href = '#'; a.title = stateToken('points'); a.onclick = e => { e.preventDefault(); if (activeState() !== 'points') filterState('points'); }; sum.append(' · ', a); }
   main.append(sum);
   const line = (cls, label, text) => { const l = el('div', 'tw pt' + cls); l.append(el('b', null, label + T(' : ', ': ')), text); return l; };
   const btns = l => { const bs = el('span', 'twb'); return { b: (txt, tip, fn) => { const x = el('button', null, txt); x.type = 'button'; x.title = tip; x.onclick = fn; bs.append(x); }, end: () => { if (bs.childElementCount) l.append(bs); return l; } }; };

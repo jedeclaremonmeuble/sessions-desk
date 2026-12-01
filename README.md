@@ -152,7 +152,7 @@ longer explanations.
   screen (`⋯` menu, key `i`, address `?view=points`) lists every point, session by session — the caveats you have
   not seen yet, then the open points — for this machine's sessions, your other machines', then the sessions closed
   since, whose open points show nowhere else. Same buttons as in the detail ("Resume" opens the session with the
-  point in its reply); `state:points` in the search field keeps only the sessions that have an open point. It is a reading of free text: expect a point
+  point in its reply); `state:points` in the search field keeps only the sessions that have a point to handle (an open point, or a caveat not seen yet). It is a reading of free text: expect a point
   that is not one now and then, and drop it. **A point that waits for a ticket** ("once ABC-1234 is done") shows that
   ticket's status, read every 10 minutes through `modules.tickets.lookup`; when it reaches a status that
   `modules.tickets.done` lists, the point is marked "✓ … can be resumed", its session moves up on the screen, and a
