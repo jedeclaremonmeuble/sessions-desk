@@ -94,21 +94,30 @@ export function startGitRefresh(d: Dashboard, dirs: string[]): Promise<void> {
   })();
 }
 
+/** Faut-il redemander cette PR ? Un état définitif (MERGED, CLOSED) n'est jamais redemandé — sauf une PR mergée
+ *  dont la date de merge manque encore (relevé d'avant ce champ), pour celles dont on a besoin de la date (`dated` :
+ *  les PR que des points attendent, point-prs.ts). Pure : testée. */
+export function prRefreshDue(known: Record<string, unknown> | undefined, dated: boolean): boolean {
+  const st = String(known?.state ?? '').toUpperCase();
+  if (st === 'CLOSED') return false;
+  if (st === 'MERGED') return dated && typeof known?.mergedAt !== 'number';
+  return true;
+}
 /** -RefreshPrFrom : état des PR par gh (~0,6 s chacune), à la suite ; état définitif (MERGED, CLOSED) jamais redemandé. */
-export async function refreshPrs(d: Dashboard, urls: string[]): Promise<void> {
+export async function refreshPrs(d: Dashboard, urls: string[], dated: ReadonlySet<string> = new Set()): Promise<void> {
   const out = ((readJson(d.prFile) ?? {}) as Record<string, Record<string, unknown>>);
   for (const u of urls) {
     if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(u)) continue;
-    const st = String(out[u]?.state ?? '').toUpperCase();
-    if (st === 'MERGED' || st === 'CLOSED') continue;
-    const r = await run('gh', ['pr', 'view', u, '--json', 'state,isDraft,statusCheckRollup'], 60000);
+    if (!prRefreshDue(out[u], dated.has(u))) continue;
+    const r = await run('gh', ['pr', 'view', u, '--json', 'state,isDraft,statusCheckRollup,mergedAt'], 60000);
     if (r.code !== 0 || !r.out) continue;
-    let j: { state?: string; isDraft?: boolean; statusCheckRollup?: { conclusion?: string; status?: string; state?: string }[] };
+    let j: { state?: string; isDraft?: boolean; mergedAt?: string | null; statusCheckRollup?: { conclusion?: string; status?: string; state?: string }[] };
     try { j = JSON.parse(r.out); } catch { continue; }
     const c = (j.statusCheckRollup ?? []).map((x) => x.conclusion || x.status || x.state || null).map((x) => String(x ?? '').toUpperCase());
     const checks = c.some((x) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(x)) ? 'ko'
       : c.some((x) => ['PENDING', 'IN_PROGRESS', 'QUEUED', 'EXPECTED', 'WAITING'].includes(x)) ? 'pending' : c.includes('SUCCESS') ? 'ok' : null;
-    out[u] = { state: j.state ?? null, draft: Boolean(j.isDraft), checks };
+    const merged = Date.parse(String(j.mergedAt ?? ''));
+    out[u] = { state: j.state ?? null, draft: Boolean(j.isDraft), checks, mergedAt: Number.isFinite(merged) ? merged : null };
   }
   setContentAtomic(d.prFile, JSON.stringify(out));
 }

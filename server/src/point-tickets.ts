@@ -23,7 +23,7 @@ export const MAX_PER_PASS = 25;
 const TIMEOUT_MS = 20_000, KEEP = 300;
 
 /** Un point resté ouvert qui attend quelque chose : sa session, lui-même, ce qu'il attend. */
-export interface Awaiting { sessionId: string; pointId: string; text: string; wait: string }
+export interface Awaiting { sessionId: string; pointId: string; text: string; wait: string; /** Quand le point a été noté (ms). */ since?: number }
 /** Le dernier relevé d'un ticket : son état tel que l'outil l'écrit, son titre, quand il a été lu. */
 export interface TicketReading { status: string; title: string; at: number }
 /** Ce que l'état porte sur un point : la référence du ticket attendu, son état, s'il est fini, l'âge du relevé.
