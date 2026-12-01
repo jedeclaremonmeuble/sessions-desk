@@ -43,9 +43,9 @@ describe('routes relayées', () => {
     for (const p of ['/api/peer/portable/-x', '/api/peer/portable/x-', '/api/peer/portable/a--b']) expect(peerRoute(p), p).toBeNull();
     for (const p of ['/api/peer/portable', '/api/peer/portable/', '/api/peer//screen', '/api/peer/portable/screen/x', '/api/peer/portable/launcher/order', '/api/screen', '/peer/portable/screen']) expect(peerRoute(p), p).toBeNull();
   });
-  test('liste fermée : lire, répondre, changer le modèle d’une session, lancer une session neuve — ni fermer, ni relancer, ni arrêter', () => {
+  test('liste fermée : lire, répondre, changer le modèle d’une session, lancer une session neuve, marquer vu un point d’attention — ni fermer, ni relancer, ni arrêter', () => {
     expect([...PEER_GET].sort()).toEqual(['commands', 'explain', 'file', 'files', 'folders', 'image', 'indicators', 'screen', 'teams-conversations', 'teams-share', 'teams-thread', 'transcript']);
-    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'model', 'new', 'send', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-seen', 'teams-wait']);
+    expect([...PEER_POST].sort()).toEqual(['ack', 'attention', 'keys', 'model', 'new', 'send', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-seen', 'teams-wait']);
     for (const op of ['close', 'relaunch', 'handoff', 'close-many', 'stop', 'focus', 'upload', 'hook', 'state', 'peer']) { expect(PEER_GET.has(op), op).toBe(false); expect(PEER_POST.has(op), op).toBe(false); }
   });
 });

@@ -1,6 +1,6 @@
 // `sd` — LA COMMANDE DES SESSIONS : ce qu'une session Claude Code lance pour travailler avec une autre session du
-// poste, par le serveur déjà en service (aucune route nouvelle, aucune dépendance : ce fichier se copie tel quel dans
-// la skill, voir scripts/install-skill.ts).
+// poste, par le serveur déjà en service (aucune dépendance : ce fichier se copie tel quel dans la skill, voir
+// scripts/install-skill.ts).
 //
 //   sd list                              les sessions ouvertes : identifiant, état, titre, dossier
 //   sd read <session> [--screen]         sa dernière réponse en entier (ou l'écran de son terminal)
@@ -8,6 +8,14 @@
 //   sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <s>]
 //   sd ask  <session> <message…> [--timeout <s>] [--reopen]   envoyer, attendre la fin de son tour, afficher sa réponse
 //   sd new  <dossier> <message…> [--name <titre>] [--branch <nom>] [--model <m>]   ouvrir une session neuve sur ce premier message
+//   sd caveat <texte…> [--default] [--ticket <réf>]   déclarer un point d'attention de CETTE session
+//   sd caveat --drop <n>                 retirer un point qu'elle a déclaré
+//   sd caveats                           ses points déclarés
+//
+// POINT D'ATTENTION (attention.ts, POST /api/attention) : ce que la personne doit avoir vu avant d'agir sur le travail
+// livré — une limite ou un coût connu, ou (`--default`) une décision que la session a prise seule faute de réponse. La
+// page le garde sous les yeux jusqu'à « Vu ». Un point par appel, pour la session qui lance la commande
+// (CLAUDE_CODE_SESSION_ID) : une session n'en déclare pas pour une autre.
 //
 // SESSION NEUVE : `new` poste /api/new, la route du formulaire « Nouvelle session » — mêmes refus (dossier non
 // proposé, dossier non approuvé par Claude Code, branche déjà prise). Le premier message porte la marque et le nom de
@@ -53,7 +61,7 @@ export interface Sess { pid: number; sessionId: string; title?: string | null; n
 /** Un autre poste, tel que l'état le donne. */
 export interface PeerState { name: string; ok: boolean; error?: string | null; sessions?: Sess[] }
 export type State = 'working' | 'blocked' | 'idle';
-export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'help'; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'caveat' | 'caveats' | 'help'; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : rang du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
 export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
 
@@ -63,6 +71,8 @@ export const USAGE = `sd — work with the other Claude Code sessions of this ma
   sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <seconds>]
   sd ask  <session> <message…> [--timeout <seconds>] [--reopen]   send, wait for its turn to end, print its reply
   sd new  <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]   start a new session on that first message
+  sd caveat <text…> [--default] [--ticket <ref>]   declare a caveat of THIS session; --drop <n> removes one
+  sd caveats                            the caveats this session declared
 
 <session>: its pid, the start of its id (4 characters or more), or a piece of its title (one match only). Sessions of
 your other machines ("peers") are listed too, marked @machine; <session>@<machine> looks there only (a pid alone is
@@ -74,12 +84,15 @@ new: <folder> is one Sessions Desk offers for a new session ("." is the current 
 worktree on that new branch; --name gives its title (default: the start of the message). It returns once the session is listed, without waiting for its reply (sd wait, sd read).
 wait with several sessions returns once ONE of them is done, or once ALL are with --all, and prints one line per
 session (id, state, title); a session closed meanwhile counts as done (state: closed).
-Options: --json (list, read), --port <n> (default: SD_PORT, else 8765). Default timeout: 600 s.
+caveat: one thing the user must have seen before acting on what you delivered — a known limit or cost, or, with
+--default, a decision you took yourself because nobody answered. One per call, one or two plain sentences. The page
+keeps it in front of the user until they mark it seen; it is not a message and starts nothing.
+Options: --json (list, read, caveats), --port <n> (default: SD_PORT, else 8765). Default timeout: 600 s.
 Exit codes: 0 done · 1 refused or error · 2 bad command · 3 timed out · 4 the session is blocked.`;
 
 /** Ligne de commande → demande ; une erreur d'écriture est un texte. */
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = {}): Args | string {
-  const a: Args = { cmd: 'help', target: '', targets: [], all: false, text: '', branch: '', model: '', name: '', screen: false, json: false, reopen: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
+  const a: Args = { cmd: 'help', byDefault: false, ticket: '', drop: '', target: '', targets: [], all: false, text: '', branch: '', model: '', name: '', screen: false, json: false, reopen: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
@@ -87,11 +100,12 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     else if (x === '--json') a.json = true;
     else if (x === '--reopen') a.reopen = true;
     else if (x === '--all') a.all = true;
+    else if (x === '--default') a.byDefault = true;
     else if (x === '--help' || x === '-h') return { ...a, cmd: 'help' };
-    else if (x === '--until' || x === '--timeout' || x === '--port' || x === '--branch' || x === '--model' || x === '--name') {
+    else if (x === '--until' || x === '--timeout' || x === '--port' || x === '--branch' || x === '--model' || x === '--name' || x === '--ticket' || x === '--drop') {
       const v = argv[++i];
       if (v === undefined) return `${x}: a value is expected`;
-      if (x === '--branch') a.branch = v; else if (x === '--model') a.model = v; else if (x === '--name') a.name = v;
+      if (x === '--branch') a.branch = v; else if (x === '--model') a.model = v; else if (x === '--name') a.name = v; else if (x === '--ticket') a.ticket = v; else if (x === '--drop') a.drop = v;
       else if (x === '--until') { if (v !== 'idle' && v !== 'blocked' && v !== 'any') return '--until: idle, blocked or any'; a.until = v; }
       else { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > (x === '--port' ? 65535 : 3600)) return `${x}: ${x === '--port' ? 'a port number' : 'between 1 and 3600 seconds'}`; if (x === '--port') a.port = n; else a.timeout = n; }
     }
@@ -101,12 +115,18 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   }
   const cmd = rest.shift();
   if (cmd === undefined || cmd === 'help') return a;
-  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new') return `unknown command ${cmd}`;
+  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new' && cmd !== 'caveat' && cmd !== 'caveats') return `unknown command ${cmd}`;
   a.cmd = cmd;
   if (a.reopen && cmd !== 'send' && cmd !== 'ask') return '--reopen: with send or ask only';
   if ((a.branch || a.model || a.name) && cmd !== 'new') return `${a.branch ? '--branch' : a.model ? '--model' : '--name'}: with new only`;
   if (a.all && cmd !== 'wait') return '--all: with wait only';
-  if (cmd === 'list') return rest.length ? 'list takes no argument' : a;
+  if ((a.byDefault || a.ticket || a.drop) && cmd !== 'caveat') return `${a.byDefault ? '--default' : a.ticket ? '--ticket' : '--drop'}: with caveat only`;
+  if (cmd === 'list' || cmd === 'caveats') return rest.length ? `${cmd} takes no argument` : a;
+  if (cmd === 'caveat') {
+    a.text = rest.join(' ').trim();
+    if (a.drop) return a.text || a.byDefault || a.ticket ? 'caveat --drop <n>: nothing else is expected' : /^\d{1,4}$/.test(a.drop) ? a : '--drop: the number of the caveat (sd caveats)';
+    return a.text ? a : 'caveat: a text is expected';
+  }
   a.target = rest.shift() ?? '';
   if (!a.target) return cmd === 'new' ? 'new: which folder?' : `${cmd}: which session?`;
   if (cmd === 'wait') { a.targets = [a.target, ...rest]; return a; }
@@ -201,6 +221,12 @@ export function row(s: Sess): string {
   return `${s.sessionId.slice(0, 8)}  ${stateOf(s).padEnd(7)}  ${titleOf(s)}${s.machine ? `  ${at(s)}` : ''}${s.cwd ? `  —  ${s.cwd}` : ''}`;
 }
 
+export interface CaveatRow { id: string; kind: 'note' | 'default'; text: string; ticket?: string | null; ack?: { how?: string } | null }
+/** Un point déclaré, sur une ligne. Pure. */
+export function caveatRow(p: CaveatRow): string {
+  return `${p.id}  ${p.kind === 'default' ? 'default' : 'note   '}  ${p.ack ? (p.ack.how === 'confirmed' ? 'confirmed' : 'seen     ') : 'unseen   '}  ${p.text}${p.ticket ? `  [${p.ticket}]` : ''}`;
+}
+
 export type WaitEnd = { end: 'ok'; state: State } | { end: 'timeout'; state: State | null } | { end: 'gone' } | { end: 'stalled' };
 /** Attend que la session soit dans l'état voulu. `started` : on vient de lui écrire — on exige d'abord de la voir au
  *  travail ou bloquée (sinon « stalled » après `startMs`), pour qu'un état d'avant l'envoi ne termine pas l'attente. */
@@ -285,6 +311,21 @@ async function main(argv: string[]): Promise<number> {
     if (!r.ok && !j.error) throw new Error(`${path.split('?')[0]}: HTTP ${r.status}`);
     return j;
   };
+  if (a.cmd === 'caveat' || a.cmd === 'caveats') {
+    if (!self) { err('sd: this is not a Claude Code session (CLAUDE_CODE_SESSION_ID is not set): a caveat belongs to the session that declares it'); return 1; }
+    try {
+      if (a.cmd === 'caveats') {
+        const mine = ((((await api('/api/state')).attention ?? {}) as Record<string, CaveatRow[]>)[self] ?? []);
+        if (a.json) say(JSON.stringify(mine)); else if (!mine.length) say('(no caveat declared)'); else for (const p of mine) say(caveatRow(p));
+        return 0;
+      }
+      const r = await api('/api/attention', a.drop ? { op: 'drop', id: self, point: a.drop } : { op: 'add', id: self, kind: a.byDefault ? 'default' : 'note', text: a.text, ...(a.ticket ? { ticket: a.ticket } : {}) });
+      if (r.error) { err(`sd: not declared — ${r.error}`); return 1; }
+      if (a.drop) { if (!r.dropped) { err(`sd: no caveat ${a.drop} (sd caveats)`); return 1; } say(`caveat ${a.drop} removed`); return 0; }
+      say(`caveat ${r.point?.id} declared${a.byDefault ? ' (decision taken by default)' : ''} — the page shows it until the user marks it seen`);
+      return 0;
+    } catch (e) { err(`sd: Sessions Desk does not answer on ${base} (${(e as Error).message})`); return 1; }
+  }
   let sessions: Sess[] = [], peers: PeerState[] = [], here: string | null = null;
   // Dernier état lu de chaque session d'un autre poste : son poste peut cesser de répondre sans qu'elle soit fermée.
   const seenFar = new Map<string, Sess>();

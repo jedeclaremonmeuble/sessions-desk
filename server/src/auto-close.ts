@@ -11,6 +11,7 @@
 // Il la laisse ouverte, et la page dit pourquoi, quand :
 //   - son dernier message n'a pas été lu et pose une question (ou le juge n'a pas encore rendu son verdict) ;
 //   - elle attend une réponse Teams, ou une réponse arrivée ne lui a pas encore été remise ;
+//   - elle a déclaré un point d'attention que la personne n'a pas encore vu (attention.ts) ;
 //   - une fermeture a déjà été refusée à ce tour (invite non vide…) : jamais retentée avant le tour suivant.
 // L'état git doit avoir été relu APRÈS la fin du tour : celui d'avant ne dit rien de ce que le tour a laissé.
 // Absente, ou `enabled: false` : rien n'est fermé.
@@ -63,9 +64,10 @@ export interface ClosePlan { session: Session; at: number | null; why: string | 
 
 /** Le sort de chaque session qui peut se fermer (`closable` : la règle de la page, Actions.closable), dans l'ordre des
  *  sessions. `held` : celles qu'une attente retient (`WaitsSource.holding`, waits.ts) ; `failed` : refus de fermeture par autoCloseKey ;
- *  `seen` : dernière lecture de chaque session (marque « vu »), d'où le délai repart. Pure. */
+ *  `seen` : dernière lecture de chaque session (marque « vu »), d'où le délai repart ; `flagged` : celles qui ont un
+ *  point d'attention pas encore vu (Attention.open). Pure. */
 export function autoClosePlan(sessions: readonly Session[], rule: AutoClose, closable: (s: Session) => boolean,
-    held: ReadonlyMap<string, Hold>, failed: ReadonlyMap<string, string>, seen: ReadonlyMap<string, number>, now: number): ClosePlan[] {
+    held: ReadonlyMap<string, Hold>, failed: ReadonlyMap<string, string>, seen: ReadonlyMap<string, number>, now: number, flagged: ReadonlySet<string> = new Set()): ClosePlan[] {
   if (!rule.enabled) return [];
   const out: ClosePlan[] = [];
   for (const s of sessions) {
@@ -77,6 +79,7 @@ export function autoClosePlan(sessions: readonly Session[], rule: AutoClose, clo
     if (refused !== undefined) { stay(refused); continue; }
     const teams = held.get(s.sessionId);
     if (teams) { stay(teams === 'replied' ? T('réponse Teams à lui remettre', 'a Teams reply is about to reach it') : T('attend une réponse Teams', 'awaits a Teams reply')); continue; }
+    if (flagged.has(s.sessionId)) { stay(T('point d’attention pas encore vu', 'a caveat has not been seen yet')); continue; }
     if (s.done && 'askVerdict' in s && (!s.askVerdict || (s.askVerdict as { v?: boolean }).v)) { stay(T('question non lue', 'unread question')); continue; }
     const pts = Array.isArray(s.openPoints) ? s.openPoints.length : 0;
     if (pts) { stay(pts > 1 ? T(`${pts} points restés ouverts`, `${pts} points left open`) : T('un point resté ouvert', 'one point left open')); continue; }

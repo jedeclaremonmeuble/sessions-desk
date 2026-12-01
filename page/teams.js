@@ -399,6 +399,15 @@ function businessAskFill(msg) {
   const t = $('sendtext'); if (!t || t.disabled) return false;
   t.value = msg; t.dispatchEvent(new Event('input')); t.focus(); return true;
 }
+// Un point d'attention « choix par défaut » (attentionBlock, app.js) à faire trancher par un collègue : la consigne va
+// dans la zone de réponse, adressée à la première personne que le ticket de la session concerne — sinon à un nom à
+// compléter avant l'envoi. Faux si la zone de réponse n'est pas disponible.
+function businessAskPoint(it, text) {
+  const who = baskPeople(it.people, it.tags)[0];
+  const q = T('Tu as tranché par défaut : ' + text + ' — est-ce le bon choix ?', 'You decided by default: ' + text + ' — is it the right choice?');
+  const msg = businessAsk([{ header: '', question: q, options: [] }], who ? who.name : T('<Prénom Nom>', '<First Last>'), isLive(it) && it.aidlc ? it.aidlc : null, T(false, true));
+  return !!msg && businessAskFill(msg);
+}
 // Consigne préparée depuis un dialogue encore ouvert, en attente de la carte des questions mises de côté (même
 // identifiant d'appel) : { key, id, text, at }. Oubliée après deux minutes.
 let baskPending = null;
