@@ -69,14 +69,40 @@ describe('lignes du bloc', () => {
   });
 });
 
+describe('pastille de la ligne d\'une demande du lanceur', () => {
+  // Faux document : juste ce que la pastille pose sur son élément.
+  type Node = { tag: string; className: string; textContent: string; title: string; href?: string; target?: string; rel?: string; addEventListener: () => void };
+  const el = (tag: string, cls: string, text: string): Node => ({ tag, className: cls, textContent: text, title: '', addEventListener: () => {} });
+  const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
+  const runTrackTagEl = new Function('el', `const T = (fr) => fr;${cut('trackStateView')}${cut('trackRows')}${cut('trackTag')}${cut('trackPill')}${line('runTrackTagEl')}; return runTrackTagEl;`)(el) as (it: unknown, cls: string) => Node | null;
+  const request = (tracking: unknown) => ({ kind: 'run', run: { hd: '111111', view: { stage: 'in-production', ...(tracking ? { tracking } : {}) } } });
+  test('un seul tableau publié avec adresse : un lien direct, même pour une demande livrée', () => {
+    const x = runTrackTagEl(request(tr(board('612', 'live'))), 'tag')!;
+    expect(x).toMatchObject({ tag: 'a', className: 'tag tracktag ok', textContent: '📊 suivi', href: 'https://tableaux.example.com/dashboard/612', target: '_blank', rel: 'noopener' });
+    expect(x.title).toContain('Tableau 612 — publié');
+  });
+  test('rien de publié : grisée, sans lien ; plusieurs publiés : sans lien', () => {
+    expect(runTrackTagEl(request(tr(board('612', 'proposed'))), 'tag')).toMatchObject({ tag: 'span', className: 'tag tracktag draft' });
+    expect(runTrackTagEl(request(tr(board('612', 'live'), board('613', 'live'))), 'tag')).toMatchObject({ tag: 'span', className: 'tag tracktag ok' });
+  });
+  test('demande sans tableau, ou élément qui n\'est pas une demande : rien', () => {
+    expect(runTrackTagEl(request(null), 'tag')).toBeNull(); expect(runTrackTagEl(request(tr()), 'tag')).toBeNull();
+    expect(runTrackTagEl({ kind: 'open', tracking: tr(board('612', 'live')) }, 'tag')).toBeNull(); expect(runTrackTagEl(null, 'tag')).toBeNull();
+  });
+  test('posée sur la ligne de la liste, la ligne de la boîte et la tuile', () => {
+    expect(cut('todoPill')).toContain("runTrackTagEl(it, 'tag')");
+    expect(read('launcher.js').match(/runTrackTagEl\(it, 'tag'\)/g)).toHaveLength(2);
+  });
+});
+
 describe('branchement dans la page', () => {
   test('le texte venu de la commande n\'est jamais posé en HTML', () => {
-    const src = cut('trackBlock') + cut('trackTagEl');
+    const src = cut('trackBlock') + cut('trackPill');
     expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/);
   });
   test('la fiche d\'une session, sa ligne, sa tuile et son en-tête, et la fiche d\'une demande du lanceur', () => {
     expect(js).toContain('isLive(it) && it.tracking ? trackBlock(it) : null');
-    expect(js.match(/trackTagEl\(it, '(tag|tw)'\)/g)).toHaveLength(3);
+    expect(js.match(/[^n]trackTagEl\(it, '(tag|tw)'\)/g)).toHaveLength(3);
     expect(read('launcher.js')).toContain('vw.tracking ? trackBlock({ tracking: vw.tracking }) : null');
   });
 });

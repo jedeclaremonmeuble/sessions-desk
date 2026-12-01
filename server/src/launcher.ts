@@ -401,6 +401,10 @@ export class Launcher {
   #shown: string[] = [];
   /** Les demandes ouvertes de la dernière liste servie à la page, la plus récente d'abord ; vide avant elle. */
   shownRequests(): string[] { return this.#shown; }
+  #shownAll: string[] = [];
+  /** Toutes les demandes de la dernière liste servie à la page, livrées et closes comprises (module « tracking » : un
+   *  tableau de suivi sert surtout après la livraison), la plus récente d'abord ; vide avant elle. */
+  shownAllRequests(): string[] { return this.#shownAll; }
 
   constructor(d: Dashboard) {
     this.d = d;
@@ -728,7 +732,7 @@ export class Launcher {
     // Sujets abandonnés : connus de l'état du lanceur avant que son fichier d'étapes ne le dise.
     const dropped = new Set<string>();
     for (const [name, rec] of Object.entries(((st?.requests ?? {}) as Obj))) { const a = (rec as Obj | null)?.abandoned; if (a && typeof a === 'object') dropped.add(name); }
-    const seenHd = new Set<string>(), listed: string[] = [];
+    const seenHd = new Set<string>(), listed: string[] = [], listedAll: string[] = [];
     for (const r of runs) {
       const hd = psString(r.hd), latest = !seenHd.has(hd); seenHd.add(hd);
       const outside = this.#outside?.merged(hd) ?? null;
@@ -741,6 +745,7 @@ export class Launcher {
       const tracking = this.trackingOf?.(hd) ?? null;
       r.view = flags || tracking ? { ...view, ...(flags ? { flags } : {}), ...(tracking ? { tracking } : {}) } : view;
       if (latest && !view.closed && view.band?.look !== 'prod') listed.push(hd);
+      if (latest) listedAll.push(hd);
       // Rien de livré par le lanceur sur une demande ouverte : ses PR sont peut-être mergées par une autre voie.
       if (latest && this.#outside && view.band?.look === 'none' && view.closed !== 'dropped' && view.band.kind !== 'merged-outside') this.#outside.watch(hd);
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
@@ -776,7 +781,7 @@ export class Launcher {
       if (e && e.message) errors.push({ kind: k, message: psString(e.message), at: roundHalfEven(Number(e.at ?? 0) * 1000) });
     }
     errors.sort((a, b) => (b.at as number) - (a.at as number));
-    if (whole) this.#shown = listed;
+    if (whole) { this.#shown = listed; this.#shownAll = listedAll; }
     const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
       versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned, abandonRefused,
       given: this.#given(now), standing, cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,

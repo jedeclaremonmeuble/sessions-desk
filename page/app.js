@@ -3195,8 +3195,12 @@ function trackTag(tr) {
   return { level: live.length ? 'ok' : 'draft', url: live.length === 1 ? live[0].url : '', text: T('suivi', 'tracking'),
     tip: (live.length ? T('Tableau de suivi de ce que la session a livré :\n', 'Tracking board of what the session delivered:\n') : T('Suivi pas encore publié :\n', 'Tracking not published yet:\n')) + rows.map(r => r.title + ' — ' + r.text).join('\n') };
 }
-function trackTagEl(it, cls) {
-  const g = isLive(it) ? trackTag(it.tracking) : null; if (!g) return null;
+function trackTagEl(it, cls) { return isLive(it) ? trackPill(it.tracking, cls) : null; }
+// La même pastille pour une demande du lanceur (it.run.view.tracking) : pour une demande livrée, c'est le seul endroit
+// d'où le tableau est à un clic.
+function runTrackTagEl(it, cls) { const v = it && it.kind === 'run' && it.run ? it.run.view : null; return v && v.tracking ? trackPill(v.tracking, cls) : null; }
+function trackPill(tr, cls) {
+  const g = trackTag(tr); if (!g) return null;
   const x = el(g.url ? 'a' : 'span', cls + ' tracktag ' + g.level, '📊 ' + g.text); x.title = g.tip;
   if (g.url) { x.href = g.url; x.target = '_blank'; x.rel = 'noopener'; x.addEventListener('click', e => e.stopPropagation()); }
   return x;
@@ -4766,6 +4770,7 @@ function renderReview() {
 
 // Pastille « à toi » en tête de la 2e ligne d'un élément de la liste (demande du lanceur : runTodo ; inactive : owedIdle) : l'ellipse de la liste ne la mange pas.
 function todoPill(sub, it) {
+  { const x = runTrackTagEl(it, 'tag'); if (x) sub.prepend(x, ' '); }   // demande du lanceur : son tableau de suivi, en tête lui aussi (après la pastille « à toi »)
   const p = it.todo || it.carried;
   if (p) sub.prepend(el('span', 'todo ' + p.kind, p.text));
   else if (it.owed) {   // inactive déjà vue, mais son dernier message attend toujours ta réponse (owedIdle)

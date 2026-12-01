@@ -1,7 +1,7 @@
 // Module « tracking » : réglage, contrat de la commande du poste, relevé gardé quand elle échoue (tracking.ts).
 import { describe, expect, test } from 'vitest';
-import { DEFAULT_EVERY_MIN, TrackingProbe, parseTracking, readTracking, type TrackingSession } from '../src/tracking.ts';
-import { MAX_TICKETS } from '../src/flags.ts';
+import { DEFAULT_EVERY_MIN, MAX_TICKETS, TrackingProbe, parseTracking, readTracking, type TrackingSession } from '../src/tracking.ts';
+import { MAX_TICKETS as FLAGS_MAX_TICKETS } from '../src/flags.ts';
 import { PROTECTED } from '../src/config-edit.ts';
 
 const S1 = 'aaaaaaaa-1111-4111-8111-111111111111', S2 = 'bbbbbbbb-2222-4222-8222-222222222222';
@@ -136,7 +136,9 @@ describe('demandes du lanceur', () => {
     reply = null; await p.pass(mod.command, [session(S1)], 2000, ['111111']);
     expect(p.ofTicket('111111')).toMatchObject({ at: 1000, error: true });
     p.clear(); expect(p.ofTicket('111111')).toBeNull();
-    p.maybeRun(5000, [], mod, Array.from({ length: 50 }, (_x, i) => String(100000 + i)));
-    expect(JSON.parse(input).tickets).toHaveLength(MAX_TICKETS);
+    p.maybeRun(5000, [], mod, Array.from({ length: 90 }, (_x, i) => String(100000 + i)));
+    expect(JSON.parse(input).tickets).toHaveLength(60);
+    expect(JSON.parse(input).tickets[0]).toBe('100000');                                                       // les plus récentes d'abord : la tête est gardée
+    expect([MAX_TICKETS, FLAGS_MAX_TICKETS]).toEqual([60, 30]);                                                // plafond propre au module
   });
 });

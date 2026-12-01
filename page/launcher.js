@@ -56,6 +56,7 @@ function mosaicRunTile(t, node, head, title, sub, bs) {
   const it = t.it;
   title.append('🤖 ' + label(it));
   sub.append(el('span', 'todo ' + it.todo.kind, t.pill), ' ', el('span', 'mwhen'));
+  { const x = runTrackTagEl(it, 'tag'); if (x) sub.append(' ', x); }
   const body = el('div', 'mbody mrun'), r = it.run, vw = viewOf(it), wait = requestWait(it);
   // Où en est la demande, comme en tête du détail : conclusion du diagnostic, PR, livraison.
   const withPr = it.pr ? it : (it.runs || []).find(x => x.pr);
@@ -108,7 +109,7 @@ function runsHeard(m) {
 // Tout ce dont dépend le rendu d'une tuile du lanceur : la tuile n'est refaite que s'il change.
 function mosaicRunSig(it) {
   const r = it.run, vw = viewOf(it), wait = requestWait(it), h = hdInfo[r.hd];
-  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, vw.band && vw.band.pr, (vw.fixKinds || []).join(','), flagsNamed(vw.fixFlags, vw.flags), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
+  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, vw.band && vw.band.pr, (vw.fixKinds || []).join(','), flagsNamed(vw.fixFlags, vw.flags), JSON.stringify(trackTag(vw.tracking)), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
     closedOf(it), JSON.stringify((h && h.value) || null)].join('|');
 }
 // ── Lanceur (🤖) : supervision des claude -p du diagnostic automatique — santé, runs en cours, tickets qui attendent,
@@ -348,6 +349,7 @@ function inboxRow(x, now, aside) {
   const c = el('div', 'irow ' + (aside ? 'idle' : x.kind === 'refused' ? 'waiting' : mine ? 'ask' : it.look || 'idle'));
   const txt = el('div', 'it'), h = el('div', 'ih');
   if (x.pill) h.append(el('span', 'todo ' + x.kind, x.pill));
+  { const t = runTrackTagEl(it, 'tag'); if (t) h.append(t); }
   { const s = standingOf(r.hd); if (s && (s.state === 'armed' || s.state === 'firing')) { const t = el('span', 'todo resumed', T('🤖 livraison seule', '🤖 ships unattended')); t.title = standingText(s).text; h.append(t); } }
   h.append(el('span', 'ix', refOf(r.hd) + (r.title ? ' — ' + r.title : '')),
     el('span', 'iw', mine ? T('attend depuis ' + ago(now - x.since), 'waiting for ' + ago(now - x.since)) : r.running ? T('depuis ' + ago(now - x.since), 'for ' + ago(now - x.since)) : T('il y a ' + ago(now - x.since), ago(now - x.since) + ' ago')));

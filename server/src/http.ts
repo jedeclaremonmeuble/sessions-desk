@@ -900,9 +900,10 @@ export class Server {
           // Module « flags » : la commande du poste est une tâche de fond — pas lancée quand elles sont interdites.
           const fm = this.cfg.modules.flags;
           if (fm && !this.cfg.noBackground) this.flags.maybeRun(now, flagsSessions(st), fm, this.launcher.shownRequests()); else this.flags.clear();
-          // Module « tracking » : même entrée que « flags », même règle — rien n'est lancé module éteint ou tâches de fond interdites.
+          // Module « tracking » : mêmes sessions que « flags », mais SA liste de demandes — livrées et closes comprises, un
+          // tableau de suivi servant surtout après la livraison. Rien n'est lancé module éteint ou tâches de fond interdites.
           const tm = this.cfg.modules.tracking;
-          if (tm && !this.cfg.noBackground) this.tracking.maybeRun(now, flagsSessions(st), tm, this.launcher.shownRequests()); else this.tracking.clear();
+          if (tm && !this.cfg.noBackground) this.tracking.maybeRun(now, flagsSessions(st), tm, this.launcher.shownAllRequests()); else this.tracking.clear();
           this.#firstState();
           if (!this.cfg.noBackground && now - lastWatch >= 2000) {
             lastWatch = now; setPhase('veille'); lw.step('veille');
@@ -1294,7 +1295,7 @@ const arr = psArray;
 /** [int]"0$x" ; lève (500) si ce n'est pas un entier, comme le .ps1. */
 function parseIntZero(s: string | null): number { return psIntZero(s); }
 
-/** Ce que la commande du module « flags » (et celle du module « tracking », qui a la même entrée) reçoit des sessions ouvertes avec terminal : dossier de lancement, worktree
+/** Ce que la commande du module « flags » (et celle du module « tracking ») reçoit des sessions ouvertes avec terminal : dossier de lancement, worktree
  *  de travail, branche, pull request et ticket quand le serveur les connaît. PURE. */
 export function flagsSessions(st: unknown): FlagsSession[] {
   const list = (st as { sessions?: unknown } | null)?.sessions;

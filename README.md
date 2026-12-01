@@ -1149,9 +1149,12 @@ creates or changes a board.
 "modules": { "tracking": { "command": ["python", "C:\\tools\\tracking.py"], "everyMinutes": 10 } }
 ```
 
-The input is the one of [`modules.flags`](#feature-flags-of-a-session), one JSON line: `sessions` (`id`, `cwd`,
-`workDir`, `branch`, `pr`, `prState`, `ticket`) and `tickets`, the open requests the launcher's list shows (30 at
-most; empty without a launcher, and until a page has listed them).
+The input, one JSON line, has the shape of the one of [`modules.flags`](#feature-flags-of-a-session): `sessions`
+(`id`, `cwd`, `workDir`, `branch`, `pr`, `prState`, `ticket`) and `tickets`. Here `tickets` is a list of its own:
+**every** request the launcher's list shows, delivered ones included — those in production and the closed ones the
+page still lists — since a board matters most once the feature is live. Most recent first, 60 at most; empty
+without a launcher, and until a page has listed them. (`flags` only gets the requests that are neither closed nor
+in production.)
 
 The output (`tickets` is optional, same shape as `sessions`):
 
@@ -1179,7 +1182,8 @@ The output (`tickets` is optional, same shape as `sessions`):
 The sheet of a session shows a "📊 Tracking" block (under its feature flags): each board with its title (a link when
 it has a `url`), its state, since when, and its indicators with their target — `why` shows on hover. Its line
 carries a 📊 tag as soon as a board is tied to it: a direct link to the board when exactly one is `live` and has a
-`url`, greyed while none is `live`. The detail of a launcher request shows the same block. A command that fails or
+`url`, greyed while none is `live`. The detail of a launcher request shows the same block, and its row (list,
+inbox, tile) the same tag — for a delivered request, the one place where the board is a click away. A command that fails or
 prints something else leaves the last reading in place, flagged. Module off: nothing is shown and nothing is run;
 the command is not run with `--no-background` either. `modules.tracking` is a protected setting; it applies
 without a restart.

@@ -4,12 +4,14 @@
 // dans la configuration, les sessions ouvertes sur son entrée, et lit ce qu'elle écrit sur sa sortie :
 //   "modules": { "tracking": { "command": ["python", "C:\\outils\\suivi.py"], "everyMinutes": 10 } }
 //
-// ENTRÉE (JSON, une ligne) : celle du module « flags » (flags.ts), à l'identique :
+// ENTRÉE (JSON, une ligne) : les sessions du module « flags » (flags.ts), et une liste de demandes PROPRE à ce module :
 //   { "sessions": [ { "id": "…", "cwd": "C:\\depot", "workDir": "C:\\depot\\.claude\\worktrees\\x", "branch": "feat/x",
 //                     "pr": 42, "prState": "MERGED", "ticket": "111111" } ],
 //     "tickets": [ "111111", "222222" ] }
-// - tickets : les demandes du lanceur que la page liste et qui ne sont pas closes (module « launcher »), les plus
-//   récentes d'abord, MAX_TICKETS au plus ; vide sans lanceur, ou tant que personne n'a ouvert la page.
+// - tickets : TOUTES les demandes du lanceur que la page liste (module « launcher »), y compris celles en production
+//   et celles closes encore listées — c'est après la livraison qu'un tableau de suivi sert —, les plus récentes
+//   d'abord, MAX_TICKETS au plus ; vide sans lanceur, ou tant que personne n'a ouvert la page. Le module « flags »,
+//   lui, ne reçoit que les demandes ni closes ni en production.
 //
 // CONTRAT de la sortie (JSON) :
 //   { "boards": [ { "id": "612", "title": "Relances — suivi", "url": "https://tableaux.example.com/dashboard/612",
@@ -30,11 +32,13 @@
 // échoue ou dont la sortie ne se lit pas garde le dernier relevé, qui vieillit (`at`) et porte `error`.
 // LECTURE SEULE : rien ici ne crée ni ne modifie un tableau.
 import { execFile } from 'node:child_process';
-import { MAX_TICKETS, type FlagsSession } from './flags.ts';
+import type { FlagsSession } from './flags.ts';
 
 const TIMEOUT_MS = 60_000;
 const MAX_BOARDS = 200, MAX_KPIS = 12, MAX_PER_OWNER = 8;
 export const DEFAULT_EVERY_MIN = 10;
+/** Demandes du lanceur passées à la commande, livrées et closes comprises : elle peut coûter un appel par demande. */
+export const MAX_TICKETS = 60;
 const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/, TICKET_ID = /^[A-Za-z0-9-]{1,40}$/;
 const HTTP_URL = /^https?:\/\/[^\s"'<>]+$/i;
 
@@ -44,7 +48,7 @@ export interface TrackingBoard { id: string; title: string; url: string; state: 
 /** Ce qu'une session porte dans l'état (`sessions[].tracking`) : ses tableaux, l'heure du relevé, et s'il a échoué depuis. */
 export interface SessionTracking { at: number; error: boolean; list: TrackingBoard[] }
 export interface TrackingModule { command: string[]; everyMinutes: number }
-/** Ce que la commande reçoit d'une session : la même chose que celle du module « flags ». */
+/** Ce que la commande reçoit d'une session : la même chose que celle du module « flags » (seule la liste des demandes diffère). */
 export type TrackingSession = FlagsSession;
 
 type Obj = Record<string, unknown>;
