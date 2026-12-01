@@ -837,7 +837,8 @@ export class Launcher {
       const first = psString(qs[0]?.question).replace(/\s+/g, ' ');
       // Carte que l'orchestrateur pose de lui-même après une livraison (`kind: flag`) : ce n'est pas une question
       // d'instruction, c'est la dernière étape — le titre de la notification le dit.
-      const what = psString(c.kind) === 'flag' ? 'un flag reste à allumer en production' : qs.length > 1 ? qs.length + ' questions t’attendent' : 'une question t’attend';
+      // `kind: script` : même retour, pour un script livré dont la nouvelle version attend sa publication.
+      const what = psString(c.kind) === 'flag' ? 'un flag reste à allumer en production' : psString(c.kind) === 'script' ? 'un script reste à publier' : qs.length > 1 ? qs.length + ' questions t’attendent' : 'une question t’attend';
       alerts.push({ key, hd, title: `Lanceur : ${this.ref(hd)} — ${what}`, text: first.slice(0, Math.min(200, first.length)) });
     }
     // 3 bis. Demande qui PASSE à une étape où c'est à l'utilisateur d'agir (waitingOn = actor) — cadrage L5. Seulement un passage

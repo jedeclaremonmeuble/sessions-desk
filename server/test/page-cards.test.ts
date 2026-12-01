@@ -93,6 +93,17 @@ describe('cardForm : ce que le panneau affiche', () => {
     expect(d.title).toBe('🚩 Flag en production : réponse donnée');
     expect(d.lines[0]!.picked).toEqual(['Allumer en production']);
   });
+  test('carte « script à publier » : même retour de l’orchestrateur, pour une version livrée qui attend sa publication', () => {
+    const script = { id: 800006279, hd: '44', kind: 'script', flavor: 'script', questions: [{ id: 'decision', header: 'Script à publier', question: 'La publier ?',
+      options: [{ id: 'go', label: 'Publier', effect: 'none' }, { id: 'plus-tard', label: 'Pas maintenant', effect: 'none' }, { id: 'non', label: 'Ne pas publier', effect: 'none' }] }] };
+    const f = fns.cardForm(script);
+    expect(f.title).toBe('📜 Script à publier ?');
+    expect(f.questions[0]!.required).toBe(false);
+    expect(fns.cardAnswers(script, { decision: ['go'] }, {})).toEqual({ answers: [{ questionId: 'decision', selected: ['go'], other: null }], missing: [] });
+    const d = fns.cardDecision({ ...script, answeredAt: '2026-11-21T14:54:00', answers: [{ questionId: 'decision', selected: ['go'] }] });
+    expect(d.title).toBe('📜 Script à publier : réponse donnée');
+    expect(d.lines[0]!.picked).toEqual(['Publier']);
+  });
 });
 
 describe('cardAnswers : ce qui part', () => {

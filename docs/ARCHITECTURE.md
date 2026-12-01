@@ -792,7 +792,8 @@ states what its options expect (`effect` on an option: `close`, `go`, `none`; `h
 see `cards.ts`). A card of `kind: flag` is not in the ticket: the launcher holds it itself once a delivered pull
 request leaves its feature flag off in production. The page only names it (`CARD_FR`, `DECIDED_FR`, the "your turn"
 pill of `runTodo`, the `flag` phase of the run the launcher writes for it) and the notification says a flag is left to
-turn on; the server turns nothing on and knows no flag tool. A stage with no "your turn" at all (a request in production that an answer reactivates) is held too
+turn on; the server turns nothing on and knows no flag tool. A card of `kind: script` follows the same path, for a
+delivered script whose new version still waits to be published. A stage with no "your turn" at all (a request in production that an answer reactivates) is held too
 while the answer is `pending`: the header says the launcher has it instead of "done", and the requests screen lists it
 with what the launcher works on (`answered`). The header then recalls the decision, the order it expected stands out, and its text is offered in
 the form (note to the requester, instruction of the go-ahead, first message of the session). Requests the answer
