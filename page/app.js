@@ -203,10 +203,19 @@ function soundTick() {
   } }
 
 // Menu « ⋯ » de la barre d'outils : ouvert au clic, fermé par un clic ailleurs, par Échap, et dès qu'une de ses lignes
-// est choisie (en capture : certaines lignes arrêtent la propagation de leur clic).
+// est choisie (en capture : certaines lignes arrêtent la propagation de leur clic). Sa hauteur suit la place qui reste
+// sous le bouton : l'en-tête de la colonne (quota, signaux, poste) n'a pas de hauteur fixe, et un menu plus haut que
+// l'écran cachait ses dernières lignes, ascenseur compris.
 { const btn = document.getElementById('morebtn'), box = document.getElementById('more'), disp = document.getElementById('disp');
-  const show = on => { box.hidden = !on; btn.setAttribute('aria-expanded', String(on)); };
+  const fit = () => {
+    if (box.hidden) return;
+    box.style.maxHeight = '';
+    const r = box.getBoundingClientRect(), k = box.offsetHeight ? r.height / box.offsetHeight : 1;   // k : réglage Aa (zoom)
+    box.style.maxHeight = Math.max(120, Math.floor((window.innerHeight - r.top - 10) / (k || 1))) + 'px';
+  };
+  const show = on => { box.hidden = !on; btn.setAttribute('aria-expanded', String(on)); fit(); };
   if (btn && box) {
+    window.addEventListener('resize', fit);
     btn.onclick = e => { e.stopPropagation(); if (disp && !disp.hidden) { disp.hidden = true; document.getElementById('dispbtn')?.setAttribute('aria-expanded', 'false'); } show(box.hidden); };
     box.addEventListener('click', e => { if (e.target.closest('button')) show(false); }, true);
     document.addEventListener('click', e => { if (!box.hidden && !e.composedPath().some(n => n === box || n === btn)) show(false); });
