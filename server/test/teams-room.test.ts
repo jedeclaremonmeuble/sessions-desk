@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_HOLD_MS, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  ROOM_HOLD_MS, TOOL, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle, runLinks, saveWait,
   type ConvMsg, type GraphSend, type LinkState, type RoomReuse, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -196,7 +196,7 @@ describe('le chat 1:1 d’abord, tant qu’il est libre', () => {
   });
   test('une autre session attend dans le 1:1 : fil de groupe ; sa réponse remise, le 1:1 est libre à nouveau', async () => {
     const g = graph();
-    expect(await openRoom(dir, ask({ sessionId: NEW }), NOW, ME, g.post, { waits: [waiting(SID)] })).toEqual({ chatId: GROUP, title: 'HD-111111 — Export des factures', created: true });
+    expect(await openRoom(dir, ask({ sessionId: NEW }), NOW, ME, g.post, { waits: [waiting(SID)] })).toEqual({ chatId: GROUP, title: 'HD-111111 — Export des factures', created: true, from: ONE });
     expect(g.kinds).toEqual(['oneOnOne', 'group']);
     expect(rooms()[roomKey(ask({ sessionId: NEW }))]!.direct).toBeUndefined();
     const third = 'cccccccc-1111-4222-8333-444444444444';
@@ -245,6 +245,54 @@ describe('le chat 1:1 d’abord, tant qu’il est libre', () => {
     expect(l).toContain(`chatId ${ONE}`);
     expect(l).toContain('relance cette commande');
     expect(l).not.toContain('fil dédié créé');
+  });
+});
+
+describe('la session déménage du 1:1 vers son fil', () => {
+  const ONE = '19:un-a-un@unq.gbl.spaces', GROUP = '19:groupe@thread.v2', SENT = 1795080000000;
+  let root = '', dir = '';
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'tr3-')); dir = join(root, 'teams-waits'); });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  const hook = (sessionId: string, chatId: string, id: number, body = '<p>Peux-tu confirmer ?</p>') => ({
+    session_id: sessionId, cwd: 'C:\\x', tool_name: TOOL, tool_input: { chatId, bodyType: 'html', body },
+    tool_response: [{ type: 'text', text: `Message posted to chat.\nid: ${id}` }],
+  });
+  const status = (id: number) => loadWaits(dir).find((w) => w.messageId === String(id))!.status;
+  const post: GraphSend = async (_p, body) => ({ id: (body as { chatType: string }).chatType === 'oneOnOne' ? ONE : GROUP });
+
+  test('le fil de groupe reçu parce que le 1:1 était pris garde ce 1:1 ; son premier message ferme l’attente ouverte là-bas, pas celle des autres', async () => {
+    record(dir, hook(SID, ONE, SENT), SENT + 1);
+    record(dir, hook(NEW, ONE, SENT + 1000), SENT + 1001);
+    expect(await openRoom(dir, ask(), SENT + 2000, ME, post, { waits: loadWaits(dir) })).toMatchObject({ chatId: GROUP, created: true, from: ONE });
+    expect((JSON.parse(readFileSync(join(dir, '_rooms.json'), 'utf8')) as RoomState).rooms[roomKey(ask())]).toMatchObject({ chatId: GROUP, from: ONE });
+    const w = record(dir, hook(SID, GROUP, SENT + 3000), SENT + 3001)!;
+    expect(status(SENT)).toBe('superseded');
+    expect(status(SENT + 1000)).toBe('open');
+    expect(w).toMatchObject({ chatId: GROUP, status: 'open' });
+    expect(w.since).toBeUndefined();   // les réponses de l'ancien chat ne se lisent pas dans le nouveau
+  });
+  test('une relance postée dans le fil continue la chaîne commencée dans le 1:1', async () => {
+    const w1 = record(dir, hook(SID, ONE, SENT), SENT + 1)!;
+    saveWait(dir, { ...w1, reminders: 1, lastRemindAt: SENT + 5000 });
+    record(dir, hook(NEW, ONE, SENT + 1000), SENT + 1001);
+    await openRoom(dir, ask(), SENT + 6000, ME, post, { waits: loadWaits(dir) });
+    expect(record(dir, hook(SID, GROUP, SENT + 7000), SENT + 7001)).toMatchObject({ chatId: GROUP, firstSentAt: SENT, reminders: 1 });
+  });
+  test('une réponse déjà vue dans le 1:1 et pas encore remise y reste due ; un « sans réponse attendue » ne ferme rien', async () => {
+    const w1 = record(dir, hook(SID, ONE, SENT), SENT + 1)!;
+    record(dir, hook(NEW, ONE, SENT + 1000), SENT + 1001);
+    await openRoom(dir, ask(), SENT + 2000, ME, post, { waits: loadWaits(dir) });
+    record(dir, hook(SID, GROUP, SENT + 2500, '<p>Merci !</p><hr><p><em>Suivi — Claude · sans réponse attendue</em></p>'), SENT + 2501);
+    expect(status(SENT)).toBe('open');
+    saveWait(dir, { ...w1, status: 'replied', repliedAt: SENT + 2600 });
+    record(dir, hook(SID, GROUP, SENT + 3000), SENT + 3001);
+    expect(status(SENT)).toBe('replied');
+  });
+  test('un fil reçu sans que le 1:1 ait été pris ne ferme rien ailleurs', async () => {
+    record(dir, hook(SID, ONE, SENT), SENT + 1);
+    expect(await openRoom(dir, ask(), SENT + 2000, ME, post)).not.toHaveProperty('from');   // toujours un groupe : rien n'a été cherché
+    record(dir, hook(SID, GROUP, SENT + 3000), SENT + 3001);
+    expect(status(SENT)).toBe('open');
   });
 });
 
