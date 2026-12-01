@@ -3725,7 +3725,16 @@ function mosaicBar(force) {
     sel.onchange = () => mosaicViewSet({ sort: sel.value });
     // Sur téléphone, seul « ⇅ » se voit (.mfsi) : la liste, transparente, le recouvre et s'ouvre au toucher.
     const sw = el('span', 'mfsortw'); sw.append(el('span', 'mfsi', '⇅'), sel);
-    box.append(el('span', 'mfbusy'), sw);
+    // Tout tient dans la barre, sans bandeau de titre au-dessus des tuiles : combien le filtre en montre (le mode
+    // d'emploi en info-bulle), les avis passagers (.mnotice), puis « Dans une fenêtre » à côté du tri.
+    const shown = el('span', 'mfshown');
+    shown.title = T('Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu », « Écarter » ou ouverture.', 'Click a tile: open it. Nothing is marked read without "Seen", "Dismiss" or opening.');
+    box.append(el('span', 'mfbusy'), shown, el('span', 'mnotice'), sw);
+    if (window.name !== MOSAIC_WIN) {
+      const b = el('button', 'mpop', T('↗ Dans une fenêtre', '↗ In a window')); b.onclick = mosaicPopup;
+      b.title = T('Ouvrir la mosaïque dans sa propre fenêtre, à poser sur un autre écran ; cette fenêtre revient à la page habituelle  ( Maj+clic sur ⊞ )', 'Open the mosaic in its own window, to put on another screen; this window goes back to the usual page  ( Shift+click on ⊞ )');
+      box.append(b);
+    }
   }
   return box;
 }
@@ -3880,7 +3889,7 @@ function winAnnounce() {
   if (key === null && winSaid === null) return;   // rien à redire ; une sélection, elle, se redit à chaque tour (elle expire en face)
   winSaid = key; winChan.postMessage({ t:'sel', win: WIN_ID, key });
 }
-function mosaicNote(text) { const n = $('main').querySelector('.mnotice'); if (!n) return; n.textContent = text; setTimeout(() => { if (n.textContent === text) n.textContent = ''; }, 4000); }
+function mosaicNote(text) { const n = $('mflt').querySelector('.mnotice'); if (!n) return; n.textContent = text; setTimeout(() => { if (n.textContent === text) n.textContent = ''; }, 4000); }
 // Ouvrir ce que montre une tuile : dans la page habituelle d'une autre fenêtre s'il y en a une, sinon ici.
 function mosaicSend(target) {
   const here = () => { if (target.view === 'chats') openChats(); else { select(target.sel, true); mosaicBack = true; } };
@@ -4221,9 +4230,7 @@ function renderMosaic(force) {
   const fresh = detailKey !== '__mosaic__';
   if (force || fresh) {
     detailKey = '__mosaic__'; mosaicNodes.clear(); main.replaceChildren();
-    const h = el('div', 'dtitle', T('Mosaïque — ce qui t’attend', 'Mosaic — what is waiting for you'));
-    if (window.name !== MOSAIC_WIN) { const b = el('button', 'mpop', T('↗ Dans une fenêtre', '↗ In a window')); b.title = T('Ouvrir la mosaïque dans sa propre fenêtre, à poser sur un autre écran ; cette fenêtre revient à la page habituelle  ( Maj+clic sur ⊞ )', 'Open the mosaic in its own window, to put on another screen; this window goes back to the usual page  ( Shift+click on ⊞ )'); b.onclick = mosaicPopup; h.append(' ', b); }
-    main.append(h, el('div', 'meta mmeta'), el('div', 'mnotice'), el('div', 'mgrid'));
+    main.append(el('div', 'mgrid'));   // titre, compteur et bouton de fenêtre : dans la barre du haut (mosaicBar)
   }
   const n = k => every.filter(t => t.kind === k).length;
   // [début, fin] : la fin (.wl) est masquée sur écran étroit, où la barre tient sur une ligne.
@@ -4236,7 +4243,7 @@ function renderMosaic(force) {
   }
   bar.querySelector('.mfbusy').textContent = T(busy + ' au travail', busy + ' working');
   { const sel = bar.querySelector('.mfsort'); if (sel.value !== mosaicView.sort) sel.value = mosaicView.sort; bar.querySelector('.mfsortw').classList.toggle('on', mosaicView.sort !== 'kind'); }
-  main.querySelector('.mmeta').textContent = (kinds.length ? T(tiles.length + ' sur ' + every.length + ' affichées. ', tiles.length + ' of ' + every.length + ' shown. ') : '') + T('Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu », « Écarter » ou ouverture.', 'Click a tile: open it. Nothing is marked read without "Seen", "Dismiss" or opening.');
+  bar.querySelector('.mfshown').textContent = kinds.length ? T(tiles.length + ' sur ' + every.length + ' affichées', tiles.length + ' of ' + every.length + ' shown') : '';
   const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
   const act = document.activeElement, typing = act && act.classList && act.classList.contains('mrtext') ? { key: act.dataset.key, a: act.selectionStart, b: act.selectionEnd } : null;
   for (const t of tiles) {
