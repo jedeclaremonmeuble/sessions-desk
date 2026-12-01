@@ -347,6 +347,7 @@ function givenRows(given, runs, now) {
 }
 const GIVEN_FR = { go:T('▶ Feu vert donné', '▶ Go-ahead given'), merge:T('🚀 Livraison demandée', '🚀 Delivery requested'), review:T('🔎 Relecture demandée', '🔎 Review requested'), rework:T('🔁 Reprise demandée', '🔁 Rework requested'),
   'recette-skip':T('⏭ Recette sautée', '⏭ Testing skipped'), abandon:T('🗑️ Sujet abandonné', '🗑️ Subject dropped'), close:T('✔ Demande close sans correctif', '✔ Request closed without a fix'),
+  unlink:T('✂ Sortie du groupe « même panne »', '✂ Taken out of the "same failure" group'),
   verdict:T('⚖️ Verdict du diagnostic', '⚖️ Diagnosis verdict'), decide:T('✅ Décision donnée', '✅ Decision given'), answer:T('💬 Carte répondue', '💬 Card answered') };
 // Une réponse en deux morceaux : le geste, puis ce qui a été dit avec lui (choix, valeur, texte libre). PURE (testée, idem).
 function givenLine(x) {
@@ -1551,7 +1552,8 @@ const abandonedOf = hd =>((runData && runData.abandoned) || []).find(x => String
 // le sujet » restait offert sous un en-tête qui disait déjà « Demande close ». PURE (testée :
 // server/test/page-timeline.test.ts) : vue du serveur, et ce que la page seule sait → chaîne.
 function ordersSig(vw, o) {
-  return [vw.stage, vw.run, vw.held, (vw.orders || []).join(','), !!vw.abandon, o.dropped, o.minute, o.cards, o.decided, o.standing, o.closed || '', o.abandonedAt || '', o.refusedAt || ''].join('|');
+  return [vw.stage, vw.run, vw.held, (vw.orders || []).join(','), !!vw.abandon, o.dropped, o.minute, o.cards, o.decided, o.standing, o.closed || '', o.abandonedAt || '', o.refusedAt || '',
+    vw.same ? (vw.same.same || []).map(m => m.hd + ':' + m.state).join(',') + '/' + (vw.same.related || []).join(',') : ''].join('|');
 }
 // La demande est-elle CLOSE ? Un seul point de lecture pour toute la page : la vue du serveur (`closed` : `dropped`,
 // sujet abandonné ; `handled`, traitée hors du lanceur ; null) — elle en a déjà tiré les gestes, l'abandon, le « à toi »
@@ -1913,6 +1915,58 @@ function renderDecided(box, it) {
   }
   box.append(c);
 }
+// ── Demandes de la MÊME PANNE (`same` de la vue : le diagnostic de l'une a reconnu la panne de l'autre). Le lanceur clôt
+// les autres demandes du groupe quand l'une reçoit le feu vert ; la page dit ce que ce feu vert emporte, avant le clic.
+// Ce qu'un feu vert donné sur cette demande fait des autres : `closes`, celles qu'il clôt (encore ouvertes, rien
+// d'engagé) ; `kept`, celles où un travail est engagé (run, dev, PR) — jamais closes seules. PURE (testée :
+// server/test/page-cards.test.ts).
+function sameCascade(same) {
+  const all = ((same && same.same) || []).filter(m => m && m.hd);
+  return { closes: all.filter(m => m.state === 'open').map(m => String(m.hd)), kept: all.filter(m => m.state === 'engaged').map(m => String(m.hd)) };
+}
+// Le libellé du feu vert quand il clôt d'autres demandes : elles sont nommées jusqu'à deux, comptées au-delà. PURE (testée, idem).
+function sameGoLabel(label, closes) {
+  if (!closes || !closes.length) return label;
+  return label + T(' — clôt aussi ', ' — also closes ') + (closes.length <= 2 ? closes.map(refOf).join(', ') : T(closes.length + ' demandes', closes.length + ' requests'));
+}
+// Ce qu'on dit d'une demande du groupe. `go` : le feu vert est offert ICI (il la clôt) ; `refused` : sa dernière clôture
+// a été refusée par le lanceur ({ at, reason }) — dit tant qu'elle n'est pas close. PURE (testée, idem).
+function sameMemberText(state, go, refused) {
+  const s = state === 'open' ? (go ? T('ouverte — close par le feu vert donné ici', 'open — closed by the go-ahead given here') : T('ouverte', 'open'))
+    : state === 'engaged' ? T('travail engagé (run, dev ou PR) — jamais close seule, à trancher là-bas', 'work under way (run, development or PR) — never closed by itself, to settle there')
+    : state === 'shipped' ? T('livrée ou en livraison', 'shipped or shipping')
+    : state === 'closed' ? T('close', 'closed') : T('étape inconnue du lanceur', 'stage unknown to the launcher');
+  return s + (refused && state !== 'closed' ? T(' · ⚠ clôture refusée — ', ' · ⚠ closing refused — ') + (String(refused.reason || '').replace(/^REFUSED:\s*/, '') || T('motif inconnu', 'unknown reason')) : '');
+}
+function renderSame(box, it) {
+  const view = viewOf(it), same = view.same, hd = String(it.run.hd);
+  if (!same || (!(same.same || []).length && !(same.related || []).length)) return;
+  const go = view.orders.includes('go'), c = el('div', 'banner decided');
+  const see = id => { if (!((runData && runData.runs) || []).some(r => String(r.hd) === String(id))) return null; const b = el('button', 'quick', T('Voir', 'See')); b.onclick = () => openRun(String(id)); return b; };
+  const titleOf = id => { const r = ((runData && runData.runs) || []).find(x => String(x.hd) === String(id) && x.title); return r ? ' — ' + r.title : ''; };
+  if ((same.same || []).length) {
+    c.append(el('div', 'dh', T('🔗 Même panne que ' + plural(same.same.length, 'autre demande', 'autres demandes') + ' : le feu vert donné sur l’une clôt les autres.', '🔗 Same failure as ' + plural(same.same.length, 'other request', 'other requests') + ': the go-ahead given on one closes the others.')));
+    for (const m of same.same) {
+      const refused = ((runData && runData.abandonRefused) || []).find(x => String(x.hd) === String(m.hd)) || null;
+      const row = el('div', 'dl'); row.append(el('b', null, refOf(m.hd)), titleOf(m.hd) + ' → ' + sameMemberText(m.state, go, refused));
+      const b = see(m.hd); if (b) row.append(' ', b);
+      c.append(row);
+    }
+  }
+  if ((same.related || []).length) {
+    const row = el('div', 'dn', T('Liée aussi, sans être la même panne (jamais close par un feu vert donné ailleurs) : ', 'Also linked, without being the same failure (never closed by a go-ahead given elsewhere): ') + same.related.map(refOf).join(', ') + '.');
+    for (const id of same.related) { const b = see(id); if (b) { b.textContent = T('Voir ' + refOf(id), 'See ' + refOf(id)); row.append(' ', b); } }
+    c.append(row);
+  }
+  // Le lien vient d'un diagnostic, qui peut se tromper : on peut en sortir la demande avant tout feu vert.
+  if ((same.same || []).length && canWrite && !closedOf(it) && !it.run.running) {
+    const n = el('div', 'dn'), b = el('button', 'quick', T('✂ Ce n’est pas la même panne', '✂ Not the same failure')); b.disabled = orderUi.busy;
+    b.title = T('Sort ' + refOf(hd) + ' du groupe : un feu vert donné sur une autre demande ne la clôt plus, et le sien ne clôt plus les autres.', 'Takes ' + refOf(hd) + ' out of the group: a go-ahead given on another request no longer closes it, and its own no longer closes the others.');
+    b.onclick = () => sendOrder(it, { order: 'unlink' });
+    n.append(b); c.append(n);
+  }
+  box.append(c);
+}
 async function sendCard(it, card) {
   if (!canWrite || cardUi.busy) return;
   const hd = String(it.run.hd), key = it.key;
@@ -2188,6 +2242,7 @@ function renderOrders(it) {
   }
   renderStanding(box, it);
   renderDecided(box, it);
+  renderSame(box, it);
   // Les cartes répondues se lisent dans le ticket : relues même quand aucune n'attend plus.
   if (cardsOn()) refreshCards(it, hd);
   // Run en cours : rien à piloter. Pas encore soldé par le lanceur (l'étape publiée est celle d'AVANT lui) : aucun geste
@@ -2270,9 +2325,11 @@ function renderOrders(it) {
     }
     // Le diagnostic ne conclut pas à un correctif de code : le feu vert reste possible (il peut se tromper), dit comme tel.
     // Après un dev en échec, le feu vert est une RELANCE : le dire, au lieu d'un « Feu vert » qui ne promet rien.
-    const label = o === 'go' && devFailed ? T('↻ Relancer le correctif (go)', '↻ Restart the fix (go)')
+    const plain = o === 'go' && devFailed ? T('↻ Relancer le correctif (go)', '↻ Restart the fix (go)')
       : o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual' || view.scoping) ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway')
       : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : o === 'abandon' && byHand ? DONE_BY_HAND : ORDER_FR[o];
+    // Même panne que d'autres demandes : le feu vert les clôt — dit sur le bouton, avant le clic.
+    const label = o === 'go' ? sameGoLabel(plain, sameCascade(view.same).closes) : plain;
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
     if (ORDER_HELP[o] && !(o === 'abandon' && byHand)) b.title = ORDER_HELP[o];
     b.onclick = () => o === 'scope' ? openNew(null, scopingTakeover(hd, view.scoping, r.title, r.dir))
@@ -2304,6 +2361,15 @@ function renderOrders(it) {
       prefillAi('go');
       const ai = aiChip('go', it);
       if (ai) { const chips = el('div', 'actions'); chips.append(el('span', 'meta', T('Consigne :', 'Instruction:')), ai); f.append(chips); }
+    }
+    if (open === 'go') {
+      const cas = sameCascade(view.same);
+      if (cas.closes.length) f.append(el('div', 'banner refused', T('🔗 Ce feu vert clôt aussi ' + cas.closes.map(refOf).join(', ') + ' (même panne) : le lanceur les clôt et prévient leur demandeur que le correctif est suivi sur ' + refOf(hd) + '.',
+        '🔗 This go-ahead also closes ' + cas.closes.map(refOf).join(', ') + ' (same failure): the launcher closes them and tells their requester that the fix is followed on ' + refOf(hd) + '.')
+        ));
+      // Un correctif est peut-être déjà en route pour cette panne : le dire avant d'en lancer un second.
+      if (cas.kept.length) f.append(el('div', 'banner refused', T('⚠ Un travail est déjà engagé pour la même panne sur ' + cas.kept.map(refOf).join(', ') + ' (run, dev ou PR) : ce feu vert lancerait un second correctif, et ne clôt pas cette demande-là.',
+        '⚠ Work is already under way for the same failure on ' + cas.kept.map(refOf).join(', ') + ' (run, development or PR): this go-ahead would start a second fix, and does not close that request.')));
     }
     const ta = el('textarea'); ta.value = orderUi.text; ta.maxLength = 2000; ta.rows = 3;
     ta.placeholder = open === 'go' ? T('Consigne pour la session de développement (facultatif) — ex. « charge les agents à part, comme dans AppointmentEndpointSetup »', 'Instruction for the development session (optional) — e.g. "load the agents separately, as in AppointmentEndpointSetup"') : T('Commentaire (facultatif)', 'Comment (optional)');
