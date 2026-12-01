@@ -40,8 +40,8 @@ describe('module teams sur plusieurs postes', () => {
   });
 });
 
-describe('points restés ouverts (open-points.ts)', () => {
-  test('cocher ou abandonner un point : une action, donc une écriture réservée au propriétaire', () => {
+describe('points d’une session (points.ts)', () => {
+  test('cocher, abandonner, marquer vu ou déclarer un point : une action, donc une écriture réservée au propriétaire', () => {
     expect(ACTIONS.has('/api/point')).toBe(true);
     expect(REMOTE_OK.has('/api/point')).toBe(false);
   });

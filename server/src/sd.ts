@@ -9,10 +9,10 @@
 //   sd ask  <session> <message…> [--timeout <s>] [--reopen]   envoyer, attendre la fin de son tour, afficher sa réponse
 //   sd new  <dossier> <message…> [--name <titre>] [--branch <nom>] [--model <m>]   ouvrir une session neuve sur ce premier message
 //   sd caveat <texte…> [--default] [--ticket <réf>]   déclarer un point d'attention de CETTE session
-//   sd caveat --drop <n>                 retirer un point qu'elle a déclaré
+//   sd caveat --drop <id>                retirer un point qu'elle a déclaré
 //   sd caveats                           ses points déclarés
 //
-// POINT D'ATTENTION (attention.ts, POST /api/attention) : ce que la personne doit avoir vu avant d'agir sur le travail
+// POINT D'ATTENTION (points.ts, POST /api/point) : ce que la personne doit avoir vu avant d'agir sur le travail
 // livré — une limite ou un coût connu, ou (`--default`) une décision que la session a prise seule faute de réponse. La
 // page le garde sous les yeux jusqu'à « Vu ». Un point par appel, pour la session qui lance la commande
 // (CLAUDE_CODE_SESSION_ID) : une session n'en déclare pas pour une autre.
@@ -61,7 +61,7 @@ export interface Sess { pid: number; sessionId: string; title?: string | null; n
 /** Un autre poste, tel que l'état le donne. */
 export interface PeerState { name: string; ok: boolean; error?: string | null; sessions?: Sess[] }
 export type State = 'working' | 'blocked' | 'idle';
-export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'caveat' | 'caveats' | 'help'; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : rang du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'caveat' | 'caveats' | 'help'; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : identifiant du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
 export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
 
@@ -71,7 +71,7 @@ export const USAGE = `sd — work with the other Claude Code sessions of this ma
   sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <seconds>]
   sd ask  <session> <message…> [--timeout <seconds>] [--reopen]   send, wait for its turn to end, print its reply
   sd new  <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]   start a new session on that first message
-  sd caveat <text…> [--default] [--ticket <ref>]   declare a caveat of THIS session; --drop <n> removes one
+  sd caveat <text…> [--default] [--ticket <ref>]   declare a caveat of THIS session; --drop <id> removes one
   sd caveats                            the caveats this session declared
 
 <session>: its pid, the start of its id (4 characters or more), or a piece of its title (one match only). Sessions of
@@ -124,7 +124,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   if (cmd === 'list' || cmd === 'caveats') return rest.length ? `${cmd} takes no argument` : a;
   if (cmd === 'caveat') {
     a.text = rest.join(' ').trim();
-    if (a.drop) return a.text || a.byDefault || a.ticket ? 'caveat --drop <n>: nothing else is expected' : /^\d{1,4}$/.test(a.drop) ? a : '--drop: the number of the caveat (sd caveats)';
+    if (a.drop) return a.text || a.byDefault || a.ticket ? 'caveat --drop <id>: nothing else is expected' : /^[A-Za-z0-9-]{1,16}$/.test(a.drop) ? a : '--drop: the id of the caveat (sd caveats)';
     return a.text ? a : 'caveat: a text is expected';
   }
   a.target = rest.shift() ?? '';
@@ -221,10 +221,16 @@ export function row(s: Sess): string {
   return `${s.sessionId.slice(0, 8)}  ${stateOf(s).padEnd(7)}  ${titleOf(s)}${s.machine ? `  ${at(s)}` : ''}${s.cwd ? `  —  ${s.cwd}` : ''}`;
 }
 
-export interface CaveatRow { id: string; kind: 'note' | 'default'; text: string; ticket?: string | null; ack?: { how?: string } | null }
+/** Un point d'une session, tel que l'état le porte (`points`) : `kind` absent pour un point resté ouvert, `state` pour
+ *  un point déclaré déjà vu ou confirmé. */
+export interface CaveatRow { id: string; kind?: string; text: string; ticket?: string | null; state?: string }
+/** Les points que la session a déclarés, parmi ses points. Pure. */
+export function caveatsOf(points: unknown): CaveatRow[] {
+  return (Array.isArray(points) ? points as CaveatRow[] : []).filter((p) => p && typeof p.id === 'string' && typeof p.text === 'string' && (p.kind === 'note' || p.kind === 'default'));
+}
 /** Un point déclaré, sur une ligne. Pure. */
 export function caveatRow(p: CaveatRow): string {
-  return `${p.id}  ${p.kind === 'default' ? 'default' : 'note   '}  ${p.ack ? (p.ack.how === 'confirmed' ? 'confirmed' : 'seen     ') : 'unseen   '}  ${p.text}${p.ticket ? `  [${p.ticket}]` : ''}`;
+  return `${p.id}  ${p.kind === 'default' ? 'default' : 'note   '}  ${p.state === 'confirmed' ? 'confirmed' : p.state === 'seen' ? 'seen     ' : 'unseen   '}  ${p.text}${p.ticket ? `  [${p.ticket}]` : ''}`;
 }
 
 export type WaitEnd = { end: 'ok'; state: State } | { end: 'timeout'; state: State | null } | { end: 'gone' } | { end: 'stalled' };
@@ -315,13 +321,14 @@ async function main(argv: string[]): Promise<number> {
     if (!self) { err('sd: this is not a Claude Code session (CLAUDE_CODE_SESSION_ID is not set): a caveat belongs to the session that declares it'); return 1; }
     try {
       if (a.cmd === 'caveats') {
-        const mine = ((((await api('/api/state')).attention ?? {}) as Record<string, CaveatRow[]>)[self] ?? []);
+        const me = ((((await api('/api/state')).sessions ?? []) as (Sess & { points?: CaveatRow[] })[]).find((s) => s.sessionId === self));
+        const mine = caveatsOf(me?.points);
         if (a.json) say(JSON.stringify(mine)); else if (!mine.length) say('(no caveat declared)'); else for (const p of mine) say(caveatRow(p));
         return 0;
       }
-      const r = await api('/api/attention', a.drop ? { op: 'drop', id: self, point: a.drop } : { op: 'add', id: self, kind: a.byDefault ? 'default' : 'note', text: a.text, ...(a.ticket ? { ticket: a.ticket } : {}) });
-      if (r.error) { err(`sd: not declared — ${r.error}`); return 1; }
-      if (a.drop) { if (!r.dropped) { err(`sd: no caveat ${a.drop} (sd caveats)`); return 1; } say(`caveat ${a.drop} removed`); return 0; }
+      const r = await api('/api/point', a.drop ? { id: self, point: a.drop, state: 'dropped', by: 'session' } : { op: 'add', id: self, kind: a.byDefault ? 'default' : 'note', text: a.text, ...(a.ticket ? { ticket: a.ticket } : {}) });
+      if (a.drop) { if (!r.ok) { err(`sd: no unseen caveat ${a.drop} (sd caveats)`); return 1; } say(`caveat ${a.drop} removed`); return 0; }
+      if (r.error || !r.ok) { err(`sd: not declared — ${r.error ?? 'refused'}`); return 1; }
       say(`caveat ${r.point?.id} declared${a.byDefault ? ' (decision taken by default)' : ''} — the page shows it until the user marks it seen`);
       return 0;
     } catch (e) { err(`sd: Sessions Desk does not answer on ${base} (${(e as Error).message})`); return 1; }

@@ -1,8 +1,17 @@
-// POINTS RESTÉS OUVERTS — ce qu'une session annonce pour plus tard à la fin d'un message (« Il reste trois points
-// ouverts : re-vérifier la fiche…, relancer la carte quand le ticket sera fini… »). Ces points ne vivaient que dans
-// le texte : le juge « attend l'utilisateur ? » les range « personne » (un reste mentionné pour plus tard), la
-// session passe au repos, et la personne devait les retrouver et les retaper.
+// LES POINTS D'UNE SESSION — ce qu'elle laisse à la personne et qui ne doit pas se perdre avec son dernier message.
+// Un seul magasin, une seule route (POST /api/point), un seul champ de l'état (`points` sur la session), trois natures :
+//   - `todo`    : un point RESTÉ OUVERT, remis à plus tard à la fin d'un message (« il reste à re-vérifier la fiche… »,
+//                 « relancer la carte quand le ticket sera fini »). LU dans le message par un petit modèle ;
+//   - `note`    : un point D'ATTENTION que la session DÉCLARE en livrant (`sd caveat`, sd.ts) — une limite ou un coût
+//                 connu, que la personne doit avoir vu avant d'agir ;
+//   - `default` : une décision que la session a prise seule faute de réponse, déclarée de même (`sd caveat --default`).
+// D'où vient un point (`from`) : `model` (lu) ou `session` (déclaré). Le modèle ne voit et ne ferme que les `todo` ;
+// un point déclaré n'est fermé que par la personne (vu, confirmé) ou retiré par la session.
+// Tant qu'un point est ouvert, la session n'est pas fermée seule (auto-close.ts) ; une passation les déplace.
 //
+// POINTS RESTÉS OUVERTS. Ces points ne vivaient que dans le texte : le juge « attend l'utilisateur ? » les range
+// « personne » (un reste mentionné pour plus tard), la session passe au repos, et la personne devait les retrouver
+// et les retaper.
 // À la fin d'un tour, un petit modèle lit le dernier message et la liste déjà notée : il rend les points NOUVEAUX et
 // ceux que le message dit FAITS. Un point dont le message ne parle plus RESTE ouvert : seuls le modèle (« fait ») et
 // la personne (cocher, abandonner sur la page) le ferment. Un appel par (session, message), comme le juge, sur le
@@ -10,10 +19,17 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 
-export type PointState = 'open' | 'done' | 'dropped';
-/** `wait` : ce dont le point dépend, quand le message le dit (« fin du ticket … ») ; `by` : qui l'a fermé. */
-export interface OpenPoint { id: string; text: string; wait: string; since: number; state: PointState; closedAt?: number; by?: 'model' | 'user' }
-export interface PointView { id: string; text: string; wait: string; since: number }
+export type PointKind = 'todo' | 'note' | 'default';
+/** `done`, `dropped` : un point resté ouvert, fait ou abandonné (un point déclaré : retiré) ; `seen`, `confirmed` : un
+ *  point déclaré dont la personne a pris connaissance, ou dont elle a confirmé le choix par défaut. */
+export type PointState = 'open' | 'done' | 'dropped' | 'seen' | 'confirmed';
+export type PointClose = Exclude<PointState, 'open'>;
+/** `kind` absent : `todo` ; `wait` : ce dont le point dépend, quand le message le dit (« fin du ticket … ») ;
+ *  `ticket` : la référence que la session a donnée en le déclarant ; `from` absent : `model` ; `by` : qui l'a fermé. */
+export interface OpenPoint { id: string; kind?: PointKind; text: string; wait: string; ticket?: string; since: number; from?: 'model' | 'session'; state: PointState; closedAt?: number; by?: 'model' | 'user' | 'session' }
+/** Ce que l'état porte d'un point. `kind` absent : `todo` ; `state` : seulement pour un point déclaré déjà vu ou
+ *  confirmé, que la page garde lisible quelques jours. */
+export interface PointView { id: string; kind?: 'note' | 'default'; text: string; wait: string; ticket?: string; since: number; state?: 'seen' | 'confirmed' }
 export interface PointsAnswer { done: number[]; fresh: { text: string; wait: string }[] }
 
 export const POINTS_PROMPT_VERSION = 1;
@@ -22,9 +38,19 @@ export const MESSAGE_MAX = 6000;
 /** Points ouverts gardés par session : au-delà, les plus anciens tombent. */
 export const OPEN_MAX = 12;
 const TEXT_MAX = 200, WAIT_MAX = 120, CLOSED_KEEP = 20;
+/** Texte d'un point déclaré : une ou deux phrases. */
+export const DECLARED_TEXT_MAX = 600;
+/** Points déclarés encore ouverts par session : au-delà, la déclaration est refusée (un point à lire ne tombe pas seul). */
+export const DECLARED_MAX = 12;
+/** Un point déclaré reste lisible sur la page ce temps-là après avoir été vu. */
+export const SEEN_KEEP_MS = 7 * 24 * 3600e3;
 
 const clean = (s: string): string => s.replace(/<\/?(message|ouverts)>/gi, '');
+export const kindOf = (p: Pick<OpenPoint, 'kind'>): PointKind => (p.kind === 'note' || p.kind === 'default' ? p.kind : 'todo');
+/** Les points encore ouverts, toutes natures. */
 export const openOf = (points: readonly OpenPoint[]): OpenPoint[] => points.filter((p) => p.state === 'open');
+/** Les points restés ouverts : ceux que le modèle lit, numérote et peut fermer. */
+export const todosOf = (points: readonly OpenPoint[]): OpenPoint[] => points.filter((p) => p.state === 'open' && kindOf(p) === 'todo');
 
 /** Question posée au modèle. Pure : testée. */
 export function pointsPrompt(message: string, open: readonly OpenPoint[]): string {
@@ -96,7 +122,7 @@ const pointId = (text: string, now: number): string => createHash('sha1').update
 /** La liste d'une session après un message : les « faits » fermés (numéros dans la liste des OUVERTS, tels que le
  *  modèle les a vus), les nouveaux ajoutés sauf doublon d'un point ouvert. Pure : testée. */
 export function foldPoints(points: readonly OpenPoint[], answer: PointsAnswer, now: number): OpenPoint[] {
-  const open = openOf(points); const closing = new Set(answer.done.map((n) => open[n - 1]?.id));
+  const open = todosOf(points); const closing = new Set(answer.done.map((n) => open[n - 1]?.id));
   const out: OpenPoint[] = points.map((p) => (closing.has(p.id) ? { ...p, state: 'done', closedAt: now, by: 'model' } : p));
   const seen = new Set(openOf(out).map((p) => norm(p.text)));
   for (const f of answer.fresh) {
@@ -105,12 +131,40 @@ export function foldPoints(points: readonly OpenPoint[], answer: PointsAnswer, n
   }
   return trimPoints(out);
 }
-/** Le geste de la personne sur un point ouvert : fait, ou abandonné. Pure : testée. */
-export function setPoint(points: readonly OpenPoint[], id: string, state: 'done' | 'dropped', now: number): OpenPoint[] {
-  return trimPoints(points.map((p) => (p.id === id && p.state === 'open' ? { ...p, state, closedAt: now, by: 'user' as const } : p)));
+/** Ce qu'on peut faire d'un point ouvert selon sa nature : un point resté ouvert est fait ou abandonné ; un point
+ *  déclaré est vu, confirmé s'il est un choix par défaut, ou retiré (`dropped`). Pure : testée. */
+export function closes(kind: PointKind, state: string): state is PointClose {
+  return state === 'dropped' || (kind === 'todo' ? state === 'done' : state === 'seen' || (kind === 'default' && state === 'confirmed'));
+}
+/** Le geste sur un point ouvert (`by` : la personne, ou la session qui retire le sien). Un geste qui ne vaut pas
+ *  pour sa nature ne change rien. Pure : testée. */
+export function setPoint(points: readonly OpenPoint[], id: string, state: PointClose, now: number, by: 'user' | 'session' = 'user'): OpenPoint[] {
+  return trimPoints(points.map((p) => (p.id === id && p.state === 'open' && closes(kindOf(p), state) ? { ...p, state, closedAt: now, by } : p)));
+}
+/** Un point que la session déclare : ajouté à la liste, ou le point ouvert de même texte s'il existe déjà. Un texte
+ *  est un refus. Pure : testée. */
+export function declarePoint(points: readonly OpenPoint[], kind: unknown, text: unknown, ticket: unknown, now: number): { points: OpenPoint[]; point: OpenPoint } | string {
+  const line = (v: unknown, max: number): string => (typeof v === 'string' ? v : '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  if (kind !== undefined && kind !== null && kind !== 'note' && kind !== 'default') return 'kind: note or default';
+  const t = line(text, DECLARED_TEXT_MAX); if (!t) return 'a text is expected';
+  const same = openOf(points).find((p) => kindOf(p) !== 'todo' && norm(p.text) === norm(t)); if (same) return { points: [...points], point: same };
+  if (openOf(points).filter((p) => kindOf(p) !== 'todo').length >= DECLARED_MAX) return `at most ${DECLARED_MAX} caveats per session: drop one first`;
+  const tk = line(ticket, 40);
+  const point: OpenPoint = { id: pointId(t, now), kind: kind === 'default' ? 'default' : 'note', text: t, wait: '', ...(tk ? { ticket: tk } : {}), since: now, from: 'session', state: 'open' };
+  return { points: trimPoints([...points, point]), point };
+}
+/** Ce que l'état porte : les points ouverts, et les points déclarés vus ou confirmés depuis moins d'une semaine. Pure : testée. */
+export function viewPoints(points: readonly OpenPoint[], now: number): PointView[] {
+  const out: PointView[] = [];
+  for (const p of points) {
+    const k = kindOf(p), acked = p.state === 'seen' || p.state === 'confirmed';
+    if (p.state !== 'open' && !(acked && k !== 'todo' && now - (p.closedAt ?? 0) <= SEEN_KEEP_MS)) continue;
+    out.push({ id: p.id, ...(k !== 'todo' ? { kind: k } : {}), text: p.text, wait: p.wait, ...(p.ticket ? { ticket: p.ticket } : {}), since: p.since, ...(acked ? { state: p.state as 'seen' | 'confirmed' } : {}) });
+  }
+  return out;
 }
 function trimPoints(points: OpenPoint[]): OpenPoint[] {
-  const open = openOf(points).slice(-OPEN_MAX);
+  const open = [...todosOf(points).slice(-OPEN_MAX), ...openOf(points).filter((p) => kindOf(p) !== 'todo')];
   const closed = points.filter((p) => p.state !== 'open').sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0)).slice(-CLOSED_KEEP);
   const keep = new Set([...open, ...closed].map((p) => p.id));
   return points.filter((p) => keep.has(p.id));
@@ -137,10 +191,33 @@ export function lastMessageOf(lines: readonly string[]): string | null {
 export const pointsKey = (message: string): string => createHash('sha1').update(POINTS_PROMPT_VERSION + '\n' + message.trim()).digest('hex').slice(0, 16);
 
 interface Entry { points: OpenPoint[]; key: string; at: number }
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+const readJson = (file: string): unknown => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
+
+/** Les deux magasins d'avant la fusion (`sessions-dashboard-open-points.json`, `sessions-dashboard-attention.json`) →
+ *  les entrées du magasin unique. Lus une seule fois, quand le fichier unique n'existe pas encore. Pure : testée. */
+export function migrateLegacy(openPoints: unknown, attention: unknown): Record<string, Entry> {
+  const out: Record<string, Entry> = {};
+  if (isObj(openPoints)) for (const [sid, e] of Object.entries(openPoints)) if (isObj(e) && Array.isArray(e.points)) out[sid] = { points: [...(e.points as OpenPoint[])], key: String(e.key ?? ''), at: Number(e.at) || 0 };
+  if (isObj(attention)) for (const [sid, list] of Object.entries(attention)) {
+    if (!Array.isArray(list)) continue;
+    const e = (out[sid] ??= { points: [], key: '', at: 0 });
+    for (const c of list) {
+      if (!isObj(c) || typeof c.text !== 'string' || !c.text.trim()) continue;
+      const at = Number(c.at) || 0, ack = isObj(c.ack) ? c.ack : null;
+      e.points.push({ id: pointId(c.text, at), kind: c.kind === 'default' ? 'default' : 'note', text: c.text.trim().slice(0, DECLARED_TEXT_MAX), wait: '', ...(typeof c.ticket === 'string' && c.ticket ? { ticket: c.ticket.slice(0, 40) } : {}),
+        since: at, from: 'session', state: ack ? (ack.how === 'confirmed' ? 'confirmed' : 'seen') : 'open', ...(ack ? { closedAt: Number(ack.at) || at, by: 'user' as const } : {}) });
+      e.at = Math.max(e.at, at);
+    }
+  }
+  return out;
+}
 interface Job { fails: number; nextTry: number; running: boolean }
 
-/** Les points de chaque session, gardés sur disque. `ask` : le petit modèle (asynchrone, undefined en cas d'échec). */
-export class OpenPoints {
+/** Les points de chaque session, gardés sur disque. `ask` : le petit modèle (asynchrone, undefined en cas d'échec) ;
+ *  sans lui, rien n'est lu dans les messages, mais une session déclare toujours les siens. `opts.legacy` : les deux
+ *  fichiers d'avant la fusion, repris une fois. */
+export class Points {
   private entries = new Map<string, Entry>();
   private jobs = new Map<string, Job>();
   private running = 0;
@@ -148,17 +225,24 @@ export class OpenPoints {
   private reads = { at: 0, n: 0 };
   private file: string;
   private ask: ((prompt: string) => Promise<string | undefined>) | null;
-  private opts: { maxConcurrent?: number; now?: () => number };
-  constructor(file: string, ask: ((prompt: string) => Promise<string | undefined>) | null, opts: { maxConcurrent?: number; now?: () => number } = {}) {
-    this.file = file; this.ask = ask; this.opts = opts; this.load();
+  private opts: { maxConcurrent?: number; now?: () => number; legacy?: { openPoints: string; attention: string } };
+  constructor(file: string, ask: ((prompt: string) => Promise<string | undefined>) | null, opts: { maxConcurrent?: number; now?: () => number; legacy?: { openPoints: string; attention: string } } = {}) {
+    this.file = file; this.ask = ask; this.opts = opts;
+    if (!this.load() && opts.legacy) {
+      const old = migrateLegacy(readJson(opts.legacy.openPoints), readJson(opts.legacy.attention));
+      if (Object.keys(old).length) { this.entries = new Map(Object.entries(old)); this.save(); }
+    }
   }
-  private load(): void {
+  /** Relit le fichier ; faux s'il n'existe pas (ou ne se lit pas). */
+  private load(): boolean {
+    let ok = false;
     try {
       const j = JSON.parse(readFileSync(this.file, 'utf8')) as Record<string, Entry>; const m = new Map<string, Entry>();
       for (const [sid, e] of Object.entries(j)) if (e && Array.isArray(e.points)) m.set(sid, { points: e.points, key: String(e.key ?? ''), at: Number(e.at) || 0 });
-      this.entries = m;
+      this.entries = m; ok = true;
     } catch { /* pas encore de fichier */ }
     this.loadedAt = this.now();
+    return ok;
   }
   private now(): number { return this.opts.now ? this.opts.now() : Date.now(); }
   /** Les points de la session, ouverts d'abord puis fermés récents ; vide : rien de noté. */
@@ -167,10 +251,8 @@ export class OpenPoints {
     if (!this.ask && this.now() - this.loadedAt > 15000) this.load();
     return this.entries.get(sessionId)?.points ?? [];
   }
-  /** Ce que l'état porte pour une session : ses points ouverts, sans leur histoire. */
-  view(sessionId: string): PointView[] {
-    return openOf(this.of(sessionId)).map((p) => ({ id: p.id, text: p.text, wait: p.wait, since: p.since }));
-  }
+  /** Ce que l'état porte pour une session : ses points ouverts, et les points déclarés vus récemment. */
+  view(sessionId: string): PointView[] { return viewPoints(this.of(sessionId), this.now()); }
   /** Fin de tour : `message` lit le dernier message (appelé seulement si `mark` — ce qui change quand le transcript
    *  change — n'a pas déjà été traité). Ne bloque jamais : l'appel au modèle part en arrière-plan. */
   note(sessionId: string, mark: string, message: () => string | null): void {
@@ -187,22 +269,22 @@ export class OpenPoints {
     if (e?.key === key) { this.jobs.set(jk, { fails: 3, nextTry: 0, running: false }); return; }   // message déjà lu
     if (!job) { job = { fails: 0, nextTry: 0, running: false }; this.jobs.set(jk, job); }
     job.running = true; job.nextTry = this.now() + 10 * 60000; this.running++;
-    const open = openOf(e?.points ?? []); const j = job;
+    const open = todosOf(e?.points ?? []); const j = job;
     this.ask(pointsPrompt(text, open)).then((out) => {
       const a = parsePointsAnswer(out, open.length);
       if (!a) { j.fails++; return; }
       // La liste a pu bouger pendant l'appel (un clic de la personne) : les numéros valent pour la liste envoyée.
       const cur = this.entries.get(sessionId)?.points ?? [];
       const ids = new Set(a.done.map((n) => open[n - 1]?.id));
-      const nowOpen = openOf(cur);
+      const nowOpen = todosOf(cur);
       const done = nowOpen.map((p, i) => (ids.has(p.id) ? i + 1 : 0)).filter(Boolean);
       const points = foldPoints(cur, { done, fresh: a.fresh }, this.now());
       j.fails = 3;
       this.entries.set(sessionId, { points, key, at: this.now() }); this.save();
     }).catch(() => { j.fails++; }).finally(() => { j.running = false; this.running--; if (this.jobs.size > 800) this.pruneJobs(); });
   }
-  /** Vue transverse : les points ouverts des sessions qui ne sont PAS dans `openIds` (fermées depuis) — les sessions
-   *  ouvertes portent déjà les leurs. Les 60 touchées le plus récemment ; `titleOf` : le titre connu, sinon null. */
+  /** Vue transverse : les points encore ouverts (restés ouverts, ou déclarés et pas encore vus) des sessions qui ne sont
+   *  PAS dans `openIds` (fermées depuis) — les sessions ouvertes portent déjà les leurs. Les 60 touchées le plus récemment ; `titleOf` : le titre connu, sinon null. */
   others(openIds: ReadonlySet<string>, titleOf: (sessionId: string) => string | null): { sessionId: string; title: string | null; points: PointView[] }[] {
     if (!this.ask && this.now() - this.loadedAt > 15000) this.load();
     const out: { sessionId: string; title: string | null; points: PointView[]; at: number }[] = [];
@@ -212,11 +294,22 @@ export class OpenPoints {
     }
     return out.sort((a, b) => b.at - a.at).slice(0, 60).map(({ at: _at, ...r }) => r);
   }
-  /** Le geste de la personne ; false : point inconnu. */
-  set(sessionId: string, id: string, state: 'done' | 'dropped'): boolean {
+  /** Le geste de la personne (ou de la session, qui retire son point) ; false : point inconnu, déjà fermé, ou geste
+   *  qui ne vaut pas pour sa nature. */
+  set(sessionId: string, id: string, state: string, by: 'user' | 'session' = 'user'): boolean {
     if (!this.ask) this.load();
-    const e = this.entries.get(sessionId); if (!e || !e.points.some((p) => p.id === id && p.state === 'open')) return false;
-    e.points = setPoint(e.points, id, state, this.now()); e.at = this.now(); this.save(); return true;
+    const e = this.entries.get(sessionId), p = e?.points.find((x) => x.id === id && x.state === 'open');
+    if (!e || !p || !closes(kindOf(p), state)) return false;
+    e.points = setPoint(e.points, id, state, this.now(), by); e.at = this.now(); this.save(); return true;
+  }
+  /** Un point que la session déclare (`sd caveat`). Un texte est un refus. */
+  declare(sessionId: string, kind: unknown, text: unknown, ticket: unknown): OpenPoint | string {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) return 'session id expected';
+    if (!this.ask) this.load();
+    const e = this.entries.get(sessionId), r = declarePoint(e?.points ?? [], kind, text, ticket, this.now());
+    if (typeof r === 'string') return r;
+    this.entries.set(sessionId, { points: r.points, key: e?.key ?? '', at: this.now() }); this.save();
+    return r.point;
   }
   /** Passation : les points suivent la session neuve (handoff.ts). */
   move(from: string, to: string): void {

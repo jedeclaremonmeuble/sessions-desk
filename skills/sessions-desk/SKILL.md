@@ -73,7 +73,7 @@ declared caveat stays on the user's page until they mark it seen.
 node "$HOME/.claude/skills/sessions-desk/sd.ts" caveat "<one or two plain sentences>" [--ticket <ref>]
 node "$HOME/.claude/skills/sessions-desk/sd.ts" caveat --default "<the choice you applied, and the question it settles>"
 node "$HOME/.claude/skills/sessions-desk/sd.ts" caveats
-node "$HOME/.claude/skills/sessions-desk/sd.ts" caveat --drop <n>
+node "$HOME/.claude/skills/sessions-desk/sd.ts" caveat --drop <id>
 ```
 
 - **One caveat per call**, written for someone who has not followed the work: what is true, and what it costs or
@@ -82,7 +82,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" caveat --drop <n>
   option applied "for now". Say which option the work applies.
 - **Only what changes what the user does next.** A remark, a summary of the work or a next step is not a caveat.
 - **Drop a caveat that no longer holds** (the question was answered, the limit was fixed): `caveats` lists yours
-  with their number.
+  with their id.
 - A caveat belongs to the session that declares it: you cannot declare one for another session.
 
 ## Examples

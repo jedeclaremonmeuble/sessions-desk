@@ -18,7 +18,6 @@ import { autoCloseKey, autoClosePlan, closedBecause } from './auto-close.ts';
 import { waitAlertsGrouped, type Hold } from './waits.ts';
 import { Actions } from './actions.ts';
 import { laterKey, laterStep, type RelaunchLater } from './relaunch-later.ts';
-import type { Attention } from './attention.ts';
 import { T } from './i18n.ts';
 import { hostname } from 'node:os';
 import type { EventCommands, SdEvent } from './events.ts';
@@ -110,7 +109,7 @@ export class Watch {
     const rule = this.d.cfg.autoClose, close = this.close;
     if (!close || !rule?.enabled) { this.closeView = {}; return; }
     const held = this.d.waits?.holding() ?? new Map<string, Hold>();
-    const plan = autoClosePlan(st.sessions, rule, Actions.closable, held, new Map([...this.#closeRefused].map(([k, v]) => [k, v.why])), this.d.seen, st.now, this.attention?.open());
+    const plan = autoClosePlan(st.sessions, rule, Actions.closable, held, new Map([...this.#closeRefused].map(([k, v]) => [k, v.why])), this.d.seen, st.now);
     this.closeView = Object.fromEntries(plan.map((p) => [p.session.sessionId, p.why !== null ? { why: p.why } : { at: p.at! }]));
     const due = plan.find((p) => p.due);
     if (!due || this.#closing) return;
@@ -127,8 +126,6 @@ export class Watch {
   /** Relance d'une session (Actions.relaunchMany, jamais forcée) et demandes en attente, posées par le serveur HTTP. */
   relaunch: ((pid: number) => Promise<Record<string, unknown>>) | null = null;
   later: RelaunchLater | null = null;
-  /** Points d'attention des sessions (attention.ts) : un point pas encore vu retient la fermeture automatique. */
-  attention: Attention | null = null;
   /** Relances refusées (laterKey → heure et raison) : pas retentées avant le tour suivant. */
   #laterRefused = new Map<string, { at: number; why: string }>();
   #relaunching = false;
