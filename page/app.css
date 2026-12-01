@@ -998,7 +998,7 @@ body.ro .crow .cb button { display:none; }
 .runlive-l.stale { color:var(--ask); }
 /* Questions mises de côté (« Chat about this ») : la carte de questions, sans attente — repliable. */
 .dlg .bask { margin-top:12px; } .dlg .bask select { flex:1 1 220px; min-width:0; } .dlg .bask > summary { cursor:pointer; width:max-content; } .dlg .bask .bq { display:block; margin-top:6px; font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
-.dlg.parked { border-left-color:var(--line); } .dlg.parked > summary { cursor:pointer; color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .dlg.parked[open] > summary { margin-bottom:10px; }
+.dlg.parked { border-left-color:var(--line); max-width:1100px; }   /* plus large que .qcard (560px) : questions et descriptions tiennent en peu de lignes sur grand écran */ .dlg.parked > summary { cursor:pointer; color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .dlg.parked[open] > summary { margin-bottom:10px; }
 .dlg.parked .lead { color:var(--mute); font-size:calc(12px * var(--subk, 1)); line-height:1.45; margin-bottom:14px; }
 .dlg.parked .qblock + .qblock { margin-top:20px; padding-top:16px; }
 .dlg.parked .qh { display:flex; align-items:baseline; gap:8px; margin-bottom:4px; }
