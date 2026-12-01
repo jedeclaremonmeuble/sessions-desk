@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Deployments } from '../src/deployments.ts';
-import { prodAlerts, prodAwaitView, prodPrUrl, prodPrUrls, prodStatus, speaksOfProd, type ProdSeen } from '../src/point-prod.ts';
+import { prodAlerts, prodAwaitView, prodPrUrl, prodPrUrls, prodStatus, speaksOfProd, speaksOfRelease, type ProdSeen } from '../src/point-prod.ts';
 import type { PrSeen } from '../src/point-prs.ts';
 import type { Awaiting } from '../src/point-tickets.ts';
 import type { Dashboard } from '../src/state.ts';
@@ -36,6 +36,21 @@ describe('une attente qui parle de production', () => {
     expect(prodPrUrl('après la mise en production', REPO, null)).toBeNull();
     expect(prodPrUrl('après la mise en production', null, 'pas une adresse')).toBeNull();
     expect(prodPrUrl('merge de la PR #42', REPO, OWN)).toBeNull();   // pas une mise en production
+  });
+  test('la PR de la session n’est prise que si l’attente parle d’une MISE en production, pas d’un simple « en prod »', () => {
+    for (const w of ['après la mise en production', 'une fois déployée', 'après le déploiement', 'quand ce sera en prod', 'passage en production', 'mise en service', 'mise en ligne du correctif',
+      'after the release', 'once deployed', 'when it reaches production', 'fin du rollout']) {
+      expect(speaksOfRelease(w), w).toBe(true);
+      expect(prodPrUrl(w, REPO, OWN), w).toBe(OWN);
+    }
+    // « prod » y dit où une AUTRE chose se passe : ce n'est pas la PR de la session que le point attend.
+    for (const w of ['relance réussie du script SQL en prod', 'le test en production', 'premier appel réel en prod', 'vérification des données de production', 'a check in production']) {
+      expect(speaksOfProd(w), w).toBe(true);
+      expect(speaksOfRelease(w), w).toBe(false);
+      expect(prodPrUrls(w, REPO, OWN), w).toEqual([]);
+    }
+    // Une PR citée reste suivie par rapport à la production, quelle que soit la tournure.
+    expect(prodPrUrl('la PR #42 en prod', REPO, OWN)).toBe(REPO + '/pull/42');
   });
 });
 
