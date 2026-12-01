@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
-  GROUP_MS, HOOK_MATCHER, defaultConfig, hookMatcher, installHook, judgeTicket, loadEvidence, loadWaits, nextStep, normTicketWatch, openTicketWait, parisAt, parseTicketNotes,
+  GROUP_MS, HOOK_MATCHER, defaultConfig, hookMatcher, installHook, judgeTicket, loadEvidence, loadWaits, nextStep, normTicketWatch, openTicketWait, parisAt, parseSeenBy, parseTicketNotes,
   record, runPass, runTickets, saveWait, setOwner, summarize, ticketChat, ticketInjectionText, ticketReminderText, ticketTarget, ticketWait, ticketWaitFromHook,
   validationCommand, validationsDir, type ExportExec, type TicketNote, type TicketWatchConfig, type Wait,
 } from '../src/teams-watcher.ts';
@@ -103,6 +103,17 @@ describe('lecture des notes', () => {
     ] });
     expect(parseTicketNotes('[{"id":1,"at":5,"text":"x"}]')).toMatchObject({ title: null, notes: [{ id: '1' }] });
   });
+  test('qui a vu une note : absent = inconnu, vide = personne, première vue par nom, entrées illisibles écartées', () => {
+    expect(parseSeenBy(undefined)).toBeUndefined();
+    expect(parseSeenBy('Camille')).toBeUndefined();
+    expect(parseSeenBy([])).toEqual([]);
+    expect(parseSeenBy([
+      { name: ' Camille  Martin ', at: '2026-11-19T15:04:00+01:00' }, { name: 'Dominique Petit', at: T0 }, { name: 'camille martin', at: T0 - 5 * MIN },
+      { name: '', at: T0 }, { name: 'Sans heure' }, { name: 'Hier', at: 'hier' }, null, 'x',
+    ])).toEqual([{ name: 'camille martin', at: T0 - 5 * MIN }, { name: 'Dominique Petit', at: T0 }]);
+    const r = parseTicketNotes(JSON.stringify([{ id: 1, at: T0, text: 'q', own: true, seenBy: [{ name: 'Camille Martin', at: T0 + MIN }] }, { id: 2, at: T0, text: 'r', seenBy: [] }, { id: 3, at: T0, text: 's' }]));
+    expect('notes' in r && r.notes.map((n) => n.seenBy)).toEqual([[{ name: 'Camille Martin', at: T0 + MIN }], [], undefined]);
+  });
   test('sortie illisible ou sans notes : une erreur nommée', () => {
     expect(parseTicketNotes('Traceback…')).toEqual({ error: 'sortie illisible (JSON attendu)' });
     expect(parseTicketNotes('{"ticket":1}')).toEqual({ error: 'sortie sans « notes »' });
@@ -187,6 +198,23 @@ describe('passe', () => {
     expect((await run(T0 + 14 * MIN, [QN, R1], true)).injected).toBe(1);      // retentée sans attendre l'intervalle
     expect(calls).toHaveLength(3);
     expect(one().status).toBe('injected');
+  });
+  test('qui a vu la note de la question : gardé sur l\'attente et dans le résumé, sans la fermer ; une lecture muette ne l\'efface pas', async () => {
+    fresh(); calls.length = 0; sent.length = 0;
+    saveWait(dir, wait());
+    const run = async (now: number, notes: TicketNote[]) => { const r = res(); await runTickets(dir, TW, loadWaits(dir), loadWaits(dir), deliver(true), r, opts(now, reader(out(notes)))); return r; };
+    await run(T0 + 2 * MIN, [QN]);
+    expect(one().ticket!.seen).toBeUndefined();                               // la commande ne le dit pas : inconnu
+    expect(summarize(loadWaits(dir), true, T0 + 3 * MIN).sessions['sess-1']![0]).not.toHaveProperty('seen');
+    await run(T0 + 12 * MIN, [{ ...QN, seenBy: [] }, note('autre', T0 - 20 * MIN, 'Camille Martin', 'avant', { seenBy: [{ name: 'Alex', at: T0 }] })]);
+    expect(one().ticket!.seen).toEqual([]);                                   // vue par personne — la vue d'une AUTRE note ne compte pas
+    const seenBy = [{ name: 'Camille Martin', at: T0 + 15 * MIN }];
+    const r = await run(T0 + 22 * MIN, [{ ...QN, seenBy }]);
+    expect(r).toMatchObject({ replied: 0, injected: 0 }); expect(sent).toHaveLength(0);
+    expect(one()).toMatchObject({ status: 'open', ticket: { seen: seenBy } });
+    expect(summarize(loadWaits(dir), true, T0 + 23 * MIN).sessions['sess-1']![0]).toMatchObject({ channel: 'ticket', status: 'open', seen: seenBy });
+    await run(T0 + 32 * MIN, [QN]);
+    expect(one().ticket!.seen).toEqual(seenBy);
   });
   test('commande en échec ou sortie illisible : l\'attente le dit et reste ouverte', async () => {
     fresh(); calls.length = 0;
