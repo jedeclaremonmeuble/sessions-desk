@@ -1260,6 +1260,7 @@ function hdParts(h) {
     h.requester ? T('demandée par ', 'requested by ') + h.requester : null,
     when && !isNaN(when) ? T('le ', 'on ') + when.toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : null,
     h.domain ? T('domaine ', 'domain ') + h.domain : null,
+    Array.isArray(h.owners) && h.owners.length ? T('responsable du domaine ', 'domain owner ') + h.owners.join(', ') : null,
     h.severity ? T('sévérité ', 'severity ') + h.severity : null,
     h.priority ? T('priorité ', 'priority ') + (HD_PRIO_FR[h.priority] || h.priority) : null,
     h.assignee ? T('assignée à ', 'assigned to ') + h.assignee : null,
