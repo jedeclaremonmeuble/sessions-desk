@@ -641,7 +641,11 @@ there too (`runs`): each window reads `/api/launcher` on its own 30 s timer, so 
 screen disagreed until the other one's turn. A window that gave an order, answered a card or set a standing order
 says so, with what only the page knows (the go-ahead just given, `goHeld`; the card just answered), and the others
 read again at once and follow the request closely like the window that acted; a read whose answer changed is
-announced the same way (`runsTell`, `runsHeard`; `runsNews`, pure, bounds the message).
+announced the same way (`runsTell`, `runsHeard`; `runsNews`, pure, bounds the message). An order on its way is
+said too: `sending` while it is posted, then `at` and `pre` (its time, and the request's wait before it) once
+accepted, so every window holds the same `orderWatched` and a mosaic tile shows the line of the detail's control
+block — sending, waiting for the launcher with its seconds, not taken yet (`tileOrder`, `orderPending`; `tilePending`
+updates it in place). A `sending` nothing follows is forgotten after 30 s.
 
 A mosaic also says it is open (`mosaic`, every tick, and when it stops). While one is open in another window, a usual
 page folds its list column into a narrow rail (`applyRail`, `body.rail`): unfold, new session, search and one counter

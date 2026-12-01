@@ -58,6 +58,8 @@ function mosaicRunTile(t, node, head, title, sub, bs) {
   sub.append(el('span', 'todo ' + it.todo.kind, t.pill), ' ', el('span', 'mwhen'));
   { const x = runTrackTagEl(it, 'tag'); if (x) sub.append(' ', x); }
   const body = el('div', 'mbody mrun'), r = it.run, vw = viewOf(it), wait = requestWait(it);
+  // Ordre en route sur cette demande (donné ici ou dans une autre fenêtre) : la même ligne qu'en tête du bloc « Piloter ».
+  { const p = tileOrder(String(r.hd)); if (p) body.append(pendingLine(p, true)); }
   // Où en est la demande, comme en tête du détail : conclusion du diagnostic, PR, livraison.
   const withPr = it.pr ? it : (it.runs || []).find(x => x.pr);
   const ds = closedOf(it) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags));
@@ -88,15 +90,22 @@ function mosaicRunTile(t, node, head, title, sub, bs) {
 // seule la page sait — le feu vert tout juste donné (goHeld), la carte tout juste répondue. runsNews est PURE (testée
 // par server/test/mosaic-page.test.ts) : message reçu → ce qu'il faut en retenir, null s'il n'est pas lisible.
 //   hd : la demande · held : le run de tête au moment du feu vert · card : la carte répondue · watch : suivre de près
+//   sending : un ordre PART (libellé du geste, '' s'il est inconnu) · at, pre : l'ordre accepté — son heure et l'attente
+//   de la demande AVANT lui (waitSig) —, pour que les autres fenêtres disent elles aussi « en attente du lanceur »
 function runsNews(m) {
   if (!m || typeof m !== 'object' || m.t !== 'runs') return null;
   const hd = /^[0-9]{1,9}$/.test(String(m.hd)) ? String(m.hd) : null, str = v => hd && typeof v === 'string' && v && v.length <= 300 ? v : null;
   const card = hd && m.card && typeof m.card === 'object' && m.card.id != null && String(m.card.id).length <= 100 ? m.card : null;
-  return { hd, held: str(m.held), card, watch: !!hd && m.watch === true };
+  const watch = !!hd && m.watch === true, at = watch && Number.isFinite(m.at) && m.at > 0 ? m.at : null;
+  return { hd, held: str(m.held), card, watch, sending: hd && typeof m.sending === 'string' && m.sending.length <= 100 ? m.sending : null, at, pre: at ? str(m.pre) : null };
 }
 function runsTell(m) { if (winChan) winChan.postMessage({ t:'runs', ...m }); }
 function runsHeard(m) {
   const n = runsNews(m); if (!n || launcherOff()) return;
+  // Un ordre part ailleurs : rien à relire encore, la tuile le dit. Tout autre message sur la demande clôt cet envoi.
+  if (n.sending != null) { orderSaid.set(n.hd, { label: n.sending, at: Date.now() }); tilePending(n.hd); return; }
+  const followed = n.watch && n.at && n.pre;   // accepté : « envoi » laisse place à « en attente » une fois la demande relue, sans trou
+  if (n.hd && !followed && orderSaid.delete(n.hd)) tilePending(n.hd);
   if (n.held) goHeld.set(n.hd, n.held);
   if (n.card) {
     answeredCards.set(n.hd, [n.card].concat(answeredFor(n.hd).filter(c => String(c.id) !== String(n.card.id)))); cardFresh = null; delete hdInfo[n.hd];
@@ -105,13 +114,35 @@ function runsHeard(m) {
   if ((n.held || n.card) && data) { renderList(); renderDetail(); }
   // Comme la fenêtre qui a agi : une carte répondue se relit 3 s plus tard, un ordre tout de suite puis de près.
   if (n.card) setTimeout(() => loadRuns(true), 3000);
-  else loadRuns(true).then(() => { if (n.watch) watchOrder(n.hd); });
+  // L'ordre accepté ailleurs se suit ici comme là-bas : retenu une fois la demande relue (orderWatchOf la compare à
+  // l'attente d'avant l'ordre — sur une vue d'avant, elle le croirait déjà pris).
+  else loadRuns(true).then(() => { if (!n.watch) return; if (followed) { orderWatched = { hd: n.hd, at: n.at, pre: n.pre, timedOut: false }; orderSaid.delete(n.hd); } watchOrder(n.hd); tilePending(n.hd); });
+}
+// Ordres en cours d'ENVOI dans une autre fenêtre : demande → { label, at }. Oublié au bout de 30 s si elle ne dit plus rien.
+const orderSaid = new Map();
+// Ce que la tuile d'une demande dit d'un ordre en route : orderPending, nourri de ce que cette fenêtre a entendu ou fait.
+function tileOrder(hd) {
+  const s = orderSaid.get(hd);
+  if (s && Date.now() - s.at > 30000) orderSaid.delete(hd);
+  return orderPending(orderSaid.has(hd) ? orderSaid.get(hd).label : null, orderWatchOf(hd), Date.now());
+}
+// La ligne d'attente des tuiles de cette demande, en place chaque seconde ; la mosaïque n'est redessinée que si la ligne
+// apparaît, change d'allure ou s'efface (mosaicRunSig porte cette allure).
+function tilePending(hd) {
+  if (!mosaicMode || !data) return;
+  const p = tileOrder(String(hd)); let stale = false;
+  for (const [k, c] of mosaicNodes) {
+    const it = byKey(k); if (!it || it.kind !== 'run' || String(it.run.hd) !== String(hd)) continue;
+    const cur = c.node.querySelector('.orderpend');
+    if (p && cur && cur.classList.contains(p.look)) cur.querySelector('.pt').textContent = p.text; else if (p || cur) stale = true;
+  }
+  if (stale) renderMosaic();
 }
 // Tout ce dont dépend le rendu d'une tuile du lanceur : la tuile n'est refaite que s'il change.
 function mosaicRunSig(it) {
   const r = it.run, vw = viewOf(it), wait = requestWait(it), h = hdInfo[r.hd];
   return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, vw.band && vw.band.pr, (vw.fixKinds || []).join(','), flagsNamed(vw.fixFlags, vw.flags), JSON.stringify(trackTag(vw.tracking)), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
-    closedOf(it), JSON.stringify((h && h.value) || null)].join('|');
+    closedOf(it), JSON.stringify((h && h.value) || null), (tileOrder(String(r.hd)) || {}).look || ''].join('|');
 }
 // ── Lanceur (🤖) : supervision des claude -p du diagnostic automatique — santé, runs en cours, tickets qui attendent,
 // runs récents par phase avec leurs fichiers (texte brut / captures) et la conversation à rouvrir. Rafraîchi toutes les 10 s. ──
@@ -2396,8 +2427,8 @@ function orderPending(sending, watch, now) {
   const s = Math.max(0, Math.round((now - watch.at) / 1000));
   return { look: 'waiting', text: T('Ordre transmis à ' + hhmm(watch.at) + ' — en attente du lanceur (' + s + ' s)…', 'Order sent at ' + hhmm(watch.at) + ' — waiting for the launcher (' + s + ' s)…') };
 }
-function pendingLine(p) {
-  const d = el('div', 'orderpend ' + p.look); d.id = 'orderpend';
+function pendingLine(p, tile) {
+  const d = el('div', 'orderpend ' + p.look); if (!tile) d.id = 'orderpend';   // l'identifiant est celui du bloc « Piloter » (showPending)
   if (p.look !== 'late') d.append(el('span', 'spin'));
   d.append(el('span', 'pt', p.text)); d.setAttribute('role', 'status');
   return d;
@@ -2527,12 +2558,14 @@ function aiChip(kind, it) {
 async function sendOrder(it, o) {
   if (!canWrite || orderUi.busy) return;
   const key = it.key, pre = waitSig(String(it.run.hd)); orderUi.label = clickedLabel() || ''; orderUi.busy = true; orderUi.result = null; renderOrders(it);
+  runsTell({ hd: String(it.run.hd), sending: orderUi.label });   // les tuiles des autres fenêtres le disent aussi
   let res;
   try {
     const r = await fetch('/api/launcher/order', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd: String(it.run.hd), ...o }) });
     const j = await r.json().catch(() => ({}));
     res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('ordre refusé (' + r.status + ')', 'order refused (' + r.status + ')')) } : { ok: true, text: '✅ ' + (j.message || T('ordre transmis', 'order sent')) };
   } catch { res = { ok: false, text: T('⛔ lanceur injoignable', '⛔ launcher unreachable') }; }
+  if (!res.ok) runsTell({ hd: String(it.run.hd) });   // refusé : l'envoi annoncé aux autres fenêtres est clos
   if (orderUi.key !== key) return;
   const arm = res.ok && o.order === 'go' && orderUi.arm;
   // Feu vert accepté : le lanceur n'écrit le run `go` et la nouvelle étape que quelques secondes après avoir répondu.
@@ -2540,14 +2573,14 @@ async function sendOrder(it, o) {
   if (res.ok && o.order === 'go') goHeld.set(String(it.run.hd), headDirOf(byKey(key) || it));
   orderUi.busy = false; orderUi.result = { ...res, order: o.order, at: Date.now() }; if (res.ok) { orderUi.open = null; orderUi.text = ''; orderUi.arm = false; }
   // Accepté : la tête du bloc dit qu'on attend le lanceur, jusqu'à ce que la demande bouge par rapport à AVANT l'ordre.
-  if (res.ok) orderWatched = { hd: String(it.run.hd), at: Date.now(), pre, timedOut: false };
+  const sentAt = Date.now(); if (res.ok) orderWatched = { hd: String(it.run.hd), at: sentAt, pre, timedOut: false };
   if (arm) await sendStanding(it, true);
   say(res.text.split('\n')[0]);
   renderOrders(it);
   // L'ordre accepté est DÉPOSÉ : le lanceur le prend à sa passe suivante, une à deux minutes plus tard (une livraison
   // déposée se lit déjà « livraison demandée », le serveur voit le fichier d'ordre). Relue tout de suite, puis de près
   // jusqu'à ce que la demande bouge — sinon le changement n'arrivait qu'avec la relecture des 30 s.
-  if (res.ok) { runsTell({ hd: String(it.run.hd), held: goHeld.get(String(it.run.hd)) || null, watch: true }); loadRuns().then(() => watchOrder(String(it.run.hd))); }
+  if (res.ok) { runsTell({ hd: String(it.run.hd), held: goHeld.get(String(it.run.hd)) || null, watch: true, at: sentAt, pre }); loadRuns().then(() => watchOrder(String(it.run.hd))); }
   else setTimeout(loadRuns, 3000);
 }
 // Après un ordre accepté : la demande relue toutes les 5 s, trois minutes au plus, jusqu'à ce que son attente change
@@ -2582,6 +2615,7 @@ function watchOrder(hd) {
 }
 // Met à jour la ligne d'attente en place, sans toucher au reste du bloc « Piloter ».
 function showPending(hd) {
+  tilePending(hd);
   const box = $('orders'); if (!box || !orderUi.key || orderUi.busy) return;
   const cur = $('orderpend'), item = byKey(orderUi.key);
   if (!item || String(item.run.hd) !== String(hd)) return;
