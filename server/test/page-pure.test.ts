@@ -337,6 +337,7 @@ describe('waitSeenLine', () => {
     expect(waitSeenLine({ status: 'open' }, NOW)).toBe('');
     expect(waitSeenLine({ status: 'replied', seen: seen(['Camille Martin', NOW - 5 * MIN]) }, NOW)).toBe('');
     expect(waitSeenLine({ status: 'open', seen: [] }, NOW)).toBe('👁 vue par personne');
+    expect(waitSeenLine({ status: 'open', seen: [{ name: 'Camille Martin', at: NOW - 48 * MIN, reaction: '👍' }] }, NOW)).toBe('👁 vue par Camille Martin (👍 09:12)');   // Teams : la réaction
   });
   test('qui et quand, le jour dit quand ce n’est pas aujourd’hui, trois noms au plus', () => {
     expect(waitSeenLine({ status: 'open', seen: seen(['Camille Martin', NOW - 48 * MIN]) }, NOW)).toBe('👁 vue par Camille Martin (09:12)');

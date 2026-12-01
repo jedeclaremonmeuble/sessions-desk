@@ -143,9 +143,12 @@ export interface Wait {
   /** ÉCHÉANCE SANS RÉPONSE : ce qu'on savait de la lecture de la question quand l'alerte est partie (seenPhrase) ;
    *  `seenTell` : reste à le dire à la session, une fois (`seenToldAt` : c'est fait). */
   seenNote?: string; seenTell?: boolean | undefined; seenToldAt?: number;
+  /** TEAMS : qui a réagi au message de la question (reactionsSeen). Graph ne dit pas qui l'a lu : sans réaction, rien
+   *  n'est su — jamais « vu par personne ». */
+  seen?: Seen[];
 }
 /** Quelqu'un a vu une note (première vue, telle que l'outil de tickets la trace). « Vu » : affichée, pas forcément lue. */
-export interface Seen { name: string; at: number }
+export interface Seen { name: string; at: number; /** Teams : la réaction posée sur le message (👍…). */ reaction?: string }
 /** Ticket attendu : l'id passé à la commande de lecture, la référence telle qu'écrite, la dernière lecture. `seen` : qui
  *  a vu la note de la question, d'après la dernière lecture — absent : la commande ne le dit pas (lecture inconnue) ;
  *  vide : vue par personne. */
@@ -166,6 +169,7 @@ export interface MailRef {
 /** Message Graph (chatMessage), champs utilisés seulement. */
 export interface GraphMessage {
   id: string; createdDateTime: string; messageType?: string; deletedDateTime?: string | null;
+  reactions?: { reactionType?: string | null; createdDateTime?: string | null; user?: { user?: { id?: string | null; displayName?: string | null } | null } | null }[] | null;
   from?: { user?: { id?: string; displayName?: string } | null } | null;
   body?: { contentType?: string; content?: string } | null; attachments?: { name?: string | null; contentUrl?: string | null; contentType?: string | null; content?: string | null }[] | null;
 }
@@ -173,7 +177,8 @@ export interface SummaryWait {
   messageId: string; chatId: string; chatLabel: string | null; status: 'open' | 'replied'; sentAt: number; excerpt: string; repliedAt: number | null; replyFrom: string | null; lastError: string | null;
   firstSentAt: number; reminders: number; next: { kind: Step['kind']; at: number } | null; alertedAt: number | null; snoozeUntil: number | null;
   channel?: 'mail' | 'ticket'; pendingSend?: boolean;
-  /** Ticket : qui a vu la note de la question (absent : inconnu ; vide : personne). */
+  /** Qui a vu la question — ticket : la note (absent : inconnu ; vide : personne) ; Teams : qui a réagi au message
+   *  (absent : inconnu, jamais vide). */
   seen?: Seen[];
   /** Alerte partie : ce qu'on savait alors de la lecture de la question (« pas vue par … », « vue par … »). */
   seenNote?: string;
@@ -657,11 +662,48 @@ export function seenCase(seen: Seen[] | undefined, to: readonly (string | null |
 }
 /** Le cas, en quelques mots (alerte, injection). '' : lecture inconnue. « Vue » : affichée, pas forcément lue. Pur. */
 export function seenPhrase(c: SeenCase): string {
-  const names = (l: Seen[]) => clip(l.map((s) => `${s.name} (${hhmm(s.at)})`).join(', '), 160);
+  const names = (l: Seen[]) => clip(l.map((s) => `${s.name} (${s.reaction ? s.reaction + ' ' : ''}${hhmm(s.at)})`).join(', '), 160);
   if (c.kind === 'unknown') return '';
   if (c.kind === 'nobody') return c.to.length ? `pas vue par ${c.to.join(', ')} (vue par personne)` : 'vue par personne';
   if (c.kind === 'others') return `pas vue par ${c.to.join(', ')} ; vue par ${names(c.by)}`;
   return `vue par ${names(c.by)}`;
+}
+const REACTIONS: Record<string, string> = { like: '👍', heart: '❤️', laugh: '😆', surprised: '😮', sad: '😢', angry: '😠' };
+/** TEAMS : les réactions des autres au message de la question valent « vu » (Graph ne donne pas les accusés de lecture
+ *  des autres membres d'un fil). Une par personne, la première ; `names` : membres du fil, quand la réaction ne nomme
+ *  pas son auteur. Message hors de la page lue, ou sans réaction : []. Pur. */
+export function reactionsSeen(w: Pick<Wait, 'messageId'>, messages: GraphMessage[], meId: string, names: ReadonlyMap<string, string> = new Map()): Seen[] {
+  const m = messages.find((x) => x.id === w.messageId);
+  if (!m || !Array.isArray(m.reactions)) return [];
+  const known = new Map(names);
+  for (const x of messages) { const u = x.from?.user; if (u?.id && u.displayName && !known.has(u.id)) known.set(u.id, u.displayName); }
+  const by = new Map<string, Seen>();
+  for (const r of m.reactions) {
+    const id = r?.user?.user?.id, at = Date.parse(r?.createdDateTime ?? '');
+    if (!id || id === meId || !Number.isFinite(at)) continue;   // application, soi-même, heure illisible
+    const t = (r.reactionType ?? '').trim(), reaction = REACTIONS[t] ?? (/[^\x00-\x7f]/.test(t) ? clip(t, 8) : '');
+    const old = by.get(id);
+    if (!old || at < old.at) by.set(id, { name: clip(r.user?.user?.displayName || known.get(id) || 'quelqu\'un', 60), at, ...(reaction ? { reaction } : {}) });
+  }
+  return [...by.values()].sort((a, b) => a.at - b.at).slice(0, SEEN_MAX);
+}
+/** Les réactions d'un message nomment-elles toutes leur auteur (sinon : lire les membres du fil) ? Pur. */
+export function reactionsUnnamed(w: Pick<Wait, 'messageId'>, messages: GraphMessage[], meId: string): boolean {
+  const known = new Set(messages.map((x) => (x.from?.user?.displayName ? x.from.user.id : null)));
+  return (messages.find((x) => x.id === w.messageId)?.reactions ?? []).some((r) => { const u = r?.user?.user; return !!u?.id && u.id !== meId && !u.displayName && !known.has(u.id); });
+}
+/** Ajouté à une relance Teams : qui a réagi sans répondre. '' sans réaction. Pur. */
+export function reminderSeen(c: SeenCase): string {
+  return c.kind === 'target' || c.kind === 'some' || c.kind === 'others'
+    ? ` Lecture : ta question est ${seenPhrase(c)} — une réaction n'est ni une réponse ni un accord ; ta relance peut le dire simplement (« tu as vu mon message… »).` : '';
+}
+/** TEAMS, relances autonomes éteintes : à l'échéance de la première relance, UNE fois, dire à la session qui a réagi
+ *  sans répondre. Marque des relances : ce tour ne compte pas comme une nouveauté. Pur. */
+export function teamsSeenText(w: Wait, c: SeenCase, dismissCmd: string): string {
+  const who = w.chatLabel ? `« ${w.chatLabel} »` : 'ton interlocuteur';
+  return `🔔 Relance — point de lecture dans le fil ${who} : ton message du ${hhmm(w.firstSentAt ?? w.sentAt)} « ${clip(w.excerpt, 160)} » est sans réponse, ${seenPhrase(c)}. Une réaction n'est ni une réponse ni un accord.`
+    + ` N'écris à personne de ton propre chef (les relances autonomes sont éteintes). Si tu peux avancer sans cette réponse, continue et dis-le ; sinon dis à ${OWNER} qui relancer.`
+    + ` Si tu n'en as plus besoin, ferme l'attente : ${dismissCmd}`;
 }
 /** À l'échéance sans réponse, UNE fois : ce qu'on sait de la lecture de la question. Commence par la marque des relances
  *  (quiet.ts) : ce tour ne compte pas comme une nouveauté. Aucune relance autonome sur un ticket : la session n'écrit
@@ -730,6 +772,7 @@ export function summarize(waits: Wait[], enabled: boolean, now: number, reminder
       ...(w.channel === 'mail' ? { channel: 'mail' as const, pendingSend: !!w.mail?.pendingSend } : {}),
       ...(w.channel === 'ticket' ? { channel: 'ticket' as const, ...(w.ticket?.seen ? { seen: w.ticket.seen } : {}) } : {}),
       ...(w.seenNote && w.alertedAt ? { seenNote: w.seenNote } : {}),
+      ...(w.channel === undefined && w.seen?.length ? { seen: w.seen } : {}),
       ...(w.status === 'open' && proposed.has(w.messageId) ? { digest: 'proposed' as const } : w.status === 'open' && w.digest ? { digest: 'sent' as const } : {}),
     });
   }
@@ -3274,8 +3317,19 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
       try { sentDigests = await routeDigestReplies(dir, chatId, msgs, me.id, new Set(inChat.map((x) => x.messageId)), new Set(waits.map((x) => x.messageId)), now, opts.route ?? claudeRouter()); }
       catch (e) { res.errors.push(`récap : ${String((e as Error).message)}`); }
     }
+    // Réactions au message d'une question : « vu par ». Les membres du fil ne sont lus que si une réaction ne nomme pas son auteur.
+    let members: Map<string, string> | null = null;
+    const memberNames = async (): Promise<Map<string, string>> => {
+      if (members) return members;
+      members = new Map();
+      try { for (const m of (await get<{ members?: { userId?: string | null; displayName?: string | null }[] | null }>(`/chats/${encodeURIComponent(chatId)}?$expand=members`)).members ?? []) if (m.userId && m.displayName) members.set(m.userId, m.displayName); } catch { /* sans nom : « quelqu'un » */ }
+      return members;
+    };
     for (const w0 of waits) {
       let w: Wait = { ...w0, chatLabel: label ?? null, lastCheckAt: now };
+      const seen = reactionsSeen(w, msgs, me.id, reactionsUnnamed(w, msgs, me.id) ? await memberNames() : undefined);
+      // Une réaction retirée depuis ne retire pas la vue : on garde ce qu'on a constaté.
+      if (seen.length) { w.seen = seen; if (!opts.dryRun) saveSeen(validationsDir(dir), w.sessionId, 'teams', w.chatId, seen); }
       // Première passe sur cette attente : la session vient d'écrire dans le fil, elle l'a donc lu.
       if (w0.lastCheckAt === undefined) toRead.add(chatId);
       const v = judge(w, sentDigests.length ? msgs.filter((m) => digestKeeps(w, m.id, sentDigests)) : msgs, me.id, sessionSent, now, inChat, holdMs);
@@ -3299,12 +3353,19 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
         const held = grouped && digestable(w, now);
         if (held) pending.push(w);
         if (st && now >= st.at && (forced || inBusinessHours(now, cal))) {
-          if (st.kind === 'alert') { w = { ...w, alertedAt: now }; res.alerted++; }
+          // Qui a réagi sans répondre, face aux personnes à qui la question est posée. Sans réaction : rien n'est su.
+          const read = (): SeenCase => seenCase(w.seen?.length ? w.seen : undefined, openFor(dir, w, now).map((i) => i.to));
+          const cmd = `${opts.selfCmd ?? 'node teams-watcher.ts'} act dismiss ${w.sessionId} ${w.messageId}`;
+          if (st.kind === 'alert') { const note = seenPhrase(read()); w = { ...w, alertedAt: now, ...(note ? { seenNote: note } : {}) }; res.alerted++; }
           else if (st.kind === 'remind' && (forced || cfg.reminders) && !held && !opts.dryRun) {
-            const cmd = `${opts.selfCmd ?? 'node teams-watcher.ts'} act dismiss ${w.sessionId} ${w.messageId}`;
-            const d = await deliver(w, reminderText(w, st.n, Math.max(st.n, cal.maxReminders), forced, cmd) + reminderQuestions(openFor(dir, w, now)));
+            const d = await deliver(w, reminderText(w, st.n, Math.max(st.n, cal.maxReminders), forced, cmd) + reminderSeen(read()) + reminderQuestions(openFor(dir, w, now)));
             w = d.ok ? { ...d.w, reminders: st.n, lastRemindAt: now, forceRemindAt: undefined, snoozeUntil: undefined } : d.w;
             if (d.ok) res.reminded++;
+          }
+          // Relances autonomes éteintes : la session apprend une fois qui a réagi sans répondre, et n'écrit à personne.
+          else if (st.kind === 'remind' && !held && !opts.dryRun && !w.seenToldAt && w.seen?.length) {
+            const d = await deliver(w, teamsSeenText(w, read(), cmd));
+            w = d.ok ? { ...d.w, seenToldAt: now } : d.w;
           }
         }
       }

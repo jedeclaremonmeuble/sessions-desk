@@ -805,6 +805,15 @@ because a machine answered badly, and a machine that was off catches up when it 
 - What another machine may ask the hub for is a closed list of reads: the messages and members of a chat, a message of
   a mail conversation. Like every relayed request, it answers its owner only.
 
+### Who has seen a question
+
+Microsoft Graph does not say who has read a message you sent in a chat. The one sign it gives is a **reaction**: when
+a colleague reacts to the message a session is waiting on, the wait shows "seen by Camille Martin (👍 10:42)". Without
+a reaction nothing is shown — unknown, never "unread". A reaction is not an answer: the wait stays open, reminders keep
+their calendar, and the reminder handed to the session says who reacted without replying. With automatic reminders
+off, the session is told once, at the time of the first reminder, and writes to nobody by itself. It needs no extra
+permission. For a question asked in a ticket note, see `seenBy` below.
+
 ### Replies written on a ticket
 
 A session that asks a colleague something in a **note of a ticket** gets its answer as another note on that ticket,
