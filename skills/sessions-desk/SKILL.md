@@ -1,6 +1,6 @@
 ---
 name: sessions-desk
-description: Work with the other Claude Code sessions open on this machine, or on the user's other machines, through Sessions Desk — list them, read what one last answered, send one a message, wait for one to finish, ask one a question and get its reply, or start new ones on a task. Use when the user asks to check on, coordinate with, hand something to or get an answer from another session ("ask the session that works on X", "what did the other session conclude?", "tell session Y to rebase", "wait until Z is done", "start a session in that folder to do W"). Start a new session only when the user asked for one — several only when they asked for several — and never answer a permission dialog in another session.
+description: Work with the other Claude Code sessions open on this machine, or on the user's other machines, through Sessions Desk — list them, read what one last answered, send one a message, wait for one to finish, ask one a question and get its reply, or start new ones on a task. Use when the user asks to check on, coordinate with, hand something to or get an answer from another session ("ask the session that works on X", "what did the other session conclude?", "tell session Y to rebase", "wait until Z is done", "start a session in that folder to do W"). Start a new session only when the user asked for one — several only when they asked for several — and never answer a permission dialog in another session. Also use it when you finish a piece of work with something the user must know before acting on it, or after you settled an open question by yourself: declare it as a caveat.
 ---
 
 # Sessions Desk: talk to the other sessions
@@ -61,6 +61,29 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
 - **One exchange, then report.** Do not start a back-and-forth between sessions on your own, and do not message a
   session the user did not point at. Summarise for the user what you asked and what came back.
 - A slash command cannot be launched in another session: every message starts with the mark.
+
+## Caveats: what the user must see before acting
+
+When you deliver work and your last message carries a warning the user must have read before acting on it — a known
+limit, a cost, a case that is not covered — or a decision you took by yourself because a question got no answer,
+declare each one, in addition to writing it in your message. Your message leaves the screen at the next turn; a
+declared caveat stays on the user's page until they mark it seen.
+
+```
+node "$HOME/.claude/skills/sessions-desk/sd.ts" caveat "<one or two plain sentences>" [--ticket <ref>]
+node "$HOME/.claude/skills/sessions-desk/sd.ts" caveat --default "<the choice you applied, and the question it settles>"
+node "$HOME/.claude/skills/sessions-desk/sd.ts" caveats
+node "$HOME/.claude/skills/sessions-desk/sd.ts" caveat --drop <n>
+```
+
+- **One caveat per call**, written for someone who has not followed the work: what is true, and what it costs or
+  risks. No heading, no emoji, no list.
+- **`--default`** is for a decision you took in place of the user or of a colleague: an unanswered question, an
+  option applied "for now". Say which option the work applies.
+- **Only what changes what the user does next.** A remark, a summary of the work or a next step is not a caveat.
+- **Drop a caveat that no longer holds** (the question was answered, the limit was fixed): `caveats` lists yours
+  with their number.
+- A caveat belongs to the session that declares it: you cannot declare one for another session.
 
 ## Examples
 

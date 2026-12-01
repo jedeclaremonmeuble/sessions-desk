@@ -37,7 +37,7 @@ export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MAX_PEERS = 8;
 /** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
 export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders', 'teams-share', 'teams-conversations', 'teams-thread']);
-export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'teams-graph', 'teams-wait', 'teams-seen', 'teams-reply', 'teams-digest', 'teams-link']);
+export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'attention', 'teams-graph', 'teams-wait', 'teams-seen', 'teams-reply', 'teams-digest', 'teams-link']);
 /** `/api/peer/<poste>/attach` : traitée ICI (recopie de pièces jointes vers le pair), jamais relayée telle quelle. */
 export const PEER_ATTACH = 'attach';
 export const MAX_ATTACH = 10;
@@ -137,6 +137,7 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   if (t) out.teams = { enabled: t.enabled, reminders: t.reminders, ...(obj(t.hub) ? { hub: t.hub } : {}), ...(chats ? { conversations: chats } : {}), ...(Array.isArray(t.digests) ? { digests: t.digests } : {}), sessions: own(t.sessions, ids), inbound: own(t.inbound, ids), validations: own(t.validations, ids) };
   out.autoClose = own(st.autoClose, ids);
   if (obj(st.relaunchLater)) out.relaunchLater = own(st.relaunchLater, ids);   // absent d'un pair plus ancien
+  if (obj(st.attention)) out.attention = own(st.attention, ids);   // absent d'un pair plus ancien
   const h = obj(st.handoffs);
   if (h) out.handoffs = {
     auto: (Array.isArray(h.auto) ? h.auto : []).filter((x) => typeof x === 'string' && ids.has(x)),

@@ -387,6 +387,7 @@ npm run install-skill   # in server/: copies the skill and the command to ~/.cla
 | `sd wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working. With several sessions: until one of them is done, or all of them with `--all`; one line per session (id, state, title), and a session closed meanwhile counts as done |
 | `sd ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply |
 | `sd new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message, titled `--name` (default: the start of the message) |
+| `sd caveat <text…> [--default] [--ticket <ref>]` | Declares a caveat of the session that runs it (see [below](#caveats-a-session-declares)); `--drop <n>` removes one, `sd caveats` lists them |
 
 A closed session can still be read. `send` and `ask` name it and stop; with `--reopen` they reopen it in a new tab
 first, wait until it is ready, then send.
@@ -410,14 +411,42 @@ session that works on the search endpoint whether it is merged" in any session s
   once the session is listed and prints its id; it does not wait for the reply. Nothing limits how many sessions a
   session starts: the skill tells it to start one only when you asked for it, several only when your request says
   so (a number, or one per item of a list you gave), and to check with you above five.
-- **No new route.** `sd` calls the routes the page uses (`/api/state`, `/api/transcript`, `/api/screen`,
-  `/api/send`, `/api/new`), with their safeguards: a non-empty prompt is refused, a working session queues the message.
+- **The page's routes.** To reach another session, `sd` calls the routes the page uses (`/api/state`,
+  `/api/transcript`, `/api/screen`, `/api/send`, `/api/new`), with their safeguards: a non-empty prompt is refused, a
+  working session queues the message.
 - A session cannot write to itself, and a timeout is reported as such: it does not prove nothing was sent.
 
 `npm run install-skill` writes nothing when the files are already up to date; run it again after an update.
 `--uninstall` removes the two files it copied; `--dir` targets another folder. The command reads `SD_PORT` (or
 `--port`) when the server is not on 8765. See [Security](#security): this makes it easy for a session to type into
 another one, which any local program could already do.
+
+### Caveats a session declares
+
+A session often ends its work with something you must know before acting on it — "the form points at the case, it
+does not guarantee it; each report costs one more model call" — or with a decision it took by itself because nobody
+answered. Written in the last message, it is gone from the screen at the next turn. With the skill installed, the
+session declares it instead, one per call:
+
+```
+sd caveat "The form points at the case without guaranteeing it: a customer using the generic form gets a report too."
+sd caveat --default "Attached when the case is created: no replay of earlier ones." --ticket HD-111111
+```
+
+- The session's line and its mosaic tile carry `⚠ 2 caveats`; the detail lists them under what the session waits
+  for, the unseen ones first.
+- **Seen** acknowledges a known limit or cost. A decision taken by default (`--default`) is acknowledged with
+  **Confirm this choice**; to change it, reply to the session. With the `teams` module, **Ask a colleague** writes
+  into your reply the instruction that has the session put the question to someone on Teams — nothing is sent until
+  you send it.
+- While a caveat is unseen, [`autoClose`](#configuration) leaves the session open and the page says why.
+- Caveats follow a [context handoff](#context-handoff) to the fresh session, and a session of another machine shows
+  its own, with the same buttons.
+
+A caveat is not an open point: an open point is something the session puts off, read from its message, and you
+resume it or tick it done; a caveat is something to have read, declared by the session, and you acknowledge it.
+Nothing is guessed from the text of a reply: a caveat that was not declared does not exist here. A seen caveat is
+kept a week, an unseen one two months.
 
 ## How it works
 
