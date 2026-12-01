@@ -40,6 +40,13 @@ describe('module teams sur plusieurs postes', () => {
   });
 });
 
+describe('points restés ouverts (open-points.ts)', () => {
+  test('cocher ou abandonner un point : une action, donc une écriture réservée au propriétaire', () => {
+    expect(ACTIONS.has('/api/point')).toBe(true);
+    expect(REMOTE_OK.has('/api/point')).toBe(false);
+  });
+});
+
 describe('connexion d’un outil (connections.ts)', () => {
   test('ouvrir un terminal sur la commande de connexion : une action, jamais à distance', () => {
     expect(ACTIONS.has('/api/connections/login')).toBe(true);

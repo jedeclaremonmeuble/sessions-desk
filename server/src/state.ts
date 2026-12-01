@@ -21,6 +21,7 @@ import { readAccountsSeen, rememberAccount, type AccountsSeen } from './consumpt
 import { accountSince, activeAccount, expectedAccount, markActiveAccount, onFormerAccount, readAccountSince, readClaudeUsage, promptSuggestionSetting, usageFile, type Account, type AccountSince } from './usage.ts';
 import { isProbeCwd } from './usage-probe.ts';
 import { AskJudge, claudeAskAsync } from './asks-judge.ts';
+import { lastMessageOf, OpenPoints } from './open-points.ts';
 import { T } from './i18n.ts';
 import type { WaitsSource } from './waits.ts';
 import { explainStatus, HOOK_SETTLE_MS, IDLE_CONFIRM_MS, SCREEN_AFTER_MS, type StatusExplain } from './explain.ts';
@@ -326,6 +327,9 @@ export class Dashboard {
   readonly bootMs: number;
   /** Juge « attend l'utilisateur ? » (asks-judge.ts) : serveur en écriture (8765 ou 8767 --allow-write), hors --no-background (tests). */
   askJudge: AskJudge | null = null;
+  /** Points restés ouverts de chaque session (open-points.ts) : le petit modèle n'est appelé que par le serveur principal
+   *  en écriture, hors --no-background ; les autres relisent le fichier. `SD_OPEN_POINTS=0` l'éteint. */
+  openPoints!: OpenPoints;
   /** Brouillons de nouvelle session (drafts.ts) : enregistrés sans être lancés. */
   readonly drafts: Drafts;
   /** Tâches programmées par les sessions elles-mêmes (scheduled.ts) : lignes utiles de chaque transcript. */
@@ -361,6 +365,8 @@ export class Dashboard {
     this.initReboot();
     if (cfg.allowWrite && !cfg.noBackground && process.env.SD_ASK_JUDGE !== '0')
       this.askJudge = new AskJudge(this.sf('sessions-ask-verdicts.json'), claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5'));
+    this.openPoints = new OpenPoints(this.sf('sessions-dashboard-open-points.json'), cfg.primary && cfg.allowWrite && !cfg.noBackground && process.env.SD_OPEN_POINTS !== '0'
+      ? claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_POINTS_MODEL ?? process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5') : null);
   }
 
   // ───── chemins ─────
@@ -915,6 +921,9 @@ export class Dashboard {
       const down = fold ? mcpDown(fold, this.#mcpConfig.read(mcwd), this.cfg.ui.mcpHidden) : [];
       const former = !!fold && onFormerAccount({ startedAt: Number(s.startedAt) || 0, org: fold.org, orgAt: fold.orgAt }, acct.account, acct.since);
       const verdict = this.askJudge && !headless && (ieq(status, 'idle') || ieq(status, 'shell')) ? this.askJudge.verdict(sid, m.reply, pr.length ? pr[pr.length - 1]!.text : '') : undefined;
+      // Points restés ouverts : relus à la fin d'un tour, quand le transcript a bougé (open-points.ts).
+      if (!headless && m.path && ieq(status, 'idle')) { const file = m.path; this.openPoints.note(sid, String(m.len), () => lastMessageOf(readTailSoft(file, 256 * 1024)?.lines ?? [])); }
+      const points = headless ? [] : this.openPoints.view(sid);
       // Étapes : la liste que cite la proposition montrée (celle de l'écran, sinon la réponse probable), ou la liste engagée.
       const browser = m.path && !headless ? browserView(this.browserScan.peek(m.path)) : null;
       const aidlc = headless ? null : this.aidlcOf?.(sid) ?? null;
@@ -948,6 +957,8 @@ export class Dashboard {
         ...(kept ? { keptSuggestion: kept } : {}),
         // Verdict du juge (« attend l'utilisateur ? ») sur une session au repos : absent tant qu'il n'est pas rendu.
         ...(verdict !== undefined ? { askVerdict: verdict } : {}),
+        // Points que la session a remis à plus tard (open-points.ts) : absent quand il n'y en a pas.
+        ...(points.length ? { openPoints: points } : {}),
         // Étapes d'une liste numérotée de Claude (steps.ts) : absent tant qu'aucun prompt ni la proposition n'en cite un numéro.
         ...(steps ? { steps } : {}),
         // Travail AI-DLC sélectionné par la conversation (aidlc.ts) : absent module éteint, ou sans travail.

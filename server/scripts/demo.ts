@@ -178,6 +178,10 @@ writeFileSync(join(claude, 'history.jsonl'), jl(...history));
 writeFileSync(join(claude, 'state', 'sessions-dashboard-pr.json'), JSON.stringify(prState));
 writeFileSync(join(claude, 'state', 'sessions-dashboard-favs.json'), JSON.stringify([demos[1]!.id]));
 writeFileSync(join(claude, 'state', 'sessions-dashboard-seen.json'), JSON.stringify({ [demos[4]!.id]: t0 }));
+// Points left open (open-points.ts): what the idle "Upgrade to Node 22" session put off at the end of its last message.
+writeFileSync(join(claude, 'state', 'sessions-dashboard-open-points.json'), JSON.stringify({ [demos[4]!.id]: { key: 'demo', at: t0, points: [
+  { id: 'demo-1', text: 'Re-run the load test once the staging database is restored', wait: 'staging database restored', since: t0 - 26 * 60000, state: 'open' },
+  { id: 'demo-2', text: 'Remove the Node 20 image from the CI matrix', wait: '', since: t0 - 26 * 60000, state: 'open' }] } }));
 // Bandeau d'usage : un relevé au format de la sonde (usage-probe.ts), pour le compte « connecté » de la démo.
 const reset = new Date(t0 + 4.2 * 86_400_000).toISOString();
 writeFileSync(join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'demo-account', emailAddress: 'you@example.com', planDisplayName: 'Max' },
