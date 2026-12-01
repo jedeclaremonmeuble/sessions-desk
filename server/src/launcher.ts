@@ -14,6 +14,7 @@ import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
 import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, scopingOf, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type Standing, type ViewWait } from './launcher-view.ts';
 import { readVersions } from './launcher-versions.ts';
+import { refusalCause, type RefusalCause } from './refusal-cause.ts';
 import { OutsidePrs, prStateOf, prUrls } from './outside-prs.ts';
 import { run as runCmd } from './gitpr.ts';
 import { lookupArgs, lookupCwd, ticketDoc, ticketIdOfRef, ticketPeople, ticketRef, type TicketsModule } from './tickets.ts';
@@ -379,6 +380,8 @@ export class Launcher {
    *  réécrit SUR PLACE sans que le transcript grandisse ne change ni l'un ni l'autre : la liste est donc relue au bout de
    *  RUN_FILES_MS, et sa taille affichée peut dater d'autant. Un dossier modifié à l'instant est relu à la vue suivante
    *  (RUN_FILES_FRESH_MS). */
+  /** Cause d'un refus de livraison (refusal-cause.ts), par run de livraison : relue quand son journal d'étapes change. */
+  #refusals = new Map<string, { mtime: number; cause: RefusalCause | null }>();
   #runFiles = new Map<string, { mtime: number; trSize: number; at: number; hasTr: boolean; files: { name: string; size: number }[]; use: ReturnType<typeof runUsage> }>();
   /** Compte les `invalidate()` : une vue commencée avant ne doit pas remplir le cache après. */
   #gen = 0;
@@ -721,7 +724,8 @@ export class Launcher {
       if (publishesWait(stg, g.waitingOn)) {
         waiting.push({ hd: name, title: titles.get(name) ?? this.title(join(this.runs, `${this.ref(name)}`)), stage: g.stage ?? null, waitingOn: g.waitingOn ?? null, detail: g.detail ?? null,
           prNumber: g.prNumber ?? null, prUrl: g.prUrl ?? null, since: launchMs(g.since),
-          refusalKind: g.deliverRefusedKind ?? null, prHead: g.prHead ?? null });
+          refusalKind: g.deliverRefusedKind ?? null, prHead: g.prHead ?? null,
+          ...(g.deliverRefusedKind ? { refusal: this.#refusalOf(name, runs) } : {}) });
       }
     }
     waiting.sort((a, b) => (b.since as number) - (a.since as number));
@@ -908,6 +912,22 @@ export class Launcher {
     if (alerts.length || first) { try { setContent(this.alertFile, JSON.stringify(seen)); } catch { /* idem */ } }
   }
 
+  /** Pourquoi la dernière livraison de la demande a été refusée : l'étape en échec de son journal d'étapes et ce que
+   *  dit la FIN du journal de ce contrôle (refusal-cause.ts). null : pas de run de livraison avec un journal d'étapes. */
+  #refusalOf(hd: string, runs: Obj[]): RefusalCause | null {
+    const r = runs.find((x) => psString(x.hd) === hd && x.phase === 'merge' && Array.isArray(x.files) && (x.files as { name: string }[]).some((f) => f.name === 'steps.json'));
+    if (!r) return null;
+    const dir = join(this.runs, psString(r.dir)), stepsFile = join(dir, 'steps.json');
+    let mtime = 0; try { mtime = statSync(stepsFile).mtimeMs; } catch { return null; }
+    const c = this.#refusals.get(dir);
+    if (c && c.mtime === mtime) return c.cause;
+    const names = (r.files as { name: string }[]).map((f) => f.name);
+    const cause = refusalCause(readJson(stepsFile), names, (log) => readTail(join(dir, log), 128 * 1024));
+    if (this.#refusals.size > 200) this.#refusals.clear();
+    this.#refusals.set(dir, { mtime, cause });
+    return cause;
+  }
+
   /** Get-LaunchFile : fichier d'un run, en TEXTE BRUT ou en image ; chemin bloqué sous runs\. */
   file(rel: string): { status: number; type?: string; body?: Buffer } {
     const full = resolve(this.runs, rel);
@@ -919,7 +939,13 @@ export class Launcher {
     if (!FILE_EXT.includes(ext) || HIDDEN_FILES.includes(leaf(full).toLowerCase())) return { status: 403 };
     const b = readFileSync(full);
     if (ext === '.png') return { status: 200, type: 'image/png', body: b };
-    return { status: 200, type: 'text/plain; charset=utf-8', body: b.length > 2 * 1024 * 1024 ? b.subarray(0, 2 * 1024 * 1024) : b };
+    // Trop gros : le début, sauf pour un journal (.log), dont la FIN porte l'échec (erreurs du build, résumé des tests).
+    const MAX = 2 * 1024 * 1024;
+    if (b.length > MAX && ext === '.log') {
+      const mb = Math.round(b.length / 1048576), from = b.indexOf(10, b.length - MAX) + 1;
+      return { status: 200, type: 'text/plain; charset=utf-8', body: Buffer.concat([Buffer.from(T(`… début du journal coupé (${mb} Mo en tout) : voici sa fin.`, `… start of the log cut (${mb} MB in all): here is its end.`) + '\n'), b.subarray(from)]) };
+    }
+    return { status: 200, type: 'text/plain; charset=utf-8', body: b.length > MAX ? b.subarray(0, MAX) : b };
   }
 }
 

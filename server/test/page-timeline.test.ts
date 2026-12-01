@@ -138,3 +138,15 @@ describe('ordersSig : le bloc « Piloter » suit la clôture de la demande', () 
     expect(sig({ ...vw, orders: [] }, page)).not.toBe(before);
   });
 });
+
+describe('guideOf : livraison refusée', () => {
+  const todo = { kind: 'refused', text: '⚠ Livraison refusée' };
+  test('la cause lue dans le journal remplace la phrase générique', () => {
+    const g = fns.guideOf({ todo, pr: 42, refusal: { why: 'Pourquoi.', todo: 'Quoi faire.' } });
+    expect(g.text).toBe('Pourquoi. Quoi faire.');
+    expect(g.look).toBe('waiting');
+  });
+  test('sans cause : la phrase générique', () => {
+    expect(fns.guideOf({ todo, pr: 42 }).text).toBe('La livraison de la PR #42 a été refusée : les gestes proposés sont ceux qui lèvent ce refus.');
+  });
+});
