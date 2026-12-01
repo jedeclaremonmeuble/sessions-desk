@@ -2490,20 +2490,11 @@ function accountTagEl(it, cls) {
 }
 // POINTS D'ATTENTION d'une session (état `attention`, serveur : attention.ts) : ce qu'elle a déclaré en livrant
 // (`sd caveat`) — une limite à connaître (`note`), ou une décision prise par défaut (`default`) — et que la personne
-// n'a pas encore vu. Une session d'un autre poste lit les siens dans l'état de son poste (hostOf).
+// n'a pas encore vu. Une session d'un autre poste lit les siens dans l'état de son poste (hostOf). Ils se montrent
+// avec les points restés ouverts, dans une seule pastille et un seul bloc (pointsPill, pointsBlock).
 const attentionOf = it => { const a = hostOf(it, data).attention; return (a && it.sessionId && a[it.sessionId]) || []; };
-// Ce que la ligne et la tuile signalent : les points pas encore vus, ou null. Un choix par défaut pèse plus qu'une
-// simple réserve (niveau `ko`). Pure (testée : server/test/attention-page.test.ts).
-function attentionTag(points) {
-  const open = (Array.isArray(points) ? points : []).filter(p => p && !p.ack);
-  if (!open.length) return null;
-  const def = open.filter(p => p.kind === 'default').length;
-  const text = def === open.length ? (def > 1 ? T(def + ' choix par défaut', def + ' default choices') : T('1 choix par défaut', '1 default choice'))
-    : open.length > 1 ? T(open.length + ' points d’attention', open.length + ' caveats') : T('1 point d’attention', '1 caveat');
-  return { level: def ? 'ko' : 'pending', text, tip: open.map(p => (p.kind === 'default' ? T('Choix par défaut : ', 'Default choice: ') : T('À savoir : ', 'To know: ')) + p.text).join('\n') };
-}
-function attentionTagEl(it, cls) { const g = attentionTag(attentionOf(it)); if (!g) return null; const x = el('span', cls + ' att ' + g.level, '⚠ ' + g.text); x.title = g.tip; return x; }
-// Les lignes du bloc, les points à voir d'abord, chacun avec ce que la personne peut en faire. Pure (testée).
+// Les lignes des points d'attention dans le bloc des points (pointsBlock), ceux à voir d'abord, chacun avec ce que la
+// personne peut en faire. Pure (testée : server/test/attention-page.test.ts).
 function attentionRows(points) {
   const list = (Array.isArray(points) ? points : []).filter(p => p && p.text);
   return [...list.filter(p => !p.ack), ...list.filter(p => p.ack)].map(p => ({
@@ -2521,28 +2512,6 @@ async function attentionAck(it, p, how) {
     if (!r.ok || j.error) { say(j.error || T('action refusée', 'action refused')); return; }
     tick();
   } catch { say(T('action impossible', 'action failed')); }
-}
-// Le bloc « Points d'attention » du détail, avec ce que la session attend ; null sans point.
-function attentionBlock(it) {
-  const rows = attentionRows(attentionOf(it)); if (!rows.length) return null;
-  const todo = rows.filter(r => r.open).length, box = el('div', 'twaits att' + (todo ? '' : ' seen'));
-  const h = el('div', 'tw ah', T('⚠ Points d’attention — ', '⚠ Caveats — ') + (todo ? T(todo + ' à voir', todo + ' to see') : T('tous vus', 'all seen')));
-  h.title = T('Ce que la session a signalé en livrant (sd caveat). Tant qu’un point n’est pas vu, elle n’est pas fermée seule.', 'What the session flagged when delivering (sd caveat). While a caveat is unseen, the session is not closed by itself.');
-  box.append(h);
-  for (const r of rows) {
-    const l = el('div', 'tw ap' + (r.def ? ' def' : '') + (r.open ? '' : ' ack')); l.append(el('b', null, r.label + T(' : ', ': ')), r.text);
-    if (r.ticket) l.append(el('span', 'tx', ' · ' + r.ticket));
-    if (r.state) l.append(el('span', 'tx', ' — ✓ ' + r.state));
-    const bs = el('span', 'twb');
-    const b = (txt, tip, fn) => { const x = el('button', null, txt); x.title = tip; x.onclick = fn; bs.append(x); };
-    if (r.acts.includes('seen')) b(T('Vu', 'Seen'), T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the caveat no longer holds the session'), () => attentionAck(it, r, 'seen'));
-    if (r.acts.includes('confirmed')) b(T('Confirmer ce choix', 'Confirm this choice'), T('La décision prise par défaut est la bonne. Pour la changer, réponds à la session.', 'The decision taken by default is the right one. To change it, reply to the session.'), () => attentionAck(it, r, 'confirmed'));
-    if (r.acts.includes('ask') && it.kind === 'open' && data.teams) b(T('Demander à un collègue', 'Ask a colleague'), T('Prépare dans ta réponse la consigne qui fait poser la question sur Teams — rien n’est envoyé tant que tu ne l’envoies pas', 'Prepares in your reply the instruction that has the question asked on Teams — nothing is sent until you send it'),
-      () => { if (!businessAskPoint(it, r.text)) say(T('zone de réponse indisponible : réponds à la session quand elle est prête', 'reply box unavailable: reply to the session once it is ready')); });
-    if (bs.childElementCount) l.append(bs);
-    box.append(l);
-  }
-  return box;
 }
 function browserTagEl(it, cls) { const g = isLive(it) ? browserTag(it.browser, chromeOf(it), browserPlace(it.browser, it.machine, browserPairs())) : null; if (!g) return null; const x = el('span', cls + ' navtag' + (g.level === 'waiting' ? ' bad' : ''), '🌐 ' + g.text); x.title = g.tip; return x; }
 // Pastille d'une session dont un serveur MCP est tombé (état : it.mcpDown) ; '' sinon. Pure (testée).
@@ -2793,15 +2762,26 @@ const byKey = key => allItems().find(it => it.key === key);
 // transcript (scheduled.ts). Sauf « durable », elles vivent dans le process : fermer ou relancer la session les annule.
 // POINTS RESTÉS OUVERTS (it.openPoints, open-points.ts côté serveur) : ce que la session a remis à plus tard à la fin
 // d'un message (« il reste à re-vérifier… », « à relancer quand… »). Ils ne vivaient que dans le texte : la page les
-// garde sous les yeux jusqu'à ce que la session les dise faits, ou que tu les coches ou les abandonnes.
+// garde sous les yeux jusqu'à ce que la session les dise faits, ou que tu les coches ou les abandonnes. Avec les points
+// d'attention que la session déclare (attentionOf), ils font UNE pastille et UN bloc : pointsPill, pointsBlock.
 // Les points d'un élément de la liste. PURE (testée : server/test/open-points-page.test.ts).
 function pointsOf(it) {
   return it && Array.isArray(it.openPoints) ? it.openPoints.filter(p => p && p.id && p.text) : [];
 }
-// La pastille : combien de points. PURE (testée).
-function pointsTag(n) {
-  return !n ? '' : n > 1 ? T('📌 ' + n + ' points ouverts', '📌 ' + n + ' open points') : T('📌 1 point ouvert', '📌 1 open point');
+// LA PASTILLE des points d'une session, pour sa ligne, sa tuile et son en-tête : les points restés ouverts (`open`)
+// et les points d'attention pas encore vus (`caveats` : tous, vus compris) comptés ensemble, ou null. Un point
+// d'attention à lire change l'icône (⚠ au lieu de 📌) ; un choix par défaut à confirmer pèse plus (niveau `ko`).
+// L'infobulle dit chaque point, avec sa nature. PURE (testée : server/test/open-points-page.test.ts).
+function pointsPill(open, caveats) {
+  const todo = Array.isArray(open) ? open : [], unseen = (Array.isArray(caveats) ? caveats : []).filter(p => p && p.text && !p.ack);
+  const n = todo.length + unseen.length; if (!n) return null;
+  const def = unseen.some(p => p.kind === 'default');
+  return { level: def ? 'ko' : unseen.length ? 'pending' : 'todo',
+    text: (unseen.length ? '⚠ ' : '📌 ') + (n > 1 ? T(n + ' points', n + ' points') : T('1 point', '1 point')),
+    tip: [...unseen.map(p => (p.kind === 'default' ? T('Choix par défaut : ', 'Default choice: ') : T('À savoir : ', 'To know: ')) + p.text),
+      ...todo.map(p => T('À reprendre : ', 'To resume: ') + pointLine(p))].join('\n') };
 }
+function pointsPillEl(it, cls) { const g = pointsPill(pointsOf(it), attentionOf(it)); if (!g) return null; const x = el('span', cls + ' points ' + g.level, g.text); x.title = g.tip; return x; }
 // Un point sur une ligne, avec ce qu'il attend. PURE (testée).
 function pointLine(p) {
   return p.text + (p.wait ? T(' — attend : ', ' — waits for: ') + p.wait : '');
@@ -2813,23 +2793,43 @@ function pointPick(v, p) {
   if (!v || !v.trim()) return line;
   return v.split('\n').some(l => l.trim() === line) ? v : v.replace(/\s+$/, '') + '\n' + line;
 }
-function pointsBox(it, pts) {
-  const box = el('div', 'twaits points');
-  box.append(el('div', 'vh', pointsTag(pts.length) + T(' — remis à plus tard par la session', ' — put off by the session')));
-  const here = it.kind === 'open';   // session d'un autre poste : ses points se lisent ici, ils se ferment là-bas
+// LE BLOC DES POINTS du détail, avec ce que la session attend : ce qu'elle a remis à plus tard (points ouverts, lus
+// dans son message) et ce qu'elle a signalé en livrant (points d'attention, déclarés par `sd caveat`), dans une seule
+// liste — d'abord ce qui est à lire, puis ce qui est à reprendre, enfin ce qui a déjà été vu. Chaque ligne dit sa
+// nature et garde ses gestes. null sans aucun point.
+function pointsBlock(it) {
+  const pts = pointsOf(it), rows = attentionRows(attentionOf(it)); if (!pts.length && !rows.length) return null;
+  const unseen = rows.filter(r => r.open), todo = pts.length + unseen.length, box = el('div', 'twaits points' + (todo ? '' : ' seen'));
+  const h = el('div', 'vh', T('📌 Points de la session — ', '📌 Points of the session — ') + (todo ? T(todo + ' à traiter', todo + ' to handle') : T('tous vus', 'all seen')));
+  h.title = T('Ce que la session a remis à plus tard à la fin d’un message, et ce qu’elle a signalé en livrant (sd caveat). Tant qu’il en reste un à traiter, elle n’est pas fermée seule.',
+    'What the session put off at the end of a message, and what it flagged when delivering (sd caveat). While one is left to handle, the session is not closed by itself.');
+  box.append(h);
+  const line = (cls, label, text) => { const l = el('div', 'tw pt' + cls); l.append(el('b', null, label + T(' : ', ': ')), text); return l; };
+  const btns = l => { const bs = el('span', 'twb'); return { bs, b: (txt, tip, fn) => { const x = el('button', null, txt); x.type = 'button'; x.title = tip; x.onclick = fn; bs.append(x); }, end: () => { if (bs.childElementCount) l.append(bs); box.append(l); } }; };
+  const caveat = r => {
+    const l = line((r.def ? ' def' : '') + (r.open ? '' : ' ack'), r.label, r.text), k = btns(l);
+    if (r.ticket) l.append(el('span', 'tx', ' · ' + r.ticket));
+    if (r.state) l.append(el('span', 'tx', ' — ✓ ' + r.state));
+    if (r.acts.includes('seen')) k.b(T('Vu', 'Seen'), T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the point no longer holds the session'), () => attentionAck(it, r, 'seen'));
+    if (r.acts.includes('confirmed')) k.b(T('Confirmer ce choix', 'Confirm this choice'), T('La décision prise par défaut est la bonne. Pour la changer, réponds à la session.', 'The decision taken by default is the right one. To change it, reply to the session.'), () => attentionAck(it, r, 'confirmed'));
+    if (r.acts.includes('ask') && it.kind === 'open' && data.teams) k.b(T('Demander à un collègue', 'Ask a colleague'), T('Prépare dans ta réponse la consigne qui fait poser la question sur Teams — rien n’est envoyé tant que tu ne l’envoies pas', 'Prepares in your reply the instruction that has the question asked on Teams — nothing is sent until you send it'),
+      () => { if (!businessAskPoint(it, r.text)) say(T('zone de réponse indisponible : réponds à la session quand elle est prête', 'reply box unavailable: reply to the session once it is ready')); });
+    k.end();
+  };
+  unseen.forEach(caveat);
+  const here = it.kind === 'open';   // session d'un autre poste : ses points ouverts se lisent ici, ils se ferment là-bas
   for (const p of pts) {
-    const l = el('div', 'tw pt', p.text); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait));
+    const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait));
     l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
-    const bs = el('span', 'twb');
-    const b = (txt, tip, fn) => { const x = el('button', null, txt); x.type = 'button'; x.title = tip; x.onclick = fn; bs.append(x); };
-    b(T('Reprendre', 'Resume'), T('Recopie ce point dans ta réponse — rien n’est envoyé', 'Copies this point into your reply — nothing is sent'),
+    k.b(T('Reprendre', 'Resume'), T('Recopie ce point dans ta réponse — rien n’est envoyé', 'Copies this point into your reply — nothing is sent'),
       () => { const t = $('sendtext'); if (!t || t.disabled) return; t.value = pointPick(t.value, p); t.dispatchEvent(new Event('input')); t.focus(); });
     if (here) {
-      b(T('Fait', 'Done'), T('Ce point est réglé : il quitte la liste', 'This point is settled: it leaves the list'), () => pointSet(it, p, 'done'));
-      b(T('Abandonner', 'Drop'), T('Ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'This point is not to be followed (or was not one): it leaves the list'), () => pointSet(it, p, 'dropped'));
+      k.b(T('Fait', 'Done'), T('Ce point est réglé : il quitte la liste', 'This point is settled: it leaves the list'), () => pointSet(it, p, 'done'));
+      k.b(T('Abandonner', 'Drop'), T('Ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'This point is not to be followed (or was not one): it leaves the list'), () => pointSet(it, p, 'dropped'));
     }
-    l.append(bs); box.append(l);
+    k.end();
   }
+  rows.filter(r => !r.open).forEach(caveat);
   return box;
 }
 // Fait ou abandonné (serveur : /api/point). La liste revient avec l'état suivant.
@@ -3632,7 +3632,7 @@ function mosaicTile(t) {
     { const x = aidlcTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = flagTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = accountTagEl(it, 'tag'); if (x) sub.append(' ', x); }
-    { const x = attentionTagEl(it, 'tag'); if (x) sub.append(' ', x); }
+    { const x = pointsPillEl(it, 'tag'); if (x) sub.append(' ', x); }
     const fu = mosaicFull.get(t.key);
     const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text, it) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
     node.append(head, body);
@@ -4070,7 +4070,7 @@ function renderMosaic(force) {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
     const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + (t.it.keptSuggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
-    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + attentionOf(t.it).filter(p => !p.ack).length + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
+    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + ((pointsPill(pointsOf(t.it), attentionOf(t.it)) || {}).text || '') + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
     c.node.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since));
@@ -5033,14 +5033,13 @@ function renderList() {
       }
       const sch = isLive(it) ? schedOf(it) : [];
       if (sch.length) { const x = el('span', 'tw sched', schedLine(sch[0], data.now) + (sch.length > 1 ? ' · +' + (sch.length - 1) : '')); x.title = schedList(it) + (schedFragile(it).length ? '\n\n' + SCHED_WARN : ''); r.append(x); }
-      { const pts = pointsOf(it); if (pts.length) { const x = el('span', 'tw points', pointsTag(pts.length)); x.title = pts.map(pointLine).join('\n'); r.append(x); } }
+      { const x = pointsPillEl(it, 'tw'); if (x) r.append(x); }
       const mdt = isLive(it) ? mcpDownTag(it.mcpDown) : '';
       if (mdt) { const x = el('span', 'tw mcpdown', mdt); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); r.append(x); }
       { const x = browserTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = aidlcTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = flagTagEl(it, 'tw'); if (x) r.append(x); }
       { const x = accountTagEl(it, 'tw'); if (x) r.append(x); }
-      { const x = attentionTagEl(it, 'tw'); if (x) r.append(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
       if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); r.append(x); }
       if (canWrite && closable(it)) {                    // « peut se fermer » (inactive, tout est mergé) : ✕ la ferme sans ouvrir la session
@@ -7311,13 +7310,12 @@ function renderDetail(force) {
   if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
   if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', schedOf(it).map(j => j.kind === 'agent' ? T('⏳ sous-agent', '⏳ subagent') : '⏰ ' + (j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?')).join(', ')); t.title = schedList(it); chip.append(t); }
-  { const pts = pointsOf(it); if (pts.length) { const t = el('span', 'tag points', pointsTag(pts.length)); t.title = pts.map(pointLine).join('\n'); chip.append(t); } }
+  { const t = pointsPillEl(it, 'tag'); if (t) chip.append(t); }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = aidlcTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = flagTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = accountTagEl(it, 'tag'); if (t) chip.append(t); }
-  { const t = attentionTagEl(it, 'tag'); if (t) chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
   // Dossier de la session, toujours visible : son nom seul (la ligne est étroite) ; le chemin complet est dans
@@ -7360,7 +7358,7 @@ function renderDetail(force) {
     if (schedFragile(it).length) box.append(el('div', 'tx warn', '⚠ ' + SCHED_WARN));
     wait.append(box);
   }
-  { const dpts = pointsOf(it); if (dpts.length) wait.append(pointsBox(it, dpts)); }
+  { const pb = pointsBlock(it); if (pb) wait.append(pb); }
   const dinb = teamsInboundOf(it);
   if (dinb) {
     const box = el('div', 'twaits');
@@ -7397,9 +7395,7 @@ function renderDetail(force) {
       () => { const v = validationsOf(it); return v ? v.items : []; }, false, it.sessionId);
     wait.append(box);
   }
-  const datt = attentionOf(it);
-  { const ab = attentionBlock(it); if (ab) wait.append(ab); }
-  { const n = $('ctxwn'); if (n) { const k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, att: datt }) : 0; n.textContent = k ? ' · ' + k : ''; } }
+  { const n = $('ctxwn'); if (n) { const k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; n.textContent = k ? ' · ' + k : ''; } }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
   { const tb = it.headless || !data.team ? null : teamBlock(it); if (tb) head.append(tb); }
   // Fiche de la session (temps de travail, sous-agents, git) : même règle que les attentes, plus haut.
@@ -7542,12 +7538,12 @@ function stepsDraw(it) {
   }
 }
 // Combien de choses sont attendues, pour le titre de la section « En attente » : messages en file, réveils programmés,
-// demande Teams entrante, réponses de collègues pas encore arrivées, validations attendues, points d'attention pas
-// encore vus. Une réponse arrivée, une validation tranchée ou un point vu ne compte plus. Pure (testée : server/test/prompt-outline-page.test.ts).
+// demande Teams entrante, réponses de collègues pas encore arrivées, validations attendues, points restés ouverts et
+// points d'attention pas encore vus. Une réponse arrivée, une validation tranchée ou un point vu ne compte plus. Pure (testée : server/test/prompt-outline-page.test.ts).
 function waitCount(w) {
   const n = l => (Array.isArray(l) ? l.length : 0);
   return n(w.queued) + n(w.sched) + (w.inbound ? 1 : 0) + (Array.isArray(w.waits) ? w.waits.filter(x => x && x.status === 'open').length : 0) + ((w.vals && w.vals.expected) || 0)
-    + (Array.isArray(w.att) ? w.att.filter(p => p && !p.ack).length : 0);
+    + n(w.pts) + (Array.isArray(w.att) ? w.att.filter(p => p && !p.ack).length : 0);
 }
 // Messages en file (tapés pendant que la session travaille) : pas encore dans l'historique, Claude Code les prendra
 // au tour suivant. Le plus récent en premier.
