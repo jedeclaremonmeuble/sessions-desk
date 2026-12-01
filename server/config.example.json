@@ -109,6 +109,13 @@
       ],
       "everyMinutes": 5
     },
+    "tracking": {
+      "command": [
+        "python",
+        "C:\\tools\\tracking.py"
+      ],
+      "everyMinutes": 10
+    },
     "environments": {
       "command": [
         "node",

@@ -45,6 +45,19 @@ describe('vue du lanceur : demandes entières', () => {
     expect(of('111111').view).toMatchObject({ ball: 'user', todo: { kind: 'pr' } });
     expect(of('444444').view).toMatchObject({ ball: 'done', todo: null });
   });
+  test('demandes passées aux modules : « flags » reçoit celles ni closes ni en production, « tracking » toutes, livrées comprises', async () => {
+    launcher.invalidate(); await launcher.view(24, true);
+    // 444444 est en production : absente de l'entrée de « flags », présente dans celle de « tracking ».
+    expect(launcher.shownRequests()).not.toContain('444444');
+    expect(launcher.shownAllRequests()).toContain('444444');
+    expect([...launcher.shownRequests()].sort()).toEqual(['111111', '222222', '333333']);
+    expect([...launcher.shownAllRequests()].sort()).toEqual(['111111', '222222', '333333', '444444']);
+    expect(launcher.shownAllRequests()[0]).toBe('222222');                                                     // la plus récente d'abord
+    // Les deux sondes reçoivent bien chacune sa liste (branchement de la boucle d'état, http.ts).
+    const http = readFileSync(join(import.meta.dirname, '..', 'src', 'http.ts'), 'utf8');
+    expect(http).toContain('this.flags.maybeRun(now, flagsSessions(st), fm, this.launcher.shownRequests())');
+    expect(http).toContain('this.tracking.maybeRun(now, flagsSessions(st), tm, this.launcher.shownAllRequests())');
+  });
   test('les deux vues ont chacune leur cache', async () => {
     expect((await runsOf(false)).length).toBe(1);
     expect((await runsOf(true)).length).toBe(6);

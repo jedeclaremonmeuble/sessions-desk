@@ -56,6 +56,15 @@ describe('reloadConfig', () => {
     write({}); reloadConfig(cfg);
     expect(cfg.modules.flags).toBeNull();
   });
+  test('module tracking : allumé puis éteint sans redémarrage', () => {
+    const { cfg, write } = boot({});
+    expect(cfg.modules.tracking).toBeNull();
+    write({ modules: { tracking: { command: ['python', 'suivi.py'], everyMinutes: 30 } } });
+    expect(reloadConfig(cfg)).toBe('config.json relu');
+    expect(cfg.modules.tracking).toEqual({ command: ['python', 'suivi.py'], everyMinutes: 30 }); expect(cfg.configRestart).toEqual([]);
+    write({}); reloadConfig(cfg);
+    expect(cfg.modules.tracking).toBeNull();
+  });
   test('une option de la ligne de commande garde la main', () => {
     const { cfg, write } = boot({ claudeArgs: '--model opus' }, ['--claude-args', '--model haiku', '--closed-days', '7']);
     write({ claudeArgs: '--model sonnet', delays: { closedDays: 30 } });

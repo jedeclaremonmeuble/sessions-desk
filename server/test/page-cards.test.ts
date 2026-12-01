@@ -93,6 +93,15 @@ describe('cardForm : ce que le panneau affiche', () => {
     expect(d.title).toBe('🚩 Flag en production : réponse donnée');
     expect(d.lines[0]!.picked).toEqual(['Allumer en production']);
   });
+  test('carte « tableau de suivi » : l’orchestrateur propose de suivre une livraison par ses indicateurs', () => {
+    const kpi = { id: 700006300, hd: '44', kind: 'kpi', flavor: 'kpi', questions: [{ id: 'decision', header: 'Dashboard de suivi', question: 'Le préparer ?',
+      options: [{ id: 'go', label: 'Préparer le dashboard', effect: 'none' }, { id: 'plus-tard', label: 'Pas maintenant', effect: 'none' }, { id: 'non', label: 'Sans suivi', effect: 'none' }] }] };
+    expect(fns.cardForm(kpi).title).toBe('📊 Tableau de suivi ?');
+    expect(fns.cardAnswers(kpi, { decision: ['non'] }, {})).toEqual({ answers: [{ questionId: 'decision', selected: ['non'], other: null }], missing: [] });
+    const d = fns.cardDecision({ ...kpi, answeredAt: '2026-11-21T14:54:00', answers: [{ questionId: 'decision', selected: ['go'] }] });
+    expect(d.title).toBe('📊 Tableau de suivi : réponse donnée');
+    expect(d.lines[0]!.picked).toEqual(['Préparer le dashboard']);
+  });
   test('carte « script à publier » : même retour de l’orchestrateur, pour une version livrée qui attend sa publication', () => {
     const script = { id: 800006279, hd: '44', kind: 'script', flavor: 'script', questions: [{ id: 'decision', header: 'Script à publier', question: 'La publier ?',
       options: [{ id: 'go', label: 'Publier', effect: 'none' }, { id: 'plus-tard', label: 'Pas maintenant', effect: 'none' }, { id: 'non', label: 'Ne pas publier', effect: 'none' }] }] };

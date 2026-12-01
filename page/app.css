@@ -377,6 +377,8 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 .envbox .gl { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 0; margin-top:2px; overflow-wrap:anywhere; }
 .envbox .gw { color:var(--ink); font-weight:600; } .envbox .tag, .envbox a { margin-left:6px; }
 .flagbox a.gw { margin-left:0; text-decoration:none; } .flagbox a.gw:hover { text-decoration:underline; } .tw.ko { color:var(--waiting); } .tw.pending { color:var(--ask); }
+.tw.tracktag.ok { color:var(--busy); } .tw.tracktag.draft { color:var(--mute); } a.tracktag { text-decoration:none; } a.tracktag:hover { text-decoration:underline; }
+.trackbox .tk { padding-left:14px; } .trackbox .tk .tkn { color:var(--ink); }
 /* Après un redémarrage de Windows : sessions à rouvrir. */
 .reboot { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--shell); border-radius:8px; padding:12px 16px; margin-top:18px; }
 .reboot .rt { font:inherit; font-weight:600; color:inherit; background:none; border:0; padding:0; margin-bottom:8px; cursor:pointer; text-align:left; display:block; width:100%; }

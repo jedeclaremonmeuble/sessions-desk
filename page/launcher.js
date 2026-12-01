@@ -56,6 +56,7 @@ function mosaicRunTile(t, node, head, title, sub, bs) {
   const it = t.it;
   title.append('🤖 ' + label(it));
   sub.append(el('span', 'todo ' + it.todo.kind, t.pill), ' ', el('span', 'mwhen'));
+  { const x = runTrackTagEl(it, 'tag'); if (x) sub.append(' ', x); }
   const body = el('div', 'mbody mrun'), r = it.run, vw = viewOf(it), wait = requestWait(it);
   // Où en est la demande, comme en tête du détail : conclusion du diagnostic, PR, livraison.
   const withPr = it.pr ? it : (it.runs || []).find(x => x.pr);
@@ -109,7 +110,7 @@ function runsHeard(m) {
 // Tout ce dont dépend le rendu d'une tuile du lanceur : la tuile n'est refaite que s'il change.
 function mosaicRunSig(it) {
   const r = it.run, vw = viewOf(it), wait = requestWait(it), h = hdInfo[r.hd];
-  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, vw.band && vw.band.pr, (vw.fixKinds || []).join(','), flagsNamed(vw.fixFlags, vw.flags), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
+  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, vw.band && vw.band.pr, (vw.fixKinds || []).join(','), flagsNamed(vw.fixFlags, vw.flags), JSON.stringify(trackTag(vw.tracking)), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
     closedOf(it), JSON.stringify((h && h.value) || null)].join('|');
 }
 // ── Lanceur (🤖) : supervision des claude -p du diagnostic automatique — santé, runs en cours, tickets qui attendent,
@@ -349,6 +350,7 @@ function inboxRow(x, now, aside) {
   const c = el('div', 'irow ' + (aside ? 'idle' : x.kind === 'refused' ? 'waiting' : mine ? 'ask' : it.look || 'idle'));
   const txt = el('div', 'it'), h = el('div', 'ih');
   if (x.pill) h.append(el('span', 'todo ' + x.kind, x.pill));
+  { const t = runTrackTagEl(it, 'tag'); if (t) h.append(t); }
   { const s = standingOf(r.hd); if (s && (s.state === 'armed' || s.state === 'firing')) { const t = el('span', 'todo resumed', T('🤖 livraison seule', '🤖 ships unattended')); t.title = standingText(s).text; h.append(t); } }
   h.append(el('span', 'ix', refOf(r.hd) + (r.title ? ' — ' + r.title : '')),
     el('span', 'iw', mine ? T('attend depuis ' + ago(now - x.since), 'waiting for ' + ago(now - x.since)) : r.running ? T('depuis ' + ago(now - x.since), 'for ' + ago(now - x.since)) : T('il y a ' + ago(now - x.since), ago(now - x.since) + ' ago')));
@@ -772,6 +774,7 @@ function runTodo(it, goGiven) {
   if (cards.length && cards.every(c => c.kind === 'flag')) return { kind:'question', text:T('🚩 Flag à allumer en prod', '🚩 Flag to turn on in prod') };
   // Même retour de l'orchestrateur après une livraison : la nouvelle version d'un script attend sa publication.
   if (cards.length && cards.every(c => c.kind === 'script')) return { kind:'question', text:T('📜 Script à publier', '📜 Script to publish') };
+  if (cards.length && cards.every(c => c.kind === 'kpi')) return { kind:'question', text:T('📊 Tableau de suivi à décider', '📊 Tracking board to decide') };
   if (cards.length) return { kind:'question', text: cards.length > 1 ? T('❓ ' + cards.length + ' cartes pour toi', '❓ ' + cards.length + ' cards for you') : T('❓ Question pour toi', '❓ Question for you') };
   const t = r.view && r.view.todo;
   if (!t) return null;
@@ -1203,6 +1206,7 @@ function renderRunDetail(it, force) {
   { const ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags)); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   { const oc = closedOf(req) === 'dropped' ? null : openAtDelivery(vw.band, req.cards); if (oc) head.append(el('div', 'dstate cards', oc.text)); }
   { const fb = vw.flags ? flagBlock({ flags: vw.flags }) : null; if (fb) head.append(fb); }
+  { const tb = vw.tracking ? trackBlock({ tracking: vw.tracking }) : null; if (tb) head.append(tb); }
   { const lv = r.running ? runLiveLine(r.live, Date.now()) : null;
     if (lv) {
       const box = el('div', 'runlive' + (lv.stale ? ' stale' : ''));
@@ -1593,7 +1597,7 @@ function renderDecision(box, it, d) {
 // sont visibles ; rien ne part avant « Envoyer les réponses ». La réponse passe par la commande des cartes : dans le
 // ticket, c'est un clic de l'opérateur sur la carte. cardRuns, withCards, cardForm et cardAnswers sont PURES
 // (testées par server/test/page-cards.test.ts).
-const CARD_FR = { arbitrage:T('⚖️ Question pour toi', '⚖️ Question for you'), question:T('❓ Question pour toi', '❓ Question for you'), validation:T('✅ Validation — lancer le développement ?', '✅ Validation — start the development?'), cadrage:T('📐 Ouvrir un cadrage ?', '📐 Open a scoping?'), doc:T('📝 Mémoire de domaine', '📝 Domain memory'), flag:T('🚩 Flag à allumer en production ?', '🚩 Turn the feature flag on in production?'), script:T('📜 Script à publier ?', '📜 Script to publish?') };
+const CARD_FR = { arbitrage:T('⚖️ Question pour toi', '⚖️ Question for you'), question:T('❓ Question pour toi', '❓ Question for you'), validation:T('✅ Validation — lancer le développement ?', '✅ Validation — start the development?'), cadrage:T('📐 Ouvrir un cadrage ?', '📐 Open a scoping?'), doc:T('📝 Mémoire de domaine', '📝 Domain memory'), flag:T('🚩 Flag à allumer en production ?', '🚩 Turn the feature flag on in production?'), script:T('📜 Script à publier ?', '📜 Script to publish?'), kpi:T('📊 Tableau de suivi ?', '📊 Tracking board?') };
 // Les runs que la liste montre : ceux des demandes VIVANTES — un run en cours, un run depuis `since` (minuit), une carte
 // qui attend, ou un « à toi » du lanceur sur son dernier run — et alors TOUS les runs connus de la demande : sa
 // chronologie ne commence pas à minuit. Avant, seuls les runs du jour restaient : une PR à valider depuis la veille
@@ -1728,7 +1732,7 @@ function cardAnsweredText(hd, missing, j) {
 // Carte RÉPONDUE (relue dans le ticket, ou tout juste envoyée d'ici) → ce qu'on en garde à l'écran : quand, par qui, et
 // pour chaque question répondue son intitulé et le choix en clair (libellé de l'option, puis la précision libre).
 // PURE (testée : server/test/page-cards.test.ts).
-const DECIDED_FR = { arbitrage:T('⚖️ Arbitrage rendu', '⚖️ Ruling given'), validation:T('✅ Validation répondue', '✅ Validation answered'), cadrage:T('📐 Cadrage : réponse donnée', '📐 Scoping: answer given'), doc:T('📝 Mémoire de domaine : réponse donnée', '📝 Domain memory: answer given'), flag:T('🚩 Flag en production : réponse donnée', '🚩 Feature flag in production: answer given'), script:T('📜 Script à publier : réponse donnée', '📜 Script to publish: answer given') };
+const DECIDED_FR = { arbitrage:T('⚖️ Arbitrage rendu', '⚖️ Ruling given'), validation:T('✅ Validation répondue', '✅ Validation answered'), cadrage:T('📐 Cadrage : réponse donnée', '📐 Scoping: answer given'), doc:T('📝 Mémoire de domaine : réponse donnée', '📝 Domain memory: answer given'), flag:T('🚩 Flag en production : réponse donnée', '🚩 Feature flag in production: answer given'), script:T('📜 Script à publier : réponse donnée', '📜 Script to publish: answer given'), kpi:T('📊 Tableau de suivi : réponse donnée', '📊 Tracking board: answer given') };
 function cardDecision(card) {
   const f = cardForm(card), by = new Map((Array.isArray(card.answers) ? card.answers : []).filter(a => a && a.questionId != null).map(a => [String(a.questionId), a]));
   const lines = [];
