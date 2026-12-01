@@ -15,9 +15,11 @@ import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, rea
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
 export const TEAMS_GRAPH = '/api/teams-graph';
+/** Fil dédié d'une session d'un autre poste, créé par le poste veilleur : hors de la file aussi (jeton, puis Graph). */
+export const TEAMS_ROOM = '/api/teams-room';
 const GRAPH_MAX = 8 * 1024 * 1024;
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', TEAMS_GRAPH]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', TEAMS_GRAPH, TEAMS_ROOM]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -37,6 +39,8 @@ export interface TeamsHttpDeps {
   notify: (title: string, text: string) => void;
   /** Tests : remplace le lancement du veilleur (args, demande sur stdin → erreur ou null). */
   run?: (args: string[], text: string) => Promise<string | null>;
+  /** Tests : remplace une demande au veilleur qui rend sa réponse (args, demande sur stdin → statut et corps). */
+  ask?: (args: string[], raw: string) => Promise<{ status: number; body: string }>;
 }
 
 export class TeamsHttp {
@@ -115,14 +119,22 @@ export class TeamsHttp {
 
   /** /api/teams-graph : les lectures demandées par un autre poste, faites par le veilleur (c'est lui qui a le jeton et la
    *  liste des lectures admises) ; sa réponse telle quelle, ou son erreur. */
-  graph(raw: string): Promise<{ status: number; body: string }> {
+  graph(raw: string): Promise<{ status: number; body: string }> { return this.#ask(['graph'], raw); }
+
+  /** /api/teams-room : le fil dédié qu'une session d'un autre poste demande (ce poste-ci a le jeton) — créé ou retrouvé
+   *  par le veilleur, qui vérifie la demande et dit si les fils dédiés sont allumés ici ; sa réponse, ou son erreur. */
+  room(raw: string): Promise<{ status: number; body: string }> { return this.#ask(['room', '--stdin'], raw); }
+
+  /** Une demande au veilleur installé, dont la réponse (JSON sur stdout) est rendue telle quelle ; 502 et son erreur sinon. */
+  #ask(args: string[], raw: string): Promise<{ status: number; body: string }> {
     if (!this.#c.on()) return Promise.resolve({ status: 404, body: '{}' });
+    if (this.#c.ask) return this.#c.ask(args, raw);
     const script = this.#script();
     return new Promise((done) => {
       const out: Buffer[] = []; let size = 0, err = '', over = false;
       const end = (status: number, body: string) => { if (!over) { over = true; clearTimeout(timer); done({ status, body }); } };
       const fail = (e: string) => end(502, JSON.stringify({ error: e }));
-      const p = spawn(process.execPath, [script, 'graph'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, SD_CONFIG: this.#c.configFile, SD_TEAMS_WAITS_DIR: this.#dir() } });
+      const p = spawn(process.execPath, [script, ...args], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, SD_CONFIG: this.#c.configFile, SD_TEAMS_WAITS_DIR: this.#dir() } });
       const timer = setTimeout(() => { try { p.kill(); } catch { /* déjà fini */ } fail(T('délai dépassé', 'timed out')); }, 27_000);
       p.stdout.on('data', (b: Buffer) => { size += b.length; if (size > GRAPH_MAX) { try { p.kill(); } catch { /* déjà fini */ } fail(T('réponse trop grosse', 'answer too large')); } else out.push(b); });
       p.stderr.on('data', (b: Buffer) => { if (err.length < 2000) err += b.toString('utf8'); });

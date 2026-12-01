@@ -131,6 +131,17 @@
                 }
               }
             },
+            "rooms": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "A named group chat per session and colleague, created when the session asks for it, so that every reply in it belongs to that session (asks Chat.Create).",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Let a session open its own thread with the watcher's room command."
+                }
+              }
+            },
             "tenant": {
               "type": "string",
               "description": "Microsoft Entra tenant.",
@@ -154,6 +165,10 @@
               "maxLength": 400
             },
             "sendScope": {
+              "type": "string",
+              "maxLength": 400
+            },
+            "roomScope": {
               "type": "string",
               "maxLength": 400
             },

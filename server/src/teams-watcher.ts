@@ -14,6 +14,7 @@
 //   node teams-watcher.ts follow <chatId> [sessionId]   la session s'abonne à un fil (sessionId = CLAUDE_CODE_SESSION_ID par défaut)
 //   node teams-watcher.ts unfollow <chatId>              détache le fil
 //   node teams-watcher.ts send <chatId>   envoie dans ce chat le texte lu sur stdin (bouton « Répondre » de la page)
+//   node teams-watcher.ts room <personne>… --title "<titre>" [--session <id>]   le fil dédié de la session avec cette personne (créé, ou retrouvé)
 // RELANCES : sans réponse, la session est réveillée pour RELANCER elle-même (4 h ouvrées, puis J+1 10 h, puis alerte à
 // l'utilisateur), rouverte si elle est fermée. Relances autonomes éteintes tant que modules.teams de config.json ne dit pas
 // { "reminders": true } ; « Relancer maintenant » (clic de l'utilisateur) marche sans.
@@ -21,6 +22,12 @@
 // message qui CITE l'envoi d'une session (« Répondre » sur ce message) ne va qu'à elle, et l'utilisateur qui cite l'envoi
 // d'une session ne reprend la main que sur celle-là. Sans citation, la réponse reste remise à chacune, avec la liste des
 // autres attentes du fil : chaque session écarte ce qui ne répond pas à SON message.
+// FIL DÉDIÉ : la citation ne suffit pas — le collègue répond le plus souvent sans citer, et rien ne dit alors à quelle
+// session va sa réponse. Avec { "rooms": { "enabled": true } } dans modules.teams, une session ouvre SON fil avant de
+// poser sa question : « room » crée un chat de GROUPE nommé (le titre : le ticket et son sujet) entre l'utilisateur et la
+// personne, et rend son chatId ; la même session, pour la même personne, retrouve le même fil. Un fil = une session :
+// toute réponse y est pour elle. Le chat est créé par Graph au nom de l'utilisateur (Chat.Create, « login » à refaire une
+// fois) ; aucun message ne part, c'est la session qui écrit ensuite, comme dans tout autre chat. Éteint par défaut.
 // DEMANDES ENTRANTES : un collègue interne écrit à l'utilisateur dans un chat 1:1 sans qu'aucune session n'attende sa
 // réponse ⇒ la passe ouvre une session (/api/new) qui diagnostique et PROPOSE une réponse ; rien ne part vers le
 // collègue sans le go de l'utilisateur. Éteint tant que modules.teams de config.json ne dit pas { "inbound": { "enabled": true } }.
@@ -97,6 +104,7 @@
 //   _links.json                   fils confiés : chat → session, dernier message remis, consigne de l'utilisateur (jamais de texte de message)
 //   _conv-seen.json               pointages « Vu » de l'utilisateur par chat — écrit par les boutons de la page seulement
 //   _digests.json                 récaps groupés : proposés (un par fil) et envoyés (30 jours), avec le lien point → attente
+//   _rooms.json                   fils dédiés : session + personnes → chat créé pour elles (ids et titre, jamais de texte de message)
 //   _read.json                    fils à marquer lus, rejoués 30 min après un échec (ids de chat seulement)
 //   _peer-<poste>.json            autres postes : envois et attentes Teams de leurs sessions (foreignShares), tels que lus la dernière fois
 //   _hub.json                     poste veilleur : dernière lecture réussie par lui, et son erreur en cours
@@ -2142,6 +2150,13 @@ function moveOnce(dir: string, from: string, to: string): MoveResult {
     if (n !== basename(waitFile(dir, { sessionId: to, messageId: w.messageId }))) rmSync(join(dir, n), { force: true });
     res.waits++;
   }
+  // Fils dédiés : la session neuve retrouve ceux de l'ancienne (sinon sa question suivante en ouvrirait un second).
+  const rs = readJson<RoomState>(roomsFile(dir));
+  if (rs?.rooms && Object.values(rs.rooms).some((r) => r.sessionId === from)) {
+    const next: RoomState = { v: 1, rooms: {} };
+    for (const r of Object.values(rs.rooms)) { const m = r.sessionId === from ? { ...r, sessionId: to } : r; next.rooms[roomKey(m)] ??= m; }
+    writeAtomic(roomsFile(dir), JSON.stringify(next));
+  }
   const inFile = join(dir, '_inbound.json');
   const inb = readJson<InboundState>(inFile);
   if (inb?.chats) {
@@ -2494,6 +2509,8 @@ export interface WatcherConfig {
   sendScope: string;
   /** récap groupé à la place des relances d'un fil chargé. Éteint par défaut ; allumé, il demande ChatMessage.Send au « login ». */
   digest: DigestConfig;
+  /** fil dédié par session (chat de groupe nommé, créé à la demande de la session). Éteint par défaut ; allumé, il demande Chat.Create au « login ». */
+  rooms: RoomsConfig; roomScope: string;
   /** PLUSIEURS POSTES : le poste veilleur, qui lit pour celui-ci ; null : ce poste lit lui-même. */
   hub: string | null;
   /** Autres postes (clé `peers` du fichier de configuration) : ceux dont le veilleur demande les envois. */
@@ -2510,11 +2527,11 @@ export const defaultConfig: WatcherConfig = {
   export: null, ticketWatch: null,
   markRead: false, readScope: 'Chat.ReadWrite User.Read offline_access',
   conversations: defaultConversations, sendScope: 'ChatMessage.Send User.Read offline_access',
-  digest: defaultDigest, hub: null, peers: [],
+  digest: defaultDigest, rooms: { enabled: false }, roomScope: 'Chat.Create User.Read offline_access', hub: null, peers: [],
 };
 /** Portée demandée au « login » : celles des emails et des fils lus en plus quand ils sont allumés (le jeton de rafraîchissement les couvre alors toutes). */
-export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest'>>): string =>
-  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
+export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope'>>): string =>
+  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
 const pwsh = () => (process.platform === 'win32' ? 'pwsh.exe' : 'pwsh');
 function protect(secret: string): string {
   return execFileSync(pwsh(), ['-NoProfile', '-NonInteractive', '-Command', 'ConvertTo-SecureString $env:SD_SECRET -AsPlainText -Force | ConvertFrom-SecureString'],
@@ -2803,6 +2820,87 @@ async function followByHub(cfg: WatcherConfig, cmd: 'follow' | 'unfollow', chatI
     return j.error ?? (r.ok ? null : `HTTP ${r.status}`);
   } catch (e) { return `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`; }
 }
+// ─────────────── fil dédié ───────────────
+
+export interface RoomsConfig { enabled: boolean }
+export const normRooms = (raw: unknown): RoomsConfig => ({ enabled: !!raw && typeof raw === 'object' && (raw as { enabled?: unknown }).enabled === true });
+/** Un fil dédié : le chat de groupe créé pour une session et ces personnes. */
+export interface Room { chatId: string; sessionId: string; members: string[]; title: string; at: number }
+export interface RoomState { v: 1; rooms: Record<string, Room> }
+/** Ce qu'une session demande : son id, les personnes (id Entra ou adresse de connexion), le titre du fil. */
+export interface RoomAsk { sessionId: string; members: string[]; title: string }
+export interface RoomAnswer { chatId: string; title: string; created: boolean }
+export const ROOM_MEMBERS_MAX = 10, ROOM_TITLE_MAX = 120;
+const roomsFile = (dir: string) => join(dir, '_rooms.json');
+/** Une personne : son id Entra (GUID) ou son adresse de connexion — rien d'autre n'entre dans l'adresse Graph. */
+const ROOM_MEMBER = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,180})$/;
+/** Titre d'un chat : une ligne, sans « : » (Teams le refuse dans le nom d'un chat). */
+export const roomTitle = (raw: string): string => clip(raw.replace(/\s*:\s*/g, ' - ').replace(/\s+/g, ' ').trim(), ROOM_TITLE_MAX);
+/** La demande, vérifiée et mise en forme (personnes en minuscules, sans doublon, triées) ; sinon ce qui manque. Pur. */
+export function roomAsk(raw: unknown): RoomAsk | string {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { sessionId?: unknown; members?: unknown; title?: unknown };
+  const sid = typeof r.sessionId === 'string' ? r.sessionId.trim() : '';
+  if (!safeSid(sid)) return '--session : id de la session requis (ou CLAUDE_CODE_SESSION_ID)';
+  const members = [...new Set((Array.isArray(r.members) ? r.members : []).map((m) => (typeof m === 'string' ? m.trim().toLowerCase() : '')))].sort();
+  if (!members.length) return 'personne manquante : son id Entra ou son adresse de connexion (search_people les donne)';
+  if (members.length > ROOM_MEMBERS_MAX) return `trop de personnes (${ROOM_MEMBERS_MAX} au plus)`;
+  const bad = members.find((m) => !ROOM_MEMBER.test(m));
+  if (bad !== undefined) return `« ${clip(bad, 60)} » n'est ni un id Entra ni une adresse de connexion`;
+  const title = roomTitle(typeof r.title === 'string' ? r.title : '');
+  if (!title) return '--title : titre du fil requis (le ticket et son sujet, en quelques mots)';
+  return { sessionId: sid, members, title };
+}
+/** Un fil par session et par groupe de personnes. */
+export const roomKey = (a: Pick<RoomAsk, 'sessionId' | 'members'>): string => `${a.sessionId}|${a.members.join(',')}`;
+/** Clé Graph qui rattache un membre à son compte (écrite en deux morceaux : entière, elle a la forme d'une adresse). */
+const ROOM_BIND = 'user' + '@odata.bind';
+/** Le chat à créer : un GROUPE (seul un groupe porte un nom, et il peut n'avoir que deux membres), l'utilisateur compris. Pur. */
+export function roomBody(meId: string, a: Pick<RoomAsk, 'members' | 'title'>): { chatType: 'group'; topic: string; members: unknown[] } {
+  const member = (id: string) => ({ '@odata.type': '#microsoft.graph.aadUserConversationMember', roles: ['owner'], [ROOM_BIND]: `https://graph.microsoft.com/v1.0/users('${id}')` });
+  return { chatType: 'group', topic: a.title, members: [meId, ...a.members].map(member) };
+}
+/** Le fil déjà créé pour cette session et ces personnes (son titre est celui de sa création). */
+export function knownRoom(dir: string, a: Pick<RoomAsk, 'sessionId' | 'members'>): RoomAnswer | null {
+  const rooms = readJson<RoomState>(roomsFile(dir))?.rooms, r = rooms && Object.hasOwn(rooms, roomKey(a)) ? rooms[roomKey(a)] : undefined;
+  return r ? { chatId: r.chatId, title: r.title, created: false } : null;
+}
+export function saveRoom(dir: string, a: RoomAsk, chatId: string, title: string, now: number): void {
+  mkdirSync(dir, { recursive: true });
+  const st = readJson<RoomState>(roomsFile(dir));
+  const rooms = st?.v === 1 && st.rooms && typeof st.rooms === 'object' ? st.rooms : {};
+  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [roomKey(a)]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now } } } satisfies RoomState));
+}
+/** Le fil dédié de la session : retrouvé, sinon créé par Graph au nom de l'utilisateur (`me` : son id, `post` : l'appel).
+ *  Aucun message n'est envoyé. Rend le fil, ou l'erreur. */
+export async function openRoom(dir: string, a: RoomAsk, now: number, me: string | null, post: GraphSend): Promise<RoomAnswer | string> {
+  const known = knownRoom(dir, a);
+  if (known) return known;
+  if (!me) return '_me.json absent : relancer « login »';
+  const others = a.members.filter((m) => m !== me.toLowerCase());
+  if (!others.length) return 'personne manquante : le fil se crée avec quelqu\'un d\'autre que toi';
+  let chat: { id?: string };
+  try { chat = await post('/chats', roomBody(me, { members: others, title: a.title })); }
+  catch (e) { return `fil non créé : ${String((e as Error).message)}`; }
+  if (!chat?.id) return 'fil non créé : réponse de Teams sans id de chat';
+  saveRoom(dir, a, chat.id, a.title, now);
+  return { chatId: chat.id, title: a.title, created: true };
+}
+/** Poste sans jeton : le fil est créé par le poste veilleur, et gardé ici (c'est ici que la session vit, et se passe). */
+async function roomByHub(cfg: WatcherConfig, a: RoomAsk): Promise<RoomAnswer | string> {
+  try {
+    const r = await fetch(`${cfg.serverUrl}/api/peer/${cfg.hub}/teams-room`, { method: 'POST', headers: { origin: cfg.serverUrl, 'content-type': 'application/json' }, body: JSON.stringify(a), signal: AbortSignal.timeout(35_000) });
+    const j = await r.json().catch(() => ({})) as { chatId?: unknown; title?: unknown; created?: unknown; error?: unknown };
+    if (typeof j.error === 'string' && j.error) return j.error;
+    if (!r.ok || typeof j.chatId !== 'string' || !j.chatId) return r.status === 404 ? 'module teams éteint là-bas, poste absent de `peers` ici, ou serveur trop ancien' : `HTTP ${r.status}`;
+    return { chatId: j.chatId, title: typeof j.title === 'string' && j.title ? j.title : a.title, created: j.created === true };
+  } catch (e) { return `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`; }
+}
+/** Ce que la session lit en retour de « room ». */
+export function roomLine(r: RoomAnswer, people: number): string {
+  return `${r.created ? 'fil dédié créé' : 'fil dédié de cette session'} « ${r.title} » — chatId ${r.chatId}. Pose ta question dans CE chat (teams_send_chat_message), pas dans le chat 1:1 :`
+    + ` il ne porte que cette session, toute réponse y est pour toi. Tes prochains messages à ${people > 1 ? 'ces personnes' : 'cette personne'} y retournent (même commande : même fil).`;
+}
+
 async function askShare(cfg: WatcherConfig, machine: string): Promise<{ status: number; body: unknown }> {
   const r = await fetch(`${cfg.serverUrl}/api/peer/${machine}/teams-share`, { signal: AbortSignal.timeout(8000) });
   return { status: r.status, body: await r.json().catch(() => null) };
@@ -3426,7 +3524,7 @@ async function main(argv: string[]): Promise<number> {
     if (t && typeof t === 'object' && !Array.isArray(t)) file = t as Partial<WatcherConfig>;
     peers = normPeers(raw?.peers);
   }
-  const cfg: WatcherConfig = { ...defaultConfig, ...file, calendar: { ...defaultCalendar, ...(file.calendar ?? {}) }, inbound: { ...defaultInbound, ...(file.inbound ?? {}) }, conversations: { ...defaultConversations, ...(file.conversations ?? {}) }, digest: normDigest(file.digest) };
+  const cfg: WatcherConfig = { ...defaultConfig, ...file, calendar: { ...defaultCalendar, ...(file.calendar ?? {}) }, inbound: { ...defaultInbound, ...(file.inbound ?? {}) }, conversations: { ...defaultConversations, ...(file.conversations ?? {}) }, digest: normDigest(file.digest), rooms: normRooms(file.rooms) };
   cfg.ticketWatch = normTicketWatch(file.ticketWatch);
   cfg.hub = normMachine(file.hub); cfg.peers = cfg.hub ? [] : peers;
   // Un autre poste lit Teams pour celui-ci : ce qui porte sur tous les fils (entrantes, vue, récap) est à lui.
@@ -3487,6 +3585,32 @@ async function main(argv: string[]): Promise<number> {
     const err = cfg.hub ? await followByHub(cfg, cmd, argv[1] ?? '', sid) : cmd === 'follow' ? linkConversation(dir, argv[1] ?? '', sid, Date.now(), { fromNow: true }) : unlinkConversation(dir, argv[1] ?? '', Date.now());
     if (err) { console.error(err); return 1; }
     console.log(cmd === 'follow' ? 'fil suivi : les prochains messages te seront remis' : 'fil détaché'); return 0;
+  }
+  if (cmd === 'room') {
+    // node teams-watcher.ts room <personne>… --title "<titre>" [--session <id>] — la session ouvre (ou retrouve) son fil dédié.
+    // « room --stdin » : la même demande en JSON, réponse en JSON (route /api/teams-room : un autre poste la fait créer ici).
+    const json = argv[1] === '--stdin';
+    if (!cfg.rooms.enabled) { console.error(`fils dédiés éteints${json ? ' sur le poste veilleur' : ''} : { "rooms": { "enabled": true } } dans modules.teams (config.json)`); return 1; }
+    let raw: unknown;
+    if (json) { try { raw = JSON.parse(readFileSync(0, 'utf8')); } catch { console.error('demande illisible'); return 1; } }
+    else {
+      const members: string[] = [], rest = argv.slice(1);
+      for (let i = 0; i < rest.length; i++) { const a = rest[i]!; if (!a.startsWith('--')) members.push(a); else if (!a.includes('=')) i++; }
+      const f = parseFlags(rest);
+      raw = { sessionId: f.session || process.env.CLAUDE_CODE_SESSION_ID || '', members, title: f.title ?? '' };
+    }
+    const ask = roomAsk(raw);
+    if (typeof ask === 'string') { console.error(ask); return 1; }
+    let ans: RoomAnswer | string | null = knownRoom(dir, ask);
+    if (!ans && cfg.hub) { ans = await roomByHub(cfg, ask); if (typeof ans !== 'string') saveRoom(dir, ask, ans.chatId, ans.title, Date.now()); }
+    else if (!ans) {
+      let token = '';
+      const post: GraphSend = async (path, body) => graphPostJson(token ||= await accessToken(cfg, dir, cfg.roomScope).catch((e: Error) => { throw new Error(`${e.message} — relancer « login » pour accorder Chat.Create`); }), path, body);
+      ans = await openRoom(dir, ask, Date.now(), readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, post);
+    }
+    if (typeof ans === 'string') { console.error(ans); return 1; }
+    if (json) process.stdout.write(JSON.stringify(ans)); else console.log(roomLine(ans, ask.members.length));
+    return 0;
   }
   if (cmd === 'send') {
     // node teams-watcher.ts send <chatId> — le texte arrive sur stdin (bouton « Répondre » de la page).
