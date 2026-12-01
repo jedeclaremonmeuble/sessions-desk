@@ -399,7 +399,7 @@ function businessAskFill(msg) {
   const t = $('sendtext'); if (!t || t.disabled) return false;
   t.value = msg; t.dispatchEvent(new Event('input')); t.focus(); return true;
 }
-// Un point d'attention « choix par défaut » (attentionBlock, app.js) à faire trancher par un collègue : la consigne va
+// Un point d'attention « choix par défaut » (pointsBlock, app.js) à faire trancher par un collègue : la consigne va
 // dans la zone de réponse, adressée à la première personne que le ticket de la session concerne — sinon à un nom à
 // compléter avant l'envoi. Faux si la zone de réponse n'est pas disponible.
 function businessAskPoint(it, text) {

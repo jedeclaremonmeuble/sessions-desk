@@ -182,6 +182,10 @@ writeFileSync(join(claude, 'state', 'sessions-dashboard-seen.json'), JSON.string
 writeFileSync(join(claude, 'state', 'sessions-dashboard-open-points.json'), JSON.stringify({ [demos[4]!.id]: { key: 'demo', at: t0, points: [
   { id: 'demo-1', text: 'Re-run the load test once the staging database is restored', wait: 'staging database restored', since: t0 - 26 * 60000, state: 'open' },
   { id: 'demo-2', text: 'Remove the Node 20 image from the CI matrix', wait: '', since: t0 - 26 * 60000, state: 'open' }] } }));
+// Caveats (attention.ts): what the same session declared when delivering — shown in the same block as its open points.
+writeFileSync(join(claude, 'state', 'sessions-dashboard-attention.json'), JSON.stringify({ [demos[4]!.id]: [
+  { id: '1', kind: 'note', text: 'Node 22 drops the legacy OpenSSL provider: the export to the old billing gateway is not covered by the tests', ticket: null, at: t0 - 26 * 60000, ack: null },
+  { id: '2', kind: 'default', text: 'Kept npm 10 rather than moving to npm 11, since nobody answered the question', ticket: null, at: t0 - 26 * 60000, ack: null }] }));
 // Bandeau d'usage : un relevé au format de la sonde (usage-probe.ts), pour le compte « connecté » de la démo.
 const reset = new Date(t0 + 4.2 * 86_400_000).toISOString();
 writeFileSync(join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'demo-account', emailAddress: 'you@example.com', planDisplayName: 'Max' },
