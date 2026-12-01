@@ -158,6 +158,8 @@ export function orderArgs(j: unknown): string[] | null {
     case 'unlink': a = ['unlink', hd]; break;
     case 'review': a = ['review', hd]; break;
     case 'rework': a = ['rework', hd]; break;
+    // Livraison refusée pour conflit : la résolution automatique du lanceur, relancée (il refuse s'il n'en connaît pas).
+    case 'resolve': a = ['resolve', hd]; break;
     case 'recette-skip': a = ['recette', 'skip', hd]; break;
     case 'verdict': { const v = psString(o.value); a = ['ok', 'partiel', 'faux'].includes(v) ? ['verdict', hd, v] : null; break; }
     case 'decide': {

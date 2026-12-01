@@ -10,7 +10,7 @@ export const STAGES = ['diagnosing', 'diagnosis-held', 'diagnosis-skipped', 'dia
 export type Stage = typeof STAGES[number];
 
 /** Gestes proposés dans le bloc « Piloter » (la page y ajoute ses propres filtres sur le feu vert). */
-export type Order = 'go' | 'merge' | 'review' | 'recette-skip' | 'rework' | 'session' | 'verdict' | 'adopt' | 'retry' | 'resolved' | 'close';
+export type Order = 'go' | 'merge' | 'review' | 'recette-skip' | 'rework' | 'session' | 'verdict' | 'adopt' | 'retry' | 'resolved' | 'resolve' | 'close';
 /** Ce que le diagnostic posé CONCLUT, publié par le lanceur à côté de l'étape : un correctif de code est possible
  *  (`fix`), un geste est à faire à la main (`manual` : réglage, donnée…), ou il n'y a rien à corriger (`none`). */
 export type Conclusion = 'fix' | 'manual' | 'none';
@@ -243,7 +243,8 @@ function stageOrders(stage: string | null, known: boolean, phase: string, pr: bo
 
 /** Livraison REFUSÉE par le lanceur : « Livrer la PR » serait refusé à l'identique ⇒ la suite qui a un sens.
  *  Commits ajoutés après les contrôles ⇒ les relire, puis livrer CE sha ; panne technique ⇒ relancer ; conflit ⇒
- *  reprendre en session, puis « conflit résolu » ; doublon ⇒ reprendre en session (aucun commit ne le lève). Autre
+ *  reprendre en session, ou relancer la résolution automatique du lanceur (`resolve` : quand ce refus est visible, la
+ *  sienne s'est arrêtée — session qui renonce, contrôle rouge, PR modifiée entre-temps), puis « conflit résolu » ; doublon ⇒ reprendre en session (aucun commit ne le lève). Autre
  *  refus, ou d'une nature que cette version ne connaît pas (un contrôle a dit non, ou a planté) ⇒ reprendre en
  *  session d'abord, puis « PR corrigée : relire, puis livrer » ; rien ne dit pour autant que la PR est en cause,
  *  donc relancer reste offert. La nature publiée reste celle du DERNIER refus tant qu'aucune livraison n'est
@@ -253,7 +254,7 @@ function refusedOrders(list: Order[], refusalKind: unknown): Order[] {
   const swap = (to: Order): Order[] => list.map((o) => (o === 'merge' ? to : o));
   if (refusalKind === 'head-changed') return [...swap('adopt'), 'session'];
   if (refusalKind === 'technical') return [...swap('retry'), 'session'];
-  if (refusalKind === 'conflict') return [...swap('session'), 'resolved'];
+  if (refusalKind === 'conflict') return [...list.flatMap((o): Order[] => (o === 'merge' ? ['session', 'resolve'] : [o])), 'resolved'];
   if (refusalKind === 'duplicate') return swap('session');
   return [...swap('session'), 'resolved', 'retry'];
 }
@@ -396,14 +397,14 @@ export function standingOffered(stage: string | null, wait: ViewWait | null): bo
   return family !== 'delivery' && family !== 'dead' && !(wait && wait.refusalKind);
 }
 
-/** Ordre DÉPOSÉ auprès du lanceur et pas encore pris. Ses commandes `merge`, `review`, `recette skip`, `recette` et
- *  `rework` écrivent un fichier (`go/<action>-<demande>.json`) que la passe suivante reprend puis efface, accepté ou
+/** Ordre DÉPOSÉ auprès du lanceur et pas encore pris. Ses commandes `merge`, `review`, `recette skip`, `recette`,
+ *  `rework` et `resolve` écrivent un fichier (`go/<action>-<demande>.json`) que la passe suivante reprend puis efface, accepté ou
  *  refusé ; la nouvelle étape n'est écrite qu'à ce moment, une à deux minutes après le clic. `at` : moment de l'ordre (ms). */
 export type DroppedOrder = { hd: string; action: DroppedAction; at: number; taken?: boolean };
 /** Actions dont le fichier d'ordre est lu, et ce que la demande devient en l'attendant : la livraison part en
- *  `delivering` ; relecture, recette (faite ou sautée) et reprise rendent la main au lanceur sur la PR (`pr-review`,
+ *  `delivering` ; relecture, recette (faite ou sautée), reprise et résolution de conflit rendent la main au lanceur sur la PR (`pr-review`,
  *  ce qu'il écrira lui-même en les prenant). Dans l'ordre où l'on retient l'une plutôt que l'autre. */
-export const DROPPED_ACTIONS = ['merge', 'review', 'recette-skip', 'recette', 'rework'] as const;
+export const DROPPED_ACTIONS = ['merge', 'review', 'recette-skip', 'recette', 'rework', 'resolve'] as const;
 export type DroppedAction = typeof DROPPED_ACTIONS[number];
 const DROPPED: Record<DroppedAction, { stage: Stage; from: Family[]; fr: string; en: string }> = {
   'merge': { stage: 'delivering', from: ['phase', 'working', 'pr', 'dead'], fr: 'livraison demandée', en: 'delivery requested' },
@@ -411,6 +412,7 @@ const DROPPED: Record<DroppedAction, { stage: Stage; from: Family[]; fr: string;
   'recette-skip': { stage: 'pr-review', from: ['pr'], fr: 'recette sautée, relecture libérée', en: 'testing skipped, review released' },
   'recette': { stage: 'pr-review', from: ['pr'], fr: 'recette demandée', en: 'testing requested' },
   'rework': { stage: 'pr-review', from: ['pr'], fr: 'reprise demandée', en: 'rework requested' },
+  'resolve': { stage: 'pr-review', from: ['pr'], fr: 'résolution du conflit demandée', en: 'conflict resolution requested' },
 };
 /** Ordre retenu d'une vue à l'autre : `raw`, l'étape de la demande telle que le lanceur la publiait quand l'ordre a
  *  été vu ; `goneAt`, la première vue où son fichier n'y était plus (0 : il y est encore). */
