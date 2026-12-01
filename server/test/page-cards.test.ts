@@ -11,7 +11,9 @@ function grab(name: string): string {
   return m[0];
 }
 const cardFr = js.match(/\nconst CARD_FR = \{.*\};\n/)![0];
-type Fns = { shownRuns: (r: unknown[] | null, c: unknown[] | null, s: number, sel?: string | null) => { hd: string; at: number }[]; withCards: (i: unknown[], c: unknown[]) => Record<string, unknown>[];
+type Draft = { picks: Record<string, string[]>; others: Record<string, string> };
+type Fns = { cardDraft: (ui: { hd: string | null; drafts: Record<string, Draft>; busy: boolean }, hd: string, id: string) => Draft;
+ shownRuns: (r: unknown[] | null, c: unknown[] | null, s: number, sel?: string | null) => { hd: string; at: number }[]; withCards: (i: unknown[], c: unknown[]) => Record<string, unknown>[];
   cardForm: (c: unknown) => { title: string; neighbours: number; questions: { id: string; open: boolean; multi: boolean; required: boolean; options: { id: string; recommended: boolean }[] }[] };
   cardAnswers: (c: unknown, p: unknown, o: unknown) => { answers?: unknown[]; missing?: string[]; error?: string };
   cardAnsweredText: (hd: string, missing: string[], j: unknown) => string;
@@ -22,8 +24,29 @@ type Fns = { shownRuns: (r: unknown[] | null, c: unknown[] | null, s: number, se
   decisionRefs: (d: unknown, hd: string) => string[];
   decisionElsewhere: (at: number, refs: string[], runs: unknown[] | null) => { hd: string; run: { dir: string } | null }[] };
 const decidedFr = js.match(/\nconst DECIDED_FR = \{.*\};\n/)![0];
-const fns = new Function(PAGE_TICKETS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere'].map(grab).join('\n')
-  + '\nreturn { shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere };')() as Fns;
+const fns = new Function(PAGE_TICKETS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere', 'cardDraft'].map(grab).join('\n')
+  + '\nreturn { cardDraft, shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere };')() as Fns;
+
+describe('plusieurs cartes sur une demande', () => {
+  test('cardDraft : un brouillon par carte, que le dessin des autres cartes ne remet pas à zéro', () => {
+    const ui = { hd: null, drafts: {}, busy: false };
+    // Le dessin passe sur les trois cartes ; un clic coche une option de la première ; le dessin repasse.
+    for (const id of ['7', '8', '9']) fns.cardDraft(ui, '42', id);
+    fns.cardDraft(ui, '42', '7').picks.q = ['a'];
+    fns.cardDraft(ui, '42', '8').others.date = 'demain';
+    for (const id of ['7', '8', '9']) fns.cardDraft(ui, '42', id);
+    expect(fns.cardDraft(ui, '42', '7')).toEqual({ picks: { q: ['a'] }, others: {} });
+    expect(fns.cardDraft(ui, '42', '8')).toEqual({ picks: {}, others: { date: 'demain' } });
+    expect(fns.cardDraft(ui, '42', '9')).toEqual({ picks: {}, others: {} });
+  });
+  test('cardDraft : changer de demande oublie les brouillons', () => {
+    const ui = { hd: null, drafts: {}, busy: true };
+    fns.cardDraft(ui, '42', '7').picks.q = ['a'];
+    expect(fns.cardDraft(ui, '43', '7')).toEqual({ picks: {}, others: {} });
+    expect(fns.cardDraft(ui, '42', '7')).toEqual({ picks: {}, others: {} });
+    expect(ui.busy).toBe(true);
+  });
+});
 
 describe('après « Envoyer les réponses »', () => {
   test('cardAnsweredText : ce que l’orchestrateur a fait de la réponse, sinon la phrase d’avant', () => {
