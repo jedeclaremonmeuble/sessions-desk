@@ -141,7 +141,7 @@ function tilePending(hd) {
 // Tout ce dont dépend le rendu d'une tuile du lanceur : la tuile n'est refaite que s'il change.
 function mosaicRunSig(it) {
   const r = it.run, vw = viewOf(it), wait = requestWait(it), h = hdInfo[r.hd];
-  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, vw.band && vw.band.pr, (vw.fixKinds || []).join(','), flagsNamed(vw.fixFlags, vw.flags), JSON.stringify(trackTag(vw.tracking)), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
+  return [runSub(it), JSON.stringify(it.cards || []), vw.stage, vw.band && vw.band.kind, vw.band && vw.band.look, vw.band && vw.band.pr, vw.band && (vw.band.flagsOff || []).join(','), vw.band && (vw.band.flagsOn || []).join(','), (vw.fixKinds || []).join(','), flagsNamed(vw.fixFlags, vw.flags), JSON.stringify(trackTag(vw.tracking)), wait && wait.detail, wait && wait.stage, r.detail, it.pr,
     closedOf(it), JSON.stringify((h && h.value) || null), (tileOrder(String(r.hd)) || {}).look || ''].join('|');
 }
 // ── Lanceur (🤖) : supervision des claude -p du diagnostic automatique — santé, runs en cours, tickets qui attendent,
@@ -150,6 +150,13 @@ const STAGE_FR = { 'pr-awaiting-approval':T('PR en attente de validation', 'PR a
   'in-production':T('en production', 'in production'), 'diagnosis-skipped':T('diagnostic écarté', 'diagnosis skipped'), 'dev-abandoned':T('dev abandonné', 'dev abandoned'), 'pr-closed':T('PR fermée', 'PR closed'),
   'diagnosing':T('diagnostic en cours', 'diagnosis in progress'), 'diagnosis-failed':T('diagnostic en échec', 'diagnosis failed'), 'dev-queued':T('dev en file', 'dev queued'), 'dev-running':T('dev en cours', 'dev in progress'),
   'deploy-failed':T('déploiement en échec', 'deployment failed'), 'deploy-unknown':T('pas vue en production', 'not seen in production'), 'rollback-requested':T('retour arrière demandé', 'rollback requested'), 'reverting':T('retour arrière en cours', 'rollback in progress') };
+// L'étape d'une demande, en mots. « En production » avec un flag de la livraison éteint se dit : sinon l'étiquette
+// est la même que pour une livraison active. PURE (testée : server/test/page-delivering.test.ts).
+function stageWord(v) {
+  if (!v || !v.stage) return '';
+  const w = STAGE_FR[v.stage] || v.stage, b = v.band;
+  return b && b.look === 'dark' ? w + T(', flag éteint', ', flag off') : w;
+}
 const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge', flag:T('flag en prod', 'flag in prod'), script:T('script à publier', 'script to publish') };
 function openLauncher() { if (launcherOff()) return; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
   clearInterval(launchTimer); launchTimer = setInterval(loadLauncher, 10000); renderList(); renderDetail(true); loadLauncher(); }
@@ -364,7 +371,7 @@ function requestNow(it) {
   if (r.running) return '⏳ ' + (RUN_FR[r.phase] || r.phase) + T(' en cours', ' running');
   if (it.todo || it.carried) return (it.todo || it.carried).text;
   if (it.wait && it.wait.dropped) return T('⏳ ordre déposé, le lanceur le prend à sa prochaine passe', '⏳ order filed, the launcher takes it on its next pass');
-  return STAGE_FR[v.stage] || v.stage || it.outcome || '';
+  return stageWord(v) || it.outcome || '';
 }
 // Ouvrir le détail d'une demande SUR un geste : le formulaire de l'ordre est déjà déplié (confirmation de livraison,
 // consigne du feu vert, mot de clôture) — rien ne part sans le bouton du formulaire.
@@ -430,7 +437,7 @@ function inboxSection(main) {
   const grow = x => {
     const it = byHd.get(x.hd), l = givenLine(x), run = (runData.runs || []).find(r => String(r.hd) === x.hd), title = (it && it.run.title) || (run && run.title) || '';
     // Demande sortie de la liste (livrée hier, close) : son étape se lit encore sur son dernier run.
-    const d = el('div', 'notif done'), state = requestNow(it) || (run && run.view && (STAGE_FR[run.view.stage] || run.view.stage)) || '';
+    const d = el('div', 'notif done'), state = requestNow(it) || (run && run.view && stageWord(run.view)) || '';
     d.append(el('span', 'dot'), el('span', 'when', new Date(x.at).toLocaleString(LOCALE, { weekday:'short', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })),
       el('span', 'nt', l.head + ' · ' + refOf(x.hd) + (title ? ' — ' + title : '')));
     if (l.more) d.append(el('span', 'nx', l.more));
@@ -1225,7 +1232,7 @@ function renderRunDetail(it, force) {
   head.append(el('div', 'dtitle', refOf(r.hd) + (r.title ? ' — ' + r.title : '')));
   // Demande close : la pastille le dit, au lieu de l'étape où elle s'est arrêtée (« dev abandonné » à côté de
   // « Demande close ») ; l'étape reste lisible au survol.
-  const chip = el('span', 'chip'), stageLabel = STAGE_FR[vw.stage] || vw.stage || T('sans étape', 'no stage'), shut = closedOf(req);
+  const chip = el('span', 'chip'), stageLabel = stageWord(vw) || T('sans étape', 'no stage'), shut = closedOf(req);
   chip.append(el('span', 'dot'), shut ? (shut === 'dropped' && (abandonedOf(r.hd) || {}).noFix ? T('close sans correctif', 'closed without a fix') : CLOSED_FR[shut]) : stageLabel);
   if (shut) chip.title = T('Arrêtée à l’étape : ', 'Stopped at stage: ') + stageLabel;
   head.append(chip);
@@ -1507,10 +1514,10 @@ function flagsNamed(names, fl) {
 // APRÈS la livraison (flag à allumer) et le feu vert ne comptent pas : elles ne portent pas sur ce qui a été codé.
 // → { n, text } ou null. PURE (testée : server/test/page-delivering.test.ts).
 function openAtDelivery(band, cards) {
-  if (!band || (band.look !== 'onway' && band.look !== 'prod')) return null;
+  if (!band || (band.look !== 'onway' && band.look !== 'prod' && band.look !== 'dark')) return null;
   const n = (Array.isArray(cards) ? cards : []).filter(c => c && c.kind !== 'flag' && c.kind !== 'validation').length;
   if (!n) return null;
-  const done = band.look === 'prod';
+  const done = band.look === 'prod' || band.look === 'dark';
   return { n, text: n > 1
     ? T('⚠ ' + (done ? 'Livrée' : 'En livraison') + ' avec ' + n + ' questions restées sans réponse : le développement a tranché par défaut. Réponds aux cartes pour confirmer ces choix ou les corriger.',
       '⚠ ' + (done ? 'Shipped' : 'Shipping') + ' with ' + n + ' questions left unanswered: the development decided by default. Answer the cards to confirm these choices or correct them.')
@@ -1519,6 +1526,11 @@ function openAtDelivery(band, cards) {
 }
 function deliveryState(band, stage, pr, pend, kinds, flags) {
   if (!band) return null;
+  // En production : le lanceur dit les flags de la livraison. Un flag éteint — le code est déployé, la fonction
+  // n'est pas active : ce n'est pas « livrée et déployée ». Sans flag publié, rien n'est affirmé d'eux.
+  const off = band.kind === 'in-production' && Array.isArray(band.flagsOff) ? band.flagsOff : [], lit = band.kind === 'in-production' && Array.isArray(band.flagsOn) ? band.flagsOn : [];
+  if (off.length) return { look: band.look, text: T('📦 En production, inactive — code déployé, flag' + (off.length > 1 ? 's ' : ' ') + off.join(', ') + (off.length > 1 ? ' éteints' : ' éteint') + ' en production',
+    '📦 In production, inactive — code deployed, flag' + (off.length > 1 ? 's ' : ' ') + off.join(', ') + ' off in production') };
   // Diagnostic sans correctif de code : ce que la note annonce (types du lanceur), en mots. Type inconnu : tu.
   const kindFr = { none:T('rien à corriger dans l’outil', 'nothing to fix in the tool'), usage:T('question d’usage', 'usage question'), external:T('cause extérieure', 'external cause'),
     config:T('configuration', 'configuration'), data:T('données', 'data'), metabase:'Metabase', flag:T('feature flag', 'feature flag') + (flags ? T(' : ', ': ') + flags : '') };
@@ -1527,7 +1539,7 @@ function deliveryState(band, stage, pr, pend, kinds, flags) {
     '✅ Delivery requested' + (pend.at ? ' at ' + hhmm(pend.at) : '') + ' — order taken, waiting for the launcher (next pass) · PR' + (pr ? ' #' + pr : '') + ' not in production yet') };
   const n = pr ? ' #' + pr : '', not = T('⏳ Pas encore en production — ', '⏳ Not in production yet — '), none = T('⛔ Rien en production — ', '⛔ Nothing in production — ');
   const text = {
-    'in-production': T('🚀 En production — livrée et déployée', '🚀 In production — shipped and deployed'),
+    'in-production': T('🚀 En production — livrée et déployée', '🚀 In production — shipped and deployed') + (lit.length ? T(' · flag' + (lit.length > 1 ? 's ' : ' ') + lit.join(', ') + (lit.length > 1 ? ' allumés' : ' allumé'), ' · flag' + (lit.length > 1 ? 's ' : ' ') + lit.join(', ') + ' on') : ''),
     'merged-outside': T('🚀 Livrée hors du lanceur — PR' + (band.pr ? ' #' + band.pr : n) + ' mergée', '🚀 Shipped outside the launcher — PR' + (band.pr ? ' #' + band.pr : n) + ' merged'),
     'deploying': not + T('PR' + n + ' mergée, déploiement en cours', 'PR' + n + ' merged, deploying'),
     'delivering': not + T('livraison de la PR' + n + ' en cours', 'PR' + n + ' delivery in progress'),

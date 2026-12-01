@@ -310,6 +310,21 @@ describe('bandeau de livraison', () => {
     expect(done('pr-review').band?.kind).toBe('pr-open');
     expect(done('etape-nouvelle').band?.kind).toBe('unknown');
   });
+  test('en production, flag de la livraison éteint : ni « prod » ni « terminée »', () => {
+    const prod = (o: Partial<ViewInput> = {}) => view({ stage: 'in-production', waitingOn: 'recap', phase: 'production', outcome: 'in-production', ...o });
+    // Le lanceur ne dit rien des flags (livraison sans flag, lanceur plus ancien) : comme avant.
+    expect(prod()).toMatchObject({ band: { look: 'prod', kind: 'in-production' }, ball: 'done' });
+    for (const junk of [null, 'mon-flag', [], [42, '', 'a b', '<x>']]) expect(prod({ flagsOff: junk, flagsOn: junk }).band, String(junk)).toEqual({ look: 'prod', kind: 'in-production' });
+    // Flag éteint : le code est déployé, la fonction non — bandeau à part, et il reste quelque chose à faire.
+    expect(prod({ flagsOff: ['mon-flag'] })).toMatchObject({ band: { look: 'dark', kind: 'in-production', flagsOff: ['mon-flag'] }, ball: 'other' });
+    expect(prod({ flagsOff: ['a', 'a', 'b'], flagsOn: ['b', 'c'] }).band).toEqual({ look: 'dark', kind: 'in-production', flagsOff: ['a', 'b'], flagsOn: ['c'] });
+    // Flag allumé : livrée et active, le bandeau peut le nommer.
+    expect(prod({ flagsOn: ['mon-flag'] })).toMatchObject({ band: { look: 'prod', kind: 'in-production', flagsOn: ['mon-flag'] }, ball: 'done' });
+    // Ces champs ne comptent qu'en production.
+    expect(view({ stage: 'deploying', flagsOff: ['mon-flag'] }).band).toEqual({ look: 'onway', kind: 'deploying' });
+    // Demande abandonnée : close, quoi que disent les flags.
+    expect(prod({ flagsOff: ['mon-flag'], abandoned: true })).toMatchObject({ closed: 'dropped', ball: 'done' });
+  });
   test('étape inconnue : bandeau neutre, rien n’est affirmé de la livraison', () => {
     expect(band('etape-nouvelle', 42)).toEqual({ look: 'none', kind: 'unknown' });
   });

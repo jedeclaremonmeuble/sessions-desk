@@ -1237,7 +1237,9 @@ restrictions on hover. Its line carries a tag in two cases only: a flag that is 
 `missing` (red), and a `created` flag still `off` in the last environment once the pull request is merged (orange).
 A flag that is only `touched` is never flagged: detection in a diff can be wrong. The detail of a
 launcher request shows the same block, and when its diagnosis concludes to a flag to switch (`fixFlags` in the
-launcher's `stages.json`), the banner names the flag and its state. A command that fails or prints something else
+launcher's `stages.json`), the banner names the flag and its state. Once a request is in production, the launcher
+can also publish the flags of the delivery (`flagsOff`, `flagsOn`): a flag still off reads "in production, inactive"
+instead of "shipped and deployed", so code that is deployed but switched off is not mistaken for a live feature. A command that fails or prints something else
 leaves the last reading in place, flagged. `modules.flags` is a protected setting; it applies without
 a restart.
 
