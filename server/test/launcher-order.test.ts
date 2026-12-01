@@ -22,6 +22,7 @@ describe('orderArgs : la commande tapée pour chaque ordre', () => {
     expect(orderArgs({ hd: '7', order: 'review' })).toEqual(['review', '7']);
     expect(orderArgs({ hd: '7', order: 'rework' })).toEqual(['rework', '7']);
     expect(orderArgs({ hd: '7', order: 'recette-skip' })).toEqual(['recette', 'skip', '7']);
+    expect(orderArgs({ hd: '7', order: 'resolve' })).toEqual(['resolve', '7']);
     expect(orderArgs({ hd: '7', order: 'verdict', value: 'partiel', text: 'cause juste, correctif faux' })).toEqual(['verdict', '7', 'partiel', '--', 'cause juste, correctif faux']);
     expect(orderArgs({ hd: '7', order: 'verdict', value: 'bof' })).toBeNull();
   });

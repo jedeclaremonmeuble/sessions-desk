@@ -89,7 +89,7 @@ describe('livraison refusée : « Livrer la PR » cède à la suite qui a un sen
     expect(refused('technical')).toEqual(['retry', 'review', 'recette-skip', 'rework', 'session']);
   });
   test('conflit : reprendre en session, puis relire la PR rebasée et la livrer', () => {
-    expect(refused('conflict')).toEqual(['session', 'review', 'recette-skip', 'rework', 'resolved']);
+    expect(refused('conflict')).toEqual(['session', 'resolve', 'review', 'recette-skip', 'rework', 'resolved']);
   });
   test('doublon : reprendre en session seulement', () => {
     expect(refused('duplicate')).toEqual(['session', 'review', 'recette-skip', 'rework']);
@@ -458,7 +458,7 @@ describe('ordre déposé, pas encore pris par le lanceur (withDroppedOrders)', (
     expect(v.todo).toBeNull();
   });
   test('relecture, recette, recette sautée, reprise : la main au lanceur sur la PR, plus aucun geste ni « à toi »', () => {
-    for (const action of ['review', 'recette', 'recette-skip', 'rework'] as const) {
+    for (const action of ['review', 'recette', 'recette-skip', 'rework', 'resolve'] as const) {
       const w = one(pr, action);
       expect(w).toMatchObject({ stage: 'pr-review', waitingOn: 'runner', since: NOW - MIN, dropped: action, prNumber: 42 });
       const v = view({ phase: 'relecture', stage: 'pr-awaiting-approval', wait: w as ViewWait });

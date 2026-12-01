@@ -352,7 +352,7 @@ function givenRows(given, runs, now) {
   }
   return out.filter(x => now - x.at < 7 * 86400000).sort((a, b) => b.at - a.at);
 }
-const GIVEN_FR = { go:T('▶ Feu vert donné', '▶ Go-ahead given'), merge:T('🚀 Livraison demandée', '🚀 Delivery requested'), review:T('🔎 Relecture demandée', '🔎 Review requested'), rework:T('🔁 Reprise demandée', '🔁 Rework requested'),
+const GIVEN_FR = { go:T('▶ Feu vert donné', '▶ Go-ahead given'), merge:T('🚀 Livraison demandée', '🚀 Delivery requested'), review:T('🔎 Relecture demandée', '🔎 Review requested'), rework:T('🔁 Reprise demandée', '🔁 Rework requested'), resolve:T('🔀 Résolution du conflit demandée', '🔀 Conflict resolution requested'),
   'recette-skip':T('⏭ Recette sautée', '⏭ Testing skipped'), abandon:T('🗑️ Sujet abandonné', '🗑️ Subject dropped'), close:T('✔ Demande close sans correctif', '✔ Request closed without a fix'),
   unlink:T('✂ Sortie du groupe « même panne »', '✂ Taken out of the "same failure" group'),
   verdict:T('⚖️ Verdict du diagnostic', '⚖️ Diagnosis verdict'), decide:T('✅ Décision donnée', '✅ Decision given'), answer:T('💬 Carte répondue', '💬 Card answered') };
@@ -2015,7 +2015,7 @@ const DONE_BY_HAND = T('✔ Geste fait — clore la demande', '✔ Action done �
 const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
   abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), scope:T('📐 Démarrer une session de cadrage', '📐 Start a scoping session'), close:T('✔ Clore la demande', '✔ Close the request'),
   adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
-  resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session'), delegate:T('🤝 Confier le geste à quelqu’un', '🤝 Hand the action to someone'),
+  resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), resolve:T('🔀 Relancer la résolution automatique', '🔀 Rerun the automatic resolution'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session'), delegate:T('🤝 Confier le geste à quelqu’un', '🤝 Hand the action to someone'),
   apply:T('⚙️ Lancer la mise à jour de la configuration telle que proposée', '⚙️ Apply the configuration update as proposed') };
 // Livraison refusée : la NATURE du refus, publiée par le lanceur (stages.json → waiting.refusalKind), remplace « Livrer
 // la PR » par la suite qui a un sens (adopt, retry, session, resolved) — choisie par le serveur avec les autres gestes.
@@ -2068,6 +2068,7 @@ const ORDER_HELP = {
   rework: T('Le lanceur reprend la PR lui-même, avec ta consigne.', 'The launcher reworks the PR itself, with your instruction.'),
   session: T('Ouvre une session Claude préremplie sur la PR : tu y suis et décides de la suite. Rien n’est mergé sans ton go.', 'Opens a Claude session prefilled on the PR: you follow it and decide. Nothing is merged without your go-ahead.'),
   resolved: T('Après correction de la PR : relire les commits ajoutés, puis livrer.', 'After the PR is fixed: review the added commits, then ship.'),
+  resolve: T('Le lanceur retente de résoudre le conflit lui-même (session, contrôles rejoués, relecture) ; la livraison attendra un nouvel ordre.', 'The launcher tries again to resolve the conflict itself (session, checks replayed, review); the delivery will wait for a new order.'),
   adopt: T('Relire ce qui est arrivé sur la PR après les contrôles, puis livrer.', 'Review what reached the PR after the checks, then ship.'),
   retry: T('Rejoue la livraison sur la même PR (rebase, contrôles, merge) : la suite quand le refus ne tenait pas à la PR.', 'Replays the delivery on the same PR (rebase, checks, merge): the way on when the refusal was not about the PR.'),
   abandon: T('Clôt la demande sans correctif ; ton mot prévient le demandeur.', 'Closes the request without a fix; your note tells the requester.'),
