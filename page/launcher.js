@@ -1026,7 +1026,8 @@ function guideOf(g) {
       go: g.cards ? T('Décide sur la carte ci-dessous : « Lancer » met le correctif en file.', 'Decide on the card below: "Start" queues the fix.')
         : T('Donne le feu vert (avec une consigne au besoin) pour mettre le correctif en file ; sinon, abandonne le sujet.', 'Give the go-ahead (with an instruction if needed) to queue the fix; otherwise, drop the subject.'),
       pr: T('Valide la PR' + pr + ' : « Livrer » la mène jusqu’à la production sans autre intervention ; sinon fais-la relire ou reprendre.', 'Approve PR' + pr + ': "Ship" takes it to production with no further action; otherwise have it reviewed or reworked.'),
-      refused: T('La livraison de la PR' + pr + ' a été refusée : les gestes proposés sont ceux qui lèvent ce refus.', 'The delivery of PR' + pr + ' was refused: the orders offered are the ones that clear this refusal.'),
+      refused: g.refusal ? g.refusal.why + ' ' + g.refusal.todo
+        : T('La livraison de la PR' + pr + ' a été refusée : les gestes proposés sont ceux qui lèvent ce refus.', 'The delivery of PR' + pr + ' was refused: the orders offered are the ones that clear this refusal.'),
       scope: T('Un cadrage a été ouvert pour ce sujet : rien ne sera développé avant lui, et personne ne le mène à ta place. Le numéro ci-dessus est celui de la demande de cadrage : aucune session ne la porte encore. « Démarrer une session de cadrage » en prépare une neuve sur cette demande. Le feu vert reste possible si tu décides de t’en passer ; cette demande-ci se clôt avec le chantier.',
         'A scoping was opened for this subject: nothing will be developed before it, and nobody runs it for you. The number above is that of the scoping request: no session carries it yet. "Start a scoping session" prepares a fresh one on that request. The go-ahead stays possible if you decide to do without it; this request closes with the work.'),
       close: T('Le diagnostic conclut qu’il n’y a rien à corriger : clos la demande, ton mot prévient le demandeur.', 'The diagnosis concludes there is nothing to fix: close the request, your note tells the requester.'),
@@ -1198,10 +1199,19 @@ function renderRunDetail(it, force) {
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
   { const dt = decidedTodo(req), dd = dt ? decidedState(req).all[0] : null;
-    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed' });
+    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed',
+      refusal: req.todo && req.todo.kind === 'refused' && wait ? refusalHelp(wait.refusal) : null });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
     if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
+    // Les erreurs de la fin du journal du contrôle en échec : de quoi juger, sans ouvrir un journal de plusieurs Mo.
+    if (g.refusal && g.refusal.errors.length) {
+      const d = el('details', 'gerr'); if (refusalOpen.has(String(r.hd))) d.open = true;
+      d.ontoggle = () => { if (d.open) refusalOpen.add(String(r.hd)); else refusalOpen.delete(String(r.hd)); };
+      d.append(el('summary', null, T('Erreurs du journal' + (g.refusal.log ? ' « ' + g.refusal.log + ' »' : '') + ' (' + g.refusal.errors.length + ')', 'Log errors' + (g.refusal.log ? ' "' + g.refusal.log + '"' : '') + ' (' + g.refusal.errors.length + ')')),
+        el('pre', null, g.refusal.errors.join('\n')));
+      box.append(d);
+    }
     head.append(box); }
   { const ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags)); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   { const oc = closedOf(req) === 'dropped' ? null : openAtDelivery(vw.band, req.cards); if (oc) head.append(el('div', 'dstate cards', oc.text)); }
@@ -1923,6 +1933,41 @@ function refusalLifted(d, refusalKind) {
   return !!d && !d.error && !d.merged && d.state !== 'closed' && !d.changed && !redeliverable(refusalKind)
     && refusalKind !== 'conflict' && refusalKind !== 'duplicate' && ['clean', 'unstable', 'has_hooks'].includes(d.mergeableState);
 }
+// POURQUOI la livraison a été refusée et QUOI FAIRE, d'après la cause que le serveur lit dans le journal du contrôle en
+// échec (`waiting.refusal`, server/src/refusal-cause.ts). Panne de la MACHINE (disque, mémoire, fichier verrouillé,
+// réseau) : la PR n'est pas en cause, la suite est de lever la panne puis de relancer la livraison (`lead: 'retry'`).
+// Sinon : l'erreur dit si la PR est en cause. PURE (testée : server/test/page-pure.test.ts) : refusal → { why, todo,
+// lead, errors } ; null sans cause lue.
+const MACHINE_FR = {
+  disk: [T('le disque de ce poste était plein pendant le contrôle', 'this machine’s disk was full during the check'), T('Libère de la place sur le disque (worktrees livrés, caches de build)', 'Free some disk space (shipped worktrees, build caches)')],
+  memory: [T('ce poste a manqué de mémoire pendant le contrôle', 'this machine ran out of memory during the check'), T('Ferme ce qui consomme de la mémoire', 'Close what uses up memory')],
+  locked: [T('un fichier était verrouillé par un autre programme pendant le contrôle', 'a file was locked by another program during the check'), T('Arrête le programme qui tient le fichier (serveur lancé, IDE, antivirus)', 'Stop the program holding the file (running server, IDE, antivirus)')],
+  network: [T('le réseau a manqué pendant le contrôle (paquets, dépôt distant)', 'the network failed during the check (packages, remote repository)'), T('Vérifie la connexion', 'Check the connection')],
+};
+function refusalHelp(refusal) {
+  if (!refusal || typeof refusal !== 'object' || !refusal.step) return null;
+  const errors = Array.isArray(refusal.errors) ? refusal.errors.filter(x => typeof x === 'string').slice(0, 6) : [];
+  const m = MACHINE_FR[refusal.machine];
+  if (m) return { why: T('« ' + refusal.step + ' » a échoué parce que ' + m[0] + ' : la PR n’est pas en cause.', '"' + refusal.step + '" failed because ' + m[0] + ': the PR is not at fault.'),
+    todo: m[1] + T(', puis « Relancer la livraison » : elle rejoue les contrôles sur la même PR.', ', then "Restart the delivery": it replays the checks on the same PR.'), lead: 'retry', errors, log: refusal.log || null };
+  return { why: T('« ' + refusal.step + ' » a échoué' + (refusal.detail ? ' : ' + refusal.detail : '') + '.', '"' + refusal.step + '" failed' + (refusal.detail ? ': ' + refusal.detail : '') + '.'),
+    todo: errors.length ? T('Lis les erreurs ci-dessous. Si elles viennent de la PR, « Reprendre en session » la fait corriger ; si elles n’y tiennent pas (contrôle instable, branche principale cassée), « Relancer la livraison » rejoue tout.', 'Read the errors below. If they come from the PR, "Resume in a session" gets it fixed; if not (flaky check, broken main branch), "Restart the delivery" replays everything.')
+      : T('Le journal du contrôle ne dit rien de plus : « Reprendre en session » fait chercher la cause et corriger la PR ; « Relancer la livraison » rejoue tout si tu penses à un incident passager.', 'The check log says nothing more: "Resume in a session" has the cause found and the PR fixed; "Restart the delivery" replays everything if you think it was a passing glitch.'),
+    lead: null, errors, log: refusal.log || null };
+}
+// Ce que fait chaque geste du bloc « Piloter », en infobulle : les libellés seuls ne disent pas où mène le clic.
+const ORDER_HELP = {
+  go: T('Met le correctif en file : le lanceur développe, contrôle et ouvre une PR.', 'Queues the fix: the launcher develops, checks and opens a PR.'),
+  merge: T('Rebase, contrôles rejoués, merge et déploiement, sans autre clic.', 'Rebase, checks replayed, merge and deployment, with no further click.'),
+  review: T('Une nouvelle relecture automatique de la PR, qui rend un verdict.', 'A new automatic review of the PR, which gives a verdict.'),
+  'recette-skip': T('Passe la recette et libère la relecture ; la PR reste à livrer.', 'Skips testing and releases the review; the PR still has to be shipped.'),
+  rework: T('Le lanceur reprend la PR lui-même, avec ta consigne.', 'The launcher reworks the PR itself, with your instruction.'),
+  session: T('Ouvre une session Claude préremplie sur la PR : tu y suis et décides de la suite. Rien n’est mergé sans ton go.', 'Opens a Claude session prefilled on the PR: you follow it and decide. Nothing is merged without your go-ahead.'),
+  resolved: T('Après correction de la PR : relire les commits ajoutés, puis livrer.', 'After the PR is fixed: review the added commits, then ship.'),
+  adopt: T('Relire ce qui est arrivé sur la PR après les contrôles, puis livrer.', 'Review what reached the PR after the checks, then ship.'),
+  retry: T('Rejoue la livraison sur la même PR (rebase, contrôles, merge) : la suite quand le refus ne tenait pas à la PR.', 'Replays the delivery on the same PR (rebase, checks, merge): the way on when the refusal was not about the PR.'),
+  abandon: T('Clôt la demande sans correctif ; ton mot prévient le demandeur.', 'Closes the request without a fix; your note tells the requester.'),
+};
 // Note de reprise du POSTE (modules.launcher.takeoverNote, portée par /api/launcher) : ce que ce poste attend d'une session
 // qui reprend une demande — où rendre compte, par quelle commande. La page n'en sait rien d'autre : elle l'ajoute au
 // premier message prérempli, `{hd}` devenant le numéro de la demande. Un message qui finit par une ligne à compléter
@@ -2084,6 +2129,7 @@ function renderStanding(box, it) {
   a.append(b); box.append(a);
 }
 let orderUi = { key: null, open: null, text: '', busy: false, result: null, diff: null, arm: false };
+const refusalOpen = new Set();   // demandes dont les erreurs du refus sont dépliées : l'en-tête est redessiné toutes les 2 s
 // Mot proposé au demandeur quand on clôt une demande où il n'y a rien à corriger (il se corrige avant l'envoi).
 const CLOSE_WORD = T('Rien à corriger côté outil : la note de diagnostic ci-dessus explique la cause. Je clos la demande ; réécris ici si le problème revient.', 'Nothing to fix in the tool: the diagnosis note above explains the cause. I am closing the request; write here again if the problem comes back.');
 function renderOrders(it) {
@@ -2158,7 +2204,9 @@ function renderOrders(it) {
   const kindNow = wait && wait.refusalKind;
   if (list.includes('retry') && kindNow && !redeliverable(kindNow)) probeRefusal(it);
   const lifted = list.includes('retry') && refusalLifted(orderUi.probe, kindNow);
-  if (lifted) list.splice(0, 0, ...list.splice(list.indexOf('retry'), 1));
+  // Panne de la machine lue dans le journal du contrôle (disque plein…) : la PR n'est pas en cause, relancer passe en tête.
+  const machine = list.includes('retry') && kindNow && (refusalHelp(wait && wait.refusal) || {}).lead === 'retry';
+  if (lifted || machine) list.splice(0, 0, ...list.splice(list.indexOf('retry'), 1));
   box.append(el('h2', null, T('Piloter ' + refOf(hd), 'Control ' + refOf(hd))));
   // Sujet repris dans une session : la suite s'y joue. On le dit avant les ordres, qui restent ceux du lanceur.
   if (it.carried) {
@@ -2195,6 +2243,7 @@ function renderOrders(it) {
       : o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual' || view.scoping) ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway')
       : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : o === 'abandon' && byHand ? DONE_BY_HAND : ORDER_FR[o];
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
+    if (ORDER_HELP[o] && !(o === 'abandon' && byHand)) b.title = ORDER_HELP[o];
     b.onclick = () => o === 'scope' ? openNew(null, scopingTakeover(hd, view.scoping, r.title, r.dir))
       : o === 'session' && devFailed ? openNew(null, takeoverForm({ title: 'Reprendre le dev de ' + refOf(hd),
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] }, hd))

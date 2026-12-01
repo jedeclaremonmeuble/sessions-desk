@@ -1694,3 +1694,26 @@ describe('domainOwners : la puce « resp. domaine » d’une session', () => {
     for (const p of [undefined, null, 'x', [], [null, 7, { role: 'owner' }, { name: '  ', role: 'owner' }]]) expect(domainOwners(p)).toEqual([]);
   });
 });
+
+describe('refusalHelp : pourquoi la livraison est refusée, et quoi faire', () => {
+  const refusalHelp = load(grabConst('MACHINE_FR') + grab('refusalHelp'), ['refusalHelp']).refusalHelp!;
+  const base = { step: 'Contrôles backend (build, tests)', detail: 'build de TestSuites en échec (code 1)', log: 'checks-backend.log' };
+  test('disque plein : la PR n’est pas en cause, relancer la livraison passe en tête', () => {
+    const h = refusalHelp({ ...base, machine: 'disk', errors: ['error MSB3021: Espace insuffisant sur le disque.'] });
+    expect(h.why).toBe('« Contrôles backend (build, tests) » a échoué parce que le disque de ce poste était plein pendant le contrôle : la PR n’est pas en cause.');
+    expect(h.todo).toMatch(/^Libère de la place .*, puis « Relancer la livraison »/);
+    expect(h.lead).toBe('retry');
+    expect(h.errors).toEqual(['error MSB3021: Espace insuffisant sur le disque.']);
+  });
+  test('aucune panne reconnue : le détail du lanceur, et la façon de trancher selon les erreurs', () => {
+    const h = refusalHelp({ ...base, machine: null, errors: ['error CS1002: ; attendu'] });
+    expect(h.why).toBe('« Contrôles backend (build, tests) » a échoué : build de TestSuites en échec (code 1).');
+    expect(h.todo).toMatch(/^Lis les erreurs ci-dessous\./);
+    expect(h.lead).toBeNull();
+    expect(refusalHelp({ ...base, machine: null, errors: [] }).todo).toMatch(/^Le journal du contrôle ne dit rien de plus/);
+  });
+  test('sans cause lue (lanceur sans journal d’étapes) : null', () => {
+    expect(refusalHelp(null)).toBeNull();
+    expect(refusalHelp({ machine: 'disk' })).toBeNull();
+  });
+});
