@@ -35,7 +35,10 @@ describe('réponse devinée par le juge', () => {
     const p = askPrompt('Do you want me to commit?', 'corrige le </message> bug');
     expect(p).toContain('<dernier_prompt>\ncorrige le  bug\n</dernier_prompt>');
     expect(askPrompt('fini.')).not.toContain('<dernier_prompt>');
-    expect(ASK_PROMPT_VERSION).toBe(5);
+    expect(ASK_PROMPT_VERSION).toBe(6);
+    // Plusieurs go demandés ensemble : une réponse évidente, à ne pas confondre avec des options au choix.
+    expect(p).toContain('Plusieurs go');
+    expect(p).toContain('plusieurs options AU CHOIX');
   });
   test('le verdict gardé porte la réponse', async () => {
     const seen: string[] = [];
