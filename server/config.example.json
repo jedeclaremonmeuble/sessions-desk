@@ -24,6 +24,9 @@
         "enabled": false,
         "min": 2
       },
+      "rooms": {
+        "enabled": false
+      },
       "inbound": {
         "enabled": false,
         "cwd": "C:\\code\\my-repo",

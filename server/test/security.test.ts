@@ -37,6 +37,9 @@ describe('module teams sur plusieurs postes', () => {
     expect(ACTIONS.has('/api/teams-share')).toBe(false);
     expect(REMOTE_OK.has('/api/teams-graph')).toBe(false);
     expect(ACTIONS.has('/api/teams-graph')).toBe(false);   // POST traité hors de la file, avec ses propres contrôles d'origine (http.ts)
+    // Fil dédié créé pour une session d'un autre poste : même traitement, il attend Microsoft lui aussi.
+    expect(REMOTE_OK.has('/api/teams-room')).toBe(false);
+    expect(ACTIONS.has('/api/teams-room')).toBe(false);
   });
 });
 

@@ -10,11 +10,11 @@ import { TEAMS_ROUTES, TeamsHttp } from '../src/teams-http.ts';
 const root = mkdtempSync(join(tmpdir(), 'sd-teams-http-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function make(on = true, run?: (args: string[], text: string) => Promise<string | null>): { t: TeamsHttp; changed: () => number; dir: string; notes: string[][] } {
+function make(on = true, run?: (args: string[], text: string) => Promise<string | null>, ask?: (args: string[], raw: string) => Promise<{ status: number; body: string }>): { t: TeamsHttp; changed: () => number; dir: string; notes: string[][] } {
   let n = 0;
   const dir = mkdtempSync(join(root, 'd-')), notes: string[][] = [];
   const t = new TeamsHttp({ dir: () => dir, on: () => on, primary: false, claude: join(dir, 'claude'), configFile: join(dir, 'config.json'),
-    folders: async () => [{ path: 'C:\\code\\depot' }], changed: () => { n++; }, notify: (a, b) => { notes.push([a, b]); }, ...(run ? { run } : {}) });
+    folders: async () => [{ path: 'C:\\code\\depot' }], changed: () => { n++; }, notify: (a, b) => { notes.push([a, b]); }, ...(run ? { run } : {}), ...(ask ? { ask } : {}) });
   return { t, changed: () => n, dir, notes };
 }
 const none = new URLSearchParams();
@@ -23,7 +23,7 @@ const INVALID = { error: 'demande invalide' };
 
 describe('TeamsHttp : les routes du module teams', () => {
   test('les routes du module, et elles seules', () => {
-    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-conversations', '/api/teams-digest', '/api/teams-graph', '/api/teams-link', '/api/teams-reply', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
+    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-conversations', '/api/teams-digest', '/api/teams-graph', '/api/teams-link', '/api/teams-reply', '/api/teams-room', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
   });
 
   test('lectures sur un dossier d\'état vide : liste absente, fil inconnu', async () => {
@@ -35,6 +35,16 @@ describe('TeamsHttp : les routes du module teams', () => {
   test('ce que ce poste dit aux autres ; module éteint : aucune lecture Teams lancée pour un autre poste', async () => {
     expect(JSON.parse((await make().t.handle('/api/teams-share', none, body(null))).body)).toMatchObject({ v: 1, sent: [], mailSent: [], waits: [], read: {} });
     expect(await make(false).t.graph('{"items":[]}')).toEqual({ status: 404, body: '{}' });
+  });
+
+  test('fil dédié demandé par un autre poste : la demande va telle quelle au veilleur, qui la vérifie ; module éteint : rien de lancé', async () => {
+    const asked: [string[], string][] = [];
+    const ask = async (args: string[], raw: string) => { asked.push([args, raw]); return { status: 200, body: '{"chatId":"19:abc@thread.v2","title":"HD-111111","created":true}' }; };
+    const raw = JSON.stringify({ sessionId: 'aaaa-1111', members: ['camille.martin@example.com'], title: 'HD-111111' });
+    expect(await make(true, undefined, ask).t.room(raw)).toEqual({ status: 200, body: '{"chatId":"19:abc@thread.v2","title":"HD-111111","created":true}' });
+    expect(asked).toEqual([[['room', '--stdin'], raw]]);
+    expect(await make(false, undefined, ask).t.room(raw)).toEqual({ status: 404, body: '{}' });
+    expect(asked.length).toBe(1);
   });
 
   test('corps illisible ⇒ 400, sans rien changer', async () => {

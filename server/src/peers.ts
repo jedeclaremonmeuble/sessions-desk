@@ -9,6 +9,7 @@
 //
 // Module « teams » sur plusieurs postes (teams-watcher.ts, `hub`) : `teams-graph` fait lire Teams par le poste veilleur,
 // `teams-share` lui dit ce que les sessions d'ici ont écrit et attendent. Deux LECTURES ; la remise reste à chaque poste.
+// `teams-room` lui fait créer le fil dédié d'une session d'ici (lui seul a le jeton) : un chat vide, jamais un message.
 // La page d'un poste tient aussi la vue 💬 du veilleur (`teams-conversations`, `-thread`, `-seen`, `-reply`, `-digest`,
 // `-link`) et les boutons d'une attente d'ailleurs (`teams-wait`) : des gestes de la personne, sur sa page.
 //
@@ -37,7 +38,7 @@ export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MAX_PEERS = 8;
 /** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
 export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders', 'teams-share', 'teams-conversations', 'teams-thread']);
-export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'point', 'teams-graph', 'teams-wait', 'teams-seen', 'teams-reply', 'teams-digest', 'teams-link']);
+export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'point', 'teams-graph', 'teams-wait', 'teams-seen', 'teams-reply', 'teams-digest', 'teams-link', 'teams-room']);
 /** `/api/peer/<poste>/attach` : traitée ICI (recopie de pièces jointes vers le pair), jamais relayée telle quelle. */
 export const PEER_ATTACH = 'attach';
 export const MAX_ATTACH = 10;
