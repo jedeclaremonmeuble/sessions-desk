@@ -328,8 +328,24 @@ describe('laterPlan', () => {
 });
 
 // ───── Attentes Teams ─────
-const teams = load(grab('teamsWaitLine') + grab('teamsHeld') + grab('draftOwed'), ['teamsWaitLine', 'teamsHeld', 'draftOwed']);
-const teamsWaitLine = teams.teamsWaitLine!, teamsHeld = teams.teamsHeld!, draftOwed = teams.draftOwed!;
+const teams = load(grab('teamsWaitLine') + grab('teamsHeld') + grab('draftOwed') + grab('waitSeenLine'), ['teamsWaitLine', 'teamsHeld', 'draftOwed', 'waitSeenLine']);
+const teamsWaitLine = teams.teamsWaitLine!, teamsHeld = teams.teamsHeld!, draftOwed = teams.draftOwed!, waitSeenLine = teams.waitSeenLine!;
+
+describe('waitSeenLine', () => {
+  const seen = (...n: [string, number][]) => n.map(([name, at]) => ({ name, at }));
+  test('lecture inconnue ou attente répondue : rien ; liste vide : vue par personne', () => {
+    expect(waitSeenLine({ status: 'open' }, NOW)).toBe('');
+    expect(waitSeenLine({ status: 'replied', seen: seen(['Camille Martin', NOW - 5 * MIN]) }, NOW)).toBe('');
+    expect(waitSeenLine({ status: 'open', seen: [] }, NOW)).toBe('👁 vue par personne');
+  });
+  test('qui et quand, le jour dit quand ce n’est pas aujourd’hui, trois noms au plus', () => {
+    expect(waitSeenLine({ status: 'open', seen: seen(['Camille Martin', NOW - 48 * MIN]) }, NOW)).toBe('👁 vue par Camille Martin (09:12)');
+    expect(waitSeenLine({ status: 'open', seen: seen(['Camille Martin', NOW - 20 * HOUR], ['Dominique Petit', NOW - MIN]) }, NOW)).toBe('👁 vue par Camille Martin (jeu. 14:00), Dominique Petit (09:59)');
+    const many = seen(['A', NOW - 4 * MIN], ['B', NOW - 3 * MIN], ['C', NOW - 2 * MIN], ['D', NOW - MIN]);
+    expect(waitSeenLine({ status: 'open', seen: many }, NOW)).toBe('👁 vue par A (09:56), B (09:57), C (09:58) et 1 autre');
+    expect(waitSeenLine({ status: 'open', seen: [...many, { name: 'E', at: NOW }] }, NOW)).toBe('👁 vue par A (09:56), B (09:57), C (09:58) et 2 autres');
+  });
+});
 
 describe('teamsWaitLine', () => {
   const open = { status: 'open', chatLabel: 'Alex', sentAt: NOW - 90 * MIN };

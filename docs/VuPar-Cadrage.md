@@ -4,7 +4,8 @@
   sous les notes qu'une session y dépose. Une session qui pose une question en note, ou dans un fil Teams, attend
   aujourd'hui une réponse sans savoir si son message a seulement été lu. La demande : exploiter ce « vu par » des
   notes, et suivre de la même façon qui a vu les messages envoyés par Teams.
-- Date : 01/12/2026. **Rien n'est codé.**
+- Date : 01/12/2026. **Le lot 1 est fait** (`parseSeenBy`, `askedNote` et `runTickets` dans `server/src/teams-watcher.ts`,
+  `waitSeenLine` dans `page/app.js`) ; les lots 2 et 3 ne sont pas codés.
 - Voisins : `docs/ARCHITECTURE.md` (ligne « Standalone programs », section « Files written outside the repository »),
   `server/src/teams-watcher.ts` (attentes, relances, tickets, validations), `server/src/teams-http.ts`,
   `page/teams.js`, le README (module `teams`, `ticketWatch`).

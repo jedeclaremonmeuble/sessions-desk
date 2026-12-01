@@ -141,8 +141,12 @@ export interface Wait {
   /** RÉCAP : le dernier récap envoyé qui porte cette attente (id du message Teams), et son numéro de point. */
   digest?: { id: string; n: number };
 }
-/** Ticket attendu : l'id passé à la commande de lecture, la référence telle qu'écrite, la dernière lecture. */
-export interface TicketRef { id: string; ref: string; readAt?: number }
+/** Quelqu'un a vu une note (première vue, telle que l'outil de tickets la trace). « Vu » : affichée, pas forcément lue. */
+export interface Seen { name: string; at: number }
+/** Ticket attendu : l'id passé à la commande de lecture, la référence telle qu'écrite, la dernière lecture. `seen` : qui
+ *  a vu la note de la question, d'après la dernière lecture — absent : la commande ne le dit pas (lecture inconnue) ;
+ *  vide : vue par personne. */
+export interface TicketRef { id: string; ref: string; readAt?: number; seen?: Seen[] }
 /** Email attendu. Une session ne fait le plus souvent qu'un BROUILLON : l'attente ne compte qu'à partir de l'envoi par l'utilisateur. */
 export interface MailRef {
   /** Instant du hook : un envoi de l'utilisateur antérieur n'est pas le nôtre. */
@@ -166,6 +170,8 @@ export interface SummaryWait {
   messageId: string; chatId: string; chatLabel: string | null; status: 'open' | 'replied'; sentAt: number; excerpt: string; repliedAt: number | null; replyFrom: string | null; lastError: string | null;
   firstSentAt: number; reminders: number; next: { kind: Step['kind']; at: number } | null; alertedAt: number | null; snoozeUntil: number | null;
   channel?: 'mail' | 'ticket'; pendingSend?: boolean;
+  /** Ticket : qui a vu la note de la question (absent : inconnu ; vide : personne). */
+  seen?: Seen[];
   /** Récap groupé : l'attente est un point d'un récap proposé (à envoyer par l'utilisateur) ou déjà envoyé. */
   digest?: 'proposed' | 'sent';
 }
@@ -593,10 +599,27 @@ export function ticketWaitFromHook(hook: unknown, now: number, tw: TicketWatchCo
 }
 
 /** Note d'un ticket, telle que la commande de lecture la rend. `own` : écrite par le propriétaire du poste (ou en son
- *  nom par une session) ; `auto` : note automatique, jamais une réponse. */
-export interface TicketNote { id: string; at: number; from: string; text: string; own: boolean; auto: boolean }
+ *  nom par une session) ; `auto` : note automatique, jamais une réponse ; `seenBy` : qui a vu la note, si la commande
+ *  le dit (absent : inconnu). */
+export interface TicketNote { id: string; at: number; from: string; text: string; own: boolean; auto: boolean; seenBy?: Seen[] }
+const SEEN_MAX = 30;
+/** `seenBy` d'une note → vues, les plus anciennes d'abord (une par nom, la première). Autre chose qu'un tableau :
+ *  undefined (inconnu). Une entrée sans nom ou sans heure lisible est écartée. Pur. */
+export function parseSeenBy(v: unknown): Seen[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const by = new Map<string, Seen>();
+  for (const s of v as { name?: unknown; at?: unknown }[]) {
+    const name = s && typeof s.name === 'string' ? s.name.replace(/\s+/g, ' ').trim() : '';
+    const at = !s ? NaN : typeof s.at === 'number' ? s.at : typeof s.at === 'string' ? Date.parse(s.at) : NaN;
+    if (!name || !Number.isFinite(at) || at <= 0) continue;
+    const k = name.toLowerCase(), old = by.get(k);
+    if (!old || at < old.at) by.set(k, { name: clip(name, 60), at });
+  }
+  return [...by.values()].sort((a, b) => a.at - b.at).slice(0, SEEN_MAX);
+}
 /** Sortie de la commande de lecture → notes. Attendu : `{ "title"?: "…", "notes": [ { "id", "at", "from", "text" | "html",
- *  "own"?, "auto"? } ] }` ou le tableau seul ; `at` en millisecondes ou en date ISO (sans fuseau : l'heure du poste). Pur. */
+ *  "own"?, "auto"?, "seenBy"?: [ { "name", "at" } ] } ] }` ou le tableau seul ; `at` en millisecondes ou en date ISO (sans fuseau :
+ *  l'heure du poste). Pur. */
 export function parseTicketNotes(out: string): { title: string | null; notes: TicketNote[] } | { error: string } {
   let j: unknown;
   try { j = JSON.parse(out.replace(/^﻿/, '').trim()); } catch { return { error: 'sortie illisible (JSON attendu)' }; }
@@ -604,18 +627,24 @@ export function parseTicketNotes(out: string): { title: string | null; notes: Ti
   if (!Array.isArray(list)) return { error: 'sortie sans « notes »' };
   const title = !Array.isArray(j) && typeof (j as { title?: unknown }).title === 'string' ? (j as { title: string }).title.trim() || null : null;
   const notes: TicketNote[] = [];
-  for (const n of list as { id?: unknown; at?: unknown; from?: unknown; text?: unknown; html?: unknown; own?: unknown; auto?: unknown }[]) {
+  for (const n of list as { id?: unknown; at?: unknown; from?: unknown; text?: unknown; html?: unknown; own?: unknown; auto?: unknown; seenBy?: unknown }[]) {
     if (!n || (typeof n.id !== 'string' && typeof n.id !== 'number') || n.id === '') continue;
     const at = typeof n.at === 'number' ? n.at : typeof n.at === 'string' ? Date.parse(n.at) : NaN;
     if (!Number.isFinite(at) || at <= 0) continue;
     const text = typeof n.text === 'string' ? textLines(n.text) : typeof n.html === 'string' ? htmlLines(n.html) : '';
-    notes.push({ id: String(n.id), at, from: typeof n.from === 'string' && n.from.trim() ? n.from.trim() : 'quelqu\'un', text, own: n.own === true, auto: n.auto === true });
+    const seenBy = parseSeenBy(n.seenBy);
+    notes.push({ id: String(n.id), at, from: typeof n.from === 'string' && n.from.trim() ? n.from.trim() : 'quelqu\'un', text, own: n.own === true, auto: n.auto === true, ...(seenBy ? { seenBy } : {}) });
   }
   return { title, notes };
 }
 
 /** Marge d'horloge entre le poste et l'outil de tickets. */
 export const TICKET_SKEW_MS = 2 * 60_000;
+/** La note de la question d'une attente : la dernière note du propriétaire écrite dans les 30 min qui précèdent
+ *  l'ouverture de l'attente (ou juste après, à la marge d'horloge près). Sans elle : undefined. Pur. */
+export function askedNote(w: Wait, notes: TicketNote[]): TicketNote | undefined {
+  return [...notes].sort((a, b) => a.at - b.at).filter((n) => n.own && n.at <= w.sentAt + TICKET_SKEW_MS && n.at >= w.sentAt - EXPECT_LINK_MS).pop();
+}
 export type TicketVerdict = { kind: 'none' } | { kind: 'replies'; replies: Reply[]; settled: boolean };
 /** Notes du ticket → réponses à remettre. La question est la dernière note du propriétaire écrite dans les 30 min qui
  *  précèdent l'ouverture de l'attente : une réponse arrivée avant une déclaration tardive compte. Sans elle, seules les
@@ -623,7 +652,7 @@ export type TicketVerdict = { kind: 'none' } | { kind: 'replies'; replies: Reply
 export function judgeTicket(w: Wait, notes: TicketNote[], delivered: ReadonlySet<string>, now: number): TicketVerdict {
   const sorted = [...notes].sort((a, b) => a.at - b.at);
   const start = Math.min(w.since ?? w.sentAt, w.sentAt);
-  const asked = sorted.filter((n) => n.own && n.at <= w.sentAt + TICKET_SKEW_MS && n.at >= w.sentAt - EXPECT_LINK_MS).pop();
+  const asked = askedNote(w, notes);
   const from = asked ? Math.min(asked.at, start) : start;
   const replies: Reply[] = sorted
     .filter((n) => n.at > from && !n.own && !n.auto && !!n.text && !delivered.has(n.id))
@@ -662,7 +691,7 @@ export function summarize(waits: Wait[], enabled: boolean, now: number, reminder
       messageId: w.messageId, chatId: w.chatId, chatLabel: w.chatLabel ?? null, status: w.status as 'open' | 'replied', sentAt: w.sentAt, excerpt: w.excerpt, repliedAt: w.repliedAt ?? null, replyFrom: last?.from ?? null, lastError: w.lastError ?? null,
       firstSentAt: w.firstSentAt ?? w.sentAt, reminders: w.reminders ?? 0, next: st ? { kind: st.kind, at: st.at } : null, alertedAt: w.alertedAt ?? null, snoozeUntil: w.snoozeUntil ?? null,
       ...(w.channel === 'mail' ? { channel: 'mail' as const, pendingSend: !!w.mail?.pendingSend } : {}),
-      ...(w.channel === 'ticket' ? { channel: 'ticket' as const } : {}),
+      ...(w.channel === 'ticket' ? { channel: 'ticket' as const, ...(w.ticket?.seen ? { seen: w.ticket.seen } : {}) } : {}),
       ...(w.status === 'open' && proposed.has(w.messageId) ? { digest: 'proposed' as const } : w.status === 'open' && w.digest ? { digest: 'sent' as const } : {}),
     });
   }
@@ -3019,6 +3048,9 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
     for (const w0 of waits) {
       let w: Wait = { ...w0, lastCheckAt: now, lastError: null, ticket: { ...w0.ticket!, readAt: now } };
       if (read.title) w.chatLabel = clip(`ticket ${w.ticket!.ref} « ${read.title} »`, 90);
+      // Qui a vu la note de la question. Note introuvable ou commande muette : on garde ce qu'on savait.
+      const seen = askedNote(w, read.notes)?.seenBy;
+      if (seen) w.ticket = { ...w.ticket!, seen };
       const delivered = new Set(all.filter((o) => o.sessionId === w.sessionId && o.chatId === w.chatId && o.status === 'injected').flatMap((o) => (o.replies ?? []).map((x) => x.id)));
       const v = judgeTicket(w, read.notes, delivered, now);
       if (v.kind === 'replies') {

@@ -832,7 +832,10 @@ sign-in. Off by default.
   `{ "title": "…", "notes": [{ "id": "…", "at": "2026-01-15T10:30:00+01:00", "from": "Camille Martin", "text": "…",
   "own": false, "auto": false }] }` — `at` in milliseconds or as an ISO date, `html` instead of `text` if you prefer,
   `own` for a note written by you or in your name, `auto` for an automatic note that is never an answer. It alone
-  holds the ticket system's address and token. A ticket is read every `everyMinutes` (10 by default, 2 at least).
+  holds the ticket system's address and token. If your ticket system records who viewed a note, add
+  `"seenBy": [{ "name": "Camille Martin", "at": "2026-01-15T10:42:00+01:00" }]` to each note: while the question
+  waits, the session's wait shows who has seen it ("seen by Camille Martin (10:42)", or "seen by nobody" for an empty
+  list). Leave the field out when the system does not say; seen is not read, and never counts as an answer. A ticket is read every `everyMinutes` (10 by default, 2 at least).
 - **No automatic reminder**: a reminder on a ticket would be one more note that notifies people. Without an answer you
   are alerted the next working day; "Remind now" on the page wakes the session, which writes the follow-up note.
 
