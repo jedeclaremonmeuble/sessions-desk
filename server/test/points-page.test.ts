@@ -64,7 +64,10 @@ describe('points restés ouverts — page', () => {
     expect(stateHit({ state: 'idle', points: [P1] }, 'points')).toBe(true);
     expect(stateHit({ state: 'idle', points: [] }, 'points')).toBe(false);
     expect(stateHit({ state: 'idle' }, 'points')).toBe(false);
-    expect(stateHit({ state: 'idle', points: [{ id: 'n', kind: 'note', text: 'une limite' }, { ...P1, state: 'done' }] }, 'points')).toBe(false);   // un point déclaré se lit, il ne se reprend pas
+    // Un point déclaré pas encore vu compte aussi, comme dans la pastille ; vu ou confirmé, il ne compte plus.
+    expect(stateHit({ state: 'idle', points: [{ id: 'n', kind: 'note', text: 'une limite' }] }, 'points')).toBe(true);
+    expect(stateHit({ state: 'idle', points: [{ id: 'd', kind: 'default', text: 'option A' }, { id: 'n', kind: 'note', text: 'vue', state: 'seen' }] }, 'points')).toBe(true);
+    expect(stateHit({ state: 'idle', points: [{ id: 'n', kind: 'note', text: 'une limite', state: 'seen' }, { id: 'd', kind: 'default', text: 'option A', state: 'confirmed' }, null, { id: 'x' }] }, 'points')).toBe(false);
     expect(stateHit(null, 'points')).toBe(false);
   });
   test('écran transverse : sessions de ce poste, puis des autres, puis fermées ; le point le plus ancien en premier', () => {
