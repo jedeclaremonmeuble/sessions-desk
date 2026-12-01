@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { awaitedPr, awaitedPrList, awaitedPrUrl, awaitedPrUrls, MAX_PRS, prAlerts, prAwaitView, prStatus, repoOfPr, type PrSeen } from '../src/point-prs.ts';
+import { awaitedPr, awaitedPrList, awaitedPrUrl, awaitedPrUrls, looseNumber, MAX_PRS, prAlerts, prAwaitView, prStatus, repoOfPr, type PrSeen } from '../src/point-prs.ts';
 import { PointTickets, type Awaiting } from '../src/point-tickets.ts';
 import { prRefreshDue } from '../src/gitpr.ts';
 
@@ -16,11 +16,27 @@ const SID = '11111111-1111-1111-1111-111111111111';
 const seenAs = (m: Record<string, PrSeen>) => (url: string): PrSeen | null => m[url] ?? null;
 
 describe('la PR que cite une attente', () => {
-  test('par son adresse, par son numéro après le mot, ou par « #n » quand l\'attente parle de merge', () => {
+  test('par son adresse ou par son numéro après le mot — pas par « #n » seul, même quand l\'attente parle de merge', () => {
     expect(awaitedPr('merge de https://github.com/acme/api/pull/42 par une autre session')).toEqual({ url: 'https://github.com/acme/api/pull/42' });
     for (const w of ['merge de la PR #42', 'la PR 42 mergée', 'PR#42', 'pull request n° 42', 'relecture de la pull-request 42', 'the PRs #42 and #43 merged']) expect(awaitedPr(w), w).toEqual({ number: 42 });
-    expect(awaitedPr('après le merge de #42')).toEqual({ number: 42 });
-    expect(awaitedPr('#42 fusionnée')).toEqual({ number: 42 });
+  });
+  test('un « #n » seul ne compte que s’il suit une PR dans une énumération', () => {
+    // Seul, même quand l'attente parle de merge : il désigne trop souvent autre chose.
+    for (const w of ['après le merge de #42', '#42 fusionnée', 'merges of #42 and #43', 'merge de la branche puis #42']) expect(awaitedPrList(w), w).toEqual([]);
+    // À la suite d'une PR : il en est une.
+    expect(awaitedPrList('merge des PR #42 et #43')).toEqual([{ number: 42 }, { number: 43 }]);
+    expect(awaitedPrList('PR #42, #43 puis #44')).toEqual([{ number: 42 }, { number: 43 }, { number: 44 }]);
+    expect(awaitedPrList('the PRs #42 and #43 merged')).toEqual([{ number: 42 }, { number: 43 }]);
+    expect(awaitedPrList('merge de https://github.com/acme/api/pull/7 / #43')).toEqual([{ url: 'https://github.com/acme/api/pull/7' }, { number: 43 }]);
+    // Dès qu'autre chose s'intercale, l'énumération est finie.
+    expect(awaitedPrList('la PR #42 puis la carte #10297')).toEqual([{ number: 42 }]);
+    expect(awaitedPrList('PR #42 mergée, et #43 relue')).toEqual([{ number: 42 }]);
+    expect(awaitedPrList('PR #42 (voir #43)')).toEqual([{ number: 42 }]);
+    // Ce que la mise en production en retient : un « #n » laissé de côté.
+    expect(looseNumber('quand #42 sera déployée')).toBe(true);
+    expect(looseNumber('la PR #42 puis la carte #10297')).toBe(true);
+    expect(looseNumber('merge des PR #42 et #43')).toBe(false);
+    expect(looseNumber('après la mise en production')).toBe(false);
   });
   test('un numéro qui n\'est pas une PR ne compte pas', () => {
     for (const w of ['la carte #10297 relancée', 'fin du ticket HD-111111', 'la fiche déverrouillée', '', 'le SPRINT 42', 'APR 42', 'merge de la branche', 'PR #1234567']) expect(awaitedPr(w), w).toBeNull();
@@ -63,34 +79,32 @@ describe('état', () => {
 
 describe('plusieurs pull requests pour un même point', () => {
   test('toutes celles que l\'attente cite, dans l\'ordre, sans doublon, six au plus', () => {
-    expect(awaitedPrList('merges of #42 and #43')).toEqual([{ number: 42 }, { number: 43 }]);
+    expect(awaitedPrList('merge of PRs #42 and #43')).toEqual([{ number: 42 }, { number: 43 }]);
     expect(awaitedPrList('merge des PR #43, #42 puis de la PR 42')).toEqual([{ number: 43 }, { number: 42 }]);
     expect(awaitedPrList('merge de https://github.com/acme/api/pull/7 et de la PR #42')).toEqual([{ url: 'https://github.com/acme/api/pull/7' }, { number: 42 }]);
-    expect(awaitedPrList('la PR #42 puis la carte #10297')).toEqual([{ number: 42 }, { number: 10297 }]);   // l'attente parle de PR : « #n » compte
     expect(awaitedPrList('la carte #10297 et la fiche #5')).toEqual([]);
-    expect(awaitedPrList('la carte #10297 et la fiche #5', true)).toEqual([{ number: 10297 }, { number: 5 }]);
-    expect(awaitedPrList('merge de ' + Array.from({ length: 9 }, (_, i) => `#${i + 1}`).join(', '))).toHaveLength(MAX_PRS);
+    expect(awaitedPrList('merge des PR ' + Array.from({ length: 9 }, (_, i) => `#${i + 1}`).join(', '))).toHaveLength(MAX_PRS);
     expect(awaitedPrList('')).toEqual([]);
   });
   test('leurs adresses : un numéro sans dépôt connu tombe, une adresse reste', () => {
-    expect(awaitedPrUrls('merges of #42 and #43', REPO)).toEqual([REPO + '/pull/42', REPO + '/pull/43']);
+    expect(awaitedPrUrls('merge of PRs #42 and #43', REPO)).toEqual([REPO + '/pull/42', REPO + '/pull/43']);
     expect(awaitedPrUrls('merge de https://github.com/acme/api/pull/7 et de la PR #42', null)).toEqual(['https://github.com/acme/api/pull/7']);
     expect(awaitedPrUrls(`merge de la PR #42 (${REPO}/pull/42)`, REPO)).toEqual([REPO + '/pull/42']);
     expect(awaitedPrUrls('la fiche déverrouillée', REPO)).toEqual([]);
   });
   test('le point porte l\'état de chacune ; il est prêt quand toutes sont mergées après lui', () => {
     const seen = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 }, [REPO + '/pull/43']: { state: 'OPEN' } });
-    expect(prAwaitView('merges of #42 and #43', REPO, seen, 400)).toEqual({ ref: 'PR #42, #43', status: '1 sur 2 mergées', done: false, at: null,
+    expect(prAwaitView('merge of PRs #42 and #43', REPO, seen, 400)).toEqual({ ref: 'PR #42, #43', status: '1 sur 2 mergées', done: false, at: null,
       parts: [{ ref: 'PR #42', status: 'mergée', done: true }, { ref: 'PR #43', status: 'ouverte', done: false }] });
     const both = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 }, [REPO + '/pull/43']: { state: 'MERGED', mergedAt: 700 } });
-    expect(prAwaitView('merges of #42 and #43', REPO, both, 400)).toMatchObject({ ref: 'PR #42, #43', status: 'toutes mergées', done: true });
+    expect(prAwaitView('merge of PRs #42 and #43', REPO, both, 400)).toMatchObject({ ref: 'PR #42, #43', status: 'toutes mergées', done: true });
     // L'une d'elles mergée avant le point : pas prêt.
-    expect(prAwaitView('merges of #42 and #43', REPO, both, 600)).toMatchObject({ status: '1 sur 2 mergées', done: false });
+    expect(prAwaitView('merge of PRs #42 and #43', REPO, both, 600)).toMatchObject({ status: '1 sur 2 mergées', done: false });
     // Une seule PR : la vue d'avant, sans parties.
     expect(prAwaitView('merge de la PR #42', REPO, both, 400)).toEqual({ ref: 'PR #42', status: 'mergée', done: true, at: null });
   });
   test('une seule annonce, quand la dernière est mergée', () => {
-    const aw: Awaiting[] = [{ sessionId: SID, pointId: 'p1', text: 'Vérifier le bandeau', wait: 'merges of #42 and #43', since: 400 }];
+    const aw: Awaiting[] = [{ sessionId: SID, pointId: 'p1', text: 'Vérifier le bandeau', wait: 'merge of PRs #42 and #43', since: 400 }];
     const one = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 }, [REPO + '/pull/43']: { state: 'OPEN' } });
     expect(prAlerts(aw, () => REPO, one, () => 'Boutique')).toEqual([]);
     const both = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 }, [REPO + '/pull/43']: { state: 'MERGED', mergedAt: 700 } });
