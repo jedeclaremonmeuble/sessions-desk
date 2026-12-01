@@ -61,6 +61,7 @@ function mosaicRunTile(t, node, head, title, sub, bs) {
   const withPr = it.pr ? it : (it.runs || []).find(x => x.pr);
   const ds = closedOf(it) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags));
   if (ds) body.append(el('div', 'dstate ' + ds.look, ds.text));
+  { const oc = closedOf(it) === 'dropped' ? null : openAtDelivery(vw.band, it.cards); if (oc) body.append(el('div', 'dstate cards', oc.text)); }
   if (wait && wait.detail) body.append(el('div', 'mline', T('Demande : ', 'Request: ') + wait.detail));
   // Les cartes : la question posée et ses options, en lecture (la réponse se donne dans le détail).
   for (const c of it.cards || []) {
@@ -1200,6 +1201,7 @@ function renderRunDetail(it, force) {
     if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
     head.append(box); }
   { const ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags)); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
+  { const oc = closedOf(req) === 'dropped' ? null : openAtDelivery(vw.band, req.cards); if (oc) head.append(el('div', 'dstate cards', oc.text)); }
   { const fb = vw.flags ? flagBlock({ flags: vw.flags }) : null; if (fb) head.append(fb); }
   { const lv = r.running ? runLiveLine(r.live, Date.now()) : null;
     if (lv) {
@@ -1451,6 +1453,22 @@ function flagsNamed(names, fl) {
     const envs = (Array.isArray(f.envs) ? f.envs : []).map(e => e.name + ' ' + flagEnvView(e).text).join(', ');
     return envs ? n + ' — ' + envs : n;
   }).join(' · ');
+}
+// QUESTIONS RESTÉES SANS RÉPONSE À LA LIVRAISON : la demande a une PR ouverte, part en production ou y est déjà
+// (bandeau `onway` ou `prod`, dit par le serveur), et des cartes de questions attendent encore. Le développement a
+// donc tranché à leur place, par défaut : rien ne le disait une fois la PR livrée. Les cartes que le lanceur pose
+// APRÈS la livraison (flag à allumer) et le feu vert ne comptent pas : elles ne portent pas sur ce qui a été codé.
+// → { n, text } ou null. PURE (testée : server/test/page-delivering.test.ts).
+function openAtDelivery(band, cards) {
+  if (!band || (band.look !== 'onway' && band.look !== 'prod')) return null;
+  const n = (Array.isArray(cards) ? cards : []).filter(c => c && c.kind !== 'flag' && c.kind !== 'validation').length;
+  if (!n) return null;
+  const done = band.look === 'prod';
+  return { n, text: n > 1
+    ? T('⚠ ' + (done ? 'Livrée' : 'En livraison') + ' avec ' + n + ' questions restées sans réponse : le développement a tranché par défaut. Réponds aux cartes pour confirmer ces choix ou les corriger.',
+      '⚠ ' + (done ? 'Shipped' : 'Shipping') + ' with ' + n + ' questions left unanswered: the development decided by default. Answer the cards to confirm these choices or correct them.')
+    : T('⚠ ' + (done ? 'Livrée' : 'En livraison') + ' avec 1 question restée sans réponse : le développement a tranché par défaut. Réponds à la carte pour confirmer ce choix ou le corriger.',
+      '⚠ ' + (done ? 'Shipped' : 'Shipping') + ' with 1 question left unanswered: the development decided by default. Answer the card to confirm this choice or correct it.') };
 }
 function deliveryState(band, stage, pr, pend, kinds, flags) {
   if (!band) return null;
