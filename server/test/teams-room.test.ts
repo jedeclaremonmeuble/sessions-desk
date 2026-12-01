@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_HOLD_MS, TOOL, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle, runLinks, saveWait,
   type ConvMsg, type GraphSend, type LinkState, type RoomReuse, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -479,6 +479,13 @@ describe('la commande « room »', () => {
     const r = run(['room', CAMILLE, '--title', 'HD-111111 — Export', '--session', SID], { enabled: true });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('"rooms"');
+  });
+  test('silence d’un fil : le renommage ne compte pas, le dernier vrai message si ; sans vrai message, la date la plus récente', () => {
+    const at = (iso: string, messageType?: string) => ({ createdDateTime: iso, ...(messageType ? { messageType } : {}) });
+    expect(lastSaidAt([])).toBe(0);
+    expect(lastSaidAt([at('2026-03-10T10:00:00Z', 'systemEventMessage'), at('2026-03-02T09:00:00Z'), at('2026-03-01T09:00:00Z')])).toBe(Date.parse('2026-03-02T09:00:00Z'));
+    expect(lastSaidAt([at('2026-03-10T10:00:00Z', 'systemEventMessage'), at('2026-03-09T10:00:00Z', 'systemEventMessage')])).toBe(Date.parse('2026-03-10T10:00:00Z'));
+    expect(lastSaidAt([at('pas une date')])).toBeNull();
   });
   test('allumée : demande incomplète refusée avant tout appel', () => {
     const r = run(['room', CAMILLE, '--session', SID], { enabled: true, rooms: { enabled: true } });

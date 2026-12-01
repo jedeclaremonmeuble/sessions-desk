@@ -964,6 +964,8 @@ export interface ConvChat {
   mention: boolean;
   /** derniers messages du fil (ordre chronologique), valables tant que recentFor === lastId. */
   recent?: ConvMsg[]; recentFor?: string;
+  /** Événement système (renommage, arrivée d'un membre…) en aperçu du chat, pour lequel le fil a déjà été relu. */
+  sysFor?: string;
 }
 export interface ConvState { v: 1; since: number; at: number; chats: Record<string, ConvChat>; /** Réponse depuis la page allumée (pour le résumé, qui ne lit pas la configuration). */ reply?: boolean }
 /** Un message montré sur la ligne d'une conversation. */
@@ -2997,6 +2999,16 @@ export function reusableRooms(dir: string, a: Pick<RoomAsk, 'sessionId' | 'membe
 }
 /** Ce qu'il faut pour reprendre un fil : les attentes connues ici, l'heure du dernier message d'un chat (0 : aucun,
  *  null : pas su), et le renommage. */
+/** Heure du dernier VRAI message d'une page de messages (0 : chat vide, null : pas su). Un événement système — le
+ *  renommage d'un fil — n'est pas une parole : il ne fait pas repartir le silence. Une page sans aucun vrai message :
+ *  la date la plus récente lue, par prudence (le dernier vrai message est plus ancien, on ne sait pas de combien). */
+export function lastSaidAt(messages: { createdDateTime?: string; messageType?: string }[]): number | null {
+  if (!messages.length) return 0;
+  const at = (l: typeof messages) => l.map((m) => Date.parse(m.createdDateTime ?? '')).filter(Number.isFinite);
+  const said = at(messages.filter((m) => (m.messageType ?? 'message') === 'message'));
+  const all = said.length ? said : at(messages);
+  return all.length ? Math.max(...all) : null;
+}
 export interface RoomReuse { waits: Wait[]; last: (chatId: string) => Promise<number | null>; rename: (chatId: string, title: string) => Promise<void> }
 /** Le fil dédié de la session : retrouvé, sinon créé par Graph au nom de l'utilisateur (`me` : son id, `post` : l'appel).
  *  Aucun message n'est envoyé. Rend le fil, ou l'erreur.
@@ -3207,7 +3219,26 @@ export async function runConversations(dir: string, cfg: Pick<WatcherConfig, 'co
         if (Number.isFinite(rawAt) && rawAt < floor) { done = true; break; }
         if (c.viewpoint?.isHidden) continue;
         const old = prev?.chats[c.id];
-        const last = convFromPreview(c.lastMessagePreview, meId, cc.mute ?? []) ?? (old ? { lastId: old.lastId, lastAt: old.lastAt, lastFrom: old.lastFrom, who: old.who, excerpt: old.excerpt, ack: old.ack, mention: old.mention } : null);
+        let last = convFromPreview(c.lastMessagePreview, meId, cc.mute ?? []) ?? (old ? { lastId: old.lastId, lastAt: old.lastAt, lastFrom: old.lastFrom, who: old.who, excerpt: old.excerpt, ack: old.ack, mention: old.mention } : null);
+        let recent = old?.recent, recentFor = old?.recentFor;
+        // Événement système en aperçu (renommage du fil, arrivée d'un membre…) : il cache le dernier vrai message, qui a
+        // pu arriver juste avant lui. Le fil est relu une fois par événement, et le dernier vrai message en est tiré.
+        // Un chat inconnu n'est relu que s'il est confié : sans vrai message, rien ne dirait qu'il l'a déjà été.
+        const p = c.lastMessagePreview;
+        const sys = p?.id && (p.messageType ?? 'message') !== 'message' ? p.id : null;
+        let sysFor = sys && old?.sysFor === sys ? sys : undefined;
+        if (sys && !sysFor && (opts.always?.has(c.id) || (!!old && threads < (cc.threads ?? 0)))) {
+          threads++;
+          try {
+            const read = convThread((await graphGet<{ value: GraphMessage[] }>(`/chats/${encodeURIComponent(c.id)}/messages?$top=30&$orderby=createdDateTime desc`)).value, meId, cc.mute ?? []);
+            const tail = read.at(-1);
+            if (tail) {
+              last = { lastId: tail.id, lastAt: tail.at, lastFrom: tail.from, who: tail.who, excerpt: tail.text, ack: tail.ack, mention: tail.mention };
+              recent = read; recentFor = tail.id;
+            }
+            sysFor = sys;
+          } catch { /* au prochain passage */ }
+        }
         if (!last || last.lastAt < floor) continue;
         const type: ConvKind = c.chatType === 'oneOnOne' ? 'oneOnOne' : c.chatType === 'meeting' ? 'meeting' : 'group';
         let label = c.topic ? clip(c.topic, 60) : old?.label ?? inbound?.chats[c.id]?.label ?? null;
@@ -3219,7 +3250,6 @@ export async function runConversations(dir: string, cfg: Pick<WatcherConfig, 'co
         }
         // Fil : relu seulement quand le dernier message a changé, les chats les plus récents d'abord ; passé le
         // plafond de la passe, l'ancien fil est gardé (périmé : recentFor ≠ lastId) et relu à la suivante.
-        let recent = old?.recent, recentFor = old?.recentFor;
         if (recentFor !== last.lastId && (threads < (cc.threads ?? 0) || opts.always?.has(c.id))) {
           threads++;
           try {
@@ -3227,7 +3257,7 @@ export async function runConversations(dir: string, cfg: Pick<WatcherConfig, 'co
             recentFor = last.lastId;
           } catch { /* au prochain passage */ }
         }
-        st.chats[c.id] = { label, type, webUrl: c.webUrl ?? old?.webUrl ?? null, ...last, ...(recent ? { recent } : {}), ...(recentFor ? { recentFor } : {}) };
+        st.chats[c.id] = { label, type, webUrl: c.webUrl ?? old?.webUrl ?? null, ...last, ...(recent ? { recent } : {}), ...(recentFor ? { recentFor } : {}), ...(sysFor ? { sysFor } : {}) };
         if (++res.listed >= cc.max) { done = true; break; }
       }
       const next: string | undefined = r['@odata.nextLink'];
@@ -3830,11 +3860,7 @@ async function main(argv: string[]): Promise<number> {
       const chatPath = (chatId: string) => `/chats/${encodeURIComponent(chatId)}`;
       const reuse: RoomReuse = {
         waits: all,
-        last: async (chatId) => {
-          const r = await graph<{ value: { createdDateTime?: string }[] }>(await accessToken(cfg, dir), `${chatPath(chatId)}/messages?$top=1&$orderby=createdDateTime desc`);
-          const at = Date.parse(r.value[0]?.createdDateTime ?? '');
-          return r.value.length ? (Number.isFinite(at) ? at : null) : 0;
-        },
+        last: async (chatId) => lastSaidAt((await graph<{ value: GraphMessage[] }>(await accessToken(cfg, dir), `${chatPath(chatId)}/messages?$top=10&$orderby=createdDateTime desc`)).value),
         rename: async (chatId, title) => graphPatch(await accessToken(cfg, dir, cfg.readScope), chatPath(chatId), { topic: title }),
       };
       ans = await openRoom(dir, want, Date.now(), readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, post, { ...(waits ? { waits } : {}), ...(cfg.rooms.reuse ? { reuse } : {}) });

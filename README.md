@@ -847,7 +847,8 @@ session moves on to another subject, the same command with the new title and `--
 - `"rooms": { "enabled": true, "always": true }` creates a group chat every time, whatever the one-to-one chat holds.
 - `"rooms": { "enabled": true, "reuse": true }` keeps the number of group chats down: before creating one, `room` takes
   over the chat a finished session left with the same people, and renames it to the new session's title. A chat is
-  taken over only when its session is closed, no session waits in it and nothing was written there for three days;
+  taken over only when its session is closed, no session waits in it and nothing was written there for three days
+  (a rename or another event Teams writes by itself does not count as writing);
   the earlier exchange stays above, under the rename line Teams writes. Renaming asks for `Chat.ReadWrite`: sign in
   again once. With a hub, turn it on on both machines; a machine only offers the chats of its own sessions.
 - The same session asking the same person again gets the same chat, and so does the session that takes over after a
