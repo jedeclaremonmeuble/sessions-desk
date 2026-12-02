@@ -1184,8 +1184,28 @@ function saveFromPass(dir: string, before: Wait, w: Wait): boolean {
   const cur = readJson<Wait>(waitFile(dir, w));
   // Fichier parti pendant la passe : l'attente a suivi une session neuve (moveSession) — ne pas la recréer sous l'ancienne.
   if (!cur && !existsSync(waitFile(dir, w))) return false;
-  if (cur && ((cur.userActionAt ?? 0) !== (before.userActionAt ?? 0) || cur.status !== before.status)) return false;
+  if (cur && ((cur.userActionAt ?? 0) !== (before.userActionAt ?? 0) || cur.status !== before.status)) {
+    // Le clic gagne — sauf sur ce que la passe a DÉJÀ remis à la session : sans trace, la passe suivante le remettait.
+    // Remis = la passe a daté une remise (réponse, relance, « qui a vu ») que l'attente d'avant ne portait pas.
+    const delivered = w.injectedAt !== before.injectedAt || w.lastRemindAt !== before.lastRemindAt || w.seenToldAt !== before.seenToldAt;
+    if (delivered && cur.status === before.status) { saveWait(dir, keepDelivery(before, w, cur)); return true; }
+    return false;
+  }
   saveWait(dir, w); return true;
+}
+/** Un clic de la page (repousser, relancer) a modifié l'attente pendant que la passe remettait une réponse ou une
+ *  relance à la session. L'attente du clic (`cur`) est gardée, avec ce que la passe a changé (`before` → `w`) là où le
+ *  clic n'a rien touché : la remise est notée, donc pas refaite à la passe suivante. Une relance vient de partir : celle
+ *  que le clic « Relancer maintenant » demandait est faite. PURE. */
+export function keepDelivery(before: Wait, w: Wait, cur: Wait): Wait {
+  const out = { ...cur } as Record<string, unknown>, b = before as unknown as Record<string, unknown>, n = w as unknown as Record<string, unknown>, c = cur as unknown as Record<string, unknown>;
+  const same = (x: unknown, y: unknown): boolean => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
+  for (const k of new Set([...Object.keys(b), ...Object.keys(n)])) {
+    if (k === 'userActionAt' || same(n[k], b[k]) || !same(c[k], b[k])) continue;
+    if (n[k] === undefined) delete out[k]; else out[k] = n[k];
+  }
+  if (!same(n.lastRemindAt, b.lastRemindAt)) delete out.forceRemindAt;
+  return out as unknown as Wait;
 }
 /** Calendrier relu d'un résumé précédent : chaque heure manquante ou mal formée reprend celle par défaut. */
 export function keptCalendar(raw: unknown): Calendar {

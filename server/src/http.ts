@@ -248,6 +248,8 @@ export class Server {
   #dirty = false;
   /** Un geste a été fait depuis le dernier état calculé : `/api/state` attend le suivant (voir cette route). */
   #stateOld = false;
+  /** De même pour la liste des sessions fermées (`/api/closed`). */
+  #closedOld = false;
   /** Module « teams » : ses routes, ses lancements du veilleur, ce qui suit une passation (teams-http.ts). */
   readonly teams: TeamsHttp;
   #firstState!: () => void;
@@ -603,7 +605,9 @@ export class Server {
           if (b) { reply(res, 200, JSON_TYPE, b); return; }
           break;
         }
-        case '/api/closed': { const b = await this.#wait(() => this.#closed, 30); if (b) { reply(res, 200, JSON_TYPE, b); return; } break; }
+        // Comme l'état : après un geste (une fermeture), la liste gardée date d'avant lui. La session venait de quitter
+        // les ouvertes et n'était pas encore parmi les fermées : elle disparaissait de la page, sélection comprise.
+        case '/api/closed': { const limit = nowMs() + 3000; const b = await this.#wait(() => (this.#closedOld && nowMs() < limit ? null : this.#closed), 30); if (b) { reply(res, 200, JSON_TYPE, b); return; } break; }
         case '/api/transcript': this.#transcript(url, res); return;
         case '/api/indicators': await this.#indicators(url, res); return;
         // Recherche plein texte : lectures asynchrones (search.ts), hors de la file — une recherche sur un disque lent
@@ -935,7 +939,7 @@ export class Server {
           }
         } catch (e) { this.#stateOld = false; this.logError(`état : ${(e as Error).message}`); }
       }
-      if (this.#dirty || now - lastClosed >= 15000) { lastClosed = now; setPhase('fermées'); lw.step('fermées'); try { this.#closed = Buffer.from(JSON.stringify(await this.d.closed())); } catch { /* idem */ } void this.d.saveMeta(now); }
+      if (this.#dirty || now - lastClosed >= 15000) { lastClosed = now; setPhase('fermées'); lw.step('fermées'); try { this.#closed = Buffer.from(JSON.stringify(await this.d.closed())); } catch { /* idem */ } this.#closedOld = false; void this.d.saveMeta(now); }
       this.#dirty = false;
       this.beat(); setPhase('attente'); lw.step('attente');
       const item = this.#queue.shift() ?? await new Promise<Queued | undefined>((ok) => {
@@ -945,7 +949,7 @@ export class Server {
       if (!item) continue;
       lw.step(`requête ${item.req.method ?? 'GET'} ${item.path}`);
       const isAction = await withLang(langOf(item.req.headers['x-sd-lang']), () => this.#process(item));
-      if (isAction) { this.#dirty = true; this.#stateOld = true; }
+      if (isAction) { this.#dirty = true; this.#stateOld = true; this.#closedOld = true; }
     }
   }
 
