@@ -154,6 +154,9 @@ export function orderArgs(j: unknown): string[] | null {
     case 'abandon': a = text ? ['abandon', hd, '--', text] : null; break;
     // Diagnostic sans rien à corriger : la même clôture, dite « sans correctif » — le mot prévient aussi le demandeur.
     case 'close': a = text ? ['abandon', hd, '--no-fix', '--', text] : null; break;
+    // Demande satisfaite par un geste fait à la main, sans code : même relève, mais l'issue est « livré ». Sans
+    // `announce === true`, la livraison n'est pas annoncée (le mot resterait une note, il ne devient pas public).
+    case 'delivered': a = text ? ['abandon', hd, '--delivered', ...(o.announce === true ? [] : ['--no-announce']), '--', text] : null; break;
     // « Ce n'est pas la même panne » : la demande sort de son groupe, un feu vert donné ailleurs ne la clôt plus.
     case 'unlink': a = ['unlink', hd]; break;
     case 'review': a = ['review', hd]; break;
@@ -801,7 +804,7 @@ export class Launcher {
     const abandoned: Obj[] = [], abandonRefused: Obj[] = [];
     for (const [name, rec] of Object.entries(((st?.requests ?? {}) as Obj))) {
       const a = (rec as Obj | null)?.abandoned as Obj | undefined;
-      if (a && typeof a === 'object') abandoned.push({ hd: name, at: launchMs(a.at), motive: psString(a.motive).slice(0, 2000), noFix: a.noFix === true });
+      if (a && typeof a === 'object') abandoned.push({ hd: name, at: launchMs(a.at), motive: psString(a.motive).slice(0, 2000), noFix: a.noFix === true, delivered: a.delivered === true });
       const refused = (rec as Obj | null)?.abandonRefused;
       const last = Array.isArray(refused) ? refused[refused.length - 1] as Obj | undefined : undefined;
       if (last && typeof last === 'object') abandonRefused.push({ hd: name, at: launchMs(last.at), reason: psString(last.detail).slice(0, 300) });
