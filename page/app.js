@@ -774,14 +774,17 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers, cc) {
     if (lost && c.since != null) tip.push(T('Déconnecté depuis ', 'Signed out for ') + since(now - c.since));
     // Le compte connecté (expression `account` de l'entrée) : écrit dans la case, pour voir que c'est le bon.
     const who = !never && !lost && !gone && c.account ? String(c.account) : '';
-    if (who) tip.push(T('Compte : ', 'Account: ') + who);
+    // Compte attendu (`expectAccount`) : un autre, ou aucun lu, met la case à l'orange — connecté, mais pas sous le bon compte.
+    const want = c.state === 'ok' && c.expectAccount ? String(c.expectAccount) : '', wrong = !!want && who.toLowerCase() !== want.toLowerCase();
+    if (who) tip.push(T('Compte : ', 'Account: ') + who + (want && !wrong ? T(' (attendu)', ' (expected)') : ''));
     else if (c.state === 'ok' && typeof c.account === 'string') tip.push(T('Compte non lu : l’expression `account` n’a rien trouvé dans la sortie de la commande.', 'Account not read: the `account` expression found nothing in the command’s output.'));
+    if (wrong) tip.push(T('Compte attendu : ' + want + '. Les sessions qui appellent cet outil agissent sous un autre compte.', 'Expected account: ' + want + '. Sessions calling this tool act under another account.'));
     if (gone) tip.push(T('La commande `check` de cet outil n’a pas pu être lancée. Sous Windows, un outil qui est un script (.cmd, .ps1) se déclare avec son interpréteur : "cmd", "/c", …', 'The `check` command of this tool could not be started. On Windows, a tool that is a script (.cmd, .ps1) is declared with its interpreter: "cmd", "/c", …'));
     if (c.error) tip.push(T('Dernière vérification sans réponse : l’état affiché est celui d’avant.', 'The last check did not answer: the state shown is the previous one.'));
     if (c.login) tip.push(T('Clic : ouvrir un terminal sur « ' + c.login + ' » (à distance : la copier)', 'Click: open a terminal on "' + c.login + '" (remotely: copy it)'));
     cells.push({ key: 'conn:' + c.id, icon: c.icon || '🔑', label: c.label, stale: !!c.error, tip: tip.join('\n'),
-      big: never ? '…' : lost ? T('à reconnecter', 'sign in') : gone ? T('introuvable', 'not found') : '✓' + (who ? ' ' + who : ''),
-      level: never ? 'idle' : lost ? 'waiting' : gone ? 'ask' : 'busy', go: { copy: c.login || '', login: c.login ? c.id : '' } });
+      big: never ? '…' : lost ? T('à reconnecter', 'sign in') : gone ? T('introuvable', 'not found') : wrong ? '⚠ ' + (who || T('compte ?', 'account?')) : '✓' + (who ? ' ' + who : ''),
+      level: never ? 'idle' : lost ? 'waiting' : gone || wrong ? 'ask' : 'busy', go: { copy: c.login || '', login: c.login ? c.id : '' } });
   }
   // Claude Code du poste : sa version installée ; orange quand sa dernière mise à jour automatique a échoué. Des
   // sessions lancées sur une version plus ancienne ne sont pas une alerte (elles la gardent jusqu'à leur relance) :

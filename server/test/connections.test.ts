@@ -93,6 +93,14 @@ describe('lecture d’une vérification', () => {
     for (const account of ['(', '', 4, 'x'.repeat(201)]) expect(parseConnections([{ id: 'a', check: ['x'], account }])).toEqual([{ id: 'a', label: 'a', icon: '', check: ['x'], login: '', everyMinutes: 10 }]);
     expect(parseConnections([{ id: 'c', probe: 'chrome', account: 'x' }])[0]).not.toHaveProperty('account');
   });
+  test('compte attendu : gardé avec une expression `account`, ignoré sans ; passé tel quel à la page', () => {
+    expect(parseConnections([{ id: 'a', check: ['x'], account: 'y', expectAccount: ' alex-admin ' }])[0]!.expectAccount).toBe('alex-admin');
+    expect(parseConnections([{ id: 'a', check: ['x'], expectAccount: 'alex-admin' }])[0]).not.toHaveProperty('expectAccount');
+    expect(parseConnections([{ id: 'a', check: ['x'], account: 'y', expectAccount: 4 }])[0]).not.toHaveProperty('expectAccount');
+    const p = new ConnectionsProbe(() => undefined, async () => res());
+    expect(p.view([def({ account: 'y', expectAccount: 'alex-admin' })]).list[0]).toMatchObject({ account: '', expectAccount: 'alex-admin' });
+    expect(p.view([def()]).list[0]).not.toHaveProperty('expectAccount');
+  });
   test('le compte suit la vérification : montré quand elle réussit, effacé quand elle échoue', async () => {
     let out: CheckResult = res({ stdout: 'alex-admin@example.com\n' });
     const p = new ConnectionsProbe(() => undefined, async () => out), d = def({ account: String.raw`^([^@\s]+)` });
