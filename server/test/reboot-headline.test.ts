@@ -3,9 +3,7 @@
 import { describe, expect, test } from 'vitest';
 import { pageSource } from './page-source.ts';
 
-const js = pageSource().replace(/
-/g, '
-');
+const js = pageSource().replace(/\r\n/g, '\n');
 const cut = <F>(name: string): F => {
   const m = js.match(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n'));
   if (!m) throw new Error(name + ' introuvable dans la page');
