@@ -604,7 +604,7 @@
               },
               "expectAccount": {
                 "type": "string",
-                "description": "With `account`: the account expected, compared without regard to case. Another account, or none read, turns the cell orange (⚠ and the account read).",
+                "description": "With `account`: the account expected, compared without regard to case. Another account, or none read, turns the cell orange (⚠ and the account read); switching to another account raises a notification.",
                 "maxLength": 80
               },
               "probe": {

@@ -15,7 +15,8 @@
 // puis sa sortie d'erreur) ; son premier groupe, ou ce qu'elle trouve, est le compte connecté, écrit dans la case
 // (« ✓ alex ») pour voir d'un coup d'œil que c'est le bon. Une expression invalide est ignorée, pas l'entrée.
 // `expectAccount` (facultatif, avec `account`) : le compte attendu, sans égard à la casse. Un autre compte, ou aucun
-// lu, met la case à l'orange : la connexion marche, mais pas sous le bon compte.
+// lu, met la case à l'orange : la connexion marche, mais pas sous le bon compte. Passer du bon compte (ou d'une
+// déconnexion) à un autre se notifie, comme une connexion perdue ; un mauvais compte dès le démarrage colore la case.
 // `login` n'est jamais lancée d'office : un clic sur la case ouvre un onglet de terminal dessus, sur ce poste
 // seulement (`/api/connections/login`, Actions.openCommand) ; ailleurs, la page la copie.
 //
@@ -139,18 +140,26 @@ export function readCheck(r: CheckResult, account = ''): { state: ConnState; det
   return { state: 'down', detail: scrub(lines(r.stderr).pop() ?? '').slice(0, 200) || `exit ${r.code}` };
 }
 
+/** Pur : connecté, mais pas sous le compte attendu (ou aucun compte lu) ; jamais sans `expectAccount`. */
+export const wrongAccount = (state: ConnState | null, account: string, expect: string | undefined): boolean =>
+  state === 'ok' && !!expect && account.toLowerCase() !== expect.toLowerCase();
+
+/** Pourquoi une entrée se signale : connexion perdue, ou connectée sous un autre compte que l'attendu. */
+export type ConnAlert = 'lost' | 'account';
+
 interface Kept { key: string; state: ConnState | null; detail: string; account: string; at: number | null; since: number | null; error: boolean; asked: number }
 
 export class ConnectionsProbe {
   readonly #run: CheckRunner;
-  /** Un outil vient de perdre sa connexion (il était connecté à la vérification d'avant). */
-  readonly #lost: (def: ConnectionDef, detail: string) => void;
+  /** Un outil vient de perdre sa connexion (il était connecté à la vérification d'avant) — `why` : 'lost' ; ou il
+   *  vient de passer sous un autre compte que l'attendu — 'account', `detail` : le compte lu. */
+  readonly #lost: (def: ConnectionDef, detail: string, why: ConnAlert) => void;
   /** Les sondes nommées de ce serveur, par nom. */
   readonly #probes: Readonly<Record<string, Probe>>;
   #kept = new Map<string, Kept>();
   #running = false;
 
-  constructor(lost: (def: ConnectionDef, detail: string) => void = () => undefined, run: CheckRunner = runner, probes: Readonly<Record<string, Probe>> = {}) { this.#lost = lost; this.#run = run; this.#probes = probes; }
+  constructor(lost: (def: ConnectionDef, detail: string, why: ConnAlert) => void = () => undefined, run: CheckRunner = runner, probes: Readonly<Record<string, Probe>> = {}) { this.#lost = lost; this.#run = run; this.#probes = probes; }
 
   /** L'état d'une entrée ; une commande changée dans la configuration repart de zéro. */
   #of(def: ConnectionDef): Kept {
@@ -191,10 +200,12 @@ export class ConnectionsProbe {
       try { got = d.probe ? await this.#named(d.probe) : readCheck(await this.#run(d.check), d.account); } catch { got = null; }
       if (this.#kept.get(d.id) !== k) continue;   // retirée ou changée pendant la vérification
       if (!got) { k.error = true; continue; }
-      const at = clock(), was = k.state;
+      const at = clock(), was = k.state, wasWrong = wrongAccount(k.state, k.account, d.expectAccount);
       k.error = false; k.at = at; k.detail = got.detail; k.account = got.state === 'ok' ? got.account ?? '' : '';
       if (was !== got.state) { k.state = got.state; k.since = at; }
-      if (was === 'ok' && got.state === 'down') try { this.#lost(d, got.detail); } catch { /* le signalement ne casse rien */ }
+      if (was === 'ok' && got.state === 'down') try { this.#lost(d, got.detail, 'lost'); } catch { /* le signalement ne casse rien */ }
+      // Un autre compte : signalé quand il remplace le bon, ou arrive à la reconnexion ; pas dès la première vérification.
+      if (was !== null && !wasWrong && wrongAccount(k.state, k.account, d.expectAccount)) try { this.#lost(d, k.account, 'account'); } catch { /* idem */ }
     }
   }
 }

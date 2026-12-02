@@ -1,7 +1,7 @@
 // Module « connections » : réglage, lecture d'une vérification (résultat injecté, rien n'est lancé), rythme des
 // vérifications, signalement d'une connexion perdue, relecture à chaud — puis une vraie commande, lancée sans shell.
 import { describe, expect, test } from 'vitest';
-import { ConnectionsProbe, MAX_CONNECTIONS, parseConnections, readAccount, readCheck, type CheckResult, type CheckRunner, type ConnectionDef } from '../src/connections.ts';
+import { ConnectionsProbe, MAX_CONNECTIONS, parseConnections, readAccount, readCheck, wrongAccount, type CheckResult, type CheckRunner, type ConnectionDef } from '../src/connections.ts';
 import { bridgeUp, chromeProbe, pairedBrowser, readChrome, type ChromeSeen } from '../src/probe-chrome.ts';
 import { Actions } from '../src/actions.ts';
 import { PROTECTED } from '../src/config-edit.ts';
@@ -139,6 +139,23 @@ describe('sonde', () => {
     expect(lost).toEqual(['nuage: expired']);
     r = res({ code: null, missing: true }); await p.pass([def()], NOW + 4 * MIN);
     expect(lost).toHaveLength(1);                                                // une commande introuvable n'est pas une connexion perdue
+  });
+
+  test('autre compte que l’attendu : signalé quand il remplace le bon ou arrive à la reconnexion, une fois ; pas au démarrage', async () => {
+    const seen: string[] = []; let who = 'perso';
+    const out = () => (who ? res({ stdout: who + '@example.com\n' }) : res({ code: 1, stderr: 'expired' }));
+    const p = new ConnectionsProbe((d, detail, why) => seen.push(`${why}: ${detail}`), async () => out());
+    const d = def({ account: '^([^@]+)', expectAccount: 'Alex-Admin' });
+    await p.pass([d], NOW); expect(seen).toEqual([]);                             // mauvais compte dès le départ : la case suffit
+    who = 'alex-admin'; await p.pass([d], NOW + MIN); expect(seen).toEqual([]);  // le bon, sans égard à la casse
+    who = 'perso'; await p.pass([d], NOW + 2 * MIN); await p.pass([d], NOW + 3 * MIN);
+    expect(seen).toEqual(['account: perso']);                                    // une fois, pas à chaque vérification
+    who = ''; await p.pass([d], NOW + 4 * MIN);                                   // déconnecté depuis un mauvais compte
+    who = 'autre'; await p.pass([d], NOW + 5 * MIN);                              // reconnecté sous un autre compte
+    expect(seen).toEqual(['account: perso', 'lost: expired', 'account: autre']);
+    expect(wrongAccount('ok', 'x', undefined)).toBe(false);
+    expect(wrongAccount('ok', '', 'x')).toBe(true);
+    expect(wrongAccount('down', 'y', 'x')).toBe(false);
   });
 
   test('vérification sans réponse : l’état d’avant reste, marqué ; la suivante l’efface', async () => {
