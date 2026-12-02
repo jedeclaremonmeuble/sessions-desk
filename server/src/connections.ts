@@ -11,6 +11,9 @@
 // - programme introuvable ou que le système refuse de lancer : dit comme tel (ce n'est pas une connexion perdue).
 //   Sous Windows, un outil qui est un script (`.cmd`, `.ps1`) se déclare avec son interpréteur : ["cmd", "/c", "nuage", …] ;
 // - délai dépassé : l'état précédent reste, marqué `error`.
+// `account` (facultatif) : une expression régulière lue dans la sortie d'une vérification réussie (sa sortie standard,
+// puis sa sortie d'erreur) ; son premier groupe, ou ce qu'elle trouve, est le compte connecté, écrit dans la case
+// (« ✓ alex ») pour voir d'un coup d'œil que c'est le bon. Une expression invalide est ignorée, pas l'entrée.
 // `login` n'est jamais lancée d'office : un clic sur la case ouvre un onglet de terminal dessus, sur ce poste
 // seulement (`/api/connections/login`, Actions.openCommand) ; ailleurs, la page la copie.
 //
@@ -29,8 +32,9 @@ import { PROBE_NAMES, type Probe } from './probes.ts';
 const TIMEOUT_MS = 30_000, RETRY_MS = 60_000;
 export const MAX_CONNECTIONS = 12, DEFAULT_EVERY_MIN = 10;
 
-/** `probe` : nom d'une sonde du registre (probes.ts), à la place de `check` (alors vide). */
-export interface ConnectionDef { id: string; label: string; icon: string; check: string[]; login: string; everyMinutes: number; probe?: string }
+/** `probe` : nom d'une sonde du registre (probes.ts), à la place de `check` (alors vide). `account` : l'expression
+ *  qui lit le compte connecté dans la sortie de `check`. */
+export interface ConnectionDef { id: string; label: string; icon: string; check: string[]; login: string; everyMinutes: number; probe?: string; account?: string }
 /** `off` et `unsupported` : une sonde nommée seulement (ce qu'elle regarde n'est pas lancé ; non pris en charge). */
 export type ConnState = 'ok' | 'down' | 'missing' | 'off' | 'unsupported';
 /** Ce que la page reçoit pour un outil (`/api/state.connections.list`). */
@@ -42,6 +46,8 @@ export interface ConnectionView {
   state: ConnState | null;
   /** Ce que la commande a dit : le compte quand elle réussit, la raison quand elle échoue. */
   detail: string;
+  /** Le compte connecté, lu par l'expression `account` ; vide : elle n'a rien trouvé. Absent : pas d'expression. */
+  account?: string;
   /** Dernière vérification aboutie ; `since` : depuis quand l'état est celui-là. */
   at: number | null; since: number | null;
   /** La dernière vérification n'a pas abouti (délai dépassé) : ce qui précède date de `at`. */
@@ -53,6 +59,11 @@ type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : null);
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\r\n]+/g, ' ').trim().slice(0, max) : '');
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** L'expression `account` si elle se compile, sinon rien. */
+const pattern = (v: unknown): string => {
+  if (typeof v !== 'string' || !v || v.length > 200) return '';
+  try { new RegExp(v, 'm'); return v; } catch { return ''; }
+};
 const okCommand = (c: unknown): c is string[] => Array.isArray(c) && c.length > 0 && c.length <= 20
   && c.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 400 && !/[\r\n]/.test(a)) && (c[0] as string).trim() !== '';
 
@@ -70,7 +81,10 @@ export function parseConnections(v: unknown, probes: readonly string[] = PROBE_N
     seen.add(id);
     const e = o.everyMinutes, every = typeof e === 'number' && Number.isFinite(e) && e >= 1 && e <= 1440 ? e : null;
     if (probe) out.push({ id, label: text(o.label, 40) || id, icon: text(o.icon, 8), check: [], login: '', everyMinutes: every ?? 1, probe: name });
-    else out.push({ id, label: text(o.label, 40) || id, icon: text(o.icon, 8), check: check as string[], login: text(o.login, 200), everyMinutes: every ?? DEFAULT_EVERY_MIN });
+    else {
+      const account = pattern(o.account);
+      out.push({ id, label: text(o.label, 40) || id, icon: text(o.icon, 8), check: check as string[], login: text(o.login, 200), everyMinutes: every ?? DEFAULT_EVERY_MIN, ...(account ? { account } : {}) });
+    }
     if (out.length >= MAX_CONNECTIONS) break;
   }
   return out;
@@ -101,15 +115,27 @@ const runner: CheckRunner = (command) => new Promise((ok) => {
 export const scrub = (s: string): string => s.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, '$1').replace(/(https?:\/\/[^\s?#]+)[?#]\S*/gi, '$1');
 const lines = (s: string): string[] => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
-/** Pur : l'état que donne une vérification, et ce qu'elle en dit ; null si elle n'a pas abouti (délai dépassé). */
-export function readCheck(r: CheckResult): { state: ConnState; detail: string } | null {
+/** Pur : le compte connecté que l'expression `account` lit dans une sortie (standard, puis d'erreur) ; vide sinon. */
+export function readAccount(r: Pick<CheckResult, 'stdout' | 'stderr'>, account: string): string {
+  if (!account) return '';
+  let re: RegExp; try { re = new RegExp(account, 'm'); } catch { return ''; }
+  for (const out of [r.stdout, r.stderr]) {
+    const m = re.exec(out); if (!m) continue;
+    const v = scrub(text(m[1] ?? m[0], 80)); if (v) return v;
+  }
+  return '';
+}
+
+/** Pur : l'état que donne une vérification, et ce qu'elle en dit ; null si elle n'a pas abouti (délai dépassé).
+ *  `account` : l'expression qui lit le compte connecté, quand la vérification réussit. */
+export function readCheck(r: CheckResult, account = ''): { state: ConnState; detail: string; account?: string } | null {
   if (r.missing) return { state: 'missing', detail: (lines(r.stderr)[0] ?? '').slice(0, 40) };
   if (r.timeout || r.code === null) return null;
-  if (r.code === 0) return { state: 'ok', detail: scrub(lines(r.stdout)[0] ?? '').slice(0, 80) };
+  if (r.code === 0) return { state: 'ok', detail: scrub(lines(r.stdout)[0] ?? '').slice(0, 80), ...(account ? { account: readAccount(r, account) } : {}) };
   return { state: 'down', detail: scrub(lines(r.stderr).pop() ?? '').slice(0, 200) || `exit ${r.code}` };
 }
 
-interface Kept { key: string; state: ConnState | null; detail: string; at: number | null; since: number | null; error: boolean; asked: number }
+interface Kept { key: string; state: ConnState | null; detail: string; account: string; at: number | null; since: number | null; error: boolean; asked: number }
 
 export class ConnectionsProbe {
   readonly #run: CheckRunner;
@@ -124,13 +150,13 @@ export class ConnectionsProbe {
 
   /** L'état d'une entrée ; une commande changée dans la configuration repart de zéro. */
   #of(def: ConnectionDef): Kept {
-    const key = JSON.stringify([def.probe ?? '', def.check]); let k = this.#kept.get(def.id);
-    if (!k || k.key !== key) { k = { key, state: null, detail: '', at: null, since: null, error: false, asked: 0 }; this.#kept.set(def.id, k); }
+    const key = JSON.stringify([def.probe ?? '', def.check, def.account ?? '']); let k = this.#kept.get(def.id);
+    if (!k || k.key !== key) { k = { key, state: null, detail: '', account: '', at: null, since: null, error: false, asked: 0 }; this.#kept.set(def.id, k); }
     return k;
   }
 
   view(defs: ConnectionDef[]): ConnectionsView {
-    return { list: defs.map((d) => { const k = this.#of(d); return { id: d.id, label: d.label, icon: d.icon, login: d.login, ...(d.probe ? { kind: d.probe } : {}), state: k.state, detail: k.detail, at: k.at, since: k.since, error: k.error }; }) };
+    return { list: defs.map((d) => { const k = this.#of(d); return { id: d.id, label: d.label, icon: d.icon, login: d.login, ...(d.probe ? { kind: d.probe } : {}), state: k.state, detail: k.detail, ...(d.account ? { account: k.account } : {}), at: k.at, since: k.since, error: k.error }; }) };
   }
 
   /** Pur pour l'essentiel : les entrées dont la vérification est due. */
@@ -157,12 +183,12 @@ export class ConnectionsProbe {
   async pass(defs: ConnectionDef[], now: number, clock: () => number = () => Date.now()): Promise<void> {
     for (const d of defs) {
       const k = this.#of(d); k.asked = now;
-      let got: { state: ConnState; detail: string } | null;
-      try { got = d.probe ? await this.#named(d.probe) : readCheck(await this.#run(d.check)); } catch { got = null; }
+      let got: { state: ConnState; detail: string; account?: string } | null;
+      try { got = d.probe ? await this.#named(d.probe) : readCheck(await this.#run(d.check), d.account); } catch { got = null; }
       if (this.#kept.get(d.id) !== k) continue;   // retirée ou changée pendant la vérification
       if (!got) { k.error = true; continue; }
       const at = clock(), was = k.state;
-      k.error = false; k.at = at; k.detail = got.detail;
+      k.error = false; k.at = at; k.detail = got.detail; k.account = got.state === 'ok' ? got.account ?? '' : '';
       if (was !== got.state) { k.state = got.state; k.since = at; }
       if (was === 'ok' && got.state === 'down') try { this.#lost(d, got.detail); } catch { /* le signalement ne casse rien */ }
     }

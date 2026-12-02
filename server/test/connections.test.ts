@@ -1,7 +1,7 @@
 // Module « connections » : réglage, lecture d'une vérification (résultat injecté, rien n'est lancé), rythme des
 // vérifications, signalement d'une connexion perdue, relecture à chaud — puis une vraie commande, lancée sans shell.
 import { describe, expect, test } from 'vitest';
-import { ConnectionsProbe, MAX_CONNECTIONS, parseConnections, readCheck, type CheckResult, type CheckRunner, type ConnectionDef } from '../src/connections.ts';
+import { ConnectionsProbe, MAX_CONNECTIONS, parseConnections, readAccount, readCheck, type CheckResult, type CheckRunner, type ConnectionDef } from '../src/connections.ts';
 import { bridgeUp, chromeProbe, pairedBrowser, readChrome, type ChromeSeen } from '../src/probe-chrome.ts';
 import { Actions } from '../src/actions.ts';
 import { PROTECTED } from '../src/config-edit.ts';
@@ -77,6 +77,31 @@ describe('lecture d’une vérification', () => {
   test('programme introuvable : dit comme tel ; délai dépassé : pas de réponse', () => {
     expect(readCheck(res({ code: null, missing: true, stderr: 'ENOENT' }))).toEqual({ state: 'missing', detail: 'ENOENT' });
     expect(readCheck(res({ code: null, timeout: true }))).toBeNull();
+  });
+  test('expression `account` : le compte connecté, lu dans la sortie standard puis d’erreur, son premier groupe', () => {
+    const gh = 'hote.example.com\n  ✓ Logged in to hote.example.com account alex-admin (keyring)\n  - Active account: true\n';
+    expect(readCheck(res({ stdout: gh }), String.raw`account (\S+)`)).toEqual({ state: 'ok', detail: 'hote.example.com', account: 'alex-admin' });
+    expect(readCheck(res({ stderr: gh }), String.raw`account (\S+)`)!.account).toBe('alex-admin');
+    expect(readCheck(res({ stdout: 'alex-admin@example.com\n' }), String.raw`^([^@\s]+)`)!.account).toBe('alex-admin');
+    expect(readCheck(res({ stdout: 'alex@example.com\n' }), 'alex')!.account).toBe('alex');            // sans groupe : ce qu'elle trouve
+    expect(readCheck(res({ stdout: 'rien\n' }), String.raw`account (\S+)`)!.account).toBe('');         // rien trouvé
+    expect(readCheck(res({ code: 1, stdout: gh }), String.raw`account (\S+)`)).toEqual({ state: 'down', detail: 'exit 1' });   // jamais lu sur un échec
+    expect(readAccount({ stdout: 'x', stderr: '' }, '(')).toBe('');
+  });
+  test('expression `account` au réglage : gardée si elle se compile, ignorée sinon sans écarter l’entrée', () => {
+    expect(parseConnections([{ id: 'a', check: ['x'], account: String.raw`account (\S+)` }])[0]!.account).toBe(String.raw`account (\S+)`);
+    for (const account of ['(', '', 4, 'x'.repeat(201)]) expect(parseConnections([{ id: 'a', check: ['x'], account }])).toEqual([{ id: 'a', label: 'a', icon: '', check: ['x'], login: '', everyMinutes: 10 }]);
+    expect(parseConnections([{ id: 'c', probe: 'chrome', account: 'x' }])[0]).not.toHaveProperty('account');
+  });
+  test('le compte suit la vérification : montré quand elle réussit, effacé quand elle échoue', async () => {
+    let out: CheckResult = res({ stdout: 'alex-admin@example.com\n' });
+    const p = new ConnectionsProbe(() => undefined, async () => out), d = def({ account: String.raw`^([^@\s]+)` });
+    await p.pass([d], NOW, () => NOW);
+    expect(p.view([d]).list[0]).toMatchObject({ state: 'ok', account: 'alex-admin' });
+    out = res({ code: 1, stderr: 'expired' });
+    await p.pass([d], NOW + MIN, () => NOW + MIN);
+    expect(p.view([d]).list[0]).toMatchObject({ state: 'down', account: '' });
+    expect(p.view([def()]).list[0]).not.toHaveProperty('account');
   });
 });
 

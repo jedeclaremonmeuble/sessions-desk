@@ -770,11 +770,15 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers, cc) {
     const tip = [c.label + T(' : ', ': ') + (never ? T('pas encore vérifié', 'not checked yet') : lost ? T('à reconnecter', 'sign-in needed') : gone ? T('commande introuvable', 'command not found') : T('connecté', 'signed in'))
       + (c.detail ? ' — ' + c.detail : '') + (c.at != null ? ' — ' + T('vérifié il y a ', 'checked ') + since(now - c.at) + T('', ' ago') : '')];
     if (lost && c.since != null) tip.push(T('Déconnecté depuis ', 'Signed out for ') + since(now - c.since));
+    // Le compte connecté (expression `account` de l'entrée) : écrit dans la case, pour voir que c'est le bon.
+    const who = !never && !lost && !gone && c.account ? String(c.account) : '';
+    if (who) tip.push(T('Compte : ', 'Account: ') + who);
+    else if (c.state === 'ok' && typeof c.account === 'string') tip.push(T('Compte non lu : l’expression `account` n’a rien trouvé dans la sortie de la commande.', 'Account not read: the `account` expression found nothing in the command’s output.'));
     if (gone) tip.push(T('La commande `check` de cet outil n’a pas pu être lancée. Sous Windows, un outil qui est un script (.cmd, .ps1) se déclare avec son interpréteur : "cmd", "/c", …', 'The `check` command of this tool could not be started. On Windows, a tool that is a script (.cmd, .ps1) is declared with its interpreter: "cmd", "/c", …'));
     if (c.error) tip.push(T('Dernière vérification sans réponse : l’état affiché est celui d’avant.', 'The last check did not answer: the state shown is the previous one.'));
     if (c.login) tip.push(T('Clic : ouvrir un terminal sur « ' + c.login + ' » (à distance : la copier)', 'Click: open a terminal on "' + c.login + '" (remotely: copy it)'));
     cells.push({ key: 'conn:' + c.id, icon: c.icon || '🔑', label: c.label, stale: !!c.error, tip: tip.join('\n'),
-      big: never ? '…' : lost ? T('à reconnecter', 'sign in') : gone ? T('introuvable', 'not found') : '✓',
+      big: never ? '…' : lost ? T('à reconnecter', 'sign in') : gone ? T('introuvable', 'not found') : '✓' + (who ? ' ' + who : ''),
       level: never ? 'idle' : lost ? 'waiting' : gone ? 'ask' : 'busy', go: { copy: c.login || '', login: c.login ? c.id : '' } });
   }
   // Claude Code du poste : sa version installée ; orange quand sa dernière mise à jour automatique a échoué. Des

@@ -1028,9 +1028,11 @@ knows no tool: each entry gives the command that answers "am I signed in?".
 
 ```json
 "connections": [
-  { "id": "code-host", "label": "GitHub", "icon": "🐙", "check": ["gh", "auth", "status"], "login": "gh auth login" },
-  { "id": "cloud", "label": "Azure", "icon": "☁", "check": ["cmd", "/c", "az", "account", "get-access-token", "-o", "none"],
-    "login": "az login", "everyMinutes": 15 }
+  { "id": "code-host", "label": "GitHub", "icon": "🐙", "check": ["gh", "auth", "status"], "login": "gh auth login",
+    "account": "account (\\S+)" },
+  { "id": "cloud", "label": "Azure", "icon": "☁",
+    "check": ["cmd", "/c", "az account get-access-token -o none && az account show --query user.name -o tsv"],
+    "login": "az login", "account": "^([^@\\s]+)", "everyMinutes": 15 }
 ]
 ```
 
@@ -1040,6 +1042,7 @@ knows no tool: each entry gives the command that answers "am I signed in?".
 | `label`, `icon` | What the cell shows (default: the id, 🔑) |
 | `check` | The program, then its arguments. Run without a shell, 30 s at most, nothing on its standard input |
 | `probe` | In place of `check`: the name of a built-in probe, for what no command can tell. `"chrome"`, see below |
+| `account` | A regular expression read in the output of a successful `check` (standard output, then error output). Its first group, or what it matches, is the signed-in account, shown in the cell beside the `✓` (`✓ alex`): you see at a glance that the session's tools use the right account. An invalid expression is ignored |
 | `login` | The command that signs in again, as you would type it in a terminal. A click on the cell opens a terminal tab on it, on this machine only; through the tailnet or on a read-only server, the click copies it. The notification quotes it |
 | `everyMinutes` | Minutes between two checks while the tool is signed in (default 10, from 1 to 1440) |
 
@@ -1047,7 +1050,7 @@ What `check` answers is read from its exit code:
 
 | Result | Cell |
 |---|---|
-| Exit code 0 | Green `✓`; the first line it printed (an account name, an expiry…) is in the tooltip |
+| Exit code 0 | Green `✓`, followed by the account when `account` reads one; the first line it printed (an account name, an expiry…) is in the tooltip |
 | Any other exit code | Red "sign in"; the last line of its error output is in the tooltip |
 | The program cannot be started | Orange "not found": a wrong path, not a lost sign-in |
 | No answer within 30 s | The previous state stays, dimmed |

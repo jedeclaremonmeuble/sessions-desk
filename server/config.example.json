@@ -96,6 +96,7 @@
           "status"
         ],
         "login": "gh auth login",
+        "account": "account (\\S+)",
         "everyMinutes": 15
       },
       {
