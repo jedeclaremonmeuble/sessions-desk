@@ -999,7 +999,7 @@ export class Server {
           else { status = 400; body = '{}'; }
           break;
         case '/api/keys':
-          if (knownPid) { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify({ error: await this.actions.keys(target, pget(j, 'keys'), psString(pget(j, 'expect'))) }); }
+          if (knownPid) { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify({ error: await this.actions.keys(target, pget(j, 'keys'), psString(pget(j, 'expect')), pget(j, 'also')) }); }
           else { status = 400; body = '{}'; }
           break;
         case '/api/interrupt': if (knownPid) body = JSON.stringify({ error: await this.actions.interrupt(target) }); else { status = 400; body = '{}'; } break;   // Échap : arrête le tour en cours

@@ -4200,6 +4200,7 @@ async function mosaicScreen(it) {
   const r = await (await fetch(sx(it, '/api/screen?pid=' + it.pid), { cache:'no-store' })).json();
   const dlg = mosaicDialog(r.text), plan = dlg ? recommendedPlan(JSON.parse(dlg.sig), r.asked) : [];
   if (plan.length > 1) dlg.rec = { id: r.asked.id, plan };
+  if (dlg) dlg.also = dialogAlso(dlg, r.text);   // l'énoncé, que le serveur retrouve à l'écran avec l'option
   return dlg;
 }
 // Ce qui fait refaire la tuile : le dialogue, et ce que « Tout recommandé » y répondrait (lu dans le transcript, il peut
@@ -4230,7 +4231,7 @@ async function mosaicKeys(it, shownSig, keys, expect, what) {
   try {
     const now = await mosaicScreen(it);
     if (!mosaicSameDialog(shownSig, now)) { mosaicDlg.set(it.key, { dlg: now, sent: 0 }); mosaicNote(T('Le dialogue a changé : rien n’a été envoyé — « ', 'The dialog changed: nothing was sent — "') + label(it) + T(' ».', '".')); return null; }
-    const r = await (await fetch(sx(it, '/api/keys?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ keys, expect }) })).json();
+    const r = await (await fetch(sx(it, '/api/keys?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ keys, expect, also: expect ? now.also : undefined }) })).json();
     if (r.error) mosaicNote(T('Non envoyé : ', 'Not sent: ') + r.error);
     else { answered = now; mosaicDlg.set(it.key, { dlg: now, sent: Date.now() }); mosaicNote(what + T(' — « ', ' — "') + label(it) + T(' »', '"')); }
   } catch { mosaicNote(T('Échec de la demande.', 'Request failed.')); }
@@ -8403,8 +8404,8 @@ async function submitAfterAnswer(it, was, send) {
   }
 }
 // Réponse donnée dans le détail : les touches, puis la validation du récapitulatif si le réglage le demande.
-async function answerKeys(it, d, keys, expect, what) {
-  if (await sendKeys(it, keys, expect, what)) await submitAfterAnswer(it, d, o => sendKeys(it, [{ t: String(o.num) }], o.expect, T('réponses envoyées', 'answers sent')));
+async function answerKeys(it, d, keys, expect, what, also) {
+  if (await sendKeys(it, keys, expect, what, also)) await submitAfterAnswer(it, d, o => sendKeys(it, [{ t: String(o.num) }], o.expect, T('réponses envoyées', 'answers sent')));
 }
 // « TOUT RECOMMANDÉ » : plusieurs questions à la suite, répondues chacune par l'option que Claude marque « (Recommandé) ».
 // La question à l'écran est retrouvée dans celles du transcript (`asked`) par ses options : son rang dit quel onglet est
@@ -8423,7 +8424,10 @@ function recommendedStep(d, asked) {
   // Libellé long : replié à l'écran, sa suite est lue comme la description de l'option.
   const same = (o, x) => { const l = norm(x.label), t = norm(o.label + ' ' + o.desc.join(' ')); return norm(o.label) === l || t === l || t.startsWith(l + ' '); };
   let hits = qs.map((q, i) => i).filter(i => qs[i].options.length && qs[i].options.length <= d.opts.length && qs[i].options.every((x, j) => same(d.opts[j], x)));
-  if (hits.length > 1) hits = hits.filter(i => norm(d.q) === norm(qs[i].question));   // mêmes options (oui / non) : l'énoncé tranche
+  if (hits.length > 1) {   // mêmes options (oui / non) : l'énoncé tranche — égal, sinon chacune de ses lignes à l'écran (repliées, abrégées par « … ») se retrouve dans la question
+    const exact = hits.filter(i => norm(d.q) === norm(qs[i].question)), lines = String(d.q || '').split('\n').map(l => norm(l).replace(/\s*…$/, '')).filter(Boolean);
+    hits = exact.length === 1 ? exact : hits.filter(i => lines.length && lines.every(l => norm(qs[i].question).includes(l)));
+  }
   if (hits.length !== 1) return null;
   const i = hits[0], j = recommendedOf(qs[i]);
   return j < 0 || boxes[i] !== '☐' ? null : { i, o: d.opts[j], label: qs[i].options[j].label };
@@ -8455,7 +8459,7 @@ async function answerRecommended(it, id, send, here) {
     const d = r ? parseDialog(r.text || '') : null, s = d && r.asked && r.asked.id === id ? recommendedStep(d, r.asked) : null;
     if (s && s.i > last) {
       const keys = mosaicOptionKeys({ preview: d.preview, at: d.opts.findIndex(o => o.sel), opts: d.opts }, s.o.num);
-      if (!await send(keys, s.o.expect, T('« ' + s.label + ' »', '"' + s.label + '"'), JSON.stringify(d))) return;
+      if (!await send(keys, s.o.expect, T('« ' + s.label + ' »', '"' + s.label + '"'), JSON.stringify(d), dialogAlso(d, r.text))) return;
       last = s.i; was = d.q; miss = 0; run = submitStop(it.key);
     } else {
       const o = last >= 0 && ui().autoSubmitAnswers && r && (!r.asked || r.asked.id === id) ? reviewSubmit(d) : null;
@@ -8496,12 +8500,12 @@ async function settleScreen(before) {
   await pause(300);
   if (run === settleRun) refreshScreen();
 }
-async function sendKeys(it, keys, expect, what) {
+async function sendKeys(it, keys, expect, what, also) {
   if (keying) { if (navKey(keys) && keyQueue.length < 20) keyQueue.push({ it, keys, expect, what }); return false; }
   keying = true; lockDialog(); submitStop(it.key);
   const before = lastScreen; let ok = false;
   try {
-    const r = await (await fetch(sx(it, '/api/keys?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ keys, expect }) })).json();
+    const r = await (await fetch(sx(it, '/api/keys?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ keys, expect, also }) })).json();
     ok = !r.error;
     say(r.error ? T('non envoyé : ', 'not sent: ') + r.error : T((what || 'touche envoyée') + ' — « ' + label(it) + ' »', (what || 'key sent') + ' — "' + label(it) + '"'));
   } catch { say(T('échec de la demande', 'request failed')); }
@@ -8531,6 +8535,14 @@ function dialogFull(d, asked) {
     hits = said.length === 1 ? said : (said.length ? said : hits).filter(q => q.options.every((o, i) => norm(o.description) === norm((d.opts[i].desc || []).join(' '))));
   }
   return hits.length === 1 ? (hits[0].header ? hits[0].header + ' — ' : '') + hits[0].question : null;
+}
+// LA QUESTION, REVÉRIFIÉE AVEC L'OPTION : le serveur relit l'écran avant chaque touche, mais l'option seule (« 1. A »,
+// « 1. Yes ») se lit à l'identique sur la question d'après — un clic parti au moment où le terminal en changeait
+// répondait à une autre question. Les lignes de l'énoncé affiché partent donc avec la réponse (`also` de /api/keys) :
+// les 8 dernières, et seulement celles qui se lisent telles quelles à l'écran. PURE (testée : dialog-preview-page.test.ts).
+function dialogAlso(d, text) {
+  const t = String(text || '');
+  return String((d && d.q) || '').split('\n').map(l => l.trim()).filter(l => l && l.length <= 300 && t.includes(l)).slice(-8);
 }
 // METTRE LE DIALOGUE DE CÔTÉ : les touches qui choisissent « Chat about this », et le texte à retrouver à l'écran.
 // Numérotée, la ligne est une option comme une autre. Sans numéro (question avec aperçu), elle se trouve sous la
@@ -8573,7 +8585,8 @@ function renderDialog(it, text, draft, parked, asked) {
   // depuis le curseur. Le chiffre valide tout seul ; après les flèches il faut Entrée.
   const at = d.opts.findIndex(o => o.sel), arrows = d.preview && at >= 0;
   const reach = o => arrows ? Array.from({ length: Math.abs(o.num - 1 - at) }, () => ({ k: o.num - 1 > at ? 'Down' : 'Up' })) : [{ t: String(o.num) }];
-  const pick = (...a) => d.multi ? sendKeys(it, ...a) : answerKeys(it, d, ...a);   // cocher une case n'est pas encore répondre
+  const also = dialogAlso(d, text);   // l'énoncé affiché, que le serveur retrouve à l'écran avant de taper
+  const pick = (keys, expect, what) => d.multi ? sendKeys(it, keys, expect, what, also) : answerKeys(it, d, keys, expect, what, also);   // cocher une case n'est pas encore répondre
   for (const o of d.opts) {
     const b = el('button', 'opt' + (o.sel ? ' sel' : '')); b.append(el('span', 'n', o.num + '.'), el('span', null, o.label));
     if (o.desc.length) b.append(el('span', 'd', o.desc.join(' ')));
@@ -8590,8 +8603,8 @@ function renderDialog(it, text, draft, parked, asked) {
   // Question avec aperçu : ses libellés, coupés au cadre, ne se comparent pas à ceux du transcript ; la ligne « Chat
   // about this » à l'écran suffit à dire que le dialogue ouvert est bien cette question.
   { const chat = asked && (full || d.preview) ? asideKeys(d, text) : null;
-    if (chat) businessAskLive(c, asked, it, () => sendKeys(it, chat.keys, chat.expect, T('questions mises de côté', 'questions set aside'))); }
-  if (plan.length > 1) recommendedBox(c, plan, () => answerRecommended(it, asked.id, (keys, expect, what) => sendKeys(it, keys, expect, what), () => selected === it.key));
+    if (chat) businessAskLive(c, asked, it, () => sendKeys(it, chat.keys, chat.expect, T('questions mises de côté', 'questions set aside'), also)); }
+  if (plan.length > 1) recommendedBox(c, plan, () => answerRecommended(it, asked.id, (keys, expect, what, sig, also) => sendKeys(it, keys, expect, what, also), () => selected === it.key));
   // Choix multiple : le chiffre coche / décoche ; « Submit » se valide à part. Avec plusieurs questions, → mène à
   // l'onglet Submit (récapitulatif) ; sinon on descend du curseur jusqu'à la ligne Submit puis Entrée.
   if (d.multi && d.submit) {
@@ -8599,12 +8612,12 @@ function renderDialog(it, text, draft, parked, asked) {
     const keys = d.tabs ? [{ k: 'Right' }] : Array.from({ length: last - cur + 1 }, () => ({ k: 'Down' })).concat([{ k: 'Enter' }]);
     const row = el('div', 'row'); const b = el('button', 'primary', d.tabs ? T('Valider la sélection → question suivante', 'Confirm the selection → next question') : T('Valider la sélection', 'Confirm the selection'));
     b.title = T('Le chiffre d’une option la coche ou la décoche ; ce bouton valide les cases cochées', 'An option’s number checks or unchecks it; this button confirms the checked boxes');
-    b.onclick = () => answerKeys(it, d, keys, d.opts[cur].expect, T('sélection validée', 'selection confirmed')); row.append(b); c.append(row);
+    b.onclick = () => answerKeys(it, d, keys, d.opts[cur].expect, T('sélection validée', 'selection confirmed'), also); row.append(b); c.append(row);
   }
   if (other) {
     const row = el('div', 'row'); const inp = promptArea('dlgother'); inp.placeholder = T('Ta réponse libre (option ' + other.num + ')… — Entrée pour envoyer · Maj+Entrée : à la ligne', 'Your free answer (option ' + other.num + ')… — Enter to send · Shift+Enter: new line'); inp.maxLength = 4000;
     const go = el('button', 'primary', T('Envoyer la réponse libre', 'Send the free answer'));
-    const fire = () => { const v = inp.value.trim(); if (!v) return; inp.value = ''; growArea(inp); inp.blur(); answerKeys(it, d, reach(other).concat([{ t: v }, { k: 'Enter' }]), other.expect, T('réponse libre', 'free answer')); };
+    const fire = () => { const v = inp.value.trim(); if (!v) return; inp.value = ''; growArea(inp); inp.blur(); answerKeys(it, d, reach(other).concat([{ t: v }, { k: 'Enter' }]), other.expect, T('réponse libre', 'free answer'), also); };
     go.onclick = fire; inp.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fire(); } else if (e.key === 'Escape') inp.blur(); };
     row.append(inp, go); c.append(row);
   }

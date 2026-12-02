@@ -900,6 +900,9 @@ id). Nothing is launched from there, and the page knows nothing about what an au
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
 dialog is still the one shown (`mosaicSameDialog`); the server then checks the option's text again (`expect`).
+An option's text alone does not name a dialog ("1. A", "1. Yes" read the same on the next question): every answer
+sent from the page, detail or tile, also carries the lines of the question it showed (`also`, `dialogAlso`), and
+`/api/keys` types nothing unless each of them is still on the screen.
 
 After several questions, Claude Code shows a recap ("Submit answers" / "Cancel"). With `ui.autoSubmitAnswers`, an answer clicked in the page (detail or tile, never a key of the pad) is followed by
 `submitAfterAnswer`: it reads the screen until the recap shows and sends its first option by the ordinary path.
