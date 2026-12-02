@@ -1840,7 +1840,7 @@ function cardDecision(card) {
     if (picked.length || other) lines.push({ header: q.header, picked, other, ...(effects.length ? { effects } : {}) });
   }
   const at = card.answeredAt ? Date.parse(String(card.answeredAt).replace(/Z?$/, 'Z')) : 0;
-  return { id: f.id, title: DECIDED_FR[card.flavor] || DECIDED_FR[card.kind] || T('✔ Réponse donnée', '✔ Answer given'), at: at || 0, by: String(card.answeredBy || ''), lines };
+  return { id: f.id, kind: String(card.flavor || card.kind || ''), title: DECIDED_FR[card.flavor] || DECIDED_FR[card.kind] || T('✔ Réponse donnée', '✔ Answer given'), at: at || 0, by: String(card.answeredBy || ''), lines };
 }
 // Ce qui a SUIVI une réponse donnée à `at` : le premier run de la demande parti depuis (le lanceur a repris), sinon
 // l'attente — avec ce que le lanceur dit attendre (`hold` : message daté) s'il vient de le dire. Une heure sans run :
@@ -1852,6 +1852,35 @@ function afterDecision(at, runs, hold, now) {
   if (next) return { kind: next.running ? 'running' : 'done', run: next };
   if (now - at > 3600000) return { kind: 'none' };
   return { kind: 'pending', hold: hold && hold.message && now - hold.at < 180000 ? String(hold.message) : '', age: now - at };
+}
+// Les runs parmi lesquels chercher la SUITE d'une réponse, selon sa carte (`kind`). Une demande porte souvent plusieurs
+// cartes d'étape à la fois (flag à allumer, tableau de suivi, script à publier), répondues à quelques secondes d'écart :
+// chacune a ses runs à elle (phase « flag », « kpi… », « script… »). Sans ce tri, le premier run parti tenait lieu de
+// suite à toutes, et seule la dernière réponse disait ce qu'elle était devenue : un flag refusé passait inaperçu dès
+// qu'on répondait ensuite au tableau de suivi. Les autres cartes (arbitrage, validation…) gardent tous les runs sauf
+// ceux des étapes. PURE (testée : server/test/page-cards.test.ts).
+function decisionRuns(kind, runs) {
+  const step = { flag: /^flag$/, kpi: /^kpi(-|$)/, script: /^script(-|$)/ }, own = step[kind];
+  const stepRun = r => Object.values(step).some(re => re.test(String(r.phase || '')));
+  return (runs || []).filter(r => r && (own ? own.test(String(r.phase || '')) : !stepRun(r)));
+}
+// Une réponse antérieure se montre-t-elle EN ENTIER (avec sa suite) sous la dernière ? Oui tant qu'elle est du même
+// épisode : moins d'un jour avant elle, trois au plus. Les autres restent repliées. PURE (testée, idem).
+function decisionsShown(all) {
+  const head = (all || [])[0];
+  return head ? all.slice(1).filter(o => o.at && head.at - o.at < 86400000).slice(0, 3) : [];
+}
+// La suite d'une réponse en une phrase : { look, text }, `look` 'waiting' tant que le lanceur ne l'a pas lue. `ph` : la
+// phase du run en clair, `when` son heure. Sert les réponses antérieures ; la dernière a son texte à elle, plus riche.
+// PURE (testée, idem).
+function decisionSuite(next, ph, when) {
+  if (!next) return null;
+  if (next.kind === 'running') return { look: 'busy', text: T('▶ Run « ' + ph + ' » en cours.', '▶ "' + ph + '" run in progress.') };
+  if (next.kind === 'done') return next.run && next.run.outcome === 'failed'
+    ? { look: 'failed', text: T('⚠ Run « ' + ph + ' » parti à ' + when + ' : en échec — ouvre-le pour le motif.', '⚠ "' + ph + '" run started at ' + when + ': failed — open it for the reason.') }
+    : { look: 'done', text: T('✔ Run « ' + ph + ' » parti à ' + when + ', terminé' + (next.run && next.run.outcome ? ' (' + next.run.outcome + ')' : '') + '.', '✔ "' + ph + '" run started at ' + when + ', over' + (next.run && next.run.outcome ? ' (' + next.run.outcome + ')' : '') + '.') };
+  if (next.kind === 'pending' && next.age < 600000) return { look: 'waiting', text: T('Pas encore reprise par le lanceur.', 'Not yet taken by the launcher.') };
+  return { look: 'none', text: T('Aucun run n’a suivi cette réponse.', 'No run followed this answer.') };
 }
 // Une réponse qu'AUCUN run n'a suivie → ce qu'elle laisse à faire sur la demande `hd`, ou null (un run l'a suivie :
 // l'étape fait foi ; ou la réponse n'attendait rien — options d'effet `none`). `pending` : le lanceur ne l'a pas encore
@@ -1909,7 +1938,10 @@ const launcherHold = () => ((runData && runData.errors) || []).find(e => e.kind 
 function decidedState(it) {
   const hd = String(it.run.hd), d = answeredFor(hd).map(cardDecision).filter(x => x.lines.length);
   if (!d.length) return { all: d, next: null, todo: null, elsewhere: [] };
-  const next = afterDecision(d[0].at, requestRuns(it), launcherHold(), Date.now());
+  // Chaque réponse a SA suite (`next`), cherchée parmi les runs de sa carte ; `next` rendu ici est celle de la dernière.
+  const runs = requestRuns(it), hold = launcherHold(), now = Date.now();
+  for (const x of d) x.next = afterDecision(x.at, decisionRuns(x.kind, runs), hold, now);
+  const next = d[0].next;
   return { all: d, next, todo: abandonedOf(hd) ? null : decisionTodo(d[0], next, hd), elsewhere: decisionElsewhere(d[0].at, decisionRefs(d[0], hd), runData && runData.runs) };
 }
 // La réponse sans suite qui tient lieu de « à toi » pour cette demande (decidedHolds), ou null. Une carte qui attend
@@ -1923,7 +1955,7 @@ function decidedTodo(it) {
 // citée), et chaque minute tant qu'on attend.
 function decidedSig(it) {
   const s = decidedState(it), n = s.next;
-  return s.all.map(d => d.id + ':' + d.at).join(',') + '|' + (n ? n.kind + (n.run ? n.run.dir : '') + (n.kind === 'pending' || n.kind === 'running' ? Math.floor(Date.now() / 60000) : '') : '')
+  return s.all.map(d => d.id + ':' + d.at + ':' + (d.next ? d.next.kind + (d.next.run ? d.next.run.dir : '') : '')).join(',') + '|' + (n ? n.kind + (n.run ? n.run.dir : '') + (n.kind === 'pending' || n.kind === 'running' ? Math.floor(Date.now() / 60000) : '') : '')
     + '|' + s.elsewhere.map(e => e.hd + ':' + (e.run ? e.run.dir + (e.run.running ? '+' : '') : '')).join(',');
 }
 const decidedText = l => l.picked.join(', ') + (l.other ? (l.picked.length ? ' — ' : '') + '« ' + l.other + ' »' : '');
@@ -1936,11 +1968,19 @@ function renderDecided(box, it) {
   const { all, next, todo, elsewhere } = decidedState(it);
   if (!all.length) return;
   const d = all[0], now = Date.now(), c = el('div', 'banner decided');
+  // « Voir ce run » : le run qui a suivi une réponse, quand ce n'est pas celui que le détail montre déjà.
+  const seeRun = (n, run) => {
+    if (!run || run.dir === it.run.dir || !it.runs) return;
+    const b = el('button', 'quick', T('Voir ce run', 'See this run'));
+    b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (run.dir === head) runPick.delete(it.key); else runPick.set(it.key, run.dir); runFile = null; renderDetail(true); };
+    n.append(' ', b);
+  };
   c.append(el('div', 'dh', d.title + (d.at ? ' · ' + decidedWhen(d.at) : '') + (d.by ? T(' · par ', ' · by ') + d.by : '')));
   for (const l of d.lines) { const row = el('div', 'dl'); row.append(el('b', null, l.header), ' → ' + decidedText(l)); c.append(row); }
   if (next) {
     const ph = next.run ? RUN_FR[next.run.phase] || next.run.phase : '';
     const txt = next.kind === 'running' ? T('▶ Depuis cette réponse : run « ' + ph + ' » en cours depuis ' + ago(now - next.run.at) + '.', '▶ Since this answer: "' + ph + '" run in progress for ' + ago(now - next.run.at) + '.')
+      : next.kind === 'done' && next.run.outcome === 'failed' ? T('⚠ Depuis cette réponse : run « ' + ph + ' » parti à ' + hhmm(next.run.at) + ', en échec — ouvre-le pour le motif.', '⚠ Since this answer: "' + ph + '" run started at ' + hhmm(next.run.at) + ', failed — open it for the reason.')
       : next.kind === 'done' ? T('✔ Depuis cette réponse : run « ' + ph + ' » parti à ' + hhmm(next.run.at) + ', terminé' + (next.run.outcome ? ' (' + next.run.outcome + ')' : '') + '.', '✔ Since this answer: "' + ph + '" run started at ' + hhmm(next.run.at) + ', over' + (next.run.outcome ? ' (' + next.run.outcome + ')' : '') + '.')
       // Plus attendue (elle n'attendait rien de l'étape, dix minutes ont passé) : un constat, pas une attente.
       : next.kind === 'pending' && todo ? T('⏳ Pas encore reprise par le lanceur : il relit la demande à sa prochaine passe, et le run qui en part apparaîtra ici.', '⏳ Not yet taken by the launcher: it reads the request again on its next pass, and the run it starts will show here.') + (next.hold ? T(' Il dit attendre : ', ' It says it is waiting: ') + next.hold : '')
@@ -1952,11 +1992,20 @@ function renderDecided(box, it) {
       : T('Aucun run n’a suivi cette réponse sur cette demande.', 'No run followed this answer on this request.');
     // En attente du lanceur : la ligne tourne, comme celle d'un ordre en route.
     const n = next.kind === 'pending' && todo ? pendingLine({ look: 'waiting', text: txt.replace(/^⏳ /, '') }, true) : el('div', 'dn', txt);
-    if (next.run && next.run.dir !== it.run.dir && it.runs) {
-      const b = el('button', 'quick', T('Voir ce run', 'See this run'));
-      b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (next.run.dir === head) runPick.delete(it.key); else runPick.set(it.key, next.run.dir); runFile = null; renderDetail(true); };
-      n.append(' ', b);
-    }
+    seeRun(n, next.run);
+    c.append(n);
+  }
+  // Les autres réponses du même épisode, chacune avec sa suite : une demande qui porte deux cartes (flag et tableau de
+  // suivi) reçoit deux réponses, et la première disparaissait sous « réponse antérieure » sans dire ce qu'elle
+  // était devenue.
+  const shown = decisionsShown(all);
+  for (const o of shown) {
+    c.append(el('div', 'dh dnext', o.title + (o.at ? ' · ' + decidedWhen(o.at) : '') + (o.by ? T(' · par ', ' · by ') + o.by : '')));
+    for (const l of o.lines) { const row = el('div', 'dl'); row.append(el('b', null, l.header), ' → ' + decidedText(l)); c.append(row); }
+    const s = decisionSuite(o.next, o.next && o.next.run ? RUN_FR[o.next.run.phase] || o.next.run.phase : '', o.next && o.next.run ? hhmm(o.next.run.at) : '');
+    if (!s) continue;
+    const n = s.look === 'waiting' ? pendingLine({ look: 'waiting', text: s.text }, true) : el('div', 'dn', s.text);
+    seeRun(n, o.next.run);
     c.append(n);
   }
   // La réponse renvoie à une autre demande : sa suite se lit là-bas. « Rien non plus » ne se dit qu'une fois l'heure passée.
@@ -1969,9 +2018,10 @@ function renderDecided(box, it) {
     if (e.run) { const b = el('button', 'quick', T('Voir ' + refOf(e.hd), 'See ' + refOf(e.hd))); b.onclick = () => openRun(e.hd); n.append(' ', b); }
     c.append(n);
   }
-  if (all.length > 1) {
-    const more = el('details', 'dmore'); more.append(el('summary', null, T(plural(all.length - 1, 'réponse antérieure', 'réponses antérieures'), plural(all.length - 1, 'earlier answer', 'earlier answers'))));
-    for (const o of all.slice(1)) more.append(el('div', 'dl', (o.at ? new Date(o.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ' · ' : '') + o.lines.map(l => l.header + ' → ' + decidedText(l)).join(' ; ')));
+  const older = all.slice(1 + shown.length);
+  if (older.length) {
+    const more = el('details', 'dmore'); more.append(el('summary', null, T(plural(older.length, 'réponse antérieure', 'réponses antérieures'), plural(older.length, 'earlier answer', 'earlier answers'))));
+    for (const o of older) more.append(el('div', 'dl', (o.at ? new Date(o.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ' · ' : '') + o.lines.map(l => l.header + ' → ' + decidedText(l)).join(' ; ')));
     c.append(more);
   }
   box.append(c);
