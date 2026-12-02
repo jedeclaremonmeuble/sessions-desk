@@ -873,6 +873,11 @@ then on the session asks for its thread naming everyone (`room camille… alex�
   and one rename to the next, and gets one no thread of another session carries while there are some left. If Teams
   refuses such a name, the chat gets the plain title. A one-to-one chat has no name. With a hub, the setting is read
   on the machine of the session.
+- In the page, the emoji follows the session's name in the list and opens its thread in Teams; the session's sheet
+  lists its group chats ("Teams thread: …", each a link to Teams) and has a "Change the emoji" button. Picking one
+  renames every group chat of the session, in your name: Teams writes its own "renamed the conversation" line in
+  each, so your colleagues see it. Emojis the threads of other sessions carry are dimmed, not forbidden. It needs
+  `icon` on the machine of the session and `reuse` (renaming) on the machine that reads Teams.
 - The same session asking the same person again gets the same chat, and so does the session that takes over after a
   context handoff. Another session gets another chat.
 - Creating the chat sends nothing: the first message is the session's question.

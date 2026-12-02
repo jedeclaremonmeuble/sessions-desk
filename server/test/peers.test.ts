@@ -45,7 +45,7 @@ describe('routes relayées', () => {
   });
   test('liste fermée : lire, répondre, changer le modèle d’une session, lancer une session neuve, agir sur un point d’une session — ni fermer, ni relancer, ni arrêter', () => {
     expect([...PEER_GET].sort()).toEqual(['commands', 'explain', 'file', 'files', 'folders', 'image', 'indicators', 'screen', 'teams-conversations', 'teams-share', 'teams-thread', 'transcript']);
-    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'model', 'new', 'point', 'send', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-room', 'teams-seen', 'teams-wait']);
+    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'model', 'new', 'point', 'send', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-room', 'teams-room-icon', 'teams-seen', 'teams-wait']);
     for (const op of ['close', 'relaunch', 'handoff', 'close-many', 'stop', 'focus', 'upload', 'hook', 'state', 'peer']) { expect(PEER_GET.has(op), op).toBe(false); expect(PEER_POST.has(op), op).toBe(false); }
   });
 });

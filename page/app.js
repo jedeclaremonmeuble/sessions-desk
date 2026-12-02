@@ -5367,7 +5367,7 @@ function renderList() {
       if (!isCollapsed) for (const r of rec) {
         const it = all.get(r.k);
         const row = el('div', 'row-s ' + (it.look || it.state) + (it.key === selected ? ' sel' : ''));
-        const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); tt.append(label(it));
+        const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); }
         row.append(el('span', 'dot'), tt, el('span', 'age', T('vue il y a ' + ago(Math.max(0, Date.now() - skew - r.at)), 'viewed ' + ago(Math.max(0, Date.now() - skew - r.at)) + ' ago')));
         row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : LABEL[it.state]) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')), it));
         row.title = label(it); row.onclick = () => select(it.key); row.ondblclick = () => primary(it);
@@ -5435,7 +5435,7 @@ function renderList() {
       flat.push(it.key);
       const r = el('div', 'row-s ' + (it.look || it.state) + (it.kind === 'run' || it.kind === 'pass' ? ' run' : '') + (it.key === selected ? ' sel' : '') + (closingOf(it) ? ' closing' : ''));
       r.dataset.key = it.key;
-      const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); tt.append(label(it));
+      const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); }
       { const d = driftTag(it); if (d) tt.append(d); }
       if (it.hidden) tt.append(el('span', 'tag hid', T('masquée', 'hidden')));
       if (closingOf(it)) tt.append(el('span', 'tag closing', T('fermeture…', 'closing…')));
@@ -7838,6 +7838,7 @@ function renderDetail(force) {
     wait.append(box);
   }
   { const pb = pointsBlock(it); if (pb) wait.append(pb); }
+  { const rb = roomsBlock(it); if (rb) wait.append(rb); }
   const dinb = teamsInboundOf(it);
   if (dinb) {
     const box = el('div', 'twaits');

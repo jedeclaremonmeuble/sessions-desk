@@ -6,6 +6,7 @@
 // connaît que `WaitsSource`.
 
 import { join } from 'node:path';
+import { sessionRooms } from './teams-watcher.ts';
 import { fileStamp, psString, readJson } from './util.ts';
 import type { Hold, WaitAlert, WaitsSource } from './waits.ts';
 
@@ -73,7 +74,9 @@ export function teamsAlertsDue(summary: unknown, alerted: Set<string>, st: Alert
 export class TeamsWaits implements WaitsSource {
   readonly #dir: () => string;
   readonly #on: () => boolean;
-  /** Get-TeamsWaits : le résumé gardé, relu quand le fichier change (date et taille). */
+  /** Get-TeamsWaits : le résumé gardé, relu quand le fichier change (date et taille). Les fils de groupe des sessions
+   *  (`rooms`, lus dans le registre du veilleur) s'y ajoutent : la page y trouve l'emoji d'une session et l'adresse de
+   *  son fil, dès que la commande « room » l'a écrit — sans attendre la passe qui refait le résumé. */
   #cache: { k: string; value: unknown } = { k: '', value: null };
   /** Ce qui a déjà été notifié (ids de message, récaps) : mémoire du process. */
   #alerted = new Set<string>();
@@ -84,10 +87,12 @@ export class TeamsWaits implements WaitsSource {
     const p = join(this.#dir(), '_summary.json');
     const st = fileStamp(p);
     if (!st) { this.forget(); return null; }
-    const k = `${st.mtimeMs}/${st.size}`;
+    const rs = fileStamp(join(this.#dir(), '_rooms.json'));
+    const k = `${st.mtimeMs}/${st.size}${rs ? `/${rs.mtimeMs}/${rs.size}` : ''}`;
     if (this.#cache.k !== k) {
       const v = readJson(p) as { sessions?: unknown } | undefined;
-      this.#cache = { k, value: v && v.sessions && typeof v.sessions === 'object' && !Array.isArray(v.sessions) ? v : null };
+      const rooms = rs ? sessionRooms(this.#dir()) : {};
+      this.#cache = { k, value: v && v.sessions && typeof v.sessions === 'object' && !Array.isArray(v.sessions) ? (Object.keys(rooms).length ? { ...v, rooms } : v) : null };
     }
     return this.#cache.value;
   }

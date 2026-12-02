@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, readDigests, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -19,7 +19,7 @@ export const TEAMS_GRAPH = '/api/teams-graph';
 export const TEAMS_ROOM = '/api/teams-room';
 const GRAPH_MAX = 8 * 1024 * 1024;
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', TEAMS_GRAPH, TEAMS_ROOM]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -49,6 +49,8 @@ export class TeamsHttp {
   /** Récaps en cours d'envoi (id du chat) : le clic rend la main tout de suite, l'envoi (jeton, Graph : jusqu'à 30 s)
    *  se fait derrière, hors de la file des actions. Un second clic pendant ce temps est refusé. */
   readonly #digestSends = new Set<string>();
+  /** Sessions dont les fils sont en cours de renommage (« Changer l'emoji ») : même règle, un clic à la fois. */
+  readonly #iconSets = new Set<string>();
   constructor(deps: TeamsHttpDeps) { this.#c = deps; }
   #dir(): string { return this.#c.dir(); }
 
@@ -114,6 +116,23 @@ export class TeamsHttp {
     });
     return null;
   }
+  /** « Changer l'emoji » d'une session : ses fils de groupe sont renommés par le veilleur, en arrière-plan (un appel
+   *  Graph par fil). null : parti ; sinon l'erreur immédiate. Un refus de Teams arrive par une notification. */
+  #roomIcon(sid: string, icon: string): string | null {
+    if (this.#iconSets.has(sid)) return T('renommage des fils de cette session déjà en cours', 'the threads of this session are already being renamed');
+    const r = sessionRooms(this.#dir()), mine = Object.hasOwn(r, sid) ? r[sid] : undefined;
+    if (!mine) return T('aucun fil de groupe pour cette session', 'no group thread for this session');
+    if (mine.icon === icon && mine.chats.every((c) => c.title.startsWith(`${icon} `))) return T('ses fils portent déjà cet emoji', 'its threads already carry this emoji');
+    this.#iconSets.add(sid);
+    void this.#run(['room-icon', sid, icon], '').catch((e: Error) => e.message).then((err) => {
+      this.#iconSets.delete(sid);
+      this.#c.changed();
+      if (err) try { this.#c.notify(T('Emoji des fils non changé', 'Thread emoji not changed'), err); } catch { /* notification seulement */ }
+    });
+    return null;
+  }
+  /** Sessions dont l'emoji est en cours de changement (tests). */
+  get iconSetting(): string[] { return [...this.#iconSets]; }
   /** Récaps en cours d'envoi (tests). */
   get digestSending(): string[] { return [...this.#digestSends]; }
 
@@ -236,6 +255,15 @@ export class TeamsHttp {
       }
       // Une passe tout de suite, détachée : la session reçoit le fil sans attendre les 2 min (si une passe tourne déjà, à la suivante).
       if (!err && action === 'attach') this.#pass();
+      this.#c.changed();
+      body = JSON.stringify({ error: err });
+      break;
+    }
+    case '/api/teams-room-icon': {                   // « Changer l'emoji » d'une session : ses fils de groupe sont renommés dans Teams, au nom de l'utilisateur
+      const j = await payload();
+      if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+      const sid = psString(pget(j, 'sessionId')), icon = psString(pget(j, 'icon'));
+      const err = /^[\w-]{1,80}$/.test(sid) && ROOM_ICONS.includes(icon) ? this.#roomIcon(sid, icon) : T('demande invalide', 'invalid request');
       this.#c.changed();
       body = JSON.stringify({ error: err });
       break;

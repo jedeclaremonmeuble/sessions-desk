@@ -54,6 +54,17 @@ describe('TeamsWaits : la source d\'attentes du module teams', () => {
     }
   });
 
+  test('les fils de groupe des sessions s’ajoutent au résumé, relus quand le registre du veilleur change', () => {
+    const f = fixture(SUMMARY), w = new TeamsWaits(() => f.dir, () => true);
+    expect(w.summary()).toEqual(SUMMARY);
+    const room = (title: string) => JSON.stringify({ v: 1, rooms: { k: { chatId: '19:abc@thread.v2', sessionId: SID, members: ['camille.martin@example.com'], title, at: now } } });
+    writeFileSync(join(f.dir, '_rooms.json'), room('🦊 HD-111111 — Export'));
+    expect(w.summary()).toEqual({ ...SUMMARY, rooms: { [SID]: { icon: '🦊', chats: [{ chatId: '19:abc@thread.v2', title: '🦊 HD-111111 — Export' }] } } });
+    writeFileSync(join(f.dir, '_rooms.json'), room('🐝 HD-111111 — Export des factures'));
+    expect((w.summary() as { rooms: Record<string, { icon: string }> }).rooms[SID]!.icon).toBe('🐝');
+    expect(new TeamsWaits(() => f.dir, () => false).summary()).toBeNull();
+  });
+
   test('le résumé est relu quand le fichier change, et après `forget`', () => {
     const f = fixture({ sessions: {} }), w = new TeamsWaits(() => f.dir, () => true);
     expect(w.holding().size).toBe(0);

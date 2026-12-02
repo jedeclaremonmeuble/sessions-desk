@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, ROOM_ICONS, iconOf, roomAddBody, roomAsk, roomBody, roomFull, roomIcon, roomTitles, roomKey, roomLine, roomTitle, runLinks, saveWait,
-  type ConvMsg, type GraphSend, type LinkState, type RoomReuse, type RoomAsk, type RoomState, type Wait,
+  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, ROOM_ICONS, iconOf, roomAddBody, roomAsk, roomBody, roomFull, roomIcon, roomTitles, plainTitle, roomsBySession, sessionRooms, setRoomIcon, ROOMS_SHOWN, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  type ConvMsg, type GraphSend, type LinkState, type Room, type RoomAnswer, type RoomReuse, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
 const NOW = Date.UTC(2026, 10, 20, 10, 0);
@@ -587,6 +587,70 @@ describe('un emoji en tête du titre, propre à la session', () => {
   });
 });
 
+describe('les fils d’une session, pour la page', () => {
+  const A = '19:aaa@thread.v2', B = '19:bbb@thread.v2', C = '19:ccc@thread.v2', ALEX = 'alex.durand@example.com';
+  let root = '', dir = '';
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'tr8-')); dir = join(root, 'teams-waits'); });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  const rooms = () => (JSON.parse(readFileSync(join(dir, '_rooms.json'), 'utf8')) as RoomState).rooms;
+  const room = (o: Partial<Room>): Room => ({ chatId: A, sessionId: SID, members: [CAMILLE], title: 'HD-111111 — Export', at: NOW, ...o });
+
+  test('titre sans son emoji : seul un emoji de la liste, suivi d’une espace, est retiré', () => {
+    expect(plainTitle(`${ROOM_ICONS[4]} HD-111111 — Export`)).toBe('HD-111111 — Export');
+    expect(plainTitle('HD-111111 — Export')).toBe('HD-111111 — Export');
+    expect(plainTitle('✅ HD-111111')).toBe('✅ HD-111111');
+  });
+  test('par session : ses fils de groupe, le plus récent d’abord, et l’emoji du plus récent qui en porte un', () => {
+    const fox = ROOM_ICONS[33]!, bee = ROOM_ICONS[36]!;
+    expect(roomsBySession([
+      room({ chatId: A, title: `${fox} HD-111111 — Export`, at: NOW }),
+      room({ chatId: B, title: 'HD-111111 — Suite', at: NOW + 5, members: [ALEX] }),
+      room({ chatId: '19:11111111-aaaa-4bbb-8ccc-222222222222_33333333-aaaa-4bbb-8ccc-444444444444@unq.gbl.spaces', direct: true, at: NOW + 9 }),
+      room({ chatId: C, sessionId: NEW, title: `${bee} HD-222222 — Relance` }),
+      room({ chatId: 'pas un chat', sessionId: NEW }),
+    ])).toEqual({ [SID]: { icon: fox, chats: [{ chatId: B, title: 'HD-111111 — Suite' }, { chatId: A, title: `${fox} HD-111111 — Export` }] }, [NEW]: { icon: bee, chats: [{ chatId: C, title: `${bee} HD-222222 — Relance` }] } });
+    expect(roomsBySession([room({})])).toEqual({ [SID]: { chats: [{ chatId: A, title: 'HD-111111 — Export' }] } });
+    expect(roomsBySession([])).toEqual({});
+    const many = Array.from({ length: ROOMS_SHOWN + 5 }, (_, i) => room({ chatId: `19:n${i}@thread.v2`, at: NOW + i }));
+    expect(roomsBySession(many)[SID]!.chats.length).toBe(ROOMS_SHOWN);
+    expect(roomsBySession(many)[SID]!.chats[0]!.chatId).toBe(`19:n${ROOMS_SHOWN + 4}@thread.v2`);
+  });
+  test('lus dans le registre du poste ; sans registre, rien', () => {
+    expect(sessionRooms(dir)).toEqual({});
+    saveRoom(dir, ask(), A, 'HD-111111 — Export des factures', NOW);
+    expect(sessionRooms(dir)).toEqual({ [SID]: { chats: [{ chatId: A, title: 'HD-111111 — Export des factures' }] } });
+  });
+  test('changer l’emoji : chaque fil de groupe de la session est renommé, son titre gardé ; le 1:1 et les autres sessions sont laissés', async () => {
+    const old = ROOM_ICONS[0]!, pick = ROOM_ICONS[7]!;
+    saveRoom(dir, ask(), A, `${old} HD-111111 — Export`, NOW);
+    saveRoom(dir, ask({ members: [ALEX] }), B, 'HD-111111 — Suite', NOW);
+    saveRoom(dir, ask({ members: [ME] }), '19:un@unq.gbl.spaces', 'x', NOW, true);
+    saveRoom(dir, ask({ sessionId: NEW }), C, `${old} HD-222222 — Relance`, NOW);
+    const asks: RoomAsk[] = [], renamed: [string, string][] = [];
+    const reuse: RoomReuse = { waits: [], last: async () => 0, rename: async (c, t) => { renamed.push([c, t]); } };
+    const post: GraphSend = async () => { throw new Error('rien ne se crée'); };
+    const rename = async (a: RoomAsk): Promise<RoomAnswer | string> => { asks.push(a); return openRoom(dir, a, NOW + 1, ME, post, { reuse }); };
+    expect(await setRoomIcon(dir, SID, pick, rename)).toEqual({ renamed: 2, errors: [] });
+    expect(asks.map((a) => [a.rename, a.title, a.icon, a.members])).toEqual([[A, 'HD-111111 — Export', pick, [CAMILLE]], [B, 'HD-111111 — Suite', pick, [ALEX]]]);
+    expect(renamed).toEqual([[A, `${pick} HD-111111 — Export`], [B, `${pick} HD-111111 — Suite`]]);
+    expect(sessionRooms(dir)[SID]!.icon).toBe(pick);
+    expect(rooms()[roomKey(ask({ sessionId: NEW }))]!.title).toBe(`${old} HD-222222 — Relance`);
+    // La prochaine demande de fil de la session reprend l'emoji choisi.
+    expect(roomIcon(SID, Object.values(rooms()))).toBe(pick);
+    // Redemandé : rien à renommer.
+    expect(await setRoomIcon(dir, SID, pick, rename)).toEqual({ renamed: 0, errors: [] });
+    expect(asks.length).toBe(2);
+  });
+  test('refus : emoji hors de la liste, session sans fil de groupe, renommage refusé ou emoji refusé par Teams', async () => {
+    const pick = ROOM_ICONS[7]!, never = async (): Promise<RoomAnswer | string> => { throw new Error('pas appelé'); };
+    expect(await setRoomIcon(dir, SID, '✅', never)).toEqual({ renamed: 0, errors: ['emoji hors de la liste'] });
+    expect(await setRoomIcon(dir, SID, pick, never)).toEqual({ renamed: 0, errors: ['aucun fil de groupe pour cette session'] });
+    saveRoom(dir, ask(), A, 'HD-111111 — Export', NOW);
+    saveRoom(dir, ask({ members: [ALEX] }), B, 'HD-111111 — Suite', NOW);
+    expect(await setRoomIcon(dir, SID, pick, async (a) => (a.rename === A ? 'fil non renommé : Graph 403' : { chatId: B, title: a.title, created: false }))).toEqual({ renamed: 0, errors: ['fil non renommé : Graph 403', 'Teams a refusé le nom avec cet emoji'] });
+  });
+});
+
 describe('connexion sous un autre compte', () => {
   const ADMIN = '99999999-aaaa-4bbb-8ccc-999999999999';
   let root = '', dir = '';
@@ -698,6 +762,16 @@ describe('la commande « room »', () => {
     const again = run(['room', CAMILLE, '--title', 'HD-111111 — Export', '--rename', '--session', SID], on);
     expect(again.status).toBe(1);
     expect(again.stderr).toContain('"reuse"');
+  });
+  test('« room-icon » : refusé tant que le réglage « icon » est éteint, puis pour un emoji hors de la liste ou une session sans fil', () => {
+    const off = run(['room-icon', SID, ROOM_ICONS[0]!], { enabled: true, rooms: { enabled: true } });
+    expect(off.status).toBe(1);
+    expect(off.stderr).toContain('"icon"');
+    const on = { enabled: true, rooms: { enabled: true, icon: true } };
+    expect(run(['room-icon', SID, 'x'], on).stderr).toContain('emoji hors de la liste');
+    const none = run(['room-icon', SID, ROOM_ICONS[0]!], on);
+    expect(none.status).toBe(1);
+    expect(none.stderr).toContain('aucun fil de groupe');
   });
   test('un fil déjà connu est rendu sans jeton ni réseau, en texte ou en JSON', () => {
     const waits = join(root, 'waits'); mkdirSync(waits);
