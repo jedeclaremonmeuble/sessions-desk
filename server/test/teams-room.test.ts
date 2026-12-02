@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, ROOM_ICONS, iconOf, roomAddBody, roomAsk, roomBody, roomFull, roomIcon, roomTitles, plainTitle, roomsBySession, sessionRooms, setRoomIcon, ROOMS_SHOWN, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, ROOM_ICONS, iconOf, roomAddBody, roomAsk, roomBody, roomFull, roomIcon, roomTitles, plainTitle, roomsBySession, sessionRooms, setRoomIcon, ROOMS_SHOWN, ROOM_GONE_MS, ROOM_HIDE_MAX, ROOM_SEEN_EVERY_MS, markRooms, roomVisAsk, roomsOwned, roomsToHide, runRoomHide, roomKey, roomLine, roomTitle, runLinks, saveWait,
   type ConvMsg, type GraphSend, type LinkState, type Room, type RoomAnswer, type RoomReuse, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -651,6 +651,100 @@ describe('les fils d’une session, pour la page', () => {
   });
 });
 
+describe('les fils d’une session fermée sont masqués dans Teams', () => {
+  const A = '19:aaa@thread.v2', B = '19:bbb@thread.v2', C = '19:ccc@thread.v2', ONE = '19:11111111-aaaa-4bbb-8ccc-222222222222_33333333-aaaa-4bbb-8ccc-444444444444@unq.gbl.spaces';
+  let root = '', dir = '';
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'tr9-')); dir = join(root, 'teams-waits'); });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  const rooms = () => (JSON.parse(readFileSync(join(dir, '_rooms.json'), 'utf8')) as RoomState).rooms;
+  const room = (o: Partial<Room>): Room => ({ chatId: A, sessionId: SID, members: [CAMILLE], title: 'HD-111111 — Export', at: NOW, ...o });
+  const wait = (chatId: string, status: Wait['status']): Wait => ({ sessionId: SID, chatId, messageId: '1700000000001', sentAt: NOW, status, excerpt: 'x', reminders: 0 } as Wait);
+  const OPEN = new Set([SID]), NONE = new Set<string>();
+
+  test('réglage : éteint par défaut ; allumé, « login » demande Chat.ReadWrite', () => {
+    expect(normRooms({ enabled: true, hide: true })).toEqual({ enabled: true, hide: true });
+    expect(normRooms({ enabled: true, hide: 1 })).toEqual({ enabled: true });
+    expect(loginScope({ ...defaultConfig, rooms: { enabled: true, hide: true } })).toBe('Chat.Read User.Read offline_access Chat.Create Chat.ReadWrite');
+    expect(loginScope({ ...defaultConfig, rooms: { enabled: false, hide: true } })).toBe('Chat.Read User.Read offline_access');
+  });
+  test('session ouverte : sa présence se note, pas plus souvent que la cadence ; rien n’est masqué', () => {
+    expect(roomsToHide({ k: room({}) }, OPEN, [], NOW, ME)).toEqual({ seen: ['k'], hide: [] });
+    expect(roomsToHide({ k: room({ seen: NOW - ROOM_SEEN_EVERY_MS + 1 }) }, OPEN, [], NOW, ME)).toEqual({ seen: [], hide: [] });
+    expect(roomsToHide({ k: room({ seen: NOW - ROOM_SEEN_EVERY_MS }) }, OPEN, [], NOW, ME)).toEqual({ seen: ['k'], hide: [] });
+  });
+  test('session partie : masqué après le délai, si elle a été vue ici, sans attente vivante, une seule fois', () => {
+    const gone = NOW - ROOM_GONE_MS;
+    expect(roomsToHide({ k: room({ seen: gone }) }, NONE, [], NOW, ME)).toEqual({ seen: [], hide: [A] });
+    expect(roomsToHide({ k: room({ seen: gone + 1 }) }, NONE, [], NOW, ME).hide).toEqual([]);
+    // Jamais vue ouverte ici : fil d'avant le réglage, ou d'une session d'un autre poste gardé par le poste veilleur.
+    expect(roomsToHide({ k: room({}) }, NONE, [], NOW, ME).hide).toEqual([]);
+    // La session fermée attend encore une réponse dans ce fil ; une attente close ne retient rien.
+    expect(roomsToHide({ k: room({ seen: gone }) }, NONE, [wait(A, 'open')], NOW, ME).hide).toEqual([]);
+    expect(roomsToHide({ k: room({ seen: gone }) }, NONE, [wait(A, 'dismissed'), wait(B, 'open')], NOW, ME).hide).toEqual([A]);
+    // Déjà masqué ; rouverte puis refermée depuis : masqué de nouveau.
+    expect(roomsToHide({ k: room({ seen: gone, hidden: gone + 5 }) }, NONE, [], NOW, ME).hide).toEqual([]);
+    expect(roomsToHide({ k: room({ seen: gone, hidden: gone - 5 }) }, NONE, [], NOW, ME).hide).toEqual([A]);
+    // Ni un 1:1, ni le fil d'un autre compte ; au plus ROOM_HIDE_MAX par passe.
+    expect(roomsToHide({ k: room({ chatId: ONE, direct: true, seen: gone }), o: room({ chatId: B, seen: gone, owner: CAMILLE }) }, NONE, [], NOW, ME).hide).toEqual([]);
+    const many = Object.fromEntries(Array.from({ length: ROOM_HIDE_MAX + 3 }, (_, i) => [`k${i}`, room({ chatId: `19:n${i}@thread.v2`, seen: gone })]));
+    expect(roomsToHide(many, NONE, [], NOW, ME).hide.length).toBe(ROOM_HIDE_MAX);
+  });
+  test('la passe : note les sessions ouvertes, fait masquer les fils des sessions parties, garde ce qui a été fait', async () => {
+    saveRoom(dir, ask(), A, 'HD-111111 — Export', NOW);
+    saveRoom(dir, ask({ sessionId: NEW }), B, 'HD-222222 — Relance', NOW);
+    const asked: string[][] = [];
+    const hide = async (ids: string[]) => { asked.push(ids); return { done: ids, errors: [] }; };
+    expect(await runRoomHide(dir, new Set([SID, NEW]), [], NOW, ME, hide)).toEqual({ hidden: 0, errors: [] });
+    expect(asked).toEqual([]);
+    expect(Object.values(rooms()).map((r) => r.seen)).toEqual([NOW, NOW]);
+    // SID se ferme : rien avant le délai, puis son fil est masqué ; celui de NEW, toujours ouverte, reste.
+    expect(await runRoomHide(dir, new Set([NEW]), [], NOW + ROOM_GONE_MS - 1, ME, hide)).toEqual({ hidden: 0, errors: [] });
+    expect(await runRoomHide(dir, new Set([NEW]), [], NOW + ROOM_GONE_MS, ME, hide)).toEqual({ hidden: 1, errors: [] });
+    expect(asked).toEqual([[A]]);
+    expect(rooms()[roomKey(ask())]).toMatchObject({ seen: NOW, hidden: NOW + ROOM_GONE_MS });
+    expect(rooms()[roomKey(ask({ sessionId: NEW }))]!.hidden).toBeUndefined();
+    expect(sessionRooms(dir)[SID]!.chats).toEqual([{ chatId: A, title: 'HD-111111 — Export', hidden: true }]);
+    expect(await runRoomHide(dir, new Set([NEW]), [], NOW + 2 * ROOM_GONE_MS, ME, hide)).toEqual({ hidden: 0, errors: [] });
+    expect(asked.length).toBe(1);
+  });
+  test('masquage refusé : dit par la passe, retenté à la suivante ; un fil non demandé n’est pas noté', async () => {
+    saveRoom(dir, ask(), A, 'HD-111111 — Export', NOW);
+    markRooms(dir, { seen: [roomKey(ask())] }, NOW - ROOM_GONE_MS);
+    expect(await runRoomHide(dir, NONE, [], NOW, ME, async () => ({ done: [], errors: ['Graph 403 sur /chats', 'Graph 403 sur /chats'] }))).toEqual({ hidden: 0, errors: ['fil masqué : Graph 403 sur /chats'] });
+    expect(await runRoomHide(dir, NONE, [], NOW, ME, async () => { throw new Error('réseau'); })).toEqual({ hidden: 0, errors: ['fil masqué : réseau'] });
+    expect(rooms()[roomKey(ask())]!.hidden).toBeUndefined();
+    expect(await runRoomHide(dir, NONE, [], NOW, ME, async () => ({ done: [B], errors: [] }))).toEqual({ hidden: 0, errors: [] });
+    expect(await runRoomHide(dir, NONE, [], NOW, ME, async (ids) => ({ done: ids, errors: [] }))).toEqual({ hidden: 1, errors: [] });
+  });
+  test('le registre garde les marques d’un fil redemandé par sa session, pas celles d’un fil repris ; « réaffiché » retire la marque', () => {
+    saveRoom(dir, ask(), A, 'HD-111111 — Export', NOW);
+    markRooms(dir, { seen: [roomKey(ask())], hidden: [A] }, NOW + 1);
+    saveRoom(dir, ask(), A, 'HD-111111 — Export des factures', NOW + 2);
+    expect(rooms()[roomKey(ask())]).toMatchObject({ title: 'HD-111111 — Export des factures', seen: NOW + 1, hidden: NOW + 1 });
+    markRooms(dir, { shown: [A] }, NOW + 3);
+    expect(rooms()[roomKey(ask())]!.hidden).toBeUndefined();
+    expect(rooms()[roomKey(ask())]!.seen).toBe(NOW + 1);
+    markRooms(dir, { hidden: [A] }, NOW + 4);
+    saveRoom(dir, ask({ sessionId: NEW }), A, 'HD-222222 — Relance', NOW + 5);
+    expect(rooms()[roomKey(ask({ sessionId: NEW }))]).toEqual({ chatId: A, sessionId: NEW, members: [CAMILLE], title: 'HD-222222 — Relance', at: NOW + 5 });
+    // Un 1:1 ne se masque pas ; sans registre, rien ne s'écrit.
+    saveRoom(dir, ask({ sessionId: SID, members: [ME] }), ONE, 'x', NOW, true);
+    markRooms(dir, { hidden: [ONE] }, NOW + 6);
+    expect(Object.values(rooms()).find((r) => r.chatId === ONE)!.hidden).toBeUndefined();
+    markRooms(join(root, 'absent'), { hidden: [A] }, NOW);
+  });
+  test('demande d’un autre poste : masquer ou réafficher des fils de groupe, rien d’autre ; seuls ceux du registre d’ici', () => {
+    expect(roomVisAsk({ hide: [A, A, 'pas un chat', 7, ONE] })).toEqual({ what: 'hide', chatIds: [A] });
+    expect(roomVisAsk({ show: [B] })).toEqual({ what: 'show', chatIds: [B] });
+    expect(roomVisAsk({ hide: [] })).toEqual({ what: 'hide', chatIds: [] });
+    for (const not of [null, 'x', [], {}, { hide: A }, { sessionId: SID, hide: [A] }, { sessionId: SID, members: [CAMILLE], title: 'x' }]) expect(roomVisAsk(not), JSON.stringify(not)).toBeNull();
+    expect(roomVisAsk({ hide: Array.from({ length: ROOM_HIDE_MAX + 4 }, (_, i) => `19:n${i}@thread.v2`) })!.chatIds.length).toBe(ROOM_HIDE_MAX);
+    const kept = { a: room({ chatId: A, owner: ME }), b: room({ chatId: B, owner: CAMILLE }), o: room({ chatId: ONE, direct: true }) };
+    expect(roomsOwned(kept, [A, B, C, ONE], ME)).toEqual([A]);
+    expect(roomsOwned(kept, [A, B], null)).toEqual([A, B]);
+  });
+});
+
 describe('connexion sous un autre compte', () => {
   const ADMIN = '99999999-aaaa-4bbb-8ccc-999999999999';
   let root = '', dir = '';
@@ -772,6 +866,14 @@ describe('la commande « room »', () => {
     const none = run(['room-icon', SID, ROOM_ICONS[0]!], on);
     expect(none.status).toBe(1);
     expect(none.stderr).toContain('aucun fil de groupe');
+  });
+  test('« room --stdin » avec une demande de masquage : refusée tant que « hide » est éteint ici ; allumé, un fil inconnu d’ici n’est pas touché, sans jeton', () => {
+    const off = run(['room', '--stdin'], { enabled: true, rooms: { enabled: true } }, JSON.stringify({ hide: ['19:abc@thread.v2'] }));
+    expect(off.status).toBe(1);
+    expect(off.stderr).toContain('"hide"');
+    const on = run(['room', '--stdin'], { enabled: true, rooms: { enabled: true, hide: true } }, JSON.stringify({ hide: ['19:abc@thread.v2'] }));
+    expect(on.status).toBe(0);
+    expect(JSON.parse(on.stdout)).toEqual({ done: [], errors: [] });
   });
   test('un fil déjà connu est rendu sans jeton ni réseau, en texte ou en JSON', () => {
     const waits = join(root, 'waits'); mkdirSync(waits);

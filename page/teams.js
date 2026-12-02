@@ -83,6 +83,7 @@ function roomsBlock(it) {
   r.chats.forEach((c, i) => {
     const l = el('div', 'tw room', T('Fil Teams : ', 'Teams thread: ')), a = roomLink(c, c.title);
     a.title = T('Ouvrir ce fil dans Teams', 'Open this thread in Teams'); l.append(a);
+    if (c.hidden) { const h = el('span', 'tx', T(' · masqué dans Teams', ' · hidden in Teams')); h.title = T('Masqué dans ta liste de chats depuis la fermeture de la session (réglage rooms.hide). Il revient dès que quelqu’un y écrit, ou que la session le redemande.', 'Hidden from your chat list since the session was closed (setting rooms.hide). It comes back as soon as someone writes in it, or the session asks for it again.'); l.append(h); }
     if (!i && canWrite) {
       const bs = el('span', 'twb'), b = el('button', null, picking ? T('Annuler', 'Cancel') : T('Changer l’emoji', 'Change the emoji'));
       b.title = T('Choisir l’emoji en tête du nom des fils de cette session. Ils sont renommés dans Teams : une ligne « a renommé la conversation » apparaît dans chacun, chez toi et chez tes collègues.', 'Pick the emoji that starts the name of this session’s threads. They are renamed in Teams: a "renamed the conversation" line appears in each, for you and your colleagues.');
