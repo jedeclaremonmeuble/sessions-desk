@@ -5,6 +5,9 @@
 // dépendance — la skill ne dépend ni du dossier du dépôt ni de celui du serveur. Fichier déjà identique ⇒ rien
 // n'est écrit ; à relancer après une mise à jour pour prendre la nouvelle version. `--uninstall` retire ces deux
 // fichiers, puis le dossier s'il est vide ; rien d'autre n'est touché.
+// Pas de redémarrage à demander : Claude Code surveille ~/.claude/skills et relit la skill dès que ses fichiers
+// changent (constaté le 02/12/2026 sur Claude Code 2.1.334). Une session qui l'a déjà utilisée garde l'ancien texte
+// dans sa conversation jusqu'à son prochain usage, et un --resume ne l'efface pas : il rejoue la même conversation.
 // Code de sortie : 0 fait ou déjà à jour, 2 option invalide ou fichier source absent.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -50,7 +53,10 @@ function main(argv: string[]): number {
   if (uninstall) { const r = uninstallSkill(dir); console.log(r.length ? `skill retirée de ${dir} (${r.join(', ')})` : `rien à retirer dans ${dir}`); return 0; }
   for (const src of Object.values(FILES)) if (!existsSync(src)) { console.error(`fichier source absent : ${src}`); return 2; }
   const w = installSkill(dir);
-  console.log(w.length ? `skill « sessions-desk » installée dans ${dir} (${w.join(', ')}) — les sessions lancées ensuite la connaissent` : `skill déjà à jour dans ${dir}`);
+  const live = dir === defaultDir()
+    ? ' — les sessions ouvertes la relisent seules, sans redémarrage ; celles qui l’ont déjà utilisée prennent le nouveau texte à leur prochain usage'
+    : '';
+  console.log(w.length ? `skill « sessions-desk » installée dans ${dir} (${w.join(', ')})${live}` : `skill déjà à jour dans ${dir}`);
   return 0;
 }
 
