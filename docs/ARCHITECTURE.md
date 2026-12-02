@@ -341,6 +341,10 @@ What is read, per request (`Launcher.view` in `launcher.ts`):
 | `runs/<reference>/<timestamp>[-<phase>]/` (the request's reference as `modules.tickets` writes it; without that module, the digits at the end of the folder name) | folder name, files, `transcript.jsonl` | The runs, their phase, what a running one is doing; the launch folder of a finished run (`cwd` of the first lines), checked at each view: `cwdGone` greys "Resume in a tab" once the folder is removed |
 | `claude` processes (driver op `procs`) | command line, start time | Whether a run is running; a process whose command line cannot be read counts for a run the launcher records as `running` (`declaredRunning`) |
 
+Each run also carries `stageDetail`, the `detail` of its request's stage: a stage with no published wait
+(`dev-abandoned`) has no line in `waiting`, and the launcher's reason for dropping the development would otherwise
+show nowhere. The detail's head reads it through `launcherSaid` (`page/launcher.js`).
+
 Beside the requests, the launcher may publish `versions.json`: its own version (a number and a commit) and the
 version of each component it follows in production, each with the number of commits of the main branch it does not
 carry yet (`pending`, `null` when unknown) and the date of the oldest one. `readVersions` (`launcher-versions.ts`)

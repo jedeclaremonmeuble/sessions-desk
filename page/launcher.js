@@ -1033,6 +1033,13 @@ function pendingDelivery(runs, wait) {
 // L'attente de la DEMANDE : celle du run affiché, sinon celle du run qui la porte (un run plus ancien choisi dans la
 // frise n'en a pas — le dernier run seul la tient).
 const requestWait = it => it.wait || ((it.runs || []).find(x => x.wait) || {}).wait || null;
+// Ce que le lanceur DIT de l'étape de la demande : le détail de son attente, ou — étape sans attente publiée (dev
+// abandonné : le motif de son refus) — celui de l'étape, porté par les runs. Ordre déposé : l'étape est en train de
+// changer, son mot ne vaut plus. PURE (testée : server/test/page-pure.test.ts) : attente, run → texte ou null.
+function launcherSaid(wait, run) {
+  if (wait) return wait.detail && !wait.dropped ? String(wait.detail) : null;
+  return run && run.stageDetail ? String(run.stageDetail) : null;
+}
 // ── CHRONOLOGIE d'une demande : UN fil, du plus récent au plus ancien — ses runs, ce que tu as répondu depuis la page,
 // et les échanges de la demande (notes, réponses, messages Teams). Avant : une frise de runs à l'horizontale d'un côté,
 // les échanges repliés de l'autre, et nulle part ce que l'utilisateur avait répondu.
@@ -1269,7 +1276,7 @@ function renderRunDetail(it, force) {
       refusal: req.todo && req.todo.kind === 'refused' && wait ? refusalHelp(wait.refusal) : null });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
-    if (wait && wait.detail && !wait.dropped) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + wait.detail));
+    { const said = launcherSaid(wait, req.run); if (said) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + said)); }
     // Les erreurs de la fin du journal du contrôle en échec : de quoi juger, sans ouvrir un journal de plusieurs Mo.
     if (g.refusal && g.refusal.errors.length) {
       const d = el('details', 'gerr'); if (refusalOpen.has(String(r.hd))) d.open = true;
@@ -2463,7 +2470,7 @@ function renderOrders(it) {
       : o === 'session' && devFailed ? openNew(null, takeoverForm({ title: 'Reprendre le dev de ' + refOf(hd),
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] }, hd))
       : o === 'session' && stage === 'dev-abandoned' ? openNew(null, takeoverForm({ title: 'Suite du dev abandonné de ' + refOf(hd),
-        prompt: devAbandonedPrompt(hd, r.dir, r.detail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] }, hd))
+        prompt: devAbandonedPrompt(hd, r.dir, r.detail || r.stageDetail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] }, hd))
       : o === 'delegate' ? openNew(null, takeoverForm({ title: 'Confier le geste de ' + refOf(hd),
         prompt: manualHandoffPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'geste-confie' }] }, hd))
       : o === 'apply' ? openNew(null, takeoverForm({ title: 'Appliquer le réglage proposé pour ' + refOf(hd),
