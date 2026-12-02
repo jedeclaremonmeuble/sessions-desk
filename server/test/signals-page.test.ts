@@ -102,6 +102,15 @@ describe('ligne de signaux', () => {
     expect(c.tip.split('\n')).toEqual(['Nuage : connecté — alex@example.com — vérifié il y a 4 min', 'Clic : ouvrir un terminal sur « nuage login » (à distance : la copier)']);
     expect(signalsView(null, null, null, NOW, { list: [conn({ icon: '', login: '' })] })!.cells[0]).toMatchObject({ icon: '🔑', go: { copy: '', login: '' } });
   });
+  test('compte lu par l’expression `account` : écrit dans la case et au survol ; rien lu : dit au survol', () => {
+    const c = signalsView(null, null, null, NOW, { list: [conn({ account: 'alex-admin' })] })!.cells[0];
+    expect(c).toMatchObject({ big: '✓ alex-admin', level: 'busy' });
+    expect(c.tip.split('\n')[1]).toBe('Compte : alex-admin');
+    const none = signalsView(null, null, null, NOW, { list: [conn({ account: '' })] })!.cells[0];
+    expect(none.big).toBe('✓');
+    expect(none.tip).toContain('Compte non lu');
+    expect(signalsView(null, null, null, NOW, { list: [conn({ state: 'down', account: 'alex-admin' })] })!.cells[0].big).toBe('à reconnecter');
+  });
 
   test('autre poste joignable : vert, le nombre de ses sessions au survol ; un clic ouvre l’écran « Postes »', () => {
     const c = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: true, at: NOW - 1000, error: null, since: 0, n: 3 }])!.cells[0];
