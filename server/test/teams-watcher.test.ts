@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { READ_MAX_AGE_MS, loginScope, runMarkRead, tokenTenant } from '../src/teams-watcher.ts';
 import { setOwner, defaultConfig, defaultInbound, inboundFollowUp, inboundPrompt, isAck, judgeInbound, runInbound, type InboundDeps, type InboundState } from '../src/teams-watcher.ts';
-import { HOOK_MATCHER, MAIL_TOOLS, GROUP_MS, TOOL, addBusinessHours, applyAction, businessClamp, chatLabel, htmlText, injectionText, installHook, isBusinessDay, judge, loadWaits, nextBusinessDayAt, nextStep, noReplyExpected, parisAt, quotedIds, record, reminderText, saveWait, sentMessageId, sharedNote, summarize, waitFromHook, type GraphMessage, type Wait } from '../src/teams-watcher.ts';
+import { HOOK_MATCHER, MAIL_TOOLS, GROUP_MS, TOOL, addBusinessHours, applyAction, keepDelivery, businessClamp, chatLabel, htmlText, injectionText, installHook, isBusinessDay, judge, loadWaits, nextBusinessDayAt, nextStep, noReplyExpected, parisAt, quotedIds, record, reminderText, saveWait, sentMessageId, sharedNote, summarize, waitFromHook, type GraphMessage, type Wait } from '../src/teams-watcher.ts';
 
 setOwner('Alex');   // le propriétaire du poste, tel que les invites le nomment
 
@@ -511,4 +511,18 @@ describe('fils lus', () => {
     const r = await runMarkRead(dir, ['19:a', '19:b'], 1795080000000, async () => { throw new Error('jeton refusé : invalid_grant'); });
     expect(r).toEqual({ marked: 0, errors: ['fil lu : jeton refusé : invalid_grant'] });
   });
+});
+
+test('keepDelivery : un clic pendant la passe garde son effet, la remise faite par la passe reste notée', () => {
+  const before = { v: 1, sessionId: 's', chatId: 'c', messageId: '1', sentAt: 1, excerpt: 'x', cwd: null, status: 'open' } as Wait;
+  // Réponse remise pendant que la personne repousse l'attente : close comme remise, le report reste écrit.
+  const snoozed = { ...before, snoozeUntil: 900, userActionAt: 50 } as Wait;
+  const injected = { ...before, status: 'injected', injectedAt: 60, closedAt: 60, lastCheckAt: 60, replies: [{ id: '2', at: 55, from: 'A', text: 'ok' }] } as Wait;
+  expect(keepDelivery(before, injected, snoozed)).toMatchObject({ status: 'injected', injectedAt: 60, snoozeUntil: 900, userActionAt: 50 });
+  // Relance partie pendant un clic « Relancer maintenant » : comptée, et la relance demandée n'est pas refaite.
+  const forced = { ...before, forceRemindAt: 50, userActionAt: 50 } as Wait;
+  const reminded = { ...before, reminders: 1, lastRemindAt: 60, lastCheckAt: 60 } as Wait;
+  const kept = keepDelivery(before, reminded, forced);
+  expect(kept).toMatchObject({ status: 'open', reminders: 1, lastRemindAt: 60, userActionAt: 50 });
+  expect(kept.forceRemindAt).toBeUndefined();
 });
