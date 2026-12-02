@@ -80,6 +80,8 @@ function applyStaticText() {
   set('mfind', null, 'Passages trouvés dans les conversations →', 'Matches found in conversations →');
   set('mback', 'title', 'Revenir à la liste des sessions  ( Échap )', 'Back to the session list  ( Esc )');
   set('mback', null, '← Sessions', '← Sessions');
+  for (const id of ['navback', 'railback']) { set(id, 'title', 'Écran précédent  ( Alt+← )', 'Previous screen  ( Alt+← )'); set(id, 'aria-label', 'Écran précédent', 'Previous screen'); }
+  for (const id of ['navfwd', 'railfwd']) { set(id, 'title', 'Écran suivant  ( Alt+→ )', 'Next screen  ( Alt+→ )'); set(id, 'aria-label', 'Écran suivant', 'Next screen'); }
 }
 applyStaticText();
 // Bascule de langue, dans le menu « ⋯ » : 🌐 + la langue VERS laquelle on bascule, écrite dans cette langue.
@@ -5591,6 +5593,16 @@ function navStep(st, stack, url, replace) {
   if (st.idx > 0 && stack[st.idx - 1] === url) return { op: 'back', idx: st.idx - 1 };
   return { op: 'push', idx: st.idx + 1 };
 }
+// Ce que les boutons ← → de la page peuvent faire depuis l'entrée courante : reculer s'il y a un écran de la page avant
+// elle (jamais vers le site d'avant), avancer s'il en reste un après.
+function navCan(st, stack) {
+  const i = st && st.sd ? st.idx : 0;
+  return { back: i > 0, forward: i < stack.length - 1 };
+}
+function navButtons() {
+  const c = navCan(history.state, navStack);
+  for (const [id, on] of [['navback', c.back], ['railback', c.back], ['navfwd', c.forward], ['railfwd', c.forward]]) { const b = $(id); if (b) b.disabled = !on; }
+}
 let navStack = (() => { try { return JSON.parse(sessionStorage.getItem('sd.nav') || '[]'); } catch { return []; } })();
 let navApplying = false, navReplace = false, navBacking = false, pendingRoute = null;
 function routeNow() {
@@ -5601,11 +5613,12 @@ function routeNow() {
 function syncRoute() {
   if (FILE_WIN || navApplying || navBacking || pendingRoute) return;   // fenêtre d'un fichier : son adresse reste la sienne (F5 la rouvre) ; écran en cours d'ouverture / recul en vol / adresse d'arrivée pas encore appliquée
   const url = routeUrl(routeNow()), s = navStep(history.state, navStack, url, navReplace); navReplace = false;
-  if (s.op === 'none') return;
+  if (s.op === 'none') { navButtons(); return; }
   if (s.op === 'back') { navBacking = true; history.back(); return; }   // le popstate trouve l'écran déjà affiché
   if (s.op === 'push') navStack.length = s.idx;
   navStack[s.idx] = url; try { sessionStorage.setItem('sd.nav', JSON.stringify(navStack)); } catch {}
   history[s.op === 'push' ? 'pushState' : 'replaceState']({ sd: 1, idx: s.idx, url }, '', location.pathname + url);
+  navButtons();
 }
 function applyRoute(r) {
   navApplying = true;
@@ -5624,7 +5637,9 @@ addEventListener('popstate', e => {
   if (ours) { navReplace = true; syncRoute(); return; }
   const r = e.state && e.state.sd ? routeParse(e.state.url) : routeParse(location.search);
   if (routeUrl(routeNow()) !== routeUrl(r)) applyRoute(r);
+  navButtons();
 });
+for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['railfwd', 1]]) $(id).onclick = () => history.go(way);   // le popstate affiche l'écran
 
 function select(key, scroll) {
   clearTimeout(recentTimer);
