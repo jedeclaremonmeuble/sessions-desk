@@ -1288,6 +1288,8 @@ export class Server {
           break;
         }
         case '/api/ack': {
+          // « unseen=1 » : le geste inverse, pour UNE session nommée — elle redevient « à relire ».
+          if (q.get('unseen')) { this.d.setUnseen(q.get('all') ? [] : [q.get('id') ?? '']); body = '{"ok":true}'; break; }
           const open = q.get('all') || knownPid ? await this.d.openSessions() : [];
           const ids = q.get('all') ? open.filter((s) => ieq(s.status, 'idle')).map((s) => s.sessionId)
             : knownPid ? open.filter((s) => Number(s.pid) === target).map((s) => s.sessionId) : [q.get('id') ?? ''];

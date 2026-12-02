@@ -429,6 +429,13 @@ export class Dashboard {
     if (!this.cfg.allowWrite) return;
     try { const p = this.sf('sessions-dashboard-seen.json'); setContent(p, JSON.stringify(Object.fromEntries(this.seen))); this.#changed(p, true); } catch { /* comme le .ps1 */ }
   }
+  /** L'inverse de setSeen : la marque « vu » de ces sessions est retirée, leur dernier tour redevient « à relire ». */
+  setUnseen(ids: unknown[]): void {
+    let n = 0;
+    for (const id of ids) if (typeof id === 'string' && this.seen.delete(id)) n++;
+    if (!n || !this.cfg.allowWrite) return;
+    try { const p = this.sf('sessions-dashboard-seen.json'); setContent(p, JSON.stringify(Object.fromEntries(this.seen))); this.#changed(p, true); } catch { /* gardé en mémoire */ }
+  }
   reloadFavs(force = false): void {
     const p = this.sf('sessions-dashboard-favs.json');
     if (!this.#changed(p, force)) return;

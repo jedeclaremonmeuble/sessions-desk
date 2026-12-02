@@ -388,6 +388,12 @@ describe.each(KINDS)('serveur %s', (kind) => {
       const st = await waitState(s, (x) => x.sessions.find((y: any) => y.sessionId === fx.ids.A && !y.done));
       expect(st.done).toBe(false);
     });
+    test('ack?unseen=1 : la session vue redevient « à relire » ; un nouvel ack la remet vue', async () => {
+      expect((await post(s, `/api/ack?id=${fx.ids.A}&unseen=1`)).json()).toEqual({ ok: true });
+      expect((await waitState(s, (x) => x.sessions.find((y: any) => y.sessionId === fx.ids.A && y.done))).done).toBe(true);
+      await post(s, `/api/ack?id=${fx.ids.A}`);
+      expect((await waitState(s, (x) => x.sessions.find((y: any) => y.sessionId === fx.ids.A && !y.done))).done).toBe(false);
+    });
     test('send : 4 000 caractères au plus ; vide refusé ; rien de tapé', async () => {
       const a = fx.consoles.A!; const before = a.keys().length;
       expect((await post(s, `/api/send?pid=${fx.pids.A}`, { text: 'z'.repeat(4001) })).json().error).toBe('message trop long (4 000 caractères au plus)');
