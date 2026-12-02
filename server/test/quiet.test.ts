@@ -1,6 +1,6 @@
 // Tours sans nouveauté (src/quiet.ts) : ce qui ne doit PAS ramener une session dans « À traiter ».
 import { describe, expect, test } from 'vitest';
-import { isRelance, lastNewsAt } from '../src/quiet.ts';
+import { isRelance, lastNewsAt, lastReplyAt, turnEndOf } from '../src/quiet.ts';
 
 let clock = Date.parse('2026-11-20T10:00:00.000Z');
 const ts = (): string => new Date((clock += 1000)).toISOString();
@@ -55,4 +55,25 @@ describe('tours sans nouveauté', () => {
 test('isRelance', () => {
   expect(isRelance(RELANCE)).toBe(true); expect(isRelance('  🔔 Relance email 2/2 — …')).toBe(true);
   expect(isRelance('💬 Réponse Teams de Alice')).toBe(false); expect(isRelance('parle-moi de 🔔 Relance Teams')).toBe(false);
+});
+
+// Relance d'un process (changement de compte, réouverture) : il écrit « au repos » à son démarrage sans avoir fini de tour.
+describe('process relancé sans nouveau tour', () => {
+  test('lastReplyAt : la dernière réponse de l’agent, quelle qu’en soit la forme', () => {
+    const a = says('Fait.');
+    expect(lastReplyAt([you('go'), a, you('<command-name>/exit</command-name>')])).toBe(at(a));
+    const t = tool();
+    expect(lastReplyAt([you('go'), says('Je lis.'), t, result()])).toBe(at(t));
+    expect(lastReplyAt([you('go'), line({ type: 'assistant', isSidechain: true, message: { content: [{ type: 'text', text: 'sous-agent' }] } })])).toBe(0);
+    expect(lastReplyAt([you('go'), 'pas du json'])).toBe(0);
+    expect(lastReplyAt([])).toBe(0);
+  });
+  test('turnEndOf : la dernière réponse fait foi tant que le process relancé n’a rien répondu', () => {
+    const reply = 1000, start = 5000;
+    expect(turnEndOf(start + 2000, start, reply)).toBe(reply);      // relancé, au repos depuis son démarrage
+    expect(turnEndOf(9000, start, 8900)).toBe(9000);                // il a répondu depuis : son tour compte
+    expect(turnEndOf(900, 500, 890)).toBe(900);                     // jamais relancé
+    expect(turnEndOf(start + 2000, start, 0)).toBe(start + 2000);   // aucune réponse connue : comme avant
+    expect(turnEndOf(7000, 0, reply)).toBe(7000);                   // heure de démarrage inconnue : comme avant
+  });
 });

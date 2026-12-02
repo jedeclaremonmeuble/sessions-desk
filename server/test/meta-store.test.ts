@@ -13,7 +13,7 @@ const meta = (o: Partial<Meta> = {}): Meta => ({ path: 'p/a.jsonl', len: 120, ti
 
 describe('texte du cache', () => {
   test('aller-retour : tout est repris, sauf la génération des worktrees', () => {
-    const m = meta({ customTitle: 'À la main', workGen: 7 });
+    const m = meta({ customTitle: 'À la main', workGen: 7, replyAt: 1234 });
     const back = parseMeta(packMeta(new Map([['a', m]]), 's1'), 's1');
     const { workGen: _gen, ...want } = m;
     expect([...back]).toEqual([['a', want]]);

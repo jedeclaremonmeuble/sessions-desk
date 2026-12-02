@@ -155,9 +155,12 @@ async function fixtureOn(releasePorts: () => void): Promise<Fixture> {
   for (const [k, c] of Object.entries(consoles)) pids[k as SessionKey] = c!.pid;
 
   // ~/.claude/sessions/<pid>.json
+  // Les transcripts ci-dessous sont datés du 18/11/2026 : le process qui a écrit ces réponses a démarré avant elles.
+  // Démarré après, il passerait pour un process relancé qui n'a encore fini aucun tour (turnEndOf, quiet.ts).
+  const STARTED = Date.parse('2026-11-18T07:00:00.000Z');
   const sess = (k: SessionKey, status: string, ageMs: number, extra: Record<string, unknown> = {}): void => {
     const pid = pids[k]!;
-    writeFileSync(join(claude, 'sessions', `${pid}.json`), JSON.stringify({ pid, sessionId: ids[k], cwd: work, startedAt: t0 - 3600000, version: '2.1.327',
+    writeFileSync(join(claude, 'sessions', `${pid}.json`), JSON.stringify({ pid, sessionId: ids[k], cwd: work, startedAt: Math.min(t0 - 3600000, STARTED), version: '2.1.327',
       kind: 'interactive', entrypoint: 'cli', name: `session-${k}`, status, statusUpdatedAt: t0 - ageMs, updatedAt: t0, ...extra }));
   };
   sess('A', 'idle', 120000); sess('B', 'idle', 90000); sess('C', 'idle', 80000); sess('D', 'waiting', 70000, { waitingFor: 'permission' });

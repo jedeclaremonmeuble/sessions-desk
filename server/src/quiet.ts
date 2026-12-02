@@ -78,3 +78,28 @@ export function lastNewsAt(lines: string[]): { at: number; why: 'relance' | 'ré
   }
   return why ? { at: 0, why } : null;
 }
+
+/** Heure (ms) de la dernière réponse de l'agent dans la fin du transcript, 0 si la fenêtre lue n'en porte aucune. */
+export function lastReplyAt(lines: string[]): number {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    if (!l.startsWith('{"parentUuid"') || !l.includes('"type":"assistant"') || l.includes('"isSidechain":true')) continue;
+    let j: { type?: unknown; isSidechain?: unknown; timestamp?: unknown };
+    try { j = JSON.parse(l); } catch { continue; }
+    if (j.type !== 'assistant' || j.isSidechain) continue;
+    const at = Date.parse(String(j.timestamp ?? '')) || 0;
+    if (at) return at;
+  }
+  return 0;
+}
+
+/**
+ * Fin de tour à comparer à la marque « vu ». Un process qui vient de démarrer (relance après un changement de compte,
+ * réouverture, reprise à la main) écrit « au repos » à son heure de démarrage : ce n'est pas une fin de tour, et une
+ * session déjà vue ne doit pas revenir « à relire » pour autant. Tant que le process n'a rien répondu — la dernière
+ * réponse du transcript (`replyAt`) date d'avant son démarrage — c'est elle qui fait foi. Sans réponse connue
+ * (session neuve, fenêtre de lecture coupée) ou sans heure de démarrage : l'horodatage de statut, comme avant. Pure.
+ */
+export function turnEndOf(since: number, startedAt: number, replyAt: number): number {
+  return replyAt > 0 && startedAt > replyAt && since >= startedAt ? replyAt : since;
+}

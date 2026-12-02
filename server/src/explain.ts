@@ -12,6 +12,7 @@
 // Les seuils sont ceux de busyFix (state.ts) : les changer là-bas, c'est les changer ici.
 import type { AskVerdict } from './asks-judge.ts';
 import { endsWithOffer } from './asks-judge.ts';
+import { turnEndOf } from './quiet.ts';
 import { ieq, psString } from './util.ts';
 
 /** Seuils de Dashboard.busyFix. */
@@ -32,6 +33,8 @@ export interface ExplainInput {
   /** Tours sans nouveauté (quiet.ts) ; `known` faux : transcript pas encore lu par la boucle. */
   quiet: { at: number; why: string } | null;
   known: boolean;
+  /** Heure de la dernière réponse du transcript (ms), 0 si inconnue : départage un process relancé (turnEndOf). */
+  replyAt?: number;
   reply: string | null;
   /** Le juge tourne-t-il sur cette instance ? */
   judge: boolean;
@@ -55,8 +58,9 @@ export interface StatusExplain {
   busy: { check: BusyCheck; hooked: boolean; screen: { at: number; read: 'ok' | 'unreadable'; proof: string | null; idleSince: number } | null } | null;
   fix: { via: 'hook' | 'screen'; since: number } | null;
   shown: { status: string | null; since: number };
-  /** null hors « au repos ». `turnEnd` : fin de tour retenue ; `quiet` : tours sans nouveauté écartés. */
-  done: { value: boolean; turnEnd: number; seenAt: number; quiet: { at: number; why: string } | null; known: boolean } | null;
+  /** null hors « au repos ». `turnEnd` : fin de tour retenue ; `quiet` : tours sans nouveauté écartés ; `restarted` :
+   *  process relancé depuis, sans nouveau tour — la fin de tour est celle de la dernière réponse du transcript. */
+  done: { value: boolean; turnEnd: number; seenAt: number; quiet: { at: number; why: string } | null; known: boolean; restarted?: true } | null;
   /** null hors « au repos » / « commande en arrière-plan », ou session sans terminal. */
   ask: { judge: boolean; verdict: { v: boolean; why: string; at: number } | null; offer: boolean; hasReply: boolean } | null;
 }
@@ -80,12 +84,13 @@ export function explainStatus(i: ExplainInput): StatusExplain {
   }
   const shown = { status: fix ? 'idle' : status, since: fix ? fix.since : mark };
   const idle = ieq(shown.status ?? '', 'idle'), free = idle || ieq(shown.status ?? '', 'shell');
+  const turnEnd = turnEndOf(shown.since, Number(i.file.startedAt) || 0, i.replyAt ?? 0);
   return {
     at: i.now, headless,
     file: { status, waitingFor: psString(i.file.waitingFor) || null, updatedAt: mark },
     hook: { stopAt: i.stop, afterStatus: i.stop > mark },
     busy, fix, shown,
-    done: idle ? { value: (i.quiet ? i.quiet.at : shown.since) > i.seen, turnEnd: shown.since, seenAt: i.seen, quiet: i.quiet, known: i.known } : null,
+    done: idle ? { value: (i.quiet ? i.quiet.at : turnEnd) > i.seen, turnEnd, seenAt: i.seen, quiet: i.quiet, known: i.known, ...(turnEnd !== shown.since ? { restarted: true as const } : {}) } : null,
     ask: free && !headless ? {
       judge: i.judge, verdict: i.verdict ? { v: i.verdict.v, why: i.verdict.why, at: i.verdict.at } : null,
       offer: endsWithOffer(i.reply), hasReply: Boolean(i.reply && i.reply.trim()),
