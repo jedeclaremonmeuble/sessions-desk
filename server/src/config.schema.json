@@ -147,6 +147,10 @@
                 "reuse": {
                   "type": "boolean",
                   "description": "Before creating a group chat, take over the one a finished session left with the same people, and rename it (asks Chat.ReadWrite)."
+                },
+                "icon": {
+                  "type": "boolean",
+                  "description": "Start the name of each group chat with an emoji of its session, so that threads are told apart in the chat list."
                 }
               }
             },

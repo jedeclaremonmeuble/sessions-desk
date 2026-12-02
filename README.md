@@ -867,6 +867,12 @@ then on the session asks for its thread naming everyone (`room camille… alex�
   (a rename or another event Teams writes by itself does not count as writing);
   the earlier exchange stays above, under the rename line Teams writes. Renaming asks for `Chat.ReadWrite`: sign in
   again once. With a hub, turn it on on both machines; a machine only offers the chats of its own sessions.
+- `"rooms": { "enabled": true, "icon": true }` starts the name of each group chat with an emoji of its session
+  ("🦊 HD-111111 — Invoice export"). Teams gives every group chat the same grey picture and offers no way to change it
+  from a program, so the name is what tells threads apart in the chat list. A session keeps its emoji from one thread
+  and one rename to the next, and gets one no thread of another session carries while there are some left. If Teams
+  refuses such a name, the chat gets the plain title. A one-to-one chat has no name. With a hub, the setting is read
+  on the machine of the session.
 - The same session asking the same person again gets the same chat, and so does the session that takes over after a
   context handoff. Another session gets another chat.
 - Creating the chat sends nothing: the first message is the session's question.
