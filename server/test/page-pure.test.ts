@@ -1281,6 +1281,42 @@ describe('runVerdict', () => {
   });
 });
 
+// ───── Pourquoi un run n'a pas abouti : la ligne sous le run, dans la chronologie ─────
+const runWhy = load(grab('runWhy'), ['runWhy']).runWhy!;
+
+describe('runWhy', () => {
+  test('un run abandonné se dit « abandonné », pas « échec », et porte le motif du lanceur', () => {
+    const run = { phase: 'dev', outcome: 'abandon', detail: 'Le correctif est déjà en production.' };
+    expect(runVerdict(run)).toEqual({ icon: '🛑', text: 'abandonné', look: 'waiting' });
+    expect(runVerdict({ outcome: 'abandoned' })).toEqual({ icon: '🛑', text: 'abandonné', look: 'waiting' });
+    expect(runWhy(run, 'waiting')).toEqual(['Le lanceur : Le correctif est déjà en production.']);
+    expect(runWhy({ outcome: 'timeout', detail: 'délai dépassé' }, 'waiting')).toEqual(['Le lanceur : délai dépassé']);
+    expect(runWhy({ outcome: 'skipped', detail: 'rien à faire' }, null)).toEqual(['Le lanceur : rien à faire']);
+  });
+  test('rien sous une réussite, un run en cours ou un run sans motif', () => {
+    expect(runWhy({ outcome: 'posted', detail: 'note posée' }, 'done')).toEqual([]);
+    expect(runWhy({ running: true, detail: 'x', repair: { outcome: 'abandoned' } }, 'busy')).toEqual([]);
+    expect(runWhy({ outcome: 'abandon' }, 'waiting')).toEqual([]);
+    expect(runWhy(null, 'waiting')).toEqual([]);
+  });
+  test('un run « terminé » dont la réparation a été abandonnée : ce qui a échoué et ce qu’elle a conclu', () => {
+    const repair = { outcome: 'abandoned', reason: 'build en échec (code 1)', detail: 'le rouge vient de l’environnement' };
+    expect(runWhy({ outcome: 'ready', repair }, 'done')).toEqual(['⚠ Contrôles en échec, réparation abandonnée — build en échec (code 1) — le rouge vient de l’environnement']);
+    expect(runWhy({ outcome: 'ready', repair: { outcome: 'abandoned', reason: '', detail: '' } }, 'done')).toEqual(['⚠ Contrôles en échec, réparation abandonnée']);
+    expect(runWhy({ outcome: 'ready', repair: { outcome: 'repaired', reason: 'build en échec', detail: '' } }, 'done')).toEqual([]);
+  });
+  test('un run « terminé » que le lanceur a classé sans suite : dit, avec le motif', () => {
+    expect(runWhy({ outcome: 'ready', ended: 'abandoned', detail: 'test non exécutable sur le poste' }, 'done')).toEqual(['⚠ Terminé, mais rien de livré — test non exécutable sur le poste']);
+    expect(runWhy({ outcome: 'ready', ended: 'failed', detail: 'processus arrêté' }, 'done')).toEqual(['⚠ Terminé, mais rien de livré — processus arrêté']);
+    expect(runWhy({ outcome: 'ready', ended: 'in-production', detail: 'note' }, 'done')).toEqual([]);
+    expect(runWhy({ outcome: 'ready', ended: 'abandoned' }, 'done')).toEqual([]);
+  });
+  test('réparation abandonnée : une seule ligne, elle porte déjà le motif', () => {
+    const repair = { outcome: 'abandoned', reason: 'build en échec', detail: 'environnement' };
+    expect(runWhy({ outcome: 'abandon', ended: 'abandoned', detail: 'build en échec — non réparé', repair }, 'waiting')).toEqual(['⚠ Contrôles en échec, réparation abandonnée — build en échec — environnement']);
+  });
+});
+
 // ───── Validations métier d'une demande ─────
 const hdValidations = load(grab('hdValidations'), ['hdValidations']).hdValidations!;
 

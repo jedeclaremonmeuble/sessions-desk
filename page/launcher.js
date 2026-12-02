@@ -976,6 +976,8 @@ function runSpan(runs, now) {
 function runVerdict(run) {
   if (!run || run.running) return { icon:'⏳', text:T('en cours', 'running'), look:'busy' };
   const o = String(run.outcome || ''), v = String(run.verdict || '').toLowerCase();
+  // Abandon : la session a renoncé d'elle-même, avec un motif (runWhy le montre) — pas une panne.
+  if (/^abandon/i.test(o)) return { icon:'🛑', text:T('abandonné', 'abandoned'), look:'waiting' };
   if (/fail|abandon|error|erreur|refus|denied|timeout|crash/i.test(o)) return { icon:'❌', text:T('échec', 'failed') + ' (' + o + ')', look:'waiting' };
   const V = { ok:['✅', 'OK', 'done'], ko:['❌', T('KO', 'failed'), 'waiting'], faux:['❌', T('faux', 'wrong'), 'waiting'], partiel:['◐', T('partiel', 'partial'), 'ask'],
     inconclusive:['❔', T('non concluant', 'inconclusive'), 'ask'], 'a-reprendre':['🔁', T('à reprendre', 'needs rework'), 'ask'] };
@@ -984,6 +986,19 @@ function runVerdict(run) {
   // Run `go` : l'étape scriptée qui transmet le feu vert — ni verdict ni code, le fait qu'il existe EST le résultat.
   if (!o && !v && run.phase === 'go') return { icon:'▶', text:T('feu vert donné', 'go-ahead given'), look:'done', named:true };
   return { icon:'•', text:[o, v].filter(Boolean).join(' · ') || '—', look:null };
+}
+// POURQUOI un run n'a pas abouti, sous sa ligne dans la chronologie. PURE (testée : server/test/page-pure.test.ts).
+// Le motif du lanceur (`run.detail`) pour tout run fini qui n'est pas une réussite. Un run peut aussi se dire
+// « terminé » alors que rien n'est livré : sa session a rendu son travail, puis les contrôles ont échoué (`repair`
+// abandonnée) ou le lanceur a classé le développement sans suite (`ended` : l'état final de son dossier) — sans cette
+// ligne, « terminé » est suivi de rien et rien ne dit pourquoi. look = celui de runVerdict.
+function runWhy(run, look) {
+  if (!run || run.running) return [];
+  const rp = run.repair, ok = look === 'done' || look === 'busy', dead = /abandon|fail/i.test(String(run.ended || ''));
+  if (rp && /abandon|fail|échec|echec|error/i.test(String(rp.outcome || '')))
+    return [[T('⚠ Contrôles en échec, réparation abandonnée', '⚠ Checks failed, repair abandoned'), rp.reason, rp.detail].filter(Boolean).join(' — ')];
+  if (!run.detail || (ok && !dead)) return [];
+  return [(ok ? T('⚠ Terminé, mais rien de livré — ', '⚠ Done, but nothing delivered — ') : T('Le lanceur : ', 'The launcher: ')) + run.detail];
 }
 // report.json / verdict.json d'un run TERMINÉ, lus une fois (ils ne changent plus) ; la page les relit par
 // /api/launcher/file, route existante — rien de neuf côté serveur. steps.json fait exception : le journal d'une
@@ -1136,7 +1151,7 @@ function renderTimeline(it) {
   const hd = String(r.hd), c = hdInfo[hd], h = c && c.value, ex = h && Array.isArray(h.exchanges) ? h.exchanges : [], runs = it.runs || [it];
   const given = givenRows(runData && runData.given, null, Date.now()).filter(g => g.hd === hd);
   const pend = pendingDelivery(it.runs, requestWait(it)), live = runs.some(x => x.run.running);
-  const sig = JSON.stringify([r.dir, tlFilter, tlAll, [...tlOpen], pend, it.costTotal, runs.map(x => [x.run.dir, x.run.running, x.run.outcome, x.run.verdict, x.run.minutes, x.run.costUsd]),
+  const sig = JSON.stringify([r.dir, tlFilter, tlAll, [...tlOpen], pend, it.costTotal, runs.map(x => [x.run.dir, x.run.running, x.run.outcome, x.run.verdict, x.run.minutes, x.run.costUsd, x.run.detail, x.run.ended, x.run.repair && x.run.repair.outcome]),
     given.map(g => g.at), ex.length, ex.length ? ex[ex.length - 1].id : 0, live ? Math.floor(Date.now() / 60000) : 0]);
   if (sig === tlSig) return;
   tlSig = sig; box.replaceChildren();
@@ -1178,6 +1193,7 @@ function renderTimeline(it) {
       what.append(el('b', null, rv.named ? rv.icon + ' ' + rv.text : RUN_FR[xr.phase] || xr.phase),
         ' ' + [rv.named || rv.text === '—' ? null : rv.icon + ' ' + rv.text, xr.minutes != null ? Math.round(xr.minutes) + ' min' : null, xr.costUsd != null ? money(xr.costUsd) : null].filter(Boolean).join(' · '));
       if (shown) what.append(el('span', 'tag cl', T('affiché plus bas', 'shown below')));
+      for (const w of runWhy(xr, rv.look)) what.append(el('div', 'tl-sub', w));
       row.title = (shown ? T('Run affiché plus bas', 'Run shown below') : T('Cliquer pour afficher ce run (fichiers, conversation)', 'Click to show this run (files, conversation)'))
         + (xr.running ? '' : T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'));
       row.onclick = () => { if (xr.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, xr.dir); runFile = null; renderDetail(true); };
