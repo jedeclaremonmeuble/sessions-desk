@@ -5114,6 +5114,21 @@ async function dismissLaunch(id) {
   } catch { say(T('échec de la demande', 'request failed')); }
 }
 async function dismissReboot() { try { await post('/api/reboot-dismiss'); say(T('liste d\'avant le redémarrage oubliée', 'pre-restart list dismissed')); } catch { say(T('échec de la demande', 'request failed')); } tick(); }
+// Titres de la liste d'avant le redémarrage. `rb.back` : celles déjà rouvertes (réouverture automatique, clic) ; sans
+// lui, « 18 sessions étaient ouvertes » laissait croire que la liste était complète alors que 15 autres étaient déjà
+// revenues. Pures (testées : server/test/reboot-headline.test.ts).
+function rebootHeadline(rb, fr, when) {
+  const n = rb.sessions.length, back = Number(rb.back) || 0;
+  if (!back) return fr ? 'Windows a redémarré — ' + n + (n > 1 ? ' sessions étaient ouvertes' : ' session était ouverte') + ' le ' + when
+    : 'Windows restarted — ' + n + (n > 1 ? ' sessions were open' : ' session was open') + ' on ' + when;
+  return fr ? 'Windows a redémarré le ' + when + ' — ' + back + (back > 1 ? ' sessions déjà rouvertes, ' : ' session déjà rouverte, ') + n + (n > 1 ? ' encore fermées' : ' encore fermée')
+    : 'Windows restarted on ' + when + ' — ' + back + (back > 1 ? ' sessions' : ' session') + ' already reopened, ' + n + ' still closed';
+}
+function rebootBannerText(rb, fr) {
+  const n = rb.sessions.length, back = Number(rb.back) || 0;
+  if (!back) return fr ? '↻ ' + n + (n > 1 ? ' sessions ouvertes' : ' session ouverte') + ' avant le redémarrage — rouvrir…' : '↻ ' + n + (n > 1 ? ' sessions' : ' session') + ' open before the restart — reopen…';
+  return fr ? '↻ ' + n + (n > 1 ? ' sessions encore fermées' : ' session encore fermée') + ' depuis le redémarrage — rouvrir…' : '↻ ' + n + (n > 1 ? ' sessions' : ' session') + ' still closed since the restart — reopen…';
+}
 function rebootPanel() {
   const rb = data.reboot; if (!rb) return null;
   const open = localStorage.getItem('sd.rebootOpen') !== '0';
@@ -5121,7 +5136,7 @@ function rebootPanel() {
   const rt = el('button', 'rt'); rt.type = 'button'; rt.setAttribute('aria-expanded', String(open));
   rt.title = open ? T('Replier la liste', 'Collapse the list') : T('Déplier la liste', 'Expand the list');
   rt.onclick = () => { localStorage.setItem('sd.rebootOpen', open ? '0' : '1'); renderDetail(true); };
-  rt.append(el('span', 'car', open ? '▾' : '▸'), ' ', T('Windows a redémarré — ' + plural(rb.sessions.length, 'session était ouverte', 'sessions étaient ouvertes') + ' le ' + new Date(rb.at).toLocaleString(LOCALE), 'Windows restarted — ' + plural(rb.sessions.length, 'session was open', 'sessions were open') + ' on ' + new Date(rb.at).toLocaleString('en-GB')));
+  rt.append(el('span', 'car', open ? '▾' : '▸'), ' ', rebootHeadline(rb, LANG === 'fr', new Date(rb.at).toLocaleString(LOCALE)));
   const npick = rb.sessions.filter(s => rebootPick.get(s.sessionId) !== false).length;
   if (!open) rt.append(el('span', 'rm', T(' · ' + npick + ' cochée' + (npick > 1 ? 's' : ''), ' · ' + npick + ' selected')));
   box.append(rt);
@@ -5220,7 +5235,7 @@ function renderList() {
   const expandAll = tokens.length || favOnly;     // recherche ou filtre favoris : on cherche aussi dans les groupes repliés
   const list = el('div'); flat = [];   // construite hors du document, reportée sur #list à la fin (morphChildren)
   if (data.reboot) {               // après un redémarrage de Windows : rappel en tête, la vue d'ensemble propose la réouverture
-    const b = el('div', 'rbanner', T('↻ ' + plural(data.reboot.sessions.length, 'session ouverte', 'sessions ouvertes') + ' avant le redémarrage — rouvrir…', '↻ ' + plural(data.reboot.sessions.length, 'session open', 'sessions open') + ' before the restart — reopen…'));
+    const b = el('div', 'rbanner', rebootBannerText(data.reboot, LANG === 'fr'));
     b.title = T('Afficher la liste dans la vue d\'ensemble', 'Show the list in the overview'); b.onclick = () => select(null); list.append(b);
   }
   // Nouvelle session lancée il y a plus d'une minute sans qu'aucune session n'ait démarré (serveur : launch-watch.ts).

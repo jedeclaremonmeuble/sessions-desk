@@ -1105,15 +1105,17 @@ export class Dashboard {
     if (nowMs() - this.rebootView.at < 5000) return this.rebootView.value;
     this.rebootView.at = nowMs();
     const open = new Set(sessions.map((s) => s.sessionId));
-    const list: Record<string, unknown>[] = [];
+    const list: Record<string, unknown>[] = []; let back = 0;
     for (const id of this.reboot.ids) {
-      if (open.has(id)) continue;
+      if (open.has(id)) { back++; continue; }
       const m = this.meta(id);
       if (!m.path || !m.title) continue;
       list.push({ sessionId: id, title: m.title, cwd: m.cwd, pr: m.pr, lastActivity: Math.trunc(mtimeMs(m.path)) });
     }
     list.sort((a, b) => (b.lastActivity as number) - (a.lastActivity as number));
-    this.rebootView.value = list.length ? { at: this.reboot.at, sessions: list } : null;
+    // `back` : celles de la liste d'avant le redémarrage déjà rouvertes (réouverture automatique, clic) — la page dit
+    // ainsi que les sessions proposées sont celles qui restent fermées, pas toutes celles d'avant.
+    this.rebootView.value = list.length ? { at: this.reboot.at, sessions: list, back } : null;
     return this.rebootView.value;
   }
   /** Clear-Reboot */
