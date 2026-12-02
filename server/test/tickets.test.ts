@@ -1,7 +1,8 @@
 // Connecteur « tickets » (tickets.ts) : forme d'une référence, adresse, commande de lecture — tout vient du fichier du
 // poste ; les anciennes clés (ui.ticketUrl, ui.ticketLabel, launcher.ticketApi) ne sont plus lues.
 import { describe, expect, test } from 'vitest';
-import { lookupArgs, parseTickets, refPrefixOf, ticketIdOf, ticketIdOfRef, ticketIdsIn, ticketRef, ticketUrlOf, ticketsView } from '../src/tickets.ts';
+import { lookupArgs, parseTickets, refPrefixOf, ticketIdOf, ticketIdOfRef, ticketIdsIn, ticketRef, ticketUrlOf, ticketsView, topicTicket } from '../src/tickets.ts';
+import { isHistoryFromSession } from '../src/quiet.ts';
 import { moduleWarnings, parseModules } from '../src/modules.ts';
 
 describe('tickets : le lanceur s’appuie dessus', () => {
@@ -64,5 +65,29 @@ describe('tickets : références', () => {
     expect(lookupArgs('111111', parseTickets({ pattern: 'A-\\d+', lookup: ['node', 't.mjs'] }))).toEqual(['node', 't.mjs', '111111']);
     expect(lookupArgs('../x', parseTickets({ pattern: 'A-\\d+', lookup: ['node', 't.mjs'] }))).toBeNull();
     expect(lookupArgs('111111', grp)).toBeNull();
+  });
+});
+
+describe('tickets : sujet actuel d’une session', () => {
+  const P = 'ABC-\\d{6}';
+  test('la dernière référence tapée ; rien si elle est déjà dans le premier message', () => {
+    expect(topicTicket([{ text: 'corrige l’export' }, { text: 'voir abc-111111 puis ABC-222222' }, { text: 'go' }], P)).toBe('ABC-222222');
+    expect(topicTicket([{ text: 'ABC-111111 : export' }, { text: 'relance ABC-111111' }], P)).toBeNull();
+    expect(topicTicket([{ text: 'go' }], P)).toBeNull();
+    expect(topicTicket([], P)).toBeNull();
+  });
+  test('un message tapé par une autre session ne dit pas le sujet', () => {
+    const consigne = { text: '📨 Session « Autre » (aaaa1111) : titre du fil, par exemple « ABC-111111 — Export »', foreign: true };
+    expect(topicTicket([{ text: 'corrige l’export' }, consigne, { text: 'go' }], P)).toBeNull();
+    expect(topicTicket([{ text: 'corrige l’export' }, { text: 'passe à ABC-222222' }, consigne], P)).toBe('ABC-222222');
+  });
+  test('ligne de l’historique venue d’une autre session : marque en tête, ou dans le collage qui en remplace le début', () => {
+    const m = '📨 Session « Autre » (aaaa1111) : consigne';
+    expect(isHistoryFromSession(m, {})).toBe(true);
+    expect(isHistoryFromSession('[Pasted text #2]fin de la consigne', { 2: { id: 2, type: 'text', content: m } })).toBe(true);
+    expect(isHistoryFromSession('[Pasted text #2 +12 lines] suite', { 2: { content: 'un texte collé par la personne' } })).toBe(false);
+    expect(isHistoryFromSession('[Pasted text #3]suite', { 2: { content: m } })).toBe(false);
+    expect(isHistoryFromSession('[Pasted text #1]suite', undefined)).toBe(false);
+    expect(isHistoryFromSession('passe à ABC-222222', {})).toBe(false);
   });
 });

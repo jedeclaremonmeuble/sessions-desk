@@ -3,7 +3,7 @@
 // Get-RebootInfo, Write-StatusChanges, Get-State, Get-Closed, Get-NewFolders, favoris, masquées, « vu »).
 // Chaque fonction garde le nom de son original en commentaire ; les règles invisibles (ordre, troncatures,
 // caches) sont couvertes par les tests de parité (test/parity/).
-import { ticketPeople, ticketsView, type TicketPerson } from './tickets.ts';
+import { ticketPeople, ticketsView, topicTicket, type TicketPerson } from './tickets.ts';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import type { Config } from './config.ts';
 import type { Driver } from './driver.ts';
 import { modulesView } from './modules.ts';
-import { lastNewsAt, lastReplyAt, turnEndOf } from './quiet.ts';
+import { isHistoryFromSession, lastNewsAt, lastReplyAt, turnEndOf } from './quiet.ts';
 import { KeptSuggestions, lastTurn } from './kept-suggestion.ts';
 import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
@@ -301,6 +301,8 @@ export class Dashboard {
   trackingOf: ((sessionId: string) => unknown) | null = null;
   readonly wtExists = new Set<string>();
   prompts = new Map<string, Prompt[]>();
+  /** Les messages tapés par une AUTRE session (commande `sd`) : ils ne disent pas le sujet de celle qui les reçoit. */
+  foreignPrompts = new WeakSet<Prompt>();
   histLen = -1;
   seen = new Map<string, number>();
   favs = new Set<string>();
@@ -657,24 +659,20 @@ export class Dashboard {
       const sid = psString(h.sessionId);
       let list = p.get(sid); if (!list) { list = []; p.set(sid, list); }
       const d = psString(h.display);
-      list.push({ at: h.timestamp ?? null, text: d.slice(0, Math.min(400, d.length)) });
+      const pr: Prompt = { at: h.timestamp ?? null, text: d.slice(0, Math.min(400, d.length)) };
+      if (isHistoryFromSession(d, h.pastedContents)) this.foreignPrompts.add(pr);
+      list.push(pr);
     }
     this.prompts = p;
   }
   getPrompts(id: string, count: number): Prompt[] { const l = this.prompts.get(id); return l ? l.slice(-count) : []; }
   /** Sujet ACTUEL d'une session : le dernier ticket (module « tickets », ex. HD-xxxxxx) cité dans SES prompts tapés (tous, pas seulement les 6 affichés),
-   *  sauf s'il est déjà dans le premier message (pas de changement de sujet). Le titre (ai-title) est figé au premier
-   *  sujet : la page le complète par « → HD-… ». */
+   *  sauf s'il est déjà dans le premier message (pas de changement de sujet). Un message tapé par une autre session ne
+   *  compte pas (topicTicket). Le titre (ai-title) est figé au premier sujet : la page le complète par « → HD-… ». */
   topicHd(id: string): string | null {
     const pat = this.cfg.modules.tickets?.pattern; if (!pat) return null;
     const l = this.prompts.get(id); if (!l) return null;
-    for (let i = l.length - 1; i >= 0; i--) {
-      const ms = [...psString(l[i]!.text).matchAll(new RegExp('\\b(?:' + pat + ')\\b', 'gi'))];
-      if (!ms.length) continue;
-      const hd = ms[ms.length - 1]![0]!.toUpperCase();
-      return new RegExp('\\b' + hd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(psString(l[0]!.text)) ? null : hd;
-    }
-    return null;
+    return topicTicket(l.map((p) => ({ text: psString(p.text), foreign: this.foreignPrompts.has(p) })), pat);
   }
 
   // ───── PR, git ─────
