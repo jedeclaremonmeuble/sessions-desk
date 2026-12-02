@@ -341,7 +341,8 @@ describe('reloadPlan', () => {
 });
 
 // ───── Attentes Teams ─────
-const teams = load(grab('teamsWaitLine') + grab('teamsHeld') + grab('draftOwed') + grab('waitSeenLine'), ['teamsWaitLine', 'teamsHeld', 'draftOwed', 'waitSeenLine']);
+const teams = load(grab('teamsWaitLine') + grab('teamsHeld') + grab('draftOwed') + grab('schedHeld') + grab('waitSeenLine'), ['teamsWaitLine', 'teamsHeld', 'draftOwed', 'schedHeld', 'waitSeenLine']);
+const schedHeld = teams.schedHeld!;
 const teamsWaitLine = teams.teamsWaitLine!, teamsHeld = teams.teamsHeld!, draftOwed = teams.draftOwed!, waitSeenLine = teams.waitSeenLine!;
 
 describe('waitSeenLine', () => {
@@ -358,6 +359,23 @@ describe('waitSeenLine', () => {
     const many = seen(['A', NOW - 4 * MIN], ['B', NOW - 3 * MIN], ['C', NOW - 2 * MIN], ['D', NOW - MIN]);
     expect(waitSeenLine({ status: 'open', seen: many }, NOW)).toBe('👁 vue par A (09:56), B (09:57), C (09:58) et 1 autre');
     expect(waitSeenLine({ status: 'open', seen: [...many, { name: 'E', at: NOW }] }, NOW)).toBe('👁 vue par A (09:56), B (09:57), C (09:58) et 2 autres');
+  });
+});
+
+describe('schedHeld — « reprendront seules »', () => {
+  const wake = [{ id: 'w', kind: 'wakeup', at: 1 }], agent = [{ id: 'a', kind: 'agent', at: null }];
+  test('tour fini (à relire ou inactive) avec une suite programmée ou un sous-agent au travail : oui', () => {
+    for (const state of ['done', 'idle']) for (const s of [wake, agent]) expect(schedHeld(state, s, false), state).toBe(true);
+  });
+  test('rien de programmé : non', () => {
+    expect(schedHeld('idle', [], false)).toBe(false);
+    expect(schedHeld('idle', null, false)).toBe(false);
+  });
+  test('sa réponse est encore attendue : elle reste en tête des inactives', () => {
+    expect(schedHeld('idle', wake, true)).toBe(false);
+  });
+  test('les autres états gardent leur groupe : question, travail, attente Teams, brouillon, fermée', () => {
+    for (const state of ['ask', 'waiting', 'busy', 'shell', 'teams', 'draft', 'closed', 'auto']) expect(schedHeld(state, wake, false), state).toBe(false);
   });
 });
 
