@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
-  conversationRows, defaultConfig, foreignWaits, graphKind, HOLD_AWAY_MS, HOLD_MS, judge, linkConversation, loadSeen, loadWaits, mergeLinkReports, reactionsSeen, reactionsUnnamed, reminderSeen, seenCase, validationsDir, normMachine, normPeers, pullShares, readShare, runPass, saveWait, serveGraph, shareWaits, syncHubLinks,
+  conversationRows, defaultConfig, foreignWaits, graphKind, HOLD_AWAY_MS, HOLD_MS, judge, linkConversation, loadSeen, loadWaits, mergeLinkReports, buildValEvent, loadEvidence, reactionSignals, reactionText, thumbValidates, REACTION_QUOTE, reactionsSeen, reactionsUnnamed, reminderSeen, seenCase, validationsDir, normMachine, normPeers, pullShares, readShare, runPass, saveWait, serveGraph, shareWaits, syncHubLinks,
   type ConvLink, type GraphAnswer, type GraphItem, type GraphMessage, type Share, type Wait, type WatcherConfig,
 } from '../src/teams-watcher.ts';
 
@@ -189,9 +189,9 @@ describe('passe d’un poste qui lit par le veilleur', () => {
   });
   test('une réaction ne ferme rien : l’attente reste ouverte, dit qui a vu, et en garde la trace', async () => {
     saveWait(dir, wait(NOW - 60 * MIN));
-    const q: GraphMessage = { ...msg(NOW - 60 * MIN, ME, 'Une question'), reactions: [{ reactionType: 'like', createdDateTime: new Date(NOW - 30 * MIN).toISOString(), user: { user: { id: 'alex' } } }] };
+    const q: GraphMessage = { ...msg(NOW - 60 * MIN, ME, 'Une question'), reactions: [{ reactionType: 'surprised', createdDateTime: new Date(NOW - 30 * MIN).toISOString(), user: { user: { id: 'alex' } } }] };
     const r = await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: hub([q], [share()]) });
-    const seen = [{ name: 'Alex', at: NOW - 30 * MIN, reaction: '👍' }];               // nommé par les membres du fil
+    const seen = [{ name: 'Alex', at: NOW - 30 * MIN, reaction: '😮' }];               // nommé par les membres du fil
     expect(r).toMatchObject({ replied: 0, injected: 0, errors: [] }); expect(sent).toEqual([]);
     expect(loadWaits(dir)[0]).toMatchObject({ status: 'open', seen });
     expect(readJ('_summary.json').sessions['sess-1'][0]).toMatchObject({ status: 'open', seen });
@@ -208,15 +208,15 @@ describe('passe d’un poste qui lit par le veilleur', () => {
   });
   test('relance à l’échéance : elle dit qui a réagi sans répondre', async () => {
     saveWait(dir, wait(ASKED));
-    const r = await runPass(dir, { ...cfg, reminders: true }, { dryRun: false, now: LATER, hubAsk: hub([reacted(ASKED + HOUR, 'alex', 'like', 'Alex')], [share()]) });
+    const r = await runPass(dir, { ...cfg, reminders: true }, { dryRun: false, now: LATER, hubAsk: hub([reacted(ASKED + HOUR, 'alex', 'surprised', 'Alex')], [share()]) });
     expect(r.reminded).toBe(1); expect(sent).toHaveLength(1);
     expect(sent[0]!.text).toContain('🔔 Relance Teams 1/');
-    expect(sent[0]!.text).toContain('Lecture : ta question est vue par Alex (👍 ');
+    expect(sent[0]!.text).toContain('Lecture : ta question est vue par Alex (😮 ');
     expect(sent[0]!.text).toContain('une réaction n\'est ni une réponse ni un accord');
   });
   test('relances autonomes éteintes : la session apprend une seule fois qui a réagi, et n’écrit à personne', async () => {
     saveWait(dir, wait(ASKED));
-    const ask = hub([reacted(ASKED + HOUR, 'alex', 'like', 'Alex')], [share()]);
+    const ask = hub([reacted(ASKED + HOUR, 'alex', 'surprised', 'Alex')], [share()]);
     const r = await runPass(dir, cfg, { dryRun: false, now: LATER, hubAsk: ask });
     expect(r.reminded).toBe(0); expect(sent).toHaveLength(1);
     expect(sent[0]!.text.startsWith('🔔 Relance — point de lecture dans le fil « Alex »')).toBe(true);
@@ -225,6 +225,82 @@ describe('passe d’un poste qui lit par le veilleur', () => {
     sessions = [{ sessionId: 'sess-1', pid: 101, status: 'idle' }];
     await runPass(dir, cfg, { dryRun: false, now: LATER + 2 * MIN, hubAsk: ask });
     expect(sent).toHaveLength(1);
+  });
+  // ── une réaction d'accord (👍, ❤️) est remise à la session, qui juge
+  const like = (at: number, text = 'Je lance la mise à jour à 14 h, ok ?', uid = 'alex', type = 'like'): GraphMessage => ({ ...msg(NOW - 60 * MIN, ME, text), reactions: [{ reactionType: type, createdDateTime: new Date(at).toISOString(), user: { user: { id: uid } } }] });
+  const declare = (to: string) => { mkdirSync(validationsDir(dir), { recursive: true }); writeFileSync(join(validationsDir(dir), 'sess-1.jsonl'), JSON.stringify({ v: 1, evt: 'e1', kind: 'expect', at: NOW - 60 * MIN, sessionId: 'sess-1', q: 'Q1', question: 'On passe le délai à 48 h ?', to, chat: null, recordedBy: 'session' }) + '\n'); };
+  test('réactions d’accord : 👍 et ❤️ seulement, teinte de peau comprise ; des personnes interrogées, sinon de n’importe qui ; une fois par personne', () => {
+    const s = (name: string, reaction: string) => ({ name, at: NOW, reaction });
+    expect(reactionSignals([s('Alex', '👍'), s('Camille', '❤️'), s('Dom', '😆'), s('Sam', '👍🏽'), { name: 'Lou', at: NOW }], []).map((x) => x.name)).toEqual(['Alex', 'Camille', 'Sam']);
+    expect(reactionSignals([s('Alex Durand', '👍'), s('Camille', '👍')], ['Alex']).map((x) => x.name)).toEqual(['Alex Durand']);
+    expect(reactionSignals([s('Camille', '👍')], ['Alex'])).toEqual([]);
+    expect(reactionSignals([s('Alex', '👍'), s('Camille', '👍')], [], ['Alex']).map((x) => x.name)).toEqual(['Camille']);
+    expect(reactionSignals(undefined, ['Alex'])).toEqual([]);
+    expect(reactionSignals([s('Alex', '😮')], [null])).toEqual([]);
+  });
+  test('le message dit-il qu’un 👍 vaut validation : la phrase et l’emoji, en texte ou en image', () => {
+    expect(thumbValidates('<p>On passe à 48 h ?</p><p>Un 👍 sur ce message vaut validation.</p>')).toBe(true);
+    expect(thumbValidates('<p>Un <img alt="👍" src="x"> sur ce message vaut&nbsp;validation.</p>')).toBe(true);
+    expect(thumbValidates('A 👍 on this message counts as your approval.')).toBe(true);
+    expect(thumbValidates('Un 👍 vaut accord')).toBe(true);
+    for (const no of ['<p>On passe à 48 h ?</p>', 'Merci 👍', 'Ta réponse vaut validation.', '', null, undefined]) expect(thumbValidates(no), String(no)).toBe(false);
+  });
+  test('👍 sans réponse écrite : la session est réveillée une fois, l’attente reste ouverte et la relance attend', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN));
+    const ask = hub([like(NOW - 30 * MIN)], [share()]);
+    const r = await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: ask });
+    expect(r).toMatchObject({ replied: 0, injected: 0, reminded: 0, reacted: 1, errors: [] });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text.startsWith('👍 Réaction sans réponse écrite dans le fil « Alex » : Alex (👍 ')).toBe(true);
+    expect(sent[0]!.text).toContain('À toi de juger selon ta question');
+    expect(sent[0]!.text).toContain('act dismiss sess-1 ');
+    expect(sent[0]!.text).not.toContain('validation record');
+    expect(loadWaits(dir)[0]).toMatchObject({ status: 'open', reactTold: ['Alex'] });
+    expect(loadEvidence(validationsDir(dir), 'sess-1')).toEqual([]);
+    sessions = [{ sessionId: 'sess-1', pid: 101, status: 'idle' }];
+    await runPass(dir, cfg, { dryRun: false, now: NOW + 2 * MIN, hubAsk: ask });
+    expect(sent).toHaveLength(1);
+  });
+  test('session occupée : la réaction lui est remise à la passe où elle est libre ; session fermée : elle est rouverte', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN));
+    const ask = hub([like(NOW - 30 * MIN)], [share()]);
+    sessions = [{ sessionId: 'sess-1', pid: 101, status: 'busy' }];
+    expect((await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: ask })).reacted).toBeUndefined();
+    expect(sent).toEqual([]); expect(loadWaits(dir)[0]!.reactTold).toBeUndefined();
+    sessions = [{ sessionId: 'sess-1', pid: 101, status: 'idle' }];
+    expect((await runPass(dir, cfg, { dryRun: false, now: NOW + 2 * MIN, hubAsk: ask })).reacted).toBe(1);
+    expect(sent).toHaveLength(1);
+  });
+  test('une réaction 😆, ou un 👍 de quelqu’un d’autre que la personne interrogée : rien n’est remis', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN));
+    await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: hub([like(NOW - 30 * MIN, 'q', 'alex', 'laugh')], [share()]) });
+    expect(sent).toEqual([]);
+    declare('Camille Martin');
+    await runPass(dir, cfg, { dryRun: false, now: NOW + 2 * MIN, hubAsk: hub([like(NOW - 30 * MIN)], [share()]) });
+    expect(sent).toEqual([]);
+  });
+  test('question métier dont le message dit « un 👍 vaut validation » : la réaction fait preuve et s’enregistre comme décision', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN)); declare('Alex');
+    const r = await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: hub([like(NOW - 30 * MIN, '<p>Q1 : on passe le délai à 48 h ?</p><p>Un 👍 sur ce message vaut validation.</p>')], [share()]) });
+    expect(r.reacted).toBe(1); expect(sent).toHaveLength(1);
+    const ev = loadEvidence(validationsDir(dir), 'sess-1');
+    expect(ev).toMatchObject([{ channel: 'teams', chatId: CHAT, messageId: `${NOW - 60 * MIN}-r1`, from: 'Alex', at: NOW - 30 * MIN, text: `👍 ${REACTION_QUOTE} (sans réponse écrite)` }]);
+    const t = sent[0]!.text;
+    expect(t).toContain('Q1 « On passe le délai à 48 h ? »');
+    expect(t).toContain(`validation record --session sess-1 --channel teams --message <id ci-dessus>`);
+    expect(t).toContain(`message ${ev[0]!.messageId}`);
+    expect(t).toContain('Une validation métier n\'est jamais un go');
+    const rec = buildValEvent('record', { q: 'Q1', question: 'On passe le délai à 48 h ?', decision: 'valide', quote: REACTION_QUOTE, channel: 'teams', message: ev[0]!.messageId, hd: 'aucun' }, 'sess-1', ev, NOW, 'e2');
+    expect(rec).toMatchObject({ event: { kind: 'answer', decision: 'valide', validator: 'Alex', channel: 'teams', quote: REACTION_QUOTE } });
+  });
+  test('question métier sans cette phrase : la réaction n’est pas une décision, la session demande un écrit', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN)); declare('Alex');
+    await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: hub([like(NOW - 30 * MIN, 'Q1 : on passe le délai à 48 h ?')], [share()]) });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain('Ton message ne disait pas qu\'un 👍 vaut validation');
+    expect(sent[0]!.text).toContain('demande une confirmation écrite');
+    expect(loadEvidence(validationsDir(dir), 'sess-1')).toEqual([]);
+    expect(reactionText({ ...wait(NOW), chatLabel: null }, [{ name: 'Alex', at: NOW, reaction: '👍' }], 'cmd')).toContain('ton interlocuteur');
   });
   test('relances autonomes éteintes, aucune réaction : la session n’est pas réveillée', async () => {
     saveWait(dir, wait(ASKED));

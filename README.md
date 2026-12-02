@@ -904,10 +904,23 @@ then on the session asks for its thread naming everyone (`room camille… alex�
 
 Microsoft Graph does not say who has read a message you sent in a chat. The one sign it gives is a **reaction**: when
 a colleague reacts to the message a session is waiting on, the wait shows "seen by Camille Martin (👍 10:42)". Without
-a reaction nothing is shown — unknown, never "unread". A reaction is not an answer: the wait stays open, reminders keep
-their calendar, and the reminder handed to the session says who reacted without replying. With automatic reminders
-off, the session is told once, at the time of the first reminder, and writes to nobody by itself. It needs no extra
-permission. For a question asked in a ticket note, see `seenBy` below.
+a reaction nothing is shown — unknown, never "unread". A reaction does not close the wait: it stays open, reminders
+keep their calendar, and the reminder handed to the session says who reacted without replying. With automatic
+reminders off, the session is told once, at the time of the first reminder, and writes to nobody by itself. It needs
+no extra permission. For a question asked in a ticket note, see `seenBy` below.
+
+**A 👍 or a ❤️ is handed to the session.** When a person the question was asked to reacts with one of these without
+writing, the session is woken once per person (reopened if it was closed, like for a reply) with "Camille Martin
+reacted 👍 to your message, nothing was written", and judges from its own question: one that called for a plain
+go-ahead ("I start at 2 pm, ok?") is answered, and the session closes the wait and says the go-ahead came as a
+reaction; one that called for a choice or a piece of information is not, and the wait goes on. Other reactions (😆,
+😮…) and reactions from people the question was not asked to only count as "seen".
+
+**For a declared business question** (`validation expect`), a reaction is recorded as a decision only when the
+question's message said so: the instruction prepared by "Ask a colleague on Teams" has the session end its message
+with "A 👍 on this message counts as your approval." when every question is settled by a plain yes. The watcher then
+keeps the reaction as evidence and gives the session the `validation record` command; without that sentence in the
+message, the session is told to ask for a written line instead.
 
 ### Replies written on a ticket
 
