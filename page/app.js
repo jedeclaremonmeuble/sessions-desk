@@ -2110,7 +2110,7 @@ function convAgentsDraw(it) {
   box.hidden = !run.length;
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig; box.replaceChildren(); if (!run.length) return;
-  const h = el('div', 'cah', '🤖 ' + run.length + (run.length > 1 ? T(' sous-agents au travail', ' subagents working') : T(' sous-agent au travail', ' subagent working')));
+  const h = el('div', 'cah'); h.prepend(el('span', 'agspin')); h.append(run.length + (run.length > 1 ? T(' sous-agents au travail', ' subagents working') : T(' sous-agent au travail', ' subagent working')));
   if (run.length > rows.length) h.append(el('span', 'tx', T(' · les ' + rows.length + ' derniers', ' · the last ' + rows.length)));
   box.append(h);
   for (const { a, line } of rows) {
@@ -7557,7 +7557,16 @@ function renderDetail(force) {
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'));
   if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
-  if (isLive(it) && schedOf(it).length) { const t = el('span', 'tag sched', schedOf(it).map(j => j.kind === 'agent' ? T('⏳ sous-agent', '⏳ subagent') : '⏰ ' + (j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?')).join(', ')); t.title = schedList(it); chip.append(t); }
+  // Un sous-agent au travail tourne (étoile animée, comme une session au travail) ; une tâche programmée reste ⏰.
+  if (isLive(it) && schedOf(it).length) {
+    const t = el('span', 'tag sched');
+    schedOf(it).forEach((j, i) => {
+      if (i) t.append(', ');
+      if (j.kind === 'agent') t.append(el('span', 'agspin'), T('sous-agent', 'subagent'));
+      else t.append('⏰ ' + (j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?'));
+    });
+    t.title = schedList(it); chip.append(t);
+  }
   { const t = pointsPillEl(it, 'tag'); if (t) chip.append(t); }
   if (isLive(it) && mcpDownTag(it.mcpDown)) { const t = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); t.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); chip.append(t); }
   { const t = browserTagEl(it, 'tag'); if (t) chip.append(t); }
