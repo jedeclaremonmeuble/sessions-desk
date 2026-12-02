@@ -328,7 +328,7 @@ function renderChats() {
     }
   }
   main.append(box); main.scrollTop = keep;
-  if (focId) { const ta = main.querySelector('.creply[data-chat="' + CSS.escape(focId) + '"] textarea'); if (ta) { ta.focus(); try { ta.setSelectionRange(sel[0], sel[1]); } catch {} } }
+  if (focId) { const ta = main.querySelector('.creply[data-chat="' + CSS.escape(focId) + '"] textarea'); if (ta) refocus(ta, sel); }
 }
 
 // ── DEMANDER AU MÉTIER : des questions mises de côté vers Teams ──

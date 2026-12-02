@@ -4002,6 +4002,24 @@ function winOpenKeys(entries, now) {
   for (const e of entries || []) if (e && e.key && now - e.at < 7000) out.add(e.key);
   return out;
 }
+// Remettre le curseur dans un champ qu'un rendu vient de refaire. Jamais dans une fenêtre qui n'a pas le focus : le
+// navigateur amènerait cette fenêtre (la mosaïque dans la sienne) devant celle où l'on tape, à chaque tour. Le champ
+// est alors retenu, et repris au retour dans la fenêtre si rien d'autre n'y a pris le curseur (refocusBack).
+// sel : [début, fin] de la sélection à remettre ; opts : options de focus(). Testée par server/test/mosaic-page.test.ts.
+let refocusHeld = null;
+function refocus(el, sel, opts) {
+  if (!el) return false;
+  if (!document.hasFocus()) { refocusHeld = { el, sel, opts }; return false; }
+  refocusHeld = null;
+  if (el !== document.activeElement) el.focus(opts);
+  if (sel) { try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
+  return true;
+}
+function refocusBack() {
+  const h = refocusHeld, a = document.activeElement; refocusHeld = null;
+  if (h && document.contains(h.el) && (!a || a === document.body)) refocus(h.el, h.sel, h.opts);
+}
+addEventListener('focus', refocusBack);
 const MOSAIC_WIN = 'sd-mosaic';
 const WIN_ID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const winChan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sd.windows') : null;
@@ -4406,7 +4424,7 @@ function renderMosaic(force) {
   for (const k of [...mosaicFull.keys()]) if (!every.some(t => t.key === k)) mosaicFull.delete(k);
   if (!next.length) next.push(el('div', 'mempty', every.length ? T('Rien dans ce filtre.', 'Nothing in this filter.') : T('Rien ne t’attend.', 'Nothing is waiting for you.')));
   placeTiles(box, next);
-  if (typing) { const ta = mosaicArea(typing.key); if (ta && ta !== document.activeElement) { ta.focus(); try { ta.setSelectionRange(typing.a, typing.b); } catch {} } }
+  if (typing) { const ta = mosaicArea(typing.key); if (ta && ta !== document.activeElement) refocus(ta, [typing.a, typing.b]); }
   for (const k of [...mosaicReplying]) if (!every.some(t => t.key === k)) mosaicReplying.delete(k);   // session repartie : sa zone se referme
 }
 // Mettre les tuiles de `next` dans `box`, dans cet ordre, SANS retirer du document celles qui y sont déjà à leur place :
@@ -5034,7 +5052,7 @@ function renderReview() {
   body.append(files, diff); main.append(body);
   main.append(el('div', 'meta rvkeys', T('j / k bloc suivant / précédent · J / K fichier · u branche ⇄ non commité · clic sur un numéro de ligne puis c : commenter · Échap ferme', 'j / k next / previous change · J / K file · u branch ⇄ uncommitted · click a line number then c: comment · Esc closes')));
   $('rvfiles').scrollTop = keepFiles; $('rvdiff').scrollTop = keepDiff;
-  const ta = $('rvta'); if (ta && document.activeElement !== ta) ta.focus({ preventScroll: true });
+  const ta = $('rvta'); if (ta && document.activeElement !== ta) refocus(ta, null, { preventScroll: true });
 }
 
 // Pastille « à toi » en tête de la 2e ligne d'un élément de la liste (demande du lanceur : runTodo ; inactive : owedIdle) : l'ellipse de la liste ne la mange pas.
