@@ -32,6 +32,7 @@ import { Drafts } from './drafts.ts';
 import { ClaudeJson, claudeJsonPath, TrustReader } from './trust.ts';
 import { McpConfigReader, McpScan, mcpDown, mcpServers, projectRoot, type McpView } from './mcp.ts';
 import { StepsScan, stepsView } from './steps.ts';
+import { TasksScan, tasksView } from './tasks.ts';
 import { BrowserScan, browserView } from './browser.ts';
 import { LaunchWatch, type Observed } from './launch-watch.ts';
 import {
@@ -348,9 +349,11 @@ export class Dashboard {
   /** Serveurs MCP de chaque session (mcp.ts) : état replié pendant la lecture des tâches planifiées (une seule lecture). */
   /** Étapes proposées par Claude et déjà lancées (steps.ts), lues pendant la même lecture que les serveurs MCP. */
   readonly stepsScan = new StepsScan();
+  /** Liste de tâches que la session tient elle-même (tasks.ts), lue pendant la même lecture. */
+  readonly tasksScan = new TasksScan();
   /** Navigateur que chaque session pilote par l'extension (browser.ts), lu pendant la même lecture. */
   readonly browserScan = new BrowserScan();
-  readonly mcpScan = new McpScan(undefined, [this.stepsScan, this.browserScan]);
+  readonly mcpScan = new McpScan(undefined, [this.stepsScan, this.browserScan, this.tasksScan]);
   readonly schedScan: ScheduleScan = this.mcpScan.scan;
   /** Sous-agents d'arrière-plan encore au travail (bg-agents.ts) : le tour est fini, pas le travail. */
   readonly agentScan = new AgentScan();
@@ -973,6 +976,7 @@ export class Dashboard {
       const flags = headless ? null : this.flagsOf?.(sid) ?? null;
       const tracking = headless ? null : this.trackingOf?.(sid) ?? null;
       const steps = m.path && !headless ? stepsView(this.stepsScan.peek(m.path), sug ?? kept ?? (verdict?.v && verdict.reply ? verdict.reply : null)) : null;
+      const tasks = m.path && !headless ? tasksView(this.tasksScan.peek(m.path)) : null;
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
         wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), people: this.sessionPeople(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
@@ -1006,6 +1010,8 @@ export class Dashboard {
         ...(points.length ? { points } : {}),
         // Étapes d'une liste numérotée de Claude (steps.ts) : absent tant qu'aucun prompt ni la proposition n'en cite un numéro.
         ...(steps ? { steps } : {}),
+        // Liste de tâches tenue par la session (tasks.ts) : la page la montre à la place de la liste devinée.
+        ...(tasks ? { tasks } : {}),
         // Travail AI-DLC sélectionné par la conversation (aidlc.ts) : absent module éteint, ou sans travail.
         ...(aidlc ? { aidlc } : {}),
         // Feature flags que la session concerne (flags.ts) : absent module éteint, ou sans flag.

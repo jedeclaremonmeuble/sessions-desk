@@ -38,7 +38,7 @@ longer explanations.
 | | |
 |---|---|
 | **Answer** | Type a reply, press a key, take the suggested prompt, queue a message while the session works, send one message to several sessions |
-| **Steps** | When Claude proposed a numbered list and you answer "start with 1", then "continue with 2": the title of the step is shown beside the suggestion or the prompt that cites it, and the whole list stays in the context column with what was already launched |
+| **Steps** | When Claude proposed a numbered list and you answer "start with 1", then "continue with 2": the title of the step is shown beside the suggestion or the prompt that cites it, and the whole list stays in the context column with what was already launched. When the session keeps Claude Code's own task list (`TaskCreate` / `TaskUpdate`), that list is shown instead, with what is completed and what is in progress: it follows a plan that is split or cut along the way |
 | **Dialogs and terminal menus** | A permission request or a question is answered from the page; several questions can be answered with their recommended options in one click; a menu left open in the terminal is driven with a key pad, phone included |
 | **Slash commands** | The `/` menu of the session's own commands, with a warning on those that cannot be undone; ready-made buttons for the frequent ones |
 | **Model for one session** | Switch the model of a running session without touching the default |
