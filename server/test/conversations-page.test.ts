@@ -15,7 +15,26 @@ const chatGroups = extract('chatGroups', 'rows');
 const chatWho = extract('chatWho', 'm');
 const chatTargets = extract('chatTargets', 'items, machines');
 const chatMachines = extract('chatMachines', 'peers, hub, me');
+const roomUrl = extract('roomUrl', 'chatId');
+const roomIconsTaken = extract('roomIconsTaken', 'rooms, sessionId');
 const row = (o: Record<string, unknown>) => ({ chatId: 'c', lastAt: 1000, ball: null, unseen: false, sessions: [], ...o });
+
+describe('fils dédiés d’une session dans la page', () => {
+  test('la liste d’emojis de la page est celle du veilleur', async () => {
+    const m = /\nconst ROOM_ICONS = (\[[^\]]+\]);\n/.exec(js);
+    expect(m).not.toBeNull();
+    expect(new Function(`return ${m![1]};`)()).toEqual((await import('../src/teams-watcher.ts')).ROOM_ICONS);
+  });
+  test('adresse d’un fil dans Teams : l’id du chat, encodé', () => {
+    expect(roomUrl('19:abc@thread.v2')).toBe('https://teams.microsoft.com/l/chat/19%3Aabc%40thread.v2/conversations');
+  });
+  test('emojis pris : ceux des fils des autres sessions, une fois chacun', () => {
+    const rooms = { a: { icon: '🦊', chats: [] }, b: { icon: '🐝', chats: [] }, c: { icon: '🦊', chats: [] }, d: { chats: [] } };
+    expect(roomIconsTaken(rooms, 'b')).toEqual(['🦊']);
+    expect(roomIconsTaken(rooms, 'x')).toEqual(['🦊', '🐝']);
+    expect(roomIconsTaken(null, 'x')).toEqual([]);
+  });
+});
 
 describe('chatGroups', () => {
   test('trois groupes : à répondre l’emporte sur à voir ; le plus récent d’abord dans chacun', () => {

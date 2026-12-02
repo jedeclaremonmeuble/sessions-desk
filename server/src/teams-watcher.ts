@@ -2972,6 +2972,26 @@ export function roomIcon(sessionId: string, rooms: Pick<Room, 'sessionId' | 'tit
 }
 /** Les titres à essayer pour un fil de groupe : avec l'emoji de la session d'abord, puis sans. Pur. */
 export const roomTitles = (a: Pick<RoomAsk, 'title' | 'icon'>): string[] => (a.icon ? [roomTitle(`${a.icon} ${a.title}`), a.title] : [a.title]);
+/** Le titre sans l'emoji de la liste qui le commence. Pur. */
+export const plainTitle = (title: string): string => { const e = iconOf(title); return e ? title.slice(e.length + 1) : title; };
+/** Ce que la page montre des fils d'une session : son emoji (celui de son fil le plus récent qui en porte un) et ses
+ *  fils de groupe, le plus récent d'abord. */
+export interface SessionRooms { icon?: string; chats: { chatId: string; title: string }[] }
+export const ROOMS_SHOWN = 200;
+/** Les fils de groupe par session, pour la page : les `ROOMS_SHOWN` plus récents. Un chat 1:1 n'est pas un fil de la
+ *  session (il n'a ni nom ni emoji). Pur. */
+export function roomsBySession(rooms: Room[]): Record<string, SessionRooms> {
+  const out = new Map<string, SessionRooms>();
+  for (const r of rooms.filter((x) => !x.direct && ROOM_CHAT.test(x.chatId) && typeof x.title === 'string' && safeSid(x.sessionId)).sort((x, y) => y.at - x.at).slice(0, ROOMS_SHOWN)) {
+    const s = out.get(r.sessionId) ?? { chats: [] }, e = iconOf(r.title);
+    if (e && !s.icon) s.icon = e;
+    s.chats.push({ chatId: r.chatId, title: r.title });
+    out.set(r.sessionId, s);
+  }
+  return Object.fromEntries(out);
+}
+/** Les fils de groupe que ce poste garde, par session (lu par le serveur pour la page). */
+export const sessionRooms = (dir: string): Record<string, SessionRooms> => roomsBySession(Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}));
 /** Écrit un titre chez Teams en essayant chacun dans l'ordre : seul un refus net de la demande (400) fait passer au
  *  suivant — rien ne dit que Teams admet un emoji dans le nom d'un chat. Rend le titre retenu. */
 async function withTitle<T>(titles: string[], run: (title: string) => Promise<T>): Promise<{ title: string; out: T }> {
@@ -3175,6 +3195,38 @@ async function roomByHub(cfg: WatcherConfig, a: RoomAsk): Promise<RoomAnswer | s
     if (a.add?.length && typeof j.added !== 'boolean') return 'le poste qui lit Teams ne connaît pas « --add » : le mettre à jour';
     return { ...(typeof j.added === 'boolean' ? { added: j.added } : {}), chatId: j.chatId, title: typeof j.title === 'string' && j.title ? j.title : a.title, created: j.created === true, ...(j.reused === true ? { reused: true } : {}), ...(j.renamed === true ? { renamed: true } : {}), ...(j.direct === true ? { direct: true } : {}), ...(typeof j.from === 'string' && j.from && j.from.length <= 200 ? { from: j.from } : {}), ...(typeof j.followed === 'boolean' ? { followed: j.followed } : {}) };
   } catch (e) { return `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`; }
+}
+/** Les appels Graph d'une demande de fil, sur le poste qui lit Teams : création (`Chat.Create`), puis dernier message,
+ *  renommage et ajout d'une personne (`Chat.ReadWrite`, que « login » n'obtient qu'avec « reuse » ou « markRead »). */
+function roomGraph(cfg: WatcherConfig, dir: string, waits: Wait[]): { post: GraphSend; reuse: RoomReuse; add: (chatId: string, person: string) => Promise<void> } {
+  let token = '';
+  const post: GraphSend = async (path, body) => graphPostJson(token ||= await accessToken(cfg, dir, cfg.roomScope).catch((e: Error) => { throw new Error(`${e.message} — relancer « login » pour accorder Chat.Create`); }), path, body);
+  const chatPath = (chatId: string) => `/chats/${encodeURIComponent(chatId)}`;
+  const reuse: RoomReuse = {
+    waits,
+    last: async (chatId) => lastSaidAt((await graph<{ value: GraphMessage[] }>(await accessToken(cfg, dir), `${chatPath(chatId)}/messages?$top=10&$orderby=createdDateTime desc`)).value),
+    rename: async (chatId, title) => graphPatch(await accessToken(cfg, dir, cfg.readScope), chatPath(chatId), { topic: title }),
+  };
+  const add = async (chatId: string, person: string): Promise<void> => { await graphPost(await accessToken(cfg, dir, cfg.readScope), `${chatPath(chatId)}/members`, roomAddBody(person)); };
+  return { post, reuse, add };
+}
+/** « Changer l'emoji » (page) : chaque fil de groupe que ce poste garde pour la session est renommé avec cet emoji, par
+ *  le même chemin que « room --rename » (`rename` : le renommage d'UN fil, ici ou par le poste qui lit Teams). Rend
+ *  combien de fils ont changé de nom, et ce qui a été refusé. */
+export async function setRoomIcon(dir: string, sessionId: string, icon: string, rename: (ask: RoomAsk, room: Room) => Promise<RoomAnswer | string>): Promise<{ renamed: number; errors: string[] }> {
+  const res = { renamed: 0, errors: [] as string[] };
+  if (!ROOM_ICONS.includes(icon)) return { ...res, errors: ['emoji hors de la liste'] };
+  const mine = Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}).filter((r) => r.sessionId === sessionId && !r.direct);
+  if (!mine.length) return { ...res, errors: ['aucun fil de groupe pour cette session'] };
+  for (const r of mine) {
+    if (iconOf(r.title) === icon) continue;
+    const ask = roomAsk({ sessionId, members: r.members, title: plainTitle(r.title), icon, rename: r.chatId });
+    const ans = typeof ask === 'string' ? ask : await rename(ask, r);
+    if (typeof ans === 'string') res.errors.push(ans);
+    else if (iconOf(ans.title) !== icon) res.errors.push('Teams a refusé le nom avec cet emoji');
+    else res.renamed++;
+  }
+  return res;
 }
 /** Ce que la session lit en retour de « room ». */
 export function roomLine(r: RoomAnswer, people: number): string {
@@ -3965,16 +4017,7 @@ async function main(argv: string[]): Promise<number> {
       if (typeof ans !== 'string' && !ans.direct && !ans.from && (taken ?? (local?.direct ? local.chatId : undefined))) ans = { ...ans, from: taken ?? local!.chatId };
       if (typeof ans !== 'string') saveRoom(dir, full, ans.chatId, ans.title, Date.now(), ans.direct === true, ans.from);
     } else {
-      let token = '';
-      const post: GraphSend = async (path, body) => graphPostJson(token ||= await accessToken(cfg, dir, cfg.roomScope).catch((e: Error) => { throw new Error(`${e.message} — relancer « login » pour accorder Chat.Create`); }), path, body);
-      const chatPath = (chatId: string) => `/chats/${encodeURIComponent(chatId)}`;
-      const reuse: RoomReuse = {
-        waits: all,
-        last: async (chatId) => lastSaidAt((await graph<{ value: GraphMessage[] }>(await accessToken(cfg, dir), `${chatPath(chatId)}/messages?$top=10&$orderby=createdDateTime desc`)).value),
-        rename: async (chatId, title) => graphPatch(await accessToken(cfg, dir, cfg.readScope), chatPath(chatId), { topic: title }),
-      };
-      // Faire entrer quelqu'un demande Chat.ReadWrite, que « login » n'obtient qu'avec « reuse » ou « markRead ».
-      const add = async (chatId: string, person: string) => graphPost(await accessToken(cfg, dir, cfg.readScope), `${chatPath(chatId)}/members`, roomAddBody(person));
+      const { post, reuse, add } = roomGraph(cfg, dir, all);
       ans = await openRoom(dir, want, Date.now(), readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, post, { ...(waits ? { waits } : {}), ...(cfg.rooms.reuse ? { reuse } : {}), ...(cfg.rooms.reuse || cfg.markRead ? { add } : {}) });
     }
     if (typeof ans === 'string') { console.error(ans); return 1; }
@@ -3982,6 +4025,19 @@ async function main(argv: string[]): Promise<number> {
     if (!cfg.hub && !ans.direct) ans = { ...ans, followed: cfg.conversations.enabled && (!json || !!machine) && followRoom(dir, ans.chatId, ask.sessionId, Date.now(), machine, ans.reused === true) === null };
     if (json) process.stdout.write(JSON.stringify(ans)); else console.log(roomLine(ans, full.members.length));
     return 0;
+  }
+  if (cmd === 'room-icon') {
+    // node teams-watcher.ts room-icon <session> <emoji> — « Changer l'emoji » de la page : les fils de groupe de la session sont renommés.
+    if (!cfg.rooms.enabled || !cfg.rooms.icon) { console.error('emoji des fils éteint : { "rooms": { "enabled": true, "icon": true } } dans modules.teams (config.json)'); return 1; }
+    const g = roomGraph(cfg, dir, [...loadWaits(dir), ...foreignWaits(dir, Date.now())]), me = readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null;
+    const r = await setRoomIcon(dir, argv[1] ?? '', argv[2] ?? '', async (ask) => {
+      if (!cfg.hub) return openRoom(dir, ask, Date.now(), me, g.post, cfg.rooms.reuse ? { reuse: g.reuse } : {});
+      const ans = await roomByHub(cfg, ask);
+      if (typeof ans !== 'string') saveRoom(dir, ask, ans.chatId, ans.title, Date.now());
+      return ans;
+    });
+    if (r.errors.length) { console.error(r.errors[r.errors.length - 1]); return 1; }
+    console.log(`${r.renamed} fil(s) renommé(s)`); return 0;
   }
   if (cmd === 'send') {
     // node teams-watcher.ts send <chatId> — le texte arrive sur stdin (bouton « Répondre » de la page).

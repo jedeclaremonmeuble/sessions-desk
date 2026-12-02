@@ -23,7 +23,7 @@ const INVALID = { error: 'demande invalide' };
 
 describe('TeamsHttp : les routes du module teams', () => {
   test('les routes du module, et elles seules', () => {
-    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-conversations', '/api/teams-digest', '/api/teams-graph', '/api/teams-link', '/api/teams-reply', '/api/teams-room', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
+    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-conversations', '/api/teams-digest', '/api/teams-graph', '/api/teams-link', '/api/teams-reply', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
   });
 
   test('lectures sur un dossier d\'état vide : liste absente, fil inconnu', async () => {
@@ -47,9 +47,30 @@ describe('TeamsHttp : les routes du module teams', () => {
     expect(asked.length).toBe(1);
   });
 
+  test('« Changer l’emoji » : le veilleur renomme en arrière-plan, un clic à la fois ; son refus arrive en notification', async () => {
+    const calls: string[][] = [];
+    let end: (v: string | null) => void = () => {};
+    const { t, dir, notes, changed } = make(true, (args) => { calls.push(args); return new Promise((done) => { end = done; }); });
+    const icon = (sid: string, e: string) => t.handle('/api/teams-room-icon', none, body({ sessionId: sid, icon: e }));
+    expect(JSON.parse((await icon('aaaa-1111', '🦊')).body)).toEqual({ error: 'aucun fil de groupe pour cette session' });
+    writeFileSync(join(dir, '_rooms.json'), JSON.stringify({ v: 1, rooms: { k: { chatId: '19:abc@thread.v2', sessionId: 'aaaa-1111', members: ['camille.martin@example.com'], title: '🐝 HD-111111 — Export', at: 1 } } }));
+    expect(JSON.parse((await icon('aaaa-1111', '🐝')).body)).toEqual({ error: 'ses fils portent déjà cet emoji' });
+    expect(calls).toEqual([]);
+    expect(JSON.parse((await icon('aaaa-1111', '🦊')).body)).toEqual({ error: null });
+    expect(calls).toEqual([['room-icon', 'aaaa-1111', '🦊']]);
+    expect(t.iconSetting).toEqual(['aaaa-1111']);
+    expect(JSON.parse((await icon('aaaa-1111', '🦉')).body)).toEqual({ error: 'renommage des fils de cette session déjà en cours' });
+    const before = changed();
+    end('fil non renommé : Graph 403');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(t.iconSetting).toEqual([]);
+    expect(notes).toEqual([['Emoji des fils non changé', 'fil non renommé : Graph 403']]);
+    expect(changed()).toBe(before + 1);
+  });
+
   test('corps illisible ⇒ 400, sans rien changer', async () => {
     const { t, changed } = make();
-    for (const p of ['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-seen']) {
+    for (const p of ['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-seen', '/api/teams-room-icon']) {
       expect(await t.handle(p, none, body(null)), p).toEqual({ status: 400, body: '{}' });
     }
     expect(changed()).toBe(0);
@@ -67,6 +88,8 @@ describe('TeamsHttp : les routes du module teams', () => {
       ['/api/teams-link', { action: 'attach', chatId: 'pas un chat', sessionId: 'aaaa-1111' }],
       ['/api/teams-link', { action: 'attach', chatId: '19:abc@thread.v2', sessionId: 'pas une session !' }],
       ['/api/teams-seen', { action: 'autre', chatId: '*', at: 1 }],
+      ['/api/teams-room-icon', { sessionId: 'aaaa-1111', icon: '✅' }],
+      ['/api/teams-room-icon', { sessionId: 'pas une session !', icon: '🦊' }],
       ['/api/teams-validation-ticket', { sessionId: 'pas une session !', q: 'Q1', hd: 'HD-111111' }],
       ['/api/teams-validation-ticket', { sessionId: 'aaaa-1111', q: 'Q1', hd: '  ' }],
     ];

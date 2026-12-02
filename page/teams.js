@@ -47,6 +47,71 @@ async function chatSeen(chatId, action, at) {
   } catch { say(T('échec de la demande', 'request failed')); }
   loadChats(true);
 }
+// Fils dédiés d'une session (réglage `rooms`) : ses fils de groupe arrivent dans l'état (`teams.rooms`, par session).
+// L'emoji en tête de leur nom (réglage `rooms.icon`) se retrouve sur la ligne de la session, lien vers le fil dans
+// Teams ; sa fiche liste les fils et laisse changer l'emoji (/api/teams-room-icon : le veilleur renomme les fils, en
+// ton nom — Teams écrit une ligne « a renommé la conversation » dans chacun).
+// Même liste que ROOM_ICONS de teams-watcher.ts (testé) : rien d'autre n'est accepté par le serveur.
+const ROOM_ICONS = ['🟣', '🟢', '🔵', '🟠', '🟡', '🔴', '🟤', '🔷', '🔶', '🌵', '🍋', '🍇', '🍉', '🥝', '🍒', '🥥', '🌻', '🌙', '⭐', '🔥', '💧', '🌈', '🎈', '🎯', '🎲', '🧩', '🔑', '🔔', '📌', '🧭', '🚀', '⚓', '🪁', '🦊', '🐙', '🦉', '🐝', '🐢', '🦋', '🐳'];
+// Adresse d'un chat dans Teams. Pure.
+function roomUrl(chatId) {
+  return 'https://teams.microsoft.com/l/chat/' + encodeURIComponent(chatId) + '/conversations';
+}
+// Emojis que portent les fils des AUTRES sessions du même poste : à éviter pour s'y retrouver, pas interdits. Pure.
+function roomIconsTaken(rooms, sessionId) {
+  const out = [];
+  for (const sid of Object.keys(rooms || {})) { const e = rooms[sid] && rooms[sid].icon; if (sid !== sessionId && e && !out.includes(e)) out.push(e); }
+  return out;
+}
+const roomsOf = it => { const t = hostOf(it, data).teams; const r = t && t.rooms && it.sessionId && t.rooms[it.sessionId]; return r && Array.isArray(r.chats) && r.chats.length ? r : null; };
+// Session dont on choisit l'emoji (la fiche est redessinée toutes les 2 s : le choix ouvert vit ici), et celle dont
+// le renommage vient d'être demandé.
+let roomPicking = null, roomSetting = null;
+function roomLink(c, text) {
+  const a = el('a', null, text); a.href = roomUrl(c.chatId); a.target = '_blank'; a.rel = 'noopener'; a.onclick = e => e.stopPropagation();
+  return a;
+}
+function roomChip(it) {
+  const r = roomsOf(it); if (!r || !r.icon) return null;
+  const a = roomLink(r.chats[0], r.icon); a.className = 'roomchip';
+  a.title = T('Fil Teams de cette session — ouvrir dans Teams', 'Teams thread of this session — open in Teams') + '\n' + r.chats.map(c => c.title).join('\n');
+  return a;
+}
+function roomsBlock(it) {
+  const r = roomsOf(it); if (!r) return null;
+  const box = el('div', 'twaits rooms'), picking = roomPicking === it.sessionId;
+  r.chats.forEach((c, i) => {
+    const l = el('div', 'tw room', T('Fil Teams : ', 'Teams thread: ')), a = roomLink(c, c.title);
+    a.title = T('Ouvrir ce fil dans Teams', 'Open this thread in Teams'); l.append(a);
+    if (!i && canWrite) {
+      const bs = el('span', 'twb'), b = el('button', null, picking ? T('Annuler', 'Cancel') : T('Changer l’emoji', 'Change the emoji'));
+      b.title = T('Choisir l’emoji en tête du nom des fils de cette session. Ils sont renommés dans Teams : une ligne « a renommé la conversation » apparaît dans chacun, chez toi et chez tes collègues.', 'Pick the emoji that starts the name of this session’s threads. They are renamed in Teams: a "renamed the conversation" line appears in each, for you and your colleagues.');
+      b.onclick = () => { roomPicking = picking ? null : it.sessionId; renderDetail(); }; bs.append(b); l.append(bs);
+    }
+    box.append(l);
+  });
+  if (picking) {
+    const taken = roomIconsTaken(hostOf(it, data).teams.rooms, it.sessionId), g = el('div', 'roompick');
+    for (const e of ROOM_ICONS) {
+      const b = el('button', (e === r.icon ? 'cur' : '') + (taken.includes(e) ? ' taken' : ''), e);
+      b.title = e === r.icon ? T('L’emoji actuel', 'The current emoji') : taken.includes(e) ? T('Déjà porté par les fils d’une autre session', 'Already carried by the threads of another session') : '';
+      b.disabled = e === r.icon || roomSetting === it.sessionId; b.onclick = () => roomIconSet(it, e); g.append(b);
+    }
+    box.append(g, el('div', 'tx', T('Les fils de cette session sont renommés dans Teams : chacun reçoit une ligne « a renommé la conversation ».', 'This session’s threads are renamed in Teams: each gets a "renamed the conversation" line.')));
+  }
+  return box;
+}
+async function roomIconSet(it, icon) {
+  if (!canWrite || roomSetting) return;
+  roomSetting = it.sessionId; renderDetail();
+  try {
+    const r = await fetch(sx(it, '/api/teams-room-icon'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ sessionId: it.sessionId, icon }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) say(j.error || T('action refusée', 'action refused'));
+    else { roomPicking = null; say(T('renommage demandé : ' + icon + ' arrive sur les fils de la session', 'rename requested: ' + icon + ' is coming to the session’s threads')); }
+  } catch { say(T('action impossible', 'action failed')); }
+  roomSetting = null; renderDetail(); tick();
+}
 const CHAT_ICON = { oneOnOne:'👤', group:'👥', meeting:'📅' };
 const CHAT_ROLE = { linked:T('suit ce fil', 'follows this thread'), wait:T('attend leur réponse', 'waiting for their reply'), replied:T('reçoit leur réponse', 'receives their reply'), inbound:T('ouverte pour cette demande', 'opened for this request'), past:T('y a écrit', 'wrote here') };
 const CHAT_WHY = { mention:T('tu es mentionné', 'you are mentioned'), quote:T('on répond à un de tes messages', 'someone replies to one of your messages'), named:T('on t’y nomme', 'you are named'), question:T('question qui suit ton message', 'question after your message') };
