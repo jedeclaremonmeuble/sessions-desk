@@ -96,6 +96,10 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .dtags { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
 /* Réponses Teams attendues (teams-watcher.ts) : ⏳ en attente, 💬 réponse reçue. */
 .row-s .tw { grid-column:2 / 4; font-size:calc(11px * var(--subk, 1)); color:var(--ask); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+/* Liste épurée (réglage « Liste ») : les signaux en pictogrammes, ✕ Fermer et la proposition sur UNE ligne. */
+.row-s .sigs { grid-column:2 / 4; display:flex; gap:10px; align-items:center; min-width:0; margin-top:2px; overflow:hidden; }
+.row-s .sigs > .tw { flex:none; margin-top:0; overflow:visible; }
+.row-s .sigs > .sug { flex:none; margin-top:0; } .row-s .sigs > .sug:last-child { flex:1 1 0; }
 .tw.rep { color:var(--done); font-weight:600; }
 .tw.inb, .twaits .tw.inb { color:var(--done); font-weight:600; }
 .twaits { margin-top:6px; font-size:calc(12px * var(--subk, 1)); display:flex; flex-direction:column; gap:2px; }

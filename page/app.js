@@ -90,11 +90,12 @@ applyStaticText();
 
 // AFFICHAGE (bouton Aa) : réglages propres à CE navigateur, gardés dans localStorage comme le tri ou la langue.
 // Taille globale = zoom de la page ; texte secondaire = --subk (toute taille de 12,5px ou moins dans app.css) ;
-// thème = data-theme (absent : celui du système) ; densité = data-density (absent : normale) ; son = un signal
+// thème = data-theme (absent : celui du système) ; densité = data-density (absent : normale) ; liste = data-list
+// (épurée : trois lignes par session au plus, voir renderList ; détaillée : une ligne par signal) ; son = un signal
 // quand une session attend une réponse ou finit un long tour (soundDue, plus bas).
 const DISPLAY_KEY = 'sd.display';
-const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'], sound:['off', 'on'] };
-const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal', sound:'off' };
+const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'], list:['simple', 'full'], sound:['off', 'on'] };
+const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal', list:'simple', sound:'off' };
 // Ramène ce qui est lu (texte JSON, objet, rien, n'importe quoi) à un réglage valide : toute valeur inconnue prend
 // sa valeur par défaut, une clé de trop est ignorée.
 function displayPrefs(raw) {
@@ -112,6 +113,7 @@ function applyDisplay() {
   if (display.sub === 1) r.style.removeProperty('--subk'); else r.style.setProperty('--subk', String(display.sub));
   if (display.theme === 'auto') delete r.dataset.theme; else r.dataset.theme = display.theme;
   if (display.density === 'normal') delete r.dataset.density; else r.dataset.density = display.density;
+  r.dataset.list = display.list;
   // Barre du navigateur (mobile, appli installée) : couleur de la colonne du thème choisi ; « auto » rend celles d'index.html.
   const side = display.theme === 'auto' ? '' : getComputedStyle(r).getPropertyValue('--side').trim();
   for (const m of document.querySelectorAll('meta[name=theme-color]')) { m.dataset.auto ??= m.content; m.content = side || m.dataset.auto; }
@@ -125,6 +127,7 @@ function setDisplay(next) {
   if (display.sound === 'on' && was !== 'on') { soundHeard(Date.now() - skew); playSound('done'); }   // le clic qui allume fait entendre le signal
   try { if (JSON.stringify(display) === JSON.stringify(DISPLAY_DEFAULT)) localStorage.removeItem(DISPLAY_KEY); else localStorage.setItem(DISPLAY_KEY, JSON.stringify(display)); } catch {}
   applyDisplay(); renderDisplayPanel();
+  if (typeof data !== 'undefined' && data) renderList();   // la liste change de forme avec le réglage « Liste »
 }
 function renderDisplayPanel() {
   const box = document.getElementById('disp'); if (!box) return;
@@ -134,6 +137,7 @@ function renderDisplayPanel() {
     ['sub', T('Texte secondaire', 'Secondary text'), T('Le petit texte gris : descriptions des options, notes, âges, sous-titres', 'The small grey text: option descriptions, notes, ages, subtitles'), pct],
     ['theme', T('Thème', 'Theme'), T('« système » suit le réglage clair/sombre de l’ordinateur', '"system" follows the computer’s light/dark setting'), v => ({ auto:T('système', 'system'), light:T('clair', 'light'), dark:T('sombre', 'dark') })[v]],
     ['density', T('Densité', 'Density'), T('Espacement des lignes, cartes et boutons', 'Spacing of rows, cards and buttons'), v => ({ compact:T('compacte', 'compact'), normal:T('normale', 'normal'), roomy:T('aérée', 'roomy') })[v]],
+    ['list', T('Liste', 'List'), T('Épurée : trois lignes par session au plus — le titre, l’état, puis les signaux en pictogrammes (leur détail au survol) et la proposition. Détaillée : les tags et une ligne par signal.', 'Simple: three lines per session at most — the title, the status, then the signals as pictograms (their detail on hover) and the suggestion. Detailed: the tags and one line per signal.'), v => ({ simple:T('épurée', 'simple'), full:T('détaillée', 'detailed') })[v]],
     ['sound', T('Son', 'Sound'), T('Un signal quand une session attend une réponse (deux notes qui descendent) ou finit un long tour (deux notes qui montent), aux mêmes moments que la notification. Le navigateur ne joue rien tant que tu n’as pas cliqué dans la page depuis son ouverture.', 'A signal when a session waits for an answer (two falling notes) or ends a long turn (two rising notes), at the same moments as the notification. The browser plays nothing until you have clicked in the page since it was opened.'), v => ({ off:T('coupé', 'off'), on:T('activé', 'on') })[v]] ];
   const head = el('div', 'dh', T('Affichage', 'Display')); head.append(el('span', null, T('ce navigateur seulement', 'this browser only')));
   box.replaceChildren(head);
@@ -5299,8 +5303,19 @@ function morphChildren(cur, next) {
   }
   while (at) { const nx = at.nextSibling; at.remove(); at = nx; }
 }
+// Liste épurée : un signal de la ligne (attente Teams, points, MCP déconnectés…) réduit à son pictogramme et à son
+// nombre — le texte complet passe dans l'infobulle. `n` : combien la ligne en résume (2 attentes Teams → « ⏳ 2 ») ;
+// sinon le nombre qui suit le pictogramme dans le texte (« 📌 8 points » → « 📌 8 »). Pure : testée.
+function sigShort(text, n) {
+  const t = String(text ?? '').trim(), m = /^(\S+)(?:\s+(\d+)(?=\s|$))?/.exec(t);
+  if (!m) return '';
+  if (/^[\p{L}\d]/u.test(t)) return t;   // pas de pictogramme en tête (« ancien compte ») : le texte tel quel
+  const k = n > 1 ? String(n) : m[2];
+  return m[1] + (k ? ' ' + k : '');
+}
 function renderList() {
   spinPhase();
+  const simple = display.list === 'simple';
   const tokens = norm($('q').value).split(/\s+/).filter(t => t && !isBareFilter(t));   // « tag: » en cours de frappe : pas encore un filtre
   // Les fermées masquées ne réapparaissent que dans une recherche (étiquetées « masquée »).
   const items = allItems().filter(it => (!favOnly || it.fav) && (!it.hidden || tokens.some(t => !isStateToken(t))) && tokens.every(t => tagMatch(it, t) ?? it.hay.includes(t)));
@@ -5425,38 +5440,48 @@ function renderList() {
       if (it.hidden) tt.append(el('span', 'tag hid', T('masquée', 'hidden')));
       if (closingOf(it)) tt.append(el('span', 'tag closing', T('fermeture…', 'closing…')));
       if (it.machine) tt.append(machineTag(it));
-      const age = el('span', 'age'); if (it.model) age.append(modelBadge(it.model, true)); r.append(el('span', 'dot'), tt, age); if (it.tokens) age.append(ctxGauge(it.tokens, true), ' · '); age.append((sortMode === 'created' ? T('créée il y a ' + ago(data.now - createdOf(it)), 'created ' + ago(data.now - createdOf(it)) + ' ago') : ago(data.now - it.since)));
+      const age = el('span', 'age'); r.append(el('span', 'dot'), tt, age);
+      // Épurée : le modèle seulement s'il coûte plus que la référence (💰 et son multiplicateur, le nom dans l'infobulle),
+      // le contexte seulement passé un seuil.
+      { const b = it.model ? modelBadge(it.model, true) : null; if (b && simple) b.textContent = '💰' + (/ ×\S+$/.exec(b.textContent) || [''])[0]; if (b && (!simple || b.classList.contains('hi'))) age.append(b); }
+      { const g = it.tokens ? ctxGauge(it.tokens, true) : null; if (g && (!simple || !g.classList.contains('ok'))) age.append(g, ' · '); }
+      age.append((sortMode === 'created' ? T('créée il y a ' + ago(data.now - createdOf(it)), 'created ' + ago(data.now - createdOf(it)) + ' ago') : ago(data.now - it.since)));
       const merged = (closable(it) ? closableText(it) + ' · ' : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
       const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : LABEL[it.state] + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
       if (isLive(it) && it.state === 'busy') sub.replaceChildren(merged, spinVerb(it), it.lastPrompt ? ' · ' + it.lastPrompt : '');
       r.append(todoPill(sub, it));
-      const chips = tagChips(it, 'tags'); if (chips) r.append(chips);
+      // Signaux et gestes de la ligne. Détaillée : chacun sur sa ligne. Épurée : tous sur UNE ligne (`sigs`) — les signaux
+      // réduits par sigShort, puis ✕ Fermer et la proposition, qui prend la place restante. Les tags n'y sont pas.
+      const sigs = el('span', 'sigs');
+      const sig = (x, n) => { if (!simple) return r.append(x); const full = x.textContent; x.title = full + (x.title && x.title !== full ? '\n' + x.title : ''); x.textContent = sigShort(full, n); sigs.append(x); };
+      const act = x => (simple ? sigs : r).append(x);
+      const chips = simple ? null : tagChips(it, 'tags'); if (chips) r.append(chips);
       const inb = teamsInboundOf(it);
-      if (inb) { const x = el('span', 'tw inb', T('📥 demande Teams de ' + (inb.chatLabel || inb.from), '📥 Teams request from ' + (inb.chatLabel || inb.from))); x.title = T('Session ouverte automatiquement pour un message reçu en direct sur Teams : elle propose une réponse, rien ne part sans toi', 'Session opened automatically for a direct message received on Teams: it suggests a reply, nothing is sent without you'); r.append(x); }
+      if (inb) { const x = el('span', 'tw inb', T('📥 demande Teams de ' + (inb.chatLabel || inb.from), '📥 Teams request from ' + (inb.chatLabel || inb.from))); x.title = T('Session ouverte automatiquement pour un message reçu en direct sur Teams : elle propose une réponse, rien ne part sans toi', 'Session opened automatically for a direct message received on Teams: it suggests a reply, nothing is sent without you'); sig(x); }
       const tws = teamsWaitsOf(it);
       if (tws.length) {
         const tw = el('span', 'tw' + (tws.some(w => w.status === 'replied') ? ' rep' : tws.some(w => w.alertedAt) ? ' alert' : ''), teamsWaitLine(tws[0], data.now, hostOf(it, data).teams.reminders) + (tws.length > 1 ? ' · +' + (tws.length - 1) : ''));
         tw.title = tws.map(w => teamsWaitLine(w, data.now, hostOf(it, data).teams.reminders) + T('\n  « ' + w.excerpt + ' »', '\n  "' + w.excerpt + '"')).join('\n');
-        r.append(tw);
+        sig(tw, tws.length);
       }
       const sch = isLive(it) ? schedOf(it) : [];
-      if (sch.length) { const x = el('span', 'tw sched', schedLine(sch[0], data.now) + (sch.length > 1 ? ' · +' + (sch.length - 1) : '')); x.title = schedList(it) + (schedFragile(it).length ? '\n\n' + SCHED_WARN : ''); r.append(x); }
-      { const x = pointsPillEl(it, 'tw'); if (x) r.append(x); }
+      if (sch.length) { const x = el('span', 'tw sched', schedLine(sch[0], data.now) + (sch.length > 1 ? ' · +' + (sch.length - 1) : '')); x.title = schedList(it) + (schedFragile(it).length ? '\n\n' + SCHED_WARN : ''); sig(x, sch.length); }
+      { const x = pointsPillEl(it, 'tw'); if (x) sig(x); }
       const mdt = isLive(it) ? mcpDownTag(it.mcpDown) : '';
-      if (mdt) { const x = el('span', 'tw mcpdown', mdt); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); r.append(x); }
-      { const x = browserTagEl(it, 'tw'); if (x) r.append(x); }
-      { const x = aidlcTagEl(it, 'tw'); if (x) r.append(x); }
-      { const x = flagTagEl(it, 'tw'); if (x) r.append(x); }
-      { const x = trackTagEl(it, 'tw'); if (x) r.append(x); }
-      { const x = accountTagEl(it, 'tw'); if (x) r.append(x); }
+      if (mdt) { const x = el('span', 'tw mcpdown', mdt); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); sig(x); }
+      { const x = browserTagEl(it, 'tw'); if (x) sig(x); }
+      { const x = aidlcTagEl(it, 'tw'); if (x) sig(x); }
+      { const x = flagTagEl(it, 'tw'); if (x) sig(x); }
+      { const x = trackTagEl(it, 'tw'); if (x) sig(x); }
+      { const x = accountTagEl(it, 'tw'); if (x) sig(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
-      if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); r.append(x); }
+      if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); sig(x); }
       if (canWrite && closable(it)) {                    // « peut se fermer » (inactive, tout est mergé) : ✕ la ferme sans ouvrir la session
         const line = el('span', 'sug'), bx = el('button', 'sgo', T('✕ Fermer', '✕ Close'));
         bx.title = T('Inactive et tout est mergé : quitter la session (/exit, après confirmation) — la conversation reste reprenable depuis « Fermées »', 'Idle and everything is merged: quit the session (/exit, after confirmation) — the conversation stays reopenable from "Closed"');
         bx.onclick = e => { e.stopPropagation(); closeSession(it); };
         bx.ondblclick = e => e.stopPropagation();
-        line.append(bx); r.append(line);
+        line.append(bx); act(line);
       }
       const sp = canWrite && isLive(it) && (it.status === 'idle' || it.status === 'shell') ? suggestionOf(it, it.suggestion) : null;
       if (sp && sp.guessed) {                            // proposition de repli : ▶ l'envoie comme un texte tapé
@@ -5465,7 +5490,7 @@ function renderList() {
         go.onclick = e => { e.stopPropagation(); launchSuggestion(it, sp.text, true); };
         go.ondblclick = e => e.stopPropagation();
         const sh = stepHint(it.steps, sp.text);
-        line.append(go, el('span', 'stx', '💭 ' + sp.text + (sh ? ' → ' + sh : ''))); line.title = GUESS_TIP() + '\n' + sp.text + (sh ? '\n→ ' + sh : ''); r.append(line);
+        line.append(go, el('span', 'stx', '💭 ' + sp.text + (sh ? ' → ' + sh : ''))); line.title = GUESS_TIP() + '\n' + sp.text + (sh ? '\n→ ' + sh : ''); act(line);
       }
       const sg = sp && !sp.guessed && sp.text;
       if (sg) {                                          // proposition de Claude Code : ▶ la lance sans ouvrir la session
@@ -5475,8 +5500,9 @@ function renderList() {
         go.onclick = e => { e.stopPropagation(); launchSuggestion(it, sg, false, sp.kept); };
         go.ondblclick = e => e.stopPropagation();
         const sh = stepHint(it.steps, sg);
-        line.append(...(sp.kept && cut ? [] : [go]), el('span', 'stx', '💡 ' + sg + (sh ? ' → ' + sh : ''))); line.title = T('Proposition de Claude Code : ' + sg, 'Claude Code suggestion: ' + sg) + (sh ? '\n→ ' + sh : ''); r.append(line);
+        line.append(...(sp.kept && cut ? [] : [go]), el('span', 'stx', '💡 ' + sg + (sh ? ' → ' + sh : ''))); line.title = T('Proposition de Claude Code : ' + sg, 'Claude Code suggestion: ' + sg) + (sh ? '\n→ ' + sh : ''); act(line);
       }
+      if (sigs.childNodes.length) r.append(sigs);
       r.title = label(it) + (it.model ? T('\nmodèle : ', '\nmodel: ') + it.model : '') + (it.tokens ? T('\ncontexte : ' + it.tokens.toLocaleString(LOCALE) + ' tokens', '\ncontext: ' + it.tokens.toLocaleString('en-GB') + ' tokens') : '');
       r.onclick = () => select(it.key);
       r.ondblclick = () => primary(it);
