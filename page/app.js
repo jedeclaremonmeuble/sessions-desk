@@ -3463,7 +3463,7 @@ function laterPlan(items, pending) {
 }
 const laterPending = () => { const p = (data && data.relaunchLater) || {}; return allItems().filter(it => it.kind === 'open' && it.sessionId && p[it.sessionId]).map(it => ({ it, why: p[it.sessionId].why || '' })); };
 const formerItems = () => allItems().filter(it => it.kind === 'open' && !it.headless && it.formerAccount);
-const restartSig = () => { const all = allItems(), p = restartPlan(all); return (canWrite ? 'w' : 'r') + (restartingMany ? '!' : '') + p.go.map(it => it.key + it.state).join(',') + '|' + p.skip.map(s => s.it.key).join(',')
+const restartSig = () => { const all = allItems(), p = restartPlan(all); return (canWrite ? 'w' : 'r') + (restartingMany ? '!' : '') + (reloadingAll ? '~' : '') + p.go.map(it => it.key + it.state).join(',') + '|' + p.skip.map(s => s.it.key).join(',')
   + '|' + laterPlan(all, data && data.relaunchLater).map(it => it.key).join(',') + '|' + laterPending().map(x => x.it.key + x.why).join(',') + '|' + formerItems().map(it => it.key + it.status).join(',') + '|' + lateItems().map(it => it.key + it.status).join(','); };
 let restartingMany = false;
 // `o.lead` : ce qui amène la question (compte changé), devant elle ; `o.only` : ne garder que ces sessions ;
@@ -3503,6 +3503,46 @@ async function restartLater(list, on, quiet) {
   } catch { say(T('échec de la demande', 'request failed')); }
   if (!quiet) tick();
 }
+// ── Recharger les plugins partout : « /reload-plugins » tapé dans chaque session ouverte, d'ici et des autres postes,
+// SANS la relancer — après la mise à jour d'un plugin. Une session inactive le reçoit tout de suite ; une session au
+// travail le reçoit en file, pour la fin de son tour ; celle qui est bloquée sur une question est annoncée, pas
+// touchée (rien n'est tapé dans un dialogue). Pure (testée).
+function reloadPlan(items) {
+  const now = [], queued = [], skip = [];
+  for (const it of items) {
+    if ((it.kind !== 'open' && it.kind !== 'peer') || it.headless) continue;
+    if (it.status === 'idle' || it.status === 'shell') now.push(it);
+    else if (it.status === 'busy') queued.push(it);
+    else skip.push({ it, why: it.status === 'waiting' ? T('bloquée sur une question', 'waiting on a question') : T('statut ', 'status ') + it.status });
+  }
+  return { now, queued, skip };
+}
+let reloadingAll = false;
+async function reloadPluginsAll() {
+  if (reloadingAll || !canWrite) return;
+  if (link.down) return say(T('serveur injoignable', 'server unreachable'));
+  const { now, queued, skip } = reloadPlan(allItems()), go = now.concat(queued);
+  if (!go.length) return say(T('aucune session où recharger les plugins', 'no session to reload the plugins in'));
+  if (!await ask(T('Recharger les plugins dans ' + plural(go.length, 'session', 'sessions') + ' ?\n\n', 'Reload the plugins in ' + plural(go.length, 'session', 'sessions') + '?\n\n')
+    + T('« /reload-plugins » est tapé dans chacune, sans la relancer : ' + now.length + ' tout de suite', '"/reload-plugins" is typed into each one, without restarting it: ' + now.length + ' right away')
+    + (queued.length ? T(', ' + queued.length + ' en file pour la fin de leur tour', ', ' + queued.length + ' queued for the end of their turn') : '') + '.'
+    + T(' Une session dont l’invite porte un brouillon est sautée.', ' A session with a draft in its prompt is skipped.')
+    + (skip.length ? T('\n\nNon touchée' + (skip.length > 1 ? 's' : '') + ' :\n', '\n\nLeft alone:\n') + skip.map(s => '• ' + label(s.it) + ' — ' + s.why).join('\n') : '')
+    + T('\n\nDurée : environ ' + Math.round(go.length * 0.8) + ' s.', '\n\nDuration: about ' + Math.round(go.length * 0.8) + ' s.'), T('Recharger', 'Reload'))) return;
+  reloadingAll = true; renderDetail(true);
+  let ok = 0; const ko = [];
+  for (const it of go) {                                   // l'une après l'autre : chaque envoi est relu à l'écran par le serveur
+    say(T('rechargement des plugins : ' + (ok + ko.length + 1) + ' / ' + go.length + '…', 'reloading the plugins: ' + (ok + ko.length + 1) + ' / ' + go.length + '…'));
+    let error;
+    try { error = (await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: '/reload-plugins' }) })).json()).error; }
+    catch { error = T('échec de la demande', 'request failed'); }
+    if (error) ko.push({ title: label(it), why: error }); else ok++;
+  }
+  reloadingAll = false;
+  say(T('plugins rechargés dans ' + plural(ok, 'session', 'sessions'), 'plugins reloaded in ' + plural(ok, 'session', 'sessions')) + (ko.length ? T(' · ' + ko.length + ' sautée(s)', ' · ' + ko.length + ' skipped') : ''));
+  if (ko.length) alertSkipped(ko);
+  tick();
+}
 function restartPanel() {
   if (!canWrite) return null;
   const all = allItems(), { go, skip } = restartPlan(all), late = laterPlan(all, data && data.relaunchLater), pend = laterPending(), former = formerItems(), old = lateItems();
@@ -3527,6 +3567,12 @@ function restartPanel() {
     const l = el('button', null, T('À la fin de leur tour : ' + late.length + '…', 'At the end of their turn: ' + late.length + '…')); l.type = 'button';
     l.title = T('Les sessions au travail, bloquées sur une question ou qui attendent une commande en arrière-plan : le serveur relance chacune dès qu’elle est au repos.', 'The sessions that are working, waiting on a question or on a background command: the server restarts each one as soon as it is idle.');
     l.onclick = () => void restartMany({ only: it => it.status !== 'idle', later: true }); act.append(l);
+  }
+  {                                                        // sans relance : « /reload-plugins » dans chaque session ouverte
+    const rp = reloadPlan(all), n = rp.now.length + rp.queued.length;
+    const r = el('button', null, reloadingAll ? T('Rechargement des plugins…', 'Reloading the plugins…') : T('Recharger les plugins partout…', 'Reload the plugins everywhere…')); r.type = 'button'; r.disabled = reloadingAll || !n;
+    r.title = T('Tape « /reload-plugins » dans chaque session ouverte, sans la relancer : à faire après la mise à jour d’un plugin. Les sessions au travail le reçoivent à la fin de leur tour ; celles qui sont bloquées sur une question ne sont pas touchées.', 'Types "/reload-plugins" into every open session, without restarting it: do it after a plugin update. Working sessions get it at the end of their turn; those waiting on a question are left alone.');
+    r.onclick = () => void reloadPluginsAll(); act.append(r);
   }
   wrap.append(act);
   for (const p of pend) {                                  // demandes en attente : ce que chacune attend, et l'annuler
@@ -9731,6 +9777,7 @@ function palEntries() {
   if (!deploysOff()) view('🚀', T('Déploiements', 'Deployments'), 'y', () => openDeploys(), 'deployments deploiements production');
   if (!chatsOff()) view('💬', T('Conversations Teams', 'Teams conversations'), 'm', () => openChats(), 'teams chats conversations');
   view('✉', T('Message à plusieurs sessions', 'Message to several sessions'), '', () => openBc(), 'message groupe broadcast several plusieurs');
+  if (canWrite) view('🔌', T('Recharger les plugins partout', 'Reload the plugins everywhere'), '', () => void reloadPluginsAll(), 'reload plugins recharger plugins partout everywhere mise a jour update');
   view('🔔', T('Notifications récentes', 'Recent notifications'), '', () => $('bell').click(), 'notifications recentes recent cloche bell accueil home');
   { const it = selected && byKey(selected); if (it && it.kind === 'open') view('±', T('Relire le diff de la session ouverte', 'Review the diff of the open session'), 'v', () => openReviewFor(it), 'review relecture diff'); }
   if (!REMOTE) view('⚙', T('Configuration du poste', 'Configuration of this machine'), '', () => { void openCfg(); }, 'config configuration reglages settings');

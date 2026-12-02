@@ -1515,6 +1515,12 @@ account: N…**, which restarts those only. The tag goes once the session restar
 account. Two limits: a switch made while the server was stopped is dated from its restart, and two accounts of one
 organization are told apart by the restart only.
 
+**Reload the plugins everywhere.** After a plugin update, an open session keeps the version it loaded until it runs
+`/reload-plugins`. **Reload the plugins everywhere…** in the overview (also in the palette) types that command into
+every open session, on this machine and the others, without restarting any: an idle session gets it at once, a
+working one at the end of its turn, and one that waits on a question is named and left alone. A session with a draft
+in its prompt is skipped.
+
 **Restart at the end of the turn.** A working session cannot be restarted on the spot. The restart question asked
 after a switch lists them too, and **At the end of their turn: N…** in the overview asks for them alone: the main
 server then restarts each one (`/exit`, then `--resume`, in its own tab when possible) as soon as it is idle,
