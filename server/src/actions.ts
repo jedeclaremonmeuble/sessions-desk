@@ -456,21 +456,67 @@ export class Actions {
 
   /** Invoke-Relaunch */
   async relaunch(pid: number): Promise<string | null> {
+    const b = await this.#relaunchBegin(pid);
+    return b.finish ? b.finish() : b.error!;
+  }
+  /** La relance en deux temps, comme la fermeture (#closeBegin) : les refus et /exit tapé d'abord, puis `finish` —
+   *  l'attente de la sortie du process (jusqu'à 20 s) et la reprise dans un nouvel onglet. */
+  async #relaunchBegin(pid: number): Promise<{ error?: string; sess?: Session; finish?: () => Promise<string | null> }> {
     const sess = await this.session(pid);
-    if (!sess) return T('session introuvable', 'session not found');
-    if (!ieq(sess.status, 'idle')) return T(`la session n'est pas inactive (statut ${psString(sess.status)})`, `the session is not idle (status ${psString(sess.status)})`);
-    { const jobs = Actions.pendingJobs(sess); if (jobs.length) return Actions.jobsLost(jobs, true); }
+    if (!sess) return { error: T('session introuvable', 'session not found') };
+    if (!ieq(sess.status, 'idle')) return { error: T(`la session n'est pas inactive (statut ${psString(sess.status)})`, `the session is not idle (status ${psString(sess.status)})`) };
+    { const jobs = Actions.pendingJobs(sess); if (jobs.length) return { error: Actions.jobsLost(jobs, true) }; }
     const m = this.d.meta(sess.sessionId);
-    if (!m.path) return T('aucun transcript : la session ne pourrait pas être reprise', 'no transcript: the session could not be resumed');
-    if (!m.cwd || !isDir(m.cwd)) return T('dossier de lancement introuvable', 'launch folder not found');
-    if (this.#semi(m.cwd)) return semicolonRefused();      // AVANT de fermer : la session ne pourrait pas être rouverte
+    if (!m.path) return { error: T('aucun transcript : la session ne pourrait pas être reprise', 'no transcript: the session could not be resumed') };
+    if (!m.cwd || !isDir(m.cwd)) return { error: T('dossier de lancement introuvable', 'launch folder not found') };
+    if (this.#semi(m.cwd)) return { error: semicolonRefused() };      // AVANT de fermer : la session ne pourrait pas être rouverte
     const was = alive(pid);
     let code = 2; try { code = await this.d.driver.call('send', { pid, line: '/exit' }); } catch { /* idem */ }
-    if (code === 5) return notEmpty();
-    if (was && (code !== 0 || !await waitExit(pid, 15000))) { kill(pid); if (!await waitExit(pid, 5000)) return T("le process n'a pas pu être arrêté", 'the process could not be stopped'); }
-    try { rmSync(join(this.d.sessionsDir, `${pid}.json`), { force: true }); } catch { /* idem */ }
-    this.reopening.delete(sess.sessionId);   // elle était ouverte à l'instant : une réouverture d'avant est terminée
-    return this.reopen(sess.sessionId);
+    if (code === 5) return { error: notEmpty() };
+    const finish = async (): Promise<string | null> => {
+      if (was && (code !== 0 || !await waitExit(pid, 15000))) { kill(pid); if (!await waitExit(pid, 5000)) return T("le process n'a pas pu être arrêté", 'the process could not be stopped'); }
+      try { rmSync(join(this.d.sessionsDir, `${pid}.json`), { force: true }); } catch { /* idem */ }
+      this.reopening.delete(sess.sessionId);   // elle était ouverte à l'instant : une réouverture d'avant est terminée
+      return this.reopen(sess.sessionId);
+    };
+    return { sess, finish };
+  }
+
+  /** Relance d'UNE session EN FOND : un refus répond comme `relaunch` ; sinon la demande répond dès que /exit est tapé,
+   *  et la file des actions n'attend ni la sortie du process ni le nouvel onglet. Le résultat est publié dans l'état
+   *  (`relaunches`), gardé une minute après la fin. */
+  relaunchJobs: { id: number; pid: number; sessionId: string; title: unknown; at: number; running: boolean; endedAt: number | null; result: { error: string | null } | null }[] = [];
+  #relaunchOnes = 0;
+  relaunchesView(now = nowMs()): Actions['relaunchJobs'] {
+    this.relaunchJobs = this.relaunchJobs.filter((j) => j.running || now - (j.endedAt ?? now) < 60000);
+    return this.relaunchJobs;
+  }
+  async startRelaunch(pid: number): Promise<{ reply: Record<string, unknown>; done?: Promise<void> }> {
+    if (this.relaunchJobs.some((j) => j.running && j.pid === pid)) return { reply: { error: T('la relance de cette session est déjà en cours', 'this session is already restarting') } };
+    const b = await this.#relaunchBegin(pid);
+    if (!b.finish) return { reply: { error: b.error! } };
+    const job = { id: ++this.#relaunchOnes, pid, sessionId: psString(b.sess!.sessionId), title: b.sess!.title, at: nowMs(), running: true, endedAt: null as number | null, result: null as { error: string | null } | null };
+    this.relaunchJobs.push(job);
+    const done = b.finish()
+      .catch((e: Error) => e.message)
+      .then((error) => { job.result = { error }; job.running = false; job.endedAt = nowMs(); });
+    return { reply: { error: null, started: true, id: job.id }, done };
+  }
+
+  /** Relance groupée EN FOND : la demande répond tout de suite, la file des actions n'attend ni les sorties ni le
+   *  retour des sessions (jusqu'à une minute). L'étape en cours et le bilan sont publiés dans l'état (`relaunching`).
+   *  Une seule à la fois. */
+  relaunchJob: { id: number; at: number; total: number; stage: 'exit' | 'resume' | 'back'; running: boolean; endedAt: number | null; result: Record<string, unknown> | null } | null = null;
+  #relaunchManys = 0;
+  startRelaunchMany(pids: unknown): { reply: Record<string, unknown>; done?: Promise<void> } {
+    if (this.relaunchJob?.running) return { reply: { error: T('une relance groupée est déjà en cours', 'a group restart is already running') } };
+    const total = new Set(psArray(pids).slice(0, 60).map(psIntZero)).size;
+    const job = { id: ++this.#relaunchManys, at: nowMs(), total, stage: 'exit' as 'exit' | 'resume' | 'back', running: true, endedAt: null as number | null, result: null as Record<string, unknown> | null };
+    this.relaunchJob = job;
+    const done = this.relaunchMany(pids, (stage) => { job.stage = stage; })
+      .catch((e: Error) => ({ relaunched: [], skipped: [], error: e.message }) as Record<string, unknown>)
+      .then((r) => { job.result = r; job.running = false; job.endedAt = nowMs(); });
+    return { reply: { started: true, id: job.id, total }, done };
   }
 
   /** Attente, après une relance groupée, que les sessions relancées soient de nouveau listées (0 : pas de contrôle). */
@@ -483,8 +529,9 @@ export class Actions {
    *  Reprise dans le MÊME onglet quand la session a été lancée d'un shell connu : la ligne est tapée à son invite une
    *  fois la session sortie. Sinon dans un nouvel onglet, comme la relance d'une seule session.
    *  Trois temps, pour ne pas attendre chaque sortie l'une après l'autre : /exit à toutes, attente commune, reprises.
-   *  Une session au travail, bloquée sur un dialogue ou dont l'invite porte un brouillon est sautée, jamais arrêtée. */
-  async relaunchMany(pids: unknown): Promise<Record<string, unknown>> {
+   *  Une session au travail, bloquée sur un dialogue ou dont l'invite porte un brouillon est sautée, jamais arrêtée.
+   *  `onStage` est appelé au début des reprises puis du contrôle (étape de la relance de fond). */
+  async relaunchMany(pids: unknown, onStage?: (stage: 'resume' | 'back') => void): Promise<Record<string, unknown>> {
     const all = await this.d.openSessions();
     const relaunched: { title: string | null; sameTab: boolean }[] = []; const skipped: { title: string | null; why: string }[] = [];
     const parents = new Map<number, number>(); const shells = new Map<number, string>();
@@ -530,6 +577,7 @@ export class Actions {
     }
 
     // 3. Reprises : à l'invite du shell d'origine, sinon dans un nouvel onglet (un seul appel à Windows Terminal).
+    onStage?.('resume');
     if (ready.some((o) => o.shell)) await sleep(this.promptWaitMs);
     const tabs: typeof out = []; const typed: typeof out = [];
     for (const o of ready) {
@@ -546,6 +594,7 @@ export class Actions {
     }
 
     // 4. Contrôle : une session relancée redevient listée. Celle qui ne revient pas est dite, pas comptée.
+    onStage?.('back');
     let back: Set<string> | null = null;
     const until = Date.now() + this.backWaitMs;
     while (typed.length && Date.now() < until) {
