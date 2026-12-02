@@ -17,16 +17,19 @@ const fns = new Function("const hhmm = t => 'HH:MM';" + grab('deliveringNote') +
 describe('questions restées sans réponse à la livraison', () => {
   type Open = { n: number; text: string } | null;
   const openAtDelivery = new Function('const T = (fr) => fr;' + grab('openAtDelivery') + '\nreturn openAtDelivery;')() as (band: unknown, cards: unknown) => Open;
-  const q = { kind: 'question' }, arb = { kind: 'arbitrage' }, flag = { kind: 'flag' }, go = { kind: 'validation' };
+  const q = { kind: 'question' }, arb = { kind: 'arbitrage' }, flag = { kind: 'flag' }, go = { kind: 'validation' }, kpi = { kind: 'kpi' };
   test('PR ouverte ou livraison en cours, des cartes de questions attendent : dit, avec leur nombre', () => {
     expect(openAtDelivery({ look: 'onway', kind: 'pr-open' }, [q])).toMatchObject({ n: 1 });
     expect(openAtDelivery({ look: 'onway', kind: 'pr-open' }, [q])!.text).toContain('En livraison avec 1 question restée sans réponse');
     expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [q, arb])!.text).toContain('Livrée avec 2 questions restées sans réponse');
   });
-  test('le flag à allumer et le feu vert ne sont pas des questions sur ce qui a été codé', () => {
+  test('le flag à allumer, le tableau de suivi et le feu vert ne sont pas des questions sur ce qui a été codé', () => {
     expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [flag])).toBeNull();
     expect(openAtDelivery({ look: 'onway', kind: 'pr-open' }, [go, flag])).toBeNull();
     expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [flag, q])).toMatchObject({ n: 1 });
+    // Tableau de suivi : une étape facultative posée après la livraison, pas un choix tranché par défaut.
+    expect(openAtDelivery({ look: 'prod', kind: 'merged-outside' }, [kpi])).toBeNull();
+    expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [kpi, q])).toMatchObject({ n: 1 });
     // Code en production, flag éteint : la PR est livrée, les questions restées ouvertes se disent pareil.
     expect(openAtDelivery({ look: 'dark', kind: 'in-production', flagsOff: ['mon-flag'] }, [flag, q])!.text).toContain('Livrée avec 1 question restée sans réponse');
   });
