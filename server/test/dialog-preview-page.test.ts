@@ -69,6 +69,23 @@ describe('dialogFull — la question entière, relue dans le transcript', () => 
     expect(dialogFull(d, asked(['Approve Plan', 'Request Changes', 'Type something.', 'Chat about this', 'Une de plus']))).toBeNull();
     expect(dialogFull(d, null)).toBeNull();
   });
+  // Relevé : un questionnaire dont chaque onglet propose « A / B / C » montrait le titre du premier onglet partout.
+  test('plusieurs questions aux mêmes options : celle dont l’énoncé est à l’écran, sinon celle dont les descriptions y sont', () => {
+    const screen = (q: string[], descs: string[]) => parseDialog([BAR, '←  ☒ Durée  ☐ Équipe  ✔ Submit  →', '', ...q, '',
+      '❯ 1. A', '     ' + descs[0], '  2. B', '     ' + descs[1], '  3. Type something.', BAR, '  4. Chat about this', '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'].join('\n'))!;
+    const q = (header: string, question: string, descs: string[]) => ({ header, question, multi: false, options: ['A', 'B'].map((label, i) => ({ label, description: descs[i]! })) });
+    const D1 = ['Un an', 'Trois ans'], D2 = ['L’équipe en place', 'Une équipe dédiée'];
+    const two = { id: 'toolu_1', questions: [q('Durée', 'Q1 — Combien de temps garde-t-on les documents ?', D1), q('Équipe', 'Q2 — Quelle équipe reçoit ces rendez-vous, et sur quel agenda partagé ?', D2)] };
+    expect(dialogFull(screen(['Q2 — Quelle équipe reçoit ces rendez-vous, et sur', 'quel agenda partagé ?'], D2), two)).toBe('Équipe — ' + two.questions[1]!.question);
+    expect(dialogFull(screen(['Q1 — Combien de temps garde-t-on les documents ?'], D1), two)).toBe('Durée — ' + two.questions[0]!.question);
+    expect(dialogFull(screen(['Q2 — Quelle équipe reçoit ces rendez-vous, et sur …'], D2), two)).toBe('Équipe — ' + two.questions[1]!.question);
+    // Énoncé rendu autrement à l'écran : les descriptions tranchent.
+    expect(dialogFull(screen(['Quelle équipe ?'], D2), two)).toBe('Équipe — ' + two.questions[1]!.question);
+    // Rien ne tranche : l'écran fait foi.
+    expect(dialogFull(screen(['Quelle équipe ?'], ['Autre', 'Chose']), two)).toBeNull();
+    const twins = { id: 'toolu_1', questions: [q('Durée', 'Même énoncé ?', D1), q('Équipe', 'Même énoncé ?', D1)] };
+    expect(dialogFull(screen(['Même énoncé ?'], D1), twins)).toBeNull();
+  });
 });
 
 // ── Mettre le dialogue de côté : les touches qui choisissent « Chat about this ».

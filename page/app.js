@@ -8488,14 +8488,19 @@ async function sendKeys(it, keys, expect, what) {
 // QUESTION ENTIÈRE : l'écran abrège une question longue (« … » en fin de ligne, haut du dialogue sorti de la fenêtre du
 // terminal, lignes repliées à sa largeur). Le serveur relit dans le transcript la question encore sans réponse
 // (`asked` de /api/screen) : celle dont les options sont celles lues à l'écran, dans l'ordre, est affichée à sa place.
+// PLUSIEURS questions du même appel ont ces options (« A / B / C » à chaque onglet) : l'énoncé lu à l'écran tranche —
+// chacune de ses lignes, sans son « … », se retrouve dans la question —, puis les descriptions des options. Toujours
+// plusieurs, ou plus aucune : null, plutôt que le titre d'une autre question.
 // PURE (testée : server/test/dialog-preview-page.test.ts). null : pas de question reconnue, l'écran fait foi.
 function dialogFull(d, asked) {
   const norm = s => String(s || '').replace(/^\[[ ✔xX]\]\s*/, '').replace(/\s+/g, ' ').trim();
-  for (const q of (asked && asked.questions) || []) {
-    if (!q.question || !q.options.length || q.options.length > d.opts.length) continue;
-    if (q.options.every((o, i) => norm(o.label) === norm(d.opts[i].label))) return (q.header ? q.header + ' — ' : '') + q.question;
+  let hits = ((asked && asked.questions) || []).filter(q => q.question && q.options.length && q.options.length <= d.opts.length && q.options.every((o, i) => norm(o.label) === norm(d.opts[i].label)));
+  if (hits.length > 1) {
+    const lines = String(d.q || '').split('\n').map(l => norm(l).replace(/\s*…$/, '')).filter(Boolean);
+    const said = hits.filter(q => lines.length && lines.every(l => norm(q.question).includes(l)));
+    hits = said.length === 1 ? said : (said.length ? said : hits).filter(q => q.options.every((o, i) => norm(o.description) === norm((d.opts[i].desc || []).join(' '))));
   }
-  return null;
+  return hits.length === 1 ? (hits[0].header ? hits[0].header + ' — ' : '') + hits[0].question : null;
 }
 // METTRE LE DIALOGUE DE CÔTÉ : les touches qui choisissent « Chat about this », et le texte à retrouver à l'écran.
 // Numérotée, la ligne est une option comme une autre. Sans numéro (question avec aperçu), elle se trouve sous la
