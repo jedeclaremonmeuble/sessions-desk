@@ -1514,11 +1514,12 @@ function flagsNamed(names, fl) {
 // QUESTIONS RESTÉES SANS RÉPONSE À LA LIVRAISON : la demande a une PR ouverte, part en production ou y est déjà
 // (bandeau `onway` ou `prod`, dit par le serveur), et des cartes de questions attendent encore. Le développement a
 // donc tranché à leur place, par défaut : rien ne le disait une fois la PR livrée. Les cartes que le lanceur pose
-// APRÈS la livraison (flag à allumer) et le feu vert ne comptent pas : elles ne portent pas sur ce qui a été codé.
+// APRÈS la livraison (flag à allumer, tableau de suivi à préparer) et le feu vert ne comptent pas : elles ne portent
+// pas sur ce qui a été codé — le bandeau rouge se lisait « erreur » sur une simple étape facultative.
 // → { n, text } ou null. PURE (testée : server/test/page-delivering.test.ts).
 function openAtDelivery(band, cards) {
   if (!band || (band.look !== 'onway' && band.look !== 'prod' && band.look !== 'dark')) return null;
-  const n = (Array.isArray(cards) ? cards : []).filter(c => c && c.kind !== 'flag' && c.kind !== 'validation').length;
+  const n = (Array.isArray(cards) ? cards : []).filter(c => c && c.kind !== 'flag' && c.kind !== 'kpi' && c.kind !== 'validation').length;
   if (!n) return null;
   const done = band.look === 'prod' || band.look === 'dark';
   return { n, text: n > 1
