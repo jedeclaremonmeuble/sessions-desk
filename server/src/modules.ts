@@ -20,7 +20,7 @@
 //     },
 //     "ui": { "pathPrefix": "C:\\code\\mon-depot", "prUrl": "https://github.com/moi/depot/pull/" },
 //     "claudeArgs": "--model opus",
-//     "delays": { "notifyAfterSeconds": 15, "notifyDoneAfterMinutes": 3, "closedDays": 14 },
+//     "delays": { "notifyAfterSeconds": 15, "notifyDoneAfterMinutes": 3, "notifyOwedAfterMinutes": 0, "closedDays": 14 },
 //     "tailscaleExe": "C:\\Program Files\\Tailscale\\tailscale.exe",
 //     "newSession": { "folders": ["C:\\code\\mon-depot", "~\\outils"], "starters": [{ "label": "Revue", "command": "/code-review" }] }
 //   }
@@ -383,7 +383,7 @@ export function parseVitalsLevels(v: unknown): VitalsLevels {
 }
 
 /** Délais du serveur (clé `delays`) : chacun facultatif ; l'option de même rôle en ligne de commande passe avant. */
-export interface Delays { notifyAfterSeconds?: number; notifyDoneAfterMinutes?: number; closedDays?: number }
+export interface Delays { notifyAfterSeconds?: number; notifyDoneAfterMinutes?: number; notifyOwedAfterMinutes?: number; closedDays?: number }
 export function parseDelays(raw: unknown): Delays {
   const o = obj(obj(raw)?.delays); if (!o) return {};
   const n = (x: unknown, max: number): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= max ? x : undefined);
@@ -392,6 +392,9 @@ export function parseDelays(raw: unknown): Delays {
   if (a !== undefined) out.notifyAfterSeconds = a;
   if (b !== undefined) out.notifyDoneAfterMinutes = b;
   if (c !== undefined) out.closedDays = c;
+  // Rappel d'une réponse attendue (owed-remind.ts) : 0 ou absent, jamais.
+  const d = n(o.notifyOwedAfterMinutes, 7 * 24 * 60);
+  if (d !== undefined) out.notifyOwedAfterMinutes = d;
   return out;
 }
 /** Clé `tailscaleExe` : chemin absolu de tailscale.exe, ou "" pour couper l'accès distant. Absente ou invalide ⇒ undefined. */

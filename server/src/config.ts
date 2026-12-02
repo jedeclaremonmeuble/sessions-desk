@@ -31,6 +31,8 @@ export interface Config {
   primary: boolean;
   notifyAfterSeconds: number;
   notifyDoneAfterMinutes: number;
+  /** Rappel d'une réponse attendue (owed-remind.ts), en minutes ; 0 : jamais. Réglage seul, pas d'option. */
+  notifyOwedAfterMinutes: number;
   closedDays: number;
   claudeArgs: string;
   pageDir: string;
@@ -108,6 +110,7 @@ export function applySettings(cfg: Config, s: Settings): void {
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
   if (!cfg.pinned.notifyAfterSeconds) cfg.notifyAfterSeconds = s.delays.notifyAfterSeconds ?? DEFAULT_DELAYS.notifyAfterSeconds;
   if (!cfg.pinned.notifyDoneAfterMinutes) cfg.notifyDoneAfterMinutes = s.delays.notifyDoneAfterMinutes ?? DEFAULT_DELAYS.notifyDoneAfterMinutes;
+  cfg.notifyOwedAfterMinutes = s.delays.notifyOwedAfterMinutes ?? 0;
   if (!cfg.pinned.closedDays) cfg.closedDays = s.delays.closedDays ?? DEFAULT_DELAYS.closedDays;
   const now = restartKeys(s);
   cfg.configRestart = RESTART_KEYS.filter((k) => now[k] !== cfg.bootKeys[k]);
@@ -178,6 +181,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
     primary,
     notifyAfterSeconds: num('--notify-after', settings.delays.notifyAfterSeconds ?? DEFAULT_DELAYS.notifyAfterSeconds),
     notifyDoneAfterMinutes: num('--notify-done-after', settings.delays.notifyDoneAfterMinutes ?? DEFAULT_DELAYS.notifyDoneAfterMinutes),
+    notifyOwedAfterMinutes: settings.delays.notifyOwedAfterMinutes ?? 0,
     closedDays: num('--closed-days', settings.delays.closedDays ?? DEFAULT_DELAYS.closedDays),
     claudeArgs,
     editor: settings.editor,

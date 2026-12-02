@@ -1143,6 +1143,12 @@
           "minimum": 0,
           "maximum": 1440
         },
+        "notifyOwedAfterMinutes": {
+          "type": "number",
+          "description": "Reminder for a reply still awaited: a session already read whose last message asks something. 0 or absent: never.",
+          "minimum": 0,
+          "maximum": 10080
+        },
         "closedDays": {
           "type": "number",
           "minimum": 0,
