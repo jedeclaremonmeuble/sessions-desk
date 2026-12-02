@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAddBody, roomAsk, roomBody, roomFull, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, ROOM_ICONS, iconOf, roomAddBody, roomAsk, roomBody, roomFull, roomIcon, roomTitles, roomKey, roomLine, roomTitle, runLinks, saveWait,
   type ConvMsg, type GraphSend, type LinkState, type RoomReuse, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -497,6 +497,96 @@ describe('quelqu’un rejoint le fil de la session', () => {
   });
 });
 
+describe('un emoji en tête du titre, propre à la session', () => {
+  const CHAT = '19:abc@thread.v2', OLD = '19:ancien@thread.v2', TITLE = 'HD-111111 — Export des factures';
+  let root = '', dir = '';
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'tr7-')); dir = join(root, 'teams-waits'); });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  const rooms = () => (JSON.parse(readFileSync(join(dir, '_rooms.json'), 'utf8')) as RoomState).rooms;
+  const refuse = (status: number) => Object.assign(new Error(`Graph ${status} sur /chats`), { status });
+  /** Un Teams qui refuse (400, ou `status`) tout titre commençant par un emoji de la liste. */
+  const graph = (picky = false, status = 400) => {
+    const titles: string[] = [];
+    const post: GraphSend = async (_path, body) => { const t = (body as { topic: string }).topic; titles.push(t); if (picky && iconOf(t)) throw refuse(status); return { id: CHAT }; };
+    const reuse: RoomReuse = { waits: [], last: async () => 0, rename: async (_c, t) => { titles.push(t); if (picky && iconOf(t)) throw refuse(status); } };
+    return { titles, post, reuse };
+  };
+  const ICON = roomIcon(SID), iconed = (o: Partial<RoomAsk> = {}) => ask({ icon: ICON, ...o });
+
+  test('la liste : des emojis distincts, d’un seul caractère ; seul l’un d’eux entre dans une demande', () => {
+    expect(new Set(ROOM_ICONS).size).toBe(ROOM_ICONS.length);
+    for (const e of ROOM_ICONS) expect([...e].length).toBe(1);
+    expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', icon: ROOM_ICONS[3] })).toMatchObject({ icon: ROOM_ICONS[3] });
+    for (const bad of ['x', '🟣 et du texte', '', 7]) expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', icon: bad })).not.toHaveProperty('icon');
+    expect(roomFull(iconed({ add: ['alex.durand@example.com'] }))).toMatchObject({ icon: ICON });
+  });
+  test('l’emoji d’une session : toujours le même, celui de son fil d’abord, et pas celui du fil d’une autre session', () => {
+    expect(ROOM_ICONS).toContain(ICON);
+    expect(roomIcon(SID)).toBe(ICON);
+    const other = ROOM_ICONS.find((e) => e !== ICON)!;
+    // Son fil en porte déjà un : il la suit, quel que soit son rang.
+    expect(roomIcon(SID, [{ sessionId: SID, title: `${other} HD-111111 — Export` }])).toBe(other);
+    // Un 1:1 n'a pas de nom ; un titre sans emoji de la liste ne dit rien.
+    expect(roomIcon(SID, [{ sessionId: SID, title: `${other} x`, direct: true }, { sessionId: SID, title: 'HD-111111 — Export' }])).toBe(ICON);
+    // Porté par le fil d'une autre session : le suivant de la liste.
+    const next = roomIcon(SID, [{ sessionId: NEW, title: `${ICON} HD-222222 — Relance` }]);
+    expect(next).not.toBe(ICON);
+    expect(next).toBe(ROOM_ICONS[(ROOM_ICONS.indexOf(ICON) + 1) % ROOM_ICONS.length]);
+    // Tous portés : celui de son rang.
+    expect(roomIcon(SID, ROOM_ICONS.map((e) => ({ sessionId: NEW, title: `${e} x` })))).toBe(ICON);
+  });
+  test('titres à essayer : avec l’emoji puis sans ; sans emoji demandé, le titre seul', () => {
+    expect(roomTitles(iconed())).toEqual([`${ICON} ${TITLE}`, TITLE]);
+    expect(roomTitles(ask())).toEqual([TITLE]);
+    expect(iconOf(`${ICON} ${TITLE}`)).toBe(ICON);
+    expect(iconOf(TITLE)).toBeNull();
+    expect(roomTitles(iconed({ title: 'x'.repeat(ROOM_TITLE_MAX) }))[0]!.length).toBeLessThanOrEqual(ROOM_TITLE_MAX);
+  });
+  test('fil créé : son nom commence par l’emoji, et c’est ce titre que le poste garde', async () => {
+    const g = graph();
+    expect(await openRoom(dir, iconed(), NOW, ME, g.post)).toEqual({ chatId: CHAT, title: `${ICON} ${TITLE}`, created: true });
+    expect(g.titles).toEqual([`${ICON} ${TITLE}`]);
+    expect(rooms()[roomKey(ask())]!.title).toBe(`${ICON} ${TITLE}`);
+    expect(roomIcon(SID, Object.values(rooms()))).toBe(ICON);
+  });
+  test('Teams refuse le nom à emoji (400) : le fil est créé avec le titre simple ; une autre erreur est rendue telle quelle', async () => {
+    const g = graph(true);
+    expect(await openRoom(dir, iconed(), NOW, ME, g.post)).toEqual({ chatId: CHAT, title: TITLE, created: true });
+    expect(g.titles).toEqual([`${ICON} ${TITLE}`, TITLE]);
+    expect(rooms()[roomKey(ask())]!.title).toBe(TITLE);
+    const down = graph(true, 503);
+    expect(await openRoom(dir, iconed({ sessionId: NEW }), NOW, ME, down.post)).toBe('fil non créé : Graph 503 sur /chats');
+    expect(down.titles.length).toBe(1);
+  });
+  test('fil créé depuis « --add » : même règle', async () => {
+    const g = graph();
+    expect(await openRoom(dir, iconed({ add: ['alex.durand@example.com'] }), NOW, ME, g.post)).toMatchObject({ title: `${ICON} ${TITLE}`, created: true, added: false });
+  });
+  test('renommage : le nouveau titre garde l’emoji ; un fil qui n’en avait pas le reçoit ; refusé par Teams, le titre simple reste sans rien réécrire', async () => {
+    saveRoom(dir, ask(), CHAT, TITLE, NOW);
+    const g = graph();
+    expect(await openRoom(dir, iconed({ rename: CHAT }), NOW + 1, ME, g.post, { reuse: g.reuse })).toEqual({ chatId: CHAT, title: `${ICON} ${TITLE}`, created: false, renamed: true });
+    expect(await openRoom(dir, iconed({ rename: CHAT, title: 'HD-222222 — Relance' }), NOW + 2, ME, g.post, { reuse: g.reuse })).toMatchObject({ title: `${ICON} HD-222222 — Relance`, renamed: true });
+    expect(await openRoom(dir, iconed({ rename: CHAT, title: 'HD-222222 — Relance' }), NOW + 3, ME, g.post, { reuse: g.reuse })).toEqual({ chatId: CHAT, title: `${ICON} HD-222222 — Relance`, created: false });
+    expect(g.titles).toEqual([`${ICON} ${TITLE}`, `${ICON} HD-222222 — Relance`]);
+    const p = graph(true);
+    saveRoom(dir, ask({ sessionId: NEW }), OLD, TITLE, NOW);
+    expect(await openRoom(dir, iconed({ sessionId: NEW, rename: OLD }), NOW + 4, ME, p.post, { reuse: p.reuse })).toEqual({ chatId: OLD, title: TITLE, created: false });
+    expect(p.titles).toEqual([`${ICON} ${TITLE}`]);
+    expect(await openRoom(dir, iconed({ sessionId: NEW, rename: OLD, title: 'HD-333333 — Suite' }), NOW + 5, ME, p.post, { reuse: p.reuse })).toMatchObject({ title: 'HD-333333 — Suite', renamed: true });
+  });
+  test('fil repris d’une session terminée : renommé avec l’emoji de la session qui le reprend', async () => {
+    saveRoom(dir, ask(), OLD, `${ROOM_ICONS[0]} HD-000000 — Ancien`, NOW - 2 * ROOM_QUIET_MS, false, undefined, ME);
+    const g = graph();
+    expect(await openRoom(dir, iconed({ sessionId: NEW, reuse: [OLD] }), NOW, ME, g.post, { reuse: g.reuse })).toMatchObject({ chatId: OLD, title: `${ICON} ${TITLE}`, reused: true });
+  });
+  test('réglage : éteint par défaut, « icon » se lit', () => {
+    expect(normRooms({ enabled: true })).toEqual({ enabled: true });
+    expect(normRooms({ enabled: true, icon: true })).toEqual({ enabled: true, icon: true });
+    expect(normRooms({ enabled: true, icon: 'oui' })).toEqual({ enabled: true });
+  });
+});
+
 describe('connexion sous un autre compte', () => {
   const ADMIN = '99999999-aaaa-4bbb-8ccc-999999999999';
   let root = '', dir = '';
@@ -597,6 +687,17 @@ describe('la commande « room »', () => {
     }
     const j = run(['room', '--stdin'], on, JSON.stringify({ sessionId: SID, members: [CAMILLE], add: [ALEX], title: 'x' }));
     expect(JSON.parse(j.stdout)).toMatchObject({ chatId: '19:abc@thread.v2', created: false, added: false });
+  });
+  test('réglage « icon » : un fil déjà connu est rendu tel qu’il est nommé ; « --rename » au même titre demande l’emoji (donc le réglage « reuse »)', () => {
+    const waits = join(root, 'waits'); mkdirSync(waits);
+    writeFileSync(join(waits, '_rooms.json'), JSON.stringify({ v: 1, rooms: { [`${SID}|${CAMILLE}`]: { chatId: '19:abc@thread.v2', sessionId: SID, members: [CAMILLE], title: 'HD-111111 — Export', at: NOW } } } satisfies RoomState));
+    const on = { enabled: true, rooms: { enabled: true, icon: true } };
+    const r = run(['room', CAMILLE, '--title', 'HD-111111 — Export', '--session', SID], on);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('« HD-111111 — Export » — chatId 19:abc@thread.v2');
+    const again = run(['room', CAMILLE, '--title', 'HD-111111 — Export', '--rename', '--session', SID], on);
+    expect(again.status).toBe(1);
+    expect(again.stderr).toContain('"reuse"');
   });
   test('un fil déjà connu est rendu sans jeton ni réseau, en texte ou en JSON', () => {
     const waits = join(root, 'waits'); mkdirSync(waits);

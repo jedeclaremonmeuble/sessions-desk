@@ -2928,16 +2928,16 @@ async function followByHub(cfg: WatcherConfig, cmd: 'follow' | 'unfollow', chatI
 }
 // ─────────────── fil dédié ───────────────
 
-export interface RoomsConfig { enabled: boolean; /** Toujours un fil de groupe, même quand le chat 1:1 est libre. */ always?: boolean; /** Reprendre (et renommer) le fil de groupe qu'une session terminée a laissé, plutôt que d'en créer un. */ reuse?: boolean }
+export interface RoomsConfig { enabled: boolean; /** Toujours un fil de groupe, même quand le chat 1:1 est libre. */ always?: boolean; /** Reprendre (et renommer) le fil de groupe qu'une session terminée a laissé, plutôt que d'en créer un. */ reuse?: boolean; /** Un emoji en tête du titre de chaque fil de groupe, propre à la session : les fils se distinguent dans la liste des chats. */ icon?: boolean }
 export const normRooms = (raw: unknown): RoomsConfig => {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; always?: unknown; reuse?: unknown };
-  return { enabled: r.enabled === true, ...(r.always === true ? { always: true } : {}), ...(r.reuse === true ? { reuse: true } : {}) };
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; always?: unknown; reuse?: unknown; icon?: unknown };
+  return { enabled: r.enabled === true, ...(r.always === true ? { always: true } : {}), ...(r.reuse === true ? { reuse: true } : {}), ...(r.icon === true ? { icon: true } : {}) };
 };
 /** Un fil dédié : le chat de groupe créé pour une session et ces personnes. */
 export interface Room { chatId: string; sessionId: string; members: string[]; title: string; at: number; /** Le chat 1:1 avec la personne, libre quand la session l'a demandé — pas un fil créé pour elle. */ direct?: boolean; /** Fil de groupe : le chat 1:1 qui était pris quand la session l'a reçu — elle en déménage. */ from?: string; /** Le compte (id Entra) sous lequel le poste qui lit Teams a créé ou repris ce fil de groupe. */ owner?: string }
 export interface RoomState { v: 1; rooms: Record<string, Room> }
 /** Ce qu'une session demande : son id, les personnes (id Entra ou adresse de connexion), le titre du fil. */
-export interface RoomAsk { sessionId: string; members: string[]; title: string; /** Un fil de groupe, même si le 1:1 paraît libre à celui qui répond. */ group?: boolean; /** Fils de groupe que des sessions terminées du poste demandeur ont laissés avec ces personnes : à reprendre plutôt que d'en créer un. */ reuse?: string[]; /** Le fil de groupe de la session, à renommer au titre demandé (son sujet a changé). */ rename?: string; /** Personnes à faire entrer dans le fil que la session a avec `members` (aucune n'y est déjà). */ add?: string[] }
+export interface RoomAsk { sessionId: string; members: string[]; title: string; /** Un fil de groupe, même si le 1:1 paraît libre à celui qui répond. */ group?: boolean; /** Fils de groupe que des sessions terminées du poste demandeur ont laissés avec ces personnes : à reprendre plutôt que d'en créer un. */ reuse?: string[]; /** Le fil de groupe de la session, à renommer au titre demandé (son sujet a changé). */ rename?: string; /** Personnes à faire entrer dans le fil que la session a avec `members` (aucune n'y est déjà). */ add?: string[]; /** L'emoji de la session (un de `ROOM_ICONS`), à mettre en tête du titre d'un fil de groupe. */ icon?: string }
 export interface RoomAnswer { chatId: string; title: string; created: boolean; /** Le fil de la session vient de prendre ce titre. */ renamed?: boolean; /** Le chat 1:1, pris, que ce fil de groupe remplace pour la session. */ from?: string; /** Fil laissé par une session terminée, repris et renommé. */ reused?: boolean; /** C'est le chat 1:1, libre : aucun fil n'a été créé. */ direct?: boolean; /** Le fil est suivi par la session (absent : pas su, veilleur plus ancien ou fil déjà connu d'un poste qui lit par un autre). */ followed?: boolean; /** Réponse à une demande d'ajout : des personnes viennent d'entrer dans le fil de la session (false : elles y étaient déjà, ou le fil a été créé avec elles). */ added?: boolean }
 export const ROOM_MEMBERS_MAX = 10, ROOM_TITLE_MAX = 120;
 const roomsFile = (dir: string) => join(dir, '_rooms.json');
@@ -2951,11 +2951,40 @@ export const ROOM_QUIET_MS = 3 * 86_400_000, ROOM_REUSE_MAX = 5;
 const ROOM_CHAT = /^19:[A-Za-z0-9_-]{1,120}@thread\.v2$/;
 /** Une personne : son id Entra (GUID) ou son adresse de connexion — rien d'autre n'entre dans l'adresse Graph. */
 const ROOM_MEMBER = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,180})$/;
+/** Les emojis parmi lesquels une session reçoit le sien (réglage `rooms.icon`). Teams ne laisse pas changer l'image
+ *  d'un chat par programme : c'est le titre qui distingue les fils. Liste fermée : rien d'autre n'entre dans un titre
+ *  par ce chemin. Un seul caractère chacun, sans variante de présentation. */
+export const ROOM_ICONS = ['🟣', '🟢', '🔵', '🟠', '🟡', '🔴', '🟤', '🔷', '🔶', '🌵', '🍋', '🍇', '🍉', '🥝', '🍒', '🥥', '🌻', '🌙', '⭐', '🔥', '💧', '🌈', '🎈', '🎯', '🎲', '🧩', '🔑', '🔔', '📌', '🧭', '🚀', '⚓', '🪁', '🦊', '🐙', '🦉', '🐝', '🐢', '🦋', '🐳'];
+/** L'emoji de la liste en tête d'un titre, s'il y en a un. Pur. */
+export const iconOf = (title: string): string | null => ROOM_ICONS.find((e) => title.startsWith(`${e} `)) ?? null;
+/** L'emoji d'une session. Celui qu'un de ses fils de groupe porte déjà (`rooms` : les fils que ce poste garde), pour
+ *  qu'il la suive d'un fil à l'autre et d'un renommage au suivant ; sinon le premier qu'aucun fil d'une autre session
+ *  ne porte, cherché à partir d'un rang tiré de son id (tous portés : ce rang). Pur. */
+export function roomIcon(sessionId: string, rooms: Pick<Room, 'sessionId' | 'title' | 'direct'>[] = []): string {
+  const groups = rooms.filter((r) => !r.direct);
+  const own = groups.filter((r) => r.sessionId === sessionId).map((r) => iconOf(r.title)).find((e) => e !== null);
+  if (own) return own;
+  const taken = new Set(groups.filter((r) => r.sessionId !== sessionId).map((r) => iconOf(r.title)));
+  let h = 2166136261;
+  for (let i = 0; i < sessionId.length; i++) h = Math.imul(h ^ sessionId.charCodeAt(i), 16777619) >>> 0;
+  for (let i = 0; i < ROOM_ICONS.length; i++) { const e = ROOM_ICONS[(h + i) % ROOM_ICONS.length]!; if (!taken.has(e)) return e; }
+  return ROOM_ICONS[h % ROOM_ICONS.length]!;
+}
+/** Les titres à essayer pour un fil de groupe : avec l'emoji de la session d'abord, puis sans. Pur. */
+export const roomTitles = (a: Pick<RoomAsk, 'title' | 'icon'>): string[] => (a.icon ? [roomTitle(`${a.icon} ${a.title}`), a.title] : [a.title]);
+/** Écrit un titre chez Teams en essayant chacun dans l'ordre : seul un refus net de la demande (400) fait passer au
+ *  suivant — rien ne dit que Teams admet un emoji dans le nom d'un chat. Rend le titre retenu. */
+async function withTitle<T>(titles: string[], run: (title: string) => Promise<T>): Promise<{ title: string; out: T }> {
+  for (let i = 0; ; i++) {
+    try { return { title: titles[i]!, out: await run(titles[i]!) }; }
+    catch (e) { if (i + 1 >= titles.length || (e as { status?: number } | null)?.status !== 400) throw e; }
+  }
+}
 /** Titre d'un chat : une ligne, sans « : » (Teams le refuse dans le nom d'un chat). */
 export const roomTitle = (raw: string): string => clip(raw.replace(/\s*:\s*/g, ' - ').replace(/\s+/g, ' ').trim(), ROOM_TITLE_MAX);
 /** La demande, vérifiée et mise en forme (personnes en minuscules, sans doublon, triées) ; sinon ce qui manque. Pur. */
 export function roomAsk(raw: unknown): RoomAsk | string {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as { sessionId?: unknown; members?: unknown; title?: unknown; group?: unknown; reuse?: unknown; rename?: unknown; add?: unknown };
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { sessionId?: unknown; members?: unknown; title?: unknown; group?: unknown; reuse?: unknown; rename?: unknown; add?: unknown; icon?: unknown };
   const sid = typeof r.sessionId === 'string' ? r.sessionId.trim() : '';
   if (!safeSid(sid)) return '--session : id de la session requis (ou CLAUDE_CODE_SESSION_ID)';
   const members = [...new Set((Array.isArray(r.members) ? r.members : []).map((m) => (typeof m === 'string' ? m.trim().toLowerCase() : '')))].sort();
@@ -2967,7 +2996,7 @@ export function roomAsk(raw: unknown): RoomAsk | string {
   const title = roomTitle(typeof r.title === 'string' ? r.title : '');
   if (!title) return '--title : titre du fil requis (le ticket et son sujet, en quelques mots)';
   const reuse = [...new Set((Array.isArray(r.reuse) ? r.reuse : []).filter((c): c is string => typeof c === 'string' && ROOM_CHAT.test(c)))].slice(0, ROOM_REUSE_MAX);
-  return { sessionId: sid, members, title, ...(r.group === true ? { group: true } : {}), ...(reuse.length ? { reuse } : {}), ...(typeof r.rename === 'string' && ROOM_CHAT.test(r.rename) ? { rename: r.rename } : {}), ...(add.length ? { add } : {}) };
+  return { sessionId: sid, members, title, ...(r.group === true ? { group: true } : {}), ...(reuse.length ? { reuse } : {}), ...(typeof r.rename === 'string' && ROOM_CHAT.test(r.rename) ? { rename: r.rename } : {}), ...(add.length ? { add } : {}), ...(typeof r.icon === 'string' && ROOM_ICONS.includes(r.icon) ? { icon: r.icon } : {}) };
 }
 /** La demande une fois l'ajout fait : le fil de la session avec tout le monde (`members` et `add` réunis). Pur. */
 export const roomFull = (a: RoomAsk): RoomAsk => { const { add, ...rest } = a; return add?.length ? { ...rest, members: [...new Set([...a.members, ...add])].sort() } : a; };
@@ -3072,22 +3101,24 @@ export async function openRoom(dir: string, a: RoomAsk, now: number, me: string 
     }
     if (!me) return '_me.json absent : relancer « login »';
     const from = old?.direct ? old.chatId : undefined;
-    let chat: { id?: string };
-    try { chat = await post('/chats', roomBody(me, { members: full.members.filter((m) => m !== me.toLowerCase()), title: a.title })); }
+    let made: { title: string; out: { id?: string } };
+    try { made = await withTitle(roomTitles(a), (title) => post('/chats', roomBody(me, { members: full.members.filter((m) => m !== me.toLowerCase()), title }))); }
     catch (e) { return `fil non créé : ${String((e as Error).message)}`; }
-    if (!chat?.id) return 'fil non créé : réponse de Teams sans id de chat';
-    saveRoom(dir, full, chat.id, a.title, now, false, from, me.toLowerCase());
-    return { chatId: chat.id, title: a.title, created: true, added: false, ...(from ? { from } : {}) };
+    if (!made.out?.id) return 'fil non créé : réponse de Teams sans id de chat';
+    saveRoom(dir, full, made.out.id, made.title, now, false, from, me.toLowerCase());
+    return { chatId: made.out.id, title: made.title, created: true, added: false, ...(from ? { from } : {}) };
   }
   if (a.rename) {
     // Le sujet de la session a changé : son fil de groupe, connu ICI pour ces personnes, prend le titre demandé.
     const old = Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}).find((r) => r.chatId === a.rename);
     if (!old || old.direct || !roomMine(old, me) || old.members.join(',') !== a.members.join(',')) return 'fil à renommer inconnu du poste qui lit Teams pour ces personnes';
     if (!opts.reuse) return 'renommage éteint : { "rooms": { "reuse": true } } dans modules.teams (config.json) du poste qui lit Teams';
-    const changed = old.title !== a.title;
-    if (changed) { try { await opts.reuse.rename(old.chatId, a.title); } catch (e) { return `fil non renommé : ${String((e as Error).message)}`; } }
-    saveRoom(dir, a, old.chatId, a.title, now, false, old.from);
-    return { chatId: old.chatId, title: a.title, created: false, ...(changed ? { renamed: true } : {}) };
+    // Un titre déjà porté ne se réécrit pas : ni le même, ni le titre sans emoji quand Teams a refusé celui qui en a un.
+    let done: { title: string; out: boolean };
+    try { done = await withTitle(roomTitles(a), async (title) => { if (title === old.title) return false; await opts.reuse!.rename(old.chatId, title); return true; }); }
+    catch (e) { return `fil non renommé : ${String((e as Error).message)}`; }
+    saveRoom(dir, a, old.chatId, done.title, now, false, old.from);
+    return { chatId: old.chatId, title: done.title, created: false, ...(done.out ? { renamed: true } : {}) };
   }
   // Fil gardé sous un autre compte que celui d'aujourd'hui : comme s'il n'y en avait pas.
   const kept = readJson<RoomState>(roomsFile(dir))?.rooms, entry = kept && Object.hasOwn(kept, roomKey(a)) ? kept[roomKey(a)] : undefined;
@@ -3111,16 +3142,17 @@ export async function openRoom(dir: string, a: RoomAsk, now: number, me: string 
     if (!old || old.direct || !roomMine(old, me) || old.sessionId === a.sessionId || old.members.join(',') !== a.members.join(',') || liveIn(opts.reuse!.waits, chatId)) continue;
     const last = await opts.reuse!.last(chatId).catch(() => null);
     if (last === null || now - Math.max(last, old.at) < ROOM_QUIET_MS) continue;
-    try { await opts.reuse!.rename(chatId, a.title); } catch { continue; }   // renommage refusé : un fil neuf
-    saveRoom(dir, a, chatId, a.title, now, false, from, me.toLowerCase());
-    return { chatId, title: a.title, created: false, reused: true, ...(from ? { from } : {}) };
+    let title: string;
+    try { title = (await withTitle(roomTitles(a), (t) => opts.reuse!.rename(chatId, t))).title; } catch { continue; }   // renommage refusé : un fil neuf
+    saveRoom(dir, a, chatId, title, now, false, from, me.toLowerCase());
+    return { chatId, title, created: false, reused: true, ...(from ? { from } : {}) };
   }
-  let chat: { id?: string };
-  try { chat = await post('/chats', roomBody(me, { members: others, title: a.title })); }
+  let made: { title: string; out: { id?: string } };
+  try { made = await withTitle(roomTitles(a), (title) => post('/chats', roomBody(me, { members: others, title }))); }
   catch (e) { return `fil non créé : ${String((e as Error).message)}`; }
-  if (!chat?.id) return 'fil non créé : réponse de Teams sans id de chat';
-  saveRoom(dir, a, chat.id, a.title, now, false, from, me.toLowerCase());
-  return { chatId: chat.id, title: a.title, created: true, ...(from ? { from } : {}) };
+  if (!made.out?.id) return 'fil non créé : réponse de Teams sans id de chat';
+  saveRoom(dir, a, made.out.id, made.title, now, false, from, me.toLowerCase());
+  return { chatId: made.out.id, title: made.title, created: true, ...(from ? { from } : {}) };
 }
 /** Le fil dédié est suivi par sa session : le lien de « follow », posé sans attendre que la vue par conversation ait vu
  *  le fil. Un lien déjà là est laissé tel quel (où en est sa remise). `machine` : la session vit sur cet autre poste.
@@ -3898,7 +3930,10 @@ async function main(argv: string[]): Promise<number> {
       const f = parseFlags(rest), added = add.map((p) => p.trim()).filter(Boolean);
       if ('add' in f && !added.length) { console.error('--add : la personne à ajouter (son id Entra ou son adresse de connexion)'); return 1; }
       if (added.length && rename) { console.error('« --add » et « --rename » : l\'un après l\'autre'); return 1; }
-      raw = { sessionId: f.session || process.env.CLAUDE_CODE_SESSION_ID || '', members, title: f.title ?? '', ...(added.length ? { add: added } : {}) };
+      const sid = f.session || process.env.CLAUDE_CODE_SESSION_ID || '';
+      // L'emoji se choisit ici, où la session vit : ce poste sait quels fils elle a déjà, et ceux des autres sessions.
+      const icon = cfg.rooms.icon ? roomIcon(sid, Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {})) : null;
+      raw = { sessionId: sid, members, title: f.title ?? '', ...(added.length ? { add: added } : {}), ...(icon ? { icon } : {}) };
     }
     const ask = roomAsk(raw);
     if (typeof ask === 'string') { console.error(ask); return 1; }
@@ -3918,7 +3953,7 @@ async function main(argv: string[]): Promise<number> {
       if (reuse.length) want = { ...ask, reuse };
     }
     // « --rename » : le fil de groupe de la session change de titre (le 1:1 n'a pas de nom, un titre inchangé ne demande rien).
-    if (rename && local && !local.direct && local.title !== ask.title) want = { ...want, rename: local.chatId };
+    if (rename && local && !local.direct && local.title !== roomTitles(ask)[0]) want = { ...want, rename: local.chatId };
     let ans: RoomAnswer | string;
     if (cfg.hub && local && !local.direct && !want.rename && !ask.add) ans = local;
     else if (cfg.hub) {
