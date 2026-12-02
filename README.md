@@ -1045,7 +1045,7 @@ knows no tool: each entry gives the command that answers "am I signed in?".
 | `check` | The program, then its arguments. Run without a shell, 30 s at most, nothing on its standard input |
 | `probe` | In place of `check`: the name of a built-in probe, for what no command can tell. `"chrome"`, see below |
 | `account` | A regular expression read in the output of a successful `check` (standard output, then error output). Its first group, or what it matches, is the signed-in account, shown in the cell beside the `✓` (`✓ alex`): you see at a glance that the session's tools use the right account. An invalid expression is ignored |
-| `expectAccount` | With `account`: the account expected (`"alex-admin"`), compared without regard to case. Another account, or none read, turns the cell orange: `⚠` and the account read, the expected one in the tooltip |
+| `expectAccount` | With `account`: the account expected (`"alex-admin"`), compared without regard to case. Another account, or none read, turns the cell orange: `⚠` and the account read, the expected one in the tooltip. Switching to another account raises a notification |
 | `login` | The command that signs in again, as you would type it in a terminal. A click on the cell opens a terminal tab on it, on this machine only; through the tailnet or on a read-only server, the click copies it. The notification quotes it |
 | `everyMinutes` | Minutes between two checks while the tool is signed in (default 10, from 1 to 1440) |
 
@@ -1103,7 +1103,9 @@ browser is, and a computer without this page stays "unknown machine".
 A tool that is signed in is checked every `everyMinutes`; one that is not, every minute, so that its cell turns green
 shortly after you signed in again. A tool that was signed in at the previous check and no longer is raises a
 notification (and the `connection` [event](#commands-on-events)); one that is already signed out when the server
-starts only colours its cell. Folded, the status line shows every tool that needs attention. The setting applies
+starts only colours its cell. The same goes for an entry with `expectAccount`: a check that finds another account
+(or none) after the expected one, or after a sign-out, raises a notification; another account already signed in when
+the server starts only colours the cell. Folded, the status line shows every tool that needs attention. The setting applies
 without a restart.
 
 ### Sessions under AI-DLC

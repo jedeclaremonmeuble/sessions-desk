@@ -297,10 +297,12 @@ export class Server {
     this.claudeCode = this.cfg.noBackground ? null : new ClaudeCodeProbe({ file: join(this.cfg.claude, '.last-update-result.json'), exe: process.env.SD_CLAUDE_EXE ?? 'claude' });
     this.workflows = this.cfg.noBackground || !this.cfg.modules.workflows ? null : new WorkflowsProbe(this.cfg.modules.workflows.repos, undefined, this.cfg.modules.workflows.command ?? null);
     this.environments = this.cfg.noBackground || !this.cfg.modules.environments ? null : new EnvironmentsProbe(this.cfg.modules.environments, undefined, join(dirname(this.cfg.configFile), 'environments'));
-    // Module « connections » : relu à chaud lui aussi (cfg.modules.connections). Une connexion perdue se notifie ;
-    // un outil déjà déconnecté au démarrage ne fait que colorer sa case.
-    this.connections = this.cfg.noBackground ? null : new ConnectionsProbe((def, detail) => this.watch.notify('connection', { sessionId: null, pid: 0 },
-      T(`${def.label} : connexion perdue`, `${def.label}: signed out`), [detail, def.login && T(`À relancer : ${def.login}`, `Run: ${def.login}`)].filter(Boolean).join(' — ')),
+    // Module « connections » : relu à chaud lui aussi (cfg.modules.connections). Une connexion perdue se notifie, un
+    // passage sous un autre compte que l'attendu aussi ; un outil déjà dans cet état au démarrage ne fait que colorer sa case.
+    this.connections = this.cfg.noBackground ? null : new ConnectionsProbe((def, detail, why) => this.watch.notify('connection', { sessionId: null, pid: 0 },
+      why === 'account' ? T(`${def.label} : autre compte connecté`, `${def.label}: another account signed in`) : T(`${def.label} : connexion perdue`, `${def.label}: signed out`),
+      [why === 'account' ? T(`${detail || 'compte non lu'} au lieu de ${def.expectAccount}`, `${detail || 'account not read'} instead of ${def.expectAccount}`) : detail,
+        def.login && T(`À relancer : ${def.login}`, `Run: ${def.login}`)].filter(Boolean).join(' — ')),
       undefined, namedProbes({ claudeJson: () => d.claudeJson.read(60_000) }));
     // Module « events » : le réglage se relit à chaud (cfg.modules.events), l'objet existe donc toujours hors tests.
     if (!this.cfg.noBackground) {
