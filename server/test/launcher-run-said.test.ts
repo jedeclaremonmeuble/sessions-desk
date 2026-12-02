@@ -5,16 +5,16 @@ import { repairOf, runSaid } from '../src/launcher.ts';
 
 describe('runSaid', () => {
   test('le détail du lanceur d’abord, tel quel', () => {
-    expect(runSaid({ detail: ' AUTO-DIAGNOSTIC: POSTED HD-111111 fix=code ', sessionDetail: 'AUTO-DEV: READY HD-111111', reason: 'x' })).toBe('AUTO-DIAGNOSTIC: POSTED HD-111111 fix=code');
+    expect(runSaid({ detail: ' ROBOT-NOTE: POSTED HD-111111 fix=code ', sessionDetail: 'ROBOT-FIX: READY HD-111111', reason: 'x' })).toBe('ROBOT-NOTE: POSTED HD-111111 fix=code');
   });
   test('sans détail : la dernière ligne de la session, sans son marqueur', () => {
-    expect(runSaid({ sessionDetail: 'AUTO-DEV: ABANDON HD-111111 — Le correctif est déjà en production.' })).toBe('Le correctif est déjà en production.');
-    expect(runSaid({ sessionDetail: 'AUTO-DEV: ABANDON HD-111111 - rien à construire' })).toBe('rien à construire');
+    expect(runSaid({ sessionDetail: 'ROBOT-FIX: ABANDON HD-111111 — Le correctif est déjà en production.' })).toBe('Le correctif est déjà en production.');
+    expect(runSaid({ sessionDetail: 'ROBOT-FIX: ABANDON HD-111111 - rien à construire' })).toBe('rien à construire');
     expect(runSaid({ sessionDetail: 'La session s’est arrêtée sans verdict.' })).toBe('La session s’est arrêtée sans verdict.');
   });
   test('un marqueur seul ne dit rien : la raison, sinon rien', () => {
-    expect(runSaid({ sessionDetail: 'AUTO-DEV: READY HD-111111', reason: 'processus arrêté sans verdict' })).toBe('processus arrêté sans verdict');
-    expect(runSaid({ sessionDetail: 'AUTO-DEV: READY HD-111111' })).toBe('');
+    expect(runSaid({ sessionDetail: 'ROBOT-FIX: READY HD-111111', reason: 'processus arrêté sans verdict' })).toBe('processus arrêté sans verdict');
+    expect(runSaid({ sessionDetail: 'ROBOT-FIX: READY HD-111111' })).toBe('');
     expect(runSaid({})).toBe('');
   });
   test('borné à 600 caractères', () => {
