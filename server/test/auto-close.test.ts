@@ -89,11 +89,21 @@ describe('autoClosePlan', () => {
     expect(plan([sess({ points: [{ id: 'a', kind: 'note', state: 'seen' }, { id: 'b', kind: 'default', state: 'confirmed' }] })])[0]!.due).toBe(true);
     expect(plan([sess({ points: [] })])[0]!.due).toBe(true);
   });
-  test('non lu sans question, question déjà lue, ou pas de juge : à fermer', () => {
-    for (const o of [{ done: true, askVerdict: { v: false } }, { done: false, askVerdict: { v: true } }, { done: true }]) expect(plan([sess(o)])[0]!.due).toBe(true);
+  test('non lu sans question, ou pas de juge : à fermer', () => {
+    for (const o of [{ done: true, askVerdict: { v: false } }, { done: false, askVerdict: { v: false } }, { done: true }]) expect(plan([sess(o)])[0]!.due).toBe(true);
+  });
+  test('question déjà lue, restée sans réponse : laissée ouverte, verdict rendu ou pas encore', () => {
+    expect(plan([sess({ done: false, askVerdict: { v: true } })])).toEqual([{ id: SID, at: null, why: 'réponse attendue', due: false }]);
+    expect(plan([sess({ done: false, askVerdict: null })])[0]!.why).toBe('réponse attendue');
+  });
+  test('réponse écartée à la main (« rien à répondre ») : à fermer, le délai repart du geste ; non lue, elle retient encore', () => {
+    const off = (o: Record<string, unknown>, at: number) => autoClosePlan([sess(o)], rule, Actions.closable, new Map(), new Map(), new Map(), NOW, new Map([[SID, at]]))[0]!;
+    expect(off({ done: false, askVerdict: { v: true } }, NOW - 31 * MIN)).toMatchObject({ why: null, due: true });
+    expect(off({ done: false, askVerdict: { v: true } }, NOW - 2000)).toMatchObject({ at: NOW - 2000 + 30 * MIN, why: null, due: false });
+    expect(off({ done: true, askVerdict: { v: true } }, NOW - 31 * MIN)).toMatchObject({ why: 'question non lue', due: false });
   });
   test('question lue à l’instant, après plus que le délai au repos : le délai repart de la lecture', () => {
-    const read = (at: number) => plan([sess({ done: false, askVerdict: { v: true } })], undefined, undefined, undefined, new Map([[SID, at]]))[0];
+    const read = (at: number) => plan([sess({ done: false, askVerdict: { v: false } })], undefined, undefined, undefined, new Map([[SID, at]]))[0];
     expect(read(NOW - 2000)).toEqual({ id: SID, at: NOW - 2000 + 30 * MIN, why: null, due: false });
     expect(read(NOW - 31 * MIN)!.due).toBe(true);
     // Lue AVANT la fin du tour (une lecture d'un tour d'avant) : le repos compte, comme sans lecture.

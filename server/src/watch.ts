@@ -15,6 +15,7 @@ import { probableCause } from './launch-watch.ts';
 import { autoLaunchDue, autoLaunchKey } from './auto-launch.ts';
 import { autoReopenPick } from './auto-reopen.ts';
 import { autoCloseKey, autoClosePlan, closedBecause } from './auto-close.ts';
+import { owedDismissed } from './owed-off.ts';
 import { waitAlertsGrouped, type Hold } from './waits.ts';
 import { Actions } from './actions.ts';
 import { laterKey, laterStep, type RelaunchLater } from './relaunch-later.ts';
@@ -112,7 +113,7 @@ export class Watch {
     const rule = this.d.cfg.autoClose, close = this.close;
     if (!close || !rule?.enabled) { this.closeView = {}; return; }
     const held = this.d.waits?.holding() ?? new Map<string, Hold>();
-    const plan = autoClosePlan(st.sessions, rule, Actions.closable, held, new Map([...this.#closeRefused].map(([k, v]) => [k, v.why])), this.d.seen, st.now);
+    const plan = autoClosePlan(st.sessions, rule, Actions.closable, held, new Map([...this.#closeRefused].map(([k, v]) => [k, v.why])), this.d.seen, st.now, owedDismissed(this.d.memory, st.sessions));
     this.closeView = Object.fromEntries(plan.map((p) => [p.session.sessionId, p.why !== null ? { why: p.why } : { at: p.at! }]));
     const due = plan.find((p) => p.due);
     if (!due || this.#closing) return;
