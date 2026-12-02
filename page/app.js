@@ -1937,6 +1937,12 @@ function agentLine(a, now, live) {
     a.tools ? a.tools + (a.tools > 1 ? T(' outils', ' tool uses') : T(' outil', ' tool use')) : null, tok,
     a.model ? String(a.model).replace(/^claude-/, '') : null, a.background ? T('arrière-plan', 'background') : null].filter(Boolean).join(' · ');
 }
+// La ligne d'un sous-agent dans la page : celui qui travaille fait tourner l'étoile animée à la place du ⏳ de agentLine.
+function agentLineEl(cls, line) {
+  const l = el('div', cls);
+  if (line.startsWith('⏳ ')) l.append(el('span', 'agspin'), line.slice(2)); else l.textContent = line;
+  return l;
+}
 // Les sous-agents au travail, à montrer sous la conversation : ceux que agentState dit en cours, moins ceux lancés au
 // premier plan par la session quand son tour est fini (`turn` faux) — elle les a interrompus, leur fin n'a pas été
 // notée. Un sous-agent en arrière-plan, ou lancé par un autre sous-agent, travaille aussi entre deux tours. Pure (testée).
@@ -2086,7 +2092,7 @@ function indicDraw(it) {
   box.append(sm);
   if (ind.agentsHidden) box.append(el('div', 'tx', T(ind.agentsHidden + ' plus anciens non listés', ind.agentsHidden + ' older ones not listed')));
   for (const a of ind.agents) {
-    const st = agentState(a, now, live), l = el('div', 'tw ag ' + st, agentLine(a, now, live));
+    const st = agentState(a, now, live), l = agentLineEl('tw ag ' + st, agentLine(a, now, live));
     if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
     if (a.startedAt) l.title = T('Lancé le ', 'Started ') + new Date(a.startedAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
     if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
@@ -2114,7 +2120,7 @@ function convAgentsDraw(it) {
   if (run.length > rows.length) h.append(el('span', 'tx', T(' · les ' + rows.length + ' derniers', ' · the last ' + rows.length)));
   box.append(h);
   for (const { a, line } of rows) {
-    const l = el('div', 'cal', line);
+    const l = agentLineEl('cal', line);
     if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
     if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
     if (a.doing) l.append(el('div', 'cad', '↳ ' + a.doing));
