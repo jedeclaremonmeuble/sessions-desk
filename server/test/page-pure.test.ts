@@ -1340,19 +1340,51 @@ describe('valGroups', () => {
   });
 });
 
+// ───── Liste épurée : un signal réduit à son pictogramme ─────
+describe('sigShort', () => {
+  const sigShort = load(grab('sigShort'), ['sigShort']).sigShort!;
+
+  test('le pictogramme seul quand le texte ne compte rien', () => {
+    expect(sigShort('⏳ attend Camille depuis 3 h')).toBe('⏳');
+    expect(sigShort('🌐 navigateur sur un autre poste', 1)).toBe('🌐');
+  });
+
+  test('le nombre qui suit le pictogramme est gardé', () => {
+    expect(sigShort('📌 8 points')).toBe('📌 8');
+    expect(sigShort('🔌 5 MCP déconnectés')).toBe('🔌 5');
+    expect(sigShort('✅ 1 validée · 1 à préciser')).toBe('✅ 1');
+  });
+
+  test('une ligne qui en résume plusieurs dit combien, et non le nombre de son texte', () => {
+    expect(sigShort('⏳ attend HD-111111 depuis 2 j', 3)).toBe('⏳ 3');
+    expect(sigShort('⏰ 2 tâches', 4)).toBe('⏰ 4');
+  });
+
+  test('un nombre collé à autre chose n’est pas un compte ; rien à lire : rien', () => {
+    expect(sigShort('🚩 2fa-login éteint')).toBe('🚩');
+    expect(sigShort('')).toBe('');
+    expect(sigShort(null)).toBe('');
+  });
+
+  test('un texte sans pictogramme en tête reste entier', () => {
+    expect(sigShort('ancien compte')).toBe('ancien compte');
+    expect(sigShort('↻ relance en fin de tour')).toBe('↻');
+  });
+});
+
 // ───── Réglages d'affichage (bouton Aa) ─────
 const disp = load(grabConst('DISPLAY_STEPS') + grabConst('DISPLAY_DEFAULT') + grab('displayPrefs'), ['displayPrefs', 'DISPLAY_DEFAULT']);
 const displayPrefs = disp.displayPrefs!;
 
 describe('displayPrefs', () => {
-  const DEF = { size: 1, sub: 1, theme: 'auto', density: 'normal', sound: 'off' };
+  const DEF = { size: 1, sub: 1, theme: 'auto', density: 'normal', list: 'simple', sound: 'off' };
 
   test('rien de gardé, JSON abîmé ou valeur qui n’est pas un objet : réglages par défaut', () => {
     for (const raw of [null, undefined, '', '{pas du json', '42', '"sombre"', 'null', []]) expect(displayPrefs(raw)).toEqual(DEF);
   });
 
   test('un réglage gardé valide est repris, depuis le texte de localStorage comme depuis un objet', () => {
-    const p = { size: 1.25, sub: 1.2, theme: 'dark', density: 'compact', sound: 'on' };
+    const p = { size: 1.25, sub: 1.2, theme: 'dark', density: 'compact', list: 'full', sound: 'on' };
     expect(displayPrefs(JSON.stringify(p))).toEqual(p);
     expect(displayPrefs(p)).toEqual(p);
   });

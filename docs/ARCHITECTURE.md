@@ -667,6 +667,13 @@ new-session form prefilled by `investigateRun` (pure, `investigate-page.test.ts`
 Nothing is launched from there. In the folded status line, the chip of such a repository unfolds the line and opens
 that menu (`menu` on the chip).
 
+**A row of the list has two shapes** (`renderList`, display setting `list`, kept in the browser): `simple`, the
+default, puts every signal of the row (Teams waits, points, disconnected MCP servers, validations…) on one line,
+each cut down to its pictogram and count by `sigShort` (pure, `page-pure.test.ts`) with the full text in its
+tooltip, followed by "Close" and the suggestion; the tags are left out, and the model and context size show only
+when costly or past a threshold. `full` draws one line per signal. A new signal of the row goes through `sig()` in
+`renderList`, never `r.append`, and its text starts with its pictogram.
+
 A click on a line of the recent notifications (`notifClick`, pure, `notif-click-page.test.ts`) shows the session; one closed
 since is reopened first (`/api/reopen`), except for a line about what the server did by itself (kind `auto`) and on a
 read-only page.
