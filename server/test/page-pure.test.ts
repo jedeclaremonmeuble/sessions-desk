@@ -341,7 +341,8 @@ describe('reloadPlan', () => {
 });
 
 // ───── Attentes Teams ─────
-const teams = load(grab('teamsWaitLine') + grab('teamsHeld') + grab('draftOwed') + grab('schedHeld') + grab('waitSeenLine'), ['teamsWaitLine', 'teamsHeld', 'draftOwed', 'schedHeld', 'waitSeenLine']);
+const teams = load(grab('teamsWaitLine') + grab('teamsHeld') + grab('draftOwed') + grab('schedHeld') + grab('laterHeld') + grab('laterUntil') + grab('waitSeenLine'), ['teamsWaitLine', 'teamsHeld', 'draftOwed', 'schedHeld', 'laterHeld', 'laterUntil', 'waitSeenLine']);
+const laterHeld = teams.laterHeld!, laterUntil = teams.laterUntil!;
 const schedHeld = teams.schedHeld!;
 const teamsWaitLine = teams.teamsWaitLine!, teamsHeld = teams.teamsHeld!, draftOwed = teams.draftOwed!, waitSeenLine = teams.waitSeenLine!;
 
@@ -376,6 +377,24 @@ describe('schedHeld — « reprendront seules »', () => {
   });
   test('les autres états gardent leur groupe : question, travail, attente Teams, brouillon, fermée', () => {
     for (const state of ['ask', 'waiting', 'busy', 'shell', 'teams', 'draft', 'closed', 'auto']) expect(schedHeld(state, wake, false), state).toBe(false);
+  });
+});
+
+describe('laterHeld, laterUntil — « remises à plus tard »', () => {
+  test('au repos et remise à une heure à venir : oui, quel que soit son groupe du repos', () => {
+    for (const state of ['ask', 'done', 'idle', 'teams', 'sched', 'blocked']) expect(laterHeld(state, NOW + MIN, NOW), state).toBe(true);
+  });
+  test('heure passée, pas de remise, ou session qui a repris : non', () => {
+    expect(laterHeld('idle', NOW, NOW)).toBe(false);
+    expect(laterHeld('idle', null, NOW)).toBe(false);
+    for (const state of ['busy', 'waiting', 'shell', 'closed', 'auto']) expect(laterHeld(state, NOW + MIN, NOW), state).toBe(false);
+  });
+  test('heure de retour : dans 1 h, dans 3 h, demain 9 h', () => {
+    expect(laterUntil('1h', NOW)).toBe(NOW + HOUR);
+    expect(laterUntil('3h', NOW)).toBe(NOW + 3 * HOUR);
+    const d = new Date(laterUntil('day', NOW)), t = new Date(NOW);
+    expect([d.getHours(), d.getMinutes()]).toEqual([9, 0]);
+    expect(d.getDate()).toBe(new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1).getDate());
   });
 });
 

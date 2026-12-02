@@ -29,6 +29,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { RelaunchLater } from './relaunch-later.ts';
+import { Snoozes, snoozeUntil } from './snooze.ts';
 import { AccountLogin } from './account-login.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { BranchCommands } from './branch-commands.ts';
@@ -104,7 +105,7 @@ export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders']);
-export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
+export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -262,6 +263,8 @@ export class Server {
   onStop: (() => void) | null = null;
   /** Sessions à relancer à la fin de leur tour (relaunch-later.ts). */
   readonly later: RelaunchLater;
+  /** Sessions remises à plus tard (snooze.ts). */
+  readonly snoozes: Snoozes;
 
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
@@ -274,6 +277,7 @@ export class Server {
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
+    this.snoozes = new Snoozes(d.sf('sessions-dashboard-snooze.json')); this.watch.snoozes = this.snoozes;
     this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]);
     this.handoffs = new Handoffs({
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
@@ -720,7 +724,7 @@ export class Server {
     const paired = pairedOf(this.d.claudeJson.read(60_000));
     // Points encore à traiter de sessions fermées depuis (points.ts) : l'écran « Points à traiter » les montre aussi.
     const pointsClosed = this.d.points.others(new Set(((st as { sessions?: { sessionId: string }[] }).sessions ?? []).map((s) => s.sessionId)), (id) => this.d.metaCache.get(id)?.title ?? null);
-    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, ...(this.actions.closesView(now).length ? { closes: this.actions.closeJobs } : {}), autoClose: this.watch.closeView, relaunchLater: this.later.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, ...(this.actions.closesView(now).length ? { closes: this.actions.closeJobs } : {}), autoClose: this.watch.closeView, relaunchLater: this.later.view(), snoozed: this.snoozes.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(paired ? { pairedBrowser: paired } : {}),
       // Sonde d'usage présente : la page offre « Remesurer » (/api/quota-refresh) et dit qu'une mesure tourne.
       ...(this.usageProbe ? { quotaProbe: { running: this.usageProbe.running, halted: this.usageProbe.halted } } : {}),
@@ -1170,6 +1174,18 @@ export class Server {
         case '/api/relaunch-later': {                     // à relancer à la fin de leur tour (relaunch-later.ts) : `on` faux retire la demande
           const j = await payload();
           if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify({ ok: true, pending: this.later.set(arr(pget(j, 'ids')), pget(j, 'on') !== false, nowMs()) });
+          break;
+        }
+        case '/api/snooze': {                             // remettre une session à plus tard (snooze.ts) ; sans `until` : annuler
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          const id = psString(pget(j, 'id')), raw = pget(j, 'until');
+          if (!raw) { body = JSON.stringify({ ok: true, dropped: this.snoozes.drop(id) }); break; }
+          const until = snoozeUntil(raw, nowMs()), s = (await this.d.openSessions()).find((x) => x.sessionId === id);
+          if (until === null) { status = 400; body = JSON.stringify({ error: T('heure de retour refusée : après maintenant, à 14 jours au plus', 'return time refused: after now, 14 days at most') }); break; }
+          if (!s || s.headless || !ieq(s.status, 'idle')) { body = JSON.stringify({ error: T('possible seulement pour une session ouverte au repos', 'only possible for an open session at rest') }); break; }
+          if (!this.snoozes.set(id, { until, since: Number(s.statusSince) })) { body = JSON.stringify({ error: T('trop de sessions remises à plus tard', 'too many sessions put off') }); break; }
+          this.d.setSeen([id]); body = JSON.stringify({ ok: true, until });
           break;
         }
         case '/api/point': {                              // les points d'une session (points.ts) : un geste sur un point (`state`), ou une déclaration (`op: add`, `sd caveat`)

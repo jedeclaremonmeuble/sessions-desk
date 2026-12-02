@@ -229,7 +229,7 @@ function soundTick() {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
   } }
 
-const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), blocked:T('empêchée', 'blocked'), sched:T('reprendra seule', 'will resume by itself'), draft:T('brouillon à envoyer', 'draft to send'), closed:T('fermée', 'closed') };
+const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), blocked:T('empêchée', 'blocked'), sched:T('reprendra seule', 'will resume by itself'), later:T('remise à plus tard', 'put off until later'), draft:T('brouillon à envoyer', 'draft to send'), closed:T('fermée', 'closed') };
 const GROUPS = [
   { key:'todo',   title:T('À traiter', 'To handle'),  states:['waiting','ask','done'], asc:true },
   // Sessions au repos (ou fermées) dont un email préparé attend dans les brouillons : personne n'a rien reçu, c'est à
@@ -245,6 +245,9 @@ const GROUPS = [
   // Sessions dont le tour est fini et qui se sont programmé une suite (réveil, tâche programmée) ou attendent un
   // sous-agent d'arrière-plan : rien à faire, elles reprendront seules. Voir schedHeld.
   { key:'sched',  title:T('⏰ Reprendront seules', '⏰ Will resume by themselves'), states:['sched'] },
+  // Sessions que l'utilisateur a remises à plus tard (« 💤 Plus tard ») : le serveur les rend « à relire » à l'heure
+  // choisie. Voir laterHeld.
+  { key:'later',  title:T('💤 Remises à plus tard', '💤 Put off until later'), states:['later'] },
   { key:'idle',   title:T('Inactives', 'Idle'),  states:['idle'] },
   // Runs du lanceur du jour (+ en cours) et autres claude -p lancés par un script : suivis ici, pas pilotables d'ici.
   // Replié, le groupe garde visibles les runs en cours, en échec et ceux qui attendent l'utilisateur.
@@ -1506,7 +1509,7 @@ function hostBlock(it) {
 // states: [état de chaque session], last: { at, n } | null, version }], maintenant) → { rows, total }. Une ligne :
 // { name, self, level, status, tip, n, counts: [{ state, n }], old (date du dernier relevé montré, 0 : en direct),
 // oldText, version, differs (autre version que ce poste), claude (version de Claude Code installée là-bas, '' : pas lue) } ; `total` ne compte que ce qui est lu en direct.
-const HOST_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'busy', 'shell', 'idle', 'auto'];
+const HOST_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'later', 'busy', 'shell', 'idle', 'auto'];
 function hostsView(ms, now) {
   const dur = t => { const m = Math.max(0, Math.round(t / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
   const rank = st => { const i = HOST_STATES.indexOf(st); return i < 0 ? HOST_STATES.length : i; };
@@ -1532,7 +1535,7 @@ function hostsView(ms, now) {
   rows.sort((a, b) => Number(b.self) - Number(a.self));
   const counts = tally(all), sum = list => counts.filter(c => list.includes(c.state)).reduce((n, c) => n + c.n, 0);
   return { rows, total: { machines: rows.length, up: rows.filter(r => r.level === 'busy').length, n: all.length, counts,
-    todo: sum(['waiting', 'ask', 'done', 'draft', 'blocked']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams', 'sched']) } };
+    todo: sum(['waiting', 'ask', 'done', 'draft', 'blocked']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams', 'sched', 'later']) } };
 }
 let hostsMode = false, pointsMode = false;
 const hostsOff = () => !(data && Array.isArray(data.peers) && data.peers.length);
@@ -1634,6 +1637,7 @@ function allItems() {
   return open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
     hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
     .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? (owedOffHas(off, it.key, it.reply) ? { ...it, owedOff: true } : { ...it, owed: true }) : it)
+    .map(it => laterHeld(it.state, snoozeOf(it), data.now) ? { ...it, state: 'later', owed: false } : it)
     .map(it => schedHeld(it.state, isLive(it) ? schedOf(it) : [], !!it.owed) ? { ...it, state: 'sched' } : it);
 }
 // RÉPONSE ATTENDUE d'une session INACTIVE : son dernier message te demande quelque chose (`asking` : asksOf), mais tu
@@ -2776,6 +2780,30 @@ async function teamsWaitAction(it, w, action) {
 function teamsHeld(state, waits) {
   return ['done', 'idle', 'closed'].includes(state) && (waits || []).some(w => w.status === 'open' && !w.pendingSend);
 }
+// Rangée dans « 💤 Remises à plus tard » : session ouverte au repos que l'utilisateur a remise (`snoozed` de l'état :
+// son heure de retour), tant que cette heure n'est pas passée. Elle quitte alors son groupe, quel qu'il soit parmi
+// ceux du repos — c'est un choix de l'utilisateur, il passe avant l'attente Teams et la suite programmée. Au travail
+// ou bloquée sur une question, elle garde son état (et le serveur fait tomber la remise). Pure (même test).
+function laterHeld(state, until, now) {
+  return ['ask', 'done', 'idle', 'teams', 'sched', 'blocked'].includes(state) && typeof until === 'number' && until > now;
+}
+// Heure de retour d'une remise à plus tard : dans 1 h, dans 3 h, ou demain 9 h (heure du navigateur). Pure (même test).
+function laterUntil(choice, now) {
+  if (choice === '1h') return now + 3600e3;
+  if (choice === '3h') return now + 3 * 3600e3;
+  const d = new Date(now); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0);
+  return d.getTime();
+}
+const snoozeOf = it => { const z = hostOf(it, data).snoozed, e = z && it.sessionId ? z[it.sessionId] : null; return e && typeof e.until === 'number' ? e.until : null; };
+// « 💤 Plus tard » : la session quitte « À traiter » jusqu'à l'heure choisie ; `choice` nul annule la remise.
+async function snooze(it, choice) {
+  try {
+    const r = await postJson('/api/snooze', { id: it.sessionId, until: choice ? laterUntil(choice, Date.now() - skew) : 0 });
+    if (!r || r.error) return say((r && r.error) || T('action refusée', 'action refused'));
+    say(choice ? T('remise à plus tard : elle reviendra ' + schedWhen({ at: r.until }, Date.now() - skew), 'put off: it comes back ' + schedWhen({ at: r.until }, Date.now() - skew)) : T('remise à plus tard annulée', 'no longer put off'));
+    tick();
+  } catch { say(T('échec de la demande', 'request failed')); }
+}
 // Rangée dans « ⏰ Reprendront seules » : session ouverte dont le tour est fini (à relire ou inactive) et qui a une
 // suite programmée — réveil, tâche programmée — ou un sous-agent d'arrière-plan au travail (`scheduled` de l'état) :
 // elle repartira sans toi. Pas celle dont le dernier message attend encore ta réponse (`owed`) : c'est à toi d'abord.
@@ -3585,13 +3613,13 @@ async function closeMany(list, rule) {
 function restartPlan(items) {
   const go = [], skip = [];
   for (const it of items) {
-    if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'idle'].includes(it.state)) continue;
+    if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'later', 'idle'].includes(it.state)) continue;
     if (it.status === 'idle') go.push(it);
     else skip.push({ it, why: it.status === 'waiting' ? T('bloquée sur une question', 'waiting on a question') : it.status === 'shell' ? T('commande en arrière-plan en cours', 'background command running') : T('statut ', 'status ') + it.status });
   }
   return { go, skip };
 }
-const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), ['draft']], [T('⛔ Empêchées', '⛔ Blocked'), ['blocked']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('⏰ Reprendront seules', '⏰ Will resume by themselves'), ['sched']], [T('Inactives', 'Idle'), ['idle']]];
+const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), ['draft']], [T('⛔ Empêchées', '⛔ Blocked'), ['blocked']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('⏰ Reprendront seules', '⏰ Will resume by themselves'), ['sched']], [T('💤 Remises à plus tard', '💤 Put off until later'), ['later']], [T('Inactives', 'Idle'), ['idle']]];
 const restartCounts = list => RESTART_GROUPS.map(([t, st]) => [t, list.filter(it => st.includes(it.state)).length]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join(' · ');
 // À relancer PLUS TARD, à la fin de leur tour (serveur : relaunch-later.ts) : les sessions d'ici, avec terminal, qui ne
 // sont pas inactives — au travail, commande en arrière-plan, bloquées sur une question — et pas déjà demandées
@@ -5525,7 +5553,7 @@ function renderList() {
       { const g = it.tokens ? ctxGauge(it.tokens, true) : null; if (g && (!simple || !g.classList.contains('ok'))) age.append(g, ' · '); }
       age.append((sortMode === 'created' ? T('créée il y a ' + ago(data.now - createdOf(it)), 'created ' + ago(data.now - createdOf(it)) + ' ago') : ago(data.now - it.since)));
       const merged = (closable(it) ? closableText(it) + ' · ' : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
-      const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : (it.state === 'blocked' ? '⛔ ' + blockedLabel(blockedOf(it)) : LABEL[it.state]) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
+      const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : (it.state === 'blocked' ? '⛔ ' + blockedLabel(blockedOf(it)) : it.state === 'later' ? '💤 ' + schedWhen({ at: snoozeOf(it) }, data.now) : LABEL[it.state]) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
       if (isLive(it) && it.state === 'busy') sub.replaceChildren(merged, spinVerb(it), it.lastPrompt ? ' · ' + it.lastPrompt : '');
       r.append(todoPill(sub, it));
       // Signaux et gestes de la ligne. Détaillée : chacun sur sa ligne. Épurée : tous sur UNE ligne (`sigs`) — les signaux
@@ -6913,7 +6941,7 @@ function scopingTakeover(hd, ticket, title, dir) {
     note: T('Premier message d’une session neuve, qui mène le cadrage de ' + ref + ' ouvert depuis ' + from + ' : relis-le, choisis le dossier du dépôt concerné, pose l’amorce de cadrage (bouton sous le message), puis « Lancer ». Le lanceur n’en est pas informé : ' + from + ' garde son étape, et affiche « cadrage en cours » tant que cette session est ouverte.',
       'First message of a fresh session, which runs the scoping of ' + ref + ' opened from ' + from + ': read it, choose the folder of the repository concerned, put the scoping starter in front (button under the message), then "Launch". The launcher is not told: ' + from + ' keeps its stage, and shows "scoping under way" as long as this session is open.') };
 }
-const WRITE_ACTIONS = new Set(['focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'transfer', 'unread']);
+const WRITE_ACTIONS = new Set(['focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
@@ -6951,6 +6979,10 @@ function actionsFor(it, ctx) {
     write();
     // Tour fini et déjà vu : le remettre « à relire » (l'inverse de « vu »), pour y revenir depuis « À traiter ».
     if (idle && !it.done) add('unread', T('◉ Remettre en non lue', '◉ Mark as unread'), T('Retire la marque « vu » : la session revient dans « À traiter » comme si tu ne l’avais pas ouverte. Rien ne lui est envoyé.', 'Removes the "seen" mark: the session comes back under "To handle" as if you had not opened it. Nothing is sent to it.'));
+    // « Plus tard » : elle quitte « À traiter » et revient « à relire » à l'heure choisie (snooze.ts côté serveur).
+    if (idle && c.snoozed) add('laterOff', T('💤 Plus tard : annuler', '💤 Later: cancel'), T('Cette session est remise à plus tard ; annuler la laisse là où elle serait sans cela.', 'This session is put off until later; cancelling leaves it where it would be otherwise.'));
+    else if (idle) for (const [id, fr, en] of [['later1h', 'dans 1 h', 'in 1 h'], ['later3h', 'dans 3 h', 'in 3 h'], ['laterDay', 'demain 9 h', 'tomorrow 9 am']])
+      add(id, T('💤 Plus tard : ' + fr, '💤 Later: ' + en), T('La session quitte « À traiter » et revient « à relire », avec une notification, ' + fr + '. Rien ne lui est envoyé ; si elle retravaille d’ici là, la remise tombe.', 'The session leaves "To handle" and comes back unread, with a notification, ' + en + '. Nothing is sent to it; if it works again before that, the put-off is dropped.'));
     if (c.closing) add('close', T('Fermeture en cours…', 'Closing…'), '', { disabled: true, busy: true, why: T('la session sort ; elle passe dans « Fermées » dès que son état est relu', 'the session is exiting; it moves to "Closed" as soon as its state is read again') });
     else add('close', T('✕ Fermer la session', '✕ Close the session'), T('Quitte la session (/exit) ; la conversation reste reprenable  ( x )', 'Quits the session (/exit); the conversation can still be reopened  ( x )'));
     add('relaunch', T('↻ Fermer et rouvrir', '↻ Close and reopen'), T('Ferme la session (/exit) et la reprend aussitôt dans un nouvel onglet (claude --resume) ; la conversation est conservée', 'Closes the session (/exit) and resumes it right away in a new tab (claude --resume); the conversation is kept'),
@@ -6983,7 +7015,7 @@ function actionsFor(it, ctx) {
 // l'objet qu'elle a vu à sa création peut être périmé.
 const ACTION_RUN = {
   focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), session: it => select(it.resumed, true), launcher: () => openLauncher(),
-  interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), unread: it => markUnread(it), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
+  interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), unread: it => markUnread(it), later1h: it => snooze(it, '1h'), later3h: it => snooze(it, '3h'), laterDay: it => snooze(it, 'day'), laterOff: it => snooze(it, null), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   write: it => writeFrom(it),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), transfer: it => transfer(it),
@@ -7044,7 +7076,7 @@ const ACTIONS_IN_VIEW = new Set(['focus', 'interrupt', 'close', 'reopen', 'resum
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
-const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it), interrupting: interruptingOf(it), handing: handoffAsk(it.sessionId, handoffOf(it.sessionId, data && data.handoffs).out, Date.now()) });
+const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, snoozed: !!snoozeOf(it), remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it), interrupting: interruptingOf(it), handing: handoffAsk(it.sessionId, handoffOf(it.sessionId, data && data.handoffs).out, Date.now()) });
 
 // ── Recherche dans les conversations ──
 // Dès 3 caractères dans la recherche, le panneau de droite liste les passages des conversations (index plein
@@ -7883,7 +7915,7 @@ function renderDetail(force) {
     p.title = n.tip; sline.append(p);
   }
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'));
-  if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.state === 'blocked' ? ' · ' + blockedLabel(blockedOf(it)) : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
+  if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.state === 'blocked' ? ' · ' + blockedLabel(blockedOf(it)) : '') + (it.state === 'later' ? ' · ' + schedWhen({ at: snoozeOf(it) }, data.now) : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
   // Réponse attendue : la croix l'écarte sans rien envoyer ; écartée : le lien la rétablit.
   if (it.owed) chip.append(' ', owedOffBtn(it));
   else if (it.owedOff) {
@@ -10059,7 +10091,7 @@ function palRank(entries, query, max) {
   out.sort((a, b) => b.score - a.score || (order[a.e.type] ?? 9) - (order[b.e.type] ?? 9) || a.i - b.i);
   return out.slice(0, max).map(x => x.e);
 }
-const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'busy', 'shell', 'idle'];
+const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'later', 'busy', 'shell', 'idle'];
 let palOpen = false, palIdx = 0, palShown = [], palWt = null, palWtAt = 0;
 function palEntries() {
   const E = [], sub = (...a) => a.filter(Boolean).join(' · ');
