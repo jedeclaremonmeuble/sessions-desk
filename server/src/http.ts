@@ -644,6 +644,19 @@ export class Server {
         }
         case '/api/review': case '/api/review/file': await this.#review(url, res, path === '/api/review/file'); return;
         case '/api/review/places': await this.#places(url, res); return;
+        // Lectures du lanceur par une commande externe (ticket, cartes, diff de livraison : 20 à 60 s au plus) : hors de
+        // la file — un ticket lent à lire ne retient ni les actions ni la boucle d'état. Module éteint : la file répond
+        // 404, comme pour toute route d'un module absent.
+        case '/api/launcher/hd': case '/api/launcher/cards': case '/api/launcher/delivery-diff': {
+          if (!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) break;
+          const hd = url.searchParams.get('hd') ?? '';
+          try {
+            json(res, 200, path === '/api/launcher/hd' ? await lookupHd(hd, process.env, this.cfg.modules.tickets)
+              : path === '/api/launcher/cards' ? await lookupCards(hd, process.env, this.cfg.modules.launcher)
+                : await lookupDeliveryDiff(hd, process.env, this.cfg.modules.launcher));
+          } catch (e) { json(res, 500, { error: (e as Error).message }); }
+          return;
+        }
         case '/api/screen': {
           const pid = tryParseUInt(url.searchParams.get('pid'));
           if (pid === null || !exists(join(this.d.sessionsDir, `${pid}.json`))) { json(res, 400, '{}'); return; }
@@ -1128,9 +1141,6 @@ export class Server {
         case '/api/relay/restart': body = JSON.stringify(await this.restartRelay()); break;
         case '/api/test-launcher-alerts': if (this.cfg.noBackground) body = JSON.stringify({ alerts: await this.launcher.alerts({}) }); else { status = 404; body = '{}'; } break;
         case '/api/launcher': { let h = parseIntZero(q.get('hours')); if (h <= 0) h = 48; body = JSON.stringify(await this.launcher.view(Math.min(24 * 30, h), q.get('requests') === '1')); break; }
-        case '/api/launcher/hd': body = JSON.stringify(await lookupHd(q.get('hd') ?? '', process.env, this.cfg.modules.tickets)); break;
-        case '/api/launcher/delivery-diff': body = JSON.stringify(await lookupDeliveryDiff(q.get('hd') ?? '', process.env, this.cfg.modules.launcher)); break;
-        case '/api/launcher/cards': body = JSON.stringify(await lookupCards(q.get('hd') ?? '', process.env, this.cfg.modules.launcher)); break;
         case '/api/launcher/file': {
           const f = this.launcher.file(q.get('path') ?? '');
           if (f.status !== 404) res.setHeader('X-Content-Type-Options', 'nosniff');
