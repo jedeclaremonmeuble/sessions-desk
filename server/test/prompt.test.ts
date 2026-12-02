@@ -74,6 +74,23 @@ describe('envoi vérifié', () => {
   test('invite vidée après Entrée : envoyé', async () => {
     expect(await actions().send(PID, 'bonjour')).toBeNull();
   });
+  test('commande « / » encore dans l\'invite le temps de s\'exécuter, puis invite vidée : envoyée', async () => {
+    const a = actions(); a.recheckMs = 20;
+    onScreen = screen('❯ /reload-plugins');
+    setTimeout(() => { onScreen = screen('❯ '); }, 60);
+    expect(await a.send(PID, '/reload-plugins')).toBeNull();
+    expect(calls.filter((c) => c.op === 'read').length).toBeGreaterThan(1);
+  });
+  test('commande « / » restée dans l\'invite au-delà du délai : pas partie', async () => {
+    const a = actions(); a.recheckMs = 20; a.commandSettleMs = 80;
+    onScreen = screen('❯ /reload-plugins');
+    expect(await a.send(PID, '/reload-plugins')).toMatch(/pas parti/);
+  });
+  test('message ordinaire resté dans l\'invite : dit tout de suite, sans relecture', async () => {
+    onScreen = STUCK;
+    await actions().send(PID, 'mets à jour avec mon profil : https://example.com/profil/');
+    expect(calls.filter((c) => c.op === 'read')).toHaveLength(1);
+  });
 });
 
 describe('touches sur une session inactive', () => {
