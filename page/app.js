@@ -3629,13 +3629,44 @@ function laterPlan(items, pending) {
 }
 const laterPending = () => { const p = (data && data.relaunchLater) || {}; return allItems().filter(it => it.kind === 'open' && it.sessionId && p[it.sessionId]).map(it => ({ it, why: p[it.sessionId].why || '' })); };
 const formerItems = () => allItems().filter(it => it.kind === 'open' && !it.headless && it.formerAccount);
-const restartSig = () => { const all = allItems(), p = restartPlan(all); return (canWrite ? 'w' : 'r') + (restartingMany ? '!' : '') + (reloadingAll ? '~' : '') + p.go.map(it => it.key + it.state).join(',') + '|' + p.skip.map(s => s.it.key).join(',')
+const restartSig = () => { const all = allItems(), p = restartPlan(all); return (canWrite ? 'w' : 'r') + (restartRunning() ? '!' + ((data && data.relaunching && data.relaunching.stage) || '') : '') + (reloadingAll ? '~' : '') + p.go.map(it => it.key + it.state).join(',') + '|' + p.skip.map(s => s.it.key).join(',')
   + '|' + laterPlan(all, data && data.relaunchLater).map(it => it.key).join(',') + '|' + laterPending().map(x => x.it.key + x.why).join(',') + '|' + formerItems().map(it => it.key + it.status).join(',') + '|' + lateItems().map(it => it.key + it.status).join(','); };
-let restartingMany = false;
+let restartingMany = false;         // demande en vol
+// La relance groupée tourne EN FOND sur le serveur (jusqu'à une minute) : la demande répond tout de suite, l'état publie
+// l'étape en cours (`relaunching`) et la page annonce le bilan quand il arrive. Une seule à la fois.
+let restartWatch = null;            // id de la relance de fond dont la page attend le bilan
+const restartRunning = () => restartingMany || !!(data && data.relaunching && data.relaunching.running);
+// Libellé du bouton pendant une relance de fond : l'étape en cours. Pure.
+function restartBtnLabel(c, idle) {
+  if (!c || !c.running) return idle;
+  return T('Relance en cours… ', 'Restarting… ') + (c.stage === 'back' ? T('retour des sessions', 'waiting for the sessions') : c.stage === 'resume' ? T('reprises', 'resuming') : T('sorties', 'exiting'));
+}
+// Bilan d'une relance groupée terminée, en une ligne. Pure.
+function restartSummary(r) {
+  if (r.error) return T('relance groupée en échec : ', 'group restart failed: ') + r.error;
+  const done = r.relaunched || [], skipped = r.skipped || [], tabs = done.filter(x => !x.sameTab).length;
+  return plural(done.length, T('session relancée', 'session restarted'), T('sessions relancées', 'sessions restarted')) + (tabs ? T(' (dont ' + tabs + ' dans un nouvel onglet)', ' (' + tabs + ' in a new tab)') : '') + (skipped.length ? T(' · ' + skipped.length + ' sautée(s)', ' · ' + skipped.length + ' skipped') : '');
+}
+// À chaque état : adopte une relance de fond en cours (page rechargée entre-temps), annonce celle qui vient de finir,
+// et le résultat des relances d'une session demandées par cette page (`relaunches`).
+function followRestart() {
+  for (const c of data.relaunches || []) {
+    if (c.running || !c.result || !relaunchAsked.has(c.id)) continue;
+    const key = relaunchAsked.get(c.id); relaunchAsked.delete(c.id);
+    if (c.result.error) { if (relaunching && relaunching.key === key) relaunching = null; } else noTab.delete(key);
+    say(relaunchSummary(c.result));
+  }
+  const c = data.relaunching; if (!c) return;
+  if (c.running) { if (restartWatch === null) restartWatch = c.id; return; }
+  if (restartWatch !== c.id || !c.result) return;
+  restartWatch = null; say(restartSummary(c.result));
+  if ((c.result.skipped || []).length) alertSkipped(c.result.skipped);
+  loadClosed();
+}
 // `o.lead` : ce qui amène la question (compte changé), devant elle ; `o.only` : ne garder que ces sessions ;
 // `o.later` : celles qui ne sont pas inactives sont demandées pour la fin de leur tour, dans la même question.
 async function restartMany(o = {}) {
-  if (restartingMany || !canWrite) return;
+  if (restartRunning() || !canWrite) return;
   const items = allItems().filter(o.only || (() => true));
   const late = o.later ? laterPlan(items, data && data.relaunchLater) : [], lateKeys = new Set(late.map(it => it.key));
   const plan = restartPlan(items), go = plan.go, skip = plan.skip.filter(s => !lateKeys.has(s.it.key));
@@ -3651,12 +3682,12 @@ async function restartMany(o = {}) {
     + lateText + (skip.length ? T('\n\nNon relancée' + (skip.length > 1 ? 's' : '') + ' :\n', '\n\nNot restarted:\n') + skip.map(s => '• ' + label(s.it) + ' — ' + s.why).join('\n') : '')
     + T('\n\nDurée : environ ' + Math.round(20 + go.length * 1.5) + ' s.', '\n\nDuration: about ' + Math.round(20 + go.length * 1.5) + ' s.'), T('Relancer', 'Restart'))) return;
   if (late.length) await restartLater(late, true, true);
-  restartingMany = true; say(T('relance de ' + plural(go.length, 'session', 'sessions') + '…', 'restarting ' + plural(go.length, 'session', 'sessions') + '…')); renderDetail(true);
+  restartingMany = true; renderDetail(true);
   try {
-    const r = await (await fetch('/api/relaunch-many', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ pids: go.map(it => it.pid) }) })).json();
-    const tabs = r.relaunched.filter(x => !x.sameTab).length;
-    say(plural(r.relaunched.length, T('session relancée', 'session restarted'), T('sessions relancées', 'sessions restarted')) + (tabs ? T(' (dont ' + tabs + ' dans un nouvel onglet)', ' (' + tabs + ' in a new tab)') : '') + (r.skipped.length ? T(' · ' + r.skipped.length + ' sautée(s)', ' · ' + r.skipped.length + ' skipped') : ''));
-    if (r.skipped.length) alertSkipped(r.skipped);
+    const r = await (await fetch('/api/relaunch-many', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ pids: go.map(it => it.pid), async: true }) })).json();
+    if (r.error) say(r.error);
+    else if (r.started) { restartWatch = r.id; say(T('relance de ' + plural(go.length, 'session', 'sessions') + ' en cours, en fond — le bilan s’affichera ici', 'restarting ' + plural(go.length, 'session', 'sessions') + ' in the background — the result will show here')); }
+    else { say(restartSummary(r)); if ((r.skipped || []).length) alertSkipped(r.skipped); }   // serveur d'avant : bilan dans la réponse
   } catch { say(T('échec de la demande', 'request failed')); }
   restartingMany = false; tick(); loadClosed();
 }
@@ -3716,16 +3747,16 @@ function restartPanel() {
   const wrap = el('div');
   wrap.append(el('h2', null, T('Relancer les sessions — ', 'Restart sessions — ') + go.length));
   const act = el('div', 'actions');
-  const b = el('button', 'primary', restartingMany ? T('Relance en cours…', 'Restarting…') : T('Relancer les ' + plural(go.length, 'session', 'sessions') + '…', 'Restart ' + plural(go.length, 'session', 'sessions') + '…')); b.disabled = restartingMany || !go.length;
+  const b = el('button', 'primary', restartRunning() ? restartBtnLabel(data.relaunching, T('Relance en cours…', 'Restarting…')) : T('Relancer les ' + plural(go.length, 'session', 'sessions') + '…', 'Restart ' + plural(go.length, 'session', 'sessions') + '…')); b.disabled = restartingMany || !go.length;
   b.title = T('Ferme (/exit) puis reprend (--resume) les sessions « À traiter », « ⏳ Attente Teams » et « Inactives » : à faire après un changement de compte, ou pour réinitialiser les serveurs MCP. Les sessions au travail ne sont pas touchées.', 'Closes (/exit) then resumes (--resume) the "To handle", "⏳ Waiting on Teams" and "Idle" sessions: do it after an account change, or to reset the MCP servers. Working sessions are not touched.');
   b.onclick = () => void restartMany(); act.append(b);
   if (former.length) {                                     // restées sur l'ancien compte : celles-là seulement, inactives ou non
-    const f = el('button', null, T('Restées sur l’ancien compte : ' + former.length + '…', 'Still on the former account: ' + former.length + '…')); f.type = 'button'; f.disabled = restartingMany;
+    const f = el('button', null, T('Restées sur l’ancien compte : ' + former.length + '…', 'Still on the former account: ' + former.length + '…')); f.type = 'button'; f.disabled = restartRunning();
     f.title = T('Ne relance que les sessions dont le process a démarré avant le changement de compte et qui n’ont pas retravaillé sous le nouveau : les inactives tout de suite, les autres à la fin de leur tour.', 'Restarts only the sessions whose process started before the account switch and that have not worked under the new one: the idle ones now, the others at the end of their turn.');
     f.onclick = () => void restartMany({ only: it => !!it.formerAccount, later: true }); act.append(f);
   }
   if (old.length) {                                        // lancées sur une version plus ancienne de Claude Code : celles-là seulement
-    const v = el('button', null, T('Sur une ancienne version de Claude Code : ' + old.length + '…', 'On an older Claude Code version: ' + old.length + '…')); v.type = 'button'; v.disabled = restartingMany;
+    const v = el('button', null, T('Sur une ancienne version de Claude Code : ' + old.length + '…', 'On an older Claude Code version: ' + old.length + '…')); v.type = 'button'; v.disabled = restartRunning();
     v.title = T('Ne relance que les sessions dont le process a démarré sur une version plus ancienne que celle installée (v' + installedFor(old[0]) + ') : les inactives tout de suite, les autres à la fin de leur tour.', 'Restarts only the sessions whose process started on an older version than the installed one (v' + installedFor(old[0]) + '): the idle ones now, the others at the end of their turn.');
     const keys = new Set(old.map(it => it.key)); v.onclick = () => void restartMany({ only: it => keys.has(it.key), later: true }); act.append(v);
   }
@@ -6151,11 +6182,21 @@ async function relaunch(it) {
   // Sans confirmation : rien ne se perd (session inactive, invite vide exigées par le serveur ; conversation reprise).
   say(T('relance de « ' + label(it) + ' »…', 'restarting "' + label(it) + '"…'));
   relaunching = { key: it.key, until: Date.now() + 90000, at: Date.now() };
-  try { const r = await post('/api/relaunch?pid=' + it.pid);
-    if (r.error) { relaunching = null; say(T('non relancée : ', 'not restarted: ') + r.error); } else { noTab.delete(it.key); say(T('relancée dans un nouvel onglet — elle réapparaît dans quelques secondes', 'restarted in a new tab — it reappears in a few seconds')); } }
+  // La relance tourne EN FOND sur le serveur : la demande répond dès que /exit est tapé ; la sortie du process (jusqu'à
+  // 20 s) et le nouvel onglet ne retiennent pas les autres actions, et l'état publie le résultat (followRestart).
+  try { const r = await post('/api/relaunch?async=1&pid=' + it.pid);
+    if (r.error) relaunching = null;
+    if (r.started) relaunchAsked.set(r.id, it.key);
+    else { if (!r.error) noTab.delete(it.key); say(relaunchSummary(r)); } }
   catch { relaunching = null; say(T('échec de la demande', 'request failed')); }
   tick();
 }
+// Résultat de la relance d'une session, en une ligne. Pure.
+function relaunchSummary(r) {
+  return r.error ? T('non relancée : ', 'not restarted: ') + r.error : T('relancée dans un nouvel onglet — elle réapparaît dans quelques secondes', 'restarted in a new tab — it reappears in a few seconds');
+}
+// Relances de fond demandées par CETTE page (id → clé de la session) : leur résultat est annoncé quand l'état le publie.
+const relaunchAsked = new Map();
 // Interrompre : sans confirmation, rien ne se perd (le serveur ne tape Échap que si l'écran montre le tour en cours).
 async function interrupt(it) {
   if (!it || it.kind !== 'open') return;
@@ -9976,7 +10017,7 @@ async function tick() {
   try {
     data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
-    followClose(); followRunOpen(); followReopen(); soundTick(); accountTick();
+    followClose(); followRestart(); followRunOpen(); followReopen(); soundTick(); accountTick();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu

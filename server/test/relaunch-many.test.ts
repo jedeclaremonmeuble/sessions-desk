@@ -101,6 +101,82 @@ describe('relance groupée', () => {
   });
 });
 
+describe('relance en fond', () => {
+  test('groupée : réponse immédiate, étape publiée, une seule à la fois, bilan à la fin', async () => {
+    const p1 = fakeSession(), busy = fakeSession();
+    const { a } = make([{ pid: p1, sessionId: ID(1), status: 'idle', title: 'un' }, { pid: busy, sessionId: ID(2), status: 'busy', title: 'travaille' }], { shell: 'pwsh', backWaitMs: 300 });
+    const s = a.startRelaunchMany([p1, busy]);
+    expect(s.reply).toEqual({ started: true, id: 1, total: 2 });
+    expect(a.relaunchJob).toMatchObject({ id: 1, total: 2, stage: 'exit', running: true, result: null });
+    expect(a.startRelaunchMany([p1]).reply).toEqual({ error: 'une relance groupée est déjà en cours' });
+    await s.done;
+    expect(a.relaunchJob).toMatchObject({ id: 1, stage: 'back', running: false });
+    const r = a.relaunchJob!.result as { relaunched: unknown[]; skipped: { title: string }[] };
+    expect(r.relaunched).toEqual([{ title: 'un', sameTab: true }]);
+    expect(r.skipped.map((x) => x.title)).toEqual(['travaille']);
+    expect(isAlive(busy)).toBe(true);
+    expect(a.startRelaunchMany([]).reply).toMatchObject({ started: true, id: 2, total: 0 });   // la suivante peut partir
+  });
+
+  test('une session : réponse dès que /exit est tapé, reprise en fond dans un nouvel onglet, résultat publié', async () => {
+    const p = fakeSession();
+    const open = [{ pid: p, sessionId: ID(1), status: 'idle', title: 'un' }];
+    const { a, calls } = make(open, { comesBack: false });
+    const s = await a.startRelaunch(p);
+    expect(s.reply).toEqual({ error: null, started: true, id: 1 });
+    expect(calls.map((c) => c[0])).toEqual(['send']);             // l'onglet n'est pas encore demandé
+    expect(a.relaunchesView()).toMatchObject([{ id: 1, pid: p, sessionId: ID(1), title: 'un', running: true, result: null }]);
+    expect((await a.startRelaunch(p)).reply).toEqual({ error: 'la relance de cette session est déjà en cours' });
+    await s.done;
+    expect(calls.at(-1)).toEqual(['wt', { args: `-w 0 ${a.resumeTab(ID(1), cwd)}` }]);
+    expect(a.relaunchesView()).toMatchObject([{ id: 1, running: false, result: { error: null } }]);
+    expect(a.relaunchesView(Date.now() + 61000)).toEqual([]);     // oubliée une minute après la fin
+  });
+
+  test('une session : un refus répond tout de suite, rien en fond', async () => {
+    const busy = fakeSession(), draft = fakeSession();
+    const { a } = make([{ pid: busy, sessionId: ID(1), status: 'busy', title: 'travaille' }, { pid: draft, sessionId: ID(2), status: 'idle', title: 'brouillon' }], { sendCode: () => 5 });
+    expect((await a.startRelaunch(busy)).reply).toEqual({ error: "la session n'est pas inactive (statut busy)" });
+    expect(String((await a.startRelaunch(draft)).reply.error)).toContain('brouillon');
+    expect((await a.startRelaunch(4_000_001)).reply).toEqual({ error: 'session introuvable' });
+    expect(a.relaunchesView()).toEqual([]);
+    expect(isAlive(busy) && isAlive(draft)).toBe(true);
+  });
+
+  test('la relance attendue (relaunch) rend le même résultat qu’avant', async () => {
+    const p = fakeSession();
+    const { a, calls } = make([{ pid: p, sessionId: ID(1), status: 'idle', title: 'un' }], { comesBack: false });
+    expect(await a.relaunch(p)).toBeNull();
+    expect(calls.map((c) => c[0])).toEqual(['send', 'wt']);
+  });
+});
+
+describe('page : relance en fond', () => {
+  const js = pageSource();
+  const cut = (name: string): string => { const at = js.indexOf('\nfunction ' + name + '('); expect(at).toBeGreaterThan(0); return js.slice(at, js.indexOf('\n}', at) + 3); };
+  const T = (fr: string): string => fr;
+  const plural = (n: number, one: string, many: string): string => n + ' ' + (n > 1 ? many : one);
+  test('bouton : l’étape pendant la relance, libellé ordinaire sinon', () => {
+    const f = new Function('T', cut('restartBtnLabel') + '; return restartBtnLabel;')(T);
+    expect(f({ running: true, stage: 'exit' }, 'Relancer')).toBe('Relance en cours… sorties');
+    expect(f({ running: true, stage: 'resume' }, 'Relancer')).toBe('Relance en cours… reprises');
+    expect(f({ running: true, stage: 'back' }, 'Relancer')).toBe('Relance en cours… retour des sessions');
+    expect(f({ running: false, stage: 'back' }, 'Relancer')).toBe('Relancer');
+    expect(f(null, 'Relancer')).toBe('Relancer');
+  });
+  test('bilan : relancées, nouveaux onglets, sautées ; échec dit', () => {
+    const f = new Function('T', 'plural', cut('restartSummary') + '; return restartSummary;')(T, plural);
+    expect(f({ relaunched: [{ sameTab: true }, { sameTab: false }], skipped: [{}] })).toBe('2 sessions relancées (dont 1 dans un nouvel onglet) · 1 sautée(s)');
+    expect(f({ relaunched: [{ sameTab: true }], skipped: [] })).toBe('1 session relancée');
+    expect(f({ relaunched: [], skipped: [], error: 'x' })).toBe('relance groupée en échec : x');
+  });
+  test('une session : résultat en une ligne', () => {
+    const f = new Function('T', cut('relaunchSummary') + '; return relaunchSummary;')(T);
+    expect(f({ error: null })).toBe('relancée dans un nouvel onglet — elle réapparaît dans quelques secondes');
+    expect(f({ error: 'session au travail' })).toBe('non relancée : session au travail');
+  });
+});
+
 describe('page : sessions visées par le bouton', () => {
   const js = pageSource();
   const src = /\nfunction restartPlan\(items\) \{[\s\S]*?\n\}\r?\n/.exec(js);

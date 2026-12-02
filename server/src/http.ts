@@ -724,7 +724,7 @@ export class Server {
     const paired = pairedOf(this.d.claudeJson.read(60_000));
     // Points encore à traiter de sessions fermées depuis (points.ts) : l'écran « Points à traiter » les montre aussi.
     const pointsClosed = this.d.points.others(new Set(((st as { sessions?: { sessionId: string }[] }).sessions ?? []).map((s) => s.sessionId)), (id) => this.d.metaCache.get(id)?.title ?? null);
-    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, ...(this.actions.closesView(now).length ? { closes: this.actions.closeJobs } : {}), autoClose: this.watch.closeView, relaunchLater: this.later.view(), snoozed: this.snoozes.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, ...(this.actions.closesView(now).length ? { closes: this.actions.closeJobs } : {}), ...(this.actions.relaunchJob ? { relaunching: this.actions.relaunchJob } : {}), ...(this.actions.relaunchesView(now).length ? { relaunches: this.actions.relaunchJobs } : {}), autoClose: this.watch.closeView, relaunchLater: this.later.view(), snoozed: this.snoozes.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(paired ? { pairedBrowser: paired } : {}),
       // Sonde d'usage présente : la page offre « Remesurer » (/api/quota-refresh) et dit qu'une mesure tourne.
       ...(this.usageProbe ? { quotaProbe: { running: this.usageProbe.running, halted: this.usageProbe.halted } } : {}),
@@ -1015,7 +1015,14 @@ export class Server {
             body = JSON.stringify(r.reply);
           } else body = JSON.stringify(await this.actions.close(target, q.get('force') === '1'));
           break;
-        case '/api/relaunch': if (knownPid) body = JSON.stringify({ error: await this.actions.relaunch(target) }); else { status = 400; body = '{}'; } break;
+        case '/api/relaunch':
+          if (!knownPid) { status = 400; body = '{}'; }
+          else if (q.get('async') === '1') {   // la page : réponse dès que /exit est tapé, sortie et reprise en fond, résultat dans l'état
+            const r = await this.actions.startRelaunch(target);
+            void r.done?.then(() => { this.#dirty = true; this.#closedOld = true; this.#wake?.(); });
+            body = JSON.stringify(r.reply);
+          } else body = JSON.stringify({ error: await this.actions.relaunch(target) });
+          break;
         case '/api/handoff':                              // passation de contexte à une session neuve (handoff.ts)
           if (knownPid) body = JSON.stringify({ error: await this.handoffs.start((await this.d.openSessions()).find((s) => Number(s.pid) === target)) });
           else { status = 400; body = '{}'; }
@@ -1204,7 +1211,17 @@ export class Server {
           if (this.d.points.set(sid, String(pget(j, 'point') ?? ''), st, pget(j, 'by') === 'session' ? 'session' : 'user')) { body = '{"ok":true}'; this.#dirty = true; } else { status = 404; body = JSON.stringify({ error: T('ce point n’est plus ouvert, ou ce geste ne vaut pas pour lui', 'this point is no longer open, or this gesture does not apply to it') }); }
           break;
         }
-        case '/api/relaunch-many': { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify(await this.actions.relaunchMany(arr(pget(j, 'pids')))); break; }
+        case '/api/relaunch-many': {
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; }
+          else if (pget(j, 'async') === true) {   // la page : réponse immédiate, relance en fond, étape et bilan dans l'état
+            const r = this.actions.startRelaunchMany(arr(pget(j, 'pids')));
+            if (r.reply.error) status = 409;
+            void r.done?.then(() => { this.#dirty = true; this.#closedOld = true; this.#wake?.(); });
+            body = JSON.stringify(r.reply);
+          } else body = JSON.stringify(await this.actions.relaunchMany(arr(pget(j, 'pids'))));
+          break;
+        }
         case '/api/git-refresh': {
           const s1 = knownPid ? (await this.d.openSessions()).find((s) => Number(s.pid) === target) : undefined;
           if (s1) { startGitRefresh(this.d, [s1.gitDir]).catch(() => undefined); body = '{"ok":true}'; } else { status = 400; body = '{}'; }
