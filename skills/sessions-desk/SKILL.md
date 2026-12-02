@@ -58,8 +58,12 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   when your message depends on what it is doing.
 - **A timeout does not prove nothing was sent.** After exit code `3`, `read` the session before sending again, or
   `wait` again; do not resend the same message blindly.
-- **One exchange, then report.** Do not start a back-and-forth between sessions on your own, and do not message a
-  session the user did not point at. Summarise for the user what you asked and what came back.
+- **One exchange, then report.** Do not start a back-and-forth between sessions on your own. Summarise for the user
+  what you asked and what came back.
+- **You may write to a session the user did not point at** when your task needs something only it can give: a check
+  on its machine, a fact it holds. Pick the open session whose title or folder fits best, write one complete request
+  that says why you write to it, and name that session to the user in your report. Ask the user only when no session
+  fits, or when several fit equally.
 - A slash command cannot be launched in another session: every message starts with the mark.
 
 ## Caveats: what the user must see before acting
