@@ -2,7 +2,7 @@
 // mondes diffèrent (Trim, Split-Path, conversions « $x », [int]"0$p"…), c'est le comportement PowerShell qui est gardé.
 import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, basename } from 'node:path';
-import { guardedRead, staleStamp, type ReadResult } from './slowfs.ts';
+import { guardedRead, staleStamp, wrote, type ReadResult } from './slowfs.ts';
 
 export const nowMs = (): number => Date.now();
 
@@ -80,11 +80,11 @@ export function readJson(path: string): unknown {
 export const stripBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s);
 
 /** Set-Content -Encoding utf8 : UTF-8 sans BOM (PowerShell 7) et saut de ligne final CRLF. */
-export function setContent(path: string, text: string): void { writeFileSync(path, text + '\r\n', 'utf8'); }
+export function setContent(path: string, text: string): void { writeFileSync(path, text + '\r\n', 'utf8'); wrote(path, Buffer.from(text + '\r\n', 'utf8')); }
 /** Set-Content vers un .tmp puis Move-Item -Force. */
-export function setContentAtomic(path: string, text: string, tmp = path + '.tmp'): void { setContent(tmp, text); renameSync(tmp, path); }
+export function setContentAtomic(path: string, text: string, tmp = path + '.tmp'): void { writeFileSync(tmp, text + '\r\n', 'utf8'); renameSync(tmp, path); wrote(path, Buffer.from(text + '\r\n', 'utf8')); }
 /** Add-Content -Encoding utf8 d'une ligne JSON. */
-export function addContent(path: string, text: string): void { appendFileSync(path, text + '\r\n', 'utf8'); }
+export function addContent(path: string, text: string): void { appendFileSync(path, text + '\r\n', 'utf8'); wrote(path, null); }
 
 /** Date et taille d'un fichier ; null s'il est absent. Tant qu'une lecture de ce fichier a rendu une valeur périmée
  *  (slowfs.ts), ce sont la date et la taille de CETTE valeur : un cache fondé sur elles ne retient pas le périmé. */

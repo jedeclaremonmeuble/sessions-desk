@@ -170,7 +170,7 @@ async function loadLauncher() {
 async function viewLaunchFile(dir, name) {
   const key = dir + '/' + name; if (launchView === key) { launchView = null; launchViewText = null; return renderLauncher(); }
   launchView = key; launchViewText = name.endsWith('.png') ? null : '…'; renderLauncher();
-  if (!name.endsWith('.png')) { try { launchViewText = await (await fetch('/api/launcher/file?path=' + encodeURIComponent(dir + '\\' + name), { cache:'no-store' })).text(); } catch { launchViewText = T('(illisible)', '(unreadable)'); } renderLauncher(); }
+  if (!name.endsWith('.png')) { let t; try { t = await (await fetch('/api/launcher/file?path=' + encodeURIComponent(dir + '\\' + name), { cache:'no-store' })).text(); } catch { t = T('(illisible)', '(unreadable)'); } if (launchView !== key) return; launchViewText = t; renderLauncher(); }
 }
 async function openRunConversation(r) {
   if (!r.sessionId) return say(T('identifiant de session inconnu pour ce run', 'unknown session id for this run'));
@@ -999,7 +999,7 @@ async function viewRunFile(it, name) {
 async function openRunFile(it, name, quiet) {
   const key = it.run.dir + '/' + name;
   runFile = key; runFileText = name.endsWith('.png') ? null : '…'; if (!quiet) renderDetail(true);
-  if (!name.endsWith('.png')) { try { runFileText = await (await fetch('/api/launcher/file?path=' + encodeURIComponent(it.run.dir + '\\' + name), { cache:'no-store' })).text(); } catch { runFileText = T('(illisible)', '(unreadable)'); } if (runFile === key) renderDetail(true); }
+  if (!name.endsWith('.png')) { let t; try { t = await (await fetch('/api/launcher/file?path=' + encodeURIComponent(it.run.dir + '\\' + name), { cache:'no-store' })).text(); } catch { t = T('(illisible)', '(unreadable)'); } if (runFile === key) { runFileText = t; renderDetail(true); } }
 }
 // Livraison DEMANDÉE que le lanceur n'a pas encore prise : il n'y a pas de run tant qu'il n'a pas fait sa passe, donc
 // rien dans la frise — « Livrer la PR » semblait sans effet. PURE (testée) : { at } (moment de la demande, ou null si
@@ -2665,7 +2665,7 @@ function aiChip(kind, it) {
 }
 async function sendOrder(it, o) {
   if (!canWrite || orderUi.busy) return;
-  const key = it.key, pre = waitSig(String(it.run.hd)); orderUi.label = clickedLabel() || ''; orderUi.busy = true; orderUi.result = null; renderOrders(it);
+  const key = it.key, pre = waitSig(String(it.run.hd)), armed = o.order === 'go' && !!orderUi.arm; orderUi.label = clickedLabel() || ''; orderUi.busy = true; orderUi.result = null; renderOrders(it);
   runsTell({ hd: String(it.run.hd), sending: orderUi.label });   // les tuiles des autres fenêtres le disent aussi
   let res;
   try {
@@ -2674,11 +2674,21 @@ async function sendOrder(it, o) {
     res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('ordre refusé (' + r.status + ')', 'order refused (' + r.status + ')')) } : { ok: true, text: '✅ ' + (j.message || T('ordre transmis', 'order sent')) };
   } catch { res = { ok: false, text: T('⛔ lanceur injoignable', '⛔ launcher unreachable') }; }
   if (!res.ok) runsTell({ hd: String(it.run.hd) });   // refusé : l'envoi annoncé aux autres fenêtres est clos
-  if (orderUi.key !== key) return;
-  const arm = res.ok && o.order === 'go' && orderUi.arm;
   // Feu vert accepté : le lanceur n'écrit le run `go` et la nouvelle étape que quelques secondes après avoir répondu.
   // D'ici là la vue relue redisait « Feu vert attendu » et reproposait le geste : retenu comme pour une carte (goHeldFor).
   if (res.ok && o.order === 'go') goHeld.set(String(it.run.hd), headDirOf(byKey(key) || it));
+  // Une AUTRE demande a été ouverte pendant l'envoi : son bloc n'est pas touché, mais l'ordre a bien eu lieu — le
+  // résultat est dit, le feu vert retenu, les autres fenêtres prévenues, la consigne cochée posée. Avant, rien de
+  // cela : « Feu vert » était reproposé sur la demande, et un refus ne se voyait jamais.
+  if (orderUi.key !== key) {
+    const hd = String(it.run.hd);
+    say(refOf(hd) + T(' : ', ': ') + res.text.split(String.fromCharCode(10))[0]);
+    if (res.ok) runsTell({ hd, held: goHeld.get(hd) || null, watch: true, at: Date.now(), pre });
+    if (res.ok && armed) { try { await fetch('/api/launcher/standing', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, on: true }) }); } catch {} }
+    loadRuns();
+    return;
+  }
+  const arm = res.ok && armed;
   orderUi.busy = false; orderUi.result = { ...res, order: o.order, at: Date.now() }; if (res.ok) { orderUi.open = null; orderUi.text = ''; orderUi.arm = false; }
   // Accepté : la tête du bloc dit qu'on attend le lanceur, jusqu'à ce que la demande bouge par rapport à AVANT l'ordre.
   const sentAt = Date.now(); if (res.ok) orderWatched = { hd: String(it.run.hd), at: sentAt, pre, timedOut: false };

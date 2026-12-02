@@ -299,7 +299,10 @@ export function hdSummary(j: unknown): Obj | null {
 }
 const hdCache = new Map<string, { at: number; value: Obj }>();
 /** Oublie la demande gardée : elle vient de changer d'ici (carte répondue), ses échanges sont à relire tout de suite. */
-export function forgetHd(hd: string): void { hdCache.delete(hd); }
+export function forgetHd(hd: string): void { hdCache.delete(hd); hdForgot.set(hd, nowMs()); if (hdForgot.size > 500) hdForgot.delete(hdForgot.keys().next().value!); }
+/** Quand chaque demande a été oubliée : une lecture PARTIE AVANT (outside-prs.ts lit en arrière-plan) rend la demande
+ *  d'avant la réponse — elle est rendue à qui l'a demandée, mais pas gardée. */
+const hdForgot = new Map<string, number>();
 /** Get-LauncherHd : { ...hdSummary } ou { error }. Cache 5 min (1 min sur une erreur) : l'en-tête se redessine toutes les 2 s. */
 export function lookupHd(hd: string, env: NodeJS.ProcessEnv = process.env, tickets: TicketsModule | null = null): Promise<Obj> {
   if (!/^[1-9]\d{0,8}$/.test(hd)) return Promise.resolve({ error: T('demande invalide', 'invalid request') });
@@ -310,13 +313,15 @@ export function lookupHd(hd: string, env: NodeJS.ProcessEnv = process.env, ticke
   if (api && !existsSync(api)) return Promise.resolve({ error: T(`lecture des demandes introuvable (${api})`, `ticket reader not found (${api})`) });
   const args = api ? [env.SD_LAUNCHER_PYTHON || 'python', '-X', 'utf8', api, 'ticket', hd, '--max-chars', String(HD_TEXT_MAX)] : lookupArgs(hd, tickets);
   if (!args) return Promise.resolve({ error: T('lecture des tickets non configurée (modules.tickets.lookup)', 'ticket reading not configured (modules.tickets.lookup)') });
+  const started = nowMs();
   return new Promise((done) => {
     execFile(args[0]!, args.slice(1), { cwd: lookupCwd(args), windowsHide: true, encoding: 'utf8', timeout: 20000, maxBuffer: 8 << 20, env: { ...env, PYTHONIOENCODING: 'utf-8' } },
       (err, stdout) => {
         let v: Obj | null = null;
         if (!err) { try { v = hdSummary(JSON.parse(String(stdout))); } catch { v = null; } }
         const value = v ?? { error: err ? T('demande illisible (hors périmètre du jeton, introuvable ou réseau)', 'ticket unreadable (outside the token scope, not found, or network)') : T('réponse illisible', 'unreadable answer') };
-        hdCache.set(hd, { at: nowMs(), value }); done(value);
+        if (!((hdForgot.get(hd) ?? 0) >= started)) hdCache.set(hd, { at: nowMs(), value });
+        done(value);
       });
   });
 }

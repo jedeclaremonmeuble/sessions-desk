@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { gitCalls, gitInfo } from '../src/gitpr.ts';
+import { gitCalls, gitInfo, newerGit } from '../src/gitpr.ts';
+import type { GitInfo } from '../src/state.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-gitinfo-'));
 const git = (cwd: string, ...a: string[]): string => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', windowsHide: true }).trim();
@@ -71,4 +72,10 @@ describe('état git d\'un dossier', () => {
   test('dossier hors de tout dépôt : null', async () => {
     expect((await read(tmpdir())).info).toBeNull();
   });
+});
+
+test('newerGit : un dossier relu à la demande pendant la passe périodique garde sa lecture la plus récente', () => {
+  const i = (at: number) => ({ at }) as GitInfo;
+  expect(newerGit({ a: i(200), b: i(50) }, { a: i(100), b: i(100), c: i(100) })).toEqual({ b: i(100), c: i(100) });
+  expect(newerGit({}, { a: i(100) })).toEqual({ a: i(100) });
 });

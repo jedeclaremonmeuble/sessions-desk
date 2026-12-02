@@ -1,10 +1,10 @@
 // La demande derrière un run (en-tête du détail) : hdSummary (Get-LauncherHdSummary du .ps1) et lookupHd contre un
 // FAUX lecteur de tickets (SD_LAUNCHER_TICKET_API) — jamais le vrai, qui lit un vrai outil de tickets.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { hdExchanges, hdSummary, lookupHd } from '../src/launcher.ts';
+import { forgetHd, hdExchanges, hdSummary, lookupHd } from '../src/launcher.ts';
 import { parseTickets } from '../src/tickets.ts';
 
 // Le contrat de lecture de tickets.ts, sur un ticket fictif.
@@ -72,7 +72,9 @@ describe('lookupHd : contre un faux lecteur de tickets', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sd-hd-'));
   const api = join(dir, 'fake_tickets.py');
   writeFileSync(api, [
-    'import json, sys',
+    'import json, sys, time',
+    `open(${JSON.stringify(join(dir, 'calls.txt'))}, "a").write(" ".join(sys.argv[1:3]) + ";")`,
+    'if sys.argv[2] == "555": time.sleep(0.5)',
     'if sys.argv[1:3] != ["ticket", sys.argv[2]] or "--max-chars" not in sys.argv: sys.exit(3)',
     'if sys.argv[2] == "404": print("introuvable", file=sys.stderr); sys.exit(1)',
     `print(json.dumps({**json.loads(${JSON.stringify(JSON.stringify(TICKET))}), "id": int(sys.argv[2])}, ensure_ascii=False))`,
@@ -83,6 +85,16 @@ describe('lookupHd : contre un faux lecteur de tickets', () => {
   test('lit la demande et en rend le résumé', async () => {
     const v = await lookupHd('123', env);
     expect(v.hd).toBe(123); expect(v.requester).toBe('MARTIN Camille'); expect(v.exchanges).toHaveLength(2);
+  });
+  test('demande oubliée pendant sa lecture (carte répondue) : la lecture d’avant n’est pas gardée', async () => {
+    const reads = () => readFileSync(join(dir, 'calls.txt'), 'utf8').split(';').filter((l) => l === 'ticket 555').length;
+    const flying = lookupHd('555', env);
+    forgetHd('555');
+    expect((await flying).hd).toBe(555);                    // rendue à qui l'a demandée
+    await lookupHd('555', env);
+    expect(reads()).toBe(2);                                // pas gardée : relue
+    await lookupHd('555', env);
+    expect(reads()).toBe(2);                                // celle d'après la réponse est gardée
   });
   test('échec de la lecture ⇒ erreur lisible ; numéro invalide ⇒ rien lancé', async () => {
     expect((await lookupHd('404', env)).error).toMatch(/demande illisible/);

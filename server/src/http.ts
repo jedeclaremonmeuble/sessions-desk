@@ -246,6 +246,8 @@ export class Server {
   #queue: Queued[] = [];
   #wake: (() => void) | null = null;
   #dirty = false;
+  /** Un geste a été fait depuis le dernier état calculé : `/api/state` attend le suivant (voir cette route). */
+  #stateOld = false;
   /** Module « teams » : ses routes, ses lancements du veilleur, ce qui suit une passation (teams-http.ts). */
   readonly teams: TeamsHttp;
   #firstState!: () => void;
@@ -591,7 +593,16 @@ export class Server {
           if (age > STALE_AFTER_SECONDS) json(res, 503, { ok: false, stale: age, step: this.#loopWatch.current }); else json(res, 200, { ok: true });
           return;
         }
-        case '/api/state': { if (header(req, PEER_HEADER) === undefined) this.peers.touch(nowMs()); const b = await this.#wait(() => this.#state, 20); if (b) { reply(res, 200, JSON_TYPE, b); return; } break; }
+        case '/api/state': {
+          if (header(req, PEER_HEADER) === undefined) this.peers.touch(nowMs());
+          // Un geste vient d'être fait : l'état gardé date d'AVANT lui, et la page qui le relit aussitôt verrait son
+          // geste défait (favori, session masquée, case cochée) jusqu'à l'état suivant. On attend l'état recalculé,
+          // 2 s au plus — au-delà, mieux vaut l'ancien que pas de réponse.
+          const limit = nowMs() + 2000;
+          const b = await this.#wait(() => (this.#stateOld && nowMs() < limit ? null : this.#state), 20);
+          if (b) { reply(res, 200, JSON_TYPE, b); return; }
+          break;
+        }
         case '/api/closed': { const b = await this.#wait(() => this.#closed, 30); if (b) { reply(res, 200, JSON_TYPE, b); return; } break; }
         case '/api/transcript': this.#transcript(url, res); return;
         case '/api/indicators': await this.#indicators(url, res); return;
@@ -885,7 +896,7 @@ export class Server {
           setPhase('état'); lw.step('état');
           const st = await this.d.state();
           void this.peers.tick(now);
-          this.#state = Buffer.from(this.#stateJson(st, now)); this.beat();
+          this.#state = Buffer.from(this.#stateJson(st, now)); this.#stateOld = false; this.beat();
           // Module « aidlc » : passe détachée, lectures seules — aussi sur un serveur en lecture seule. Sa commande
           // du poste, elle, est une tâche de fond : pas lancée quand elles sont interdites.
           const am = this.cfg.modules.aidlc;
@@ -922,7 +933,7 @@ export class Server {
             // Identité absente (serveur lancé avant Tailscale) : relue toutes les 30 s ; sinon `tailscale serve` chaque minute.
             if (now - this.#relayCheckedAt >= (this.remoteOrigin === null ? 30_000 : 60_000)) { void this.checkRelay(); void this.#ensureRelay(); }
           }
-        } catch (e) { this.logError(`état : ${(e as Error).message}`); }
+        } catch (e) { this.#stateOld = false; this.logError(`état : ${(e as Error).message}`); }
       }
       if (this.#dirty || now - lastClosed >= 15000) { lastClosed = now; setPhase('fermées'); lw.step('fermées'); try { this.#closed = Buffer.from(JSON.stringify(await this.d.closed())); } catch { /* idem */ } void this.d.saveMeta(now); }
       this.#dirty = false;
@@ -934,7 +945,7 @@ export class Server {
       if (!item) continue;
       lw.step(`requête ${item.req.method ?? 'GET'} ${item.path}`);
       const isAction = await withLang(langOf(item.req.headers['x-sd-lang']), () => this.#process(item));
-      if (isAction) this.#dirty = true;
+      if (isAction) { this.#dirty = true; this.#stateOld = true; }
     }
   }
 
@@ -1082,7 +1093,8 @@ export class Server {
           const id = isObjBody(j) ? pget(j, 'id') : null, axis = isObjBody(j) ? pget(j, 'axis') : null, v = isObjBody(j) ? pget(j, 'v') : null;
           if (typeof id !== 'string' || typeof axis !== 'string' || typeof v !== 'string') { status = 400; body = '{}'; break; }
           const err = this.d.setTag(id, axis, v, psTruthy(pget(j, 'on')));
-          if (err) { status = 400; body = JSON.stringify({ error: err }); } else body = JSON.stringify({ tags: this.d.sessionTags(id) });
+          // La vue gardée du lanceur porte les tags de ses runs : sans cela elle rendait encore ceux d'avant.
+          if (err) { status = 400; body = JSON.stringify({ error: err }); } else { body = JSON.stringify({ tags: this.d.sessionTags(id) }); this.launcher.invalidate(); }
           break;
         }
         case '/api/hide': { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify({ changed: this.d.setHidden(arr(pget(j, 'ids')), psTruthy(pget(j, 'on'))) }); break; }

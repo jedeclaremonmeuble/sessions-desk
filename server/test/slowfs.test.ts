@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { ScheduleScan } from '../src/scheduled.ts';
 import { startReadGuard, type ReadGuard } from '../src/slowfs.ts';
-import { fileSize, mtimeMs, readJson, readTail, readTailSoft, readText, transcriptCreatedAt } from '../src/util.ts';
+import { addContent, fileSize, mtimeMs, readJson, readTail, readTailSoft, readText, setContentAtomic, transcriptCreatedAt } from '../src/util.ts';
 import { sleep } from './parity/harness.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-slowfs-'));
@@ -50,6 +50,24 @@ test('fichier qui répond : contenu frais, absent = undefined / null / []', asyn
   writeFileSync(f('queue.jsonl'), 'tronquée\nb\n\nc\n');
   expect(readTail(f('queue.jsonl'), 6)).toEqual(['b', 'c']);                 // 1re ligne, coupée, sautée
   expect(await until(() => readTailSoft(f('queue.jsonl'), 1 << 20), (r) => r !== undefined)).toEqual({ size: 15, lines: ['tronquée', 'b', 'c'] });
+});
+
+test('fichier lent écrit par ce processus : la lecture suivante rend ce qui vient d’être écrit, pas la valeur d’avant', async () => {
+  const p = f('lent-magasin.json');
+  put(p, '{"v":1}', 1_700_000_000_000);
+  expect(readJson(p)).toEqual({ v: 1 });                                     // valeur gardée : celle d'avant l'écriture
+  setContentAtomic(p, '{"v":2}');
+  const [v2, t2] = timed(() => readJson(p));                                  // l'ouverture traîne : sans cela, { v: 1 }
+  expect(v2).toEqual({ v: 2 }); expect(t2).toBeLessThan(NOT_WAITED);
+  setContentAtomic(p, '{"v":3}');                                            // pendant que la lecture précédente vole encore
+  expect(readJson(p)).toEqual({ v: 3 });
+  await sleep(SLOW + 300);
+  expect(readJson(p)).toEqual({ v: 3 });                                     // la lecture en vol, finie, n'a rien remis d'ancien
+  const q = f('lent-journal.jsonl');
+  put(q, 'a\n', 1_700_000_000_000);
+  expect(readText(q)).toBe('a\n');
+  addContent(q, 'b');                                                        // contenu inconnu : la valeur gardée est oubliée
+  expect(readText(q)).toBe('a\nb\r\n');
 });
 
 test('petit fichier lent : la 1re lecture attend, les suivantes rendent la valeur précédente sans figer, avec SA date', async () => {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   conversationCounts, conversationRows, conversationsView, conversationThread, convFromPreview, convMsgFrom, convThread, defaultConfig, defaultConversations, htmlLines, loginScope, markConversationSeen,
-  mentionsOwner, replyHtml, runConversations, saveWait, sendChatReply, setOwner, writeSummary,
+  keepNewerChats, mentionsOwner, replyHtml, runConversations, saveWait, sendChatReply, setOwner, writeSummary,
   type ConvChat, type ConvMsg, type ConvState, type GraphMessage, type InboundState, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -119,6 +119,23 @@ describe('passe et fichiers', () => {
   }
   const LIST = '/me/chats?$expand=lastMessagePreview';
 
+  test('réponse partie de la page pendant la passe : son « dernier mot » n’est pas défait par la liste lue avant', async () => {
+    const list = { [LIST]: { value: [{ id: 'c1', chatType: 'oneOnOne', lastMessagePreview: preview() }] } };
+    await runConversations(dir, cfg, ME, graphOf(list), { dryRun: false, now: NOW });
+    const seen = readState().chats.c1!;
+    // La passe a déjà lu la liste (dernier mot : l'autre) quand la réponse de la page écrit le sien dans le fichier.
+    const during = async <T>(path: string): Promise<T> => {
+      const r = await graphOf(list)<T>(path);
+      const st = readState(); st.chats.c1 = { ...seen, lastId: '2000', lastAt: seen.lastAt + MIN, who: 'me', excerpt: 'Réponse' };
+      writeFileSync(join(dir, '_conversations.json'), JSON.stringify(st));
+      return r;
+    };
+    await runConversations(dir, cfg, ME, during, { dryRun: false, now: NOW + 2 * MIN });
+    expect(readState().chats.c1).toMatchObject({ lastId: '2000', who: 'me', excerpt: 'Réponse' });
+    const st = { v: 1 as const, since: 0, at: 0, chats: { a: { ...seen, lastAt: 10 }, b: { ...seen, lastAt: 10 } } };
+    keepNewerChats(st, { v: 1, since: 0, at: 0, chats: { a: { ...seen, lastAt: 11, excerpt: 'neuf' }, b: { ...seen, lastAt: 9, excerpt: 'vieux' }, c: seen } });
+    expect([st.chats.a.excerpt, st.chats.b.excerpt, Object.keys(st.chats)]).toEqual(['neuf', seen.excerpt, ['a', 'b']]);
+  });
   test('liste les chats de la fenêtre, lit le nom une seule fois, s’arrête au premier trop ancien', async () => {
     const calls: string[] = [];
     const graph = graphOf({
