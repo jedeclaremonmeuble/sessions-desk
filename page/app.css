@@ -125,6 +125,8 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .twaits.indic .tw.hk { color:var(--mute); overflow-wrap:anywhere; } .twaits.indic .tw.hk.bad { color:var(--ask); }
 .twaits .tw.val.wd { text-decoration:line-through; opacity:.6; } .twaits .tx.q { font-style:italic; }
 /* Tâches programmées par la session (scheduled.ts) : bien visibles, la session ne doit pas être fermée avant. */
+.agspin::before { content:'✻'; display:inline-block; width:1.1em; text-align:center; margin-right:2px; animation:sd-spin 1.2s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .agspin::before { animation:none; } }
 .tw.sched, .twaits .tw.sched { color:var(--shell); font-weight:600; } .tag.sched { color:var(--shell); font-weight:600; }
 .twaits.sched { border-left:3px solid var(--shell); padding:4px 8px; background:color-mix(in srgb, var(--shell) 8%, transparent); border-radius:0 6px 6px 0; }
 .twaits.sched .tx.warn { color:var(--ask); font-weight:600; }
