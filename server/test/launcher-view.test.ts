@@ -377,6 +377,20 @@ describe('demande close : abandonnée par l’utilisateur, ou traitée hors du l
     expect(view({ stage: 'dev-abandoned', waitingOn: 'recap', phase: 'dev', outcome: 'ready' }).orders).toEqual(['session']);
     expect(view({ stage: 'dev-failed', waitingOn: 'recap', phase: 'diagnostic' }).orders).toEqual(['session', 'verdict']);
   });
+  test('portée par une session : close comme « traitée », mais dite « portée par une session », et rendue au retrait de la marque', () => {
+    // Cas vécu : HD-111111 diagnostiquée, puis reprise par une session ; la carte proposait encore le feu vert.
+    for (const stage of ['diagnosis-held', 'diagnosis-skipped', 'dev-abandoned']) {
+      const v = view({ stage, waitingOn: 'recap', sessionHandled: true });
+      expect(v, stage).toMatchObject({ closed: 'session', abandon: false, todo: null, standing: false, ball: 'done', band: { look: 'none', kind: 'session-handled' } });
+      expect(v.orders, stage).not.toContain('go');
+    }
+    // Marque retirée : le lanceur rend l'attente et le champ disparaît — les gestes reviennent.
+    expect(view({ stage: 'diagnosis-held', waitingOn: 'actor' })).toMatchObject({ closed: null, abandon: true, orders: ['go', 'verdict'] });
+    // Sans `recap`, le champ seul ne ferme rien : c'est le lanceur qui dit que plus personne n'est attendu.
+    expect(view({ stage: 'diagnosis-held', waitingOn: 'actor', sessionHandled: true }).closed).toBeNull();
+    // Une PR liée mergée reste « livrée hors du lanceur ».
+    expect(view({ stage: 'dev-abandoned', waitingOn: 'recap', sessionHandled: true, outside: { pr: 4320 } }).band?.kind).toBe('merged-outside');
+  });
   test('ni une demande ouverte, ni une demande livrée, ne sont « closes »', () => {
     for (const stage of [null, ...STAGES]) expect(view({ stage, waitingOn: 'actor' }).closed, String(stage)).toBeNull();
     expect(view({ stage: 'in-production', waitingOn: 'recap', phase: 'production' })).toMatchObject({ closed: null, ball: 'done' });
