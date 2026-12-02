@@ -25,6 +25,7 @@ const mosaicUnseen = new Function('runSeenSig', `${js.match(/\nfunction mosaicUn
 const mosaicCardRows = extract('mosaicCardRows', 'form');
 const mosaicArrange = extract('mosaicArrange', 'tiles, kinds, sort');
 const mosaicKindsToggle = extract('mosaicKindsToggle', 'kinds, kind, offered');
+const mosbtnAction = extract('mosbtnAction', 'open, shift, inMosaicWin, narrow');
 
 const NOW = 100_000;
 const ses = (key: string, state: string, since: number, o: Record<string, unknown> = {}) => ({ kind: 'open', key, sessionId: key, state, since, reply: 'réponse de ' + key, ...o });
@@ -134,6 +135,21 @@ describe('« Écarter » une demande du lanceur', () => {
     expect(mosaicUnseen(items, {})).toEqual(items);
     expect(mosaicUnseen(items, null)).toEqual(items);
     expect(mosaicUnseen([ses('x', 'done', 1)], { x: runSeenSig(ses('x', 'done', 1)) })[0].hidden).toBeUndefined();
+  });
+});
+
+describe('mosbtnAction : ce que fait un clic sur ⊞', () => {
+  test('par défaut, la mosaïque s’ouvre dans sa propre fenêtre', () => {
+    expect(mosbtnAction(false, false, false, false)).toBe('popup');
+  });
+  test('Maj+clic, fenêtre de la mosaïque ou écran étroit : ici', () => {
+    expect(mosbtnAction(false, true, false, false)).toBe('here');
+    expect(mosbtnAction(false, false, true, false)).toBe('here');
+    expect(mosbtnAction(false, false, false, true)).toBe('here');
+  });
+  test('déjà affichée ici : le clic la ferme, Maj ou non', () => {
+    expect(mosbtnAction(true, false, false, false)).toBe('close');
+    expect(mosbtnAction(true, true, true, true)).toBe('close');
   });
 });
 

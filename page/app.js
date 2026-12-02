@@ -62,7 +62,7 @@ function applyStaticText() {
   set('wtbtn', 'title', 'Worktrees du poste : ce qui est en cours, ce qui est livré et peut être supprimé  ( w )', 'Worktrees on this machine: what is in progress, what is delivered and can be removed  ( w )');
   set('deploybtn', 'title', 'Déploiements : ce que la production porte, ce qui attend d’y partir, ce qui vient d’y arriver  ( y )', 'Deployments: what production runs, what awaits deployment, what just arrived  ( y )');
   set('launchbtn', 'title', 'Demandes du lanceur : ce qui t’attend, ce qu’il travaille, ce que tu as répondu ; puis son état et ses runs  ( l )', 'Launcher requests: what waits for you, what it works on, what you answered; then its status and runs  ( l )');
-  set('mosbtn', 'title', 'Mosaïque : tout ce qui t’attend, en tuiles — à poser sur un autre écran  ( g )', 'Mosaic: everything waiting for you, as tiles — put it on another screen  ( g )');
+  set('mosbtn', 'title', 'Mosaïque : tout ce qui t’attend, en tuiles, dans sa propre fenêtre à poser sur un autre écran — Maj+clic ou g : dans cette fenêtre', 'Mosaic: everything waiting for you, as tiles, in its own window to put on another screen — Shift+click or g: in this window');
   set('boardbtn', 'title', 'Tableau par projet : à cadrer → en cours → en recette → à merger → livré  ( t )', 'Board by project: to scope → in progress → in review → to merge → shipped  ( t )');
   set('bcbtn', 'title', 'Écrire le même message à plusieurs sessions', 'Send the same message to several sessions');
   set('newbtn', 'title', 'Lancer une nouvelle session  ( + )', 'Start a new session  ( + )');
@@ -3836,7 +3836,7 @@ function mosaicBar(force) {
     box.append(el('span', 'mfbusy'), shown, el('span', 'mnotice'), sw);
     if (window.name !== MOSAIC_WIN) {
       const b = el('button', 'mpop', T('↗ Dans une fenêtre', '↗ In a window')); b.onclick = mosaicPopup;
-      b.title = T('Ouvrir la mosaïque dans sa propre fenêtre, à poser sur un autre écran ; cette fenêtre revient à la page habituelle  ( Maj+clic sur ⊞ )', 'Open the mosaic in its own window, to put on another screen; this window goes back to the usual page  ( Shift+click on ⊞ )');
+      b.title = T('Ouvrir la mosaïque dans sa propre fenêtre, à poser sur un autre écran ; cette fenêtre revient à la page habituelle  ( clic sur ⊞ )', 'Open the mosaic in its own window, to put on another screen; this window goes back to the usual page  ( click on ⊞ )');
       box.append(b);
     }
   }
@@ -4073,6 +4073,14 @@ function applyRail() {
   document.addEventListener('pointerdown', e => { if (railPeek && !e.composedPath().includes(document.querySelector('aside'))) setPeek(false); });
 }
 if (winChan && !FILE_WIN) winChan.postMessage({ t:'hello' });   // une fenêtre qui s'ouvre demande aux autres ce qu'elles montrent et leurs brouillons
+// Clic sur ⊞ : la mosaïque s'ouvre par défaut dans SA PROPRE FENÊTRE (à poser sur un autre écran) ; Maj+clic l'ouvre ici.
+// Déjà affichée ici : le clic la ferme. Dans la fenêtre de la mosaïque elle-même, ou sur un écran étroit (téléphone,
+// où une fenêtre n'est qu'un onglet de plus), elle s'ouvre ici. La touche g l'ouvre toujours ici.
+// mosbtnAction est PURE (testée par server/test/mosaic-page.test.ts) : 'close', 'here' ou 'popup'.
+function mosbtnAction(open, shift, inMosaicWin, narrow) {
+  if (open) return 'close';
+  return shift || inMosaicWin || narrow ? 'here' : 'popup';
+}
 // La mosaïque dans sa propre fenêtre (à poser sur un autre écran) ; celle-ci revient à la page habituelle.
 function mosaicPopup() {
   const w = window.open(location.pathname + '?view=mosaic', MOSAIC_WIN, 'popup,width=1280,height=900');
@@ -9904,7 +9912,7 @@ $('cfgbtn').hidden = !canWrite; $('cfgbtn').onclick = () => { void openCfg(); };
 $('cfgcheck').onclick = () => { void cfgSend('check'); }; $('cfgsave').onclick = () => { void cfgSend('save'); }; $('cfgclose').onclick = () => $('cfgdlg').close();
 $('bcbtn').onclick = () => bcMode ? closeBc() : openBc();
 $('boardbtn').onclick = () => boardMode ? closeBoard() : openBoard();
-$('mosbtn').onclick = e => e.shiftKey ? mosaicPopup() : mosaicMode ? closeMosaic() : openMosaic();
+$('mosbtn').onclick = e => { const a = mosbtnAction(mosaicMode, e.shiftKey, window.name === MOSAIC_WIN, NARROW.matches); a === 'close' ? closeMosaic() : a === 'popup' ? mosaicPopup() : openMosaic(); };
 $('launchbtn').onclick = () => launchMode ? closeLauncher() : openLauncher();
 $('deploybtn').onclick = () => deployMode ? closeDeploys() : openDeploys();
 $('wtbtn').onclick = () => wtMode ? closeWorktrees() : openWorktrees();
