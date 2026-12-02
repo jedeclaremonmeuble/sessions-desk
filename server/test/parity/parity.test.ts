@@ -303,6 +303,7 @@ describe.each(KINDS)('serveur %s', (kind) => {
     test('après un redémarrage de Windows : la session vue vivante avant est proposée', () => {
       expect(state.reboot.sessions.map((x: any) => x.sessionId)).toEqual([fx.ids.H]);
       expect(state.reboot.sessions[0]).toMatchObject({ title: 'Session fermée H', pr: null });
+      expect(state.reboot.back).toBe(0);   // aucune des sessions d'avant n'est encore revenue
     });
   });
 
