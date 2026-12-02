@@ -421,11 +421,13 @@ function businessAsk(qs, to, work, en) {
     : ', reporte-la dans le questionnaire de l’étape en cours' + (work.stage ? ' (' + work.stage + ')' : '') + ' du travail ' + work.intent + ', comme réponse donnée par ' + who + ',') : ',';
   const steps = en ? [
     'Write for someone who has not followed the work: the context in two sentences, then each question with its id (Q1, Q2…) and its options in plain words, without technical vocabulary.',
+    'If every question is settled by a plain yes (no choice between options), end your message with: "A 👍 on this message counts as your approval." Otherwise leave that sentence out.',
     'Declare each question right after sending, with the same ids (`validation expect`).',
     'Then end your turn: the reply will be handed to you here.',
     'When it arrives, record each decision (`validation record`)' + where + ' and resume where you stopped, without asking me again. If the reply settles only some of the questions, go on with what does not depend on the others.',
   ] : [
     'Écris pour quelqu’un qui n’a pas suivi le travail : le contexte en deux phrases, puis chaque question avec son identifiant (Q1, Q2…) et ses options en mots simples, sans vocabulaire technique.',
+    'Si chaque question se valide par un simple oui (aucun choix entre des options), termine ton message par : « Un 👍 sur ce message vaut validation. » Sinon ne mets pas cette phrase.',
     'Déclare chaque question juste après l’envoi, avec les mêmes identifiants (`validation expect`).',
     'Rends ensuite la main : la réponse te sera remise ici.',
     'Quand elle arrive, enregistre chaque décision (`validation record`)' + where + ' puis reprends là où tu t’es arrêtée, sans me redemander. Si la réponse ne tranche qu’une partie des questions, avance sur ce qui ne dépend pas des autres.',

@@ -164,6 +164,8 @@ export interface Wait {
   /** TEAMS : qui a réagi au message de la question (reactionsSeen). Graph ne dit pas qui l'a lu : sans réaction, rien
    *  n'est su — jamais « vu par personne ». */
   seen?: Seen[];
+  /** TEAMS : les personnes dont la réaction d'accord (`reactionSignals`) a déjà été remise à la session. */
+  reactTold?: string[];
 }
 /** Quelqu'un a vu une note (première vue, telle que l'outil de tickets la trace). « Vu » : affichée, pas forcément lue. */
 export interface Seen { name: string; at: number; /** Teams : la réaction posée sur le message (👍…). */ reaction?: string }
@@ -704,6 +706,53 @@ export function reactionsSeen(w: Pick<Wait, 'messageId'>, messages: GraphMessage
     if (!old || at < old.at) by.set(id, { name: clip(r.user?.user?.displayName || known.get(id) || 'quelqu\'un', 60), at, ...(reaction ? { reaction } : {}) });
   }
   return [...by.values()].sort((a, b) => a.at - b.at).slice(0, SEEN_MAX);
+}
+/** Les réactions qui peuvent valoir un accord : elles sont remises à la session, qui juge selon sa question. Les autres
+ *  (😆, 😮, 😢, 😠…) ne disent que « vu ». */
+const REACTION_SIGNALS = new Set(['👍', '❤']);
+/** Une réaction sans sa teinte de peau ni son sélecteur de présentation (« 👍🏽 » et « ❤️ » comptent). Pur. */
+const bareReaction = (r: string): string => r.replace(/[\u{1F3FB}-\u{1F3FF}\uFE0F]/gu, '');
+/** Les réactions d'accord à remettre à la session : posées par une personne à qui la question est adressée (`tos` ;
+ *  aucune de nommée : par n'importe qui d'autre), et pas déjà remises (`told` : les noms). Pur. */
+export function reactionSignals(seen: Seen[] | undefined, tos: readonly (string | null | undefined)[], told: string[] = []): Seen[] {
+  const ok = (seen ?? []).filter((s) => s.reaction && REACTION_SIGNALS.has(bareReaction(s.reaction)));
+  const c = seenCase(ok.length ? ok : undefined, tos);
+  return (c.kind === 'target' || c.kind === 'some' ? c.by : []).filter((s) => !told.includes(s.name));
+}
+/** Le message de la question dit-il à son lecteur qu'un 👍 vaut validation (`html` : son corps tel que Graph le rend,
+ *  où l'emoji est un caractère ou l'`alt` d'une image) ? C'est la session qui l'écrit, pour une question métier qui
+ *  se valide par un oui : sans cette phrase, un pouce ne s'enregistre pas comme décision. Pur. */
+export function thumbValidates(html: string | null | undefined): boolean {
+  const raw = html ?? '';
+  return raw.includes('👍') && /vaut (?:pour )?(?:votre |ta |ton )?(?:validation|accord)|counts as (?:your )?(?:approval|validation)/i.test(raw.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' '));
+}
+/** Le texte gardé comme preuve d'une validation donnée par réaction (`saveEvidence`) : la citation à enregistrer en est
+ *  un extrait. */
+export const REACTION_QUOTE = 'réaction au message de la question';
+export const reactionEvidence = (s: Seen): string => `${s.reaction ?? ''} ${REACTION_QUOTE} (sans réponse écrite)`.trim();
+/** Ce que la session reçoit quand quelqu'un réagit à sa question sans écrire : le fait, et à elle de juger. Une réaction
+ *  ne ferme pas l'attente. Question métier déclarée (`val`) : la réaction ne s'enregistre comme décision que si le
+ *  message disait qu'un 👍 vaut validation (`val.record` : la commande, `val.ids` : la preuve gardée pour chaque
+ *  personne de `by`) ; sinon la session demande un écrit. Pur. */
+export function reactionText(w: Wait, by: Seen[], dismissCmd: string, val?: { open: ValItem[]; record?: string; ids?: string[] }): string {
+  if (val?.open.length) {
+    const who = w.chatLabel ? `« ${w.chatLabel} »` : 'ton interlocuteur';
+    const names = clip(by.map((s, i) => `${s.name} (${s.reaction} ${hhmm(s.at)}${val.record && val.ids?.[i] ? `, message ${val.ids[i]}` : ''})`).join(', '), 240);
+    const head = `👍 Réaction sans réponse écrite dans le fil ${who} : ${names} ${by.length > 1 ? 'ont' : 'a'} réagi à ton message du ${hhmm(w.firstSentAt ?? w.sentAt)} « ${clip(w.excerpt, 160)} ». Rien n'a été écrit. Questions déclarées dans ce fil : ${questionList(val.open)}.`;
+    return val.record
+      ? `${head} Ton message disait qu'un 👍 vaut validation : pour chaque question que ce message posait et qui se valide par un oui, enregistre la décision, une commande par question : ${val.record} --message <id ci-dessus> --q <Q1…> --question "<la question posée>" --decision valide --quote "${REACTION_QUOTE}" --hd HD-xxxxxx|aucun`
+        + ' Une question qui demandait un choix entre des options ou une précision n\'est pas tranchée par un pouce : ne l\'enregistre pas, demande la réponse par écrit. Dis dans ton compte rendu que la validation a été donnée par réaction. Une validation métier n\'est jamais un go.'
+      : `${head} Ton message ne disait pas qu'un 👍 vaut validation : cette réaction ne s'enregistre pas comme décision (pas de « validation record »). S'il te faut la décision, demande une confirmation écrite d'une ligne ; l'attente reste ouverte.`;
+  }
+  return reactionSignalText(w, by, dismissCmd);
+}
+function reactionSignalText(w: Wait, by: Seen[], dismissCmd: string): string {
+  const who = w.chatLabel ? `« ${w.chatLabel} »` : 'ton interlocuteur';
+  const names = clip(by.map((s) => `${s.name} (${s.reaction} ${hhmm(s.at)})`).join(', '), 160);
+  return `👍 Réaction sans réponse écrite dans le fil ${who} : ${names} ${by.length > 1 ? 'ont' : 'a'} réagi à ton message du ${hhmm(w.firstSentAt ?? w.sentAt)} « ${clip(w.excerpt, 160)} ». Rien n'a été écrit.`
+    + ' À toi de juger selon ta question. Si elle appelait un simple accord (« ok pour… ? », « je fais X, ça te va ? ») et que cette réaction y répond sans ambiguïté, prends-la pour cet accord : continue, dis-le dans ton compte rendu'
+    + ` (accord donné par réaction, pas par écrit) et ferme l'attente : ${dismissCmd}`
+    + ' Si elle appelait un choix, une information ou une précision, la réaction n\'y répond pas : l\'attente reste ouverte et les relances suivent leur cours.';
 }
 /** Les réactions d'un message nomment-elles toutes leur auteur (sinon : lire les membres du fil) ? Pur. */
 export function reactionsUnnamed(w: Pick<Wait, 'messageId'>, messages: GraphMessage[], meId: string): boolean {
@@ -3700,7 +3749,7 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
   }
 }
 
-export interface PassResult { live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Fils de sessions fermées masqués dans Teams. */ hidden?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number } }
+export interface PassResult { live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Réactions d'accord remises à une session. */ reacted?: number; /** Fils de sessions fermées masqués dans Teams. */ hidden?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number } }
 export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Masquage des fils (tests). */ roomHide?: (chatIds: string[]) => Promise<RoomsVisible>; /** Poste veilleur et autres postes (tests). */ hubAsk?: (items: GraphItem[]) => Promise<unknown>; shareAsk?: (machine: string) => Promise<{ status: number; body: unknown }>; selfName?: () => Promise<string | null>; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
 export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions): Promise<PassResult> {
   const now = opts.now ?? Date.now(), cal = cfg.calendar;
@@ -3851,7 +3900,22 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
         const forced = !!w.forceRemindAt;
         const held = grouped && digestable(w, now);
         if (held) pending.push(w);
-        if (st && now >= st.at && (forced || inBusinessHours(now, cal))) {
+        // Réaction d'accord (👍, ❤️) d'une personne à qui la question est posée : remise à la session, une fois par
+        // personne. Elle juge si cela répond ; l'attente reste ouverte tant qu'elle ne la ferme pas.
+        const asked = openFor(dir, w, now);
+        const signals = opts.dryRun ? [] : reactionSignals(w.seen, asked.map((i) => i.to), w.reactTold);
+        if (signals.length) {
+          const self = opts.selfCmd ?? 'node teams-watcher.ts';
+          // Question métier dont le message disait « un 👍 vaut validation » : la réaction est gardée comme preuve, la session peut l'enregistrer.
+          const said = asked.length > 0 && thumbValidates(msgs.find((x) => x.id === w.messageId)?.body?.content);
+          const ids = said ? signals.map((_, i) => `${w.messageId}-r${(w.reactTold?.length ?? 0) + i + 1}`) : [];
+          if (said) saveEvidence(validationsDir(dir), w.sessionId, 'teams', w.chatId, signals.map((s, i) => ({ id: ids[i]!, at: s.at, from: s.name, text: reactionEvidence(s), files: [] })));
+          const d = await deliver(w, reactionText(w, signals, `${self} act dismiss ${w.sessionId} ${w.messageId}`, { open: asked, ...(said ? { record: `${self} validation record --session ${w.sessionId} --channel teams`, ids } : {}) }));
+          w = d.ok ? { ...d.w, reactTold: [...(w.reactTold ?? []), ...signals.map((s) => s.name)] } : d.w;
+          if (d.ok) res.reacted = (res.reacted ?? 0) + 1;
+        }
+        // La session vient d'être réveillée pour la réaction : la relance attend la passe suivante.
+        else if (st && now >= st.at && (forced || inBusinessHours(now, cal))) {
           // Qui a réagi sans répondre, face aux personnes à qui la question est posée. Sans réaction : rien n'est su.
           const read = (): SeenCase => seenCase(w.seen?.length ? w.seen : undefined, openFor(dir, w, now).map((i) => i.to));
           const cmd = `${opts.selfCmd ?? 'node teams-watcher.ts'} act dismiss ${w.sessionId} ${w.messageId}`;
@@ -4221,7 +4285,7 @@ async function main(argv: string[]): Promise<number> {
     const line = JSON.stringify({ at: t0, ms: Date.now() - t0, ...r, inbound: i ? { ...i, preview: undefined } : undefined });
     console.log(line);
     for (const p of i?.preview ?? []) console.log(`  demande entrante — ${p}`);
-    if (r.live || r.read || r.hidden || r.links || r.errors.length || (i && (i.opened || i.followed || i.skipped || i.deferred))) appendFileSync(join(dir, '_watcher.log'), line + '\n');
+    if (r.live || r.read || r.reacted || r.hidden || r.links || r.errors.length || (i && (i.opened || i.followed || i.skipped || i.deferred))) appendFileSync(join(dir, '_watcher.log'), line + '\n');
     return 0;
   } catch (e) {
     appendFileSync(join(dir, '_watcher.log'), JSON.stringify({ at: t0, error: String((e as Error).message) }) + '\n');

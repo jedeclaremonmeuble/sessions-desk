@@ -17,11 +17,14 @@ describe('businessAsk', () => {
     expect(businessAsk([], 'Camille Martin', null)).toBe('');
     expect(businessAsk(null, 'Camille Martin', null)).toBe('');
   });
-  test('une question : son identifiant, son en-tête, ses options, puis les quatre consignes', () => {
+  test('une question : son identifiant, son en-tête, ses options, puis les cinq consignes', () => {
     const t = businessAsk([q1], ' Camille  Martin ', null).split('\n');
     expect(t[0]).toContain('cette question'); expect(t[0]).toContain('Camille Martin.');
     expect(t.slice(1, 5)).toEqual(['', 'Q1 (Délai) : Quel délai de rappel ?', '  - 24 h — le lendemain', '  - 48 h']);
-    expect(t.filter((l) => /^\d\. /.test(l))).toHaveLength(4);
+    expect(t.filter((l) => /^\d\. /.test(l))).toHaveLength(5);
+    // Un pouce ne vaut validation que si le message le dit : la consigne le fait écrire quand un oui suffit.
+    expect(t.find((l) => l.startsWith('2. '))).toContain('« Un 👍 sur ce message vaut validation. »');
+    expect(businessAsk([q1], 'Camille Martin', null, true)).toContain('"A 👍 on this message counts as your approval."');
     expect(t.join('\n')).toContain('`validation expect`'); expect(t.join('\n')).toContain('`validation record`');
     expect(t.join('\n')).not.toContain('questionnaire');
   });
