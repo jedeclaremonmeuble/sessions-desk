@@ -4,7 +4,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyStepLine, newSteps, stepList, stepRefs, StepsScan, stepsView } from '../src/steps.ts';
+import { applyStepLine, newSteps, stepList, stepRefs, stepRefsOf, StepsScan, stepsView } from '../src/steps.ts';
 import { McpScan } from '../src/mcp.ts';
 
 const PLAN = 'Deux pistes :\n\n1. **Traduire le renvoi** là où il apparaît.\n2. **Un bloc « Étapes »** dans la colonne : \n   - détail\n\nLaquelle ?';
@@ -38,6 +38,12 @@ describe('stepList', () => {
     expect(stepList('1.5 Go libres\n2026. Année\n2 fichiers')).toBeNull();
     expect(stepList('')).toBeNull();
   });
+  test('un lot scindé : « 1, 2a, 2b, 3 » se suivent, la lettre en minuscule', () => {
+    expect(stepList('## Lot 1 — Lecture\n## Lot 2a — Mesure\n## Lot 2B — Reprise\n## Lot 3 — Tests')).toEqual([{ n: 1, text: 'Lecture' }, { n: 2, sub: 'a', text: 'Mesure' }, { n: 2, sub: 'b', text: 'Reprise' }, { n: 3, text: 'Tests' }]);
+    expect(stepList('1. a\n2a. b\n2b. c')!.map((s) => s.n + (s.sub ?? ''))).toEqual(['1', '2a', '2b']);
+    // « 2b » sans « 2a » avant lui ne suit pas le 1 : pas une suite.
+    expect(stepList('Lot 1 — a\nLot 2b — c')).toBeNull();
+  });
   test('un intitulé long reste entier ; seul un intitulé démesuré est coupé', () => {
     expect(stepList('1. ' + 'x'.repeat(200) + '\n2. b')![0]!.text).toBe('x'.repeat(200));
     expect(stepList('1. ' + 'x'.repeat(700) + '\n2. b')![0]!.text).toBe('x'.repeat(600) + '…');
@@ -68,6 +74,15 @@ describe('stepRefs', () => {
     expect(stepRefs('lots 1 to 2 et 5')).toEqual([1, 2, 5]);
     expect(stepRefs('prends la 2 à gauche')).toEqual([]);
     expect(stepRefs('fais la 2, à toi')).toEqual([2]);
+  });
+  test('la lettre d’un lot scindé', () => {
+    expect(stepRefsOf('enchaîne sur le lot 2a')).toEqual([{ n: 2, sub: 'a' }]);
+    expect(stepRefsOf('lots 2a et 2B, puis le lot 3')).toEqual([{ n: 2, sub: 'a' }, { n: 2, sub: 'b' }, { n: 3 }]);
+    expect(stepRefsOf('lots 2a à 2b')).toEqual([{ n: 2, sub: 'a' }, { n: 2, sub: 'b' }]);
+    expect(stepRefsOf('continue avec la 2b')).toEqual([{ n: 2, sub: 'b' }]);
+    expect(stepRefs('lots 2a et 2b')).toEqual([2]);
+    // Une lettre qui commence un mot n'en est pas une : « lot 2 avant le 3 ».
+    expect(stepRefsOf('fais le lot 2 avant')).toEqual([{ n: 2 }]);
   });
   test('ordinaux', () => {
     expect(stepRefs('la deuxième')).toEqual([2]);
@@ -124,11 +139,38 @@ describe('état replié et vue', () => {
     const g = fold([claude(PLAN), you('la 1'), claude('Point d’étape :\n1. **Traduire le renvoi** : fait.\n2. **Un bloc « Étapes »** : à faire.'), you('la 2')]);
     expect(stepsView(g)!.items.map((s) => Boolean(s.at))).toEqual([true, true]);
   });
-  test('la liste engagée s’efface : tout lancé puis un autre prompt, ou six prompts sans renvoi', () => {
+  test('« lot 2a », puis « lot 2b », sur une liste qui ne scinde pas le 2 : deux lignes, chacune à sa date', () => {
+    const LOTS = '## Lot 1 — Lecture\n## Lot 2 — Reprise\n## Lot 3 — Tests';
+    const f = fold([claude(LOTS), you('lance le lot 1'), you('enchaîne sur le lot 2a')]);
+    expect(stepsView(f)!.items.map((s) => s.n + (s.sub ?? '') + (s.at ? ' ✓' : ''))).toEqual(['1 ✓', '2a ✓', '3']);
+    // La proposition vise le 2b : il apparaît, pas encore lancé.
+    const v = stepsView(f, 'enchaîne sur le lot 2b')!;
+    expect(v.items.map((s) => s.n + (s.sub ?? '') + (s.at ? ' ✓' : ''))).toEqual(['1 ✓', '2a ✓', '2b', '3']);
+    expect(v.cur).toEqual(['2b']);
+    applyStepLine(f, you('enchaîne sur le lot 2b'));
+    expect(stepsView(f)!.items.map((s) => s.n + (s.sub ?? '') + (s.at ? ' ✓' : ''))).toEqual(['1 ✓', '2a ✓', '2b ✓', '3']);
+    expect(new Set(stepsView(f)!.items.map((s) => s.at)).size).toBe(4);
+  });
+  test('une liste qui scinde le 2 : « lot 2 » lance ses deux lettres, « lot 2b » la sienne', () => {
+    const LOTS = '## Lot 1 — Lecture\n## Lot 2a — Mesure\n## Lot 2b — Reprise';
+    expect(stepsView(fold([claude(LOTS), you('lance le lot 2b')]))!.items.map((s) => Boolean(s.at))).toEqual([false, false, true]);
+    expect(stepsView(fold([claude(LOTS), you('lance le lot 2')]))!.items.map((s) => Boolean(s.at))).toEqual([false, true, true]);
+    expect(stepsView(fold([claude(LOTS)]), 'continue avec le lot 2')!.cur).toEqual(['2a', '2b']);
+  });
+  test('une question sur une entrée ne la lance pas ; une demande polie, si', () => {
+    const LOTS = '## Lot 1 — Lecture\n## Lot 2 — Reprise\n## Lot 3 — Tests\n## Lot 4 — Invariant\n## Lot 5 — Pannes';
+    const f = fold([claude(LOTS), you('lance le lot 1'), you('merge la PR, puis enchaîne sur le lot 2b; peux-tu m’expliquer pourquoi on revient au 2b alors qu’on avait fini le point 4, et quid du point 5 ?')]);
+    expect(stepsView(f)!.items.filter((s) => s.at).map((s) => s.n + (s.sub ?? ''))).toEqual(['1', '2b']);
+    // Une question seule n'engage pas la liste.
+    expect(stepsView(fold([claude(LOTS), you('c’est quoi le point 5 ?')]))).toBeNull();
+    expect(stepsView(fold([claude(LOTS), you('tu peux lancer le lot 3 ?')]))!.items.filter((s) => s.at).map((s) => s.n)).toEqual([3]);
+    expect(stepsView(fold([claude(LOTS), you('on continue avec le lot 2 ?')]))!.items.filter((s) => s.at).map((s) => s.n)).toEqual([2]);
+  });
+  test('la liste engagée s’efface après six prompts sans renvoi ; tout avoir lancé ne l’efface pas', () => {
     const f = fold([claude(PLAN), you('la 1'), you('la 2')]);
     expect(stepsView(f)).not.toBeNull();
     applyStepLine(f, you('merci'));
-    expect(stepsView(f)).toBeNull();
+    expect(stepsView(f)!.items.map((s) => Boolean(s.at))).toEqual([true, true]);
     const g = fold([claude(PLAN), you('la 1'), ...[1, 2, 3, 4, 5].map(() => you('oui'))]);
     expect(stepsView(g)).not.toBeNull();
     applyStepLine(g, you('autre sujet'));
@@ -168,7 +210,7 @@ describe('StepsScan : dans la lecture partagée des transcripts', () => {
   });
   test('les formes de liste passent le filtre de lecture', () => {
     const steps = new StepsScan(), scan = new McpScan(undefined, [steps]);
-    for (const [i, t] of ['1. a\n2. b', '**1.** a\n**2.** b', '### 1. a\n### 2. b', '**Point 1 : a**\n**Point 2 : b**', '- Étape 1. a\n- Étape 2. b', 'Lot 1 – a\nLot 2 – b', '1) a\n2) b'].entries()) {
+    for (const [i, t] of ['1. a\n2. b', '**1.** a\n**2.** b', '### 1. a\n### 2. b', '**Point 1 : a**\n**Point 2 : b**', '- Étape 1. a\n- Étape 2. b', 'Lot 1 – a\nLot 2 – b', '1) a\n2) b', 'Lot 1 — a\nLot 2a — b', '1. a\n2A. b'].entries()) {
       const p = join(dir, `f${i}.jsonl`);
       writeFileSync(p, claude('Voici :\n\n' + t) + '\n');
       scan.fold(p);

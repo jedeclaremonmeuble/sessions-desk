@@ -1324,8 +1324,8 @@ function suggestionOf(it, screen) {
 // elle en cite plusieurs ; '' si la liste ne porte pas sur cette proposition. Pure (testée : server/test/steps-page.test.ts).
 function stepHint(steps, text) {
   if (!steps || !Array.isArray(steps.cur) || !Array.isArray(steps.items) || !text || steps.for !== text) return '';
-  const hit = steps.cur.map(n => steps.items.find(s => s && s.n === n)).filter(Boolean);
-  return hit.map(s => (hit.length > 1 ? s.n + '. ' : '') + s.text).join(' · ');
+  const hit = steps.cur.map(n => steps.items.find(s => s && s.n + (s.sub || '') === String(n))).filter(Boolean);
+  return hit.map(s => (hit.length > 1 ? s.n + (s.sub || '') + '. ' : '') + s.text).join(' · ');
 }
 // Les étapes qu'a lancées le prompt daté `at` (date ISO du message dans la conversation). Pure (testée).
 function stepsLaunched(steps, at) {
@@ -1333,11 +1333,18 @@ function stepsLaunched(steps, at) {
   return steps.items.filter(s => s && s.at === t);
 }
 // Lignes du bloc « Étapes » : `state` vaut 'done' (lancée par un prompt), 'cur' (visée par la proposition en cours) ou ''.
-// Pure (testée).
+// `sub` : la lettre d'un lot scindé (« 2a »). Pure (testée).
 function planRows(steps) {
   if (!steps || !Array.isArray(steps.items)) return [];
-  const cur = Array.isArray(steps.cur) ? steps.cur : [];
-  return steps.items.filter(s => s && typeof s.text === 'string').map(s => ({ n: s.n, text: s.text, at: s.at || null, state: cur.includes(s.n) ? 'cur' : s.at ? 'done' : '' }));
+  const cur = Array.isArray(steps.cur) ? steps.cur.map(String) : [];
+  return steps.items.filter(s => s && typeof s.text === 'string').map(s => ({ n: s.n, sub: s.sub || undefined, text: s.text, at: s.at || null, state: cur.includes(s.n + (s.sub || '')) ? 'cur' : s.at ? 'done' : '' }));
+}
+// Lignes du bloc « Étapes » quand la session tient sa propre liste de tâches (it.tasks, tasks.ts côté serveur) : elle
+// passe avant la liste devinée. `state` vaut 'done' (terminée), 'cur' (en cours) ou '' (à faire) ; `at` date son dernier
+// changement d'état. Pure (testée).
+function taskRows(tasks) {
+  if (!tasks || !Array.isArray(tasks.items)) return [];
+  return tasks.items.filter(t => t && typeof t.text === 'string' && t.text).map(t => ({ id: String(t.id), text: t.text, at: t.at || null, state: t.state === 'done' || t.state === 'cur' ? t.state : '', own: true }));
 }
 // « → intitulé » à la suite d'une proposition ; null quand elle ne cite aucune étape.
 function stepRef(it, text) {
@@ -7846,27 +7853,37 @@ function stepsMsg(it) {
   c.items.forEach((m, i) => { if (m && m.r === 'assistant' && m.at && Date.parse(m.at) === at && (k < 0 || String(m.t || '').length > String(c.items[k].t || '').length)) k = i; });
   return k;
 }
-// Bloc « Étapes » : la liste numérotée de Claude, ✓ sur ce qu'un prompt a déjà lancé, ▶ sur ce que vise la proposition
-// en cours. Redessiné seulement quand il change.
+// Bloc « Étapes » : la liste de tâches que la session tient elle-même (✓ terminée, ▶ en cours), sinon la liste numérotée
+// de Claude (✓ sur ce qu'un prompt a déjà lancé, ▶ sur ce que vise la proposition en cours). Redessiné seulement quand
+// il change.
 function stepsDraw(it) {
   const box = $('steps'); if (!box) return;
-  const rows = planRows(it.steps), col = box.tagName !== 'DETAILS', ci = col && rows.length ? stepsMsg(it) : -1;
+  const own = taskRows(it.tasks), rows = own.length ? own : planRows(it.steps), col = box.tagName !== 'DETAILS', ci = col && rows.length && !own.length ? stepsMsg(it) : -1;
   const sig = JSON.stringify([it.key, rows, ci]);
   if (box.dataset.sig === sig) return;
-  const slot = col ? $('ctxa-steps') : null, cnt = col ? $('ctxen') : null, nd = rows.filter(r => r.at).length, count = rows.length ? ' · ' + nd + '/' + rows.length : '';
+  const slot = col ? $('ctxa-steps') : null, cnt = col ? $('ctxen') : null, nd = rows.filter(r => r.own ? r.state === 'done' : r.at).length, count = rows.length ? ' · ' + nd + '/' + rows.length : '';
   if (slot) slot.replaceChildren(); if (cnt) cnt.textContent = count;
   box.dataset.sig = sig; box.hidden = !rows.length; box.replaceChildren(); if (box.hidden) return;
   if (!col) {
     const sm = el('summary', 'vh', '🪜 ' + T('Étapes', 'Steps') + count);
-    sm.title = T('La liste numérotée de Claude dont un prompt ou la proposition cite un numéro', 'Claude’s numbered list of which a prompt or the suggestion cites a number');
+    sm.title = own.length ? T('La liste de tâches que la session tient elle-même (Claude Code)', 'The task list the session keeps itself (Claude Code)')
+      : T('La liste numérotée de Claude dont un prompt ou la proposition cite un numéro', 'Claude’s numbered list of which a prompt or the suggestion cites a number');
     box.open = localStorage.getItem('cc.steps') !== '0';
     box.ontoggle = () => localStorage.setItem('cc.steps', box.open ? '1' : '0');
     box.append(sm);
   }
   for (const r of rows) {
     const l = el('div', 'tw st ' + r.state);
-    l.append(el('span', 'sn', r.state === 'cur' ? '▶' : r.at ? '✓' : '·'), el('span', 'sx', r.n + '. ' + r.text));
-    l.title = [r.n + '. ' + r.text, r.state === 'cur' ? T('Visée par la proposition en cours', 'What the current suggestion points to') : '',
+    if (r.own) {
+      const when = r.at ? T(' depuis le ', ' since ') + new Date(r.at).toLocaleString(LOCALE) : '';
+      l.append(el('span', 'sn', r.state === 'cur' ? '▶' : r.state === 'done' ? '✓' : '·'), el('span', 'sx', r.text));
+      l.title = [r.text, (r.state === 'cur' ? T('En cours', 'In progress') : r.state === 'done' ? T('Terminée', 'Completed') : T('À faire', 'To do')) + when,
+        T('Liste de tâches tenue par la session', 'Task list kept by the session')].join(' · ');
+      box.append(l); continue;
+    }
+    const name = r.n + (r.sub || '') + '. ' + r.text;
+    l.append(el('span', 'sn', r.state === 'cur' ? '▶' : r.at ? '✓' : '·'), el('span', 'sx', name));
+    l.title = [name, r.state === 'cur' ? T('Visée par la proposition en cours', 'What the current suggestion points to') : '',
       r.at ? T('Lancée par ton prompt du ', 'Launched by your prompt of ') + new Date(r.at).toLocaleString(LOCALE) : r.state === 'cur' ? '' : T('Pas encore lancée', 'Not launched yet')].filter(Boolean).join(' · ');
     box.append(l);
   }
@@ -7943,7 +7960,7 @@ function renderPromptsOnly(it) {
   const pt = $('ctxpt'); if (pt) pt.textContent = out ? T('Sommaire des prompts', 'Prompt outline') : T('Derniers prompts', 'Recent prompts');
   const queued = pr.closest('.split') && ctxSide() ? [] : it.queued || [];   // à côté de l'historique : la file est dans « En attente »
   stepsDraw(it);                                         // le lien vers le message de la liste dépend de la conversation chargée
-  const sig = JSON.stringify([out ? [out, c.more, it.steps || null] : it.prompts || [], queued]);
+  const sig = JSON.stringify([out ? [out, c.more, it.steps || null, it.tasks || null] : it.prompts || [], queued]);
   if (pr.dataset.sig !== sig) {
     pr.dataset.sig = sig; pr.replaceChildren(); pr.classList.toggle('outline', !!out);
     const ps = out ? [] : (it.prompts || []).slice().reverse();
@@ -7957,7 +7974,7 @@ function renderPromptsOnly(it) {
       for (const o of out.slice().reverse()) {
         const b = el('button', 'oline ' + o.kind); b.type = 'button'; b.dataset.ci = o.i; b.title = o.text;
         // Un prompt qui a lancé une étape (« commence par la 1 ») : son intitulé à la suite.
-        const ot = el('span', 'ot', o.text), ls = stepsLaunched(it.steps, o.at), lh = ls.map(s => (ls.length > 1 ? s.n + '. ' : '') + s.text).join(' · ');
+        const ot = el('span', 'ot', o.text), ls = stepsLaunched(it.steps, o.at), lh = ls.map(s => (ls.length > 1 ? s.n + (s.sub || '') + '. ' : '') + s.text).join(' · ');
         if (lh) { ot.append(el('span', 'ostep', ' → ' + lh)); b.title = o.text + ' → ' + lh; }
         b.append(el('span', 'when', o.at ? convWhen(o.at) : ''), ot); b.onclick = () => outlineGo(o.i); pr.append(b);
       }
