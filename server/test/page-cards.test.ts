@@ -231,8 +231,8 @@ describe('carte répondue : la décision reste à l’écran', () => {
   });
   test('afterDecision : aucun run — attente (avec ce que le lanceur vient de dire attendre), puis « rien n’a suivi » après une heure', () => {
     const at = 10000000;
-    expect(fns.afterDecision(at, [{ dir: 'a', at: 1000 }], { message: 'mémoire basse', at: at + 60000 }, at + 120000)).toEqual({ kind: 'pending', hold: 'mémoire basse' });
-    expect(fns.afterDecision(at, [], { message: 'mémoire basse', at: at - 600000 }, at + 120000)).toEqual({ kind: 'pending', hold: '' });
+    expect(fns.afterDecision(at, [{ dir: 'a', at: 1000 }], { message: 'mémoire basse', at: at + 60000 }, at + 120000)).toEqual({ kind: 'pending', age: 120000, hold: 'mémoire basse' });
+    expect(fns.afterDecision(at, [], { message: 'mémoire basse', at: at - 600000 }, at + 120000)).toEqual({ kind: 'pending', hold: '', age: 120000 });
     expect(fns.afterDecision(at, [], null, at + 3700000)).toEqual({ kind: 'none' });
     expect(fns.afterDecision(0, [], null, at)).toBeNull();
   });
@@ -287,7 +287,20 @@ describe('réponse qu’aucun run n’a suivie', () => {
     expect(fns.decisionTodo(d, null, '111111')).toBeNull();
     expect(fns.decisionTodo(null, { kind: 'none' }, '111111')).toBeNull();
     expect(fns.decisionTodo(answered([{ questionId: 'suivi', selected: ['garder'] }]), { kind: 'none' }, '111111')).toBeNull();
-    expect(fns.decisionTodo(answered([{ questionId: 'suivi', selected: ['garder'] }]), { kind: 'pending' }, '111111')).toBeNull();
+    expect(fns.decisionTodo(answered([{ questionId: 'suivi', selected: ['garder'] }]), { kind: 'pending', age: 600000 }, '111111')).toBeNull();
+  });
+  // Carte « tableau de suivi » d'une demande livrée : ses options n'attendent rien de l'étape (`none`), mais le lanceur
+  // en tire un run. La page disait « rien n'est attendu de toi » et offrait le feu vert à l'instant de la réponse.
+  test('réponse d’effet « none » : attendue dix minutes là où rien n’est « à toi », jamais devant un « à toi »', () => {
+    const kpi = fns.cardDecision({ id: 9, hd: '111111', kind: 'kpi', flavor: 'kpi', answeredAt: '2026-11-21T14:54:00', answers: [{ questionId: 'decision', selected: ['go'] }],
+      questions: [{ id: 'decision', header: 'Dashboard de suivi', question: 'Le préparer ?', options: [{ id: 'go', label: 'Préparer le dashboard', effect: 'none' }, { id: 'non', label: 'Sans suivi', effect: 'none' }] }] });
+    const at = Date.parse('2026-11-21T14:54:00Z'), t = fns.decisionTodo(kpi, fns.afterDecision(at, [], null, at + 20000), '111111');
+    expect(t).toEqual({ state: 'pending', effect: 'none', line: null });
+    expect(fns.decidedHolds(null, t)).toBe('pending');
+    for (const k of ['go', 'pr', 'other', 'close', 'manual', 'send', 'refused']) expect(fns.decidedHolds(k, t), k).toBeNull();
+    expect(fns.decisionTodo(kpi, fns.afterDecision(at, [], null, at + 660000), '111111')).toBeNull();
+    // Le run parti de la réponse fait foi dès qu'il existe.
+    expect(fns.decisionTodo(kpi, fns.afterDecision(at, [{ dir: 'k', at: at + 49000, running: true }], null, at + 60000), '111111')).toBeNull();
   });
   test('decidedHolds : « suite à décider » toujours ; feu vert, clôture, geste manuel si la carte dit son effet, ou tant que le lanceur n’a pas lu la réponse ; jamais une PR', () => {
     const dec = (effect: string, state = 'unapplied') => ({ state, effect });

@@ -111,6 +111,9 @@ describe('guideOf : où on en est, quoi faire', () => {
     expect(fns.guideOf({ decided: decided('pending'), closed: true }).who).toBe('🏁 Demande close');
     // Demande en production réactivée par une réponse : plus « Terminée » tant que le lanceur ne l'a pas lue.
     expect(fns.guideOf({ decided: decided('pending'), ball: 'done' })).toMatchObject({ look: 'busy', who: '⏳ Réponse donnée — chez le lanceur' });
+    // Réponse qui n'attend rien de l'étape (tableau de suivi) : même attente, sans promettre que la demande reprend.
+    expect(fns.guideOf({ decided: decided('pending', 'none'), ball: 'none' })).toMatchObject({ look: 'busy', who: '⏳ Réponse donnée — chez le lanceur' });
+    expect(fns.guideOf({ decided: decided('pending', 'none'), ball: 'none' }).text).not.toContain('reprend la demande');
   });
   test('sans « à toi » : session qui a repris, ordre déposé, puis qui a la main', () => {
     expect(fns.guideOf({ carried: true, ball: 'user' }).who).toBe('↪ Reprise dans une session');

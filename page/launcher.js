@@ -1053,7 +1053,8 @@ function guideOf(g) {
   // page quand elle tient lieu de « à toi ») : le lanceur va la lire ; une heure après, elle est restée lettre morte —
   // on rappelle ce qui a été décidé et le geste qui reste, au lieu de redemander de décider.
   if (g.decided && g.decided.state === 'pending') return { look:'busy', who:T('⏳ Réponse donnée — chez le lanceur', '⏳ Answer given — with the launcher'),
-    text:T('Il lit ta réponse à sa prochaine passe et reprend la demande : rien à refaire d’ici là.', 'It reads your answer on its next pass and takes the request up again: nothing to redo until then.') };
+    text: g.decided.effect === 'none' ? T('Il lit ta réponse à sa prochaine passe : rien à refaire, le run qui en part apparaîtra ici.', 'It reads your answer on its next pass: nothing to redo, the run it starts will show here.')
+      : T('Il lit ta réponse à sa prochaine passe et reprend la demande : rien à refaire d’ici là.', 'It reads your answer on its next pass and takes the request up again: nothing to redo until then.') };
   if (g.decided && g.todo) {
     const said = T('Tu as déjà répondu : « ' + g.decided.text + ' ». ', 'You already answered: "' + g.decided.text + '". ');
     return { look:'ask', who:T('👉 À toi — ta réponse' + (g.decided.when ? ' du ' + g.decided.when : '') + ' est restée sans suite', '👉 Your turn — your answer' + (g.decided.when ? ' of ' + g.decided.when : '') + ' was not followed'),
@@ -1822,25 +1823,29 @@ function cardDecision(card) {
 }
 // Ce qui a SUIVI une réponse donnée à `at` : le premier run de la demande parti depuis (le lanceur a repris), sinon
 // l'attente — avec ce que le lanceur dit attendre (`hold` : message daté) s'il vient de le dire. Une heure sans run :
-// rien n'a suivi (« pas maintenant », « ne pas faire »). `runs` : { dir, at, running, phase, outcome }. PURE (testée).
+// rien n'a suivi (« pas maintenant », « ne pas faire »). `age` : depuis quand on attend. `runs` : { dir, at, running,
+// phase, outcome }. PURE (testée).
 function afterDecision(at, runs, hold, now) {
   if (!at) return null;
   const next = (runs || []).filter(r => r && r.at >= at - 60000).sort((a, b) => a.at - b.at)[0];
   if (next) return { kind: next.running ? 'running' : 'done', run: next };
   if (now - at > 3600000) return { kind: 'none' };
-  return { kind: 'pending', hold: hold && hold.message && now - hold.at < 180000 ? String(hold.message) : '' };
+  return { kind: 'pending', hold: hold && hold.message && now - hold.at < 180000 ? String(hold.message) : '', age: now - at };
 }
 // Une réponse qu'AUCUN run n'a suivie → ce qu'elle laisse à faire sur la demande `hd`, ou null (un run l'a suivie :
 // l'étape fait foi ; ou la réponse n'attendait rien — options d'effet `none`). `pending` : le lanceur ne l'a pas encore
 // lue ; `unapplied` : une heure sans suite. `effect` : ce que les options choisies attendent de CETTE demande (`close`
 // avant `go`), '' quand la carte ne le dit pas ; `line` : la ligne qui le porte. Sans cela, une demande arbitrée
-// redemandait « décide de la suite » comme si rien n'avait été répondu. PURE (testée : server/test/page-cards.test.ts).
+// redemandait « décide de la suite » comme si rien n'avait été répondu. Options d'effet `none` seulement (tableau de
+// suivi, flag, script : la réponse n'attend rien de l'ÉTAPE, mais le lanceur peut en tirer un run) : dix minutes
+// d'attente (`effect: 'none'`), puis rien — sans cela, la page disait « rien n'est attendu de toi » et offrait le feu
+// vert à l'instant où la réponse partait. PURE (testée : server/test/page-cards.test.ts).
 function decisionTodo(d, next, hd) {
   if (!d || !next || (next.kind !== 'pending' && next.kind !== 'none')) return null;
   const own = [];
   for (const l of d.lines || []) for (const e of l.effects || []) if (!e.hd || e.hd === String(hd)) own.push({ effect: e.effect, line: l });
   const eff = own.find(e => e.effect === 'close') || own.find(e => e.effect === 'go') || own.find(e => e.effect === 'ask') || null;
-  if (!eff && own.length) return null;
+  if (!eff && own.length) return next.kind === 'pending' && next.age < 600000 ? { state: 'pending', effect: 'none', line: null } : null;
   return { state: next.kind === 'pending' ? 'pending' : 'unapplied', effect: eff ? eff.effect : '', line: eff ? eff.line : null };
 }
 // Cette réponse sans suite remplace-t-elle le « à toi » de l'étape (`kind` : celui de la vue) ? « Suite à décider » :
@@ -1849,10 +1854,12 @@ function decisionTodo(d, next, hd) {
 // arbitrage tout juste rendu faisait croire qu'il restait un clic à donner. Restée sans suite (`unapplied`) :
 // seulement si la carte dit ce qu'elle attend. Étape sans « à toi » (`kind` absent : demande en production, close côté
 // lanceur…) : la réponse que le lanceur n'a pas encore lue tient aussi — elle RÉACTIVE la demande, et « Terminée, plus
-// rien à faire ici » au-dessus d'un arbitrage tout juste rendu disait le contraire. → 'pending' | 'unapplied' | null.
+// rien à faire ici » au-dessus d'un arbitrage tout juste rendu disait le contraire. Réponse qui n'attend rien de
+// l'étape (`none`) : elle ne tient que là, jamais devant un « à toi ». → 'pending' | 'unapplied' | null.
 // PURE (testée, idem).
 function decidedHolds(kind, dec) {
   if (!dec) return null;
+  if (dec.effect === 'none') return !kind ? 'pending' : null;
   if (!kind) return dec.state === 'pending' ? 'pending' : null;
   return kind === 'other' || ((dec.effect || dec.state === 'pending') && ['go', 'manual', 'close', 'send'].includes(kind)) ? dec.state : null;
 }
@@ -1914,13 +1921,16 @@ function renderDecided(box, it) {
     const ph = next.run ? RUN_FR[next.run.phase] || next.run.phase : '';
     const txt = next.kind === 'running' ? T('▶ Depuis cette réponse : run « ' + ph + ' » en cours depuis ' + ago(now - next.run.at) + '.', '▶ Since this answer: "' + ph + '" run in progress for ' + ago(now - next.run.at) + '.')
       : next.kind === 'done' ? T('✔ Depuis cette réponse : run « ' + ph + ' » parti à ' + hhmm(next.run.at) + ', terminé' + (next.run.outcome ? ' (' + next.run.outcome + ')' : '') + '.', '✔ Since this answer: "' + ph + '" run started at ' + hhmm(next.run.at) + ', over' + (next.run.outcome ? ' (' + next.run.outcome + ')' : '') + '.')
-      : next.kind === 'pending' ? T('⏳ Pas encore reprise par le lanceur : il relit la demande à sa prochaine passe, et le run qui en part apparaîtra ici.', '⏳ Not yet taken by the launcher: it reads the request again on its next pass, and the run it starts will show here.') + (next.hold ? T(' Il dit attendre : ', ' It says it is waiting: ') + next.hold : '')
+      // Plus attendue (elle n'attendait rien de l'étape, dix minutes ont passé) : un constat, pas une attente.
+      : next.kind === 'pending' && todo ? T('⏳ Pas encore reprise par le lanceur : il relit la demande à sa prochaine passe, et le run qui en part apparaîtra ici.', '⏳ Not yet taken by the launcher: it reads the request again on its next pass, and the run it starts will show here.') + (next.hold ? T(' Il dit attendre : ', ' It says it is waiting: ') + next.hold : '')
       // La carte dit ce qu'elle attendait : on dit ce qui manque, au lieu d'un constat neutre sous un « à toi ».
+      : next.kind === 'pending' ? T('Aucun run n’a suivi cette réponse sur cette demande.', 'No run followed this answer on this request.')
       : todo && todo.effect === 'close' ? T('⚠ Aucun run n’a suivi cette réponse et la demande n’est pas close : il reste à la clore, ci-dessous.', '⚠ No run followed this answer and the request is not closed: it remains to close it, below.')
       : todo && todo.effect === 'go' ? T('⚠ Aucun run n’a suivi cette réponse : le correctif n’est pas parti, il reste à donner le feu vert ci-dessous.', '⚠ No run followed this answer: the fix did not start, the go-ahead remains to be given below.')
       : todo && todo.effect === 'ask' ? T('⚠ Aucun run n’a suivi cette réponse : la question n’a pas été préparée pour le collègue.', '⚠ No run followed this answer: the question was not prepared for the colleague.')
       : T('Aucun run n’a suivi cette réponse sur cette demande.', 'No run followed this answer on this request.');
-    const n = el('div', 'dn', txt);
+    // En attente du lanceur : la ligne tourne, comme celle d'un ordre en route.
+    const n = next.kind === 'pending' && todo ? pendingLine({ look: 'waiting', text: txt.replace(/^⏳ /, '') }, true) : el('div', 'dn', txt);
     if (next.run && next.run.dir !== it.run.dir && it.runs) {
       const b = el('button', 'quick', T('Voir ce run', 'See this run'));
       b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (next.run.dir === head) runPick.delete(it.key); else runPick.set(it.key, next.run.dir); runFile = null; renderDetail(true); };
@@ -2258,7 +2268,7 @@ function renderOrders(it) {
   if (orderUi.open !== 'close' && orderUi.text === CLOSE_WORD) orderUi.text = '';
   box.replaceChildren();
   // En TÊTE, avant tout retour anticipé : l'ordre part, puis attend le lanceur. Le bas du bloc sortait souvent de l'écran.
-  { const p = orderPending(orderUi.busy ? orderUi.label : null, orderWatchOf(hd), Date.now()); if (p) box.append(pendingLine(p)); }
+  { const p = cardUi.busy ? { look: 'sending', text: T('Envoi de ta réponse au lanceur…', 'Sending your answer to the launcher…') } : orderPending(orderUi.busy ? orderUi.label : null, orderWatchOf(hd), Date.now()); if (p) box.append(pendingLine(p)); }
   // Les gestes sont ceux de la DEMANDE, quel que soit le run affiché : un run plus ancien choisi dans la frise porte
   // donc aussi son attente et sa PR (le dernier run seul les tient) — ses formulaires en ont besoin.
   if (it.picked && !it.wait) { const h = (it.runs || []).find(x => x.wait); if (h) it = { ...it, wait: h.wait, pr: it.pr || h.pr, prUrl: it.prUrl || h.prUrl }; }
@@ -2502,7 +2512,6 @@ function renderOrders(it) {
     const a = el('div', 'actions'); a.append(ok, cancel); f.append(a);
     box.append(f);
   }
-  if (cardUi.busy) box.append(el('div', 'meta', T('Réponse en cours d’envoi…', 'Sending the answer…')));
   if (orderUi.busy) markSending(box, orderUi.label);
   else if (orderUi.result) box.append(el('pre', 'orderres ' + (orderUi.result.ok ? 'ok' : 'ko'), orderUi.result.text));
 }
@@ -2715,7 +2724,7 @@ function watchOrder(hd) {
 // Met à jour la ligne d'attente en place, sans toucher au reste du bloc « Piloter ».
 function showPending(hd) {
   tilePending(hd);
-  const box = $('orders'); if (!box || !orderUi.key || orderUi.busy) return;
+  const box = $('orders'); if (!box || !orderUi.key || orderUi.busy || cardUi.busy) return;
   const cur = $('orderpend'), item = byKey(orderUi.key);
   if (!item || String(item.run.hd) !== String(hd)) return;
   const p = orderPending(null, orderWatchOf(hd), Date.now());
