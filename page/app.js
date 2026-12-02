@@ -451,7 +451,7 @@ const norm = t => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u03
 // Lien avec le serveur (voir tick) : déclaré tôt, post() et l'envoi le lisent.
 const link = { boot: null, page: null, down: null, reload: false };   // down : { since, tries, why } pendant une coupure
 let ticking = false;
-const say = t => { notice = t; $('live').textContent = t; setTimeout(() => { if (notice === t) notice = null; }, 5000);
+const say = t => { notice = t; const lv = $('live'); lv.textContent = t; lv.title = t; setTimeout(() => { if (notice === t) notice = null; }, 5000);
   const fv = document.getElementById('fvsay'); if (fv) { fv.textContent = t; setTimeout(() => { if (fv.textContent === t) fv.textContent = ''; }, 5000); }   // fenêtre d'un fichier : la liste et son bandeau n'y sont pas
   else if (Date.now() - lastGesture < GESTURE_MS) toast(t); };
 // ── Message en bas de l'écran. `say` écrit dans #live : 11 px gris en haut de la colonne des sessions (masquée quand la
@@ -9658,7 +9658,7 @@ async function tick() {
     srv = await r.json();
   } catch (e) {
     linkDown(e && e.name === 'TimeoutError' ? T('pas de réponse en 25 s', 'no answer within 25 s') : e && /^réponse /.test(e.message) ? e.message : '');
-    live.className = 'down'; live.textContent = T('reconnexion…', 'reconnecting…');
+    live.className = 'down'; live.textContent = T('reconnexion…', 'reconnecting…'); live.title = '';
     ticking = false; return;
   }
   try {
@@ -9672,10 +9672,10 @@ async function tick() {
     if (!deployAsked && !deploysOff()) loadDeploys();
     if (!gestAsked && !gesturesOff()) loadGestures();
     if (!autoAsked && !automationsOff()) loadAutomations();                               // module annoncé par l'état : première lecture
-    live.className = ''; if (!notice) live.textContent = T('à jour · ', 'up to date · ') + new Date().toLocaleTimeString(LOCALE);
+    live.className = ''; if (!notice) { live.textContent = T('à jour · ', 'up to date · ') + new Date().toLocaleTimeString(LOCALE); live.title = ''; }
   } catch (e) {
     console.error('[sessions] erreur de rendu :', e);
-    live.className = 'down'; live.textContent = T('erreur d’affichage (console) · ', 'display error (console) · ') + (e && e.message || e);
+    live.className = 'down'; live.textContent = live.title = T('erreur d’affichage (console) · ', 'display error (console) · ') + (e && e.message || e);
   } finally { ticking = false; }
 }
 

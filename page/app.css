@@ -20,7 +20,10 @@ body.resizing { cursor:col-resize; user-select:none; }
 h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:var(--mute); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
 #ver { color:var(--mute); font-size:calc(11px * var(--subk, 1)); white-space:nowrap; }
 #host { color:var(--shell); font-size:calc(11px * var(--subk, 1)); font-weight:600; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:all; }
-#live { color:var(--mute); font-size:calc(11px * var(--subk, 1)); margin-left:auto; text-align:right; } #live.down { color:var(--waiting); font-weight:600; }
+/* Une seule ligne : un message long (« envoyé à « … » ») s'empilait mot par mot sur toute la hauteur de l'en-tête.
+   Coupé par « … », en entier dans l'infobulle et dans le message du bas d'écran. */
+#live { color:var(--mute); font-size:calc(11px * var(--subk, 1)); margin-left:auto; text-align:right; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sidehead .row h1 { flex:none; white-space:nowrap; } #live.down { color:var(--waiting); font-weight:600; }
 /* Santé du relais d'accès distant : discret quand il va, voyant (et cliquable pour le relancer) quand il manque. */
 .relaybtn { flex:none; font-size:calc(11px * var(--subk, 1)); padding:1px 6px; line-height:18px; align-self:center; margin-left:6px; color:var(--waiting); border-color:var(--waiting); font-weight:600; }
 /* La recherche prend toute sa ligne, les boutons dessous : à côté de 8 boutons, elle était écrasée en carré vide. */
