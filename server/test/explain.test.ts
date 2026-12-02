@@ -89,6 +89,20 @@ describe('explainStatus : « à relire » et « attend l’utilisateur »', () =
     const e = explainStatus(input({ seen: NOW - 90_000, quiet: { at: NOW - 120_000, why: 'réveil' } }));
     expect(e.done?.value).toBe(false); expect(e.done?.quiet).toEqual({ at: NOW - 120_000, why: 'réveil' });
   });
+  test('process relancé sans nouveau tour : la dernière réponse du transcript fait foi, pas l’heure du démarrage', () => {
+    const file = { pid: 4242, status: 'idle', statusUpdatedAt: NOW - 58_000, startedAt: NOW - 60_000, entrypoint: 'cli' };
+    // Vue après sa dernière réponse, puis relancée (changement de compte) : elle ne revient pas « à relire ».
+    const e = explainStatus(input({ file, replyAt: NOW - 600_000, seen: NOW - 300_000 }));
+    expect(e.done).toEqual({ value: false, turnEnd: NOW - 600_000, seenAt: NOW - 300_000, quiet: null, known: true, restarted: true });
+    expect(e.shown.since).toBe(NOW - 58_000);
+    // Jamais vue depuis cette réponse : elle reste à relire, relancée ou non.
+    expect(explainStatus(input({ file, replyAt: NOW - 600_000, seen: NOW - 900_000 })).done).toMatchObject({ value: true, restarted: true });
+    // Elle a répondu depuis la relance : c'est un vrai tour.
+    const worked = explainStatus(input({ file: { ...file, statusUpdatedAt: NOW - 10_000 }, replyAt: NOW - 11_000, seen: NOW - 300_000 }));
+    expect(worked.done).toEqual({ value: true, turnEnd: NOW - 10_000, seenAt: NOW - 300_000, quiet: null, known: true });
+    // Transcript pas encore lu : comme avant.
+    expect(explainStatus(input({ file, seen: NOW - 300_000 })).done).toMatchObject({ value: true, turnEnd: NOW - 58_000 });
+  });
   test('une session corrigée est jugée sur la date de la correction', () => {
     const e = explainStatus(input({ file: busy(40_000), seen: NOW - 5000, chk: { mark: NOW - 40_000, at: NOW - 500, idleSince: NOW - 4000 } }));
     expect(e.done).toMatchObject({ value: true, turnEnd: NOW - 4000 });

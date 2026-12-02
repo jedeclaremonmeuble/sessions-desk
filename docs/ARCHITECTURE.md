@@ -117,7 +117,10 @@ refusals, and the page shows the conversation as started by that session), then 
    `~/.claude/state/sessions-dashboard-stale.jsonl`.
 4. **Spinner** (`screenSpin`) — the verb and token count of the turn, read from the same screen read.
 5. **Done / unread** — idle, and the last turn that counts (`quiet.ts` skips turns with nothing new) is newer than
-   the "seen" mark.
+   the "seen" mark. A process that has just started (restart after an account switch, reopening, manual resume)
+   writes `idle` at its start time, which is not the end of a turn: while it has not replied — the last reply of the
+   transcript (`Meta.replyAt`, `lastReplyAt`) is older than its start — that reply is the turn end (`turnEndOf`, pure),
+   so a session already seen does not come back as unread. `statusSince` is not changed.
 6. **Waits for the user?** — `asks-judge.ts` asks a small model (Haiku by default, `SD_ASK_MODEL`) whether the last
    message asks something of the user. Writable server only, at most 2 calls at a time, cached on disk; the page
    falls back to its own heuristic `asks()` until the verdict is there. When the answer is yes and the likely reply

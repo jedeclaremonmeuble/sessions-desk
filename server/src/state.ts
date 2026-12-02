@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import type { Config } from './config.ts';
 import type { Driver } from './driver.ts';
 import { modulesView } from './modules.ts';
-import { lastNewsAt } from './quiet.ts';
+import { lastNewsAt, lastReplyAt, turnEndOf } from './quiet.ts';
 import { KeptSuggestions, lastTurn } from './kept-suggestion.ts';
 import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
@@ -66,6 +66,8 @@ export interface Meta {
   queued: QueuedPrompt[];
   /** Derniers tours sans nouveauté (quiet.ts) : fin du dernier tour qui comptait ; null si le dernier tour compte. */
   quiet: { at: number; why: string } | null;
+  /** Heure de la dernière réponse de l'agent (quiet.ts, lastReplyAt) ; 0 ou absent : aucune dans la partie lue. */
+  replyAt?: number;
   /** Création de la session (transcriptCreatedAt) : lue une fois, quand le transcript est trouvé. */
   createdAt: number | null;
   /** Mode de permission (dernière ligne `permission-mode`) et niveau d'effort (dernière réponse) : absents tant que
@@ -581,6 +583,7 @@ export class Dashboard {
     const replyLines: string[] = []; let usageLine: string | null = null; const wtLines: string[] = [];
     const tail = read.lines;
     try { c.quiet = lastNewsAt(tail); } catch { c.quiet = null; }
+    try { c.replyAt = lastReplyAt(tail); } catch { c.replyAt = 0; }
     c.queued = pendingQueue(tail);
     const turn = lastTurn(tail); c.turn = turn ? own(turn) : null;
     for (const l of tail) {
@@ -878,7 +881,7 @@ export class Dashboard {
     const known = Boolean(m && m.len >= 0);
     return explainStatus({
       now: nowMs(), file: s, stop: this.stops.get(sid) ?? 0, chk: this.screenChk.get(String(pid)) ?? null, seen: this.seen.get(sid) ?? 0,
-      quiet: m?.quiet ?? null, known, reply: m?.reply ?? null, judge: Boolean(this.askJudge), verdict: this.askJudge?.peek(sid, m?.reply ?? null) ?? null,
+      quiet: m?.quiet ?? null, replyAt: m?.replyAt ?? 0, known, reply: m?.reply ?? null, judge: Boolean(this.askJudge), verdict: this.askJudge?.peek(sid, m?.reply ?? null) ?? null,
     });
   }
   /** Get-CachedSuggestion */
@@ -974,8 +977,9 @@ export class Dashboard {
         wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), people: this.sessionPeople(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
         status, stale, spin: ieq(status, 'busy') ? this.spinOf(s) : null, bg: null, headless, entrypoint: s.entrypoint ?? null, hookStop: this.stops.get(sid) ?? 0, waitingFor: s.waitingFor ?? null,
         // « À relire » : fin de tour après le dernier « vu » — sauf tour sans nouveauté (réveil programmé à réponse
-        // identique, relance du veilleur), où c'est la fin du dernier tour qui comptait qui fait foi.
-        done: ieq(status, 'idle') && (m.quiet ? m.quiet.at : since) > (this.seen.get(sid) ?? 0),
+        // identique, relance du veilleur), où c'est la fin du dernier tour qui comptait qui fait foi. Un process relancé
+        // qui n'a encore rien répondu n'a fini aucun tour : la dernière réponse du transcript fait foi (turnEndOf).
+        done: ieq(status, 'idle') && (m.quiet ? m.quiet.at : turnEndOf(since, Number(s.startedAt) || 0, m.replyAt ?? 0)) > (this.seen.get(sid) ?? 0),
         ...(m.quiet ? { quiet: m.quiet.why } : {}),   // absent hors de ce cas : l'état reste celui du .ps1
         statusSince: since, startedAt: s.startedAt ?? null, createdAt: m.createdAt, cwd: s.cwd ?? null,
         sessionId: s.sessionId as string, version: s.version ?? null,

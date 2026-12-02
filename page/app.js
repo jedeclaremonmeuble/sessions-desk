@@ -2159,7 +2159,7 @@ function whyLines(ex, c) {
   if (d) {
     const end = d.quiet ? T('derniers tours sans nouveauté (' + d.quiet.why + ') écartés ; dernier tour utile ', 'last turns with nothing new (' + d.quiet.why + ') set aside; last useful turn ')
       + (d.quiet.at ? T('fini il y a ' + A(d.quiet.at), 'ended ' + A(d.quiet.at) + ' ago') : T('hors de la partie lue du transcript', 'outside the part of the transcript that was read'))
-      : T('tour fini il y a ' + A(d.turnEnd), 'turn ended ' + A(d.turnEnd) + ' ago');
+      : T('tour fini il y a ' + A(d.turnEnd), 'turn ended ' + A(d.turnEnd) + ' ago') + (d.restarted ? T(' (process relancé depuis, sans nouveau tour)', ' (process restarted since, no new turn)') : '');
     add(T('À relire ?', 'To review?'), end + ' ; ' + (d.seenAt ? T('vue il y a ' + A(d.seenAt), 'seen ' + A(d.seenAt) + ' ago') : T('jamais marquée vue', 'never marked seen'))
       + (d.value ? T(' → non lue', ' → unread') : T(' → déjà vue', ' → already seen'))
       + (d.known ? '' : T(' (transcript pas encore lu par le serveur : tours sans nouveauté inconnus)', ' (transcript not read by the server yet: turns with nothing new unknown)')));
