@@ -2114,21 +2114,52 @@ function indicDraw(it) {
   for (const r of ctx) { const l = el('div', 'tw hk' + (r.bad ? ' bad' : '')); sesRefNodes(l, r.text, false); if (r.tip) l.title = r.tip; box.append(l); }
   for (const r of tot) { const l = el('div', 'tw hk', r.text); if (r.tip) l.title = r.tip; box.append(l); }
 }
+// La carte d'un sous-agent au travail : son titre (sa consigne, à défaut son type) et une ligne de chiffres courte —
+// la durée, les outils, les tokens, le modèle, « arr.-plan », puis le type quand le titre est la consigne. Pure (testée).
+function agentCard(a, now) {
+  const ms = a.startedAt && a.lastAt ? Math.max(now, a.lastAt) - a.startedAt : null;
+  const tok = a.tokens ? (a.tokens >= 1000 ? Math.round(a.tokens / 1000) + 'k' : a.tokens) + ' tok' : null;
+  const title = a.description || a.type || T('sous-agent', 'subagent');
+  return { title, meta: [ms != null ? indicDur(ms) : null, a.tools ? a.tools + (a.tools > 1 ? T(' outils', ' tools') : T(' outil', ' tool')) : null, tok,
+    a.model ? String(a.model).replace(/^claude-/, '') : null, a.background ? T('arr.-plan', 'bg') : null, a.description && a.type ? a.type : null].filter(Boolean).join(' · ') };
+}
 // Sous la conversation (#convagents, créé par convPane) : les sous-agents au travail, que le terminal montre et que le
-// transcript de la session ne dit pas — leur ligne, ce qu'ils font en ce moment, leur consigne. Caché quand aucun ne
-// travaille ; redessiné seulement quand son texte change.
+// transcript de la session ne dit pas — leur ligne, ce qu'ils font en ce moment, leur consigne. Deux vues, au choix
+// (mémorisé) : des cartes en grille, tous les sous-agents d'un coup d'œil (24 au plus), ou la liste des 8 derniers.
+// Caché quand aucun ne travaille ; redessiné seulement quand son texte change.
+let convAgentsCards = localStorage.getItem('cc.agcards') !== '0';
 function convAgentsDraw(it) {
   const box = $('convagents'); if (!box) return;
   const ind = indic.key === (it.machine || '') + '|' + it.sessionId ? indic.data : null, now = (data && data.now) || Date.now();
   const run = agentsRunning(ind, now, it.kind !== 'closed', it.state === 'busy' || it.state === 'waiting');
-  const rows = run.slice(-8).map(a => ({ a, line: agentLine(a, now, true) }));
-  const sig = rows.map(r => r.line + '|' + (r.a.doing || '') + '|' + (r.a.description || '')).join('\n') + '#' + run.length;
+  const cards = convAgentsCards && run.length > 1;
+  const rows = run.slice(cards ? -24 : -8).map(a => ({ a, line: agentLine(a, now, true) }));
+  const sig = (cards ? 'c' : 'l') + rows.map(r => r.line + '|' + (r.a.doing || '') + '|' + (r.a.description || '')).join('\n') + '#' + run.length;
   box.hidden = !run.length;
   if (box.dataset.sig === sig) return;
-  box.dataset.sig = sig; box.replaceChildren(); if (!run.length) return;
+  box.dataset.sig = sig; box.replaceChildren(); box.classList.toggle('cards', cards); if (!run.length) return;
   const h = el('div', 'cah'); h.prepend(el('span', 'agspin')); h.append(run.length + (run.length > 1 ? T(' sous-agents au travail', ' subagents working') : T(' sous-agent au travail', ' subagent working')));
   if (run.length > rows.length) h.append(el('span', 'tx', T(' · les ' + rows.length + ' derniers', ' · the last ' + rows.length)));
+  if (run.length > 1) {
+    const sw = el('button', 'casw', convAgentsCards ? T('☰ liste', '☰ list') : T('▦ cartes', '▦ cards'));
+    sw.title = convAgentsCards ? T('Une ligne par sous-agent, avec tous ses chiffres (les 8 derniers)', 'One line per subagent, with all its figures (the last 8)')
+      : T('Une carte par sous-agent, en grille : tous d’un coup d’œil', 'One card per subagent, in a grid: all of them at a glance');
+    sw.onclick = () => { convAgentsCards = !convAgentsCards; localStorage.setItem('cc.agcards', convAgentsCards ? '1' : '0'); delete box.dataset.sig; convAgentsDraw(it); };
+    h.append(sw);
+  }
   box.append(h);
+  if (cards) {
+    const g = el('div', 'cagrid');
+    for (const { a, line } of rows) {
+      const c = agentCard(a, now), card = el('div', 'cac');
+      const t = el('div', 'cat'); t.append(el('span', 'agspin'), c.title); card.append(t, el('div', 'cam', c.meta));
+      if (a.doing) card.append(el('div', 'cad', '↳ ' + a.doing));
+      card.title = line.replace(/^⏳ /, '') + (a.description ? '\n' + a.description : '') + (a.doing ? '\n↳ ' + a.doing : '');
+      g.append(card);
+    }
+    box.append(g);
+    return;
+  }
   for (const { a, line } of rows) {
     const l = agentLineEl('cal', line);
     if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';

@@ -294,7 +294,7 @@ describe('lecture d\'une session', () => {
 describe('page : ce qui s\'affiche', () => {
   const js = pageSource().replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const names = ['indicDur', 'agentState', 'agentLine', 'agentsRunning', 'indicSummary', 'outName', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
+  const names = ['indicDur', 'agentState', 'agentLine', 'agentCard', 'agentsRunning', 'indicSummary', 'outName', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
   const NOW = Date.UTC(2026, 10, 20, 9, 0), MIN = 60_000;
   const agent = (o: Record<string, unknown> = {}) => ({ id: 'a1', type: 'Explore', description: 'Chercher', model: 'claude-haiku-5-5', background: false, finished: true, depth: 1, startedAt: NOW - 10 * MIN, lastAt: NOW - 10 * MIN + 64_000, tools: 8, tokens: 91_000, ...o });
@@ -312,6 +312,10 @@ describe('page : ce qui s\'affiche', () => {
     expect(page.agentLine!(agent(), NOW, true)).toBe('✓ Explore · 1 min 04 · 8 outils · 91k tokens · haiku-5-5');
     expect(page.agentLine!(agent({ finished: false, background: true, lastAt: NOW - MIN, tools: 1, tokens: 800, model: null }), NOW, true)).toBe('⏳ Explore · en cours · 10 min · 1 outil · 800 tokens · arrière-plan');
     expect(page.agentLine!(agent({ type: null, finished: false, startedAt: null, lastAt: null, tools: 0, tokens: null, model: null }), NOW, true)).toBe('◌ sous-agent · fin non notée');
+  });
+  test('carte d\'un sous-agent au travail', () => {
+    expect(page.agentCard!(agent({ finished: false, background: true, lastAt: NOW - MIN }), NOW)).toEqual({ title: 'Chercher', meta: '10 min · 8 outils · 91k tok · haiku-5-5 · arr.-plan · Explore' });
+    expect(page.agentCard!(agent({ description: '', startedAt: null, tools: 1, tokens: null, model: null }), NOW)).toEqual({ title: 'Explore', meta: '1 outil' });
   });
   test('sous-agents au travail, sous la conversation', () => {
     const fg = agent({ id: 'fg', finished: false, lastAt: NOW - MIN }), bg = agent({ id: 'bg', finished: false, background: true, lastAt: NOW - MIN });
