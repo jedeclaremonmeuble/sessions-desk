@@ -8,14 +8,55 @@ import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
-function extract(name: string, sig: string): (...a: unknown[]) => any {
+function extract(name: string, sig: string, before = ''): (...a: unknown[]) => any {
   const m = new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js);
   if (!m) throw new Error(`${name} introuvable dans la page`);
-  return new Function(`${m[0]}; return ${name};`)() as (...a: unknown[]) => any;
+  return new Function(`${before}${m[0]}; return ${name};`)() as (...a: unknown[]) => any;
 }
 const owedIdle = extract('owedIdle', 'it, asking');
 const stateHit = extract('stateHit', 'it, st');
 const owedFirst = extract('owedFirst', 'a, b');
+const owedSig = extract('owedSig', 'reply');
+const SIG = owedSig.toString() + ';';   // owedOffHas et owedOffSet l'appellent
+const owedOffRead = extract('owedOffRead', 'raw');
+const owedOffHas = extract('owedOffHas', 'map, key, reply', SIG);
+const owedOffSet = extract('owedOffSet', 'map, key, reply, at, on', SIG);
+
+describe('« rien à répondre » : réponse attendue écartée à la main', () => {
+  const ASK = 'Je lance la migration ?';
+  test('écartée pour ce message : oui ; pour le message suivant de la session, ou une autre session : non', () => {
+    const m = owedOffSet({}, 'aaaa1111', ASK, 1000, true);
+    expect(owedOffHas(m, 'aaaa1111', ASK)).toBe(true);
+    expect(owedOffHas(m, 'aaaa1111', 'Migration faite. Je supprime l’ancienne table ?')).toBe(false);
+    expect(owedOffHas(m, 'bbbb2222', ASK)).toBe(false);
+    expect(owedOffHas({}, 'aaaa1111', ASK)).toBe(false);
+    expect(owedOffHas(null, 'aaaa1111', ASK)).toBe(false);
+  });
+  test('rétablie : la session reprend sa pastille, les autres gardent la leur', () => {
+    const m = owedOffSet(owedOffSet({}, 'aaaa1111', ASK, 1000, true), 'bbbb2222', ASK, 2000, true);
+    const back = owedOffSet(m, 'aaaa1111', ASK, 3000, false);
+    expect(owedOffHas(back, 'aaaa1111', ASK)).toBe(false);
+    expect(owedOffHas(back, 'bbbb2222', ASK)).toBe(true);
+  });
+  test('la table passe par la mémoire de la page ; un texte illisible ou une entrée abîmée ne donne rien', () => {
+    const m = owedOffSet({}, 'aaaa1111', ASK, 1000, true);
+    expect(owedOffRead(JSON.stringify(m))).toEqual(m);
+    for (const raw of [null, '', 'pas du json', '[]', '3']) expect(owedOffRead(raw), String(raw)).toEqual({});
+    expect(owedOffRead(JSON.stringify({ a: null, b: { s: 3, at: 1 }, c: { s: 'x' }, d: { s: 'x', at: 5 } }))).toEqual({ d: { s: 'x', at: 5 } });
+  });
+  test('les 150 écartées les plus récentes restent', () => {
+    let m = {};
+    for (let i = 0; i < 160; i++) m = owedOffSet(m, 's' + i, ASK, 1000 + i, true);
+    expect(Object.keys(m)).toHaveLength(150);
+    expect(owedOffHas(m, 's0', ASK)).toBe(false);
+    expect(owedOffHas(m, 's159', ASK)).toBe(true);
+    expect(JSON.stringify(m).length).toBeLessThan(20000);   // plafond d'une valeur de la mémoire de la page
+  });
+  test('empreinte : deux messages différents de même longueur se distinguent ; rien se lit comme un texte vide', () => {
+    expect(owedSig('Je lance ?')).not.toBe(owedSig('Je merge ?'));
+    expect(owedSig(null)).toBe(owedSig(''));
+  });
+});
 
 describe('inactive dont la réponse est attendue', () => {
   test('inactive (déjà vue) dont le dernier message demande quelque chose : oui, ici comme sur un autre poste', () => {
