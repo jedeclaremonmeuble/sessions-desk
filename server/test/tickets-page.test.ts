@@ -40,4 +40,11 @@ describe('tickets dans la page', () => {
     expect(sessionTicket({ title: 'Export ABC-111111' }, null)).toBeNull();
     expect(sessionTicket({ title: 'Rien à voir' }, T1)).toBeNull();
   });
+  test('à défaut, le ticket de la validation métier la plus récente, non retirée', () => {
+    const vals = [{ hd: 'ABC-777777', at: 10 }, { hd: 'ABC-888888', at: 30 }, { hd: 'ABC-999999', at: 40, withdrawn: true }, { hd: null, at: 50 }];
+    expect(sessionTicket({ title: 'Export' }, T1, vals)).toBe('888888');
+    expect(sessionTicket({ title: 'Export', prompts: [{ text: 'ABC-555555' }] }, T1, vals)).toBe('555555');
+    expect(sessionTicket({ title: 'Export' }, T1, [{ hd: 'sans rapport', at: 1 }])).toBeNull();
+    expect(sessionTicket({ title: 'Export' }, T1, null)).toBeNull();
+  });
 });

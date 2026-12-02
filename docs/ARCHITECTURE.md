@@ -808,7 +808,9 @@ way back is to publish the previous version again. The session sends no message 
 `fonction: reglage-applique`, one of `TAKEN_FN`). The launcher is not told: closing stays the user's order.
 The session's sheet shows the way back (`sessionRequest`, pure; `ticketLink`): on the line of its tags, the request's
 reference as a link to the ticket (module `tickets`) and its stage with the launcher, which opens the request in the page.
-The link itself is core: without the launcher, `ticketLink` shows the ticket the session cites (`sessionTicket`); the
+The link itself is core: without the launcher, `ticketLink` shows the ticket the session cites (`sessionTicket`: its current topic, `topicHd`, which ignores
+messages typed by another session; then title, name, tags, last prompts; failing all that, the ticket of its latest
+business validation); the
 launcher only puts its own request first and adds the stage.
 
 The sticky header of a session's detail (`#dstick`) holds the name, the state line (state, folder, model, context) and

@@ -366,11 +366,14 @@ function tkIds(text, t) {
 const refOf = id => tkRef(id, tk());
 const citedIds = text => tkIds(text, tk());
 // Le ticket dont parle une session : son sujet actuel (topicHd), sinon le premier cité par son titre, son nom, ses tags
-// `hd`, puis ses derniers messages tapés, du plus récent au plus ancien. null : aucun, ou pas de module « tickets ».
-function sessionTicket(it, t) {
+// `hd`, puis ses derniers messages tapés, du plus récent au plus ancien. À défaut, celui de sa validation métier la
+// plus récente (`vals` : ses questions, non retirées) : une session qu'on ne pilote que par « go » ne cite son ticket
+// nulle part ailleurs. null : aucun, ou pas de module « tickets ».
+function sessionTicket(it, t, vals) {
   if (!it || !t) return null;
   const tags = it.tags || [], prompts = (it.prompts || []).slice().reverse();
-  for (const s of [it.topicHd, it.title, it.name, ...tags.map(x => x && x.axis === 'hd' && x.v), ...prompts.map(p => p && p.text)]) {
+  const asked = (vals || []).filter(v => v && !v.withdrawn && v.hd).sort((a, b) => (b.at || 0) - (a.at || 0));
+  for (const s of [it.topicHd, it.title, it.name, ...tags.map(x => x && x.axis === 'hd' && x.v), ...prompts.map(p => p && p.text), ...asked.map(v => v.hd)]) {
     const ids = tkIds(s || '', t); if (ids.length) return ids[0];
   }
   return null;
@@ -4390,7 +4393,7 @@ const launcherOff = () => !!(data && data.modules && !data.modules.launcher);
 // rien ne permet d'ouvrir.
 function ticketLink(it) {
   const t = tk(), q = sessionRequestOf(it);
-  const id = q ? q.hd : sessionTicket(it, t); if (!id) return null;
+  const vals = validationsOf(it), id = q ? q.hd : sessionTicket(it, t, vals && vals.items); if (!id) return null;
   const url = t ? tkUrl(id, t) : '', known = !!q && (q.listed || !!q.stage); if (!url && !known) return null;
   const box = el('span', 'hreq'), ref = '📨 ' + tkRef(id, t), title = q && q.title;
   if (url) { const a = el('a', null, ref + ' ↗'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.title = T('Ouvrir dans ', 'Open in ') + ((t && t.label) || T('l’outil de tickets', 'the ticket tool')) + (title ? ' — ' + title : ''); box.append(a); }

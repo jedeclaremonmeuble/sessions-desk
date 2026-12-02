@@ -165,6 +165,20 @@ export function ticketIdsIn(text: string, t: Pick<TicketsModule, 'pattern' | 're
   }
   return out;
 }
+/** Sujet ACTUEL d'une session : la dernière référence citée dans ses messages tapés, en majuscules ; null si aucune,
+ *  ou si elle est déjà dans le premier message (pas de changement de sujet). Un message `foreign` (tapé par une autre
+ *  session) ne compte pas : une consigne diffusée qui cite un ticket en exemple n'est pas le sujet de celle qui la
+ *  reçoit. PURE. */
+export function topicTicket(prompts: readonly { text: string; foreign?: boolean }[], pattern: string): string | null {
+  for (let i = prompts.length - 1; i >= 0; i--) {
+    if (prompts[i]!.foreign) continue;
+    const ms = [...prompts[i]!.text.matchAll(new RegExp('\\b(?:' + pattern + ')\\b', 'gi'))];
+    if (!ms.length) continue;
+    const hd = ms[ms.length - 1]![0]!.toUpperCase();
+    return new RegExp('\\b' + escRx(hd) + '\\b', 'i').test(prompts[0]!.text) ? null : hd;
+  }
+  return null;
+}
 /** La référence d'un identifiant (« 123456 » → « ABC-123456 »). PURE. */
 export const ticketRef = (id: string, t: Pick<TicketsModule, 'ref'> | null): string => (t ? t.ref.split('{id}').join(id) : id);
 /** L'adresse d'un ticket ('' : pas d'adresse configurée). PURE. */

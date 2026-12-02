@@ -18,6 +18,15 @@ export const FROM_SESSION_MARK = '📨 Session ';
  *  pas encore lue. Ce n'est pas non plus une relance : le tour qu'il déclenche compte comme une nouveauté. */
 export function isFromSession(text: string): boolean { return netTrim(text).replace(PASTED_RX, '').startsWith(FROM_SESSION_MARK + '«') || netTrim(text).replace(PASTED_RX, '').startsWith(FROM_SESSION_MARK + '('); }
 
+/** Même question pour une ligne de `history.jsonl` : Claude Code y remplace le début d'une longue ligne collée par
+ *  « [Pasted text #N] » et garde le texte dans `pastedContents` ; la marque est alors dans le collage. PURE. */
+export function isHistoryFromSession(display: string, pasted: unknown): boolean {
+  const m = /^\s*\[Pasted text #(\d+)[^\]]*\]/.exec(display);
+  if (!m) return isFromSession(display);
+  const c = pasted && typeof pasted === 'object' ? (pasted as Record<string, { content?: unknown } | null>)[m[1]!]?.content : null;
+  return typeof c === 'string' && isFromSession(c);
+}
+
 /** Le texte est-il une relance du veilleur ? (Claude Code enveloppe parfois une longue ligne collée.) */
 export function isRelance(text: string): boolean { return netTrim(text).replace(PASTED_RX, '').startsWith(RELANCE_MARK); }
 
