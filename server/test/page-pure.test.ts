@@ -582,6 +582,22 @@ describe('abandonRefusal', () => {
   });
 });
 
+// ───── Ce que le lanceur dit de l'étape : son attente, sinon le détail de l'étape (dev abandonné) ─────
+const launcherSaid = load(grab('launcherSaid'), ['launcherSaid']).launcherSaid!;
+
+describe('launcherSaid', () => {
+  test('attente publiée : son détail, sauf si un ordre est déposé', () => {
+    expect(launcherSaid({ detail: 'contrôle rouge' }, { stageDetail: 'autre' })).toBe('contrôle rouge');
+    expect(launcherSaid({ detail: 'contrôle rouge', dropped: 'merge' }, { stageDetail: 'autre' })).toBeNull();
+    expect(launcherSaid({ detail: null }, { stageDetail: 'autre' })).toBeNull();
+  });
+  test('sans attente publiée (dev abandonné) : le détail de l’étape, porté par le run', () => {
+    expect(launcherSaid(null, { stageDetail: 'déjà traitée ailleurs : PR #42 ouverte' })).toBe('déjà traitée ailleurs : PR #42 ouverte');
+    expect(launcherSaid(null, { stageDetail: null })).toBeNull();
+    expect(launcherSaid(null, null)).toBeNull();
+  });
+});
+
 // ───── « À toi » : ce qu'une demande du lanceur attend de l'utilisateur ─────
 const runTodo =load(grabConst('STAGE_FR') + grab('runTodo'), ['runTodo']).runTodo!;
 const scopingSession = load(grab('scopingSession'), ['scopingSession']).scopingSession!;
