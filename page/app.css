@@ -847,7 +847,7 @@ body.filewin #app, body.filewin #offline { display:none; }
 .tagpop { position:fixed; z-index:60; display:flex; gap:6px; align-items:center; padding:8px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.18); }
 .tagpop input { width:220px; } .tagpop select, .tagpop input { font:inherit; font-size:calc(12px * var(--subk, 1)); }
 /* Piloter le lanceur depuis le détail d'un run */
-.banner.decided { border-style:solid; color:var(--ink); margin:0 0 10px; } .decided .dh, .decided .dmore { color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .decided .dh { margin-bottom:4px; } .decided .dn, .decided .dmore { margin-top:6px; } .decided .orderpend { margin:6px 0 0; } .decided .dmore > summary { cursor:pointer; width:max-content; }
+.banner.decided { border-style:solid; color:var(--ink); margin:0 0 10px; } .decided .dh, .decided .dmore { color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .decided .dh { margin-bottom:4px; } .decided .dnext { margin-top:10px; padding-top:8px; border-top:1px solid var(--line); } .decided .dn, .decided .dmore { margin-top:6px; } .decided .orderpend { margin:6px 0 0; } .decided .dmore > summary { cursor:pointer; width:max-content; }
 .orders h2 { margin-top:6px; } .orders .actions { align-items:center; } .orders .actions .meta { margin:0 2px 0 8px; }
 .orderform { margin:6px 0 10px; } .orderform textarea { font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; padding:7px 10px; width:100%; resize:vertical; }
 .orderform .hint { color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .orderform.confirm { padding:10px 14px; border:1px solid var(--line); border-radius:8px; }

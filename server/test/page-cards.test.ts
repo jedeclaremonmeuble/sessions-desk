@@ -17,7 +17,10 @@ type Fns = { cardDraft: (ui: { hd: string | null; drafts: Record<string, Draft>;
   cardForm: (c: unknown) => { title: string; neighbours: number; questions: { id: string; open: boolean; multi: boolean; required: boolean; options: { id: string; recommended: boolean }[] }[] };
   cardAnswers: (c: unknown, p: unknown, o: unknown) => { answers?: unknown[]; missing?: string[]; error?: string };
   cardAnsweredText: (hd: string, missing: string[], j: unknown) => string;
-  cardDecision: (c: unknown) => { id: string; title: string; at: number; by: string; lines: { header: string; picked: string[]; other: string }[] };
+  decisionRuns: (kind: string, runs: unknown[] | null) => { dir: string }[];
+  decisionsShown: (all: { at: number }[] | null) => { at: number }[];
+  decisionSuite: (next: unknown, ph: string, when: string) => { look: string; text: string } | null;
+  cardDecision: (c: unknown) => { id: string; kind: string; title: string; at: number; by: string; lines: { header: string; picked: string[]; other: string }[] };
   afterDecision: (at: number, runs: unknown[], hold: unknown, now: number) => { kind: string; run?: { dir: string }; hold?: string } | null;
   decisionTodo: (d: unknown, next: unknown, hd: string) => { state: string; effect: string; line: { header: string } | null } | null;
   decidedHolds: (kind: string | null, dec: unknown) => string | null;
@@ -25,8 +28,8 @@ type Fns = { cardDraft: (ui: { hd: string | null; drafts: Record<string, Draft>;
   decisionElsewhere: (at: number, refs: string[], runs: unknown[] | null) => { hd: string; run: { dir: string } | null }[];
   cardsStillOpen: (cards: unknown[] | null, sent: Map<string, number>, started: number) => { hd: string; id: number }[] };
 const decidedFr = js.match(/\nconst DECIDED_FR = \{.*\};\n/)![0];
-const fns = new Function(PAGE_TICKETS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere', 'cardDraft', 'cardsStillOpen'].map(grab).join('\n')
-  + '\nreturn { cardDraft, shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere, cardsStillOpen };')() as Fns;
+const fns = new Function(PAGE_TICKETS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionRuns', 'decisionsShown', 'decisionSuite', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere', 'cardDraft', 'cardsStillOpen'].map(grab).join('\n')
+  + '\nreturn { cardDraft, shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionRuns, decisionsShown, decisionSuite, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere, cardsStillOpen };')() as Fns;
 
 describe('carte répondue pendant une lecture', () => {
   test('cardsStillOpen : une lecture partie avant la réponse ne repropose pas la carte ; une lecture partie après fait foi', () => {
@@ -228,6 +231,39 @@ describe('carte répondue : la décision reste à l’écran', () => {
     expect(fns.afterDecision(8000000, runs, null, 9500000)).toMatchObject({ kind: 'running', run: { dir: 'c' } });
     // Un run scripté daté quelques secondes avant la réponse (horloges de deux machines) est bien sa suite.
     expect(fns.afterDecision(5030000, runs.slice(1), null, 5100000)).toMatchObject({ kind: 'done', run: { dir: 'b' } });
+  });
+  test('decisionRuns : deux cartes d’étape répondues à dix secondes d’écart — chacune retrouve SON run', () => {
+    // Flag répondu à t, tableau de suivi à t + 54 s ; le geste du flag échoue à t + 11 s, le script du suivi part à t + 80 s.
+    const t = 50000000, runs = [{ dir: 'k2', at: t + 80000, phase: 'kpi-script', running: true }, { dir: 'f2', at: t + 11000, phase: 'flag', outcome: 'failed' },
+      { dir: 'k1', at: t - 3000000, phase: 'kpi' }, { dir: 'f1', at: t - 3100000, phase: 'flag' }, { dir: 'm', at: t - 4000000, phase: 'merge' }];
+    expect(fns.decisionRuns('flag', runs).map((r) => r.dir)).toEqual(['f2', 'f1']);
+    expect(fns.decisionRuns('kpi', runs).map((r) => r.dir)).toEqual(['k2', 'k1']);
+    expect(fns.decisionRuns('script', runs)).toEqual([]);
+    // Une carte qui n'est pas d'étape (arbitrage…) : tous les runs, sauf ceux des étapes.
+    expect(fns.decisionRuns('arbitrage', runs).map((r) => r.dir)).toEqual(['m']);
+    expect(fns.decisionRuns('', null)).toEqual([]);
+    const now = t + 120000;
+    // Le flag : son run en échec, et non le script du suivi parti après lui.
+    expect(fns.afterDecision(t, fns.decisionRuns('flag', runs), null, now)).toMatchObject({ kind: 'done', run: { dir: 'f2', outcome: 'failed' } });
+    expect(fns.afterDecision(t + 54000, fns.decisionRuns('kpi', runs), null, now)).toMatchObject({ kind: 'running', run: { dir: 'k2' } });
+    // Avant le tri, le suivi (dernière réponse) prenait le run du flag pour sa suite.
+    expect(fns.afterDecision(t + 54000, runs, null, now)).toMatchObject({ run: { dir: 'f2' } });
+  });
+  test('decisionsShown : les réponses du même épisode se montrent en entier sous la dernière, trois au plus', () => {
+    const day = 86400000, all = [{ at: 10 * day }, { at: 10 * day - 54000 }, { at: 10 * day - 3600000 }, { at: 8 * day }, { at: 0 }];
+    expect(fns.decisionsShown(all)).toEqual([all[1], all[2]]);
+    expect(fns.decisionsShown([all[0]!])).toEqual([]);
+    expect(fns.decisionsShown(null)).toEqual([]);
+    expect(fns.decisionsShown([1, 2, 3, 4, 5].map((n) => ({ at: 10 * day - n })))).toHaveLength(3);
+  });
+  test('decisionSuite : la suite d’une réponse antérieure en une phrase — en échec, elle le dit', () => {
+    expect(fns.decisionSuite({ kind: 'done', run: { dir: 'f2', outcome: 'failed' } }, 'flag', '10:24')).toEqual({ look: 'failed', text: '⚠ Run « flag » parti à 10:24 : en échec — ouvre-le pour le motif.' });
+    expect(fns.decisionSuite({ kind: 'done', run: { dir: 'f2', outcome: 'done' } }, 'flag', '10:24')).toEqual({ look: 'done', text: '✔ Run « flag » parti à 10:24, terminé (done).' });
+    expect(fns.decisionSuite({ kind: 'running', run: { dir: 'k2' } }, 'kpi-script', '10:26')!.look).toBe('busy');
+    expect(fns.decisionSuite({ kind: 'pending', age: 20000 }, '', '')!.look).toBe('waiting');
+    expect(fns.decisionSuite({ kind: 'pending', age: 700000 }, '', '')).toEqual({ look: 'none', text: 'Aucun run n’a suivi cette réponse.' });
+    expect(fns.decisionSuite({ kind: 'none' }, '', '')!.look).toBe('none');
+    expect(fns.decisionSuite(null, '', '')).toBeNull();
   });
   test('afterDecision : aucun run — attente (avec ce que le lanceur vient de dire attendre), puis « rien n’a suivi » après une heure', () => {
     const at = 10000000;
