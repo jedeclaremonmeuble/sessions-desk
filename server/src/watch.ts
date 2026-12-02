@@ -17,6 +17,7 @@ import { autoReopenPick } from './auto-reopen.ts';
 import { autoCloseKey, autoClosePlan, closedBecause } from './auto-close.ts';
 import { owedDismissed } from './owed-off.ts';
 import { snoozePass, type Snoozes } from './snooze.ts';
+import { owedReminders } from './owed-remind.ts';
 import { waitAlertsGrouped, type Hold } from './waits.ts';
 import { Actions } from './actions.ts';
 import { laterKey, laterStep, type RelaunchLater } from './relaunch-later.ts';
@@ -128,6 +129,18 @@ export class Watch {
     }).finally(() => { this.#closing = false; });
   }
 
+  /** Rappel d'une réponse attendue (`delays.notifyOwedAfterMinutes`, owed-remind.ts) : heure de la passe précédente. */
+  #owedPrev = 0;
+  #owedRemind(st: { now: number; sessions: Session[] }): void {
+    const delay = (this.d.cfg.notifyOwedAfterMinutes || 0) * 60_000, prev = this.#owedPrev;
+    this.#owedPrev = st.now;
+    if (!delay) return;
+    const snoozed = new Set((this.snoozes?.entries() ?? []).map(([id]) => id));
+    for (const s of owedReminders(st.sessions, this.d.seen, owedDismissed(this.d.memory, st.sessions), snoozed, delay, prev, st.now)) {
+      const said = psString(s.reply).split('\n').map(netTrim).filter(Boolean).slice(-2).join(' ');
+      this.notify('waiting', s, T(`${psString(s.title ?? s.name)} attend toujours ta réponse`, `${psString(s.title ?? s.name)} still awaits your reply`), said.length > 200 ? '…' + said.slice(said.length - 200) : said);
+    }
+  }
   /** Sessions remises à plus tard (snooze.ts), posées par le serveur HTTP. */
   snoozes: Snoozes | null = null;
   /** À l'heure dite, la session remise redevient « à relire » (marque « vu » retirée), avec un toast ; une remise dont
@@ -279,6 +292,7 @@ export class Watch {
     try { await this.#seenFromForeground(st.sessions); } catch { /* idem */ }
     try { await this.#autoLaunch(st); } catch { /* idem */ }
     try { this.#snoozeWake(st); } catch { /* idem */ }
+    try { this.#owedRemind(st); } catch { /* idem */ }
     try { this.#autoClose(st); } catch { /* idem */ }
     try { this.#autoReopen(st); } catch { /* idem */ }
     try { this.#relaunchLater(st); } catch { /* idem */ }
