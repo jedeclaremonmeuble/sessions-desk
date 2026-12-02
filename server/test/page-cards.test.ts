@@ -22,10 +22,22 @@ type Fns = { cardDraft: (ui: { hd: string | null; drafts: Record<string, Draft>;
   decisionTodo: (d: unknown, next: unknown, hd: string) => { state: string; effect: string; line: { header: string } | null } | null;
   decidedHolds: (kind: string | null, dec: unknown) => string | null;
   decisionRefs: (d: unknown, hd: string) => string[];
-  decisionElsewhere: (at: number, refs: string[], runs: unknown[] | null) => { hd: string; run: { dir: string } | null }[] };
+  decisionElsewhere: (at: number, refs: string[], runs: unknown[] | null) => { hd: string; run: { dir: string } | null }[];
+  cardsStillOpen: (cards: unknown[] | null, sent: Map<string, number>, started: number) => { hd: string; id: number }[] };
 const decidedFr = js.match(/\nconst DECIDED_FR = \{.*\};\n/)![0];
-const fns = new Function(PAGE_TICKETS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere', 'cardDraft'].map(grab).join('\n')
-  + '\nreturn { cardDraft, shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere };')() as Fns;
+const fns = new Function(PAGE_TICKETS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere', 'cardDraft', 'cardsStillOpen'].map(grab).join('\n')
+  + '\nreturn { cardDraft, shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere, cardsStillOpen };')() as Fns;
+
+describe('carte répondue pendant une lecture', () => {
+  test('cardsStillOpen : une lecture partie avant la réponse ne repropose pas la carte ; une lecture partie après fait foi', () => {
+    const cards = [{ hd: '42', id: 7 }, { hd: '42', id: 8 }, { hd: 43, id: 7 }], sent = new Map([['42:7', 1000]]);
+    expect(fns.cardsStillOpen(cards, sent, 900)).toEqual([{ hd: '42', id: 8 }, { hd: 43, id: 7 }]);
+    expect(fns.cardsStillOpen(cards, sent, 1000)).toEqual([{ hd: '42', id: 8 }, { hd: 43, id: 7 }]);
+    expect(fns.cardsStillOpen(cards, sent, 1001)).toEqual(cards);   // la carte revient (« pas maintenant ») : reproposée
+    expect(fns.cardsStillOpen(cards, new Map(), 0)).toEqual(cards);
+    expect(fns.cardsStillOpen(null, sent, 0)).toEqual([]);
+  });
+});
 
 describe('plusieurs cartes sur une demande', () => {
   test('cardDraft : un brouillon par carte, que le dessin des autres cartes ne remet pas à zéro', () => {

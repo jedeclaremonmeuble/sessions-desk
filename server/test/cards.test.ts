@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
-import { answerBody, answerCard, CardsFeed, failureLine, lookupCards } from '../src/cards.ts';
+import { answerBody, answerCard, CardsFeed, failureLine, lookupCards, withoutDropped } from '../src/cards.ts';
 
 describe('answerBody : ce que la commande reçoit', () => {
   test('choix, texte libre, réponses vides retirées, numéros acceptés', () => {
@@ -104,6 +104,21 @@ describe('contre une fausse commande des cartes', () => {
     feed.drop('42', '7');
     expect(feed.current().cards).toEqual([]);
     await new Promise((r) => setTimeout(r, 1500));          // laisse finir le relevé d'arrière-plan que `drop` a déclenché
+  });
+  test('CardsFeed : un relevé parti avant la réponse ne ramène pas la carte ; le suivant fait foi', async () => {
+    const feed = new CardsFeed(null, env);
+    const flying = feed.refresh();                          // relevé en vol : la commande rend encore la carte 7
+    await new Promise((r) => setTimeout(r, 20));
+    feed.drop('42', '7');                                   // la réponse arrive pendant ce relevé
+    expect(((await flying).cards as unknown[]).length).toBe(0);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(((await feed.refresh()).cards as unknown[]).length).toBe(1);   // parti après : ce que dit la commande
+  });
+  test('withoutDropped : seules les cartes répondues après le début du relevé sont retirées', () => {
+    const cards = [{ hd: '42', id: 7 }, { hd: 42, id: 8 }], dropped = [{ hd: '42', card: '7', at: 1000 }];
+    expect(withoutDropped(cards, dropped, 900)).toEqual([{ hd: 42, id: 8 }]);
+    expect(withoutDropped(cards, dropped, 1001)).toBe(cards);
+    expect(withoutDropped(cards, [], 0)).toBe(cards);
   });
   test('CardsFeed éteint sans commande', () => {
     const feed = new CardsFeed(null, bare);
