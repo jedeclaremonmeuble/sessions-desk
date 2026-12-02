@@ -217,6 +217,7 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
 /* Zone large où tout ne tient pas sur une ligne (titre long) : même mise en page, posée par la page (fitStick). Le nom
    part d'une largeur nulle et prend la place libre : les actions restent sur sa ligne. */
 #dstick.two { flex-wrap:wrap; } #dstick.two .dtitle { flex:1 1 0; } #dstick.two #dacts { order:1; } #dstick.two .sline { order:2; flex:1 1 100%; }
+.hpeer { flex:0 0 auto; white-space:nowrap; padding:1px 8px; border:1px solid var(--busy); border-radius:999px; color:var(--busy); font-size:calc(12px * var(--subk, 1)); font-weight:600; text-decoration:none; cursor:help; } a.hpeer { cursor:pointer; } a.hpeer:hover { background:color-mix(in srgb, var(--busy) 14%, transparent); }
 .hcwd { flex:0 0 auto; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
 .dtitle { font-size:20px; font-weight:600; margin:0 0 4px; overflow-wrap:anywhere; }
 .chip { display:inline-flex; align-items:center; gap:6px; color:var(--c); font-weight:600; }

@@ -10,16 +10,16 @@ const js = pageSource().replace(/\r\n/g, '\n');
 const grab = (re: RegExp, name: string): string => { const m = js.match(re); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
 const src = grab(/\nconst isLive = .*\n/, 'isLive') + grab(/\nconst sx = .*\n/, 'sx') + grab(/\nconst cmdKey = .*\n/, 'cmdKey')
   + grab(/\nfunction hostOf\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostOf') + grab(/\nfunction hostRows\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostRows')
-  + grab(/\nfunction peerItems\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerItems') + grab(/\nfunction badgeText\([^)]*\) \{[\s\S]*?\n\}\n/, 'badgeText') + grab(/\nfunction peerPage\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerPage') + grab(/\nfunction peerHome\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerHome')
+  + grab(/\nfunction peerItems\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerItems') + grab(/\nfunction badgeText\([^)]*\) \{[\s\S]*?\n\}\n/, 'badgeText') + grab(/\nfunction peerPage\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerPage') + grab(/\nfunction peerHome\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerHome') + grab(/\nfunction peerNote\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerNote')
   + grab(/\nfunction newHosts\([^)]*\) \{[\s\S]*?\n\}\n/, 'newHosts') + grab(/\nfunction newBody\([^)]*\) \{[\s\S]*?\n\}\n/, 'newBody') + grab(/\nfunction hostQuota\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostQuota') + grab(/\nfunction hostLabel\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostLabel') + grab(/\nfunction farRefs\([^)]*\) \{[\s\S]*?\n\}\n/, 'farRefs')
   + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + grab(/\nfunction actionsFor\([^)]*\) \{[\s\S]*?\n\}\n/, 'actionsFor');
 type Item = Record<string, unknown>;
-const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, peerHome, actionsFor, hostOf, hostRows, newHosts, newBody, farRefs, hostQuota, hostLabel };')() as {
+const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, peerHome, peerNote, actionsFor, hostOf, hostRows, newHosts, newBody, farRefs, hostQuota, hostLabel };')() as {
   hostQuota: (qs: unknown, now: number) => string; hostLabel: (name: string, quota: string) => string;
   farRefs: (refs: string, files: unknown) => string;
   newHosts: (peers: unknown) => string[]; newBody: (host: string, f: Record<string, unknown>) => Record<string, unknown>;
   isLive: (it: unknown) => boolean; sx: (it: unknown, path: string) => string; cmdKey: (it: unknown) => string | number;
-  peerItems: (peers: unknown, localIds: Set<string>) => Item[]; badgeText: (n: number) => string; peerPage: (self: unknown, it: unknown) => string | null; peerHome: (self: unknown, name: unknown) => string;
+  peerItems: (peers: unknown, localIds: Set<string>) => Item[]; badgeText: (n: number) => string; peerPage: (self: unknown, it: unknown) => string | null; peerNote: (machine: string, hasPage: boolean) => { text: string; tip: string };peerHome: (self: unknown, name: unknown) => string;
   actionsFor: (it: object, ctx?: object) => { id: string; primary: boolean }[];
   hostOf: (it: unknown, d: unknown) => Record<string, unknown>;
   hostRows: (qs: unknown, sm: unknown, vit: unknown, ver: unknown, here: unknown, mine: unknown) => { parts: { text: string; level: string; tip: string }[]; sub: string[] };
@@ -96,6 +96,18 @@ describe('chemins d’API', () => {
     expect(page.peerHome('https://bureau.example.ts.net', 'portable')).toBe('https://portable.example.ts.net/');
     for (const self of [null, undefined, '', 'http://localhost:8765']) expect(page.peerHome(self, 'portable')).toBe('');
     expect(page.peerPage('https://bureau.example.ts.net', { sessionId: A })).toBeNull();
+  });
+  test('puce d’en-tête d’une session d’un autre poste : le poste nommé, la flèche seulement si sa page est connue', () => {
+    const avec = page.peerNote('portable', true), sans = page.peerNote('portable', false);
+    expect(avec.text).toBe('🖧 sur portable ↗');
+    expect(sans.text).toBe('🖧 sur portable');
+    for (const n of [avec, sans]) { expect(n.tip).toContain('« portable »'); expect(n.tip).toContain('lui répondre'); expect(n.tip).toContain('joindre un fichier'); }
+    expect(avec.tip).toContain('Clic :');
+    expect(sans.tip).not.toContain('Clic :');
+  });
+  test('le bandeau « session d’un autre poste » a quitté le détail : l’information est dans la ligne d’état', () => {
+    expect(js).not.toContain("el('div', 'banner', T('Session du poste");
+    expect(js).toMatch(/if \(it\.kind === 'peer'\) \{\r?\n\s+const u = peerPage\([^\n]*'hpeer'/);
   });
 });
 
