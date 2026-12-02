@@ -27,6 +27,34 @@ export function isHistoryFromSession(display: string, pasted: unknown): boolean 
   return typeof c === 'string' && isFromSession(c);
 }
 
+/** Un même texte reçu par au moins ce nombre de sessions, en moins de ce délai, est une DIFFUSION. */
+export const BROADCAST_SESSIONS = 3, BROADCAST_WINDOW_MS = 10 * 60_000;
+/** Les lignes de `history.jsonl` (par leur rang) qui sont une diffusion : le même texte, tapé dans plusieurs sessions
+ *  presque en même temps (une consigne envoyée à toutes, par la page ou par un outil qui ne pose pas la marque). Comme
+ *  un message d'une autre session, elle ne dit pas le sujet de celle qui la reçoit. Les textes se comparent sans leurs
+ *  « [Pasted text #N] », dont le numéro change d'une session à l'autre. Le même texte repris dans d'autres sessions à
+ *  des jours d'écart (relancer un travail sur le même ticket) n'en est pas une. Une ligne sans heure ne compte pas. PURE. */
+export function broadcastRows(rows: readonly { sid: string; at: unknown; display: string }[]): Set<number> {
+  const groups = new Map<string, { i: number; sid: string; at: number }[]>();
+  rows.forEach((r, i) => {
+    if (typeof r.at !== 'number' || !Number.isFinite(r.at)) return;
+    const k = r.display.replace(/\[Pasted text #\d+[^\]]*\]/g, '').trim(); if (!k) return;
+    let g = groups.get(k); if (!g) groups.set(k, g = []);
+    g.push({ i, sid: r.sid, at: r.at });
+  });
+  const out = new Set<number>();
+  for (const g of groups.values()) {
+    if (g.length < BROADCAST_SESSIONS || new Set(g.map((x) => x.sid)).size < BROADCAST_SESSIONS) continue;
+    g.sort((a, b) => a.at - b.at);
+    for (let a = 0, b = 0; a < g.length; a++) {
+      while (b < g.length && g[b]!.at - g[a]!.at <= BROADCAST_WINDOW_MS) b++;
+      const win = g.slice(a, b);
+      if (new Set(win.map((x) => x.sid)).size >= BROADCAST_SESSIONS) for (const x of win) out.add(x.i);
+    }
+  }
+  return out;
+}
+
 /** Le texte est-il une relance du veilleur ? (Claude Code enveloppe parfois une longue ligne collée.) */
 export function isRelance(text: string): boolean { return netTrim(text).replace(PASTED_RX, '').startsWith(RELANCE_MARK); }
 

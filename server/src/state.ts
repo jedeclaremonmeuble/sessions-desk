@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import type { Config } from './config.ts';
 import type { Driver } from './driver.ts';
 import { modulesView } from './modules.ts';
-import { isHistoryFromSession, lastNewsAt, lastReplyAt, turnEndOf } from './quiet.ts';
+import { broadcastRows, isHistoryFromSession, lastNewsAt, lastReplyAt, turnEndOf } from './quiet.ts';
 import { KeptSuggestions, lastTurn } from './kept-suggestion.ts';
 import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
@@ -301,7 +301,8 @@ export class Dashboard {
   trackingOf: ((sessionId: string) => unknown) | null = null;
   readonly wtExists = new Set<string>();
   prompts = new Map<string, Prompt[]>();
-  /** Les messages tapés par une AUTRE session (commande `sd`) : ils ne disent pas le sujet de celle qui les reçoit. */
+  /** Les messages tapés par une AUTRE session (commande `sd`) et les diffusions (même texte dans plusieurs sessions
+   *  au même moment) : ils ne disent pas le sujet de celle qui les reçoit. */
   foreignPrompts = new WeakSet<Prompt>();
   histLen = -1;
   seen = new Map<string, number>();
@@ -652,6 +653,7 @@ export class Dashboard {
     if (!read) return;                        // disque muet : les prompts connus restent, relu au tour suivant
     this.histLen = read.size >= 0 ? read.size : size;
     const p = new Map<string, Prompt[]>();
+    const rows: { sid: string; at: unknown; display: string }[] = [], made: Prompt[] = [];
     for (const l of read.lines) {
       let h: Record<string, unknown>;
       try { h = JSON.parse(l); } catch { continue; }
@@ -661,14 +663,15 @@ export class Dashboard {
       const d = psString(h.display);
       const pr: Prompt = { at: h.timestamp ?? null, text: d.slice(0, Math.min(400, d.length)) };
       if (isHistoryFromSession(d, h.pastedContents)) this.foreignPrompts.add(pr);
-      list.push(pr);
+      list.push(pr); rows.push({ sid, at: h.timestamp, display: d }); made.push(pr);
     }
+    for (const i of broadcastRows(rows)) this.foreignPrompts.add(made[i]!);
     this.prompts = p;
   }
   getPrompts(id: string, count: number): Prompt[] { const l = this.prompts.get(id); return l ? l.slice(-count) : []; }
   /** Sujet ACTUEL d'une session : le dernier ticket (module « tickets », ex. HD-xxxxxx) cité dans SES prompts tapés (tous, pas seulement les 6 affichés),
    *  sauf s'il est déjà dans le premier message (pas de changement de sujet). Un message tapé par une autre session ne
-   *  compte pas (topicTicket). Le titre (ai-title) est figé au premier sujet : la page le complète par « → HD-… ». */
+   *  compte pas (topicTicket), une diffusion non plus (broadcastRows). Le titre (ai-title) est figé au premier sujet : la page le complète par « → HD-… ». */
   topicHd(id: string): string | null {
     const pat = this.cfg.modules.tickets?.pattern; if (!pat) return null;
     const l = this.prompts.get(id); if (!l) return null;
