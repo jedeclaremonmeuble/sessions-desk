@@ -19,8 +19,11 @@ const open = (status: string, more: object = {}) => ({ kind: 'open', key: 'k', s
 describe('actionsFor : session ouverte', () => {
   test('inactive : tout est jouable, l’onglet est le geste principal', () => {
     const l = actionsFor(open('idle'));
-    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'fork', 'write', 'unread', 'close', 'relaunch', 'handoff', 'handoffAuto']);
+    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'fork', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto']);
     expect(main(l)).toEqual(['focus']);
+    // Déjà remise à plus tard : un seul geste, l'annuler ; au travail : rien à remettre.
+    expect(ids(actionsFor(open('idle'), { snoozed: true })).filter((i: string) => i.startsWith('later'))).toEqual(['laterOff']);
+    expect(ids(actionsFor(open('busy'))).some((i: string) => i.startsWith('later'))).toBe(false);
     expect(l.every((a) => !a.disabled)).toBe(true);
     // « Remettre en non lue » : seulement pour un tour fini déjà vu ; en lecture seule, grisée comme les autres écritures.
     expect(ids(actionsFor(open('idle', { done: true })))).not.toContain('unread');

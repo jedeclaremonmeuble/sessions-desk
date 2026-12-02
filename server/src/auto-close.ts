@@ -11,6 +11,7 @@
 // Il la laisse ouverte, et la page dit pourquoi, quand :
 //   - son dernier message pose une question (ou le juge n'a pas encore rendu son verdict) : non lue, ou lue mais
 //     restée sans réponse — jusqu'au tour suivant, ou jusqu'à la croix « rien à répondre » de la page (owed-off.ts) ;
+//   - elle est remise à plus tard (snooze.ts) : elle reviendra « à relire » à l'heure choisie ;
 //   - elle attend une réponse Teams, ou une réponse arrivée ne lui a pas encore été remise ;
 //   - une fermeture a déjà été refusée à ce tour (invite non vide…) : jamais retentée avant le tour suivant.
 // L'état git doit avoir été relu APRÈS la fin du tour : celui d'avant ne dit rien de ce que le tour a laissé.
@@ -68,7 +69,7 @@ export interface ClosePlan { session: Session; at: number | null; why: string | 
  *  la réponse attendue a été écartée à la main (owedDismissed, owed-off.ts) → date du geste, d'où le délai repart aussi. Pure. */
 export function autoClosePlan(sessions: readonly Session[], rule: AutoClose, closable: (s: Session) => boolean,
     held: ReadonlyMap<string, Hold>, failed: ReadonlyMap<string, string>, seen: ReadonlyMap<string, number>, now: number,
-    dismissed: ReadonlyMap<string, number> = new Map()): ClosePlan[] {
+    dismissed: ReadonlyMap<string, number> = new Map(), snoozed: ReadonlySet<string> = new Set()): ClosePlan[] {
   if (!rule.enabled) return [];
   const out: ClosePlan[] = [];
   for (const s of sessions) {
@@ -78,6 +79,7 @@ export function autoClosePlan(sessions: readonly Session[], rule: AutoClose, clo
     const stay = (why: string): void => { out.push({ session: s, at: null, why, due: false, outside }); };
     const refused = failed.get(autoCloseKey(s));
     if (refused !== undefined) { stay(refused); continue; }
+    if (snoozed.has(s.sessionId)) { stay(T('remise à plus tard', 'put off until later')); continue; }
     const teams = held.get(s.sessionId);
     if (teams) { stay(teams === 'replied' ? T('réponse Teams à lui remettre', 'a Teams reply is about to reach it') : T('attend une réponse Teams', 'awaits a Teams reply')); continue; }
     // Son dernier message demande quelque chose : non lu, il retient toujours ; lu, tant que la réponse n'est pas écartée.

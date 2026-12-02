@@ -16,6 +16,7 @@ import { autoLaunchDue, autoLaunchKey } from './auto-launch.ts';
 import { autoReopenPick } from './auto-reopen.ts';
 import { autoCloseKey, autoClosePlan, closedBecause } from './auto-close.ts';
 import { owedDismissed } from './owed-off.ts';
+import { snoozePass, type Snoozes } from './snooze.ts';
 import { waitAlertsGrouped, type Hold } from './waits.ts';
 import { Actions } from './actions.ts';
 import { laterKey, laterStep, type RelaunchLater } from './relaunch-later.ts';
@@ -113,7 +114,7 @@ export class Watch {
     const rule = this.d.cfg.autoClose, close = this.close;
     if (!close || !rule?.enabled) { this.closeView = {}; return; }
     const held = this.d.waits?.holding() ?? new Map<string, Hold>();
-    const plan = autoClosePlan(st.sessions, rule, Actions.closable, held, new Map([...this.#closeRefused].map(([k, v]) => [k, v.why])), this.d.seen, st.now, owedDismissed(this.d.memory, st.sessions));
+    const plan = autoClosePlan(st.sessions, rule, Actions.closable, held, new Map([...this.#closeRefused].map(([k, v]) => [k, v.why])), this.d.seen, st.now, owedDismissed(this.d.memory, st.sessions), new Set((this.snoozes?.entries() ?? []).map(([id]) => id)));
     this.closeView = Object.fromEntries(plan.map((p) => [p.session.sessionId, p.why !== null ? { why: p.why } : { at: p.at! }]));
     const due = plan.find((p) => p.due);
     if (!due || this.#closing) return;
@@ -127,6 +128,19 @@ export class Watch {
     }).finally(() => { this.#closing = false; });
   }
 
+  /** Sessions remises à plus tard (snooze.ts), posées par le serveur HTTP. */
+  snoozes: Snoozes | null = null;
+  /** À l'heure dite, la session remise redevient « à relire » (marque « vu » retirée), avec un toast ; une remise dont
+   *  la session s'est fermée ou a bougé tombe sans rien dire. */
+  #snoozeWake(st: { now: number; sessions: Session[] }): void {
+    const store = this.snoozes; if (!store) return;
+    const { wake, drop } = snoozePass(store.entries(), st.sessions, st.now);
+    for (const id of drop) store.drop(id);
+    for (const s of wake) {
+      store.drop(s.sessionId); this.d.setUnseen([s.sessionId]);
+      this.notify('waiting', s, T(`${psString(s.title ?? s.name)} : remise à plus tard, c’est l’heure`, `${psString(s.title ?? s.name)}: put off until now`), psString(s.lastPrompt).slice(0, 200));
+    }
+  }
   /** Relance d'une session (Actions.relaunchMany, jamais forcée) et demandes en attente, posées par le serveur HTTP. */
   relaunch: ((pid: number) => Promise<Record<string, unknown>>) | null = null;
   later: RelaunchLater | null = null;
@@ -264,6 +278,7 @@ export class Watch {
     if (this.d.waits) try { for (const a of this.d.waits.digests(st.now)) this.notify('waiting', { sessionId: null, pid: 0 }, a.title, a.text); } catch { /* idem */ }
     try { await this.#seenFromForeground(st.sessions); } catch { /* idem */ }
     try { await this.#autoLaunch(st); } catch { /* idem */ }
+    try { this.#snoozeWake(st); } catch { /* idem */ }
     try { this.#autoClose(st); } catch { /* idem */ }
     try { this.#autoReopen(st); } catch { /* idem */ }
     try { this.#relaunchLater(st); } catch { /* idem */ }

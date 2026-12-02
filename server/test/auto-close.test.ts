@@ -92,6 +92,9 @@ describe('autoClosePlan', () => {
   test('non lu sans question, ou pas de juge : à fermer', () => {
     for (const o of [{ done: true, askVerdict: { v: false } }, { done: false, askVerdict: { v: false } }, { done: true }]) expect(plan([sess(o)])[0]!.due).toBe(true);
   });
+  test('remise à plus tard : laissée ouverte', () => {
+    expect(autoClosePlan([sess()], rule, Actions.closable, new Map(), new Map(), new Map(), NOW, new Map(), new Set([SID]))[0]).toMatchObject({ at: null, why: 'remise à plus tard', due: false });
+  });
   test('question déjà lue, restée sans réponse : laissée ouverte, verdict rendu ou pas encore', () => {
     expect(plan([sess({ done: false, askVerdict: { v: true } })])).toEqual([{ id: SID, at: null, why: 'réponse attendue', due: false }]);
     expect(plan([sess({ done: false, askVerdict: null })])[0]!.why).toBe('réponse attendue');
