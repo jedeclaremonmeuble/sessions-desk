@@ -122,7 +122,9 @@ refusals, and the page shows the conversation as started by that session), then 
    the "seen" mark. A process that has just started (restart after an account switch, reopening, manual resume)
    writes `idle` at its start time, which is not the end of a turn: while it has not replied — the last reply of the
    transcript (`Meta.replyAt`, `lastReplyAt`) is older than its start — that reply is the turn end (`turnEndOf`, pure),
-   so a session already seen does not come back as unread. `statusSince` is not changed.
+   so a session already seen does not come back as unread. `statusSince` is not changed. The mark can be taken
+   back: `POST /api/ack?id=&unseen=1` (`Dashboard.setUnseen`) removes it, and the turn is unread again — the page's
+   "Mark as unread" action (`actionsFor`, id `unread`, offered for an idle session already seen).
 6. **Waits for the user?** — `asks-judge.ts` asks a small model (Haiku by default, `SD_ASK_MODEL`) whether the last
    message asks something of the user. Writable server only, at most 2 calls at a time, cached on disk; the page
    falls back to its own heuristic `asks()` until the verdict is there. When the answer is yes and the likely reply

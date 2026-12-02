@@ -6369,6 +6369,10 @@ function handoffInline(it) {
   cb.append(x, T(' auto', ' auto')); box.append(b, cb);
   return box;
 }
+// « Remettre en non lue » : l'inverse de « vu ». La session reste affichée ici ; elle n'est relue « vue » qu'au prochain clic sur elle.
+async function markUnread(it) {
+  try { await post('/api/ack?id=' + it.sessionId + '&unseen=1'); say(T('session remise en non lue', 'session marked as unread')); tick(); } catch { say(T('échec de la demande', 'request failed')); }
+}
 async function toggleFav(it) {
   const on = !favs.has(it.key); on ? favs.add(it.key) : favs.delete(it.key);
   renderList(); renderDetail();
@@ -6893,7 +6897,7 @@ function scopingTakeover(hd, ticket, title, dir) {
     note: T('Premier message d’une session neuve, qui mène le cadrage de ' + ref + ' ouvert depuis ' + from + ' : relis-le, choisis le dossier du dépôt concerné, pose l’amorce de cadrage (bouton sous le message), puis « Lancer ». Le lanceur n’en est pas informé : ' + from + ' garde son étape, et affiche « cadrage en cours » tant que cette session est ouverte.',
       'First message of a fresh session, which runs the scoping of ' + ref + ' opened from ' + from + ': read it, choose the folder of the repository concerned, put the scoping starter in front (button under the message), then "Launch". The launcher is not told: ' + from + ' keeps its stage, and shows "scoping under way" as long as this session is open.') };
 }
-const WRITE_ACTIONS = new Set(['focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'transfer']);
+const WRITE_ACTIONS = new Set(['focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'transfer', 'unread']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
@@ -6929,6 +6933,8 @@ function actionsFor(it, ctx) {
     // PR ouverte (ou d'état pas encore lu) : la faire relire par une session qui n'a pas écrit le code.
     if (it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
     write();
+    // Tour fini et déjà vu : le remettre « à relire » (l'inverse de « vu »), pour y revenir depuis « À traiter ».
+    if (idle && !it.done) add('unread', T('◉ Remettre en non lue', '◉ Mark as unread'), T('Retire la marque « vu » : la session revient dans « À traiter » comme si tu ne l’avais pas ouverte. Rien ne lui est envoyé.', 'Removes the "seen" mark: the session comes back under "To handle" as if you had not opened it. Nothing is sent to it.'));
     if (c.closing) add('close', T('Fermeture en cours…', 'Closing…'), '', { disabled: true, busy: true, why: T('la session sort ; elle passe dans « Fermées » dès que son état est relu', 'the session is exiting; it moves to "Closed" as soon as its state is read again') });
     else add('close', T('✕ Fermer la session', '✕ Close the session'), T('Quitte la session (/exit) ; la conversation reste reprenable  ( x )', 'Quits the session (/exit); the conversation can still be reopened  ( x )'));
     add('relaunch', T('↻ Fermer et rouvrir', '↻ Close and reopen'), T('Ferme la session (/exit) et la reprend aussitôt dans un nouvel onglet (claude --resume) ; la conversation est conservée', 'Closes the session (/exit) and resumes it right away in a new tab (claude --resume); the conversation is kept'),
@@ -6961,7 +6967,7 @@ function actionsFor(it, ctx) {
 // l'objet qu'elle a vu à sa création peut être périmé.
 const ACTION_RUN = {
   focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), session: it => select(it.resumed, true), launcher: () => openLauncher(),
-  interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
+  interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), unread: it => markUnread(it), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   write: it => writeFrom(it),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), transfer: it => transfer(it),
