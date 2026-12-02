@@ -720,7 +720,7 @@ export class Server {
     const paired = pairedOf(this.d.claudeJson.read(60_000));
     // Points encore à traiter de sessions fermées depuis (points.ts) : l'écran « Points à traiter » les montre aussi.
     const pointsClosed = this.d.points.others(new Set(((st as { sessions?: { sessionId: string }[] }).sessions ?? []).map((s) => s.sessionId)), (id) => this.d.metaCache.get(id)?.title ?? null);
-    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, autoClose: this.watch.closeView, relaunchLater: this.later.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, ...(this.actions.closesView(now).length ? { closes: this.actions.closeJobs } : {}), autoClose: this.watch.closeView, relaunchLater: this.later.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(paired ? { pairedBrowser: paired } : {}),
       // Sonde d'usage présente : la page offre « Remesurer » (/api/quota-refresh) et dit qu'une mesure tourne.
       ...(this.usageProbe ? { quotaProbe: { running: this.usageProbe.running, halted: this.usageProbe.halted } } : {}),
@@ -1003,7 +1003,14 @@ export class Server {
           else { status = 400; body = '{}'; }
           break;
         case '/api/interrupt': if (knownPid) body = JSON.stringify({ error: await this.actions.interrupt(target) }); else { status = 400; body = '{}'; } break;   // Échap : arrête le tour en cours
-        case '/api/close': if (knownPid) body = JSON.stringify(await this.actions.close(target, q.get('force') === '1')); else { status = 400; body = '{}'; } break;
+        case '/api/close':
+          if (!knownPid) { status = 400; body = '{}'; }
+          else if (q.get('async') === '1') {   // la page : réponse dès que /exit est tapé, sortie attendue en fond, résultat dans l'état
+            const r = await this.actions.startClose(target, q.get('force') === '1');
+            void r.done?.then(() => { this.#dirty = true; this.#closedOld = true; this.#wake?.(); });
+            body = JSON.stringify(r.reply);
+          } else body = JSON.stringify(await this.actions.close(target, q.get('force') === '1'));
+          break;
         case '/api/relaunch': if (knownPid) body = JSON.stringify({ error: await this.actions.relaunch(target) }); else { status = 400; body = '{}'; } break;
         case '/api/handoff':                              // passation de contexte à une session neuve (handoff.ts)
           if (knownPid) body = JSON.stringify({ error: await this.handoffs.start((await this.d.openSessions()).find((s) => Number(s.pid) === target)) });

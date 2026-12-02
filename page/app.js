@@ -3531,6 +3531,7 @@ function closeSummary(r) {
 }
 // À chaque état : adopte une fermeture de fond en cours (page rechargée entre-temps), annonce celle qui vient de finir.
 function followClose() {
+  followCloseOne();
   const c = data.closing; if (!c) return;
   if (c.running) { if (closeWatch === null) closeWatch = c.id; return; }
   if (closeWatch !== c.id || !c.result) return;
@@ -6123,29 +6124,53 @@ const awaitingRelaunch = key => !!relaunching && relaunching.key === key && Date
 async function closeSession(it) {
   if (!it || it.kind !== 'open') return;
   if (!await ask(T('Fermer « ' + label(it) + ' » ?\n\nLa conversation est conservée : elle passe dans « Fermées, reprenables ». L’onglet du terminal reste ouvert sur une invite PowerShell.', 'Close "' + label(it) + '"?\n\nThe conversation is kept: it moves to "Closed, reopenable". The terminal tab stays open on a PowerShell prompt.'), T('Fermer', 'Close'))) return;
-  say(T('fermeture de « ' + label(it) + ' »…', 'closing "' + label(it) + '"…'));
-  // Fermeture en cours : la session reste listée « ouverte » le temps que le process sorte et que l'état soit relu —
-  // sa ligne et son bouton le disent (closingOf). Rien pendant une question : elle n'est pas encore décidée.
+  // La fermeture tourne EN FOND sur le serveur : la demande répond dès que /exit est tapé, la sortie du process (jusqu'à
+  // 15 s) est attendue sans retenir les autres actions, et l'état publie le résultat (`closes`, followCloseOne).
+  // D'ici là la session reste listée « ouverte » : sa ligne et son bouton le disent (closingOf). Rien pendant une
+  // question : elle n'est pas encore décidée.
   const busy = on => { if (on) closing.set(it.key, Date.now()); else closing.delete(it.key); renderList(); renderDetail(); };
   busy(true);
   try {
-    let r = await post('/api/close?pid=' + it.pid);
+    let r = await post('/api/close?async=1&pid=' + it.pid);
     if (r.needForce) busy(false);
     if (r.needForce && r.jobs) {
       if (!await ask(T(r.error + '.\n\n' + schedList(it) + '\n\nFermer quand même ? Elle ne s’exécutera pas.', r.error + '.\n\n' + schedList(it) + '\n\nClose anyway? It will not run.'), T('Fermer quand même', 'Close anyway'))) { say(T('fermeture annulée', 'close cancelled')); return; }
-      busy(true); r = await post('/api/close?pid=' + it.pid + '&force=1');
+      busy(true); r = await post('/api/close?async=1&pid=' + it.pid + '&force=1');
     } else if (r.needForce) {
       if (!await ask(T(r.error + '.\n\nL’arrêter de force ? Le travail en cours dans ce tour sera perdu ; la conversation reste reprenable.', r.error + '.\n\nForce it to stop? The work in progress in this turn will be lost; the conversation stays reopenable.'), T('Arrêter de force', 'Force stop'), true)) { say(T('fermeture annulée', 'close cancelled')); return; }
-      busy(true); r = await post('/api/close?pid=' + it.pid + '&force=1');
+      busy(true); r = await post('/api/close?async=1&pid=' + it.pid + '&force=1');
     }
     if (r.error) busy(false);
-    say(r.error ? T('non fermée : ', 'not closed: ') + r.error : T((r.forced ? 'session arrêtée' : 'session fermée') + ' — reprenable depuis « Fermées »', (r.forced ? 'session stopped' : 'session closed') + ' — reopenable from "Closed"'));
+    if (r.started) closeAsked.set(r.id, label(it));      // le résultat viendra par l'état
+    else say(closeOneSummary(r, label(it)));
   } catch { busy(false); say(T('échec de la demande', 'request failed')); }
   tick(); loadClosed();
 }
+// Résultat de la fermeture d'une session, en une ligne. Pure.
+function closeOneSummary(r, name) {
+  if (r.error) return T('non fermée : ', 'not closed: ') + r.error;
+  return T('« ' + name + ' » ' + (r.forced ? 'arrêtée' : 'fermée') + ' — reprenable depuis « Fermées »', '"' + name + '" ' + (r.forced ? 'stopped' : 'closed') + ' — reopenable from "Closed"');
+}
+// Fermetures de fond que publie l'état, pour une session : celle en cours, s'il y en a une. Pure.
+function closeRunningFor(closes, pid) {
+  return (closes || []).some(c => c.running && c.pid === pid);
+}
+// Fermetures de fond demandées par CETTE page (id → nom de la session) : leur résultat est annoncé quand l'état le publie.
+const closeAsked = new Map();
+function followCloseOne() {
+  let ended = false;
+  for (const c of data.closes || []) {
+    if (c.running || !c.result || !closeAsked.has(c.id)) continue;
+    const name = closeAsked.get(c.id); closeAsked.delete(c.id); ended = true;
+    if (c.result.error) { closing.delete(c.sessionId); renderList(); renderDetail(); }   // pas fermée : sa ligne et son bouton reviennent
+    say(closeOneSummary(c.result, name));
+  }
+  if (ended) loadClosed();
+}
 // Sessions dont la fermeture est demandée (clé → heure) : vraie tant qu'elles sont encore listées ouvertes, une minute au plus.
 const closing = new Map();
-const closingOf = it => { const at = it && closing.get(it.key); if (!at) return false;
+const closingOf = it => { if (it && it.kind === 'open' && closeRunningFor(data && data.closes, it.pid)) return true;   // dit par le serveur : vaut pour toutes les pages
+  const at = it && closing.get(it.key); if (!at) return false;
   if (it.kind !== 'open' || Date.now() - at > 60000) { closing.delete(it.key); return false; } return true; };
 // Masquer des sessions FERMÉES : elles sortent de la liste, des consultées et des compteurs ; la recherche les retrouve.
 let hiddenSet = new Set();
