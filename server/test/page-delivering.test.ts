@@ -30,6 +30,9 @@ describe('questions restées sans réponse à la livraison', () => {
     // Tableau de suivi : une étape facultative posée après la livraison, pas un choix tranché par défaut.
     expect(openAtDelivery({ look: 'prod', kind: 'merged-outside' }, [kpi])).toBeNull();
     expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [kpi, q])).toMatchObject({ n: 1 });
+    // Réglage à poser en production : même nature que le flag à allumer.
+    expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [{ kind: 'setting' }])).toBeNull();
+    expect(openAtDelivery({ look: 'prod', kind: 'in-production' }, [{ kind: 'setting' }, q])).toMatchObject({ n: 1 });
     // Code en production, flag éteint : la PR est livrée, les questions restées ouvertes se disent pareil.
     expect(openAtDelivery({ look: 'dark', kind: 'in-production', flagsOff: ['mon-flag'] }, [flag, q])!.text).toContain('Livrée avec 1 question restée sans réponse');
   });
@@ -55,6 +58,12 @@ describe('étape delivering', () => {
     expect(flagged({ look: 'dark', kind: 'in-production', flagsOff: ['a', 'b'], flagsOn: ['c'] }, 'in-production', 42).text).toBe('📦 En production, inactive — code déployé, flags a, b éteints en production');
     expect(flagged({ look: 'prod', kind: 'in-production', flagsOn: ['mon-flag'] }, 'in-production', 42)).toEqual({ look: 'prod', text: '🚀 En production — livrée et déployée · flag mon-flag allumé' });
     expect(flagged({ look: 'prod', kind: 'in-production', flagsOn: ['a', 'b'] }, 'in-production', 42).text).toBe('🚀 En production — livrée et déployée · flags a, b allumés');
+    // Réglage de configuration pas encore posé en production : le bandeau le nomme, que des flags soient dits ou non.
+    const withSettings = deliveryState as unknown as (b: unknown, st: string, pr: unknown, pend: null, kinds: null, flags: string, settings: unknown) => { look: string; text: string };
+    expect(withSettings({ look: 'prod', kind: 'in-production' }, 'in-production', 42, null, null, '', ['Droit d’exporter'])).toEqual({ look: 'prod', text: '🚀 En production — livrée et déployée · ⚙️ réglage à poser en production : Droit d’exporter' });
+    expect(withSettings({ look: 'dark', kind: 'in-production', flagsOff: ['a'] }, 'in-production', 42, null, null, '', ['x', 'y']).text).toBe('📦 En production, inactive — code déployé, flag a éteint en production · ⚙️ réglages à poser en production : x, y');
+    expect(withSettings({ look: 'prod', kind: 'in-production' }, 'in-production', 42, null, null, '', []).text).toBe('🚀 En production — livrée et déployée');
+    expect(withSettings({ look: 'onway', kind: 'deploying' }, 'deploying', 42, null, null, '', ['x']).text).not.toContain('réglage');
     // Hors production, ces champs ne disent rien.
     expect(flagged({ look: 'onway', kind: 'deploying', flagsOff: ['mon-flag'] }, 'deploying', 42).text).not.toContain('mon-flag');
     // L'étiquette de l'étape le dit aussi : « en production » seul se lisait « active ».

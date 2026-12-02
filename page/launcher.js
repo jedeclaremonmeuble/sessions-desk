@@ -62,7 +62,7 @@ function mosaicRunTile(t, node, head, title, sub, bs) {
   { const p = tileOrder(String(r.hd)); if (p) body.append(pendingLine(p, true)); }
   // Où en est la demande, comme en tête du détail : conclusion du diagnostic, PR, livraison.
   const withPr = it.pr ? it : (it.runs || []).find(x => x.pr);
-  const ds = closedOf(it) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags));
+  const ds = closedOf(it) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr ? withPr.pr : null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags), settingsDue(vw.flags));
   if (ds) body.append(el('div', 'dstate ' + ds.look, ds.text));
   { const oc = closedOf(it) === 'dropped' ? null : openAtDelivery(vw.band, it.cards); if (oc) body.append(el('div', 'dstate cards', oc.text)); }
   if (wait && wait.detail) body.append(el('div', 'mline', T('Demande : ', 'Request: ') + wait.detail));
@@ -831,6 +831,8 @@ function runTodo(it, goGiven) {
   if (cards.length && cards.every(c => c.kind === 'flag')) return { kind:'question', text:T('🚩 Flag à allumer en prod', '🚩 Flag to turn on in prod') };
   // Même retour de l'orchestrateur après une livraison : la nouvelle version d'un script attend sa publication.
   if (cards.length && cards.every(c => c.kind === 'script')) return { kind:'question', text:T('📜 Script à publier', '📜 Script to publish') };
+  // Même retour après une livraison : un réglage de configuration que la PR annonce attend d'être posé en production.
+  if (cards.length && cards.every(c => c.kind === 'setting')) return { kind:'question', text:T('⚙️ Réglage à poser en prod', '⚙️ Setting to set in prod') };
   if (cards.length && cards.every(c => c.kind === 'kpi')) return { kind:'question', text:T('📊 Tableau de suivi à décider', '📊 Tracking board to decide') };
   if (cards.length) return { kind:'question', text: cards.length > 1 ? T('❓ ' + cards.length + ' cartes pour toi', '❓ ' + cards.length + ' cards for you') : T('❓ Question pour toi', '❓ Question for you') };
   const t = r.view && r.view.todo;
@@ -1277,7 +1279,7 @@ function renderRunDetail(it, force) {
       box.append(d);
     }
     head.append(box); }
-  { const ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags)); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
+  { const ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags), settingsDue(vw.flags)); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   { const oc = closedOf(req) === 'dropped' ? null : openAtDelivery(vw.band, req.cards); if (oc) head.append(el('div', 'dstate cards', oc.text)); }
   { const fb = vw.flags ? flagBlock({ flags: vw.flags }) : null; if (fb) head.append(fb); }
   { const tb = vw.tracking ? trackBlock({ tracking: vw.tracking }) : null; if (tb) head.append(tb); }
@@ -1522,6 +1524,13 @@ const viewOf = it => (it && it.run && it.run.view) || { stage: null, known: true
 // en violet (terminé) et « livraison en cours » en vert (au travail) — le vert se lisait « c'est livré ».
 // pend = pendingDelivery() : livraison demandée que le lanceur n'a pas encore prise. Le bandeau dit alors D'ABORD que
 // l'ordre est pris et attend (look `ordered`) — « pas encore en production » en tête se lisait « l'ordre n'est pas parti ».
+// Les réglages de configuration d'une demande qui restent à poser dans le DERNIER environnement lu (absents, ou posés
+// avec une autre valeur), par leur libellé : ce que le bandeau d'une demande en production ajoute. Un réglage pas lu
+// n'y est pas. PURE (testée : server/test/flags-page.test.ts).
+function settingsDue(fl) {
+  const last = f => (Array.isArray(f.envs) && f.envs.length ? f.envs[f.envs.length - 1] : null);
+  return (fl && Array.isArray(fl.list) ? fl.list : []).filter(f => f && f.kind === 'setting' && last(f) && (last(f).state === 'unset' || last(f).state === 'differs')).map(f => f.label || f.name);
+}
 // Les flags que la conclusion du diagnostic nomme, en mots, avec l'état que le module « flags » en a lu : sans relevé,
 // le nom seul — jamais « éteint » par défaut. PURE (testée).
 function flagsNamed(names, fl) {
@@ -1541,7 +1550,7 @@ function flagsNamed(names, fl) {
 // → { n, text } ou null. PURE (testée : server/test/page-delivering.test.ts).
 function openAtDelivery(band, cards) {
   if (!band || (band.look !== 'onway' && band.look !== 'prod' && band.look !== 'dark')) return null;
-  const n = (Array.isArray(cards) ? cards : []).filter(c => c && c.kind !== 'flag' && c.kind !== 'kpi' && c.kind !== 'validation').length;
+  const n = (Array.isArray(cards) ? cards : []).filter(c => c && c.kind !== 'flag' && c.kind !== 'setting' && c.kind !== 'kpi' && c.kind !== 'validation').length;
   if (!n) return null;
   const done = band.look === 'prod' || band.look === 'dark';
   return { n, text: n > 1
@@ -1550,13 +1559,16 @@ function openAtDelivery(band, cards) {
     : T('⚠ ' + (done ? 'Livrée' : 'En livraison') + ' avec 1 question restée sans réponse : le développement a tranché par défaut. Réponds à la carte pour confirmer ce choix ou le corriger.',
       '⚠ ' + (done ? 'Shipped' : 'Shipping') + ' with 1 question left unanswered: the development decided by default. Answer the card to confirm this choice or correct it.') };
 }
-function deliveryState(band, stage, pr, pend, kinds, flags) {
+function deliveryState(band, stage, pr, pend, kinds, flags, settings) {
   if (!band) return null;
+  // En production avec un réglage de configuration pas encore posé : le code est déployé, la livraison n'est pas finie.
+  const due = band.kind === 'in-production' && Array.isArray(settings) ? settings.filter(s => typeof s === 'string' && s) : [];
+  const toSet = due.length ? T(' · ⚙️ réglage' + (due.length > 1 ? 's' : '') + ' à poser en production : ' + due.join(', '), ' · ⚙️ setting' + (due.length > 1 ? 's' : '') + ' to set in production: ' + due.join(', ')) : '';
   // En production : le lanceur dit les flags de la livraison. Un flag éteint — le code est déployé, la fonction
   // n'est pas active : ce n'est pas « livrée et déployée ». Sans flag publié, rien n'est affirmé d'eux.
   const off = band.kind === 'in-production' && Array.isArray(band.flagsOff) ? band.flagsOff : [], lit = band.kind === 'in-production' && Array.isArray(band.flagsOn) ? band.flagsOn : [];
   if (off.length) return { look: band.look, text: T('📦 En production, inactive — code déployé, flag' + (off.length > 1 ? 's ' : ' ') + off.join(', ') + (off.length > 1 ? ' éteints' : ' éteint') + ' en production',
-    '📦 In production, inactive — code deployed, flag' + (off.length > 1 ? 's ' : ' ') + off.join(', ') + ' off in production') };
+    '📦 In production, inactive — code deployed, flag' + (off.length > 1 ? 's ' : ' ') + off.join(', ') + ' off in production') + toSet };
   // Diagnostic sans correctif de code : ce que la note annonce (types du lanceur), en mots. Type inconnu : tu.
   const kindFr = { none:T('rien à corriger dans l’outil', 'nothing to fix in the tool'), usage:T('question d’usage', 'usage question'), external:T('cause extérieure', 'external cause'),
     config:T('configuration', 'configuration'), data:T('données', 'data'), metabase:'Metabase', flag:T('feature flag', 'feature flag') + (flags ? T(' : ', ': ') + flags : '') };
@@ -1565,7 +1577,7 @@ function deliveryState(band, stage, pr, pend, kinds, flags) {
     '✅ Delivery requested' + (pend.at ? ' at ' + hhmm(pend.at) : '') + ' — order taken, waiting for the launcher (next pass) · PR' + (pr ? ' #' + pr : '') + ' not in production yet') };
   const n = pr ? ' #' + pr : '', not = T('⏳ Pas encore en production — ', '⏳ Not in production yet — '), none = T('⛔ Rien en production — ', '⛔ Nothing in production — ');
   const text = {
-    'in-production': T('🚀 En production — livrée et déployée', '🚀 In production — shipped and deployed') + (lit.length ? T(' · flag' + (lit.length > 1 ? 's ' : ' ') + lit.join(', ') + (lit.length > 1 ? ' allumés' : ' allumé'), ' · flag' + (lit.length > 1 ? 's ' : ' ') + lit.join(', ') + ' on') : ''),
+    'in-production': T('🚀 En production — livrée et déployée', '🚀 In production — shipped and deployed') + (lit.length ? T(' · flag' + (lit.length > 1 ? 's ' : ' ') + lit.join(', ') + (lit.length > 1 ? ' allumés' : ' allumé'), ' · flag' + (lit.length > 1 ? 's ' : ' ') + lit.join(', ') + ' on') : '') + toSet,
     'merged-outside': T('🚀 Livrée hors du lanceur — PR' + (band.pr ? ' #' + band.pr : n) + ' mergée', '🚀 Shipped outside the launcher — PR' + (band.pr ? ' #' + band.pr : n) + ' merged'),
     'deploying': not + T('PR' + n + ' mergée, déploiement en cours', 'PR' + n + ' merged, deploying'),
     'delivering': not + T('livraison de la PR' + n + ' en cours', 'PR' + n + ' delivery in progress'),
@@ -1679,7 +1691,7 @@ function renderDecision(box, it, d) {
 // sont visibles ; rien ne part avant « Envoyer les réponses ». La réponse passe par la commande des cartes : dans le
 // ticket, c'est un clic de l'opérateur sur la carte. cardRuns, withCards, cardForm et cardAnswers sont PURES
 // (testées par server/test/page-cards.test.ts).
-const CARD_FR = { arbitrage:T('⚖️ Question pour toi', '⚖️ Question for you'), question:T('❓ Question pour toi', '❓ Question for you'), validation:T('✅ Validation — lancer le développement ?', '✅ Validation — start the development?'), cadrage:T('📐 Ouvrir un cadrage ?', '📐 Open a scoping?'), doc:T('📝 Mémoire de domaine', '📝 Domain memory'), flag:T('🚩 Flag à allumer en production ?', '🚩 Turn the feature flag on in production?'), script:T('📜 Script à publier ?', '📜 Script to publish?'), kpi:T('📊 Tableau de suivi ?', '📊 Tracking board?') };
+const CARD_FR = { arbitrage:T('⚖️ Question pour toi', '⚖️ Question for you'), question:T('❓ Question pour toi', '❓ Question for you'), validation:T('✅ Validation — lancer le développement ?', '✅ Validation — start the development?'), cadrage:T('📐 Ouvrir un cadrage ?', '📐 Open a scoping?'), doc:T('📝 Mémoire de domaine', '📝 Domain memory'), flag:T('🚩 Flag à allumer en production ?', '🚩 Turn the feature flag on in production?'), script:T('📜 Script à publier ?', '📜 Script to publish?'), kpi:T('📊 Tableau de suivi ?', '📊 Tracking board?'), setting:T('⚙️ Réglage à poser en production ?', '⚙️ Set the configuration setting in production?') };
 // Les runs que la liste montre : ceux des demandes VIVANTES — un run en cours, un run depuis `since` (minuit), une carte
 // qui attend, ou un « à toi » du lanceur sur son dernier run — et alors TOUS les runs connus de la demande : sa
 // chronologie ne commence pas à minuit. Avant, seuls les runs du jour restaient : une PR à valider depuis la veille
@@ -1828,7 +1840,7 @@ function cardAnsweredText(hd, missing, j) {
 // Carte RÉPONDUE (relue dans le ticket, ou tout juste envoyée d'ici) → ce qu'on en garde à l'écran : quand, par qui, et
 // pour chaque question répondue son intitulé et le choix en clair (libellé de l'option, puis la précision libre).
 // PURE (testée : server/test/page-cards.test.ts).
-const DECIDED_FR = { arbitrage:T('⚖️ Arbitrage rendu', '⚖️ Ruling given'), validation:T('✅ Validation répondue', '✅ Validation answered'), cadrage:T('📐 Cadrage : réponse donnée', '📐 Scoping: answer given'), doc:T('📝 Mémoire de domaine : réponse donnée', '📝 Domain memory: answer given'), flag:T('🚩 Flag en production : réponse donnée', '🚩 Feature flag in production: answer given'), script:T('📜 Script à publier : réponse donnée', '📜 Script to publish: answer given'), kpi:T('📊 Tableau de suivi : réponse donnée', '📊 Tracking board: answer given') };
+const DECIDED_FR = { arbitrage:T('⚖️ Arbitrage rendu', '⚖️ Ruling given'), validation:T('✅ Validation répondue', '✅ Validation answered'), cadrage:T('📐 Cadrage : réponse donnée', '📐 Scoping: answer given'), doc:T('📝 Mémoire de domaine : réponse donnée', '📝 Domain memory: answer given'), flag:T('🚩 Flag en production : réponse donnée', '🚩 Feature flag in production: answer given'), script:T('📜 Script à publier : réponse donnée', '📜 Script to publish: answer given'), kpi:T('📊 Tableau de suivi : réponse donnée', '📊 Tracking board: answer given'), setting:T('⚙️ Réglage en production : réponse donnée', '⚙️ Setting in production: answer given') };
 function cardDecision(card) {
   const f = cardForm(card), by = new Map((Array.isArray(card.answers) ? card.answers : []).filter(a => a && a.questionId != null).map(a => [String(a.questionId), a]));
   const lines = [];
@@ -1860,7 +1872,7 @@ function afterDecision(at, runs, hold, now) {
 // qu'on répondait ensuite au tableau de suivi. Les autres cartes (arbitrage, validation…) gardent tous les runs sauf
 // ceux des étapes. PURE (testée : server/test/page-cards.test.ts).
 function decisionRuns(kind, runs) {
-  const step = { flag: /^flag$/, kpi: /^kpi(-|$)/, script: /^script(-|$)/ }, own = step[kind];
+  const step = { flag: /^flag$/, kpi: /^kpi(-|$)/, script: /^script(-|$)/, setting: /^setting(\d|-|$)/ }, own = step[kind];
   const stepRun = r => Object.values(step).some(re => re.test(String(r.phase || '')));
   return (runs || []).filter(r => r && (own ? own.test(String(r.phase || '')) : !stepRun(r)));
 }

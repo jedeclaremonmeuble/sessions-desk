@@ -9,10 +9,12 @@ const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name
 const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Tag = { level: string; text: string; tip: string } | null;
 type Row = { name: string; url: string; missing: boolean; why: string; envs: { name: string; level: string; text: string; tip: string }[] };
-const page = new Function(`const T = (fr) => fr;${cut('flagEnvView')}${cut('flagWhy')}${line('flagDeclared')}${cut('flagTag')}${cut('flagRows')}; return { flagEnvView, flagWhy, flagTag, flagRows };`)() as {
+const page = new Function(`const T = (fr) => fr;${cut('flagEnvView')}${cut('settingEnvView')}${cut('flagWhy')}${line('flagDeclared')}${cut('flagTag')}${cut('settingTag')}${cut('flagRows')}; return { flagEnvView, settingEnvView, flagWhy, flagTag, settingTag, flagRows };`)() as {
   flagEnvView: (e: unknown) => { level: string; text: string };
   flagWhy: (why: unknown) => string;
   flagTag: (fl: unknown, merged: boolean) => Tag;
+  settingEnvView: (e: unknown) => { level: string; text: string };
+  settingTag: (fl: unknown, merged: boolean) => (NonNullable<Tag> & { icon: string }) | null;
   flagRows: (fl: unknown) => Row[];
 };
 const env = (name: string, state: string, o: Record<string, unknown> = {}) => ({ name, state, detail: '', restrictions: [], ...o });
@@ -75,6 +77,43 @@ describe('lignes du bloc', () => {
   });
   test('relevé absent ou mal formé : aucune ligne', () => {
     expect(page.flagRows(null)).toEqual([]); expect(page.flagRows({})).toEqual([]); expect(page.flagRows(fl(null, { name: 3 }))).toEqual([]);
+  });
+});
+
+describe('réglages de configuration (kind « setting »)', () => {
+  const setting = (name: string, why: string[], dev: string, prod: string, o: Record<string, unknown> = {}) =>
+    ({ name, url: '', missing: false, why, kind: 'setting', envs: [env('dev', dev), env('prod', prod)], ...o });
+  test('état : posé, absent, autre valeur ; pas lu n\'est jamais « absent »', () => {
+    expect(page.settingEnvView(env('prod', 'set'))).toEqual({ level: 'ok', text: 'posé' });
+    expect(page.settingEnvView(env('prod', 'unset'))).toEqual({ level: 'draft', text: 'absent' });
+    expect(page.settingEnvView(env('prod', 'differs'))).toEqual({ level: 'pending', text: 'autre valeur' });
+    for (const e of [env('prod', 'unknown'), env('prod', 'on'), env('prod', ''), null]) expect(page.settingEnvView(e).text).toBe('inconnu');
+  });
+  test('la ligne signale un réglage déclaré pas posé dans le dernier environnement, une fois la PR mergée', () => {
+    const t = page.settingTag(fl(setting('CLE:a/b', ['plan'], 'set', 'unset', { label: 'Droit d\'exporter' })), true)!;
+    expect(t).toMatchObject({ level: 'pending', icon: '⚙️', text: 'réglage à poser en prod' }); expect(t.tip).toContain('Droit d\'exporter');
+    expect(page.settingTag(fl(setting('a', ['plan'], 'set', 'differs'), setting('b', ['ticket'], 'unset', 'unset')), true)!.text).toBe('2 réglages à poser en prod');
+    expect(page.settingTag(fl(setting('a', ['plan'], 'set', 'unset')), false)).toBeNull();          // PR pas mergée
+    expect(page.settingTag(fl(setting('a', ['plan'], 'unset', 'set')), true)).toBeNull();           // posé en prod
+    expect(page.settingTag(fl(setting('a', ['plan'], 'set', 'unknown')), true)).toBeNull();         // pas lu ≠ absent
+    expect(page.settingTag(fl(setting('a', ['touched'], 'set', 'unset')), true)).toBeNull();        // pas déclaré
+    expect(page.settingTag(fl(flag('a', ['created'])), true)).toBeNull();                           // un flag n'est pas un réglage
+    expect(page.settingTag(null, true)).toBeNull();
+    // Un réglage ne déclenche jamais le signalement d'un flag.
+    expect(page.flagTag(fl(setting('a', ['created', 'plan'], 'unset', 'unset')), true)).toBeNull();
+  });
+  test('ligne du bloc : ses états à lui, la valeur lue au survol, le libellé', () => {
+    const rows = page.flagRows(fl(setting('CLE:a/b', ['plan'], 'set', 'differs', { label: 'Droit d\'exporter',
+      envs: [env('dev', 'set', { detail: 'attribué à A' }), env('prod', 'differs', { detail: 'attribué à B', restrictions: ['x'] })] })));
+    expect(rows[0]).toEqual({ name: 'CLE:a/b', url: '', missing: false, why: 'annoncé par la PR', kind: 'setting', label: 'Droit d\'exporter',
+      envs: [{ name: 'dev', level: 'ok', text: 'posé', tip: 'attribué à A' }, { name: 'prod', level: 'pending', text: 'autre valeur', tip: 'attribué à B' }] });
+  });
+  test('demande du lanceur : les réglages qui restent à poser, par leur libellé', () => {
+    const launcher = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'launcher.js'), 'utf8').replace(/\r\n/g, '\n');
+    const settingsDue = new Function(/\nfunction settingsDue\([^)]*\) \{[\s\S]*?\n\}\n/.exec(launcher)![0] + '; return settingsDue;')() as (f: unknown) => string[];
+    expect(settingsDue(fl(setting('CLE:a/b', ['plan'], 'set', 'unset', { label: 'Droit d\'exporter' }), setting('CLE:c', ['plan'], 'set', 'differs'),
+      setting('CLE:d', ['plan'], 'unset', 'set'), setting('CLE:e', ['plan'], 'set', 'unknown'), flag('f', ['created'])))).toEqual(['Droit d\'exporter', 'CLE:c']);
+    expect(settingsDue(null)).toEqual([]); expect(settingsDue({})).toEqual([]);
   });
 });
 

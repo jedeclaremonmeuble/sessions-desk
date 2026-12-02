@@ -3297,6 +3297,28 @@ function flagEnvView(e) {
   if (s === 'off') return { level: 'draft', text: T('éteint', 'off') };
   return { level: 'draft', text: T('inconnu', 'unknown') };
 }
+// L'état d'un RÉGLAGE de configuration (flags[].kind « setting ») dans un environnement : posé, absent, ou posé avec
+// une autre valeur que celle annoncée. Un état pas lu est « inconnu », jamais « absent ». PURE (testée).
+function settingEnvView(e) {
+  const s = e && e.state;
+  if (s === 'set') return { level: 'ok', text: T('posé', 'set') };
+  if (s === 'differs') return { level: 'pending', text: T('autre valeur', 'other value') };
+  if (s === 'unset') return { level: 'draft', text: T('absent', 'not set') };
+  return { level: 'draft', text: T('inconnu', 'unknown') };
+}
+// Ce que la ligne signale pour les réglages : PR mergée, et un réglage déclaré (annoncé par la PR, porté par le
+// ticket) n'est pas posé dans le DERNIER environnement de la liste, ou l'est avec une autre valeur (orange). Un
+// réglage pas lu n'est pas signalé. null quand il n'y a rien à dire. PURE (testée).
+function settingTag(fl, merged) {
+  if (!merged) return null;
+  const list = fl && Array.isArray(fl.list) ? fl.list : [];
+  const last = f => (Array.isArray(f.envs) && f.envs.length ? f.envs[f.envs.length - 1] : null);
+  const due = list.filter(f => f && f.kind === 'setting' && flagDeclared(f) && last(f) && (last(f).state === 'unset' || last(f).state === 'differs'));
+  if (!due.length) return null;
+  const env = last(due[0]).name;
+  return { level: 'pending', icon: '⚙️', text: due.length > 1 ? T(due.length + ' réglages à poser en ' + env, due.length + ' settings to set in ' + env) : T('réglage à poser en ' + env, 'setting to set in ' + env),
+    tip: T('PR mergée, réglage de configuration pas encore posé en ' + env + ' :\n', 'Pull request merged, configuration setting not set in ' + env + ' yet:\n') + due.map(f => f.label || f.name).join('\n') };
+}
 // Pourquoi un flag est rattaché à la session, en mots ; une origine que la page ne connaît pas est montrée telle
 // quelle. PURE (testée).
 function flagWhy(why) {
@@ -3327,17 +3349,22 @@ function flagRows(fl) {
   const list = fl && Array.isArray(fl.list) ? fl.list.filter(f => f && typeof f.name === 'string') : [];
   return list.map((f, i) => ({ f, i })).sort((a, b) => (a.f.missing ? 0 : 1) - (b.f.missing ? 0 : 1) || a.i - b.i).map(({ f }) => ({
     name: f.name, url: typeof f.url === 'string' ? f.url : '', missing: !!f.missing, why: flagWhy(f.why),
-    envs: (Array.isArray(f.envs) ? f.envs : []).map(e => ({ name: e.name, ...flagEnvView(e), tip: (Array.isArray(e.restrictions) ? e.restrictions : []).join('\n') })),
+    // Un réglage : ses états à lui, et la valeur lue au survol.
+    ...(f.kind === 'setting' ? { kind: 'setting', label: typeof f.label === 'string' ? f.label : '' } : {}),
+    envs: (Array.isArray(f.envs) ? f.envs : []).map(e => f.kind === 'setting'
+      ? { name: e.name, ...settingEnvView(e), tip: typeof e.detail === 'string' ? e.detail : '' }
+      : { name: e.name, ...flagEnvView(e), tip: (Array.isArray(e.restrictions) ? e.restrictions : []).join('\n') }),
   }));
 }
-function flagTagEl(it, cls) { const g = isLive(it) ? flagTag(it.flags, prMerged(it)) : null; if (!g) return null; const x = el('span', cls + ' ' + g.level, '🚩 ' + g.text); x.title = g.tip; return x; }
+function flagTagEl(it, cls) { const g = isLive(it) ? (flagTag(it.flags, prMerged(it)) || settingTag(it.flags, prMerged(it))) : null; if (!g) return null; const x = el('span', cls + ' ' + g.level, (g.icon || '🚩') + ' ' + g.text); x.title = g.tip; return x; }
 function flagBlock(it) {
   const fl = it.flags, rows = flagRows(fl); if (!rows.length) return null;
   const box = el('div', 'envbox flagbox');
   for (const r of rows) {
     const line = el('div', 'gl');
-    const w = el(r.url ? 'a' : 'span', 'gw', '🚩 ' + r.name); if (r.url) { w.href = r.url; w.target = '_blank'; w.rel = 'noopener'; }
-    w.title = T('Feature flag que la session concerne', 'Feature flag the session concerns'); line.append(w);
+    const setting = r.kind === 'setting';
+    const w = el(r.url ? 'a' : 'span', 'gw', (setting ? '⚙️ ' : '🚩 ') + (setting && r.label ? r.label : r.name)); if (r.url) { w.href = r.url; w.target = '_blank'; w.rel = 'noopener'; }
+    w.title = setting ? T('Réglage de configuration que la livraison exige', 'Configuration setting the delivery requires') + (r.label ? '\n' + r.name : '') : T('Feature flag que la session concerne', 'Feature flag the session concerns'); line.append(w);
     if (r.missing) { const t = el('span', 'tag ko', T('absent de l’outil', 'not in the flag tool')); t.title = T('L’outil de flags ne connaît pas ce flag : le code qui le lit obtient « éteint »', 'The flag tool does not know this flag: the code that reads it gets "off"'); line.append(t); }
     else for (const e of r.envs) { const t = el('span', 'tag ' + e.level, e.name + ' ' + e.text + (e.tip ? ' *' : '')); if (e.tip) t.title = e.tip; line.append(t); }
     if (r.why) line.append(' · ' + r.why);
