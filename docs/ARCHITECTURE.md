@@ -302,6 +302,10 @@ refusals, and the page shows the conversation as started by that session), then 
    and its line reads "draft to send" (`teamsWaitLine`). The reminder times of the summary follow the machine's
    calendar: the watcher's pass writes it into `_summary.json` (`calendar`) and the writes that do not read the
    configuration — the page's buttons, the hook — keep it (`keptCalendar`).
+   **Will resume by itself** (core, page only) — an open session at rest (done or idle) that carries `scheduled`
+   entries of the state (a wake-up, a scheduled task, a background subagent still working) is listed under "Will
+   resume by themselves" (`schedHeld`, pure), its state shown as `sched`. Not when its last message still awaits a
+   reply (`owed`): it stays first in "Idle". A Teams wait or a draft wins over it.
    **From a dialog to a wait**: under the card of the questions set aside, `renderDialog` calls `businessAskBox`
    (`page/teams.js`, empty in `teams-off.js`), which writes into the reply box the instruction `businessAsk` (pure,
    `business-ask-page.test.ts`) builds from the ticked questions, the person named and the session's AI-DLC work
