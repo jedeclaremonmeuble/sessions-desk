@@ -327,6 +327,19 @@ describe('laterPlan', () => {
   });
 });
 
+describe('reloadPlan', () => {
+  const { reloadPlan } = load(grab('reloadPlan'), ['reloadPlan']);
+  const it = (o: Record<string, unknown>) => ({ kind: 'open', status: 'idle', ...o });
+  const keys = (l: { key: string }[]) => l.map((x) => x.key);
+  const p = reloadPlan!([it({ key: 'a' }), it({ key: 'b', status: 'busy' }), it({ key: 'c', status: 'waiting' }), it({ key: 'd', status: 'shell' }),
+    it({ key: 'e', headless: true }), it({ key: 'f', kind: 'peer' }), it({ key: 'g', kind: 'closed' }), it({ key: 'h', kind: 'peer', status: 'busy' })]);
+  test('inactives (ou en attente d’une commande de fond) tout de suite, d’ici et des autres postes', () => { expect(keys(p.now)).toEqual(['a', 'd', 'f']); });
+  test('au travail : en file, pour la fin du tour', () => { expect(keys(p.queued)).toEqual(['b', 'h']); });
+  test('bloquée sur une question : annoncée, pas touchée ; ni automate ni session fermée', () => {
+    expect(p.skip.map((s: { it: { key: string }; why: string }) => [s.it.key, s.why])).toEqual([['c', 'bloquée sur une question']]);
+  });
+});
+
 // ───── Attentes Teams ─────
 const teams = load(grab('teamsWaitLine') + grab('teamsHeld') + grab('draftOwed') + grab('waitSeenLine'), ['teamsWaitLine', 'teamsHeld', 'draftOwed', 'waitSeenLine']);
 const teamsWaitLine = teams.teamsWaitLine!, teamsHeld = teams.teamsHeld!, draftOwed = teams.draftOwed!, waitSeenLine = teams.waitSeenLine!;
