@@ -5528,12 +5528,17 @@ let sharedGiven = false;
 function sharedSet(key, value) {
   value = String(value == null ? '' : value);
   try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch {}
-  postJson('/api/page-memory', { k: key, v: value }).catch(() => {});   // refusé ou perdu : ce navigateur garde la sienne
+  // Deux écritures de suite (deux tuiles écartées coup sur coup) : l'état qui porte la première ne doit pas défaire la seconde.
+  sharedBusy[key] = (sharedBusy[key] || 0) + 1;
+  postJson('/api/page-memory', { k: key, v: value }).catch(() => {}).finally(() => { sharedBusy[key]--; });   // refusé ou perdu : ce navigateur garde la sienne
 }
+const sharedBusy = {};
 function adoptShared(memory) {                     // à chaque état reçu
   let known = {}, local = {};
   try { known = JSON.parse(localStorage.getItem('sd.shared.at') || '{}') || {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (sharedKey(k)) local[k] = localStorage.getItem(k); } } catch { return; }
   const plan = sharedPlan(memory, known, local);
+  // Clé dont une écriture d'ici est encore en route : l'état reçu ne la connaît pas encore, on ne la reprend pas.
+  plan.take = plan.take.filter(([k]) => !sharedBusy[k]);
   for (const [k, v, at] of plan.take) {
     known[k] = at;
     if ((local[k] || '') === v) continue;

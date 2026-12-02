@@ -76,6 +76,15 @@ export function gitRefreshDue(now: number, asked: number, born: number, known: b
   return !known || now - born >= firstMs;
 }
 
+/** Ce qu'une passe a lu, sans les dossiers dont le fichier porte déjà une lecture PLUS RÉCENTE : la passe périodique
+ *  lit ses dossiers l'un après l'autre, et un dossier rafraîchi à la demande pendant ce temps (/api/git-refresh, après
+ *  un commit) ne doit pas revenir à ce qu'elle en avait lu avant. PURE. */
+export function newerGit(out: Record<string, GitInfo>, mine: Record<string, GitInfo>): Record<string, GitInfo> {
+  const keep: Record<string, GitInfo> = {};
+  for (const [k, i] of Object.entries(mine)) if (!(Number(out[k]?.at) > Number(i.at))) keep[k] = i;
+  return keep;
+}
+
 const gitLock = new Mutex();
 /** Start-GitRefresh : lit les dossiers puis fusionne dans le fichier d'état git (suffixé par port), entrées > 24 h retirées. */
 export function startGitRefresh(d: Dashboard, dirs: string[]): Promise<void> {
@@ -86,7 +95,7 @@ export function startGitRefresh(d: Dashboard, dirs: string[]): Promise<void> {
     for (const dir of list) { try { const i = await gitInfo(dir); if (i) mine[dir.toLowerCase()] = i; } catch { /* idem */ } }
     await gitLock.run(() => {
       const out = ((readJson(d.gitFile) ?? {}) as Record<string, GitInfo>);
-      Object.assign(out, mine);
+      Object.assign(out, newerGit(out, mine));
       const old = nowMs() - 86400000;
       for (const k of Object.keys(out)) if (Number(out[k]!.at) < old) delete out[k];
       setContentAtomic(d.gitFile, JSON.stringify(out), `${d.gitFile}.${process.pid}.tmp`);

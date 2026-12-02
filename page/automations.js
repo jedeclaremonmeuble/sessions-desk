@@ -177,8 +177,8 @@ async function openPassFile(it, name) {
   if (passFile === key) { passFile = null; passFileText = null; return renderDetail(true); }
   passFile = key; passFileText = name.endsWith('.png') ? null : '…'; renderDetail(true);
   if (name.endsWith('.png')) return;
-  try { const r = await fetch(passFileUrl(it, name), { cache:'no-store' }); passFileText = r.ok ? await r.text() : T('(illisible : ' + r.status + ')', '(unreadable: ' + r.status + ')'); } catch { passFileText = T('(illisible)', '(unreadable)'); }
-  if (passFile === key) renderDetail(true);
+  let t; try { const r = await fetch(passFileUrl(it, name), { cache:'no-store' }); t = r.ok ? await r.text() : T('(illisible : ' + r.status + ')', '(unreadable: ' + r.status + ')'); } catch { t = T('(illisible)', '(unreadable)'); }
+  if (passFile === key) { passFileText = t; renderDetail(true); }
 }
 const passFileUrl = (it, name) => '/api/automations/file?id=' + encodeURIComponent(it.auto.id) + '&run=' + encodeURIComponent(it.pass.run) + '&name=' + encodeURIComponent(name);
 // Détail d'une passe : en-tête (automate, issue, durée, coût), résumé, fichiers, conversation (en direct pendant la passe).

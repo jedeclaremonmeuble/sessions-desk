@@ -56,7 +56,7 @@ w.port.on('message', (m) => {
 });
 `;
 
-interface Job { id: number; key: string; op: ReadOp; path: string; mode: 'stale' | 'late'; at: number }
+interface Job { id: number; key: string; op: ReadOp; path: string; mode: 'stale' | 'late'; at: number; /** Fichier réécrit d'ici pendant la lecture : son résultat ne se garde pas. */ old?: boolean }
 interface Slot { w: Worker; port: MessagePort; flag: Int32Array; job: Job | null; dead: boolean }
 export interface ReadGuardOptions {
   /** Journal de performance où noter les lectures lentes (stall.ts). */
@@ -96,6 +96,24 @@ export function guardStats(): { files: number; bytes: number } | null {
   return { files: kept.size + late.size, bytes };
 }
 
+/**
+ * CE processus vient d'écrire `path` (util.ts : setContent, setContentAtomic, addContent). La valeur « précédente »
+ * gardée pour ce fichier date d'avant cette écriture : rendue par une lecture qui traîne, elle ferait relire à un
+ * magasin « lire, modifier, réécrire » son contenu d'AVANT sa propre écriture — et la réécriture suivante déferait le
+ * geste (une consigne retirée reposée, par exemple). Le contenu écrit, quand il est connu (`buf`), devient la valeur
+ * gardée du fichier entier ; les autres vues gardées (début, fin) sont oubliées, et une lecture en vol ne se garde pas.
+ */
+export function wrote(path: string, buf: Uint8Array | null): void {
+  if (!slots) return;
+  const whole = keyOf('read', path, 0), tail = '|' + path;
+  for (const s of slots) if (s.job && s.job.path === path && s.job.mode === 'stale') s.job.old = true;
+  // Une vue dont la lecture est en vol garde sa valeur jusqu'à la fin de ce vol : sans elle, l'appel rendrait « absent ».
+  for (const k of [...kept.keys()]) if (k.endsWith(tail) && k !== whole && !flying.has(k)) kept.delete(k);
+  if (buf) keep(whole, { size: buf.byteLength, mtimeMs: Date.now(), birthtimeMs: 0, from: 0, buf });
+  else if (!flying.has(whole)) kept.delete(whole);
+  stale.delete(path);
+}
+
 /** Prend la réponse d'un fil dont le drapeau est levé ; null si elle n'est pas là. */
 function take(s: Slot): { id: number; r: ReadResult | null } | null {
   if (Atomics.load(s.flag, 0) !== 1) return null;
@@ -111,7 +129,7 @@ function settle(): void {
     if (s.dead) { s.job = null; flying.delete(j.key); stale.delete(j.path); continue; }
     const m = take(s); if (!m || m.id !== j.id) continue;
     s.job = null; flying.delete(j.key);
-    if (j.mode === 'stale') { keep(j.key, m.r); stale.delete(j.path); }
+    if (j.mode === 'stale') { if (!j.old) keep(j.key, m.r); else if (j.op !== 'read') kept.delete(j.key); stale.delete(j.path); }
     else { late.set(j.key, m.r); if (late.size > LATE_MAX) late.delete(late.keys().next().value!); }
     log(`lecture lente finie : ${j.op} ${j.path} : ${Date.now() - j.at} ms`);
   }

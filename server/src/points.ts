@@ -288,13 +288,15 @@ export class Points {
       const a = parsePointsAnswer(out, open.length);
       if (!a) { j.fails++; return; }
       // La liste a pu bouger pendant l'appel (un clic de la personne) : les numéros valent pour la liste envoyée.
-      const cur = this.entries.get(sessionId)?.points ?? [];
+      // Passation pendant l'appel (`move`) : les points sont chez la session neuve, la réponse les y rejoint.
+      const sid = this.heirOf(sessionId);
+      const cur = this.entries.get(sid)?.points ?? [];
       const ids = new Set(a.done.map((n) => open[n - 1]?.id));
       const nowOpen = todosOf(cur);
       const done = nowOpen.map((p, i) => (ids.has(p.id) ? i + 1 : 0)).filter(Boolean);
       const points = foldPoints(cur, { done, fresh: a.fresh }, this.now());
       j.fails = 3;
-      this.entries.set(sessionId, { points, key, at: this.now() }); this.save();
+      this.entries.set(sid, { points, key: sid === sessionId ? key : this.entries.get(sid)?.key ?? '', at: this.now() }); this.save();
     }).catch(() => { j.fails++; }).finally(() => { j.running = false; this.running--; if (this.jobs.size > 800) this.pruneJobs(); });
   }
   /** Vue transverse : les points encore ouverts (restés ouverts, ou déclarés et pas encore vus) des sessions qui ne sont
@@ -327,11 +329,16 @@ export class Points {
   }
   /** Passation : les points suivent la session neuve (handoff.ts). */
   move(from: string, to: string): void {
-    const e = this.entries.get(from); if (!e || from === to) return;
+    if (from === to) return;
+    this.moved.set(from, to); if (this.moved.size > 200) this.moved.delete(this.moved.keys().next().value!);
+    const e = this.entries.get(from); if (!e) return;
     const t = this.entries.get(to);
     this.entries.set(to, { points: [...(t?.points ?? []), ...e.points], key: t?.key ?? '', at: this.now() });
     this.entries.delete(from); this.save();
   }
+  /** Passations vues par ce serveur (session → celle qui a repris) : une lecture du modèle en vol s'y range. */
+  private readonly moved = new Map<string, string>();
+  private heirOf(id: string): string { for (let n = 0; n < 20 && this.moved.has(id); n++) id = this.moved.get(id)!; return id; }
   private pruneJobs(): void { for (const [k, j] of this.jobs) if (!j.running) this.jobs.delete(k); }
   /** Garde les 300 sessions touchées le plus récemment ; une session sans point ouvert ni fermé garde sa clé seule. */
   private save(): void {

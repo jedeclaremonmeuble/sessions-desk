@@ -151,6 +151,18 @@ describe('points déclarés par la session', () => {
     ]);
     expect(viewPoints(list, 100 + SEEN_KEEP_MS + 1).map((p) => p.id)).toEqual(['a', 'n']);
   });
+  test('passation pendant la lecture du modèle : la réponse range ses points chez la session neuve', async () => {
+    const heir = SID.replace(/.$/, (c) => (c === '0' ? '1' : '0'));
+    let answer: (s: string) => void = () => undefined;
+    const s = new Points(join(dir, 'moved.json'), () => new Promise<string>((ok) => { answer = ok; }), { now: () => 1000 });
+    s.declare(SID, 'note', 'une limite', null);
+    s.note(SID, 'm1', () => 'Il reste à relancer la carte.');
+    s.move(SID, heir);                                       // la session neuve reprend, l'appel au modèle est en vol
+    answer('{"faits": [], "nouveaux": [{"texte": "Relancer la carte", "attend": ""}]}');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.of(SID)).toEqual([]);
+    expect(s.of(heir).map((p) => p.text)).toEqual(['une limite', 'Relancer la carte']);
+  });
   test('magasin : déclarer, voir, retirer ; un geste d\'une autre nature est refusé ; rien n\'est demandé au modèle', async () => {
     const file = join(dir, 'decl.json'); let calls = 0;
     const s = new Points(file, async () => { calls++; return ANSWER; }, { now: () => 1000 });

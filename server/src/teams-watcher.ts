@@ -1240,6 +1240,14 @@ export async function sendChatReply(dir: string, cfg: Pick<WatcherConfig, 'conve
   noteOwnMessage(dir, chatId, sent, body, now);
   return null;
 }
+/** La passe a listé les conversations puis lu des fils, ce qui prend du temps : une réponse partie de la page pendant ce
+ *  temps a déjà écrit « dernier mot = le sien » (noteOwnMessage). Avant d'écrire, la passe garde du fichier relu tout
+ *  chat dont le dernier message est PLUS RÉCENT que celui qu'elle a vu — sinon la conversation revenait « à toi de
+ *  répondre » jusqu'à la passe suivante. Modifie `st` ; PURE par ailleurs. */
+export function keepNewerChats(st: ConvState, disk: ConvState | null | undefined): void {
+  if (!disk?.chats) return;
+  for (const id of Object.keys(st.chats)) { const d = disk.chats[id]; if (d && d.lastAt > st.chats[id]!.lastAt) st.chats[id] = d; }
+}
 /** Un message vient de partir au nom de l'utilisateur (réponse de la page, récap) : la vue par conversation est tenue à
  *  jour sans attendre la passe — dernier mot = le sien, conversation pointée. */
 function noteOwnMessage(dir: string, chatId: string, sent: { id?: string; createdDateTime?: string }, body: string, now: number): void {
@@ -3268,7 +3276,7 @@ export async function runConversations(dir: string, cfg: Pick<WatcherConfig, 'co
     res.errors.push(`conversations : ${String((e as Error).message)}`); return res;
   }
   if (threads) res.threads = threads;
-  if (!opts.dryRun) writeAtomic(file, JSON.stringify(st));
+  if (!opts.dryRun) { keepNewerChats(st, readJson<ConvState>(file)); writeAtomic(file, JSON.stringify(st)); }
   return res;
 }
 
