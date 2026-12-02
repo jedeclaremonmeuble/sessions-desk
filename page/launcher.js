@@ -108,6 +108,7 @@ function runsHeard(m) {
   if (n.hd && !followed && orderSaid.delete(n.hd)) tilePending(n.hd);
   if (n.held) goHeld.set(n.hd, n.held);
   if (n.card) {
+    cardSent.set(n.hd + ':' + String(n.card.id), Date.now());
     answeredCards.set(n.hd, [n.card].concat(answeredFor(n.hd).filter(c => String(c.id) !== String(n.card.id)))); cardFresh = null; delete hdInfo[n.hd];
     if (runData) runData.cards = (runData.cards || []).filter(c => !(String(c.hd) === n.hd && String(c.id) === String(n.card.id)));
   }
@@ -660,8 +661,10 @@ async function loadRuns(heard) {
   if (document.visibilityState === 'hidden' && runData) return;
   try {
     // L'heure du serveur (`now`) change à chaque vue calculée : elle ne compte pas pour dire que la vue a changé.
-    const raw = await (await fetch('/api/launcher?hours=24&requests=1', { cache:'no-store' })).text(), r = JSON.parse(raw), text = raw.replace(/"now":[0-9]+/, ''), moved = runText !== null && text !== runText;
-    runText = text; runData = r && r.present ? r : null; runsRead = true; if (data) { renderList(); renderDetail(); }
+    const started = Date.now(), raw = await (await fetch('/api/launcher?hours=24&requests=1', { cache:'no-store' })).text(), r = JSON.parse(raw), text = raw.replace(/"now":[0-9]+/, ''), moved = runText !== null && text !== runText;
+    runText = text; runData = r && r.present ? r : null; runsRead = true;
+    // Vue demandée AVANT une réponse à une carte : elle la rend encore ouverte, et la question serait reposée.
+    if (runData && Array.isArray(runData.cards)) runData.cards = cardsStillOpen(runData.cards, cardSent, started); if (data) { renderList(); renderDetail(); }
     if (moved && heard !== true) runsTell({});
   } catch {}
   runsRead = true;
@@ -1727,15 +1730,23 @@ function cardDraft(ui, hd, id) {
 const goHeld = new Map();
 function goHeldFor(held, hd, headDir) { return !!headDir && held.get(String(hd)) === headDir; }
 const headDirOf = it => ((it.runs || []).find(i => i.run.running) || (it.runs || [])[0] || it).run.dir;
+// Cartes répondues depuis cette page (ou une autre fenêtre) : « demande:carte » → l'heure de la réponse. Une lecture
+// partie AVANT cette heure (la vue du lanceur, les cartes d'une demande) rend encore la carte ouverte : elle n'y est
+// pas reprise. Une lecture partie après fait foi — une carte qui revient (« pas maintenant ») se repropose.
+// cardsStillOpen est PURE (testée : server/test/page-cards.test.ts).
+const cardSent = new Map();
+function cardsStillOpen(cards, sent, started) {
+  return (cards || []).filter(c => !(sent.get(String(c.hd) + ':' + String(c.id)) >= started));
+}
 let cardFresh = null;   // demande dont les cartes ont été relues à l'instant pour l'affichage
 // Avant de proposer une carte, la relire dans le ticket : elle a pu être répondue ou remplacée depuis le dernier relevé.
 async function refreshCards(it, hd) {
   if (cardFresh === hd) return;
   cardFresh = hd;
   try {
-    const r = await (await fetch('/api/launcher/cards?hd=' + encodeURIComponent(hd), { cache:'no-store' })).json();
+    const started = Date.now(), r = await (await fetch('/api/launcher/cards?hd=' + encodeURIComponent(hd), { cache:'no-store' })).json();
     if (!runData || !Array.isArray(r.cards)) return;
-    const fresh = r.cards.map(c => ({ hd, title: r.title || null, ...c }));
+    const fresh = cardsStillOpen(r.cards.map(c => ({ hd, title: r.title || null, ...c })), cardSent, started);
     const before = JSON.stringify(cardsFor(hd).map(c => c.id)), was = decidedSig(it);
     runData.cards = (runData.cards || []).filter(c => String(c.hd) !== hd).concat(fresh);
     // Commande qui ne rend pas les cartes répondues : on garde ce que la page sait déjà (la réponse envoyée d'ici).
@@ -2006,6 +2017,7 @@ async function sendCard(it, card) {
   const mine = res.ok ? { ...card, answers: body.answers, answeredAt: new Date().toISOString() } : null;
   if (mine) { answeredCards.set(hd, [mine].concat(answeredFor(hd).filter(c => String(c.id) !== String(card.id)))); cardFresh = null; delete hdInfo[hd]; }
   if (done) runsTell({ hd, held: card.kind === 'validation' ? headDirOf(it) : null, card: mine || { id: card.id } });
+  if (done) cardSent.set(hd + ':' + String(card.id), Date.now());
   if (done && runData) { runData.cards = (runData.cards || []).filter(c => !(String(c.hd) === hd && String(c.id) === String(card.id))); if (cardUi.hd === hd) delete cardUi.drafts[String(card.id)]; renderList(); }
   say(res.text.split('\n')[0]);
   if (orderUi.key !== key) return;

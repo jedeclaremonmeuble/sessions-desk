@@ -111,6 +111,17 @@ export async function answerCard(j: unknown, env: NodeJS.ProcessEnv = process.en
   } finally { try { rmSync(dir, { recursive: true, force: true }); } catch { /* fichier temporaire */ } }
 }
 
+/** Une carte répondue d'ici : quelle demande, quelle carte, quand. */
+export interface Dropped { hd: string; card: string; at: number }
+/** Durée de garde d'une carte répondue : plus longue que le plus long relevé (120 s). */
+const DROP_KEEP_MS = 300000;
+/** Cartes d'un relevé commencé à `started`, sans celles répondues APRÈS ce début : ce relevé-là ne pouvait pas le
+ *  savoir. Un relevé parti après la réponse fait foi — une carte qui revient (« pas maintenant ») reste servie. PURE. */
+export function withoutDropped(cards: Obj[], dropped: Dropped[], started: number): Obj[] {
+  const late = dropped.filter((d) => d.at >= started);
+  return late.length ? cards.filter((c) => !late.some((d) => String(c.hd) === d.hd && String(c.id) === d.card)) : cards;
+}
+
 /** Les cartes ouvertes de TOUS les tickets, pour la liste et les alertes. La vue ne les attend jamais : elle reçoit le
  *  dernier relevé, et un relevé de plus d'une minute (15 s tant que la commande dit qu'il lui reste des tickets à
  *  relire) est rafraîchi en arrière-plan. */
@@ -118,6 +129,7 @@ export class CardsFeed {
   #value: Obj = { token: 'unknown', cards: [], errors: [] };
   #at = 0;
   #busy = false;
+  #dropped: Dropped[] = [];
   readonly #env: NodeJS.ProcessEnv;
   readonly #mod: CardsModule | null;
   /** Appelé après chaque relevé d'arrière-plan : la vue qui porte les cartes ne doit pas rester sur son cache. */
@@ -125,17 +137,26 @@ export class CardsFeed {
   constructor(mod: CardsModule | null, env: NodeJS.ProcessEnv = process.env, onRefresh: (() => void) | null = null) { this.#mod = mod; this.#env = env; this.#onRefresh = onRefresh; }
   get configured(): boolean { return !!(this.#env.SD_LAUNCHER_CARDS_API || this.#mod?.cardsApi); }
   invalidate(): void { this.#at = 0; }
-  /** Retire tout de suite une carte répondue : la page ne la repropose pas en attendant le relevé suivant. */
+  /** Retire tout de suite une carte répondue : la page ne la repropose pas en attendant le relevé suivant. Un relevé
+   *  COMMENCÉ avant la réponse la rendrait avec son état d'avant (la commande met jusqu'à deux minutes) : la carte
+   *  reste retirée de tout relevé parti avant cet instant, et un tel relevé est refait aussitôt. */
   drop(hd: string, card: string): void {
+    const now = nowMs();
+    this.#dropped = [...this.#dropped.filter((d) => now - d.at < DROP_KEEP_MS && !(d.hd === hd && d.card === card)), { hd, card, at: now }];
     const cards = Array.isArray(this.#value.cards) ? (this.#value.cards as Obj[]) : [];
     this.#value = { ...this.#value, cards: cards.filter((c) => !(String(c.hd) === hd && String(c.id) === card)) };
     this.#at = 0;
   }
   async refresh(): Promise<Obj> {
     if (!this.configured) return this.#value = { token: 'off', cards: [], errors: [] };
+    const started = nowMs();
     const v = await run(['pending'], 120000, this.#env, this.#mod);
     this.#at = nowMs();
-    if (Array.isArray(v.cards)) this.#value = v;
+    if (Array.isArray(v.cards)) {
+      const kept = withoutDropped(v.cards as Obj[], this.#dropped, started);
+      this.#value = kept.length === v.cards.length ? v : { ...v, cards: kept };
+      if (kept.length !== v.cards.length) this.#at = 0;
+    }
     else this.#value = { ...this.#value, error: typeof v.error === 'string' ? v.error : T('cartes illisibles', 'cards unreadable') };
     return this.#value;
   }
