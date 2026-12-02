@@ -181,12 +181,22 @@ export class Actions {
 
   /** Délai laissé à l'invite pour se vider après Entrée, avant de la relire. */
   settleMs = 400;
+  /** Délai de plus laissé à une commande « / » restée dans l'invite pour finir de s'exécuter, et pas entre deux relectures. */
+  commandSettleMs = 4000;
+  recheckMs = 400;
   /** Le texte tapé est-il resté dans l'invite ? Écran illisible ou invite absente : on ne conclut pas. */
   async stuck(pid: number, line: string): Promise<boolean> {
     await sleep(this.settleMs);
-    let scr: unknown = null;
-    try { scr = await this.d.driver.call('read', { pid }); } catch { /* idem */ }
-    if (typeof scr !== 'string' || !draftHolds(promptDraft(scr, null), line)) return false;
+    // Une commande « / » s'exécute AVANT que l'invite se vide : « /reload-plugins » y reste une seconde ou deux, le temps
+    // de recharger. La relire jusqu'à `commandSettleMs` avant de conclure ; un message ordinaire se vide tout de suite.
+    const until = Date.now() + (commandOf(line) ? this.commandSettleMs : 0);
+    for (;;) {
+      let scr: unknown = null;
+      try { scr = await this.d.driver.call('read', { pid }); } catch { /* idem */ }
+      if (typeof scr !== 'string' || !draftHolds(promptDraft(scr, null), line)) return false;
+      if (Date.now() >= until) break;
+      await sleep(this.recheckMs);
+    }
     // Curseur resté juste après « ❯ » : rien n'est tapé dans l'invite, ce qu'on y lit est une proposition de prompt.
     let sg: unknown = null;
     try { sg = await this.d.driver.call('suggestion', { pid }); } catch { /* idem */ }
