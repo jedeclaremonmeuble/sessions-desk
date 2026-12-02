@@ -272,7 +272,7 @@ longer explanations.
 - **From your phone** — read and answer over your own Tailscale network.
 - **Display** — "Display" in the `⋯` menu of the sidebar sets the text size, the size of the small grey text, the theme (system, light,
   dark), the density and the shape of the list: "simple" (the default) keeps each session to three lines at most —
-  its title, its status, then its signals as pictograms with their detail on hover, and the suggestion — while
+  its title, its status, then its signals as pictograms with their detail on hover, and the suggestion (a Teams reply that has arrived stays written in full) — while
   "detailed" shows the tags and one line per signal. Kept in each browser, like the sort order; nothing is written on the machine. "Sound",
   off by default, plays two short notes when a session waits for an answer (falling) or ends a long turn (rising),
   at the moments of the desktop notification (`delays`); with the page and the mosaic open in two windows, one of

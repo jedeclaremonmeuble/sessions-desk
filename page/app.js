@@ -5462,7 +5462,11 @@ function renderList() {
       if (tws.length) {
         const tw = el('span', 'tw' + (tws.some(w => w.status === 'replied') ? ' rep' : tws.some(w => w.alertedAt) ? ' alert' : ''), teamsWaitLine(tws[0], data.now, hostOf(it, data).teams.reminders) + (tws.length > 1 ? ' · +' + (tws.length - 1) : ''));
         tw.title = tws.map(w => teamsWaitLine(w, data.now, hostOf(it, data).teams.reminders) + T('\n  « ' + w.excerpt + ' »', '\n  "' + w.excerpt + '"')).join('\n');
-        sig(tw, tws.length);
+        // Épurée : une réponse reçue reste en toutes lettres, sur sa ligne — c'est elle qu'on vient lire ; les autres
+        // attentes du fil sont comptées à sa suite.
+        const rep = simple ? tws.find(w => w.status === 'replied') : null;
+        if (rep) { tw.textContent = teamsWaitLine(rep, data.now, hostOf(it, data).teams.reminders) + (tws.length > 1 ? ' · +' + (tws.length - 1) : ''); r.append(tw); }
+        else sig(tw, tws.length);
       }
       const sch = isLive(it) ? schedOf(it) : [];
       if (sch.length) { const x = el('span', 'tw sched', schedLine(sch[0], data.now) + (sch.length > 1 ? ' · +' + (sch.length - 1) : '')); x.title = schedList(it) + (schedFragile(it).length ? '\n\n' + SCHED_WARN : ''); sig(x, sch.length); }

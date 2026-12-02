@@ -679,7 +679,8 @@ that menu (`menu` on the chip).
 **A row of the list has two shapes** (`renderList`, display setting `list`, kept in the browser): `simple`, the
 default, puts every signal of the row (Teams waits, points, disconnected MCP servers, validations…) on one line,
 each cut down to its pictogram and count by `sigShort` (pure, `page-pure.test.ts`) with the full text in its
-tooltip, followed by "Close" and the suggestion; the tags are left out, and the model and context size show only
+tooltip, followed by "Close" and the suggestion — a Teams reply that has arrived is the exception and keeps its
+full text on a line of its own; the tags are left out, and the model and context size show only
 when costly or past a threshold. `full` draws one line per signal. A new signal of the row goes through `sig()` in
 `renderList`, never `r.append`, and its text starts with its pictogram.
 
