@@ -141,7 +141,9 @@ refusals, and the page shows the conversation as started by that session), then 
 7. **Dialogs and menus** — read from the screen by the driver (`read`, `suggestion`) and parsed in the page.
    The screen shortens a long question (lines cut with `…`, top of the dialog out of the window): `/api/screen`
    also returns `asked`, the unanswered `AskUserQuestion` read in the transcript (`parked.ts`), and the page shows
-   its full text when its options are the ones on the screen (`dialogFull`).
+   its full text when its options are the ones on the screen (`dialogFull`). When several questions of the call
+   share those options ("A / B / C" on every tab), the statement on the screen decides, then the options'
+   descriptions; still undecided, the screen's own text is shown.
 8. **Indicators** (`indicators.ts`, `/api/indicators?id=`) — not in the state: the page asks for them for the session
    open in the detail (every 5 s while it works, 30 s otherwise). Time worked is the sum of the `turn_duration` lines
    of the transcript (one per finished turn), counted from the byte already read. Subagents are the files
