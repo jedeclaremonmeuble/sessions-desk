@@ -117,7 +117,8 @@ longer explanations.
   detail. "Dismiss" takes a launcher request off the mosaic without touching the request
   (no order, no closing) until it changes: a new run, a new stage or a new card brings it back; it is remembered
   by the browser, in all its windows. Made for a
-  window on a second screen ("↗ In a window", or Shift+click on `⊞`): a click on a tile then opens the session
+  window on a second screen: a click on `⊞` opens it in its own window (Shift+click, the `g` key or a narrow screen
+  open it in place; "↗ In a window" moves it out from there): a click on a tile then opens the session
   in the usual page of the other window, and the mosaic outlines the tile shown there. A session blocked on a
   dialog (a permission request, one question, or several questions in a row) is answered from its tile; a
   multiple-choice one (checkboxes) opens the detail. After several questions in a row, Claude Code asks to confirm
