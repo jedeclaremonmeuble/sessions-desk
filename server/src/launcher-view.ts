@@ -47,7 +47,7 @@ export function scopingOf(v: unknown): string | null {
 /** Couleur de la ligne d'un run : en cours · échec · attend l'utilisateur · réussi · neutre. */
 export type Look = 'busy' | 'waiting' | 'ask' | 'done' | 'idle';
 /** Bandeau « où en est la livraison » : sa couleur (propre au bandeau) et ce qu'il dit — la page a les libellés. */
-export type BandKind = 'in-production' | 'merged-outside' | 'deploying' | 'delivering' | 'deploy-failed' | 'deploy-unknown' | 'rollback' | 'dev-abandoned' | 'pr-closed' | 'diagnosis-skipped' | 'pr-open' | 'no-fix' | 'nothing-to-fix' | 'manual-fix' | 'handled' | 'unknown';
+export type BandKind = 'in-production' | 'merged-outside' | 'deploying' | 'delivering' | 'deploy-failed' | 'deploy-unknown' | 'rollback' | 'dev-abandoned' | 'pr-closed' | 'diagnosis-skipped' | 'pr-open' | 'no-fix' | 'nothing-to-fix' | 'manual-fix' | 'handled' | 'session-handled' | 'unknown';
 /** `pr` : seulement pour `merged-outside`, la PR mergée hors du lanceur.
  *  `flagsOff` / `flagsOn` : seulement pour `in-production`, les flags de la livraison que le lanceur dit éteints ou
  *  allumés en production. Un flag éteint : le code est déployé mais la fonction n'est pas active — look `dark`, pas
@@ -114,7 +114,7 @@ const STAGE_SPEC = {
 /** Noms de flags publiés par le lanceur : chaînes plausibles, sans doublon, cinq au plus. */
 const flagNames = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((k): k is string => typeof k === 'string' && /^[A-Za-z0-9][\w.-]{0,99}$/.test(k)))].slice(0, 5) : []);
 const BAND_LOOK: Record<BandKind, Band['look']> = { 'in-production': 'prod', 'merged-outside': 'prod', 'deploying': 'onway', 'delivering': 'onway', 'pr-open': 'onway',
-  'deploy-failed': 'failed', 'deploy-unknown': 'failed', 'rollback': 'failed', 'dev-abandoned': 'none', 'pr-closed': 'none', 'diagnosis-skipped': 'none', 'no-fix': 'none', 'nothing-to-fix': 'none', 'manual-fix': 'none', 'handled': 'none', 'unknown': 'none' };
+  'deploy-failed': 'failed', 'deploy-unknown': 'failed', 'rollback': 'failed', 'dev-abandoned': 'none', 'pr-closed': 'none', 'diagnosis-skipped': 'none', 'no-fix': 'none', 'nothing-to-fix': 'none', 'manual-fix': 'none', 'handled': 'none', 'session-handled': 'none', 'unknown': 'none' };
 
 const PR_ORDERS: Order[] = ['merge', 'review', 'recette-skip', 'rework'];
 /** Runs qui travaillent sur une PR. */
@@ -163,6 +163,9 @@ export type ViewInput = {
   /** Qui l'étape attend d'après le lanceur (stages.json), même là où aucune attente n'est publiée. `recap` : plus
    *  personne — sujet abandonné, ou demande traitée dans l'outil de tickets hors du lanceur : rien n'est « à toi ». */
   waitingOn?: unknown;
+  /** `true` : la demande porte la marque « portée par une session » (le lanceur la publie avec l'étape, et met alors
+   *  `waitingOn` à `recap`) — une session interactive mène le travail, le lanceur n'attend rien. */
+  sessionHandled?: unknown;
   /** Le sujet a été abandonné ou clos sans correctif par l'utilisateur (state.json), que l'étape le dise déjà ou non. */
   abandoned?: boolean;
   now: number;
@@ -202,12 +205,13 @@ export type RequestView = {
   standing: boolean;
   /** La demande est CLOSE : `dropped`, sujet abandonné ou clos sans correctif par l'utilisateur — plus aucun geste ;
    *  `handled`, traitée hors du lanceur (plus personne n'est attendu, rien de livré par lui ; ou une PR liée à la
-   *  demande est mergée, `merged-outside`) — ni feu vert ni abandon,
+   *  demande est mergée, `merged-outside`) — ni feu vert ni abandon ; `session`, portée par une session interactive
+   *  (même portée que `handled`),
    *  seuls restent la reprise en session et le verdict du diagnostic. null : demande ouverte, ou livrée. Tout ce que
    *  la vue porte par ailleurs (gestes, abandon, « à toi », consigne, main) en tient déjà compte. */
   closed: Closed | null;
 };
-export type Closed = 'dropped' | 'handled';
+export type Closed = 'dropped' | 'handled' | 'session';
 export type Ball = 'user' | 'launcher' | 'other' | 'done' | 'none';
 
 /** Run pas encore SOLDÉ : le lanceur le note `running`, et l'attente publiée (s'il y en a une) date d'avant son
@@ -303,8 +307,11 @@ export function requestView(i: ViewInput): RequestView {
   // que « traitée hors du lanceur » (qui ne dit pas qu'elle est livrée) ou « feu vert attendu ».
   const shipped = outsidePr(i);
   const dull = !!staged && staged !== 'unknown' && BAND_LOOK[staged] === 'none';
-  const kind: BandKind | null = dull && shipped ? 'merged-outside' : dull && str(i.waitingOn) === 'recap' ? 'handled' : staged;
-  const closed: Closed | null = i.abandoned ? 'dropped' : kind === 'handled' || kind === 'merged-outside' ? 'handled' : null;
+  // Plus personne n'est attendu parce qu'une session interactive porte la demande : le dire, plutôt que « traitée hors
+  // du lanceur », qui laisse croire que le travail est fini.
+  const recap = dull && str(i.waitingOn) === 'recap';
+  const kind: BandKind | null = dull && shipped ? 'merged-outside' : recap && i.sessionHandled === true ? 'session-handled' : recap ? 'handled' : staged;
+  const closed: Closed | null = i.abandoned ? 'dropped' : kind === 'session-handled' ? 'session' : kind === 'handled' || kind === 'merged-outside' ? 'handled' : null;
   if (closed) orders = closed === 'dropped' ? [] : orders.filter((o) => o === 'session' || o === 'verdict');
   const conclusion = spec?.concludes && CONCLUSIONS.includes(str(i.conclusion)) ? (i.conclusion as Conclusion) : null;
   const fixKinds = conclusion && Array.isArray(i.fixKinds) ? i.fixKinds.filter((k): k is string => typeof k === 'string' && /^[a-z]{1,20}$/.test(k)).slice(0, 9) : [];

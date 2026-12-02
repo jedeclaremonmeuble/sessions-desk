@@ -1614,6 +1614,7 @@ function deliveryState(band, stage, pr, pend, kinds, flags, settings) {
     'no-fix': not + T('aucun correctif prêt', 'no fix ready'),
     'nothing-to-fix': T('✔ Aucun correctif nécessaire' + (why ? ' — ' + why : '') + ' : il ne reste qu’à clore la demande', '✔ No fix needed' + (why ? ' — ' + why : '') + ': the request only needs closing'),
     'handled': T('✔ Demande traitée hors du lanceur — plus rien n’est attendu', '✔ Request handled outside the launcher — nothing more is expected'),
+    'session-handled': T('🧑‍💻 Portée par une session — le lanceur n’attend rien', '🧑‍💻 Carried by a session — the launcher expects nothing'),
     'manual-fix': T('🔧 Pas de correctif de code — geste à faire à la main' + (why ? ' (' + why + ')' : ''), '🔧 No code fix — a manual action is needed' + (why ? ' (' + why + ')' : '')),
   }[band.kind];
   // Étape que cette version ne connaît pas : on la dit telle quelle, sans rien affirmer de la livraison.
@@ -1632,7 +1633,7 @@ function ordersSig(vw, o) {
 // sujet abandonné ; `handled`, traitée hors du lanceur ; null) — elle en a déjà tiré les gestes, l'abandon, le « à toi »
 // et la consigne. La liste des abandons ne sert plus qu'au motif et à la date, et de repli pour une vue qui ne le dit pas.
 const closedOf = it => (it && it.run && ((it.run.view && it.run.view.closed) || (abandonedOf(it.run.hd) ? 'dropped' : null))) || null;
-const CLOSED_FR = { dropped:T('sujet abandonné', 'subject dropped'), handled:T('traitée hors du lanceur', 'handled outside the launcher') };
+const CLOSED_FR = { dropped:T('sujet abandonné', 'subject dropped'), handled:T('traitée hors du lanceur', 'handled outside the launcher'), session:T('portée par une session', 'carried by a session') };
 // Abandon REFUSÉ (outil de tickets, ou l'état de la demande à la relève) : le dernier refus de la demande, tant qu'aucun run
 // n'est parti après lui. Sans cela la page restait sur « abandon enregistré » et le geste d'avant, le refus n'étant
 // qu'au journal du lanceur. PURE (testée par server/test/page-pure.test.ts) : runs = les runs de la demande ({ at }).

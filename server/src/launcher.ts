@@ -728,13 +728,13 @@ export class Launcher {
         }
         // stageDetail : ce que le lanceur dit de l'étape, même là où il ne publie pas d'attente (dev abandonné : le
         // motif de son refus n'était lisible nulle part, et un nouveau feu vert retombait dessus).
-        let stage: unknown = null, conclusion: unknown = null, fixKinds: unknown = null, fixFlags: unknown = null, flagsOff: unknown = null, flagsOn: unknown = null, waitingOn: unknown = null, ask: unknown = null, stageDetail: string | null = null;
-        if (stages && stages[hd]) { try { const g = JSON.parse(String(stages[hd])) as Obj; stage = g.stage ?? null; conclusion = g.conclusion ?? null; fixKinds = g.fixKinds ?? null; fixFlags = g.fixFlags ?? null; flagsOff = g.flagsOff ?? null; flagsOn = g.flagsOn ?? null; waitingOn = g.waitingOn ?? null; ask = g.ask ?? null; stageDetail = typeof g.detail === 'string' && g.detail.trim() ? g.detail.trim().slice(0, 600) : null; } catch { stage = null; } }
+        let stage: unknown = null, conclusion: unknown = null, fixKinds: unknown = null, fixFlags: unknown = null, flagsOff: unknown = null, flagsOn: unknown = null, waitingOn: unknown = null, ask: unknown = null, sessionHandled: unknown = null, stageDetail: string | null = null;
+        if (stages && stages[hd]) { try { const g = JSON.parse(String(stages[hd])) as Obj; stage = g.stage ?? null; conclusion = g.conclusion ?? null; fixKinds = g.fixKinds ?? null; fixFlags = g.fixFlags ?? null; flagsOff = g.flagsOff ?? null; flagsOn = g.flagsOn ?? null; waitingOn = g.waitingOn ?? null; ask = g.ask ?? null; sessionHandled = g.sessionHandled ?? null; stageDetail = typeof g.detail === 'string' && g.detail.trim() ? g.detail.trim().slice(0, 600) : null; } catch { stage = null; } }
         runs.push({ hd, title: titles.get(hd) ?? null, phase, at, dir: d.full.slice(this.runs.length + 1),
           running: !!lv, pid: lv?.pid ?? null, liveSessionId: os?.sessionId ?? null, tokens: os?.tokens ?? use?.tokens ?? null, model: os?.model ?? use?.model ?? null, reply: os ? os.reply ?? null : null,
           outcome: info?.outcome ?? null, verdict: info?.verdict ?? null, detail: info?.detail || null, repair: info?.repair ?? null, ended: info?.ended || null, minutes: info?.minutes ?? null, costUsd: info?.costUsd ?? null, turns: info?.turns ?? null,
           // Tags de l'étiqueteur, comme pour une session : la liste les affiche et la recherche les filtre.
-          sessionId: sid, cwdGone, tags: sid ? this.d.sessionTags(sid) : null, files, stage, conclusion, fixKinds, fixFlags, flagsOff, flagsOn, waitingOn, ask, stageDetail, scoping: scopings.get(hd) ?? null,
+          sessionId: sid, cwdGone, tags: sid ? this.d.sessionTags(sid) : null, files, stage, conclusion, fixKinds, fixFlags, flagsOff, flagsOn, waitingOn, ask, sessionHandled, stageDetail, scoping: scopings.get(hd) ?? null,
           // Run en cours : ce qu'il fait maintenant, lu dans son transcript (pas d'écran à lire pour un claude -p).
           live: lv ? runLive(join(d.full, 'transcript.jsonl')) : null });
       }
@@ -786,7 +786,7 @@ export class Launcher {
       const outside = this.#outside?.merged(hd) ?? null;
       const view = requestView({ stage: typeof r.stage === 'string' && r.stage ? r.stage : null, wait: waitByHd.get(hd) ?? null,
         phase: psString(r.phase), running: !!r.running, outcome: r.outcome, verdict: r.verdict, at: r.at as number, latest, now,
-        conclusion: r.conclusion, fixKinds: r.fixKinds, fixFlags: r.fixFlags, flagsOff: r.flagsOff, flagsOn: r.flagsOn, waitingOn: r.waitingOn, ask: r.ask, scoping: r.scoping, abandoned: dropped.has(hd), outside });
+        conclusion: r.conclusion, fixKinds: r.fixKinds, fixFlags: r.fixFlags, flagsOff: r.flagsOff, flagsOn: r.flagsOn, waitingOn: r.waitingOn, ask: r.ask, sessionHandled: r.sessionHandled, scoping: r.scoping, abandoned: dropped.has(hd), outside });
       // Module « flags » : les flags de la demande, tels que la commande du poste les a lus ; rien sans relevé.
       const flags = this.flagsOf?.(hd) ?? null;
       // Module « tracking » : ses tableaux de suivi, de la même façon.
