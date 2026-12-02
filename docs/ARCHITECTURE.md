@@ -809,7 +809,7 @@ way back is to publish the previous version again. The session sends no message 
 The session's sheet shows the way back (`sessionRequest`, pure; `ticketLink`): on the line of its tags, the request's
 reference as a link to the ticket (module `tickets`) and its stage with the launcher, which opens the request in the page.
 The link itself is core: without the launcher, `ticketLink` shows the ticket the session cites (`sessionTicket`: its current topic, `topicHd`, which ignores
-messages typed by another session; then title, name, tags, last prompts; failing all that, the ticket of its latest
+messages typed by another session and broadcasts, the same text typed in several sessions within minutes; then title, name, tags, last prompts; failing all that, the ticket of its latest
 business validation); the
 launcher only puts its own request first and adds the stage.
 

@@ -2,7 +2,7 @@
 // poste ; les anciennes clés (ui.ticketUrl, ui.ticketLabel, launcher.ticketApi) ne sont plus lues.
 import { describe, expect, test } from 'vitest';
 import { lookupArgs, parseTickets, refPrefixOf, ticketIdOf, ticketIdOfRef, ticketIdsIn, ticketRef, ticketUrlOf, ticketsView, topicTicket } from '../src/tickets.ts';
-import { isHistoryFromSession } from '../src/quiet.ts';
+import { BROADCAST_WINDOW_MS, broadcastRows, isHistoryFromSession } from '../src/quiet.ts';
 import { moduleWarnings, parseModules } from '../src/modules.ts';
 
 describe('tickets : le lanceur s’appuie dessus', () => {
@@ -89,5 +89,21 @@ describe('tickets : sujet actuel d’une session', () => {
     expect(isHistoryFromSession('[Pasted text #3]suite', { 2: { content: m } })).toBe(false);
     expect(isHistoryFromSession('[Pasted text #1]suite', undefined)).toBe(false);
     expect(isHistoryFromSession('passe à ABC-222222', {})).toBe(false);
+  });
+  test('diffusion : le même texte dans trois sessions au même moment, quel que soit le numéro du collage', () => {
+    const t = 'consigne pour toutes : titre du fil, par exemple « ABC-111111 — Export »', M = 60_000;
+    const rows = [
+      { sid: 'a', at: 0, display: t }, { sid: 'b', at: M, display: '[Pasted text #1][Pasted text #2]' + t }, { sid: 'c', at: 2 * M, display: '[Pasted text #4 +3 lines]' + t },
+      { sid: 'a', at: 3 * M, display: 'go' }, { sid: 'b', at: 3 * M, display: 'passe à ABC-222222' },
+    ];
+    expect([...broadcastRows(rows)].sort()).toEqual([0, 1, 2]);
+  });
+  test('pas une diffusion : deux sessions seulement, la même session trois fois, des jours d’écart, une ligne sans heure', () => {
+    const t = 'reprends ABC-222222', D = 86_400_000;
+    expect(broadcastRows([{ sid: 'a', at: 0, display: t }, { sid: 'b', at: 1, display: t }]).size).toBe(0);
+    expect(broadcastRows([{ sid: 'a', at: 0, display: t }, { sid: 'a', at: 1, display: t }, { sid: 'a', at: 2, display: t }]).size).toBe(0);
+    expect(broadcastRows([{ sid: 'a', at: 0, display: t }, { sid: 'b', at: D, display: t }, { sid: 'c', at: 2 * D, display: t }]).size).toBe(0);
+    expect(broadcastRows([{ sid: 'a', at: 0, display: t }, { sid: 'b', at: 1, display: t }, { sid: 'c', at: null, display: t }]).size).toBe(0);
+    expect(broadcastRows([{ sid: 'a', at: 0, display: t }, { sid: 'b', at: 1, display: t }, { sid: 'c', at: BROADCAST_WINDOW_MS + 1, display: t }]).size).toBe(0);
   });
 });
