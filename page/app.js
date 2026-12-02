@@ -5127,6 +5127,27 @@ function rebootPanel() {
   return box;
 }
 
+// Les AUTRES pull requests d'une session (`it.prs` : toutes celles que son transcript lie, la plus récente d'abord),
+// sans la courante ni doublon : `max` au plus, et combien il en reste. Pure (testée : server/test/session-prs.test.ts).
+function otherPrList(it, max) {
+  const seen = new Set([it && it.prUrl]), out = [];
+  for (const p of (it && it.prs) || []) {
+    if (!p || !Number.isInteger(p.pr) || !/^https:\/\/github\.com\//.test(p.url || '') || seen.has(p.url)) continue;
+    seen.add(p.url); out.push(p);
+  }
+  return { shown: out.slice(0, max), more: Math.max(0, out.length - max) };
+}
+// Leur ligne dans la fiche : « aussi #12 #9 », chaque numéro ouvre sa pull request.
+function otherPrLinks(it) {
+  const l = otherPrList(it, 8); if (!l.shown.length) return null;
+  const box = el('span', 'hpr'); box.append(T('aussi', 'also'));
+  box.title = T('Les autres pull requests de cette session, de la plus récente à la plus ancienne', 'The other pull requests of this session, most recent first');
+  const said = { MERGED: T('mergée', 'merged'), CLOSED: T('fermée sans merge', 'closed without merge'), OPEN: T('ouverte', 'open') };
+  for (const p of l.shown) { const a = el('a', null, '#' + p.pr); a.href = p.url; a.target = '_blank'; a.rel = 'noopener'; a.title = 'PR #' + p.pr + (said[p.state] ? ' — ' + said[p.state] : ''); a.onclick = e => e.stopPropagation(); box.append(' ', a); }
+  if (l.more) box.append(' +' + l.more);
+  return box;
+}
+
 function prLink(it) {
   if (!it.pr || !/^https:\/\/github\.com\//.test(it.prUrl || '')) return null;
   const a = el('a', null, 'PR #' + it.pr); a.href = it.prUrl; a.target = '_blank'; a.rel = 'noopener'; a.onclick = e => e.stopPropagation(); return a;
@@ -7652,6 +7673,7 @@ function renderDetail(force) {
   // (repli retenu pour toutes les sessions : cc.headmore).
   const hrow = el('div', 'hrow'), dtags = tagChips(it, 'dtags'); if (dtags) hrow.append(dtags);
   const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); const dt = deployTag(it); if (dt) pr.append(dt); hrow.append(pr); }
+  { const more = otherPrLinks(it); if (more) hrow.append(more); }
   { const rq = ticketLink(it); if (rq) hrow.append(rq); }
   const more = localStorage.getItem('cc.headmore') === '1'; head.classList.toggle('more', more);
   // Écran étroit : « détails » replie aussi la fiche (indicateurs, MCP, git, résumé, fichiers — voir app.css), d'où son nom.

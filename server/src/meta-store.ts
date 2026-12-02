@@ -12,9 +12,10 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Meta } from './state.ts';
+import { cleanPrs } from './session-prs.ts';
 
 /** Les fichiers dont dépend le calcul d'un Meta. Un fichier ajouté à cette chaîne se déclare ici. */
-export const META_SOURCES = ['state.ts', 'quiet.ts', 'kept-suggestion.ts', 'queued.ts', 'util.ts', 'meta-store.ts', 'pr-inherit.ts'];
+export const META_SOURCES = ['state.ts', 'quiet.ts', 'kept-suggestion.ts', 'queued.ts', 'util.ts', 'meta-store.ts', 'pr-inherit.ts', 'session-prs.ts'];
 
 let stamp: string | null = null;
 /** Empreinte du code qui calcule un Meta ; calculée une fois. Un fichier illisible donne une empreinte qui ne se
@@ -65,9 +66,10 @@ export function parseMeta(text: string | null | undefined, stampOf: string): Map
     if (!Array.isArray(queued) || !queued.every((q) => q && typeof q === 'object' && typeof (q as { text?: unknown }).text === 'string' && str((q as { at?: unknown }).at))) continue;
     const cites = m.workCites;
     if (cites !== undefined && !(Array.isArray(cites) && cites.every((c) => c && typeof c === 'object' && strs((c as { cwd?: unknown }).cwd) && strs((c as { tools?: unknown }).tools) && typeof (c as { tool?: unknown }).tool === 'boolean'))) continue;
+    const prs = cleanPrs(m.prs);
     out.set(id, {
       path: m.path, len: m.len, title: m.title ?? null, ...(m.customTitle !== undefined ? { customTitle: m.customTitle } : {}),
-      pr: m.pr ?? null, prUrl: m.prUrl ?? null, cwd: m.cwd ?? null, reply: m.reply ?? null, tokens: m.tokens ?? null, model: m.model ?? null,
+      pr: m.pr ?? null, prUrl: m.prUrl ?? null, ...(prs.length ? { prs } : {}), ...(m.prsFull === true ? { prsFull: true } : {}), cwd: m.cwd ?? null, reply: m.reply ?? null, tokens: m.tokens ?? null, model: m.model ?? null,
       wt: m.wt ?? null, recette: m.recette === true, ...(cites !== undefined ? { workCites: cites as NonNullable<Meta['workCites']> } : {}),
       queued: queued as Meta['queued'], quiet: quiet ? { at: quiet.at as number, why: quiet.why as string } : null, createdAt: m.createdAt ?? null,
       ...(m.turn ? { turn: m.turn } : {}), ...(m.replyAt ? { replyAt: m.replyAt } : {}),

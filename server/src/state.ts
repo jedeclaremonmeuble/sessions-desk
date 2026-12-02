@@ -44,6 +44,7 @@ import { memoryRead, memorySet, type PageMemory } from './page-memory.ts';
 import { docsRead, docsSet, docsStamps, type Doc, type PageDocs } from './page-docs.ts';
 import { cleanLink, cleanWt, inheritJson, parseInherit, type Inherited } from './pr-inherit.ts';
 import { metaStamp, packMeta, parseMeta } from './meta-store.ts';
+import { mergePrs, otherPrs, prLinkOf, scanPrLinks, type SessionPr } from './session-prs.ts';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 
 /** Titre d'une session après une ligne ai-title / custom-title du transcript. Le titre posé à la main (`custom`,
@@ -53,11 +54,16 @@ export function pickTitle(custom: string | null, line: Record<string, unknown>):
   const ai = typeof line.aiTitle === 'string' && line.aiTitle.trim() ? line.aiTitle.trim() : null;
   return { custom: c, title: c ?? ai };
 }
+/** Ce que `meta` relit d'un transcript : sa fin. */
+const META_TAIL = 512 * 1024;
 export interface Meta {
   path: string | null; len: number; title: string | null;
   /** Dernier titre posé à la main (custom-title : /rename, --name). Prime sur le titre généré, que Claude Code
    *  réécrit pourtant APRÈS lui dans le transcript. */
   customTitle?: string | null; pr: number | null; prUrl: string | null; cwd: string | null;
+  /** Toutes les pull requests que le transcript lie (session-prs.ts), de la plus ancienne à la plus récente ;
+   *  `prsFull` : la liste couvre le transcript entier, pas seulement la fin relue. */
+  prs?: SessionPr[]; prsFull?: boolean;
   reply: string | null; tokens: number | null; model: string | null; wt: string | null; recette: boolean;
   /** Dossiers où les derniers messages de l'agent travaillent (workCiteParts), du plus récent au plus ancien, et la
    *  génération de la liste des worktrees du poste avec laquelle `wt` en a été déduit (linkedGen). */
@@ -579,11 +585,11 @@ export class Dashboard {
     // citations gardées (une session au repos n'écrit plus rien, elle garderait sinon ce qu'on savait d'elle).
     if (size === c.len) { if (c.workCites && this.linkedGen && c.workGen !== this.linkedGen()) this.#workWt(c); return c; }
     // Disque muet (slowfs.ts) : la session garde ce qu'on savait d'elle, la lecture est redemandée au tour suivant.
-    const read = readTailSoft(c.path, 512 * 1024);
+    const read = readTailSoft(c.path, META_TAIL);
     if (!read) return c;
     // Taille AU MOMENT de la lecture : une réponse arrivée en retard n'est pas prise pour l'état d'aujourd'hui.
     c.len = read.size >= 0 ? read.size : size; this.#metaGen++;
-    const replyLines: string[] = []; let usageLine: string | null = null; const wtLines: string[] = [];
+    const replyLines: string[] = []; let usageLine: string | null = null; const wtLines: string[] = []; const seenPrs: SessionPr[] = [];
     const tail = read.lines;
     try { c.quiet = lastNewsAt(tail); } catch { c.quiet = null; }
     try { c.replyAt = lastReplyAt(tail); } catch { c.replyAt = 0; }
@@ -605,6 +611,7 @@ export class Dashboard {
         try { const j = JSON.parse(l) as Record<string, unknown>; const t = pickTitle(c.customTitle ?? null, j); c.customTitle = t.custom; if (t.title) c.title = t.title; } catch { /* ligne cassée */ }
       } else if (l.startsWith('{"type":"pr-link"')) {
         try { const j = JSON.parse(l) as Record<string, unknown>; c.pr = (j.prNumber as number) ?? null; c.prUrl = (j.prUrl as string) ?? null; } catch { /* idem */ }
+        const sp = prLinkOf(l); if (sp && seenPrs[seenPrs.length - 1]?.url !== sp.url) seenPrs.push(sp);
       } else if (!c.cwd) {
         const m = imatch(l, CWD_RX);
         if (m) {
@@ -621,6 +628,10 @@ export class Dashboard {
     // le plus récent cité ; le dossier courant ne départage que si aucun outil n'en cite. Un worktree seulement nommé,
     // lu ou supprimé ne compte pas. Passé les WORK_MSGS messages du dossier courant, seules les lignes d'outil sont
     // encore analysées : l'écriture ailleurs peut être loin derrière les derniers messages.
+    // Toutes les pull requests de la session : ce que cette fin de transcript en dit s'ajoute à ce qu'on savait ; un
+    // transcript plus long que la fin relue est lu une fois en entier, hors de la boucle (#fillPrs).
+    if (seenPrs.length) c.prs = mergePrs(c.prs ?? [], seenPrs);
+    if (!c.prsFull) { if (c.len <= META_TAIL) c.prsFull = true; else if (c.prs?.length) this.#fillPrs(c); }
     c.workCites = wtLines.slice(-WORK_KEEP).reverse().map((l) => ({ ...workCiteParts(l), tool: l.includes('"type":"tool_use"') }));
     this.#workWt(c);
     // Taille du contexte = entrée + cache lu + cache écrit du dernier appel au modèle.
@@ -641,6 +652,24 @@ export class Dashboard {
       } catch { /* ligne cassée */ }
     }
     return c;
+  }
+
+  /** Lecture entière d'un transcript pour ses pull requests anciennes : une à la fois, sans bloquer la boucle. Un
+   *  échec laisse `prsFull` à faux : la lecture est redemandée quand le transcript change. */
+  #prScans = new Set<Meta>(); #prScanChain: Promise<void> = Promise.resolve();
+  #fillPrs(c: Meta): void {
+    const path = c.path; if (!path || this.#prScans.has(c)) return;
+    this.#prScans.add(c);
+    this.#prScanChain = this.#prScanChain.then(() => scanPrLinks(path)).then((all) => {
+      this.#prScans.delete(c);
+      if (!all) return;
+      c.prs = mergePrs(all, c.prs ?? []); c.prsFull = true; this.#metaGen++;
+    }).catch(() => { this.#prScans.delete(c); });
+  }
+  /** Les autres pull requests d'une session, pour la page ; rien quand elle n'a que la courante. */
+  #morePrs(m: Meta): { prs?: ReturnType<typeof otherPrs> } {
+    const l = otherPrs(m.prs, m.prUrl, (url) => this.prInfo(url)?.state ?? null);
+    return l.length ? { prs: l } : {};
   }
 
   // ───── Update-Prompts / Get-Prompts ─────
@@ -974,7 +1003,7 @@ export class Dashboard {
       const tracking = headless ? null : this.trackingOf?.(sid) ?? null;
       const steps = m.path && !headless ? stepsView(this.stepsScan.peek(m.path), sug ?? kept ?? (verdict?.v && verdict.reply ? verdict.reply : null)) : null;
       out.push({
-        pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model,
+        pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), ...this.#morePrs(m), reply: m.reply, tokens: m.tokens, model: m.model,
         wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), people: this.sessionPeople(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
         status, stale, spin: ieq(status, 'busy') ? this.spinOf(s) : null, bg: null, headless, entrypoint: s.entrypoint ?? null, hookStop: this.stops.get(sid) ?? 0, waitingFor: s.waitingFor ?? null,
         // « À relire » : fin de tour après le dernier « vu » — sauf tour sans nouveauté (réveil programmé à réponse
@@ -1160,7 +1189,7 @@ export class Dashboard {
       const m = this.meta(f.id, f.path);
       if (!m.title) continue;
       const pr = this.getPrompts(f.id, 6);
-      list.push({ sessionId: f.id, title: m.title, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), reply: m.reply, tokens: m.tokens, model: m.model, cwd: m.cwd, wt: m.wt, recette: m.recette, tags: this.sessionTags(f.id),
+      list.push({ sessionId: f.id, title: m.title, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), ...this.#morePrs(m), reply: m.reply, tokens: m.tokens, model: m.model, cwd: m.cwd, wt: m.wt, recette: m.recette, tags: this.sessionTags(f.id),
         lastActivity: Math.trunc(f.mtime), createdAt: m.createdAt, lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, topicHd: this.topicHd(f.id) });
     }
     return { days: this.cfg.closedDays, closed: list.slice(0, 400) };
