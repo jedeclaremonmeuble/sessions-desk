@@ -144,6 +144,11 @@ refusals, and the page shows the conversation as started by that session), then 
    `owedOff` instead of `owed` (`owedOffHas`) until the session writes another message; the detail then shows
    "nothing to answer", a link that puts the pill back. The verdict and the fallback suggestion ignore it; the automatic
    close reads it (`owed-off.ts`): a reply still awaited keeps the session open, a dismissed one does not.
+   **Blocked** — when the last reply of the transcript is an API error Claude Code wrote in the agent's place (an
+   `assistant` line marked `isApiErrorMessage`; `apiErrorOf`, pure, `blocked.ts`), the session carries `apiError`
+   (`rate_limit`, `authentication_failed`, `server_error`…), kept with the metadata (`meta-store.ts`). The page
+   shows an idle one as `blocked` (`blockedOf`, `blockedLabel`, pure, `blocked.test.ts`), in its own group, whatever
+   the verdict says of that text; it leaves the group once it works again or a real reply follows.
 7. **Dialogs and menus** — read from the screen by the driver (`read`, `suggestion`) and parsed in the page.
    The screen shortens a long question (lines cut with `…`, top of the dialog out of the window): `/api/screen`
    also returns `asked`, the unanswered `AskUserQuestion` read in the transcript (`parked.ts`), and the page shows

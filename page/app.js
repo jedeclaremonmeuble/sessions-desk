@@ -229,12 +229,15 @@ function soundTick() {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
   } }
 
-const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), sched:T('reprendra seule', 'will resume by itself'), draft:T('brouillon à envoyer', 'draft to send'), closed:T('fermée', 'closed') };
+const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), blocked:T('empêchée', 'blocked'), sched:T('reprendra seule', 'will resume by itself'), draft:T('brouillon à envoyer', 'draft to send'), closed:T('fermée', 'closed') };
 const GROUPS = [
   { key:'todo',   title:T('À traiter', 'To handle'),  states:['waiting','ask','done'], asc:true },
   // Sessions au repos (ou fermées) dont un email préparé attend dans les brouillons : personne n'a rien reçu, c'est à
   // l'utilisateur de l'envoyer. Hors de « ⏳ Attente Teams », où l'on n'attend que les autres. Voir draftOwed.
   { key:'draft',  title:T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), states:['draft'], asc:true },
+  // Sessions dont le dernier tour a été arrêté par une erreur de l'API (limite d'usage, connexion à refaire, service
+  // en panne) : elles n'avanceront pas seules, et ce n'est pas une réponse à lire. Voir blockedOf.
+  { key:'blocked', title:T('⛔ Empêchées', '⛔ Blocked'), states:['blocked'] },
   { key:'work',   title:T('Au travail', 'Working'), states:['busy','shell'] },
   // Sessions dont le tour est fini (ou fermées) et qui attendent la réponse d'un collègue sur Teams : rien à faire tant
   // qu'il n'a pas répondu (le veilleur injecte la réponse et la session repart seule). Voir teamsHeld.
@@ -1359,7 +1362,20 @@ function stepRef(it, text) {
   const x = el('span', 'sref', '→ ' + h); x.title = T('L’étape que vise cette proposition, dans la liste numérotée de Claude : ', 'The step this suggestion points to, in Claude’s numbered list: ') + h; return x;
 }
 const GUESS_TIP = () => T('Réponse probable, devinée par le petit modèle à partir de la fin du message : Claude Code n’a rien proposé (terminal sans focus à la fin du tour, quota, cache froid…)', 'Likely reply, guessed by the small model from the end of the message: Claude Code suggested nothing (terminal unfocused at the end of the turn, quota, cold cache…)');
-const stateOf = it => it.kind === 'closed' ? 'closed' : it.kind === 'pass' ? 'auto:' + it.auto.id : it.kind === 'run' && it.cards && it.cards.length && !it.run.running ? 'ask' : it.kind === 'run' || it.headless ? 'auto' : it.status === 'idle' ? (it.done ? (asksOf(it) ? 'ask' : 'done') : 'idle')
+// EMPÊCHÉE : session ouverte, au repos, dont la dernière réponse est une erreur de l'API écrite par Claude Code à la
+// place de l'agent (`apiError` de l'état : rate_limit, authentication_failed, server_error…). Rend la sorte, ou null.
+// Dès qu'elle retravaille, ou qu'une vraie réponse suit, elle n'est plus empêchée. PURE (testée : blocked.test.ts).
+function blockedOf(it) {
+  return it && (it.kind === 'open' || it.kind === 'peer') && !it.headless && it.status === 'idle' && typeof it.apiError === 'string' && it.apiError ? it.apiError : null;
+}
+// Ce que la ligne dit d'une session empêchée, selon la sorte de l'erreur. PURE (même test).
+function blockedLabel(kind) {
+  return kind === 'rate_limit' ? T('limite d’usage atteinte', 'usage limit reached')
+    : kind === 'authentication_failed' ? T('connexion à refaire (/login)', 'sign-in to redo (/login)')
+    : kind === 'server_error' || kind === 'overloaded' ? T('service en erreur', 'service error')
+    : T('erreur de l’API', 'API error');
+}
+const stateOf = it => it.kind === 'closed' ? 'closed' : it.kind === 'pass' ? 'auto:' + it.auto.id : it.kind === 'run' && it.cards && it.cards.length && !it.run.running ? 'ask' : it.kind === 'run' || it.headless ? 'auto' : blockedOf(it) ? 'blocked' : it.status === 'idle' ? (it.done ? (asksOf(it) ? 'ask' : 'done') : 'idle')
   : it.status === 'shell' ? (asksOf(it) ? 'ask' : 'shell') : (LABEL[it.status] ? it.status : 'idle');
 function prTags(it) {
   const p = it.prInfo; if (!p || !it.pr) return [];
@@ -1490,7 +1506,7 @@ function hostBlock(it) {
 // states: [état de chaque session], last: { at, n } | null, version }], maintenant) → { rows, total }. Une ligne :
 // { name, self, level, status, tip, n, counts: [{ state, n }], old (date du dernier relevé montré, 0 : en direct),
 // oldText, version, differs (autre version que ce poste), claude (version de Claude Code installée là-bas, '' : pas lue) } ; `total` ne compte que ce qui est lu en direct.
-const HOST_STATES = ['waiting', 'ask', 'done', 'draft', 'teams', 'sched', 'busy', 'shell', 'idle', 'auto'];
+const HOST_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'busy', 'shell', 'idle', 'auto'];
 function hostsView(ms, now) {
   const dur = t => { const m = Math.max(0, Math.round(t / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
   const rank = st => { const i = HOST_STATES.indexOf(st); return i < 0 ? HOST_STATES.length : i; };
@@ -1516,7 +1532,7 @@ function hostsView(ms, now) {
   rows.sort((a, b) => Number(b.self) - Number(a.self));
   const counts = tally(all), sum = list => counts.filter(c => list.includes(c.state)).reduce((n, c) => n + c.n, 0);
   return { rows, total: { machines: rows.length, up: rows.filter(r => r.level === 'busy').length, n: all.length, counts,
-    todo: sum(['waiting', 'ask', 'done', 'draft']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams', 'sched']) } };
+    todo: sum(['waiting', 'ask', 'done', 'draft', 'blocked']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams', 'sched']) } };
 }
 let hostsMode = false, pointsMode = false;
 const hostsOff = () => !(data && Array.isArray(data.peers) && data.peers.length);
@@ -3569,13 +3585,13 @@ async function closeMany(list, rule) {
 function restartPlan(items) {
   const go = [], skip = [];
   for (const it of items) {
-    if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'draft', 'teams', 'sched', 'idle'].includes(it.state)) continue;
+    if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'idle'].includes(it.state)) continue;
     if (it.status === 'idle') go.push(it);
     else skip.push({ it, why: it.status === 'waiting' ? T('bloquée sur une question', 'waiting on a question') : it.status === 'shell' ? T('commande en arrière-plan en cours', 'background command running') : T('statut ', 'status ') + it.status });
   }
   return { go, skip };
 }
-const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), ['draft']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('⏰ Reprendront seules', '⏰ Will resume by themselves'), ['sched']], [T('Inactives', 'Idle'), ['idle']]];
+const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), ['draft']], [T('⛔ Empêchées', '⛔ Blocked'), ['blocked']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('⏰ Reprendront seules', '⏰ Will resume by themselves'), ['sched']], [T('Inactives', 'Idle'), ['idle']]];
 const restartCounts = list => RESTART_GROUPS.map(([t, st]) => [t, list.filter(it => st.includes(it.state)).length]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join(' · ');
 // À relancer PLUS TARD, à la fin de leur tour (serveur : relaunch-later.ts) : les sessions d'ici, avec terminal, qui ne
 // sont pas inactives — au travail, commande en arrière-plan, bloquées sur une question — et pas déjà demandées
@@ -5509,7 +5525,7 @@ function renderList() {
       { const g = it.tokens ? ctxGauge(it.tokens, true) : null; if (g && (!simple || !g.classList.contains('ok'))) age.append(g, ' · '); }
       age.append((sortMode === 'created' ? T('créée il y a ' + ago(data.now - createdOf(it)), 'created ' + ago(data.now - createdOf(it)) + ' ago') : ago(data.now - it.since)));
       const merged = (closable(it) ? closableText(it) + ' · ' : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
-      const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : LABEL[it.state] + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
+      const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : (it.state === 'blocked' ? '⛔ ' + blockedLabel(blockedOf(it)) : LABEL[it.state]) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
       if (isLive(it) && it.state === 'busy') sub.replaceChildren(merged, spinVerb(it), it.lastPrompt ? ' · ' + it.lastPrompt : '');
       r.append(todoPill(sub, it));
       // Signaux et gestes de la ligne. Détaillée : chacun sur sa ligne. Épurée : tous sur UNE ligne (`sigs`) — les signaux
@@ -7861,7 +7877,7 @@ function renderDetail(force) {
     p.title = n.tip; sline.append(p);
   }
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'));
-  if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
+  if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.state === 'blocked' ? ' · ' + blockedLabel(blockedOf(it)) : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
   // Réponse attendue : la croix l'écarte sans rien envoyer ; écartée : le lien la rétablit.
   if (it.owed) chip.append(' ', owedOffBtn(it));
   else if (it.owedOff) {
@@ -10037,7 +10053,7 @@ function palRank(entries, query, max) {
   out.sort((a, b) => b.score - a.score || (order[a.e.type] ?? 9) - (order[b.e.type] ?? 9) || a.i - b.i);
   return out.slice(0, max).map(x => x.e);
 }
-const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'draft', 'teams', 'sched', 'busy', 'shell', 'idle'];
+const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'busy', 'shell', 'idle'];
 let palOpen = false, palIdx = 0, palShown = [], palWt = null, palWtAt = 0;
 function palEntries() {
   const E = [], sub = (...a) => a.filter(Boolean).join(' · ');
