@@ -15,6 +15,7 @@ function extract(name: string, sig: string): (...a: any[]) => any {
 const routeUrl = extract('routeUrl', 'r');
 const routeParse = extract('routeParse', 'search');
 const navStep = extract('navStep', 'st, stack, url, replace');
+const navCan = extract('navCan', 'st, stack');
 
 describe('routeUrl / routeParse', () => {
   test('vue d’ensemble : adresse vide', () => {
@@ -67,6 +68,21 @@ describe('navStep', () => {
   });
   test('correction demandée (session disparue, module coupé) : on remplace', () => {
     expect(navStep(st(1, '?sel=a'), ['', '?sel=a'], '', true)).toEqual({ op: 'replace', idx: 1 });
+  });
+});
+
+describe('navCan : les boutons ← → de la page', () => {
+  const st = (idx: number, url: string) => ({ sd: 1, idx, url });
+  test('première entrée, ou entrée d’avant le routeur : rien dans aucun sens', () => {
+    expect(navCan(null, [])).toEqual({ back: false, forward: false });
+    expect(navCan(st(0, ''), [''])).toEqual({ back: false, forward: false });
+  });
+  test('un écran ouvert depuis un autre : on peut reculer, pas avancer', () => {
+    expect(navCan(st(1, '?sel=a'), ['', '?sel=a'])).toEqual({ back: true, forward: false });
+  });
+  test('après un recul : on peut avancer ; au milieu, les deux', () => {
+    expect(navCan(st(0, ''), ['', '?sel=a', '?sel=b'])).toEqual({ back: false, forward: true });
+    expect(navCan(st(1, '?sel=a'), ['', '?sel=a', '?sel=b'])).toEqual({ back: true, forward: true });
   });
 });
 
