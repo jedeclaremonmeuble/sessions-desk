@@ -479,3 +479,29 @@ describe('runsNews — ce qu’une autre fenêtre vient de faire sur une demande
     expect(runsNews('runs')).toBeNull();
   });
 });
+
+describe('refocus : le curseur ne revient que dans une fenêtre qui a le focus', () => {
+  const src = js.match(/\nlet refocusHeld = null;\nfunction refocus\(el, sel, opts\) \{[\s\S]*?\n\}\nfunction refocusBack\(\) \{[\s\S]*?\n\}\n/)![0];
+  const make = () => {
+    const doc = { focused: true, activeElement: null as unknown, body: {}, hasFocus() { return this.focused; }, contains: (_: unknown) => true };
+    const field = () => { const f = { n: 0, sel: null as unknown, focus() { f.n++; doc.activeElement = f; }, setSelectionRange(a: number, b: number) { f.sel = [a, b]; } }; return f; };
+    const { refocus, refocusBack } = new Function('document', `${src}; return { refocus, refocusBack };`)(doc) as { refocus: (...a: unknown[]) => boolean; refocusBack: () => void };
+    return { doc, field, refocus, refocusBack };
+  };
+  test('fenêtre au premier plan : curseur et sélection remis', () => {
+    const { field, refocus } = make(); const f = field();
+    expect(refocus(f, [2, 5])).toBe(true); expect(f.n).toBe(1); expect(f.sel).toEqual([2, 5]);
+  });
+  test('fenêtre en arrière-plan : aucun focus() (il amènerait la fenêtre devant), repris à son retour', () => {
+    const { doc, field, refocus, refocusBack } = make(); const f = field();
+    doc.focused = false; doc.activeElement = doc.body;
+    expect(refocus(f, [1, 1])).toBe(false); expect(f.n).toBe(0);
+    doc.focused = true; refocusBack(); expect(f.n).toBe(1); expect(f.sel).toEqual([1, 1]);
+    refocusBack(); expect(f.n).toBe(1);
+  });
+  test('au retour, un autre champ a déjà le curseur : il le garde', () => {
+    const { doc, field, refocus, refocusBack } = make(); const f = field(), other = field();
+    doc.focused = false; refocus(f, null); doc.focused = true; doc.activeElement = other;
+    refocusBack(); expect(f.n).toBe(0);
+  });
+});

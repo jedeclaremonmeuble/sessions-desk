@@ -73,9 +73,62 @@ static class Ops
     {
         var psi = new ProcessStartInfo("wt.exe", arguments) { UseShellExecute = true };
         Process? p;
+        IntPtr before = GetForegroundWindow();
         lock (ConScreen.Gate) p = Process.Start(psi);
+        KeepForeground(before);
         return new Dictionary<string, object?> { ["pid"] = p?.Id };
     }
+
+    // Un onglet qui s'ouvre amène la fenêtre de Windows Terminal devant : la frappe en cours ailleurs (la page, un
+    // autre programme) partirait dans le terminal. La fenêtre qui était devant y est remise, en tâche de fond pour ne
+    // pas retenir la réponse : dès que Windows Terminal passe devant (attendu 10 s, il tarde sur un poste chargé), puis
+    // encore 1 s s'il y revient. Rien à faire si l'on était déjà dans un terminal ; on s'arrête dès qu'une autre fenêtre
+    // encore est devant, ou sur un clic de souris (l'utilisateur a choisi lui-même le terminal).
+    static void KeepForeground(IntPtr before)
+    {
+        // Onglets ouverts coup sur coup : le précédent a pu amener le terminal devant à l'instant où celui-ci part.
+        // La fenêtre à remettre est alors celle que la garde précédente protège encore, pas le terminal.
+        lock (KeepLock)
+        {
+            if (before != IntPtr.Zero && IsTerminal(before)) before = Environment.TickCount64 < keepUntil ? keepTarget : IntPtr.Zero;
+            if (before == IntPtr.Zero) return;
+            keepTarget = before; keepUntil = Environment.TickCount64 + 10000;
+        }
+        var t = new Thread(() =>
+        {
+            var sw = Stopwatch.StartNew(); long until = 10000;
+            GetAsyncKeyState(1);   // vide le témoin « cliqué depuis le dernier appel »
+            while (sw.ElapsedMilliseconds < until)
+            {
+                Thread.Sleep(30);
+                bool click = (GetAsyncKeyState(1) & 0x8001) != 0;   // lu à chaque tour : ne garde que les 30 dernières ms
+                IntPtr now = GetForegroundWindow();
+                if (now == before || now == IntPtr.Zero) continue;
+                if (!IsTerminal(now) || !IsWindow(before) || click) { lock (KeepLock) keepUntil = 0; return; }
+                // Le droit de choisir la fenêtre de devant appartient au fil qui l'a : on s'y attache le temps de la remettre.
+                uint mine = GetCurrentThreadId(), theirs = GetWindowThreadProcessId(now, out _);
+                bool attached = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true);
+                try { SetForegroundWindow(before); } finally { if (attached) AttachThreadInput(mine, theirs, false); }
+                until = Math.Min(until, sw.ElapsedMilliseconds + 1000);
+            }
+        }) { IsBackground = true, Name = "keep-foreground" };
+        t.Start();
+    }
+    static readonly object KeepLock = new();
+    static IntPtr keepTarget; static long keepUntil;
+    static bool IsTerminal(IntPtr h)
+    {
+        var c = new System.Text.StringBuilder(256); GetClassNameW(h, c, 256);
+        return c.ToString() == "CASCADIA_HOSTING_WINDOW_CLASS";
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder sb, int n);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool FreeConsole();
     [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(uint pid);

@@ -2114,21 +2114,52 @@ function indicDraw(it) {
   for (const r of ctx) { const l = el('div', 'tw hk' + (r.bad ? ' bad' : '')); sesRefNodes(l, r.text, false); if (r.tip) l.title = r.tip; box.append(l); }
   for (const r of tot) { const l = el('div', 'tw hk', r.text); if (r.tip) l.title = r.tip; box.append(l); }
 }
+// La carte d'un sous-agent au travail : son titre (sa consigne, à défaut son type) et une ligne de chiffres courte —
+// la durée, les outils, les tokens, le modèle, « arr.-plan », puis le type quand le titre est la consigne. Pure (testée).
+function agentCard(a, now) {
+  const ms = a.startedAt && a.lastAt ? Math.max(now, a.lastAt) - a.startedAt : null;
+  const tok = a.tokens ? (a.tokens >= 1000 ? Math.round(a.tokens / 1000) + 'k' : a.tokens) + ' tok' : null;
+  const title = a.description || a.type || T('sous-agent', 'subagent');
+  return { title, meta: [ms != null ? indicDur(ms) : null, a.tools ? a.tools + (a.tools > 1 ? T(' outils', ' tools') : T(' outil', ' tool')) : null, tok,
+    a.model ? String(a.model).replace(/^claude-/, '') : null, a.background ? T('arr.-plan', 'bg') : null, a.description && a.type ? a.type : null].filter(Boolean).join(' · ') };
+}
 // Sous la conversation (#convagents, créé par convPane) : les sous-agents au travail, que le terminal montre et que le
-// transcript de la session ne dit pas — leur ligne, ce qu'ils font en ce moment, leur consigne. Caché quand aucun ne
-// travaille ; redessiné seulement quand son texte change.
+// transcript de la session ne dit pas — leur ligne, ce qu'ils font en ce moment, leur consigne. Deux vues, au choix
+// (mémorisé) : des cartes en grille, tous les sous-agents d'un coup d'œil (24 au plus), ou la liste des 8 derniers.
+// Caché quand aucun ne travaille ; redessiné seulement quand son texte change.
+let convAgentsCards = localStorage.getItem('cc.agcards') !== '0';
 function convAgentsDraw(it) {
   const box = $('convagents'); if (!box) return;
   const ind = indic.key === (it.machine || '') + '|' + it.sessionId ? indic.data : null, now = (data && data.now) || Date.now();
   const run = agentsRunning(ind, now, it.kind !== 'closed', it.state === 'busy' || it.state === 'waiting');
-  const rows = run.slice(-8).map(a => ({ a, line: agentLine(a, now, true) }));
-  const sig = rows.map(r => r.line + '|' + (r.a.doing || '') + '|' + (r.a.description || '')).join('\n') + '#' + run.length;
+  const cards = convAgentsCards && run.length > 1;
+  const rows = run.slice(cards ? -24 : -8).map(a => ({ a, line: agentLine(a, now, true) }));
+  const sig = (cards ? 'c' : 'l') + rows.map(r => r.line + '|' + (r.a.doing || '') + '|' + (r.a.description || '')).join('\n') + '#' + run.length;
   box.hidden = !run.length;
   if (box.dataset.sig === sig) return;
-  box.dataset.sig = sig; box.replaceChildren(); if (!run.length) return;
+  box.dataset.sig = sig; box.replaceChildren(); box.classList.toggle('cards', cards); if (!run.length) return;
   const h = el('div', 'cah'); h.prepend(el('span', 'agspin')); h.append(run.length + (run.length > 1 ? T(' sous-agents au travail', ' subagents working') : T(' sous-agent au travail', ' subagent working')));
   if (run.length > rows.length) h.append(el('span', 'tx', T(' · les ' + rows.length + ' derniers', ' · the last ' + rows.length)));
+  if (run.length > 1) {
+    const sw = el('button', 'casw', convAgentsCards ? T('☰ liste', '☰ list') : T('▦ cartes', '▦ cards'));
+    sw.title = convAgentsCards ? T('Une ligne par sous-agent, avec tous ses chiffres (les 8 derniers)', 'One line per subagent, with all its figures (the last 8)')
+      : T('Une carte par sous-agent, en grille : tous d’un coup d’œil', 'One card per subagent, in a grid: all of them at a glance');
+    sw.onclick = () => { convAgentsCards = !convAgentsCards; localStorage.setItem('cc.agcards', convAgentsCards ? '1' : '0'); delete box.dataset.sig; convAgentsDraw(it); };
+    h.append(sw);
+  }
   box.append(h);
+  if (cards) {
+    const g = el('div', 'cagrid');
+    for (const { a, line } of rows) {
+      const c = agentCard(a, now), card = el('div', 'cac');
+      const t = el('div', 'cat'); t.append(el('span', 'agspin'), c.title); card.append(t, el('div', 'cam', c.meta));
+      if (a.doing) card.append(el('div', 'cad', '↳ ' + a.doing));
+      card.title = line.replace(/^⏳ /, '') + (a.description ? '\n' + a.description : '') + (a.doing ? '\n↳ ' + a.doing : '');
+      g.append(card);
+    }
+    box.append(g);
+    return;
+  }
   for (const { a, line } of rows) {
     const l = agentLineEl('cal', line);
     if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
@@ -4002,6 +4033,24 @@ function winOpenKeys(entries, now) {
   for (const e of entries || []) if (e && e.key && now - e.at < 7000) out.add(e.key);
   return out;
 }
+// Remettre le curseur dans un champ qu'un rendu vient de refaire. Jamais dans une fenêtre qui n'a pas le focus : le
+// navigateur amènerait cette fenêtre (la mosaïque dans la sienne) devant celle où l'on tape, à chaque tour. Le champ
+// est alors retenu, et repris au retour dans la fenêtre si rien d'autre n'y a pris le curseur (refocusBack).
+// sel : [début, fin] de la sélection à remettre ; opts : options de focus(). Testée par server/test/mosaic-page.test.ts.
+let refocusHeld = null;
+function refocus(el, sel, opts) {
+  if (!el) return false;
+  if (!document.hasFocus()) { refocusHeld = { el, sel, opts }; return false; }
+  refocusHeld = null;
+  if (el !== document.activeElement) el.focus(opts);
+  if (sel) { try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
+  return true;
+}
+function refocusBack() {
+  const h = refocusHeld, a = document.activeElement; refocusHeld = null;
+  if (h && document.contains(h.el) && (!a || a === document.body)) refocus(h.el, h.sel, h.opts);
+}
+addEventListener('focus', refocusBack);
 const MOSAIC_WIN = 'sd-mosaic';
 const WIN_ID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const winChan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sd.windows') : null;
@@ -4406,7 +4455,7 @@ function renderMosaic(force) {
   for (const k of [...mosaicFull.keys()]) if (!every.some(t => t.key === k)) mosaicFull.delete(k);
   if (!next.length) next.push(el('div', 'mempty', every.length ? T('Rien dans ce filtre.', 'Nothing in this filter.') : T('Rien ne t’attend.', 'Nothing is waiting for you.')));
   placeTiles(box, next);
-  if (typing) { const ta = mosaicArea(typing.key); if (ta && ta !== document.activeElement) { ta.focus(); try { ta.setSelectionRange(typing.a, typing.b); } catch {} } }
+  if (typing) { const ta = mosaicArea(typing.key); if (ta && ta !== document.activeElement) refocus(ta, [typing.a, typing.b]); }
   for (const k of [...mosaicReplying]) if (!every.some(t => t.key === k)) mosaicReplying.delete(k);   // session repartie : sa zone se referme
 }
 // Mettre les tuiles de `next` dans `box`, dans cet ordre, SANS retirer du document celles qui y sont déjà à leur place :
@@ -5034,7 +5083,7 @@ function renderReview() {
   body.append(files, diff); main.append(body);
   main.append(el('div', 'meta rvkeys', T('j / k bloc suivant / précédent · J / K fichier · u branche ⇄ non commité · clic sur un numéro de ligne puis c : commenter · Échap ferme', 'j / k next / previous change · J / K file · u branch ⇄ uncommitted · click a line number then c: comment · Esc closes')));
   $('rvfiles').scrollTop = keepFiles; $('rvdiff').scrollTop = keepDiff;
-  const ta = $('rvta'); if (ta && document.activeElement !== ta) ta.focus({ preventScroll: true });
+  const ta = $('rvta'); if (ta && document.activeElement !== ta) refocus(ta, null, { preventScroll: true });
 }
 
 // Pastille « à toi » en tête de la 2e ligne d'un élément de la liste (demande du lanceur : runTodo ; inactive : owedIdle) : l'ellipse de la liste ne la mange pas.
