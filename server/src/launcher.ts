@@ -26,6 +26,21 @@ const HIDDEN_FILES = ['settings.json', 'mcp.json'];
 // Sort-Object Name : comparaison de la culture courante, sans tenir compte de la casse.
 const collator = new Intl.Collator(undefined, { sensitivity: 'accent' });
 
+/** Ce que le lanceur dit d'un run : son `detail`, sinon la dernière ligne de sa session (`sessionDetail`, sans le
+ *  marqueur en capitales qui l'ouvre — « OUTIL: VERDICT <demande> — »), sinon sa `reason`. Un run abandonné par sa
+ *  propre session n'a que `sessionDetail` : lu seul, `detail` laissait sa ligne sans motif. '' sans rien. PURE. */
+export function runSaid(r: Obj): string {
+  const said = psString(r.sessionDetail).replace(/^[A-Z][A-Z-]*:\s*[A-Z-]+\s+\S+\s*[—–-]*\s*/, '');
+  for (const s of [psString(r.detail), said, psString(r.reason)]) if (s.trim()) return s.trim().slice(0, 600);
+  return '';
+}
+/** La réparation qu'un run a tentée après des contrôles en échec (`repair` du run) : son issue, ce qui l'a
+ *  déclenchée (`reason`) et ce qu'elle a conclu (`detail`). null sans réparation. PURE. */
+export function repairOf(o: unknown): { outcome: string; reason: string; detail: string } | null {
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) return null;
+  const r = o as Obj, outcome = psString(r.status ?? r.sessionOutcome);
+  return outcome ? { outcome, reason: psString(r.reason).trim().slice(0, 300), detail: psString(r.detail).trim().slice(0, 600) } : null;
+}
 /** Add-RunInfo : tout objet du state qui porte un runDir décrit un run. */
 function addRunInfo(index: Map<string, Obj>, o: unknown): void {
   if (o === null || o === undefined || typeof o !== 'object') return;
@@ -33,7 +48,7 @@ function addRunInfo(index: Map<string, Obj>, o: unknown): void {
   const r = o as Obj;
   if ('runDir' in r && r.runDir) {
     index.set(psString(r.runDir).toLowerCase(), {
-      outcome: r.outcome ?? r.sessionOutcome ?? r.status ?? null, verdict: r.verdict ?? null, detail: psString(r.detail),
+      outcome: r.outcome ?? r.sessionOutcome ?? r.status ?? null, verdict: r.verdict ?? null, detail: runSaid(r), repair: repairOf(r.repair), ended: psString(r.status),
       minutes: r.minutes ?? r.sessionMinutes ?? null, costUsd: r.costUsd ?? null, turns: r.turns ?? null, sessionId: r.sessionId ?? null,
     });
   }
@@ -717,7 +732,7 @@ export class Launcher {
         if (stages && stages[hd]) { try { const g = JSON.parse(String(stages[hd])) as Obj; stage = g.stage ?? null; conclusion = g.conclusion ?? null; fixKinds = g.fixKinds ?? null; fixFlags = g.fixFlags ?? null; flagsOff = g.flagsOff ?? null; flagsOn = g.flagsOn ?? null; waitingOn = g.waitingOn ?? null; ask = g.ask ?? null; stageDetail = typeof g.detail === 'string' && g.detail.trim() ? g.detail.trim().slice(0, 600) : null; } catch { stage = null; } }
         runs.push({ hd, title: titles.get(hd) ?? null, phase, at, dir: d.full.slice(this.runs.length + 1),
           running: !!lv, pid: lv?.pid ?? null, liveSessionId: os?.sessionId ?? null, tokens: os?.tokens ?? use?.tokens ?? null, model: os?.model ?? use?.model ?? null, reply: os ? os.reply ?? null : null,
-          outcome: info?.outcome ?? null, verdict: info?.verdict ?? null, detail: info?.detail ?? null, minutes: info?.minutes ?? null, costUsd: info?.costUsd ?? null, turns: info?.turns ?? null,
+          outcome: info?.outcome ?? null, verdict: info?.verdict ?? null, detail: info?.detail || null, repair: info?.repair ?? null, ended: info?.ended || null, minutes: info?.minutes ?? null, costUsd: info?.costUsd ?? null, turns: info?.turns ?? null,
           // Tags de l'étiqueteur, comme pour une session : la liste les affiche et la recherche les filtre.
           sessionId: sid, cwdGone, tags: sid ? this.d.sessionTags(sid) : null, files, stage, conclusion, fixKinds, fixFlags, flagsOff, flagsOn, waitingOn, ask, stageDetail, scoping: scopings.get(hd) ?? null,
           // Run en cours : ce qu'il fait maintenant, lu dans son transcript (pas d'écran à lire pour un claude -p).
