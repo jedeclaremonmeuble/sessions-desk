@@ -6799,7 +6799,7 @@ function renderFind() {
 // ── Nouvelle session ──
 // newFork : session source quand on part d'une session existante ({ sessionId, title, cwd }) — la nouvelle session reprend
 // toute sa conversation (claude --resume <id> --fork-session, nouvel identifiant, la source n'est pas touchée).
-// newPrefill : formulaire prérempli par une autre vue ({ title, prompt, tags, note? }) — « Reprendre en session » d'une livraison
+// newPrefill : formulaire prérempli par une autre vue ({ title, prompt, tags, note?, launched? }) — « Reprendre en session » d'une livraison
 // refusée, « ＋ » d'une entrée d'un message de passe (`note` : le bandeau qui dit d'où vient le message). Rien n'est lancé : on relit, on modifie, on choisit le dossier, puis « Lancer ».
 let newStarters = [], loadStarters = () => {};   // amorces montrées pour le dossier choisi, et leur relecture
 let newHost = '';   // poste où lancer (« Nouvelle session ») : '' = celui-ci, sinon un pair joignable
@@ -7360,7 +7360,7 @@ async function launchNew() {
   if (attBusy('new')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   // Premier message : passé par fichier au lancement (pas tapé) — les retours à la ligne y sont gardés, pièces en fin.
   let refs = withAttachments('new', '');
-  const far = newHost, draft = newPrefill && newPrefill.draft;
+  const far = newHost, draft = newPrefill && newPrefill.draft, told = newPrefill && newPrefill.launched;
   if (!addNewTag()) return;          // un tag tapé mais pas encore validé part avec la session — ou bloque s'il est invalide
   // Amorce « branche neuve » sans branche : on propose un nom d'après le sujet, à relire avant de relancer.
   const needs = br && !br.value.trim() ? branchStarter(pr.value, newStarters) : null;
@@ -7391,7 +7391,10 @@ async function launchNew() {
       if (far && draft) await fetch('/api/draft-delete', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: draft.id }) }).catch(() => {});
       if (draft) tick(); const wt = !!br.value.trim(); launching = false; closeNew();
       // La page va à la nouvelle session : sélectionnée tout de suite, gardée (pas « disparue ») le temps qu'elle apparaisse.
-      if (r.sessionId) { relaunching = { key: r.sessionId, until: Date.now() + (wt ? 180000 : 90000), at: Date.now(), fresh: true, wt }; select(r.sessionId); }
+      const until = Date.now() + (wt ? 180000 : 90000);
+      if (r.sessionId) { relaunching = { key: r.sessionId, until, at: Date.now(), fresh: true, wt }; select(r.sessionId); }
+      // La vue qui a prérempli le formulaire (`launched`) apprend quelle session est partie, et jusqu'à quand l'attendre.
+      if (r.sessionId && typeof told === 'function') told(r.sessionId, until);
       say(far ? T('lancée sur « ' + far + ' » — la page affiche la session dès qu’elle apparaît', 'launched on "' + far + '" — the page shows the session as soon as it appears')
         : wt ? T('onglet ouvert : création du worktree puis lancement — la page l’affiche dès qu’elle apparaît', 'tab opened: creating the worktree then launching — the page shows it as soon as it appears') : T('nouvel onglet ouvert — la page affiche la session dès qu’elle apparaît', 'new tab opened — the page shows the session as soon as it appears')); return; }
   } catch { say(T('échec de la demande', 'request failed')); }

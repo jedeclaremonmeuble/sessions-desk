@@ -692,6 +692,19 @@ function scopingSession(ticket, open) {
   }
   return null;
 }
+// Session de cadrage LANCÉE d'ici à l'instant (« Démarrer une session de cadrage », puis « Lancer ») : elle met quelques
+// secondes à apparaître — plus avec un worktree à créer —, et scopingSession ne la reconnaît qu'à son premier message lu.
+// D'ici là la demande redisait « cadrage à faire : aucune session ne la porte encore ». `scopeHeld` retient, par demande
+// de cadrage, la session lancée et jusqu'à quand l'attendre (le délai du formulaire). scopeStarting est PURE (testée par
+// server/test/page-pure.test.ts) : ce qui est retenu, demande de cadrage, sessions ouvertes, maintenant →
+// { sid, starting } ou null. Session apparue : elle mène le cadrage, même avant son premier message (`starting` faux) ;
+// pas encore là : en cours d'ouverture jusqu'au délai ; passé le délai, rien — le lancement n'a pas abouti.
+const scopeHeld = new Map();
+function scopeStarting(held, ticket, open, now) {
+  const h = held && held.get(String(ticket)); if (!h || !h.sid) return null;
+  if ((open || []).some(s => s && !s.headless && s.sessionId === h.sid)) return { sid: h.sid, starting: false };
+  return now < h.until ? { sid: h.sid, starting: true } : null;
+}
 // Session OUVERTE (onglet) qui a repris le SUJET d'une demande du lanceur par le formulaire « Nouvelle session »
 // (« Reprendre dans une session neuve », « Confier le geste », « Lancer la mise à jour de la configuration », dev en échec ou abandonné) : ce n'est pas la conversation
 // d'un run, rien ne la reliait donc à la demande, qui restait « à toi » sans la citer. Ces formulaires posent un tag
@@ -753,6 +766,8 @@ const runGroup = () => {
   for (const x of g.items) {
     // Cadrage ouvert depuis la demande, déjà mené dans une session ouverte : la demande ne dit plus « cadrage à faire ».
     const sc = x.run.view && x.run.view.scoping; if (sc) x.scoped = scopingSession(sc, open);
+    // Session de cadrage lancée d'ici, pas encore reconnue : apparue, elle le mène ; sinon elle s'ouvre (`starting`).
+    if (sc && !x.scoped) { const st = scopeStarting(scopeHeld, sc, open, Date.now()); if (st && st.starting) x.starting = st.sid; else if (st) x.scoped = st.sid; }
     // Sujet repris dans une session neuve, encore ouverte : c'est elle qui porte la suite (runTodo).
     if (!x.run.running) x.taken = takeoverSession(x.run.hd, open);
     if (x.resumed || x.run.running || !x.run.sessionId) continue;
@@ -831,6 +846,9 @@ function runTodo(it, goGiven) {
   if (t.kind === 'scope') {
     const sc = it.scoped || ((it.runs || []).find(x => x.scoped) || {}).scoped, n = r.view.scoping;
     if (sc) return { kind:'resumed', text:T('📐 Cadrage en cours en session', '📐 Scoping under way in a session'), sid: sc };
+    // Session de cadrage lancée d'ici, qui n'est pas encore apparue (`starting`, posé par la page : scopeStarting).
+    const st = it.starting || ((it.runs || []).find(x => x.starting) || {}).starting;
+    if (st) return { kind:'resumed', text:T('⏳ Session de cadrage lancée', '⏳ Scoping session starting'), sid: st, starting: true };
     return goGiven ? null : { kind:'scope', text:T('📐 Cadrage à faire' + (n ? ' : demande ' + refOf(n) : ''), '📐 Scoping to do' + (n ? ': request ' + refOf(n) : '')) };
   }
   const tab = (t.kind === 'manual' || t.kind === 'other') && (it.resumed || ((it.runs || []).find(x => x.resumed) || {}).resumed
@@ -1043,7 +1061,7 @@ function requestTimeline(runs, given, exchanges, now) {
 }
 // ── OÙ ON EN EST, et quoi faire : la phrase en tête du détail. Le « à toi » et « qui a la main » viennent de la vue
 // (serveur) et de la liste ; ici, les mots. guideOf est PURE (testée : server/test/page-timeline.test.ts) :
-// g = { todo, cards, carried, running, phase, dropped, ball, closed, pr } → { look, who, text }.
+// g = { todo, cards, carried, starting, running, phase, dropped, ball, closed, pr } → { look, who, text }.
 function guideOf(g) {
   const pr = g.pr ? ' #' + g.pr : '';
   if (g.closed) return { look:'idle', who:T('🏁 Demande close', '🏁 Request closed'), text:T('Plus rien à faire ici.', 'Nothing left to do here.') };
@@ -1083,6 +1101,9 @@ function guideOf(g) {
   }
   // Feu vert donné d'ici à l'instant (`goGiven`, goHeldFor) : la vue du serveur dit encore « à toi » quelques secondes.
   if (g.goGiven) return { look:'busy', who:T('⏳ Feu vert donné — chez le lanceur', '⏳ Go-ahead given — with the launcher'), text:T('Le correctif est en file : rien à refaire, la demande change d’étape dans quelques secondes.', 'The fix is queued: nothing to redo, the request changes stage within a few seconds.') };
+  // Session de cadrage lancée d'ici, pas encore apparue (`starting`) : ni « à toi », ni déjà « reprise dans une session ».
+  if (g.starting) return { look:'busy', who:T('⏳ Session de cadrage lancée', '⏳ Scoping session starting'),
+    text:T('Elle s’ouvre dans son onglet : rien à refaire, la demande dira « cadrage en cours » dès qu’elle apparaît. Si elle n’apparaît pas, « Démarrer une session de cadrage » revient ici.', 'It is opening in its tab: nothing to redo, the request will say "scoping under way" as soon as it appears. If it does not appear, "Start a scoping session" comes back here.') };
   if (g.carried) return { look:'idle', who:T('↪ Reprise dans une session', '↪ Taken over in a session'), text:T('La suite se joue dans la session ouverte : c’est elle qui se signale quand elle t’attend.', 'What follows happens in the open session: it flags itself when it waits for you.') };
   if (g.dropped) return { look:'busy', who:T('⏳ Ordre déposé', '⏳ Order filed'), text:T('Le lanceur le prend à sa prochaine passe (une à deux minutes) : rien à refaire.', 'The launcher takes it on its next pass (one to two minutes): nothing to redo.') };
   if (g.ball === 'launcher') return { look:'busy', who:T('🤖 Chez le lanceur', '🤖 With the launcher'), text:T('Il a la main : rien à faire, il revient vers toi dès qu’une décision est nécessaire.', 'It has the ball: nothing to do, it comes back to you as soon as a decision is needed.') };
@@ -1223,7 +1244,7 @@ function renderRunDetail(it, force) {
   // Jamais sous les doigts : ni ordre en cours, ni saisie ; un formulaire ouvert ne cède qu'à la livraison.
   { const vw = viewOf(it), stg = vw.stage, ob = $('orders');
     const sig = ordersSig(vw, { dropped: !!(it.wait && it.wait.dropped), minute: stg === 'delivering' ? Math.floor(Date.now() / 60000) : '', cards: cardsOn(), decided: decidedSig(it), standing: standingSig(r.hd),
-      closed: closedOf(it), abandonedAt: (abandonedOf(r.hd) || {}).at, refusedAt: (abandonRefusedOf(it) || {}).at });
+      closed: closedOf(it), abandonedAt: (abandonedOf(r.hd) || {}).at, refusedAt: (abandonRefusedOf(it) || {}).at, carried: it.carried ? it.carried.sid + (it.carried.starting ? ':…' : '') : '' });
     if (ob && orderUi.key === it.key && orderUi.sig !== sig && !orderUi.busy && !ob.contains(document.activeElement) && (!orderUi.open || stg === 'delivering')) {
       const first = orderUi.sig === undefined; orderUi.sig = sig;
       if (!first) { if (stg === 'delivering') orderUi.open = null; renderOrders(it); }
@@ -1242,7 +1263,7 @@ function renderRunDetail(it, force) {
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
   { const dt = decidedTodo(req), dd = dt ? decidedState(req).all[0] : null;
-    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed',
+    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, starting: !!(req.carried && req.carried.starting), running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed',
       refusal: req.todo && req.todo.kind === 'refused' && wait ? refusalHelp(wait.refusal) : null });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
@@ -1569,7 +1590,7 @@ const abandonedOf = hd =>((runData && runData.abandoned) || []).find(x => String
 // le sujet » restait offert sous un en-tête qui disait déjà « Demande close ». PURE (testée :
 // server/test/page-timeline.test.ts) : vue du serveur, et ce que la page seule sait → chaîne.
 function ordersSig(vw, o) {
-  return [vw.stage, vw.run, vw.held, (vw.orders || []).join(','), !!vw.abandon, o.dropped, o.minute, o.cards, o.decided, o.standing, o.closed || '', o.abandonedAt || '', o.refusedAt || '',
+  return [vw.stage, vw.run, vw.held, (vw.orders || []).join(','), !!vw.abandon, o.dropped, o.minute, o.cards, o.decided, o.standing, o.closed || '', o.abandonedAt || '', o.refusedAt || '', o.carried || '',
     vw.same ? (vw.same.same || []).map(m => m.hd + ':' + m.state).join(',') + '/' + (vw.same.related || []).join(',') : ''].join('|');
 }
 // La demande est-elle CLOSE ? Un seul point de lecture pour toute la page : la vue du serveur (`closed` : `dropped`,
@@ -2339,7 +2360,8 @@ function renderOrders(it) {
   box.append(el('h2', null, T('Piloter ' + refOf(hd), 'Control ' + refOf(hd))));
   // Sujet repris dans une session : la suite s'y joue. On le dit avant les ordres, qui restent ceux du lanceur.
   if (it.carried) {
-    const n = el('div', 'meta', T('↪ Le sujet est repris dans une session ouverte : la suite s’y joue, et c’est elle qui se signale quand elle t’attend. Les ordres ci-dessous restent ceux du lanceur' + (view.abandon && view.conclusion === 'manual' ? ' — « Geste fait — clore la demande » clôt la demande une fois le geste fait (ton mot prévient le demandeur).' : view.abandon ? ' — « Abandonner le sujet » sert aussi à clore la demande une fois le geste fait (ton mot prévient le demandeur).' : '.'),
+    const n = it.carried.starting ? el('div', 'meta', T('⏳ La session de cadrage vient d’être lancée : elle s’ouvre dans son onglet, et c’est elle qui mènera le cadrage. Les ordres ci-dessous restent ceux du lanceur.', '⏳ The scoping session was just launched: it is opening in its tab, and it will run the scoping. The orders below remain the launcher’s.') + ' ')
+      : el('div', 'meta', T('↪ Le sujet est repris dans une session ouverte : la suite s’y joue, et c’est elle qui se signale quand elle t’attend. Les ordres ci-dessous restent ceux du lanceur' + (view.abandon && view.conclusion === 'manual' ? ' — « Geste fait — clore la demande » clôt la demande une fois le geste fait (ton mot prévient le demandeur).' : view.abandon ? ' — « Abandonner le sujet » sert aussi à clore la demande une fois le geste fait (ton mot prévient le demandeur).' : '.'),
       '↪ The subject is taken over in an open session: what follows happens there, and the session flags itself when it waits for you. The orders below remain the launcher’s' + (view.abandon && view.conclusion === 'manual' ? ' — "Action done — close the request" closes the request once the action is done (your note tells the requester).' : view.abandon ? ' — "Drop the subject" also closes the request once the action is done (your note tells the requester).' : '.')) + ' ');
     const b = el('button', 'quick', T('Voir la session', 'View the session')); b.onclick = () => select(it.carried.sid, true); n.append(b);
     box.append(n);
@@ -2375,7 +2397,7 @@ function renderOrders(it) {
     const label = o === 'go' ? sameGoLabel(plain, sameCascade(view.same).closes) : plain;
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
     if (ORDER_HELP[o] && !(o === 'abandon' && byHand)) b.title = ORDER_HELP[o];
-    b.onclick = () => o === 'scope' ? openNew(null, scopingTakeover(hd, view.scoping, r.title, r.dir))
+    b.onclick = () => o === 'scope' ? openNew(null, { ...scopingTakeover(hd, view.scoping, r.title, r.dir), launched: (sid, until) => { scopeHeld.set(String(view.scoping), { sid, until }); renderList(); } })
       : o === 'session' && devFailed ? openNew(null, takeoverForm({ title: 'Reprendre le dev de ' + refOf(hd),
         prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] }, hd))
       : o === 'session' && stage === 'dev-abandoned' ? openNew(null, takeoverForm({ title: 'Suite du dev abandonné de ' + refOf(hd),

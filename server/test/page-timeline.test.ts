@@ -60,6 +60,9 @@ describe('guideOf : la demande attend un collègue', () => {
     expect(fns.guideOf({ ask, ball: 'launcher', running: true, phase: 'suite' }).look).toBe('busy');
     expect(fns.guideOf({ ask, ball: 'other', closed: true }).who).toContain('close');
     expect(fns.guideOf({ ask, ball: 'other', carried: true }).who).toContain('session');
+    // Session de cadrage lancée d'ici, pas encore apparue : on le dit, au lieu de « reprise dans une session ».
+    expect(fns.guideOf({ ball: 'user', carried: true, starting: true })).toMatchObject({ look: 'busy', who: '⏳ Session de cadrage lancée' });
+    expect(fns.guideOf({ ball: 'user', carried: true }).who).toBe('↪ Reprise dans une session');
     // Sans attente publiée : la phrase d'avant.
     expect(fns.guideOf({ ball: 'other' }).who).toBe('⏳ En attente de quelqu’un d’autre');
   });
