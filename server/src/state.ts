@@ -42,6 +42,7 @@ import {
 } from './util.ts';
 import { recentRead, recentTouch, type Recent } from './recent.ts';
 import { memoryRead, memorySet, type PageMemory } from './page-memory.ts';
+import { apiErrorOf } from './blocked.ts';
 import { docsRead, docsSet, docsStamps, type Doc, type PageDocs } from './page-docs.ts';
 import { cleanLink, cleanWt, inheritJson, parseInherit, type Inherited } from './pr-inherit.ts';
 import { metaStamp, packMeta, parseMeta } from './meta-store.ts';
@@ -80,6 +81,8 @@ export interface Meta {
   /** Mode de permission (dernière ligne `permission-mode`) et niveau d'effort (dernière réponse) : absents tant que
    *  le transcript ne les dit pas. */
   permMode?: string | null; effort?: string | null;
+  /** La dernière réponse est une erreur de l'API écrite par Claude Code (blocked.ts) : sa sorte ; null sinon. */
+  apiError?: string | null;
   /** Dernier tour du transcript, commandes locales exclues (kept-suggestion.ts). */
   turn?: string | null;
 }
@@ -650,6 +653,7 @@ export class Dashboard {
       for (const k of ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']) { const mm = u.match(new RegExp(`"${k}":(\\d+)`, 'i')); if (mm) t += Number(mm[1]); }
       if (t) c.tokens = t;
     }
+    c.apiError = null;
     for (let i = replyLines.length - 1; i >= 0 && i >= replyLines.length - 4; i--) {
       try {
         const j = JSON.parse(replyLines[i]!) as { type?: string; isSidechain?: unknown; message?: { content?: unknown } };
@@ -658,7 +662,7 @@ export class Dashboard {
         const texts = Array.isArray(content) ? content.filter((b) => b && typeof b === 'object' && ieq(psString((b as { type?: unknown }).type), 'text')) : [];
         const last = texts.length ? (texts[texts.length - 1] as { text?: unknown }).text : null;
         const t = netTrim(psString(last));
-        if (t) { c.reply = t.length > 900 ? own('… ' + t.slice(t.length - 900)) : t; break; }
+        if (t) { c.reply = t.length > 900 ? own('… ' + t.slice(t.length - 900)) : t; const ae = apiErrorOf(j); c.apiError = ae ? own(ae) : null; break; }
       } catch { /* ligne cassée */ }
     }
     return c;
@@ -1026,6 +1030,8 @@ export class Dashboard {
         sessionId: s.sessionId as string, version: s.version ?? null,
         // Mode de permission et niveau d'effort, lus du transcript : absents tant qu'il ne les dit pas.
         ...(m.permMode ? { permMode: m.permMode } : {}), ...(m.effort ? { effort: m.effort } : {}),
+        // Dernier tour arrêté par une erreur de l'API (limite atteinte, connexion à refaire… : blocked.ts) ; absent sinon.
+        ...(m.apiError ? { apiError: m.apiError } : {}),
         lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, suggestion: sug, topicHd: this.topicHd(sid),
         // En file : seulement tant qu'elle travaille (au repos, Claude Code a déjà pris la file).
         queued: ieq(status, 'busy') ? m.queued : [],

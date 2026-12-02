@@ -73,6 +73,7 @@ export function parseMeta(text: string | null | undefined, stampOf: string): Map
       wt: m.wt ?? null, recette: m.recette === true, ...(cites !== undefined ? { workCites: cites as NonNullable<Meta['workCites']> } : {}),
       queued: queued as Meta['queued'], quiet: quiet ? { at: quiet.at as number, why: quiet.why as string } : null, createdAt: m.createdAt ?? null,
       ...(m.turn ? { turn: m.turn } : {}), ...(m.replyAt ? { replyAt: m.replyAt } : {}),
+      ...(typeof m.apiError === 'string' && m.apiError ? { apiError: m.apiError } : {}),
     });
   }
   return out;
