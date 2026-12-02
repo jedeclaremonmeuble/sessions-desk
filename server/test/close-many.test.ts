@@ -60,6 +60,67 @@ describe('fermeture groupée', () => {
   });
 });
 
+describe("fermeture d'une session en fond", () => {
+  test('réponse dès que /exit est tapé, session publiée « en cours », résultat à la fin', async () => {
+    const p = fakeSession();
+    const a = make([idle(p, 1)], 800);
+    const t0 = Date.now();
+    const s = await a.startClose(p, false);
+    expect(Date.now() - t0).toBeLessThan(500);                    // la sortie (800 ms) n'a pas été attendue
+    expect(s.reply).toEqual({ started: true, id: 1 });
+    expect(isAlive(p)).toBe(true);
+    expect(a.closesView()).toMatchObject([{ id: 1, pid: p, sessionId: ID(1), title: 's1', running: true, result: null }]);
+    expect((await a.startClose(p, false)).reply).toEqual({ error: 'la fermeture de cette session est déjà en cours' });
+    await s.done;
+    expect(isAlive(p)).toBe(false);
+    expect(a.closesView()).toMatchObject([{ id: 1, running: false, result: { error: null, forced: false } }]);
+    expect(a.closesView(Date.now() + 61000)).toEqual([]);         // oubliée une minute après la fin
+  });
+  test('refus et confirmation à demander : réponse directe, rien en fond', async () => {
+    const busy = fakeSession(), sched = fakeSession();
+    const a = make([{ pid: busy, sessionId: ID(1), status: 'busy', title: 'travaille' }, { ...idle(sched, 2), scheduled: [{ durable: false }] }], 100);
+    expect(await a.startClose(busy, false)).toEqual({ reply: { error: 'la session travaille (statut busy)', needForce: true } });
+    expect((await a.startClose(sched, false)).reply).toMatchObject({ needForce: true, jobs: 1 });
+    expect((await a.startClose(4000001, false)).reply).toEqual({ error: 'session introuvable' });
+    expect(a.closesView()).toEqual([]);
+    expect(isAlive(busy) && isAlive(sched)).toBe(true);
+  });
+  test('de force : le process est arrêté en fond, et le résultat le dit', async () => {
+    const p = fakeSession();
+    const a = make([{ pid: p, sessionId: ID(1), status: 'busy', title: 'travaille' }], 100);
+    const s = await a.startClose(p, true);
+    expect(s.reply).toMatchObject({ started: true });
+    await s.done;
+    expect(isAlive(p)).toBe(false);
+    expect(a.closesView()[0]!.result).toEqual({ error: null, forced: true });
+  });
+  test('la fermeture attendue (close) rend le même résultat qu’avant', async () => {
+    const p = fakeSession();
+    expect(await make([idle(p, 1)], 100).close(p, false)).toEqual({ error: null, forced: false });
+    expect(isAlive(p)).toBe(false);
+  });
+});
+
+describe("page : fermeture d'une session en fond", () => {
+  const js = pageSource();
+  const cut = (re: RegExp): string => { const m = re.exec(js); expect(m).not.toBeNull(); return m![0]; };
+  const T = (fr: string): string => fr;
+  test('résultat en une ligne : fermée, arrêtée, refusée', () => {
+    const f = new Function('T', cut(/\nfunction closeOneSummary\(r, name\) \{[\s\S]*?\n\}\r?\n/) + '; return closeOneSummary;')(T);
+    expect(f({ error: null, forced: false }, 'HD-111111')).toBe('« HD-111111 » fermée — reprenable depuis « Fermées »');
+    expect(f({ error: null, forced: true }, 'HD-111111')).toBe('« HD-111111 » arrêtée — reprenable depuis « Fermées »');
+    expect(f({ error: "le process n'a pas pu être arrêté" }, 'x')).toBe("non fermée : le process n'a pas pu être arrêté");
+  });
+  test('une session est « en fermeture » tant que le serveur publie la sienne en cours', () => {
+    const f = new Function(cut(/\nfunction closeRunningFor\(closes, pid\) \{[\s\S]*?\n\}\r?\n/) + '; return closeRunningFor;')();
+    const closes = [{ pid: 11, running: true }, { pid: 12, running: false }];
+    expect(f(closes, 11)).toBe(true);
+    expect(f(closes, 12)).toBe(false);
+    expect(f(closes, 13)).toBe(false);
+    expect(f(undefined, 11)).toBe(false);
+  });
+});
+
 describe('page : fermeture groupée en fond', () => {
   const js = pageSource();
   const cut = (re: RegExp): string => { const m = re.exec(js); expect(m).not.toBeNull(); return m![0]; };
