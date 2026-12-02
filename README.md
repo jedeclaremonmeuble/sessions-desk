@@ -672,7 +672,9 @@ Each machine must run its own server on 8765 and be served on the tailnet (`tail
 then reads the session list of its peers while a page is open, and relays a closed list of requests to them: read a
 screen or a conversation, reply, answer a dialog, mark as seen, change the model of a session, start a new session, and the
 Teams reads of [a hub machine](#sessions-of-several-machines-waiting-on-teams). Sessions of another machine carry a 🖧 badge; type
-`poste:laptop` in the search box (or click the badge) to show one machine only.
+`poste:laptop` in the search box (or click the badge) to show one machine only. In the detail of such a session, the
+status line opens with a "🖧 on laptop ↗" chip: its tooltip says what is done from here and what only that machine's
+page does, and a click opens the session there.
 
 - The detail of such a session shows what its own machine read: git state, scheduled tasks, pending Teams replies
   (their buttons act on its machine) and validations, automatic close. A 🖧 line gives the machine itself: the account signed in there with its weekly

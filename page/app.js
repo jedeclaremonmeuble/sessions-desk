@@ -1369,6 +1369,13 @@ function peerPage(selfUrl, it) {
   const m = /^https:\/\/[^./]+\.([^/]+)$/.exec(selfUrl || '');
   return m && it && it.machine ? 'https://' + it.machine + '.' + m[1] + '/?sel=' + encodeURIComponent(it.sessionId) : null;
 }
+// Puce d'en-tête d'une session d'un autre poste : son texte, et l'infobulle qui dit ce qui se fait d'ici et ce qui ne se fait que là-bas. PURE (testée).
+function peerNote(machine, hasPage) {
+  return {
+    text: T('🖧 sur ' + machine, '🖧 on ' + machine) + (hasPage ? ' ↗' : ''),
+    tip: T('Cette session tourne sur le poste « ' + machine + ' ».\n\nD’ici : la lire et lui répondre. Son état git, ses attentes et le quota affichés sont ceux lus sur ce poste.\n\nSur la page de ce poste seulement : afficher son onglet, la fermer, la relancer, joindre un fichier.', 'This session runs on machine "' + machine + '".\n\nFrom here: read it and reply to it. Its git state, what it waits for and the quota shown are those read on that machine.\n\nOn that machine’s page only: show its tab, close it, restart it, attach a file.') + (hasPage ? T('\n\nClic : ouvrir cette session sur la page de ce poste.', '\n\nClick: open this session on that machine’s page.') : ''),
+  };
+}
 // Page d'un autre poste (sa liste), ou '' : identité Tailscale de ce poste inconnue. PURE (testée).
 function peerHome(selfUrl, name) {
   const m = /^https:\/\/[^./]+\.([^/]+)$/.exec(selfUrl || '');
@@ -7538,6 +7545,12 @@ function renderDetail(force) {
   const head = $('head'); head.replaceChildren(); head.className = it.state;
   { const dt = el('div', 'dtitle', label(it)), d = driftTag(it); dt.title = label(it); if (d) dt.append(d); sinfo.append(dt); }
   const sline = el('div', 'sline'); sinfo.append(sline);
+  // Session d'un autre poste : dit en tête de la ligne d'état, avec le lien vers la page de ce poste (ce qui ne se fait que là-bas est dans l'infobulle).
+  if (it.kind === 'peer') {
+    const u = peerPage(data.server && data.server.relay && data.server.relay.url, it), n = peerNote(it.machine, !!u), p = el(u ? 'a' : 'span', 'hpeer', n.text);
+    if (u) { p.href = u; p.target = '_blank'; p.rel = 'noopener'; }
+    p.title = n.tip; sline.append(p);
+  }
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'));
   if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
@@ -7689,12 +7702,6 @@ function renderDetail(force) {
     return renderPromptsOnly(it);
   }
   actionBar($('dacts'), it, actionsFor({ ...it, resumeCmd: resumeCmd(it) }, actionCtx(it))); fitStick();
-  if (it.kind === 'peer') {
-    const b = el('div', 'banner', T('Session du poste « ' + it.machine + ' » : d’ici tu la lis et tu lui réponds ; son état git, ses attentes et le quota de son poste sont ceux lus là-bas. Afficher son onglet, la fermer, la relancer ou joindre un fichier se fait sur ', 'Session on machine "' + it.machine + '": from here you read it and reply to it; its git state, what it waits for and its machine’s quota are those read there. Showing its tab, closing it, restarting it or attaching a file is done on '));
-    const u = peerPage(data.server && data.server.relay && data.server.relay.url, it);
-    if (u) { const a = el('a', null, T('la page de ce poste', 'that machine’s page')); a.href = u; a.target = '_blank'; a.rel = 'noopener'; b.append(a, '.'); } else b.append(T('la page de ce poste.', 'that machine’s page.'));
-    head.append(b);
-  }
   if (it.kind === 'closed') head.append(el('div', 'banner', T('Session fermée : son terminal n’existe plus. Tu peux la rouvrir dans un nouvel onglet (la conversation reprend où elle s’était arrêtée)' + (it.hidden ? ', ou la ré-afficher dans la liste — elle est masquée.' : ', ou la masquer si tu n’en as plus besoin.'), 'Closed session: its terminal no longer exists. You can reopen it in a new tab (the conversation picks up where it left off)' + (it.hidden ? ', or show it in the list again — it is hidden.' : ', or hide it if you no longer need it.'))));
   const inp = $('sendtext');
   if (inp) {
