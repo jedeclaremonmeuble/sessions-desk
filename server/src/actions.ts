@@ -205,8 +205,11 @@ export class Actions {
 
   /** Invoke-Keys : réponse à un dialogue d'une session qui ATTEND ; l'option visée est relue à l'écran juste avant.
    *  Session INACTIVE : accepté aussi, pour débloquer une invite occupée (texte resté, menu) ou un dialogue ouvert
-   *  hors attente — mais seulement avec un texte à retrouver à l'écran (expect) : jamais de touche à l'aveugle. */
-  async keys(pid: number, keys: unknown, expect: string): Promise<string | null> {
+   *  hors attente — mais seulement avec un texte à retrouver à l'écran (expect) : jamais de touche à l'aveugle.
+   *  `also` : les lignes de la QUESTION affichée à la personne. L'option seule ne suffit pas — « 1. A » ou « 1. Yes »
+   *  se lit à l'identique sur la question suivante : chacune de ces lignes doit encore être à l'écran. */
+  async keys(pid: number, keys: unknown, expect: string, also: unknown = null): Promise<string | null> {
+    const lines = psArray(also).filter((x): x is string => typeof x === 'string' && !!x.trim() && x.length <= 300).slice(0, 12);
     const items: string[] = []; let len = 0;
     for (const raw of psArray(keys)) {
       const k = (raw && typeof raw === 'object' ? raw : {}) as { k?: unknown; t?: unknown };
@@ -219,10 +222,11 @@ export class Actions {
     if (!sess) return T('session introuvable', 'session not found');
     const unblock = !!expect && (ieq(sess.status, 'idle') || ieq(sess.status, 'shell'));
     if (!ieq(sess.status, 'waiting') && !unblock) return T(`la session n'attend plus de réponse (statut ${psString(sess.status)})`, `the session is no longer waiting for an answer (status ${psString(sess.status)})`);
-    if (expect) {
+    if (expect || lines.length) {
       let scr: unknown = null;
       try { scr = await this.d.driver.call('read', { pid }); } catch { /* idem */ }
-      if (typeof scr !== 'string' || !scr.includes(expect)) return T(`le dialogue a changé : « ${expect} » n'est plus à l'écran`, `the dialog changed: "${expect}" is no longer on screen`);
+      if (expect && (typeof scr !== 'string' || !scr.includes(expect))) return T(`le dialogue a changé : « ${expect} » n'est plus à l'écran`, `the dialog changed: "${expect}" is no longer on screen`);
+      if (typeof scr !== 'string' || lines.some((l) => !scr.includes(l))) return T("le dialogue a changé : la question affichée n'est plus celle à l'écran", 'the dialog changed: the question shown is no longer the one on screen');
     }
     let code = 2;
     try { code = await this.d.driver.call('sendKeys', { pid, items }); } catch { /* idem */ }

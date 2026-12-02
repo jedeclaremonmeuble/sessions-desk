@@ -429,7 +429,7 @@ describe.each(KINDS)('serveur %s', (kind) => {
   describe('dialogues (touches)', () => {
     test('session qui attend, option visée à l\'écran : touches tapées dans l\'ordre, journalisées', async () => {
       const d = fx.consoles.D!; const before = d.keys().length;
-      const r = (await post(s, `/api/keys?pid=${fx.pids.D}`, { keys: [{ k: 'Down' }, { t: '2' }, { k: 'Enter' }], expect: '2. Non' })).json();
+      const r = (await post(s, `/api/keys?pid=${fx.pids.D}`, { keys: [{ k: 'Down' }, { t: '2' }, { k: 'Enter' }], expect: '2. Non', also: ['git push --force-with-lease', 'Do you want to proceed?'] })).json();
       expect(r.error).toBeNull();
       await sleep(300); expect(d.keys().slice(before).map((x) => x.vk)).toEqual([0x28, 0, 0x0d]);
       expect(sentLog().at(-1)).toMatchObject({ keys: ['#Down', '2', '#Enter'], expect: '2. Non', code: 0 });
@@ -438,6 +438,8 @@ describe.each(KINDS)('serveur %s', (kind) => {
       const d = fx.consoles.D!; const before = d.keys().length;
       expect((await post(s, `/api/keys?pid=${fx.pids.D}`, { keys: [{ t: '1' }], expect: '3. Peut-être' })).json().error).toBe("le dialogue a changé : « 3. Peut-être » n'est plus à l'écran");
       expect((await post(s, `/api/keys?pid=${fx.pids.A}`, { keys: [{ t: '1' }] })).json().error).toBe("la session n'attend plus de réponse (statut idle)");
+      // L'option est à l'écran, mais sous une autre question que celle affichée à la personne : rien ne part.
+      expect((await post(s, `/api/keys?pid=${fx.pids.D}`, { keys: [{ t: '1' }], expect: '1. Oui', also: ['Do you want to proceed?', 'rm -rf build'] })).json().error).toBe("le dialogue a changé : la question affichée n'est plus celle à l'écran");
       // Session inactive : une touche n'est acceptée qu'avec un texte attendu, relu à l'écran comme pour un dialogue.
       expect((await post(s, `/api/keys?pid=${fx.pids.A}`, { keys: [{ t: '1' }], expect: '1. ZZZ' })).json().error).toBe("le dialogue a changé : « 1. ZZZ » n'est plus à l'écran");
       expect((await post(s, `/api/keys?pid=${fx.pids.D}`, { keys: [{ k: 'Delete' }] })).json().error).toBe('touche inconnue');

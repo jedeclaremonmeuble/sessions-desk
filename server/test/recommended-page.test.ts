@@ -6,7 +6,7 @@ import { pageSource } from './page-source.ts';
 const js = pageSource().replace(/\r\n/g, '\n');
 const cut = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0]; };
 const fn = (name: string, sig: string): string => cut(new RegExp(`\\n(?:async )?function ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`));
-const SRC = cut(/\nconst SEP = [^\n]*\nfunction parseDialog\(text\) \{[\s\S]*?\n\}\n/) + fn('reviewSubmit', 'd') + fn('recommendedOf', 'q') + fn('recommendedStep', 'd, asked')
+const SRC = cut(/\nconst SEP = [^\n]*\nfunction parseDialog\(text\) \{[\s\S]*?\n\}\n/) + fn('reviewSubmit', 'd') + fn('dialogAlso', 'd, text') + fn('recommendedOf', 'q') + fn('recommendedStep', 'd, asked')
   + fn('recommendedPlan', 'd, asked') + fn('mosaicOptionKeys', 'dlg, num') + cut(/\nconst submitRuns = [^\n]*\n/) + cut(/\nfunction submitStop\(key\) [^\n]*\n/) + fn('answerRecommended', 'it, id, send, here');
 const { parseDialog, recommendedStep, recommendedPlan } = new Function(`${SRC}; return { parseDialog, recommendedStep, recommendedPlan };`)() as any;
 
@@ -40,7 +40,16 @@ describe('recommendedStep', () => {
   test('mêmes options dans deux questions : l’énoncé tranche, sinon null', () => {
     const qs = [q('A', 'Publier ?', ['Oui (Recommandé)', 'Non']), q('B', 'Effacer ?', ['Oui (Recommandé)', 'Non'])], asked = { id: 'a', questions: qs };
     expect(step(screen(1, [0], qs), asked)).toMatchObject({ i: 1 });
-    expect(step(screen(1, [0], qs).replace('Effacer ?', 'Effac…'), asked)).toBeNull();
+    // Énoncé abrégé ou replié à l'écran : ses lignes se retrouvent dans une seule des deux questions.
+    expect(step(screen(1, [0], qs).replace('Effacer ?', 'Effac…'), asked)).toMatchObject({ i: 1 });
+    const long = [q('A', 'Publier le lot sur le site de test ?', ['Oui (Recommandé)', 'Non']), q('B', 'Effacer le lot sur le site de test ?', ['Oui (Recommandé)', 'Non'])];
+    expect(step(screen(1, [0], long).replace('Effacer le lot sur le site de test ?', 'Effacer le lot sur\nle site de test ?'), { id: 'a', questions: long })).toMatchObject({ i: 1 });
+    // Rien ne tranche (autre énoncé, ou ligne commune aux deux) : null.
+    expect(step(screen(1, [0], qs).replace('Effacer ?', 'Autre chose ?'), asked)).toBeNull();
+    expect(step(screen(1, [0], long).replace('Effacer le lot sur le site de test ?', 'le site de test ?'), { id: 'a', questions: long })).toBeNull();
+    // Un énoncé contenu dans l'autre : l'égalité l'emporte.
+    const nested = [q('A', 'Publier ?', ['Oui (Recommandé)', 'Non']), q('B', 'Publier ? Et effacer ?', ['Oui (Recommandé)', 'Non'])];
+    expect(step(screen(0, [], nested), { id: 'a', questions: nested })).toMatchObject({ i: 0 });
   });
   test('libellé replié sur deux lignes', () => {
     expect(step(screen(0, []).replace('2. Lot 2 (Recommandé)', '2. Lot 2\n     (Recommandé)'))).toMatchObject({ i: 0, o: { num: 2 } });
@@ -66,9 +75,10 @@ async function play(screens: string[], o: Play = {}): Promise<string[]> {
     () => ({ autoSubmitAnswers: !!o.auto }), (_i: unknown, u: string) => u,
     async () => ({ json: async () => ({ text: screens[Math.min(sent.length, screens.length - 1)], asked: { ...((o.asked ?? ASKED) as object), id: o.id ? o.id(sent.length) : 'toolu_1' } }) }),
     (f: () => void) => queueMicrotask(f), (fr: string) => fr) as any;
-  await api.answerRecommended({ key: 's', pid: 1 }, 'toolu_1', async (_k: unknown, text: string) => { sent.push(text); o.onSend?.(api, st); return o.ok !== false; }, () => st.selected === 's');
+  await api.answerRecommended({ key: 's', pid: 1 }, 'toolu_1', async (_k: unknown, text: string, _w: unknown, _sig: unknown, also: string[]) => { sent.push(text); alsoSent.push(also); o.onSend?.(api, st); return o.ok !== false; }, () => st.selected === 's');
   return sent;
 }
+const alsoSent: string[][] = [];
 const ALL = [screen(0, []), screen(1, [0]), screen(2, [0, 1]), recap()];
 const THREE = ['2. Lot 2 (Recommandé)', '1. Lundi (Recommended)', '1. alpha (Recommandé)'];
 
@@ -85,7 +95,10 @@ describe('mosaicDlgSig : la tuile est refaite quand le bouton peut apparaître',
 
 describe('answerRecommended', () => {
   test('chaque question une fois ; le récapitulatif reste à confirmer, sauf réglage', async () => {
+    alsoSent.length = 0;
     expect(await play(ALL)).toEqual(THREE);
+    // Chaque réponse part avec l'énoncé de SA question, que le serveur retrouve à l'écran.
+    expect(alsoSent).toEqual([['Quel lot ?'], ['Quelle date ?'], ['Quel nom ?']]);
     expect(await play(ALL, { auto: true })).toEqual([...THREE, '1. Submit answers']);
   });
   test('écran figé après une réponse : une seule touche', async () => {

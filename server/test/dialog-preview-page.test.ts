@@ -88,6 +88,24 @@ describe('dialogFull — la question entière, relue dans le transcript', () => 
   });
 });
 
+// ── L'énoncé qui part avec la réponse : le serveur le retrouve à l'écran avant de taper.
+const alm = /\nfunction dialogAlso\(d, text\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!alm) throw new Error('dialogAlso introuvable dans la page');
+const dialogAlso = new Function(`${alm[0]}; return dialogAlso;`)() as (d: unknown, text: string) => string[];
+
+describe('dialogAlso — les lignes de la question, revérifiées avec l’option', () => {
+  test('les lignes non vides de l’énoncé, telles qu’elles se lisent à l’écran', () => {
+    expect(dialogAlso(parseDialog(PLAIN)!, PLAIN)).toEqual(['☐ Couleur', 'Quelle couleur ?']);
+    for (const l of dialogAlso(parseDialog(PREVIEW)!, PREVIEW)) expect(PREVIEW).toContain(l);
+    expect(dialogAlso(parseDialog(PREVIEW)!, PREVIEW)).toContain('Où veux-tu retrouver les brouillons ?');
+  });
+  test('question longue : les 8 dernières lignes ; une ligne absente de l’écran, ou trop longue, ne part pas', () => {
+    expect(dialogAlso(parseDialog(LONG)!, LONG)).toEqual(Array.from({ length: 8 }, (_, i) => `- Étape ${i + 23} du plan`));
+    expect(dialogAlso({ q: 'présente\nabsente\n' + 'x'.repeat(301) }, 'écran : présente, ' + 'x'.repeat(301))).toEqual(['présente']);
+    expect(dialogAlso(null, PLAIN)).toEqual([]); expect(dialogAlso({ q: '' }, PLAIN)).toEqual([]);
+  });
+});
+
 // ── Mettre le dialogue de côté : les touches qui choisissent « Chat about this ».
 const am = /\nfunction asideKeys\(d, text\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!am) throw new Error('asideKeys introuvable dans la page');
