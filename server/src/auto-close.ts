@@ -9,7 +9,8 @@
 // sur la session ou sa tuile, « Vu », son onglet au premier plan) : sans cela, ouvrir une question restée non lue plus
 // longtemps que le délai la fermait dans les deux secondes, sous les yeux de qui venait la lire.
 // Il la laisse ouverte, et la page dit pourquoi, quand :
-//   - son dernier message n'a pas été lu et pose une question (ou le juge n'a pas encore rendu son verdict) ;
+//   - son dernier message pose une question (ou le juge n'a pas encore rendu son verdict) : non lue, ou lue mais
+//     restée sans réponse — jusqu'au tour suivant, ou jusqu'à la croix « rien à répondre » de la page (owed-off.ts) ;
 //   - elle attend une réponse Teams, ou une réponse arrivée ne lui a pas encore été remise ;
 //   - une fermeture a déjà été refusée à ce tour (invite non vide…) : jamais retentée avant le tour suivant.
 // L'état git doit avoir été relu APRÈS la fin du tour : celui d'avant ne dit rien de ce que le tour a laissé.
@@ -63,9 +64,11 @@ export interface ClosePlan { session: Session; at: number | null; why: string | 
 
 /** Le sort de chaque session qui peut se fermer (`closable` : la règle de la page, Actions.closable), dans l'ordre des
  *  sessions. `held` : celles qu'une attente retient (`WaitsSource.holding`, waits.ts) ; `failed` : refus de fermeture par autoCloseKey ;
- *  `seen` : dernière lecture de chaque session (marque « vu »), d'où le délai repart. Pure. */
+ *  `seen` : dernière lecture de chaque session (marque « vu »), d'où le délai repart ; `dismissed` : celles dont
+ *  la réponse attendue a été écartée à la main (owedDismissed, owed-off.ts) → date du geste, d'où le délai repart aussi. Pure. */
 export function autoClosePlan(sessions: readonly Session[], rule: AutoClose, closable: (s: Session) => boolean,
-    held: ReadonlyMap<string, Hold>, failed: ReadonlyMap<string, string>, seen: ReadonlyMap<string, number>, now: number): ClosePlan[] {
+    held: ReadonlyMap<string, Hold>, failed: ReadonlyMap<string, string>, seen: ReadonlyMap<string, number>, now: number,
+    dismissed: ReadonlyMap<string, number> = new Map()): ClosePlan[] {
   if (!rule.enabled) return [];
   const out: ClosePlan[] = [];
   for (const s of sessions) {
@@ -77,12 +80,16 @@ export function autoClosePlan(sessions: readonly Session[], rule: AutoClose, clo
     if (refused !== undefined) { stay(refused); continue; }
     const teams = held.get(s.sessionId);
     if (teams) { stay(teams === 'replied' ? T('réponse Teams à lui remettre', 'a Teams reply is about to reach it') : T('attend une réponse Teams', 'awaits a Teams reply')); continue; }
-    if (s.done && 'askVerdict' in s && (!s.askVerdict || (s.askVerdict as { v?: boolean }).v)) { stay(T('question non lue', 'unread question')); continue; }
+    // Son dernier message demande quelque chose : non lu, il retient toujours ; lu, tant que la réponse n'est pas écartée.
+    const off = dismissed.get(s.sessionId);
+    if ('askVerdict' in s && (!s.askVerdict || (s.askVerdict as { v?: boolean }).v) && (s.done || off === undefined)) {
+      stay(s.done ? T('question non lue', 'unread question') : T('réponse attendue', 'reply awaited')); continue;
+    }
     // Ses points encore à traiter (points.ts) : remis à plus tard, ou déclarés et pas encore vus. Un point déjà vu ne retient plus.
     const pts = Array.isArray(s.points) ? (s.points as { state?: unknown }[]).filter((p) => p && !p.state).length : 0;
     if (pts) { stay(pts > 1 ? T(`${pts} points à traiter`, `${pts} points to handle`) : T('un point à traiter', 'one point to handle')); continue; }
     const delay = outside ? rule.outsideWorktreeAfterMinutes! : rule.afterMinutes;
-    const since = Number(s.statusSince || 0), at = Math.max(since, Number(seen.get(s.sessionId) || 0)) + delay * 60_000;
+    const since = Number(s.statusSince || 0), at = Math.max(since, Number(seen.get(s.sessionId) || 0), off ?? 0) + delay * 60_000;
     out.push({ session: s, at, why: null, due: now >= at && Number(s.git?.at || 0) > since, outside });
   }
   return out;
