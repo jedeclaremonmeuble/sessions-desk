@@ -111,6 +111,17 @@ describe('ligne de signaux', () => {
     expect(none.tip).toContain('Compte non lu');
     expect(signalsView(null, null, null, NOW, { list: [conn({ state: 'down', account: 'alex-admin' })] })!.cells[0].big).toBe('à reconnecter');
   });
+  test('compte attendu : vert quand c’est lui (sans égard à la casse), orange sinon ou quand rien n’est lu', () => {
+    const cell = (o: Record<string, unknown>) => signalsView(null, null, null, NOW, { list: [conn({ expectAccount: 'alex-admin', ...o })] })!.cells[0];
+    const good = cell({ account: 'Alex-Admin' });
+    expect(good).toMatchObject({ big: '✓ Alex-Admin', level: 'busy' });
+    expect(good.tip.split('\n')[1]).toBe('Compte : Alex-Admin (attendu)');
+    const other = cell({ account: 'alex' });
+    expect(other).toMatchObject({ big: '⚠ alex', level: 'ask' });
+    expect(other.tip).toContain('Compte attendu : alex-admin. Les sessions qui appellent cet outil agissent sous un autre compte.');
+    expect(cell({ account: '' })).toMatchObject({ big: '⚠ compte ?', level: 'ask' });
+    expect(cell({ state: 'down', account: '' })).toMatchObject({ big: 'à reconnecter', level: 'waiting' });   // déconnecté : le rouge passe avant
+  });
 
   test('autre poste joignable : vert, le nombre de ses sessions au survol ; un clic ouvre l’écran « Postes »', () => {
     const c = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: true, at: NOW - 1000, error: null, since: 0, n: 3 }])!.cells[0];

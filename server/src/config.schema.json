@@ -602,6 +602,11 @@
                 "description": "A regular expression read in the output of a successful `check` (standard output, then error output): its first group, or what it matches, is the signed-in account, shown in the cell beside ✓. An invalid expression is ignored. Ignored with `probe`.",
                 "maxLength": 200
               },
+              "expectAccount": {
+                "type": "string",
+                "description": "With `account`: the account expected, compared without regard to case. Another account, or none read, turns the cell orange (⚠ and the account read).",
+                "maxLength": 80
+              },
               "probe": {
                 "type": "string",
                 "description": "A built-in check, in place of `check`. \"chrome\": whether a Chrome of this machine is running the extension sessions drive the browser through (Windows only). Closed is orange, never notified; checked every minute unless `everyMinutes` says otherwise.",

@@ -1034,7 +1034,7 @@ knows no tool: each entry gives the command that answers "am I signed in?".
     "account": "account (\\S+)" },
   { "id": "cloud", "label": "Azure", "icon": "☁",
     "check": ["cmd", "/c", "az account get-access-token -o none && az account show --query user.name -o tsv"],
-    "login": "az login", "account": "^([^@\\s]+)", "everyMinutes": 15 }
+    "login": "az login", "account": "^([^@\\s]+)", "expectAccount": "alex-admin", "everyMinutes": 15 }
 ]
 ```
 
@@ -1045,6 +1045,7 @@ knows no tool: each entry gives the command that answers "am I signed in?".
 | `check` | The program, then its arguments. Run without a shell, 30 s at most, nothing on its standard input |
 | `probe` | In place of `check`: the name of a built-in probe, for what no command can tell. `"chrome"`, see below |
 | `account` | A regular expression read in the output of a successful `check` (standard output, then error output). Its first group, or what it matches, is the signed-in account, shown in the cell beside the `✓` (`✓ alex`): you see at a glance that the session's tools use the right account. An invalid expression is ignored |
+| `expectAccount` | With `account`: the account expected (`"alex-admin"`), compared without regard to case. Another account, or none read, turns the cell orange: `⚠` and the account read, the expected one in the tooltip |
 | `login` | The command that signs in again, as you would type it in a terminal. A click on the cell opens a terminal tab on it, on this machine only; through the tailnet or on a read-only server, the click copies it. The notification quotes it |
 | `everyMinutes` | Minutes between two checks while the tool is signed in (default 10, from 1 to 1440) |
 

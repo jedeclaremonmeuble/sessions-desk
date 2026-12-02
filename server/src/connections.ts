@@ -14,6 +14,8 @@
 // `account` (facultatif) : une expression régulière lue dans la sortie d'une vérification réussie (sa sortie standard,
 // puis sa sortie d'erreur) ; son premier groupe, ou ce qu'elle trouve, est le compte connecté, écrit dans la case
 // (« ✓ alex ») pour voir d'un coup d'œil que c'est le bon. Une expression invalide est ignorée, pas l'entrée.
+// `expectAccount` (facultatif, avec `account`) : le compte attendu, sans égard à la casse. Un autre compte, ou aucun
+// lu, met la case à l'orange : la connexion marche, mais pas sous le bon compte.
 // `login` n'est jamais lancée d'office : un clic sur la case ouvre un onglet de terminal dessus, sur ce poste
 // seulement (`/api/connections/login`, Actions.openCommand) ; ailleurs, la page la copie.
 //
@@ -33,8 +35,8 @@ const TIMEOUT_MS = 30_000, RETRY_MS = 60_000;
 export const MAX_CONNECTIONS = 12, DEFAULT_EVERY_MIN = 10;
 
 /** `probe` : nom d'une sonde du registre (probes.ts), à la place de `check` (alors vide). `account` : l'expression
- *  qui lit le compte connecté dans la sortie de `check`. */
-export interface ConnectionDef { id: string; label: string; icon: string; check: string[]; login: string; everyMinutes: number; probe?: string; account?: string }
+ *  qui lit le compte connecté dans la sortie de `check` ; `expectAccount` : le compte attendu. */
+export interface ConnectionDef { id: string; label: string; icon: string; check: string[]; login: string; everyMinutes: number; probe?: string; account?: string; expectAccount?: string }
 /** `off` et `unsupported` : une sonde nommée seulement (ce qu'elle regarde n'est pas lancé ; non pris en charge). */
 export type ConnState = 'ok' | 'down' | 'missing' | 'off' | 'unsupported';
 /** Ce que la page reçoit pour un outil (`/api/state.connections.list`). */
@@ -48,6 +50,8 @@ export interface ConnectionView {
   detail: string;
   /** Le compte connecté, lu par l'expression `account` ; vide : elle n'a rien trouvé. Absent : pas d'expression. */
   account?: string;
+  /** Le compte attendu (`expectAccount`) ; absent : aucun. */
+  expectAccount?: string;
   /** Dernière vérification aboutie ; `since` : depuis quand l'état est celui-là. */
   at: number | null; since: number | null;
   /** La dernière vérification n'a pas abouti (délai dépassé) : ce qui précède date de `at`. */
@@ -82,8 +86,8 @@ export function parseConnections(v: unknown, probes: readonly string[] = PROBE_N
     const e = o.everyMinutes, every = typeof e === 'number' && Number.isFinite(e) && e >= 1 && e <= 1440 ? e : null;
     if (probe) out.push({ id, label: text(o.label, 40) || id, icon: text(o.icon, 8), check: [], login: '', everyMinutes: every ?? 1, probe: name });
     else {
-      const account = pattern(o.account);
-      out.push({ id, label: text(o.label, 40) || id, icon: text(o.icon, 8), check: check as string[], login: text(o.login, 200), everyMinutes: every ?? DEFAULT_EVERY_MIN, ...(account ? { account } : {}) });
+      const account = pattern(o.account), expectAccount = account ? text(o.expectAccount, 80) : '';
+      out.push({ id, label: text(o.label, 40) || id, icon: text(o.icon, 8), check: check as string[], login: text(o.login, 200), everyMinutes: every ?? DEFAULT_EVERY_MIN, ...(account ? { account } : {}), ...(expectAccount ? { expectAccount } : {}) });
     }
     if (out.length >= MAX_CONNECTIONS) break;
   }
@@ -156,7 +160,7 @@ export class ConnectionsProbe {
   }
 
   view(defs: ConnectionDef[]): ConnectionsView {
-    return { list: defs.map((d) => { const k = this.#of(d); return { id: d.id, label: d.label, icon: d.icon, login: d.login, ...(d.probe ? { kind: d.probe } : {}), state: k.state, detail: k.detail, ...(d.account ? { account: k.account } : {}), at: k.at, since: k.since, error: k.error }; }) };
+    return { list: defs.map((d) => { const k = this.#of(d); return { id: d.id, label: d.label, icon: d.icon, login: d.login, ...(d.probe ? { kind: d.probe } : {}), state: k.state, detail: k.detail, ...(d.account ? { account: k.account } : {}), ...(d.expectAccount ? { expectAccount: d.expectAccount } : {}), at: k.at, since: k.since, error: k.error }; }) };
   }
 
   /** Pur pour l'essentiel : les entrées dont la vérification est due. */
