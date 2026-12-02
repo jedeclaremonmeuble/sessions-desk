@@ -572,6 +572,7 @@ describe('abandonRefusal', () => {
 // ───── « À toi » : ce qu'une demande du lanceur attend de l'utilisateur ─────
 const runTodo =load(grabConst('STAGE_FR') + grab('runTodo'), ['runTodo']).runTodo!;
 const scopingSession = load(grab('scopingSession'), ['scopingSession']).scopingSession!;
+const scopeStarting = load(grab('scopeStarting'), ['scopeStarting']).scopeStarting!;
 const takeoverSession = load(grabConst('TAKEN_FN') + grab('takeoverSession'), ['takeoverSession']).takeoverSession!;
 const sessionRequest = load(grabConst('TAKEN_FN') + grab('sessionRequest'), ['sessionRequest']).sessionRequest!;
 
@@ -612,6 +613,29 @@ describe('runTodo', () => {
     expect(runTodo(it(scope, v, { scoped: null, runs: [{ scoped: null }, { scoped: 's-7' }] }), false)).toEqual(led);
     // Une carte passe devant, comme pour tout « à toi » de la vue.
     expect(runTodo(it(scope, v, { cards: [{ kind: 'question' }] }), false)).toMatchObject({ kind: 'question' });
+  });
+
+  test('session de cadrage lancée d’ici, pas encore apparue : ni « à faire », ni déjà « en cours »', () => {
+    const scope = { kind: 'scope', stage: 'diagnosis-held' }, v = { view: { todo: scope, scoping: '222222' } };
+    const starting = { kind: 'resumed', text: '⏳ Session de cadrage lancée', sid: 's-8', starting: true };
+    expect(runTodo(it(scope, v, { starting: 's-8' }), false)).toEqual(starting);
+    expect(runTodo(it(scope, v, { runs: [{}, { starting: 's-8' }] }), false)).toEqual(starting);
+    // Reconnue entre-temps : « en cours » l'emporte.
+    expect(runTodo(it(scope, v, { scoped: 's-7', starting: 's-8' }), false)).toMatchObject({ text: '📐 Cadrage en cours en session', sid: 's-7' });
+  });
+
+  test('scopeStarting : la session lancée d’ici s’ouvre jusqu’au délai, mène le cadrage dès qu’elle apparaît', () => {
+    const held = new Map([['222222', { sid: 's-8', until: 5000 }]]);
+    expect(scopeStarting(held, '222222', [], 1000)).toEqual({ sid: 's-8', starting: true });
+    expect(scopeStarting(held, 222222, null, 4999)).toEqual({ sid: 's-8', starting: true });
+    // Apparue, même sans message lu et même passé le délai : c'est elle.
+    expect(scopeStarting(held, '222222', [{ sessionId: 's-8' }], 1000)).toEqual({ sid: 's-8', starting: false });
+    expect(scopeStarting(held, '222222', [{ sessionId: 's-8' }], 9000)).toEqual({ sid: 's-8', starting: false });
+    // Jamais apparue passé le délai, ou seulement en automate : le lancement n'a pas abouti.
+    expect(scopeStarting(held, '222222', [{ sessionId: 's-1' }], 5000)).toBeNull();
+    expect(scopeStarting(held, '222222', [{ sessionId: 's-8', headless: true }], 9000)).toBeNull();
+    expect(scopeStarting(held, '333333', [], 1000)).toBeNull();
+    expect(scopeStarting(null, '222222', [], 1000)).toBeNull();
   });
 
   test('scopingSession : la session ouverte qui cite la demande de cadrage', () => {
