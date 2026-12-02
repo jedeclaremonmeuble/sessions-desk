@@ -137,7 +137,12 @@ refusals, and the page shows the conversation as started by that session), then 
    `offers()` in the page, same rule). Once the user has seen such a session without answering, it is idle again:
    the page marks it (`owed` on the item, `owedIdle`, pure, `owed-page.test.ts`) — first in the "Idle" group with a
    "reply awaited" pill, counted in the group's title, and alone in the list under the `state:owed` filter
-   (`stateHit`). Its state stays `idle` for everything else.
+   (`stateHit`). Its state stays `idle` for everything else. The pill's cross (`owedOffBtn`) says "nothing to
+   answer" without sending anything: the page keeps the session's key with a fingerprint of that last message
+   (`owedSig`, `owedOffSet`, pure) in the page memory (`cc.owedOff`, shared between devices), and the item carries
+   `owedOff` instead of `owed` (`owedOffHas`) until the session writes another message; the detail then shows
+   "nothing to answer", a link that puts the pill back. Nothing changes on the server: the verdict, the fallback
+   suggestion and the automatic closing ignore it.
 7. **Dialogs and menus** — read from the screen by the driver (`read`, `suggestion`) and parsed in the page.
    The screen shortens a long question (lines cut with `…`, top of the dialog out of the window): `/api/screen`
    also returns `asked`, the unanswered `AskUserQuestion` read in the transcript (`parked.ts`), and the page shows

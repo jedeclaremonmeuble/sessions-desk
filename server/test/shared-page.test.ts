@@ -18,7 +18,7 @@ const { sharedKey, sharedPlan } = new Function(`${src}; return { sharedKey, shar
 
 describe('mémoire de la page : ce que la page prend au serveur et ce qu’elle lui donne', () => {
   test('clés partagées : la liste, et le dernier dossier de chaque poste', () => {
-    for (const k of ['cc.notifSeen', 'cc.newmodel', 'cc.newcwd', 'cc.newcwd:poste-2', 'cc.runSeen', 'cc.parked.hide']) expect(sharedKey(k), k).toBe(true);
+    for (const k of ['cc.notifSeen', 'cc.newmodel', 'cc.newcwd', 'cc.newcwd:poste-2', 'cc.runSeen', 'cc.parked.hide', 'cc.owedOff']) expect(sharedKey(k), k).toBe(true);
     for (const k of ['cc.sidew', 'cc.recent', 'cc.newcwdx', '', null, 3]) expect(sharedKey(k), String(k)).toBe(false);
   });
   test('une valeur du serveur plus récente que la dernière prise est prise ; une déjà prise ne l’est plus', () => {

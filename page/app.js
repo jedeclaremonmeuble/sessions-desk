@@ -1605,6 +1605,7 @@ function linkMachine(machine, hub, me) { const m = machine || (hub ? me : ''); r
 const selfMachine = () => { const x = /^https:\/\/([^./]+)\./.exec((data && data.server && data.server.relay && data.server.relay.url) || ''); return x ? x[1].toLowerCase() : ''; };
 function allItems() {
   if (!data) return [];
+  const off = owedOffRead(owedOffRaw());   // « rien à répondre » : les réponses attendues écartées à la main
   const rg = runGroup();          // runs du lanceur : la session headless d'un run en cours est absorbée par lui
   const ag = autoGroup();         // passes des automates : idem pour la passe en cours
   const open = data.sessions.filter(s => !rg.absorbed.has(s.sessionId) && !ag.absorbed.has(s.sessionId)).map(s => ({ ...s, kind:'open', key:s.sessionId, since:s.statusSince }));
@@ -1613,7 +1614,7 @@ function allItems() {
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
   return open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
     hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
-    .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? { ...it, owed: true } : it);
+    .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? (owedOffHas(off, it.key, it.reply) ? { ...it, owedOff: true } : { ...it, owed: true }) : it);
 }
 // RÉPONSE ATTENDUE d'une session INACTIVE : son dernier message te demande quelque chose (`asking` : asksOf), mais tu
 // l'as déjà vue — elle a donc quitté « À traiter » sans que tu aies répondu. Elle reste « inactive » (rien d'autre ne
@@ -1621,6 +1622,43 @@ function allItems() {
 // filtre « etat:owed » ne montre qu'elles. PURE (testée : server/test/owed-page.test.ts).
 function owedIdle(it, asking) {
   return !!it && (it.kind === 'open' || it.kind === 'peer') && it.state === 'idle' && !!asking;
+}
+// « RIEN À RÉPONDRE » : la réponse attendue écartée à la main, sans rien envoyer à la session. Gardée par session avec
+// l'empreinte du message écarté : au message suivant de la session, la pastille peut revenir. La table suit
+// l'utilisateur d'un appareil à l'autre (mémoire de la page, clé OWED_OFF_KEY). Fonctions PURES (testées :
+// server/test/owed-page.test.ts).
+// Empreinte d'un dernier message : sa longueur et un condensé de son texte.
+function owedSig(reply) {
+  const t = String(reply == null ? '' : reply);
+  let h = 5381;
+  for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0;
+  return t.length + ':' + h.toString(36);
+}
+// La table lue de la mémoire : { clé de session: { s: empreinte, at: date } }. Texte illisible : vide.
+function owedOffRead(raw) {
+  const out = {};
+  let j = null; try { j = JSON.parse(raw || '{}'); } catch { return out; }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return out;
+  for (const k of Object.keys(j)) { const e = j[k]; if (e && typeof e.s === 'string' && Number.isFinite(e.at)) out[k] = { s: e.s, at: e.at }; }
+  return out;
+}
+// Cette session a-t-elle été écartée pour CE message ?
+function owedOffHas(map, key, reply) {
+  const e = map && key ? map[key] : null;
+  return !!e && e.s === owedSig(reply);
+}
+// La table après le geste : `on` écarte ce message, sinon la session reprend sa pastille. Les 150 plus récentes restent.
+function owedOffSet(map, key, reply, at, on) {
+  const next = { ...(map || {}) };
+  if (on) next[key] = { s: owedSig(reply), at }; else delete next[key];
+  return Object.fromEntries(Object.entries(next).sort((a, b) => b[1].at - a[1].at).slice(0, 150));
+}
+const OWED_OFF_KEY = 'cc.owedOff';
+function owedOffRaw() { try { return localStorage.getItem(OWED_OFF_KEY); } catch { return null; } }
+function owedOffToggle(it, on) {
+  sharedSet(OWED_OFF_KEY, JSON.stringify(owedOffSet(owedOffRead(owedOffRaw()), it.key, it.reply, Date.now() - skew, on)));
+  say(on ? T('réponse attendue écartée — elle reviendra si la session redemande quelque chose', 'reply awaited dismissed — it comes back if the session asks again') : T('réponse de nouveau attendue', 'reply awaited again'));
+  renderList(); renderDetail(true);
 }
 // Ce que retient un filtre d'état : l'état de la ligne, ou « owed » — les inactives dont la réponse est attendue. PURE (testée).
 function stateHit(it, st) {
@@ -5091,6 +5129,16 @@ function renderReview() {
 }
 
 // Pastille « à toi » en tête de la 2e ligne d'un élément de la liste (demande du lanceur : runTodo ; inactive : owedIdle) : l'ellipse de la liste ne la mange pas.
+// La croix de la pastille « réponse attendue » : rien à répondre à ce message, sans rien envoyer à la session.
+function owedOffBtn(it) {
+  const b = el('span', 'owedx', '✕');
+  b.setAttribute('role', 'button'); b.tabIndex = 0;
+  b.title = T('Rien à répondre : retirer la pastille sans rien envoyer à la session. Elle reviendra si la session redemande quelque chose.', 'Nothing to answer: remove the pill without sending anything to the session. It comes back if the session asks again.');
+  b.setAttribute('aria-label', T('Rien à répondre', 'Nothing to answer'));
+  const go = e => { e.preventDefault(); e.stopPropagation(); owedOffToggle(it, true); };
+  b.onclick = go; b.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') go(e); };
+  return b;
+}
 function todoPill(sub, it) {
   { const x = runTrackTagEl(it, 'tag'); if (x) sub.prepend(x, ' '); }   // demande du lanceur : son tableau de suivi, en tête lui aussi (après la pastille « à toi »)
   const p = it.todo || it.carried;
@@ -5098,6 +5146,7 @@ function todoPill(sub, it) {
   else if (it.owed) {   // inactive déjà vue, mais son dernier message attend toujours ta réponse (owedIdle)
     const x = el('span', 'todo owed', T('👉 réponse attendue', '👉 reply awaited'));
     x.title = T('Tu as déjà vu cette session, mais son dernier message te demande encore quelque chose.', 'You have already seen this session, but its last message still asks something of you.');
+    x.append(owedOffBtn(it));
     sub.prepend(x);
   }
   return sub;
@@ -5642,7 +5691,7 @@ function adoptRecent(remote) {                     // à chaque état reçu : ce
 // de côté masquée. Chaque valeur reste dans localStorage, où le reste de la page la lit ; sharedSet la donne en plus au
 // serveur (/api/page-memory), qui rend la dernière écrite dans l'état. Les réglages propres à un écran (largeurs,
 // thème, panneaux repliés) n'en font pas partie.
-const SHARED_EXACT = ['cc.notifSeen', 'cc.newcwd', 'cc.newmodel', 'cc.chatcwd', 'cc.chatmodel', 'cc.parked.hide', 'cc.runSeen'];
+const SHARED_EXACT = ['cc.notifSeen', 'cc.newcwd', 'cc.newmodel', 'cc.chatcwd', 'cc.chatmodel', 'cc.parked.hide', 'cc.runSeen', 'cc.owedOff'];
 // Cette clé de localStorage est-elle partagée ? « cc.newcwd:<poste> » : le dernier dossier choisi pour un autre poste. PURE.
 function sharedKey(k) {
   return typeof k === 'string' && (SHARED_EXACT.includes(k) || k.startsWith('cc.newcwd:'));
@@ -7776,6 +7825,14 @@ function renderDetail(force) {
   }
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'));
   if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
+  // Réponse attendue : la croix l'écarte sans rien envoyer ; écartée : le lien la rétablit.
+  if (it.owed) chip.append(' ', owedOffBtn(it));
+  else if (it.owedOff) {
+    const a = el('a', 'lnk', T('rien à répondre', 'nothing to answer')); a.href = '#';
+    a.title = T('Tu as écarté la réponse que son dernier message attend. Clic : la marquer de nouveau attendue.', 'You dismissed the reply its last message awaits. Click: mark it awaited again.');
+    a.onclick = e => { e.preventDefault(); owedOffToggle(it, false); };
+    chip.append(' · ', a);
+  }
   if (it.status === 'shell' && it.state !== 'shell') { const t = el('span', 'tag cl', T('commande en arrière-plan', 'background command')); t.title = T('Tour terminé ; une commande lancée en arrière-plan tourne encore dans cette session', 'Turn finished; a command started in the background is still running in this session'); chip.append(t); }
   // Un sous-agent au travail tourne (étoile animée, comme une session au travail) ; une tâche programmée reste ⏰.
   if (isLive(it) && schedOf(it).length) {
