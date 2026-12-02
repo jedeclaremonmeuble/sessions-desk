@@ -840,6 +840,17 @@ ticket first, then the subject in a few words, so that your colleague recognises
 session moves on to another subject, the same command with the new title and `--rename` renames its group chat
 (needs `reuse`, see below; a one-to-one chat has no name). Each rename leaves a line in the chat: not for a rewording.
 
+When someone else has to join the exchange, the session names its thread and who comes in:
+
+```
+node ~/.claude/scripts/teams-watcher/teams-watcher.ts room camille.martin@example.com --add alex.durand@example.com --title "HD-111111 — Invoice export"
+```
+
+In its group chat the person is added and sees everything written before (Teams writes its own "added" line; needs
+`Chat.ReadWrite`, so `reuse` or `markRead`). Teams lets nobody into a one-to-one chat: there the session gets a new
+group chat with everyone, without the earlier exchange, and moves to it as it does from a taken one-to-one chat. From
+then on the session asks for its thread naming everyone (`room camille… alex… --title …`), which returns the same chat.
+
 - A session that got the one-to-one chat asks again before each new question to that person: if another session
   waits there by then, it moves to a chat of its own, and keeps it. A one-to-one chat just given to a session is held
   for it for ten minutes, the time for it to write. With several people there is no one-to-one chat: always a group.

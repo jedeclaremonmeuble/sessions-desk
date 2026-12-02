@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAsk, roomBody, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomAddBody, roomAsk, roomBody, roomFull, roomKey, roomLine, roomTitle, runLinks, saveWait,
   type ConvMsg, type GraphSend, type LinkState, type RoomReuse, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -421,6 +421,82 @@ describe('le sujet de la session change : son fil est renommé', () => {
   });
 });
 
+describe('quelqu’un rejoint le fil de la session', () => {
+  const CHAT = '19:abc@thread.v2', ONE = `19:${ME}_${CAMILLE}@unq.gbl.spaces`, ALEX = 'alex.durand@example.com', LOU = 'lou.petit@example.com';
+  let root = '', dir = '';
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'tr6-')); dir = join(root, 'teams-waits'); });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  const rooms = () => (JSON.parse(readFileSync(join(dir, '_rooms.json'), 'utf8')) as RoomState).rooms;
+  const graph = (id = '19:neuf@thread.v2') => { const calls: [string, unknown][] = []; const post: GraphSend = async (path, body) => { calls.push([path, body]); return { id }; }; return { calls, post }; };
+  const none: GraphSend = async () => { throw new Error('rien à créer'); };
+  const adder = (fail?: string) => { const added: [string, string][] = []; return { added, add: async (c: string, p: string) => { if (fail) throw new Error(fail); added.push([c, p]); } }; };
+  const plus = (o: Partial<RoomAsk> = {}) => ask({ add: [ALEX], ...o });
+
+  test('demande : personnes à ajouter vérifiées comme les autres, sans celles déjà là, et comptées dans la limite', () => {
+    expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', add: [' Lou.Petit@example.com', ALEX, CAMILLE, ALEX] })).toMatchObject({ members: [CAMILLE], add: [ALEX, LOU] });
+    expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', add: [CAMILLE] })).not.toHaveProperty('add');
+    expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', add: ['Alex Durand'] })).toContain('ni un id Entra');
+    const many = Array.from({ length: ROOM_MEMBERS_MAX }, (_, i) => `p${i}@example.com`);
+    expect(roomAsk({ sessionId: SID, members: [CAMILLE], title: 'x', add: many })).toContain('trop de personnes');
+    expect(roomFull(plus({ add: [LOU, ALEX] }))).toEqual(ask({ members: [CAMILLE, ALEX, LOU].sort() }));
+    expect(roomFull(ask())).toEqual(ask());
+  });
+  test('la personne ajoutée voit tout l’historique', () => {
+    expect(roomAddBody(ALEX)).toMatchObject({ '@odata.type': '#microsoft.graph.aadUserConversationMember', visibleHistoryStartDateTime: '0001-01-01T00:00:00Z' });
+    expect(JSON.stringify(roomAddBody(ALEX))).toContain(`users('${ALEX}')`);
+  });
+  test('fil de groupe : la personne y entre, le fil est gardé sous tout le monde, et rien n’est créé', async () => {
+    saveRoom(dir, ask(), CHAT, 'HD-111111 — Export des factures', NOW, false, ONE, ME);
+    const a = adder();
+    expect(await openRoom(dir, plus({ title: 'peu importe' }), NOW + 1, ME, none, { add: a.add })).toEqual({ chatId: CHAT, title: 'HD-111111 — Export des factures', created: false, added: true });
+    expect(a.added).toEqual([[CHAT, ALEX]]);
+    const full = roomKey(ask({ members: [CAMILLE, ALEX].sort() }));
+    expect(Object.keys(rooms())).toEqual([full]);
+    expect(rooms()[full]).toMatchObject({ chatId: CHAT, sessionId: SID, members: [CAMILLE, ALEX].sort(), from: ONE, owner: ME });
+    // Commande relancée, ou fil redemandé avec tout le monde : le même fil, personne n'est ajouté deux fois.
+    expect(await openRoom(dir, plus(), NOW + 2, ME, none, { add: a.add })).toEqual({ chatId: CHAT, title: 'HD-111111 — Export des factures', created: false, added: false });
+    expect(await openRoom(dir, ask({ members: [CAMILLE, ALEX].sort() }), NOW + 3, ME, none)).toMatchObject({ chatId: CHAT, created: false });
+    expect(a.added.length).toBe(1);
+  });
+  test('plusieurs personnes : un appel chacune', async () => {
+    saveRoom(dir, ask(), CHAT, 'x', NOW);
+    const a = adder();
+    expect(await openRoom(dir, plus({ add: [ALEX, LOU] }), NOW + 1, ME, none, { add: a.add })).toMatchObject({ added: true });
+    expect(a.added).toEqual([[CHAT, ALEX], [CHAT, LOU]]);
+  });
+  test('chat 1:1 : Teams n’y fait entrer personne — un fil de groupe avec tout le monde, et la session y déménage', async () => {
+    saveRoom(dir, ask(), ONE, 'HD-111111 — Export des factures', NOW, true);
+    const g = graph(), a = adder();
+    expect(await openRoom(dir, plus(), NOW + 1, ME, g.post, { add: a.add })).toEqual({ chatId: '19:neuf@thread.v2', title: 'HD-111111 — Export des factures', created: true, added: false, from: ONE });
+    expect(a.added).toEqual([]);
+    expect(g.calls).toEqual([['/chats', roomBody(ME, { members: [CAMILLE, ALEX].sort(), title: 'HD-111111 — Export des factures' })]]);
+    expect(rooms()[roomKey(ask({ members: [CAMILLE, ALEX].sort() }))]).toMatchObject({ chatId: '19:neuf@thread.v2', from: ONE, owner: ME });
+    expect(rooms()[roomKey(ask())]).toMatchObject({ chatId: ONE, direct: true });
+  });
+  test('aucun fil encore avec la première personne : le fil est créé avec tout le monde', async () => {
+    const g = graph();
+    expect(await openRoom(dir, plus(), NOW, ME, g.post)).toEqual({ chatId: '19:neuf@thread.v2', title: 'HD-111111 — Export des factures', created: true, added: false });
+    expect(g.calls.length).toBe(1);
+  });
+  test('droit absent, refus de Teams, renommage demandé en même temps : dit, et le fil reste gardé comme avant', async () => {
+    saveRoom(dir, ask(), CHAT, 'x', NOW);
+    expect(await openRoom(dir, plus(), NOW, ME, none)).toContain('"reuse"');
+    expect(await openRoom(dir, plus(), NOW, ME, none, { add: adder('Graph 403 sur /chats/<chat>/members').add })).toBe('personne non ajoutée au fil : Graph 403 sur /chats/<chat>/members');
+    expect(await openRoom(dir, plus({ rename: CHAT }), NOW, ME, none, { add: adder().add })).toContain('--rename');
+    expect(Object.keys(rooms())).toEqual([roomKey(ask())]);
+  });
+  test('ce que la session lit : qui est entré, un fil neuf depuis un 1:1, et la consigne de nommer tout le monde ensuite', () => {
+    const added = roomLine({ chatId: CHAT, title: 'HD-111111 — Export', created: false, added: true }, 2);
+    expect(added).toContain('la personne ajoutée vient d\'entrer');
+    expect(added).toContain('nomme toutes ces personnes');
+    expect(roomLine({ chatId: CHAT, title: 'x', created: false, added: true }, 3)).toContain('les personnes ajoutées viennent');
+    const fresh = roomLine({ chatId: CHAT, title: 'x', created: true, added: false, from: ONE }, 2);
+    expect(fresh).toContain('fil dédié créé');
+    expect(fresh).toContain('Ce fil est neuf');
+    expect(roomLine({ chatId: CHAT, title: 'x', created: true }, 1)).not.toContain('neuf');
+  });
+});
+
 describe('connexion sous un autre compte', () => {
   const ADMIN = '99999999-aaaa-4bbb-8ccc-999999999999';
   let root = '', dir = '';
@@ -503,6 +579,24 @@ describe('la commande « room »', () => {
     }
     // Même titre : rien à renommer, le fil est rendu.
     expect(run(['room', CAMILLE, '--title', 'HD-111111 — Export', '--rename', '--session', SID], on).stdout).toContain('chatId 19:abc@thread.v2');
+  });
+  test('« --add » : sans personne, ou avec « --rename », refusé ; le fil déjà tenu avec tout le monde est rendu sans jeton ni réseau', () => {
+    const ALEX = 'alex.durand@example.com', both = [CAMILLE, ALEX].sort();
+    const waits = join(root, 'waits'); mkdirSync(waits);
+    writeFileSync(join(waits, '_rooms.json'), JSON.stringify({ v: 1, rooms: { [`${SID}|${both.join(',')}`]: { chatId: '19:abc@thread.v2', sessionId: SID, members: both, title: 'HD-111111 — Export', at: NOW } } } satisfies RoomState));
+    const on = { enabled: true, rooms: { enabled: true } };
+    const bare = run(['room', CAMILLE, '--title', 'x', '--session', SID, '--add'], on);
+    expect(bare.status).toBe(1);
+    expect(bare.stderr).toContain('--add');
+    expect(run(['room', CAMILLE, '--add', ALEX, '--rename', '--title', 'x', '--session', SID], on).stderr).toContain('l\'un après l\'autre');
+    for (const args of [['room', CAMILLE, '--add', ALEX, '--title', 'x', '--session', SID], ['room', '--add=' + ALEX, CAMILLE, '--session', SID, '--title', 'x']]) {
+      const r = run(args, on);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain('chatId 19:abc@thread.v2');
+      expect(r.stdout).toContain('nomme toutes ces personnes');
+    }
+    const j = run(['room', '--stdin'], on, JSON.stringify({ sessionId: SID, members: [CAMILLE], add: [ALEX], title: 'x' }));
+    expect(JSON.parse(j.stdout)).toMatchObject({ chatId: '19:abc@thread.v2', created: false, added: false });
   });
   test('un fil déjà connu est rendu sans jeton ni réseau, en texte ou en JSON', () => {
     const waits = join(root, 'waits'); mkdirSync(waits);
