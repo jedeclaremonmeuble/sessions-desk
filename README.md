@@ -1248,7 +1248,22 @@ A flag that is only `touched` is never flagged: detection in a diff can be wrong
 launcher request shows the same block, and when its diagnosis concludes to a flag to switch (`fixFlags` in the
 launcher's `stages.json`), the banner names the flag and its state. Once a request is in production, the launcher
 can also publish the flags of the delivery (`flagsOff`, `flagsOn`): a flag still off reads "in production, inactive"
-instead of "shipped and deployed", so code that is deployed but switched off is not mistaken for a live feature. A command that fails or prints something else
+instead of "shipped and deployed", so code that is deployed but switched off is not mistaken for a live feature.
+
+The same command can report **configuration settings** a delivery requires: a value kept in another tool that must
+be set in each environment for the shipped code to take effect. Give the entry `"kind": "setting"`, an optional
+`label`, and one of these states per environment: `set`, `unset`, or `differs` (set, with another value than the one
+announced); `detail` says the value read and shows on hover. Anything else reads "unknown", never "not set".
+
+```json
+{ "name": "APP:permissions/export", "kind": "setting", "label": "Right to export",
+  "envs": [ { "name": "dev", "state": "set", "detail": "granted to A, B" }, { "name": "prod", "state": "unset" } ] }
+```
+
+A setting shows in the same block (⚙️). Once the pull request is merged, the line of the session carries an orange
+tag while a declared setting is `unset` or `differs` in the last environment, and the banner of a launcher request
+in production names the settings still to set. A launcher card of kind `setting` reads "setting to set in
+production" and, like the flag card, does not count as an unanswered question of the delivery. A command that fails or prints something else
 leaves the last reading in place, flagged. `modules.flags` is a protected setting; it applies without
 a restart.
 

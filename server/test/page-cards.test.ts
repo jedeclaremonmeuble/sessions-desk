@@ -239,6 +239,10 @@ describe('carte répondue : la décision reste à l’écran', () => {
     expect(fns.decisionRuns('flag', runs).map((r) => r.dir)).toEqual(['f2', 'f1']);
     expect(fns.decisionRuns('kpi', runs).map((r) => r.dir)).toEqual(['k2', 'k1']);
     expect(fns.decisionRuns('script', runs)).toEqual([]);
+    // Un réglage à poser : un run par ligne du plan (« setting0 », « setting1 »), jamais mêlé aux autres cartes.
+    const withSetting = [{ dir: 's1', at: t + 5000, phase: 'setting1' }, { dir: 's0', at: t, phase: 'setting0' }, ...runs];
+    expect(fns.decisionRuns('setting', withSetting).map((r) => r.dir)).toEqual(['s1', 's0']);
+    expect(fns.decisionRuns('arbitrage', withSetting).map((r) => r.dir)).toEqual(['m']);
     // Une carte qui n'est pas d'étape (arbitrage…) : tous les runs, sauf ceux des étapes.
     expect(fns.decisionRuns('arbitrage', runs).map((r) => r.dir)).toEqual(['m']);
     expect(fns.decisionRuns('', null)).toEqual([]);

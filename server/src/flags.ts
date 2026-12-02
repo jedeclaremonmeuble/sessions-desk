@@ -21,6 +21,10 @@
 //                 { "name": "prod", "state": "partial", "detail": "10 %", "restrictions": ["userId parmi a, b"] } ] } ],
 //     "sessions": [ { "id": "…", "flags": [ { "name": "mon-flag", "why": ["created", "plan"] } ] } ],
 //     "tickets": [ { "id": "111111", "flags": [ { "name": "mon-flag", "why": ["diagnostic"] } ] } ] }
+// - flags[].kind : "setting" pour un RÉGLAGE de configuration que la livraison exige (une valeur tenue par un autre
+//   outil, à poser dans chaque environnement) ; absent ou autre : un feature flag. Un réglage a les états set (posé),
+//   unset (absent), differs (posé avec une autre valeur que celle annoncée) ; `label` le nomme en clair (facultatif),
+//   `detail` dit la valeur lue. La ligne de la session le signale tant qu'il n'est pas posé après le merge ;
 // - flags[].name : obligatoire ; missing : l'outil ne connaît pas ce flag (le code qui le lit obtient « éteint ») ;
 // - envs[].state : on, off, partial ; toute autre valeur est gardée telle quelle et montrée en gris (« inconnu ») ;
 // - sessions[].flags[].why : pourquoi le flag est rattaché à la session — created (la branche le déclare), touched
@@ -43,7 +47,7 @@ const HTTP_URL = /^https?:\/\/[^\s"'<>]+$/i;
 
 export interface FlagEnv { name: string; state: string; detail: string; restrictions: string[] }
 /** Un flag d'une session, tel que sa fiche le montre. */
-export interface SessionFlag { name: string; url: string; missing: boolean; envs: FlagEnv[]; why: string[] }
+export interface SessionFlag { name: string; url: string; missing: boolean; envs: FlagEnv[]; why: string[]; kind?: 'setting'; label?: string }
 /** Ce qu'une session porte dans l'état (`sessions[].flags`) : ses flags, l'heure du relevé, et s'il a échoué depuis. */
 export interface SessionFlags { at: number; error: boolean; list: SessionFlag[] }
 export interface FlagsModule { command: string[]; everyMinutes: number }
@@ -71,7 +75,7 @@ function readEnvs(v: unknown): FlagEnv[] {
     if (!e || !name || seen.has(name)) continue;
     seen.add(name);
     const restrictions = (Array.isArray(e.restrictions) ? e.restrictions : []).map((r) => text(r, 160)).filter(Boolean).slice(0, MAX_RESTRICTIONS);
-    envs.push({ name, state: text(e.state, 20).toLowerCase(), detail: text(e.detail, 40), restrictions });
+    envs.push({ name, state: text(e.state, 20).toLowerCase(), detail: text(e.detail, 80), restrictions });
     if (envs.length >= MAX_ENVS) break;
   }
   return envs;
@@ -90,7 +94,9 @@ export function readFlags(out: string, asked: ReadonlySet<string>, askedTickets:
     const f = obj(x); const name = f ? text(f.name, 100) : '';
     if (!f || !name || flags.has(name)) continue;
     const url = text(f.url, 300);
-    flags.set(name, { name, url: HTTP_URL.test(url) ? url : '', missing: f.missing === true, envs: readEnvs(f.envs) });
+    const label = text(f.label, 120);
+    flags.set(name, { name, url: HTTP_URL.test(url) ? url : '', missing: f.missing === true, envs: readEnvs(f.envs),
+      ...(f.kind === 'setting' ? { kind: 'setting' as const, ...(label ? { label } : {}) } : {}) });
     if (flags.size >= MAX_FLAGS) break;
   }
   return { sessions: readOwners(root.sessions, flags, SESSION_ID, asked), tickets: readOwners(root.tickets, flags, TICKET_ID, askedTickets) };

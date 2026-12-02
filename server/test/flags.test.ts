@@ -47,6 +47,17 @@ describe('sortie de la commande', () => {
       envs: [{ name: 'dev', state: 'on', detail: '', restrictions: [] }, { name: 'prod', state: 'partial', detail: '10 %', restrictions: ['userId parmi a, b'] }] }]);
     expect(r.has(S2)).toBe(false);
   });
+  test('un réglage de configuration garde son genre et son libellé ; un flag n\'en porte pas', () => {
+    const r = readFlags(out({
+      flags: [{ name: 'CLE:droits/exporter', kind: 'setting', label: 'Droit d\'exporter', envs: [{ name: 'dev', state: 'set', detail: 'attribué à A, B' }, { name: 'prod', state: 'UNSET' }] },
+        { name: 'mon-flag', kind: 'autre', label: 'ignoré', envs: [] }, { name: 'nu', kind: 'setting', envs: [] }],
+      sessions: [{ id: S1, flags: [{ name: 'CLE:droits/exporter', why: ['plan'] }, { name: 'mon-flag', why: ['created'] }, { name: 'nu', why: ['plan'] }] }],
+    }), asked)!.sessions.get(S1)!;
+    expect(r[0]).toEqual({ name: 'CLE:droits/exporter', url: '', missing: false, why: ['plan'], kind: 'setting', label: 'Droit d\'exporter',
+      envs: [{ name: 'dev', state: 'set', detail: 'attribué à A, B', restrictions: [] }, { name: 'prod', state: 'unset', detail: '', restrictions: [] }] });
+    expect('kind' in r[1]!).toBe(false); expect('label' in r[1]!).toBe(false);
+    expect(r[2]).toMatchObject({ name: 'nu', kind: 'setting' }); expect('label' in r[2]!).toBe(false);
+  });
   test('un flag que l\'outil ne connaît pas est dit absent', () => {
     const r = readFlags(out({ flags: [flag('jamais-cree', { missing: true, envs: [] })], sessions: [{ id: S1, flags: [{ name: 'jamais-cree' }] }] }), asked)!.sessions;
     expect(r.get(S1)![0]).toMatchObject({ missing: true, envs: [], why: [] });
