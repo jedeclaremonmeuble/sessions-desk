@@ -28,7 +28,8 @@
         "enabled": false,
         "always": false,
         "reuse": false,
-        "icon": false
+        "icon": false,
+        "hide": false
       },
       "inbound": {
         "enabled": false,

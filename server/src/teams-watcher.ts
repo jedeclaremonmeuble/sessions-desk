@@ -2621,7 +2621,7 @@ export const defaultConfig: WatcherConfig = {
 };
 /** Portée demandée au « login » : celles des emails et des fils lus en plus quand ils sont allumés (le jeton de rafraîchissement les couvre alors toutes). */
 export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope'>>): string =>
-  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && cfg.rooms.reuse ? cfg.readScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
+  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
 const pwsh = () => (process.platform === 'win32' ? 'pwsh.exe' : 'pwsh');
 function protect(secret: string): string {
   return execFileSync(pwsh(), ['-NoProfile', '-NonInteractive', '-Command', 'ConvertTo-SecureString $env:SD_SECRET -AsPlainText -Force | ConvertFrom-SecureString'],
@@ -2928,13 +2928,13 @@ async function followByHub(cfg: WatcherConfig, cmd: 'follow' | 'unfollow', chatI
 }
 // ─────────────── fil dédié ───────────────
 
-export interface RoomsConfig { enabled: boolean; /** Toujours un fil de groupe, même quand le chat 1:1 est libre. */ always?: boolean; /** Reprendre (et renommer) le fil de groupe qu'une session terminée a laissé, plutôt que d'en créer un. */ reuse?: boolean; /** Un emoji en tête du titre de chaque fil de groupe, propre à la session : les fils se distinguent dans la liste des chats. */ icon?: boolean }
+export interface RoomsConfig { enabled: boolean; /** Toujours un fil de groupe, même quand le chat 1:1 est libre. */ always?: boolean; /** Reprendre (et renommer) le fil de groupe qu'une session terminée a laissé, plutôt que d'en créer un. */ reuse?: boolean; /** Un emoji en tête du titre de chaque fil de groupe, propre à la session : les fils se distinguent dans la liste des chats. */ icon?: boolean; /** Masquer dans Teams, pour l'utilisateur, les fils de groupe d'une session fermée. */ hide?: boolean }
 export const normRooms = (raw: unknown): RoomsConfig => {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; always?: unknown; reuse?: unknown; icon?: unknown };
-  return { enabled: r.enabled === true, ...(r.always === true ? { always: true } : {}), ...(r.reuse === true ? { reuse: true } : {}), ...(r.icon === true ? { icon: true } : {}) };
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; always?: unknown; reuse?: unknown; icon?: unknown; hide?: unknown };
+  return { enabled: r.enabled === true, ...(r.always === true ? { always: true } : {}), ...(r.reuse === true ? { reuse: true } : {}), ...(r.icon === true ? { icon: true } : {}), ...(r.hide === true ? { hide: true } : {}) };
 };
 /** Un fil dédié : le chat de groupe créé pour une session et ces personnes. */
-export interface Room { chatId: string; sessionId: string; members: string[]; title: string; at: number; /** Le chat 1:1 avec la personne, libre quand la session l'a demandé — pas un fil créé pour elle. */ direct?: boolean; /** Fil de groupe : le chat 1:1 qui était pris quand la session l'a reçu — elle en déménage. */ from?: string; /** Le compte (id Entra) sous lequel le poste qui lit Teams a créé ou repris ce fil de groupe. */ owner?: string }
+export interface Room { chatId: string; sessionId: string; members: string[]; title: string; at: number; /** Le chat 1:1 avec la personne, libre quand la session l'a demandé — pas un fil créé pour elle. */ direct?: boolean; /** Fil de groupe : le chat 1:1 qui était pris quand la session l'a reçu — elle en déménage. */ from?: string; /** Le compte (id Entra) sous lequel le poste qui lit Teams a créé ou repris ce fil de groupe. */ owner?: string; /** Dernière passe (à `ROOM_SEEN_EVERY_MS` près) où la session du fil était ouverte sur ce poste. */ seen?: number; /** Fil masqué dans Teams pour l'utilisateur, à cet instant (réglage `rooms.hide`). */ hidden?: number }
 export interface RoomState { v: 1; rooms: Record<string, Room> }
 /** Ce qu'une session demande : son id, les personnes (id Entra ou adresse de connexion), le titre du fil. */
 export interface RoomAsk { sessionId: string; members: string[]; title: string; /** Un fil de groupe, même si le 1:1 paraît libre à celui qui répond. */ group?: boolean; /** Fils de groupe que des sessions terminées du poste demandeur ont laissés avec ces personnes : à reprendre plutôt que d'en créer un. */ reuse?: string[]; /** Le fil de groupe de la session, à renommer au titre demandé (son sujet a changé). */ rename?: string; /** Personnes à faire entrer dans le fil que la session a avec `members` (aucune n'y est déjà). */ add?: string[]; /** L'emoji de la session (un de `ROOM_ICONS`), à mettre en tête du titre d'un fil de groupe. */ icon?: string }
@@ -2976,7 +2976,7 @@ export const roomTitles = (a: Pick<RoomAsk, 'title' | 'icon'>): string[] => (a.i
 export const plainTitle = (title: string): string => { const e = iconOf(title); return e ? title.slice(e.length + 1) : title; };
 /** Ce que la page montre des fils d'une session : son emoji (celui de son fil le plus récent qui en porte un) et ses
  *  fils de groupe, le plus récent d'abord. */
-export interface SessionRooms { icon?: string; chats: { chatId: string; title: string }[] }
+export interface SessionRooms { icon?: string; chats: { chatId: string; title: string; /** Masqué dans Teams depuis la fermeture de la session. */ hidden?: boolean }[] }
 export const ROOMS_SHOWN = 200;
 /** Les fils de groupe par session, pour la page : les `ROOMS_SHOWN` plus récents. Un chat 1:1 n'est pas un fil de la
  *  session (il n'a ni nom ni emoji). Pur. */
@@ -2985,7 +2985,7 @@ export function roomsBySession(rooms: Room[]): Record<string, SessionRooms> {
   for (const r of rooms.filter((x) => !x.direct && ROOM_CHAT.test(x.chatId) && typeof x.title === 'string' && safeSid(x.sessionId)).sort((x, y) => y.at - x.at).slice(0, ROOMS_SHOWN)) {
     const s = out.get(r.sessionId) ?? { chats: [] }, e = iconOf(r.title);
     if (e && !s.icon) s.icon = e;
-    s.chats.push({ chatId: r.chatId, title: r.title });
+    s.chats.push({ chatId: r.chatId, title: r.title, ...(r.hidden ? { hidden: true } : {}) });
     out.set(r.sessionId, s);
   }
   return Object.fromEntries(out);
@@ -3068,9 +3068,11 @@ export function saveRoom(dir: string, a: RoomAsk, chatId: string, title: string,
   // Même fil, même session (renommé, redemandé) : le 1:1 qu'il remplace reste connu.
   from ??= rooms[roomKey(a)]?.chatId === chatId ? rooms[roomKey(a)]!.from : undefined;
   owner ??= Object.values(rooms).find((r) => r.chatId === chatId && !r.direct)?.owner;
+  // Même fil, même session : ce que les passes en ont noté reste (session vue ouverte, fil masqué).
+  const prev = rooms[roomKey(a)]?.chatId === chatId && !direct ? rooms[roomKey(a)] : undefined;
   // Un fil de groupe n'a qu'une session : repris par celle-ci, il quitte celle qui l'avait.
   if (!direct) for (const [k, r] of Object.entries(rooms)) if (r.chatId === chatId && k !== roomKey(a)) delete rooms[k];
-  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [roomKey(a)]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now, ...(direct ? { direct: true } : {}), ...(from && !direct ? { from } : {}), ...(owner && !direct ? { owner } : {}) } } } satisfies RoomState));
+  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [roomKey(a)]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now, ...(direct ? { direct: true } : {}), ...(from && !direct ? { from } : {}), ...(owner && !direct ? { owner } : {}), ...(prev?.seen ? { seen: prev.seen } : {}), ...(prev?.hidden ? { hidden: prev.hidden } : {}) } } } satisfies RoomState));
 }
 const liveIn = (waits: Wait[], chatId: string) => waits.some((w) => w.chatId === chatId && w.channel !== 'mail' && LIVE.has(w.status));
 /** Fils de groupe de CE poste à reprendre pour cette demande : mêmes personnes, session fermée (`open` : les sessions
@@ -3195,6 +3197,90 @@ async function roomByHub(cfg: WatcherConfig, a: RoomAsk): Promise<RoomAnswer | s
     if (a.add?.length && typeof j.added !== 'boolean') return 'le poste qui lit Teams ne connaît pas « --add » : le mettre à jour';
     return { ...(typeof j.added === 'boolean' ? { added: j.added } : {}), chatId: j.chatId, title: typeof j.title === 'string' && j.title ? j.title : a.title, created: j.created === true, ...(j.reused === true ? { reused: true } : {}), ...(j.renamed === true ? { renamed: true } : {}), ...(j.direct === true ? { direct: true } : {}), ...(typeof j.from === 'string' && j.from && j.from.length <= 200 ? { from: j.from } : {}), ...(typeof j.followed === 'boolean' ? { followed: j.followed } : {}) };
   } catch (e) { return `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`; }
+}
+/** Masquage (`rooms.hide`) : un fil est masqué une fois sa session absente du poste depuis `ROOM_GONE_MS` ; la
+ *  présence d'une session se note au plus toutes les `ROOM_SEEN_EVERY_MS` ; `ROOM_HIDE_MAX` fils par passe. */
+export const ROOM_GONE_MS = 20 * 60_000, ROOM_SEEN_EVERY_MS = 5 * 60_000, ROOM_HIDE_MAX = 20;
+/** Ce qu'une passe fait des fils de groupe du poste. `seen` : clés des fils dont la session est ouverte (`open`), à
+ *  noter. `hide` : fils à masquer — session vue ouverte ICI un jour (un poste veilleur garde aussi les fils des
+ *  sessions des autres postes, qu'il ne voit jamais : il n'y touche pas), absente depuis `ROOM_GONE_MS` (un état
+ *  vide le temps d'un redémarrage ne masque rien), aucune attente vivante dans le fil (une session fermée qui attend
+ *  une réponse n'a pas fini), et pas déjà masqué depuis qu'elle a été vue. Pur. */
+export function roomsToHide(rooms: Record<string, Room>, open: ReadonlySet<string>, waits: Wait[], now: number, me: string | null): { seen: string[]; hide: string[] } {
+  const seen: string[] = [], hide: string[] = [];
+  for (const [k, r] of Object.entries(rooms)) {
+    if (!r || r.direct || !ROOM_CHAT.test(r.chatId) || !roomMine(r, me)) continue;
+    if (open.has(r.sessionId)) { if (!r.seen || now - r.seen >= ROOM_SEEN_EVERY_MS) seen.push(k); }
+    else if (r.seen && now - r.seen >= ROOM_GONE_MS && !(r.hidden && r.hidden >= r.seen) && !liveIn(waits, r.chatId) && !hide.includes(r.chatId)) hide.push(r.chatId);
+  }
+  return { seen, hide: hide.slice(0, ROOM_HIDE_MAX) };
+}
+/** Note dans le registre ce qu'une passe ou une demande a constaté : sessions vues ouvertes (clés), fils masqués ou
+ *  réaffichés (ids de chat). Le registre est relu juste avant : un fil créé entre-temps y reste. */
+export function markRooms(dir: string, m: { seen?: string[]; hidden?: string[]; shown?: string[] }, now: number): void {
+  const st = readJson<RoomState>(roomsFile(dir));
+  if (st?.v !== 1 || !st.rooms || typeof st.rooms !== 'object') return;
+  let changed = false;
+  for (const [k, r] of Object.entries(st.rooms)) {
+    if (m.seen?.includes(k)) { r.seen = now; changed = true; }
+    if (m.hidden?.includes(r.chatId) && !r.direct) { r.hidden = now; changed = true; }
+    if (m.shown?.includes(r.chatId) && r.hidden) { delete r.hidden; changed = true; }
+  }
+  if (changed) writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: st.rooms } satisfies RoomState));
+}
+/** Ce qu'un masquage ou un réaffichage a donné : les fils faits, et ce qui a été refusé. */
+export interface RoomsVisible { done: string[]; errors: string[] }
+/** La part d'une passe pour les fils des sessions fermées : note les sessions ouvertes, fait masquer (`hide` : Graph ici,
+ *  ou le poste qui lit Teams) les fils dont la session est partie, et note ceux qui l'ont été. */
+export async function runRoomHide(dir: string, open: ReadonlySet<string>, waits: Wait[], now: number, me: string | null, hide: (chatIds: string[]) => Promise<RoomsVisible>): Promise<{ hidden: number; errors: string[] }> {
+  const plan = roomsToHide(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}, open, waits, now, me);
+  let r: RoomsVisible = { done: [], errors: [] };
+  if (plan.hide.length) { try { r = await hide(plan.hide); } catch (e) { r = { done: [], errors: [String((e as Error).message)] }; } }
+  const hidden = r.done.filter((c) => plan.hide.includes(c));
+  if (plan.seen.length || hidden.length) markRooms(dir, { seen: plan.seen, hidden }, now);
+  return { hidden: hidden.length, errors: [...new Set(r.errors.map((e) => `fil masqué : ${e}`))] };
+}
+/** Une demande de masquage ou de réaffichage reçue d'un autre poste (`room --stdin`) : `{ hide: [...] }` ou
+ *  `{ show: [...] }`, des ids de chat de groupe, `ROOM_HIDE_MAX` au plus ; null : ce n'en est pas une. Pur. */
+export function roomVisAsk(raw: unknown): { what: 'hide' | 'show'; chatIds: string[] } | null {
+  const r = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as { hide?: unknown; show?: unknown; sessionId?: unknown };
+  const what = Array.isArray(r.hide) ? 'hide' : Array.isArray(r.show) ? 'show' : null;
+  if (!what || r.sessionId !== undefined) return null;
+  const ids = (r[what] as unknown[]).filter((c): c is string => typeof c === 'string' && ROOM_CHAT.test(c));
+  return { what, chatIds: [...new Set(ids)].slice(0, ROOM_HIDE_MAX) };
+}
+/** Les fils de groupe que CE poste garde sous le compte d'aujourd'hui, parmi `chatIds` : rien d'autre ne se masque. Pur. */
+export function roomsOwned(rooms: Record<string, Room>, chatIds: string[], me: string | null): string[] {
+  const known = new Set(Object.values(rooms).filter((r) => r && !r.direct && roomMine(r, me)).map((r) => r.chatId));
+  return chatIds.filter((c) => ROOM_CHAT.test(c) && known.has(c));
+}
+/** Masque ou réaffiche des fils pour l'utilisateur, sur le poste qui lit Teams (`Chat.ReadWrite`). Le collègue ne voit
+ *  rien ; Teams réaffiche de lui-même un fil masqué quand quelqu'un y écrit. */
+async function roomsVisible(cfg: WatcherConfig, dir: string, what: 'hide' | 'show', chatIds: string[]): Promise<RoomsVisible> {
+  const me = readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null;
+  const ids = roomsOwned(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}, chatIds, me), out: RoomsVisible = { done: [], errors: [] };
+  if (!ids.length) return out;
+  if (!me) return { ...out, errors: ['_me.json absent : relancer « login »'] };
+  let token: string;
+  try { token = await accessToken(cfg, dir, cfg.readScope); } catch (e) { return { ...out, errors: [`${String((e as Error).message)} — relancer « login » pour accorder Chat.ReadWrite`] }; }
+  const tenantId = tokenTenant(token);
+  if (!tenantId) return { ...out, errors: ['locataire absent du jeton'] };
+  const errors = new Set<string>();
+  for (const c of ids) {
+    try { await graphPost(token, `/chats/${encodeURIComponent(c)}/${what === 'hide' ? 'hideForUser' : 'unhideForUser'}`, { user: { id: me, tenantId } }); out.done.push(c); }
+    catch (e) { errors.add(String((e as Error).message)); }
+  }
+  return { ...out, errors: [...errors] };
+}
+/** La même demande, par le poste qui lit Teams (ce poste-ci n'a pas de jeton). */
+async function roomsVisibleByHub(cfg: WatcherConfig, what: 'hide' | 'show', chatIds: string[]): Promise<RoomsVisible> {
+  try {
+    const r = await fetch(`${cfg.serverUrl}/api/peer/${cfg.hub}/teams-room`, { method: 'POST', headers: { origin: cfg.serverUrl, 'content-type': 'application/json' }, body: JSON.stringify({ [what]: chatIds }), signal: AbortSignal.timeout(35_000) });
+    const j = await r.json().catch(() => ({})) as { done?: unknown; errors?: unknown; error?: unknown };
+    if (typeof j.error === 'string' && j.error) return { done: [], errors: [j.error] };
+    if (!r.ok || !Array.isArray(j.done)) return { done: [], errors: [`poste veilleur « ${cfg.hub} » : HTTP ${r.status}`] };
+    return { done: j.done.filter((c): c is string => typeof c === 'string' && chatIds.includes(c)), errors: (Array.isArray(j.errors) ? j.errors : []).filter((e): e is string => typeof e === 'string').slice(0, 5) };
+  } catch (e) { return { done: [], errors: [`poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`] }; }
 }
 /** Les appels Graph d'une demande de fil, sur le poste qui lit Teams : création (`Chat.Create`), puis dernier message,
  *  renommage et ajout d'une personne (`Chat.ReadWrite`, que « login » n'obtient qu'avec « reuse » ou « markRead »). */
@@ -3614,8 +3700,8 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
   }
 }
 
-export interface PassResult { live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number } }
-export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Poste veilleur et autres postes (tests). */ hubAsk?: (items: GraphItem[]) => Promise<unknown>; shareAsk?: (machine: string) => Promise<{ status: number; body: unknown }>; selfName?: () => Promise<string | null>; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
+export interface PassResult { live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Fils de sessions fermées masqués dans Teams. */ hidden?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number } }
+export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Masquage des fils (tests). */ roomHide?: (chatIds: string[]) => Promise<RoomsVisible>; /** Poste veilleur et autres postes (tests). */ hubAsk?: (items: GraphItem[]) => Promise<unknown>; shareAsk?: (machine: string) => Promise<{ status: number; body: unknown }>; selfName?: () => Promise<string | null>; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
 export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions): Promise<PassResult> {
   const now = opts.now ?? Date.now(), cal = cfg.calendar;
   const res: PassResult = { live: 0, checked: 0, replied: 0, injected: 0, reminded: 0, alerted: 0, reopened: 0, takenOver: 0, expired: 0, errors: [] };
@@ -3836,6 +3922,16 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
     if (r.marked) res.read = r.marked;
     res.errors.push(...r.errors);
   }
+  if (cfg.rooms.enabled && cfg.rooms.hide && !opts.dryRun) {
+    // Fils des sessions fermées : masqués dans Teams pour l'utilisateur. Serveur injoignable : rien — une liste absente ne dit pas qui est fermé.
+    const open = await getSessions();
+    if (open) {
+      const r = await runRoomHide(dir, new Set(open.map((s) => s.sessionId)), [...loadWaits(dir), ...foreignWaits(dir, now)], now, readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null,
+        opts.roomHide ?? ((ids) => (cfg.hub ? roomsVisibleByHub(cfg, 'hide', ids) : roomsVisible(cfg, dir, 'hide', ids))));
+      if (r.hidden) res.hidden = r.hidden;
+      res.errors.push(...r.errors);
+    }
+  }
   writeSummary(dir, now, cfg.reminders, cal);
   return res;
 }
@@ -3987,8 +4083,17 @@ async function main(argv: string[]): Promise<number> {
       const icon = cfg.rooms.icon ? roomIcon(sid, Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {})) : null;
       raw = { sessionId: sid, members, title: f.title ?? '', ...(added.length ? { add: added } : {}), ...(icon ? { icon } : {}) };
     }
+    // Un autre poste fait masquer (ou réafficher) des fils de ses sessions : ce poste-ci a le jeton, et ne touche qu'aux fils de son registre.
+    const vis = json ? roomVisAsk(raw) : null;
+    if (vis) {
+      if (!cfg.rooms.hide) { console.error('masquage des fils éteint sur le poste veilleur : { "rooms": { "hide": true } } dans modules.teams (config.json)'); return 1; }
+      if (cfg.hub) { console.error('ce poste ne lit pas Teams lui-même'); return 1; }
+      process.stdout.write(JSON.stringify(await roomsVisible(cfg, dir, vis.what, vis.chatIds))); return 0;
+    }
     const ask = roomAsk(raw);
     if (typeof ask === 'string') { console.error(ask); return 1; }
+    // Fils que ce poste a masqués (session fermée) : celui que la demande rend sera réaffiché.
+    const wasHidden = new Set(json ? [] : Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}).filter((r) => r.hidden).map((r) => r.chatId));
     // Demande d'un autre poste : son nom (la session vit là-bas, c'est lui qui recevra la suite du fil).
     const machine = json ? normMachine((raw as { machine?: unknown } | null)?.machine) : null;
     // Le 1:1 d'abord, tant qu'il est libre : ce que ce poste sait des attentes (les siennes, celles des postes qui lisent par lui).
@@ -4021,6 +4126,11 @@ async function main(argv: string[]): Promise<number> {
       ans = await openRoom(dir, want, Date.now(), readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, post, { ...(waits ? { waits } : {}), ...(cfg.rooms.reuse ? { reuse } : {}), ...(cfg.rooms.reuse || cfg.markRead ? { add } : {}) });
     }
     if (typeof ans === 'string') { console.error(ans); return 1; }
+    // Fil masqué à la fermeture de sa session, et redemandé (session rouverte, ou fil repris) : il revient dans la liste des chats.
+    if (wasHidden.has(ans.chatId)) {
+      const shown = await (cfg.hub ? roomsVisibleByHub(cfg, 'show', [ans.chatId]) : roomsVisible(cfg, dir, 'show', [ans.chatId])).catch(() => null);
+      if (shown?.done.length) markRooms(dir, { shown: shown.done }, Date.now());
+    }
     // Suivi : posé par le poste qui lit Teams (c'est lui qui tient les liens), à chaque demande — un lien perdu revient.
     if (!cfg.hub && !ans.direct) ans = { ...ans, followed: cfg.conversations.enabled && (!json || !!machine) && followRoom(dir, ans.chatId, ask.sessionId, Date.now(), machine, ans.reused === true) === null };
     if (json) process.stdout.write(JSON.stringify(ans)); else console.log(roomLine(ans, full.members.length));
@@ -4111,7 +4221,7 @@ async function main(argv: string[]): Promise<number> {
     const line = JSON.stringify({ at: t0, ms: Date.now() - t0, ...r, inbound: i ? { ...i, preview: undefined } : undefined });
     console.log(line);
     for (const p of i?.preview ?? []) console.log(`  demande entrante — ${p}`);
-    if (r.live || r.read || r.links || r.errors.length || (i && (i.opened || i.followed || i.skipped || i.deferred))) appendFileSync(join(dir, '_watcher.log'), line + '\n');
+    if (r.live || r.read || r.hidden || r.links || r.errors.length || (i && (i.opened || i.followed || i.skipped || i.deferred))) appendFileSync(join(dir, '_watcher.log'), line + '\n');
     return 0;
   } catch (e) {
     appendFileSync(join(dir, '_watcher.log'), JSON.stringify({ at: t0, error: String((e as Error).message) }) + '\n');

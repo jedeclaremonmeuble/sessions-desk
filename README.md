@@ -878,6 +878,14 @@ then on the session asks for its thread naming everyone (`room camilleâ€¦ alexâ€
   renames every group chat of the session, in your name: Teams writes its own "renamed the conversation" line in
   each, so your colleagues see it. Emojis the threads of other sessions carry are dimmed, not forbidden. It needs
   `icon` on the machine of the session and `reuse` (renaming) on the machine that reads Teams.
+- `"rooms": { "enabled": true, "hide": true }` hides the group chats of a session from your Teams chat list once
+  the session has been closed for twenty minutes, so the list keeps the subjects still open. Hidden for you only:
+  your colleagues see no change, and nothing is written in the chat. A chat is left alone while a session still
+  waits for a reply in it. Teams brings a hidden chat back by itself when someone writes in it; the watcher brings
+  it back when the session, reopened, asks for its thread again or when another session takes it over. Only the
+  threads of sessions the machine saw open after the setting was turned on are hidden: older ones stay as they are.
+  Hiding asks for `Chat.ReadWrite`: sign in again once. With a hub, turn it on on both machines. The session's sheet
+  says "hidden in Teams" next to such a thread.
 - The same session asking the same person again gets the same chat, and so does the session that takes over after a
   context handoff. Another session gets another chat.
 - Creating the chat sends nothing: the first message is the session's question.
