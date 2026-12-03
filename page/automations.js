@@ -198,6 +198,7 @@ function renderPassDetail(it, force) {
         const name = passFile.slice(it.key.length + 1);
         if (name.endsWith('.png')) { const img = el('img', 'lview'); img.src = passFileUrl(it, name); body.append(img); }
         else if (name.endsWith('.html') && passFileText !== '…') body.append(noteFrame(passFileText || ''));
+        else if (passFileText === '…') body.append(loader(T('lecture…', 'loading…')));
         else body.append(el('pre', 'lview', passFileText));
       }
     }
