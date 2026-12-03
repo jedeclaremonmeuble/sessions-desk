@@ -138,6 +138,9 @@ longer explanations.
   and a dialog option take it out of the mosaic at the click, while the request is made; if it is refused, the tile
   comes back and the bar says why, and it comes back with the next question when the dialog has one.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
+  In the conversation, the short sentences Claude writes before going on with its work ("Running the tests.") are
+  drawn in small print between the full messages — those that end a turn, and the long or structured ones; untick
+  "short steps" to hide them.
 - **Why this status?** — a foldable block in the sheet of an open session says where its state comes from: what
   Claude Code's session file says, whether the turn-end hook or the last screen read corrected a stale "working"
   (with the screen line that settled it), why it is unread or not, and what the page rules and the small model say

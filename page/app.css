@@ -748,6 +748,9 @@ body.filewin #app, body.filewin #offline { display:none; }
 .cm.res.task .thead, .cm.res.task .tfile, .cm.res.task .tnone { margin:4px 0 2px; overflow-wrap:anywhere; } .cm.res.task .tfile { white-space:pre-wrap; }
 .cm.res.task .tres { margin:4px 0; padding:8px 10px; background:var(--card); border:1px solid var(--line); border-left:3px solid var(--busy); border-radius:6px; color:var(--ink); font-size:calc(13px * var(--subk, 1)); max-height:60vh; overflow:auto; }
 .cm.res.task .rrest { margin-top:4px; } .cm.res.task .rrest summary { font-family:inherit; }
+/* Étape courte de Claude (convSteps) : une ligne discrète entre les cartes, l'heure devant. */
+.cm.assistant.step { display:flex; gap:8px; align-items:baseline; background:none; border:none; border-radius:0; padding:0 12px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+.cm.assistant.step .who { flex:none; margin:0; font-variant-numeric:tabular-nums; } .cm.assistant.step .tx { min-width:0; } .cm.assistant.step:hover { color:var(--ink); }
 .cm.tool { font:12px ui-monospace, Consolas, monospace; color:var(--mute); padding:0 12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .cm.tool .tn { color:var(--ink); font-weight:600; }
 .cm.res, .cm.sum { font-size:calc(12px * var(--subk, 1)); color:var(--mute); padding:0 12px; } .cm.res summary, .cm.sum summary { cursor:pointer; font-family:ui-monospace, Consolas, monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .cm.res.err summary { color:var(--waiting); } .cm.sum summary { color:var(--ink); font-family:inherit; }

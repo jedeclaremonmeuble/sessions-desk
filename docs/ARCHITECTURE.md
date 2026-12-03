@@ -185,7 +185,7 @@ the search index. A new reader of transcripts does the same.
    of the transcript (one per finished turn), counted from the byte already read. Subagents are the files
    `<transcript without .jsonl>/subagents/agent-<id>.jsonl` and their `.meta.json` (type, description, finished), read
    again only when they change; one whose end is not recorded also carries its last tool call (`doing`, `lastTool`,
-   pure). Under the conversation, the page lists the subagents at work (`convAgentsDraw`; `agentsRunning`, pure: those
+   pure). In the conversation, a short message of Claude followed by more work in the same turn is drawn as a small line, or hidden (`convSteps`, pure). Under the conversation, the page lists the subagents at work (`convAgentsDraw`; `agentsRunning`, pure: those
    still running, minus a foreground one once the session's turn is over), and reads the indicators every 5 s while
    one of them runs. The end of a subagent or of a background command reaches the conversation as a
    `<task-notification>` message (`o: 'task'`): `taskNote` (pure) reads its kind, status, answer and usage,
