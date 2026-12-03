@@ -45,6 +45,7 @@ longer explanations.
 | **Interrupt** | Stop the current turn, like Esc in the terminal, only while the screen shows the turn running |
 | **Start, fork, reopen, close** | A new session in a folder or a fresh worktree, with starters and drafts of the first message; a fork; reopening a closed one; closing in one go those whose work is merged |
 | **Attach files** | Drag and drop, paste or pick; the session receives the path |
+| **Dictate** | A 🎤 button writes what you say into the message, if you turn it on in "Display" |
 | **Go to** (`Ctrl+K`) | One field to jump to a session, a pull request, a worktree or a screen by name |
 | **Find** (`/`) | Full-text search across conversations; favourites, hidden sessions, [tags](#tags) |
 | **[Keyboard shortcuts](#keyboard-shortcuts)** | One key per screen and per frequent action |
@@ -288,6 +289,12 @@ longer explanations.
   to a fresh session (automatic per session if you tick it): see [Context handoff](#context-handoff).
 - **Find** — full-text search across conversations, favourites, hide, tags.
 - **Attach files** — drag and drop, paste or pick a file; the session receives its path.
+- **Dictate** — with "Dictation" turned on in "Display" (off by default, kept per browser), a 🎤 button sits next to
+  "Attach" under the reply box, the new-session form and the message to several sessions. A click starts listening,
+  what you say is written at the cursor, a second click stops; nothing is ever sent for you. The transcription is
+  the browser's own (`SpeechRecognition`): under Chrome, Edge and Safari the audio goes to the browser's vendor to be
+  transcribed, which is why it is a setting. A browser without it (Firefox) shows no button. Dictation is in the
+  page's language, French or English.
 - **From your phone** — read and answer over your own Tailscale network.
 - **Display** — "Display" in the `⋯` menu of the sidebar sets the text size, the size of the small grey text, the theme (system, light,
   dark), the density and the shape of the list: "simple" (the default) keeps each session to three lines at most —

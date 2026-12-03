@@ -94,8 +94,8 @@ applyStaticText();
 // (épurée : trois lignes par session au plus, voir renderList ; détaillée : une ligne par signal) ; son = un signal
 // quand une session attend une réponse ou finit un long tour (soundDue, plus bas).
 const DISPLAY_KEY = 'sd.display';
-const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'], list:['simple', 'full'], sound:['off', 'on'] };
-const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal', list:'simple', sound:'off' };
+const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'], list:['simple', 'full'], sound:['off', 'on'], dictation:['off', 'on'] };
+const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal', list:'simple', sound:'off', dictation:'off' };
 // Ramène ce qui est lu (texte JSON, objet, rien, n'importe quoi) à un réglage valide : toute valeur inconnue prend
 // sa valeur par défaut, une clé de trop est ignorée.
 function displayPrefs(raw) {
@@ -125,8 +125,14 @@ function setDisplay(next) {
   const was = display.sound;
   display = displayPrefs(next);
   if (display.sound === 'on' && was !== 'on') { soundHeard(Date.now() - skew); playSound('done'); }   // le clic qui allume fait entendre le signal
+  const dictWas = display.dictation;
   try { if (JSON.stringify(display) === JSON.stringify(DISPLAY_DEFAULT)) localStorage.removeItem(DISPLAY_KEY); else localStorage.setItem(DISPLAY_KEY, JSON.stringify(display)); } catch {}
   applyDisplay(); renderDisplayPanel();
+  if (display.dictation !== dictWas) {                    // le bouton 🎤 apparaît ou disparaît des zones déjà dessinées
+    if (display.dictation === 'on' && !dictApi()) say(T('ce navigateur ne sait pas dicter : le bouton 🎤 n’apparaîtra pas ici', 'this browser cannot take dictation: the 🎤 button will not show here'));
+    if (display.dictation !== 'on') dictStop();
+    for (const bar of document.querySelectorAll('.attach')) fillAttach(bar);
+  }
   if (typeof data !== 'undefined' && data) renderList();   // la liste change de forme avec le réglage « Liste »
 }
 function renderDisplayPanel() {
@@ -138,7 +144,8 @@ function renderDisplayPanel() {
     ['theme', T('Thème', 'Theme'), T('« système » suit le réglage clair/sombre de l’ordinateur', '"system" follows the computer’s light/dark setting'), v => ({ auto:T('système', 'system'), light:T('clair', 'light'), dark:T('sombre', 'dark') })[v]],
     ['density', T('Densité', 'Density'), T('Espacement des lignes, cartes et boutons', 'Spacing of rows, cards and buttons'), v => ({ compact:T('compacte', 'compact'), normal:T('normale', 'normal'), roomy:T('aérée', 'roomy') })[v]],
     ['list', T('Liste', 'List'), T('Épurée : trois lignes par session au plus — le titre, l’état, puis les signaux en pictogrammes (leur détail au survol) et la proposition. Détaillée : les tags et une ligne par signal.', 'Simple: three lines per session at most — the title, the status, then the signals as pictograms (their detail on hover) and the suggestion. Detailed: the tags and one line per signal.'), v => ({ simple:T('épurée', 'simple'), full:T('détaillée', 'detailed') })[v]],
-    ['sound', T('Son', 'Sound'), T('Un signal quand une session attend une réponse (deux notes qui descendent) ou finit un long tour (deux notes qui montent), aux mêmes moments que la notification. Le navigateur ne joue rien tant que tu n’as pas cliqué dans la page depuis son ouverture.', 'A signal when a session waits for an answer (two falling notes) or ends a long turn (two rising notes), at the same moments as the notification. The browser plays nothing until you have clicked in the page since it was opened.'), v => ({ off:T('coupé', 'off'), on:T('activé', 'on') })[v]] ];
+    ['sound', T('Son', 'Sound'), T('Un signal quand une session attend une réponse (deux notes qui descendent) ou finit un long tour (deux notes qui montent), aux mêmes moments que la notification. Le navigateur ne joue rien tant que tu n’as pas cliqué dans la page depuis son ouverture.', 'A signal when a session waits for an answer (two falling notes) or ends a long turn (two rising notes), at the same moments as the notification. The browser plays nothing until you have clicked in the page since it was opened.'), v => ({ off:T('coupé', 'off'), on:T('activé', 'on') })[v]],
+    ['dictation', T('Dictée', 'Dictation'), T('Un bouton 🎤 à côté de « Joindre » : tu parles, le texte s’écrit dans le message (rien n’est envoyé sans toi). La transcription est celle du navigateur : sous Chrome, Edge et Safari, ta voix part chez l’éditeur du navigateur pour être transcrite. Coupée par défaut.', 'A 🎤 button next to "Attach": you speak, the text is written into the message (nothing is sent without you). The transcription is the browser’s: under Chrome, Edge and Safari, your voice goes to the browser’s vendor to be transcribed. Off by default.'), v => ({ off:T('coupée', 'off'), on:T('activée', 'on') })[v]] ];
   const head = el('div', 'dh', T('Affichage', 'Display')); head.append(el('span', null, T('ce navigateur seulement', 'this browser only')));
   box.replaceChildren(head);
   for (const [k, label, help, fmt] of rows) {
@@ -7006,6 +7013,52 @@ async function uploadFile(key, file, pasted = 0) {
   }
   refreshAttach(key);
 }
+// DICTÉE (réglage d'affichage « Dictée », coupé par défaut) : un bouton 🎤 dans la barre des pièces d'une zone de
+// message ; ce qui est dit s'écrit dans la zone, à l'endroit du curseur, et rien n'est envoyé. La transcription est
+// celle du navigateur (SpeechRecognition) : la page ne reçoit que du texte, mais le navigateur, lui, fait le plus
+// souvent transcrire la voix par son éditeur — d'où le réglage, et sa mise en garde.
+// dictInsert est PURE (testée par server/test/dictation-page.test.ts) : `said` posé dans `text` à la place de la
+// sélection [start, end], avec l'espace qu'il faut de chaque côté ; rend le texte et la place du curseur.
+function dictInsert(text, start, end, said) {
+  const t = String(text || ''), s = Math.max(0, Math.min(t.length, Number(start) || 0)), e = Math.max(s, Math.min(t.length, Number(end) || 0));
+  const w = String(said || '').replace(/\s+/g, ' ').trim();
+  if (!w) return { text: t, caret: e };
+  const before = t.slice(0, s), after = t.slice(e);
+  const lead = before && !/\s$/.test(before) ? ' ' : '', trail = after && !/^[\s.,;:!?)\]»]/.test(after) ? ' ' : '';
+  return { text: before + lead + w + trail + after, caret: (before + lead + w).length };
+}
+const dictApi = () => window.SpeechRecognition || window.webkitSpeechRecognition || null;
+let dictRec = null, dictBtn = null;
+function dictStop() { const r = dictRec; dictRec = null; if (dictBtn) { dictBtn.classList.remove('rec'); dictBtn.setAttribute('aria-pressed', 'false'); dictBtn = null; } if (r) { try { r.stop(); } catch {} } }
+function dictButton(bar) {
+  const b = el('button', 'quick dict', '🎤'); b.append(el('span', 'bl', T(' Dicter', ' Dictate'))); b.type = 'button'; b.setAttribute('aria-label', T('Dicter', 'Dictate')); b.setAttribute('aria-pressed', 'false');
+  b.title = T('Dicter : ce que tu dis s’écrit dans le message. Un second clic arrête. Rien n’est envoyé.', 'Dictate: what you say is written into the message. A second click stops. Nothing is sent.');
+  b.onclick = () => {
+    if (dictRec && dictBtn === b) return dictStop();
+    dictStop();
+    const tx = bar.parentElement && bar.parentElement.querySelector('textarea');
+    if (!tx) return say(T('pas de zone de message ici', 'no message box here'));
+    const R = dictApi(), r = new R();
+    r.lang = T('fr-FR', 'en-US'); r.continuous = true; r.interimResults = false;
+    r.onresult = ev => {
+      let said = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) said += ' ' + ev.results[i][0].transcript;
+      if (!said.trim() || !tx.isConnected) return;
+      const o = dictInsert(tx.value, tx.selectionStart, tx.selectionEnd, said);
+      tx.value = o.text; tx.setSelectionRange(o.caret, o.caret);
+      tx.dispatchEvent(new Event('input', { bubbles: true }));   // brouillon, hauteur de la zone : comme une frappe
+    };
+    r.onerror = ev => {
+      if (ev.error === 'no-speech' || ev.error === 'aborted') return;
+      say(ev.error === 'not-allowed' || ev.error === 'service-not-allowed' ? T('dictée : micro refusé pour cette page dans le navigateur', 'dictation: microphone blocked for this page in the browser')
+        : ev.error === 'network' ? T('dictée : le service de transcription du navigateur ne répond pas', 'dictation: the browser’s transcription service does not answer') : T('dictée arrêtée : ', 'dictation stopped: ') + ev.error);
+    };
+    r.onend = () => { if (dictRec === r) dictStop(); };
+    try { r.start(); } catch (e) { return say(T('dictée : ', 'dictation: ') + (e.message || T('échec', 'failed'))); }
+    dictRec = r; dictBtn = b; b.classList.add('rec'); b.setAttribute('aria-pressed', 'true'); tx.focus();
+  };
+  return b;
+}
 // Barre des pièces d'une zone : vignettes (retrait possible) + bouton « Joindre ». Se reconstruit à chaque changement.
 function attachBar(key) {
   const bar = el('div', 'attach'); bar.dataset.key = key; fillAttach(bar); return bar;
@@ -7027,6 +7080,7 @@ function fillAttach(bar) {
   const b = el('button', 'quick', '📎'); b.append(el('span', 'bl', T(' Joindre', ' Attach'))); b.setAttribute('aria-label', T('Joindre', 'Attach')); b.type = 'button'; b.title = T('Joindre une capture ou un fichier — ou glisse-le sur la page, ou colle une capture (Ctrl+V)', 'Attach a screenshot or a file — or drag it onto the page, or paste a screenshot (Ctrl+V)');
   b.onclick = () => pick.click();
   bar.append(b, pick);
+  if (display.dictation === 'on' && dictApi()) bar.append(dictButton(bar));
   if (!attList(key).length) bar.append(el('span', 'ahint', T('glisser un fichier ou coller une capture (Ctrl+V)', 'drag a file or paste a screenshot (Ctrl+V)')));
 }
 const activeAttach = () => { const bar = document.querySelector('#main .attach'); return bar && bar.dataset.key; };
