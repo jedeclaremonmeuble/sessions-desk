@@ -16,6 +16,13 @@
 // ceux que le message dit FAITS. Un point dont le message ne parle plus RESTE ouvert : seuls le modèle (« fait ») et
 // la personne (cocher, abandonner sur la page) le ferment. Un appel par (session, message), comme le juge, sur le
 // serveur en écriture seulement, hors --no-background.
+//
+// DOUBLONS. Le modèle note parfois deux fois le même reste avec d'autres mots (« Donner un avis… », « Donner son
+// avis… ») : la consigne « pas déjà dans <ouverts>, même reformulés » ne suffit pas toujours. Une seconde passe
+// (`dedupe`) relit la liste des points restés ouverts d'une session chaque fois qu'elle change, et demande au même
+// petit modèle lesquels disent la même action. Un doublon n'est PAS fermé : il porte `dup`, l'identifiant du point
+// qu'il répète. La page n'en fait qu'une ligne (pointsMerge), et dire fait l'un ferme les autres. Un rapprochement
+// faux ne perd donc rien : les points restent dans le magasin.
 import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { AwaitView, Awaiting } from './point-tickets.ts';
@@ -26,11 +33,14 @@ export type PointKind = 'todo' | 'note' | 'default';
 export type PointState = 'open' | 'done' | 'dropped' | 'seen' | 'confirmed';
 export type PointClose = Exclude<PointState, 'open'>;
 /** `kind` absent : `todo` ; `wait` : ce dont le point dépend, quand le message le dit (« fin du ticket … ») ;
- *  `ticket` : la référence que la session a donnée en le déclarant ; `from` absent : `model` ; `by` : qui l'a fermé. */
-export interface OpenPoint { id: string; kind?: PointKind; text: string; wait: string; ticket?: string; since: number; from?: 'model' | 'session'; state: PointState; closedAt?: number; by?: 'model' | 'user' | 'session' }
+ *  `ticket` : la référence que la session a donnée en le déclarant ; `from` absent : `model` ; `by` : qui l'a fermé ;
+ *  `dup` : le point resté ouvert que celui-ci répète, d'après le modèle (`dedupe`). */
+export interface OpenPoint { id: string; kind?: PointKind; text: string; wait: string; ticket?: string; dup?: string; since: number; from?: 'model' | 'session'; state: PointState; closedAt?: number; by?: 'model' | 'user' | 'session' }
 /** Ce que l'état porte d'un point. `kind` absent : `todo` ; `state` : seulement pour un point déclaré déjà vu ou
  *  confirmé, que la page garde lisible quelques jours. */
 export interface PointView { id: string; kind?: 'note' | 'default'; text: string; wait: string; ticket?: string; since: number; state?: 'seen' | 'confirmed';
+  /** Le point resté ouvert que celui-ci répète : la page les montre sur une seule ligne. */
+  dup?: string;
   /** Le ticket que ce point resté ouvert attend, et son état (point-tickets.ts) : absent quand il n'en attend aucun. */
   awaits?: AwaitView }
 export interface PointsAnswer { done: number[]; fresh: { text: string; wait: string }[] }
@@ -119,13 +129,68 @@ export function parsePointsAnswer(out: string | undefined, openCount: number): P
   return { done, fresh: fresh.slice(0, OPEN_MAX) };
 }
 
+export const DEDUP_PROMPT_VERSION = 1;
+/** Question posée au modèle : lesquels de ces points restés ouverts disent la même action ? Pure : testée. */
+export function dedupPrompt(open: readonly OpenPoint[]): string {
+  return [
+    'Voici les points restés ouverts d\'une session de travail entre un assistant de code et son utilisateur, numérotés.',
+    'Certains ont pu être notés plusieurs fois, avec d\'autres mots. Dis lesquels sont LE MÊME point.',
+    'Deux points sont le même quand faire l\'un, c\'est avoir fait l\'autre : la même action, sur le même objet (mêmes',
+    'identifiants : numéros, tickets, pull requests, noms). Ce qu\'ils attendent (entre parenthèses) peut différer.',
+    'Ne sont PAS le même point : deux actions voisines sur des objets différents ; deux étapes d\'un même travail ; une',
+    'action et sa vérification ; un point général et un point qui n\'en couvre qu\'une partie.',
+    'Dans le doute, ne rapproche pas : la plupart des listes n\'ont aucun doublon.',
+    'Réponds UNIQUEMENT par une ligne JSON : {"memes": [[<numéros d\'un même point>], …]} — une liste par point noté',
+    'plusieurs fois, {"memes": []} s\'il n\'y en a aucun.',
+    '',
+    '<ouverts>',
+    ...open.map((p, i) => `${i + 1}. ${clean(p.text)}${p.wait ? ` (attend : ${clean(p.wait)})` : ''}`),
+    '</ouverts>',
+  ].join('\n');
+}
+/** Lit la réponse : des groupes d'au moins deux numéros valides, un numéro dans un seul groupe. Pure : testée.
+ *  undefined = illisible. */
+export function parseDedupAnswer(out: string | undefined, openCount: number): number[][] | undefined {
+  if (!out) return undefined;
+  const a = out.indexOf('{'), b = out.lastIndexOf('}'); if (a < 0 || b <= a) return undefined;
+  let j: { memes?: unknown };
+  try { j = JSON.parse(out.slice(a, b + 1)) as typeof j; } catch { return undefined; }
+  if (!j || typeof j !== 'object' || !Array.isArray(j.memes)) return undefined;
+  const used = new Set<number>(), groups: number[][] = [];
+  for (const g of j.memes) {
+    if (!Array.isArray(g)) continue;
+    const ns = [...new Set(g.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= openCount && !used.has(n)))].sort((x, y) => x - y);
+    if (ns.length < 2) continue;
+    for (const n of ns) used.add(n);
+    groups.push(ns);
+  }
+  return groups;
+}
+/** Ce qui rassemble un point et ceux qui le répètent : l'identifiant du point répété. */
+export const groupOf = (p: Pick<OpenPoint, 'id' | 'dup'>): string => p.dup || p.id;
+/** La liste après la passe des doublons : `groups` (identifiants) — dans chacun, les points suivants répètent le
+ *  premier resté ouvert. Un point déjà rapproché garde son groupe, et l'apporte. Pure : testée. */
+export function foldDups(points: readonly OpenPoint[], groups: readonly (readonly string[])[]): OpenPoint[] {
+  const to = new Map<string, string>(), open = new Map(todosOf(points).map((p) => [p.id, p]));
+  for (const g of groups) {
+    const ps = g.map((id) => open.get(id)).filter((p): p is OpenPoint => !!p); if (ps.length < 2) continue;
+    const lead = groupOf(ps[0]!);
+    for (const p of ps) { const was = groupOf(p); if (was !== lead) for (const q of open.values()) if (groupOf(q) === was) to.set(q.id, lead); }
+  }
+  return to.size ? points.map((p) => (to.has(p.id) && p.state === 'open' ? (to.get(p.id) === p.id ? (({ dup: _dup, ...rest }) => rest)(p) : { ...p, dup: to.get(p.id)! }) : p)) : [...points];
+}
+/** Ce qui dit qu'une liste a déjà été relue pour ses doublons : ses points restés ouverts, dans l'ordre. */
+export const dedupKey = (open: readonly OpenPoint[]): string => createHash('sha1').update(DEDUP_PROMPT_VERSION + '\n' + open.map((p) => p.id).join('|')).digest('hex').slice(0, 16);
+
 const norm = (s: string): string => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, ' ').trim();
 const pointId = (text: string, now: number): string => createHash('sha1').update(now + '\n' + text).digest('hex').slice(0, 10);
 
 /** La liste d'une session après un message : les « faits » fermés (numéros dans la liste des OUVERTS, tels que le
  *  modèle les a vus), les nouveaux ajoutés sauf doublon d'un point ouvert. Pure : testée. */
 export function foldPoints(points: readonly OpenPoint[], answer: PointsAnswer, now: number): OpenPoint[] {
-  const open = todosOf(points); const closing = new Set(answer.done.map((n) => open[n - 1]?.id));
+  const open = todosOf(points); const hit = answer.done.map((n) => open[n - 1]).filter((p): p is OpenPoint => !!p), groups = new Set(hit.map(groupOf));
+  // Un point dit fait ferme aussi ceux qui le répètent (`dup`).
+  const closing = new Set(open.filter((p) => groups.has(groupOf(p))).map((p) => p.id));
   const out: OpenPoint[] = points.map((p) => (closing.has(p.id) ? { ...p, state: 'done', closedAt: now, by: 'model' } : p));
   const seen = new Set(openOf(out).map((p) => norm(p.text)));
   for (const f of answer.fresh) {
@@ -169,7 +234,7 @@ export function viewPoints(points: readonly OpenPoint[], now: number): PointView
   for (const p of points) {
     const k = kindOf(p), acked = p.state === 'seen' || p.state === 'confirmed';
     if (p.state !== 'open' && !(acked && k !== 'todo' && now - (p.closedAt ?? 0) <= SEEN_KEEP_MS)) continue;
-    out.push({ id: p.id, ...(k !== 'todo' ? { kind: k } : {}), text: p.text, wait: p.wait, ...(p.ticket ? { ticket: p.ticket } : {}), since: p.since, ...(acked ? { state: p.state as 'seen' | 'confirmed' } : {}) });
+    out.push({ id: p.id, ...(k !== 'todo' ? { kind: k } : {}), text: p.text, wait: p.wait, ...(p.ticket ? { ticket: p.ticket } : {}), ...(p.dup && k === 'todo' && p.state === 'open' ? { dup: p.dup } : {}), since: p.since, ...(acked ? { state: p.state as 'seen' | 'confirmed' } : {}) });
   }
   return out;
 }
@@ -200,7 +265,8 @@ export function lastMessageOf(lines: readonly string[]): string | null {
 
 export const pointsKey = (message: string): string => createHash('sha1').update(POINTS_PROMPT_VERSION + '\n' + message.trim()).digest('hex').slice(0, 16);
 
-interface Entry { points: OpenPoint[]; key: string; at: number }
+/** `dkey` : la liste des points restés ouverts déjà relue pour ses doublons (dedupKey). */
+interface Entry { points: OpenPoint[]; key: string; at: number; dkey?: string }
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const readJson = (file: string): unknown => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 
@@ -248,7 +314,7 @@ export class Points {
     let ok = false;
     try {
       const j = JSON.parse(readFileSync(this.file, 'utf8')) as Record<string, Entry>; const m = new Map<string, Entry>();
-      for (const [sid, e] of Object.entries(j)) if (e && Array.isArray(e.points)) m.set(sid, { points: e.points, key: String(e.key ?? ''), at: Number(e.at) || 0 });
+      for (const [sid, e] of Object.entries(j)) if (e && Array.isArray(e.points)) m.set(sid, { points: e.points, key: String(e.key ?? ''), at: Number(e.at) || 0, ...(typeof e.dkey === 'string' ? { dkey: e.dkey } : {}) });
       this.entries = m; ok = true;
     } catch { /* pas encore de fichier */ }
     this.loadedAt = this.now();
@@ -303,8 +369,36 @@ export class Points {
       const done = nowOpen.map((p, i) => (ids.has(p.id) ? i + 1 : 0)).filter(Boolean);
       const points = foldPoints(cur, { done, fresh: a.fresh }, this.now());
       j.fails = 3;
-      this.entries.set(sid, { points, key: sid === sessionId ? key : this.entries.get(sid)?.key ?? '', at: this.now() }); this.save();
+      this.entries.set(sid, { ...this.entries.get(sid), points, key: sid === sessionId ? key : this.entries.get(sid)?.key ?? '', at: this.now() }); this.save();
     }).catch(() => { j.fails++; }).finally(() => { j.running = false; this.running--; if (this.jobs.size > 800) this.pruneJobs(); });
+  }
+  /** LA PASSE DES DOUBLONS, appelée à chaque battement du serveur principal : une session à la fois, celle dont la liste
+   *  des points restés ouverts (deux au moins) a changé depuis sa dernière relecture — les sessions fermées aussi, leurs
+   *  points se voient encore. Un appel au modèle par liste, jamais deux en même temps, 3 s au moins entre deux ; après
+   *  trois échecs sur une liste, elle attend de changer. Ne bloque jamais. */
+  dedupe(): void {
+    if (!this.ask || this.dedup.running || this.now() - this.dedup.at < 3000) return;
+    for (const [sid, e] of this.entries) {
+      const open = todosOf(e.points); if (open.length < 2) continue;
+      const dk = dedupKey(open); if (e.dkey === dk) continue;
+      const f = this.dedup.fails.get(sid); if (f && f.key === dk && (f.n >= 3 || f.next > this.now())) continue;
+      this.dedup.running = true; this.dedup.at = this.now();
+      this.ask(dedupPrompt(open)).then((out) => {
+        const groups = parseDedupAnswer(out, open.length);
+        if (!groups) { this.dedupFail(sid, dk); return; }
+        // La liste a pu bouger pendant l'appel, ou passer à une autre session : les numéros valent pour la liste envoyée.
+        const to = this.heirOf(sid), cur = this.entries.get(to); if (!cur) return;
+        cur.points = foldDups(cur.points, groups.map((g) => g.map((n) => open[n - 1]!.id)));
+        if (to === sid && dedupKey(todosOf(cur.points)) === dk) cur.dkey = dk;   // sinon elle sera relue telle qu'elle est devenue
+        this.dedup.fails.delete(sid); this.save();
+      }).catch(() => { this.dedupFail(sid, dk); }).finally(() => { this.dedup.running = false; });
+      return;
+    }
+  }
+  private readonly dedup = { running: false, at: -Infinity, fails: new Map<string, { key: string; n: number; next: number }>() };
+  private dedupFail(sid: string, key: string): void {
+    const f = this.dedup.fails.get(sid), n = f && f.key === key ? f.n + 1 : 1;
+    this.dedup.fails.set(sid, { key, n, next: this.now() + 10 * 60000 }); if (this.dedup.fails.size > 400) this.dedup.fails.delete(this.dedup.fails.keys().next().value!);
   }
   /** Vue transverse : les points encore ouverts (restés ouverts, ou déclarés et pas encore vus) des sessions qui ne sont
    *  PAS dans `openIds` (fermées depuis) — les sessions ouvertes portent déjà les leurs. Les 60 touchées le plus récemment ; `titleOf` : le titre connu, sinon null. */
@@ -339,7 +433,7 @@ export class Points {
     if (!this.ask) this.load();
     const e = this.entries.get(sessionId), r = declarePoint(e?.points ?? [], kind, text, ticket, this.now());
     if (typeof r === 'string') return r;
-    this.entries.set(sessionId, { points: r.points, key: e?.key ?? '', at: this.now() }); this.save();
+    this.entries.set(sessionId, { points: r.points, key: e?.key ?? '', at: this.now(), ...(e?.dkey ? { dkey: e.dkey } : {}) }); this.save();
     return r.point;
   }
   /** Passation : les points suivent la session neuve (handoff.ts). */
