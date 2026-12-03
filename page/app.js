@@ -2908,7 +2908,7 @@ const attentionOf = it => caveatsOf(it && it.points);
 function attentionRows(points) {
   const list = (Array.isArray(points) ? points : []).filter(p => p && p.text);
   return [...list.filter(p => !p.ack), ...list.filter(p => p.ack)].map(p => ({
-    id: p.id, def: p.kind === 'default', open: !p.ack, text: p.text, ticket: p.ticket || '',
+    id: p.id, def: p.kind === 'default', open: !p.ack, text: p.text, ticket: p.ticket || '', since: Number(p.since) || 0,
     label: p.kind === 'default' ? T('Choix par défaut', 'Default choice') : T('À savoir', 'To know'),
     state: !p.ack ? '' : p.ack.how === 'confirmed' ? T('choix confirmé', 'choice confirmed') : T('vu', 'seen'),
     acts: p.ack ? [] : p.kind === 'default' ? ['confirmed', 'ask'] : ['seen'],
@@ -2918,7 +2918,7 @@ function attentionRows(points) {
 // (`state` du point : vu ou confirmé). PURE (testée : server/test/attention-page.test.ts).
 function caveatsOf(points) {
   return (Array.isArray(points) ? points : []).filter(p => p && p.id && p.text && (p.kind === 'note' || p.kind === 'default'))
-    .map(p => ({ id: p.id, kind: p.kind, text: p.text, ticket: p.ticket || '', ack: p.state ? { how: p.state } : null }));
+    .map(p => ({ id: p.id, kind: p.kind, text: p.text, ticket: p.ticket || '', since: Number(p.since) || 0, ack: p.state ? { how: p.state } : null }));
 }
 async function attentionAck(it, p, how) {
   if (!canWrite) return;
@@ -3276,6 +3276,51 @@ function pointPick(v, p) {
   if (!v || !v.trim()) return line;
   return v.split('\n').some(l => l.trim() === line) ? v : v.replace(/\s+$/, '') + '\n' + line;
 }
+// LA LIGNE D'UN POINT, la même dans le bloc du détail (pointsBlock) et sur l'écran « Points à traiter » (renderPoints) :
+// une pastille qui dit sa nature, le texte, dessous ce qu'il attend, son âge, puis ses gestes alignés à droite.
+// Ce que la pastille dit d'un point resté ouvert : `ready` quand ce qu'il attendait est arrivé, `wait` tant qu'il
+// attend autre chose, `todo` sinon. PURE (testée).
+function pointTone(p) {
+  return p && p.awaits && p.awaits.done ? 'ready' : p && p.wait ? 'wait' : 'todo';
+}
+// L'âge d'un point, court : il tient dans une colonne. `old` : noté depuis une semaine ou plus. PURE (testée).
+function pointAge(ms) {
+  const m = Math.max(0, Math.floor((Number(ms) || 0) / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return { text: m < 60 ? m + ' min' : h < 48 ? h + ' h' : d + T(' j', ' d'), old: d >= 7 };
+}
+// `o` : { tone, text, subs: [{ cls, text, tip }], since, acts: [{ txt, tip, fn, pri, ic }] }. Un geste `ic` est une
+// icône (✓, ✕) : son nom est dans son infobulle et son libellé accessible.
+function pointRowEl(o) {
+  const l = el('div', 'tw pt ptrow ' + o.tone.split(' ').map(t => 'pt-' + t).join(' ')), body = el('div', 'ptx', o.text), acts = el('span', 'twb ptacts');
+  const subs = (o.subs || []).filter(x => x && x.text);
+  if (subs.length) { const sub = el('span', 'ptsub'); subs.forEach((x, i) => { const e = el('span', x.cls || null, (i ? ' · ' : '') + x.text); if (x.tip) e.title = x.tip; sub.append(e); }); body.append(sub); }
+  const a = o.since ? pointAge(data.now - o.since) : null, age = el('span', 'ptage' + (a && a.old ? ' old' : ''), a ? a.text : '');
+  if (a) age.title = T('Noté il y a ' + ago(data.now - o.since), 'Noted ' + ago(data.now - o.since) + ' ago');
+  for (const g of o.acts || []) { const x = el('button', g.pri ? 'pri' : g.ic ? 'ic' : null, g.txt); x.type = 'button'; x.title = g.tip; if (g.ic) x.setAttribute('aria-label', g.name); x.onclick = g.fn; acts.append(x); }
+  l.append(el('span', 'ptdot'), body, age, acts);
+  return l;
+}
+// Un point resté ouvert. `resume` : ce que fait « Reprendre » (absent : le geste n'est pas offert) ; `close` : « Fait »
+// et « Abandonner » sont offerts.
+function todoRowEl(who, p, resume, close) {
+  const acts = [];
+  if (resume) acts.push({ txt: T('Reprendre', 'Resume'), tip: resume.tip, fn: resume.fn, pri: true });
+  if (close) acts.push({ txt: '✓', ic: true, name: T('Fait', 'Done'), tip: T('Fait — ce point est réglé : il quitte la liste', 'Done — this point is settled: it leaves the list'), fn: () => pointSet(who, p, 'done') },
+    { txt: '✕', ic: true, name: T('Abandonner', 'Drop'), tip: T('Abandonner — ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'Drop — this point is not to be followed (or was not one): it leaves the list'), fn: () => pointSet(who, p, 'dropped') });
+  const read = p.awaits && p.awaits.at ? T('État lu il y a ' + ago(data.now - p.awaits.at), 'Status read ' + ago(data.now - p.awaits.at) + ' ago') : '';
+  return pointRowEl({ tone: pointTone(p), text: p.text, since: p.since, acts,
+    subs: [p.wait ? { text: T('attend : ', 'waits for: ') + p.wait } : null, ...pointAwaitParts(p).map(g => ({ cls: 'aw' + (g.done ? ' ok' : ''), text: g.text, tip: read }))] });
+}
+// Un point d'attention (une ligne d'attentionRows). `confirmTip` : où répondre pour changer le choix ; `ask` : ce que
+// fait « Demander à un collègue » (absent : pas offert).
+function caveatRowEl(who, r, confirmTip, ask) {
+  const acts = [];
+  if (r.acts.includes('seen')) acts.push({ txt: T('Vu', 'Seen'), pri: true, tip: T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the point no longer holds the session'), fn: () => attentionAck(who, r, 'seen') });
+  if (r.acts.includes('confirmed')) acts.push({ txt: T('Confirmer', 'Confirm'), pri: true, tip: confirmTip, fn: () => attentionAck(who, r, 'confirmed') });
+  if (ask && r.acts.includes('ask')) acts.push({ txt: T('Demander à un collègue', 'Ask a colleague'), tip: T('Prépare dans ta réponse la consigne qui fait poser la question sur Teams — rien n’est envoyé tant que tu ne l’envoies pas', 'Prepares in your reply the instruction that has the question asked on Teams — nothing is sent until you send it'), fn: ask });
+  return pointRowEl({ tone: r.open ? 'read' + (r.def ? ' def' : '') : 'ack', text: r.text, since: r.since, acts,
+    subs: [{ cls: 'lb', text: r.label }, r.ticket ? { text: r.ticket } : null, r.state ? { text: '✓ ' + r.state } : null] });
+}
 // LE BLOC DES POINTS du détail, avec ce que la session attend : ce qu'elle a remis à plus tard (points ouverts, lus
 // dans son message) et ce qu'elle a signalé en livrant (points d'attention, déclarés par `sd caveat`), dans une seule
 // liste — d'abord ce qui est à lire, puis ce qui est à reprendre, enfin ce qui a déjà été vu. Chaque ligne dit sa
@@ -3288,31 +3333,13 @@ function pointsBlock(it) {
   h.title = T('Ce que la session a remis à plus tard à la fin d’un message, et ce qu’elle a signalé en livrant (sd caveat). Tant qu’il en reste un à traiter, elle n’est pas fermée seule.',
     'What the session put off at the end of a message, and what it flagged when delivering (sd caveat). While one is left to handle, the session is not closed by itself.');
   box.append(h);
-  const line = (cls, label, text) => { const l = el('div', 'tw pt' + cls); l.append(el('b', null, label + T(' : ', ': ')), text); return l; };
-  const btns = l => { const bs = el('span', 'twb'); return { bs, b: (txt, tip, fn) => { const x = el('button', null, txt); x.type = 'button'; x.title = tip; x.onclick = fn; bs.append(x); }, end: () => { if (bs.childElementCount) l.append(bs); box.append(l); } }; };
-  const caveat = r => {
-    const l = line((r.def ? ' def' : '') + (r.open ? '' : ' ack'), r.label, r.text), k = btns(l);
-    if (r.ticket) l.append(el('span', 'tx', ' · ' + r.ticket));
-    if (r.state) l.append(el('span', 'tx', ' — ✓ ' + r.state));
-    if (r.acts.includes('seen')) k.b(T('Vu', 'Seen'), T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the point no longer holds the session'), () => attentionAck(it, r, 'seen'));
-    if (r.acts.includes('confirmed')) k.b(T('Confirmer ce choix', 'Confirm this choice'), T('La décision prise par défaut est la bonne. Pour la changer, réponds à la session.', 'The decision taken by default is the right one. To change it, reply to the session.'), () => attentionAck(it, r, 'confirmed'));
-    if (r.acts.includes('ask') && it.kind === 'open' && data.teams) k.b(T('Demander à un collègue', 'Ask a colleague'), T('Prépare dans ta réponse la consigne qui fait poser la question sur Teams — rien n’est envoyé tant que tu ne l’envoies pas', 'Prepares in your reply the instruction that has the question asked on Teams — nothing is sent until you send it'),
-      () => { if (!businessAskPoint(it, r.text)) say(T('zone de réponse indisponible : réponds à la session quand elle est prête', 'reply box unavailable: reply to the session once it is ready')); });
-    k.end();
-  };
+  const caveat = r => box.append(caveatRowEl(it, r, T('La décision prise par défaut est la bonne. Pour la changer, réponds à la session.', 'The decision taken by default is the right one. To change it, reply to the session.'),
+    it.kind === 'open' && data.teams ? () => { if (!businessAskPoint(it, r.text)) say(T('zone de réponse indisponible : réponds à la session quand elle est prête', 'reply box unavailable: reply to the session once it is ready')); } : null));
   unseen.forEach(caveat);
   const here = it.kind === 'open' || it.kind === 'peer';   // d'un autre poste : le geste passe par le relais (sx)
-  for (const p of pts) {
-    const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait)); pointAwaitEl(l, p);
-    l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
-    k.b(T('Reprendre', 'Resume'), T('Recopie ce point dans ta réponse — rien n’est envoyé', 'Copies this point into your reply — nothing is sent'),
-      () => { const t = $('sendtext'); if (!t || t.disabled) return; t.value = pointPick(t.value, p); t.dispatchEvent(new Event('input')); t.focus(); });
-    if (here) {
-      k.b(T('Fait', 'Done'), T('Ce point est réglé : il quitte la liste', 'This point is settled: it leaves the list'), () => pointSet(it, p, 'done'));
-      k.b(T('Abandonner', 'Drop'), T('Ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'This point is not to be followed (or was not one): it leaves the list'), () => pointSet(it, p, 'dropped'));
-    }
-    k.end();
-  }
+  const resume = p => ({ tip: T('Recopie ce point dans ta réponse — rien n’est envoyé', 'Copies this point into your reply — nothing is sent'),
+    fn: () => { const t = $('sendtext'); if (!t || t.disabled) return; t.value = pointPick(t.value, p); t.dispatchEvent(new Event('input')); t.focus(); } });
+  for (const p of pts) box.append(todoRowEl(it, p, resume(p), here));
   rows.filter(r => !r.open).forEach(caveat);
   return box;
 }
@@ -3362,29 +3389,18 @@ function renderPoints(force) {
     + (V.ready ? T(' · ✓ ' + V.ready + ' dont le ticket attendu est fini', ' · ✓ ' + V.ready + ' whose awaited ticket is finished') : '') + (V.closed ? T(' · ' + plural(V.closed, 'session fermée', 'sessions fermées'), ' · ' + plural(V.closed, 'closed session', 'closed sessions')) : ''));
   if (V.rows.some(r => r.kind !== 'closed')) { const a = el('a', 'lnk', T('filtrer la liste sur ces sessions', 'filter the list on these sessions')); a.href = '#'; a.title = stateToken('points'); a.onclick = e => { e.preventDefault(); if (activeState() !== 'points') filterState('points'); }; sum.append(' · ', a); }
   main.append(sum);
-  const line = (cls, label, text) => { const l = el('div', 'tw pt' + cls); l.append(el('b', null, label + T(' : ', ': ')), text); return l; };
-  const btns = l => { const bs = el('span', 'twb'); return { b: (txt, tip, fn) => { const x = el('button', null, txt); x.type = 'button'; x.title = tip; x.onclick = fn; bs.append(x); }, end: () => { if (bs.childElementCount) l.append(bs); return l; } }; };
   for (const r of V.rows) {
     const card = el('div', 'twaits points ptcard'), h = el('div', 'vh'), it = byKey(r.key), who = it || { kind: r.kind, sessionId: r.sessionId };
     const name = r.title || (it && label(it)) || r.sessionId.slice(0, 8);
     if (it) { const a = el('a', 'lnk', name); a.href = '#'; a.title = T('Ouvrir cette session', 'Open this session'); a.onclick = e => { e.preventDefault(); select(r.key); }; h.append(a); } else h.append(name);
     h.append(el('span', 'tx', ' — ' + (r.kind === 'closed' ? T('fermée', 'closed') : (LABEL[r.state] || r.state) + (r.machine ? ' · 🖧 ' + r.machine : ''))));
     card.append(h);
-    for (const c of r.caveats) {   // à lire : mêmes gestes que dans le bloc du détail (pointsBlock)
-      const l = line(c.def ? ' def' : '', c.label, c.text), k = btns(l); if (c.ticket) l.append(el('span', 'tx', ' · ' + c.ticket));
-      if (c.acts.includes('seen')) k.b(T('Vu', 'Seen'), T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the point no longer holds the session'), () => attentionAck(who, c, 'seen'));
-      if (c.acts.includes('confirmed')) k.b(T('Confirmer ce choix', 'Confirm this choice'), T('La décision prise par défaut est la bonne. Pour la changer, ouvre la session et réponds-lui.', 'The decision taken by default is the right one. To change it, open the session and reply to it.'), () => attentionAck(who, c, 'confirmed'));
-      card.append(k.end());
-    }
-    for (const p of r.points) {   // à reprendre : « Reprendre » met le point dans le brouillon de la session et l'ouvre — rien n'est envoyé
-      const l = line('', T('À reprendre', 'To resume'), p.text), k = btns(l); if (p.wait) l.append(el('span', 'tx', T(' — attend : ', ' — waits for: ') + p.wait)); pointAwaitEl(l, p);
-      l.title = T('Noté il y a ' + ago(data.now - p.since), 'Noted ' + ago(data.now - p.since) + ' ago');
-      if (it && r.kind !== 'closed') k.b(T('Reprendre', 'Resume'), T('Ouvre la session avec ce point dans ta réponse — rien n’est envoyé', 'Opens the session with this point in your reply — nothing is sent'), () => { draftSave(sessionStorage, r.key, pointPick(draftLoad(sessionStorage, r.key), p)); select(r.key); });
-      // Session d'un autre poste : le geste passe par le relais (sx), comme dans le détail.
-      k.b(T('Fait', 'Done'), T('Ce point est réglé : il quitte la liste', 'This point is settled: it leaves the list'), () => pointSet(who, p, 'done'));
-      k.b(T('Abandonner', 'Drop'), T('Ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'This point is not to be followed (or was not one): it leaves the list'), () => pointSet(who, p, 'dropped'));
-      card.append(k.end());
-    }
+    h.append(el('span', 'ptn', plural(r.caveats.length + r.points.length, 'point', 'points')));
+    // À lire puis à reprendre : la même ligne que dans le bloc du détail. « Reprendre » met le point dans le brouillon de
+    // la session et l'ouvre — rien n'est envoyé. Session d'un autre poste : le geste passe par le relais (sx).
+    for (const c of r.caveats) card.append(caveatRowEl(who, c, T('La décision prise par défaut est la bonne. Pour la changer, ouvre la session et réponds-lui.', 'The decision taken by default is the right one. To change it, open the session and reply to it.'), null));
+    for (const p of r.points) card.append(todoRowEl(who, p, it && r.kind !== 'closed' ? { tip: T('Ouvre la session avec ce point dans ta réponse — rien n’est envoyé', 'Opens the session with this point in your reply — nothing is sent'),
+      fn: () => { draftSave(sessionStorage, r.key, pointPick(draftLoad(sessionStorage, r.key), p)); select(r.key); } } : null, true));
     main.append(card);
   }
   main.scrollTop = keepScroll;

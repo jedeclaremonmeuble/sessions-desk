@@ -14,6 +14,8 @@ const pointsOf = extract('pointsOf', 'it');
 const pointLine = extract('pointLine', 'p');
 const pointPick = extract('pointPick', 'v, p');
 const pointAwait = extract('pointAwait', 'p');
+const pointTone = extract('pointTone', 'p');
+const pointAge = extract('pointAge', 'ms');
 // pointAwaitParts appelle pointAwait : les deux sont découpées ensemble.
 const pointAwaitParts = (() => {
   const src = [['pointAwait', 'p'], ['pointAwaitParts', 'p']].map(([name, sig]) => {
@@ -67,6 +69,24 @@ describe('points restés ouverts — page', () => {
   test('la ligne d\'un point dit ce qu\'il attend', () => {
     expect(pointLine(P1)).toBe('Re-vérifier la fiche 111111111');
     expect(pointLine(P2)).toBe('Relancer la carte 10297 — attend : fin du ticket HD-111111');
+  });
+  test('la pastille d’une ligne : prêt quand ce qu’il attendait est arrivé, en attente tant qu’il attend, à reprendre sinon', () => {
+    expect(pointTone(P1)).toBe('todo');
+    expect(pointTone(P2)).toBe('wait');
+    expect(pointTone({ ...P2, awaits: { ref: 'HD-111111', status: 'En cours', done: false, at: 1 } })).toBe('wait');
+    expect(pointTone({ ...P2, awaits: { ref: 'HD-111111', status: 'Résolu', done: true, at: 1 } })).toBe('ready');
+    expect(pointTone(null)).toBe('todo');
+  });
+  test('l’âge d’un point tient dans une colonne ; une semaine ou plus : ancien', () => {
+    const min = 60000, h = 60 * min, d = 24 * h;
+    expect(pointAge(0)).toEqual({ text: '0 min', old: false });
+    expect(pointAge(-5)).toEqual({ text: '0 min', old: false });
+    expect(pointAge(59 * min)).toEqual({ text: '59 min', old: false });
+    expect(pointAge(3 * h + 7 * min)).toEqual({ text: '3 h', old: false });
+    expect(pointAge(47 * h)).toEqual({ text: '47 h', old: false });
+    expect(pointAge(2 * d)).toEqual({ text: '2 j', old: false });
+    expect(pointAge(7 * d)).toEqual({ text: '7 j', old: true });
+    expect(pointAge(undefined)).toEqual({ text: '0 min', old: false });
   });
   test('le ticket qu’un point attend : sa référence et son état, marqué quand il est fini', () => {
     expect(pointAwait(P1)).toBeNull();
