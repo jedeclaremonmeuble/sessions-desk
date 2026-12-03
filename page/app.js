@@ -2403,6 +2403,15 @@ function outName(path, cwd) {
   const parts = p.split('/').filter(Boolean);
   return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : p;
 }
+// Dans la colonne, un fichier tient sur deux lignes : son nom seul (`base`), puis son dossier (`dir`) — relatif au
+// dossier de la session quand il est dedans, entier sinon ; vide pour un fichier à la racine du dossier de la session.
+// La page coupe le dossier par la gauche : ses derniers segments, les plus parlants, restent lisibles. Pure (testée :
+// server/test/indicators.test.ts).
+function outParts(path, cwd) {
+  const p = String(path == null ? '' : path).replace(/\\/g, '/'), c = String(cwd == null ? '' : cwd).replace(/\\/g, '/').replace(/\/+$/, '');
+  const rel = c && p.length > c.length + 1 && p.slice(0, c.length + 1).toLowerCase() === c.toLowerCase() + '/' ? p.slice(c.length + 1) : p, k = rel.lastIndexOf('/');
+  return { base: k < 0 ? rel : rel.slice(k + 1), dir: k < 0 ? '' : rel.slice(0, k) || '/' };
+}
 // Ce qui suit le nom : « nouveau » pour un fichier créé par la session, « ×3 » pour trois écritures, « cité » pour un
 // fichier seulement cité dans un message. Pure (testée).
 function outNote(f) {
@@ -2449,7 +2458,16 @@ function outsDraw(it) {
   withFiles(it, '', () => {
     for (const x of files) {
       const l = el('div', 'tw outf'), note = [outNote(x), x.at ? convWhen(x.at) : null].filter(Boolean).join(' · ');
-      l.title = x.path; l.append(fileCode(x.name, outName(x.path, it.cwd)));
+      l.title = x.path;
+      if (col) {
+        // Colonne : le nom seul et l'heure, puis le dossier (coupé par la gauche) et la note.
+        const pp = outParts(x.path, it.cwd), l1 = el('div', 'ol1'), l2 = el('div', 'ol2'), nm = el('span', 'on'), on = outNote(x);
+        nm.append(fileCode(x.name, pp.base)); l1.append(nm); if (x.at) l1.append(el('span', 'ow', convWhen(x.at)));
+        if (pp.dir) l2.append(el('span', 'od', '\u200e' + pp.dir)); if (on) l2.append(el('span', 'tx', on));
+        l.classList.add('two'); l.append(l1); if (l2.childElementCount) l.append(l2);
+        box.append(l); continue;
+      }
+      l.append(fileCode(x.name, outName(x.path, it.cwd)));
       if (note) l.append(el('span', 'tx', ' · ' + note));
       box.append(l);
     }
@@ -8556,7 +8574,7 @@ function ctxSync(key) {
   if (avail.length > 1) { ctxTab.tab = tab; ctxTab.auto = !!saved && tab !== saved && tab !== 'todo'; if (key !== undefined) ctxTab.key = key; } else if (fresh) ctxTab.key = null;
   bar.hidden = avail.length < 2;
   for (const s of secs) s.classList.toggle('off', s.dataset.tab !== tab);
-  const counts = { todo: ctxTab.todo ? ' · ' + ctxTab.todo : '', files: ($('ctxfn') || {}).textContent || '' };
+  const counts = { todo: ctxTab.todo ? ' ' + ctxTab.todo : '', files: (($('ctxfn') || {}).textContent || '').replace(' · ', ' ') };   // « Fichiers 17 » : la barre tient sur une ligne
   for (const b of bar.children) {
     const t = b.dataset.tab; b.hidden = !avail.includes(t); b.classList.toggle('on', t === tab); b.setAttribute('aria-selected', t === tab ? 'true' : 'false');
     b.classList.toggle('due', t === 'todo' && ctxTab.todo > 0); b.lastChild.textContent = counts[t] || '';

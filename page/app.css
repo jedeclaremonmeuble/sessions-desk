@@ -280,8 +280,8 @@ main { container-type:inline-size; scrollbar-gutter:stable; }
 .ctxsec > .ctxhr { flex:none; } .ctxsec > .ctxsess { flex:0 1 auto; min-height:0; }
 .ctxsec.off { display:none; }
 .ctxsec.solo { flex:1 1 auto; } .ctxsec.solo > .ctxsess { flex:1 1 auto; overflow-y:auto; }
-.ctxtabs { flex:none; position:sticky; top:0; z-index:1; display:flex; flex-wrap:wrap; gap:0 2px; margin:22px 0 0; border-bottom:1px solid var(--line); background:var(--bg); } .ctxtabs[hidden] { display:none; }
-.ctab { padding:3px 7px 5px; margin-bottom:-1px; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--mute); font-size:13px; font-weight:600; white-space:nowrap; } .ctab[hidden] { display:none; }
+.ctxtabs { flex:none; position:sticky; top:0; z-index:1; display:flex; flex-wrap:nowrap; gap:0; margin:22px 0 0; border-bottom:1px solid var(--line); background:var(--bg); } .ctxtabs[hidden] { display:none; }
+.ctab { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; padding:3px 6px 5px; margin-bottom:-1px; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--mute); font-size:13px; font-weight:600; white-space:nowrap; } .ctab[hidden] { display:none; }
 .ctab:hover { color:var(--ink); } .ctab.on { color:var(--ink); border-bottom-color:var(--ink); } .ctab .cn { font-weight:400; } .ctab.due .cn { color:var(--ask); font-weight:600; }
 .ctxtabs:not([hidden]) ~ :is(.ctxsec.solo, #ctxs-wait) > .ctxhr { display:none; } .ctxtabs:not([hidden]) ~ #ctxs-wait.shut > .ctxsess { display:block; }   /* l'onglet porte déjà le titre et le compte */
 .ctxtabs:not([hidden]) ~ .ctxsec > .ctxhr { margin-top:12px; } .ctxtabs:not([hidden]) ~ :is(.ctxsec.solo, #ctxs-wait) > :not(.ctxhr) { margin-top:10px; }
@@ -1160,6 +1160,11 @@ details.diagx .lnote { margin-top:6px; } details.devx .md { margin-top:6px; } de
 .twaits.recap .rcmore { align-self:flex-start; padding:0; border:0; background:none; color:var(--mute); font:inherit; cursor:pointer; } .twaits.recap .rcmore:hover { color:var(--ink); }
 .twaits.recap .rcold { margin-top:4px; } .twaits.recap .rcold > summary { cursor:pointer; } .twaits.recap .rcold .tw.rc { color:var(--mute); margin-bottom:6px; }
 .twaits.outs .tw.outf { color:var(--ink); overflow-wrap:anywhere; } .twaits.outs .tw.outf > a { color:inherit; }
+/* Dans la colonne : le nom seul et l'heure sur une ligne, le dossier dessous, coupé par la gauche (direction:rtl, le
+   texte commence par une marque gauche-à-droite pour que « . » et « / » restent à leur place). */
+.twaits.outs .tw.outf.two { padding:3px 0; } .outf.two .ol1, .outf.two .ol2 { display:flex; align-items:baseline; gap:8px; min-width:0; }
+.outf.two .on { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; font-weight:600; } .outf.two .on > a { color:inherit; } .outf.two .ow { flex:none; color:var(--mute); white-space:nowrap; }
+.outf.two .ol2 { color:var(--mute); } .outf.two .od { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left; font-family:ui-monospace, Consolas, monospace; font-size:.92em; } .outf.two .ol2 .tx { flex:none; white-space:nowrap; }
 .twaits.outs .outprs { display:flex; flex-wrap:wrap; gap:4px 6px; margin-bottom:2px; }
 .twaits.outs .outpr { padding:0 7px; border:1px solid var(--line); border-radius:10px; color:var(--ink); text-decoration:none; white-space:nowrap; } .twaits.outs .outpr:hover { border-color:var(--mute); }
 .twaits.indic.outs[open] { max-height:30vh; overflow-y:auto; }

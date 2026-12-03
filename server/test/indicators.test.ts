@@ -294,7 +294,7 @@ describe('lecture d\'une session', () => {
 describe('page : ce qui s\'affiche', () => {
   const js = pageSource().replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const names = ['indicDur', 'agentState', 'agentLine', 'agentCard', 'agentsRunning', 'indicSummary', 'outName', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
+  const names = ['indicDur', 'agentState', 'agentLine', 'agentCard', 'agentsRunning', 'indicSummary', 'outName', 'outParts', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
   const NOW = Date.UTC(2026, 10, 20, 9, 0), MIN = 60_000;
   const agent = (o: Record<string, unknown> = {}) => ({ id: 'a1', type: 'Explore', description: 'Chercher', model: 'claude-haiku-5-5', background: false, finished: true, depth: 1, startedAt: NOW - 10 * MIN, lastAt: NOW - 10 * MIN + 64_000, tools: 8, tokens: 91_000, ...o });
@@ -339,6 +339,14 @@ describe('page : ce qui s\'affiche', () => {
     expect(page.outName!('C:\\work\\shop-wt-fix\\src\\app.ts', 'C:\\work\\shop')).toBe('…/src/app.ts');   // un autre dossier au même préfixe
     expect(page.outName!('C:\\tmp\\note.md', null)).toBe('…/tmp/note.md');
     expect(page.outName!('note.md', 'C:\work')).toBe('note.md');
+  });
+  test('dans la colonne : le nom seul, et le dossier à part', () => {
+    expect(page.outParts!('C:\\work\\shop\\src\\api\\app.ts', 'c:\\Work\\shop\\')).toEqual({ base: 'app.ts', dir: 'src/api' });
+    expect(page.outParts!('C:\\work\\shop\\README.md', 'C:\\work\\shop')).toEqual({ base: 'README.md', dir: '' });   // à la racine du dossier de la session
+    expect(page.outParts!('C:\\work\\shop-wt-fix\\src\\app.ts', 'C:\\work\\shop')).toEqual({ base: 'app.ts', dir: 'C:/work/shop-wt-fix/src' });   // ailleurs : le dossier entier
+    expect(page.outParts!('/tmp/note.md', null)).toEqual({ base: 'note.md', dir: '/tmp' });
+    expect(page.outParts!('/note.md', null)).toEqual({ base: 'note.md', dir: '/' });
+    expect(page.outParts!('note.md', 'C:\\work')).toEqual({ base: 'note.md', dir: '' });
   });
   test('note et résumé des fichiers', () => {
     expect([{ created: true, edits: 1 }, { created: false, edits: 3 }, { created: true, edits: 2 }, { created: false, edits: 1 }].map(page.outNote!)).toEqual(['nouveau', '×3', 'nouveau · ×2', '']);
