@@ -1,7 +1,7 @@
 // Sujet actuel d'une session (topic.ts) : ce que la page montre à côté d'un titre que Claude Code n'a pas réécrit.
 // Tout est pur : le choix du sujet, la lecture d'un résumé dans une ligne de transcript, le texte de la page.
 import { describe, expect, test } from 'vitest';
-import { currentTopic, recapHead, recapOfLine, TOPIC_LONG, TOPIC_MAX } from '../src/topic.ts';
+import { currentTopic, recapHead, recapOfLine, sameSubject, subjectWords, TOPIC_LONG, TOPIC_MAX } from '../src/topic.ts';
 import { prRefreshDue } from '../src/gitpr.ts';
 import { parseMeta, packMeta } from '../src/meta-store.ts';
 import type { Meta } from '../src/state.ts';
@@ -23,6 +23,15 @@ describe('currentTopic', () => {
     expect(currentTopic({ title: 'Remise parrainage', pr: pr({ open: false }), ticket: tk() })).toEqual({ text: 'Export des factures en erreur', from: 'ticket', ref: 'HD-222222' });
     expect(currentTopic({ title: 'Remise parrainage', pr: pr({ open: false }), ticket: tk(null) })).toEqual({ text: 'feat: export des factures', from: 'pr', ref: '#12' });
   });
+  test('pull request du même sujet que le titre (un mot de sens en commun) : pas un changement, même session longue sans résumé', () => {
+    expect(currentTopic({ title: 'Export des factures', pr: pr({ title: 'feat(factures): lot 2 — colonnes de TVA' }) })).toBeNull();
+    expect(currentTopic({ title: 'Export des factures', pr: pr({ title: 'feat(factures): lot 2 — colonnes de TVA' }), recap: 'On ajoute la TVA.', prompts: 3 })).toBeNull();
+    expect(currentTopic({ title: 'Export des factures', pr: pr({ title: 'fix(lecteur): rotation des pages' }) })?.ref).toBe('#12');
+  });
+  test('pull request que plusieurs sessions portent à la fois : elle ne dit rien de celle-ci', () => {
+    expect(currentTopic({ title: 'Remise parrainage', pr: pr({ shared: true }) })).toBeNull();
+    expect(currentTopic({ title: 'Remise parrainage', pr: pr({ shared: true }), ticket: tk() })?.from).toBe('ticket');
+  });
   test('un sujet qui redit le titre n’est pas montré', () => {
     expect(currentTopic({ title: 'Feat : export des factures', pr: pr() })).toBeNull();
     expect(currentTopic({ title: 'Lot 2 — export des factures en erreur, suite', ticket: { ref: 'HD-222222', title: 'Export des factures en erreur' } })).toBeNull();
@@ -34,6 +43,16 @@ describe('currentTopic', () => {
     expect(currentTopic({ title: 'Remise parrainage', recap, prompts: TOPIC_LONG })).toEqual({ text: 'On livre le lecteur de documents', from: 'recap' });
     expect(currentTopic({ title: 'Remise parrainage', recap, prompts: TOPIC_LONG - 1 })).toBeNull();
     expect(currentTopic({ title: 'Remise parrainage', ticket: tk(null) })).toBeNull();
+  });
+});
+
+describe('sameSubject', () => {
+  test('mots de sens : sans accents, pluriels réduits, ni mots vides, ni types de commit, ni nombres', () => {
+    expect(subjectWords('feat(Portail-Fiscal): les factures du lot 12')).toEqual(['porta', 'fisca', 'factu']);
+    expect(sameSubject('Portail fiscal du bailleur', 'feat(portail-fiscal): lot U1')).toBe(true);
+    expect(sameSubject('Rétro-documentation du dépôt', 'docs: retro documentation')).toBe(true);
+    expect(sameSubject('PR #12 livraison automatique', 'feat(dp): enregistrer la rotation (lot 3)')).toBe(false);
+    expect(sameSubject('Remise', null)).toBe(false); expect(sameSubject('', '')).toBe(false);
   });
 });
 

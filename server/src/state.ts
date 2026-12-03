@@ -4,7 +4,7 @@
 // Chaque fonction garde le nom de son original en commentaire ; les règles invisibles (ordre, troncatures,
 // caches) sont couvertes par les tests de parité (test/parity/).
 import { ticketIdOfRef, ticketPeople, ticketsView, topicTicket, type TicketPerson } from './tickets.ts';
-import { currentTopic, recapOfLine, type Topic } from './topic.ts';
+import { currentTopic, PR_SHARED, recapOfLine, type Topic } from './topic.ts';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -747,13 +747,23 @@ export class Dashboard {
     if (!title && want) this.topicWanted.add(id);
     return title;
   }
+  /** Nombre de sessions connues dont telle pull request est la courante ; recompté quand un transcript a été relu. */
+  #prShare: { gen: number; n: Map<string, number> } | null = null;
+  #prSharedBy(url: string): number {
+    if (!this.#prShare || this.#prShare.gen !== this.#metaGen) {
+      const n = new Map<string, number>();
+      for (const m of this.metaCache.values()) if (m.prUrl) n.set(m.prUrl, (n.get(m.prUrl) ?? 0) + 1);
+      this.#prShare = { gen: this.#metaGen, n };
+    }
+    return this.#prShare.n.get(url) ?? 0;
+  }
   /** Ce dont la session parle maintenant, quand son titre ne le dit plus (topic.ts) ; null : le titre suffit. */
   topicOf(id: string, m: Meta, title: string | null, want = false): Topic | null {
     const hd = this.topicHd(id), info = this.prInfo(m.prUrl);
     const first = m.prs?.[0]?.url ?? null, l = this.prompts.get(id);
     return currentTopic({
       title, ticket: hd ? { ref: hd, title: this.ticketTitle(hd, want) } : null,
-      pr: m.pr && m.prUrl ? { n: m.pr, title: typeof info?.title === 'string' ? info.title : null, open: ieq(psString(info?.state), 'OPEN'), later: !!first && first !== m.prUrl } : null,
+      pr: m.pr && m.prUrl ? { n: m.pr, title: typeof info?.title === 'string' ? info.title : null, open: ieq(psString(info?.state), 'OPEN'), later: !!first && first !== m.prUrl, shared: this.#prSharedBy(m.prUrl) >= PR_SHARED } : null,
       recap: m.recap ?? null, prompts: l ? l.filter((p) => !this.foreignPrompts.has(p)).length : 0,
     });
   }
