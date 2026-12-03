@@ -125,7 +125,10 @@ longer explanations.
   the recap ("Submit answers"): `ui.autoSubmitAnswers` confirms it as soon as the last answer was given from the
   page, unless an answer is missing (off by default). A session whose turn is over gets a "Reply" button that
   unfolds a text box in the tile (Enter sends), and the suggested prompt can be launched from the tile; a `/`
-  command is launched from the detail. A reply draft follows between windows. The
+  command is launched from the detail. A reply draft follows between windows. A session tile also carries the
+  actions of the detail: `✕` closes the session (same confirmation), and `⋯` holds the others — put it off until
+  later (1 h, 3 h, tomorrow 9 am: it leaves the mosaic at the click), show its tab, favourite, copy the resume
+  command, close and reopen, hand over to a fresh session. The
   screen is read again at the click, and nothing is sent if the dialog is no longer the one shown. Showing a tile marks
   nothing as read: "Seen" on the tile or opening the session does. "Seen", "Launch", a reply sent from a tile
   and a dialog option take it out of the mosaic at the click, while the request is made; if it is refused, the tile

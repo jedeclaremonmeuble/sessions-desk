@@ -2852,14 +2852,14 @@ function laterUntil(choice, now) {
   return d.getTime();
 }
 const snoozeOf = it => { const z = hostOf(it, data).snoozed, e = z && it.sessionId ? z[it.sessionId] : null; return e && typeof e.until === 'number' ? e.until : null; };
-// « 💤 Plus tard » : la session quitte « À traiter » jusqu'à l'heure choisie ; `choice` nul annule la remise.
+// « 💤 Plus tard » : la session quitte « À traiter » jusqu'à l'heure choisie ; `choice` nul annule la remise. Rend vrai si c'est fait.
 async function snooze(it, choice) {
   try {
     const r = await postJson('/api/snooze', { id: it.sessionId, until: choice ? laterUntil(choice, Date.now() - skew) : 0 });
-    if (!r || r.error) return say((r && r.error) || T('action refusée', 'action refused'));
+    if (!r || r.error) { say((r && r.error) || T('action refusée', 'action refused')); return false; }
     say(choice ? T('remise à plus tard : elle reviendra ' + schedWhen({ at: r.until }, Date.now() - skew), 'put off: it comes back ' + schedWhen({ at: r.until }, Date.now() - skew)) : T('remise à plus tard annulée', 'no longer put off'));
-    tick();
-  } catch { say(T('échec de la demande', 'request failed')); }
+    tick(); return true;
+  } catch { say(T('échec de la demande', 'request failed')); return false; }
 }
 // Rangée dans « ⏰ Reprendront seules » : session ouverte dont le tour est fini (à relire ou inactive) et qui a une
 // suite programmée — réveil, tâche programmée — ou un sous-agent d'arrière-plan au travail (`scheduled` de l'état) :
@@ -4296,6 +4296,7 @@ function mosaicTile(t) {
       if (open) node.append(mosaicReplyBox(it));
     }
     if (mosaicCanSeen(it, canWrite)) { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; void mosaicLeave(it.key, () => mosaicSeen(it)); }; bs.append(b); }
+    mosaicActButtons(it, bs);
     node.title = T('Clic : ouvrir la session', 'Click: open the session');
     requestAnimationFrame(() => {
       body.scrollTop = fu ? 0 : body.scrollHeight;   // repliée : la FIN de la réponse, c'est là qu'est la question ; dépliée : le début, qu'on a demandé à lire
@@ -4597,6 +4598,48 @@ function mosaicDialogBox(it, entry) {
 function mosaicCanSeen(it, write) {
   return !!write && !!it && (!!it.done || (it.status === 'shell' && !it.shellSeen));
 }
+// ── Les ACTIONS DU DÉTAIL sur la tuile d'une session : « ✕ » (fermer) en vue, les autres dans un menu « ⋯ » — remettre à
+// plus tard d'abord, c'est ce qui sort la session de « À traiter » sans la fermer. Ce sont les actions d'actionsFor
+// (mêmes règles d'état, mêmes grisés, mêmes gestes, mêmes confirmations) ; celles qui ouvrent un formulaire du détail
+// (nouvelle session, message à une autre session, transfert) restent dans le détail.
+// mosaicActions est PURE (testée par server/test/mosaic-page.test.ts) : actions d'actionsFor → { view, menu }, dans
+// l'ordre de la tuile.
+function mosaicActions(list) {
+  const order = ['later1h', 'later3h', 'laterDay', 'focus', 'fav', 'copy', 'relaunch', 'handoff', 'close'];
+  const acts = order.map(id => (list || []).find(a => a && a.id === id)).filter(Boolean);
+  return { view: acts.filter(a => a.id === 'close'), menu: acts.filter(a => a.id !== 'close') };
+}
+const mosaicActsOf = it => mosaicActions(actionsFor(it, actionCtx(it)));
+// Remise à plus tard : la tuile part au clic (mosaicLeave). Le reste : le geste du détail, tel quel — une session en
+// cours de fermeture quitte la mosaïque d'elle-même (renderMosaic), et y revient si la fermeture échoue.
+function mosaicAct(it, id) {
+  const later = { later1h: '1h', later3h: '3h', laterDay: 'day' }[id];
+  if (later) void mosaicLeave(it.key, () => snooze(it, later));
+  else { const f = ACTION_RUN[id]; if (f) f(it); }
+}
+function mosaicActButtons(it, bs) {
+  const key = it.key, acts = mosaicActsOf(it);
+  const button = (a, short) => {
+    const b = el('button', a.busy ? 'sending' : null, short || a.label), name = a.label.replace(/^\W+\s*/u, '');
+    b.dataset.act = a.id; b.disabled = a.disabled; if (a.busy) b.setAttribute('aria-busy', 'true');
+    if (short) b.setAttribute('aria-label', name);
+    // Les raccourcis clavier des infobulles du détail (« ( x ) ») ne valent pas dans la mosaïque.
+    b.title = (short ? name + ' — ' : '') + (a.disabled && a.why ? a.why : a.title).replace(/\s+\( [^)]+ \)$/, '');
+    if (a.id === 'fav' && a.on) b.style.color = 'var(--fav)';
+    b.onclick = e => { e.stopPropagation(); closeActionMenus(); mosaicAct(byKey(key) || it, a.id); };
+    return b;
+  };
+  for (const a of acts.view) bs.append(button(a, '✕'));
+  if (!acts.menu.length) return;
+  const wrap = el('span', 'amenu'), tg = el('button', 'amtg', '⋯'), pop = el('div', 'ampop');
+  tg.title = T('Autres actions : ', 'More actions: ') + acts.menu.map(a => a.label.replace(/^\W+\s*/u, '')).join(' · ');
+  tg.setAttribute('aria-haspopup', 'true'); tg.setAttribute('aria-expanded', 'false'); pop.hidden = true;
+  tg.onclick = e => { e.stopPropagation(); const open = pop.hidden; closeActionMenus(); pop.hidden = !open; tg.setAttribute('aria-expanded', String(open)); };
+  for (const a of acts.menu) pop.append(button(a));
+  wrap.append(tg, pop); bs.append(wrap);
+}
+// Ce que la tuile montre de ses actions : elle est refaite quand l'une apparaît, disparaît, change de libellé ou se grise.
+const mosaicActsSig = it => { const a = mosaicActsOf(it); return a.view.concat(a.menu).map(x => x.id + (x.disabled ? '!' : '') + x.label).join(','); };
 function mosaicCanReply(it, write) {
   return !!write && !!it && (it.kind === 'open' || it.kind === 'peer') && !it.headless && (it.status === 'idle' || it.status === 'shell');
 }
@@ -4739,7 +4782,7 @@ function renderMosaic(force) {
   void mosaicChats(); void mosaicScreens();
   const chats = chatsOff() ? [] : chatsData && chatsData.rows;
   for (const [k, l] of [...mosaicLeaving]) { const d = mosaicDlg.get(k); if (!mosaicLeftAsks(l, d && d.dlg && !d.sent ? d.dlg.sig : '')) { mosaicLeaving.delete(k); mosaicNodes.delete(k); } }
-  const all = mosaicTiles(mosaicUnseen(allItems(), runSeenRead()), chats, data.now), every = mosaicLeft(all, mosaicLeaving, Date.now()), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
+  const all = mosaicTiles(mosaicUnseen(allItems(), runSeenRead()).filter(it => !closingOf(it)), chats, data.now), every = mosaicLeft(all, mosaicLeaving, Date.now()), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
   const offered = mosaicKinds(), kinds = mosaicView.kinds.filter(k => offered.includes(k)), tiles = mosaicArrange(every, kinds, mosaicView.sort);
   mosaicRunReads(tiles);
   const fresh = detailKey !== '__mosaic__';
@@ -4773,7 +4816,7 @@ function renderMosaic(force) {
    try {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
-    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + (t.it.keptSuggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
+    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + (t.it.keptSuggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + mosaicActsSig(t.it) + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
     const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + ((pointsPill(pointsOf(t.it), attentionOf(t.it)) || {}).text || '') + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
