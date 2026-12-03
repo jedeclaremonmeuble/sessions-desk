@@ -179,6 +179,19 @@ describe('sonde', () => {
     expect(p.due(defs, NOW + 11 * MIN)).toHaveLength(1);                         // déconnecté : on guette la reconnexion
   });
 
+  test('rythme : connecté sous un autre compte que l’attendu, une vérification par minute jusqu’au bon compte', async () => {
+    let r = res({ stdout: 'sam@example.com\n' }); const { p } = probe(() => r);
+    const defs = [def({ account: '^([^@\\s]+)', expectAccount: 'alex' })];
+    await p.pass(defs, NOW);
+    expect(p.due(defs, NOW + 59_000)).toHaveLength(0);
+    expect(p.due(defs, NOW + MIN)).toHaveLength(1);                              // mauvais compte : on guette le bon
+    r = res({ stdout: '' }); await p.pass(defs, NOW + MIN);
+    expect(p.due(defs, NOW + 2 * MIN)).toHaveLength(1);                          // aucun compte lu : pareil
+    r = res({ stdout: 'alex@example.com\n' }); await p.pass(defs, NOW + 2 * MIN);
+    expect(p.due(defs, NOW + 11 * MIN)).toHaveLength(0);                         // le bon compte : retour à la période
+    expect(p.due(defs, NOW + 12 * MIN)).toHaveLength(1);
+  });
+
   test('jamais deux passes à la fois ; chaque outil à son tour', async () => {
     let release = (): void => {}; const ran: string[] = [];
     const slow: CheckRunner = (c) => new Promise((ok) => { ran.push(c[0]!); release = () => ok(res()); });

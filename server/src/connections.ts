@@ -20,9 +20,10 @@
 // `login` n'est jamais lancée d'office : un clic sur la case ouvre un onglet de terminal dessus, sur ce poste
 // seulement (`/api/connections/login`, Actions.openCommand) ; ailleurs, la page la copie.
 //
-// Une vérification par `everyMinutes` (10 par défaut) tant que l'outil est connecté, une par minute sinon : la case
-// repasse au vert peu après la reconnexion. Les vérifications dues passent l'une après l'autre, dans une passe
-// détachée : la boucle d'état n'attend rien. Le réglage se relit à chaud (la liste est donnée à chaque appel).
+// Une vérification par `everyMinutes` (10 par défaut) tant que l'outil est connecté sous le bon compte, une par minute
+// sinon (déconnecté, ou sous un autre compte que l'attendu) : la case repasse au vert peu après la reconnexion. Les
+// vérifications dues passent l'une après l'autre, dans une passe détachée : la boucle d'état n'attend rien. Le
+// réglage se relit à chaud (la liste est donnée à chaque appel).
 //
 // SONDES NOMMÉES — `{ "id": "…", "label": "…", "probe": "<nom>" }`, à la place de `check` : ce qu'aucune commande ne
 // dit. Une sonde est une fonction du registre (probes.ts) qui rend un état et ce qu'elle en dit ; ce fichier n'en
@@ -174,7 +175,7 @@ export class ConnectionsProbe {
 
   /** Pur pour l'essentiel : les entrées dont la vérification est due. */
   due(defs: ConnectionDef[], now: number): ConnectionDef[] {
-    return defs.filter((d) => { const k = this.#of(d); return !k.asked || now - k.asked >= (k.state === 'ok' ? d.everyMinutes * 60_000 : RETRY_MS); });
+    return defs.filter((d) => { const k = this.#of(d); return !k.asked || now - k.asked >= (k.state === 'ok' && !wrongAccount(k.state, k.account, d.expectAccount) ? d.everyMinutes * 60_000 : RETRY_MS); });
   }
 
   /** Appelée par la boucle d'état : une passe détachée pour ce qui est dû, jamais deux à la fois, ne lève jamais. */
