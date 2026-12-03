@@ -3229,6 +3229,21 @@ const byKey = key => allItems().find(it => it.key === key);
 function pointsOf(it) {
   return it && Array.isArray(it.points) ? it.points.filter(p => p && p.id && p.text && (!p.kind || p.kind === 'todo') && !p.state) : [];
 }
+// DOUBLONS : le petit modèle note parfois deux ou trois fois le même reste, d'un message à l'autre (même texte, à la
+// casse, la ponctuation ou une parenthèse finale près). La page n'en fait qu'UNE ligne : le point le plus avancé du
+// groupe (prêt, puis sans attente, puis en attente ; à égalité le plus ancien) parle pour tous, `same` porte les
+// identifiants des autres — un geste sur la ligne les ferme ensemble — et `since` la date du plus ancien. À la place
+// du premier du groupe. Sans doublon, les points sont rendus tels quels. PURE (testée, avec pointTone).
+function pointsMerge(points) {
+  const key = p => String(p.text || '').replace(/\s*\([^()]*\)\s*$/, '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const rank = p => ({ ready: 0, todo: 1, wait: 2 })[pointTone(p)], groups = [], by = new Map();
+  for (const p of points || []) { const k = key(p), g = k ? by.get(k) : null; if (g) g.push(p); else { const n = [p]; if (k) by.set(k, n); groups.push(n); } }
+  return groups.map(g => {
+    if (g.length < 2) return g[0];
+    const lead = [...g].sort((a, b) => rank(a) - rank(b) || (Number(a.since) || 0) - (Number(b.since) || 0))[0];
+    return { ...lead, since: Math.min(...g.map(p => Number(p.since) || 0)), same: g.filter(p => p !== lead).map(p => p.id) };
+  });
+}
 // LA PASTILLE des points d'une session, pour sa ligne, sa tuile et son en-tête : les points restés ouverts (`open`)
 // et les points d'attention pas encore vus (`caveats` : tous, vus compris) comptés ensemble, ou null. Un point
 // d'attention à lire change l'icône (⚠ au lieu de 📌) ; un choix par défaut à confirmer pèse plus (niveau `ko`).
@@ -3242,7 +3257,7 @@ function pointsPill(open, caveats) {
     tip: [...unseen.map(p => (p.kind === 'default' ? T('Choix par défaut : ', 'Default choice: ') : T('À savoir : ', 'To know: ')) + p.text),
       ...todo.map(p => T('À reprendre : ', 'To resume: ') + pointLine(p))].join('\n') };
 }
-function pointsPillEl(it, cls) { const g = pointsPill(pointsOf(it), attentionOf(it)); if (!g) return null; const x = el('span', cls + ' points ' + g.level, g.text); x.title = g.tip; return x; }
+function pointsPillEl(it, cls) { const g = pointsPill(pointsMerge(pointsOf(it)), attentionOf(it)); if (!g) return null; const x = el('span', cls + ' points ' + g.level, g.text); x.title = g.tip; return x; }
 // Un point sur une ligne, avec ce qu'il attend. PURE (testée).
 function pointLine(p) {
   return p.text + (p.wait ? T(' — attend : ', ' — waits for: ') + p.wait : '');
@@ -3323,7 +3338,7 @@ function todoRowEl(who, p, resume, close, extra) {
     { txt: '✕', ic: true, act: 'drop', name: T('Abandonner', 'Drop'), tip: T('Abandonner — ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'Drop — this point is not to be followed (or was not one): it leaves the list'), fn: () => pointSet(who, p, 'dropped') });
   const read = p.awaits && p.awaits.at ? T('État lu il y a ' + ago(data.now - p.awaits.at), 'Status read ' + ago(data.now - p.awaits.at) + ' ago') : '';
   return pointRowEl({ pid: who.sessionId + ':' + p.id, tone: pointTone(p), text: p.text, since: p.since, acts,
-    subs: [extra, p.wait ? { text: T('attend : ', 'waits for: ') + p.wait } : null, ...pointAwaitParts(p).map(g => ({ cls: 'aw' + (g.done ? ' ok' : ''), text: g.text, tip: read }))] });
+    subs: [extra, p.wait ? { text: T('attend : ', 'waits for: ') + p.wait } : null, p.same && p.same.length ? { text: T('noté ' + (p.same.length + 1) + ' fois', 'noted ' + (p.same.length + 1) + ' times'), tip: T('Le même point, noté plusieurs fois : un geste ici vaut pour tous', 'The same point, noted several times: a gesture here applies to all') } : null, ...pointAwaitParts(p).map(g => ({ cls: 'aw' + (g.done ? ' ok' : ''), text: g.text, tip: read }))] });
 }
 // Un point d'attention (une ligne d'attentionRows). `confirmTip` : où répondre pour changer le choix ; `ask` : ce que
 // fait « Demander à un collègue » (absent : pas offert).
@@ -3392,7 +3407,7 @@ function pointsFlat(shown, by) {
 // liste — d'abord ce qui est à lire, puis ce qui est à reprendre, enfin ce qui a déjà été vu. Chaque ligne dit sa
 // nature et garde ses gestes. Repliable comme les validations : un point nouveau le rouvre. null sans aucun point.
 function pointsBlock(it) {
-  const pts = pointsOrder(pointsOf(it)), rows = attentionRows(attentionOf(it)); if (!pts.length && !rows.length) return null;
+  const pts = pointsOrder(pointsMerge(pointsOf(it))), rows = attentionRows(attentionOf(it)); if (!pts.length && !rows.length) return null;
   const unseen = rows.filter(r => r.open), todo = pts.length + unseen.length, box = el('details', 'twaits points' + (todo ? '' : ' seen'));
   foldKeep(box, 'p:' + it.sessionId, [...pts.map(p => p.id), ...unseen.map(r => r.id || r.text)].join('|'));
   const h = el('summary', 'vh', T('📌 Points de la session — ', '📌 Points of the session — ') + (todo ? pointsMix(unseen, pts) : T('tous vus', 'all seen')));
@@ -3433,11 +3448,11 @@ function pointsBoard(items, closed, caveatsOf) {
   const rows = [], seen = new Set();
   for (const it of items || []) {
     if (!it || (it.kind !== 'open' && it.kind !== 'peer')) continue;
-    const pts = pointsOf(it), cav = caveatsOf ? caveatsOf(it) || [] : [];
+    const pts = pointsMerge(pointsOf(it)), cav = caveatsOf ? caveatsOf(it) || [] : [];
     if (pts.length || cav.length) { seen.add(it.sessionId); rows.push({ key: it.key, sessionId: it.sessionId, title: it.title || it.name || '', kind: it.kind, machine: it.machine || '', state: it.state || '', points: pts, caveats: cav }); }
   }
   for (const c of Array.isArray(closed) ? closed : []) {
-    const far = c && c.sessionId && !seen.has(c.sessionId) ? { points: c.points } : null, pts = far ? pointsOf(far) : [], cav = far && caveatsOf ? caveatsOf(far) || [] : [];
+    const far = c && c.sessionId && !seen.has(c.sessionId) ? { points: c.points } : null, pts = far ? pointsMerge(pointsOf(far)) : [], cav = far && caveatsOf ? caveatsOf(far) || [] : [];
     if (pts.length || cav.length) rows.push({ key: c.sessionId, sessionId: c.sessionId, title: c.title || '', kind: 'closed', machine: '', state: 'closed', points: pts, caveats: cav });
   }
   const rank = r => (r.kind === 'open' ? 0 : r.kind === 'peer' ? 1 : 2), oldest = r => (r.points.length ? Math.min(...r.points.map(p => Number(p.since) || 0)) : 0);
@@ -3531,8 +3546,9 @@ function renderPoints(force) {
 // Fait ou abandonné (serveur : /api/point). La liste revient avec l'état suivant, et le geste s'annule (pointUndoOffer).
 async function pointSet(it, p, state) {
   if (!canWrite) return;
-  const ko = await pointPost(it, p.id, state);
-  if (ko) say(ko); else pointUndoOffer([{ who: it, id: p.id }], state === 'done' ? T('Point marqué fait', 'Point marked done') : T('Point abandonné', 'Point dropped'));
+  const done = []; let ko = '';
+  for (const id of [p.id, ...(p.same || [])]) { const k = await pointPost(it, id, state); if (k) ko = k; else done.push({ who: it, id }); }   // un point noté plusieurs fois : tous ensemble
+  if (done.length) pointUndoOffer(done, state === 'done' ? T('Point marqué fait', 'Point marked done') : T('Point abandonné', 'Point dropped')); else say(ko);
   tick();
 }
 // Un geste sur un point ; '' : fait, sinon ce qu'il faut en dire.
@@ -3545,8 +3561,8 @@ async function pointPost(who, id, state) {
 // « Tout fait » d'une carte de l'écran : les points restés ouverts qu'elle montre, d'un seul geste, annulable d'un seul.
 async function pointSetMany(who, points) {
   if (!canWrite) return;
-  const done = []; for (const p of points) if (!(await pointPost(who, p.id, 'done'))) done.push({ who, id: p.id });
-  if (done.length) pointUndoOffer(done, T(done.length + ' points marqués faits', done.length + ' points marked done')); else say(T('ces points ne sont plus dans la liste', 'these points are no longer in the list'));
+  const done = []; for (const id of points.flatMap(p => [p.id, ...(p.same || [])])) if (!(await pointPost(who, id, 'done'))) done.push({ who, id });
+  if (done.length) pointUndoOffer(done, T(points.length + ' points marqués faits', points.length + ' points marked done')); else say(T('ces points ne sont plus dans la liste', 'these points are no longer in the list'));
   tick();
 }
 // ANNULER le dernier geste sur des points (fait, abandonné, vu, confirmé) : proposé dans le message du bas de l'écran,

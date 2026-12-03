@@ -31,13 +31,13 @@ const note = (text: string, o: Record<string, unknown> = {}) => ({ id: '1', kind
 const stateHit = extract('stateHit', 'it, st');
 // Le tri de l'écran : ces fonctions appellent pointTone, découpées avec elle.
 const sort = (() => {
-  const names: [string, string][] = [['pointTone', 'p'], ['pointsOrder', 'points'], ['pointsMix', 'caveats, points'], ['pointsTabs', 'rows'], ['pointsShown', 'r, tab'], ['pointsMatch', 'r, q'], ['pointsFlat', 'shown, by']];
+  const names: [string, string][] = [['pointTone', 'p'], ['pointsMerge', 'points'], ['pointsOrder', 'points'], ['pointsMix', 'caveats, points'], ['pointsTabs', 'rows'], ['pointsShown', 'r, tab'], ['pointsMatch', 'r, q'], ['pointsFlat', 'shown, by']];
   const src = names.map(([name, sig]) => { const m = new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; }).join(';');
-  return new Function('T', `${src}; return { pointsOrder, pointsMix, pointsTabs, pointsShown, pointsMatch, pointsFlat };`)((fr: string) => fr) as Record<string, (...a: any[]) => any>;
+  return new Function('T', `${src}; return { pointsMerge, pointsOrder, pointsMix, pointsTabs, pointsShown, pointsMatch, pointsFlat };`)((fr: string) => fr) as Record<string, (...a: any[]) => any>;
 })();
-// pointsBoard appelle pointsOf : les deux sont découpées ensemble.
+// pointsBoard appelle pointsOf et pointsMerge (qui appelle pointTone) : découpées ensemble.
 const pointsBoard = (() => {
-  const src = [['pointsOf', 'it'], ['pointsBoard', 'items, closed, caveatsOf']].map(([name, sig]) => {
+  const src = [['pointsOf', 'it'], ['pointTone', 'p'], ['pointsMerge', 'points'], ['pointsBoard', 'items, closed, caveatsOf']].map(([name, sig]) => {
     const m = new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0];
   }).join(';');
   return new Function(`${src}; return pointsBoard;`)() as (items: unknown, closed?: unknown, caveatsOf?: (it: { key: string }) => unknown[]) => { rows: { key: string; kind: string; title: string; points: unknown[]; caveats: unknown[] }[]; total: number; open: number; caveats: number; waiting: number; closed: number };
@@ -209,7 +209,30 @@ describe('points restés ouverts — page', () => {
     expect(pointsStep(['a:1', 'b:1'], 'a:2', 1, -1)).toBe('a:1');
     expect(pointsStep([], 'a:1', 0, 1)).toBeNull();
   });
+  test('doublons : les points de même texte d’une session ne font qu’une ligne, le plus avancé parle pour tous', () => {
+    const a = { id: 'a', text: 'Donner son avis sur la proposition « déjà client »', wait: 'avis du responsable', since: 30 };
+    const b = { id: 'b', text: 'donner son avis sur la proposition "déjà client".', wait: 'avis du responsable', since: 10 };
+    const c = { id: 'c', text: 'Donner son avis sur la proposition « déjà client » (session HD-111111)', wait: '', since: 20 };
+    const other = { id: 'o', text: 'Refaire le calcul de référence', wait: '', since: 5 };
+    // Sans doublon : les points eux-mêmes, sans champ de plus.
+    expect(sort.pointsMerge!([a, other])).toEqual([a, other]);
+    expect(sort.pointsMerge!([a, other])[0]).toBe(a);
+    expect(sort.pointsMerge!(null)).toEqual([]);
+    // Même texte à la casse, la ponctuation et une parenthèse finale près : une ligne, à la place du premier ; celui qui
+    // n'attend rien parle pour le groupe, qui garde la date du plus ancien.
+    expect(sort.pointsMerge!([a, other, b, c])).toEqual([{ ...c, since: 10, same: ['a', 'b'] }, other]);
+    // À égalité d'avancement, le plus ancien.
+    expect(sort.pointsMerge!([a, b])).toEqual([{ ...b, same: ['a'] }]);
+    // Un doublon dont l'attente est levée passe devant.
+    const ready = { ...a, id: 'r', since: 40, awaits: { ref: 'HD-111111', status: 'Résolu', done: true, at: 1 } };
+    expect(sort.pointsMerge!([b, c, ready])).toMatchObject([{ id: 'r', since: 10, same: ['b', 'c'] }]);
+    // L'écran et ses compteurs voient la ligne unique.
+    const v = pointsBoard([{ key: 's', sessionId: 's', kind: 'open', title: 'Session', state: 'idle', points: [a, b, c, other] }], [{ sessionId: 'z', title: 'Fermée', points: [a, b] }]);
+    expect(v.rows.map((r) => r.points.length)).toEqual([2, 1]);
+    expect(v).toMatchObject({ total: 3, open: 3 });
+  });
   test('câblage du clavier et de l’annulation', () => {
+    expect(js).toContain("for (const id of [p.id, ...(p.same || [])]) { const k = await pointPost(it, id, state);");
     expect(js).toContain('if (pointsMode && pointsKey(e)) return;');
     expect(js).toContain("const act = { r: 'main', f: 'done', x: 'drop' }[e.key]; if (!act) return false;");
     expect(js).toContain("if (await pointPost(x.who, x.id, 'open')) ko++;");
