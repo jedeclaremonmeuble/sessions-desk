@@ -214,6 +214,15 @@ describe('passe d’un poste qui lit par le veilleur', () => {
     expect(sent[0]!.text).toContain('Lecture : ta question est vue par Alex (😮 ');
     expect(sent[0]!.text).toContain('une réaction n\'est ni une réponse ni un accord');
   });
+  test('relance dans un chat de groupe : elle dit qui mentionner, lu parmi les membres du fil', async () => {
+    const GROUP = '19:abc@thread.v2', CAMILLE = '33333333-aaaa-4bbb-8ccc-444444444444';
+    saveWait(dir, wait(ASKED, { chatId: GROUP }));
+    const ask = async (items: GraphItem[]): Promise<GraphAnswer> => ({ v: 1, me: { id: ME, displayName: 'Moi', mail: null, upn: null }, shares: [share()],
+      results: items.map((i) => (i.path.includes('/messages') ? { value: { value: [msg(ASKED, ME, 'Une question')] } } : { value: { members: [{ userId: ME, displayName: 'Moi' }, { userId: CAMILLE, displayName: 'Camille Martin' }] } })) });
+    const r = await runPass(dir, { ...cfg, reminders: true }, { dryRun: false, now: LATER, hubAsk: ask });
+    expect(r.reminded).toBe(1);
+    expect(sent[0]!.text).toContain(`mentions [{"id":"${CAMILLE}","displayName":"Camille Martin"}]`);
+  });
   test('relances autonomes éteintes : la session apprend une seule fois qui a réagi, et n’écrit à personne', async () => {
     saveWait(dir, wait(ASKED));
     const ask = hub([reacted(ASKED + HOUR, 'alex', 'surprised', 'Alex')], [share()]);

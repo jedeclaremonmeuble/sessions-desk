@@ -962,6 +962,12 @@ then on the session asks for its thread naming everyone (`room camille… alex�
   colleague the way a one-to-one message does, so the session is told to pass them with every message it posts there.
   They are read from Teams once, on the machine that reads Teams, and kept with the chat; read again when the chat is
   new, taken over, or someone just joined. For a one-to-one chat `room` names nobody.
+- The same holds wherever something is written in a group chat (never in a one-to-one or a meeting chat): a reminder
+  and the first delivery of a thread handed to a session both say who to mention; the reply box and the digest of the
+  💬 view mention by themselves — the reply those who wrote since your last message (everyone in a session's own
+  chat when you write first, nobody in any other group), the digest everyone up to five people. If Teams refuses a
+  message with its mentions, the same message is posted without. And when a session still posts in a group chat
+  without a mention, the hook tells it so in the tool result: the message is not sent again, the next ones mention.
 - The session follows its chat from the start: once its question is answered, what is written there later is still
   handed to it, and reopens it if it was closed. This is the thread hand-over of the 💬 view, so it needs
   `"conversations": { "enabled": true }` on the machine that reads Teams; `room` says whether the chat is followed. It
