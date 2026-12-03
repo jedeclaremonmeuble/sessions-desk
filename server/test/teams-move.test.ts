@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  appendValEvent, defaultInbound, linkConversation, loadEvidence, loadValEvents, loadWaits, MOVE_REPLAY_MS, moveSession, replayMoves, runLinks, saveEvidence, saveWait,
+  appendValEvent, defaultInbound, linkConversation, loadEvidence, loadValEvents, loadWaits, MOVE_REPLAY_MS, moveSession, replayMoves, sessionChats, runLinks, saveEvidence, saveWait,
   setOwner, validationsDir, type ConvChat, type ConvMsg, type ConvState, type InboundState, type LinkDeps, type LinkState, type Summary, type ValEvent, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -89,6 +89,51 @@ describe('moveSession', () => {
     // Rejoué : rien en double.
     expect(replayMoves(dir, NOW + MIN)).toBe(0);
     expect(loadValEvents(vdir, NEW)).toHaveLength(3);
+  });
+
+  test('sujet détaché : seuls les fils nommés suivent — lien, attentes, demande entrante, questions de ces fils', () => {
+    put({ c1: chatOf([msg('1', T0)]), c2: chatOf([msg('9', T0)]) });
+    linkConversation(dir, 'c1', OLD, NOW, { fromNow: true });
+    linkConversation(dir, 'c2', OLD, NOW, { fromNow: true });
+    saveWait(dir, wait());
+    saveWait(dir, wait({ chatId: 'c2', messageId: '1700000000002' }));
+    writeFileSync(join(dir, '_inbound.json'), JSON.stringify({ v: 1, since: T0, opened: [], chats: { c1: { handledAt: T0, sessionId: OLD, openedAt: T0 }, c2: { handledAt: T0, sessionId: OLD, openedAt: T0 } } } satisfies InboundState));
+    const vdir = validationsDir(dir);
+    appendValEvent(vdir, event({ chat: 'c1' }));                                   // Q1, posée dans c1
+    appendValEvent(vdir, event({ evt: 'e2', kind: 'answer', decision: 'valide', validator: 'Camille MARTIN', channel: 'relayed', at: T0 + MIN }));   // Q1 tranchée de vive voix : suit sa question
+    appendValEvent(vdir, event({ evt: 'e3', q: 'Q2', chat: 'c2' }));               // Q2, posée dans c2 : reste
+    appendValEvent(vdir, event({ evt: 'e4', q: 'Q3' }));                           // Q3, sans fil : reste
+    appendValEvent(vdir, event({ evt: 'e5', kind: 'withdraw', q: 'Q1', refs: ['e2'], at: T0 + 2 * MIN }));
+    saveEvidence(vdir, OLD, 'teams', 'c1', [{ id: '1700000000009', at: T0, from: 'Camille MARTIN', text: 'oui', files: [] }]);
+    saveEvidence(vdir, OLD, 'teams', 'c2', [{ id: '1700000000010', at: T0, from: 'Camille MARTIN', text: 'non', files: [] }]);
+    // Ce que la boîte de la page propose : les deux fils, avec ce qu'ils sont pour la session.
+    expect(sessionChats(dir, OLD).map((c) => [c.chatId, c.label, c.what.sort().join()])).toEqual([['c1', 'Projet facture', 'inbound,link,question,wait'], ['c2', 'Projet facture', 'inbound,link,question,wait']]);
+    expect(sessionChats(dir, OTHER)).toEqual([]);
+    expect(moveSession(dir, OLD, NEW, NOW, ['c1'])).toEqual({ links: 1, waits: 1, inbound: 1, validations: 3 });
+    expect([links().chats.c1!.sessionId, links().chats.c2!.sessionId]).toEqual([NEW, OLD]);
+    expect(loadWaits(dir).map((w) => [w.chatId, w.sessionId]).sort()).toEqual([['c1', NEW], ['c2', OLD]]);
+    const inb = JSON.parse(readFileSync(join(dir, '_inbound.json'), 'utf8')) as InboundState;
+    expect([inb.chats.c1!.sessionId, inb.chats.c2!.sessionId]).toEqual([NEW, OLD]);
+    expect(loadValEvents(vdir, NEW).map((e) => e.evt).sort()).toEqual(['e1', 'e2', 'e5']);
+    expect(loadValEvents(vdir, OLD).map((e) => e.evt).sort()).toEqual(['e3', 'e4']);
+    expect(loadEvidence(vdir, NEW).map((e) => e.messageId)).toEqual(['1700000000009']);
+    expect(loadEvidence(vdir, OLD).map((e) => e.messageId)).toEqual(['1700000000010']);
+    // Une passe partie avant réécrit l'état d'avant : le rejeu ne reprend que ce fil, jamais toute la session.
+    writeFileSync(join(dir, '_links.json'), JSON.stringify({ v: 1, chats: { c1: { ...links().chats.c1!, sessionId: OLD }, c2: links().chats.c2! } }));
+    expect(replayMoves(dir, NOW + MIN)).toBe(1);
+    expect([links().chats.c1!.sessionId, links().chats.c2!.sessionId]).toEqual([NEW, OLD]);
+    expect(loadValEvents(vdir, OLD).map((e) => e.evt).sort()).toEqual(['e3', 'e4']);
+  });
+
+  test('sujet détaché : une liste de fils vide ou illisible est refusée, jamais prise pour « tout »', () => {
+    saveWait(dir, wait());
+    for (const bad of [[], ['c1', 'a b'], ['x'.repeat(300)]]) expect(typeof moveSession(dir, OLD, NEW, NOW, bad)).toBe('string');
+    expect(loadWaits(dir).map((w) => w.sessionId)).toEqual([OLD]);
+    expect(existsSync(join(dir, '_moved.json'))).toBe(false);
+    // Journal abîmé (chats illisible) : le déplacement est ignoré au rejeu.
+    writeFileSync(join(dir, '_moved.json'), JSON.stringify({ v: 1, moves: [{ from: OLD, to: NEW, at: NOW, chats: 'c1' }] }));
+    expect(replayMoves(dir, NOW + MIN)).toBe(0);
+    expect(loadWaits(dir).map((w) => w.sessionId)).toEqual([OLD]);
   });
 
   test('une passe en cours a réécrit l’état d’avant : la passe suivante le reprend, pendant 10 min seulement', () => {

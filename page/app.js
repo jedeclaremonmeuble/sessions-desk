@@ -6762,23 +6762,41 @@ async function handoff(it) {
 }
 // ── SUJET DÉTACHÉ (handoff.ts) : la session écrit la note d'UN de ses sujets, une session neuve s'ouvre dessus, celle-ci
 // reste ouverte avec les autres.
+// Ce qu'un fil est pour la session, en clair (kinds de /api/detach-options). PURE (testée).
+function detachChatLine(c) {
+  const W = { link: T('fil confié', 'entrusted thread'), wait: T('réponse attendue', 'answer awaited'), room: T('fil de la session', 'thread of the session'), inbound: T('demande reçue', 'request received'), question: T('question métier', 'business question') };
+  const what = (c.what || []).map(k => W[k]).filter(Boolean).join(', ');
+  return (c.label || '?') + (what ? ' — ' + what : '') + (c.excerpt ? ' : « ' + c.excerpt + ' »' : '');
+}
 async function detach(it) {
   if (!it || it.kind !== 'open') return;
   if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  // Les fils de discussion que la session tient : ceux qu'on coche suivent le sujet. Lecture ratée ou module éteint : aucun.
+  let chats = []; try { const r = await (await fetch('/api/detach-options?id=' + encodeURIComponent(it.sessionId))).json(); if (Array.isArray(r.chats)) chats = r.chats; } catch { /* la boîte s'ouvre sans eux */ }
+  const picked = new Set();
   const subject = await formDialog('teamdlg', (d, end) => {
     d.append(el('div', 'askq', T('Détacher un sujet de « ' + label(it) + ' »', 'Detach a subject from "' + label(it) + '"')));
-    d.append(el('div', 'askbody', T('Pour une session qui porte plusieurs sujets. Elle écrit une note sur ce seul sujet (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend à partir de cette note. Cette session reste ouverte avec ses autres sujets, et apprend par une ligne que celui-ci ne la concerne plus. Les réponses attendues de collègues restent pour l’instant à cette session.',
-      'For a session that carries several subjects. It writes a note on that one subject (/handoff skill), a fresh session opens in the same folder and picks it up from that note. This session stays open with its other subjects, and is told in one line that this one is no longer its concern. Answers awaited from colleagues stay with this session for now.')));
+    d.append(el('div', 'askbody', T('Pour une session qui porte plusieurs sujets. Elle écrit une note sur ce seul sujet (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend à partir de cette note. Cette session reste ouverte avec ses autres sujets, et apprend par une ligne que celui-ci ne la concerne plus.',
+      'For a session that carries several subjects. It writes a note on that one subject (/handoff skill), a fresh session opens in the same folder and picks it up from that note. This session stays open with its other subjects, and is told in one line that this one is no longer its concern.')));
     const x = el('input'); x.type = 'text'; x.maxLength = 200; x.placeholder = T('Le sujet à détacher, tel que la session le reconnaîtra (ex. « l’écran des préférences »)', 'The subject to detach, as the session will recognise it (e.g. "the preferences screen")');
     const no = el('button', '', T('Annuler', 'Cancel')), yes = el('button', 'primary', T('Détacher', 'Detach'));
     const ok = () => { const v = x.value.replace(/["\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim(); if (v.length >= 3) end(v); else x.focus(); };
     no.onclick = () => end(null); yes.onclick = ok;
     x.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
-    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(x, btns);
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(x);
+    if (chats.length) {
+      d.append(el('div', 'askbody', T('Fils de discussion qui partent avec ce sujet (ce qui y sera répondu ira à la session neuve ; les autres restent ici) :', 'Discussion threads that leave with this subject (what is answered there will go to the fresh session; the others stay here):')));
+      for (const c of chats) {
+        const l = el('label', 'teamhist'), cb = el('input'); cb.type = 'checkbox';
+        cb.onchange = () => { if (cb.checked) picked.add(c.chatId); else picked.delete(c.chatId); };
+        l.append(cb, ' ' + detachChatLine(c)); d.append(l);
+      }
+    }
+    d.append(btns);
     setTimeout(() => x.focus(), 0);
   });
   if (!subject) return;
-  try { const r = await postJson('/api/detach?pid=' + it.pid, { subject }); say(r.error ? T('sujet non détaché : ', 'subject not detached: ') + r.error : T('détachement lancé — la session écrit la note de ce sujet', 'detaching — the session is writing the note of that subject')); }
+  try { const r = await postJson('/api/detach?pid=' + it.pid, { subject, chats: [...picked] }); say(r.error ? T('sujet non détaché : ', 'subject not detached: ') + r.error : T('détachement lancé — la session écrit la note de ce sujet', 'detaching — the session is writing the note of that subject')); }
   catch { say(T('échec de la demande', 'request failed')); }
   renderDetail(true); tick();
 }
@@ -6819,7 +6837,7 @@ function handoffBlock(it) {
   for (const p of h.parts.slice(0, 3)) {
     const q = '« ' + p.subject + ' »';
     if (HANDOFF_STAGE[p.stage]) line('run', T('⑃ Sujet ' + q + ' en cours de détachement : ', '⑃ Detaching subject ' + q + ': ') + (p.stage === 'writing' ? T('la session écrit la note de ce sujet…', 'the session is writing the note of that subject…') : T('note écrite ; ouverture de la session neuve…', 'note written; opening the fresh session…')));
-    else if (p.stage === 'done') line('done', T('⑃ Sujet ' + q + ' détaché le ' + when(p.at) + ' : ', '⑃ Subject ' + q + ' detached on ' + when(p.at) + ': '), go(p.to, T('afficher sa session', 'show its session')), p.note ? ' — ' + p.note : '');
+    else if (p.stage === 'done') line('done', T('⑃ Sujet ' + q + ' détaché le ' + when(p.at) + ' : ', '⑃ Subject ' + q + ' detached on ' + when(p.at) + ': '), go(p.to, T('afficher sa session', 'show its session')), p.chats && p.chats.length ? T(' — avec ', ' — with ') + p.chats.map(c => '« ' + c.label + ' »').join(', ') : '', p.note ? ' — ' + p.note : '');
     else if (p.stage === 'failed') line('bad', T('✕ Sujet ' + q + ' non détaché : ', '✕ Subject ' + q + ' not detached: ') + (p.note || '?'));
   }
   const lv = ctxLevels();
@@ -8655,7 +8673,6 @@ function renderDetail(force) {
     if (schedFragile(it).length) box.append(el('div', 'tx warn', '⚠ ' + SCHED_WARN));
     wait.append(box);
   }
-  { const pb = pointsBlock(it); if (pb) wait.append(pb); }
   const dinb = teamsInboundOf(it);
   if (dinb) {
     const box = el('div', 'twaits');
@@ -8693,6 +8710,8 @@ function renderDetail(force) {
       () => { const v = validationsOf(it); return v ? v.items : []; }, false, it.sessionId);
     wait.append(box);
   }
+  // Les points de la session après les réponses de collègues et les validations : plus longs, moins urgents.
+  { const pb = pointsBlock(it); if (pb) wait.append(pb); }
   { const n = $('ctxwn'), k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; ctxTab.todo = k; if (n) n.textContent = k ? ' · ' + k : ''; }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
   { const tb = it.headless || !data.team ? null : teamBlock(it); if (tb) head.append(tb); }
@@ -8789,7 +8808,7 @@ function ctxSection(name, title, content, tab, solo) {
   h.onclick = () => { if (!solo) localStorage.setItem('cc.ctx.' + name, s.classList.toggle('shut') ? '0' : '1'); };
   hr.append(h, a); s.append(hr, content); return s;
 }
-// Onglets de la colonne, dans l'ordre : ce qui attend quelqu'un (file, réveils, points, attentes, validations, étapes,
+// Onglets de la colonne, dans l'ordre : ce qui attend quelqu'un (file, réveils, attentes, validations, points, étapes,
 // plan), la session elle-même (résumé, fiche, déploiement), ses fichiers et livrables, ses prompts.
 const CTX_TABS = ['todo', 'session', 'files', 'prompts'];
 // Onglet affiché : `key` la session pour laquelle il a été choisi, `tab` l'onglet, `todo` ce qui reste à traiter (waitCount).
@@ -8797,7 +8816,7 @@ const CTX_TABS = ['todo', 'session', 'files', 'prompts'];
 const ctxTab = { key: null, tab: null, todo: 0, auto: false };
 function ctxTabBar() {
   const bar = el('div', 'ctxtabs'); bar.id = 'ctxtabs'; bar.hidden = true; bar.setAttribute('role', 'tablist');
-  const names = { todo: [T('À traiter', 'To handle'), T('Ce que la session attend ou qui l’attend : messages en file, réveils, points à reprendre, réponses de collègues, validations — puis ses étapes', 'What the session waits for or what waits for it: queued messages, wake-ups, points to resume, colleagues’ replies, validations — then its steps')],
+  const names = { todo: [T('À traiter', 'To handle'), T('Ce que la session attend ou qui l’attend : messages en file, réveils, réponses de collègues, validations, points à reprendre — puis ses étapes', 'What the session waits for or what waits for it: queued messages, wake-ups, colleagues’ replies, validations, points to resume — then its steps')],
     session: [T('Session', 'Session'), T('Résumé, temps de travail, MCP, git, déploiement', 'Summary, time worked, MCP, git, deployment')],
     files: [T('Fichiers', 'Files'), T('Fichiers écrits et pull requests créées par la session', 'Files written and pull requests created by the session')],
     prompts: [T('Prompts', 'Prompts'), T('Sommaire des prompts de la conversation affichée, sinon les derniers prompts', 'Outline of the prompts of the conversation shown, else the recent prompts')] };

@@ -128,6 +128,7 @@ describe('Handoffs : déroulé complet', () => {
       commands: (cwd) => { calls.push(['commands', cwd]); return commands; },
       copyTags: (from, to) => { calls.push(['tags', from, to]); },
       follow: (from, to) => { calls.push(['follow', from, to]); if (sub === 'e') throw new Error('disque plein'); },
+      followPart: (from, to, chats) => { calls.push(['part', from, to, chats]); return sub === 'v' ? 'dossier illisible' : null; },
       levels: () => DEFAULT_CONTEXT, newId: () => B, notify: (j) => { calls.push(['notify', j.stage]); },
     });
     return { h, calls };
@@ -219,6 +220,34 @@ describe('Handoffs : déroulé complet', () => {
     await h.tick([sess({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
     expect(j.stage).toBe('done'); expect(j.note).toMatch(/invite occupée/);
     expect(calls.some((c) => c[0] === 'close')).toBe(false);
+  });
+
+  test('sujet détaché avec des fils : ils suivent la session neuve avant que l’origine soit prévenue', async () => {
+    const chats = [{ id: '19:a@thread.v2', label: 'Camille MARTIN' }];
+    const { h, calls } = make('u');
+    expect(await h.start(sess(), false, 'les exports', chats)).toBeNull();
+    const j = h.jobs[0]!;
+    writeFileSync(j.file, '# Sujet ' + 'x'.repeat(300));
+    await h.tick([sess({ statusSince: Date.now() + 1 })]);
+    expect(String(calls.find((c) => c[0] === 'launch')![2])).toBe(detachResumePrompt(j.file, A, 'les exports', chats));
+    expect(calls.some((c) => c[0] === 'part')).toBe(false);   // pas avant que la session neuve soit là
+    await h.tick([sess({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
+    expect(calls.filter((c) => c[0] !== 'notify').slice(-2)).toEqual([['part', A, B, ['19:a@thread.v2']], ['send', 101, detachedLine('les exports', B, chats)]]);
+    expect(detachedLine('les exports', B, chats)).toContain('« Camille MARTIN »');
+    expect([j.stage, j.note]).toEqual(['done', null]);
+    expect(h.view().jobs[0]!.chats).toEqual(chats);
+  });
+
+  test('sujet détaché : les fils n’ont pas pu suivre ⇒ fait, avec la réserve, et l’origine n’est pas dite dessaisie', async () => {
+    const chats = [{ id: '19:a@thread.v2', label: 'Camille MARTIN' }];
+    const { h, calls } = make('v');
+    expect(await h.start(sess(), false, 'les exports', chats)).toBeNull();
+    const j = h.jobs[0]!;
+    writeFileSync(j.file, '# Sujet ' + 'x'.repeat(300));
+    await h.tick([sess({ statusSince: Date.now() + 1 })]);
+    await h.tick([sess({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
+    expect(calls.filter((c) => c[0] !== 'notify').at(-1)).toEqual(['send', 101, detachedLine('les exports', B)]);
+    expect(j.stage).toBe('done'); expect(j.note).toMatch(/dossier illisible/);
   });
 
   test('sujet : une ligne de 3 à 200 caractères, sans guillemet double ni retour à la ligne', () => {
