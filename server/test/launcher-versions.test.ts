@@ -121,9 +121,17 @@ describe('versionsView', () => {
     expect(p.level).toBe('ask');
     expect(p.sub).toBe('Produit en prod · 2 versions');
     expect(p.lines).toEqual([
-      { name: 'api', sha: 'aaaaaaaaaa', level: 'idle', text: 'à jour' },
-      { name: 'frontend', sha: 'cccccccccc', level: 'ask', text: '2 commits en attente depuis 42 min' },
+      { name: 'api', sha: 'aaaaaaaaaa', level: 'idle', age: '', text: 'à jour' },
+      { name: 'frontend', sha: 'cccccccccc', level: 'ask', age: '', text: '2 commits en attente depuis 42 min' },
     ]);
+    expect([p.sha, p.nSha, p.since]).toEqual(['', 2, null]);
+  });
+  test('depuis quand : la dernière bascule date la version en service ; « au moins » quand elle était déjà là', () => {
+    const p = versionsView({ at: NOW, launcher: null, prod: { label: 'Produit', at: NOW, error: null, components: [
+      { name: 'api', sha: 'aaaaaaaaaa', rolledOut: true, pending: 0, since: NOW - 25 * MIN, sinceSure: true },
+      { name: 'frontend', sha: 'aaaaaaaaaa', rolledOut: true, pending: 0, since: NOW - 3 * 60 * MIN, sinceSure: false }] } }, NOW).prod;
+    expect([p.sha, p.nSha, p.since, p.sinceSure]).toEqual(['aaaaaaaaaa', 1, NOW - 25 * MIN, true]);
+    expect(p.lines.map((l: any) => l.age)).toEqual(['depuis 25 min', 'depuis au moins 3 h 00']);
   });
   const prod = (components: unknown[], over: Record<string, unknown> = {}): any =>
     view({ prod: { label: 'Produit', at: T0, error: null, components, ...over } }).prod;

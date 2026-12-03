@@ -6,13 +6,14 @@
 // CONTRAT du relevé (les heures : secondes epoch, ou date ISO) :
 //   { "at": 1795454755, "label": "MonAppli", "repo": "https://github.com/moi/appli", "error": null,
 //     "main": { "sha": "49fc299b3f", "committedAt": 1795453394 },
-//     "components": [ { "name": "api", "sha": "49fc299b3f", "rolledOut": true, "pending": 0, "pendingSince": null } ],
+//     "components": [ { "name": "api", "sha": "49fc299b3f", "rolledOut": true, "pending": 0, "pendingSince": null, "deployedAt": 1795453900 } ],
 //     "pending": [ { "sha": "0a1b2c3d4e", "title": "fix: … (#123)", "pr": 123, "at": 1795453000, "components": ["api"] } ] }
 // - at         : heure du relevé ; sans elle, le fichier n'est pas un relevé ;
 // - repo       : dépôt dont viennent les numéros de PR (absent : la page prend `ui.prUrl`) ;
 // - error      : la lecture de la production a échoué — ce qui suit est le dernier état connu, rien n'est conclu ;
 // - components : commit porté, `rolledOut` (bascule terminée), nombre de commits en attente et date du plus ancien
-//                (`pending` null : le collecteur ne sait pas) ;
+//                (`pending` null : le collecteur ne sait pas) ; `deployedAt` (facultatif) : depuis quand ce commit
+//                tourne — sans lui, le serveur retient l'heure du relevé où il a vu le commit changer (`observe`) ;
 // - pending    : les commits de la branche principale qu'au moins un composant ne porte pas encore (200 au plus),
 //                `components` = ceux qui l'attendent, `pr` = sa PR (à défaut, le « (#123) » en fin de titre).
 //                Clé absente : ni liste d'attente, ni historique, ni pastille sur les sessions.
@@ -35,7 +36,9 @@ const MAX_PENDING = 200;
 const MAX_RECENT = 100;
 const KEEP_MS = 14 * 24 * 3600e3;
 
-export interface Component { name: string; sha: string; rolledOut: boolean; pending: number | null; pendingSince: number | null }
+export interface Component { name: string; sha: string; rolledOut: boolean; pending: number | null; pendingSince: number | null; deployedAt: number | null }
+/** Commit vu sur un composant, et depuis quel relevé. `sure` faux : il y était déjà au premier relevé (« au moins »). */
+export interface Seen { sha: string; at: number; sure: boolean }
 export interface Commit { sha: string; title: string; pr: number | null; at: number | null; components: string[] }
 export interface Deployed extends Commit { deployedAt: number }
 export interface Reading {
@@ -46,7 +49,7 @@ export interface Reading {
   pending: Commit[] | null;
 }
 /** Ce que le serveur retient d'un relevé à l'autre. */
-export interface Kept { at: number; pending: Commit[]; rolling: Commit[]; recent: Deployed[] }
+export interface Kept { at: number; pending: Commit[]; rolling: Commit[]; recent: Deployed[]; seen?: Record<string, Seen> }
 
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : null);
 const text = (v: unknown, max: number): string => psString(v).replace(/[\r\n]+/g, ' ').trim().slice(0, max);
@@ -79,7 +82,7 @@ export function readDeployments(raw: unknown): Reading | null {
   for (const x of Array.isArray(p.components) ? p.components.slice(0, MAX_COMPONENTS) : []) {
     const c = obj(x); const name = c ? text(c.name, 80) : ''; if (!c || !name) continue;
     const pending = count(c.pending);
-    components.push({ name, sha: text(c.sha, 40), rolledOut: c.rolledOut === true, pending, pendingSince: pending ? when(c.pendingSince) : null });
+    components.push({ name, sha: text(c.sha, 40), rolledOut: c.rolledOut === true, pending, pendingSince: pending ? when(c.pendingSince) : null, deployedAt: when(c.deployedAt) });
   }
   const list = Array.isArray(p.pending) ? p.pending : Array.isArray(r.pending) ? r.pending : null;
   let pending: Commit[] | null = null;
@@ -115,12 +118,40 @@ export function advance(prev: Kept | null, r: Reading, now: number): { kept: Kep
   return { kept: { at: r.at, pending: r.pending, rolling: settled ? [] : gone, recent }, arrived };
 }
 
+/**
+ * Depuis quand chaque composant porte son commit, d'après les relevés vus. Pure ; rend `prev` lui-même si rien ne change.
+ * - commit inchangé : la date retenue reste ; commit qui change : l'heure de ce relevé ;
+ * - composant jamais vu : l'heure de ce relevé, « au moins » (`sure` faux) — le commit y tournait déjà ;
+ * - relevé en erreur : rien ne bouge. Un composant sorti du relevé est oublié.
+ */
+export function observe(prev: Record<string, Seen> | null, r: Reading): Record<string, Seen> | null {
+  if (r.error) return prev;
+  const next: Record<string, Seen> = {}; let same = !!prev;
+  for (const c of r.components) {
+    if (!c.sha) continue;
+    const p = prev?.[c.name];
+    if (p && p.sha === c.sha) next[c.name] = p; else { next[c.name] = { sha: c.sha, at: r.at, sure: !!p }; same = false; }
+  }
+  if (same && Object.keys(prev!).length === Object.keys(next).length) return prev;
+  return next;
+}
+
+function seenOf(raw: unknown): Record<string, Seen> | undefined {
+  const o = obj(raw); if (!o) return undefined;
+  const out: Record<string, Seen> = {};
+  for (const [name, v] of Object.entries(o).slice(0, MAX_COMPONENTS)) {
+    const s = obj(v); if (s && typeof s.sha === 'string' && typeof s.at === 'number') out[name] = { sha: s.sha, at: s.at, sure: s.sure === true };
+  }
+  return out;
+}
+
 function keptOf(raw: unknown): Kept | null {
   const k = obj(raw); if (!k || typeof k.at !== 'number') return null;
   const commits = (v: unknown): Commit[] => (Array.isArray(v) ? v.map((x) => { const c = commitOf(x); const o = obj(x); return c ? { ...c, at: typeof o?.at === 'number' ? o.at : null } : null; }).filter((c): c is Commit => !!c) : []);
   const recent: Deployed[] = [];
   for (const x of Array.isArray(k.recent) ? k.recent : []) { const c = commits([x])[0]; const d = obj(x)?.deployedAt; if (c && typeof d === 'number') recent.push({ ...c, deployedAt: d }); }
-  return { at: k.at, pending: commits(k.pending), rolling: commits(k.rolling), recent };
+  const seen = seenOf(k.seen);
+  return { at: k.at, pending: commits(k.pending), rolling: commits(k.rolling), recent, ...(seen ? { seen } : {}) };
 }
 
 /** Adresse de la PR d'un commit : celle du dépôt du relevé, à défaut le préfixe `ui.prUrl` du poste. */
@@ -146,9 +177,10 @@ export class Deployments {
     const r = this.#reading = readDeployments(readJson(this.file));
     if (!r) return null;
     const step = advance(this.#kept, r, now);
-    if (step.kept !== this.#kept) {
-      this.#kept = step.kept;
-      try { setContentAtomic(this.stateFile, JSON.stringify(step.kept), `${this.stateFile}.${process.pid}.tmp`); } catch { /* relu et réécrit au relevé suivant */ }
+    const was = this.#kept?.seen ?? null, seen = observe(was, r);
+    if (step.kept !== this.#kept || seen !== was) {
+      this.#kept = seen ? { ...step.kept, seen } : step.kept;
+      try { setContentAtomic(this.stateFile, JSON.stringify(this.#kept), `${this.stateFile}.${process.pid}.tmp`); } catch { /* relu et réécrit au relevé suivant */ }
     }
     if (step.arrived.length) this.#arrived.push(...step.arrived);
     return r;
@@ -175,7 +207,10 @@ export class Deployments {
     const r = this.refresh(now); const k = this.#kept;
     if (!r) return { present: false, now };
     const listed = r.pending !== null;
-    return { present: true, now, at: r.at, label: r.label, repo: r.repo, error: r.error, main: r.main, components: r.components, listed,
+    return { present: true, now, at: r.at, label: r.label, repo: r.repo, error: r.error, main: r.main, listed,
+      // Depuis quand chaque composant porte son commit : la date du collecteur, à défaut celle que ce serveur a observée.
+      components: r.components.map((c) => { const s = k?.seen?.[c.name]; const o = s && s.sha === c.sha ? s : null;
+        return { ...c, since: c.deployedAt ?? o?.at ?? null, sinceSure: c.deployedAt != null || !!o?.sure }; }),
       pending: listed ? (r.error && k ? k.pending : r.pending) : [], rolling: listed && k ? k.rolling : [],
       recent: listed && k ? k.recent.filter((c) => now - c.deployedAt < KEEP_MS) : [] };
   }

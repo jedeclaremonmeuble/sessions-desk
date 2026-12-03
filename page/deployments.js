@@ -116,7 +116,7 @@ function renderDeploys() {
   main.append(el('h2', null, T('Composants', 'Components')));
   const comps = el('div', 'notifs');
   if (D.error) comps.append(row('waiting', '', T('lecture en échec — dernier état connu', 'read failed — last known state'), D.error));
-  for (const x of vv.lines) comps.append(row(x.level, x.sha, x.name, x.text));
+  for (const x of vv.lines) comps.append(row(x.level, x.sha, x.name, x.text + (x.age ? ' · ' + x.age : '')));
   if (!vv.lines.length && !D.error) comps.append(el('div', 'meta', T('aucun composant dans le relevé', 'no component in the reading')));
   main.append(comps);
   if (!D.listed) { main.append(el('div', 'meta', T('Le collecteur ne publie pas la liste des commits en attente (clé « pending » du relevé) : pas de file d’attente, d’historique ni de pastille sur les sessions.', 'The collector does not publish the list of pending commits ("pending" key of the reading): no waiting list, history or tag on sessions.'))); main.scrollTop = keepScroll; return; }

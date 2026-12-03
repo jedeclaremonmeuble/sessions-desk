@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import type { Dashboard } from '../src/state.ts';
-import { advance, Deployments, prUrlOf, readDeployments, when, type Kept, type Reading } from '../src/deployments.ts';
+import { advance, Deployments, observe, prUrlOf, readDeployments, when, type Kept, type Reading } from '../src/deployments.ts';
 
 // Heures du relevé : des secondes.
 const T0 = 1_800_000_000; const MS = T0 * 1000; const MIN = 60_000;
@@ -31,9 +31,12 @@ describe('readDeployments', () => {
     expect(r.label).toBe('Produit'); expect(r.repo).toBe('https://github.com/exemple/produit'); expect(r.error).toBeNull();
     expect(r.main).toEqual({ sha: 'bbbbbbbbbb', committedAt: MS - MIN });
     expect(r.components).toEqual([
-      { name: 'api', sha: 'aaaaaaaaaa', rolledOut: true, pending: 1, pendingSince: MS - 10 * MIN },
-      { name: 'frontend', sha: 'bbbbbbbbbb', rolledOut: true, pending: 0, pendingSince: null },
+      { name: 'api', sha: 'aaaaaaaaaa', rolledOut: true, pending: 1, pendingSince: MS - 10 * MIN, deployedAt: null },
+      { name: 'frontend', sha: 'bbbbbbbbbb', rolledOut: true, pending: 0, pendingSince: null, deployedAt: null },
     ]);
+    // « Depuis quand » publié par le collecteur : secondes ou date ISO, comme les autres heures.
+    const d = reading({ components: [{ name: 'api', sha: 'aaaaaaaaaa', rolledOut: true, pending: 0, deployedAt: T0 - 3600 }, { name: 'web', sha: 'aaaaaaaaaa', rolledOut: true, pending: 0, deployedAt: 'hier' }] });
+    expect(d.components.map((c) => c.deployedAt)).toEqual([MS - 60 * MIN, null]);
     expect(r.pending!.map((c) => [c.sha, c.pr])).toEqual([['c0ffee0001', 101], ['c0ffee0002', 202], ['c0ffee0003', null]]);
     expect(r.pending![0]).toEqual({ sha: 'c0ffee0001', title: 'fix: sujet 101 (#101)', pr: 101, at: MS - 10 * MIN, components: ['api'] });
   });
@@ -59,7 +62,7 @@ describe('readDeployments', () => {
       prod: { label: 'Produit', at: T0 - 30, error: null, components: [{ name: 'api', sha: 'aaaaaaaaaa', rolledOut: false, pending: null, pendingSince: null }] } })!;
     expect(r.at).toBe(MS - 30_000); expect(r.label).toBe('Produit');
     expect(r.main).toEqual({ sha: 'bbbbbbbbbb', committedAt: MS - MIN });
-    expect(r.components).toEqual([{ name: 'api', sha: 'aaaaaaaaaa', rolledOut: false, pending: null, pendingSince: null }]);
+    expect(r.components).toEqual([{ name: 'api', sha: 'aaaaaaaaaa', rolledOut: false, pending: null, pendingSince: null, deployedAt: null }]);
     expect(r.pending).toBeNull();
   });
   test('bornes : 40 composants, 200 commits', () => {
@@ -134,6 +137,28 @@ describe('advance', () => {
   });
 });
 
+describe('observe', () => {
+  const comps = (api: string, front = 'bbbbbbbbbb') => [{ name: 'api', sha: api, rolledOut: true, pending: 0 }, { name: 'frontend', sha: front, rolledOut: true, pending: 0 }];
+  test('premier relevé : « au moins » depuis ce relevé ; commit inchangé : même objet, rien à réécrire', () => {
+    const s0 = observe(null, reading())!;
+    expect(s0).toEqual({ api: { sha: 'aaaaaaaaaa', at: MS, sure: false }, frontend: { sha: 'bbbbbbbbbb', at: MS, sure: false } });
+    expect(observe(s0, reading({ at: T0 + 300 }))).toBe(s0);
+  });
+  test('commit qui change : daté du relevé qui le montre, sûr ; les autres composants gardent leur date', () => {
+    const s0 = observe(null, reading())!;
+    const s1 = observe(s0, reading({ at: T0 + 300, components: comps('cccccccccc') }))!;
+    expect(s1.api).toEqual({ sha: 'cccccccccc', at: MS + 5 * MIN, sure: true });
+    expect(s1.frontend).toBe(s0.frontend);
+  });
+  test('relevé en erreur : rien ne bouge ; composant sorti du relevé : oublié ; composant nouveau : « au moins »', () => {
+    const s0 = observe(null, reading())!;
+    expect(observe(s0, reading({ at: T0 + 300, error: 'cluster injoignable', components: comps('cccccccccc') }))).toBe(s0);
+    const s1 = observe(s0, reading({ at: T0 + 300, components: [{ name: 'api', sha: 'aaaaaaaaaa', rolledOut: true, pending: 0 }, { name: 'worker', sha: 'dddddddddd', rolledOut: true, pending: 0 }] }))!;
+    expect(Object.keys(s1)).toEqual(['api', 'worker']);
+    expect(s1.worker).toEqual({ sha: 'dddddddddd', at: MS + 5 * MIN, sure: false });
+  });
+});
+
 describe('Deployments', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sd-deploiements-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -172,6 +197,17 @@ describe('Deployments', () => {
     const v2 = dep2.view(MS + 10 * MIN) as any;
     expect(v2.recent.map((c: any) => c.sha)).toEqual(['c0ffee0002', 'c0ffee0001']);
     expect(v2.recent[0].at).toBe(MS - 10 * MIN);
+  });
+  test('depuis quand : observé par le serveur, gardé au redémarrage ; la date du collecteur l’emporte', () => {
+    const { dep, write, state } = fake();
+    write(file());
+    const since = (v: any) => v.components.map((c: any) => [c.name, c.since, c.sinceSure]);
+    expect(since(dep.view(MS))).toEqual([['api', MS, false], ['frontend', MS, false]]);
+    write(file({ at: T0 + 300, components: [{ name: 'api', sha: 'cccccccccc', rolledOut: true, pending: 0 }, { name: 'frontend', sha: 'bbbbbbbbbb', rolledOut: true, pending: 0 }] }));
+    expect(since(dep.view(MS + 5 * MIN))).toEqual([['api', MS + 5 * MIN, true], ['frontend', MS, false]]);
+    const dep2 = new Deployments({ cfg: { modules: { deployments: { file: dep.file } }, ui: { prUrl: '' }, suffix: '' }, sf: () => state } as unknown as Dashboard);
+    write(file({ at: T0 + 600, components: [{ name: 'api', sha: 'cccccccccc', rolledOut: true, pending: 0 }, { name: 'frontend', sha: 'bbbbbbbbbb', rolledOut: true, pending: 0, deployedAt: T0 - 7200 }] }));
+    expect(since(dep2.view(MS + 10 * MIN))).toEqual([['api', MS + 5 * MIN, true], ['frontend', MS - 120 * MIN, true]]);
   });
   test('relevé en erreur : dernière liste connue, rien de déclaré déployé', () => {
     const { dep, write } = fake();

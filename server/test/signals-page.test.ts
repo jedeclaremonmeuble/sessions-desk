@@ -51,6 +51,14 @@ describe('ligne de signaux', () => {
     expect(one(null, dep({ pending: 3, settled: false, late: true, big: '2 en retard' }), null)).toMatchObject({ big: '2 en retard', level: 'ask' });
     expect(one(null, dep({ pending: 0, settled: false, big: 'déploiement' }), null)).toMatchObject({ big: 'déploiement', level: 'idle' });
     expect(one(null, dep(), null).tip).toBe('MonAppli — relevé il y a 2 min\napi 49fc299b3f — à jour');
+    // Version en service : le commit (ou le nombre de versions), depuis quand (« ≥ » : au moins), puis l'état.
+    const v = { sha: '49fc299b3f', nSha: 1, since: NOW - 25 * MIN, sinceSure: true };
+    expect(one(null, dep(v), null).big).toBe('49fc299 · 25 min · à jour');
+    expect(one(null, dep({ ...v, pending: 3, settled: false, big: 'déploiement' }), null).big).toBe('49fc299 · 25 min · ⏳3');
+    expect(one(null, dep({ ...v, pending: 3, settled: false, late: true, big: '2 en retard' }), null).big).toBe('49fc299 · 25 min · 2 en retard');
+    expect(one(null, dep({ ...v, sinceSure: false, since: NOW - 3 * 60 * MIN }), null).big).toBe('49fc299 · ≥ 3 h · à jour');
+    expect(one(null, dep({ sha: '', nSha: 2, since: null }), null).big).toBe('2 versions · à jour');
+    expect(one(null, dep({ lines: [{ name: 'api', sha: '49fc299b3f', text: 'à jour', age: 'depuis 25 min' }] }), null).tip).toBe('MonAppli — relevé il y a 2 min\napi 49fc299b3f — à jour · depuis 25 min');
     expect(one(null, dep({ error: 'hôte muet' }), null)).toMatchObject({ stale: true });
     expect(one(null, dep({ at: NOW - 21 * MIN }), null).stale).toBe(true);
   });
