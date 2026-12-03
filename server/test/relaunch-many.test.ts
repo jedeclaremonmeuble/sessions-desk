@@ -201,7 +201,7 @@ describe('page : sessions visées par le bouton', () => {
       it('busy', 'busy', 'busy'), it('shell', 'shell', 'shell'), it('auto', 'auto', 'idle', { headless: true }),
       { key: 'fermee', kind: 'closed', state: 'teams' }, { key: 'run', kind: 'run', state: 'auto' }]);
     expect(p.go.map((x) => x.key)).toEqual(['done', 'ask', 'teams', 'idle']);
-    expect(p.skip.map((x) => [x.it.key, x.why])).toEqual([['dialogue', 'bloquée sur une question'], ['ask-shell', 'commande en arrière-plan en cours']]);
+    expect(p.skip.map((x) => [x.it.key, x.why])).toEqual([['dialogue', 'bloquée sur une question'], ['ask-shell', 'commande en arrière-plan en cours — sans limite de temps dans un terminal ; une relance à la main l’arrête']]);
   });
 });
 

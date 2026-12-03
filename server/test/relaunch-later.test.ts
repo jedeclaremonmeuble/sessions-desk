@@ -29,6 +29,13 @@ describe('laterStep', () => {
     expect(laterStep(AT, sess({ status: 'waiting' }), undefined, NOW)).toEqual({ kind: 'wait', why: 'bloquée sur une question' });
     expect(laterStep(AT, sess({ status: 'shell' }), undefined, NOW)).toEqual({ kind: 'wait', why: 'commande en arrière-plan en cours' });
   });
+  test('commande de fond : nommée si le hook « Stop » l’a dite ; passé 2 h, dite sans fin possible (pas de limite dans un terminal)', () => {
+    const tasks = [{ type: 'agent', description: 'revue', command: null, status: 'running' }, { type: 'shell', description: '', command: 'npm run dev', status: 'running' }];
+    expect(laterStep(AT, sess({ status: 'shell', bgTasks: tasks }), undefined, NOW)).toEqual({ kind: 'wait', why: 'commande en arrière-plan en cours : npm run dev' });
+    expect(laterStep(AT, sess({ status: 'shell', bgTasks: tasks, statusSince: NOW - 150 * MIN }), undefined, NOW))
+      .toEqual({ kind: 'wait', why: "commande en arrière-plan en cours : npm run dev — depuis 2 h ; sans limite de temps dans un terminal, elle peut ne jamais finir (une relance à la main l'arrête)" });
+    expect(laterStep(AT, sess({ status: 'shell', statusSince: NOW - 119 * MIN }), undefined, NOW)).toEqual({ kind: 'wait', why: 'commande en arrière-plan en cours' });
+  });
   test('au repos : relancée, une fois le statut posé depuis 3 s', () => {
     expect(laterStep(AT, sess({ status: 'idle', statusSince: NOW - 1000 }), undefined, NOW)).toEqual({ kind: 'wait', why: 'fin de tour' });
     expect(laterStep(AT, sess({ status: 'idle', statusSince: NOW - 3000 }), undefined, NOW)).toEqual({ kind: 'due' });
