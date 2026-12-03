@@ -118,7 +118,8 @@
 //   _read.json                    fils à marquer lus, rejoués 30 min après un échec (ids de chat seulement)
 //   _peer-<poste>.json            autres postes : envois et attentes Teams de leurs sessions (foreignShares), tels que lus la dernière fois
 //   _hub.json                     poste veilleur : dernière lecture réussie par lui, et son erreur en cours
-//   _moved.json                   passations de contexte récentes (ancienne session → neuve), rejouées 10 min (moveSession)
+//   _moved.json                   passations de contexte récentes (ancienne session → neuve), rejouées 10 min (moveSession) ;
+//                                 `chats` : sujet détaché, seuls ces fils ont suivi
 //   _token.dpapi                  jeton de rafraîchissement chiffré par DPAPI (utilisateur Windows) — jamais en clair
 //   _watcher.log                  une ligne JSON par passe (jamais de jeton, jamais de texte de message)
 // Fichier autonome (aucun import local) : -Deploy le copie tel quel dans ~/.claude/scripts/teams-watcher/.
@@ -2266,17 +2267,60 @@ export function validationSummaries(vdir: string, waits: Wait[] = [], now = Date
 // début des passes suivantes, pendant MOVE_REPLAY_MS seulement — au-delà, une ancienne session restée ouverte garde ce
 // qu'elle envoie elle-même.
 export const MOVE_REPLAY_MS = 10 * 60_000;
-interface MoveState { v: 1; moves: { from: string; to: string; at: number }[] }
+// SUJET DÉTACHÉ (handoff.ts du serveur) : la session d'origine reste ouverte et ne cède que les fils que l'utilisateur
+// a cochés. Le déplacement porte alors `chats` : seuls ces fils changent de session — lien, attentes, fil dédié, demande
+// entrante, et les questions métier ancrées à ces fils (déclarées avec ce chat, ou tranchées par un message de ce chat).
+// Une question sans fil reste à la session d'origine. Un déplacement dont `chats` est illisible n'est JAMAIS rejoué en
+// entier : il est ignoré.
+const CHAT_ID = /^[\w:@.=-]{1,240}$/;
+const chatList = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 && v.length <= 50 && v.every((c) => typeof c === 'string' && CHAT_ID.test(c)) ? [...new Set(v as string[])] : null);
+const jsonLines = <T>(rows: T[]): string => (rows.length ? rows.map((r) => JSON.stringify(r)).join('\n') + '\n' : '');
+interface MoveState { v: 1; moves: { from: string; to: string; at: number; chats?: string[] }[] }
 export interface MoveResult { links: number; waits: number; inbound: number; validations: number }
 const movesFile = (dir: string) => join(dir, '_moved.json');
 const moved = (r: MoveResult) => r.links + r.waits + r.inbound + r.validations;
 
-function moveOnce(dir: string, from: string, to: string): MoveResult {
+/** Questions métier des fils `only` : leurs événements, leurs preuves et leurs vues passent de `from` à `to`. Une
+ *  question suit quand tout ce qui l'ancre à un fil est dans `only` ; ancrée à deux fils dont un seul part, seuls les
+ *  événements de ce fil partent. Un retrait ou un ticket nommé suit l'événement qu'il vise. Rend le nombre déplacé. */
+function moveValidationsOf(vdir: string, from: string, to: string, only: ReadonlySet<string>): number {
+  const evOld = join(vdir, `${from}.jsonl`), evNew = join(vdir, `${to}.jsonl`);
+  const all = readJsonl<ValEvent>(evOld).filter((e) => e && e.v === 1);
+  const anchor = (e: ValEvent): string | null => e.chat || e.evidence?.chatId || null;
+  const inside = new Set<string>(), outside = new Set<string>();
+  for (const e of all) { const a = anchor(e); if (a) (only.has(a) ? inside : outside).add(e.q); }
+  const take = new Set<string>();
+  for (const e of all) { const a = anchor(e); if (a ? only.has(a) : inside.has(e.q) && !outside.has(e.q)) take.add(e.evt); }
+  for (const e of all) if (e.refs?.length) { if (e.refs.some((r) => take.has(r))) take.add(e.evt); else take.delete(e.evt); }
+  let n = 0;
+  if (take.size) {
+    const cur = readJsonl<ValEvent>(evNew), known = new Set(cur.map((e) => e.evt));
+    const add = all.filter((e) => take.has(e.evt) && !known.has(e.evt)).map((e) => ({ ...e, sessionId: to }));
+    if (add.length) writeAtomic(evNew, jsonLines([...add, ...cur]));
+    const rest = all.filter((e) => !take.has(e.evt));
+    if (rest.length) writeAtomic(evOld, jsonLines(rest)); else rmSync(evOld, { force: true });
+    n = add.length;
+  }
+  const pfOld = join(vdir, `${from}.evidence.jsonl`), pfNew = join(vdir, `${to}.evidence.jsonl`);
+  const proofs = readJsonl<Evidence>(pfOld).filter((e) => e && e.v === 1);
+  if (proofs.some((e) => only.has(e.chatId))) {
+    const cur = readJsonl<Evidence>(pfNew), known = new Set(cur.map((e) => e.messageId));
+    const add = proofs.filter((e) => only.has(e.chatId) && !known.has(e.messageId));
+    if (add.length) writeAtomic(pfNew, jsonLines([...add, ...cur]));
+    const rest = proofs.filter((e) => !only.has(e.chatId));
+    if (rest.length) writeAtomic(pfOld, jsonLines(rest)); else rmSync(pfOld, { force: true });
+  }
+  // Vues : recopiées (une vue n'est ni une réponse ni une décision ; saveSeen ne double rien).
+  for (const e of loadSeen(vdir, from)) if (only.has(e.chatId)) saveSeen(vdir, to, e.channel, e.chatId, [{ name: e.name, at: e.at }]);
+  return n;
+}
+function moveOnce(dir: string, from: string, to: string, chats?: readonly string[]): MoveResult {
   const res: MoveResult = { links: 0, waits: 0, inbound: 0, validations: 0 };
+  const only = chats ? new Set(chats) : null, hit = (c: string | null | undefined): boolean => !only || (!!c && only.has(c));
   const ls = readJson<LinkState>(linksFile(dir));
   if (ls?.chats) {
     for (const [chatId, l] of Object.entries(ls.chats)) {
-      if (l.sessionId !== from) continue;
+      if (l.sessionId !== from || !hit(chatId)) continue;
       const { reopenedAt: _r, ...rest } = l;
       ls.chats[chatId] = { ...rest, sessionId: to, lastError: null }; res.links++;
     }
@@ -2286,7 +2330,7 @@ function moveOnce(dir: string, from: string, to: string): MoveResult {
   for (const n of names) {
     if (n.startsWith('_') || !n.endsWith('.json')) continue;
     const w = readJson<Wait>(join(dir, n));
-    if (!w || w.v !== 1 || w.sessionId !== from) continue;
+    if (!w || w.v !== 1 || w.sessionId !== from || !hit(w.chatId)) continue;
     const { reopenedAt: _r, reopens: _n, ...rest } = w;
     saveWait(dir, { ...rest, sessionId: to, lastError: null });
     if (n !== basename(waitFile(dir, { sessionId: to, messageId: w.messageId }))) rmSync(join(dir, n), { force: true });
@@ -2294,21 +2338,22 @@ function moveOnce(dir: string, from: string, to: string): MoveResult {
   }
   // Fils dédiés : la session neuve retrouve ceux de l'ancienne (sinon sa question suivante en ouvrirait un second).
   const rs = readJson<RoomState>(roomsFile(dir));
-  if (rs?.rooms && Object.values(rs.rooms).some((r) => r.sessionId === from)) {
+  if (rs?.rooms && Object.values(rs.rooms).some((r) => r.sessionId === from && hit(r.chatId))) {
     const next: RoomState = { v: 1, rooms: {} };
-    for (const r of Object.values(rs.rooms)) { const m = r.sessionId === from ? { ...r, sessionId: to } : r; next.rooms[roomKey(m)] ??= m; }
+    for (const r of Object.values(rs.rooms)) { const m = r.sessionId === from && hit(r.chatId) ? { ...r, sessionId: to } : r; next.rooms[roomKey(m)] ??= m; }
     writeAtomic(roomsFile(dir), JSON.stringify(next));
   }
   const inFile = join(dir, '_inbound.json');
   const inb = readJson<InboundState>(inFile);
   if (inb?.chats) {
-    for (const c of Object.values(inb.chats)) if (c.sessionId === from) { c.sessionId = to; c.lastError = null; res.inbound++; }
+    for (const [chatId, c] of Object.entries(inb.chats)) if (c.sessionId === from && hit(chatId)) { c.sessionId = to; c.lastError = null; res.inbound++; }
     if (res.inbound) writeAtomic(inFile, JSON.stringify(inb, null, 1));
   }
   // Validations : les événements changent de session (une question attendue par l'ancienne se tranche dans la neuve) ;
   // chaque événement, chaque preuve une seule fois, pour qu'un rejeu ne double rien.
   const vdir = validationsDir(dir);
-  const lines = <T>(rows: T[]) => (rows.length ? rows.map((r) => JSON.stringify(r)).join('\n') + '\n' : '');
+  if (only) { res.validations += moveValidationsOf(vdir, from, to, only); return res; }
+  const lines = jsonLines;
   const evOld = join(vdir, `${from}.jsonl`), evNew = join(vdir, `${to}.jsonl`);
   if (existsSync(evOld)) {
     const cur = readJsonl<ValEvent>(evNew), known = new Set(cur.map((e) => e.evt));
@@ -2337,13 +2382,16 @@ function moveOnce(dir: string, from: string, to: string): MoveResult {
 /** Passation faite : ce qui était rattaché à la session `from` suit la session `to`. Appelée par le serveur quand la
  *  session neuve est apparue. Rend ce qui a été déplacé, ou l'erreur. Ne crée pas le dossier : veilleur jamais lancé,
  *  rien à déplacer. */
-export function moveSession(dir: string, from: string, to: string, now: number): MoveResult | string {
+export function moveSession(dir: string, from: string, to: string, now: number, chats?: readonly string[]): MoveResult | string {
   if (!safeSid(from) || !safeSid(to) || from === to) return T('identifiant de session invalide', 'invalid session id');
+  // Sujet détaché : seuls ces fils. Une liste donnée mais illisible est refusée — jamais prise pour « tout ».
+  const part = chats === undefined ? undefined : chatList(chats);
+  if (part === null) return T('fils à déplacer : liste invalide', 'threads to move: invalid list');
   if (!existsSync(dir)) return { links: 0, waits: 0, inbound: 0, validations: 0 };
   const st = readJson<MoveState>(movesFile(dir));
   const moves = (st?.v === 1 && Array.isArray(st.moves) ? st.moves : []).filter((m) => now - m.at < MOVE_REPLAY_MS);
-  writeAtomic(movesFile(dir), JSON.stringify({ v: 1, moves: [...moves, { from, to, at: now }] } satisfies MoveState));
-  const res = moveOnce(dir, from, to);
+  writeAtomic(movesFile(dir), JSON.stringify({ v: 1, moves: [...moves, { from, to, at: now, ...(part ? { chats: part } : {}) }] } satisfies MoveState));
+  const res = moveOnce(dir, from, to, part);
   if (moved(res)) writeSummary(dir, now);
   return res;
 }
@@ -2352,13 +2400,39 @@ export function moveSession(dir: string, from: string, to: string, now: number):
 export function replayMoves(dir: string, now: number): number {
   const st = readJson<MoveState>(movesFile(dir));
   if (!st) return 0;
-  const moves = (st.v === 1 && Array.isArray(st.moves) ? st.moves : []).filter((m) => m && safeSid(m.from) && safeSid(m.to) && m.from !== m.to && now - m.at < MOVE_REPLAY_MS);
+  const moves = (st.v === 1 && Array.isArray(st.moves) ? st.moves : []).filter((m) => m && safeSid(m.from) && safeSid(m.to) && m.from !== m.to && now - m.at < MOVE_REPLAY_MS && (m.chats === undefined || chatList(m.chats) !== null));
   let n = 0;
-  for (const m of [...moves].sort((a, b) => a.at - b.at)) n += moved(moveOnce(dir, m.from, m.to));
+  for (const m of [...moves].sort((a, b) => a.at - b.at)) n += moved(moveOnce(dir, m.from, m.to, m.chats));
   if (!moves.length) rmSync(movesFile(dir), { force: true });
   else if (moves.length !== st.moves?.length) writeAtomic(movesFile(dir), JSON.stringify({ v: 1, moves } satisfies MoveState));
   if (n) writeSummary(dir, now);
   return n;
+}
+
+/** Les fils qu'une session tient, pour la boîte « Détacher un sujet » de la page : ce qui peut suivre le sujet. Un fil
+ *  y figure s'il lui est confié, s'il porte une de ses attentes encore ouvertes, s'il est son fil dédié, la demande
+ *  entrante qui l'a ouverte, ou le fil d'une question métier qu'elle a déclarée. Jamais de texte de message d'un
+ *  collègue : le nom du fil, et l'extrait de la question que la session a elle-même posée. */
+export type SessionChatKind = 'link' | 'wait' | 'room' | 'inbound' | 'question';
+export interface SessionChat { chatId: string; label: string; what: SessionChatKind[]; excerpt?: string }
+export function sessionChats(dir: string, sid: string): SessionChat[] {
+  if (!safeSid(sid) || !existsSync(dir)) return [];
+  const out = new Map<string, SessionChat>();
+  const conv = readJson<ConvState>(join(dir, '_conversations.json'))?.chats ?? {};
+  const add = (chatId: string | null | undefined, kind: SessionChatKind, label?: string | null, excerpt?: string): void => {
+    if (!chatId || !CHAT_ID.test(chatId)) return;
+    const c = out.get(chatId) ?? { chatId, label: '', what: [] };
+    if (!c.what.includes(kind)) c.what.push(kind);
+    if (!c.label) c.label = (conv[chatId]?.label ?? label ?? '').trim();
+    if (excerpt && !c.excerpt) c.excerpt = clip(excerpt, 120);
+    out.set(chatId, c);
+  };
+  for (const [chatId, l] of Object.entries(readJson<LinkState>(linksFile(dir))?.chats ?? {})) if (l.sessionId === sid) add(chatId, 'link');
+  for (const w of loadWaits(dir).sort((a, b) => b.sentAt - a.sentAt)) if (w.sessionId === sid && (w.status === 'open' || w.status === 'replied')) add(w.chatId, 'wait', w.chatLabel, w.excerpt);
+  for (const r of Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {})) if (r.sessionId === sid) add(r.chatId, 'room', r.title);
+  for (const [chatId, c] of Object.entries(readJson<InboundState>(join(dir, '_inbound.json'))?.chats ?? {})) if (c.sessionId === sid) add(chatId, 'inbound', c.label ?? c.from);
+  for (const e of loadValEvents(validationsDir(dir), sid)) if (e.kind === 'expect' && e.chat) add(e.chat, 'question', e.to);
+  return [...out.values()].map((c) => ({ ...c, label: c.label || c.chatId.slice(0, 24) }));
 }
 
 /** `validation record|withdraw|list` : renvoie [code de sortie, texte à afficher]. */

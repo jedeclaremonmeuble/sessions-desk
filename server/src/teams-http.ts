@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, sessionChats, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -59,6 +59,18 @@ export class TeamsHttp {
     if (!this.#c.on()) return null;
     const r = moveSession(this.#dir(), from, to, now);
     return typeof r === 'string' ? r : null;
+  }
+
+  /** Sujet détaché : seuls les fils `chats` suivent la session neuve (l'origine reste ouverte et garde les autres). */
+  followPart(from: string, to: string, chats: readonly string[], now: number): string | null {
+    if (!this.#c.on() || !chats.length) return null;
+    const r = moveSession(this.#dir(), from, to, now, chats);
+    return typeof r === 'string' ? r : null;
+  }
+  /** Les fils qu'une session tient (boîte « Détacher un sujet ») ; module éteint : aucun. */
+  chatsOf(sid: string): SessionChat[] {
+    if (!this.#c.on()) return [];
+    try { return sessionChats(this.#dir(), sid); } catch { return []; }
   }
 
   /** Une session qu'une réponse Teams attend vient de se libérer : passe du veilleur tout de suite, détachée, au lieu

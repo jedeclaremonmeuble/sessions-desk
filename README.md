@@ -623,9 +623,16 @@ automatic handoff is not retried by itself. The setting moves to the fresh sessi
 session that ended up carrying several subjects. You name one; the session writes a note on that subject only —
 where it stands, what is left, and what belongs to it (tickets, pull requests, branches, people a question was put
 to) — and a fresh session opens on it in the same folder, named after the subject. The original session is **not**
-closed: it keeps its other subjects and is told in one line that this one is no longer its concern. Nothing stored
-under its id moves (tags, favourite, answers awaited from colleagues stay with it), and it is never started
-automatically. Both sessions show the link in their headers.
+closed: it keeps its other subjects and is told in one line that this one is no longer its concern. Tags and the
+favourite mark stay with it, and a detach is never started automatically. Both sessions show the link in their
+headers.
+
+With the `teams` module, the dialog lists the discussion threads the session holds (a thread entrusted to it, one
+where it awaits an answer, its own thread, the request that opened it, the thread of a business question). The ones
+you tick leave with the subject: once the fresh session is listed, their awaited answers and the business questions
+put there reach it instead of the original session. The unticked ones stay. A question declared without a thread
+stays with the original session, and so does Claude Code's task list — the fresh session builds its own from the
+note. One thread goes to one session: when two subjects share a thread, choose which session keeps it.
 
 The note is written by the `handoff` skill of [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), not by
 a prompt kept here. Install it once — `claude plugin install mattpocock-skills@claude-plugins-official`, updated
