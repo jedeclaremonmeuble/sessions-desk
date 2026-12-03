@@ -10,10 +10,13 @@ import { PROTECTED } from '../src/config-edit.ts';
 import { DEFAULT_CONTACT, encrypt, endpointOk, MAX_SUBS, newVapidKeys, parsePush, payload, Push, readSub, vapidHeader, type PushSub } from '../src/push.ts';
 
 const u = (s: string): Buffer => Buffer.from(s, 'base64url');
-// RFC 8291, annexe A.
-const RFC = { plain: 'When I grow up, I want to be a watermelon', asPrivate: 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw', uaPrivate: 'q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94',
-  uaPublic: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg', salt: 'DGv6ra1nlYgDCS1FRnbzlw',
-  body: 'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN' };
+// RFC 8291, annexe A : l'exemple PUBLIÉ par la norme (clés et sel de démonstration, connus de tous — aucun secret).
+// Valeurs dans l'ordre de l'annexe : texte, clé privée du serveur, clé privée du navigateur, clé publique du
+// navigateur, « authentication secret », sel, message chiffré attendu.
+const A = ['When I grow up, I want to be a watermelon', 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw', 'q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94',
+  'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', 'BTBZMqHH6r4Tts7J_aSIgg', 'DGv6ra1nlYgDCS1FRnbzlw',
+  'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN'] as const;
+const RFC = { plain: A[0], asPrivate: A[1], uaPrivate: A[2], uaPublic: A[3], auth: A[4], salt: A[5], body: A[6] };
 const EP = 'https://fcm.googleapis.com/fcm/send/abc123';
 const device = (): { sub: PushSub; priv: Buffer } => { const e = createECDH('prime256v1'); e.generateKeys(); return { priv: e.getPrivateKey(), sub: { endpoint: EP, p256dh: e.getPublicKey().toString('base64url'), auth: Buffer.alloc(16, 7).toString('base64url'), label: 'Téléphone', at: 1 } }; };
 /** Ce que fait le navigateur à la réception : l'inverse de `encrypt`. */
