@@ -20,6 +20,9 @@ const dep = (o: Record<string, unknown> = {}) => ({ label: 'MonAppli', at: NOW -
 const wf = (o: Record<string, unknown> = {}) => ({ id: 1, workflow: 'tests', branch: 'main', title: 'fix: une chose (#12)', at: NOW - 10 * MIN, url: 'https://github.com/moi/appli/actions/runs/1', state: 'ok', running: false, ...o });
 const repo = (o: Record<string, unknown> = {}) => ({ repo: 'moi/appli', at: NOW - MIN, error: false, branch: 'main', url: 'https://github.com/moi/appli/actions', main: [wf()], running: 0, active: [], failed: [], ...o });
 const conn = (o: Record<string, unknown> = {}) => ({ id: 'nuage', label: 'Nuage', icon: '☁', login: 'nuage login', state: 'ok', detail: 'alex@example.com', at: NOW - 4 * MIN, since: NOW - 60 * MIN, error: false, ...o });
+const mv = /\nfunction versionCells\(v, now\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!mv) throw new Error('versionCells introuvable dans la page');
+const versionCells = new Function(`const T = (fr) => fr; ${mv[0]}; return versionCells;`)() as (v: unknown, now: number) => any[];
 const one = (autos: unknown, d: unknown, flows: unknown) => signalsView(autos, d, flows, NOW)!.cells[0];
 
 describe('ligne de signaux', () => {
@@ -61,6 +64,21 @@ describe('ligne de signaux', () => {
     expect(one(null, dep({ lines: [{ name: 'api', sha: '49fc299b3f', text: 'à jour', age: 'depuis 25 min' }] }), null).tip).toBe('MonAppli — relevé il y a 2 min\napi 49fc299b3f — à jour · depuis 25 min');
     expect(one(null, dep({ error: 'hôte muet' }), null)).toMatchObject({ stale: true });
     expect(one(null, dep({ at: NOW - 21 * MIN }), null).stale).toBe(true);
+  });
+
+  test('version du lanceur : son numéro, depuis quand, ce qui attend ; orange après 30 min d’attente, grisée si le relevé est vieux', () => {
+    const lv = (o: Record<string, unknown> = {}) => ({ launcher: { at: NOW - 2 * MIN, number: 166, sha: 'aaaaaaaaaa', pending: 0, pendingSince: null, since: NOW - 25 * MIN, sinceSure: true, ...o } });
+    expect(versionCells(null, NOW)).toEqual([]); expect(versionCells({ launcher: null }, NOW)).toEqual([]);
+    const c = versionCells(lv(), NOW)[0];
+    expect(c).toMatchObject({ key: 'launcher', icon: '🤖', label: 'Lanceur', big: 'n° 166 · 25 min', level: 'busy', stale: false, go: { view: 'launcher' } });
+    expect(c.tip.split('\n')).toEqual(['Lanceur de ce poste : n° 166 · aaaaaaaaaa — relevé il y a 2 min', 'En service depuis 25 min', 'À jour avec la branche principale', 'Clic : ouvrir l’écran du lanceur']);
+    expect(versionCells(lv({ pending: 1, pendingSince: NOW - 10 * MIN }), NOW)[0]).toMatchObject({ big: 'n° 166 · 25 min · ⏳1', level: 'idle' });
+    const late = versionCells(lv({ pending: 2, pendingSince: NOW - 45 * MIN, sinceSure: false, since: NOW - 3 * 60 * MIN }), NOW)[0];
+    expect(late).toMatchObject({ big: 'n° 166 · ≥ 3 h · ⏳2', level: 'ask' });
+    expect(late.tip).toContain('En service depuis au moins 3 h'); expect(late.tip).toContain('2 commit(s) en attente depuis 45 min');
+    expect(versionCells(lv({ number: null, since: null, pending: null }), NOW)[0]).toMatchObject({ big: 'aaaaaaa', level: 'idle' });
+    const old = versionCells(lv({ at: NOW - 21 * MIN }), NOW)[0];
+    expect(old.stale).toBe(true); expect(old.tip).toContain('Relevé ancien');
   });
 
   test('exécutions : branche principale verte, rouge avec le nom du workflow, ce qui tourne compté', () => {

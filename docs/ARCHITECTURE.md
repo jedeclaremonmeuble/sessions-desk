@@ -382,6 +382,12 @@ carry yet (`pending`, `null` when unknown) and the date of the oldest one. `read
 bounds it and converts its times to milliseconds; `versionsView` (`page/app.js`) draws two tiles and turns one orange
 when a commit has been pending for more than 30 minutes. Without the file, the tiles are not shown.
 
+The launcher's own version also goes into the state (`launcherVersion`, `LauncherVersion` in `launcher-versions.ts`,
+re-read only when the file changes) for the 🤖 cell of the signals line (`versionCells`, pure, `page/app.js`):
+number, commits pending, and since when that version runs — `launcher.deployedAt` when the launcher publishes it,
+else the time of the reading in which this server saw the version change (`seenStep`, kept in the state folder;
+"at least" for a version already there at the first reading).
+
 **One table decides what is shown** — `STAGE_SPEC` in `launcher-view.ts`. `requestView` resolves once the stage that
 counts and the state of the run (`running`; `unsettled`: recorded as running by the launcher, no process, no result
 published yet; `settled`), and everything else follows. Each run of `/api/launcher` carries the result in `view`:

@@ -13,7 +13,7 @@ import { ntfsSort } from './state.ts';
 import { T } from './i18n.ts';
 import { runLive, runUsage } from './run-live.ts';
 import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, sameAsOf, sameGroups, sameView, scopingOf, standingOffered, standingStep, withDroppedOrders, type DroppedAction, type DroppedOrder, type HeldOrder, type SameInfo, type SameLink, type Standing, type ViewWait } from './launcher-view.ts';
-import { readVersions } from './launcher-versions.ts';
+import { LauncherVersion, readVersions } from './launcher-versions.ts';
 import { refusalCause, type RefusalCause } from './refusal-cause.ts';
 import { OutsidePrs, prStateOf, prUrls } from './outside-prs.ts';
 import { run as runCmd } from './gitpr.ts';
@@ -438,6 +438,9 @@ export class Launcher {
    *  tableau de suivi sert surtout après la livraison), la plus récente d'abord ; vide avant elle. */
   shownAllRequests(): string[] { return this.#shownAll; }
 
+  /** Version du lanceur de ce poste et depuis quand elle tourne (ligne de signaux). */
+  readonly version: LauncherVersion;
+
   constructor(d: Dashboard) {
     this.d = d;
     const mod = d.cfg.modules.launcher;
@@ -445,6 +448,7 @@ export class Launcher {
     this.cards = new CardsFeed(mod, process.env, () => this.invalidate());
     this.root = mod?.root ?? join(d.cfg.temp, 'sessions-desk-sans-lanceur');
     this.runs = join(this.root, 'runs');
+    this.version = new LauncherVersion(join(this.root, 'versions.json'), () => d.sf(`sessions-dashboard-launcher-version${d.cfg.suffix}.json`));
     this.suggest = mod && d.cfg.allowWrite && !d.cfg.noBackground && process.env.SD_ABANDON_SUGGEST !== '0'
       ? new AbandonSuggest(d.sf(`sessions-dashboard-abandon-suggest${d.cfg.suffix}.json`), (hd) => this.requestDir(hd),
         claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_ABANDON_MODEL ?? process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5'))
