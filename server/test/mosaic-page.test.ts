@@ -557,3 +557,21 @@ describe('mosaicLeft : une tuile part au clic, le temps que la demande se fasse'
     expect(keys(mosaicLeft([tile('a', { since: 99 })], left, 2000))).toEqual(['a']);
   });
 });
+
+const mosaicLeftAsks = extract('mosaicLeftAsks', 'l, shown');
+describe('mosaicLeftAsks : une option de dialogue cliquée, la tuile revient à la question suivante', () => {
+  test('demande en cours : la tuile reste partie, quel que soit l’écran', () => {
+    expect(mosaicLeftAsks({ dlg: 'q1', done: false }, 'q2')).toBe(true);
+  });
+  test('demande faite, même dialogue ou écran sans dialogue : elle reste partie', () => {
+    expect(mosaicLeftAsks({ dlg: 'q1', done: true }, 'q1')).toBe(true);
+    expect(mosaicLeftAsks({ dlg: 'q1', done: true }, '')).toBe(true);
+  });
+  test('demande faite, autre dialogue à l’écran : elle revient', () => {
+    expect(mosaicLeftAsks({ dlg: 'q1', done: true }, 'q2')).toBe(false);
+  });
+  test('un départ sans dialogue (« Vu », « Lancer ») ne dépend pas de l’écran', () => {
+    expect(mosaicLeftAsks({ dlg: '', done: true }, 'q2')).toBe(true);
+    expect(mosaicLeftAsks(null, 'q2')).toBe(true);
+  });
+});

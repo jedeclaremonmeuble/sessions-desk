@@ -921,7 +921,9 @@ A tile leaves at the click: "Seen", "Launch" and a reply written in the tile tak
 the typing into the terminal), so `mosaicLeave` hides the tile at once and makes the request behind, one send after
 the other (`mosaicQueued`). Refused or failed, the tile comes back and the bar says why, naming the session; done, it
 stays hidden until the state received no longer carries it — 15 s at most — and a tile that changed since the click
-always shows (`mosaicLeft`, pure). Kept in that window only.
+always shows (`mosaicLeft`, pure). Kept in that window only. A dialog option, Esc and "All recommended" leave the
+same way (`mosaicAnswerGo`): the tile comes back as soon as the screen read shows another dialog with options — the
+next question — (`mosaicLeftAsks`, pure), or when nothing was sent because the dialog had changed.
 
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
