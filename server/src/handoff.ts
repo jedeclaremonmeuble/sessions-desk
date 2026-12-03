@@ -21,6 +21,12 @@
 // depuis 30 s, au-delà du seuil rouge, sans question en attente ni tâche programmée, et jamais deux fois : une
 // passation automatique ratée n'est pas retentée (le bouton, si). La case suit la session neuve.
 //
+// SUJET DÉTACHÉ — une session qui porte plusieurs sujets en confie UN à une session neuve et garde les autres. Même
+// déroulé, avec un `subject` sur la passation : la note ne porte que ce sujet, la session neuve prend son nom, et à la
+// fin la session d'origine n'est PAS fermée — elle reçoit une ligne qui lui dit de ne plus y travailler. Rien de ce qui
+// tient à son identifiant ne suit (ni tags, ni favori, ni fils d'un module) : tout cela reste à la session d'origine.
+// Jamais automatique : le bouton de la page seulement.
+//
 // Seuils (clé `ui.context` de config.json, en tokens) : orange au-delà de `warn`, rouge au-delà de `alert`. Absolus,
 // pas en % de la fenêtre : la taille de fenêtre (200k ou 1M) n'est écrite dans aucun fichier lu ici, et la qualité
 // baisse avec la taille absolue.
@@ -58,6 +64,30 @@ export interface Job {
   auto: boolean; stage: Stage; at: number; stageAt: number;
   /** Échec, ou fin avec réserve (ancienne session laissée ouverte). */
   note: string | null;
+  /** Sujet détaché (voir l'en-tête) : la session d'origine reste ouverte. Absent d'une passation de contexte. */
+  subject?: string | null;
+}
+
+/** Le sujet à détacher, tel que tapé dans la page : une ligne, sans caractère de contrôle ni guillemet double, de 3 à
+ *  200 caractères ; null sinon. Pure. */
+export function detachSubject(raw: unknown): string | null {
+  const t = (typeof raw === 'string' ? raw : '').replace(/[\u0000-\u001f\u007f"]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return t.length >= 3 && t.length <= 200 ? t : null;
+}
+/** Ligne envoyée à la session qui détache un sujet : la note ne porte que lui. UNE ligne. */
+export function detachPrompt(cmd: string, file: string, subject: string): string {
+  return cmd + ' ' + T(`Une session neuve reprend UN SEUL des sujets de cette conversation : « ${subject} ». Écris le document pour ce sujet seulement : où il en est, ce qui reste à faire, et tout ce qui lui appartient (tickets, pull requests, branches et worktrees, fichiers, personnes à qui une question a été posée et réponses encore attendues). Laisse de côté les autres sujets de la conversation, que tu gardes. Enregistre le document dans le fichier ${file}, à la place du dossier temporaire, et ne fais rien d'autre (ni commit, ni envoi, ni modification de code).`,
+    `A fresh session takes over ONE of the subjects of this conversation: "${subject}". Write the document for that subject only: where it stands, what is left to do, and everything that belongs to it (tickets, pull requests, branches and worktrees, files, people a question was put to and answers still awaited). Leave out the other subjects of the conversation, which you keep. Save the document to the file ${file}, instead of the temporary directory, and do nothing else (no commit, no message sent, no code change).`);
+}
+/** Premier message de la session neuve ouverte sur un sujet détaché. */
+export function detachResumePrompt(file: string, from: string, subject: string): string {
+  return T(`Reprise d'UN sujet détaché d'une session qui en portait plusieurs (${from}) : « ${subject} ». Lis d'abord la note ${file}, puis reprends ce sujet là où elle s'arrête ; les autres sujets de cette session restent à elle, n'y touche pas. Elle est toujours ouverte et garde pour l'instant les réponses attendues de collègues : si la note en cite une pour ce sujet, dis-le dans ton premier compte rendu. Si la note dit qu'une réponse de l'utilisateur était attendue, résume où on en est et attends-la. La conversation d'origine reste consultable : claude --resume ${from} --fork-session.`,
+    `Taking over ONE subject detached from a session that carried several (${from}): "${subject}". First read the note ${file}, then pick that subject up where it stops; the other subjects of that session stay with it, leave them alone. It is still open and for now keeps the answers awaited from colleagues: if the note names one for this subject, say so in your first report. If the note says an answer from the user was awaited, sum up where things stand and wait for it. The original conversation can still be read: claude --resume ${from} --fork-session.`);
+}
+/** Ligne tapée dans la session d'origine une fois la session neuve ouverte. UNE ligne. */
+export function detachedLine(subject: string, to: string): string {
+  return T(`Le sujet « ${subject} » est détaché : la session ${to.slice(0, 8)} le reprend à partir de ta note. N'y travaille plus ici ; si un message à son propos t'arrive encore, dis-le sans le traiter. Ne réponds à cette ligne que par un mot.`,
+    `The subject "${subject}" is detached: session ${to.slice(0, 8)} takes it over from your note. Do not work on it here any more; if a message about it still reaches you, say so without handling it. Answer this line with one word only.`);
 }
 
 /** Délais : écriture de la note, apparition de la session neuve ; repos minimal avant une passation automatique. */
@@ -114,12 +144,13 @@ export function freshModel(model: string | null | undefined, tokens: number | nu
 export const active = (j: Job): boolean => j.stage === 'writing' || j.stage === 'starting' || j.stage === 'closing';
 
 /** Pourquoi une session ne peut pas passer la main MAINTENANT (null : elle le peut). Pure. */
-export function cannotStart(s: Session | undefined, jobs: readonly Job[]): string | null {
+export function cannotStart(s: Session | undefined, jobs: readonly Job[], detach = false): string | null {
   if (!s) return T('session introuvable', 'session not found');
   if (s.headless) return T('automate sans terminal : pas de passation', 'automation without a terminal: no handoff');
   if (!ieq(s.status, 'idle')) return T(`la session n'est pas inactive (statut ${psString(s.status)})`, `the session is not idle (status ${psString(s.status)})`);
   if (jobs.some((j) => j.from === s.sessionId && active(j))) return T('passation déjà en cours', 'handoff already running');
   if (!psString(s.cwd)) return T('dossier de la session inconnu', 'session folder unknown');
+  if (detach) return null;   // la session reste ouverte : ni tâche programmée ni sous-agent n'y perdent rien
   const held = Array.isArray(s.scheduled) ? (s.scheduled as { durable?: boolean; kind?: string }[]).filter((j) => !j.durable) : [];
   if (held.some((j) => j.kind === 'agent')) return T('un sous-agent d’arrière-plan travaille encore dans cette session : la fermer l’interromprait', 'a background subagent is still working in this session: closing it would interrupt it');
   if (held.length) return T('une tâche programmée attend dans cette session : la fermer l’annulerait', 'a scheduled task is waiting in this session: closing it would cancel it');
@@ -133,7 +164,7 @@ export function autoDue(sessions: readonly Session[], auto: ReadonlySet<string>,
   for (const s of sessions) {
     if (!auto.has(s.sessionId) || s.headless || !ieq(s.status, 'idle')) continue;
     if (now - Number(s.statusSince || 0) < AUTO_IDLE_MS || contextLevel(s.tokens, lv) !== 'alert') continue;
-    if (jobs.some((j) => j.from === s.sessionId)) continue;
+    if (jobs.some((j) => j.from === s.sessionId && !j.subject)) continue;   // un sujet détaché n'est pas une passation
     if ('askVerdict' in s && (!s.askVerdict || (s.askVerdict as { v?: boolean }).v)) continue;
     if (cannotStart(s, jobs)) continue;
     return s;
@@ -142,7 +173,7 @@ export function autoDue(sessions: readonly Session[], auto: ReadonlySet<string>,
 }
 
 /** Ce qu'il faut faire d'une passation, d'après la liste des sessions et la taille de la note. Pure. */
-export type Step = { kind: 'wait' } | { kind: 'launch' } | { kind: 'close'; pid: number } | { kind: 'fail'; note: string };
+export type Step = { kind: 'wait' } | { kind: 'launch' } | { kind: 'close'; pid: number } | { kind: 'tell'; pid: number } | { kind: 'fail'; note: string };
 export function nextStep(j: Job, sessions: readonly Session[], noteBytes: number, now: number): Step {
   if (j.stage === 'writing') {
     const s = sessions.find((x) => x.sessionId === j.from);
@@ -152,8 +183,8 @@ export function nextStep(j: Job, sessions: readonly Session[], noteBytes: number
     return { kind: 'wait' };
   }
   if (j.stage === 'starting') {
-    if (sessions.some((x) => x.sessionId === j.to)) return { kind: 'close', pid: j.fromPid };
-    if (now - j.stageAt > START_MS) return { kind: 'fail', note: T('la session neuve n’est pas apparue (voir son onglet) ; l’ancienne est restée ouverte', 'the fresh session did not show up (check its tab); the old one stayed open') };
+    if (sessions.some((x) => x.sessionId === j.to)) return j.subject ? { kind: 'tell', pid: j.fromPid } : { kind: 'close', pid: j.fromPid };
+    if (now - j.stageAt > START_MS) return { kind: 'fail', note: j.subject ? T('la session neuve n’est pas apparue (voir son onglet) ; le sujet reste à cette session', 'the fresh session did not show up (check its tab); the subject stays with this session') : T('la session neuve n’est pas apparue (voir son onglet) ; l’ancienne est restée ouverte', 'the fresh session did not show up (check its tab); the old one stayed open') };
   }
   return { kind: 'wait' };
 }
@@ -208,15 +239,15 @@ export class Handoffs {
   setAuto(id: string, on: boolean): void { if (on) this.auto.add(id); else this.auto.delete(id); this.#save(); }
 
   /** Lance une passation : la consigne part tout de suite (invite vide exigée par l'envoi), la suite avance dans tick(). */
-  async start(s: Session | undefined, auto = false): Promise<string | null> {
-    const why = cannotStart(s, this.jobs); if (why) return why;
+  async start(s: Session | undefined, auto = false, subject: string | null = null): Promise<string | null> {
+    const why = cannotStart(s, this.jobs, !!subject); if (why) return why;
     const sess = s!, at = nowMs();
     const dir = this.deps.sf('handoffs'); try { mkdirSync(dir, { recursive: true }); } catch { /* l'écriture le dira */ }
     const file = join(dir, `${sess.sessionId}-${at}.md`);
     const tokens = Number(sess.tokens) || null;
     const cmd = handoffSkill(await this.deps.commands(psString(sess.cwd)));
-    const err = cmd ? await this.deps.send(Number(sess.pid), handoffPrompt(cmd, file, tokens)) : noSkill();
-    const j: Job = { from: sess.sessionId, to: this.deps.newId(), fromPid: Number(sess.pid), title: sess.title, cwd: psString(sess.cwd), file, tokens, model: freshModel(psString(sess.model), tokens), auto, stage: 'writing', at, stageAt: at, note: null };
+    const err = cmd ? await this.deps.send(Number(sess.pid), subject ? detachPrompt(cmd, file, subject) : handoffPrompt(cmd, file, tokens)) : noSkill();
+    const j: Job = { from: sess.sessionId, to: this.deps.newId(), fromPid: Number(sess.pid), title: sess.title, cwd: psString(sess.cwd), file, tokens, model: freshModel(psString(sess.model), tokens), auto, stage: 'writing', at, stageAt: at, note: null, ...(subject ? { subject } : {}) };
     if (err) { if (auto) { this.jobs.push(j); this.#set(j, 'failed', err); } return err; }   // ratée en auto : notée, jamais retentée seule
     this.jobs.push(j); this.#save();
     return null;
@@ -229,9 +260,15 @@ export class Handoffs {
       const step = nextStep(j, sessions, j.stage === 'writing' ? fileSize(j.file) : -1, now);
       if (step.kind === 'fail') this.#set(j, 'failed', step.note);
       else if (step.kind === 'launch') {
-        try { this.deps.copyTags(j.from, j.to); } catch { /* tags seulement */ }
-        const err = await this.deps.launch(j.cwd, resumePrompt(j.file, j.from), j.to, sessionName(j.title), j.model ?? null);
+        if (!j.subject) try { this.deps.copyTags(j.from, j.to); } catch { /* tags seulement */ }
+        const err = j.subject ? await this.deps.launch(j.cwd, detachResumePrompt(j.file, j.from, j.subject), j.to, sessionName(j.subject), j.model ?? null)
+          : await this.deps.launch(j.cwd, resumePrompt(j.file, j.from), j.to, sessionName(j.title), j.model ?? null);
         if (err) this.#set(j, 'failed', err); else this.#set(j, 'starting');
+      } else if (step.kind === 'tell') {
+        // Sujet détaché : la session d'origine reste ouverte et l'apprend par une ligne. Rien ne suit la session neuve.
+        let err: string | null = null;
+        try { err = await this.deps.send(step.pid, detachedLine(j.subject ?? '', j.to)); } catch (e) { err = (e as Error).message; }
+        this.#set(j, 'done', err ? T(`la session d’origine n’a pas été prévenue (${err}) : dis-lui que ce sujet est détaché`, `the original session was not told (${err}): tell it this subject is detached`) : null);
       } else if (step.kind === 'close' && !this.#closing) {
         // /exit attend la sortie (jusqu'à 10 s) : hors de la boucle, qui sert aussi les requêtes.
         this.#set(j, 'closing'); this.#closing = true;

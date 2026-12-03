@@ -1506,6 +1506,14 @@ describe('handoffHeir', () => {
     expect(ctx.handoffHeir!('z', { jobs })).toBeNull();
     expect(ctx.handoffHeir!('a', null)).toBeNull();
   });
+  test('un sujet détaché ne fait pas d’héritier, et n’est pas la passation de la session : elle continue', () => {
+    const h = { jobs: [{ from: 'a', to: 's', at: 5, stage: 'done', subject: 'les exports' }, { from: 'a', to: 'b', at: 1, stage: 'done' }, { from: 'a', to: 't', at: 3, stage: 'failed', subject: 'autre' }] };
+    expect(ctx.handoffHeir!('a', h)).toBe('b');
+    expect(ctx.handoffHeir!('a', { jobs: h.jobs.filter((j) => j.subject) })).toBeNull();
+    const v = ctx.handoffOf!('a', h) as { out: { to: string }; parts: { to: string }[] };
+    expect(v.out.to).toBe('b'); expect(v.parts.map((p) => p.to)).toEqual(['s', 't']);
+    expect((ctx.handoffOf!('s', h) as { in: { subject: string } }).in.subject).toBe('les exports');
+  });
   test('boucle dans l’état : s’arrête', () => {
     expect(ctx.handoffHeir!('a', { jobs: [{ from: 'a', to: 'b', at: 1, stage: 'done' }, { from: 'b', to: 'a', at: 2, stage: 'done' }] })).toBe('b');
   });
@@ -1530,8 +1538,8 @@ describe('handoffOf', () => {
     expect(ctx.handoffOf!(A, h)).toMatchObject({ in: null, auto: false });
   });
   test('rien à lire (serveur plus ancien, autre poste) : rien', () => {
-    expect(ctx.handoffOf!(A, null)).toEqual({ out: null, in: null, auto: false });
-    expect(ctx.handoffOf!(A, {})).toEqual({ out: null, in: null, auto: false });
+    expect(ctx.handoffOf!(A, null)).toEqual({ out: null, in: null, auto: false, parts: [] });
+    expect(ctx.handoffOf!(A, {})).toEqual({ out: null, in: null, auto: false, parts: [] });
   });
 });
 
