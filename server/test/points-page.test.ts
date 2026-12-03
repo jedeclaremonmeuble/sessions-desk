@@ -28,6 +28,12 @@ if (!pill) throw new Error('pointsPill introuvable dans la page');
 const pointsPill = new Function('T', 'pointLine', `${pill[0]}; return pointsPill;`)((fr: string) => fr, pointLine) as (open: unknown, caveats: unknown) => { level: string; text: string; tip: string } | null;
 const note = (text: string, o: Record<string, unknown> = {}) => ({ id: '1', kind: 'note', text, ack: null, ...o });
 const stateHit = extract('stateHit', 'it, st');
+// Le tri de l'écran : ces fonctions appellent pointTone, découpées avec elle.
+const sort = (() => {
+  const names: [string, string][] = [['pointTone', 'p'], ['pointsOrder', 'points'], ['pointsMix', 'caveats, points'], ['pointsTabs', 'rows'], ['pointsShown', 'r, tab'], ['pointsMatch', 'r, q'], ['pointsFlat', 'shown, by']];
+  const src = names.map(([name, sig]) => { const m = new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; }).join(';');
+  return new Function('T', `${src}; return { pointsOrder, pointsMix, pointsTabs, pointsShown, pointsMatch, pointsFlat };`)((fr: string) => fr) as Record<string, (...a: any[]) => any>;
+})();
 // pointsBoard appelle pointsOf : les deux sont découpées ensemble.
 const pointsBoard = (() => {
   const src = [['pointsOf', 'it'], ['pointsBoard', 'items, closed, caveatsOf']].map(([name, sig]) => {
@@ -141,6 +147,52 @@ describe('points restés ouverts — page', () => {
     // Une session fermée qui n'a plus qu'un point déclaré pas encore vu apparaît aussi : il ne se voit nulle part ailleurs.
     const only = pointsBoard([], [{ sessionId: 'q', title: 'Fermée, à lire', points: [{ id: 'n', kind: 'note', text: 'une limite' }] }], ((it: { points?: { kind?: string }[] }) => (it.points ?? []).filter((p) => p.kind)) as never);
     expect(only.rows.map((r) => [r.key, r.kind, r.points.length, r.caveats.length])).toEqual([['q', 'closed', 0, 1]]);
+  });
+  describe('tri de l’écran', () => {
+    const ready = { id: 'r', text: 'Tester en production', wait: 'mise en production de la PR #42', since: 30, awaits: { ref: 'PR #42', status: 'en production', done: true, at: 1 } };
+    const late = { id: 'w', text: 'Relancer la carte 10297', wait: 'fin du ticket HD-111111', since: 10 }, free = { id: 'f', text: 'Re-vérifier la fiche 111111111', wait: '', since: 20 };
+    const cav = { id: 'c', text: 'une limite', ticket: 'HD-222222', since: 5 };
+    const A = { key: 'a', sessionId: 'a', kind: 'open', title: 'Export des factures', points: [late, free, ready], caveats: [cav] };
+    const B = { key: 'b', sessionId: 'b', kind: 'open', title: 'Autre', points: [late], caveats: [] };
+    const Z = { key: 'z', sessionId: 'z', kind: 'closed', title: 'Fermée hier', points: [free], caveats: [] };
+    test('dans une session : prêts, sans attente, puis en attente', () => {
+      expect(sort.pointsOrder!([late, free, ready]).map((p: { id: string }) => p.id)).toEqual(['r', 'f', 'w']);
+      expect(sort.pointsOrder!(null)).toEqual([]);
+    });
+    test('ce qu’un lot contient, en une ligne', () => {
+      expect(sort.pointsMix!([cav], [late, free, ready, ready])).toBe('1 à lire · 2 prêts · 1 sans attente · 1 en attente');
+      expect(sort.pointsMix!([], [ready])).toBe('1 prêt');
+      expect(sort.pointsMix!(null, null)).toBe('');
+    });
+    test('les compteurs des onglets : maintenant = à lire + prêts ; les sessions fermées se comptent en sessions', () => {
+      expect(sort.pointsTabs!([A, B, Z])).toEqual({ now: 2, read: 1, ready: 1, free: 2, wait: 2, closed: 1, all: 6 });
+      expect(sort.pointsTabs!(null)).toEqual({ now: 0, read: 0, ready: 0, free: 0, wait: 0, closed: 0, all: 0 });
+    });
+    test('ce qu’une session montre sous un onglet, et ce qu’elle garde replié', () => {
+      expect(sort.pointsShown!(A, 'now')).toEqual({ caveats: [cav], points: [ready], restCaveats: [], rest: [late, free] });
+      expect(sort.pointsShown!(A, 'wait')).toEqual({ caveats: [], points: [late], restCaveats: [cav], rest: [free, ready] });
+      expect(sort.pointsShown!(A, 'free')).toMatchObject({ points: [free] });
+      expect(sort.pointsShown!(A, 'read')).toMatchObject({ caveats: [cav], points: [], rest: [late, free, ready] });
+      expect(sort.pointsShown!(A, 'all')).toEqual({ caveats: [cav], points: [late, free, ready], restCaveats: [], rest: [] });
+      expect(sort.pointsShown!(B, 'now')).toBeNull();          // rien d'actionnable : la session n'apparaît pas
+      expect(sort.pointsShown!(A, 'closed')).toBeNull();       // une session ouverte n'est pas sous « fermées »
+      expect(sort.pointsShown!(Z, 'closed')).toMatchObject({ points: [free], rest: [] });
+    });
+    test('le filtre de texte : tous les mots, dans le titre, le texte, ce qui est attendu ou le ticket', () => {
+      expect(sort.pointsMatch!(A, '')).toBe(A);
+      expect(sort.pointsMatch!(A, 'FACTURES')).toMatchObject({ points: [late, free, ready], caveats: [cav] });
+      expect(sort.pointsMatch!(A, 'hd-111111')).toMatchObject({ points: [late], caveats: [] });
+      expect(sort.pointsMatch!(A, 'pr #42')).toMatchObject({ points: [ready] });
+      expect(sort.pointsMatch!(A, 'hd-222222')).toMatchObject({ points: [], caveats: [cav] });
+      expect(sort.pointsMatch!(A, 'factures fiche')).toMatchObject({ points: [free], caveats: [] });
+      expect(sort.pointsMatch!(A, 'introuvable')).toBeNull();
+    });
+    test('à plat : le plus ancien d’abord, ou rangés par ce qui est attendu', () => {
+      const shown = [{ r: A, caveats: [cav], points: [late, free, ready] }, { r: Z, caveats: [], points: [free] }];
+      expect(sort.pointsFlat!(shown, 'age').map((e: { r: { key: string }; p?: { id: string }; c?: { id: string } }) => e.r.key + ':' + (e.p ?? e.c)!.id)).toEqual(['a:c', 'a:w', 'a:f', 'z:f', 'a:r']);
+      expect(sort.pointsFlat!(shown, 'wait').map((e: { r: { key: string }; p?: { id: string }; c?: { id: string } }) => e.r.key + ':' + (e.p ?? e.c)!.id)).toEqual(['a:c', 'a:f', 'z:f', 'a:w', 'a:r']);
+      expect(sort.pointsFlat!(null, 'age')).toEqual([]);
+    });
   });
   test('câblage de l’écran : adresse, touche, menu ; ouvrir un autre écran ou une session le ferme', () => {
     expect(js).toMatch(/'hosts', 'chats', 'points',/);

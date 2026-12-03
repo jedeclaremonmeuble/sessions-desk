@@ -3293,7 +3293,7 @@ function pointAge(ms) {
 function pointRowEl(o) {
   const l = el('div', 'tw pt ptrow ' + o.tone.split(' ').map(t => 'pt-' + t).join(' ')), body = el('div', 'ptx', o.text), acts = el('span', 'twb ptacts');
   const subs = (o.subs || []).filter(x => x && x.text);
-  if (subs.length) { const sub = el('span', 'ptsub'); subs.forEach((x, i) => { const e = el('span', x.cls || null, (i ? ' · ' : '') + x.text); if (x.tip) e.title = x.tip; sub.append(e); }); body.append(sub); }
+  if (subs.length) { const sub = el('span', 'ptsub'); subs.forEach((x, i) => { if (i) sub.append(' · '); const e = el(x.fn ? 'a' : 'span', x.cls || null, x.text); if (x.tip) e.title = x.tip; if (x.fn) { e.href = '#'; e.onclick = ev => { ev.preventDefault(); x.fn(); }; } sub.append(e); }); body.append(sub); }
   const a = o.since ? pointAge(data.now - o.since) : null, age = el('span', 'ptage' + (a && a.old ? ' old' : ''), a ? a.text : '');
   if (a) age.title = T('Noté il y a ' + ago(data.now - o.since), 'Noted ' + ago(data.now - o.since) + ' ago');
   for (const g of o.acts || []) { const x = el('button', g.pri ? 'pri' : g.ic ? 'ic' : null, g.txt); x.type = 'button'; x.title = g.tip; if (g.ic) x.setAttribute('aria-label', g.name); x.onclick = g.fn; acts.append(x); }
@@ -3301,35 +3301,87 @@ function pointRowEl(o) {
   return l;
 }
 // Un point resté ouvert. `resume` : ce que fait « Reprendre » (absent : le geste n'est pas offert) ; `close` : « Fait »
-// et « Abandonner » sont offerts.
-function todoRowEl(who, p, resume, close) {
+// et « Abandonner » sont offerts ; `extra` : un sous-texte de plus, en tête (la session, dans une liste à plat).
+function todoRowEl(who, p, resume, close, extra) {
   const acts = [];
   if (resume) acts.push({ txt: T('Reprendre', 'Resume'), tip: resume.tip, fn: resume.fn, pri: true });
   if (close) acts.push({ txt: '✓', ic: true, name: T('Fait', 'Done'), tip: T('Fait — ce point est réglé : il quitte la liste', 'Done — this point is settled: it leaves the list'), fn: () => pointSet(who, p, 'done') },
     { txt: '✕', ic: true, name: T('Abandonner', 'Drop'), tip: T('Abandonner — ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'Drop — this point is not to be followed (or was not one): it leaves the list'), fn: () => pointSet(who, p, 'dropped') });
   const read = p.awaits && p.awaits.at ? T('État lu il y a ' + ago(data.now - p.awaits.at), 'Status read ' + ago(data.now - p.awaits.at) + ' ago') : '';
   return pointRowEl({ tone: pointTone(p), text: p.text, since: p.since, acts,
-    subs: [p.wait ? { text: T('attend : ', 'waits for: ') + p.wait } : null, ...pointAwaitParts(p).map(g => ({ cls: 'aw' + (g.done ? ' ok' : ''), text: g.text, tip: read }))] });
+    subs: [extra, p.wait ? { text: T('attend : ', 'waits for: ') + p.wait } : null, ...pointAwaitParts(p).map(g => ({ cls: 'aw' + (g.done ? ' ok' : ''), text: g.text, tip: read }))] });
 }
 // Un point d'attention (une ligne d'attentionRows). `confirmTip` : où répondre pour changer le choix ; `ask` : ce que
 // fait « Demander à un collègue » (absent : pas offert).
-function caveatRowEl(who, r, confirmTip, ask) {
+function caveatRowEl(who, r, confirmTip, ask, extra) {
   const acts = [];
   if (r.acts.includes('seen')) acts.push({ txt: T('Vu', 'Seen'), pri: true, tip: T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the point no longer holds the session'), fn: () => attentionAck(who, r, 'seen') });
   if (r.acts.includes('confirmed')) acts.push({ txt: T('Confirmer', 'Confirm'), pri: true, tip: confirmTip, fn: () => attentionAck(who, r, 'confirmed') });
   if (ask && r.acts.includes('ask')) acts.push({ txt: T('Demander à un collègue', 'Ask a colleague'), tip: T('Prépare dans ta réponse la consigne qui fait poser la question sur Teams — rien n’est envoyé tant que tu ne l’envoies pas', 'Prepares in your reply the instruction that has the question asked on Teams — nothing is sent until you send it'), fn: ask });
   return pointRowEl({ tone: r.open ? 'read' + (r.def ? ' def' : '') : 'ack', text: r.text, since: r.since, acts,
-    subs: [{ cls: 'lb', text: r.label }, r.ticket ? { text: r.ticket } : null, r.state ? { text: '✓ ' + r.state } : null] });
+    subs: [extra, { cls: 'lb', text: r.label }, r.ticket ? { text: r.ticket } : null, r.state ? { text: '✓ ' + r.state } : null] });
+}
+// LE TRI DES POINTS, pour l'écran « Points à traiter » et le bloc du détail : d'abord ce qui peut se traiter maintenant.
+// Les points restés ouverts d'une session dans l'ordre où on les lit : prêts, sans attente, puis en attente (l'ordre
+// d'arrivée dans chaque groupe). PURE (testée, avec pointTone).
+function pointsOrder(points) {
+  const rank = p => ({ ready: 0, todo: 1, wait: 2 })[pointTone(p)];
+  return [...(points || [])].sort((a, b) => rank(a) - rank(b));
+}
+// Ce qu'un lot de points contient, en une ligne : « 1 à lire · 2 prêts · 1 sans attente · 9 en attente ». `caveats` :
+// les points d'attention pas encore vus. '' : rien. PURE (testée, avec pointTone).
+function pointsMix(caveats, points) {
+  const n = { ready: 0, todo: 0, wait: 0 }, c = (caveats || []).length; for (const p of points || []) n[pointTone(p)]++;
+  return [c ? T(c + ' à lire', c + ' to read') : '', n.ready ? T(n.ready + (n.ready > 1 ? ' prêts' : ' prêt'), n.ready + ' ready') : '',
+    n.todo ? T(n.todo + ' sans attente', n.todo + ' not waiting') : '', n.wait ? T(n.wait + ' en attente', n.wait + ' waiting') : ''].filter(Boolean).join(' · ');
+}
+// LES ONGLETS de l'écran et leurs compteurs (`rows` : les sessions de pointsBoard) : `now` — ce qui est à lire et ce
+// dont l'attente est levée —, `read`, `ready`, `free` (sans attente), `wait`, `closed` (sessions fermées, comptées
+// en sessions) et `all`. PURE (testée, avec pointTone).
+function pointsTabs(rows) {
+  const n = { now: 0, read: 0, ready: 0, free: 0, wait: 0, closed: 0, all: 0 };
+  for (const r of rows || []) {
+    n.read += r.caveats.length; if (r.kind === 'closed') n.closed++;
+    for (const p of r.points) { const t = pointTone(p); n[t === 'todo' ? 'free' : t]++; }
+  }
+  n.now = n.read + n.ready; n.all = n.read + n.ready + n.free + n.wait;
+  return n;
+}
+// Ce qu'une session montre sous un onglet : ses points d'attention et ses points restés ouverts qui en relèvent, et
+// `rest` / `restCaveats` — ce qu'elle a d'autre, que la carte garde replié. null : rien d'elle sous cet onglet.
+// PURE (testée, avec pointTone).
+function pointsShown(r, tab) {
+  const shut = r.kind === 'closed', keepC = tab === 'now' || tab === 'read' || tab === 'all' || (tab === 'closed' && shut);
+  const keepP = p => { const t = pointTone(p); return tab === 'all' || (tab === 'closed' ? shut : tab === 'now' || tab === 'ready' ? t === 'ready' : tab === 'free' ? t === 'todo' : tab === 'wait' && t === 'wait'); };
+  const caveats = keepC ? r.caveats : [], points = r.points.filter(keepP);
+  if (!caveats.length && !points.length) return null;
+  return { caveats, points, restCaveats: keepC ? [] : r.caveats, rest: r.points.filter(p => !keepP(p)) };
+}
+// Le filtre de texte de l'écran : chaque mot doit se trouver dans le titre de la session, le texte du point, ce qu'il
+// attend ou son ticket. Rend la session avec ses seuls points retenus, ou null. PURE (testée).
+function pointsMatch(r, q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean); if (!words.length) return r;
+  const hit = s => { const h = (r.title + ' ' + s).toLowerCase(); return words.every(w => h.includes(w)); };
+  const points = r.points.filter(p => hit(p.text + ' ' + (p.wait || '') + ' ' + ((p.awaits && p.awaits.ref) || ''))), caveats = r.caveats.filter(c => hit(c.text + ' ' + (c.ticket || '')));
+  return points.length || caveats.length ? { ...r, points, caveats } : null;
+}
+// Hors de l'ordre « par session » : tous les points en une seule liste, chacun avec sa session — `age` : le plus ancien
+// d'abord ; `wait` : rangés par ce qu'ils attendent, ceux qui n'attendent rien d'abord. `shown` : [{ r, caveats,
+// points }]. PURE (testée).
+function pointsFlat(shown, by) {
+  const out = [];
+  for (const s of shown || []) { for (const c of s.caveats) out.push({ r: s.r, c, since: Number(c.since) || 0, wait: '' }); for (const p of s.points) out.push({ r: s.r, p, since: Number(p.since) || 0, wait: String(p.wait || '').toLowerCase().trim() }); }
+  return out.sort((a, b) => (by === 'wait' ? (a.wait < b.wait ? -1 : a.wait > b.wait ? 1 : 0) : 0) || a.since - b.since);
 }
 // LE BLOC DES POINTS du détail, avec ce que la session attend : ce qu'elle a remis à plus tard (points ouverts, lus
 // dans son message) et ce qu'elle a signalé en livrant (points d'attention, déclarés par `sd caveat`), dans une seule
 // liste — d'abord ce qui est à lire, puis ce qui est à reprendre, enfin ce qui a déjà été vu. Chaque ligne dit sa
 // nature et garde ses gestes. Repliable comme les validations : un point nouveau le rouvre. null sans aucun point.
 function pointsBlock(it) {
-  const pts = pointsOf(it), rows = attentionRows(attentionOf(it)); if (!pts.length && !rows.length) return null;
+  const pts = pointsOrder(pointsOf(it)), rows = attentionRows(attentionOf(it)); if (!pts.length && !rows.length) return null;
   const unseen = rows.filter(r => r.open), todo = pts.length + unseen.length, box = el('details', 'twaits points' + (todo ? '' : ' seen'));
   foldKeep(box, 'p:' + it.sessionId, [...pts.map(p => p.id), ...unseen.map(r => r.id || r.text)].join('|'));
-  const h = el('summary', 'vh', T('📌 Points de la session — ', '📌 Points of the session — ') + (todo ? T(todo + ' à traiter', todo + ' to handle') : T('tous vus', 'all seen')));
+  const h = el('summary', 'vh', T('📌 Points de la session — ', '📌 Points of the session — ') + (todo ? pointsMix(unseen, pts) : T('tous vus', 'all seen')));
   h.title = T('Ce que la session a remis à plus tard à la fin d’un message, et ce qu’elle a signalé en livrant (sd caveat). Tant qu’il en reste un à traiter, elle n’est pas fermée seule.',
     'What the session put off at the end of a message, and what it flagged when delivering (sd caveat). While one is left to handle, the session is not closed by itself.');
   box.append(h);
@@ -3339,9 +3391,20 @@ function pointsBlock(it) {
   const here = it.kind === 'open' || it.kind === 'peer';   // d'un autre poste : le geste passe par le relais (sx)
   const resume = p => ({ tip: T('Recopie ce point dans ta réponse — rien n’est envoyé', 'Copies this point into your reply — nothing is sent'),
     fn: () => { const t = $('sendtext'); if (!t || t.disabled) return; t.value = pointPick(t.value, p); t.dispatchEvent(new Event('input')); t.focus(); } });
-  for (const p of pts) box.append(todoRowEl(it, p, resume(p), here));
+  // Plus de deux points en attente d'autre chose : repliés sous une ligne, on n'y peut rien pour l'instant.
+  const late = pts.filter(p => pointTone(p) === 'wait'), fold = late.length > 2 ? pointsMore('b:' + it.sessionId, T(late.length + ' en attente d’autre chose', late.length + ' waiting for something else')) : null;
+  for (const p of pts) (fold && late.includes(p) ? fold : box).append(todoRowEl(it, p, resume(p), here));
+  if (fold) box.append(fold);
   rows.filter(r => !r.open).forEach(caveat);
   return box;
+}
+// Ce qu'une carte ou le bloc garde replié (les points en attente, ou hors de l'onglet) : déplié, il le reste le temps
+// de la page (`ptOpen`).
+const ptOpen = new Set();
+function pointsMore(key, text) {
+  const d = el('details', 'ptmore'); d.open = ptOpen.has(key); d.append(el('summary', null, text));
+  d.ontoggle = () => { d.open ? ptOpen.add(key) : ptOpen.delete(key); };
+  return d;
 }
 // ÉCRAN « POINTS À TRAITER » (?view=points, touche i) : les points de toutes les sessions d'un seul regard — ce qu'elles
 // ont signalé en livrant et que tu n'as pas encore vu (points d'attention), et ce qu'elles ont remis à plus tard (points
@@ -3373,37 +3436,78 @@ function openPoints() { findMode = false; newMode = false; bcMode = false; board
   renderList(); renderDetail(true); }
 function closePoints() { pointsMode = false; setPane(false); renderDetail(true); }
 const pointsNow = () => pointsBoard(data ? allItems() : [], data && data.pointsClosed, it => attentionRows(attentionOf(it)).filter(r => r.open));
+// L'onglet et l'ordre choisis tiennent le temps de l'onglet du navigateur ; le filtre, le temps de la page.
+const PT_TABS = ['now', 'read', 'ready', 'free', 'wait', 'closed', 'all'], PT_ORDERS = ['session', 'age', 'wait'];
+let ptTab = PT_TABS.includes(sessionStorage.getItem('cc.pt.tab')) ? sessionStorage.getItem('cc.pt.tab') : 'now';
+let ptOrd = PT_ORDERS.includes(sessionStorage.getItem('cc.pt.ord')) ? sessionStorage.getItem('cc.pt.ord') : 'session', ptQ = '';
 function renderPoints(force) {
   const main = $('main'), V = pointsNow();
-  const sig = JSON.stringify([V, !!data, canWrite]);
+  const sig = JSON.stringify([V, !!data, canWrite, ptTab, ptOrd, ptQ]);
   if (detailKey === '__points__' && !force && main.dataset.points === sig) return;
   detailKey = '__points__'; main.dataset.points = sig;
+  const act = document.activeElement, typing = act && act.classList.contains('ptq') ? [act.selectionStart, act.selectionEnd] : null;
   const keepScroll = main.scrollTop; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Points à traiter', 'Points to handle')));
   if (!data) { main.append(loader(null, true)); return; }
   main.append(el('div', 'meta', T('Les points de toutes tes sessions : ce qu’elles ont signalé en livrant et que tu n’as pas encore vu, et ce qu’elles ont remis à plus tard à la fin d’un message. Un point reste ici tant qu’il n’est ni vu, ni fait, ni abandonné.', 'The points of all your sessions: what they flagged when delivering and you have not seen yet, and what they put off at the end of a message. A point stays here until it is seen, done or dropped.')));
   if (!V.rows.length) { main.append(el('div', 'empty', T('Aucun point à traiter.', 'No point to handle.'))); return; }
-  const sum = el('div', 'meta ptsum', '📌 ' + plural(V.total, 'point', 'points') + T(' sur ' + plural(V.rows.length, 'session', 'sessions'), ' across ' + plural(V.rows.length, 'session', 'sessions'))
-    + (V.caveats ? T(' · ' + V.caveats + ' à lire', ' · ' + V.caveats + ' to read') : '') + (V.open ? T(' · ' + V.open + ' à reprendre', ' · ' + V.open + ' to resume') : '')
-    + (V.waiting ? T(' (dont ' + V.waiting + ' en attente d’autre chose)', ' (' + V.waiting + ' waiting for something else)') : '')
-    + (V.ready ? T(' · ✓ ' + V.ready + ' dont le ticket attendu est fini', ' · ✓ ' + V.ready + ' whose awaited ticket is finished') : '') + (V.closed ? T(' · ' + plural(V.closed, 'session fermée', 'sessions fermées'), ' · ' + plural(V.closed, 'closed session', 'closed sessions')) : ''));
-  if (V.rows.some(r => r.kind !== 'closed')) { const a = el('a', 'lnk', T('filtrer la liste sur ces sessions', 'filter the list on these sessions')); a.href = '#'; a.title = stateToken('points'); a.onclick = e => { e.preventDefault(); if (activeState() !== 'points') filterState('points'); }; sum.append(' · ', a); }
-  main.append(sum);
-  for (const r of V.rows) {
-    const card = el('div', 'twaits points ptcard'), h = el('div', 'vh'), it = byKey(r.key), who = it || { kind: r.kind, sessionId: r.sessionId };
-    const name = r.title || (it && label(it)) || r.sessionId.slice(0, 8);
+  const rows = V.rows.map(r => pointsMatch(r, ptQ)).filter(Boolean), N = pointsTabs(rows);
+  // Les onglets : ce qui peut se traiter maintenant d'abord, chacun avec son compteur.
+  const bar = el('div', 'pttabs'), TAB = { now: [T('À traiter maintenant', 'To handle now'), T('Ce qui est à lire, et ce dont l’attente est levée', 'What is to read, and what no longer waits for anything')],
+    read: [T('À lire', 'To read'), T('Ce que les sessions ont signalé en livrant et que tu n’as pas encore vu', 'What the sessions flagged when delivering and you have not seen yet')],
+    ready: [T('Prêts', 'Ready'), T('Ce qu’ils attendaient est arrivé : ticket fini, pull request mergée ou en production', 'What they waited for has arrived: ticket finished, pull request merged or in production')],
+    free: [T('Sans attente', 'Not waiting'), T('À reprendre quand tu veux : ils n’attendent rien', 'To resume whenever you want: they wait for nothing')],
+    wait: [T('En attente', 'Waiting'), T('Ils attendent autre chose : rien à faire pour l’instant', 'They wait for something else: nothing to do for now')],
+    closed: [T('Sessions fermées', 'Closed sessions'), T('Les points des sessions fermées depuis : ils ne se voient nulle part ailleurs', 'The points of sessions closed since: they show nowhere else')],
+    all: [T('Tout', 'All'), T('Tous les points, sans tri', 'Every point, unsorted')] };
+  for (const id of PT_TABS) {
+    const b = el('button', 'pttab pt-' + id + (ptTab === id ? ' on' : '') + (N[id] ? '' : ' none'), TAB[id][0]); b.type = 'button'; b.title = TAB[id][1]; b.append(el('b', null, String(N[id])));
+    b.setAttribute('aria-pressed', String(ptTab === id)); b.onclick = () => { ptTab = id; sessionStorage.setItem('cc.pt.tab', id); main.scrollTop = 0; renderPoints(true); };
+    bar.append(b);
+  }
+  const tools = el('span', 'pttools'), q = el('input', 'ptq'), ord = el('select', 'ptord');
+  q.type = 'search'; q.value = ptQ; q.placeholder = T('Filtrer : texte, ticket, session…', 'Filter: text, ticket, session…'); q.setAttribute('aria-label', q.placeholder); q.oninput = () => { ptQ = q.value; renderPoints(true); };
+  for (const [id, txt] of [['session', T('Par session', 'By session')], ['age', T('Par ancienneté', 'Oldest first')], ['wait', T('Par ce qui est attendu', 'By what is awaited')]]) { const o = el('option', null, txt); o.value = id; o.selected = ptOrd === id; ord.append(o); }
+  ord.setAttribute('aria-label', T('Ordre', 'Order')); ord.onchange = () => { ptOrd = ord.value; sessionStorage.setItem('cc.pt.ord', ptOrd); renderPoints(true); };
+  tools.append(q, ord); bar.append(tools); main.append(bar);
+  if (V.rows.some(r => r.kind !== 'closed')) { const sum = el('div', 'meta ptsum'), a = el('a', 'lnk', T('filtrer la liste sur ces sessions', 'filter the list on these sessions')); a.href = '#'; a.title = stateToken('points'); a.onclick = e => { e.preventDefault(); if (activeState() !== 'points') filterState('points'); };
+    sum.append('📌 ' + plural(V.total, 'point', 'points') + T(' sur ' + plural(V.rows.length, 'session', 'sessions'), ' across ' + plural(V.rows.length, 'session', 'sessions')) + ' · ', a); main.append(sum); }
+  const shown = rows.map(r => { const s = pointsShown(r, ptTab); return s ? { r, ...s } : null; }).filter(Boolean);
+  if (!shown.length) {
+    const other = ptTab === 'now' ? pointsMix([], rows.flatMap(r => r.points)) : '';
+    main.append(el('div', 'empty', ptQ && !rows.length ? T('Aucun point ne correspond à ce filtre.', 'No point matches this filter.') : ptTab === 'now' ? T('Rien à traiter maintenant.', 'Nothing to handle now.') + (other ? T(' Ailleurs : ', ' Elsewhere: ') + other + '.' : '') : T('Aucun point sous cet onglet.', 'No point under this tab.')));
+    if (typing) { q.focus(); q.setSelectionRange(typing[0], typing[1]); }
+    return;
+  }
+  // La même ligne que dans le bloc du détail. « Reprendre » met le point dans le brouillon de la session et l'ouvre —
+  // rien n'est envoyé. Session d'un autre poste : le geste passe par le relais (sx).
+  const sess = r => { const it = byKey(r.key); return { it, who: it || { kind: r.kind, sessionId: r.sessionId }, name: r.title || (it && label(it)) || r.sessionId.slice(0, 8) }; };
+  const cavEl = (r, c, extra) => caveatRowEl(sess(r).who, c, T('La décision prise par défaut est la bonne. Pour la changer, ouvre la session et réponds-lui.', 'The decision taken by default is the right one. To change it, open the session and reply to it.'), null, extra);
+  const ptEl = (r, p, extra) => { const { it, who } = sess(r); return todoRowEl(who, p, it && r.kind !== 'closed' ? { tip: T('Ouvre la session avec ce point dans ta réponse — rien n’est envoyé', 'Opens the session with this point in your reply — nothing is sent'),
+    fn: () => { draftSave(sessionStorage, r.key, pointPick(draftLoad(sessionStorage, r.key), p)); select(r.key); } } : null, true, extra); };
+  if (ptOrd !== 'session') {   // à plat : une seule carte, chaque ligne dit sa session
+    const card = el('div', 'twaits points ptcard');
+    for (const e of pointsFlat(shown, ptOrd)) { const { it, name } = sess(e.r), extra = { cls: 'ses' + (it ? ' lnk' : ''), text: name + (e.r.kind === 'closed' ? T(' (fermée)', ' (closed)') : ''), tip: it ? T('Ouvrir cette session', 'Open this session') : '', fn: it ? () => select(e.r.key) : null };
+      card.append(e.c ? cavEl(e.r, e.c, extra) : ptEl(e.r, e.p, extra)); }
+    main.append(card);
+  } else for (const s of shown) {
+    const r = s.r, card = el('div', 'twaits points ptcard'), h = el('div', 'vh'), { it, name } = sess(r);
     if (it) { const a = el('a', 'lnk', name); a.href = '#'; a.title = T('Ouvrir cette session', 'Open this session'); a.onclick = e => { e.preventDefault(); select(r.key); }; h.append(a); } else h.append(name);
     h.append(el('span', 'tx', ' — ' + (r.kind === 'closed' ? T('fermée', 'closed') : (LABEL[r.state] || r.state) + (r.machine ? ' · 🖧 ' + r.machine : ''))));
+    h.append(el('span', 'ptn', pointsMix(r.caveats, r.points)));
     card.append(h);
-    h.append(el('span', 'ptn', plural(r.caveats.length + r.points.length, 'point', 'points')));
-    // À lire puis à reprendre : la même ligne que dans le bloc du détail. « Reprendre » met le point dans le brouillon de
-    // la session et l'ouvre — rien n'est envoyé. Session d'un autre poste : le geste passe par le relais (sx).
-    for (const c of r.caveats) card.append(caveatRowEl(who, c, T('La décision prise par défaut est la bonne. Pour la changer, ouvre la session et réponds-lui.', 'The decision taken by default is the right one. To change it, open the session and reply to it.'), null));
-    for (const p of r.points) card.append(todoRowEl(who, p, it && r.kind !== 'closed' ? { tip: T('Ouvre la session avec ce point dans ta réponse — rien n’est envoyé', 'Opens the session with this point in your reply — nothing is sent'),
-      fn: () => { draftSave(sessionStorage, r.key, pointPick(draftLoad(sessionStorage, r.key), p)); select(r.key); } } : null, true));
+    for (const c of s.caveats) card.append(cavEl(r, c));
+    for (const p of pointsOrder(s.points)) card.append(ptEl(r, p));
+    if (s.rest.length || s.restCaveats.length) {   // ce que la session a d'autre, hors de l'onglet : replié
+      const more = pointsMore('s:' + ptTab + ':' + r.sessionId, T('Aussi dans cette session : ', 'Also in this session: ') + pointsMix(s.restCaveats, s.rest));
+      for (const c of s.restCaveats) more.append(cavEl(r, c));
+      for (const p of pointsOrder(s.rest)) more.append(ptEl(r, p));
+      card.append(more);
+    }
     main.append(card);
   }
   main.scrollTop = keepScroll;
+  if (typing) { q.focus(); q.setSelectionRange(typing[0], typing[1]); }
 }
 // Fait ou abandonné (serveur : /api/point). La liste revient avec l'état suivant.
 async function pointSet(it, p, state) {
