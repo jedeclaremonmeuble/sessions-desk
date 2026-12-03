@@ -150,8 +150,99 @@ function renderDisplayPanel() {
     }
     r.append(el('span', 'dl', label), seg); box.append(r);
   }
+  const pv = pushView(pushEnv());
+  if (pv) {
+    const r = el('div', 'dr dpush'); r.title = T('Module « push » : les notifications du serveur arrivent sur cet appareil même page fermée. Le message est chiffré pour cet appareil ; le service de notification du navigateur le transporte sans pouvoir le lire.', '"push" module: the server’s notifications reach this device even with the page closed. The message is encrypted for this device; the browser’s notification service carries it without being able to read it.');
+    const side = el('div', 'seg');
+    if (pv.can) {
+      const b = el('button', pv.on ? 'on' : null, pushBusy ? '…' : pv.on ? T('activées — désactiver', 'on — turn off') : T('activer', 'turn on')); b.type = 'button'; b.disabled = pushBusy; b.setAttribute('aria-pressed', String(!!pv.on)); b.onclick = () => pushToggle(!pv.on);
+      side.append(b);
+      if (pv.on) { const t = el('button', null, T('essai', 'test')); t.type = 'button'; t.disabled = pushBusy; t.onclick = () => pushTest(); side.append(t); }
+    }
+    r.append(el('span', 'dl', T('Notifications sur cet appareil', 'Notifications on this device')), side); box.append(r);
+    if (pv.why) box.append(el('div', 'dnote', pv.why));
+  }
   const reset = el('button', 'dreset', T('Réglages par défaut', 'Defaults')); reset.type = 'button'; reset.onclick = () => setDisplay(DISPLAY_DEFAULT);
   box.append(reset);
+}
+// NOTIFICATIONS POUSSÉES (module « push », server/src/push.ts) : cet appareil s'abonne auprès du service de
+// notification de son navigateur, le serveur y pousse ses notifications, et le service worker (page/sw.js) les
+// affiche, page fermée. L'abonnement appartient au navigateur : la page le relit à chaque ouverture et le redonne au
+// serveur (qui l'ajoute ou le remplace), si bien qu'un fichier d'abonnements perdu se reconstitue seul.
+// pushView et deviceLabel sont PURES (testées par server/test/push-page.test.ts).
+// Ce que la ligne dit et offre. s : { module, secure, supported, ios, standalone, permission, subscribed } ; null :
+// module éteint, pas de ligne. `can` : le bouton existe ; `on` : abonné ; `why` : la phrase sous la ligne.
+function pushView(s) {
+  if (!s || !s.module) return null;
+  if (!s.secure) return { can: false, on: false, why: T('Possible seulement sur une adresse https (l’accès par Tailscale) ou sur le poste lui-même.', 'Only possible on an https address (the Tailscale access) or on the machine itself.') };
+  if (!s.supported) return { can: false, on: false, why: s.ios && !s.standalone
+    ? T('Sur iPhone et iPad : ajoute d’abord la page à l’écran d’accueil (Partager → Sur l’écran d’accueil), puis ouvre-la depuis son icône.', 'On iPhone and iPad: first add the page to the Home Screen (Share → Add to Home Screen), then open it from its icon.')
+    : T('Ce navigateur ne reçoit pas de notifications poussées.', 'This browser does not receive push notifications.') };
+  if (s.permission === 'denied') return { can: false, on: false, why: T('Les notifications sont refusées pour cette page : à réautoriser dans les réglages du navigateur.', 'Notifications are blocked for this page: allow them again in the browser’s settings.') };
+  return { can: true, on: !!s.subscribed, why: s.subscribed ? null : T('Une session qui attend une réponse ou un long tour terminé te préviennent ici, page fermée.', 'A session waiting for an answer or a long turn that is done tell you here, with the page closed.') };
+}
+// Le nom de l'appareil gardé avec son abonnement (montré quand un envoi échoue) : système et navigateur, rien de plus.
+function deviceLabel(ua) {
+  const u = String(ua || '');
+  const os = /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Windows/.test(u) ? 'Windows' : /Mac OS X|Macintosh/.test(u) ? 'Mac' : /Linux/.test(u) ? 'Linux' : '';
+  const br = /Edg\//.test(u) ? 'Edge' : /Firefox\//.test(u) ? 'Firefox' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : '';
+  return [os, br].filter(Boolean).join(' · ') || T('appareil', 'device');
+}
+let pushBusy = false, pushSub = null, pushSynced = false;
+function pushEnv() {
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  return { module: !!(typeof data !== 'undefined' && data && data.modules && data.modules.push), secure: window.isSecureContext, supported,
+    ios: /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
+    standalone: (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true,
+    permission: supported ? Notification.permission : 'default', subscribed: !!pushSub };
+}
+const pushKeyBytes = k => Uint8Array.from(atob(String(k).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function pushPost(route, sub) {
+  const r = await fetch('/api/push/' + route, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ ...sub.toJSON(), label: deviceLabel(navigator.userAgent) }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || 'code ' + r.status);
+  return j;
+}
+// À l'ouverture de la page, module allumé : l'abonnement que ce navigateur tient déjà est relu et redonné au serveur.
+async function pushSync() {
+  if (pushSynced) return;
+  const e = pushEnv(); if (!e.module || !e.secure || !e.supported) return;
+  pushSynced = true;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/'); pushSub = reg ? await reg.pushManager.getSubscription() : null;
+    if (pushSub && canWrite) await pushPost('subscribe', pushSub);
+  } catch { /* relu au prochain chargement */ }
+  renderDisplayPanel();
+}
+async function pushToggle(on) {
+  if (pushBusy) return;
+  pushBusy = true; renderDisplayPanel();
+  try {
+    if (on) {
+      if (await Notification.requestPermission() !== 'granted') throw new Error(T('notifications refusées dans le navigateur', 'notifications refused in the browser'));
+      const k = await (await fetch('/api/push', { cache:'no-store' })).json();
+      if (!k.key) throw new Error(k.error || T('clé du serveur illisible', 'server key unreadable'));
+      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      const reg = await navigator.serviceWorker.ready;
+      // Un abonnement pris avec une autre clé (fichier d'état du serveur refait) ne recevrait rien : il est repris.
+      let sub = await reg.pushManager.getSubscription();
+      if (sub && sub.options && sub.options.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== k.key) { await sub.unsubscribe(); sub = null; }
+      sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(k.key) });
+      await pushPost('subscribe', sub); pushSub = sub;
+      say(T('notifications activées sur cet appareil — « essai » en envoie une', 'notifications on for this device — "test" sends one'));
+    } else if (pushSub) {
+      const sub = pushSub;
+      await pushPost('unsubscribe', sub).catch(() => null);   // le serveur retirera de toute façon un abonnement éteint
+      await sub.unsubscribe(); pushSub = null;
+      say(T('notifications désactivées sur cet appareil', 'notifications off for this device'));
+    }
+  } catch (e) { say(T('notifications : ', 'notifications: ') + (e.message || T('échec', 'failed'))); }
+  pushBusy = false; renderDisplayPanel();
+}
+async function pushTest() {
+  if (!pushSub) return;
+  try { await pushPost('test', pushSub); say(T('essai envoyé : la notification arrive dans quelques secondes', 'test sent: the notification arrives within a few seconds')); }
+  catch (e) { say(T('essai non envoyé : ', 'test not sent: ') + (e.message || T('échec', 'failed'))); }
 }
 // SON : le signal à jouer pour les notifications arrivées depuis `heard` — 'waiting' (une session attend une réponse)
 // passe devant 'done' (un long tour est fini) ; les autres notifications (lancement automatique, déploiement…) n'en
@@ -10367,7 +10458,7 @@ async function tick() {
     ticking = false; return;
   }
   try {
-    data = srv; skew = data.now ? Date.now() - data.now : 0; adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
+    data = srv; skew = data.now ? Date.now() - data.now : 0; pushSync(); adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose(); followRestart(); followRunOpen(); followReopen(); soundTick(); accountTick();
     renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }

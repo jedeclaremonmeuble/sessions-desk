@@ -71,6 +71,7 @@ import { TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ROUTES, TeamsHttp } from './teams-http.t
 import { TeamsWaits } from './teams-waits.ts';
 import { PAGE_MODULES, PAGE_SCRIPTS, servedFile, type ModulesOn } from './page-modules.ts';
 import { readHookEvent } from './hook-events.ts';
+import { Push, readSub } from './push.ts';
 
 /** Identifiant de CE démarrage du serveur : la page sait ainsi qu'il a redémarré, même entre deux lectures. */
 const BOOT = `${Date.now().toString(36)}-${process.pid}`;
@@ -88,6 +89,8 @@ const PAGE: Record<string, [string, string]> = {
   '/icon-512.png': ['icon-512.png', 'image/png'],
   '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
+  // Le service worker du module « push » : à la racine, pour que sa portée soit toute la page. Il ne met rien en cache.
+  '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
 };
 /** Fichier du dossier de la page servi pour une adresse de PAGE ('' : pas une adresse de la page) : le script d'un
  *  module éteint laisse la place à son remplaçant (page-modules.ts). PURE. */
@@ -104,11 +107,11 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders']);
-export const ACTIONS = new Set(['/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
+export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -116,6 +119,8 @@ const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', 
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 const GESTURE_ROUTES = new Set(['/api/gestures']);
 export const CONNECTION_ROUTES = new Set(['/api/connections/login']);
+/** Module « push » (push.ts) : la clé publique du serveur, l'abonnement d'un navigateur, son retrait, un essai. */
+export const PUSH_ROUTES = new Set(['/api/push', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test']);
 /** Module « team » (team.ts). Le dépôt d'un collègue, `/api/team/offer`, est traité à part, avant la règle du propriétaire. */
 export const TEAM_ROUTES = new Set(['/api/team/item', '/api/team/send', '/api/team/accept', '/api/team/dismiss']);
 export const TEAM_OFFER = '/api/team/offer';
@@ -269,6 +274,7 @@ export class Server {
   readonly later: RelaunchLater;
   /** Sessions remises à plus tard (snooze.ts). */
   readonly snoozes: Snoozes;
+  readonly push: Push;
 
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
@@ -282,6 +288,7 @@ export class Server {
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
     this.snoozes = new Snoozes(d.sf('sessions-dashboard-snooze.json')); this.watch.snoozes = this.snoozes;
+    this.push = new Push(d.sf('sessions-dashboard-push.json'), (label, why) => this.watch.note('event', T(`Notification poussée vers « ${label} » en échec`, `Push notification to “${label}” failed`), why));
     this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]);
     this.handoffs = new Handoffs({
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
@@ -315,6 +322,7 @@ export class Server {
       undefined, namedProbes({ claudeJson: () => d.claudeJson.read(60_000) }));
     // Module « events » : le réglage se relit à chaud (cfg.modules.events), l'objet existe donc toujours hors tests.
     if (!this.cfg.noBackground) {
+      this.watch.push = this.push;
       this.watch.events = new EventCommands((label, why) => this.watch.note('event', T(`Commande d’événement « ${label} » en échec`, `Event command “${label}” failed`), why));
       this.watch.remoteOrigin = () => this.remoteOrigin;
     }
@@ -1029,7 +1037,7 @@ export class Server {
       const payload = async (): Promise<unknown> => parseBody(raw);
       const headless = knownPid && HEADLESS_REFUSED.has(path) && (await this.d.openSessions()).some((s) => Number(s.pid) === target && s.headless);
       if (headless) { status = 409; body = JSON.stringify({ code: 4, error: T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher') }); }
-      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.gestures.enabled && GESTURE_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
+      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.gestures.enabled && GESTURE_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path)) || (!this.cfg.modules.push && PUSH_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
       else if (TEAMS_ROUTES.has(path)) { const r = await this.teams.handle(path, q, payload); status = r.status; body = r.body; }
       else switch (path) {
         case '/api/state': body = this.#stateJson(await this.d.state(), nowMs()); break;
@@ -1187,6 +1195,21 @@ export class Server {
         case '/api/automations': {                       // passes des automates du poste (module « automations »)
           const s0 = Number(q.get('since')); const now = nowMs();
           body = JSON.stringify(await this.automations.view(Number.isFinite(s0) && s0 > 0 ? Math.max(s0, now - 8 * 24 * 3600e3) : now - 24 * 3600e3));
+          break;
+        }
+        // Module « push » : la clé à donner au navigateur ; puis l'abonnement d'un appareil (ajouté ou remplacé), son
+        // retrait, et un essai vers cet appareil seul. Aucune de ces routes ne rend un abonnement : la page tient le sien.
+        case '/api/push': body = JSON.stringify({ key: this.push.publicKey(), devices: this.push.subs().length }); break;
+        case '/api/push/subscribe': case '/api/push/unsubscribe': case '/api/push/test': {
+          const j = await payload(), mod = this.cfg.modules.push!;
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          const sub = readSub(j, nowMs());
+          if (!sub) { status = 400; body = JSON.stringify({ error: T('abonnement refusé : ce n’est pas l’adresse d’un service de notification connu', 'subscription refused: not the address of a known notification service') }); break; }
+          if (path === '/api/push/unsubscribe') { body = JSON.stringify({ ok: true, removed: this.push.unsubscribe(sub.endpoint) }); break; }
+          if (path === '/api/push/subscribe') { this.push.subscribe(sub); body = JSON.stringify({ ok: true, devices: this.push.subs().length }); break; }
+          // L'essai n'est pas attendu ici : le service de notification peut mettre plusieurs secondes à répondre.
+          void this.push.sendTo(sub, { kind: 'test', title: 'Sessions Desk', text: T('Les notifications arrivent sur cet appareil.', 'Notifications reach this device.'), q: '', at: nowMs() }, mod, nowMs());
+          body = JSON.stringify({ ok: true });
           break;
         }
         case '/api/gestures': body = JSON.stringify(this.gestures.view()); break;   // journal des gestes des sessions (module « gestures »)

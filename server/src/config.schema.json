@@ -71,7 +71,11 @@
               "type": "array",
               "description": "Reasons offered when dropping a subject: a click fills the note to the requester, which stays editable. Applied without a restart.",
               "maxItems": 20,
-              "items": { "type": "string", "minLength": 1, "maxLength": 500 }
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
             },
             "takeoverNote": {
               "type": "string",
@@ -427,13 +431,21 @@
               "type": "array",
               "description": "Read-only command that prints one ticket as JSON: {id} becomes the id (appended when absent). The JSON is tool-neutral — id, title, description, requester, assignee, createdAt, status, priority, kind, domain, severity, clients (a number), teamsUrl, people (name, role), exchanges (id, type, date, author, text, requester, teams, draft, files) — see \"Reading a ticket\" in the README. Absent: no ticket is read. Protected: not editable from the page.",
               "maxItems": 12,
-              "items": { "type": "string", "minLength": 1, "maxLength": 400 }
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400
+              }
             },
             "done": {
               "type": "array",
               "description": "The status labels (the status field of the JSON that lookup prints) that mean a ticket is finished on this machine, compared without case. A point a session left open while waiting for a ticket shows that ticket's status; when it reaches one of these, the point is announced once (notification of kind point). Without it, the status is shown and nothing is announced.",
               "maxItems": 20,
-              "items": { "type": "string", "minLength": 1, "maxLength": 60 }
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              }
             },
             "fromTools": {
               "type": "array",
@@ -442,10 +454,22 @@
               "items": {
                 "type": "object",
                 "properties": {
-                  "tool": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Tool name as the transcript writes it (mcp__<server>__<tool>)." },
-                  "field": { "type": "string", "minLength": 1, "maxLength": 100 }
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Tool name as the transcript writes it (mcp__<server>__<tool>)."
+                  },
+                  "field": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
                 },
-                "required": ["tool", "field"],
+                "required": [
+                  "tool",
+                  "field"
+                ],
                 "additionalProperties": false
               }
             }
@@ -517,7 +541,11 @@
               "type": "array",
               "description": "A command of this machine that reads the runs in place of `gh` (another forge, another CI tool): program then arguments, run without a shell once a minute, 30 s at most. It prints one JSON object, { repos: [{ repo, branch, url, main: [{ id, workflow, branch, title, at, url, state, running, broken }], active, running, failed }] } — see \"A command of your own for workflow runs\" in the README.",
               "maxItems": 20,
-              "items": { "type": "string", "minLength": 1, "maxLength": 400 }
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400
+              }
             }
           }
         },
@@ -566,6 +594,38 @@
                 },
                 "maxItems": 20
               }
+            }
+          }
+        },
+        "push": {
+          "description": "Push notifications to the browsers that subscribed from the page (Display → Notifications on this device), page closed: the server's notifications, at the same moments as the desktop one. An object, {} for the defaults. The message is encrypted for the subscribed device; the browser vendor's notification service carries it without being able to read it. Nothing is sent until a device subscribes.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "on": {
+              "type": "array",
+              "description": "The kinds of notification that are pushed. Default: waiting and done.",
+              "items": {
+                "enum": [
+                  "waiting",
+                  "done",
+                  "launch",
+                  "handoff",
+                  "team",
+                  "deploy",
+                  "automation",
+                  "launcher",
+                  "connection",
+                  "aidlc",
+                  "point"
+                ]
+              }
+            },
+            "contact": {
+              "type": "string",
+              "description": "Contact given to the notification service with each push, as the standard asks: mailto:… or https://…. Default: a placeholder address nobody reads; some services want a real one.",
+              "pattern": "^(mailto:[^\\s<>@]+@[^\\s<>@]+|https://[^\\s<>]+)$",
+              "maxLength": 200
             }
           }
         },
@@ -1097,7 +1157,9 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["account"],
+            "required": [
+              "account"
+            ],
             "properties": {
               "account": {
                 "type": "string",
@@ -1188,7 +1250,10 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["account", "folders"],
+            "required": [
+              "account",
+              "folders"
+            ],
             "properties": {
               "account": {
                 "type": "string",
