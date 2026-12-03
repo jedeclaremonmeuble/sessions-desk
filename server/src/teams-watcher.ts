@@ -1896,12 +1896,14 @@ export type ValState = 'attendue' | 'non-qualifiee' | 'sans-reponse' | 'tranchee
 export interface ValAnswer {
   validator: string; decision: ValDecision; reserve: string | null; channel: ValChannel | null; at: number; quote: string; evt: string;
   hd: string | null; noTicket: boolean; /** fois où cette personne a changé de décision */ changes: number; exported?: string;
+  /** message Teams de la réponse (canal teams ou inbound), pour l'ouvrir depuis la page ; absent sinon. */ messageId?: string;
 }
 export interface ValItem {
   /** identité de la question dans la session : son identifiant, suivi de « ~2 », « ~3 »… quand il nomme plusieurs questions. */ key: string;
   /** une décision par personne quand plusieurs ont tranché ; les champs de la ligne sont alors ceux de la plus récente. */ answers?: ValAnswer[];
   q: string; question: string; decision: ValDecision | null; reserve: string | null; validator: string | null; channel: ValChannel | null; at: number; quote: string; withdrawn: boolean; changes: number;
   state: ValState; to: string | null; expectedAt: number | null; chatId: string | null;
+  /** message Teams de la dernière décision (canal teams ou inbound) : la page ouvre la réponse elle-même. */ messageId?: string;
   /** ticket que la décision nomme (`--hd`), tel qu'écrit ; null sans ticket. */ hd?: string | null;
   /** « aucun ticket » dit explicitement (`--hd aucun`) : rien à recopier, et ce n'est pas un oubli. */ noTicket?: boolean;
   /** qui a vu la question dans son fil (trace du veilleur) — une vue n'est pas une réponse. */ seenBy?: Seen[];
@@ -2122,7 +2124,9 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
     if (x.item.withdrawn) { x.by.clear(); x.item.changes++; x.item.withdrawn = false; }
     const prev = [...x.by.entries()].find(([, a]) => samePerson(a.validator, e.validator));
     const own = (e.scope?.hd ?? '').trim(), said = [...x.by.values()].pop();
+    const msg = (e.channel === 'teams' || e.channel === 'inbound') && e.evidence?.messageId ? e.evidence.messageId : null;
     const a: ValAnswer = {
+      ...(msg ? { messageId: msg } : {}),
       validator: e.validator ?? '?', decision: e.decision ?? 'valide', reserve: e.reserve ?? null, channel: e.channel ?? null, at: e.at, quote: clip(e.quote ?? '', 300), evt: e.evt,
       // Le ticket reste à la question : une décision qui n'en nomme pas reprend le dernier dit (déclaration ou décision).
       hd: own || (e.scope?.none ? null : (said ? said.hd : x.item.hd)) || null, noTicket: !own && e.scope?.none === true, changes: prev ? prev[1].changes + 1 : 0,
@@ -2136,6 +2140,7 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
   for (const x of all) {
     const it = x.item, live = [...x.by.values()], last = live[live.length - 1];
     it.to = x.tos.join(', ') || null;
+    if (last) { if (last.messageId) it.messageId = last.messageId; else delete it.messageId; }
     if (last) Object.assign(it, { decision: last.decision, reserve: last.reserve, validator: last.validator, channel: last.channel, quote: last.quote, evt: last.evt, hd: last.hd, noTicket: last.noTicket });
     it.state = it.withdrawn ? 'retiree' : live.length ? answersState(live) : 'attendue';
     if (live.length > 1) it.answers = live;

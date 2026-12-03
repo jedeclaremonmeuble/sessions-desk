@@ -60,6 +60,20 @@ const ROOM_ICONS = ['🟣', '🟢', '🔵', '🟠', '🟡', '🔴', '🟤', '�
 function roomUrl(chatId) {
   return 'https://teams.microsoft.com/l/chat/' + encodeURIComponent(chatId) + '/conversations';
 }
+// Adresse d'un message dans Teams : le fil s'ouvre sur ce message. Sans identifiant de message Teams (numérique),
+// le fil seul. Null si ce n'est pas un chat Teams (email, note de ticket). Pure.
+function teamsMsgUrl(chatId, messageId) {
+  if (typeof chatId !== 'string' || !chatId.startsWith('19:')) return null;
+  if (typeof messageId !== 'string' || !/^\d+$/.test(messageId)) return roomUrl(chatId);
+  return 'https://teams.microsoft.com/l/message/' + encodeURIComponent(chatId) + '/' + messageId + '?context=' + encodeURIComponent('{"contextType":"chat"}');
+}
+// Lien « Teams ↗ » d'une attente ou d'une validation ; null s'il n'y a rien à ouvrir dans Teams.
+function teamsOpenLink(chatId, messageId) {
+  const u = teamsMsgUrl(chatId, messageId); if (!u) return null;
+  const a = el('a', 'tmsg', 'Teams ↗'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.onclick = e => e.stopPropagation();
+  a.title = u.includes('/l/message/') ? T('Ouvrir ce message dans Teams', 'Open this message in Teams') : T('Ouvrir le fil dans Teams', 'Open the thread in Teams');
+  return a;
+}
 // Emojis que portent les fils des AUTRES sessions du même poste : à éviter pour s'y retrouver, pas interdits. Pure.
 function roomIconsTaken(rooms, sessionId) {
   const out = [];

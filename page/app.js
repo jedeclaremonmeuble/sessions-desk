@@ -2116,6 +2116,8 @@ const valsOpen = new Set();
 function valRow(i, full, sess, sid) {
   const id = (i.sessionId || '') + ':' + (i.key || i.q), many = valMany(i);
   const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.state === 'divergente' || (!many && i.decision === 'refuse') || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre') + (full ? '' : ' fold' + (valsOpen.has(id) ? ' open' : '')), validationLine(i, data.now));
+  // Le fil de la question, ouvert sur le message de la réponse quand elle est venue de Teams.
+  if (!i.withdrawn && !many) { const a = teamsOpenLink(i.chatId, i.messageId); if (a) l.append(' · ', a); }
   l.append(el('div', 'tx vq', i.question));
   const tkBtn = d => {
     const b = el('button', 'vtk', d.hd || d.noTicket ? T('Changer le ticket', 'Change the ticket') : T('Nommer le ticket', 'Name the ticket'));
@@ -2126,7 +2128,7 @@ function valRow(i, full, sess, sid) {
   const tkOk = canWrite && (i.sessionId || sid);
   // Une décision par personne : sa ligne, sa réserve, sa citation, sa note sur le ticket.
   for (const d of many ? i.answers : [i]) {
-    if (many) l.append(el('div', 'tx vx va', valAnswerLine(d)));
+    if (many) { const r = el('div', 'tx vx va', valAnswerLine(d)), a = d.messageId ? teamsOpenLink(i.chatId, d.messageId) : null; if (a) r.append(' · ', a); l.append(r); }
     if (d.reserve) l.append(el('div', 'tx vx', T('Réserve : ', 'Reservation: ') + d.reserve));
     if (d.quote) l.append(el('div', 'tx vx q', T('« ' + d.quote + ' »', '"' + d.quote + '"')));
     if (many && tkOk && valNeedsTicket(d)) l.append(tkBtn(d));
@@ -8688,7 +8690,9 @@ function renderDetail(force) {
   if (dtws.length) {
     const box = el('div', 'twaits'), ht = hostOf(it, data).teams, far = !!it.machine;   // session d'ailleurs : ses boutons agissent sur son poste, par le relais
     for (const w of dtws) {
-      const l = el('div', 'tw' + (w.status === 'replied' ? ' rep' : w.alertedAt ? ' alert' : ''), teamsWaitLine(w, data.now, ht.reminders)); l.append(el('span', 'tx', T(' — « ' + w.excerpt + ' »', ' — "' + w.excerpt + '"')));
+      const l = el('div', 'tw' + (w.status === 'replied' ? ' rep' : w.alertedAt ? ' alert' : ''), teamsWaitLine(w, data.now, ht.reminders));
+      { const a = w.channel ? null : teamsOpenLink(w.chatId, w.messageId); if (a) l.append(' · ', a); }   // le message de la question, dans son fil
+      l.append(el('span', 'tx', T(' — « ' + w.excerpt + ' »', ' — "' + w.excerpt + '"')));
       const sl = waitSeenLine(w, data.now); if (sl) { const sx = el('span', 'tx', ' · ' + sl); sx.title = w.channel === 'ticket' ? T('Première fois que la note de la question a été affichée chez chaque personne, d’après l’outil de tickets. Vue ne veut pas dire lue.', 'First time the question’s note was displayed for each person, according to the ticket tool. Seen does not mean read.') : T('Qui a réagi au message de la question. Teams ne dit pas qui l’a lu : sans réaction, rien n’est su. Une réaction n’est pas une réponse.', 'Who reacted to the question’s message. Teams does not say who read it: without a reaction nothing is known. A reaction is not an answer.'); l.append(sx); }
       const bs = el('span', 'twb');
       const b = (txt, action, tip) => { const x = el('button', null, txt); x.title = tip; x.onclick = () => teamsWaitAction(it, w, action); bs.append(x); };
