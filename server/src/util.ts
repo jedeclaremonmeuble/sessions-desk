@@ -13,10 +13,22 @@ export const nowMs = (): number => Date.now();
 export const own = (s: string): string => Buffer.from(s, 'utf8').toString('utf8');
 
 const text = (buf: Uint8Array): string => Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength).toString('utf8');
+/** Copie d'une requête envoyée à l'API, que Claude Code (2.1.300+) écrit dans le transcript : `api-request`,
+ *  `api-request-blob` (un message), `api-request-shape` (prompt système et outils). Elle répète ce que le transcript dit
+ *  déjà, sous une autre forme (`"role":"assistant"` sans `"type":"assistant"`) : aucun lecteur ne la compte. */
+export const REQUEST_COPY = '{"type":"api-request';
+const REQUEST_COPY_B = Buffer.from(REQUEST_COPY);
+export const isRequestCopy = (l: string): boolean => l.startsWith(REQUEST_COPY);
+/** La ligne qui commence à l'octet `i` de `buf` est-elle une copie de requête ? Sans rien décoder. */
+export function requestCopyAt(buf: Uint8Array, i: number): boolean {
+  if (i + REQUEST_COPY_B.length > buf.length) return false;
+  for (let k = 0; k < REQUEST_COPY_B.length; k++) if (buf[i + k] !== REQUEST_COPY_B[k]) return false;
+  return true;
+}
 const tailLines = (r: ReadResult): string[] => {
   let lines = text(r.buf).split(String.fromCharCode(10));
   if (r.from > 0) lines = lines.slice(1);
-  return lines.filter((l) => netTrim(l).length > 0);
+  return lines.filter((l) => netTrim(l).length > 0 && !isRequestCopy(l));
 };
 
 /** Read-Tail : les N derniers octets d'un fichier, en lignes non vides ; la 1re ligne, tronquée, est sautée.

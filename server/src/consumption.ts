@@ -18,6 +18,7 @@
 import { open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ModelCost } from './modules.ts';
+import { isRequestCopy } from './util.ts';
 import { HOOK_NEEDLE, applyHookHour, machineHooksView, newHookHours, pruneHookHours, type HookHours, type MachineHooks } from './session-hooks.ts';
 
 export const HOUR = 3600e3;
@@ -41,6 +42,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
  * fois, dans le premier fichier qui la porte. Les lignes d'un sous-agent comptent comme les autres. PURE (modifie `f`).
  */
 export function applyUseLine(f: UseFold, line: string, mine: (id: string) => boolean = () => true): void {
+  if (isRequestCopy(line)) return;   // copie d'une requête : gros, et sans réponse à compter
   let o: Record<string, unknown>;
   try { o = JSON.parse(line) as Record<string, unknown>; } catch { return; }
   if (!o || typeof o !== 'object') return;
