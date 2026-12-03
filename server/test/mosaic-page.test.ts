@@ -529,3 +529,31 @@ describe('refocus : le curseur ne revient que dans une fenêtre qui a le focus',
     refocusBack(); expect(f.n).toBe(0);
   });
 });
+
+const mosaicLeft = extract('mosaicLeft', 'tiles, leaving, now');
+describe('mosaicLeft : une tuile part au clic, le temps que la demande se fasse', () => {
+  const tile = (key: string, o: Record<string, unknown> = {}) => ({ kind: 'session', key, state: 'done', since: 10, text: 'réponse', ...o });
+  const gone = (o: Record<string, unknown> = {}) => ({ state: 'done', since: 10, text: 'réponse', at: 1000, done: false, ...o });
+  test('sans départ, toutes les tuiles restent', () => {
+    expect(keys(mosaicLeft([tile('a'), tile('b')], new Map(), 2000))).toEqual(['a', 'b']);
+    expect(keys(mosaicLeft([tile('a')], null, 2000))).toEqual(['a']);
+    expect(mosaicLeft(null, new Map(), 2000)).toEqual([]);
+  });
+  test('la tuile cliquée est masquée tant que la demande court, les autres restent', () => {
+    expect(keys(mosaicLeft([tile('a'), tile('b')], new Map([['a', gone()]]), 5000))).toEqual(['b']);
+  });
+  test('une demande qui ne revient jamais ne masque pas la tuile pour toujours', () => {
+    expect(keys(mosaicLeft([tile('a')], new Map([['a', gone()]]), 1000 + 90_000))).toEqual(['a']);
+  });
+  test('demande faite : masquée 15 s au plus si l’état ne change pas', () => {
+    const left = new Map([['a', gone({ done: true })]]);
+    expect(mosaicLeft([tile('a')], left, 1000 + 14_000)).toEqual([]);
+    expect(keys(mosaicLeft([tile('a')], left, 1000 + 15_000))).toEqual(['a']);
+  });
+  test('une tuile qui a changé depuis le clic se montre : nouvelle réponse, nouvel état, nouvelle attente', () => {
+    const left = new Map([['a', gone({ done: true })]]);
+    expect(keys(mosaicLeft([tile('a', { text: 'autre réponse' })], left, 2000))).toEqual(['a']);
+    expect(keys(mosaicLeft([tile('a', { state: 'waiting' })], left, 2000))).toEqual(['a']);
+    expect(keys(mosaicLeft([tile('a', { since: 99 })], left, 2000))).toEqual(['a']);
+  });
+});

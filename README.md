@@ -127,7 +127,9 @@ longer explanations.
   unfolds a text box in the tile (Enter sends), and the suggested prompt can be launched from the tile; a `/`
   command is launched from the detail. A reply draft follows between windows. The
   screen is read again at the click, and nothing is sent if the dialog is no longer the one shown. Showing a tile marks
-  nothing as read: "Seen" on the tile or opening the session does.
+  nothing as read: "Seen" on the tile or opening the session does. "Seen", "Launch" and a reply sent from a tile
+  take it out of the mosaic at the click, while the request is made; if it is refused, the tile comes back and the
+  bar says why.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
 - **Why this status?** — a foldable block in the sheet of an open session says where its state comes from: what
   Claude Code's session file says, whether the turn-end hook or the last screen read corrected a stale "working"
