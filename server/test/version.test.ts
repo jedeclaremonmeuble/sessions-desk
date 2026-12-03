@@ -12,11 +12,11 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe('DEPLOYED.txt', () => {
   test('version et commit lus, où que soit la ligne « version »', () => {
-    expect(parseDeployed(`commit ${SHA} (origin/main)\nversion 0.1.72\nposé le 2026-01-01T00:00:00 depuis C:\\x\nmode PRIMARY\n`)).toEqual({ version: '0.1.72', commit: SHA });
-    expect(parseDeployed(`\uFEFFcommit ${SHA}\r\nposé le …\r\nversion 0.1.72+abc1234\r\n`)).toEqual({ version: '0.1.72+abc1234', commit: SHA });
+    expect(parseDeployed(`commit ${SHA} (origin/main)\nversion 0.1.72\nposé le 2026-01-01T00:00:00 depuis C:\\x\nmode PRIMARY\n`)).toEqual({ version: '0.1.72', commit: SHA, deployedAt: new Date(2026, 0, 1).getTime() });
+    expect(parseDeployed(`\uFEFFcommit ${SHA}\r\nposé le …\r\nversion 0.1.72+abc1234\r\n`)).toEqual({ version: '0.1.72+abc1234', commit: SHA, deployedAt: null });
   });
   test('copie posée avant la version : commit seul ; fichier illisible : null', () => {
-    expect(parseDeployed(`commit ${SHA} (origin/main)\nposé le …\n`)).toEqual({ version: null, commit: SHA });
+    expect(parseDeployed(`commit ${SHA} (origin/main)\nposé le …\n`)).toEqual({ version: null, commit: SHA, deployedAt: null });
     expect(parseDeployed('commit abc\n')).toBeNull();
     expect(parseDeployed('')).toBeNull();
   });
@@ -33,9 +33,11 @@ describe('lecteur', () => {
     const f = join(root, 'DEPLOYED.txt');
     writeFileSync(f, `commit ${SHA}\nversion 0.1.72\n`);
     const read = versionReader(root);
-    expect(read()).toEqual({ version: '0.1.72', commit: SHA });
+    expect(read()).toEqual({ version: '0.1.72', commit: SHA, deployedAt: null });
     writeFileSync(f, `commit ${SHA2}\nversion 0.1.73\npage remplacée à chaud\n`);
-    expect(read()).toEqual({ version: '0.1.73', commit: SHA2 });
+    expect(read()).toEqual({ version: '0.1.73', commit: SHA2, deployedAt: null });
+    // La date qui compte est la dernière : un remplacement à chaud vient après la pose.
+    expect(parseDeployed(['commit ' + SHA2, 'version 0.1.73', 'posé le 2026-01-01T00:00:00 depuis x', 'page remplacée à chaud le 2026-01-02T08:30:00 (serveur démarré sur aaaaaaaaaa)'].join('\n'))?.deployedAt).toBe(new Date(2026, 0, 2, 8, 30).getTime());
   });
   test('checkout de développement : calculée avec git, suffixe -dev', () => {
     const v = versionReader(REPO)();

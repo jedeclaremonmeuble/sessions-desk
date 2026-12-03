@@ -895,7 +895,11 @@ function investigateRun(f) {
       + T(' Rien n’est lancé d’ici.', ' Nothing is launched from here.') };
 }
 // Cases « version » de la ligne de signaux : ce qui tourne sur CE poste, et depuis quand. versionCells est PURE (testée :
-// server/test/signals-page.test.ts) : ({ launcher: version du lanceur { at, number, sha, pending, pendingSince, since, sinceSure } }, maintenant) → cases.
+// server/test/signals-page.test.ts) : ({ launcher: version du lanceur { at, number, sha, pending, pendingSince, since, sinceSure },
+// desk: Sessions Desk { version, commit, deployedAt, peers: [{ name, ok, version, deployedAt }] } }, maintenant) → cases.
+// Sessions Desk se déploie poste par poste : la case dit la version d'ici et depuis quand, le survol celle des autres
+// postes. Un poste joignable resté sur une autre version passe la case à l'orange, une fois la dernière pose vieille de
+// 30 min (avant, c'est une mise à jour qui passe d'un poste à l'autre).
 // Un commit du lanceur en attente depuis plus de 30 min passe la case à l'orange ; un relevé de plus de 20 min la grise.
 function versionCells(v, now) {
   const cells = [], l = v && v.launcher;
@@ -911,6 +915,18 @@ function versionCells(v, now) {
     tip.push(T('Clic : ouvrir l’écran du lanceur', 'Click: open the launcher screen'));
     cells.push({ key: 'launcher', icon: '🤖', label: T('Lanceur', 'Launcher'), stale, tip: tip.join('\n'), go: { view: 'launcher' },
       big: name + (l.since != null ? ' · ' + (l.sinceSure ? '' : '≥ ') + since(now - l.since) : '') + (l.pending > 0 ? ' · ⏳' + l.pending : ''), level: late ? 'ask' : l.pending === 0 ? 'busy' : 'idle' });
+  }
+  const d = v && v.desk;
+  if (d && d.version) {
+    const others = (d.peers || []).filter(p => p && p.name && p.version), diff = others.filter(p => p.ok && p.version !== d.version);
+    const dates = [d.deployedAt, ...diff.map(p => p.deployedAt)].filter(x => x != null);
+    const late = diff.length > 0 && dates.length > 0 && now - Math.max(...dates) > 30 * 60000;
+    const tip = [T('Sessions Desk de ce poste : v', 'Sessions Desk of this machine: v') + d.version + (d.commit ? ' · ' + String(d.commit).slice(0, 10) : '') + (d.deployedAt != null ? ' — ' + T('posé il y a ', 'deployed ') + since(now - d.deployedAt) + T('', ' ago') : '')];
+    if (others.length) tip.push('', T('Autres postes :', 'Other machines:'), ...others.map(p => p.name + ' — v' + p.version + (p.version !== d.version ? T(' (différente)', ' (different)') : '') + (p.ok ? '' : T(' — injoignable, dernier relevé', ' — unreachable, last reading'))));
+    if (late) tip.push('', T('Versions différentes depuis plus de 30 min : la mise à jour automatique d’un poste est peut-être arrêtée.', 'Different versions for more than 30 min: a machine’s automatic update may be stopped.'));
+    if (others.length) tip.push(T('Clic : ouvrir l’écran « Postes »', 'Click: open the "Machines" screen'));
+    cells.push({ key: 'desk', icon: '🖥', label: 'Sessions Desk', stale: false, tip: tip.join('\n'), go: others.length ? { view: 'hosts' } : {},
+      big: 'v' + d.version + (d.deployedAt != null ? ' · ' + since(now - d.deployedAt) : '') + (diff.length === 1 ? ' · ≠ ' + diff[0].name : diff.length ? ' · ' + diff.length + T(' postes ≠', ' machines ≠') : ''), level: late ? 'ask' : 'busy' });
   }
   return cells;
 }
@@ -930,7 +946,10 @@ function signalsNow() {
       .map(x => ({ key: x.it.key, label: label(x.it), down: x.it.mcpDown || [], ...(x.nav ? { browser: x.nav } : {}) })),
     ((data && data.peers) || []).filter(Boolean).map(p => ({ name: p.name, ok: p.ok, at: p.at, error: p.error, since: p.since, n: (p.sessions || []).length })), claudeNow());
   // Les versions de ce poste se rangent après la santé et la production, avant la CI et les connexions.
-  const vers = versionCells({ launcher: launcherOff() ? null : data && data.launcherVersion }, Date.now() - skew);
+  const srv = data && data.server, peerSrv = p => (p.ok ? p.host : p.last && p.last.host) || {};
+  const vers = versionCells({ launcher: launcherOff() ? null : data && data.launcherVersion,
+    desk: srv && srv.version ? { version: srv.version, commit: srv.commit, deployedAt: srv.deployedAt,
+      peers: ((data && data.peers) || []).filter(p => p && p.name).map(p => { const s = peerSrv(p).server || {}; return { name: p.name, ok: !!p.ok, version: s.version || '', deployedAt: s.deployedAt }; }) } : null }, Date.now() - skew);
   if (!vers.length) return v;
   const cells = v ? v.cells.slice() : []; let i = 0;
   while (i < cells.length && /^(health:|deploy$)/.test(cells[i].key)) i++;

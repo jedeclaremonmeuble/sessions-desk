@@ -81,6 +81,27 @@ describe('ligne de signaux', () => {
     expect(old.stale).toBe(true); expect(old.tip).toContain('Relevé ancien');
   });
 
+  test('version de Sessions Desk : celle du poste et depuis quand ; un autre poste resté sur une autre version, orange après 30 min', () => {
+    const desk = (o: Record<string, unknown> = {}) => ({ desk: { version: '0.1.72', commit: 'a'.repeat(40), deployedAt: NOW - 2 * 60 * MIN, peers: [], ...o } });
+    expect(versionCells({ desk: null }, NOW)).toEqual([]); expect(versionCells(desk({ version: '' }), NOW)).toEqual([]);
+    const c = versionCells(desk(), NOW)[0];
+    expect(c).toMatchObject({ key: 'desk', icon: '🖥', label: 'Sessions Desk', big: 'v0.1.72 · 2 h', level: 'busy', stale: false, go: {} });
+    expect(c.tip.split('\n')).toEqual(['Sessions Desk de ce poste : v0.1.72 · aaaaaaaaaa — posé il y a 2 h']);
+    expect(versionCells(desk({ version: '0.1.72-dev', deployedAt: null }), NOW)[0].big).toBe('v0.1.72-dev');   // checkout de développement
+    const same = versionCells(desk({ peers: [{ name: 'portable', ok: true, version: '0.1.72', deployedAt: NOW - 100 * MIN }] }), NOW)[0];
+    expect(same).toMatchObject({ big: 'v0.1.72 · 2 h', level: 'busy', go: { view: 'hosts' } });
+    expect(same.tip).toContain('portable — v0.1.72'); expect(same.tip).not.toContain('différente');
+    const diff = versionCells(desk({ peers: [{ name: 'portable', ok: true, version: '0.1.70', deployedAt: NOW - 5 * 60 * MIN }] }), NOW)[0];
+    expect(diff).toMatchObject({ big: 'v0.1.72 · 2 h · ≠ portable', level: 'ask' });
+    expect(diff.tip).toContain('portable — v0.1.70 (différente)'); expect(diff.tip).toContain('depuis plus de 30 min');
+    // Mise à jour en train de passer d'un poste à l'autre : dite, sans alerte.
+    expect(versionCells(desk({ deployedAt: NOW - 5 * MIN, peers: [{ name: 'portable', ok: true, version: '0.1.70' }] }), NOW)[0]).toMatchObject({ big: 'v0.1.72 · 5 min · ≠ portable', level: 'busy' });
+    // Un poste injoignable ne dit que son dernier relevé : pas un écart.
+    const off = versionCells(desk({ peers: [{ name: 'portable', ok: false, version: '0.1.70' }, { name: 'fixe', ok: true, version: '0.1.72' }, { name: 'neuf', ok: true, version: '' }] }), NOW)[0];
+    expect(off).toMatchObject({ big: 'v0.1.72 · 2 h', level: 'busy' });
+    expect(off.tip).toContain('portable — v0.1.70 (différente) — injoignable, dernier relevé'); expect(off.tip).not.toContain('neuf');
+  });
+
   test('exécutions : branche principale verte, rouge avec le nom du workflow, ce qui tourne compté', () => {
     expect(one(null, null, { repos: [repo()] })).toMatchObject({ key: 'flow:moi/appli', label: 'appli', big: '✓', level: 'busy', stale: false, go: { url: 'https://github.com/moi/appli/actions' } });
     const red = one(null, null, { repos: [repo({ main: [wf({ workflow: 'garde', state: 'failed', url: 'https://github.com/moi/appli/actions/runs/7' }), wf()], running: 2, active: [wf({ branch: 'feat/x' })] })] });

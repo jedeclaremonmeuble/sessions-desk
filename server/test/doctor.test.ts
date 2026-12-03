@@ -139,7 +139,7 @@ describe('doctor : déploiement', () => {
   const NOW = Date.parse('2026-01-10T12:00:00');
   const DOG = 'sessions-desk - Node 8765 (watchdog)', AUTO = 'sessions-desk - mise à jour automatique';
   const facts = (over: Partial<DeployFacts>): DeployFacts => ({
-    port: 8765, runDir: 'C:\\data\\node-8765', deployed: { version: '0.1.10', commit: 'a'.repeat(40) }, behind: 0, target: 'origin/deploy/green',
+    port: 8765, runDir: 'C:\\data\\node-8765', deployed: { version: '0.1.10', commit: 'a'.repeat(40), deployedAt: null }, behind: 0, target: 'origin/deploy/green',
     tasks: [{ name: DOG, state: 'Ready' }, { name: AUTO, state: 'Ready' }], decision: '2026-01-10T11:55:00\nnone : déjà sur la dernière version\n', now: NOW, ...over,
   });
 
