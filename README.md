@@ -1444,7 +1444,10 @@ Under the account usage and the machine vitals, one compact line says what is wa
 each: what an automation with `health` watches (🩺 by default, or its icon), the deployment state of the
 `deployments` module (🚀: the commit in production, since when, commits pending or late), the version of this
 machine's launcher when the `launcher` module is on and the launcher publishes it (🤖: its number, since when it has
-been running, its commits pending; a click opens the launcher screen), and one cell per repository of the `workflows` module
+been running, its commits pending; a click opens the launcher screen), the version of Sessions Desk on this machine
+(🖥: its version and since when that copy was deployed; hovering lists the versions of your other machines, and the
+cell turns orange when a reachable one is still on another version 30 minutes after the last deployment), and one
+cell per repository of the `workflows` module
 (⚙: `✓` when every workflow of the main branch last concluded green, `✗` with the workflow that failed, `⏳` with the
 number of runs in progress on any branch; for a failed workflow the tooltip names the job and the step that broke, and
 a click offers to open that job on GitHub or to investigate: the "New session" form opens prefilled with the run, what

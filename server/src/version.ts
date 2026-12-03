@@ -7,14 +7,18 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-export interface AppVersion { version: string | null; commit: string | null }
+/** `deployedAt` : quand la copie déployée a été posée (ms) ; null dans un checkout de développement. */
+export interface AppVersion { version: string | null; commit: string | null; deployedAt: number | null }
 
-/** DEPLOYED.txt → version et commit (lignes « commit <sha> … » et « version <v> »), null si ni l'un ni l'autre. */
+/** DEPLOYED.txt → version, commit et date de pose (lignes « commit <sha> … », « version <v> » et « posé le <date> … » ou, après elle, celle d'un remplacement à chaud,
+ *  heure du poste), null s'il n'y a ni version ni commit. */
 export function parseDeployed(text: string): AppVersion | null {
   const lines = text.replace(/^﻿/, '').split(/\r?\n/);
   const commit = lines.map(l => /^commit ([0-9a-f]{40})\b/.exec(l)).find(Boolean)?.[1] ?? null;
   const version = lines.map(l => /^version (\S+)/.exec(l)).find(Boolean)?.[1] ?? null;
-  return commit || version ? { version, commit } : null;
+  // La dernière date du fichier : celle de la pose, ou d'un remplacement à chaud venu après (il y ajoute sa ligne).
+  const at = Math.max(...lines.map(l => Date.parse(/^(?:posé|page remplacée à chaud|rien à remplacer) le (\d{4}-\d\d-\d\dT[\d:.]+)/.exec(l)?.[1] ?? '')).filter(Number.isFinite), -Infinity);
+  return commit || version ? { version, commit, deployedAt: Number.isFinite(at) ? at : null } : null;
 }
 
 /** « majeur.mineur » de package.json + rang du commit. */
@@ -28,7 +32,7 @@ function fromGit(root: string): AppVersion | null {
     if (!/^[0-9a-f]{40}$/.test(revs[0] ?? '')) return null;
     let pkg: string | null = null;
     try { pkg = (JSON.parse(readFileSync(join(root, 'server', 'package.json'), 'utf8')) as { version?: string }).version ?? null; } catch { /* base 0.0 */ }
-    return { version: `${versionOf(pkg, revs.length)}-dev`, commit: revs[0] as string };
+    return { version: `${versionOf(pkg, revs.length)}-dev`, commit: revs[0] as string, deployedAt: null };
   } catch { return null; }
 }
 
