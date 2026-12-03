@@ -222,6 +222,9 @@ export interface AutomationDef {
 export interface Modules {
   launcher: LauncherModule | null;
   teams: boolean;
+  /** Logo de chaque connecteur de discussion, devant ses liens dans la page (`modules.<connecteur>.logo`, chatLogo).
+   *  Une clé par connecteur allumé qui en a un : `teams` aujourd'hui. */
+  logos: Record<string, string>;
   /** Connecteur vers l'outil de tickets du poste (tickets.ts). */
   tickets: TicketsModule | null;
   quota: { file: string; probe?: boolean } | null;
@@ -247,7 +250,7 @@ export interface Modules {
   /** Outils en ligne de commande dont la connexion est vérifiée (connections.ts) ; liste vide : module éteint. */
   connections: ConnectionDef[];
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, tracking: null, events: [], push: null, connections: [] };
+export const NO_MODULES: Modules = { launcher: null, teams: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, tracking: null, events: [], push: null, connections: [] };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
@@ -313,6 +316,17 @@ export function parseAutomations(v: unknown, env: PathEnv): AutomationDef[] {
   return out;
 }
 
+/** Logo d'un connecteur de discussion : une image (adresse https:, ou data:image/… de 64 Ko au plus) ou un texte
+ *  court (un emoji, 8 caractères). '' : pas de logo, ou une valeur qui n'est ni l'un ni l'autre. PURE. */
+export function chatLogo(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  const s = v.trim();
+  if (/^https:\/\//i.test(s)) { try { return s.length <= 2000 && !/\s/.test(s) ? new URL(s).href : ''; } catch { return ''; } }
+  if (/^data:image\//i.test(s)) return /^data:image\/(png|gif|jpeg|webp|svg\+xml|x-icon|vnd\.microsoft\.icon)(;[^,\s]*)?,[^\s"'<>]+$/i.test(s) && s.length <= 65536 ? s : '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return '';   // une autre adresse (http:, javascript:…) : rien
+  return text(s, 8);
+}
+
 export function parseModules(raw: unknown, env: PathEnv): Modules {
   const m = obj(obj(raw)?.modules); if (!m) return { ...NO_MODULES };
   const out: Modules = { ...NO_MODULES };
@@ -320,6 +334,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   const l = obj(m.launcher); const root = l ? absPath(l.root, env) : '';
   if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons), takeoverNote: typeof l.takeoverNote === 'string' ? l.takeoverNote.trim().slice(0, 2000) : '' };
   out.teams = obj(m.teams)?.enabled === true;
+  out.logos = {}; const tl = out.teams ? chatLogo(obj(m.teams)?.logo) : ''; if (tl) out.logos.teams = tl;
   out.tickets = parseTickets(m.tickets);
   // quota : { "source": "usage-probe" } = la sonde intégrée (usage-probe.ts) écrit et lit son propre relevé ;
   // sinon { "file": … } = relevé d'un collecteur extérieur (forme historique, toujours lue).

@@ -96,6 +96,11 @@
               "type": "boolean",
               "description": "Turns the Teams module on."
             },
+            "logo": {
+              "type": "string",
+              "maxLength": 65536,
+              "description": "Logo shown before every Teams link of the page, to tell it apart from pull-request and ticket links: an image address (https:, or a data:image/ URI without spaces) or a short text such as an emoji. Absent: no logo."
+            },
             "hub": {
               "type": "string",
               "pattern": "^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)?$",
