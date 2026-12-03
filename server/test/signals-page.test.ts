@@ -10,7 +10,10 @@ import { pageSource } from './page-source.ts';
 const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const m = /\nfunction signalsView\(autos, dep, flows, now, conns, mcp, peers, cc\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('signalsView introuvable dans la page');
-const signalsView = new Function(`${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown, mcp?: unknown, peers?: unknown, cc?: unknown) => { cells: any[] } | null;
+const ml = /\nfunction loginState\(login, now\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!ml) throw new Error('loginState introuvable dans la page');
+const loginState = new Function(`${ml[0]}; return loginState;`)() as (l: unknown, now: number) => { level: string; left: number | null; date: string } | null;
+const signalsView = new Function(`${ml[0]}${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown, mcp?: unknown, peers?: unknown, cc?: unknown) => { cells: any[] } | null;
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const MIN = 60000;
 const auto = (health: Record<string, unknown> | null, o: Record<string, unknown> = {}) => ({ id: 'sante', label: 'Santé prod', icon: '🩺', everyMinutes: 60,
@@ -292,6 +295,23 @@ describe('Claude Code du poste', () => {
     expect(c.level).toBe('ask');
     expect(c.tip).toContain('Dernière mise à jour automatique en échec (EPERM), il y a 40 min');
     expect(cell({ update: { at: NOW - MIN, failed: true, outcome: 'install_failed', from: null, to: null, error: null } }).tip).toContain('en échec (install_failed)');
+  });
+  test('connexion du compte : sa date dans l’infobulle ; sous 7 jours, orange ; expirée ou absente, alerte', () => {
+    const at = (days: number) => ({ loggedIn: true, method: 'claude.ai', expiresAt: NOW + days * 86400000 });
+    const ok = cell({ login: at(28) });
+    expect(ok).toMatchObject({ big: 'v2.1.332', level: 'busy' });
+    expect(ok.tip).toContain('Connexion du compte Claude valable jusqu’au '); expect(ok.tip).toContain('(dans 28 j).');
+    expect(cell({ login: at(3) })).toMatchObject({ big: 'v2.1.332 · connexion : 3 j', level: 'idle' });
+    expect(cell({ login: at(-1) })).toMatchObject({ big: 'v2.1.332 · connexion expirée', level: 'ask' });
+    expect(cell({ login: { loggedIn: false, method: null, expiresAt: null } })).toMatchObject({ big: 'v2.1.332 · déconnecté', level: 'ask' });
+    expect(cell({ login: { loggedIn: true, method: 'claude.ai', expiresAt: null } })).toMatchObject({ big: 'v2.1.332', level: 'busy' });
+  });
+  test('loginState : niveau, temps restant, date au format jj/mm/aaaa', () => {
+    const d = new Date(2026, 11, 31, 12).getTime();
+    expect(loginState({ loggedIn: true, expiresAt: d }, d - 10 * 86400000)).toEqual({ level: 'ok', left: 10 * 86400000, date: '31/12/2026' });
+    expect(loginState({ loggedIn: true, expiresAt: d }, d - 86400000)!.level).toBe('soon');
+    expect(loginState({ loggedIn: true, expiresAt: d }, d)!.level).toBe('gone');
+    expect(loginState(null, d)).toBeNull(); expect(loginState({ loggedIn: true, expiresAt: null }, d)).toBeNull();
   });
   test('version pas encore lue, ou relevé absent : pas de case', () => {
     expect(signalsView(null, null, null, NOW, null, null, null, cc({ version: null }))).toBeNull();

@@ -729,6 +729,16 @@ function renderVitals() {
 // signalsView est PURE (testée : server/test/signals-page.test.ts) : (automates, déploiement, exécutions, maintenant,
 // connexions, sessions aux serveurs MCP tombés ou arrêtées sur le navigateur [{ key, label, down, browser }], autres postes [{ name, ok, at, error, since, n }],
 // Claude Code du poste { version, at, update, late: [{ key, label, version }] }) → cases. `dep` est préparé par renderSignals (versionsView) ; null : module éteint ou relevé absent.
+// Connexion du compte Claude du poste (`claudeCode.login` de l'état, serveur : claude-code.ts, `claude auth status`).
+// loginState est PURE (testée) : (connexion, maintenant) → null (rien de su), ou { level, left, date } — level : 'out'
+// personne n'est connecté, 'gone' la connexion a expiré, 'soon' elle expire dans moins de 7 jours, 'ok'.
+function loginState(login, now) {
+  if (!login) return null;
+  if (login.loggedIn === false) return { level: 'out', left: null, date: '' };
+  if (!login.expiresAt) return null;
+  const left = login.expiresAt - now, d = new Date(login.expiresAt), date = String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
+  return { level: left <= 0 ? 'gone' : left < 7 * 86400000 ? 'soon' : 'ok', left, date };
+}
 function signalsView(autos, dep, flows, now, conns, mcp, peers, cc) {
   const cells = [], SIGNAL_STALE = 5 * 60000;
   const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
@@ -820,8 +830,15 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers, cc) {
       + (u.from && u.to ? T(' : v', ': v') + u.from + ' → v' + u.to : '') + T(', il y a ', ', ') + since(now - u.at) + T('', ' ago'));
     if (late.length) tip.push('', T('Sessions lancées sur une version plus ancienne (' + late.length + ') :', 'Sessions started on an older version (' + late.length + '):'), ...late.slice(0, 6).map(s => s.label + ' — v' + s.version), ...(late.length > 6 ? ['…'] : []),
       '', T('Une session garde sa version jusqu’à sa relance (vue d’ensemble : « Relancer les sessions »). Clic : ouvrir « ' + late[0].label + ' ».', 'A session keeps its version until it is restarted (overview: "Restart sessions"). Click: open "' + late[0].label + '".'));
+    // Connexion du compte : dite quand elle manque ou expire bientôt ; sa date de fin toujours dans l'infobulle.
+    const lg = loginState(cc.login, now), days = lg && lg.left !== null ? Math.max(0, Math.ceil(lg.left / 86400000)) : 0;
+    if (lg) tip.push('', lg.level === 'out' ? T('Aucun compte Claude connecté sur ce poste (claude auth login).', 'No Claude account signed in on this machine (claude auth login).')
+      : lg.level === 'gone' ? T('La connexion du compte Claude a expiré le ' + lg.date + ' : à refaire (vue d’ensemble : « Changer de compte »).', 'The Claude account sign-in expired on ' + lg.date + ': sign in again (overview: "Switch account").')
+      : T('Connexion du compte Claude valable jusqu’au ' + lg.date + ' (dans ' + days + ' j)', 'Claude account sign-in valid until ' + lg.date + ' (in ' + days + ' d)') + (lg.level === 'soon' ? T(' : à renouveler avant (vue d’ensemble : « Changer de compte »).', ': renew it before then (overview: "Switch account").') : '.'));
+    const lgBig = !lg || lg.level === 'ok' ? '' : lg.level === 'out' ? T(' · déconnecté', ' · signed out') : lg.level === 'gone' ? T(' · connexion expirée', ' · sign-in expired') : T(' · connexion : ' + days + ' j', ' · sign-in: ' + days + ' d');
     cells.push({ key: 'claude', icon: '✳', label: 'Claude Code', stale: false, tip: tip.join('\n'), go: late.length ? { session: late[0].key } : {},
-      big: 'v' + cc.version + (late.length ? ' · ' + late.length + T(' en retard', ' behind') : ''), level: u && u.failed ? 'ask' : late.length ? 'idle' : 'busy' });
+      big: 'v' + cc.version + (late.length ? ' · ' + late.length + T(' en retard', ' behind') : '') + lgBig,
+      level: (u && u.failed) || (lg && (lg.level === 'out' || lg.level === 'gone')) ? 'ask' : late.length || (lg && lg.level === 'soon') ? 'idle' : 'busy' });
   }
   // Un autre poste : vert joignable, orange injoignable (éteint ou en veille : état normal, mais ses sessions manquent).
   for (const p of peers || []) {
@@ -1265,12 +1282,23 @@ async function remoteLogin(email) {
   }
 }
 // Ligne « compte connecté » de la vue d'ensemble, sous les cartes de quota (ou seule, module « quota » éteint).
+// Ce qui change la ligne de connexion de la carte du compte : la connexion lue, et le jour (le compte à rebours).
+const loginSig = () => { const l = data && data.claudeCode && data.claudeCode.login; return l ? (l.loggedIn ? 1 : 0) + ':' + (l.expiresAt || 0) + ':' + Math.floor(data.now / 86400000) : ''; };
 function accountPanel() {
   if (!canWrite) return null;
   const a = data && data.account, wrap = el('div', 'acct'), act = el('div', 'actions');
   if (a && a.email && acctLook(a.email).color) wrap.append(acctDot(acctLook(a.email).color));
   const b = el('button', null, a ? T('Changer de compte…', 'Switch account…') : T('Se connecter…', 'Sign in…')); b.type = 'button';
   b.title = accountTip(''); b.onclick = () => void accountLogin(''); act.append(b);
+  { // Jusqu'à quand la connexion vaut (claude auth status) : en couleur quand elle a expiré ou expire sous 7 jours.
+    const lg = loginState(data && data.claudeCode && data.claudeCode.login, data.now), days = lg && lg.left !== null ? Math.max(0, Math.ceil(lg.left / 86400000)) : 0;
+    if (lg && lg.level !== 'out') {
+      const t = el('span', 'tag ' + (lg.level === 'ok' ? 'cl' : lg.level === 'soon' ? 'pending' : 'draft'),
+        lg.level === 'gone' ? T('connexion expirée le ' + lg.date, 'sign-in expired on ' + lg.date) : T('connexion valable jusqu’au ' + lg.date + ' (' + days + ' j)', 'sign-in valid until ' + lg.date + ' (' + days + ' d)'));
+      t.title = T('Date de fin de la connexion du compte, d’après « claude auth status ». Au-delà, Claude Code demande de se reconnecter.', 'End date of the account sign-in, from "claude auth status". After it, Claude Code asks to sign in again.');
+      act.append(t);
+    }
+  }
   wrap.append(el('div', 'empty', a ? T('Compte connecté : ', 'Signed-in account: ') + (a.email ? acctFull(a.email) : a.uuid.slice(0, 8)) : T('Aucun compte Claude connecté sur ce poste', 'No Claude account signed in on this machine')), act);
   return wrap;
 }
@@ -2660,7 +2688,7 @@ const installedFor = it => { const c = hostOf(it, data).claudeCode; return (c &&
 // Sessions d'ici, avec terminal, lancées sur une version plus ancienne que celle installée.
 const lateItems = () => allItems().filter(it => it.kind === 'open' && !it.headless && !it.machine && versionLag(it.version, installedFor(it)));
 // Ce que la case « Claude Code » de la ligne de signaux reçoit : le relevé du serveur et les sessions en retard.
-const claudeNow = () => { const c = data && data.claudeCode; return c ? { version: c.version, at: c.at, update: c.update, late: lateItems().map(it => ({ key: it.key, label: label(it), version: it.version })) } : null; };
+const claudeNow = () => { const c = data && data.claudeCode; return c ? { version: c.version, at: c.at, update: c.update, login: c.login || null, late: lateItems().map(it => ({ key: it.key, label: label(it), version: it.version })) } : null; };
 // ── Mode de permission et niveau d'effort d'une session ──
 // Le serveur les lit du transcript (state.ts : `permMode`, `effort` d'une session de l'état). permTag et effortLabel
 // sont PURES (testées). permTag : le mode → null (mode par défaut, ou inconnu du transcript), ou { text, tip, cls } ;
@@ -8714,7 +8742,7 @@ function renderOverview() {
   }
   head.append(tiles);
   const cl = allItems().filter(closable);
-  const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + ccNewsSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
+  const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + ccNewsSig() + '/' + loginSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
     + '/' + (quotaProbeOk() ? (quotaProbeBusy() ? 'p1' : 'p0') : '') + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + acctSig() + '/' + useSig() + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
   if (body.dataset.sig === 'overview' && body.dataset.n === nsig) return;
   body.dataset.sig = 'overview'; body.dataset.n = nsig; body.replaceChildren();

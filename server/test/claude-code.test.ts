@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { ClaudeCodeProbe, parseClaudeVersion, parseUpdateResult, readClaudeCode } from '../src/claude-code.ts';
+import { ClaudeCodeProbe, parseAuthStatus, parseClaudeVersion, parseUpdateResult, readClaudeCode } from '../src/claude-code.ts';
 import { pageSource } from './page-source.ts';
 
 const MIN = 60_000, T0 = Date.UTC(2026, 10, 20, 9, 0);
@@ -39,11 +39,27 @@ describe('résultat de la dernière mise à jour', () => {
   });
 });
 
+describe('connexion du compte (claude auth status --json)', () => {
+  const AUTH = { loggedIn: true, authMethod: 'claude.ai', email: 'alex@example.com', orgId: 'o-1', orgName: 'Exemple', loginExpiresAt: '2026-12-31T21:17:56.670Z', subscriptionType: 'max' };
+  test('seuls connecté, méthode et date de fin sont gardés', () => {
+    const l = parseAuthStatus(JSON.stringify(AUTH));
+    expect(l).toEqual({ loggedIn: true, method: 'claude.ai', expiresAt: Date.parse(AUTH.loginExpiresAt) });
+    expect(JSON.stringify(l)).not.toMatch(/example|Exemple|o-1/);
+  });
+  test('sans date (version plus ancienne), déconnecté, illisible', () => {
+    expect(parseAuthStatus(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }))).toEqual({ loggedIn: true, method: 'claude.ai', expiresAt: null });
+    expect(parseAuthStatus(JSON.stringify({ loggedIn: false }))).toEqual({ loggedIn: false, method: null, expiresAt: null });
+    for (const s of ['', 'Not logged in', '[]', '{}', JSON.stringify({ loggedIn: 'oui' })]) expect(parseAuthStatus(s)).toBeNull();
+    expect(parseAuthStatus(JSON.stringify({ loggedIn: true, loginExpiresAt: 'bientôt' }))!.expiresAt).toBeNull();
+  });
+});
+
 describe('ce qu’un autre poste publie', () => {
   test('liste fermée de champs', () => {
     const v = readClaudeCode({ version: '2.1.332', at: 5, autre: 'privé', update: { at: 4, failed: false, outcome: 'success', from: '2.1.331', to: '2.1.332', error: null, autre: 'privé' } });
     expect(v).toEqual({ version: '2.1.332', at: 5, update: { at: 4, failed: false, outcome: 'success', from: '2.1.331', to: '2.1.332', error: null } });
     expect(JSON.stringify(v)).not.toContain('privé');
+    expect(readClaudeCode({ version: '2.1.335', login: { loggedIn: true, method: 'claude.ai', expiresAt: 9, email: 'privé' } })).toEqual({ version: '2.1.335', at: 0, update: null, login: { loggedIn: true, method: 'claude.ai', expiresAt: 9 } });
   });
   test('rien de lisible : null', () => {
     for (const raw of [null, 'x', [], {}, { version: 'pas une version' }, { update: { at: 0 } }]) expect(readClaudeCode(raw)).toBeNull();
@@ -99,6 +115,16 @@ describe('relevé', () => {
     out = null;
     await p.maybeRun(T0 + 22 * MIN);
     expect(p.view()).toMatchObject({ version: '2.1.332', at: T0 + 11 * MIN });
+  });
+
+  test('la connexion est lue avec la version ; illisible ensuite : celle d’avant reste', async () => {
+    let auth: string | null = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: '2026-12-31T00:00:00.000Z' }), authRuns = 0;
+    const p = new ClaudeCodeProbe({ file: join(dir, 'absent.json'), runner: () => Promise.resolve('2.1.335'), authRunner: () => { authRuns++; return Promise.resolve(auth); } });
+    await p.maybeRun(T0);
+    expect(p.view()).toEqual({ version: '2.1.335', at: T0, update: null, login: { loggedIn: true, method: 'claude.ai', expiresAt: Date.parse('2026-12-31T00:00:00.000Z') } });
+    auth = null;
+    await p.maybeRun(T0 + 11 * MIN);
+    expect(authRuns).toBe(2); expect(p.view()!.login!.expiresAt).toBe(Date.parse('2026-12-31T00:00:00.000Z'));
   });
 
   test('aucun fichier de mise à jour : la version seule ; ni l’un ni l’autre : rien', async () => {
