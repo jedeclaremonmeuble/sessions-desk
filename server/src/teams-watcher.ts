@@ -3180,6 +3180,17 @@ export const roomKey = (a: Pick<RoomAsk, 'sessionId' | 'members'>): string => `$
 const ROOM_BIND = 'user' + '@odata.bind';
 /** Le chat à créer : un GROUPE (seul un groupe porte un nom, et il peut n'avoir que deux membres), l'utilisateur compris. Pur. */
 const roomMember = (id: string) => ({ '@odata.type': '#microsoft.graph.aadUserConversationMember', roles: ['owner'], [ROOM_BIND]: `https://graph.microsoft.com/v1.0/users('${id}')` });
+/** Le refus d'un appel de fil, dit à la session. Graph rend 404 quand une personne nommée n'est pas un compte de
+ *  l'organisation : une adresse email qui n'est pas son adresse de connexion (alias, autre domaine, contact externe).
+ *  Le dire en nommant qui, au lieu d'un « 404 sur /chats » où rien ne désigne la personne. Pur. */
+export function roomRefusal(e: unknown, people: string[], what = 'fil non créé'): string {
+  const err = e as { status?: unknown; message?: unknown } | null;
+  if (err?.status === 404) {
+    const who = people.length > 1 ? `l'une de ces personnes (${people.join(', ')}) n'est` : `${people[0] ?? 'la personne'} n'est`;
+    return `${what} : ${who} pas un compte de l'organisation pour Teams (Graph 404). Donne son adresse de connexion (UPN) ou son id Entra, pas une autre adresse email.`;
+  }
+  return `${what} : ${String(err?.message ?? e)}`;
+}
 export function roomBody(meId: string, a: Pick<RoomAsk, 'members' | 'title'>): { chatType: 'group'; topic: string; members: unknown[] } {
   return { chatType: 'group', topic: a.title, members: [meId, ...a.members].map(roomMember) };
 }
@@ -3271,15 +3282,16 @@ export async function openRoom(dir: string, a: RoomAsk, now: number, me: string 
     const old = mine(roomKey(a));
     if (old && !old.direct) {
       if (!opts.add) return 'ajout éteint : { "rooms": { "reuse": true } } dans modules.teams (config.json) du poste qui lit Teams, puis « login » (Chat.ReadWrite)';
-      for (const p of a.add) { try { await opts.add(old.chatId, p); } catch (e) { return `personne non ajoutée au fil : ${String((e as Error).message)}`; } }
+      for (const p of a.add) { try { await opts.add(old.chatId, p); } catch (e) { return roomRefusal(e, [p], 'personne non ajoutée au fil'); } }
       saveRoom(dir, full, old.chatId, old.title, now, false, old.from);
       return { chatId: old.chatId, title: old.title, created: false, added: true };
     }
     if (!me) return '_me.json absent : relancer « login »';
     const from = old?.direct ? old.chatId : undefined;
     let made: { title: string; out: { id?: string } };
-    try { made = await withTitle(roomTitles(a), (title) => post('/chats', roomBody(me, { members: full.members.filter((m) => m !== me.toLowerCase()), title }))); }
-    catch (e) { return `fil non créé : ${String((e as Error).message)}`; }
+    const people = full.members.filter((m) => m !== me.toLowerCase());
+    try { made = await withTitle(roomTitles(a), (title) => post('/chats', roomBody(me, { members: people, title }))); }
+    catch (e) { return roomRefusal(e, people); }
     if (!made.out?.id) return 'fil non créé : réponse de Teams sans id de chat';
     saveRoom(dir, full, made.out.id, made.title, now, false, from, me.toLowerCase());
     return { chatId: made.out.id, title: made.title, created: true, added: false, ...(from ? { from } : {}) };
@@ -3309,7 +3321,11 @@ export async function openRoom(dir: string, a: RoomAsk, now: number, me: string 
   if (!others.length) return 'personne manquante : le fil se crée avec quelqu\'un d\'autre que toi';
   if (waits && !known) {
     // 1:1 introuvable (refus, panne) : un fil de groupe, comme si le 1:1 était pris.
-    const one = await post('/chats', directBody(me, others[0]!)).catch(() => null);
+    // Une autre panne laisse sa chance au fil de groupe ; une personne inconnue de Teams (404) le ferait échouer aussi,
+    // sous un message qui ne la nommerait plus : le dire ici.
+    let failed: unknown = null;
+    const one = await post('/chats', directBody(me, others[0]!)).catch((e: unknown) => { failed = e; return null; });
+    if ((failed as { status?: unknown } | null)?.status === 404) return roomRefusal(failed, [others[0]!]);
     if (one?.id && !directBusy(dir, one.id, a.sessionId, now, waits)) { saveRoom(dir, a, one.id, a.title, now, true); return { chatId: one.id, title: a.title, created: false, direct: true }; }
     from = one?.id;
   }
@@ -3325,7 +3341,7 @@ export async function openRoom(dir: string, a: RoomAsk, now: number, me: string 
   }
   let made: { title: string; out: { id?: string } };
   try { made = await withTitle(roomTitles(a), (title) => post('/chats', roomBody(me, { members: others, title }))); }
-  catch (e) { return `fil non créé : ${String((e as Error).message)}`; }
+  catch (e) { return roomRefusal(e, others); }
   if (!made.out?.id) return 'fil non créé : réponse de Teams sans id de chat';
   saveRoom(dir, a, made.out.id, made.title, now, false, from, me.toLowerCase());
   return { chatId: made.out.id, title: made.title, created: true, ...(from ? { from } : {}) };
