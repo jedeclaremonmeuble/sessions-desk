@@ -74,7 +74,7 @@ function applyStaticText() {
   set('lb-palbtn', '', 'Aller à…', 'Go to…'); set('palbtn', 'title', 'Sauter à une session, une PR, un worktree ou un écran  ( Ctrl+K )', 'Jump to a session, a PR, a worktree or a screen  ( Ctrl+K )');
   set('lb-deploybtn', '', 'Déploiements', 'Deployments'); set('lb-bcbtn', '', 'Message à plusieurs sessions', 'Message to several sessions');
   set('lb-dispbtn', '', 'Affichage', 'Display'); set('lb-cfgbtn', '', 'Configuration du poste', 'Configuration of this machine');
-  set('cfgcheck', '', 'Vérifier', 'Check'); set('cfgsave', '', 'Enregistrer', 'Save'); set('cfgclose', '', 'Fermer', 'Close');
+  set('cfgcheck', '', 'Vérifier', 'Check'); set('cfgsave', '', 'Enregistrer', 'Save');
   set('cfgtitle', '', 'Configuration du poste', 'Configuration of this machine');
   set('mfind', 'title', 'Afficher les passages trouvés dans les conversations', 'Show the matches found in conversations');
   set('mfind', null, 'Passages trouvés dans les conversations →', 'Matches found in conversations →');
@@ -1209,7 +1209,7 @@ function renderQuota() {
       mc.title = T('Quota hebdomadaire propre au modèle ' + m.name, 'Weekly quota of the ' + m.name + ' model');
       mc.append(mt, el('span', 'qx'), quotaBar(m)); d.append(mc);
     }
-    d.onclick = () => { if (!v.active) sessionStorage.setItem('cc.qmore', '1');   /* un autre compte : sa carte repliée s'ouvre */ findMode = newMode = bcMode = boardMode = chatsMode = mosaicMode = deployMode = wtMode = hostsMode = pointsMode = reviewMode = false; reviewMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
+    d.onclick = () => { if (!v.active) sessionStorage.setItem('cc.qmore', '1');   /* un autre compte : sa carte repliée s'ouvre */ findMode = newMode = bcMode = boardMode = chatsMode = mosaicMode = deployMode = wtMode = hostsMode = pointsMode = cfgMode = reviewMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
     box.append(d);
   }
   if (wait) {                                                                   // juste après un /login : dire qu'on mesure, ne rien emprunter à l'ancien compte
@@ -1745,13 +1745,13 @@ function hostsView(ms, now) {
   return { rows, total: { machines: rows.length, up: rows.filter(r => r.level === 'busy').length, n: all.length, counts,
     todo: sum(['waiting', 'ask', 'done', 'draft', 'blocked']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams', 'sched', 'later']) } };
 }
-let hostsMode = false, pointsMode = false;
+let hostsMode = false, pointsMode = false, cfgMode = false, cfgTab = 'file';   // cfgMode : écran « Configuration du poste », cfgTab son onglet
 const hostsOff = () => !(data && Array.isArray(data.peers) && data.peers.length);
 // Nom de ce poste sur le tailnet (relais), sinon celui de l'adresse quand la page est lue à distance ; '' : inconnu.
 const selfHostName = () => { const m = /^https:\/\/([^./]+)\./.exec((data && data.server && data.server.relay && data.server.relay.url) || ''); return m ? m[1].toLowerCase() : remoteHost(location.hostname).split('.')[0]; };
-function openHosts() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; pointsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); hostsMode = true; setPane(true);
+function openHosts() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; reviewMode = false; chatsMode = false; pointsMode = false; cfgMode = false; selected = null; sessionStorage.removeItem('cc.sel'); hostsMode = true; setPane(true);
   renderList(); renderDetail(true); }
-function closeHosts() { hostsMode = false; pointsMode = false; setPane(false); renderDetail(true); }
+function closeHosts() { hostsMode = false; cfgMode = false; pointsMode = false; setPane(false); renderDetail(true); }
 // Ce que l'écran lit de l'état : une entrée par poste, celui-ci d'abord, avec le poste (`host`) dont viennent quota,
 // signes vitaux et version — l'état d'ici, celui du pair, ou son dernier relevé quand il ne répond pas.
 function hostsNow() {
@@ -3432,7 +3432,7 @@ function pointsBoard(items, closed, caveatsOf) {
   const pts = rows.flatMap(r => r.points), cav = rows.reduce((n, r) => n + r.caveats.length, 0);
   return { rows, total: pts.length + cav, open: pts.length, caveats: cav, waiting: pts.filter(p => p.wait).length, ready: pts.filter(ready).length, closed: rows.filter(r => r.kind === 'closed').length };
 }
-function openPoints() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); pointsMode = true; setPane(true);
+function openPoints() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); pointsMode = true; setPane(true);
   renderList(); renderDetail(true); }
 function closePoints() { pointsMode = false; setPane(false); renderDetail(true); }
 const pointsNow = () => pointsBoard(data ? allItems() : [], data && data.pointsClosed, it => attentionRows(attentionOf(it)).filter(r => r.open));
@@ -4398,7 +4398,7 @@ function stageOf(it) {
   return 'cadrer';
 }
 let boardMode = false, mosaicMode = false;   // mosaicMode : vue « Mosaïque », plus bas
-function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
+function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeBoard() { boardMode = false; setPane(false); renderDetail(true); }
 function boardCards() {
   const week = data.now - 7 * 86400000;
@@ -4521,7 +4521,7 @@ function mosaicBar(force) {
 const mosaicKinds = () => ['session'].concat(launcherOff() ? [] : ['run'], chatsOff() ? [] : ['chat']);
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
-function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
+function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
 function closeMosaic() { mosaicMode = false; setPane(false); renderDetail(true); }
 // Quitter le détail d'une session : retour à la mosaïque si c'est une tuile qui l'avait ouvert, sinon à la vue d'ensemble.
 function leaveDetail() { if (mosaicBack) openMosaic(); else select(null); }
@@ -5293,9 +5293,9 @@ async function loadWorktrees() {
   try { const r = await fetch('/api/worktrees', { cache:'no-store' }); if (!r.ok) return; const raw = await r.text(), same = raw.replace(/"now":\d+,?/, ''); if (same === wtRaw) return; wtRaw = same; wtData = JSON.parse(raw); } catch { return; }
   if (wtMode) renderWorktrees();
 }
-function openWorktrees() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); wtMode = true; setPane(true);
+function openWorktrees() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); wtMode = true; setPane(true);
   renderList(); renderDetail(true); loadWorktrees(); clearInterval(wtTimer); wtTimer = setInterval(loadWorktrees, 5000); }
-function closeWorktrees() { wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; clearInterval(wtTimer); setPane(false); renderDetail(true); }
+function closeWorktrees() { wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; clearInterval(wtTimer); setPane(false); renderDetail(true); }
 async function removeWorktree(w) {
   if (!canWrite || REMOTE) { say(T('suppression : sur le poste seulement', 'removal: on the machine only')); return; }
   const ok = await ask(T('Supprimer le worktree « ' + (w.branch || w.path) + ' » ?\n\n' + w.path + '\n\nLe dossier est retiré par git worktree remove, sans --force ; la branche reste. Le serveur revérifie avant : rien de non commité, aucune session ni aucun programme dedans, livré, aucune jonction.',
@@ -5534,7 +5534,7 @@ const rvTargetItem = () => { const l = rvSessions(); return l.find(it => it.key 
 const rvSession = () => rvTargetItem();
 function openReview(dir, from, pick, pr) {
   if (!dir) { select(null); return; }
-  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; chatsMode = false; clearInterval(wtTimer);
+  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; chatsMode = false; clearInterval(wtTimer);
   // La session d'origine survit au rechargement de la page (même onglet, même dossier).
   if (from && from.sel) { try { sessionStorage.setItem('sd.rv.from', JSON.stringify({ dir, sel: from.sel })); } catch {} }
   else if (!from) { try { const f = JSON.parse(sessionStorage.getItem('sd.rv.from') || 'null'); if (f && f.sel && rvSameDir(f.dir, dir)) from = { sel: f.sel }; } catch {} }
@@ -6559,6 +6559,7 @@ function setMobileTitle(text, state) {
 
 // ── Navigation : l'adresse dit l'écran ouvert ──────────────────────────────────────────────────────────────────────
 // Chaque écran a son adresse : ?sel=<clé> (session, run, passe), ?view=board|launcher|deploys|chats|new|bc, ?view=find&q=…,
+// ?view=config[&tab=folders|claude] (configuration du poste : changer d'onglet remplace l'entrée),
 // rien pour la vue d'ensemble. Changer d'écran ajoute une entrée d'historique : Précédent / Suivant (bouton, souris,
 // Alt+←, téléphone) parcourent les écrans, F5 rouvre le même, l'adresse se copie. Un seul point d'écriture, syncRoute,
 // appelé par renderDetail : les open*/close*/select n'ont rien à faire. Revenir à l'écran juste d'avant (Échap, Fermer,
@@ -6569,12 +6570,14 @@ function routeUrl(r) {
   if (r.view) p.set('view', r.view);
   if (r.view === 'find' && r.q) p.set('q', r.q);
   if (r.view === 'review' && r.dir) { p.set('dir', r.dir); if (r.pr) p.set('pr', String(r.pr)); }
+  if (r.view === 'config' && (r.tab === 'folders' || r.tab === 'claude')) p.set('tab', r.tab);
   if (!r.view && r.sel) p.set('sel', r.sel);
   const s = p.toString(); return s ? '?' + s : '';
 }
 function routeParse(search) {
   const p = new URLSearchParams(search), v = p.get('view');
   if (v === 'review' && p.get('dir')) return /^[1-9]\d{0,8}$/.test(p.get('pr') || '') ? { view: v, dir: p.get('dir'), pr: Number(p.get('pr')) } : { view: v, dir: p.get('dir') };
+  if (v === 'config') return { view: v, tab: ['folders', 'claude'].includes(p.get('tab')) ? p.get('tab') : 'file' };
   if (v && ['board', 'launcher', 'deploys', 'worktrees', 'hosts', 'chats', 'points', 'new', 'bc', 'find', 'mosaic'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
   return p.get('sel') ? { sel: p.get('sel') } : {};
 }
@@ -6603,6 +6606,7 @@ let navStack = (() => { try { return JSON.parse(sessionStorage.getItem('sd.nav')
 let navApplying = false, navReplace = false, navBacking = false, pendingRoute = null;
 function routeNow() {
   if (reviewMode) return rvPr ? { view: 'review', dir: rvDir || '', pr: rvPr } : { view: 'review', dir: rvDir || '' };
+  if (cfgMode) return { view: 'config', tab: cfgTab };
   const v = mosaicMode ? 'mosaic' : launchMode ? 'launcher' : deployMode ? 'deploys' : wtMode ? 'worktrees' : hostsMode ? 'hosts' : pointsMode ? 'points' : chatsMode ? 'chats' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
   return v ? { view: v, q: v === 'find' ? findQ : '' } : { sel: selected || '' };
 }
@@ -6620,7 +6624,7 @@ function applyRoute(r) {
   navApplying = true;
   try {
     if (r.view === 'launcher') openLauncher(); else if (r.view === 'deploys') openDeploys(); else if (r.view === 'worktrees') openWorktrees(); else if (r.view === 'hosts') openHosts(); else if (r.view === 'points') openPoints(); else if (r.view === 'chats') openChats(); else if (r.view === 'board') openBoard();
-    else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic(); else if (r.view === 'review') openReview(r.dir, undefined, false, r.pr);
+    else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic(); else if (r.view === 'review') openReview(r.dir, undefined, false, r.pr); else if (r.view === 'config') openCfg(r.tab);
     else if (r.view === 'find') { $('q').value = r.q; renderList(); if (r.q) runFind(r.q); }
     else select(r.sel || null);
   } finally { navApplying = false; }
@@ -6640,7 +6644,7 @@ for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['rai
 function select(key, scroll) {
   clearTimeout(recentTimer);
   if (key) recentTimer = setTimeout(() => { if (selected === key) { touchRecent(key); renderList(); } }, 1500);
-  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false;
+  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false;
   setPane(!!key);
   key ? sessionStorage.setItem('cc.sel', key) : sessionStorage.removeItem('cc.sel');
   renderList(); renderDetail(true);
@@ -6662,33 +6666,74 @@ if (REMOTE) { document.body.classList.add('ro', 'remote'); whoami(); }
 // ───────────── Configuration du poste (config.json), sur le poste ou à distance par son propriétaire ─────────────
 // Le texte est vérifié par le serveur (JSON, schéma, clés protégées) avant d'être enregistré tel que tapé ; les clés
 // qui font exécuter un programme restent à changer dans le fichier. Enregistré : appliqué tout de suite, sauf ce qui
-// attend un redémarrage (dit dans le compte rendu). Les dossiers de « Nouvelle session » (clé protégée pour le texte)
-// s'ajoutent et se retirent un à un, en tête de la fenêtre.
-let cfgBase = null, cfgLoaded = '';
-async function openCfg(focusFolders) {
+// attend un redémarrage (dit dans le compte rendu).
+// C'est un ÉCRAN (?view=config), en trois onglets : le fichier, les dossiers de « Nouvelle session » (clé protégée pour
+// le texte : ils s'ajoutent et se retirent un à un) et les réglages de Claude Code. Son nœud (#cfgpage, écrit dans
+// index.html) est gardé d'une ouverture à l'autre et seulement replacé dans <main> : quitter l'écran ne perd ni le
+// texte en cours ni l'éditeur. Hors de l'écran il n'est plus dans le document : ses éléments se lisent par C(), pas $().
+const cfgRoot = document.getElementById('cfgpage'), C = id => cfgRoot.querySelector('#' + id);
+const CFG_TABS = ['file', 'folders', 'claude'];
+let cfgBase = null, cfgLoaded = '', cfgHas = false;
+{ const bar = C('cfgtabs'), names = { file: T('Fichier config.json', 'config.json file'), folders: T('Dossiers de « Nouvelle session »', '"New session" folders'), claude: T('Réglages de Claude Code', 'Claude Code settings') };
+  for (const t of CFG_TABS) {
+    const b = el('button', 'ctab', names[t]); b.type = 'button'; b.id = 'cfgt-' + t; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'cfgp-' + t); b.append(el('span', 'cn'));
+    b.onclick = () => { if (cfgTab === t) return; cfgTab = t; cfgNote(); cfgShowTab(); navReplace = true; syncRoute(); cfgFocus(); };
+    bar.append(b);
+  } }
+function openCfg(tab) {
   if (!canWrite) return;
-  const d = $('cfgdlg'), out = $('cfgout');
+  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel');
+  cfgMode = true; cfgTab = CFG_TABS.includes(tab) ? tab : 'file'; setPane(true);
+  renderList(); renderDetail(true);
+  void cfgLoad(false);
+}
+function closeCfg() { cfgMode = false; setPane(false); renderDetail(true); }
+function renderCfg() {
+  const main = $('main');
+  if (detailKey !== '__cfg__' || cfgRoot.parentNode !== main) { detailKey = '__cfg__'; cfgRoot.hidden = false; main.replaceChildren(cfgRoot); main.scrollTop = 0; if (cfgEd) cfgEd.layout(); }
+  cfgShowTab();
+}
+function cfgShowTab() {
+  for (const t of CFG_TABS) { C('cfgp-' + t).hidden = t !== cfgTab; const b = C('cfgt-' + t); b.classList.toggle('on', t === cfgTab); b.setAttribute('aria-selected', String(t === cfgTab)); }
+}
+function cfgFocus() {
+  if (!cfgMode) return;
+  if (cfgTab === 'folders') { const a = C('cfgfadd'); if (a) a.focus(); } else if (cfgTab === 'file') { if (cfgEd) cfgEd.focus(); else C('cfgtext').focus(); }
+}
+// Compte rendu sous les onglets : une ligne (cls : ok, bad, warn), ou rien.
+function cfgNote(cls, t) { const out = C('cfgout'); out.textContent = ''; if (t) out.append(el('div', cls, t)); }
+// Texte modifié et pas enregistré : dit à côté des boutons, garde l'écran d'un rechargement à chaud de la page
+// (typing) et d'une relecture du fichier à la réouverture.
+function cfgDirty() { return cfgHas && cfgText().replace(/\r\n/g, '\n') !== cfgLoaded.replace(/\r\n/g, '\n'); }
+function cfgDirtyShow() {
+  const d = cfgDirty(), s = C('cfgdirty'), b = C('cfgreload'); s.hidden = !d; s.textContent = d ? T('● modifications non enregistrées', '● unsaved changes') : '';
+  b.textContent = d ? T('Annuler les modifications', 'Discard the changes') : T('Recharger', 'Reload');
+  b.title = d ? T('Repartir du fichier tel qu’il est sur le poste : ce qui est tapé ici est perdu', 'Start again from the file as it is on the machine: what was typed here is lost') : T('Relire le fichier du poste', 'Read the machine’s file again');
+}
+// Lit le fichier. Un texte modifié et pas enregistré est GARDÉ (sauf force : « Annuler les modifications ») : seules
+// la liste des dossiers et les réglages de Claude Code sont relus ; s'il a changé sur le poste entre-temps,
+// « Enregistrer » le dira (base gardée).
+async function cfgLoad(force) {
   let r;
-  try { r = await (await fetch('/api/config', { cache:'no-store' })).json(); } catch { say(T('configuration illisible', 'configuration unreadable')); return; }
-  if (!r || typeof r.text !== 'string') { say((r && r.error) || T('configuration illisible', 'configuration unreadable')); return; }
-  cfgBase = r.base; cfgSetText(r.text);
-  $('cfgfile').textContent = r.file + (r.exists ? '' : T(' (absent : il sera créé)', ' (missing: it will be created)'));
-  $('cfgprot').textContent = T('Non modifiables dans le texte, à changer dans le fichier : ', 'Not editable in the text, change them in the file: ') + (r.protected || []).filter(k => k !== 'newSession.folders').join(', ')
-    + T(' — newSession.folders : par la liste ci-dessus.', ' — newSession.folders: through the list above.');
-  $('cfgsave').disabled = !r.writable; $('cfgsave').title = r.writable ? '' : T('serveur en lecture seule', 'read-only server');
-  out.textContent = ''; out.className = 'cfgout';
+  try { r = await (await fetch('/api/config', { cache:'no-store' })).json(); } catch { r = null; }
+  if (!r || typeof r.text !== 'string') { cfgNote('bad', (r && r.error) || T('configuration illisible', 'configuration unreadable')); return; }
+  const kept = !force && cfgDirty();
+  if (kept) cfgNote('warn', T('Le texte porte encore des modifications non enregistrées : il n’a pas été relu depuis le fichier.', 'The text still holds unsaved changes: it was not read again from the file.'));
+  else { cfgBase = r.base; cfgSetText(r.text); cfgHas = true; cfgNote(); }
+  C('cfgfile').textContent = r.file + (r.exists ? '' : T(' (absent : il sera créé)', ' (missing: it will be created)'));
+  C('cfgprot').textContent = T('Non modifiables dans le texte, à changer dans le fichier : ', 'Not editable in the text, change them in the file: ') + (r.protected || []).filter(k => k !== 'newSession.folders').join(', ')
+    + T(' — newSession.folders : par l’onglet « Dossiers de « Nouvelle session » ».', ' — newSession.folders: through the "New session" folders tab.');
+  C('cfgsave').disabled = !r.writable; C('cfgsave').title = r.writable ? '' : T('serveur en lecture seule', 'read-only server');
   cfgFolders(r.folders || [], !!r.writable);
   cfgCcWritable = !!r.writable; void cfgClaudeLoad();
-  if (!d.open) d.showModal();
-  if (focusFolders) $('cfgfadd').focus(); else $('cfgtext').focus();
+  cfgDirtyShow(); cfgFocus();
   void cfgMount();
 }
 // Dossiers de « Nouvelle session » (newSession.folders) : un dossier par ligne, ✕ pour le retirer ; un chemin à ajouter
 // doit exister sur le poste (le serveur le vérifie). Seule la liste du fichier change, le reste du texte est gardé.
 function cfgFolders(list, writable) {
-  const box = $('cfgfold'); box.replaceChildren();
-  const head = el('div', 'cfgfhead'); head.append(el('b', null, T('Dossiers de « Nouvelle session »', '"New session" folders')),
-    el('span', 'cfgfile', T(' (newSession.folders) — proposés par le formulaire même sans session récente ; le dossier doit aussi être approuvé dans Claude Code.', ' (newSession.folders) — offered by the form even with no recent session; the folder must also be trusted in Claude Code.')));
+  const box = C('cfgfold'); box.replaceChildren();
+  const head = el('div', 'cfgfile', T('Clé newSession.folders : les dossiers que le formulaire « Nouvelle session » propose même sans session récente. Un dossier doit exister sur le poste, et être aussi approuvé dans Claude Code.', 'Key newSession.folders: the folders the "New session" form offers even with no recent session. A folder must exist on the machine, and also be trusted in Claude Code.'));
   box.append(head);
   const ul = el('ul', 'cfgflist');
   if (!list.length) ul.append(el('li', 'cfgfile', T('Aucun dossier déclaré.', 'No folder declared.')));
@@ -6707,19 +6752,18 @@ function cfgFolders(list, writable) {
   add.append(inp, go); box.append(ul, add);
 }
 async function cfgFolderOp(op, path) {
-  const out = $('cfgout');
-  const line = (cls, t) => { out.textContent = ''; const d = el('div', cls, t); out.append(d); };
+  const line = cfgNote;
   // Le fichier va changer : un texte modifié et pas enregistré serait perdu au rechargement de l'éditeur.
-  if (cfgText().replace(/\r\n/g, '\n') !== cfgLoaded.replace(/\r\n/g, '\n')) { line('bad', T('Le texte a des modifications non enregistrées : enregistre-les (ou rouvre la fenêtre) avant de changer la liste des dossiers.', 'The text has unsaved changes: save them (or reopen the window) before changing the folder list.')); return; }
+  if (cfgDirty()) { line('bad', T('Le texte du fichier a des modifications non enregistrées : enregistre-les (ou annule-les) dans l’onglet « Fichier config.json » avant de changer la liste des dossiers.', 'The text of the file has unsaved changes: save them (or discard them) in the "config.json file" tab before changing the folder list.')); return; }
   let r = null;
   try { r = await (await fetch('/api/config/folders', { method:'POST', headers:{ 'content-type':'application/json' }, body: JSON.stringify({ op, path }) })).json(); } catch { r = null; }
   if (!r) { line('bad', T('pas de réponse du serveur', 'no answer from the server')); return; }
   if (Array.isArray(r.folders)) cfgFolders(r.folders, true);
   if (!r.saved) { line('bad', r.error || T('non enregistré', 'not saved')); return; }
-  if (typeof r.text === 'string') { cfgBase = r.base; cfgSetText(r.text); }
+  if (typeof r.text === 'string') { cfgBase = r.base; cfgSetText(r.text); cfgDirtyShow(); }
   line('ok', (op === 'add' ? T('Dossier ajouté : ', 'Folder added: ') : T('Dossier retiré : ', 'Folder removed: ')) + path + T(' — appliqué tout de suite', ' — applied at once') + (r.backup ? T('. Version précédente : ', '. Previous version: ') + r.backup : '.'));
-  if (op === 'add') $('cfgfadd').value = '';
-  if (newMode && newFoldersChanged) newFoldersChanged();
+  if (op === 'add') { C('cfgfadd').value = ''; C('cfgfadd').focus(); }
+  try { localStorage.setItem('sd.cfg.folders', String(Date.now())); } catch {}   // un formulaire « Nouvelle session » ouvert dans un autre onglet relit sa liste
   say(op === 'add' ? T('dossier ajouté', 'folder added') : T('dossier retiré', 'folder removed'));
 }
 // ───── Réglages de Claude Code (settings.json de l'utilisateur) ─────
@@ -6740,10 +6784,10 @@ function ccsShown(it) {
 }
 let cfgCcWritable = false;
 function cfgClaude(v) {
-  const box = $('cfgccbody'), items = v && Array.isArray(v.items) ? v.items : [], n = items.filter(it => it.set).length;
+  const box = C('cfgccbody'), items = v && Array.isArray(v.items) ? v.items : [], n = items.filter(it => it.set).length;
   box.replaceChildren();
-  $('cfgccsum').textContent = T('Réglages de Claude Code', 'Claude Code settings') + ' — ' + (!v ? T('illisibles', 'unreadable') : n ? T(n + (n > 1 ? ' réglés' : ' réglé'), n + ' set') : T('tous par défaut', 'all at their default'));
-  if (!v) return;
+  C('cfgt-claude').querySelector('.cn').textContent = !v ? T(' · illisibles', ' · unreadable') : n ? ' · ' + T(n + (n > 1 ? ' réglés' : ' réglé'), n + ' set') : '';
+  if (!v) { box.append(el('div', 'bad', T('Réglages de Claude Code illisibles : pas de réponse du serveur.', 'Claude Code settings unreadable: no answer from the server.'))); return; }
   box.append(el('div', 'cfgfile', v.file + T(' — réglages de l’utilisateur. Une session déjà lancée garde les siens jusqu’à sa relance ; un réglage de projet ou d’organisation passe devant. Champ vide : valeur par défaut.', ' — user settings. A session already started keeps its own until it restarts; a project or organisation setting takes precedence. Empty field: default value.')));
   if (v.error) box.append(el('div', 'bad', v.error));
   let group = null;
@@ -6779,7 +6823,7 @@ async function cfgClaudeLoad() {
   cfgClaude(v && Array.isArray(v.items) ? v : null);
 }
 async function cfgClaudeSet(it, value) {
-  const out = $('cfgout'), line = (cls, t) => { out.textContent = ''; out.append(el('div', cls, t)); };
+  const line = cfgNote;
   let r = null;
   try { r = await (await fetch('/api/config/claude/set', { method:'POST', headers:{ 'content-type':'application/json' }, body: JSON.stringify({ id: it.id, value }) })).json(); } catch { r = null; }
   if (!r) { line('bad', T('pas de réponse du serveur', 'no answer from the server')); return; }
@@ -6794,8 +6838,8 @@ async function cfgClaudeSet(it, value) {
 // frappe, les clés proposées, leur description au survol et les écarts soulignés ; « Vérifier » reste le contrôle
 // qui fait foi (clés protégées, ce qui change).
 let cfgEd = null, cfgEdLoad = null;
-function cfgText() { return cfgEd ? cfgEd.getValue() : $('cfgtext').value; }
-function cfgSetText(t) { cfgLoaded = t; $('cfgtext').value = t; if (cfgEd) cfgEd.setValue(t); }
+function cfgText() { return cfgEd ? cfgEd.getValue() : C('cfgtext').value; }
+function cfgSetText(t) { cfgLoaded = t; C('cfgtext').value = t; if (cfgEd) cfgEd.setValue(t); }
 function cfgDark() { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; }
 // Schémas donnés à l'éditeur (PUR, testé) : celui du serveur pour tout texte, et le même sous l'adresse que le fichier
 // cite dans « $schema » quand elle diffère (autre port) — l'éditeur n'a ainsi jamais d'adresse à aller lire.
@@ -6825,22 +6869,23 @@ async function cfgMount() {
   const m = await cfgMonaco(); if (!m) return;
   let schema = null; try { schema = await (await fetch('/config.schema.json', { cache:'no-store' })).json(); } catch { /* éditeur sans schéma */ }
   try {
-    if (schema) m.languages.json.jsonDefaults.setDiagnosticsOptions({ validate: true, enableSchemaRequest: false, schemas: cfgSchemas(schema, location.origin + '/config.schema.json', $('cfgtext').value) });
+    if (schema) m.languages.json.jsonDefaults.setDiagnosticsOptions({ validate: true, enableSchemaRequest: false, schemas: cfgSchemas(schema, location.origin + '/config.schema.json', cfgText()) });
     m.editor.setTheme(cfgDark() ? 'vs-dark' : 'vs');
     if (!cfgEd) {
-      const box = $('cfged'); box.hidden = false;
-      cfgEd = m.editor.create(box, { value: $('cfgtext').value, language: 'json', automaticLayout: true, minimap: { enabled: false }, tabSize: 2, insertSpaces: true, detectIndentation: false, fontSize: 12, scrollBeyondLastLine: false, formatOnPaste: false });
-      $('cfgtext').hidden = true;
-      cfgEd.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => { if (!$('cfgsave').disabled) void cfgSend('save'); });
+      const box = C('cfged'); box.hidden = false;
+      cfgEd = m.editor.create(box, { value: C('cfgtext').value, language: 'json', automaticLayout: true, minimap: { enabled: false }, tabSize: 2, insertSpaces: true, detectIndentation: false, fontSize: 12, scrollBeyondLastLine: false, formatOnPaste: false });
+      C('cfgtext').hidden = true;
+      cfgEd.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => { if (!C('cfgsave').disabled) void cfgSend('save'); });
+      cfgEd.onDidChangeModelContent(cfgDirtyShow);
     }
-    cfgEd.focus();
-  } catch { if (!cfgEd) { $('cfged').hidden = true; $('cfgtext').hidden = false; } }
+    cfgFocus();
+  } catch { if (!cfgEd) { C('cfged').hidden = true; C('cfgtext').hidden = false; } }
 }
 // Compte rendu d'une vérification ou d'un enregistrement (rendu PUR à partir de la réponse du serveur : testé).
 function cfgLines(r, kind) {
   const L = [];
   if (!r) return [['bad', T('pas de réponse du serveur', 'no answer from the server')]];
-  if (r.conflict) L.push(['bad', T('Le fichier a changé depuis son ouverture : rouvrir pour repartir de sa version actuelle (rien n’a été écrit).', 'The file changed since it was opened: reopen it to start from its current version (nothing was written).')]);
+  if (r.conflict) L.push(['bad', T('Le fichier a changé depuis son ouverture : « Annuler les modifications » repart de sa version actuelle (rien n’a été écrit).', 'The file changed since it was opened: "Discard the changes" starts again from its current version (nothing was written).')]);
   if (r.error) { L.push(['bad', T('JSON illisible : ', 'Unreadable JSON: ') + r.error]); return L; }
   if (Array.isArray(r.protectedChanged) && r.protectedChanged.length) L.push(['bad', T('Clés protégées modifiées (à changer dans le fichier) : ', 'Protected keys changed (change them in the file): ') + r.protectedChanged.join(', ')]);
   if (Array.isArray(r.problems)) for (const p of r.problems) L.push(['bad', p]);
@@ -6854,13 +6899,13 @@ function cfgLines(r, kind) {
   return L;
 }
 async function cfgSend(kind) {
-  const out = $('cfgout'), text = cfgText();
+  const out = C('cfgout'), text = cfgText();
   const body = JSON.stringify(kind === 'save' ? { text, base: cfgBase } : { text });
   let r = null;
   try { r = await (await fetch('/api/config/' + kind, { method:'POST', headers:{ 'content-type':'application/json' }, body })).json(); } catch { r = null; }
   out.textContent = '';
   for (const [cls, t] of cfgLines(r, kind)) { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = t; out.appendChild(d); }
-  if (r && r.saved && typeof r.text === 'string') { cfgBase = r.base; if (r.text !== text) cfgSetText(r.text); else cfgLoaded = r.text; say(T('configuration enregistrée', 'configuration saved')); }
+  if (r && r.saved && typeof r.text === 'string') { cfgBase = r.base; if (r.text !== text) cfgSetText(r.text); else cfgLoaded = r.text; cfgDirtyShow(); say(T('configuration enregistrée', 'configuration saved')); }
 }
 async function post(path) {
   if (!canWrite) return { error: T('lecture seule à distance', 'read-only remotely'), code: 4 };
@@ -8010,7 +8055,7 @@ function scheduleFind() {
 }
 async function runFind(q) {
   const seq = ++findSeq;
-  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; findRes = null; findQ = q; renderDetail(true); }
+  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; findRes = null; findQ = q; renderDetail(true); }
   try {
     const r = await (await fetch('/api/find?q=' + encodeURIComponent(q), { cache:'no-store' })).json();
     if (seq !== findSeq) return;                   // une frappe plus récente a relancé la recherche
@@ -8074,7 +8119,7 @@ let newStarters = [], loadStarters = () => {};   // amorces montrées pour le do
 let newHost = '';   // poste où lancer (« Nouvelle session ») : '' = celui-ci, sinon un pair joignable
 const hx = path => sx(newHost ? { machine: newHost } : null, path);
 let newMode = false, launching = false, newFork = null, newPrefill = null, newCwd = null;   // newCwd : dossier imposé (« + Session ici » d'un worktree)
-function openNew(fork = null, prefill = null, cwd = null) { newHost = ''; newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
+function openNew(fork = null, prefill = null, cwd = null) { newHost = ''; newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
 // ── Brouillons : le formulaire enregistré sans être lancé (serveur : drafts.ts, gardé sur le poste) ──
 // Rouvert, il préremplit tout ; « Lancer » refait les contrôles du lancement et supprime le brouillon s'il réussit.
@@ -8150,7 +8195,7 @@ const bcSessions = () => allItems().filter(it => isLive(it) && !it.headless && i
 const bcCannot = s => T('« ' + s.label + ' » ne peut pas recevoir de message pour l’instant : ' + (LABEL[s.it.state] || s.it.state), '"' + s.label + '" cannot receive a message for now: ' + (LABEL[s.it.state] || s.it.state));
 const bcEligible = () => allItems().filter(it => isLive(it) && !it.headless && (it.status === 'idle' || it.status === 'shell'));
 // `o` : { from: clé de la session d'où l'on écrit, to: clé de la session à qui écrire, text: message prérempli }.
-function openBc(o) { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; bcSeed = o || null; bcFrom = (o && o.from) || null; bcQ = ''; bcIdx = -1; setPane(true); renderList(); renderDetail(true); }
+function openBc(o) { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; bcSeed = o || null; bcFrom = (o && o.from) || null; bcQ = ''; bcIdx = -1; setPane(true); renderList(); renderDetail(true); }
 function closeBc() {
   const back = bcFrom; bcMode = false; bcFrom = null;
   if (back && byKey(back)) { select(back); return; }
@@ -8544,7 +8589,7 @@ function renderNew() {
   br.addEventListener('input', () => trustHint());
   if (hosts.length) f.append(el('label', null, T('Poste', 'Machine')), host, hostHint);
   const fhint = el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json. ', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json. '));
-  if (canWrite) { const fl = el('button', 'linkbtn', T('Modifier les dossiers déclarés de ce poste…', 'Edit the declared folders of this machine…')); fl.type = 'button'; fl.onclick = () => { void openCfg(true); }; fhint.append(fl); }
+  if (canWrite) { const fl = el('button', 'linkbtn', T('Modifier les dossiers déclarés de ce poste…', 'Edit the declared folders of this machine…')); fl.type = 'button'; fl.title = T('Dans un nouvel onglet du navigateur : ce formulaire reste tel quel', 'In a new browser tab: this form stays as it is'); fl.onclick = () => { window.open(location.pathname + routeUrl({ view: 'config', tab: 'folders' }), '_blank'); }; fhint.append(fl); }
   f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust, acctWarn, fhint,
            el('label', null, T('Premier message', 'First message')), pr, startBox, optBox,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
@@ -8592,10 +8637,11 @@ function renderNew() {
     newHost = host.value;
     cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders();
   };
-  newFoldersChanged = () => { if (!newHost) loadFolders(); };   // liste des dossiers de ce poste modifiée (cfgFolderOp)
+  newFoldersChanged = () => { if (!newHost) loadFolders(); };   // liste des dossiers de ce poste modifiée (cfgFolderOp, dans un autre onglet du navigateur : événement « storage »)
   loadFolders();
 }
 let newFoldersChanged = null;
+addEventListener('storage', e => { if (e.key === 'sd.cfg.folders' && newMode && newFoldersChanged) newFoldersChanged(); });
 // Approbation des dossiers par Claude Code (/api/folders → untrusted ; serveur : trust.ts). Une session lancée dans un
 // dossier non approuvé attendrait, sans rien montrer ici, la question « Do you trust the files in this folder? ». Sans
 // branche, le serveur refuse ; avec une branche neuve, le worktree créé n'est approuvé que par son dépôt principal :
@@ -8715,18 +8761,19 @@ function renderDetail(force) {
   syncRoute();
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode);
   document.body.classList.toggle('mosaic', mosaicMode); winAnnounce();
-  $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('wtbtn').classList.toggle('on', wtMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode);
+  $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('wtbtn').classList.toggle('on', wtMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode); $('cfgbtn').classList.toggle('on', cfgMode);
   { const n = data ? pointsNow().total : 0; $('lb-pointsbtn').textContent = T('Points à traiter', 'Points to handle') + (n ? ' · ' + n : ''); } $('chatsbtn').classList.toggle('on', chatsMode);
-  { const sig = [selected || '', newMode, bcMode, boardMode, launchMode, deployMode, wtMode, hostsMode, pointsMode, chatsMode, mosaicMode, reviewMode].join('|');   // une session ou un écran vient de s'ouvrir : la colonne dépliée par-dessus se replie
+  { const sig = [selected || '', newMode, bcMode, boardMode, launchMode, deployMode, wtMode, hostsMode, pointsMode, cfgMode, chatsMode, mosaicMode, reviewMode].join('|');   // une session ou un écran vient de s'ouvrir : la colonne dépliée par-dessus se replie
     if (railPeek && railSig !== null && sig !== railSig) setPeek(false); railSig = sig; }
-  $('morebtn').classList.toggle('on', bcMode || deployMode || wtMode || hostsMode || pointsMode);   // un écran du menu est ouvert : « ⋯ » le dit
+  $('morebtn').classList.toggle('on', bcMode || deployMode || wtMode || hostsMode || pointsMode || cfgMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
-  const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : wtMode ? T('Worktrees', 'Worktrees') : hostsMode ? T('Postes', 'Machines') : pointsMode ? T('Points à traiter', 'Points to handle') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
+  const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : wtMode ? T('Worktrees', 'Worktrees') : hostsMode ? T('Postes', 'Machines') : pointsMode ? T('Points à traiter', 'Points to handle') : cfgMode ? T('Configuration du poste', 'Configuration of this machine') : chatsMode ? T('Conversations Teams', 'Teams conversations') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
   if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }   // redessinée à chaque relevé lu (30 s)
   if (reviewMode) { if (detailKey !== '__review__' || force) renderReview(); return; }   // redessinée à chaque lecture (liste, fichier) ; pas de minuteur
   if (wtMode) { if (detailKey !== '__worktrees__' || force) renderWorktrees(); return; }   // redessinée à chaque relevé qui change (5 s)
+  if (cfgMode) { renderCfg(); return; }   // nœud gardé d'une ouverture à l'autre (texte en cours, éditeur) : replacé, jamais reconstruit
   if (hostsMode) { renderHosts(force); return; }
   if (pointsMode) { renderPoints(force); return; }   // suit l'état : redessiné quand ce qu'il montre change   // suit l'état : redessinée quand ce qu'elle montre change
   if (chatsMode) { if (detailKey !== '__chats__' || force) renderChats(); return; }   // rafraîchie par son minuteur (30 s) et à chaque nouvelle liste
@@ -10943,11 +10990,12 @@ async function loadClosed() { try { closedData = await (await fetch('/api/closed
 // (page). Coupure ⇒ bandeau « reconnexion en cours », actions suspendues, la lecture continue toutes les 2 s.
 // Retour ⇒ démarrage différent : resynchronisation complète ; page différente : rechargement (différé si une
 // saisie est en cours, pour ne rien perdre).
-// Saisie en cours = un champ rempli qui a le focus, le formulaire de nouvelle session ou d'envoi groupé, ou une pièce
+// Saisie en cours = un champ rempli qui a le focus, le formulaire de nouvelle session ou d'envoi groupé, le texte de la
+// configuration modifié et pas enregistré, ou une pièce
 // jointe en attente (non gardée). Un brouillon de réponse seul n'empêche plus le rechargement : il est gardé.
 function typing() {
   const a = document.activeElement;
-  return !!(newMode || bcMode || Object.values(attachSets).some(l => l.length)
+  return !!(newMode || bcMode || cfgDirty() || Object.values(attachSets).some(l => l.length)
     || (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.type !== 'search')) && a.value));
 }
 function drawLink() {
@@ -11153,7 +11201,7 @@ function palEntries() {
   if (canWrite) view('🔌', T('Recharger les plugins partout', 'Reload the plugins everywhere'), '', () => void reloadPluginsAll(), 'reload plugins recharger plugins partout everywhere mise a jour update');
   view('🔔', T('Notifications récentes', 'Recent notifications'), '', () => $('bell').click(), 'notifications recentes recent cloche bell accueil home');
   { const it = selected && byKey(selected); if (it && it.kind === 'open') view('±', T('Relire le diff de la session ouverte', 'Review the diff of the open session'), 'v', () => openReviewFor(it), 'review relecture diff'); }
-  if (!REMOTE) view('⚙', T('Configuration du poste', 'Configuration of this machine'), '', () => { void openCfg(); }, 'config configuration reglages settings');
+  if (!REMOTE) view('⚙', T('Configuration du poste', 'Configuration of this machine'), '', () => openCfg(), 'config configuration reglages settings');
   for (const r of (palWt && palWt.repos) || []) for (const w of r.worktrees || []) {
     if (w.main) continue;
     const s = (w.sessions || [])[0], name = w.branch || short(w.path) || w.path;
@@ -11228,11 +11276,12 @@ document.addEventListener('mouseup', e => {
 $('q').addEventListener('input', () => { renderList(); scheduleFind(); });
 qAttach();
 $('bell').onclick = () => { sharedSet('cc.notifSeen', String(Date.now())); select(null); setPane(true); $('main').scrollTop = 0; };
-$('mback').onclick = () => { if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (wtMode) closeWorktrees(); else if (hostsMode) closeHosts(); else if (pointsMode) closePoints(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
+$('mback').onclick = () => { if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (wtMode) closeWorktrees(); else if (hostsMode) closeHosts(); else if (pointsMode) closePoints(); else if (cfgMode) closeCfg(); else if (chatsMode) closeChats(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
 $('mfind').onclick = () => setPane(true);
 $('newbtn').onclick = () => newMode ? closeNew() : openNew();
-$('cfgbtn').hidden = !canWrite; $('cfgbtn').onclick = () => { void openCfg(); };   // à distance : montré quand /api/whoami accorde l'écriture
-$('cfgcheck').onclick = () => { void cfgSend('check'); }; $('cfgsave').onclick = () => { void cfgSend('save'); }; $('cfgclose').onclick = () => $('cfgdlg').close();
+$('cfgbtn').hidden = !canWrite; $('cfgbtn').onclick = () => cfgMode ? closeCfg() : openCfg();   // à distance : montré quand /api/whoami accorde l'écriture
+C('cfgcheck').onclick = () => { void cfgSend('check'); }; C('cfgsave').onclick = () => { void cfgSend('save'); }; C('cfgreload').onclick = () => { void cfgLoad(true); };
+C('cfgtext').addEventListener('input', cfgDirtyShow);
 $('bcbtn').onclick = () => bcMode ? closeBc() : openBc();
 $('boardbtn').onclick = () => boardMode ? closeBoard() : openBoard();
 $('mosbtn').onclick = e => { const a = mosbtnAction(mosaicMode, e.shiftKey, window.name === MOSAIC_WIN, NARROW.matches); a === 'close' ? closeMosaic() : a === 'popup' ? mosaicPopup() : openMosaic(); };
