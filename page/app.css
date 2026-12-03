@@ -271,15 +271,20 @@ main { container-type:inline-size; scrollbar-gutter:stable; }
 .vrz { flex:0 0 8px; align-self:stretch; cursor:col-resize; position:relative; touch-action:none; }
 .vrz::after { content:''; position:absolute; left:3px; top:34px; bottom:0; width:2px; border-radius:1px; background:transparent; }
 .vrz:hover::after, .vrz.drag::after { background:var(--mute); }
-/* Colonne « Contexte » : des sections repliables (ce qui est attendu, résumé, fiche de la session, fichiers,
-   prompts). À côté de l'historique, elle a sa hauteur. Ce qui se lit d'un coup (attentes, résumé, fiche) garde sa
-   taille ; les deux listes (fichiers, prompts) se partagent le reste et défilent chacune. Si les premières ne
-   laissent même pas leur minimum aux listes, c'est la colonne entière qui défile, pas la page. */
+/* Colonne « Contexte » : quatre onglets (.ctxtabs), un seul affiché, donc un seul défilement. Un onglet de plusieurs
+   sections repliables (à traiter, session) défile d'un bloc : c'est la colonne qui défile, sous la barre d'onglets
+   qui reste en vue. Une section seule dans son onglet (.solo : fichiers, prompts) prend la hauteur et défile
+   elle-même. Aucune section n'a de hauteur bornée ni de barre à elle à l'intérieur d'un onglet qui défile. */
 .split > .cprompts { display:flex; flex-direction:column; max-height:calc(var(--paneh) + 52px); overflow-x:hidden; overflow-y:auto; }
 .ctxsec { flex:none; min-height:0; display:flex; flex-direction:column; } .ctxsec[hidden] { display:none; }
 .ctxsec > .ctxhr { flex:none; } .ctxsec > .ctxsess { flex:0 1 auto; min-height:0; }
-#ctxs-files:not(.shut) { flex:0 1 auto; min-height:min(96px, 20%); }
-.ctxsec:last-child:not(.shut) { flex:1 1 auto; min-height:min(160px, 30%); }
+.ctxsec.off { display:none; }
+.ctxsec.solo { flex:1 1 auto; } .ctxsec.solo > .ctxsess { flex:1 1 auto; overflow-y:auto; }
+.ctxtabs { flex:none; position:sticky; top:0; z-index:1; display:flex; flex-wrap:wrap; gap:0 2px; margin:22px 0 0; border-bottom:1px solid var(--line); background:var(--bg); } .ctxtabs[hidden] { display:none; }
+.ctab { padding:3px 7px 5px; margin-bottom:-1px; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--mute); font-size:13px; font-weight:600; white-space:nowrap; } .ctab[hidden] { display:none; }
+.ctab:hover { color:var(--ink); } .ctab.on { color:var(--ink); border-bottom-color:var(--ink); } .ctab .cn { font-weight:400; } .ctab.due .cn { color:var(--ask); font-weight:600; }
+.ctxtabs:not([hidden]) ~ .ctxsec.solo > .ctxhr { display:none; }
+.ctxtabs:not([hidden]) ~ .ctxsec > .ctxhr { margin-top:12px; } .ctxtabs:not([hidden]) ~ .ctxsec.solo > :not(.ctxhr) { margin-top:10px; } .ctxtabs:not([hidden]) ~ .ctxsec:not(.off):not([hidden]) ~ .ctxsec > .ctxhr { margin-top:16px; }
 /* Zone large : l'historique et la colonne remplissent exactement la place entre l'en-tête et la zone de réponse,
    au lieu d'une hauteur estimée (--paneh) qui débordait dès que l'en-tête, les tags ou la proposition prenaient
    plus de place : la page défilait alors en plus du panneau (deux défilements pour voir la fin). main ne défile
@@ -297,10 +302,10 @@ main { container-type:inline-size; scrollbar-gutter:stable; }
 .ctxhr { display:flex; align-items:baseline; gap:8px; margin:14px 0 8px; }
 .ctxa { flex:none; margin-left:auto; display:inline-flex; gap:4px; } .ctxa button { font-size:calc(11px * var(--subk, 1)); padding:1px 6px; } body.ro .ctxa { display:none; }
 .ctxh { flex:0 1 auto; min-width:0; text-align:left; margin:0; padding:0; border:0; background:none; color:var(--mute); font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
-.ctxsec:first-child > .ctxhr, .ctxsec[hidden] + .ctxsec > .ctxhr { margin-top:22px; }
+.ctxtabs[hidden] + .ctxsec > .ctxhr, .ctxtabs[hidden] ~ .ctxsec[hidden] + .ctxsec > .ctxhr { margin-top:22px; }
 .ctxh::before { content:'▾ '; } .ctxsec.shut .ctxh::before { content:'▸ '; } .ctxh:hover { color:var(--ink); }
 .ctxsec.shut > :not(.ctxhr) { display:none; }
-.ctxsess { max-height:30vh; overflow-y:auto; padding-right:4px; } #ctxrecap, #ctxsess { max-height:none; overflow-y:visible; } .ctxsess > * + * { margin-top:8px; } .ctxsess > :first-child { margin-top:0; }
+.ctxsess { padding-right:4px; } .ctxsess > * + * { margin-top:8px; } .ctxsess > :first-child { margin-top:0; }
 .twaits.queued .tw { color:var(--ink); font-weight:600; } .twaits.queued .tx { white-space:pre-wrap; overflow-wrap:anywhere; }
 .ctxsess .twb { margin-left:0; flex-wrap:wrap; } .ctxsess .tw > .twb { display:flex; margin-top:2px; }
 .split .prompts { flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:4px; }
