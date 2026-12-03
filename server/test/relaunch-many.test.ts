@@ -88,6 +88,17 @@ describe('relance groupée', () => {
     expect([busy, auto, draft].every(isAlive)).toBe(true);
   });
 
+  test('au-delà d’un lot, rien ne passe en silence : les sessions sont relancées lot après lot', async () => {
+    const p = [fakeSession(), fakeSession(), fakeSession()];
+    const { a, calls } = make(p.map((pid, i) => ({ pid, sessionId: ID(i + 1), status: 'idle', title: 's' + (i + 1) })), { shell: 'pwsh' });
+    a.batchMax = 2;
+    expect(a.startRelaunchMany(p).reply).toMatchObject({ started: true, total: 3 });
+    await new Promise<void>((ok) => { const t = setInterval(() => { if (!a.relaunchJob!.running) { clearInterval(t); ok(); } }, 20); });
+    expect(a.relaunchJob!.result).toEqual({ relaunched: [{ title: 's1', sameTab: true }, { title: 's2', sameTab: true }, { title: 's3', sameTab: true }], skipped: [] });
+    // Lot 1 (deux /exit puis deux reprises), puis lot 2.
+    expect(calls.map((c) => c[0])).toEqual(['send', 'send', 'sendKeys', 'sendKeys', 'send', 'sendKeys']);
+  });
+
   test('une session relancée qui ne redevient pas listée est dite, pas comptée', async () => {
     const p1 = fakeSession();
     const { a } = make([{ pid: p1, sessionId: ID(1), status: 'idle', title: 'un' }], { shell: 'pwsh', comesBack: false, backWaitMs: 60 });

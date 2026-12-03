@@ -416,7 +416,7 @@ export class Actions {
   async closeMany(pids: unknown, rule = 'closable', onDone?: () => void): Promise<Record<string, unknown>> {
     const all = await this.d.openSessions(); const skipped: unknown[] = [];
     const go: Session[] = []; const seen = new Set<number>();
-    for (const p of psArray(pids).slice(0, 60)) {
+    for (const p of psArray(pids)) {
       const id = psIntZero(p);
       const s = all.find((x) => Number(x.pid) === id);
       if (seen.has(id)) continue;
@@ -428,12 +428,16 @@ export class Actions {
       else if (!Actions.closable(s)) { skipped.push({ title: s.title, why: T('ne peut plus se fermer (état changé)', 'can no longer be closed (state changed)') }); onDone?.(); continue; }
       go.push(s);
     }
-    const shells = go.length ? await this.tabShells() : new Map<number, number>();
-    const res = await Promise.all(go.map(async (s) => {
-      let r: Record<string, unknown>;
-      try { r = await this.close(Number(s.pid), false, shells); } catch (e) { r = { error: (e as Error).message }; }
-      onDone?.(); return r;
-    }));
+    // Par lots de `batchMax` fermées ensemble : au-delà, les sessions passaient en silence.
+    const res: Record<string, unknown>[] = [];
+    for (let i = 0; i < go.length; i += this.batchMax) {
+      const shells = await this.tabShells();
+      res.push(...await Promise.all(go.slice(i, i + this.batchMax).map(async (s) => {
+        let r: Record<string, unknown>;
+        try { r = await this.close(Number(s.pid), false, shells); } catch (e) { r = { error: (e as Error).message }; }
+        onDone?.(); return r;
+      })));
+    }
     const closed: unknown[] = [];
     for (const [i, s] of go.entries()) { const r = res[i]!; if (r.error) skipped.push({ title: s.title, why: r.error }); else closed.push({ title: s.title, forced: Boolean(r.forced) }); }
     return { closed, skipped };
@@ -445,7 +449,7 @@ export class Actions {
   #closeJobs = 0;
   startCloseMany(pids: unknown, rule = 'closable'): { reply: Record<string, unknown>; done?: Promise<void> } {
     if (this.closeJob?.running) return { reply: { error: T('une fermeture groupée est déjà en cours', 'a group close is already running') } };
-    const total = new Set(psArray(pids).slice(0, 60).map(psIntZero)).size;
+    const total = new Set(psArray(pids).map(psIntZero)).size;
     const job = { id: ++this.#closeJobs, at: nowMs(), total, settled: 0, running: true, endedAt: null as number | null, result: null as Record<string, unknown> | null };
     this.closeJob = job;
     const done = this.closeMany(pids, rule, () => { job.settled++; })
@@ -510,7 +514,7 @@ export class Actions {
   #relaunchManys = 0;
   startRelaunchMany(pids: unknown): { reply: Record<string, unknown>; done?: Promise<void> } {
     if (this.relaunchJob?.running) return { reply: { error: T('une relance groupée est déjà en cours', 'a group restart is already running') } };
-    const total = new Set(psArray(pids).slice(0, 60).map(psIntZero)).size;
+    const total = new Set(psArray(pids).map(psIntZero)).size;
     const job = { id: ++this.#relaunchManys, at: nowMs(), total, stage: 'exit' as 'exit' | 'resume' | 'back', running: true, endedAt: null as number | null, result: null as Record<string, unknown> | null };
     this.relaunchJob = job;
     const done = this.relaunchMany(pids, (stage) => { job.stage = stage; })
@@ -532,8 +536,17 @@ export class Actions {
    *  Une session au travail, bloquée sur un dialogue ou dont l'invite porte un brouillon est sautée, jamais arrêtée.
    *  `onStage` est appelé au début des reprises puis du contrôle (étape de la relance de fond). */
   async relaunchMany(pids: unknown, onStage?: (stage: 'resume' | 'back') => void): Promise<Record<string, unknown>> {
-    const all = await this.d.openSessions();
     const relaunched: { title: string | null; sameTab: boolean }[] = []; const skipped: { title: string | null; why: string }[] = [];
+    // Par lots de `batchMax` : au-delà, les sessions passaient en silence. Chaque lot fait ses trois temps en entier.
+    const list = [...new Set(psArray(pids).map(psIntZero))];
+    for (let i = 0; i < list.length; i += this.batchMax) await this.#relaunchBatch(list.slice(i, i + this.batchMax), relaunched, skipped, onStage);
+    return { relaunched, skipped };
+  }
+  /** Taille d'un lot de la relance et de la fermeture groupées : autant de /exit et de reprises à la fois, pas plus. */
+  batchMax = 60;
+  async #relaunchBatch(pids: number[], relaunched: { title: string | null; sameTab: boolean }[], skipped: { title: string | null; why: string }[],
+    onStage?: (stage: 'resume' | 'back') => void): Promise<void> {
+    const all = await this.d.openSessions();
     const parents = new Map<number, number>(); const shells = new Map<number, string>();
     try { for (const p of await this.d.driver.call('procs', { name: 'claude', commandLine: true }) as { pid: number; parent?: number }[]) if (p.parent) parents.set(p.pid, p.parent); } catch { /* sans parent connu : nouvel onglet */ }
     for (const name of Object.keys(SHELL_RESUME).filter((n) => WINDOWS_SHELLS.has(n) !== this.posix)) {
@@ -546,8 +559,7 @@ export class Actions {
     // 1. /exit à chaque session qui peut la recevoir. Tout ce qui empêcherait la reprise est vérifié AVANT.
     const out: { s: Session; pid: number; cwd: string; shell: number | null; line: string; sameTab: boolean }[] = [];
     const seen = new Set<number>();
-    for (const p of psArray(pids).slice(0, 60)) {
-      const pid = psIntZero(p);
+    for (const pid of pids) {
       const s = all.find((x) => Number(x.pid) === pid);
       if (!s || seen.has(pid)) continue;
       seen.add(pid);
@@ -610,7 +622,6 @@ export class Actions {
       } else { relaunched.push({ title: o.s.title, sameTab: o.sameTab }); log(o.s, o.pid, 0, `relancée ${where}`); }
       addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid: o.pid, sessionId: o.s.sessionId, title: o.s.title, text: '(relance groupée)' }));
     }
-    return { relaunched, skipped };
   }
 
   resumeTab(id: string, cwd: string): string { return `nt -d "${cwd}" pwsh -NoExit -Command "claude ${this.d.cfg.claudeArgs} --resume ${id}"`; }

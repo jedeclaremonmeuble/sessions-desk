@@ -43,6 +43,15 @@ describe('fermeture groupée', () => {
     expect(log.slice(-3).map((l) => JSON.parse(l).text)).toEqual(['(fermeture)', '(fermeture)', '(fermeture)']);
   });
 
+  test('au-delà d’un lot, rien ne passe en silence : les sessions sont fermées lot après lot', async () => {
+    const p = [fakeSession(), fakeSession(), fakeSession()];
+    const a = make(p.map((x, i) => idle(x, i + 1)), 100);
+    a.batchMax = 2;
+    const r = await a.closeMany(p, 'idle');
+    expect(r).toEqual({ closed: [{ title: 's1', forced: false }, { title: 's2', forced: false }, { title: 's3', forced: false }], skipped: [] });
+    expect(p.some(isAlive)).toBe(false);
+  });
+
   test('en fond : réponse immédiate, avancement publié, une seule à la fois, bilan à la fin', async () => {
     const p1 = fakeSession(), p2 = fakeSession(), busy = fakeSession();
     const a = make([idle(p1, 1), idle(p2, 2), { pid: busy, sessionId: ID(3), status: 'busy', title: 'travaille' }], 800);
