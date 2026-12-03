@@ -1097,25 +1097,26 @@ button.danger { color:var(--waiting); } button.danger:hover { border-color:var(-
 .cfgerr.warn { border-color:var(--ask); color:var(--ask); }
 .cfgerr ul { margin:4px 0 0; padding-left:18px; }
 .cfgerr summary { cursor:pointer; }
-.cfgdlg { width:min(900px, calc(94vw / var(--zoom, 1))); height:min(760px, calc(90vh / var(--zoom, 1))); padding:12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); }
-.cfgdlg[open] { display:flex; flex-direction:column; gap:6px; }
-.cfgdlg::backdrop { background:rgba(0,0,0,.35); }
-.cfgfile, .cfgprot { color:var(--mute); font-size:calc(12px * var(--subk, 1)); word-break:break-all; }
-.cfgdlg textarea { flex:1; min-height:200px; resize:none; font:12px/1.45 ui-monospace, Consolas, monospace; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:8px; tab-size:2; }
+/* Écran « Configuration du poste » (?view=config) : titre, onglets et compte rendu fixes, l'onglet affiché défile seul —
+   l'éditeur du fichier prend toute la hauteur qui reste. */
+main:has(> .cfgpage) { display:flex; flex-direction:column; overflow:hidden; }
+.cfgpage { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; } .cfgpage[hidden] { display:none; }
+.cfghead .dtitle { margin:0; }
+.cfgtabs { flex:none; display:flex; flex-wrap:wrap; gap:0 6px; border-bottom:1px solid var(--line); } .cfgtabs .ctab { padding:5px 8px 7px; font-size:14px; }
+.cfgpane { flex:1; min-height:0; overflow:auto; } .cfgpane[hidden] { display:none; }
+.cfgpane.file { display:flex; flex-direction:column; gap:8px; overflow:visible; } .cfgpane.file[hidden] { display:none; }
+.cfgfile, .cfgprot { color:var(--mute); font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
+.cfgprot { flex:none; }
+.cfgpage textarea { flex:1; min-height:200px; resize:none; font:12px/1.45 ui-monospace, Consolas, monospace; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:8px; tab-size:2; }
 .cfged { flex:1; min-height:200px; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
-.cfgout { font-size:calc(12px * var(--subk, 1)); max-height:22vh; overflow:auto; }
+.cfgout { flex:none; font-size:calc(12px * var(--subk, 1)); max-height:22vh; overflow:auto; } .cfgout:empty { display:none; }
 .cfgout .bad { color:var(--waiting); } .cfgout .ok { color:var(--busy); } .cfgout .warn { color:var(--ask); }
-.cfgbtns { display:flex; gap:8px; justify-content:flex-end; }
-/* Dossiers de « Nouvelle session » (newSession.folders), en tête de la fenêtre de configuration. */
-.cfgfold { border:1px solid var(--line); border-radius:6px; padding:6px 8px; max-height:30vh; overflow:auto; flex:none; }
-/* Réglages de Claude Code (settings.json) : repliés par défaut, une ligne par réglage. */
-.cfgcc { border:1px solid var(--line); border-radius:6px; padding:6px 8px; flex:none; }
-.cfgcc > summary { cursor:pointer; font-weight:600; }
-/* Ouvert, il prend la place de l'éditeur de config.json : la fenêtre ne défile pas et « Fermer » reste visible. */
-.cfgcc[open] { flex:1; min-height:0; overflow:auto; }
-.cfgcc[open] > div { margin-top:6px; }
-.cfgcc[open] > summary { position:sticky; top:-6px; z-index:1; margin-top:-6px; padding:6px 0; background:var(--card); }
-.cfgdlg:has(.cfgcc[open]) :is(.cfgprot, textarea, .cfged, #cfgcheck, #cfgsave) { display:none; }
+.cfgbtns { flex:none; display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; align-items:center; }
+.cfgdirty { margin-right:auto; color:var(--ask); font-size:calc(12px * var(--subk, 1)); }
+/* Onglet des dossiers de « Nouvelle session » (newSession.folders). */
+.cfgfold { max-width:900px; }
+/* Onglet des réglages de Claude Code (settings.json) : une ligne par réglage. */
+.cfgcc { max-width:900px; }
 .cfgccgrp { margin:8px 0 2px; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); }
 .cfgccrow { display:flex; align-items:center; gap:8px; padding:5px 0; border-top:1px solid var(--line); }
 .cfgcclab { flex:1; min-width:0; }

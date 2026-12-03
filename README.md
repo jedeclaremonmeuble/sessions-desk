@@ -679,20 +679,22 @@ page says which. A file that becomes unreadable while the server runs leaves the
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
 watcher read the file again at each pass.
 
-The ⚙ button of the page (in the `⋯` menu) opens the file in an editor, on this machine or remotely through the
+The ⚙ button of the page (in the `⋯` menu) opens the configuration screen (`?view=config`), three tabs: the file in
+an editor, the "New session" folders and the Claude Code settings. It opens on this machine or remotely through the
 tailnet: remotely for the owner of the machine only, under the same rule as any remote write. The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
 `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
-previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
+previous version is kept as `config.json.bak-page-<date>` (the 5 latest). A text changed and not saved survives leaving
+the screen: it is still there when the screen is opened again, until it is saved or discarded.
 
-`newSession.folders` is the one protected key with a gesture of its own: the list at the top of that window adds or
+`newSession.folders` is the one protected key with a gesture of its own: the "New session" folders tab of that screen adds or
 removes one folder at a time, on this machine or remotely. A folder added must exist on the machine (absolute path,
-no `;` or `"`); only the list is rewritten in the file, which keeps its layout. The "New session" form links to it.
+no `;` or `"`); only the list is rewritten in the file, which keeps its layout. The "New session" form links to it, in a new browser tab.
 
-**Claude Code settings.** The same window has a folded block, "Claude Code settings", for the settings of Claude Code
+**Claude Code settings.** The same screen has a tab, "Claude Code settings", for the settings of Claude Code
 itself that change what this page shows — they live in the user's `~/.claude/settings.json`, not in `config.json`.
 Each line gives the value set in the file and the documented default; saving an empty field removes the setting
 (back to the default). The list is closed, and holds plain values only:

@@ -206,3 +206,33 @@ describe('page : schémas donnés à l’éditeur (cfgSchemas)', () => {
     for (const t of ['{ "ui": ', '', '{ "$schema": 3 }', '{ "$schema": "" }', '[]', 'null']) expect(cfgSchemas(schema, own, t), t).toHaveLength(1);
   });
 });
+
+describe('page : la configuration est un écran, plus une fenêtre de dialogue', () => {
+  const js = pageSource().replace(/\r\n/g, '\n');
+  const html =readFileSync(join(PAGE_DIR, 'index.html'), 'utf8');
+  test('index.html porte le nœud de l’écran et ses trois onglets, aucun <dialog>', () => {
+    expect(html).not.toMatch(/<dialog\b/);
+    expect(html).toMatch(/<section id="cfgpage" class="cfgpage" hidden>/);
+    for (const t of ['file', 'folders', 'claude']) expect(html, t).toContain(`id="cfgp-${t}"`);
+  });
+  test('adresse, bouton, palette et retour mènent à l’écran et en sortent', () => {
+    expect(js).toContain("if (cfgMode) return { view: 'config', tab: cfgTab };");
+    expect(js).toContain("else if (r.view === 'config') openCfg(r.tab);");
+    expect(js).toContain("$('cfgbtn').onclick = () => cfgMode ? closeCfg() : openCfg();");
+    expect(js).toContain('if (cfgMode) { renderCfg(); return; }');
+    expect(js).toContain('else if (cfgMode) closeCfg();');
+  });
+  test('ouvrir un autre écran ou une session ferme celui-ci', () => {
+    for (const f of ['openBoard', 'openMosaic', 'openChats', 'openLauncher', 'openDeploys', 'openWorktrees', 'openHosts', 'openPoints', 'openNew', 'openBc']) expect(js, f).toMatch(new RegExp(`\\nfunction ${f}\\([^)]*\\) \\{[^\\n]*\\n?[^\\n]*cfgMode = false;`));
+    expect(js).toMatch(/\n {2}selected = key; lastScreen = null;[^\n]*cfgMode = false;/);
+    expect(js).toMatch(/\n {2}findMode = false;[^\n]*cfgMode = false;[^\n]*clearInterval\(wtTimer\);/);   // openReview
+  });
+  test('hors de l’écran son nœud n’est plus dans le document : rien ne s’y lit par $()', () => {
+    const body = /\nconst cfgRoot = [\s\S]*?\nasync function post\(path\) \{/.exec(js);
+    if (!body) throw new Error('section de la configuration introuvable dans la page');
+    expect(body[0]).not.toMatch(/\$\('cfg/);
+  });
+  test('un texte modifié et pas enregistré retient le rechargement à chaud de la page', () => {
+    expect(js).toMatch(/\nfunction typing\(\) \{[\s\S]*?cfgDirty\(\)[\s\S]*?\n\}\n/);
+  });
+});

@@ -32,6 +32,16 @@ describe('routeUrl / routeParse', () => {
     expect(routeUrl({ view: 'board', q: '' })).toBe('?view=board');
     for (const view of ['board', 'launcher', 'deploys', 'chats', 'new', 'bc']) expect(routeParse(routeUrl({ view }))).toEqual({ view });
   });
+  test('la configuration du poste : ?view=config, l’onglet dans l’adresse sauf celui du fichier', () => {
+    expect(routeUrl({ view: 'config', tab: 'file' })).toBe('?view=config');
+    expect(routeParse('?view=config')).toEqual({ view: 'config', tab: 'file' });
+    for (const tab of ['folders', 'claude']) {
+      expect(routeUrl({ view: 'config', tab })).toBe('?view=config&tab=' + tab);
+      expect(routeParse(routeUrl({ view: 'config', tab }))).toEqual({ view: 'config', tab });
+    }
+    expect(routeParse('?view=config&tab=nimporte')).toEqual({ view: 'config', tab: 'file' });
+    expect(routeUrl({ view: 'board', tab: 'claude' })).toBe('?view=board');   // l'onglet n'appartient qu'à cet écran
+  });
   test('la recherche garde ses mots, accents et espaces compris', () => {
     const url = routeUrl({ view: 'find', q: 'déploiement à chaud' });
     expect(routeParse(url)).toEqual({ view: 'find', q: 'déploiement à chaud' });

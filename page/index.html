@@ -78,16 +78,19 @@
   <div id="mbar"><button id="mback" title="Revenir à la liste des sessions  ( Échap )">← Sessions</button><span id="mtitle"></span><span id="mflt"></span></div>
   <main id="main"><div class="loader fill" role="status" aria-label="Chargement"><span class="ring"></span></div></main>
 </div>
-<dialog id="cfgdlg" class="cfgdlg">
-  <div class="cfghead"><b id="cfgtitle">Configuration du poste</b> <span id="cfgfile" class="cfgfile"></span></div>
-  <div id="cfgfold" class="cfgfold"></div>
-  <details id="cfgcc" class="cfgcc"><summary id="cfgccsum">Réglages de Claude Code</summary><div id="cfgccbody"></div></details>
-  <div id="cfgprot" class="cfgprot"></div>
-  <textarea id="cfgtext" spellcheck="false" autocomplete="off"></textarea>
-  <div id="cfged" class="cfged" hidden></div>
+<section id="cfgpage" class="cfgpage" hidden>
+  <div class="cfghead"><div class="dtitle" id="cfgtitle">Configuration du poste</div><div id="cfgfile" class="cfgfile"></div></div>
+  <div id="cfgtabs" class="cfgtabs" role="tablist"></div>
   <div id="cfgout" class="cfgout" role="status" aria-live="polite"></div>
-  <div class="cfgbtns"><button id="cfgcheck">Vérifier</button><button id="cfgsave">Enregistrer</button><button id="cfgclose">Fermer</button></div>
-</dialog>
+  <div id="cfgp-file" class="cfgpane file" role="tabpanel">
+    <div id="cfgprot" class="cfgprot"></div>
+    <textarea id="cfgtext" spellcheck="false" autocomplete="off"></textarea>
+    <div id="cfged" class="cfged" hidden></div>
+    <div class="cfgbtns"><span id="cfgdirty" class="cfgdirty" hidden></span><button id="cfgreload">Recharger</button><button id="cfgcheck">Vérifier</button><button id="cfgsave" class="primary">Enregistrer</button></div>
+  </div>
+  <div id="cfgp-folders" class="cfgpane" role="tabpanel" hidden><div id="cfgfold" class="cfgfold"></div></div>
+  <div id="cfgp-claude" class="cfgpane" role="tabpanel" hidden><div id="cfgccbody" class="cfgcc"></div></div>
+</section>
 <script src="/app.js"></script>
 <script src="/launcher.js"></script>
 <script src="/teams.js"></script>
