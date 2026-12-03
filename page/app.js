@@ -2163,19 +2163,24 @@ function valsDialog(head, get, sess, sid) {
 // `get` rend les validations du moment (pour « Rafraîchir » dans la boîte) ; `sess` nomme la session de chaque question.
 function valsBlock(key, items, head, get, sess, sid) {
   const sig = valsFoldSig(items), d = el('details', 'twaits vals');
-  d.open = valsFolded[key] !== sig;
+  foldKeep(d, key, sig);
   const sum = el('summary', 'vh', head), big = el('button', 'vexp', '⤢');
   big.title = T('Lire le fil en grand', 'Read the thread in a large view');
   big.onclick = e => { e.preventDefault(); e.stopPropagation(); valsDialog(head, get || (() => items), sess, sid); };
   sum.append(big); d.append(sum);
   for (const i of items) d.append(valRow(i, false, sess, sid));
+  return d;
+}
+// Un bloc repliable de l'onglet « À traiter » (validations, points de la session) : replié, il le reste tant que sa
+// signature `sig` ne change pas — quelque chose de nouveau le rouvre. Retenu dans le navigateur, 200 blocs au plus.
+function foldKeep(d, key, sig) {
+  d.open = valsFolded[key] !== sig;
   d.ontoggle = () => {
     if (d.open === (valsFolded[key] !== sig)) return;
     if (d.open) delete valsFolded[key]; else { delete valsFolded[key]; valsFolded[key] = sig; }
     const keys = Object.keys(valsFolded); for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete valsFolded[k];
     try { localStorage.setItem(VALS_FOLD_KEY, JSON.stringify(valsFolded)); } catch {}
   };
-  return d;
 }
 const validationsOf = it => { const t = hostOf(it, data).teams; return (t && t.validations && it.sessionId && t.validations[it.sessionId]) || null; };
 
@@ -3257,11 +3262,12 @@ function pointPick(v, p) {
 // LE BLOC DES POINTS du détail, avec ce que la session attend : ce qu'elle a remis à plus tard (points ouverts, lus
 // dans son message) et ce qu'elle a signalé en livrant (points d'attention, déclarés par `sd caveat`), dans une seule
 // liste — d'abord ce qui est à lire, puis ce qui est à reprendre, enfin ce qui a déjà été vu. Chaque ligne dit sa
-// nature et garde ses gestes. null sans aucun point.
+// nature et garde ses gestes. Repliable comme les validations : un point nouveau le rouvre. null sans aucun point.
 function pointsBlock(it) {
   const pts = pointsOf(it), rows = attentionRows(attentionOf(it)); if (!pts.length && !rows.length) return null;
-  const unseen = rows.filter(r => r.open), todo = pts.length + unseen.length, box = el('div', 'twaits points' + (todo ? '' : ' seen'));
-  const h = el('div', 'vh', T('📌 Points de la session — ', '📌 Points of the session — ') + (todo ? T(todo + ' à traiter', todo + ' to handle') : T('tous vus', 'all seen')));
+  const unseen = rows.filter(r => r.open), todo = pts.length + unseen.length, box = el('details', 'twaits points' + (todo ? '' : ' seen'));
+  foldKeep(box, 'p:' + it.sessionId, [...pts.map(p => p.id), ...unseen.map(r => r.id || r.text)].join('|'));
+  const h = el('summary', 'vh', T('📌 Points de la session — ', '📌 Points of the session — ') + (todo ? T(todo + ' à traiter', todo + ' to handle') : T('tous vus', 'all seen')));
   h.title = T('Ce que la session a remis à plus tard à la fin d’un message, et ce qu’elle a signalé en livrant (sd caveat). Tant qu’il en reste un à traiter, elle n’est pas fermée seule.',
     'What the session put off at the end of a message, and what it flagged when delivering (sd caveat). While one is left to handle, the session is not closed by itself.');
   box.append(h);
@@ -4206,7 +4212,17 @@ const STAGES = [['cadrer', T('À cadrer', 'To scope')], ['cours', T('En cours', 
 // « Remise parrainage… » alors qu'elle parle de HD-111111. Le serveur donne le dernier HD cité dans ses prompts
 // tapés (topicHd, absent si c'est déjà celui du 1er message) : on l'affiche « → HD-… » à côté du titre quand le titre ne le cite pas déjà.
 const driftHd = it => it.topicHd && !String(it.title || '').toUpperCase().includes(it.topicHd) ? it.topicHd : null;
-const driftTag = it => { const h = driftHd(it); if (!h) return null; const t = el('span', 'tag drift', '→ ' + h); t.title = T('Dernier ticket cité dans cette session : le titre décrit son premier sujet', 'Last ticket mentioned in this session: the title describes its first topic'); return t; };
+// Le serveur dit aussi de quoi la session parle maintenant (it.topic, topic.ts : titre de sa pull request courante ou
+// de ce ticket, à défaut son dernier résumé) : ce texte suit la flèche, coupé à `max` caractères, entier dans l'infobulle.
+// Pure (testée).
+function topicText(it, max) {
+  const tp = it && it.topic && typeof it.topic.text === 'string' && it.topic.text ? it.topic : null, h = driftHd(it);
+  if (!tp) return h ? { short: h, full: h, from: 'hd' } : null;
+  const ref = tp.ref || (tp.from === 'recap' ? h : null), full = (ref ? ref + ' · ' : '') + tp.text;
+  return { short: full.length > max ? full.slice(0, max - 1).trimEnd() + '…' : full, full, from: tp.from };
+}
+const TOPIC_WHY = () => ({ hd: T('Dernier ticket cité dans cette session', 'Last ticket mentioned in this session'), ticket: T('Sujet actuel : le dernier ticket cité dans cette session', 'Current topic: the last ticket mentioned in this session'), pr: T('Sujet actuel : la pull request en cours de cette session', 'Current topic: the current pull request of this session'), recap: T('Sujet actuel : le dernier résumé écrit par Claude Code', 'Current topic: the last summary written by Claude Code') });
+const driftTag = (it, max) => { const x = topicText(it, max || 48); if (!x) return null; const t = el('span', 'tag drift', '→ ' + x.short); t.title = (x.from === 'hd' ? '' : x.full + '\n') + TOPIC_WHY()[x.from] + T(' — le titre décrit son premier sujet, Claude Code ne le réécrit pas', ' — the title describes its first topic, Claude Code does not rewrite it'); return t; };
 const hdOf = it => { const ids = citedIds([it.title, it.name, ...(it.prompts || []).map(p => p.text)].join(' ')); return ids.length ? refOf(ids[0]).toUpperCase() : null; };
 function stageOf(it) {
   const p = it.pr && it.prInfo ? it.prInfo : null;
@@ -8558,7 +8574,7 @@ function renderDetail(force) {
   const stick = $('dstick'); stick.className = it.state + ($('main').scrollTop > 0 ? ' stuck' : '');
   const sinfo = $('dsinfo'); sinfo.replaceChildren();
   const head = $('head'); head.replaceChildren(); head.className = it.state;
-  { const dt = el('div', 'dtitle', label(it)), d = driftTag(it); dt.title = label(it); if (d) dt.append(d); sinfo.append(dt); }
+  { const dt = el('div', 'dtitle', label(it)), d = driftTag(it, 90); dt.title = label(it); if (d) dt.append(d); sinfo.append(dt); }
   const sline = el('div', 'sline'); sinfo.append(sline);
   // Session d'un autre poste : dit en tête de la ligne d'état, avec le lien vers la page de ce poste (ce qui ne se fait que là-bas est dans l'infobulle).
   if (it.kind === 'peer') {
@@ -10318,6 +10334,18 @@ const AGENT_KIND = { diagnostic:'diag', suite:'diag', relance:'diag', reveil:'di
 // (testée) : renvoie { title, ctx, msgs: [{ at, from, text, files, mark }], rest } ou null.
 function relayMsg(t) {
   t = String(t == null ? '' : t).replace(/\n*<\/?pasted_content\b[^>]*>\n*/g, '').trim();
+  // Réaction sans réponse écrite (teams-watcher, reactionText) : qui a réagi, avec quoi et quand, sous ton message ;
+  // le titre montre la réaction posée (le texte commence toujours par 👍, même pour un ❤️).
+  let x = /^👍 Réaction sans réponse écrite dans le fil (?:« ([\s\S]+?) »|ton interlocuteur) : ([\s\S]+?) (?:a|ont) réagi à ton message du (\S+ \S+) « ([\s\S]*?) »\. Rien n'a été écrit\.(?: ([\s\S]*))?$/u.exec(t);
+  if (x) {
+    const by = [...x[2].matchAll(/(?:^|, )(.+?) \((\S+) (\d\d\/\d\d \d\d:\d\d)(?:, message [^)]*)?\)/gu)].map(y => ({ name: y[1], r: y[2], at: y[3] }));
+    const names = by.length ? by.map(b => b.name) : [x[2]], rs = [...new Set(by.map(b => b.r))];
+    return { title: (rs.length ? rs.join('') : '👍') + T(' Réaction Teams · ', ' Teams reaction · ') + names.join(', '),
+      ctx: T('sur ton message du ', 'on your message of ') + x[3] + (x[1] ? T(', fil « ', ', thread « ') + x[1] + ' »' : '') + T(' — rien n’a été écrit', ' — nothing written'),
+      msgs: [{ at: x[3], from: T('Ton message', 'Your message'), text: x[4], files: '', mark: false, own: true },
+        ...by.map(b => ({ at: b.at, from: b.name, text: b.r + T(' a réagi, sans rien écrire', ' reacted, without writing anything'), files: '', mark: false }))],
+      rest: (x[5] || '').trim() };
+  }
   if (!/^(💬|📧|🔔|📥|🔗|🎫) /u.test(t)) return null;
   const first = t.search(/(?:➤ )?\[\d\d\/\d\d \d\d:\d\d\] /);
   let head = first < 0 ? t : t.slice(0, first), body = '', rest = '';
@@ -10329,7 +10357,7 @@ function relayMsg(t) {
     body = after.slice(0, cut); rest = after.slice(cut).trim();
   }
   head = head.trim().replace(/\s*(?:Ses messages|Les derniers messages)\s*:$/, '');
-  let x, title = head, ctx = '', sender = '', own = null;
+  let title = head, ctx = '', sender = '', own = null;
   // Relance demandée sur un ticket : une seule phrase d'en-tête, puis la consigne (pas de message daté).
   if (first < 0 && (x = /^(🔔 Relance sur le [\s\S]*?« [\s\S]*? »\.) ([\s\S]*)$/u.exec(head))) { head = x[1]; rest = (x[2] + ' ' + rest).trim(); }
   // Libellé d'un email côté veille : « destinataires (email « objet ») », « email « objet » » ou un nom seul.

@@ -1005,8 +1005,9 @@ export class Server {
             void this.claudeCode?.maybeRun(now);
             this.workflows?.maybeRun(now);
             this.environments?.maybeRun(now);
-            // Tickets que des points attendent (point-tickets.ts) : lus par le serveur principal en écriture, passe détachée.
-            if (this.cfg.primary && this.cfg.allowWrite && !this.cfg.noBackground) this.d.pointTickets.maybeRun(now, this.cfg.modules.tickets, this.d.points.awaiting());
+            // Tickets que des points attendent (point-tickets.ts), et ceux dont une session ouverte parle sans que leur titre
+            // soit connu (topic.ts) : lus par le serveur principal en écriture, passe détachée.
+            if (this.cfg.primary && this.cfg.allowWrite && !this.cfg.noBackground) { const wanted = [...this.d.topicWanted]; this.d.topicWanted.clear(); this.d.pointTickets.maybeRun(now, this.cfg.modules.tickets, this.d.points.awaiting(), wanted); }
             this.connections?.maybeRun(this.cfg.modules.connections, now);
             // Identité absente (serveur lancé avant Tailscale) : relue toutes les 30 s ; sinon `tailscale serve` chaque minute.
             if (now - this.#relayCheckedAt >= (this.remoteOrigin === null ? 30_000 : 60_000)) { void this.checkRelay(); void this.#ensureRelay(); }
