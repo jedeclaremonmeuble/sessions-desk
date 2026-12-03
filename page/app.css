@@ -139,7 +139,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .twaits.sched .tx.warn { color:var(--ask); font-weight:600; }
 .tw.points, .tag.points { color:var(--ask); font-weight:600; } .tw.points.ko, .tag.points.ko { color:var(--waiting); }
 .twaits.points { border-left:3px solid var(--ask); padding:4px 8px; background:color-mix(in srgb, var(--ask) 8%, transparent); border-radius:0 6px 6px 0; } .twaits.points.seen { border-left-color:var(--line); background:none; }
-.twaits.points .vh { font-weight:600; color:var(--ask); } .twaits.points.seen .vh { color:var(--mute); font-weight:400; }
+.twaits.points .vh { font-weight:600; color:var(--ask); } .twaits.points > summary.vh { cursor:pointer; } .twaits.points:not([open]) { padding-bottom:4px; } .twaits.points.seen .vh { color:var(--mute); font-weight:400; }
 .twaits.points .tw.pt { color:var(--ink); overflow-wrap:anywhere; } .twaits.points .tw.pt > b { color:var(--mute); font-weight:600; } .twaits.points .tw.pt.def > b { color:var(--waiting); } .twaits.points .tw.pt.ack, .twaits.points .tw.pt.ack > b { color:var(--mute); font-weight:400; }
 .twaits.points .tx.aw.ok { color:var(--done); font-weight:600; }
 .twaits.points.ptcard { margin:10px 0; max-width:1000px; font-size:calc(13px * var(--subk, 1)); } .twaits.points.ptcard .vh .tx { color:var(--mute); font-weight:400; }
@@ -317,7 +317,7 @@ main { container-type:inline-size; scrollbar-gutter:stable; }
 .ctxtabs[hidden] + .ctxsec > .ctxhr, .ctxtabs[hidden] ~ .ctxsec[hidden] + .ctxsec > .ctxhr { margin-top:22px; }
 .ctxh::before { content:'▾ '; } .ctxsec.shut .ctxh::before { content:'▸ '; } .ctxh:hover { color:var(--ink); }
 .ctxsec.shut > :not(.ctxhr) { display:none; }
-.ctxsess { padding-right:4px; } .ctxsess > * + * { margin-top:8px; } .ctxsess > :first-child { margin-top:0; }
+.ctxsess { padding-right:4px; } .ctxsess > * + * { margin-top:8px; } #ctxwait > * + * { margin-top:14px; }   /* blocs de « À traiter » bien séparés */ .ctxsess > :first-child { margin-top:0; }
 .twaits.queued .tw { color:var(--ink); font-weight:600; } .twaits.queued .tx { white-space:pre-wrap; overflow-wrap:anywhere; }
 .ctxsess .twb { margin-left:0; flex-wrap:wrap; } .ctxsess .tw > .twb { display:flex; margin-top:2px; }
 .split .prompts { flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:4px; }

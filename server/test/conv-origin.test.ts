@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { transcriptLine, type Item } from '../src/transcript.ts';
+import { reactionText, type Wait } from '../src/teams-watcher.ts';
 import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');
@@ -206,6 +207,26 @@ describe('page : message remis par la veille de messagerie', () => {
     // Relance demandée par la personne, ou veille sans nom : personne à nommer dans le titre.
     expect(convOrigin({ r: 'user', t: '🔔 Relance Teams 2/2 — Alex demande une relance maintenant, à ton message « Et donc ? » (chatId 19:x@example.com). Si besoin, relance.' }, null).who).toBe('🔔 Relance Teams 2/2');
     expect(convOrigin({ r: 'user', t: '🔔 Relance Teams 1/2 — pas de réponse de ton interlocuteur depuis 22/11 10:00, à ton message « Et donc ? » (chatId 19:x@example.com). Si besoin, relance.' }, null).who).toBe('🔔 Relance Teams 1/2');
+  });
+  test('réaction sans réponse écrite : la réaction et son auteur en titre, ton message puis la réaction, la consigne à part', () => {
+    // Le texte tel que la veille le remet (reactionText), pour ne pas dériver de son format.
+    const at = (h: number, m: number) => Date.UTC(2026, 11, 3, h - 1, m);   // heure de Paris en hiver
+    const w = { chatLabel: 'Paul Test', firstSentAt: at(10, 0), sentAt: at(10, 0), excerpt: 'C’est livré, « tout » est en ligne.' } as unknown as Wait;
+    const one = convOrigin({ r: 'user', t: reactionText(w, [{ name: 'Paul Test', at: at(11, 5), reaction: '❤️' }], 'sd act dismiss s1 m1') }, null);
+    expect(one.cls).toBe('relay');
+    expect(one.who).toBe('❤️ Réaction Teams · Paul Test');
+    expect(one.relay!.ctx).toBe('sur ton message du 03/12 10:00, fil « Paul Test » — rien n’a été écrit');
+    expect(one.relay!.msgs).toEqual([
+      { at: '03/12 10:00', from: 'Ton message', text: 'C’est livré, « tout » est en ligne.', files: '', mark: false, own: true },
+      { at: '03/12 11:05', from: 'Paul Test', text: '❤️ a réagi, sans rien écrire', files: '', mark: false }]);
+    expect(one.relay!.rest).toMatch(/^À toi de juger selon ta question\. [\s\S]*sd act dismiss s1 m1[\s\S]*relances suivent leur cours\.$/);
+    // Deux personnes sur une question métier déclarée, fil sans nom : les deux réactions, la commande d'enregistrement à part.
+    const val = { open: [{ q: 'Q1', question: 'On valide ?', to: 'Paul Test' }], record: 'sd validation record', ids: ['r1', 'r2'] } as unknown as Parameters<typeof reactionText>[3];
+    const two = convOrigin({ r: 'user', t: reactionText({ ...w, chatLabel: null }, [{ name: 'Paul Test', at: at(11, 5), reaction: '👍' }, { name: 'Alex Test', at: at(11, 6), reaction: '👍🏽' }], 'x', val) }, null);
+    expect(two.who).toBe('👍👍🏽 Réaction Teams · Paul Test, Alex Test');
+    expect(two.relay!.ctx).toBe('sur ton message du 03/12 10:00 — rien n’a été écrit');
+    expect(two.relay!.msgs.map((g) => g.from + ' · ' + g.at)).toEqual(['Ton message · 03/12 10:00', 'Paul Test · 03/12 11:05', 'Alex Test · 03/12 11:06']);
+    expect(two.relay!.rest).toMatch(/^Questions déclarées dans ce fil : [\s\S]*sd validation record/);
   });
   test('email : expéditeur et objet en titre, destinataires de ton email dans le contexte', () => {
     const tail = ' — conversationId AAA, dernier message id BBB. [23/11 08:00] Paul Test : « d’accord » (pièces jointes : devis.pdf)' + HINT;

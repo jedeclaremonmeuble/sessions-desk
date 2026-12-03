@@ -140,11 +140,11 @@ describe('annonce', () => {
   test('une PR attendue déjà mergée est redemandée une fois, pour sa date de merge ; les autres états définitifs jamais', () => {
     expect(prRefreshDue(undefined, false)).toBe(true);
     expect(prRefreshDue({ state: 'OPEN' }, false)).toBe(true);
-    expect(prRefreshDue({ state: 'CLOSED' }, true)).toBe(false);
-    expect(prRefreshDue({ state: 'MERGED' }, false)).toBe(false);
+    expect(prRefreshDue({ state: 'CLOSED', title: 'x' }, true)).toBe(false);
+    expect(prRefreshDue({ state: 'MERGED', title: 'x' }, false)).toBe(false);
     expect(prRefreshDue({ state: 'MERGED' }, true)).toBe(true);
     expect(prRefreshDue({ state: 'MERGED', mergedAt: null }, true)).toBe(true);
-    expect(prRefreshDue({ state: 'merged', mergedAt: 500 }, true)).toBe(false);
+    expect(prRefreshDue({ state: 'merged', mergedAt: 500, title: null }, true)).toBe(false);
   });
   test('chaque point une seule fois, même après un redémarrage', () => {
     const file = join(dir, 'told.json'), seen = seenAs({ [REPO + '/pull/42']: { state: 'MERGED', mergedAt: 500 } });

@@ -21,6 +21,8 @@ export const EVERY_MS = 10 * 60_000;
 export const FIRST_READ_MS = 60_000;
 export const MAX_PER_PASS = 25;
 const TIMEOUT_MS = 20_000, KEEP = 300;
+/** Un ticket demandé pour son seul titre et resté illisible n'est pas relu avant ce délai. */
+export const TITLE_RETRY_MS = 60 * 60_000;
 
 /** Un point resté ouvert qui attend quelque chose : sa session, lui-même, ce qu'il attend. */
 export interface Awaiting { sessionId: string; pointId: string; text: string; wait: string; /** Quand le point a été noté (ms). */ since?: number }
@@ -76,6 +78,8 @@ export class PointTickets {
   /** « session|point|ticket » déjà annoncé → quand. */
   #told = new Map<string, number>();
   #started = 0; #running = false;
+  /** Tickets lus pour leur seul titre dont la lecture a échoué → quand : pas redemandés avant TITLE_RETRY_MS. */
+  #missed = new Map<string, number>();
   readonly #file: string; readonly #run: TicketRunner;
   constructor(file: string, run: TicketRunner = runner) {
     this.#file = file; this.#run = run;
@@ -88,24 +92,28 @@ export class PointTickets {
   reading(id: string): TicketReading | undefined { return this.#readings.get(id); }
 
   /** Appelée par la boucle d'état : une passe détachée par période — ou tout de suite quand un ticket attendu n'a
-   *  jamais été lu —, jamais deux à la fois, ne lève jamais. */
-  maybeRun(now: number, tickets: TicketsModule | null, awaiting: readonly Awaiting[]): void {
+   *  jamais été lu —, jamais deux à la fois, ne lève jamais. `titles` : des tickets dont seul le titre sert (le sujet
+   *  actuel d'une session, topic.ts) — lus une fois, jamais relus ensuite. */
+  maybeRun(now: number, tickets: TicketsModule | null, awaiting: readonly Awaiting[], titles: readonly string[] = []): void {
     if (this.#running || !tickets || !tickets.lookup.length) return;
-    const ids = [...new Set(awaiting.map((a) => awaitedTicket(a.wait, tickets)).filter((x): x is string => !!x))];
+    const waited = [...new Set(awaiting.map((a) => awaitedTicket(a.wait, tickets)).filter((x): x is string => !!x))];
+    const once = [...new Set(titles)].filter((id) => !this.#readings.has(id) && !waited.includes(id) && now - (this.#missed.get(id) ?? -TITLE_RETRY_MS) >= TITLE_RETRY_MS);
+    const ids = [...waited, ...once];
     if (!ids.length) return;
     const since = now - this.#started, fresh = ids.some((id) => !this.#readings.has(id));
     if (this.#started && since < (fresh ? FIRST_READ_MS : EVERY_MS)) return;
     this.#started = now; this.#running = true;
-    void this.pass(now, tickets, ids).catch(() => { /* une passe manquée garde les relevés précédents */ }).finally(() => { this.#running = false; });
+    void this.pass(now, tickets, ids, new Set(once)).catch(() => { /* une passe manquée garde les relevés précédents */ }).finally(() => { this.#running = false; });
   }
   /** Lit les tickets, les jamais lus d'abord puis les relevés les plus anciens. */
-  async pass(now: number, tickets: TicketsModule, ids: readonly string[]): Promise<void> {
+  async pass(now: number, tickets: TicketsModule, ids: readonly string[], once: ReadonlySet<string> = new Set()): Promise<void> {
     const age = (id: string): number => this.#readings.get(id)?.at ?? 0;
     let changed = false;
     for (const id of [...ids].sort((a, b) => age(a) - age(b)).slice(0, MAX_PER_PASS)) {
       const args = lookupArgs(id, tickets); if (!args) continue;
       const r = readTicket(await this.#run(args), now);
-      if (r) { this.#readings.set(id, r); changed = true; }
+      if (r) { this.#readings.set(id, r); changed = true; this.#missed.delete(id); }
+      else if (once.has(id)) { this.#missed.set(id, now); if (this.#missed.size > KEEP) this.#missed.delete(this.#missed.keys().next().value!); }
     }
     if (changed) this.#save();
   }
