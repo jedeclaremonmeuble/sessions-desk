@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { automationView, Automations, HistoryTail, nextPass, passAlerts, passOf, passView, runningPasses, type Pass } from '../src/automations.ts';
+import { automationView, Automations, historyPage, HISTORY_MAX, HISTORY_PAGE, HistoryTail, nextPass, passAlerts, passOf, passView, runningPasses, type Pass } from '../src/automations.ts';
 import { modulesView, parseAutomations, parseModules, type AutomationDef } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -159,6 +159,29 @@ describe('vue d\'un automate', () => {
   });
 });
 
+describe('historique par pages', () => {
+  const passes = Array.from({ length: 150 }, (_, i) => passOf(JSON.parse(line(NOW - (150 - i) * H / 6, { summary: 'p' + i, quiet: i % 2 === 0, runDir: 'C:\\r\\runs\\r' + i })))!);
+  test('de la plus récente à la plus ancienne, silencieuses comprises, sans chemin ; la suite par `before`', () => {
+    const p1 = historyPage(passes, null, null);
+    expect(p1.total).toBe(150); expect(p1.passes.length).toBe(HISTORY_PAGE); expect(p1.more).toBe(true);
+    expect(p1.passes[0]!.summary).toBe('p149'); expect(p1.passes[1]!.quiet).toBe(true);
+    expect('runDir' in p1.passes[0]!).toBe(false); expect(p1.passes[0]!.hasDir).toBe(true);
+    const p2 = historyPage(passes, 200, p1.passes[p1.passes.length - 1]!.at);
+    expect(p2.passes[0]!.summary).toBe('p' + (149 - HISTORY_PAGE)); expect(p2.passes.length).toBe(150 - HISTORY_PAGE); expect(p2.more).toBe(false);
+  });
+  test('taille bornée ; une valeur qui ne se lit pas vaut la page par défaut', () => {
+    const many = Array.from({ length: 300 }, (_, i) => passOf(JSON.parse(line(NOW - (300 - i) * 60000, {})))!);
+    expect(historyPage(many, 5000, null).passes.length).toBe(HISTORY_MAX);
+    expect(historyPage(many, -3, null).passes.length).toBe(HISTORY_PAGE);
+    expect(historyPage(many, 2.9, null).passes.length).toBe(2);
+    expect(historyPage([], null, null)).toEqual({ total: 0, passes: [], more: false });
+  });
+  test('une passe nommée : elle seule, ou aucune', () => {
+    expect(historyPage(passes, null, null, 'r7').passes.map((p) => p.summary)).toEqual(['p7']);
+    expect(historyPage(passes, null, null, 'absente')).toEqual({ total: 150, passes: [], more: false });
+  });
+});
+
 describe('prochaine passe', () => {
   const P = (at: number): Pass => ({ run: String(at), at, level: 'ok', status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, details: [], runDir: null });
   test('à l\'heure habituelle de la tâche, même après une passe lancée à la main', () => {
@@ -220,6 +243,16 @@ describe('fichiers et ordres (module complet)', () => {
     if (m === 'ko') { console.log('une passe tourne déjà (verrou)'); process.exit(3); }
     if (m === 'lent') setTimeout(() => {}, 2500); else console.log('fini : ' + process.argv.slice(2).join(' '));`),
     orders: [{ id: 'ko', label: 'KO', args: ['ko'], session: null, confirm: '' }, { id: 'lent', label: 'Lent', args: ['lent'], session: null, confirm: '' }, { id: 'ok', label: 'OK', args: ['ok', '--dry-run'], session: null, confirm: '' }] });
+
+  test('historique d’un automate déclaré ; un autre : 404', () => {
+    const m = fake([a]);
+    const r = m.history('auto', null, null, null);
+    expect(r.status).toBe(200); expect(r.body.id).toBe('auto'); expect(r.body.total).toBe(2);
+    expect((r.body.passes as { run: string }[]).map((p) => p.run)).toEqual(['dehors', 'p1']);
+    expect(JSON.stringify(r.body)).not.toContain(root.replace(/\\/g, '\\\\'));
+    expect((m.history('auto', null, null, 'p1').body.passes as unknown[]).length).toBe(1);
+    expect(m.history('inconnu', null, null, null).status).toBe(404);
+  });
 
   test('fichier annoncé, dans le dossier de SA passe ; tout le reste refusé', () => {
     const m = fake([a]);

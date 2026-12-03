@@ -958,6 +958,15 @@ button.sending, button.sending:disabled { opacity:1; cursor:progress; }
 .dstate.cards { --c:var(--waiting); font-size:calc(13px * var(--subk, 1)); margin-top:0; } .dstate.prod { --c:var(--busy); } .dstate.onway { --c:var(--ask); } .dstate.dark { --c:var(--ask); } .dstate.ordered { --c:var(--shell); font-size:17px; } .dstate.failed { --c:var(--waiting); } .dstate.none { --c:var(--idle); }
 .rcard { margin:12px 0 4px; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:8px; }
 .pdetails { margin:4px 0 8px; } .pdetails .psec { margin:2px 0; } .pdetails summary { cursor:pointer; font-weight:600; padding:2px 0; }
+/* Historique des passes d'un automate (détail d'une passe) : frise d'une case par passe, puis une ligne par passe. */
+.phist { margin:4px 0 10px; } .phist > .meta { margin:0 0 5px; } .phist .pstrip { display:flex; flex-wrap:wrap; gap:2px; margin:0 0 7px; }
+.phist .pcell { width:9px; height:16px; border-radius:2px; background:var(--c); cursor:pointer; opacity:.8; } .phist .pcell:hover { opacity:1; } .phist .pcell.cur { opacity:1; outline:2px solid var(--ink); outline-offset:1px; }
+.phist .prows { position:relative; max-height:266px; overflow:auto; border:1px solid var(--line); border-radius:8px; background:var(--card); }
+.phist .pday { position:sticky; top:0; z-index:1; background:var(--card); color:var(--mute); font-size:calc(11px * var(--subk, 1)); font-weight:600; padding:5px 10px 2px; }
+.phist .prow { display:flex; gap:10px; align-items:baseline; padding:3px 10px; border-left:3px solid var(--c); font-size:13px; cursor:pointer; }
+.phist .prow:hover, .phist .prow.cur { background:var(--sel); } .phist .prow.cur { cursor:default; font-weight:600; } .phist .prow.quiet .px { color:var(--mute); }
+.phist .pt { flex:none; font-variant-numeric:tabular-nums; color:var(--mute); } .phist .ph { flex:none; color:var(--c); } .phist .px { flex:1 1 0; min-width:0; overflow-wrap:anywhere; }
+.phist .pm { flex:none; color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; } .phist .prows > .quick { margin:6px 10px 8px; }
 .pdetails ul { margin:2px 0 6px; padding-left:22px; font:12px/1.5 ui-monospace, Consolas, monospace; overflow-wrap:anywhere; max-height:50vh; overflow:auto; }
 .rcard .rtitle { font-weight:600; color:var(--c); } .rcard .rline { color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin-top:3px; overflow-wrap:anywhere; }
 /* Étapes d'un run (journal steps.json d'une livraison, étapes de la recette) : statut, titre, durée, détail */

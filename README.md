@@ -1571,6 +1571,13 @@ under `runs`. A running `claude -p` whose command line cites a folder under `run
 lines, open at first when `open` is true, folded otherwise. The detail of the pass shows it under the summary; a
 section without lines reads "none".
 
+The list keeps one finished pass per automation, the latest of the day that acted or failed. The others are in the
+**pass history**, at the top of any pass's detail: every pass of the last 8 days, `quiet` ones included, newest
+first, a day at a time, with its outcome, duration and cost — 60 at first, older ones on request. A click on a line
+opens that pass (summary, report, files, conversation). When the automation declares `health` (below), a strip of
+one coloured cell per pass above the list shows at a glance when what it watches changed state. A notification or a
+signals cell that points to a pass from before midnight opens it the same way.
+
 An automation that *watches* something can say how that thing is doing: declare `"health": { "field": "state",
 "ok": ["calm"], "warn": ["degraded"], "error": ["incident"] }` on it, where `field` names a key your script writes on
 each history line (beside `pass`, not inside it) and the lists sort its values. The latest pass that carries the key

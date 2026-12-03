@@ -71,6 +71,55 @@ describe('automationCard', () => {
   });
 });
 
+describe('historique des passes', () => {
+  const T = (fr: string) => fr;
+  const cut = (name: string, sig: string) => new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js)![0];
+  const withPick = new Function(`${cut('withPick', 'autos, pick')}; return withPick;`)() as (a: unknown, p: unknown) => any[];
+  const passHistoryRows = new Function('T', 'LOCALE', `${cut('passHistoryRows', 'passes, cur, now, fr')}; return passHistoryRows;`)(T, 'fr-FR') as (...a: unknown[]) => any[];
+  // Heures locales : le découpage par jour suit le fuseau du poste.
+  const at = (d: number, h: number, m = 0) => new Date(2026, 10, d, h, m).getTime();
+  const now = at(20, 14);
+
+  test('une passe ouverte depuis l’historique rejoint la liste de son automate, à la fin, sans doublon', () => {
+    const old = pass({ run: 'hier' }), a = auto({ passes: [pass({ run: 'r2' }), pass({ run: 'r1' })] }), b = auto({ id: 'autre' });
+    const v = withPick([a, b], { id: 'menage', pass: old });
+    expect(v[0].passes.map((p: any) => p.run)).toEqual(['r2', 'r1', 'hier']); expect(v[1]).toBe(b);
+    expect(withPick([a], { id: 'menage', pass: pass({ run: 'r1' }) })[0]).toBe(a);
+    expect(withPick([a], null)).toEqual([a]); expect(withPick(null, null)).toEqual([]);
+    // La liste garde la dernière passe du jour et celle de l'historique.
+    const g = automationGroups(v, [], ['pass:menage:hier']);
+    expect(g.items.map((x: any) => x.key)).toEqual(['pass:menage:r2', 'pass:menage:hier']);
+  });
+
+  test('une ligne par passe, un titre par jour ; la passe affichée est marquée', () => {
+    const rows = passHistoryRows([
+      pass({ run: 'c', at: at(20, 13), summary: 'retour au calme', minutes: 2.4, costUsd: 2.371, health: { level: 'ok', label: 'calme' } }),
+      pass({ run: 'b', at: at(20, 0, 30), summary: 'rien', minutes: 0.2, quiet: true }),
+      pass({ run: 'a', at: at(19, 23), summary: 'erreur au paiement', minutes: null, health: { level: 'warn', label: 'degrade' } }),
+      pass({ run: 'z', at: at(17, 9), summary: 'vu', dryRun: true, health: { level: 'unknown', label: 'bizarre' } }),
+    ], 'a', now, {});
+    expect(rows.map((r) => r.day ?? r.pass.run)).toEqual(['Aujourd’hui', 'c', 'b', 'Hier', 'a', rows[5].day, 'z']);
+    expect(rows[5].day).toMatch(/17\/11/);
+    expect(rows[1]).toMatchObject({ cur: false, time: '13:00', look: 'busy', health: 'calme', text: 'retour au calme', quiet: false });
+    expect(rows[1].meta).toMatch(/^2 min · 2,37 \$$/);
+    expect(rows[2]).toMatchObject({ look: 'done', health: null, meta: '< 1 min', quiet: true });
+    expect(rows[4]).toMatchObject({ cur: true, look: 'ask', health: 'degrade', meta: '' });
+    expect(rows[6]).toMatchObject({ look: 'idle', text: 'vu (à blanc)' });
+  });
+
+  test('une passe en erreur l’emporte sur ce qu’elle surveille ; l’issue précède le résumé quand elle n’est pas ordinaire', () => {
+    const fr = { failed: 'échec', 'dry-run': 'à blanc', conflict: 'conflit' };
+    const rows = passHistoryRows([
+      pass({ run: 'f', at: at(20, 12), status: 'failed', level: 'error', summary: 'publication refusée', health: { level: 'ok', label: 'calme' } }),
+      pass({ run: 'w', at: at(20, 11), status: 'conflict', level: 'warn', summary: 'verrou' }),
+      pass({ run: 'd', at: at(20, 10), status: 'dry-run', summary: 'dry-run' }),
+      pass({ run: 'n', at: at(20, 9), status: 'nothing', summary: 'rien à faire' }),
+    ], null, now, fr).filter((r) => r.pass);
+    expect(rows.map((r) => [r.look, r.text])).toEqual([['waiting', 'échec · publication refusée'], ['ask', 'conflit · verrou'], ['idle', 'dry-run'], ['done', 'rien à faire']]);
+    expect(passHistoryRows(null, null, now, fr)).toEqual([]);
+  });
+});
+
 describe('passSectionTitle', () => {
   const T = (fr: string) => fr;
   const passSectionTitle = new Function('T', `${/\nfunction passSectionTitle\(s\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return passSectionTitle;`)(T) as (s: unknown) => string;
