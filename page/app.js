@@ -2160,19 +2160,24 @@ function valsDialog(head, get, sess, sid) {
 // `get` rend les validations du moment (pour « Rafraîchir » dans la boîte) ; `sess` nomme la session de chaque question.
 function valsBlock(key, items, head, get, sess, sid) {
   const sig = valsFoldSig(items), d = el('details', 'twaits vals');
-  d.open = valsFolded[key] !== sig;
+  foldKeep(d, key, sig);
   const sum = el('summary', 'vh', head), big = el('button', 'vexp', '⤢');
   big.title = T('Lire le fil en grand', 'Read the thread in a large view');
   big.onclick = e => { e.preventDefault(); e.stopPropagation(); valsDialog(head, get || (() => items), sess, sid); };
   sum.append(big); d.append(sum);
   for (const i of items) d.append(valRow(i, false, sess, sid));
+  return d;
+}
+// Un bloc repliable de l'onglet « À traiter » (validations, points de la session) : replié, il le reste tant que sa
+// signature `sig` ne change pas — quelque chose de nouveau le rouvre. Retenu dans le navigateur, 200 blocs au plus.
+function foldKeep(d, key, sig) {
+  d.open = valsFolded[key] !== sig;
   d.ontoggle = () => {
     if (d.open === (valsFolded[key] !== sig)) return;
     if (d.open) delete valsFolded[key]; else { delete valsFolded[key]; valsFolded[key] = sig; }
     const keys = Object.keys(valsFolded); for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete valsFolded[k];
     try { localStorage.setItem(VALS_FOLD_KEY, JSON.stringify(valsFolded)); } catch {}
   };
-  return d;
 }
 const validationsOf = it => { const t = hostOf(it, data).teams; return (t && t.validations && it.sessionId && t.validations[it.sessionId]) || null; };
 
@@ -3254,11 +3259,12 @@ function pointPick(v, p) {
 // LE BLOC DES POINTS du détail, avec ce que la session attend : ce qu'elle a remis à plus tard (points ouverts, lus
 // dans son message) et ce qu'elle a signalé en livrant (points d'attention, déclarés par `sd caveat`), dans une seule
 // liste — d'abord ce qui est à lire, puis ce qui est à reprendre, enfin ce qui a déjà été vu. Chaque ligne dit sa
-// nature et garde ses gestes. null sans aucun point.
+// nature et garde ses gestes. Repliable comme les validations : un point nouveau le rouvre. null sans aucun point.
 function pointsBlock(it) {
   const pts = pointsOf(it), rows = attentionRows(attentionOf(it)); if (!pts.length && !rows.length) return null;
-  const unseen = rows.filter(r => r.open), todo = pts.length + unseen.length, box = el('div', 'twaits points' + (todo ? '' : ' seen'));
-  const h = el('div', 'vh', T('📌 Points de la session — ', '📌 Points of the session — ') + (todo ? T(todo + ' à traiter', todo + ' to handle') : T('tous vus', 'all seen')));
+  const unseen = rows.filter(r => r.open), todo = pts.length + unseen.length, box = el('details', 'twaits points' + (todo ? '' : ' seen'));
+  foldKeep(box, 'p:' + it.sessionId, [...pts.map(p => p.id), ...unseen.map(r => r.id || r.text)].join('|'));
+  const h = el('summary', 'vh', T('📌 Points de la session — ', '📌 Points of the session — ') + (todo ? T(todo + ' à traiter', todo + ' to handle') : T('tous vus', 'all seen')));
   h.title = T('Ce que la session a remis à plus tard à la fin d’un message, et ce qu’elle a signalé en livrant (sd caveat). Tant qu’il en reste un à traiter, elle n’est pas fermée seule.',
     'What the session put off at the end of a message, and what it flagged when delivering (sd caveat). While one is left to handle, the session is not closed by itself.');
   box.append(h);
