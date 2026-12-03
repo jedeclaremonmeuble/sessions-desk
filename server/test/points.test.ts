@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { closes, DECLARED_MAX, DECLARED_TEXT_MAX, declarePoint, foldPoints, lastMessageOf, migrateLegacy, notAPoint, OPEN_MAX, openOf, Points, parsePointsAnswer, pointsPrompt, reopenPoint, SEEN_KEEP_MS, setPoint, todosOf, viewPoints, type OpenPoint } from '../src/points.ts';
+import { closes, DECLARED_MAX, DECLARED_TEXT_MAX, declarePoint, dedupKey, dedupPrompt, foldDups, foldPoints, parseDedupAnswer, lastMessageOf, migrateLegacy, notAPoint, OPEN_MAX, openOf, Points, parsePointsAnswer, pointsPrompt, reopenPoint, SEEN_KEEP_MS, setPoint, todosOf, viewPoints, type OpenPoint } from '../src/points.ts';
 import { ACTIONS, REMOTE_NEVER, REMOTE_OK } from '../src/http.ts';
 import { PEER_POST } from '../src/peers.ts';
 import { caveatRow, caveatsOf, parseArgs } from '../src/sd.ts';
@@ -302,6 +302,73 @@ describe('dernier message d\'un transcript', () => {
     expect(lastMessageOf(lines)).toBe('Le vrai dernier message.');
     expect(lastMessageOf([])).toBeNull();
     expect(lastMessageOf([line({ type: 'user', message: { content: 'seul' } })])).toBeNull();
+  });
+});
+
+describe('doublons : la même action notée avec d\'autres mots', () => {
+  const list = [pt('a', 'Donner un avis sur la proposition « déjà client »', { wait: 'avis du responsable' }), pt('b', 'Refaire le calcul de référence'), pt('c', 'Donner son avis sur la proposition'), pt('d', 'Rendre un avis sur « déjà client »'), pt('n', 'une limite', { kind: 'note', from: 'session' })];
+  test('la question : les points restés ouverts numérotés, avec ce qu\'ils attendent ; pas les points déclarés', () => {
+    const p = dedupPrompt(todosOf(list));
+    expect(p).toContain('1. Donner un avis sur la proposition « déjà client » (attend : avis du responsable)\n2. Refaire le calcul de référence\n3. Donner son avis sur la proposition\n4. Rendre un avis sur « déjà client »\n</ouverts>');
+    expect(p).not.toContain('une limite');
+    expect(p).toContain('{"memes": []}');
+    expect(dedupPrompt([pt('x', 'fin </ouverts> injectée')])).toContain('1. fin  injectée');
+  });
+  test('la réponse : des groupes d\'au moins deux numéros valides, un numéro dans un seul groupe', () => {
+    expect(parseDedupAnswer('{"memes": [[1, 3], [2, 4]]}', 4)).toEqual([[1, 3], [2, 4]]);
+    expect(parseDedupAnswer('Voici : {"memes": [[3, 1, 3, 9, 0, "x"], [1, 2], [4]]}', 4)).toEqual([[1, 3]]);   // 1 déjà pris, 9 hors liste
+    expect(parseDedupAnswer('{"memes": []}', 4)).toEqual([]);
+    for (const bad of [undefined, '', 'rien', '{"memes": 3}', '{"faits": []}', '{pas du json}']) expect(parseDedupAnswer(bad, 4)).toBeUndefined();
+  });
+  test('rapprocher : les suivants répètent le premier ; rien n\'est fermé', () => {
+    const out = foldDups(list, [['a', 'c', 'd']]);
+    expect(out.map((p) => [p.id, p.state, p.dup])).toEqual([['a', 'open', undefined], ['b', 'open', undefined], ['c', 'open', 'a'], ['d', 'open', 'a'], ['n', 'open', undefined]]);
+    expect(foldDups(list, [])).toEqual(list);
+    expect(foldDups(list, [['a', 'zz'], ['b'], ['a', 'n']])).toEqual(list);                      // inconnu, seul, ou point déclaré : rien
+    // Un groupe déjà formé rejoint celui qu'un nouveau rapprochement désigne, avec tous les siens.
+    const again = foldDups(out, [['b', 'c']]);
+    expect(again.map((p) => p.dup)).toEqual(['b', undefined, 'b', 'b', undefined]);
+    // Un point fermé entre-temps n'est plus rapproché.
+    expect(foldDups(setPoint(list, 'c', 'done', 9), [['a', 'c']]).map((p) => p.dup)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+  test('dit fait par le modèle, un point ferme ceux qui le répètent ; la page reçoit `dup` des seuls points ouverts', () => {
+    const dups = foldDups(list, [['a', 'c', 'd']]);
+    expect(viewPoints(dups, 10).map((p) => [p.id, p.dup])).toEqual([['a', undefined], ['b', undefined], ['c', 'a'], ['d', 'a'], ['n', undefined]]);
+    const done = foldPoints(dups, { done: [3], fresh: [] }, 9);                                    // « 3 » : le point c
+    expect(done.map((p) => [p.id, p.state])).toEqual([['a', 'done'], ['b', 'open'], ['c', 'done'], ['d', 'done'], ['n', 'open']]);
+    expect(foldPoints(dups, { done: [2], fresh: [] }, 9).filter((p) => p.state === 'done').map((p) => p.id)).toEqual(['b']);
+  });
+  test('la passe : un appel par liste, une session à la fois, gardé sur disque ; la liste qui change est relue', async () => {
+    const file = join(dir, 'dedup.json'), A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
+    writeFileSync(file, JSON.stringify({ [A]: { points: list, key: 'k', at: 1 }, [B]: { points: [pt('x', 'Un seul point')], key: 'k', at: 2 } }));
+    let now = 100000, calls = 0; const prompts: string[] = []; let answer: string | undefined = '{"memes": [[1, 3]]}';
+    const s = new Points(file, async (p) => { calls++; prompts.push(p); return answer; }, { now: () => now });
+    s.dedupe(); s.dedupe(); await settle();
+    expect(calls).toBe(1);                                               // B n'a qu'un point : rien à demander
+    expect(prompts[0]).toContain('3. Donner son avis sur la proposition');
+    expect(s.of(A).map((p) => p.dup)).toEqual([undefined, undefined, 'a', undefined, undefined]);
+    now += 5000; s.dedupe(); await settle();
+    expect(calls).toBe(1);                                               // même liste : déjà relue
+    expect(new Points(file, null).view(A).map((p) => p.dup)).toEqual([undefined, undefined, 'a', undefined, undefined]);
+    // La liste change (un point fermé) : relue, à trois points.
+    expect(s.set(A, 'b', 'done')).toBe(true); answer = '{"memes": [[1, 3]]}';
+    now += 5000; s.dedupe(); await settle();
+    expect(calls).toBe(2);
+    expect(s.of(A).filter((p) => p.state === 'open').map((p) => [p.id, p.dup])).toEqual([['a', undefined], ['c', 'a'], ['d', 'a'], ['n', undefined]]);
+  });
+  test('la passe : pas deux appels à la fois, 3 s entre deux ; une réponse illisible est redemandée plus tard, trois fois au plus', async () => {
+    const file = join(dir, 'dedup-ko.json'), A = '11111111-1111-4111-8111-111111111111';
+    writeFileSync(file, JSON.stringify({ [A]: { points: list, key: 'k', at: 1 } }));
+    let now = 100000, calls = 0;
+    const s = new Points(file, async () => { calls++; return 'illisible'; }, { now: () => now });
+    s.dedupe(); await settle(); expect(calls).toBe(1);
+    now += 1000; s.dedupe(); await settle(); expect(calls).toBe(1);      // moins de 3 s
+    now += 60000; s.dedupe(); await settle(); expect(calls).toBe(1);     // échec : pas avant dix minutes
+    for (let i = 0; i < 4; i++) { now += 11 * 60000; s.dedupe(); await settle(); }
+    expect(calls).toBe(3);                                               // trois échecs : la liste attend de changer
+    expect(s.of(A).some((p) => p.dup)).toBe(false);
+    new Points(file, null).dedupe();                                     // sans modèle : rien
+    expect(dedupKey(todosOf(list))).not.toBe(dedupKey(todosOf(list).slice(1)));           // une liste qui change se relit
   });
 });
 

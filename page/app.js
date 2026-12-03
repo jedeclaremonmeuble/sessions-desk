@@ -3229,15 +3229,20 @@ const byKey = key => allItems().find(it => it.key === key);
 function pointsOf(it) {
   return it && Array.isArray(it.points) ? it.points.filter(p => p && p.id && p.text && (!p.kind || p.kind === 'todo') && !p.state) : [];
 }
-// DOUBLONS : le petit modèle note parfois deux ou trois fois le même reste, d'un message à l'autre (même texte, à la
-// casse, la ponctuation ou une parenthèse finale près). La page n'en fait qu'UNE ligne : le point le plus avancé du
+// DOUBLONS : le petit modèle note parfois deux ou trois fois le même reste, d'un message à l'autre : même texte, à la
+// casse, la ponctuation ou une parenthèse finale près, ou d'autres mots — le serveur dit alors lequel un point répète
+// (`dup`, points.ts : la passe des doublons). La page n'en fait qu'UNE ligne : le point le plus avancé du
 // groupe (prêt, puis sans attente, puis en attente ; à égalité le plus ancien) parle pour tous, `same` porte les
 // identifiants des autres — un geste sur la ligne les ferme ensemble — et `since` la date du plus ancien. À la place
 // du premier du groupe. Sans doublon, les points sont rendus tels quels. PURE (testée, avec pointTone).
 function pointsMerge(points) {
   const key = p => String(p.text || '').replace(/\s*\([^()]*\)\s*$/, '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const rank = p => ({ ready: 0, todo: 1, wait: 2 })[pointTone(p)], groups = [], by = new Map();
-  for (const p of points || []) { const k = key(p), g = k ? by.get(k) : null; if (g) g.push(p); else { const n = [p]; if (k) by.set(k, n); groups.push(n); } }
+  for (const p of points || []) {
+    const k = key(p), ids = ['#' + p.id, ...(p.dup ? ['#' + p.dup] : []), ...(k ? [k] : [])], g = ids.map(i => by.get(i)).find(Boolean) || [];
+    if (!g.length) groups.push(g);
+    g.push(p); for (const i of ids) if (!by.has(i)) by.set(i, g);
+  }
   return groups.map(g => {
     if (g.length < 2) return g[0];
     const lead = [...g].sort((a, b) => rank(a) - rank(b) || (Number(a.since) || 0) - (Number(b.since) || 0))[0];
