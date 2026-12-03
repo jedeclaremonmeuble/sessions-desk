@@ -289,3 +289,35 @@ describe('page : message remis par la veille de messagerie', () => {
     expect(convOrigin({ r: 'user', t: '📥 Demande Teams de X — reçue', o: 'sdk' }, null).cls).toBe('auto');
   });
 });
+
+// Étapes courtes de la conversation (convSteps) : les messages de Claude dessinés en petit, ou masqués.
+describe('étapes courtes de Claude dans la conversation', () => {
+  const { convSteps } = new Function(fn('convSteps') + '\nreturn { convSteps };')() as { convSteps: (items: Partial<Item>[]) => Set<number> };
+  const steps = (items: Partial<Item>[]): number[] => [...convSteps(items)];
+  const you = { r: 'user', t: 'corrige le test' }, tool = { r: 'tool', t: 'npm test', n: 'Bash' }, res = { r: 'result', t: 'ok' };
+  const a = (t: string): Partial<Item> => ({ r: 'assistant', t });
+  test('une phrase suivie d’un outil ou d’un autre message est une étape ; le message qui clôt le tour ne l’est pas', () => {
+    expect(steps([you, a('Je lance les tests.'), tool, res, a('Tout est vert.'), a('Je committe.'), tool, res, a('Fait : la PR est ouverte.')])).toEqual([1, 4, 5]);
+  });
+  test('le dernier message reste entier tant que rien ne le suit, même court', () => {
+    expect(steps([you, a('Je regarde.')])).toEqual([]);
+    expect(steps([you, a('Je regarde.'), you, a('Vu.'), tool])).toEqual([3]);
+  });
+  test('un message long ou structuré reste entier, même au milieu du tour', () => {
+    const cases = ['x'.repeat(401), 'Un paragraphe.\n\nUn autre.', 'Trois pistes :\n- a\n- b', '## Diagnostic\nla cause', 'Étapes :\n1. lire', '| a | b |\n|---|---|', '```\ncode\n```', '> cité'];
+    for (const t of cases) expect(steps([you, a(t), tool, res, a('fin')])).toEqual([]);
+    expect(steps([you, a('x'.repeat(400)), tool])).toEqual([1]);
+    expect(steps([you, a('Deux lignes,\nun seul paragraphe.'), tool])).toEqual([1]);
+  });
+  test('une fin de tâche de fond ne clôt pas le tour ; un message de quelqu’un, si', () => {
+    const note = { r: 'user', t: '<task-notification>\n<status>completed</status>\n</task-notification>' };
+    expect(steps([you, a('J’attends les contrôles.'), { ...note, o: 'task' as const }, a('Ils sont verts.'), tool])).toEqual([1, 3]);
+    expect(steps([you, a('J’attends les contrôles.'), note, tool])).toEqual([1]);
+    expect(steps([you, a('J’attends les contrôles.'), { ...note, o: 'task' as const }])).toEqual([]);
+    expect(steps([you, a('Je regarde.'), { r: 'user', t: 'et aussi ceci' }, tool, a('fin')])).toEqual([]);
+  });
+  test('liste vide ou absente : aucune étape', () => {
+    expect(steps([])).toEqual([]);
+    expect([...convSteps(null as unknown as Partial<Item>[])]).toEqual([]);
+  });
+});

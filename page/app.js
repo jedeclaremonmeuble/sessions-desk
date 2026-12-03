@@ -9523,6 +9523,7 @@ function renderDialog(it, text, draft, parked, asked) {
 // Chargé par tranches depuis la fin (« plus ancien » remonte), puis suivi à chaque passe pour une session ouverte.
 let conv = null;   // { key, id, items, start, end, more, busy, err } — celle de la session affichée
 const convTools = () => localStorage.getItem('cc.convtools') !== '0';
+const convStepsOn = () => localStorage.getItem('cc.convsteps') !== '0';   // étapes courtes de Claude (convSteps) : affichées, en petit
 // Sans choix mémorisé : la conversation sur téléphone (l'écran du terminal y est peu lisible), l'écran ailleurs.
 const convView = () => { const v = localStorage.getItem('cc.view'); return v === 'conv' || v === 'screen' ? v : NARROW.matches ? 'conv' : 'screen'; };
 // Les filets du terminal (─── sur toute la largeur) replieraient en plusieurs lignes : raccourcis à 24 caractères sur
@@ -9592,7 +9593,11 @@ function convPane() {
   lb.append(cb, T(' outils et résultats', ' tools and results'));
   const end = el('button', 'quick', T('↓ fin', '↓ end')); end.title = T('Aller au dernier message', 'Go to the last message'); end.onclick = () => { const l = $('convlist'); if (l) { l.scrollTop = l.scrollHeight; revealPaneEnd(l); } };
   const st = el('span', 'meta'); st.id = 'convstat';
-  bar.append(lb, end, st);
+  const ls = el('label'), cs = el('input'); cs.type = 'checkbox'; cs.checked = convStepsOn();
+  cs.onchange = () => { localStorage.setItem('cc.convsteps', cs.checked ? '1' : '0'); drawConv(); };
+  ls.append(cs, T(' étapes courtes', ' short steps'));
+  ls.title = T('Les phrases que Claude écrit avant de continuer son travail (« Je lance les tests. »). Cochée : en petit, entre les messages complets. Décochée : masquées ; restent les messages qui closent un tour et les messages longs.', 'The sentences Claude writes before going on with its work ("Running the tests."). Ticked: in small print, between the full messages. Unticked: hidden; the messages that end a turn and the long ones remain.');
+  bar.append(lb, ls, end, st);
   const list = el('div', 'convlist'); list.id = 'convlist'; list.append(loader(T('lecture de la conversation…', 'reading the conversation…'), true));
   let raf = 0; list.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; outlineMark(); }); }, { passive: true });
   // Le fil rempli jusqu'à la zone de réponse rétrécit quand elle grandit (proposition, texte sur plusieurs lignes, clavier
@@ -10484,7 +10489,25 @@ function convOrigin(m, phase) {
   if ((x = /^<pasted_content[^>]*>\n?([\s\S]*?)\n?<\/pasted_content[^>]*>$/.exec(t)) && !x[1].includes('<pasted_content')) return { cls: 'paste', who: T('📋 Collé dans la session', '📋 Pasted into the session'), text: x[1] };
   return { cls: '', who: T('Toi', 'You') };
 }
-function convItem(m) {
+// Étapes courtes : ce que Claude écrit en une phrase ou deux avant de continuer (« Je lance les tests. »), par
+// opposition au message qui clôt un tour (diagnostic, récap, question) et aux messages longs ou structurés. PURE
+// (testée : server/test/conv-origin.test.ts) : les rangs, dans `items`, des messages de Claude à dessiner en petit.
+// Un message est une étape quand Claude continue après lui dans le même tour (un outil ou un autre message, avant que
+// quelqu'un écrive à la session ; une fin de tâche de fond ne clôt pas le tour) ET qu'il est court : 400 caractères
+// au plus, un seul paragraphe, ni titre, ni liste, ni tableau, ni citation, ni bloc de code.
+function convSteps(items) {
+  const out = new Set(), L = items || []; let prev = -1;   // prev : dernier message de Claude du tour, pas encore suivi
+  const short = t => { t = String(t == null ? '' : t).trim(); return t.length <= 400 && !/\n\s*\n/.test(t) && !/^\s*(?:#{1,6}\s|[-*+]\s|\d{1,4}[.)]\s|\||>|```|~~~)/m.test(t); };
+  L.forEach((m, i) => {
+    if (!m) return;
+    if (m.r === 'user') { if (m.o !== 'task' && !/^\s*<task-notification>/.test(String(m.t == null ? '' : m.t))) prev = -1; return; }
+    if (m.r !== 'assistant' && m.r !== 'tool') return;
+    if (prev >= 0 && short(L[prev].t)) out.add(prev);
+    prev = m.r === 'assistant' ? i : -1;
+  });
+  return out;
+}
+function convItem(m, step) {
   if (m.r === 'tool') {
     const d = el('div', 'cm tool'); const lines = m.t.split('\n');
     d.append(el('span', 'tn', (m.n === 'Agent' || m.n === 'Task' ? '🤖 ' : '⚙ ') + m.n), el('span', 'tx', ' ' + lines[0])); if (lines.length > 1) d.title = m.t;
@@ -10513,6 +10536,12 @@ function convItem(m) {
     d.append(el('summary', null, og.who + (a && a.type ? ' · ' + a.type : '') + when + ' — ' + (og.text.length > 160 ? og.text.slice(0, 160) + '…' : og.text)));
     const draw = () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = '1'; taskDraw(d, n, m); } };
     d.open = !!m.open; draw(); d.ontoggle = () => { m.open = d.open; draw(); };
+    return d;
+  }
+  if (step) {                  // étape courte (convSteps) : l'heure et le texte sur une ligne discrète, sans carte
+    const d = el('div', 'cm assistant step' + (og.cls ? ' ' + og.cls : '')), sess = conv && { sessionId: conv.id, machine: conv.machine };
+    d.title = og.who + when + T(' — étape courte : Claude a continué après ce message', ' — short step: Claude went on after this message');
+    d.append(el('span', 'who', m.at ? convWhen(m.at) : '·'), withFiles(sess, m.t, () => { mdTopicSrc = convTopicSrc(); try { return mdRender(m); } finally { mdTopicSrc = null; } }));
     return d;
   }
   const d = el('div', 'cm ' + m.r + (og.cls ? ' ' + og.cls : ''));
@@ -10604,16 +10633,17 @@ function drawConv(toBottom, keepTop) {
   const list = $('convlist'), c = conv; if (!list || !c) return;
   if (String(getSelection()) && list.contains(getSelection().anchorNode) && !toBottom && !keepTop) return;   // ne pas casser une sélection en cours
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60, oldH = list.scrollHeight, oldTop = list.scrollTop;
-  const tools = convTools(), shown = c.items.filter(m => tools || (m.r !== 'tool' && m.r !== 'result'));
+  const tools = convTools(), stepsOn = convStepsOn(), steps = convSteps(c.items);
+  const shown = c.items.filter((m, i) => (tools || (m.r !== 'tool' && m.r !== 'result')) && (stepsOn || !steps.has(i)));
   const frag = document.createDocumentFragment();
   if (c.more) { const b = el('button', 'quick older', T('↑ charger plus ancien', '↑ load older')); b.onclick = () => { const it = byKey(c.key); if (it) loadConv(it, 'older'); }; frag.append(b); }
   else if (c.end != null) frag.append(el('div', 'meta convtop', T('— début de la conversation —', '— start of the conversation —')));
   if (c.err) frag.append(el('div', 'empty', c.err));
   else if (c.end != null && !shown.length) frag.append(el('div', 'empty', c.more ? T('Rien à afficher dans ce dernier morceau du transcript : charge plus ancien.', 'Nothing to show in this last part of the transcript: load older.') : T('Aucun message.', 'No message.')));
   // data-ci : rang du message dans la conversation chargée, pour que le sommaire des prompts y fasse défiler.
-  c.items.forEach((m, i) => { if (!tools && (m.r === 'tool' || m.r === 'result')) return; const e = convItem(m); if (m.r === 'user') e.dataset.ci = i; frag.append(e); });
+  c.items.forEach((m, i) => { if ((!tools && (m.r === 'tool' || m.r === 'result')) || (!stepsOn && steps.has(i))) return; const e = convItem(m, steps.has(i)); if (m.r === 'user') e.dataset.ci = i; frag.append(e); });
   list.replaceChildren(frag);
-  const st = $('convstat'); if (st) st.textContent = c.end == null ? '' : plural(shown.length, 'message', 'messages') + (c.more ? T(' · transcript lu depuis ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' Ko de la fin', ' · transcript read from the last ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' KB') : T(' · conversation entière', ' · whole conversation'));
+  const st = $('convstat'); if (st) st.textContent = c.end == null ? '' : plural(shown.length, 'message', 'messages') + (!stepsOn && steps.size ? ' · ' + plural(steps.size, T('étape courte masquée', 'short step hidden'), T('étapes courtes masquées', 'short steps hidden')) : '') + (c.more ? T(' · transcript lu depuis ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' Ko de la fin', ' · transcript read from the last ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' KB') : T(' · conversation entière', ' · whole conversation'));
   if (toBottom || (atBottom && !keepTop)) list.scrollTop = list.scrollHeight;
   else if (keepTop) list.scrollTop = oldTop + (list.scrollHeight - oldH);
   const cur = byKey(c.key); if (cur) renderPromptsOnly(cur);
