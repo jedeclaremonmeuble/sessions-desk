@@ -16,6 +16,7 @@ const pointPick = extract('pointPick', 'v, p');
 const pointAwait = extract('pointAwait', 'p');
 const pointTone = extract('pointTone', 'p');
 const pointAge = extract('pointAge', 'ms');
+const pointsStep = extract('pointsStep', 'ids, cur, at, move');
 // pointAwaitParts appelle pointAwait : les deux sont découpées ensemble.
 const pointAwaitParts = (() => {
   const src = [['pointAwait', 'p'], ['pointAwaitParts', 'p']].map(([name, sig]) => {
@@ -193,6 +194,25 @@ describe('points restés ouverts — page', () => {
       expect(sort.pointsFlat!(shown, 'wait').map((e: { r: { key: string }; p?: { id: string }; c?: { id: string } }) => e.r.key + ':' + (e.p ?? e.c)!.id)).toEqual(['a:c', 'a:f', 'z:f', 'a:w', 'a:r']);
       expect(sort.pointsFlat!(null, 'age')).toEqual([]);
     });
+  });
+  test('le curseur du clavier : j / k le déplacent, il reste à son rang quand son point quitte la liste', () => {
+    const ids = ['a:1', 'a:2', 'b:1'];
+    expect(pointsStep(ids, null, 0, 0)).toBeNull();            // pas de curseur tant qu'on n'a pas touché j ou k
+    expect(pointsStep(ids, null, 0, 1)).toBe('a:1');
+    expect(pointsStep(ids, null, 0, -1)).toBe('b:1');
+    expect(pointsStep(ids, 'a:1', 0, 1)).toBe('a:2');
+    expect(pointsStep(ids, 'b:1', 2, 1)).toBe('b:1');           // butée
+    expect(pointsStep(ids, 'a:1', 0, -1)).toBe('a:1');
+    expect(pointsStep(ids, 'a:2', 1, 0)).toBe('a:2');
+    expect(pointsStep(['a:1', 'b:1'], 'a:2', 1, 0)).toBe('b:1');   // son point est parti : la ligne qui a pris son rang
+    expect(pointsStep(['a:1'], 'b:1', 2, 0)).toBe('a:1');          // c'était la dernière : celle d'avant
+    expect(pointsStep(['a:1', 'b:1'], 'a:2', 1, -1)).toBe('a:1');
+    expect(pointsStep([], 'a:1', 0, 1)).toBeNull();
+  });
+  test('câblage du clavier et de l’annulation', () => {
+    expect(js).toContain('if (pointsMode && pointsKey(e)) return;');
+    expect(js).toContain("const act = { r: 'main', f: 'done', x: 'drop' }[e.key]; if (!act) return false;");
+    expect(js).toContain("if (await pointPost(x.who, x.id, 'open')) ko++;");
   });
   test('câblage de l’écran : adresse, touche, menu ; ouvrir un autre écran ou une session le ferme', () => {
     expect(js).toMatch(/'hosts', 'chats', 'points',/);

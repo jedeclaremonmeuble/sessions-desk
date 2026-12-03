@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { closes, DECLARED_MAX, DECLARED_TEXT_MAX, declarePoint, foldPoints, lastMessageOf, migrateLegacy, notAPoint, OPEN_MAX, openOf, Points, parsePointsAnswer, pointsPrompt, SEEN_KEEP_MS, setPoint, todosOf, viewPoints, type OpenPoint } from '../src/points.ts';
+import { closes, DECLARED_MAX, DECLARED_TEXT_MAX, declarePoint, foldPoints, lastMessageOf, migrateLegacy, notAPoint, OPEN_MAX, openOf, Points, parsePointsAnswer, pointsPrompt, reopenPoint, SEEN_KEEP_MS, setPoint, todosOf, viewPoints, type OpenPoint } from '../src/points.ts';
 import { ACTIONS, REMOTE_NEVER, REMOTE_OK } from '../src/http.ts';
 import { PEER_POST } from '../src/peers.ts';
 import { caveatRow, caveatsOf, parseArgs } from '../src/sd.ts';
@@ -231,6 +231,30 @@ describe('reprise des deux magasins d\'avant la fusion', () => {
 });
 
 describe('route et commande des sessions', () => {
+  test('annuler : le point que la personne a fermé redevient ouvert ; pas celui que le modèle ou la session a fermé', () => {
+    const list = [pt('a', 'Re-vérifier la fiche'), pt('b', 'Relancer la carte'), pt('n', 'une limite', { kind: 'note', from: 'session' })];
+    const done = setPoint(list, 'a', 'done', 9);
+    expect(reopenPoint(done, 'a')).toEqual(list);                       // ni date de fermeture, ni auteur : comme avant le geste
+    expect(reopenPoint(setPoint(list, 'n', 'seen', 9), 'n')).toEqual(list);
+    expect(reopenPoint(list, 'a')).toBeNull();                          // encore ouvert
+    expect(reopenPoint(done, 'zz')).toBeNull();
+    expect(reopenPoint(foldPoints(list, { done: [1], fresh: [] }, 9), 'a')).toBeNull();          // dit fait par le modèle
+    expect(reopenPoint(setPoint(list, 'n', 'dropped', 9, 'session'), 'n')).toBeNull();           // retiré par la session
+  });
+  test('annuler, dans le magasin : gardé sur disque, et suivi après une passation', () => {
+    const file = join(dir, 'reopen.json'), A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
+    const store = new Points(file, null);
+    const p = store.declare(A, 'note', 'une limite', undefined) as OpenPoint;
+    expect(store.reopen(A, p.id)).toBe(false);                          // encore ouvert
+    expect(store.set(A, p.id, 'seen')).toBe(true);
+    expect(store.reopen(A, 'zz')).toBe(false);
+    expect(store.reopen(A, p.id)).toBe(true);
+    expect(new Points(file, null).of(A)).toMatchObject([{ id: p.id, state: 'open' }]);
+    expect(store.set(A, p.id, 'seen')).toBe(true);
+    store.move(A, B);                                                   // la session a passé la main entre le geste et son annulation
+    expect(store.reopen(A, p.id)).toBe(true);
+    expect(store.of(B)).toMatchObject([{ id: p.id, state: 'open' }]);
+  });
   test('/api/point : une action, permise à distance au propriétaire, relayée vers un autre poste ; plus de route à part', () => {
     expect(ACTIONS.has('/api/point')).toBe(true);
     expect(REMOTE_OK.has('/api/point')).toBe(false);

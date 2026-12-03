@@ -1329,6 +1329,10 @@ export class Server {
             break;
           }
           const st = pget(j, 'state');
+          if (st === 'open') {   // « Annuler » : le point que la personne vient de fermer redevient ouvert
+            if (this.d.points.reopen(sid, String(pget(j, 'point') ?? ''))) { body = '{"ok":true}'; this.#dirty = true; } else { status = 404; body = JSON.stringify({ error: T('ce point ne peut plus être rouvert', 'this point can no longer be reopened') }); }
+            break;
+          }
           if (st !== 'done' && st !== 'dropped' && st !== 'seen' && st !== 'confirmed') { status = 400; body = '{}'; break; }
           // `by: session` : la session retire le point qu'elle avait déclaré (sd caveat --drop).
           if (this.d.points.set(sid, String(pget(j, 'point') ?? ''), st, pget(j, 'by') === 'session' ? 'session' : 'user')) { body = '{"ok":true}'; this.#dirty = true; } else { status = 404; body = JSON.stringify({ error: T('ce point n’est plus ouvert, ou ce geste ne vaut pas pour lui', 'this point is no longer open, or this gesture does not apply to it') }); }

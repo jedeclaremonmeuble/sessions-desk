@@ -161,6 +161,12 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .twaits.points details.ptmore { border-top:1px solid color-mix(in srgb, var(--mute) 22%, transparent); } .twaits.points details.ptmore > summary { cursor:pointer; color:var(--mute); padding:4px 0 4px 20px; font-size:calc(12px * var(--subk, 1)); }
 .twaits.points.ptcard details.ptmore { border-top-color:var(--line); } .twaits.points.ptcard details.ptmore > summary { padding:5px 10px 5px 30px; }
 .ptrow .ptsub a.ses { color:var(--shell); } .ptrow .ptsub span.ses { color:var(--ink); }
+/* Le curseur du clavier (j / k), « Tout fait » d'une carte, le rappel des touches, « Annuler » dans le message du bas. */
+.twaits.points .ptrow.cur { background:var(--sel); box-shadow:inset 3px 0 0 var(--shell); } .ptrow.cur .ptacts button.ic { opacity:1; }
+.twaits.points.ptcard .vh .twb { margin-left:8px; align-self:center; } .twaits.points.ptcard .vh .ptn + .twb { margin-left:8px; } .twaits.points.ptcard .vh .ptall { color:var(--mute); font-weight:400; }
+.ptkeys { max-width:1080px; white-space:pre-wrap; } .ptkeys kbd { border:1px solid var(--line); border-radius:3px; padding:0 4px; font:11px ui-monospace, Consolas, monospace; color:var(--mute); }
+@media (max-width: 820px) { .ptkeys { display:none; } }
+.toast .ta { border:0; background:none; color:var(--shell); cursor:pointer; font:inherit; font-weight:600; padding:0 4px; text-decoration:underline; }
 /* Les onglets de l'écran « Points à traiter », le filtre et l'ordre. */
 .pttabs { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:12px 0 8px; max-width:1080px; }
 .pttab { border:1px solid var(--line); background:none; color:var(--mute); font:inherit; font-size:calc(13px * var(--subk, 1)); padding:3px 11px; border-radius:16px; cursor:pointer; white-space:nowrap; }
