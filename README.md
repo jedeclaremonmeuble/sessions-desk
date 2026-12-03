@@ -957,6 +957,11 @@ then on the session asks for its thread naming everyone (`room camille… alex�
 - The same session asking the same person again gets the same chat, and so does the session that takes over after a
   context handoff. Another session gets another chat.
 - Creating the chat sends nothing: the first message is the session's question.
+- In a group chat `room` also names who to mention: the other members of the chat, with the directory id and the
+  display name the sending tool asks for in its `mentions` parameter. A message without a mention does not notify your
+  colleague the way a one-to-one message does, so the session is told to pass them with every message it posts there.
+  They are read from Teams once, on the machine that reads Teams, and kept with the chat; read again when the chat is
+  new, taken over, or someone just joined. For a one-to-one chat `room` names nobody.
 - The session follows its chat from the start: once its question is answered, what is written there later is still
   handed to it, and reopens it if it was closed. This is the thread hand-over of the 💬 view, so it needs
   `"conversations": { "enabled": true }` on the machine that reads Teams; `room` says whether the chat is followed. It

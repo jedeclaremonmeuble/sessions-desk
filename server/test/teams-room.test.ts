@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomRefusal, ROOM_ICONS, iconOf, roomAddBody, roomAsk, roomBody, roomFull, roomIcon, roomTitles, plainTitle, roomsBySession, sessionRooms, setRoomIcon, ROOMS_SHOWN, ROOM_GONE_MS, ROOM_HIDE_MAX, ROOM_SEEN_EVERY_MS, markRooms, roomVisAsk, roomsOwned, roomsToHide, runRoomHide, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomRefusal, ROOM_ICONS, iconOf, roomAddBody, roomAsk, roomBody, roomFull, roomIcon, roomTitles, plainTitle, roomsBySession, sessionRooms, setRoomIcon, ROOMS_SHOWN, ROOM_GONE_MS, ROOM_HIDE_MAX, ROOM_SEEN_EVERY_MS, markRooms, roomVisAsk, roomsOwned, roomsToHide, runRoomHide, roomKey, roomLine, roomMentions, roomPeople, keepPeople, keptPeople, roomTitle, runLinks, saveWait,
   type ConvMsg, type GraphSend, type LinkState, type Room, type RoomAnswer, type RoomReuse, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -115,6 +115,24 @@ describe('la demande d’un fil dédié', () => {
     expect(l).toContain('fil dédié créé « HD-111111 — Export » — chatId 19:abc@thread.v2');
     expect(l).toContain('teams_send_chat_message');
     expect(roomLine({ chatId: '19:abc@thread.v2', title: 'x', created: false }, 2)).toContain('fil dédié de cette session');
+  });
+  test('qui mentionner : les membres du fil sauf l’utilisateur, avec un id Entra et un nom, sans doublon', () => {
+    const got = roomPeople([{ userId: ME, displayName: 'Moi' }, { userId: CAMILLE.toUpperCase(), displayName: '  Camille   Martin ' }, { userId: CAMILLE, displayName: 'Camille' }, { userId: 'pas un id', displayName: 'X' }, { userId: '55555555-aaaa-4bbb-8ccc-666666666666', displayName: null }, null], ME);
+    expect(got).toEqual([{ id: CAMILLE, displayName: 'Camille Martin' }]);
+    expect(roomPeople(got, null)).toEqual(got);   // déjà mis en forme (réponse d'un autre poste, registre)
+    expect(roomPeople('rien', ME)).toEqual([]);
+  });
+  test('ce que la session lit sur les mentions : le paramètre à passer à l’outil, tel quel ; rien quand on ne sait pas qui', () => {
+    const people = [{ id: CAMILLE, displayName: 'Camille Martin' }];
+    const l = roomLine({ chatId: '19:abc@thread.v2', title: 'x', created: true, people }, 1);
+    expect(l).toContain(`mentions [{"id":"${CAMILLE}","displayName":"Camille Martin"}]`);
+    expect(l).toContain('Camille Martin soit notifié(e)');
+    expect(l).toContain('bodyType "html"');
+    expect(roomMentions([...people, { id: ME, displayName: 'Alex Durand' }])).toContain('ces personnes soient notifiées');
+    expect(roomLine({ chatId: '19:abc@thread.v2', title: 'x', created: true }, 1)).not.toContain('mentions');
+    expect(roomMentions([])).toBe('');
+    // Le chat 1:1 notifie de lui-même : pas de mention.
+    expect(roomLine({ chatId: '19:a_b@unq.gbl.spaces', title: 'x', created: false, direct: true, people }, 1)).not.toContain('mentions');
   });
   test('ce que la session lit sur le suivi : suivi, pas suivi, ou rien quand on ne le sait pas', () => {
     const r = { chatId: '19:abc@thread.v2', title: 'x', created: true };
@@ -927,6 +945,22 @@ describe('la commande « room »', () => {
     const j = run(['room', '--stdin'], on, JSON.stringify({ sessionId: SID, members: [CAMILLE], title: 'peu importe' }));
     expect(JSON.parse(j.stdout)).toEqual({ chatId: '19:abc@thread.v2', title: 'HD-111111 — Export', created: false, followed: false });
     expect(r.stdout).toContain('PAS suivi');   // vue par conversation éteinte : personne ne remettrait la suite
+  });
+  test('les personnes à mentionner sont gardées avec le fil : rendues sans jeton ni réseau, en texte et en JSON, et un fil redemandé les garde', () => {
+    const waits = join(root, 'waits'); mkdirSync(waits);
+    saveRoom(waits, ask(), '19:abc@thread.v2', 'HD-111111 — Export', NOW);
+    expect(keptPeople(waits, '19:abc@thread.v2')).toEqual([]);
+    const people = [{ id: CAMILLE, displayName: 'Camille Martin' }];
+    keepPeople(waits, '19:abc@thread.v2', people);
+    keepPeople(waits, '19:autre@thread.v2', [{ id: ME, displayName: 'X' }]);
+    saveRoom(waits, ask(), '19:abc@thread.v2', 'HD-111111 — Export', NOW + 1);
+    expect(keptPeople(waits, '19:abc@thread.v2')).toEqual(people);
+    const on = { enabled: true, rooms: { enabled: true } };
+    const r = run(['room', CAMILLE, '--title', 'x', '--session', SID], on);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(`mentions [{"id":"${CAMILLE}","displayName":"Camille Martin"}]`);
+    const j = run(['room', '--stdin'], on, JSON.stringify({ sessionId: SID, members: [CAMILLE], title: 'x' }));
+    expect(JSON.parse(j.stdout)).toMatchObject({ chatId: '19:abc@thread.v2', people });
   });
   test('vue par conversation allumée : le fil est suivi par la session, et la commande le dit ; demande d’un autre poste sans son nom : pas de suivi', () => {
     const waits = join(root, 'waits'); mkdirSync(waits);

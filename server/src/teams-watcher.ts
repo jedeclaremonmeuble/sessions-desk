@@ -3071,11 +3071,25 @@ export const normRooms = (raw: unknown): RoomsConfig => {
   return { enabled: r.enabled === true, ...(r.always === true ? { always: true } : {}), ...(r.reuse === true ? { reuse: true } : {}), ...(r.icon === true ? { icon: true } : {}), ...(r.hide === true ? { hide: true } : {}) };
 };
 /** Un fil dédié : le chat de groupe créé pour une session et ces personnes. */
-export interface Room { chatId: string; sessionId: string; members: string[]; title: string; at: number; /** Le chat 1:1 avec la personne, libre quand la session l'a demandé — pas un fil créé pour elle. */ direct?: boolean; /** Fil de groupe : le chat 1:1 qui était pris quand la session l'a reçu — elle en déménage. */ from?: string; /** Le compte (id Entra) sous lequel le poste qui lit Teams a créé ou repris ce fil de groupe. */ owner?: string; /** Dernière passe (à `ROOM_SEEN_EVERY_MS` près) où la session du fil était ouverte sur ce poste. */ seen?: number; /** Fil masqué dans Teams pour l'utilisateur, à cet instant (réglage `rooms.hide`). */ hidden?: number }
+export interface Room { chatId: string; sessionId: string; members: string[]; title: string; at: number; /** Le chat 1:1 avec la personne, libre quand la session l'a demandé — pas un fil créé pour elle. */ direct?: boolean; /** Fil de groupe : le chat 1:1 qui était pris quand la session l'a reçu — elle en déménage. */ from?: string; /** Le compte (id Entra) sous lequel le poste qui lit Teams a créé ou repris ce fil de groupe. */ owner?: string; /** Dernière passe (à `ROOM_SEEN_EVERY_MS` près) où la session du fil était ouverte sur ce poste. */ seen?: number; /** Fil masqué dans Teams pour l'utilisateur, à cet instant (réglage `rooms.hide`). */ hidden?: number; /** Fil de groupe : ses autres membres tels que Teams les nomme, lus à la dernière demande — qui mentionner. */ people?: RoomPerson[] }
+/** Une personne d'un fil, telle que l'outil d'envoi la demande pour une mention (@) : son id Entra, son nom affiché. */
+export interface RoomPerson { id: string; displayName: string }
+/** Les personnes à mentionner dans un fil : ses membres (tels que Graph les rend, ou déjà mis en forme), sans
+ *  l'utilisateur ni doublon. Ce qui n'a pas un id Entra et un nom est écarté. Pur. */
+export function roomPeople(raw: unknown, me: string | null): RoomPerson[] {
+  const out: RoomPerson[] = [];
+  for (const m of Array.isArray(raw) ? raw as ({ userId?: unknown; id?: unknown; displayName?: unknown } | null)[] : []) {
+    const id = typeof m?.userId === 'string' ? m.userId.toLowerCase() : typeof m?.id === 'string' ? m.id.toLowerCase() : '';
+    const displayName = typeof m?.displayName === 'string' ? clip(m.displayName.replace(/\s+/g, ' ').trim(), 256) : '';
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) || !displayName || id === me?.toLowerCase() || out.some((p) => p.id === id)) continue;
+    out.push({ id, displayName });
+  }
+  return out.slice(0, ROOM_MEMBERS_MAX);
+}
 export interface RoomState { v: 1; rooms: Record<string, Room> }
 /** Ce qu'une session demande : son id, les personnes (id Entra ou adresse de connexion), le titre du fil. */
 export interface RoomAsk { sessionId: string; members: string[]; title: string; /** Un fil de groupe, même si le 1:1 paraît libre à celui qui répond. */ group?: boolean; /** Fils de groupe que des sessions terminées du poste demandeur ont laissés avec ces personnes : à reprendre plutôt que d'en créer un. */ reuse?: string[]; /** Le fil de groupe de la session, à renommer au titre demandé (son sujet a changé). */ rename?: string; /** Personnes à faire entrer dans le fil que la session a avec `members` (aucune n'y est déjà). */ add?: string[]; /** L'emoji de la session (un de `ROOM_ICONS`), à mettre en tête du titre d'un fil de groupe. */ icon?: string }
-export interface RoomAnswer { chatId: string; title: string; created: boolean; /** Le fil de la session vient de prendre ce titre. */ renamed?: boolean; /** Le chat 1:1, pris, que ce fil de groupe remplace pour la session. */ from?: string; /** Fil laissé par une session terminée, repris et renommé. */ reused?: boolean; /** C'est le chat 1:1, libre : aucun fil n'a été créé. */ direct?: boolean; /** Le fil est suivi par la session (absent : pas su, veilleur plus ancien ou fil déjà connu d'un poste qui lit par un autre). */ followed?: boolean; /** Réponse à une demande d'ajout : des personnes viennent d'entrer dans le fil de la session (false : elles y étaient déjà, ou le fil a été créé avec elles). */ added?: boolean }
+export interface RoomAnswer { chatId: string; title: string; created: boolean; /** Le fil de la session vient de prendre ce titre. */ renamed?: boolean; /** Le chat 1:1, pris, que ce fil de groupe remplace pour la session. */ from?: string; /** Fil laissé par une session terminée, repris et renommé. */ reused?: boolean; /** C'est le chat 1:1, libre : aucun fil n'a été créé. */ direct?: boolean; /** Le fil est suivi par la session (absent : pas su, veilleur plus ancien ou fil déjà connu d'un poste qui lit par un autre). */ followed?: boolean; /** Réponse à une demande d'ajout : des personnes viennent d'entrer dans le fil de la session (false : elles y étaient déjà, ou le fil a été créé avec elles). */ added?: boolean; /** Fil de groupe : les personnes à mentionner (@) dans chaque message, pour qu'elles soient notifiées (absent : pas su). */ people?: RoomPerson[] }
 export const ROOM_MEMBERS_MAX = 10, ROOM_TITLE_MAX = 120;
 const roomsFile = (dir: string) => join(dir, '_rooms.json');
 /** Le chat 1:1 que le fil de groupe `chatId` remplace pour cette session (absent : pas un fil à elle, ou reçu sans que le 1:1 ait été pris). */
@@ -3242,7 +3256,17 @@ export function saveRoom(dir: string, a: RoomAsk, chatId: string, title: string,
   const prev = rooms[roomKey(a)]?.chatId === chatId && !direct ? rooms[roomKey(a)] : undefined;
   // Un fil de groupe n'a qu'une session : repris par celle-ci, il quitte celle qui l'avait.
   if (!direct) for (const [k, r] of Object.entries(rooms)) if (r.chatId === chatId && k !== roomKey(a)) delete rooms[k];
-  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [roomKey(a)]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now, ...(direct ? { direct: true } : {}), ...(from && !direct ? { from } : {}), ...(owner && !direct ? { owner } : {}), ...(prev?.seen ? { seen: prev.seen } : {}), ...(prev?.hidden ? { hidden: prev.hidden } : {}) } } } satisfies RoomState));
+  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [roomKey(a)]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now, ...(direct ? { direct: true } : {}), ...(from && !direct ? { from } : {}), ...(owner && !direct ? { owner } : {}), ...(prev?.seen ? { seen: prev.seen } : {}), ...(prev?.hidden ? { hidden: prev.hidden } : {}), ...(prev?.people?.length ? { people: prev.people } : {}) } } } satisfies RoomState));
+}
+/** Les personnes à mentionner que ce poste a gardées pour un fil de groupe (vide : jamais lues). */
+export const keptPeople = (dir: string, chatId: string): RoomPerson[] => roomPeople(Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}).find((r) => r.chatId === chatId && !r.direct && r.people?.length)?.people, null);
+/** Garde, pour un fil de groupe, les personnes à mentionner : la prochaine demande les rend sans relire Teams. */
+export function keepPeople(dir: string, chatId: string, people: RoomPerson[]): void {
+  const st = readJson<RoomState>(roomsFile(dir));
+  if (st?.v !== 1 || !st.rooms || typeof st.rooms !== 'object' || !people.length) return;
+  let changed = false;
+  for (const r of Object.values(st.rooms)) if (r.chatId === chatId && !r.direct && JSON.stringify(r.people ?? []) !== JSON.stringify(people)) { r.people = people; changed = true; }
+  if (changed) writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: st.rooms } satisfies RoomState));
 }
 const liveIn = (waits: Wait[], chatId: string) => waits.some((w) => w.chatId === chatId && w.channel !== 'mail' && LIVE.has(w.status));
 /** Fils de groupe de CE poste à reprendre pour cette demande : mêmes personnes, session fermée (`open` : les sessions
@@ -3365,12 +3389,12 @@ async function roomByHub(cfg: WatcherConfig, a: RoomAsk): Promise<RoomAnswer | s
   try {
     const machine = await selfMachine(cfg).catch(() => null);
     const r = await fetch(`${cfg.serverUrl}/api/peer/${cfg.hub}/teams-room`, { method: 'POST', headers: { origin: cfg.serverUrl, 'content-type': 'application/json' }, body: JSON.stringify({ ...a, ...(machine ? { machine } : {}) }), signal: AbortSignal.timeout(35_000) });
-    const j = await r.json().catch(() => ({})) as { chatId?: unknown; title?: unknown; created?: unknown; reused?: unknown; renamed?: unknown; direct?: unknown; from?: unknown; followed?: unknown; added?: unknown; error?: unknown };
+    const j = await r.json().catch(() => ({})) as { chatId?: unknown; title?: unknown; created?: unknown; reused?: unknown; renamed?: unknown; direct?: unknown; from?: unknown; followed?: unknown; added?: unknown; people?: unknown; error?: unknown };
     if (typeof j.error === 'string' && j.error) return j.error;
     if (!r.ok || typeof j.chatId !== 'string' || !j.chatId) return r.status === 404 ? 'module teams éteint là-bas, poste absent de `peers` ici, ou serveur trop ancien' : `HTTP ${r.status}`;
     // Un veilleur d'avant « --add » ignore l'ajout et rend le fil tel qu'il est : ne pas le prendre pour fait.
     if (a.add?.length && typeof j.added !== 'boolean') return 'le poste qui lit Teams ne connaît pas « --add » : le mettre à jour';
-    return { ...(typeof j.added === 'boolean' ? { added: j.added } : {}), chatId: j.chatId, title: typeof j.title === 'string' && j.title ? j.title : a.title, created: j.created === true, ...(j.reused === true ? { reused: true } : {}), ...(j.renamed === true ? { renamed: true } : {}), ...(j.direct === true ? { direct: true } : {}), ...(typeof j.from === 'string' && j.from && j.from.length <= 200 ? { from: j.from } : {}), ...(typeof j.followed === 'boolean' ? { followed: j.followed } : {}) };
+    return { ...(typeof j.added === 'boolean' ? { added: j.added } : {}), chatId: j.chatId, title: typeof j.title === 'string' && j.title ? j.title : a.title, created: j.created === true, ...(j.reused === true ? { reused: true } : {}), ...(j.renamed === true ? { renamed: true } : {}), ...(j.direct === true ? { direct: true } : {}), ...(typeof j.from === 'string' && j.from && j.from.length <= 200 ? { from: j.from } : {}), ...(typeof j.followed === 'boolean' ? { followed: j.followed } : {}), ...(roomPeople(j.people, null).length ? { people: roomPeople(j.people, null) } : {}) };
   } catch (e) { return `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`; }
 }
 /** Masquage (`rooms.hide`) : un fil est masqué une fois sa session absente du poste depuis `ROOM_GONE_MS` ; la
@@ -3489,6 +3513,13 @@ export async function setRoomIcon(dir: string, sessionId: string, icon: string, 
   }
   return res;
 }
+/** La consigne de mention : dans un fil de groupe, un message sans mention (@) ne notifie pas la personne comme le fait
+ *  un chat 1:1. L'outil d'envoi prend les mentions à part du texte, et poste alors le message en HTML. Pur. */
+export function roomMentions(people: RoomPerson[] | undefined): string {
+  if (!people?.length) return '';
+  return ` Pour que ${people.length > 1 ? 'ces personnes soient notifiées' : `${people[0]!.displayName} soit notifié(e)`}, CHAQUE message que tu postes dans ce fil porte ${people.length > 1 ? 'leur mention (ou celle des seules personnes à qui il s\'adresse)' : 'sa mention'} : passe à teams_send_chat_message le paramètre mentions ${JSON.stringify(people)}.`
+    + ' L\'outil ajoute la mention à la fin du message et le poste en HTML : écris alors le corps en HTML (bodyType "html", un <p> par paragraphe), sans y écrire toi-même de « @ ».';
+}
 /** Ce que la session lit en retour de « room ». */
 export function roomLine(r: RoomAnswer, people: number): string {
   if (r.direct) return `le chat 1:1 avec cette personne est libre (aucune autre session n'y attend sa réponse) — chatId ${r.chatId}. Pose ta question dans CE chat (teams_send_chat_message), sans tarder : il t'est gardé dix minutes.`
@@ -3498,6 +3529,7 @@ export function roomLine(r: RoomAnswer, people: number): string {
     + (r.reused ? ' Ce fil garde les échanges d\'un sujet clos : ouvre ton message en nommant le tien.' : '')
     + (r.added === false && r.created ? ' Ce fil est neuf (Teams ne fait entrer personne dans un chat 1:1) : ce qui s\'est dit avant n\'y est pas, ouvre ton message par le contexte utile à tous.' : '')
     + (r.added !== undefined ? ' Dans tes prochaines demandes de fil, nomme toutes ces personnes.' : '')
+    + roomMentions(r.people)
     + (r.followed === true ? ` Ce fil est suivi : ce qui y sera écrit après la réponse te sera remis aussi (pour arrêter : unfollow ${r.chatId}).`
       : r.followed === false ? ' Ce fil n\'est PAS suivi (vue par conversation éteinte sur le poste qui lit Teams, ou fil confié à une autre session) : une fois ta réponse reçue, ce qui y sera écrit ensuite ne te sera pas remis.' : '');
 }
@@ -4323,6 +4355,20 @@ async function main(argv: string[]): Promise<number> {
     }
     // Suivi : posé par le poste qui lit Teams (c'est lui qui tient les liens), à chaque demande — un lien perdu revient.
     if (!cfg.hub && !ans.direct) ans = { ...ans, followed: cfg.conversations.enabled && (!json || !!machine) && followRoom(dir, ans.chatId, ask.sessionId, Date.now(), machine, ans.reused === true) === null };
+    // Qui mentionner dans un fil de groupe : ce que ce poste en a gardé ; sinon (fil neuf, repris, ou quelqu'un vient d'y
+    // entrer) ses membres lus chez Teams, là où il se lit. Un échec n'empêche rien : le fil est rendu sans mention.
+    if (!ans.direct) {
+      const fresh = ans.created || ans.reused === true || ans.added === true;
+      let people = ans.people?.length ? ans.people : fresh ? [] : keptPeople(dir, ans.chatId);
+      if (!people.length && !cfg.hub && existsSync(join(dir, '_token.dpapi'))) {
+        const me = readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, chatId = ans.chatId;
+        people = await Promise.race([
+          accessToken(cfg, dir).then((t) => graph<{ members?: unknown }>(t, `/chats/${encodeURIComponent(chatId)}?$expand=members`)).then((c) => roomPeople(c.members, me)),
+          new Promise<RoomPerson[]>((done) => { setTimeout(() => done([]), 10_000).unref(); }),
+        ]).catch(() => []);
+      }
+      if (people.length) { keepPeople(dir, ans.chatId, people); ans = { ...ans, people }; }
+    }
     if (json) process.stdout.write(JSON.stringify(ans)); else console.log(roomLine(ans, full.members.length));
     return 0;
   }
