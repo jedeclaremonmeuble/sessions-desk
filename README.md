@@ -1563,6 +1563,10 @@ The overview names the signed-in account, with or without the `quota` module, an
 - **Switch account…** opens a terminal tab on `claude auth login`, Claude Code's own sign-in: you pick the account
   in the browser. With the `quota` module, each other account already measured has **Switch to this account…**,
   which runs `claude auth login --email <that account>` so the sign-in page is prefilled.
+- **Until when the sign-in holds**: beside the button, the end date of the sign-in, as `claude auth status` gives it
+  (Claude Code 2.1.318 or later), read with the installed version every 10 minutes. Under 7 days it turns orange,
+  and so does the ✳ Claude Code cell of the status line ("sign-in: 3 d"); expired or signed out, both turn red. Only
+  whether someone is signed in, the method and that date are kept from the command's output.
 - **No token is read, copied or kept**: Sessions Desk only opens the tab. On Windows the tab closes by itself once
   the sign-in succeeded; a failure leaves it open with its message.
 - When the signed-in account changes, the page says so, and the window the switch was asked from offers to restart
