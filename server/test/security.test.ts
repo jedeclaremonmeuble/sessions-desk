@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'vitest';
 import { accountLoginScript, Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
-import { ACTIONS, CONFIG_ROUTES, MAX_BODY, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
+import { ACTIONS, CONFIG_ROUTES, MAX_BODY, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-securite-'));
@@ -161,6 +161,21 @@ describe('réglages d’enchaînement du lanceur', () => {
     expect(REMOTE_NEVER.has('/api/launcher/abandon-reason')).toBe(false);
     expect(REMOTE_OK.has('/api/launcher/abandon-reason')).toBe(false);
     expect(REMOTE_NEVER.has('/api/launcher/order')).toBe(false);
+  });
+});
+
+describe('notifications poussées (push.ts)', () => {
+  test('la clé publique se lit à distance ; s’abonner est une action, permise au propriétaire à distance (le téléphone s’abonne)', () => {
+    expect(REMOTE_OK.has('/api/push')).toBe(true);
+    expect(REMOTE_OK.has('/sw.js')).toBe(true);
+    expect(ACTIONS.has('/api/push')).toBe(false);
+    for (const r of ['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test']) {
+      expect(ACTIONS.has(r)).toBe(true);
+      expect(REMOTE_OK.has(r)).toBe(false);
+      expect(REMOTE_NEVER.has(r)).toBe(false);
+      expect(PUSH_ROUTES.has(r)).toBe(true);
+    }
+    expect(PUSH_ROUTES.has('/api/push')).toBe(true);
   });
 });
 

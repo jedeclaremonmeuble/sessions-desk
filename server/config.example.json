@@ -87,6 +87,12 @@
         ]
       }
     ],
+    "push": {
+      "on": [
+        "waiting",
+        "done"
+      ]
+    },
     "connections": [
       {
         "id": "code-host",

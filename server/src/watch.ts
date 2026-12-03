@@ -24,6 +24,7 @@ import { laterKey, laterStep, type RelaunchLater } from './relaunch-later.ts';
 import { T } from './i18n.ts';
 import { hostname } from 'node:os';
 import type { EventCommands, SdEvent } from './events.ts';
+import type { Push } from './push.ts';
 import { awaitedTicket } from './point-tickets.ts';
 import { prAlerts } from './point-prs.ts';
 import { prodAlerts, prodPrUrl } from './point-prod.ts';
@@ -43,6 +44,8 @@ export class Watch {
   readonly #born = nowMs();
   /** Module « events » : commandes du poste lancées à chaque notification (posé par le serveur HTTP ; null : rien). */
   events: EventCommands | null = null;
+  /** Notifications poussées vers les navigateurs abonnés (push.ts), posées par le serveur HTTP ; null : rien ne part. */
+  push: Push | null = null;
   /** Adresse distante du poste (relais), pour le lien que reçoit une commande d'événement. */
   remoteOrigin: () => string | null = () => null;
   /** Propositions déjà lancées sans clic (autoLaunchKey → heure) : une fois par tour, réussie ou non. */
@@ -69,6 +72,8 @@ export class Watch {
   }
   #emit(kind: string, sessionId: string | null, title: string, text: string, hd?: string, pass?: string, extra: Partial<SdEvent> = {}): void {
     const entries = this.d.cfg.modules.events;
+    // Navigateurs abonnés (module « push ») : le même lien que la page, relatif — chaque appareil l'ouvre sur l'adresse où il s'est abonné.
+    if (this.push) this.push.emit(this.d.cfg.modules.push, { kind, title, text, at: nowMs(), q: pass ? `?pass=${encodeURIComponent(pass)}` : hd ? `?run=${hd}` : kind === 'launcher' ? '?view=launcher' : sessionId ? `?sel=${encodeURIComponent(sessionId)}` : '' });
     if (this.events && entries.length) {
       // Le lien de la page (pas cc-focus://, qui n'ouvre rien ailleurs que sur ce poste).
       const q = pass ? `?pass=${encodeURIComponent(pass)}` : hd ? `?run=${hd}` : kind === 'launcher' ? '?view=launcher' : sessionId ? `?sel=${encodeURIComponent(sessionId)}` : '';

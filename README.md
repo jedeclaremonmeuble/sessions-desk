@@ -66,7 +66,8 @@ longer explanations.
 |---|---|
 | **[Phone access](#phone-access)** | Read and answer over your own Tailscale network |
 | **[Several machines](#several-machines)** | The sessions of your other machines in the same list |
-| **[Commands on events](#commands-on-events)** | A command of yours runs when the server notifies, so that a phone is told with the page closed |
+| **[Push notifications](#push-notifications)** | A phone or another computer is told with the page closed, by the browser's own notifications |
+| **[Commands on events](#commands-on-events)** | A command of yours runs when the server notifies, to tell you by any other means |
 | **[Launched but nothing running](#launched-but-nothing-running)** | A launch that produced no session is flagged, with its probable cause |
 | **[Folder trust](#folder-trust)** | A folder Claude Code has not trusted yet is flagged before the launch, instead of a session stuck unseen on the question |
 | **After a restart of the machine** | The sessions that were open are offered for reopening in one go |
@@ -100,6 +101,7 @@ longer explanations.
 | `gestures` | The [engaging gestures](#gestures-journal) a session made that you did not ask for |
 | `team` | [Team handover](#team-handover) |
 | `events` | [Commands on events](#commands-on-events) |
+| `push` | [Push notifications](#push-notifications) to the browsers that subscribed, page closed |
 
 ## Features in detail
 
@@ -638,7 +640,7 @@ checks the file the server reads, or the one given after `--`. The server reads 
 absent, without turning off the rest; the page lists those settings above the session list.
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `editor`, `newSession`,
-`autoLaunch`, `autoClose`, `autoReopen`, `modules.tickets`, `modules.events`, `modules.connections` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
+`autoLaunch`, `autoClose`, `autoReopen`, `modules.tickets`, `modules.events`, `modules.push`, `modules.connections` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
 `modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.environments`, `tailscaleExe` or `peers` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
@@ -648,7 +650,7 @@ The ⚙ button of the page (in the `⋯` menu) opens the file in an editor, on t
 tailnet: remotely for the owner of the machine only, under the same rule as any remote write. The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
-`modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.connections`,
+`modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`,
 `modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
@@ -1049,6 +1051,41 @@ A question is an id **in a thread**, and each person has their own decision on i
 - **`command`** receives `<ticket id> <HTML file of the note> --evt <event id>` and prints `POSTED` or `ALREADY`: it
   alone guarantees one note per event. A failure is tried again 10 minutes later, three times at most. Decisions
   older than 7 days are not copied, unless their ticket was named since.
+
+### Push notifications
+
+With `"modules": { "push": {} }`, a browser can subscribe to the server's notifications and get them with the
+page closed — a phone that has the page on its Home Screen, another computer. On that device, open the page, then
+"Display" in the `⋯` menu → **Notifications on this device** → "turn on", and allow notifications when the browser
+asks. "test" sends one. The same line turns them off.
+
+```json
+"push": { "on": ["waiting", "done"], "contact": "mailto:me@example.com" }
+```
+
+- `on` — the kinds pushed, among those of [Commands on events](#commands-on-events). Default: `waiting` and `done`,
+  at the same moments and with the same delays as the desktop notification.
+- `contact` — the standard asks the sender to name a contact (`mailto:…` or `https://…`). The default is a placeholder
+  address nobody reads; a notification service that refuses it wants a real one.
+
+A tap on the notification opens the page on the session, at the address the device subscribed from. It needs an
+`https` address — [phone access](#phone-access) through Tailscale gives one — or the machine itself.
+
+- **iPhone and iPad**: Safari only pushes to a page added to the Home Screen (Share → Add to Home Screen), opened
+  from its icon. The line says so when that is what is missing.
+- **What leaves the machine.** A push goes through the notification service of the browser's vendor (Google,
+  Mozilla, Apple, Microsoft). The message — title, last lines the session wrote, link — is encrypted for the
+  subscribed device (the Web Push standard, RFC 8291): the service carries it and cannot read it. It sees when a
+  message is sent, its size, and the subscription address the browser created. Nothing is sent before a device
+  subscribes.
+- The server only calls the notification services it knows, in `https`: a subscription naming any other address is
+  refused. It signs each push with a key pair it creates at the first subscription and keeps, with the
+  subscriptions (twelve at most), in `sessions-dashboard-push.json` of the state folder. A subscription the service
+  reports gone is dropped; any other failure shows once in the page's recent notifications.
+- The setting is protected: it is edited in the file on the machine, not from the page.
+
+A browser that has no push service (a private window, some embedded browsers) cannot subscribe: use
+[commands on events](#commands-on-events) there.
 
 ### Commands on events
 

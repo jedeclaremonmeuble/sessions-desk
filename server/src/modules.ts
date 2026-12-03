@@ -111,6 +111,8 @@
 //
 // - events : `[{ "label": "Téléphone", "on": ["waiting", "done"], "command": ["node", "C:\outils\prevenir.mjs"] }]` —
 //   commandes du poste lancées quand le serveur notifie (events.ts), pour prévenir ailleurs que sur le bureau.
+// - push : `{}` ou `{ "on": ["waiting", "done"], "contact": "mailto:…" }` — les mêmes notifications poussées vers les
+//   navigateurs qui s'y sont abonnés depuis la page, page fermée (push.ts) ; le message est chiffré pour l'appareil.
 // - environments : `{ "command": ["node", "C:\outils\environnements.mjs"], "everyMinutes": 5 }` — environnements de test
 //   montés par branche, lus sur la sortie d'une commande du poste (environments.ts) : la fiche d'une session montre celui
 //   de sa branche (emplacement, adresses, expiration).
@@ -153,6 +155,7 @@ import { parseAidlc, type AidlcModule } from './aidlc.ts';
 import { parseFlags, type FlagsModule } from './flags.ts';
 import { parseTracking, type TrackingModule } from './tracking.ts';
 import { parseEvents, type EventEntry } from './events.ts';
+import { parsePush, type PushModule } from './push.ts';
 import { parseConnections, type ConnectionDef } from './connections.ts';
 import { parseTickets, type TicketsModule } from './tickets.ts';
 
@@ -237,14 +240,16 @@ export interface Modules {
   tracking: TrackingModule | null;
   /** Commandes du poste lancées quand le serveur notifie (events.ts) ; liste vide : module éteint. */
   events: EventEntry[];
+  /** Notifications poussées vers les navigateurs abonnés, page fermée (push.ts) ; null : module éteint. */
+  push: PushModule | null;
   /** Outils en ligne de commande dont la connexion est vérifiée (connections.ts) ; liste vide : module éteint. */
   connections: ConnectionDef[];
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, tracking: null, events: [], connections: [] };
+export const NO_MODULES: Modules = { launcher: null, teams: false, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, tracking: null, events: [], push: null, connections: [] };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, tracking: !!m.tracking, events: m.events.length > 0, connections: m.connections.length > 0 });
+  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0 });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -321,6 +326,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   out.flags = parseFlags(m.flags);
   out.tracking = parseTracking(m.tracking);
   out.events = parseEvents(m.events);
+  out.push = parsePush(m.push);
   out.connections = parseConnections(m.connections);
   return out;
 }
