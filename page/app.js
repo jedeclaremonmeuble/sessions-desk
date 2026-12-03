@@ -8548,7 +8548,9 @@ function renderDetail(force) {
       const extra = el('div', 'cextra'), sc = el('span', 'shortcuts'); extra.append(sc, modelPicker(live));
       box.append(tg, extra);
       Promise.resolve(shortcutBar(sc, cmdKey(it), c => sendShortcut(live(), c))).catch(() => {});
-      const hint = el('div', 'hint'); hint.id = 'sendhint'; box.append(hint); compose.append(box);
+      const hint = el('div', 'hint'); hint.id = 'sendhint'; box.append(hint);
+      // Au travail : le même indicateur que l'en-tête, juste au-dessus de la zone (comme la ligne qui tourne au-dessus de l'invite du terminal).
+      const bz = el('div', 'cbusy busy'); bz.id = 'cbusy'; bz.hidden = true; compose.append(bz, box);
       if (inp.value) requestAnimationFrame(() => growArea(inp));   // brouillon repris : la zone reprend sa hauteur (une fois dans la page)
     }
     const pr = el('div', 'prompts'); pr.id = 'prompts';
@@ -8784,6 +8786,8 @@ function renderDetail(force) {
     // comme s'il avait été tapé dans le terminal pendant le tour.
     const queue = it.status === 'busy', can = it.status === 'idle' || it.status === 'shell' || queue;
     inp.disabled = $('sendbtn').disabled = !can || sending;
+    const bz = $('cbusy'), sig = it.state === 'busy' ? [it.since, it.spin && it.spin.verb, it.spin && it.spin.tokens].join('|') : '';
+    if (bz && bz.dataset.sig !== sig) { bz.dataset.sig = sig; bz.hidden = !sig; bz.replaceChildren(...(sig ? [el('span', 'dot'), spinLabel(it)] : [])); }
     $('compose').classList.toggle('dlgwait', it.status === 'waiting');   // téléphone : zone masquée, la réponse se donne dans le dialogue au-dessus
     const tiny = NARROW.matches;   // pas de clavier : ni raccourcis ni touches dans le texte d'invite, qui tient sur une ligne
     // Proposition : sur une ligne, comme dans le terminal (coupée par « … » en CSS) ; l'étape visée passe au survol.

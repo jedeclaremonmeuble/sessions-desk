@@ -641,6 +641,8 @@ h2.viewtabs { display:flex; flex-wrap:wrap; gap:4px; } .viewtabs .vtab { font:in
 /* Peu de contenu : main en colonne, la zone de réponse descend quand même tout en bas. */
 main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compose) > * { flex-shrink:0; } #compose { margin-top:auto; }
 #compose .sendbox { gap:6px; }
+/* Au travail : l'indicateur de l'en-tête (glyphe qui tourne, verbe, chrono) répété au-dessus de la zone de réponse. */
+#compose .cbusy { display:flex; align-items:center; gap:6px; margin:0 0 6px; font-size:calc(12px * var(--subk, 1)); } #compose .cbusy[hidden] { display:none; }
 /* Proposition de prompt dans la zone vide : une ligne, coupée par « … » comme dans le terminal. */
 #sendtext.sugph:placeholder-shown { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #compose textarea.parea { flex:1 1 320px; width:auto; min-height:calc(1.4em + 18px); }
