@@ -3285,9 +3285,11 @@ function gitBlock(it) {
   // Session d'un autre poste : l'état git est celui que SON serveur a lu ; il ne se relit pas d'ici.
   const refresh = it.machine ? el('span', null, T('sur ' + it.machine, 'on ' + it.machine)) : el('a', null, T('actualiser', 'refresh')); if (!it.machine) refresh.href = '#';
   if (!it.machine) refresh.onclick = async e => { e.preventDefault(); say(T('lecture de l\'état git…', 'reading git status…')); try { const r = await post('/api/git-refresh?pid=' + it.pid); if (r && r.error) say(T('état git non relu : ', 'git status not read: ') + r.error); } catch { say(T('échec de la demande', 'request failed')); } };
-  if (!g) { line.append(el('span', null, T('Changements : ' + (it.gitDir ? 'pas encore lus (' + short(it.gitDir) + ')' : 'dossier inconnu') + ' · ', 'Changes: ' + (it.gitDir ? 'not read yet (' + short(it.gitDir) + ')' : 'unknown folder') + ' · ')), refresh); const rv0 = rvLink(it); if (rv0) line.append(' · ', rv0); box.append(line); return box; }
+  if (!g) { const n = el('span', null, T('Changements : ' + (it.gitDir ? 'pas encore lus' : 'dossier inconnu') + ' · ', 'Changes: ' + (it.gitDir ? 'not read yet' : 'unknown folder') + ' · ')); if (it.gitDir) n.title = it.gitDir; line.append(n, refresh); const rv0 = rvLink(it); if (rv0) line.append(' · ', rv0); box.append(line); return box; }
   if (!g.worktree) {
-    line.append(el('span', 'gw', T('pas de worktree', 'no worktree')), T(' · aucun worktree existant dans ses dernières commandes (jamais créé, ou déjà purgé) : elle travaille dans la copie principale, partagée — ses changements n\'y sont pas isolables', ' · no existing worktree in its recent commands (never created, or already removed): it works in the main, shared checkout — its changes cannot be isolated there'));
+    const nw = el('span', 'gw', T('pas de worktree', 'no worktree')), nx = el('span', null, T(' · copie principale, partagée', ' · main, shared checkout'));
+    nw.title = nx.title = T('Aucun worktree existant dans ses dernières commandes (jamais créé, ou déjà purgé) : elle travaille dans la copie principale, partagée — ses changements n\'y sont pas isolables.', 'No existing worktree in its recent commands (never created, or already removed): it works in the main, shared checkout — its changes cannot be isolated there.');
+    line.append(nw, nx);
     if (closableShown(it)) { const t = el('span', 'tag merged', closableText(it)); t.title = T('Inactive et PR mergée', 'Idle and PR merged'); line.append(t); }
     else { const ac = hostOf(it, data).autoClose, oc = outsideCloseLabel(ac && it.sessionId ? ac[it.sessionId] : null, data ? data.now : 0); if (oc) { const t = el('span', 'tag pending', oc); t.title = T('Réglage autoClose.outsideWorktreeAfterMinutes : reprenable depuis « Fermées »', 'Setting autoClose.outsideWorktreeAfterMinutes: reopenable from "Closed"'); line.append(t); } }
     const rv = rvLink(it); if (rv) line.append(' · ', rv);
@@ -8378,7 +8380,6 @@ function renderDetail(force) {
     wait.append(box);
   }
   { const pb = pointsBlock(it); if (pb) wait.append(pb); }
-  { const rb = roomsBlock(it); if (rb) wait.append(rb); }
   const dinb = teamsInboundOf(it);
   if (dinb) {
     const box = el('div', 'twaits');
@@ -8419,7 +8420,8 @@ function renderDetail(force) {
   { const n = $('ctxwn'), k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; ctxTab.todo = k; if (n) n.textContent = k ? ' · ' + k : ''; }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
   { const tb = it.headless || !data.team ? null : teamBlock(it); if (tb) head.append(tb); }
-  // Fiche de la session (temps de travail, sous-agents, git) : même règle que les attentes, plus haut.
+  // Fiche de la session (fil Teams, temps de travail, sous-agents, git) : même règle que les attentes, plus haut.
+  { const rb = roomsBlock(it); if (rb) fiche.append(rb); }
   if (it.sessionId) {
     const ib = el('details', 'twaits indic'); ib.id = 'indic'; ib.hidden = true; fiche.append(ib);
     // Serveurs MCP de la session, rangés comme dans /mcp (mcpDraw).

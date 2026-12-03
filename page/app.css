@@ -283,8 +283,10 @@ main { container-type:inline-size; scrollbar-gutter:stable; }
 .ctxtabs { flex:none; position:sticky; top:0; z-index:1; display:flex; flex-wrap:wrap; gap:0 2px; margin:22px 0 0; border-bottom:1px solid var(--line); background:var(--bg); } .ctxtabs[hidden] { display:none; }
 .ctab { padding:3px 7px 5px; margin-bottom:-1px; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--mute); font-size:13px; font-weight:600; white-space:nowrap; } .ctab[hidden] { display:none; }
 .ctab:hover { color:var(--ink); } .ctab.on { color:var(--ink); border-bottom-color:var(--ink); } .ctab .cn { font-weight:400; } .ctab.due .cn { color:var(--ask); font-weight:600; }
-.ctxtabs:not([hidden]) ~ .ctxsec.solo > .ctxhr { display:none; }
-.ctxtabs:not([hidden]) ~ .ctxsec > .ctxhr { margin-top:12px; } .ctxtabs:not([hidden]) ~ .ctxsec.solo > :not(.ctxhr) { margin-top:10px; } .ctxtabs:not([hidden]) ~ .ctxsec:not(.off):not([hidden]) ~ .ctxsec > .ctxhr { margin-top:16px; }
+.ctxtabs:not([hidden]) ~ :is(.ctxsec.solo, #ctxs-wait) > .ctxhr { display:none; } .ctxtabs:not([hidden]) ~ #ctxs-wait.shut > .ctxsess { display:block; }   /* l'onglet porte déjà le titre et le compte */
+.ctxtabs:not([hidden]) ~ .ctxsec > .ctxhr { margin-top:12px; } .ctxtabs:not([hidden]) ~ :is(.ctxsec.solo, #ctxs-wait) > :not(.ctxhr) { margin-top:10px; }
+/* Fiche de la session dans la colonne : chaque bloc (indicateurs, MCP, git, environnement…) a le même filet à gauche. */
+#ctxsess > :is(.gitbox, .envbox, .twaits.rooms) { border-left:2px solid var(--line); padding-left:8px; } #ctxsess .gitbox .gl { white-space:pre-wrap; }   /* les « · » gardent leurs espaces */ .ctxtabs:not([hidden]) ~ .ctxsec:not(.off):not([hidden]) ~ .ctxsec > .ctxhr { margin-top:16px; }
 /* Zone large : l'historique et la colonne remplissent exactement la place entre l'en-tête et la zone de réponse,
    au lieu d'une hauteur estimée (--paneh) qui débordait dès que l'en-tête, les tags ou la proposition prenaient
    plus de place : la page défilait alors en plus du panneau (deux défilements pour voir la fin). main ne défile
