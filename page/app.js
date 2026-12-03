@@ -4047,7 +4047,37 @@ async function mosaicChats() {
   try { const r = await fetch(teamsApi('/api/teams-conversations'), { cache:'no-store' }); if (!r.ok) return; chatsData = await r.json(); mosaicChatsAt = c.at; mosaicChatsTry = 0; if (mosaicMode) renderMosaic(); } catch {}
 }
 async function mosaicSeen(it) {
-  try { await post(sx(it, '/api/ack?id=' + it.sessionId)); tick(); } catch { say(T('échec de la demande', 'request failed')); }
+  let r = null; try { r = await post(sx(it, '/api/ack?id=' + it.sessionId)); } catch { r = { error: T('échec de la demande', 'request failed') }; }
+  if (r && r.error) { mosaicNote(T('Non marquée vue — « ', 'Not marked seen — "') + label(it) + T(' » : ', '": ') + r.error); return false; }
+  tick(); return true;
+}
+// ── Une tuile PART AU CLIC. « Vu », « Lancer » et l'envoi d'une réponse prennent quelques secondes (file des actions du
+// serveur, frappe dans le terminal) : la tuile quitte la mosaïque tout de suite et la demande se fait derrière. Refusée
+// ou en échec, la tuile revient et la barre dit pourquoi, en nommant la session. Réussie, elle reste masquée jusqu'à ce
+// que l'état reçu ne la porte plus (15 s au plus, si rien ne change) ; une tuile qui a CHANGÉ entre-temps (nouvelle
+// réponse, nouvel état) se montre toujours. Retenu dans cette fenêtre seulement.
+// mosaicLeft est PURE (testée par server/test/mosaic-page.test.ts) : tuiles + départs (clé → { state, since, text :
+// la tuile au clic ; at : heure du clic, puis de la réussite ; done }) → les tuiles à afficher.
+function mosaicLeft(tiles, leaving, now) {
+  return (tiles || []).filter(t => {
+    const l = leaving && leaving.get(t.key);
+    return !(l && l.state === t.state && l.since === t.since && l.text === t.text && now - l.at < (l.done ? 15000 : 90000));
+  });
+}
+const mosaicLeaving = new Map();
+// Les envois partent L'UN APRÈS L'AUTRE : deux tuiles lancées coup sur coup ne se marchent pas dessus (launchSuggestion
+// refuse un second envoi pendant le premier), et le serveur les prendrait de toute façon à la suite.
+let mosaicChain = Promise.resolve();
+function mosaicQueued(fn) { const p = mosaicChain.then(fn); mosaicChain = p.catch(() => {}); return p; }
+// run() fait la demande et rend true si elle est faite ; ses refus se disent eux-mêmes (mosaicNote).
+async function mosaicLeave(key, run) {
+  const t = mosaicTiles(allItems(), [], data.now).find(x => x.key === key);
+  const l = t ? { state: t.state, since: t.since, text: t.text, at: Date.now(), done: false } : null;
+  if (l) { mosaicLeaving.set(key, l); renderMosaic(); }
+  let ok = false; try { ok = !!(await run()); } catch { mosaicNote(T('Échec de la demande.', 'Request failed.')); }
+  if (l && mosaicLeaving.get(key) === l) { if (ok) { l.done = true; l.at = Date.now(); } else mosaicLeaving.delete(key); }
+  mosaicNodes.delete(key);   // de retour, la tuile est refaite : ses boutons ne restent pas désactivés
+  if (mosaicMode && data) renderMosaic();
 }
 // ── Message EN ENTIER dans une tuile. L'état ne porte que la FIN de la dernière réponse (900 caractères, précédés de
 // « … ») et la tuile plafonne sa hauteur : « Tout le message » affiche le message entier dans cette même hauteur, qui
@@ -4130,7 +4160,7 @@ function mosaicTile(t) {
       bs.append(b);
       if (open) node.append(mosaicReplyBox(it));
     }
-    if (mosaicCanSeen(it, canWrite)) { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; mosaicSeen(it); }; bs.append(b); }
+    if (mosaicCanSeen(it, canWrite)) { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; void mosaicLeave(it.key, () => mosaicSeen(it)); }; bs.append(b); }
     node.title = T('Clic : ouvrir la session', 'Click: open the session');
     requestAnimationFrame(() => {
       body.scrollTop = fu ? 0 : body.scrollHeight;   // repliée : la FIN de la réponse, c'est là qu'est la question ; dépliée : le début, qu'on a demandé à lire
@@ -4468,7 +4498,7 @@ function draftHeard(key, text) {
 async function mosaicReply(it) {
   const ta = mosaicArea(it.key); if (!ta || mosaicReplyBusy) return;
   mosaicReplyBusy = true; ta.disabled = true;
-  let sent = false, done = false;
+  let text = null;
   try {
     const slash = /^\s*\//.test(ta.value), ck = cmdKey(it);
     if (slash) await loadCommands(ck);
@@ -4478,17 +4508,22 @@ async function mosaicReply(it) {
     if (r.refuse === 'nolist') { mosaicNote(T('Liste des commandes de cette session illisible : lance la commande depuis le détail de la session.', 'This session’s command list could not be read: launch the command from the detail of the session.')); return; }
     if (link.down) { mosaicNote(T('Serveur injoignable — le message reste dans la zone.', 'Server unreachable — the message stays in the box.')); return; }
     if (slash && !await slashConfirm(r.text, ck, '« ' + label(it) + ' »')) return;
-    done = true;
-    const post = force => fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text: r.text, force: true } : { text: r.text }) }).then(x => x.json());
-    let a = await post(false);
-    if (a.unknownCommand && await unknownAsk(a.unknownCommand)) a = await post(true);
-    if (a.error) mosaicNote(T('Non envoyé : ', 'Not sent: ') + a.error);
-    else { sent = true; draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); mosaicNote(T('Envoyé à « ', 'Sent to "') + label(it) + T(' ».', '".')); }
+    text = r.text;
   } catch { mosaicNote(T('Échec de la demande.', 'Request failed.')); }
   finally {
-    mosaicReplyBusy = false; if (!sent) ta.disabled = false;
-    if (done) { if (mosaicMode && data) renderMosaic(); tick(); } else if (document.contains(ta)) ta.focus();
+    mosaicReplyBusy = false;
+    if (text == null) { ta.disabled = false; if (document.contains(ta)) ta.focus(); }
   }
+  if (text == null) return;
+  // Le texte est arrêté : la tuile part, l'envoi se fait derrière. Refusé, elle revient, sa zone ouverte sur le brouillon.
+  void mosaicLeave(it.key, () => mosaicQueued(async () => {
+    const post = force => fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text, force: true } : { text }) }).then(x => x.json());
+    let a = await post(false);
+    if (a.unknownCommand && await unknownAsk(a.unknownCommand)) a = await post(true);
+    if (a.error) { mosaicNote(T('Non envoyé à « ', 'Not sent to "') + label(it) + T(' » : ', '": ') + a.error); return false; }
+    draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); mosaicReplying.delete(it.key); mosaicNote(T('Envoyé à « ', 'Sent to "') + label(it) + T(' ».', '".'));
+    tick(); return true;
+  }));
 }
 function mosaicReplyBox(it) {
   const box = el('div', 'mreply'), ta = promptArea('', 2), row = el('div', 'row');
@@ -4510,7 +4545,10 @@ function mosaicSuggestBox(it, sug) {
   const box = el('div', 'msug'), go = el('button', 'primary', sug.guessed ? T('▶ Envoyer', '▶ Send') : T('▶ Lancer', '▶ Launch'));
   const lab = el('span', 'slabel', sug.guessed ? T('💭 Réponse probable', '💭 Likely reply') : T('💡 Proposition de Claude Code', '💡 Claude Code suggestion')); if (sug.guessed) lab.title = GUESS_TIP();
   go.title = sug.guessed || sug.kept ? T('Tape cette réponse dans la session et l’envoie', 'Types this reply into the session and sends it') : T('Lance cette proposition dans la session ; le serveur revérifie qu’elle est encore à l’écran', 'Launches this suggestion in the session; the server checks again that it is still on screen');
-  go.onclick = async e => { e.stopPropagation(); go.disabled = true; await launchSuggestion(it, sug.text, sug.guessed, sug.kept); if (notice) mosaicNote(notice); };
+  go.onclick = e => {
+    e.stopPropagation(); go.disabled = true;
+    void mosaicLeave(it.key, () => mosaicQueued(async () => { const ok = await launchSuggestion(it, sug.text, sug.guessed, sug.kept); if (notice) mosaicNote(ok ? notice : '« ' + label(it) + ' » — ' + notice); return ok; }));
+  };
   const ed = el('button', null, T('✎ Modifier', '✎ Edit')); ed.title = T('Recopie la proposition dans la zone de réponse', 'Copies the suggestion into the reply box');
   ed.onclick = e => {
     e.stopPropagation(); const text = sug.text.endsWith('…') ? sug.text.slice(0, -1).trimEnd() : sug.text;
@@ -4550,7 +4588,7 @@ function renderMosaic(force) {
   const main = $('main');
   void mosaicChats(); void mosaicScreens();
   const chats = chatsOff() ? [] : chatsData && chatsData.rows;
-  const every = mosaicTiles(mosaicUnseen(allItems(), runSeenRead()), chats, data.now), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
+  const all = mosaicTiles(mosaicUnseen(allItems(), runSeenRead()), chats, data.now), every = mosaicLeft(all, mosaicLeaving, Date.now()), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
   const offered = mosaicKinds(), kinds = mosaicView.kinds.filter(k => offered.includes(k)), tiles = mosaicArrange(every, kinds, mosaicView.sort);
   mosaicRunReads(tiles);
   const fresh = detailKey !== '__mosaic__';
@@ -4567,7 +4605,13 @@ function renderMosaic(force) {
     b.hidden = !offered.includes(k); b.replaceChildren(names[k][0]); if (names[k][1]) b.append(el('span', 'wl', names[k][1])); b.classList.toggle('on', on); b.classList.toggle('zero', !n(k)); b.setAttribute('aria-pressed', String(on));
     b.title = on ? T('Retirer du filtre', 'Take out of the filter') : T('N’afficher que cette sorte (d’autres peuvent s’y ajouter)', 'Show this kind only (others can be added)');
   }
-  bar.querySelector('.mfbusy').textContent = T(busy + ' au travail', busy + ' working');
+  // Départs : oubliés une fois la tuile disparue ou changée ; ceux dont la demande court encore se disent dans la barre.
+  let going = 0;
+  for (const [k, l] of [...mosaicLeaving]) {
+    const hides = all.some(t => t.key === k) && !every.some(t => t.key === k);
+    if (hides && !l.done) going++; else if (!hides && (l.done || Date.now() - l.at >= 90000)) mosaicLeaving.delete(k);
+  }
+  bar.querySelector('.mfbusy').textContent = T(busy + ' au travail', busy + ' working') + (going ? T(' · ' + going + ' en cours d’envoi…', ' · ' + going + ' being sent…') : '');
   { const sel = bar.querySelector('.mfsort'); if (sel.value !== mosaicView.sort) sel.value = mosaicView.sort; bar.querySelector('.mfsortw').classList.toggle('on', mosaicView.sort !== 'kind'); }
   bar.querySelector('.mfshown').textContent = kinds.length ? T(tiles.length + ' sur ' + every.length + ' affichées', tiles.length + ' of ' + every.length + ' shown') : '';
   const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
@@ -4588,13 +4632,13 @@ function renderMosaic(force) {
    } catch (e) { mosaicNodes.delete(t.key); next.push(mosaicBroken(t, e)); }   // refaite au tour suivant : l'erreur peut tenir à un état passager
   }
   // Ménage sur TOUTES les tuiles, pas sur celles du filtre : une tuile filtrée garde son message déplié et sa réponse en cours.
-  for (const k of [...mosaicNodes.keys()]) if (!every.some(t => t.key === k)) mosaicNodes.delete(k);
-  for (const k of [...mosaicBad.keys()]) if (!every.some(t => t.key === k)) mosaicBad.delete(k);
-  for (const k of [...mosaicFull.keys()]) if (!every.some(t => t.key === k)) mosaicFull.delete(k);
+  for (const k of [...mosaicNodes.keys()]) if (!all.some(t => t.key === k)) mosaicNodes.delete(k);
+  for (const k of [...mosaicBad.keys()]) if (!all.some(t => t.key === k)) mosaicBad.delete(k);
+  for (const k of [...mosaicFull.keys()]) if (!all.some(t => t.key === k)) mosaicFull.delete(k);
   if (!next.length) next.push(el('div', 'mempty', every.length ? T('Rien dans ce filtre.', 'Nothing in this filter.') : T('Rien ne t’attend.', 'Nothing is waiting for you.')));
   placeTiles(box, next);
   if (typing) { const ta = mosaicArea(typing.key); if (ta && ta !== document.activeElement) refocus(ta, [typing.a, typing.b]); }
-  for (const k of [...mosaicReplying]) if (!every.some(t => t.key === k)) mosaicReplying.delete(k);   // session repartie : sa zone se referme
+  for (const k of [...mosaicReplying]) if (!all.some(t => t.key === k)) mosaicReplying.delete(k);   // session repartie : sa zone se referme
 }
 // Mettre les tuiles de `next` dans `box`, dans cet ordre, SANS retirer du document celles qui y sont déjà à leur place :
 // retirer puis remettre un nœud remet son défilement à zéro (la tuile reviendrait au début de sa réponse) et perd une
@@ -6853,13 +6897,13 @@ function fillSuggestion() {
   inp.value = suggestion.endsWith('…') ? suggestion.slice(0, -1).trimEnd() : suggestion; growArea(inp); syncSendBtn(selected && byKey(selected)); inp.focus(); return true;
 }
 async function launchSuggestion(it, text, guessed, kept) {
-  if (!text || sending) return;
-  sending = true; say(T('lancement de la proposition dans « ' + label(it) + ' »…', 'launching the suggestion in "' + label(it) + '"…'));
+  if (!text || sending) return false;
+  let ok = false; sending = true; say(T('lancement de la proposition dans « ' + label(it) + ' »…', 'launching the suggestion in "' + label(it) + '"…'));
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(guessed ? { text, guessed: true } : kept ? { text, kept: true } : { text, suggestion: true }) })).json();
-    if (r.error) say(T('non lancée : ', 'not launched: ') + r.error); else say(T('proposition lancée dans « ' + label(it) + ' »', 'suggestion launched in "' + label(it) + '"'));
+    if (r.error) say(T('non lancée : ', 'not launched: ') + r.error); else { ok = true; say(T('proposition lancée dans « ' + label(it) + ' »', 'suggestion launched in "' + label(it) + '"')); }
   } catch { say(T('échec de la demande', 'request failed')); }
-  sending = false; tick();
+  sending = false; tick(); return ok;
 }
 // Ce que fait le clic sur une ligne des notifications. Une session FERMÉE depuis (fermeture automatique, le plus
 // souvent) est rouverte, puis affichée : la notification dit qu'elle attend quelque chose, et il fallait sinon la

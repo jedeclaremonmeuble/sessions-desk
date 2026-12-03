@@ -917,6 +917,12 @@ In the conversation of an automation pass, each first-level entry of a list Clau
 `passTopic` (pure) with the entry, its sub-entries and where it comes from (pass folder name, file names, session
 id). Nothing is launched from there, and the page knows nothing about what an automation reports.
 
+A tile leaves at the click: "Seen", "Launch" and a reply written in the tile take a few seconds (the action queue,
+the typing into the terminal), so `mosaicLeave` hides the tile at once and makes the request behind, one send after
+the other (`mosaicQueued`). Refused or failed, the tile comes back and the bar says why, naming the session; done, it
+stays hidden until the state received no longer carries it — 15 s at most — and a tile that changed since the click
+always shows (`mosaicLeft`, pure). Kept in that window only.
+
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
 dialog is still the one shown (`mosaicSameDialog`); the server then checks the option's text again (`expect`).
