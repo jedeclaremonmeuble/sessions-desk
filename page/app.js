@@ -8655,7 +8655,6 @@ function renderDetail(force) {
     if (schedFragile(it).length) box.append(el('div', 'tx warn', '⚠ ' + SCHED_WARN));
     wait.append(box);
   }
-  { const pb = pointsBlock(it); if (pb) wait.append(pb); }
   const dinb = teamsInboundOf(it);
   if (dinb) {
     const box = el('div', 'twaits');
@@ -8693,6 +8692,8 @@ function renderDetail(force) {
       () => { const v = validationsOf(it); return v ? v.items : []; }, false, it.sessionId);
     wait.append(box);
   }
+  // Les points de la session après les réponses de collègues et les validations : plus longs, moins urgents.
+  { const pb = pointsBlock(it); if (pb) wait.append(pb); }
   { const n = $('ctxwn'), k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; ctxTab.todo = k; if (n) n.textContent = k ? ' · ' + k : ''; }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
   { const tb = it.headless || !data.team ? null : teamBlock(it); if (tb) head.append(tb); }
@@ -8789,7 +8790,7 @@ function ctxSection(name, title, content, tab, solo) {
   h.onclick = () => { if (!solo) localStorage.setItem('cc.ctx.' + name, s.classList.toggle('shut') ? '0' : '1'); };
   hr.append(h, a); s.append(hr, content); return s;
 }
-// Onglets de la colonne, dans l'ordre : ce qui attend quelqu'un (file, réveils, points, attentes, validations, étapes,
+// Onglets de la colonne, dans l'ordre : ce qui attend quelqu'un (file, réveils, attentes, validations, points, étapes,
 // plan), la session elle-même (résumé, fiche, déploiement), ses fichiers et livrables, ses prompts.
 const CTX_TABS = ['todo', 'session', 'files', 'prompts'];
 // Onglet affiché : `key` la session pour laquelle il a été choisi, `tab` l'onglet, `todo` ce qui reste à traiter (waitCount).
@@ -8797,7 +8798,7 @@ const CTX_TABS = ['todo', 'session', 'files', 'prompts'];
 const ctxTab = { key: null, tab: null, todo: 0, auto: false };
 function ctxTabBar() {
   const bar = el('div', 'ctxtabs'); bar.id = 'ctxtabs'; bar.hidden = true; bar.setAttribute('role', 'tablist');
-  const names = { todo: [T('À traiter', 'To handle'), T('Ce que la session attend ou qui l’attend : messages en file, réveils, points à reprendre, réponses de collègues, validations — puis ses étapes', 'What the session waits for or what waits for it: queued messages, wake-ups, points to resume, colleagues’ replies, validations — then its steps')],
+  const names = { todo: [T('À traiter', 'To handle'), T('Ce que la session attend ou qui l’attend : messages en file, réveils, réponses de collègues, validations, points à reprendre — puis ses étapes', 'What the session waits for or what waits for it: queued messages, wake-ups, colleagues’ replies, validations, points to resume — then its steps')],
     session: [T('Session', 'Session'), T('Résumé, temps de travail, MCP, git, déploiement', 'Summary, time worked, MCP, git, deployment')],
     files: [T('Fichiers', 'Files'), T('Fichiers écrits et pull requests créées par la session', 'Files written and pull requests created by the session')],
     prompts: [T('Prompts', 'Prompts'), T('Sommaire des prompts de la conversation affichée, sinon les derniers prompts', 'Outline of the prompts of the conversation shown, else the recent prompts')] };
