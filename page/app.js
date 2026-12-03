@@ -1315,7 +1315,8 @@ function usePanel() {
   return wrap;
 }
 // « shell » (tour fini, commande en arrière-plan) : si son dernier message te pose une question, c'est à toi ;
-// sinon elle attend sa commande et reprendra seule.
+// sinon elle attend sa commande et reprendra seule. Déjà vue (`shellSeen`, rendu par le serveur : « Vu » de la mosaïque
+// ou ouverture du détail après la fin de ce tour) : elle quitte « À traiter » comme une inactive vue.
 // « Attend ta décision ? » : l'heuristique OU le petit modèle (askVerdict, rendu par le serveur quelques secondes après la
 // fin du tour, asks-judge.ts). L'heuristique se trompe rarement quand elle dit oui ; le modèle rattrape les formes qu'elle
 // ne connaît pas (« when you give the go », « je peux regarder… », un essai à faire).
@@ -1379,7 +1380,7 @@ function blockedLabel(kind) {
     : T('erreur de l’API', 'API error');
 }
 const stateOf = it => it.kind === 'closed' ? 'closed' : it.kind === 'pass' ? 'auto:' + it.auto.id : it.kind === 'run' && it.cards && it.cards.length && !it.run.running ? 'ask' : it.kind === 'run' || it.headless ? 'auto' : blockedOf(it) ? 'blocked' : it.status === 'idle' ? (it.done ? (asksOf(it) ? 'ask' : 'done') : 'idle')
-  : it.status === 'shell' ? (asksOf(it) ? 'ask' : 'shell') : (LABEL[it.status] ? it.status : 'idle');
+  : it.status === 'shell' ? (asksOf(it) && !it.shellSeen ? 'ask' : 'shell') : (LABEL[it.status] ? it.status : 'idle');
 function prTags(it) {
   const p = it.prInfo; if (!p || !it.pr) return [];
   const out = [p.state === 'MERGED' ? el('span', 'tag merged', T('mergée', 'merged')) : p.state === 'CLOSED' ? el('span', 'tag closedpr', T('fermée sans merge', 'closed without merge')) : el('span', 'tag ' + (p.draft ? 'draft' : 'open'), p.draft ? T('brouillon', 'draft') : T('ouverte', 'open'))];
@@ -4129,7 +4130,7 @@ function mosaicTile(t) {
       bs.append(b);
       if (open) node.append(mosaicReplyBox(it));
     }
-    if (canWrite && it.done) { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; mosaicSeen(it); }; bs.append(b); }
+    if (mosaicCanSeen(it, canWrite)) { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; mosaicSeen(it); }; bs.append(b); }
     node.title = T('Clic : ouvrir la session', 'Click: open the session');
     requestAnimationFrame(() => {
       body.scrollTop = fu ? 0 : body.scrollHeight;   // repliée : la FIN de la réponse, c'est là qu'est la question ; dépliée : le début, qu'on a demandé à lire
@@ -4411,6 +4412,11 @@ function mosaicDialogBox(it, entry) {
 // mosaicCanReply et mosaicReplyText sont PURES (testées par server/test/mosaic-page.test.ts).
 // Une réponse libre a un sens quand la session attend à son invite : tour fini (à relire, attend ta décision). Pas sur un
 // dialogue ouvert (il se répond par ses options), ni sans droit d'écriture (`write`).
+// « Vu » : la tuile d'un tour fini pas encore lu — session inactive « à relire », ou session qui attend sa commande
+// en arrière-plan et dont le dernier message te demande quelque chose. Pas sur un dialogue ouvert. PURE (testée).
+function mosaicCanSeen(it, write) {
+  return !!write && !!it && (!!it.done || (it.status === 'shell' && !it.shellSeen));
+}
 function mosaicCanReply(it, write) {
   return !!write && !!it && (it.kind === 'open' || it.kind === 'peer') && !it.headless && (it.status === 'idle' || it.status === 'shell');
 }
@@ -4494,7 +4500,9 @@ function mosaicReplyBox(it) {
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); }
   });
   const go = el('button', 'primary', T('Envoyer', 'Send')); go.onclick = e => { e.stopPropagation(); mosaicReply(it); };
-  row.append(go); box.append(ta, row);
+  const no = el('button', null, T('Annuler', 'Cancel')); no.title = T('Refermer la zone de réponse sans rien envoyer (le brouillon est gardé)  ( Échap )', 'Close the reply box without sending anything (the draft is kept)  ( Esc )');
+  no.onclick = e => { e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); };
+  row.append(no, go); box.append(ta, row);
   requestAnimationFrame(() => growArea(ta));
   return box;
 }
@@ -7019,7 +7027,7 @@ function actionsFor(it, ctx) {
     if (it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
     write();
     // Tour fini et déjà vu : le remettre « à relire » (l'inverse de « vu »), pour y revenir depuis « À traiter ».
-    if (idle && !it.done) add('unread', T('◉ Remettre en non lue', '◉ Mark as unread'), T('Retire la marque « vu » : la session revient dans « À traiter » comme si tu ne l’avais pas ouverte. Rien ne lui est envoyé.', 'Removes the "seen" mark: the session comes back under "To handle" as if you had not opened it. Nothing is sent to it.'));
+    if ((idle && !it.done) || it.shellSeen) add('unread', T('◉ Remettre en non lue', '◉ Mark as unread'), T('Retire la marque « vu » : la session revient dans « À traiter » comme si tu ne l’avais pas ouverte. Rien ne lui est envoyé.', 'Removes the "seen" mark: the session comes back under "To handle" as if you had not opened it. Nothing is sent to it.'));
     // « Plus tard » : elle quitte « À traiter » et revient « à relire » à l'heure choisie (snooze.ts côté serveur).
     if (idle && c.snoozed) add('laterOff', T('💤 Plus tard : annuler', '💤 Later: cancel'), T('Cette session est remise à plus tard ; annuler la laisse là où elle serait sans cela.', 'This session is put off until later; cancelling leaves it where it would be otherwise.'));
     else if (idle) for (const [id, fr, en] of [['later1h', 'dans 1 h', 'in 1 h'], ['later3h', 'dans 3 h', 'in 3 h'], ['laterDay', 'demain 9 h', 'tomorrow 9 am']])

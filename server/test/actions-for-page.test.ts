@@ -28,6 +28,9 @@ describe('actionsFor : session ouverte', () => {
     // « Remettre en non lue » : seulement pour un tour fini déjà vu ; en lecture seule, grisée comme les autres écritures.
     expect(ids(actionsFor(open('idle', { done: true })))).not.toContain('unread');
     expect(ids(actionsFor(open('busy')))).not.toContain('unread');
+    // Commande en arrière-plan : seulement une fois vue (elle a alors quitté « À traiter »).
+    expect(ids(actionsFor(open('shell')))).not.toContain('unread');
+    expect(ids(actionsFor(open('shell', { shellSeen: true })))).toContain('unread');
     expect(get(actionsFor(open('idle'), { canWrite: false }), 'unread').disabled).toBe(true);
   });
   test('au travail : « Fermer et rouvrir » reste visible mais grisé, avec sa raison', () => {

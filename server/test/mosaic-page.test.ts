@@ -333,6 +333,30 @@ const mosaicCanReply = extract('mosaicCanReply', 'it, write');
 const mosaicReplyText = extract('mosaicReplyText', 'value, commands');
 const draftEntries = extract('draftEntries', 'store');
 
+const mosaicCanSeen = extract('mosaicCanSeen', 'it, write');
+describe('mosaicCanSeen : quand la tuile offre « Vu »', () => {
+  test('tour fini pas encore lu : oui, inactive comme en attente de sa commande en arrière-plan', () => {
+    expect(mosaicCanSeen({ kind: 'open', status: 'idle', done: true }, true)).toBe(true);
+    expect(mosaicCanSeen({ kind: 'open', status: 'shell', done: false }, true)).toBe(true);
+    expect(mosaicCanSeen({ kind: 'peer', status: 'shell', machine: 'poste-b' }, true)).toBe(true);
+  });
+  test('dialogue ouvert, déjà vue, lecture seule, rien : non', () => {
+    expect(mosaicCanSeen({ kind: 'open', status: 'waiting', done: false }, true)).toBe(false);
+    expect(mosaicCanSeen({ kind: 'open', status: 'shell', shellSeen: true }, true)).toBe(false);
+    expect(mosaicCanSeen({ kind: 'open', status: 'idle', done: true }, false)).toBe(false);
+    expect(mosaicCanSeen(null, true)).toBe(false);
+  });
+});
+describe('état d’une session qui attend sa commande en arrière-plan', () => {
+  const src = js.match(/\nconst stateOf = [\s\S]*?\n  : it\.status === 'shell'.*\n/);
+  if (!src) throw new Error('stateOf introuvable dans la page');
+  const stateOf = new Function('asksOf', 'blockedOf', 'LABEL', src[0] + '; return stateOf;')((it: any) => !!it.asks, () => false, { shell: 1, idle: 1, busy: 1, waiting: 1 }) as (it: object) => string;
+  test('son dernier message demande quelque chose : « attend ta décision », jusqu’à ce qu’elle soit vue', () => {
+    expect(stateOf({ kind: 'open', status: 'shell', asks: true })).toBe('ask');
+    expect(stateOf({ kind: 'open', status: 'shell', asks: true, shellSeen: true })).toBe('shell');
+    expect(stateOf({ kind: 'open', status: 'shell', asks: false })).toBe('shell');
+  });
+});
 describe('mosaicCanReply : quand la tuile offre « Répondre »', () => {
   test('tour fini, session à son invite (inactive ou commande en arrière-plan) : oui', () => {
     expect(mosaicCanReply({ kind: 'open', status: 'idle' }, true)).toBe(true);

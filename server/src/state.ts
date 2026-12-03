@@ -1025,6 +1025,9 @@ export class Dashboard {
         // identique, relance du veilleur), où c'est la fin du dernier tour qui comptait qui fait foi. Un process relancé
         // qui n'a encore rien répondu n'a fini aucun tour : la dernière réponse du transcript fait foi (turnEndOf).
         done: ieq(status, 'idle') && (m.quiet ? m.quiet.at : turnEndOf(since, Number(s.startedAt) || 0, m.replyAt ?? 0)) > (this.seen.get(sid) ?? 0),
+        // Tour fini, commande en arrière-plan en cours, et déjà vu : la page ne la compte plus « à traiter » même si son
+        // dernier message demande quelque chose. Absent hors de ce cas.
+        ...(ieq(status, 'shell') && turnEndOf(since, Number(s.startedAt) || 0, m.replyAt ?? 0) <= (this.seen.get(sid) ?? 0) ? { shellSeen: true } : {}),
         ...(m.quiet ? { quiet: m.quiet.why } : {}),   // absent hors de ce cas : l'état reste celui du .ps1
         statusSince: since, startedAt: s.startedAt ?? null, createdAt: m.createdAt, cwd: s.cwd ?? null,
         sessionId: s.sessionId as string, version: s.version ?? null,
