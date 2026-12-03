@@ -1684,6 +1684,11 @@ what it waits for and a **Cancel** button. A restart that is refused (a draft in
 waiting) is tried again at the end of the following turn; a request is dropped when the session closed, already
 restarted, or after 12 hours. Requests survive a restart of the server.
 
+A session running a background command waits for it, and so does **Restart sessions**, which leaves it alone. In a
+terminal such a command has no time limit (Claude Code puts one only on `-p`, SDK, CI and cloud sessions): a dev
+server or a `tail -f` started in the background never ends by itself. The request names the command, when the `Stop`
+hook told it, and after 2 hours says it may never end; restarting the session by hand stops it.
+
 ### Tags
 
 Tags are read from `~/.claude/state/session-tags/`. They are written by `server/src/tagger.ts`, a standalone

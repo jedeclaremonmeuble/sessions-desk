@@ -2829,7 +2829,7 @@ function bgTasksTag(list) {
   for (const t of list) kinds[t.type] = (kinds[t.type] || 0) + 1;
   const tip = [T('Tâches de fond en cours à la fin de son dernier tour :', 'Background tasks running at the end of its last turn:'),
     ...list.map(t => '• ' + t.type + (t.description ? ' — ' + t.description : '') + (t.command && t.command !== t.description ? '\n   ' + t.command : '')),
-    '', T('Dit par le hook « Stop » de Claude Code. Fermer ou relancer la session les arrête.', 'Told by Claude Code’s "Stop" hook. Closing or restarting the session stops them.')].join('\n');
+    '', T('Dit par le hook « Stop » de Claude Code. Dans un terminal, une commande de fond n’a pas de limite de temps : un serveur lancé ainsi tourne jusqu’à ce que la session soit fermée ou relancée, ce qui l’arrête.', 'Told by Claude Code’s "Stop" hook. In a terminal a background command has no time limit: a server started this way runs until the session is closed or restarted, which stops it.')].join('\n');
   return { text: '⚙ ' + Object.entries(kinds).map(([k, n]) => (n > 1 ? n + ' × ' : '') + k).join(', '), tip };
 }
 function permTag(mode) {
@@ -3841,7 +3841,8 @@ function restartPlan(items) {
   for (const it of items) {
     if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'later', 'idle'].includes(it.state)) continue;
     if (it.status === 'idle') go.push(it);
-    else skip.push({ it, why: it.status === 'waiting' ? T('bloquée sur une question', 'waiting on a question') : it.status === 'shell' ? T('commande en arrière-plan en cours', 'background command running') : T('statut ', 'status ') + it.status });
+    else skip.push({ it, why: it.status === 'waiting' ? T('bloquée sur une question', 'waiting on a question') : it.status === 'shell' ? T('commande en arrière-plan en cours', 'background command running') + ((t => t ? ' : ' + String(t.description || t.command || '').slice(0, 80) : '')((it.bgTasks || []).find(x => x && x.type !== 'agent')))
+      + T(' — sans limite de temps dans un terminal ; une relance à la main l’arrête', ' — no time limit in a terminal; restarting by hand stops it') : T('statut ', 'status ') + it.status });
   }
   return { go, skip };
 }

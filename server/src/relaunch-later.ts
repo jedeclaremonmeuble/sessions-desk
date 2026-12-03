@@ -18,6 +18,21 @@ export const LATER_MAX_MS = 12 * 3600e3;
 export const LATER_SETTLE_MS = 3000;
 export const LATER_MAX = 60;
 
+/** Dans un terminal, une commande de fond n'a pas de limite de temps (Claude Code 2.1.288 : la limite, 30 min par défaut
+ *  et 2 h au plus, ne vaut que pour -p, le SDK, la CI et le cloud). Au-delà de ce délai, la demande dit qu'elle peut
+ *  ne jamais finir : un serveur de développement, un `tail -f` lancés en fond tournent jusqu'à la fin de la session. */
+export const SHELL_LONG_MS = 2 * 3600e3;
+
+/** Pourquoi une session en statut « shell » fait attendre : la commande de fond connue (hook « Stop »), et, passé
+ *  SHELL_LONG_MS, qu'elle peut ne jamais finir. Pure. */
+export function shellWhy(s: Pick<Session, 'statusSince'> & { bgTasks?: unknown }, now: number): string {
+  const tasks = Array.isArray(s.bgTasks) ? s.bgTasks as { type?: unknown; description?: unknown; command?: unknown }[] : [];
+  const t = tasks.find((x) => x && x.type !== 'agent'), name = t ? String(t.description || t.command || '').slice(0, 80) : '';
+  const for_ = now - Number(s.statusSince || 0), h = Math.floor(for_ / 3600e3);
+  return T('commande en arrière-plan en cours', 'background command running') + (name ? ' : ' + name : '')
+    + (Number(s.statusSince) > 0 && for_ >= SHELL_LONG_MS ? T(` — depuis ${h} h ; sans limite de temps dans un terminal, elle peut ne jamais finir (une relance à la main l'arrête)`, ` — for ${h} h; with no time limit in a terminal, it may never end (restarting by hand stops it)`) : '');
+}
+
 export type LaterStep = { kind: 'due' } | { kind: 'wait'; why: string } | { kind: 'drop'; why: string | null };
 
 /** Ce qui identifie « cette session, à ce tour » : une relance refusée n'est pas retentée avant le tour suivant. */
@@ -32,7 +47,7 @@ export function laterStep(at: number, s: Session | undefined, refused: string | 
   if (now - at > LATER_MAX_MS) return { kind: 'drop', why: T('toujours occupée après 12 h : demande abandonnée', 'still busy after 12 h: request dropped') };
   if (refused !== undefined) return { kind: 'wait', why: refused };
   if (!ieq(s.status, 'idle')) {
-    return { kind: 'wait', why: ieq(s.status, 'waiting') ? T('bloquée sur une question', 'waiting on a question') : ieq(s.status, 'shell') ? T('commande en arrière-plan en cours', 'background command running') : T('au travail', 'working') };
+    return { kind: 'wait', why: ieq(s.status, 'waiting') ? T('bloquée sur une question', 'waiting on a question') : ieq(s.status, 'shell') ? shellWhy(s, now) : T('au travail', 'working') };
   }
   // Tour fini, travail en cours : son sous-agent d'arrière-plan mourrait avec le process (bg-agents.ts).
   if (Array.isArray(s.scheduled) && (s.scheduled as { kind?: string }[]).some((j) => j.kind === 'agent')) return { kind: 'wait', why: T('sous-agent d’arrière-plan au travail', 'background subagent working') };
