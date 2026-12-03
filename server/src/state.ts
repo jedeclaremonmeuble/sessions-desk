@@ -3,7 +3,8 @@
 // Get-RebootInfo, Write-StatusChanges, Get-State, Get-Closed, Get-NewFolders, favoris, masquées, « vu »).
 // Chaque fonction garde le nom de son original en commentaire ; les règles invisibles (ordre, troncatures,
 // caches) sont couvertes par les tests de parité (test/parity/).
-import { ticketPeople, ticketsView, topicTicket, type TicketPerson } from './tickets.ts';
+import { ticketIdOfRef, ticketPeople, ticketsView, topicTicket, type TicketPerson } from './tickets.ts';
+import { currentTopic, recapOfLine, type Topic } from './topic.ts';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -86,6 +87,8 @@ export interface Meta {
   apiError?: string | null;
   /** Dernier tour du transcript, commandes locales exclues (kept-suggestion.ts). */
   turn?: string | null;
+  /** Dernier résumé de la session écrit par Claude Code (topic.ts, recapOfLine) ; absent ou null : aucun dans la fin relue. */
+  recap?: string | null;
 }
 export interface Prompt { at: unknown; text: string }
 export type Spin = { verb: string; tokens: string | null };
@@ -608,6 +611,8 @@ export class Dashboard {
     // Taille AU MOMENT de la lecture : une réponse arrivée en retard n'est pas prise pour l'état d'aujourd'hui.
     c.len = read.size >= 0 ? read.size : size; this.#metaGen++;
     const replyLines: string[] = []; let usageLine: string | null = null; const wtLines: string[] = []; const seenPrs: SessionPr[] = [];
+    // Le résumé ne vaut que s'il est dans la fin relue : un résumé plus ancien décrit un sujet plus ancien.
+    let recap: string | null = null;
     const tail = read.lines;
     try { c.quiet = lastNewsAt(tail); } catch { c.quiet = null; }
     try { c.replyAt = lastReplyAt(tail); } catch { c.replyAt = 0; }
@@ -625,6 +630,7 @@ export class Dashboard {
       }
       if (l.includes('<local-command-stdout>')) { const sw = modelSwitch(l); if (sw && sw !== c.model) c.model = own(sw); }
       if (l.startsWith(PERM_LINE)) { const pm = permModeOf(l); if (pm && pm !== c.permMode) c.permMode = own(pm); continue; }
+      { const rc = recapOfLine(l); if (rc) { recap = rc; continue; } }
       if (l.startsWith('{"type":"ai-title"') || l.startsWith('{"type":"custom-title"')) {
         try { const j = JSON.parse(l) as Record<string, unknown>; const t = pickTitle(c.customTitle ?? null, j); c.customTitle = t.custom; if (t.title) c.title = t.title; } catch { /* ligne cassée */ }
       } else if (l.startsWith('{"type":"pr-link"')) {
@@ -648,6 +654,7 @@ export class Dashboard {
     // encore analysées : l'écriture ailleurs peut être loin derrière les derniers messages.
     // Toutes les pull requests de la session : ce que cette fin de transcript en dit s'ajoute à ce qu'on savait ; un
     // transcript plus long que la fin relue est lu une fois en entier, hors de la boucle (#fillPrs).
+    if (recap !== (c.recap ?? null)) c.recap = recap ? own(recap) : null;
     if (seenPrs.length) c.prs = mergePrs(c.prs ?? [], seenPrs);
     if (!c.prsFull) { if (c.len <= META_TAIL) c.prsFull = true; else if (c.prs?.length) this.#fillPrs(c); }
     c.workCites = wtLines.slice(-WORK_KEEP).reverse().map((l) => ({ ...workCiteParts(l), tool: l.includes('"type":"tool_use"') }));
@@ -724,6 +731,31 @@ export class Dashboard {
     const pat = this.cfg.modules.tickets?.pattern; if (!pat) return null;
     const l = this.prompts.get(id); if (!l) return null;
     return topicTicket(l.map((p) => ({ text: psString(p.text), foreign: this.foreignPrompts.has(p) })), pat);
+  }
+
+  /** Titre d'un ticket : celui que l'étiqueteur a lu (son cache, state/session-tags, relu quand le fichier change),
+   *  sinon celui que le serveur a lu lui-même par le connecteur du poste (point-tickets.ts). `want` : s'il manque, le
+   *  ticket est noté à lire (topicWanted, repris par la boucle d'état). */
+  topicWanted = new Set<string>();
+  #ticketTitles: Record<string, { title?: unknown } | undefined> = {};
+  ticketTitle(ref: string, want = false): string | null {
+    const t = this.cfg.modules.tickets; if (!t) return null;
+    const p = join(this.sf('session-tags'), '_hd-domains.json');
+    if (this.#changed(p)) { const j = readJson(p); this.#ticketTitles = j && typeof j === 'object' ? j as Record<string, { title?: unknown }> : {}; }
+    const id = ticketIdOfRef(ref, t), e = this.#ticketTitles[id];
+    const title = (e && typeof e.title === 'string' ? e.title.trim() : '') || this.pointTickets.reading(id)?.title.trim() || null;
+    if (!title && want) this.topicWanted.add(id);
+    return title;
+  }
+  /** Ce dont la session parle maintenant, quand son titre ne le dit plus (topic.ts) ; null : le titre suffit. */
+  topicOf(id: string, m: Meta, title: string | null, want = false): Topic | null {
+    const hd = this.topicHd(id), info = this.prInfo(m.prUrl);
+    const first = m.prs?.[0]?.url ?? null, l = this.prompts.get(id);
+    return currentTopic({
+      title, ticket: hd ? { ref: hd, title: this.ticketTitle(hd, want) } : null,
+      pr: m.pr && m.prUrl ? { n: m.pr, title: typeof info?.title === 'string' ? info.title : null, open: ieq(psString(info?.state), 'OPEN'), later: !!first && first !== m.prUrl } : null,
+      recap: m.recap ?? null, prompts: l ? l.filter((p) => !this.foreignPrompts.has(p)).length : 0,
+    });
   }
 
   // ───── PR, git ─────
@@ -1043,7 +1075,7 @@ export class Dashboard {
         ...(m.permMode ? { permMode: m.permMode } : {}), ...(m.effort ? { effort: m.effort } : {}),
         // Dernier tour arrêté par une erreur de l'API (limite atteinte, connexion à refaire… : blocked.ts) ; absent sinon.
         ...(m.apiError ? { apiError: m.apiError } : {}),
-        lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, suggestion: sug, topicHd: this.topicHd(sid),
+        lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, suggestion: sug, topicHd: this.topicHd(sid), ...(() => { const tp = headless ? null : this.topicOf(sid, m, m.title ?? null, true); return tp ? { topic: tp } : {}; })(),
         // En file : seulement tant qu'elle travaille (au repos, Claude Code a déjà pris la file).
         queued: ieq(status, 'busy') ? m.queued : [],
         // Tâches qu'elle s'est programmées (CronCreate, ScheduleWakeup) et qui attendent encore : la fermer les annule.
@@ -1222,7 +1254,7 @@ export class Dashboard {
       if (!m.title) continue;
       const pr = this.getPrompts(f.id, 6);
       list.push({ sessionId: f.id, title: m.title, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), ...this.#morePrs(m), reply: m.reply, tokens: m.tokens, model: m.model, cwd: m.cwd, wt: m.wt, recette: m.recette, tags: this.sessionTags(f.id),
-        lastActivity: Math.trunc(f.mtime), createdAt: m.createdAt, lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, topicHd: this.topicHd(f.id) });
+        lastActivity: Math.trunc(f.mtime), createdAt: m.createdAt, lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, topicHd: this.topicHd(f.id), ...(() => { const tp = this.topicOf(f.id, m, m.title); return tp ? { topic: tp } : {}; })() });
     }
     return { days: this.cfg.closedDays, closed: list.slice(0, 400) };
   }

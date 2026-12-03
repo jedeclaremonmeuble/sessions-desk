@@ -103,11 +103,13 @@ export function startGitRefresh(d: Dashboard, dirs: string[]): Promise<void> {
   })();
 }
 
-/** Faut-il redemander cette PR ? Un état définitif (MERGED, CLOSED) n'est jamais redemandé — sauf une PR mergée
+/** Faut-il redemander cette PR ? Un état définitif (MERGED, CLOSED) n'est jamais redemandé — sauf une fois, quand son
+ *  titre manque encore (relevé d'avant ce champ : il sert au sujet actuel d'une session, topic.ts), et sauf une PR mergée
  *  dont la date de merge manque encore (relevé d'avant ce champ), pour celles dont on a besoin de la date (`dated` :
  *  les PR que des points attendent, point-prs.ts). Pure : testée. */
 export function prRefreshDue(known: Record<string, unknown> | undefined, dated: boolean): boolean {
   const st = String(known?.state ?? '').toUpperCase();
+  if (known && !('title' in known)) return true;
   if (st === 'CLOSED') return false;
   if (st === 'MERGED') return dated && typeof known?.mergedAt !== 'number';
   return true;
@@ -118,15 +120,15 @@ export async function refreshPrs(d: Dashboard, urls: string[], dated: ReadonlySe
   for (const u of urls) {
     if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(u)) continue;
     if (!prRefreshDue(out[u], dated.has(u))) continue;
-    const r = await run('gh', ['pr', 'view', u, '--json', 'state,isDraft,statusCheckRollup,mergedAt,reviewDecision'], 60000);
+    const r = await run('gh', ['pr', 'view', u, '--json', 'state,isDraft,statusCheckRollup,mergedAt,reviewDecision,title'], 60000);
     if (r.code !== 0 || !r.out) continue;
-    let j: { state?: string; isDraft?: boolean; mergedAt?: string | null; reviewDecision?: string | null; statusCheckRollup?: { conclusion?: string; status?: string; state?: string }[] };
+    let j: { state?: string; title?: string | null; isDraft?: boolean; mergedAt?: string | null; reviewDecision?: string | null; statusCheckRollup?: { conclusion?: string; status?: string; state?: string }[] };
     try { j = JSON.parse(r.out); } catch { continue; }
     const c = (j.statusCheckRollup ?? []).map((x) => x.conclusion || x.status || x.state || null).map((x) => String(x ?? '').toUpperCase());
     const checks = c.some((x) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(x)) ? 'ko'
       : c.some((x) => ['PENDING', 'IN_PROGRESS', 'QUEUED', 'EXPECTED', 'WAITING'].includes(x)) ? 'pending' : c.includes('SUCCESS') ? 'ok' : null;
     const merged = Date.parse(String(j.mergedAt ?? ''));
-    out[u] = { state: j.state ?? null, draft: Boolean(j.isDraft), checks, mergedAt: Number.isFinite(merged) ? merged : null,
+    out[u] = { state: j.state ?? null, title: typeof j.title === 'string' ? j.title.slice(0, 300) : null, draft: Boolean(j.isDraft), checks, mergedAt: Number.isFinite(merged) ? merged : null,
       // Décision de revue : seule « modifications demandées » sert à la page (bouton des retours de la PR, pr-feedback.ts).
       review: j.reviewDecision === 'CHANGES_REQUESTED' ? 'changes' : j.reviewDecision === 'APPROVED' ? 'approved' : null };
   }
