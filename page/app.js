@@ -471,6 +471,21 @@ const ui = () => (data && data.ui) || {};
 // son écriture `ref`, l'adresse `url`, le nom `label` ; null : aucun). La page ne connaît aucune forme de référence :
 // elle passe par ces fonctions, PURES (testées : server/test/tickets-page.test.ts), avec `t` = data.tickets.
 const tk = () => (data && data.tickets) || null;
+// ── Logos des connecteurs de discussion ── Réglage modules.<connecteur>.logo (data.logos : { teams: … }), posé devant
+// chaque lien du connecteur pour le distinguer des liens de PR et de tickets. 'img' : une image (https: ou data:image/) ;
+// 'text' : un texte court (emoji) ; '' : pas de logo. Pure.
+function logoKind(v) {
+  if (typeof v !== 'string' || !v.trim()) return '';
+  return /^(https:\/\/|data:image\/)/i.test(v.trim()) ? 'img' : 'text';
+}
+// Le logo du connecteur `name` (« teams »…), à poser en tête d'un lien ; null s'il n'en a pas.
+function chatLogo(name) {
+  const v = data && data.logos && data.logos[name], k = logoKind(v); if (!k) return null;
+  if (k === 'text') return el('span', 'clogo', v.trim() + ' ');
+  const i = el('img', 'clogo'); i.src = v.trim(); i.alt = ''; i.setAttribute('aria-hidden', 'true'); i.loading = 'lazy'; i.decoding = 'async';
+  return i;
+}
+const withLogo = (a, name) => { const l = chatLogo(name); if (l) a.prepend(l); return a; };
 function tkRef(id, t) { return t && t.ref ? String(t.ref).split('{id}').join(String(id)) : String(id); }
 function tkUrl(id, t) { return t && t.url ? String(t.url).split('{id}').join(encodeURIComponent(String(id))) : ''; }
 function tkIds(text, t) {

@@ -70,7 +70,7 @@ function teamsMsgUrl(chatId, messageId) {
 // Lien « Teams ↗ » d'une attente ou d'une validation ; null s'il n'y a rien à ouvrir dans Teams.
 function teamsOpenLink(chatId, messageId) {
   const u = teamsMsgUrl(chatId, messageId); if (!u) return null;
-  const a = el('a', 'tmsg', 'Teams ↗'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.onclick = e => e.stopPropagation();
+  const a = withLogo(el('a', 'tmsg', 'Teams ↗'), 'teams'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.onclick = e => e.stopPropagation();
   a.title = u.includes('/l/message/') ? T('Ouvrir ce message dans Teams', 'Open this message in Teams') : T('Ouvrir le fil dans Teams', 'Open the thread in Teams');
   return a;
 }
@@ -106,7 +106,7 @@ function roomHeadText(r) {
 }
 function roomHead(it) {
   const r = roomsOf(it); if (!r) return null;
-  const box = el('span', 'hroom'), a = roomLink(r.chats[0], roomHeadText(r) + ' ↗');
+  const box = el('span', 'hroom'), a = withLogo(roomLink(r.chats[0], roomHeadText(r) + ' ↗'), 'teams');
   a.title = T('Ouvrir dans Teams le fil de cette session', 'Open this session’s thread in Teams') + '\n' + r.chats.map(c => roomKindLabel(c.kind) + c.title).join('\n') + (r.chats.length > 1 ? '\n' + T('Tous ses fils sont dans l’onglet « Session ».', 'All its threads are in the "Session" tab.') : '');
   box.append(a);
   return box;
@@ -115,7 +115,7 @@ function roomsBlock(it) {
   const r = roomsOf(it); if (!r) return null;
   const box = el('div', 'twaits rooms'), first = r.icon ? r.chats.findIndex(c => !c.kind) : -1, picking = first >= 0 && roomPicking === it.sessionId;   // l'emoji se change sur un fil de groupe
   r.chats.forEach((c, i) => {
-    const l = el('div', 'tw room', roomKindLabel(c.kind)), a = roomLink(c, c.title);
+    const l = el('div', 'tw room', roomKindLabel(c.kind)), a = withLogo(roomLink(c, c.title), 'teams');
     a.title = T('Ouvrir ce fil dans Teams', 'Open this thread in Teams'); l.append(a);
     if (c.hidden) { const h = el('span', 'tx', T(' · masqué dans Teams', ' · hidden in Teams')); h.title = T('Masqué dans ta liste de chats depuis la fermeture de la session (réglage rooms.hide). Il revient dès que quelqu’un y écrit, ou que la session le redemande.', 'Hidden from your chat list since the session was closed (setting rooms.hide). It comes back as soon as someone writes in it, or the session asks for it again.'); l.append(h); }
     if (i === first && canWrite) {
@@ -359,7 +359,7 @@ function renderChats() {
       const row = el('div', 'crow g-' + g.key + (chatPicking === r.chatId ? ' picking' : ''));
       const t = el('div', 'ct', (CHAT_ICON[r.type] || '') + ' ' + (r.label || T('(chat sans nom)', '(unnamed chat)'))); t.append(el('span', 'when', T('il y a ' + ago(data.now - r.lastAt), ago(data.now - r.lastAt) + ' ago'))); row.append(t);
       const bs = el('div', 'cb');
-      if (r.webUrl) { const l = el('a', null, 'Teams ↗'); l.href = r.webUrl; l.target = '_blank'; l.rel = 'noopener'; l.title = T('Ouvrir la conversation dans Teams', 'Open the conversation in Teams'); bs.append(l); }
+      if (r.webUrl) { const l = withLogo(el('a', null, 'Teams ↗'), 'teams'); l.href = r.webUrl; l.target = '_blank'; l.rel = 'noopener'; l.title = T('Ouvrir la conversation dans Teams', 'Open the conversation in Teams'); bs.append(l); }
       { const b = el('button', null, chatThreads.has(r.chatId) ? T('Replier', 'Collapse') : T('Fil', 'Thread')); b.title = T('Les derniers messages de la conversation, en entier', 'The latest messages of the conversation, in full'); b.onclick = () => chatToggleThread(r.chatId); bs.append(b); }
       if (canSend) { const b = el('button', null, T('Répondre', 'Reply')); b.title = T('Écrire ta réponse ici : elle part dans Teams en ton nom, sans ouvrir Teams', 'Write your reply here: it goes to Teams on your behalf, without opening Teams'); b.onclick = () => { chatReplying.has(r.chatId) ? chatReplying.delete(r.chatId) : chatReplying.add(r.chatId); renderChats(); const ta = main.querySelector('.creply[data-chat="' + CSS.escape(r.chatId) + '"] textarea'); if (ta) ta.focus(); }; bs.append(b); }
       if (canWrite && r.link) { const b = el('button', null, T('Détacher', 'Detach')); b.title = T('La session ne recevra plus les messages de ce fil', 'The session will no longer receive the messages of this thread'); b.onclick = () => chatLink(r.chatId, 'detach'); bs.append(b); }

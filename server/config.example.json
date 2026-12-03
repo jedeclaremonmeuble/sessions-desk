@@ -15,6 +15,7 @@
     },
     "teams": {
       "enabled": true,
+      "logo": "https://example.com/teams-logo.png",
       "hub": "",
       "reminders": false,
       "ownerName": "Alex",
