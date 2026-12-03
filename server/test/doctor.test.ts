@@ -94,9 +94,11 @@ describe('doctor : configuration et serveur', () => {
 
 describe('doctor : Claude Code', () => {
   const url = hookUrl(8765);
-  test('hook posé, absent, vers un autre port, fichier illisible', () => {
-    const posed = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url, timeout: 2 }] }] } });
+  test('hooks posés, l’un absent, absents, vers un autre port, fichier illisible', () => {
+    const h = { hooks: [{ type: 'http', url, timeout: 2 }] };
+    const posed = JSON.stringify({ hooks: { Stop: [h], Interrupt: [h] } });
     expect(hookCheck(posed, url, 's.json').level).toBe('ok');
+    expect(hookCheck(JSON.stringify({ hooks: { Stop: [h] } }), url, 's.json').level).toBe('info');
     expect(hookCheck(null, url, 's.json').level).toBe('info');
     expect(hookCheck('{}', url, 's.json').level).toBe('info');
     expect(hookCheck(posed, hookUrl(8767), 's.json').level).toBe('info');

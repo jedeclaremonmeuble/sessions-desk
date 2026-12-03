@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from '../src/config.ts';
 import type { Modules } from '../src/modules.ts';
 import { parseDeployed, type AppVersion } from '../src/version.ts';
-import { addStopHook, hookUrl } from './install-hook.ts';
+import { addHooks, hookUrl } from './install-hook.ts';
 import { defaultDir, FILES } from './install-skill.ts';
 
 export type Level = 'ok' | 'info' | 'warn' | 'error';
@@ -114,14 +114,14 @@ export function driverChecks(f: DriverFacts): Check[] {
 
 // ───────────── Claude Code ─────────────
 
-/** Le hook « tour terminé » vers ce serveur est-il dans settings.json ? `text` : son contenu, null s'il est absent. */
+/** Les hooks vers ce serveur (fin de tour, interruption) sont-ils dans settings.json ? `text` : son contenu, null s'il est absent. */
 export function hookCheck(text: string | null, url: string, file: string): Check {
   const install = 'npm run install-hook';
-  const absent = (): Check => info(`hook « tour terminé » absent de ${file} — « terminé » s'affiche avec quelques secondes de retard (facultatif)`, install);
+  const absent = (): Check => info(`hooks « tour terminé » et « interruption » absents de ${file}, ou l'un des deux — « terminé » s'affiche avec quelques secondes de retard, l'auteur d'une interruption n'est pas connu (facultatif)`, install);
   if (text === null || !text.trim()) return absent();
   try {
     const value: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-    return addStopHook(value, url) === null ? ok(`hook « tour terminé » posé (${url})`) : absent();
+    return addHooks(value, url) === null ? ok(`hooks « tour terminé » et « interruption » posés (${url})`) : absent();
   } catch (e) { return warn(`${file} : illisible (${(e as Error).message}) — le hook « tour terminé » ne peut pas y être vérifié`); }
 }
 

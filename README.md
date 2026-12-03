@@ -324,19 +324,30 @@ is installed (an older one is not enough: the build would fail with `NETSDK1045`
 The server listens on the loopback interface only. Without `--port 8765` it starts on 8767 in read-only mode,
 which is handy for a first look: it lists and reads sessions but refuses every action.
 
-Optionally, let Claude Code tell the dashboard when a turn ends, so that "done" shows up immediately:
+Optionally, let Claude Code tell the dashboard when a turn ends, so that "done" shows up immediately, and when a turn
+is interrupted:
 
 ```powershell
-npm run install-hook   # in server/: adds the hook to ~/.claude/settings.json
+npm run install-hook   # in server/: adds the hooks to ~/.claude/settings.json
 ```
 
-It adds this `Stop` hook and keeps every other setting and hook (the file is rewritten as indented JSON):
+It adds a `Stop` and an `Interrupt` hook and keeps every other setting and hook (the file is rewritten as indented
+JSON):
 
 ```json
-{ "hooks": { "Stop": [ { "hooks": [ { "type": "http", "url": "http://localhost:8765/api/hook", "timeout": 2 } ] } ] } }
+{ "hooks": {
+  "Stop": [ { "hooks": [ { "type": "http", "url": "http://localhost:8765/api/hook", "timeout": 2 } ] } ],
+  "Interrupt": [ { "hooks": [ { "type": "http", "url": "http://localhost:8765/api/hook", "timeout": 2 } ] } ] } }
 ```
 
-Nothing is written when the hook is already there; otherwise the current file is kept as
+The `Stop` hook also brings the background tasks still running when the turn ended (a shell command, a monitor, a
+subagent…): the session's detail shows them in a **⚙** tag, the list in its tooltip. The `Interrupt` hook (Claude
+Code 2.1.335 or later; an older version never sends it) says who stopped a turn: **⏹ interrupted by you**, **by
+another session** or **by the system**, with the reason when it is a denied permission or a rewind. Both tags stay
+while the session rests and go at its next turn or restart. Kept in memory: a server restart forgets them.
+
+Nothing is written when both hooks are already there (on a machine that only had the `Stop` hook, running the
+command again adds the `Interrupt` one); otherwise the current file is kept as
 `settings.json.bak-install-hook-<date>`. An unreadable file is never touched. `--port` targets another port,
 `--settings` another file. The hook applies to Claude Code sessions started afterwards.
 

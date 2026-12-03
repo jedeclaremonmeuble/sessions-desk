@@ -2665,6 +2665,29 @@ const claudeNow = () => { const c = data && data.claudeCode; return c ? { versio
 // sont PURES (testées). permTag : le mode → null (mode par défaut, ou inconnu du transcript), ou { text, tip, cls } ;
 // « sans permissions » est en couleur — la session agit sans rien demander. Un mode que la page ne connaît pas est
 // montré tel quel. effortLabel : le niveau → son libellé, '' sans niveau.
+// ── Ce que les hooks ont dit du dernier tour (serveur : hook-events.ts) ──
+// interruptTag et bgTasksTag sont PURES (testées). interruptTag : `interrupt` d'une session de l'état (source, reason,
+// via) → { text, tip }, ou null. bgTasksTag : `bgTasks` (tâches de fond en cours au dernier « Stop ») → { text, tip },
+// ou null.
+function interruptTag(i) {
+  if (!i) return null;
+  const who = { user: T('par toi', 'by you'), session: T('par une autre session', 'by another session'), system: T('par le système', 'by the system') }[i.source] || '';
+  const why = { permission_denied: T('permission refusée', 'permission denied'), rewind: T('retour en arrière', 'rewind'), other: '' }[i.reason] || '';
+  const via = { terminal: T('depuis le terminal', 'from the terminal'), client: T('depuis une application connectée', 'from a connected app') }[i.via] || '';
+  const tip = [T('Son dernier tour a été interrompu', 'Its last turn was interrupted') + (who ? ' ' + who : '') + (via ? ' ' + via : '') + (why ? ' (' + why + ')' : '') + '.',
+    { user: T('Une personne, ou une application qui ne dit pas qui.', 'A person, or an app that does not say who.'), session: T('Le Claude d’une autre session l’a arrêtée.', 'Another session’s Claude stopped it.'), system: T('Un hook, un plugin, une vérification de permission ou l’application.', 'A hook, a plugin, a permission check or the app.') }[i.source] || '',
+    T('Dit par le hook « Interrupt » de Claude Code.', 'Told by Claude Code’s "Interrupt" hook.')].filter(Boolean).join('\n');
+  return { text: '⏹ ' + T('interrompue', 'interrupted') + (who ? ' ' + who : '') + (why ? ' · ' + why : ''), tip };
+}
+function bgTasksTag(list) {
+  if (!Array.isArray(list) || !list.length) return null;
+  const kinds = {};
+  for (const t of list) kinds[t.type] = (kinds[t.type] || 0) + 1;
+  const tip = [T('Tâches de fond en cours à la fin de son dernier tour :', 'Background tasks running at the end of its last turn:'),
+    ...list.map(t => '• ' + t.type + (t.description ? ' — ' + t.description : '') + (t.command && t.command !== t.description ? '\n   ' + t.command : '')),
+    '', T('Dit par le hook « Stop » de Claude Code. Fermer ou relancer la session les arrête.', 'Told by Claude Code’s "Stop" hook. Closing or restarting the session stops them.')].join('\n');
+  return { text: '⚙ ' + Object.entries(kinds).map(([k, n]) => (n > 1 ? n + ' × ' : '') + k).join(', '), tip };
+}
 function permTag(mode) {
   if (!mode || mode === 'default') return null;
   const known = {
@@ -8186,6 +8209,7 @@ function renderDetail(force) {
   { const t = flagTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = trackTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = accountTagEl(it, 'tag'); if (t) chip.append(t); }
+  for (const x of isLive(it) ? [interruptTag(it.interrupt), bgTasksTag(it.bgTasks)] : []) if (x) { const t = el('span', 'tag cl', x.text); t.title = x.tip; chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
   // Dossier de la session, toujours visible : son nom seul (la ligne est étroite) ; le chemin complet est dans
