@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
-  conversationRows, defaultConfig, foreignWaits, graphKind, HOLD_AWAY_MS, HOLD_MS, judge, linkConversation, loadSeen, loadWaits, mergeLinkReports, buildValEvent, loadEvidence, reactionSignals, reactionText, thumbValidates, REACTION_QUOTE, reactionsSeen, reactionsUnnamed, reminderSeen, seenCase, validationsDir, normMachine, normPeers, pullShares, readShare, runPass, saveWait, serveGraph, shareWaits, syncHubLinks,
+  conversationRows, defaultConfig, foreignWaits, graphKind, applyEdits, editedReplies, editText, editWatched, EDIT_EVERY_MS, EDIT_WATCH_MS, HOLD_AWAY_MS, HOLD_MS, judge, linkConversation, loadSeen, loadWaits, mergeLinkReports, buildValEvent, loadEvidence, reactionSignals, reactionText, thumbValidates, REACTION_QUOTE, reactionsSeen, reactionsUnnamed, reminderSeen, seenCase, validationsDir, normMachine, normPeers, pullShares, readShare, runPass, saveWait, serveGraph, shareWaits, syncHubLinks,
   type ConvLink, type GraphAnswer, type GraphItem, type GraphMessage, type Share, type Wait, type WatcherConfig,
 } from '../src/teams-watcher.ts';
 
@@ -186,6 +186,61 @@ describe('passe d’un poste qui lit par le veilleur', () => {
     expect(reactionsSeen(w, [{ ...m, id: 'autre' }], ME)).toEqual([]);                  // la réaction d'un autre message ne compte pas
     expect(reminderSeen(seenCase(undefined, ['Alex']))).toBe('');
     expect(reminderSeen(seenCase([{ name: 'Alex', at: ASKED + 10 * MIN, reaction: '👍' }], ['Alex']))).toContain('ta question est vue par Alex (👍 ');
+  });
+  test('réponse corrigée après sa remise : la session reçoit la nouvelle version, une fois, sans être rouverte ; supprimée : elle l’apprend', async () => {
+    saveWait(dir, wait(NOW - 60 * MIN));
+    const reply = msg(NOW - 10 * MIN, 'alex', 'oui, vendredi'), at = (t: number) => new Date(t).toISOString();
+    const pass = (now: number, messages: GraphMessage[]) => runPass(dir, cfg, { dryRun: false, now, hubAsk: hub(messages, [share()]) });
+    await pass(NOW, [reply]);
+    expect(loadWaits(dir)[0]).toMatchObject({ status: 'injected' });
+    // Relue, jamais modifiée : rien de plus.
+    expect((await pass(NOW + 15 * MIN, [reply])).edited).toBeUndefined();
+    expect(sent).toHaveLength(1);
+    const fixed: GraphMessage = { ...reply, lastEditedDateTime: at(NOW + 20 * MIN), body: { contentType: 'text', content: 'non, lundi' } };
+    // Session fermée : elle n'est pas rouverte pour une correction (un appel de réouverture ferait échouer ce test).
+    sessions = [];
+    expect(await pass(NOW + 30 * MIN, [fixed])).toMatchObject({ reopened: 0, errors: [] });
+    expect(sent).toHaveLength(1);
+    sessions = [{ sessionId: 'sess-1', pid: 101, status: 'idle' }];
+    expect((await pass(NOW + 45 * MIN, [fixed])).edited).toBe(1);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.text).toContain('✏️ Réponse Teams modifiée');
+    expect(sent[1]!.text).toContain('Avant : « oui, vendredi »');
+    expect(sent[1]!.text).toContain('« non, lundi »');
+    expect(loadWaits(dir)[0]).toMatchObject({ status: 'injected', replies: [{ text: 'non, lundi' }] });
+    expect(loadEvidence(validationsDir(dir), 'sess-1').map((e) => e.text)).toEqual(['oui, vendredi', 'non, lundi']);
+    // La même correction n'est pas redite.
+    await pass(NOW + 60 * MIN, [fixed]);
+    expect(sent).toHaveLength(2);
+    await pass(NOW + 75 * MIN, [{ ...fixed, deletedDateTime: at(NOW + 70 * MIN), body: { contentType: 'html', content: '' } }]);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]!.text).toContain('a SUPPRIMÉ sa réponse « non, lundi »');
+    expect(loadWaits(dir)[0]!.replies![0]).toMatchObject({ gone: true });
+    await pass(NOW + 90 * MIN, [{ ...fixed, deletedDateTime: at(NOW + 70 * MIN) }]);
+    expect(sent).toHaveLength(3);
+  });
+  test('relecture des réponses remises : six heures, pas plus souvent que toutes les dix minutes ; ce qui a changé, et rien d’autre', async () => {
+    const reply = msg(NOW - 10 * MIN, 'alex', 'oui'), w: Wait = { ...wait(NOW - 60 * MIN), status: 'injected', injectedAt: NOW, replies: [{ id: reply.id, at: NOW - 10 * MIN, from: 'alex', text: 'oui', files: [] }] };
+    expect(editWatched(w, NOW + EDIT_WATCH_MS - 1)).toBe(true);
+    expect(editWatched(w, NOW + EDIT_WATCH_MS)).toBe(false);
+    expect(editWatched({ ...w, status: 'open' }, NOW)).toBe(false);
+    expect(editWatched({ ...w, channel: 'mail' }, NOW)).toBe(false);
+    expect(editWatched({ ...w, replies: [{ ...w.replies![0]!, gone: true }] }, NOW)).toBe(false);
+    const edited = (text: string): GraphMessage => ({ ...reply, lastEditedDateTime: new Date(NOW).toISOString(), body: { contentType: 'text', content: text } });
+    expect(editedReplies(w, [reply])).toEqual([]);
+    expect(editedReplies(w, [edited('oui')])).toEqual([]);                                  // modifié puis remis comme avant : rien à dire
+    expect(editedReplies(w, [{ ...reply, body: { contentType: 'text', content: 'non' } }])).toEqual([]);   // Teams ne le dit pas modifié
+    expect(editedReplies(w, [])).toEqual([]);                                               // sorti de la page lue : rien n'est su
+    const e = editedReplies(w, [edited('non')]);
+    expect(e).toEqual([{ id: reply.id, from: 'alex', was: 'oui', text: 'non', files: [], gone: false, at: NOW }]);
+    expect(applyEdits(w.replies!, e)).toEqual([{ ...w.replies![0]!, text: 'non' }]);
+    expect(editText(w, e)).not.toContain('\n');
+    // Sur ce poste, le fil n'est relu que toutes les dix minutes : entre deux, aucune lecture.
+    saveWait(dir, { ...w, editCheckAt: NOW });
+    const seen: GraphItem[][] = [];
+    await runPass(dir, cfg, { dryRun: false, now: NOW + EDIT_EVERY_MS - MIN, hubAsk: hub([edited('non')], [share()], seen) });
+    expect(seen.flat().some((i) => i.path.includes('/messages'))).toBe(false);
+    expect(sent).toEqual([]);
   });
   test('une réaction ne ferme rien : l’attente reste ouverte, dit qui a vu, et en garde la trace', async () => {
     saveWait(dir, wait(NOW - 60 * MIN));
