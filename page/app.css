@@ -234,7 +234,7 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
 /* En-tête condensé : tags, PR et « détails » sur une ligne ; chemin, pid, identifiant, version et dernier commit
    repliés tant que « détails » n'est pas ouvert (cc.headmore). */
 #head .hrow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin-top:4px; } #head .hrow .dtags { margin-top:0; }
-#head .hpr, #head .hreq { font-size:calc(12px * var(--subk, 1)); }#head .hmore { font-size:calc(12px * var(--subk, 1)); color:var(--mute); text-decoration:none; } #head .hmore:hover { color:var(--ink); }
+#head .hpr, #head .hreq, #head .hroom { font-size:calc(12px * var(--subk, 1)); }#head .hmore { font-size:calc(12px * var(--subk, 1)); color:var(--mute); text-decoration:none; } #head .hmore:hover { color:var(--ink); }
 #head:not(.more) .dmeta, #head:not(.more) .gitbox .gl2, #head:not(.more) .envbox .gl2 { display:none; } #head .gitbox, #head .envbox { margin-top:4px; }
 /* Une seule ligne quand la zone est large. Plus étroite : le nom et les actions sur la première ligne, l'état sur
    toute la deuxième, plutôt que de tronquer le nom et de perdre les tokens ; le nom reste complet au survol. */

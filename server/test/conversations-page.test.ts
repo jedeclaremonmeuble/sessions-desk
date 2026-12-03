@@ -17,6 +17,8 @@ const chatTargets = extract('chatTargets', 'items, machines');
 const chatMachines = extract('chatMachines', 'peers, hub, me');
 const roomUrl = extract('roomUrl', 'chatId');
 const roomIconsTaken = extract('roomIconsTaken', 'rooms, sessionId');
+const roomKindLabel = extract('roomKindLabel', 'kind');
+const roomHeadText = extract('roomHeadText', 'r');
 const row = (o: Record<string, unknown>) => ({ chatId: 'c', lastAt: 1000, ball: null, unseen: false, sessions: [], ...o });
 
 describe('fils dédiés d’une session dans la page', () => {
@@ -33,6 +35,19 @@ describe('fils dédiés d’une session dans la page', () => {
     expect(roomIconsTaken(rooms, 'b')).toEqual(['🦊']);
     expect(roomIconsTaken(rooms, 'x')).toEqual(['🦊', '🐝']);
     expect(roomIconsTaken(null, 'x')).toEqual([]);
+  });
+  test('ce qui lie la session au fil est dit devant son nom', () => {
+    expect(roomKindLabel(undefined)).toBe('Fil Teams : ');
+    expect(roomKindLabel('direct')).toBe('Chat 1:1 : ');
+    expect(roomKindLabel('linked')).toBe('Fil suivi : ');
+    expect(roomKindLabel('wait')).toBe('Réponse attendue dans : ');
+  });
+  test('en-tête de la session : le fil le plus récent, 💬 devant s’il ne porte pas l’emoji de la session, et le nombre des autres', () => {
+    expect(roomHeadText({ icon: '🦊', chats: [{ chatId: 'a', title: '🦊 HD-111111 — Export' }] })).toBe('🦊 HD-111111 — Export');
+    expect(roomHeadText({ chats: [{ chatId: 'a', title: 'HD-111111 — Export' }, { chatId: 'b', title: 'x' }, { chatId: 'c', title: 'y' }] })).toBe('💬 HD-111111 — Export +2');
+    // Un fil suivi dont le nom commence par le même emoji n'est pas un fil de la session.
+    expect(roomHeadText({ icon: '🦊', chats: [{ chatId: 'a', title: '🦊 Équipe', kind: 'linked' }] })).toBe('💬 🦊 Équipe');
+    expect(roomHeadText({ chats: [{ chatId: 'a', title: 'x'.repeat(60), kind: 'direct' }] })).toBe('💬 ' + 'x'.repeat(47) + '…');
   });
 });
 

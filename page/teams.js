@@ -47,7 +47,10 @@ async function chatSeen(chatId, action, at) {
   } catch { say(T('échec de la demande', 'request failed')); }
   loadChats(true);
 }
-// Fils dédiés d'une session (réglage `rooms`) : ses fils de groupe arrivent dans l'état (`teams.rooms`, par session).
+// Fils d'une session : ils arrivent dans l'état (`teams.rooms`, par session), le plus récent d'abord. Sans `kind` : un
+// fil de groupe créé pour elle (réglage `rooms`) ; `direct` : le chat 1:1 qu'elle a reçu ; `linked` : un fil qu'elle
+// suit ; `wait` : un chat où elle attend une réponse. Le plus récent est rappelé dans l'en-tête de la session
+// (roomHead), visible quel que soit l'onglet de la colonne de contexte ; tous sont dans sa fiche (roomsBlock).
 // L'emoji en tête de leur nom (réglage `rooms.icon`) se retrouve sur la ligne de la session, lien vers le fil dans
 // Teams ; sa fiche liste les fils et laisse changer l'emoji (/api/teams-room-icon : le veilleur renomme les fils, en
 // ton nom — Teams écrit une ligne « a renommé la conversation » dans chacun).
@@ -72,19 +75,36 @@ function roomLink(c, text) {
   return a;
 }
 function roomChip(it) {
-  const r = roomsOf(it); if (!r || !r.icon) return null;
-  const a = roomLink(r.chats[0], r.icon); a.className = 'roomchip';
-  a.title = T('Fil Teams de cette session — ouvrir dans Teams', 'Teams thread of this session — open in Teams') + '\n' + r.chats.map(c => c.title).join('\n');
+  const r = roomsOf(it), g = r && r.icon ? r.chats.filter(c => !c.kind) : []; if (!g.length) return null;   // l'emoji : celui des fils de groupe
+  const a = roomLink(g[0], r.icon); a.className = 'roomchip';
+  a.title = T('Fil Teams de cette session — ouvrir dans Teams', 'Teams thread of this session — open in Teams') + '\n' + g.map(c => c.title).join('\n');
   return a;
+}
+// Ce qui lie la session à un fil, devant son nom. Pure.
+function roomKindLabel(kind) {
+  return kind === 'direct' ? T('Chat 1:1 : ', 'One-to-one chat: ') : kind === 'linked' ? T('Fil suivi : ', 'Followed thread: ') : kind === 'wait' ? T('Réponse attendue dans : ', 'Reply awaited in: ') : T('Fil Teams : ', 'Teams thread: ');
+}
+// Le fil de la session, en une ligne d'en-tête : le nom du plus récent (coupé à 48 caractères, 💬 devant s'il ne
+// commence pas par l'emoji de la session) et le nombre des autres. Pure.
+function roomHeadText(r) {
+  const c = r.chats[0], t = String(c.title || ''), own = !c.kind && !!r.icon && t.startsWith(r.icon + ' ');
+  return (own ? '' : '💬 ') + (t.length > 48 ? t.slice(0, 47) + '…' : t) + (r.chats.length > 1 ? ' +' + (r.chats.length - 1) : '');
+}
+function roomHead(it) {
+  const r = roomsOf(it); if (!r) return null;
+  const box = el('span', 'hroom'), a = roomLink(r.chats[0], roomHeadText(r) + ' ↗');
+  a.title = T('Ouvrir dans Teams le fil de cette session', 'Open this session’s thread in Teams') + '\n' + r.chats.map(c => roomKindLabel(c.kind) + c.title).join('\n') + (r.chats.length > 1 ? '\n' + T('Tous ses fils sont dans l’onglet « Session ».', 'All its threads are in the "Session" tab.') : '');
+  box.append(a);
+  return box;
 }
 function roomsBlock(it) {
   const r = roomsOf(it); if (!r) return null;
-  const box = el('div', 'twaits rooms'), picking = roomPicking === it.sessionId;
+  const box = el('div', 'twaits rooms'), first = r.icon ? r.chats.findIndex(c => !c.kind) : -1, picking = first >= 0 && roomPicking === it.sessionId;   // l'emoji se change sur un fil de groupe
   r.chats.forEach((c, i) => {
-    const l = el('div', 'tw room', T('Fil Teams : ', 'Teams thread: ')), a = roomLink(c, c.title);
+    const l = el('div', 'tw room', roomKindLabel(c.kind)), a = roomLink(c, c.title);
     a.title = T('Ouvrir ce fil dans Teams', 'Open this thread in Teams'); l.append(a);
     if (c.hidden) { const h = el('span', 'tx', T(' · masqué dans Teams', ' · hidden in Teams')); h.title = T('Masqué dans ta liste de chats depuis la fermeture de la session (réglage rooms.hide). Il revient dès que quelqu’un y écrit, ou que la session le redemande.', 'Hidden from your chat list since the session was closed (setting rooms.hide). It comes back as soon as someone writes in it, or the session asks for it again.'); l.append(h); }
-    if (!i && canWrite) {
+    if (i === first && canWrite) {
       const bs = el('span', 'twb'), b = el('button', null, picking ? T('Annuler', 'Cancel') : T('Changer l’emoji', 'Change the emoji'));
       b.title = T('Choisir l’emoji en tête du nom des fils de cette session. Ils sont renommés dans Teams : une ligne « a renommé la conversation » apparaît dans chacun, chez toi et chez tes collègues.', 'Pick the emoji that starts the name of this session’s threads. They are renamed in Teams: a "renamed the conversation" line appears in each, for you and your colleagues.');
       b.onclick = () => { roomPicking = picking ? null : it.sessionId; renderDetail(); }; bs.append(b); l.append(bs);

@@ -3023,24 +3023,46 @@ export function roomIcon(sessionId: string, rooms: Pick<Room, 'sessionId' | 'tit
 export const roomTitles = (a: Pick<RoomAsk, 'title' | 'icon'>): string[] => (a.icon ? [roomTitle(`${a.icon} ${a.title}`), a.title] : [a.title]);
 /** Le titre sans l'emoji de la liste qui le commence. Pur. */
 export const plainTitle = (title: string): string => { const e = iconOf(title); return e ? title.slice(e.length + 1) : title; };
-/** Ce que la page montre des fils d'une session : son emoji (celui de son fil le plus récent qui en porte un) et ses
- *  fils de groupe, le plus récent d'abord. */
-export interface SessionRooms { icon?: string; chats: { chatId: string; title: string; /** Masqué dans Teams depuis la fermeture de la session. */ hidden?: boolean }[] }
+/** Ce que la page montre des fils d'une session : son emoji (celui de son fil de groupe le plus récent qui en porte
+ *  un) et ses fils, le plus récent d'abord. Sans `kind` : un fil de groupe créé pour elle. `direct` : le chat 1:1
+ *  que la commande « room » lui a donné. `linked` : un fil qu'elle suit (confié, ou demande entrante). `wait` : un
+ *  chat où elle attend une réponse. */
+export interface SessionRooms { icon?: string; chats: { chatId: string; title: string; kind?: 'direct' | 'linked' | 'wait'; /** Masqué dans Teams depuis la fermeture de la session. */ hidden?: boolean }[] }
 export const ROOMS_SHOWN = 200;
-/** Les fils de groupe par session, pour la page : les `ROOMS_SHOWN` plus récents. Un chat 1:1 n'est pas un fil de la
- *  session (il n'a ni nom ni emoji). Pur. */
-export function roomsBySession(rooms: Room[]): Record<string, SessionRooms> {
+/** Id d'un chat Teams, de groupe ou 1:1 : ce que la page met dans l'adresse du fil. */
+const TEAMS_CHAT = /^19:[\w.@-]{1,200}$/;
+/** Ce qui lie une session à un chat en dehors du registre des fils : les fils confiés (`_links.json`), les attentes
+ *  du résumé (par session), et le nom des chats (`_conversations.json`). */
+export interface RoomsExtra { links?: Record<string, Pick<ConvLink, 'sessionId' | 'at'>>; waits?: Record<string, unknown>; chats?: Record<string, { label?: string | null }> }
+/** Les fils par session, pour la page : les `ROOMS_SHOWN` plus récents. Un même chat n'y est qu'une fois par session,
+ *  sous son lien le plus fort : fil de groupe, puis chat 1:1 demandé, puis fil suivi, puis attente. Un chat 1:1 ou
+ *  un fil suivi porte le nom du chat (il n'a pas été nommé pour la session) ; l'emoji ne vient que des fils de
+ *  groupe. Une attente par email ou sur un ticket n'est pas un chat. Pur. */
+export function roomsBySession(rooms: Room[], extra: RoomsExtra = {}): Record<string, SessionRooms> {
+  type Item = SessionRooms['chats'][number] & { sessionId: string; at: number };
+  const all = new Map<string, Item>(), named = (chatId: string, or: string) => { const l = extra.chats?.[chatId]?.label; return typeof l === 'string' && l.trim() ? l.trim().slice(0, ROOM_TITLE_MAX) : or; };
+  const add = (i: Item) => { if (safeSid(i.sessionId) && typeof i.title === 'string' && Number.isFinite(i.at) && !all.has(`${i.sessionId} ${i.chatId}`)) all.set(`${i.sessionId} ${i.chatId}`, i); };
+  for (const r of rooms) if (!r.direct && ROOM_CHAT.test(r.chatId)) add({ sessionId: r.sessionId, at: r.at, chatId: r.chatId, title: r.title, ...(r.hidden ? { hidden: true } : {}) });
+  for (const r of rooms) if (r.direct && TEAMS_CHAT.test(r.chatId)) add({ sessionId: r.sessionId, at: r.at, chatId: r.chatId, title: named(r.chatId, 'chat 1:1'), kind: 'direct' });
+  for (const [chatId, l] of Object.entries(extra.links ?? {})) if (l && TEAMS_CHAT.test(chatId)) add({ sessionId: l.sessionId, at: l.at, chatId, title: named(chatId, 'chat Teams'), kind: 'linked' });
+  for (const [sessionId, list] of Object.entries(extra.waits ?? {})) {
+    for (const x of (Array.isArray(list) ? list : [list]) as ({ chatId?: unknown; chatLabel?: unknown; channel?: unknown; sentAt?: unknown } | null)[]) {
+      if (!x || x.channel !== undefined || typeof x.chatId !== 'string' || !TEAMS_CHAT.test(x.chatId)) continue;
+      add({ sessionId, at: Number(x.sentAt), chatId: x.chatId, title: named(x.chatId, typeof x.chatLabel === 'string' && x.chatLabel.trim() ? x.chatLabel.trim().slice(0, ROOM_TITLE_MAX) : 'chat Teams'), kind: 'wait' });
+    }
+  }
   const out = new Map<string, SessionRooms>();
-  for (const r of rooms.filter((x) => !x.direct && ROOM_CHAT.test(x.chatId) && typeof x.title === 'string' && safeSid(x.sessionId)).sort((x, y) => y.at - x.at).slice(0, ROOMS_SHOWN)) {
-    const s = out.get(r.sessionId) ?? { chats: [] }, e = iconOf(r.title);
+  for (const { sessionId, at: _at, ...c } of [...all.values()].sort((x, y) => y.at - x.at).slice(0, ROOMS_SHOWN)) {
+    const s = out.get(sessionId) ?? { chats: [] }, e = c.kind ? null : iconOf(c.title);
     if (e && !s.icon) s.icon = e;
-    s.chats.push({ chatId: r.chatId, title: r.title, ...(r.hidden ? { hidden: true } : {}) });
-    out.set(r.sessionId, s);
+    s.chats.push(c);
+    out.set(sessionId, s);
   }
   return Object.fromEntries(out);
 }
-/** Les fils de groupe que ce poste garde, par session (lu par le serveur pour la page). */
-export const sessionRooms = (dir: string): Record<string, SessionRooms> => roomsBySession(Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}));
+/** Les fils que ce poste connaît, par session (lu par le serveur pour la page). `waits` : les attentes du résumé. */
+export const sessionRooms = (dir: string, waits?: Record<string, unknown>): Record<string, SessionRooms> => roomsBySession(Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}),
+  { links: readJson<LinkState>(linksFile(dir))?.chats ?? {}, chats: readJson<ConvState>(join(dir, '_conversations.json'))?.chats ?? {}, ...(waits ? { waits } : {}) });
 /** Écrit un titre chez Teams en essayant chacun dans l'ordre : seul un refus net de la demande (400) fait passer au
  *  suivant — rien ne dit que Teams admet un emoji dans le nom d'un chat. Rend le titre retenu. */
 async function withTitle<T>(titles: string[], run: (title: string) => Promise<T>): Promise<{ title: string; out: T }> {

@@ -923,6 +923,11 @@ then on the session asks for its thread naming everyone (`room camille… alex�
   renames every group chat of the session, in your name: Teams writes its own "renamed the conversation" line in
   each, so your colleagues see it. Emojis the threads of other sessions carry are dimmed, not forbidden. It needs
   `icon` on the machine of the session and `reuse` (renaming) on the machine that reads Teams.
+- A session shows its Teams thread whatever ties it to one, with or without `rooms`: a group chat created for it,
+  the one-to-one chat `room` gave it, a thread it follows (handed to it, or an incoming request), a chat where it
+  waits for a reply. The most recent one is a link in the header of the session ("💬 … ↗", with the number of the
+  others), whatever tab of the context column is open; its sheet lists them all, each with what ties it to the
+  session ("Teams thread", "One-to-one chat", "Followed thread", "Reply awaited in").
 - `"rooms": { "enabled": true, "hide": true }` hides the group chats of a session from your Teams chat list once
   the session has been closed for twenty minutes, so the list keeps the subjects still open. Hidden for you only:
   your colleagues see no change, and nothing is written in the chat. A chat is left alone while a session still
