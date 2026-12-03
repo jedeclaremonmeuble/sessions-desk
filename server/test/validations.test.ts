@@ -169,6 +169,12 @@ describe('validations attendues', () => {
     expect(foldValidations([expectEv('Q2')], [inj], NOW + 3.5 * H).items[0]).toMatchObject({ state: 'non-qualifiee', to: 'Camille Martin', repliedBy: ['Compte Technique'] });
     expect(foldValidations([expectEv('Q2')], [w0({ status: 'injected', injectedAt: NOW + H })], NOW + 3.5 * H).items[0]!.repliedBy).toBeUndefined();
   });
+  test('message de la réponse : gardé pour une réponse Teams, absent sinon (la page ouvre ce message)', () => {
+    expect(foldValidations([expectEv('Q1'), answer('Q1', NOW + H)], [], NOW + 2 * H).items[0]).toMatchObject({ chatId: '19:abc', messageId: R1.id });
+    expect(foldValidations([expectEv('Q2')], [], NOW).items[0]!.messageId).toBeUndefined();
+    const relayed: ValEvent = { ...answer('Q1', NOW + 2 * H), evt: 'r1', channel: 'relayed', evidence: null };
+    expect(foldValidations([answer('Q1', NOW + H), relayed], [], NOW + 3 * H).items[0]!.messageId).toBeUndefined();   // la dernière décision n'a pas de message
+  });
   test('une déclaration tardive ne rouvre pas une question tranchée', () => {
     const s = foldValidations([answer('Q1', NOW), expectEv('Q1', NOW + H)], [], NOW + 2 * H);
     expect(s.items[0]).toMatchObject({ state: 'tranchee', to: 'Camille Martin', changes: 0 });

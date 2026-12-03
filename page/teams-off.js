@@ -23,6 +23,8 @@ async function chatSend() {}
 function roomChip() {}
 function roomHead() {}
 function roomsBlock() {}
+// Attentes et validations : pas de lien « Teams ↗ ».
+function teamsOpenLink() {}
 // Carte des questions mises de côté : pas de bloc « Demander au métier ».
 function businessAskBox() {}
 function businessAskLive() {}

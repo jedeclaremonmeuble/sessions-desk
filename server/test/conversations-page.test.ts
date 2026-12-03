@@ -6,16 +6,20 @@ import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
-function extract(name: string, sig: string): (...a: unknown[]) => any {
+function src(name: string, sig: string): string {
   const m = new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js);
   if (!m) throw new Error(`${name} introuvable dans la page`);
-  return new Function(`${m[0]}; return ${name};`)() as (...a: unknown[]) => any;
+  return m[0];
+}
+function extract(name: string, sig: string): (...a: unknown[]) => any {
+  return new Function(`${src(name, sig)}; return ${name};`)() as (...a: unknown[]) => any;
 }
 const chatGroups = extract('chatGroups', 'rows');
 const chatWho = extract('chatWho', 'm');
 const chatTargets = extract('chatTargets', 'items, machines');
 const chatMachines = extract('chatMachines', 'peers, hub, me');
 const roomUrl = extract('roomUrl', 'chatId');
+const teamsMsgUrl = new Function(`${src('roomUrl', 'chatId')}; ${src('teamsMsgUrl', 'chatId, messageId')}; return teamsMsgUrl;`)() as (c: unknown, m: unknown) => string | null;
 const roomIconsTaken = extract('roomIconsTaken', 'rooms, sessionId');
 const roomKindLabel = extract('roomKindLabel', 'kind');
 const roomHeadText = extract('roomHeadText', 'r');
@@ -29,6 +33,12 @@ describe('fils dédiés d’une session dans la page', () => {
   });
   test('adresse d’un fil dans Teams : l’id du chat, encodé', () => {
     expect(roomUrl('19:abc@thread.v2')).toBe('https://teams.microsoft.com/l/chat/19%3Aabc%40thread.v2/conversations');
+  });
+  test('lien d’une attente ou d’une validation : le message dans son fil, le fil seul sans message, rien hors Teams', () => {
+    expect(teamsMsgUrl('19:abc@thread.v2', '1796299512520')).toBe('https://teams.microsoft.com/l/message/19%3Aabc%40thread.v2/1796299512520?context=%7B%22contextType%22%3A%22chat%22%7D');
+    expect(teamsMsgUrl('19:abc@thread.v2', null)).toBe('https://teams.microsoft.com/l/chat/19%3Aabc%40thread.v2/conversations');
+    expect(teamsMsgUrl('19:abc@thread.v2', 'pas-teams')).toBe('https://teams.microsoft.com/l/chat/19%3Aabc%40thread.v2/conversations');
+    expect([teamsMsgUrl('ticket:42', '1'), teamsMsgUrl('', '1'), teamsMsgUrl(null, '1')]).toEqual([null, null, null]);
   });
   test('emojis pris : ceux des fils des autres sessions, une fois chacun', () => {
     const rooms = { a: { icon: '🦊', chats: [] }, b: { icon: '🐝', chats: [] }, c: { icon: '🦊', chats: [] }, d: { chats: [] } };
