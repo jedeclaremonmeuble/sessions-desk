@@ -14,6 +14,7 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 }
 const mosaicTiles = extract('mosaicTiles', 'items, chats, now');
 const mosaicPick = extract('mosaicPick', 'offers');
+const mosaicStep = extract('mosaicStep', 'offers, pages, asked, now');
 const winOpenKeys = extract('winOpenKeys', 'entries, now');
 const mosaicCut = extract('mosaicCut', 'text');
 const mosaicWhole = extract('mosaicWhole', 'items, text');
@@ -178,6 +179,26 @@ describe('mosaicPick : quelle fenêtre ouvre le détail demandé par la mosaïqu
   });
   test('une offre sans fenêtre est ignorée', () => {
     expect(mosaicPick([{ focusAt: 900 }, null, { win: 'a', focusAt: 1 }])).toBe('a');
+  });
+});
+
+describe('mosaicStep : confier, attendre une page occupée, ou ouvrir dans la mosaïque', () => {
+  test('une offre est là : confier, même tard', () => {
+    expect(mosaicStep(1, [], 1_000, 1_150)).toBe('go');
+    expect(mosaicStep(2, [900], 1_000, 2_900)).toBe('go');
+  });
+  test('aucune offre, aucune page habituelle présente : ouvrir ici sans attendre', () => {
+    expect(mosaicStep(0, [], 1_000, 1_150)).toBe('here');
+    expect(mosaicStep(0, null, 1_000, 1_150)).toBe('here');
+  });
+  test('aucune offre mais une page s’est dite présente : attendre son offre, 2 s au plus', () => {
+    expect(mosaicStep(0, [900], 1_000, 1_150)).toBe('wait');
+    expect(mosaicStep(0, [900], 1_000, 2_999)).toBe('wait');
+    expect(mosaicStep(0, [900], 1_000, 3_000)).toBe('here');
+  });
+  test('une présence de plus de 7 s ne compte plus (fenêtre fermée sans prévenir)', () => {
+    expect(mosaicStep(0, [10_000 - 7_000], 10_000, 10_150)).toBe('here');
+    expect(mosaicStep(0, [10_000 - 7_000, 9_000], 10_000, 10_150)).toBe('wait');
   });
 });
 
