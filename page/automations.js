@@ -8,6 +8,8 @@
 // par automate dans la vue d'ensemble, le détail d'une passe (résumé, fichiers, conversation). Source :
 // /api/automations?since=<minuit>, relu toutes les 30 s page visible et juste après un « Lancer maintenant ».
 // Les passes sans effet (quiet) n'ont pas de ligne : l'en-tête du groupe les compte et redit la dernière.
+// Les passes plus anciennes (8 jours, silencieuses comprises) se lisent dans l'HISTORIQUE du détail d'une passe
+// (/api/automations/history, demandé à l'ouverture) : chaque ligne ouvre sa passe.
 let autoData = null, autoAsked = false;
 const automationsOff = () => !(data && data.modules && data.modules.automations);
 async function loadAutomations() {
@@ -46,7 +48,14 @@ function automationGroups(autos, open, keep) {
   return { groups, items, absorbed };
 }
 let passKeep = null;      // passe qu'un lien de notification demande d'ouvrir, gardée dans la liste même si ce n'est plus la dernière
-const autoGroup = () => automationGroups(autoData ? autoData.automations : [], data ? data.sessions : [], [selected, passKeep]);
+let histPick = null;      // { id, pass } : passe ouverte depuis l'historique — elle n'est pas forcément dans les passes du jour
+// withPick est PURE (testée par server/test/automations-page.test.ts) : les automates, où la passe ouverte depuis
+// l'historique figure parmi les passes de son automate (à la fin : elle ne prend pas la place de la dernière).
+function withPick(autos, pick) {
+  if (!pick || !pick.pass) return autos || [];
+  return (autos || []).map(a => a.id !== pick.id || (a.passes || []).some(p => p.run === pick.pass.run) ? a : { ...a, passes: (a.passes || []).concat(pick.pass) });
+}
+const autoGroup = () => automationGroups(withPick(autoData ? autoData.automations : [], histPick), data ? data.sessions : [], [selected, passKeep, histPick ? 'pass:' + histPick.id + ':' + histPick.pass.run : null]);
 // Groupes de la liste : ceux de la page, plus un par automate, juste avant « Fermées ».
 const groupList = () => { const ag = autoGroup().groups; if (!ag.length) return GROUPS; const i = GROUPS.findIndex(g => g.key === 'closed'); return GROUPS.slice(0, i).concat(ag, GROUPS.slice(i)); };
 const PASS_FR = { ok:T('a agi', 'acted'), nothing:T('rien à faire', 'nothing to do'), 'dry-run':T('à blanc', 'dry run'), conflict:T('conflit', 'conflict'), rejected:T('refusée', 'rejected'), failed:T('échec', 'failed'), unknown:T('issue inconnue', 'unknown outcome') };
@@ -94,7 +103,8 @@ function automationSection() {
     const h = el('div', 'qhead'); h.append(el('b', null, v.title)); c.append(h);
     const sm = el('div', 'asum', v.summary);
     const it = a.running ? allItems().find(x => x.kind === 'pass' && x.running && x.auto.id === a.id) : a.last && allItems().find(x => x.key === 'pass:' + a.id + ':' + a.last.run);
-    if (it) { sm.classList.add('lnk'); sm.title = T('Ouvrir cette passe', 'Open this pass'); sm.onclick = () => select(it.key, true); }
+    // Une dernière passe sans effet n'a pas de ligne dans la liste : elle s'ouvre quand même, avec l'historique.
+    if (it || a.last) { sm.classList.add('lnk'); sm.title = T('Ouvrir cette passe et l’historique', 'Open this pass and the history'); sm.onclick = () => it ? select(it.key, true) : openHistPass(a, a.last); }
     c.append(sm);
     const dl = el('dl'); for (const [k, x] of v.lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
     const ob = automationOrders(a); if (ob) c.append(ob);
@@ -168,14 +178,110 @@ async function runAutomationOrder(a, o) {
     for (const n of document.querySelectorAll('.aorder[data-auto="' + CSS.escape(mine.id) + '"]')) { n.textContent = line.text; n.className = 'meta aorder ' + line.look; }
   }, 5000);
 }
-// Notification d'échec (cloche ou notification Windows ?pass=<automate>:<passe>) : la passe, si elle est du jour.
+// Notification d'échec (cloche ou notification Windows ?pass=<automate>:<passe>), case de la ligne de signaux : la
+// passe. Celle qui n'est pas dans la liste (d'avant minuit, ou sans effet) est demandée à l'historique.
 let pendingPass = new URLSearchParams(location.search).get('pass');
 function openPass(ref) {
   passKeep = 'pass:' + ref;
   const it = byKey(passKeep);
-  if (!it) { say(T('passe introuvable dans la liste (d’avant minuit ?)', 'pass not found in the list (from before midnight?)')); return; }
+  if (!it) { findOlderPass(ref); return; }
   if (launchMode) closeLauncher();
   select(it.key, true);
+}
+async function findOlderPass(ref) {
+  const a = autoData && (autoData.automations || []).find(x => ref.startsWith(x.id + ':'));
+  let p = null;
+  if (a) try { const r = await fetch('/api/automations/history?id=' + encodeURIComponent(a.id) + '&run=' + encodeURIComponent(ref.slice(a.id.length + 1)), { cache:'no-store' }); if (r.ok) p = ((await r.json()).passes || [])[0] || null; } catch { /* p reste null */ }
+  if (!p) { say(T('passe introuvable (elle a plus de 8 jours ?)', 'pass not found (older than 8 days?)')); return; }
+  if (launchMode) closeLauncher();
+  openHistPass(a, p);
+}
+// ── HISTORIQUE d'un automate, dans le détail d'une de ses passes : les passes que le serveur garde (8 jours),
+// silencieuses comprises, de la plus récente à la plus ancienne, par pages. Une frise d'une case par passe quand
+// l'automate surveille quelque chose (`health`), puis une ligne par passe ; un clic ouvre la passe.
+let passHist = null;      // { id, passes, more, total, state: 'load' | 'ok' | 'err', top } — top : dernière passe connue à la demande
+async function loadPassHistory(a, older) {
+  const same = passHist && passHist.id === a.id ? passHist : null;
+  const cur = passHist = { id: a.id, passes: same ? same.passes : [], more: same ? same.more : false, total: same ? same.total : 0, state: 'load', top: a.last ? a.last.run : null };
+  const before = older && cur.passes.length ? cur.passes[cur.passes.length - 1].at : 0;
+  if (same) passHistDraw();
+  let j = null;
+  try { const r = await fetch('/api/automations/history?id=' + encodeURIComponent(a.id) + (before ? '&before=' + before : ''), { cache:'no-store' }); if (r.ok) j = await r.json(); } catch { /* j reste null */ }
+  if (passHist !== cur) return;
+  if (!j) cur.state = 'err';
+  else {
+    const got = j.passes || [];
+    if (before) { cur.passes = cur.passes.concat(got); cur.more = !!j.more; }
+    else {                                     // relecture : les pages plus anciennes déjà chargées restent à la suite
+      const tail = got.length ? cur.passes.filter(p => p.at < got[got.length - 1].at) : [];
+      cur.passes = got.concat(tail); if (!tail.length) cur.more = !!j.more;
+    }
+    cur.total = j.total || 0; cur.state = 'ok';
+  }
+  passHistDraw();
+}
+// Redessine l'historique en place : le reste du détail (conversation) ne bouge pas, la liste garde sa position.
+function passHistDraw() {
+  const b = $('phist'), it = b && byKey(detailKey);
+  if (!b || !it || it.kind !== 'pass' || !passHist || it.auto.id !== passHist.id) return;
+  const rows = b.querySelector('.prows');
+  b.replaceWith(passHistoryBox(it, rows ? rows.scrollTop : null));
+}
+function openHistPass(a, p) { histPick = { id: a.id, pass: p }; select('pass:' + a.id + ':' + p.run, true); }
+// passHistoryRows est PURE (testée par server/test/automations-page.test.ts) : (passes de la plus récente à la plus
+// ancienne, passe affichée, maintenant, libellés des issues) → lignes de l'historique, une ligne { day } avant la
+// première passe de chaque jour. Couleur : passe en erreur = waiting ; sinon ce que la passe dit de ce qu'elle
+// surveille (error = waiting, warn = ask, ok = busy, non rangé = idle) ; sinon alerte = ask, à blanc = idle, le reste = done.
+function passHistoryRows(passes, cur, now, fr) {
+  const day = t => { const d = new Date(t); return d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate(); };
+  const y = new Date(now); y.setDate(y.getDate() - 1);
+  const today = day(now), yesterday = day(y.getTime()), out = [];
+  let last = null;
+  for (const p of passes || []) {
+    const k = day(p.at), h = p.health || null;
+    if (k !== last) { last = k; out.push({ day: k === today ? T('Aujourd’hui', 'Today') : k === yesterday ? T('Hier', 'Yesterday') : new Date(p.at).toLocaleDateString(LOCALE, { weekday:'long', day:'2-digit', month:'2-digit' }) }); }
+    const odd = p.status !== 'ok' && p.status !== 'nothing' && p.summary !== p.status;
+    out.push({ pass: p, cur: p.run === cur, quiet: !!p.quiet, time: new Date(p.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }),
+      look: p.level === 'error' ? 'waiting' : h ? (h.level === 'error' ? 'waiting' : h.level === 'warn' ? 'ask' : h.level === 'ok' ? 'busy' : 'idle') : p.level === 'warn' ? 'ask' : p.status === 'dry-run' ? 'idle' : 'done',
+      health: h ? h.label : null,
+      text: (odd ? ((fr || {})[p.status] || p.status) + ' · ' : '') + p.summary + (p.dryRun && p.status !== 'dry-run' ? T(' (à blanc)', ' (dry run)') : ''),
+      meta: [p.minutes != null ? (p.minutes < 1 ? '< 1 min' : Math.round(p.minutes) + ' min') : null, p.costUsd != null ? (Math.round(p.costUsd * 100) / 100).toLocaleString(LOCALE) + ' $' : null].filter(Boolean).join(' · ') });
+  }
+  return out;
+}
+// `top` : position de la liste à garder (redessin en place) ; null : la passe affichée est amenée au milieu.
+function passHistoryBox(it, top) {
+  const a = it.auto, box = el('div', 'phist'); box.id = 'phist';
+  const h = passHist && passHist.id === a.id ? passHist : null;
+  if (!h || (h.state === 'load' && !h.passes.length)) { box.append(loader(T('historique…', 'history…'))); return box; }
+  if (h.state === 'err' && !h.passes.length) { box.append(el('div', 'empty', T('Historique illisible.', 'History unreadable.'))); return box; }
+  if (!h.passes.length) { box.append(el('div', 'empty', T('Aucune passe sur 8 jours.', 'No pass in 8 days.'))); return box; }
+  const rows = passHistoryRows(h.passes, it.pass ? it.pass.run : null, Date.now(), PASS_FR);
+  box.append(el('div', 'meta', T(h.total + (h.total > 1 ? ' passes gardées' : ' passe gardée') + ' (8 jours)', h.total + (h.total > 1 ? ' passes kept' : ' pass kept') + ' (8 days)')
+    + (h.passes.length < h.total ? T(' · les ' + h.passes.length + ' dernières ci-dessous', ' · the last ' + h.passes.length + ' below') : '') + (h.state === 'err' ? T(' · relecture en échec', ' · refresh failed') : '')));
+  const tip = r => new Date(r.pass.at).toLocaleString(LOCALE, { weekday:'short', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + (r.health ? ' — ' + r.health : '') + '\n' + r.text;
+  if (rows.some(r => r.health)) {              // frise : de la plus ancienne (à gauche) à la plus récente
+    const strip = el('div', 'pstrip');
+    for (const r of rows.filter(x => x.pass).reverse()) { const c = el('i', 'pcell ' + r.look + (r.cur ? ' cur' : '')); c.title = tip(r); c.onclick = () => openHistPass(a, r.pass); strip.append(c); }
+    box.append(strip);
+  }
+  const list = el('div', 'prows');
+  for (const r of rows) {
+    if (r.day) { list.append(el('div', 'pday', r.day)); continue; }
+    const d = el('div', 'prow ' + r.look + (r.cur ? ' cur' : '') + (r.quiet ? ' quiet' : ''));
+    d.title = r.cur ? T('Passe affichée', 'Pass shown') : T('Ouvrir cette passe', 'Open this pass');
+    d.append(el('span', 'pt', r.time)); if (r.health) d.append(el('b', 'ph', r.health));
+    d.append(el('span', 'px', r.text)); if (r.meta) d.append(el('span', 'pm', r.meta));
+    if (!r.cur) d.onclick = () => openHistPass(a, r.pass);
+    list.append(d);
+  }
+  if (h.more) {
+    const b = el('button', 'quick', h.state === 'load' ? T('Lecture…', 'Loading…') : T('Passes plus anciennes', 'Older passes'));
+    b.disabled = h.state === 'load'; b.onclick = () => loadPassHistory(a, true); list.append(b);
+  }
+  box.append(list);
+  requestAnimationFrame(() => { const c = list.querySelector('.prow.cur'); list.scrollTop = top != null ? top : c ? Math.max(0, c.offsetTop - list.clientHeight / 2) : 0; });
+  return box;
 }
 let passFile = null, passFileText = null;      // fichier de la passe affiché dans le détail : '<clé>/<nom>'
 async function openPassFile(it, name) {
@@ -219,11 +325,14 @@ const passFileUrl = (it, name) => '/api/automations/file?id=' + encodeURICompone
 // Détail d'une passe : en-tête (automate, issue, durée, coût), résumé, fichiers, conversation (en direct pendant la passe).
 function renderPassDetail(it, force) {
   const main = $('main'), a = it.auto, p = it.pass;
+  // Historique : demandé à la première passe ouverte de cet automate, relu quand une nouvelle passe est arrivée.
+  if (!passHist || passHist.id !== a.id || (passHist.state !== 'load' && a.last && passHist.top !== a.last.run)) loadPassHistory(a);
   if (detailKey !== it.key || force) {
     if (detailKey !== it.key) { passFile = null; passFileText = null; }
     detailKey = it.key; main.replaceChildren();
     const head = el('div'); head.id = 'head'; const body = el('div'); body.id = 'body'; main.append(head, body);
     if (p) { const card = el('div', 'rcard ' + it.look); card.append(el('div', 'rtitle', p.summary)); body.append(card); }
+    body.append(el('h2', null, T('Historique des passes', 'Pass history')), passHistoryBox(it, null));
     if (p && p.details) {
       if (!passDetails || passDetails.key !== it.key) loadPassDetails(it);
       body.append(el('h2', null, T('Compte rendu', 'Report')), passDetailsBox(it));

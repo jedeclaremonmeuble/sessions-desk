@@ -139,8 +139,8 @@ describe('éditeur embarqué (page/vendor/monaco)', () => {
 });
 
 describe('routes des automates (automations.ts)', () => {
-  test('passes, fichiers et compte rendu se lisent à distance ; un ordre est une action, jamais à distance', () => {
-    for (const p of ['/api/automations', '/api/automations/file', '/api/automations/details']) { expect(REMOTE_OK.has(p), p).toBe(true); expect(ACTIONS.has(p), p).toBe(false); }
+  test('passes, historique, fichiers et compte rendu se lisent à distance ; un ordre est une action, jamais à distance', () => {
+    for (const p of ['/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history']) { expect(REMOTE_OK.has(p), p).toBe(true); expect(ACTIONS.has(p), p).toBe(false); }
     expect(ACTIONS.has('/api/automations/order')).toBe(true);
     expect(REMOTE_OK.has('/api/automations/order')).toBe(false);
   });

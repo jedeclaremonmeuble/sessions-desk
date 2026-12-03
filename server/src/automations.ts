@@ -21,6 +21,10 @@
 // une valeur qu'aucune liste ne range est montrée telle quelle (`unknown`). La vue porte la dernière passe qui en dit
 // une (`health`), passe à blanc comprise : elle a mesuré comme une autre.
 //
+// HISTORIQUE. GET /api/automations/history?id=&n=&before= donne les passes gardées en mémoire (8 jours), silencieuses
+// comprises, de la plus récente à la plus ancienne, par pages ; `run=` n'en demande qu'une (un lien vers une passe
+// d'avant minuit). La liste de /api/automations, relue toutes les 30 s, ne porte que les passes du jour qui ont agi.
+//
 // PASSE EN COURS. Une session `claude -p` dont la ligne de commande cite un dossier sous `runs` est la passe en cours
 // de cet automate : la page l'affiche dans son groupe (conversation en direct) et la retire de la liste des sessions.
 import { spawn } from 'node:child_process';
@@ -40,6 +44,9 @@ const CHUNK = 1024 * 1024;
 const MAX_FILE = 5 * 1024 * 1024;
 /** Passes du jour renvoyées au plus par automate (les plus récentes). */
 const MAX_PASSES = 100;
+/** Passes d'une page d'historique : par défaut, au plus. */
+export const HISTORY_PAGE = 60;
+export const HISTORY_MAX = 200;
 
 export interface Pass {
   run: string;                  // identifiant de la passe : nom de son dossier, à défaut son heure de début
@@ -234,6 +241,18 @@ export const passView = (p: Pass): Omit<Pass, 'runDir' | 'details'> & { hasDir: 
 };
 
 /**
+ * Une page de l'historique d'un automate, de la plus récente à la plus ancienne : `n` passes (HISTORY_PAGE par
+ * défaut, HISTORY_MAX au plus) commencées avant `before` s'il est donné ; `more` dit s'il en reste de plus anciennes.
+ * Avec `run`, cette passe seule (la plus récente de ce nom), ou aucune. `total` : les passes gardées. Pure.
+ */
+export function historyPage(passes: Pass[], n: number | null, before: number | null, run: string | null = null) {
+  if (run) { const p = passes.findLast((x) => x.run === run); return { total: passes.length, passes: p ? [passView(p)] : [], more: false }; }
+  const k = n && n > 0 ? Math.min(Math.floor(n), HISTORY_MAX) : HISTORY_PAGE;
+  const older = before && before > 0 ? passes.filter((p) => p.at < before) : passes;
+  return { total: passes.length, passes: older.slice(-k).reverse().map(passView), more: older.length > k };
+}
+
+/**
  * Prochaine passe d'une tâche planifiée toutes les `everyMinutes` : à l'heure HABITUELLE des passes de la semaine
  * (décalage dans la période le plus fréquent, à la minute), pas une période après la dernière passe — une passe
  * lancée à la main décalerait tout. Pure.
@@ -337,6 +356,12 @@ export class Automations {
     if (!this.defs.some((x) => x.id === id)) return { status: 404, body: {} };
     const p = this.#tail(id).passes.find((x) => x.run === run);
     return p ? { status: 200, body: { sections: p.details } } : { status: 404, body: {} };
+  }
+
+  /** Historique d'un automate (`historyPage`), pour le détail d'une passe dans la page. */
+  history(id: string, n: number | null, before: number | null, run: string | null): { status: number; body: Record<string, unknown> } {
+    if (!this.defs.some((x) => x.id === id)) return { status: 404, body: {} };
+    return { status: 200, body: { id, ...historyPage(this.#tail(id).passes, n, before, run) } };
   }
 
   /** « Lancer maintenant » : `python <cli> <args>` détaché, sortie dans un journal du dossier temporaire. Réponse

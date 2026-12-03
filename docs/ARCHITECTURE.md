@@ -704,7 +704,15 @@ signature.**
   Stand-in: `deployments-off.js`.
 - `automations.js` — the page part of the `automations` module: the passes in the list (one group per automation),
   their card in the overview, their detail and their orders. Stand-in: `automations-off.js` (`autoGroup` gives no
-  group, `groupList` the core's own groups). What the list shares with other items (`todoPill`, `dur`, `hhmm`,
+  group, `groupList` the core's own groups). The list and the card come from `/api/automations` (the day's passes
+  that acted, read again every 30 s); the **pass history** of a pass's detail comes from
+  `GET /api/automations/history?id=&n=&before=` (a read, remote allowed; `historyPage`, pure, in `automations.ts`:
+  the passes the server keeps in memory — 8 days, quiet ones included — newest first, by pages; `run=` asks for one
+  pass). It is asked when a pass of that automation is opened and again when a newer pass arrived, and redrawn in
+  place (`passHistDraw`) so the conversation below does not move; `passHistoryRows` (pure) gives the lines. A pass
+  opened from the history is not among the day's passes: `histPick` holds it and `withPick` (pure) adds it to its
+  automation before `automationGroups`, so it is an item of the list like any other; `openPass` falls back on the
+  history (`findOlderPass`) for a link to a pass the list does not hold. What the list shares with other items (`todoPill`, `dur`, `hhmm`,
   `noteFrame`, `autoTitle`) stays in `app.js`.
 - `start.js` — the start of the page (first state read, timers): it runs once the core and the module are defined.
 
