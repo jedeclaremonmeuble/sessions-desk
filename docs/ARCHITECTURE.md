@@ -840,7 +840,9 @@ the session waits for stays visible; the reply box is hidden while the session i
 there.
 Its "files and deliverables" section (`outsDraw`) lists the files the session wrote and the pull requests it
 created, from the indicators; a file that `/api/files` finds (in the session's folders, or anywhere for an absolute path the session wrote
-or named) is a link, the others stay plain names. In the column the list is drawn again only when it changes, so that it keeps its scroll position.
+or named) is a link, the others stay plain names. In the column a file takes two lines (`outParts`, pure): its
+name alone with the time, then its folder, cut from the left so that its last segments stay readable; the header
+block keeps one line per file (`outName`). In the column the list is drawn again only when it changes, so that it keeps its scroll position.
 Its "steps" section (`stepsDraw`, above the prompts; a foldable block of the header when the column is not beside
 the history) draws the session's own task list when it has one (`it.tasks`, `taskRows`, pure: ✓ completed, ▶ in
 progress, no number, no link to a message), else `it.steps`: one line per item, ✓ on those a prompt launched, ▶ on the one the current suggestion

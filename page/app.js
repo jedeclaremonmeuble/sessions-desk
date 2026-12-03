@@ -2528,6 +2528,15 @@ function outName(path, cwd) {
   const parts = p.split('/').filter(Boolean);
   return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : p;
 }
+// Dans la colonne, un fichier tient sur deux lignes : son nom seul (`base`), puis son dossier (`dir`) — relatif au
+// dossier de la session quand il est dedans, entier sinon ; vide pour un fichier à la racine du dossier de la session.
+// La page coupe le dossier par la gauche : ses derniers segments, les plus parlants, restent lisibles. Pure (testée :
+// server/test/indicators.test.ts).
+function outParts(path, cwd) {
+  const p = String(path == null ? '' : path).replace(/\\/g, '/'), c = String(cwd == null ? '' : cwd).replace(/\\/g, '/').replace(/\/+$/, '');
+  const rel = c && p.length > c.length + 1 && p.slice(0, c.length + 1).toLowerCase() === c.toLowerCase() + '/' ? p.slice(c.length + 1) : p, k = rel.lastIndexOf('/');
+  return { base: k < 0 ? rel : rel.slice(k + 1), dir: k < 0 ? '' : rel.slice(0, k) || '/' };
+}
 // Ce qui suit le nom : « nouveau » pour un fichier créé par la session, « ×3 » pour trois écritures, « cité » pour un
 // fichier seulement cité dans un message. Pure (testée).
 function outNote(f) {
@@ -2574,7 +2583,16 @@ function outsDraw(it) {
   withFiles(it, '', () => {
     for (const x of files) {
       const l = el('div', 'tw outf'), note = [outNote(x), x.at ? convWhen(x.at) : null].filter(Boolean).join(' · ');
-      l.title = x.path; l.append(fileCode(x.name, outName(x.path, it.cwd)));
+      l.title = x.path;
+      if (col) {
+        // Colonne : le nom seul et l'heure, puis le dossier (coupé par la gauche) et la note.
+        const pp = outParts(x.path, it.cwd), l1 = el('div', 'ol1'), l2 = el('div', 'ol2'), nm = el('span', 'on'), on = outNote(x);
+        nm.append(fileCode(x.name, pp.base)); l1.append(nm); if (x.at) l1.append(el('span', 'ow', convWhen(x.at)));
+        if (pp.dir) l2.append(el('span', 'od', '\u200e' + pp.dir)); if (on) l2.append(el('span', 'tx', on));
+        l.classList.add('two'); l.append(l1); if (l2.childElementCount) l.append(l2);
+        box.append(l); continue;
+      }
+      l.append(fileCode(x.name, outName(x.path, it.cwd)));
       if (note) l.append(el('span', 'tx', ' · ' + note));
       box.append(l);
     }
@@ -3410,9 +3428,11 @@ function gitBlock(it) {
   // Session d'un autre poste : l'état git est celui que SON serveur a lu ; il ne se relit pas d'ici.
   const refresh = it.machine ? el('span', null, T('sur ' + it.machine, 'on ' + it.machine)) : el('a', null, T('actualiser', 'refresh')); if (!it.machine) refresh.href = '#';
   if (!it.machine) refresh.onclick = async e => { e.preventDefault(); say(T('lecture de l\'état git…', 'reading git status…')); try { const r = await post('/api/git-refresh?pid=' + it.pid); if (r && r.error) say(T('état git non relu : ', 'git status not read: ') + r.error); } catch { say(T('échec de la demande', 'request failed')); } };
-  if (!g) { line.append(el('span', null, T('Changements : ' + (it.gitDir ? 'pas encore lus (' + short(it.gitDir) + ')' : 'dossier inconnu') + ' · ', 'Changes: ' + (it.gitDir ? 'not read yet (' + short(it.gitDir) + ')' : 'unknown folder') + ' · ')), refresh); const rv0 = rvLink(it); if (rv0) line.append(' · ', rv0); box.append(line); return box; }
+  if (!g) { const n = el('span', null, T('Changements : ' + (it.gitDir ? 'pas encore lus' : 'dossier inconnu') + ' · ', 'Changes: ' + (it.gitDir ? 'not read yet' : 'unknown folder') + ' · ')); if (it.gitDir) n.title = it.gitDir; line.append(n, refresh); const rv0 = rvLink(it); if (rv0) line.append(' · ', rv0); box.append(line); return box; }
   if (!g.worktree) {
-    line.append(el('span', 'gw', T('pas de worktree', 'no worktree')), T(' · aucun worktree existant dans ses dernières commandes (jamais créé, ou déjà purgé) : elle travaille dans la copie principale, partagée — ses changements n\'y sont pas isolables', ' · no existing worktree in its recent commands (never created, or already removed): it works in the main, shared checkout — its changes cannot be isolated there'));
+    const nw = el('span', 'gw', T('pas de worktree', 'no worktree')), nx = el('span', null, T(' · copie principale, partagée', ' · main, shared checkout'));
+    nw.title = nx.title = T('Aucun worktree existant dans ses dernières commandes (jamais créé, ou déjà purgé) : elle travaille dans la copie principale, partagée — ses changements n\'y sont pas isolables.', 'No existing worktree in its recent commands (never created, or already removed): it works in the main, shared checkout — its changes cannot be isolated there.');
+    line.append(nw, nx);
     if (closableShown(it)) { const t = el('span', 'tag merged', closableText(it)); t.title = T('Inactive et PR mergée', 'Idle and PR merged'); line.append(t); }
     else { const ac = hostOf(it, data).autoClose, oc = outsideCloseLabel(ac && it.sessionId ? ac[it.sessionId] : null, data ? data.now : 0); if (oc) { const t = el('span', 'tag pending', oc); t.title = T('Réglage autoClose.outsideWorktreeAfterMinutes : reprenable depuis « Fermées »', 'Setting autoClose.outsideWorktreeAfterMinutes: reopenable from "Closed"'); line.append(t); } }
     const rv = rvLink(it); if (rv) line.append(' · ', rv);
@@ -8503,7 +8523,6 @@ function renderDetail(force) {
     wait.append(box);
   }
   { const pb = pointsBlock(it); if (pb) wait.append(pb); }
-  { const rb = roomsBlock(it); if (rb) wait.append(rb); }
   const dinb = teamsInboundOf(it);
   if (dinb) {
     const box = el('div', 'twaits');
@@ -8544,7 +8563,8 @@ function renderDetail(force) {
   { const n = $('ctxwn'), k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; ctxTab.todo = k; if (n) n.textContent = k ? ' · ' + k : ''; }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
   { const tb = it.headless || !data.team ? null : teamBlock(it); if (tb) head.append(tb); }
-  // Fiche de la session (temps de travail, sous-agents, git) : même règle que les attentes, plus haut.
+  // Fiche de la session (fil Teams, temps de travail, sous-agents, git) : même règle que les attentes, plus haut.
+  { const rb = roomsBlock(it); if (rb) fiche.append(rb); }
   if (it.sessionId) {
     const ib = el('details', 'twaits indic'); ib.id = 'indic'; ib.hidden = true; fiche.append(ib);
     // Serveurs MCP de la session, rangés comme dans /mcp (mcpDraw).
@@ -8679,7 +8699,7 @@ function ctxSync(key) {
   if (avail.length > 1) { ctxTab.tab = tab; ctxTab.auto = !!saved && tab !== saved && tab !== 'todo'; if (key !== undefined) ctxTab.key = key; } else if (fresh) ctxTab.key = null;
   bar.hidden = avail.length < 2;
   for (const s of secs) s.classList.toggle('off', s.dataset.tab !== tab);
-  const counts = { todo: ctxTab.todo ? ' · ' + ctxTab.todo : '', files: ($('ctxfn') || {}).textContent || '' };
+  const counts = { todo: ctxTab.todo ? ' ' + ctxTab.todo : '', files: (($('ctxfn') || {}).textContent || '').replace(' · ', ' ') };   // « Fichiers 17 » : la barre tient sur une ligne
   for (const b of bar.children) {
     const t = b.dataset.tab; b.hidden = !avail.includes(t); b.classList.toggle('on', t === tab); b.setAttribute('aria-selected', t === tab ? 'true' : 'false');
     b.classList.toggle('due', t === 'todo' && ctxTab.todo > 0); b.lastChild.textContent = counts[t] || '';
