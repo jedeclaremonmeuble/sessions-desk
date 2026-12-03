@@ -1450,14 +1450,14 @@ const disp = load(grabConst('DISPLAY_STEPS') + grabConst('DISPLAY_DEFAULT') + gr
 const displayPrefs = disp.displayPrefs!;
 
 describe('displayPrefs', () => {
-  const DEF = { size: 1, sub: 1, theme: 'auto', density: 'normal', list: 'simple', sound: 'off' };
+  const DEF = { size: 1, sub: 1, theme: 'auto', density: 'normal', list: 'simple', sound: 'off', dictation: 'off' };
 
   test('rien de gardé, JSON abîmé ou valeur qui n’est pas un objet : réglages par défaut', () => {
     for (const raw of [null, undefined, '', '{pas du json', '42', '"sombre"', 'null', []]) expect(displayPrefs(raw)).toEqual(DEF);
   });
 
   test('un réglage gardé valide est repris, depuis le texte de localStorage comme depuis un objet', () => {
-    const p = { size: 1.25, sub: 1.2, theme: 'dark', density: 'compact', list: 'full', sound: 'on' };
+    const p = { size: 1.25, sub: 1.2, theme: 'dark', density: 'compact', list: 'full', sound: 'on', dictation: 'on' };
     expect(displayPrefs(JSON.stringify(p))).toEqual(p);
     expect(displayPrefs(p)).toEqual(p);
   });
