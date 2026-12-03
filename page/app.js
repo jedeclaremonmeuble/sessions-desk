@@ -4484,12 +4484,24 @@ function mosaicTile(t) {
 // HABITUELLE. La mosaïque demande (« ask »), chaque page habituelle visible s'offre (« offer ») avec l'heure de son
 // dernier focus, la mosaïque choisit et confie (« go ») ; sans offre sous 150 ms, elle ouvre elle-même. Chaque page
 // habituelle annonce aussi ce qu'elle montre (« sel ») : la mosaïque repère la tuile déjà ouverte de l'autre côté.
-// mosaicPick et winOpenKeys sont PURES (testées par server/test/mosaic-page.test.ts).
+// Une page habituelle occupée (un gros rendu) répond parfois après les 150 ms : le détail s'ouvrait alors dans la
+// mosaïque, à sa place. Chaque page habituelle visible se dit donc présente à chaque tour (« page ») ; tant qu'une
+// s'est dite présente, la mosaïque attend la première offre jusqu'à 2 s avant d'ouvrir elle-même (mosaicStep).
+// mosaicPick, mosaicStep et winOpenKeys sont PURES (testées par server/test/mosaic-page.test.ts).
 // Offres reçues → la fenêtre qui prend : celle qui a eu le focus en dernier (à égalité, la plus petite clé) ; null sans offre.
 function mosaicPick(offers) {
   let best = null;
   for (const o of offers || []) if (o && o.win && (!best || (o.focusAt || 0) > (best.focusAt || 0) || ((o.focusAt || 0) === (best.focusAt || 0) && o.win < best.win))) best = o;
   return best ? best.win : null;
+}
+// Où en est une demande d'ouverture : 'go' (une offre est là : confier), 'wait' (aucune offre, mais une page habituelle
+// s'est dite présente il y a moins de 7 s et la demande a moins de 2 s : attendre son offre), 'here' (ouvrir ici).
+// offers : nombre d'offres reçues ; pages : dates des dernières annonces de présence ; asked : date de la demande.
+function mosaicStep(offers, pages, asked, now) {
+  if (offers > 0) return 'go';
+  if (now - asked >= 2000) return 'here';
+  for (const at of pages || []) if (now - at < 7000) return 'wait';
+  return 'here';
 }
 // Annonces des autres fenêtres → les clés qu'elles montrent EN CE MOMENT (une annonce de plus de 7 s ne compte plus :
 // fenêtre fermée sans prévenir, ou onglet caché dont la boucle est suspendue).
@@ -4521,7 +4533,8 @@ const WIN_ID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 const winChan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sd.windows') : null;
 const winOpen = new Map();   // autre fenêtre → { key, at } : ce qu'elle montre
 const winMosaics = new Map();   // autre fenêtre en mosaïque → date de sa dernière annonce
-let winMosaicSaid = false;
+const winPages = new Map();   // autre fenêtre en page habituelle, visible → date de sa dernière annonce
+let winMosaicSaid = false, winPageSaid = false;
 let winFocusAt = document.hasFocus() ? Date.now() : 0, winAsk = null, winSeq = 0, winSaid = null;
 addEventListener('focus', () => { winFocusAt = Date.now(); });
 function winAnnounce() {
@@ -4530,6 +4543,11 @@ function winAnnounce() {
   // habituelles réduisent leur colonne de liste tant qu'une mosaïque est ouverte ailleurs (applyRail).
   if (mosaicMode) winChan.postMessage({ t:'mosaic', win: WIN_ID, on: true }); else if (winMosaicSaid) winChan.postMessage({ t:'mosaic', win: WIN_ID, on: false });
   winMosaicSaid = mosaicMode;
+  // Une page habituelle visible se dit présente à chaque tour, et dit quand elle ne l'est plus : c'est ce qui fait
+  // attendre son offre à la mosaïque (mosaicStep).
+  const page = !mosaicMode && !FILE_WIN && document.visibilityState === 'visible';
+  if (page || winPageSaid) winChan.postMessage({ t:'page', win: WIN_ID, on: page });
+  winPageSaid = page;
   const key = mosaicMode ? null : selected || null;
   if (key === null && winSaid === null) return;   // rien à redire ; une sélection, elle, se redit à chaque tour (elle expire en face)
   winSaid = key; winChan.postMessage({ t:'sel', win: WIN_ID, key });
@@ -4539,29 +4557,37 @@ function mosaicNote(text) { const n = $('mflt').querySelector('.mnotice'); if (!
 function mosaicSend(target) {
   const here = () => { if (target.view === 'chats') openChats(); else { select(target.sel, true); mosaicBack = true; } };
   if (!winChan) { here(); return; }
-  const id = WIN_ID + ':' + (++winSeq); winAsk = { id, offers: [] };
-  winChan.postMessage({ t:'ask', id });
-  setTimeout(() => {
-    const a = winAsk; if (!a || a.id !== id) return;   // un autre clic a pris la suite
+  const id = WIN_ID + ':' + (++winSeq), asked = Date.now();
+  // settle : appelée à 150 ms (le temps que toutes les offres arrivent), puis — si l'on attend une page présente mais
+  // occupée — à sa première offre, et à 2 s au plus tard.
+  const settle = () => {
+    const a = winAsk; if (!a || a.id !== id) return;   // un autre clic a pris la suite, ou c'est déjà réglé
+    const step = mosaicStep(a.offers.length, [...winPages.values()], asked, Date.now());
+    if (step === 'wait') { if (!a.late) { a.late = true; setTimeout(settle, 2000 - (Date.now() - asked)); } return; }
     winAsk = null;
-    const win = mosaicPick(a.offers);
+    const win = step === 'go' ? mosaicPick(a.offers) : null;
     if (!win) { here(); return; }
     winChan.postMessage({ t:'go', id, win, target });
     mosaicNote(T('Ouvert dans l’autre fenêtre.', 'Opened in the other window.'));
-  }, 150);
+  };
+  winAsk = { id, offers: [], late: false, settle };
+  winChan.postMessage({ t:'ask', id });
+  setTimeout(settle, 150);
 }
 if (winChan) winChan.onmessage = e => {
   const m = e.data; if (!m || typeof m !== 'object' || FILE_WIN) return;   // fenêtre d'un fichier : ni page où ouvrir une session, ni brouillons à redire
   if (m.t === 'ask') { if (!mosaicMode && document.visibilityState === 'visible') winChan.postMessage({ t:'offer', id: m.id, win: WIN_ID, focusAt: winFocusAt }); }
-  else if (m.t === 'offer') { if (winAsk && winAsk.id === m.id) winAsk.offers.push({ win: String(m.win), focusAt: Number(m.focusAt) || 0 }); }
+  else if (m.t === 'offer') { if (winAsk && winAsk.id === m.id) { winAsk.offers.push({ win: String(m.win), focusAt: Number(m.focusAt) || 0 }); if (winAsk.late) winAsk.settle(); } }
   else if (m.t === 'go') { if (m.win === WIN_ID && !mosaicMode && m.target) { if (m.target.view === 'chats') openChats(); else if (typeof m.target.sel === 'string') select(m.target.sel, true); } }
   else if (m.t === 'sel') { if (m.key) winOpen.set(String(m.win), { key: String(m.key), at: Date.now() }); else winOpen.delete(String(m.win)); if (mosaicMode && data) renderMosaic(); }
+  else if (m.t === 'page') { if (m.on) winPages.set(String(m.win), Date.now()); else winPages.delete(String(m.win)); }
   else if (m.t === 'mosaic') { if (m.on) winMosaics.set(String(m.win), Date.now()); else winMosaics.delete(String(m.win)); applyRail(); }
   else if (m.t === 'hello') { winSaid = null; winAnnounce(); for (const [k, v] of draftEntries(sessionStorage)) winChan.postMessage({ t:'draft', key: k, text: v }); }
   else if (m.t === 'runs') runsHeard(m);
   else if (m.t === 'draft') { if (typeof m.key === 'string' && typeof m.text === 'string' && m.text.length <= 20000) draftHeard(m.key, m.text); }
 };
-addEventListener('pagehide', () => { if (winChan) { winChan.postMessage({ t:'sel', win: WIN_ID, key: null }); if (winMosaicSaid) winChan.postMessage({ t:'mosaic', win: WIN_ID, on: false }); } });
+document.addEventListener('visibilitychange', () => { if (!FILE_WIN) winAnnounce(); });   // cachée ou revenue : la présence se redit sans attendre le tour
+addEventListener('pagehide', () => { if (winChan) { winChan.postMessage({ t:'sel', win: WIN_ID, key: null }); if (winPageSaid) winChan.postMessage({ t:'page', win: WIN_ID, on: false }); if (winMosaicSaid) winChan.postMessage({ t:'mosaic', win: WIN_ID, on: false }); } });
 // ── Colonne de liste RÉDUITE en bande étroite. Automatique : réduite tant qu'une mosaïque est ouverte dans une autre
 // fenêtre (c'est elle qui montre ce qui attend ; la colonne ne sert plus qu'à retrouver une session). Le bouton « « » /
 // « » » bascule à la main : ce choix tient tant que la situation ne change pas (mosaïque ouverte ou non), puis

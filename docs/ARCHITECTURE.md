@@ -744,7 +744,9 @@ so the page reloads itself after a restart or a hot page swap by `Deploy.ps1`.
 
 Windows of the same origin talk over a `BroadcastChannel` (`sd.windows`), never through the server: the mosaic
 asks which usual page takes a tile it was clicked on (`ask` / `offer` / `go`), and each usual page says which
-session it shows (`sel`). A window that gets no answer within 150 ms acts alone. Reply drafts travel on the same
+session it shows (`sel`). A window that gets no answer within 150 ms acts alone — unless a usual page said it is
+there: every visible usual page says so on each tick (`page`), and the mosaic then waits for its first offer, up to
+2 s (`mosaicStep`, pure), because a page busy rendering answers late. Reply drafts travel on the same
 channel (`draft`): typed in a mosaic tile or in the detail, a draft is stored by every open window under the
 session's key, and a window that opens asks the others for theirs (`hello`). What a window does to a launcher request travels
 there too (`runs`): each window reads `/api/launcher` on its own 30 s timer, so the detail and a mosaic on another
