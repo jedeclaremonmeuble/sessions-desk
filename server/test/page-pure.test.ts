@@ -1519,6 +1519,15 @@ describe('handoffHeir', () => {
   });
 });
 
+describe('detachChatLine', () => {
+  const line = load(grab('detachChatLine'), ['detachChatLine']).detachChatLine!;
+  test('nom du fil, ce qu’il est pour la session, extrait de la question posée', () => {
+    expect(line({ chatId: 'c', label: 'Camille MARTIN', what: ['wait', 'question'], excerpt: 'On garde la règle ?' })).toBe('Camille MARTIN — réponse attendue, question métier : « On garde la règle ? »');
+    expect(line({ chatId: 'c', label: 'Projet', what: ['room', 'inconnu'] })).toBe('Projet — fil de la session');
+    expect(line({ chatId: 'c' })).toBe('?');
+  });
+});
+
 describe('ctxLevel', () => {
   test('seuils absolus, inclus ; seuils absents ou incomplets : 150k / 300k', () => {
     expect(ctx.ctxLevel!(null)).toBe('ok');

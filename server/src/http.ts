@@ -108,7 +108,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders']);
@@ -299,6 +299,7 @@ export class Server {
       launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model), close: (pid) => this.actions.close(pid, false),
       copyTags: (from, to) => { for (const t of d.sessionTags(from) ?? []) d.setTag(to, t.axis, t.v, true); },
       follow: (from, to) => this.#handoffFollow(from, to),
+      followPart: (from, to, chats) => this.teams.followPart(from, to, chats, nowMs()),
       commands: async (cwd) => (await this.actions.commands.list(cwd)).map((c) => c.name),
       levels: () => this.cfg.ui.context, newId: () => randomUUID(), notify: (j) => this.#handoffNotify(j),
     });
@@ -1100,7 +1101,17 @@ export class Server {
           const j = await payload(), subject = isObjBody(j) ? detachSubject(pget(j, 'subject')) : null;
           if (!knownPid || !isObjBody(j)) { status = 400; body = '{}'; break; }
           if (!subject) { body = JSON.stringify({ error: T('sujet à détacher : une ligne de 3 à 200 caractères', 'subject to detach: one line of 3 to 200 characters') }); break; }
-          body = JSON.stringify({ error: await this.handoffs.start((await this.d.openSessions()).find((s) => Number(s.pid) === target), false, subject) });
+          // Fils qui suivent le sujet : seulement ceux que CETTE session tient, avec le nom que le serveur leur connaît.
+          const src = (await this.d.openSessions()).find((s) => Number(s.pid) === target);
+          const asked = pget(j, 'chats'), ids = new Set(Array.isArray(asked) ? asked.filter((c): c is string => typeof c === 'string') : []);
+          const chats = ids.size && src ? this.teams.chatsOf(src.sessionId).filter((c) => ids.has(c.chatId)).map((c) => ({ id: c.chatId, label: c.label })) : [];
+          if (chats.length !== ids.size) { body = JSON.stringify({ error: T('fils à emporter : un de ces fils n’est pas à cette session', 'threads to take along: one of them does not belong to this session') }); break; }
+          body = JSON.stringify({ error: await this.handoffs.start(src, false, subject, chats) });
+          break;
+        }
+        case '/api/detach-options': {                    // ce qui peut suivre un sujet détaché : les fils que la session tient
+          const id = q.get('id') ?? '';
+          if (!GUID.test(id)) { status = 400; body = '{}'; } else body = JSON.stringify({ chats: this.teams.chatsOf(id) });
           break;
         }
         case '/api/team/send': {                         // transfert d'une session à un collègue (team.ts)

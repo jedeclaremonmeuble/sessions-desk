@@ -24,7 +24,10 @@
 // SUJET DÉTACHÉ — une session qui porte plusieurs sujets en confie UN à une session neuve et garde les autres. Même
 // déroulé, avec un `subject` sur la passation : la note ne porte que ce sujet, la session neuve prend son nom, et à la
 // fin la session d'origine n'est PAS fermée — elle reçoit une ligne qui lui dit de ne plus y travailler. Rien de ce qui
-// tient à son identifiant ne suit (ni tags, ni favori, ni fils d'un module) : tout cela reste à la session d'origine.
+// tient à son identifiant ne suit (ni tags, ni favori) : tout cela reste à la session d'origine. Seule exception, les
+// fils de discussion que l'utilisateur a cochés dans la boîte (`chats`, module `teams`) : leurs réponses attendues et
+// leurs questions métier passent à la session neuve une fois celle-ci apparue (`followPart`). La liste de tâches de
+// Claude Code ne se partage pas : la session neuve refait la sienne à partir de la note.
 // Jamais automatique : le bouton de la page seulement.
 //
 // Seuils (clé `ui.context` de config.json, en tokens) : orange au-delà de `warn`, rouge au-delà de `alert`. Absolus,
@@ -66,7 +69,10 @@ export interface Job {
   note: string | null;
   /** Sujet détaché (voir l'en-tête) : la session d'origine reste ouverte. Absent d'une passation de contexte. */
   subject?: string | null;
+  /** Sujet détaché : les fils de discussion qui le suivent (identifiant et nom affiché, jamais de texte de message). */
+  chats?: DetachChat[];
 }
+export interface DetachChat { id: string; label: string }
 
 /** Le sujet à détacher, tel que tapé dans la page : une ligne, sans caractère de contrôle ni guillemet double, de 3 à
  *  200 caractères ; null sinon. Pure. */
@@ -80,12 +86,18 @@ export function detachPrompt(cmd: string, file: string, subject: string): string
     `A fresh session takes over ONE of the subjects of this conversation: "${subject}". Write the document for that subject only: where it stands, what is left to do, and everything that belongs to it (tickets, pull requests, branches and worktrees, files, people a question was put to and answers still awaited). Leave out the other subjects of the conversation, which you keep. Save the document to the file ${file}, instead of the temporary directory, and do nothing else (no commit, no message sent, no code change).`);
 }
 /** Premier message de la session neuve ouverte sur un sujet détaché. */
-export function detachResumePrompt(file: string, from: string, subject: string): string {
+export function detachResumePrompt(file: string, from: string, subject: string, chats: readonly DetachChat[] = []): string {
+  const names = chats.map((c) => `« ${c.label} »`).join(', ');
+  if (chats.length) return T(`Reprise d'UN sujet détaché d'une session qui en portait plusieurs (${from}) : « ${subject} ». Lis d'abord la note ${file}, puis reprends ce sujet là où elle s'arrête ; les autres sujets de cette session restent à elle, n'y touche pas. Ces fils de discussion te sont rattachés avec le sujet : ${names} — les réponses qui y sont attendues et les questions métier qui y ont été posées t'arriveront à toi, plus à elle. Les autres fils restent à la session d'origine, toujours ouverte. Si la note dit qu'une réponse de l'utilisateur était attendue, résume où on en est et attends-la. La conversation d'origine reste consultable : claude --resume ${from} --fork-session.`,
+    `Taking over ONE subject detached from a session that carried several (${from}): "${subject}". First read the note ${file}, then pick that subject up where it stops; the other subjects of that session stay with it, leave them alone. These discussion threads come with the subject: ${names} — the answers awaited there and the business questions put there will reach you, no longer that session. Its other threads stay with the original session, which is still open. If the note says an answer from the user was awaited, sum up where things stand and wait for it. The original conversation can still be read: claude --resume ${from} --fork-session.`);
   return T(`Reprise d'UN sujet détaché d'une session qui en portait plusieurs (${from}) : « ${subject} ». Lis d'abord la note ${file}, puis reprends ce sujet là où elle s'arrête ; les autres sujets de cette session restent à elle, n'y touche pas. Elle est toujours ouverte et garde pour l'instant les réponses attendues de collègues : si la note en cite une pour ce sujet, dis-le dans ton premier compte rendu. Si la note dit qu'une réponse de l'utilisateur était attendue, résume où on en est et attends-la. La conversation d'origine reste consultable : claude --resume ${from} --fork-session.`,
     `Taking over ONE subject detached from a session that carried several (${from}): "${subject}". First read the note ${file}, then pick that subject up where it stops; the other subjects of that session stay with it, leave them alone. It is still open and for now keeps the answers awaited from colleagues: if the note names one for this subject, say so in your first report. If the note says an answer from the user was awaited, sum up where things stand and wait for it. The original conversation can still be read: claude --resume ${from} --fork-session.`);
 }
 /** Ligne tapée dans la session d'origine une fois la session neuve ouverte. UNE ligne. */
-export function detachedLine(subject: string, to: string): string {
+export function detachedLine(subject: string, to: string, chats: readonly DetachChat[] = []): string {
+  const names = chats.map((c) => `« ${c.label} »`).join(', ');
+  if (chats.length) return T(`Le sujet « ${subject} » est détaché : la session ${to.slice(0, 8)} le reprend à partir de ta note, avec ${chats.length > 1 ? 'les fils' : 'le fil'} ${names} — ce qui y sera répondu ne t'arrivera plus. N'y travaille plus ici et n'écris plus dans ${chats.length > 1 ? 'ces fils' : 'ce fil'} pour ce sujet ; si un message à son propos t'arrive encore, dis-le sans le traiter. Ne réponds à cette ligne que par un mot.`,
+    `The subject "${subject}" is detached: session ${to.slice(0, 8)} takes it over from your note, with the thread${chats.length > 1 ? 's' : ''} ${names} — what is answered there will no longer reach you. Do not work on it here any more and do not write there about it; if a message about it still reaches you, say so without handling it. Answer this line with one word only.`);
   return T(`Le sujet « ${subject} » est détaché : la session ${to.slice(0, 8)} le reprend à partir de ta note. N'y travaille plus ici ; si un message à son propos t'arrive encore, dis-le sans le traiter. Ne réponds à cette ligne que par un mot.`,
     `The subject "${subject}" is detached: session ${to.slice(0, 8)} takes it over from your note. Do not work on it here any more; if a message about it still reaches you, say so without handling it. Answer this line with one word only.`);
 }
@@ -205,6 +217,8 @@ export interface HandoffDeps {
   /** La session neuve est apparue : ce qui tenait à l'identifiant de l'ancienne la suit (favori, environnement de test
    *  déclaré, fils Teams, réponses attendues, validations métier — voir Server.#handoffFollow). */
   follow(from: string, to: string): void;
+  /** Sujet détaché : seuls ces fils de discussion suivent la session neuve. L'erreur, ou null. */
+  followPart?(from: string, to: string, chats: string[]): string | null;
   levels(): ContextLevels;
   newId(): string;
   /** Passation finie ou ratée : notification. */
@@ -239,7 +253,7 @@ export class Handoffs {
   setAuto(id: string, on: boolean): void { if (on) this.auto.add(id); else this.auto.delete(id); this.#save(); }
 
   /** Lance une passation : la consigne part tout de suite (invite vide exigée par l'envoi), la suite avance dans tick(). */
-  async start(s: Session | undefined, auto = false, subject: string | null = null): Promise<string | null> {
+  async start(s: Session | undefined, auto = false, subject: string | null = null, chats: DetachChat[] = []): Promise<string | null> {
     const why = cannotStart(s, this.jobs, !!subject); if (why) return why;
     const sess = s!, at = nowMs();
     const dir = this.deps.sf('handoffs'); try { mkdirSync(dir, { recursive: true }); } catch { /* l'écriture le dira */ }
@@ -247,7 +261,7 @@ export class Handoffs {
     const tokens = Number(sess.tokens) || null;
     const cmd = handoffSkill(await this.deps.commands(psString(sess.cwd)));
     const err = cmd ? await this.deps.send(Number(sess.pid), subject ? detachPrompt(cmd, file, subject) : handoffPrompt(cmd, file, tokens)) : noSkill();
-    const j: Job = { from: sess.sessionId, to: this.deps.newId(), fromPid: Number(sess.pid), title: sess.title, cwd: psString(sess.cwd), file, tokens, model: freshModel(psString(sess.model), tokens), auto, stage: 'writing', at, stageAt: at, note: null, ...(subject ? { subject } : {}) };
+    const j: Job = { from: sess.sessionId, to: this.deps.newId(), fromPid: Number(sess.pid), title: sess.title, cwd: psString(sess.cwd), file, tokens, model: freshModel(psString(sess.model), tokens), auto, stage: 'writing', at, stageAt: at, note: null, ...(subject ? { subject, ...(chats.length ? { chats } : {}) } : {}) };
     if (err) { if (auto) { this.jobs.push(j); this.#set(j, 'failed', err); } return err; }   // ratée en auto : notée, jamais retentée seule
     this.jobs.push(j); this.#save();
     return null;
@@ -261,14 +275,18 @@ export class Handoffs {
       if (step.kind === 'fail') this.#set(j, 'failed', step.note);
       else if (step.kind === 'launch') {
         if (!j.subject) try { this.deps.copyTags(j.from, j.to); } catch { /* tags seulement */ }
-        const err = j.subject ? await this.deps.launch(j.cwd, detachResumePrompt(j.file, j.from, j.subject), j.to, sessionName(j.subject), j.model ?? null)
+        const err = j.subject ? await this.deps.launch(j.cwd, detachResumePrompt(j.file, j.from, j.subject, j.chats ?? []), j.to, sessionName(j.subject), j.model ?? null)
           : await this.deps.launch(j.cwd, resumePrompt(j.file, j.from), j.to, sessionName(j.title), j.model ?? null);
         if (err) this.#set(j, 'failed', err); else this.#set(j, 'starting');
       } else if (step.kind === 'tell') {
         // Sujet détaché : la session d'origine reste ouverte et l'apprend par une ligne. Rien ne suit la session neuve.
-        let err: string | null = null;
-        try { err = await this.deps.send(step.pid, detachedLine(j.subject ?? '', j.to)); } catch (e) { err = (e as Error).message; }
-        this.#set(j, 'done', err ? T(`la session d’origine n’a pas été prévenue (${err}) : dis-lui que ce sujet est détaché`, `the original session was not told (${err}): tell it this subject is detached`) : null);
+        // Les fils cochés d'abord : une réponse arrivée ensuite va déjà à la session neuve.
+        let err: string | null = null, moveErr: string | null = null;
+        if (j.chats?.length) try { moveErr = this.deps.followPart?.(j.from, j.to, j.chats.map((c) => c.id)) ?? null; } catch (e) { moveErr = (e as Error).message; }
+        try { err = await this.deps.send(step.pid, detachedLine(j.subject ?? '', j.to, moveErr ? [] : j.chats ?? [])); } catch (e) { err = (e as Error).message; }
+        const notes = [moveErr && T(`les fils cochés sont restés à la session d’origine (${moveErr})`, `the ticked threads stayed with the original session (${moveErr})`),
+          err && T(`la session d’origine n’a pas été prévenue (${err}) : dis-lui que ce sujet est détaché`, `the original session was not told (${err}): tell it this subject is detached`)].filter(Boolean);
+        this.#set(j, 'done', notes.length ? notes.join(' ; ') : null);
       } else if (step.kind === 'close' && !this.#closing) {
         // /exit attend la sortie (jusqu'à 10 s) : hors de la boucle, qui sert aussi les requêtes.
         this.#set(j, 'closing'); this.#closing = true;
