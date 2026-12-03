@@ -8206,7 +8206,7 @@ function renderDetail(force) {
       const at = el('span'), atn = el('span', null, T('Plan AI-DLC', 'AI-DLC plan')), an = el('span'); atn.id = 'ctxat'; an.id = 'ctxan'; at.append(atn, an);
       const cd = el('div', 'ctxsess'); cd.id = 'ctxdeploy';
       const dt = el('span', null, T('Déploiement', 'Deployment')), dn = el('span'); dn.id = 'ctxdn'; dt.append(dn);
-      ct.append(vh, pre, convPane()); cp.append(ctxSection('wait', wt, cw), ctxSection('recap', rt, cr), ctxSection('session', T('Session', 'Session'), cs), ctxSection('aidlc', at, ca), ctxSection('files', ft, cf), ctxSection('deploy', dt, cd), ctxSection('steps', et, ce), ctxSection('prompts', pt, pr));
+      ct.append(vh, pre, convPane()); cp.append(ctxTabBar(), ctxSection('wait', wt, cw, 'todo'), ctxSection('steps', et, ce, 'todo'), ctxSection('aidlc', at, ca, 'todo'), ctxSection('recap', rt, cr, 'session'), ctxSection('session', T('Fiche', 'Sheet'), cs, 'session'), ctxSection('deploy', dt, cd, 'session'), ctxSection('files', ft, cf, 'files', true), ctxSection('prompts', pt, pr, 'prompts', true));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -8335,7 +8335,7 @@ function renderDetail(force) {
       () => { const v = validationsOf(it); return v ? v.items : []; }, false, it.sessionId);
     wait.append(box);
   }
-  { const n = $('ctxwn'); if (n) { const k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; n.textContent = k ? ' · ' + k : ''; } }
+  { const n = $('ctxwn'), k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; ctxTab.todo = k; if (n) n.textContent = k ? ' · ' + k : ''; }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
   { const tb = it.headless || !data.team ? null : teamBlock(it); if (tb) head.append(tb); }
   // Fiche de la session (temps de travail, sous-agents, git) : même règle que les attentes, plus haut.
@@ -8388,7 +8388,7 @@ function renderDetail(force) {
     else { if (cd) cd.replaceChildren(); db = el('details', 'twaits indic deploy'); db.id = 'deploy'; db.hidden = true; head.append(db); }
     deployDraw(it);
   }
-  ctxSync();
+  ctxSync(it.key);
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
     actionBar($('dacts'), it, actionsFor(it, actionCtx(it))); fitStick();
@@ -8420,19 +8420,64 @@ function renderDetail(force) {
   }
   renderPromptsOnly(it);
 }
-// Colonne « Contexte » : une section repliable (titre cliquable) ; repli retenu pour toutes les sessions (cc.ctx.<nom>).
+// Colonne « Contexte » : quatre onglets (CTX_TABS), chacun fait d'une ou plusieurs sections. Une section d'un onglet à
+// plusieurs sections est repliable (titre cliquable, repli retenu pour toutes les sessions : cc.ctx.<nom>) et l'onglet
+// défile d'un bloc ; une section seule dans son onglet (`solo` : fichiers, prompts) n'a pas de titre et défile elle-même.
 // À droite du titre, #ctxa-<nom> reçoit les boutons de la section : ils restent visibles quand son contenu est long.
-function ctxSection(name, title, content) {
-  const s = el('div', 'ctxsec'), hr = el('div', 'ctxhr'), h = el('button', 'ctxh'), a = el('span', 'ctxa'); s.id = 'ctxs-' + name; h.type = 'button'; h.append(title); a.id = 'ctxa-' + name;
-  s.classList.toggle('shut', localStorage.getItem('cc.ctx.' + name) === '0');
-  h.onclick = () => localStorage.setItem('cc.ctx.' + name, s.classList.toggle('shut') ? '0' : '1');
+function ctxSection(name, title, content, tab, solo) {
+  const s = el('div', 'ctxsec' + (solo ? ' solo' : '')), hr = el('div', 'ctxhr'), h = el('button', 'ctxh'), a = el('span', 'ctxa'); s.id = 'ctxs-' + name; s.dataset.tab = tab; h.type = 'button'; h.append(title); a.id = 'ctxa-' + name;
+  s.classList.toggle('shut', !solo && localStorage.getItem('cc.ctx.' + name) === '0');
+  h.onclick = () => { if (!solo) localStorage.setItem('cc.ctx.' + name, s.classList.toggle('shut') ? '0' : '1'); };
   hr.append(h, a); s.append(hr, content); return s;
+}
+// Onglets de la colonne, dans l'ordre : ce qui attend quelqu'un (file, réveils, points, attentes, validations, étapes,
+// plan), la session elle-même (résumé, fiche, déploiement), ses fichiers et livrables, ses prompts.
+const CTX_TABS = ['todo', 'session', 'files', 'prompts'];
+// Onglet affiché : `key` la session pour laquelle il a été choisi, `tab` l'onglet, `todo` ce qui reste à traiter (waitCount).
+// `auto` : onglet pris faute de mieux, le dernier choisi n'ayant encore rien à montrer (indicateurs pas encore lus).
+const ctxTab = { key: null, tab: null, todo: 0, auto: false };
+function ctxTabBar() {
+  const bar = el('div', 'ctxtabs'); bar.id = 'ctxtabs'; bar.hidden = true; bar.setAttribute('role', 'tablist');
+  const names = { todo: [T('À traiter', 'To handle'), T('Ce que la session attend ou qui l’attend : messages en file, réveils, points à reprendre, réponses de collègues, validations — puis ses étapes', 'What the session waits for or what waits for it: queued messages, wake-ups, points to resume, colleagues’ replies, validations — then its steps')],
+    session: [T('Session', 'Session'), T('Résumé, temps de travail, MCP, git, déploiement', 'Summary, time worked, MCP, git, deployment')],
+    files: [T('Fichiers', 'Files'), T('Fichiers écrits et pull requests créées par la session', 'Files written and pull requests created by the session')],
+    prompts: [T('Prompts', 'Prompts'), T('Sommaire des prompts de la conversation affichée, sinon les derniers prompts', 'Outline of the prompts of the conversation shown, else the recent prompts')] };
+  for (const t of CTX_TABS) {
+    const b = el('button', 'ctab', names[t][0]), n = el('span', 'cn'); b.type = 'button'; b.dataset.tab = t; b.title = names[t][1]; b.setAttribute('role', 'tab'); b.append(n);
+    b.onclick = () => { ctxTab.tab = t; ctxTab.auto = false; localStorage.setItem('cc.ctxtab', t); ctxSync(); const cp = bar.parentElement; if (cp) cp.scrollTop = 0; if (t === 'prompts') outlineMark(); };
+    bar.append(b);
+  }
+  return bar;
+}
+// Quel onglet montrer. `avail` : les onglets qui ont quelque chose à montrer, dans l'ordre ; `cur` : celui affiché ;
+// `saved` : le dernier choisi à la main ; `fresh` : la session vient d'être ouverte dans le détail ; `todo` : ce qui
+// reste à traiter. Une session qu'on ouvre avec quelque chose à traiter s'ouvre dessus ; ensuite l'onglet ne change plus
+// tout seul, sauf s'il n'a plus rien à montrer. Pure (testée : server/test/prompt-outline-page.test.ts).
+function ctxTabPick(avail, cur, saved, fresh, todo) {
+  if (!Array.isArray(avail) || !avail.length) return null;
+  if (fresh && todo > 0 && avail.includes('todo')) return 'todo';
+  if (!fresh && avail.includes(cur)) return cur;
+  return avail.includes(saved) ? saved : avail[0];
 }
 // Vrai quand la colonne est affichée À CÔTÉ de l'historique (ni repliée, ni empilée dessous faute de largeur).
 const ctxSide = () => { const s = document.querySelector('#body > .split'); return !!s && !s.classList.contains('noprompts') && getComputedStyle(s).flexDirection === 'row'; };
-// Une section disparaît quand elle n'a rien à montrer (contenu dans l'en-tête, rien d'attendu, indicateurs pas encore lus).
-function ctxSync() {
+// Une section disparaît quand elle n'a rien à montrer (contenu dans l'en-tête, rien d'attendu, indicateurs pas encore
+// lus), un onglet quand aucune de ses sections ne montre rien, et la barre d'onglets quand il n'en reste qu'un.
+// `key` : la session affichée (renderDetail) ; sans lui, la même que la dernière fois.
+function ctxSync(key) {
   for (const [sec, box] of [['ctxs-wait', 'ctxwait'], ['ctxs-recap', 'ctxrecap'], ['ctxs-session', 'ctxsess'], ['ctxs-files', 'ctxfiles'], ['ctxs-steps', 'ctxsteps'], ['ctxs-aidlc', 'ctxaidlc'], ['ctxs-deploy', 'ctxdeploy']]) { const s = $(sec), c = $(box); if (s && c) s.hidden = ![...c.children].some(x => !x.hidden); }
+  const bar = $('ctxtabs'), cp = bar && bar.parentElement; if (!cp) return;
+  const secs = [...cp.querySelectorAll(':scope > .ctxsec')], avail = CTX_TABS.filter(t => secs.some(s => s.dataset.tab === t && !s.hidden));
+  const fresh = key !== undefined && key !== ctxTab.key, saved = localStorage.getItem('cc.ctxtab'), tab = ctxTabPick(avail, ctxTab.tab, saved, fresh || ctxTab.key === null || ctxTab.auto, ctxTab.todo);
+  // Colonne sous l'historique ou repliée : un seul onglet a du contenu, rien n'est choisi — le choix se fera quand elle reviendra.
+  if (avail.length > 1) { ctxTab.tab = tab; ctxTab.auto = !!saved && tab !== saved && tab !== 'todo'; if (key !== undefined) ctxTab.key = key; } else if (fresh) ctxTab.key = null;
+  bar.hidden = avail.length < 2;
+  for (const s of secs) s.classList.toggle('off', s.dataset.tab !== tab);
+  const counts = { todo: ctxTab.todo ? ' · ' + ctxTab.todo : '', files: ($('ctxfn') || {}).textContent || '' };
+  for (const b of bar.children) {
+    const t = b.dataset.tab; b.hidden = !avail.includes(t); b.classList.toggle('on', t === tab); b.setAttribute('aria-selected', t === tab ? 'true' : 'false');
+    b.classList.toggle('due', t === 'todo' && ctxTab.todo > 0); b.lastChild.textContent = counts[t] || '';
+  }
 }
 // Rang, dans la conversation chargée, du message de Claude qui porte la liste des étapes ; -1 s'il n'y est pas (pas
 // encore chargé, ou conversation non affichée). Plusieurs blocs d'un même message ont la même date : le plus long.

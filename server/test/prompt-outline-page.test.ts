@@ -1,5 +1,5 @@
 // Page : le sommaire des prompts de la colonne « Contexte » (promptOutline), le repère du tour affiché dans le fil
-// (outlineAt) et le compte de la section « En attente » (waitCount). Fonctions pures, découpées dans page/app.js.
+// (outlineAt), le compte de la section « En attente » (waitCount) et l'onglet affiché de la colonne (ctxTabPick). Fonctions pures, découpées dans page/app.js.
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,7 +8,8 @@ import { pageSource } from './page-source.ts';
 const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Line = { i: number; at: number | null; kind: string; text: string };
-const page = new Function(`${cut('promptOutline')}${cut('outlineAt')}${cut('waitCount')}; return { promptOutline, outlineAt, waitCount };`)() as {
+const page = new Function(`${cut('promptOutline')}${cut('outlineAt')}${cut('waitCount')}${cut('ctxTabPick')}; return { promptOutline, outlineAt, waitCount, ctxTabPick };`)() as {
+  ctxTabPick: (avail: string[], cur: string | null, saved: string | null, fresh: boolean, todo: number) => string | null;
   waitCount: (w: Record<string, unknown>) => number;
   promptOutline: (items: unknown[], origin: (m: any) => any) => Line[];
   outlineAt: (tops: number[], y: number) => number;
@@ -73,5 +74,27 @@ describe('waitCount', () => {
     expect(page.waitCount({ waits: [{ status: 'replied' }], vals: { expected: 0, settled: 3 } })).toBe(0);
     expect(page.waitCount({ queued: null, sched: undefined, inbound: null, waits: null, vals: null })).toBe(0);
     expect(page.waitCount({})).toBe(0);
+  });
+});
+
+describe('ctxTabPick', () => {
+  const all = ['todo', 'session', 'files', 'prompts'];
+  test('une session qu’on ouvre avec quelque chose à traiter s’ouvre sur « À traiter »', () => {
+    expect(page.ctxTabPick(all, 'files', 'files', true, 2)).toBe('todo');
+  });
+  test('sans rien à traiter, elle s’ouvre sur le dernier onglet choisi à la main', () => {
+    expect(page.ctxTabPick(all, 'todo', 'files', true, 0)).toBe('files');
+    expect(page.ctxTabPick(all, null, null, true, 0)).toBe('todo');
+  });
+  test('ensuite l’onglet ne change plus tout seul, même si quelque chose arrive', () => {
+    expect(page.ctxTabPick(all, 'files', 'session', false, 3)).toBe('files');
+  });
+  test('un onglet qui n’a plus rien à montrer cède la place', () => {
+    expect(page.ctxTabPick(['session', 'prompts'], 'todo', 'prompts', false, 0)).toBe('prompts');
+    expect(page.ctxTabPick(['session', 'prompts'], 'todo', 'files', false, 0)).toBe('session');
+    expect(page.ctxTabPick(['session', 'prompts'], null, 'todo', true, 4)).toBe('session');
+  });
+  test('aucun onglet : rien', () => {
+    expect(page.ctxTabPick([], 'todo', 'todo', true, 1)).toBeNull();
   });
 });

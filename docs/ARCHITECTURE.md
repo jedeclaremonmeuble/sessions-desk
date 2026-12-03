@@ -813,9 +813,17 @@ folded with the `◧` button). What the session waits for (queued messages, sche
 expected answers, business validations, the caveats it declared) and its sheet (time worked, subagents, git) are drawn there when the column
 sits beside the history (`ctxSide`), in the header otherwise (column folded, narrow window, session without a
 terminal); the same blocks are built once, only their host changes.
-What is read in one go (waits, summary, sheet) keeps its height in the column; the two lists (files, prompts) share
-what is left and scroll, and the column itself scrolls only when the first ones leave the lists less than their
-minimum. A section's buttons go in the slot on its title line (`#ctxa-<name>`), so long content never hides them.
+The column shows **one tab at a time** (`ctxTabBar`, `CTX_TABS`), so it has a single scroll: "to handle" (waits,
+steps, AI-DLC plan), "session" (summary, sheet, deployment), "files" and "prompts". Each section names its tab
+(`ctxSection(name, title, content, tab, solo)`). A tab of several sections scrolls as one block under the tab bar,
+its sections foldable; a section alone in its tab (`solo`: files, prompts) has no title and scrolls itself. No
+section has a bounded height or a scrollbar of its own inside a tab that scrolls. `ctxSync` hides a section with
+nothing to show, a tab whose sections are all hidden, and the bar when a single tab is left (column under the
+history); it writes the counts on the tabs (`ctxTab.todo` from `waitCount`, the files count). `ctxTabPick` (pure,
+`prompt-outline-page.test.ts`) says which tab shows: a session opened with something to handle opens on "to
+handle", else on the tab chosen by hand last (`cc.ctxtab`); afterwards the tab never changes by itself, unless it
+has nothing left to show. A section's buttons go in the slot on its title line (`#ctxa-<name>`), so long content
+never hides them.
 Its "summary" section (`recapDraw`) shows the last summary Claude Code wrote for the session, from the indicators,
 cut to a few lines with "read all" when it is long (`recapClamp`), with the earlier ones folded; "Sum up" on the
 title line ("Sum up now" in the header) sends `/recap` like a shortcut button, then the indicators are read every
