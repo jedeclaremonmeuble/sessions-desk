@@ -108,7 +108,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders']);
@@ -116,7 +116,7 @@ export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', 
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
-const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/order']);
+const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/order']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 const GESTURE_ROUTES = new Set(['/api/gestures']);
 export const CONNECTION_ROUTES = new Set(['/api/connections/login']);
@@ -285,7 +285,7 @@ export class Server {
     this.teams = new TeamsHttp({ dir: () => d.sf('teams-waits'), on: () => this.cfg.modules.teams, primary: this.cfg.primary, claude: this.cfg.claude, configFile: this.cfg.configFile,
       folders: () => d.newFolders(), changed: () => d.waits?.forget(),
       notify: (title, text) => this.watch.notify('waiting', { sessionId: null, pid: 0 }, title, text) });
-    this.launcher = new Launcher(d); this.automations = new Automations(d); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
+    this.launcher = new Launcher(d); this.automations = new Automations(d); this.automations.openSession = (cwd, prompt, name) => this.actions.newSession(cwd, prompt, '', '', '', undefined, '', name); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
@@ -1256,6 +1256,11 @@ export class Server {
           const f = this.automations.file(q.get('id') ?? '', q.get('run') ?? '', q.get('name') ?? '');
           res.setHeader('X-Content-Type-Options', 'nosniff');
           if (f.body) { type = f.type!; body = f.body; } else { status = f.status; body = '{}'; }
+          break;
+        }
+        case '/api/automations/details': {               // compte rendu d'une passe (`pass.details`)
+          const r = this.automations.details(q.get('id') ?? '', q.get('run') ?? '');
+          status = r.status; body = JSON.stringify(r.body);
           break;
         }
         case '/api/automations/order': {                 // « Lancer maintenant » : python <cli> <args> détaché

@@ -110,8 +110,8 @@ function automationOrders(a) {
   const box = el('div', 'actions'), st = autoOrderLine(autoOrder, a, Date.now());
   for (const o of a.orders) {
     const mine = st && st.look === 'sending' && autoOrder.order === o.id;
-    const b = el('button', mine ? 'sending' : null, mine ? T('Envoi…', 'Sending…') : '▶ ' + o.label);
-    b.title = T('Lancer maintenant : ', 'Run now: ') + o.label + (a.week && a.week.costAvg != null ? T(' — coût moyen d’une passe sur 7 jours : ', ' — average cost of a pass over 7 days: ') + money(a.week.costAvg) : '');
+    const b = el('button', mine ? 'sending' : null, mine ? T('Envoi…', 'Sending…') : (o.session ? '💬 ' : '▶ ') + o.label);
+    b.title = o.session ? T('Ouvre une session Claude interactive, à suivre en direct : ', 'Opens an interactive Claude session, to follow live: ') + o.label : T('Lancer maintenant : ', 'Run now: ') + o.label + (a.week && a.week.costAvg != null ? T(' — coût moyen d’une passe sur 7 jours : ', ' — average cost of a pass over 7 days: ') + money(a.week.costAvg) : '');
     b.disabled = !!st && st.look !== 'late';
     b.onclick = e => { e.stopPropagation(); runAutomationOrder(a, o); };
     box.append(b);
@@ -139,6 +139,12 @@ function autoOrderRedraw() { if (data) { renderList(); renderDetail(true); } }
 async function runAutomationOrder(a, o) {
   if (!canWrite || (autoOrder && autoOrder.phase === 'sending')) return;
   if (o.confirm && !await ask(o.confirm, o.label)) return;
+  if (o.session) {                             // session interactive : elle apparaît dans la liste, pas de passe à attendre
+    say((a.icon ? a.icon + ' ' : '') + o.label + '…');
+    try { const r = await fetch('/api/automations/order', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: a.id, order: o.id }) }); const j = await r.json().catch(() => ({})); say(j.error ? T('refusé : ', 'refused: ') + j.error : T('session ouverte — elle apparaît dans quelques secondes', 'session opened — it shows up in a few seconds')); }
+    catch { say(T('échec de la demande', 'request failed')); }
+    return;
+  }
   say((a.icon ? a.icon + ' ' : '') + a.label + T(' : ', ': ') + o.label + '…');
   autoOrder = { id: a.id, order: o.id, phase: 'sending', at: Date.now(), run: a.last ? a.last.run : null }; autoOrderRedraw();
   let j = null;
@@ -180,6 +186,35 @@ async function openPassFile(it, name) {
   let t; try { const r = await fetch(passFileUrl(it, name), { cache:'no-store' }); t = r.ok ? await r.text() : T('(illisible : ' + r.status + ')', '(unreadable: ' + r.status + ')'); } catch { t = T('(illisible)', '(unreadable)'); }
   if (passFile === key) { passFileText = t; renderDetail(true); }
 }
+// Compte rendu d'une passe (`details`), demandé à l'ouverture de son détail : { key, sections | null (en route) | 'err' }.
+let passDetails = null;
+const passOpen = new Set();                    // sections dépliées ou repliées à la main : '<clé>/<titre>'
+async function loadPassDetails(it) {
+  const key = it.key; passDetails = { key, sections: null };
+  let v = 'err';
+  try { const r = await fetch('/api/automations/details?id=' + encodeURIComponent(it.auto.id) + '&run=' + encodeURIComponent(it.pass.run), { cache:'no-store' }); if (r.ok) v = (await r.json()).sections || []; } catch { /* v = 'err' */ }
+  if (passDetails && passDetails.key === key) { passDetails.sections = v; if (detailKey === key) renderDetail(true); }
+}
+// Titre d'une section du compte rendu : son nombre de lignes s'il y en a plusieurs. PURE (server/test/automations-page.test.ts).
+function passSectionTitle(s) {
+  const n = s && Array.isArray(s.items) ? s.items.length : 0;
+  return (s && s.title || '') + (n > 1 ? ' · ' + n : n === 0 ? T(' · aucun', ' · none') : '');
+}
+function passDetailsBox(it) {
+  const box = el('div', 'pdetails');
+  const st = passDetails && passDetails.key === it.key ? passDetails.sections : null;
+  if (st === null) { box.append(loader(T('compte rendu…', 'report…'))); return box; }
+  if (st === 'err') { box.append(el('div', 'empty', T('Compte rendu illisible.', 'Report unreadable.'))); return box; }
+  for (const s of st) {
+    const k = it.key + '/' + s.title, d = el('details', 'psec');
+    d.open = passOpen.has(k) ? !s.open : s.open;
+    d.ontoggle = () => { if (d.open !== s.open) passOpen.add(k); else passOpen.delete(k); };
+    d.append(el('summary', null, passSectionTitle(s)));
+    if (s.items.length) { const ul = el('ul'); for (const x of s.items) ul.append(el('li', null, x)); d.append(ul); }
+    box.append(d);
+  }
+  return box;
+}
 const passFileUrl = (it, name) => '/api/automations/file?id=' + encodeURIComponent(it.auto.id) + '&run=' + encodeURIComponent(it.pass.run) + '&name=' + encodeURIComponent(name);
 // Détail d'une passe : en-tête (automate, issue, durée, coût), résumé, fichiers, conversation (en direct pendant la passe).
 function renderPassDetail(it, force) {
@@ -189,6 +224,10 @@ function renderPassDetail(it, force) {
     detailKey = it.key; main.replaceChildren();
     const head = el('div'); head.id = 'head'; const body = el('div'); body.id = 'body'; main.append(head, body);
     if (p) { const card = el('div', 'rcard ' + it.look); card.append(el('div', 'rtitle', p.summary)); body.append(card); }
+    if (p && p.details) {
+      if (!passDetails || passDetails.key !== it.key) loadPassDetails(it);
+      body.append(el('h2', null, T('Compte rendu', 'Report')), passDetailsBox(it));
+    }
     if (p && p.files && p.files.length && a.files) {
       body.append(el('h2', null, T('Fichiers de la passe', 'Pass files')));
       const fl = el('div', 'lf');
@@ -203,7 +242,8 @@ function renderPassDetail(it, force) {
       }
     }
     if (it.sessionId) { body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane()); applyConvView(it); }
-    else body.append(el('div', 'empty', it.running ? T('Session de la passe pas encore repérée.', 'Session of the pass not found yet.') : T('Passe sans session Claude : pas de conversation (voir son résumé et ses fichiers).', 'Pass without a Claude session: no conversation (see its summary and files).')));
+    else if (it.running) body.append(el('div', 'empty', T('Session de la passe pas encore repérée.', 'Session of the pass not found yet.')));
+    else if (!(p && (p.details || (p.files && p.files.length)))) body.append(el('div', 'empty', T('Passe sans session Claude et sans compte rendu : son résumé est tout ce qu’elle dit.', 'Pass without a Claude session or report: its summary is all it says.')));
   }
   const head = $('head'); head.replaceChildren(); head.className = it.look;
   head.append(el('div', 'dtitle', it.title));

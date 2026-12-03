@@ -953,6 +953,8 @@ button.sending, button.sending:disabled { opacity:1; cursor:progress; }
 /* Ses couleurs à lui : vert = en production, orange = en route, bleu = ordre pris qui attend le lanceur, rouge = échec, gris = rien à livrer */
 .dstate.cards { --c:var(--waiting); font-size:calc(13px * var(--subk, 1)); margin-top:0; } .dstate.prod { --c:var(--busy); } .dstate.onway { --c:var(--ask); } .dstate.dark { --c:var(--ask); } .dstate.ordered { --c:var(--shell); font-size:17px; } .dstate.failed { --c:var(--waiting); } .dstate.none { --c:var(--idle); }
 .rcard { margin:12px 0 4px; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:8px; }
+.pdetails { margin:4px 0 8px; } .pdetails .psec { margin:2px 0; } .pdetails summary { cursor:pointer; font-weight:600; padding:2px 0; }
+.pdetails ul { margin:2px 0 6px; padding-left:22px; font:12px/1.5 ui-monospace, Consolas, monospace; overflow-wrap:anywhere; max-height:50vh; overflow:auto; }
 .rcard .rtitle { font-weight:600; color:var(--c); } .rcard .rline { color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin-top:3px; overflow-wrap:anywhere; }
 /* Étapes d'un run (journal steps.json d'une livraison, étapes de la recette) : statut, titre, durée, détail */
 .rcard .rstep { display:flex; gap:8px; align-items:baseline; font-size:13px; margin-top:5px; } .rcard .rline + .rstep, .rcard .rtitle + .rstep { margin-top:9px; }

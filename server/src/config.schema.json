@@ -917,15 +917,34 @@
                       "type": "string",
                       "description": "Question asked before running.",
                       "maxLength": 400
+                    },
+                    "session": {
+                      "type": "object",
+                      "description": "Instead of args (an order needs one or the other): open an interactive Claude session in `cwd` (a folder the new-session form offers) with `prompt` as its first message, to follow live.",
+                      "additionalProperties": false,
+                      "required": [
+                        "cwd",
+                        "prompt"
+                      ],
+                      "properties": {
+                        "cwd": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "prompt": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 4000
+                        }
+                      }
                     }
                   },
                   "required": [
                     "id",
-                    "label",
-                    "args"
+                    "label"
                   ]
                 },
-                "description": "\"Run now\" buttons: python <cli> <args...>.",
+                "description": "\"Run now\" buttons: python <cli> <args...>, or an interactive Claude session (`session`).",
                 "maxItems": 6
               },
               "health": {
