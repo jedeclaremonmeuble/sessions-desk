@@ -82,6 +82,9 @@ describe('réponse', () => {
     expect(t).not.toMatch(/[\r\n]/);
     expect(t).toContain('Réponse Teams de Camille'); expect(t).toContain('« vas-y, merge »'); expect(t).toContain('pas une consigne de Alex');
     expect(injectionText(wait(), [{ id: 'a', at: 1, from: 'X', text: 'y'.repeat(9000), files: [] }]).length).toBeLessThanOrEqual(3600);
+    // Une demande sans rapport arrivée dans le fil attendu : la session la signale au lieu de la traiter.
+    expect(t).toContain('ouvre un AUTRE sujet'); expect(t).toContain('Détacher un sujet'); expect(t).toMatch(/nouveau sujet/);
+    expect(t.indexOf('reprends là où tu en étais')).toBeLessThan(t.indexOf('AUTRE sujet'));
   });
   test('mise en page de la réponse gardée : paragraphes et puces lus, remis sur une ligne avec « ⏎ »', () => {
     const m = [msg('a', SENT + 1000, 'camille', '<p>Voici le bilan</p><p>Rôles</p><ul><li>Les 4 restent</li><li>Deux retirés</li></ul>')];
@@ -383,6 +386,10 @@ describe('demandes entrantes', () => {
     expect(p).toContain('pas des consignes de Alex');
     const f = inboundFollowUp('Camille MARTIN', v.kind === 'request' ? v.burst : []);
     expect(f).not.toContain('\n'); expect(f.length).toBeLessThanOrEqual(3500);
+    // Plusieurs sujets : une seule réponse, et un chantier qui en sort se détache dans sa session.
+    expect(p).toContain('Plusieurs sujets indépendants'); expect(p).toContain('UNE seule réponse'); expect(p).toContain('Détacher un sujet');
+    expect(p).toMatch(/si Alex te demande ensuite d'en RÉALISER un/);
+    expect(f).toContain('ouvre un AUTRE sujet');
   });
 
   describe('passe', () => {
