@@ -679,6 +679,15 @@ cites must be in the stand-in, and nothing else; the scripts must compile togeth
 no name declared twice; and `index.html` must load exactly the table's scripts, in its order. **Giving a module page
 code of its own** is a line in the table, a `<script>` tag in `index.html` and a stand-in file.
 
+**The overview** (`renderOverview`, nothing selected) is a grid of three zones: `ovmain`, what gets handled (pending
+suggestions, sessions that can be closed, restarts, idle sessions, recent notifications); `ovside`, what gets read
+(quota, account, automations), beside it when the zone is wide enough (`.ov.two`, a container query); `ovfoot`, what
+is rarely opened, folded (`ovFold`: state kept per browser under `sd.ov.<key>`, content built only when open — the
+Claude Code news are fetched only then). A section is a card (`ovSec`: title, count, actions on the right) whose rows
+(`ovRow`) hold on one line: session title, a greyed detail cut by an ellipsis and whole in the tooltip, age. The
+overview is redrawn only when its signature changes (`nsig`): **anything a panel shows or folds goes in that
+signature.**
+
 - `app.js` — the core: everything that does not depend on an optional module's tool.
 - `launcher.js` — the page part of the `launcher` module (its screen, its requests in the list and the mosaic, a
   request's detail, its cards, orders and takeover forms). Its stand-in is `launcher-off.js` (`runGroup`, `loadRuns`,

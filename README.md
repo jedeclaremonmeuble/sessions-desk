@@ -1677,7 +1677,7 @@ and a coloured dot: in the status line, the usage banner and its cards, the sugg
 account line and a session's machine. With a colour set, the dot also marks the week chip of the status line, so
 the signed-in account is recognised at a glance.
 
-**What weighed this week, per account.** Under the usage cards of the overview, a folded block lists, for each
+**What weighed this week, per account.** At the bottom of the overview, a folded block lists, for each
 account, the sessions that weighed the most over its week (the seven days ending at its reset; the last seven
 days for an account with no reading): share, output tokens, models, and a click opens a session still listed.
 The server reads the transcripts of its own machine, only while the block is open, and names an account from the
@@ -1704,7 +1704,7 @@ every open session, on this machine and the others, without restarting any: an i
 working one at the end of its turn, and one that waits on a question is named and left alone. A session with a draft
 in its prompt is skipped.
 
-**Claude Code news.** The overview lists what changed in Claude Code between the oldest version an open session of
+**Claude Code news.** A folded block at the bottom of the overview lists what changed in Claude Code between the oldest version an open session of
 this machine still runs and the installed one (the last three versions when every session is up to date). It reads the
 release notes Claude Code keeps on the machine (`~/.claude/cache/changelog.md`), never the network, and writes nothing.
 The new or changed features that touch what Sessions Desk reads or drives (hooks, transcripts, resume, background
