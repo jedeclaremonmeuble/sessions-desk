@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { awaitedTicket, awaitView, EVERY_MS, FIRST_READ_MS, isDone, MAX_PER_PASS, PointTickets, readTicket, type Awaiting } from '../src/point-tickets.ts';
+import { awaitedTicket, awaitView, EVERY_MS, FIRST_READ_MS, isDone, MAX_PER_PASS, PointTickets, readTicket, TITLE_RETRY_MS, type Awaiting } from '../src/point-tickets.ts';
 import { Points } from '../src/points.ts';
 import { KINDS } from '../src/events.ts';
 import { parseTickets, type TicketsModule } from '../src/tickets.ts';
@@ -82,6 +82,19 @@ describe('lecture des tickets attendus', () => {
     expect(calls).toHaveLength(2);
     t.maybeRun(1000 + EVERY_MS + FIRST_READ_MS, TK, more); await settle();
     expect(calls.slice(2).map((a) => a[1])).toEqual(['222222', '111111']);   // le jamais lu d'abord
+  });
+  test('un ticket demandé pour son seul titre est lu une fois, jamais relu ; illisible, pas avant une heure', async () => {
+    const seen: string[] = []; let fail = true;
+    const t = new PointTickets(join(dir, 'titres.json'), async (args) => { seen.push(args[1]!); return fail ? null : doc('En cours', 'Export en erreur'); });
+    t.maybeRun(1000, TK, [], ['333333', '333333']); await settle();
+    expect(seen).toEqual(['333333']); expect(t.reading('333333')).toBeUndefined();
+    t.maybeRun(1000 + FIRST_READ_MS, TK, [], ['333333']); await settle();
+    expect(seen).toHaveLength(1);                                             // illisible : pas redemandé tout de suite
+    fail = false;
+    t.maybeRun(1000 + TITLE_RETRY_MS, TK, [], ['333333']); await settle();
+    expect(seen).toHaveLength(2); expect(t.reading('333333')?.title).toBe('Export en erreur');
+    t.maybeRun(1000 + TITLE_RETRY_MS + 2 * EVERY_MS, TK, [], ['333333']); await settle();
+    expect(seen).toHaveLength(2);                                             // lu : plus jamais redemandé
   });
   test('rien n\'est lancé sans commande de lecture, sans module, ni sans ticket attendu', async () => {
     let calls = 0; const t = new PointTickets(join(dir, 'b.json'), async () => { calls++; return doc('x'); });

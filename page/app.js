@@ -4196,7 +4196,17 @@ const STAGES = [['cadrer', T('À cadrer', 'To scope')], ['cours', T('En cours', 
 // « Remise parrainage… » alors qu'elle parle de HD-111111. Le serveur donne le dernier HD cité dans ses prompts
 // tapés (topicHd, absent si c'est déjà celui du 1er message) : on l'affiche « → HD-… » à côté du titre quand le titre ne le cite pas déjà.
 const driftHd = it => it.topicHd && !String(it.title || '').toUpperCase().includes(it.topicHd) ? it.topicHd : null;
-const driftTag = it => { const h = driftHd(it); if (!h) return null; const t = el('span', 'tag drift', '→ ' + h); t.title = T('Dernier ticket cité dans cette session : le titre décrit son premier sujet', 'Last ticket mentioned in this session: the title describes its first topic'); return t; };
+// Le serveur dit aussi de quoi la session parle maintenant (it.topic, topic.ts : titre de sa pull request courante ou
+// de ce ticket, à défaut son dernier résumé) : ce texte suit la flèche, coupé à `max` caractères, entier dans l'infobulle.
+// Pure (testée).
+function topicText(it, max) {
+  const tp = it && it.topic && typeof it.topic.text === 'string' && it.topic.text ? it.topic : null, h = driftHd(it);
+  if (!tp) return h ? { short: h, full: h, from: 'hd' } : null;
+  const ref = tp.ref || (tp.from === 'recap' ? h : null), full = (ref ? ref + ' · ' : '') + tp.text;
+  return { short: full.length > max ? full.slice(0, max - 1).trimEnd() + '…' : full, full, from: tp.from };
+}
+const TOPIC_WHY = () => ({ hd: T('Dernier ticket cité dans cette session', 'Last ticket mentioned in this session'), ticket: T('Sujet actuel : le dernier ticket cité dans cette session', 'Current topic: the last ticket mentioned in this session'), pr: T('Sujet actuel : la pull request en cours de cette session', 'Current topic: the current pull request of this session'), recap: T('Sujet actuel : le dernier résumé écrit par Claude Code', 'Current topic: the last summary written by Claude Code') });
+const driftTag = (it, max) => { const x = topicText(it, max || 48); if (!x) return null; const t = el('span', 'tag drift', '→ ' + x.short); t.title = (x.from === 'hd' ? '' : x.full + '\n') + TOPIC_WHY()[x.from] + T(' — le titre décrit son premier sujet, Claude Code ne le réécrit pas', ' — the title describes its first topic, Claude Code does not rewrite it'); return t; };
 const hdOf = it => { const ids = citedIds([it.title, it.name, ...(it.prompts || []).map(p => p.text)].join(' ')); return ids.length ? refOf(ids[0]).toUpperCase() : null; };
 function stageOf(it) {
   const p = it.pr && it.prInfo ? it.prInfo : null;
@@ -8469,7 +8479,7 @@ function renderDetail(force) {
   const stick = $('dstick'); stick.className = it.state + ($('main').scrollTop > 0 ? ' stuck' : '');
   const sinfo = $('dsinfo'); sinfo.replaceChildren();
   const head = $('head'); head.replaceChildren(); head.className = it.state;
-  { const dt = el('div', 'dtitle', label(it)), d = driftTag(it); dt.title = label(it); if (d) dt.append(d); sinfo.append(dt); }
+  { const dt = el('div', 'dtitle', label(it)), d = driftTag(it, 90); dt.title = label(it); if (d) dt.append(d); sinfo.append(dt); }
   const sline = el('div', 'sline'); sinfo.append(sline);
   // Session d'un autre poste : dit en tête de la ligne d'état, avec le lien vers la page de ce poste (ce qui ne se fait que là-bas est dans l'infobulle).
   if (it.kind === 'peer') {

@@ -15,7 +15,7 @@ import type { Meta } from './state.ts';
 import { cleanPrs } from './session-prs.ts';
 
 /** Les fichiers dont dépend le calcul d'un Meta. Un fichier ajouté à cette chaîne se déclare ici. */
-export const META_SOURCES = ['state.ts', 'quiet.ts', 'kept-suggestion.ts', 'queued.ts', 'util.ts', 'meta-store.ts', 'pr-inherit.ts', 'session-prs.ts'];
+export const META_SOURCES = ['state.ts', 'quiet.ts', 'kept-suggestion.ts', 'queued.ts', 'util.ts', 'meta-store.ts', 'pr-inherit.ts', 'session-prs.ts', 'topic.ts'];
 
 let stamp: string | null = null;
 /** Empreinte du code qui calcule un Meta ; calculée une fois. Un fichier illisible donne une empreinte qui ne se
@@ -74,6 +74,7 @@ export function parseMeta(text: string | null | undefined, stampOf: string): Map
       queued: queued as Meta['queued'], quiet: quiet ? { at: quiet.at as number, why: quiet.why as string } : null, createdAt: m.createdAt ?? null,
       ...(m.turn ? { turn: m.turn } : {}), ...(m.replyAt ? { replyAt: m.replyAt } : {}),
       ...(typeof m.apiError === 'string' && m.apiError ? { apiError: m.apiError } : {}),
+      ...(typeof m.recap === 'string' && m.recap ? { recap: m.recap } : {}),
     });
   }
   return out;
