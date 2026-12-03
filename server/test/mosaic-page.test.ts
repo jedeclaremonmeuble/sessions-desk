@@ -347,6 +347,30 @@ describe('mosaicCanSeen : quand la tuile offre « Vu »', () => {
     expect(mosaicCanSeen(null, true)).toBe(false);
   });
 });
+const mosaicActions = extract('mosaicActions', 'list');
+describe('mosaicActions : les actions du détail offertes sur la tuile', () => {
+  const ids = (l: { id: string }[]) => l.map(a => a.id);
+  test('session inactive : « fermer » en vue, le reste au menu, la remise à plus tard d’abord', () => {
+    const list = ['focus', 'copy', 'fav', 'fork', 'write', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto', 'transfer'].map(id => ({ id }));
+    const r = mosaicActions(list);
+    expect(ids(r.view)).toEqual(['close']);
+    expect(ids(r.menu)).toEqual(['later1h', 'later3h', 'laterDay', 'focus', 'fav', 'copy', 'relaunch', 'handoff']);
+  });
+  test('les actions qui ouvrent un formulaire du détail restent dans le détail', () => {
+    const r = mosaicActions(['fork', 'write', 'freshReview', 'transfer', 'handoffAuto', 'unread', 'interrupt'].map(id => ({ id })));
+    expect(r).toEqual({ view: [], menu: [] });
+  });
+  test('session d’un autre poste : ni fermeture ni remise, ce que le détail offre', () => {
+    const r = mosaicActions([{ id: 'copy' }, { id: 'write' }, { id: 'fav' }]);
+    expect(ids(r.view)).toEqual([]);
+    expect(ids(r.menu)).toEqual(['fav', 'copy']);
+  });
+  test('une action grisée le reste, avec sa raison ; liste absente : rien', () => {
+    const close = { id: 'close', disabled: true, why: 'lecture seule à distance' };
+    expect(mosaicActions([close]).view[0]).toBe(close);
+    expect(mosaicActions(null)).toEqual({ view: [], menu: [] });
+  });
+});
 describe('état d’une session qui attend sa commande en arrière-plan', () => {
   const src = js.match(/\nconst stateOf = [\s\S]*?\n  : it\.status === 'shell'.*\n/);
   if (!src) throw new Error('stateOf introuvable dans la page');

@@ -192,7 +192,7 @@ détail ») et sur « une zone de saisie par tuile » de la liste de ce qu'on ne
   commande inconnue. Une commande qui ouvre un menu dans le terminal est refusée dans la tuile, avec le renvoi au
   détail, qui le pilote au pavé de touches ; de même toute commande quand la liste des commandes n'a pas pu être lue.
 - **Restent dans le détail** : les commandes à menu, les pièces jointes, le changement de modèle, fermer ou
-  dupliquer la session.
+  dupliquer la session (fermer : revu au lot 6).
 
 ### Lot 5 — la tuile d'une demande du lanceur en dit plus (ajouté le 24/11/2026, fait)
 
@@ -208,6 +208,19 @@ il fallait ouvrir chaque demande pour savoir quel geste faire. La décision 9 ti
   plus récent qui en a une. Elle prend toute sa hauteur : seule la tuile défile.
 - **Charge** : une lecture de ticket et une lecture de note au plus à la fois ; la tuile n'est refaite que si ce
   qu'elle montre change.
+
+### Lot 6 — les actions du détail sur la tuile d'une session (ajouté le 03/12/2026, fait)
+
+Demandé par l'utilisateur à l'usage : fermer une session, ou la sortir de « À traiter », sans ouvrir son détail.
+
+- **« ✕ » sur la tuile** ferme la session, avec la confirmation du détail. Dès que la fermeture est demandée, la
+  tuile part ; elle revient si la fermeture échoue.
+- **Un menu « ⋯ »** porte les autres : remettre à plus tard (1 h, 3 h, demain 9 h — la tuile part au clic),
+  afficher l'onglet, favori, copier la commande de reprise, fermer et rouvrir, passer la main à une session neuve.
+- **Ce sont les actions du détail** (`actionsFor`) : mêmes règles d'état, mêmes grisés, mêmes gestes. Une session
+  d'un autre poste n'a donc ni fermeture ni remise, comme dans son détail.
+- **Restent dans le détail** : ce qui ouvre un de ses formulaires (nouvelle session à partir de celle-ci, écrire à
+  une autre session, relecture de PR, transfert à un collègue), la passation automatique, « remettre en non lue ».
 
 ## 5. Risques et ce qu'on ne fera pas
 

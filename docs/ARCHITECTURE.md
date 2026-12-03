@@ -940,6 +940,12 @@ always shows (`mosaicLeft`, pure). Kept in that window only. A dialog option, Es
 same way (`mosaicAnswerGo`): the tile comes back as soon as the screen read shows another dialog with options — the
 next question — (`mosaicLeftAsks`, pure), or when nothing was sent because the dialog had changed.
 
+A session tile carries actions of the detail (`mosaicActButtons`): the list is `actionsFor`'s, so the rules, the
+greyed-out reasons and the gestures (`ACTION_RUN`, with their confirmations) are the detail's. `mosaicActions` (pure)
+picks which ones and where: `✕` (close) in view, the others in a `⋯` menu, "Later" first. Those that open a form of
+the detail (new session, message to another session, transfer) are not offered. "Later" leaves by `mosaicLeave`; a
+session being closed (`closingOf`) has no tile, and gets it back if the close fails.
+
 The mosaic reads `/api/screen` for the sessions blocked on a question only, one after the other, on the 2 s tick,
 to show their dialog in the tile. A click on an option reads the screen once more and sends the key only if the
 dialog is still the one shown (`mosaicSameDialog`); the server then checks the option's text again (`expect`).
