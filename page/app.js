@@ -411,11 +411,15 @@ function versionsView(V, now) {
     sub: T('version du lanceur', 'launcher version') + (l.number != null && l.sha ? ' · ' + l.sha : '') + (l.pending > 0 ? ' · ' + wait(l) : '') + old(V.at) };
   const p = V.prod;
   if (p) {
-    const lines = p.components.map(c => ({ name: c.name, sha: c.sha || '?', level: isLate(c) ? 'ask' : 'idle',
+    // Depuis quand le composant porte ce commit (`since`) ; « au moins » quand il y était déjà au premier relevé vu.
+    const age = c => c.since == null ? '' : T('depuis ', 'for ') + (c.sinceSure ? '' : T('au moins ', 'at least ')) + ago(now - c.since);
+    const lines = p.components.map(c => ({ name: c.name, sha: c.sha || '?', level: isLate(c) ? 'ask' : 'idle', age: age(c),
       text: !c.rolledOut ? T('déploiement en cours', 'rollout in progress') : c.pending == null ? T('écart avec la branche principale inconnu', 'gap with the main branch unknown') : c.pending === 0 ? T('à jour', 'up to date') : wait(c) }));
     const lateN = p.components.filter(isLate).length, moving = p.components.some(c => !c.rolledOut || c.pending > 0), unknown = p.components.some(c => c.pending == null);
     const shas = [...new Set(p.components.map(c => c.sha).filter(Boolean))];
-    out.prod = { lines, level: lateN ? 'ask' : 'idle',
+    // La version en service date de la dernière bascule : le composant qui a changé le plus récemment.
+    const last = p.components.filter(c => c.since != null).sort((a, b) => b.since - a.since)[0] || null;
+    out.prod = { lines, level: lateN ? 'ask' : 'idle', sha: shas.length === 1 ? shas[0] : '', nSha: shas.length, since: last ? last.since : null, sinceSure: !!last && !!last.sinceSure,
       big: !lines.length ? '?' : lateN ? lateN + T(' en retard', ' late') : moving ? T('déploiement', 'rolling out') : unknown ? '?' : T('à jour', 'up to date'),
       sub: (p.label || 'production') + (p.label ? T(' en prod', ' in production') : '') + (shas.length === 1 ? ' · ' + shas[0] : shas.length ? ' · ' + shas.length + ' versions' : '') + (p.error ? T(' · lecture en échec', ' · read failed') : '') + old(p.at) };
   }
@@ -740,10 +744,15 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers, cc) {
   if (dep) {
     const stale = !!dep.error || dep.at == null || now - dep.at > 20 * 60000;
     cells.push({ key: 'deploy', icon: '🚀', label: dep.label || T('production', 'production'), stale, go: { view: 'deploys' },
-      big: dep.late || !dep.pending ? dep.big : dep.pending + T(' en attente', ' pending'), level: dep.late ? 'ask' : dep.settled ? 'busy' : 'idle',
+      big: (() => {
+        // Version en service et depuis quand, puis l'état : en retard, commits en attente (⏳), ou celui de la tuile.
+        const ver = dep.sha ? String(dep.sha).slice(0, 7) : dep.nSha > 1 ? dep.nSha + ' versions' : '';
+        if (!ver) return dep.late || !dep.pending ? dep.big : dep.pending + T(' en attente', ' pending');
+        return ver + (dep.since != null ? ' · ' + (dep.sinceSure ? '' : '≥ ') + since(now - dep.since) : '') + ' · ' + (dep.late || !dep.pending ? dep.big : '⏳' + dep.pending);
+      })(), level: dep.late ? 'ask' : dep.settled ? 'busy' : 'idle',
       tip: (dep.label || T('Production', 'Production')) + (dep.at != null ? ' — ' + read(dep.at) : '') + (dep.error ? T(' · lecture en échec', ' · read failed') : '')
         + (dep.pending ? '\n' + dep.pending + T(' commit(s) en attente de déploiement', ' commit(s) awaiting deployment') : '')
-        + dep.lines.map(l => '\n' + l.name + ' ' + l.sha + ' — ' + l.text).join('') });
+        + dep.lines.map(l => '\n' + l.name + ' ' + l.sha + ' — ' + l.text + (l.age ? ' · ' + l.age : '')).join('') });
   }
   for (const r of (flows && flows.repos) || []) {
     const red = r.main.filter(w => w.state === 'failed'), run = r.running || 0, never = r.at == null;
@@ -891,6 +900,7 @@ function signalsNow() {
   if (D) {
     const p = versionsView({ at: D.at, launcher: null, prod: { label: D.label, at: D.at, error: D.error, components: D.components } }, D.now).prod;
     dep = { label: D.label, at: D.at, error: D.error, big: p.big, late: p.level === 'ask', lines: p.lines, pending: D.listed ? D.pending.length : 0,
+      sha: p.sha, nSha: p.nSha, since: p.since, sinceSure: p.sinceSure,
       settled: D.components.length > 0 && D.components.every(c => c.rolledOut && c.pending === 0) };
   }
   // La case « Chrome » apprend si un autre poste est apparié au même navigateur que celui d'ici (browserClash).

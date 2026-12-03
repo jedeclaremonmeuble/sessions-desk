@@ -1465,12 +1465,17 @@ script, an orchestrator) rewrites every few minutes. Times are epoch seconds or 
 ```json
 { "at": 1795454755, "label": "MyApp", "repo": "https://github.com/me/app", "error": null,
   "main": { "sha": "49fc299b3f", "committedAt": 1795453394 },
-  "components": [ { "name": "api", "sha": "49fc299b3f", "rolledOut": true, "pending": 0, "pendingSince": null } ],
+  "components": [ { "name": "api", "sha": "49fc299b3f", "rolledOut": true, "pending": 0, "pendingSince": null,
+                    "deployedAt": 1795453900 } ],
   "pending": [ { "sha": "0a1b2c3d4e", "title": "fix: rounding (#123)", "pr": 123, "at": 1795453000, "components": ["api"] } ] }
 ```
 
 `components` say what runs in production: the commit carried, whether its rollout is over, how many commits of the
-main branch it does not carry yet and the date of the oldest one (`pending`: `null` when unknown). `pending` lists
+main branch it does not carry yet and the date of the oldest one (`pending`: `null` when unknown), and since when
+that commit has been running (`deployedAt`, optional). Without `deployedAt`, the server dates a version itself, by
+the reading in which it saw the component's commit change; a commit already there at the first reading it saw is
+shown as running "for at least" that long. The 🚀 cell of the signal line shows the commit in production (or the
+number of versions when components differ), since when, and the commits still waiting (⏳). `pending` lists
 those commits (200 at most), each with the components still waiting for it and its pull request (`pr`, or the
 `(#123)` that ends its title); `repo` is the repository those numbers belong to (`ui.prUrl` when absent). The server
 keeps the history itself: a commit that leaves `pending` is « rolling out » until every component has finished, then
