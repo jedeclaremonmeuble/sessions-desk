@@ -93,6 +93,8 @@ describe('changer de compte Claude (claude auth login)', () => {
     // Consommation par compte : une lecture, comme la liste des sessions fermées.
     expect(REMOTE_OK.has('/api/consumption')).toBe(true);
     expect(ACTIONS.has('/api/consumption')).toBe(false);
+    // Notes de version de Claude Code : une lecture.
+    expect(REMOTE_OK.has('/api/claude-changelog')).toBe(true); expect(ACTIONS.has('/api/claude-changelog')).toBe(false); expect(REMOTE_NEVER.has('/api/claude-changelog')).toBe(false);
     expect(REMOTE_OK.has('/api/account/remote-state')).toBe(true);
   });
   test('remesurer le quota tout de suite : une action (lance la sonde), permise au propriétaire à distance', () => {

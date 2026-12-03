@@ -3780,6 +3780,77 @@ function restartPanel() {
   wrap.append(el('div', 'empty', (restartCounts(go) || T('aucune session inactive', 'no idle session')) + (skip.length ? T(' — ' + skip.length + ' laissée' + (skip.length > 1 ? 's' : ''), ' — ' + skip.length + ' left alone') + ' (' + skip.map(s => label(s.it) + T(' : ', ': ') + s.why).join(' ; ').slice(0, 240) + ')' : '')));
   return wrap;
 }
+// ── Nouveautés de Claude Code : les notes de version que Claude Code garde sur le poste (serveur : claude-changelog.ts,
+// GET /api/claude-changelog). ccNewsRange et ccNewsSummary sont PURES (testées). ccNewsRange : (versions des sessions
+// ouvertes, version installée) → l'intervalle à lire : de la plus ancienne version encore ouverte (exclue) à
+// l'installée ; toutes à jour → les dernières versions seulement (`recent`). ccNewsSummary : la réponse du serveur → les
+// pistes pour Sessions Desk (puces qui portent un thème), dans l'ordre des versions, et les comptes. ──
+const CC_RECENT = 3;
+function ccNewsRange(versions, installed) {
+  if (!installed) return null;
+  let from = null;
+  for (const v of versions || []) if (v && verCmp(v, installed) < 0 && (!from || verCmp(v, from) < 0)) from = v;
+  return from ? { from, to: installed, n: 0, recent: false } : { from: null, to: installed, n: CC_RECENT, recent: true };
+}
+function ccNewsSummary(view) {
+  const versions = (view && Array.isArray(view.versions)) ? view.versions : [], pistes = [];
+  let items = 0;
+  for (const v of versions) for (const it of v.items || []) { items++; if (it.theme) pistes.push({ version: v.version, text: it.text, theme: it.theme }); }
+  return { versions: versions.length, items, pistes, more: (view && view.more) || 0 };
+}
+const ccThemeLabel = t => ({
+  hooks: T('hooks', 'hooks'), 'session-files': T('fichiers de session', 'session files'), transcript: T('transcript', 'transcript'),
+  resume: T('reprise', 'resume'), background: T('tâches de fond', 'background tasks'), plugins: T('plugins', 'plugins'),
+  quota: T('quota et compte', 'quota and account'), update: T('mise à jour', 'update'), permissions: T('permissions', 'permissions'),
+  'remote-control': 'Remote Control', statusline: T('ligne d’état', 'status line'), print: T('mode non interactif', 'non-interactive mode'), windows: 'Windows',
+}[t] || t);
+let ccNews = { key: '', view: null, loading: false, failed: false, all: false };
+const ccNewsNow = () => {
+  const cc = data && data.claudeCode;
+  return ccNewsRange(allItems().filter(it => it.kind === 'open' && !it.headless && !it.machine).map(it => it.version), cc && cc.version);
+};
+const ccNewsSig = () => { const r = ccNewsNow(); return r ? (r.from || '') + '>' + r.to + (ccNews.view ? ':' + ccNews.view.at : '') + (ccNews.loading ? '…' : '') : ''; };
+async function ccNewsLoad(r, key) {
+  ccNews = { key, view: null, loading: true, failed: false, all: ccNews.all };
+  try {
+    const q = new URLSearchParams({ to: r.to }); if (r.from) q.set('from', r.from); if (r.n) q.set('n', String(r.n));
+    const v = await (await fetch('/api/claude-changelog?' + q, { cache: 'no-store' })).json();
+    if (ccNews.key === key) ccNews = { ...ccNews, view: v, loading: false };
+  } catch { if (ccNews.key === key) ccNews = { ...ccNews, loading: false, failed: true }; }
+  renderDetail(true);
+}
+function ccNewsPanel() {
+  const r = ccNewsNow();
+  if (!r) return null;
+  const key = (r.from || '') + '>' + r.to;
+  if (ccNews.key !== key && !ccNews.loading) void ccNewsLoad(r, key);
+  const wrap = el('div', 'ccnews');
+  wrap.append(el('h2', null, T('Nouveautés de Claude Code — ', 'Claude Code news — ') + (r.recent ? T('dernières versions', 'latest versions') : 'v' + r.from + ' → v' + r.to)));
+  const v = ccNews.key === key ? ccNews.view : null;
+  if (!v) { wrap.append(el('div', 'empty', ccNews.failed ? T('lecture des notes de version impossible', 'could not read the release notes') : T('lecture des notes de version…', 'reading the release notes…'))); return wrap; }
+  if (v.missing) { wrap.append(el('div', 'empty', T('Claude Code n’a pas encore gardé ses notes de version sur ce poste (~/.claude/cache/changelog.md).', 'Claude Code has not kept its release notes on this machine yet (~/.claude/cache/changelog.md).'))); return wrap; }
+  const s = ccNewsSummary(v);
+  wrap.append(el('div', 'empty', plural(s.versions, 'version', 'versions') + ' · ' + plural(s.items, T('nouveauté', 'item'), T('nouveautés', 'items'))
+    + ' · ' + plural(s.pistes.length, T('piste pour Sessions Desk', 'lead for Sessions Desk'), T('pistes pour Sessions Desk', 'leads for Sessions Desk'))
+    + (r.recent ? T(' — toutes les sessions ouvertes sont à jour', ' — every open session is up to date') : T(' — ce que les sessions les plus anciennes n’ont pas encore', ' — what the oldest sessions do not have yet'))
+    + (s.more ? T(' (' + s.more + ' versions plus anciennes non montrées)', ' (' + s.more + ' older versions not shown)') : '')));
+  if (s.pistes.length) {
+    const box = el('div', 'notifs');
+    for (const p of s.pistes) { const d = el('div', 'ccpist');
+      const tag = el('span', 'tag cl', ccThemeLabel(p.theme)); tag.title = T('Thème de Sessions Desk que touche cette nouveauté : une piste à regarder, pas une décision.', 'Sessions Desk theme this item touches: a lead to look at, not a decision.');
+      d.append(el('span', 'when', 'v' + p.version), tag, el('span', 'nx', ' ' + p.text)); box.append(d); }
+    wrap.append(box);
+  }
+  const det = el('details'); det.open = ccNews.all;
+  det.ontoggle = () => { ccNews.all = det.open; };
+  det.append(el('summary', null, T('Toutes les notes de version (' + s.versions + ')', 'All release notes (' + s.versions + ')')));
+  for (const ver of v.versions) {
+    det.append(el('h3', null, 'v' + ver.version));
+    const ul = el('ul'); for (const it of ver.items) ul.append(el('li', it.theme ? 'sd' : null, it.text)); det.append(ul);
+  }
+  wrap.append(det);
+  return wrap;
+}
 // ── Ménage large : fermer d'un coup les sessions INACTIVES, même avec du travail en cours (la conversation reste
 // reprenable, le worktree n'est pas touché). Cochées par défaut : inactives depuis au moins le seuil choisi. Le
 // serveur revérifie seulement « inactive » (et une invite vide) au moment de fermer. ──
@@ -8370,7 +8441,7 @@ function renderOverview() {
   }
   head.append(tiles);
   const cl = allItems().filter(closable);
-  const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
+  const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + ccNewsSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
     + '/' + (quotaProbeOk() ? (quotaProbeBusy() ? 'p1' : 'p0') : '') + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + acctSig() + '/' + useSig() + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
   if (body.dataset.sig === 'overview' && body.dataset.n === nsig) return;
   body.dataset.sig = 'overview'; body.dataset.n = nsig; body.replaceChildren();
@@ -8380,6 +8451,7 @@ function renderOverview() {
   body.append(usePanel());
   const sg = suggestPanel(); if (sg) body.append(sg);
   const sp = restartPanel(); if (sp) body.append(sp);
+  const cn = ccNewsPanel(); if (cn) body.append(cn);
   const as = automationSection(); if (as) body.append(el('h2', null, T('Automates du poste', 'Automations on this machine')), as);
   if (cl.length) {
     body.append(el('h2', null, T('Peuvent se fermer — ', 'Can be closed — ') + cl.length));

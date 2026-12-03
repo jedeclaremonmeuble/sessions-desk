@@ -1584,6 +1584,13 @@ every open session, on this machine and the others, without restarting any: an i
 working one at the end of its turn, and one that waits on a question is named and left alone. A session with a draft
 in its prompt is skipped.
 
+**Claude Code news.** The overview lists what changed in Claude Code between the oldest version an open session of
+this machine still runs and the installed one (the last three versions when every session is up to date). It reads the
+release notes Claude Code keeps on the machine (`~/.claude/cache/changelog.md`), never the network, and writes nothing.
+The new or changed features that touch what Sessions Desk reads or drives (hooks, transcripts, resume, background
+tasks, plugins, quota, updates, permission modes, Remote Control, `claude -p`, Windows…) come first, tagged with that
+theme, as leads to look at; every note follows, folded.
+
 **Restart at the end of the turn.** A working session cannot be restarted on the spot. The restart question asked
 after a switch lists them too, and **At the end of their turn: N…** in the overview asks for them alone: the main
 server then restarts each one (`/exit`, then `--resume`, in its own tab when possible) as soon as it is idle,

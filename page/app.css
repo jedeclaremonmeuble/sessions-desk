@@ -1240,3 +1240,11 @@ details.diagx .lnote { margin-top:6px; } details.devx .md { margin-top:6px; } de
 .row-s.closing { opacity:.55; }
 /* Menu du modèle pendant un changement en cours (syncModelPickers). */
 select.modelpick.sending { cursor:progress; color:var(--shell); }
+/* Nouveautés de Claude Code (vue d'ensemble) : une piste par ligne, version et thème en tête. */
+.ccnews .ccpist { display:grid; grid-template-columns:72px max-content minmax(0, 1fr); gap:2px 8px; align-items:baseline; padding:6px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; }
+.ccnews .ccpist .when { color:var(--mute); }
+.ccnews details { margin-top:8px; }
+.ccnews details h3 { margin:10px 0 4px; font-size:13px; }
+.ccnews details ul { margin:0; padding-left:18px; }
+.ccnews details li { margin:2px 0; }
+.ccnews details li.sd { font-weight:600; }
