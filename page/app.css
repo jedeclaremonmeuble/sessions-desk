@@ -141,8 +141,27 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .twaits.points { border-left:3px solid var(--ask); padding:4px 8px; background:color-mix(in srgb, var(--ask) 8%, transparent); border-radius:0 6px 6px 0; } .twaits.points.seen { border-left-color:var(--line); background:none; }
 .twaits.points .vh { font-weight:600; color:var(--ask); } .twaits.points > summary.vh { cursor:pointer; } .twaits.points:not([open]) { padding-bottom:4px; } .twaits.points.seen .vh { color:var(--mute); font-weight:400; }
 .twaits.points .tw.pt { color:var(--ink); overflow-wrap:anywhere; } .twaits.points .tw.pt > b { color:var(--mute); font-weight:600; } .twaits.points .tw.pt.def > b { color:var(--waiting); } .twaits.points .tw.pt.ack, .twaits.points .tw.pt.ack > b { color:var(--mute); font-weight:400; }
-.twaits.points .tx.aw.ok { color:var(--done); font-weight:600; }
-.twaits.points.ptcard { margin:10px 0; max-width:1000px; font-size:calc(13px * var(--subk, 1)); } .twaits.points.ptcard .vh .tx { color:var(--mute); font-weight:400; }
+/* La ligne d'un point (pointRowEl), la même dans le détail et sur l'écran « Points à traiter » : pastille de nature,
+   texte et ce qu'il attend dessous, âge, gestes alignés à droite. */
+.twaits.points .ptrow { display:grid; grid-template-columns:10px minmax(0, 1fr) 44px minmax(132px, auto); column-gap:10px; align-items:start; padding:4px 0; border-top:1px solid color-mix(in srgb, var(--mute) 22%, transparent); }
+.ptrow .ptdot { width:8px; height:8px; border-radius:50%; margin-top:.45em; background:var(--ask); box-sizing:border-box; }
+.ptrow.pt-read .ptdot { background:var(--waiting); } .ptrow.pt-ready .ptdot { background:var(--busy); }
+.ptrow.pt-wait .ptdot, .ptrow.pt-ack .ptdot { background:none; border:1.5px solid var(--mute); }
+.ptrow .ptsub { display:block; color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .ptrow .ptsub .aw.ok { color:var(--busy); font-weight:600; }
+.ptrow.pt-read .ptsub .lb { font-weight:600; } .ptrow.pt-read.pt-def .ptsub .lb { color:var(--waiting); }
+.ptrow .ptage { color:var(--mute); font-size:calc(12px * var(--subk, 1)); text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; } .ptrow .ptage.old { color:var(--ask); }
+.twaits .ptrow .ptacts { margin-left:0; display:flex; flex-wrap:wrap; justify-content:flex-end; }
+.ptrow .ptacts button { color:var(--mute); } .ptrow .ptacts button.pri { color:var(--ink); border-color:var(--mute); }
+.ptrow .ptacts button.ic { min-width:26px; padding:1px 4px; } .ptrow:not(:hover):not(:focus-within) .ptacts button.ic { opacity:.45; }
+.twaits.points .ptrow.pt-ack .ptx { color:var(--mute); }
+/* À l'étroit (colonne de contexte du détail, téléphone) : les gestes passent sous le texte, toujours visibles. */
+.twaits.points { container-type:inline-size; }
+@container (max-width: 560px) { .twaits.points .ptrow { grid-template-columns:10px minmax(0, 1fr) auto; } .twaits .ptrow .ptacts { grid-column:2 / -1; justify-content:flex-start; margin-top:3px; } .ptrow:not(:hover):not(:focus-within) .ptacts button.ic { opacity:1; } }
+/* Sur l'écran « Points à traiter », une carte neutre par session. */
+.twaits.points.ptcard { margin:8px 0; max-width:1080px; font-size:calc(13px * var(--subk, 1)); gap:0; padding:0; border:1px solid var(--line); border-radius:8px; background:var(--card); overflow:hidden; }
+.twaits.points.ptcard .vh { display:flex; align-items:baseline; gap:6px; padding:5px 10px; background:color-mix(in srgb, var(--ink) 4%, transparent); color:var(--ink); } .twaits.points.ptcard .vh .tx { color:var(--mute); font-weight:400; }
+.twaits.points.ptcard .vh .ptn { margin-left:auto; color:var(--mute); font-weight:400; font-size:calc(12px * var(--subk, 1)); white-space:nowrap; }
+.twaits.points.ptcard .ptrow { padding:5px 10px; border-top-color:var(--line); } .twaits.points.ptcard .ptrow:hover { background:var(--sel); }
 .roomchip { text-decoration:none; } .roomchip:hover { filter:brightness(1.25); }
 .twaits.rooms .tw.room { color:var(--mute); } .twaits.rooms .tw.room > a { color:var(--ink); overflow-wrap:anywhere; }
 .twaits.rooms .roompick { display:flex; flex-wrap:wrap; gap:2px; max-width:460px; margin:4px 0; }

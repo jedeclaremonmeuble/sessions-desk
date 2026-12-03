@@ -21,9 +21,9 @@ describe('les points déclarés, parmi les points de la session', () => {
   test('ni les points restés ouverts, ni ce qui ne se lit pas ; `state` devient le geste déjà fait', () => {
     expect(page.caveatsOf([{ id: 'a', text: 'à reprendre', wait: '' }, { id: 'b', kind: 'note', text: 'une limite', ticket: 'HD-111111' }, { id: 'c', kind: 'default', text: 'option A', state: 'confirmed' },
       { id: 'd', kind: 'note', text: 'vu', state: 'seen' }, null, { id: 'e', kind: 'note' }, { id: 'f', kind: 'todo', text: 'à reprendre aussi' }])).toEqual([
-      { id: 'b', kind: 'note', text: 'une limite', ticket: 'HD-111111', ack: null },
-      { id: 'c', kind: 'default', text: 'option A', ticket: '', ack: { how: 'confirmed' } },
-      { id: 'd', kind: 'note', text: 'vu', ticket: '', ack: { how: 'seen' } },
+      { id: 'b', kind: 'note', text: 'une limite', ticket: 'HD-111111', since: 0, ack: null },
+      { id: 'c', kind: 'default', text: 'option A', ticket: '', since: 0, ack: { how: 'confirmed' } },
+      { id: 'd', kind: 'note', text: 'vu', ticket: '', since: 0, ack: { how: 'seen' } },
     ]);
     for (const v of [null, undefined, 'x', {}]) expect(page.caveatsOf(v)).toEqual([]);
   });
