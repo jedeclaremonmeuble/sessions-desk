@@ -979,6 +979,18 @@ then on the session asks for its thread naming everyone (`room camille… alex�
 - With one chat per session there is nothing left to group: the digest above only concerns sessions that still share
   a chat.
 
+### A reply corrected after it was delivered
+
+A reply is found by its creation date, and once it is handed to the session the wait is closed: a colleague who then
+corrects their message, or deletes it, used to leave the session with the first version. The replies handed to a
+session are now read again for six hours after their delivery (every ten minutes at most when nothing else reads the
+chat). When Teams says the message was edited and its text or attachments are no longer what the session received,
+the session gets one line with the version it had and the new one, and is told to check what it did from the old
+one; a deleted reply is told the same way. The new version is kept as evidence under an id of its own, so a decision
+recorded from the first version can be recorded again. A closed session is never reopened for a correction: it gets
+it if it is open and idle within those six hours, otherwise not. Only the replies to a session's own question are
+read again — not the later messages of a thread it follows — and only Teams chats, not emails or ticket notes.
+
 ### Who has seen a question
 
 Microsoft Graph does not say who has read a message you sent in a chat. The one sign it gives is a **reaction**: when
