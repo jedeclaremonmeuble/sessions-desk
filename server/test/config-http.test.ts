@@ -45,6 +45,31 @@ describe('sur le poste', () => {
   });
 });
 
+describe('réglages de Claude Code (settings.json de l’utilisateur)', () => {
+  const settings = (): Record<string, any> => JSON.parse(readFileSync(join(fx.home, '.claude', 'settings.json'), 'utf8'));
+  test('lire la liste, régler une valeur, la retirer', async () => {
+    const v = (await call(s, '/api/config/claude')).json();
+    expect(v.file).toBe(join(fx.home, '.claude', 'settings.json'));
+    expect(v.items.find((i: { id: string }) => i.id === 'cleanupPeriodDays')).toMatchObject({ def: 30, kind: 'int' });
+    const r = (await post(s, '/api/config/claude/set', { id: 'cleanupPeriodDays', value: 90 })).json();
+    expect(r).toMatchObject({ saved: true, error: null });
+    expect(settings().cleanupPeriodDays).toBe(90);
+    expect((await call(s, '/api/config/claude')).json().items.find((i: { id: string }) => i.id === 'cleanupPeriodDays')).toMatchObject({ set: true, value: 90 });
+    expect((await post(s, '/api/config/claude/set', { id: 'cleanupPeriodDays', value: null })).json()).toMatchObject({ saved: true });
+    expect('cleanupPeriodDays' in settings()).toBe(false);
+  });
+  test('refus dits : hors catalogue, hors bornes ; à distance, le propriétaire seulement et depuis la page', async () => {
+    expect((await post(s, '/api/config/claude/set', { id: 'hooks', value: {} })).json()).toMatchObject({ saved: false });
+    expect((await post(s, '/api/config/claude/set', { id: 'cleanupPeriodDays', value: 0 })).json()).toMatchObject({ saved: false });
+    expect((await call(s, '/api/config/claude', { headers: owner })).code).toBe(200);
+    expect((await call(s, '/api/config/claude', { headers: intrus })).code).toBe(403);
+    expect((await remotePost('/api/config/claude/set', { id: 'cleanupPeriodDays', value: 45 }, intrus)).code).toBe(403);
+    expect((await remotePost('/api/config/claude/set', { id: 'cleanupPeriodDays', value: 45 }, owner, null)).code).toBe(403);
+    expect('cleanupPeriodDays' in settings()).toBe(false);
+    expect((await remotePost('/api/config/claude/set', { id: 'cleanupPeriodDays', value: 45 })).json()).toMatchObject({ saved: true });
+    expect((await remotePost('/api/config/claude/set', { id: 'cleanupPeriodDays', value: null })).json()).toMatchObject({ saved: true });
+  });
+});
 describe('à distance', () => {
   test('le propriétaire ouvre l’éditeur, son schéma et ses scripts', async () => {
     expect((await call(s, '/api/config', { headers: owner })).code).toBe(200);

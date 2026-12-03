@@ -89,7 +89,7 @@ export function saveConfig(file: string, base: string, proposedText: string, now
 
 /** Écrit le fichier (fichier temporaire puis renommage : jamais à moitié écrit), après avoir gardé sa version actuelle
  *  en sauvegarde. Rend le nom de la sauvegarde, ou null si le fichier n'existait pas. */
-function writeConfig(file: string, current: string | null, text: string, now: Date): string | null {
+export function writeConfig(file: string, current: string | null, text: string, now: Date): string | null {
   let backup: string | null = null;
   if (current !== null) {
     const stamp = now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
