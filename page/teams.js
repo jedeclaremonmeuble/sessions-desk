@@ -287,7 +287,16 @@ async function digestAct(d, action) {
   digestSending = null;
   if (chatsMode) { await tick(); await loadChats(true); }
 }
-function digestBox(d) {
+// Les sessions de la vue, par id : une seule lecture de allItems() par rendu. allItems() refait toute la liste (sessions,
+// runs, passes : ~15 ms avec quelques centaines d'éléments) ; l'appeler pour chaque pastille de session figeait la page
+// plusieurs secondes à chaque relecture de la vue. Garde le PREMIER élément d'un id, comme le .find() qu'elle remplace.
+// chatSessionIndex est PURE (testée par server/test/conversations-page.test.ts).
+function chatSessionIndex(items) {
+  const m = new Map();
+  for (const i of items) if (i.kind !== 'run' && i.kind !== 'pass' && !m.has(i.sessionId)) m.set(i.sessionId, i);
+  return m;
+}
+function digestBox(d, bySession) {
   const f = digestForm(d, digestDrafts.get(d.chatId)), busy = digestSending === d.chatId || digestPending.has(d.chatId), locked = busy || !canWrite;
   const draft = () => { let x = digestDrafts.get(d.chatId); if (!x) digestDrafts.set(d.chatId, x = { lines:{}, off:{} }); return x; };
   const row = el('div', 'crow g-reply dgbox');
@@ -308,7 +317,7 @@ function digestBox(d) {
     cb.title = T('Décoché : ce point ne part pas dans ce récap, sa relance est repoussée au prochain jour ouvré', 'Unticked: this point is left out of this digest, its reminder is postponed to the next working day');
     cb.onchange = () => { draft().off[r.messageId] = !cb.checked; renderChats(); };
     l.append(cb, el('span', 'n', r.on ? (++n) + '.' : '–'), field(r.line, v => { draft().lines[r.messageId] = v; }, 400));
-    const it = allItems().find(i => i.sessionId === r.sessionId && i.kind !== 'run' && i.kind !== 'pass');
+    const it = bySession.get(r.sessionId);
     if (it) { const b = el('button', 'chip', label(it)); b.title = T('Ouvrir la session qui attend cette réponse', 'Open the session waiting for this answer'); b.onclick = () => select(it.key, true); l.append(b); }
     else { const o = el('span', 'chip gone', T('session fermée', 'closed session')); o.title = r.sessionId; l.append(o); }
     m.append(l);
@@ -332,13 +341,13 @@ function renderChats() {
     + (todo ? todo + ' à traiter' : 'tu es à jour partout') + '. « Vu » pointe le dernier message affiché : ce qui arrive ensuite revient « à voir ».', rows.length + ' active chats over 14 days (1:1, groups, meetings), whether a session follows them or not · list from ' + ago(data.now - D.at) + ' ago · '
     + (todo ? todo + ' to handle' : 'you are up to date everywhere') + '. "Seen" marks the last message shown: anything that arrives after comes back "to look at".'));
   main.append(meta);
-  const box = el('div', 'chats');
+  const box = el('div', 'chats'), items = allItems(), bySession = chatSessionIndex(items);
   const dgs = digestsNow();
   if (dgs.length) {
     const h = el('div', 'chead', T('Récaps à envoyer', 'Digests to send') + ' · ' + dgs.length);
     h.append(el('span', 'tx', T('plusieurs sessions attendent la même personne : un seul message numéroté à la place de leurs relances — corrige, décoche, envoie', 'several sessions wait for the same person: one numbered message instead of their reminders — edit, untick, send')));
     box.append(h);
-    for (const d of dgs) box.append(digestBox(d));
+    for (const d of dgs) box.append(digestBox(d, bySession));
   }
   for (const g of groups) {
     if (!g.rows.length && g.key !== 'reply') continue;
@@ -385,7 +394,7 @@ function renderChats() {
       if (r.link && r.link.lastError) s.append(el('span', 'lerr', T('remise en attente : ', 'delivery pending: ') + r.link.lastError));
       else if (r.ball === 'waiting') s.append(el('span', 'tag wait', T('en attente de leur réponse', 'waiting for their reply')));
       for (const x of r.sessions) {
-        const it = allItems().find(i => i.sessionId === x.sessionId && i.kind !== 'run' && i.kind !== 'pass');
+        const it = bySession.get(x.sessionId);
         if (it) { const b = el('button', 'chip', label(it) + ' — ' + CHAT_ROLE[x.role]); b.title = T('Ouvrir la session (' + LABEL[it.state] + ')', 'Open the session (' + LABEL[it.state] + ')'); b.onclick = () => select(it.key, true); s.append(b); }
         else { const o = el('span', 'chip gone', T('session fermée — ', 'closed session — ') + CHAT_ROLE[x.role]); o.title = x.sessionId; s.append(o); }
       }
@@ -393,7 +402,7 @@ function renderChats() {
       if (canWrite && chatPicking === r.chatId && !r.link) {
         const f = el('div', 'cpick'), sel = el('select');
         const o0 = el('option', null, T('➕ Nouvelle session', '➕ New session')); o0.value = 'new'; sel.append(o0);
-        for (const it of chatTargets(allItems(), chatMachines(data.peers, teamsHub(data), selfMachine()))) { const o = el('option', null, label(it) + ' — ' + LABEL[it.state] + (it.machine ? '  🖧 ' + it.machine : '')); o.value = it.sessionId; sel.append(o); }
+        for (const it of chatTargets(items, chatMachines(data.peers, teamsHub(data), selfMachine()))) { const o = el('option', null, label(it) + ' — ' + LABEL[it.state] + (it.machine ? '  🖧 ' + it.machine : '')); o.value = it.sessionId; sel.append(o); }
         sel.value = [...sel.options].some(o => o.value === chatPickValue) ? chatPickValue : 'new';
         // Nouvelle session seulement : son dossier et son modèle.
         const cw = el('select', 'cwd'); cw.title = T('Dossier où s’ouvre la nouvelle session. « Par défaut » : celui des demandes entrantes (inbound.cwd dans modules.teams de config.json).', 'Folder the new session opens in. "Default": the one of inbound requests (inbound.cwd in modules.teams of config.json).');

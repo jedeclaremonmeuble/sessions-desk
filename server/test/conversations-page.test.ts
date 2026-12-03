@@ -18,6 +18,7 @@ const chatGroups = extract('chatGroups', 'rows');
 const chatWho = extract('chatWho', 'm');
 const chatTargets = extract('chatTargets', 'items, machines');
 const chatMachines = extract('chatMachines', 'peers, hub, me');
+const chatSessionIndex = extract('chatSessionIndex', 'items');
 const roomUrl = extract('roomUrl', 'chatId');
 const teamsMsgUrl = new Function(`${src('roomUrl', 'chatId')}; ${src('teamsMsgUrl', 'chatId, messageId')}; return teamsMsgUrl;`)() as (c: unknown, m: unknown) => string | null;
 const roomIconsTaken = extract('roomIconsTaken', 'rooms, sessionId');
@@ -74,6 +75,22 @@ describe('chatGroups', () => {
   });
 });
 
+describe('chatSessionIndex', () => {
+  test('les sessions par id, sans runs ni passes, le premier élément d’un id gardé', () => {
+    const items = [
+      { sessionId: 's1', kind: 'run', key: 'run:1' },
+      { sessionId: 's1', kind: 'session', key: 'a' },
+      { sessionId: 's2', kind: 'pass', key: 'pass:2' },
+      { sessionId: 's1', kind: 'session', key: 'b' },
+      { sessionId: 's3', key: 'c' },
+    ];
+    const m = chatSessionIndex(items);
+    expect(m.get('s1').key).toBe('a');
+    expect(m.has('s2')).toBe(false);
+    expect(m.get('s3').key).toBe('c');
+    expect(m.size).toBe(2);
+  });
+});
 describe('chatWho', () => {
   test('toi, une session en ton nom, le collègue, une application', () => {
     expect([{ by: 'me', from: 'Alex' }, { by: 'session', from: 'Alex' }, { by: 'other', from: 'Camille MARTIN' }, { by: 'app', from: null }].map((m) => chatWho(m)))
