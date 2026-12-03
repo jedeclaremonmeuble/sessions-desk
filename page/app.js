@@ -10283,6 +10283,18 @@ const AGENT_KIND = { diagnostic:'diag', suite:'diag', relance:'diag', reveil:'di
 // (testée) : renvoie { title, ctx, msgs: [{ at, from, text, files, mark }], rest } ou null.
 function relayMsg(t) {
   t = String(t == null ? '' : t).replace(/\n*<\/?pasted_content\b[^>]*>\n*/g, '').trim();
+  // Réaction sans réponse écrite (teams-watcher, reactionText) : qui a réagi, avec quoi et quand, sous ton message ;
+  // le titre montre la réaction posée (le texte commence toujours par 👍, même pour un ❤️).
+  let x = /^👍 Réaction sans réponse écrite dans le fil (?:« ([\s\S]+?) »|ton interlocuteur) : ([\s\S]+?) (?:a|ont) réagi à ton message du (\S+ \S+) « ([\s\S]*?) »\. Rien n'a été écrit\.(?: ([\s\S]*))?$/u.exec(t);
+  if (x) {
+    const by = [...x[2].matchAll(/(?:^|, )(.+?) \((\S+) (\d\d\/\d\d \d\d:\d\d)(?:, message [^)]*)?\)/gu)].map(y => ({ name: y[1], r: y[2], at: y[3] }));
+    const names = by.length ? by.map(b => b.name) : [x[2]], rs = [...new Set(by.map(b => b.r))];
+    return { title: (rs.length ? rs.join('') : '👍') + T(' Réaction Teams · ', ' Teams reaction · ') + names.join(', '),
+      ctx: T('sur ton message du ', 'on your message of ') + x[3] + (x[1] ? T(', fil « ', ', thread « ') + x[1] + ' »' : '') + T(' — rien n’a été écrit', ' — nothing written'),
+      msgs: [{ at: x[3], from: T('Ton message', 'Your message'), text: x[4], files: '', mark: false, own: true },
+        ...by.map(b => ({ at: b.at, from: b.name, text: b.r + T(' a réagi, sans rien écrire', ' reacted, without writing anything'), files: '', mark: false }))],
+      rest: (x[5] || '').trim() };
+  }
   if (!/^(💬|📧|🔔|📥|🔗|🎫) /u.test(t)) return null;
   const first = t.search(/(?:➤ )?\[\d\d\/\d\d \d\d:\d\d\] /);
   let head = first < 0 ? t : t.slice(0, first), body = '', rest = '';
@@ -10294,7 +10306,7 @@ function relayMsg(t) {
     body = after.slice(0, cut); rest = after.slice(cut).trim();
   }
   head = head.trim().replace(/\s*(?:Ses messages|Les derniers messages)\s*:$/, '');
-  let x, title = head, ctx = '', sender = '', own = null;
+  let title = head, ctx = '', sender = '', own = null;
   // Relance demandée sur un ticket : une seule phrase d'en-tête, puis la consigne (pas de message daté).
   if (first < 0 && (x = /^(🔔 Relance sur le [\s\S]*?« [\s\S]*? »\.) ([\s\S]*)$/u.exec(head))) { head = x[1]; rest = (x[2] + ' ' + rest).trim(); }
   // Libellé d'un email côté veille : « destinataires (email « objet ») », « email « objet » » ou un nom seul.
