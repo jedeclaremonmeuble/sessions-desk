@@ -1111,7 +1111,11 @@ button.danger { color:var(--waiting); } button.danger:hover { border-color:var(-
 /* Réglages de Claude Code (settings.json) : repliés par défaut, une ligne par réglage. */
 .cfgcc { border:1px solid var(--line); border-radius:6px; padding:6px 8px; flex:none; }
 .cfgcc > summary { cursor:pointer; font-weight:600; }
-.cfgcc[open] > div { max-height:42vh; overflow:auto; margin-top:6px; }
+/* Ouvert, il prend la place de l'éditeur de config.json : la fenêtre ne défile pas et « Fermer » reste visible. */
+.cfgcc[open] { flex:1; min-height:0; overflow:auto; }
+.cfgcc[open] > div { margin-top:6px; }
+.cfgcc[open] > summary { position:sticky; top:-6px; z-index:1; margin-top:-6px; padding:6px 0; background:var(--card); }
+.cfgdlg:has(.cfgcc[open]) :is(.cfgprot, textarea, .cfged, #cfgcheck, #cfgsave) { display:none; }
 .cfgccgrp { margin:8px 0 2px; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); }
 .cfgccrow { display:flex; align-items:center; gap:8px; padding:5px 0; border-top:1px solid var(--line); }
 .cfgcclab { flex:1; min-width:0; }
