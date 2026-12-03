@@ -120,7 +120,8 @@ export class TeamsHttp {
    *  Graph par fil). null : parti ; sinon l'erreur immédiate. Un refus de Teams arrive par une notification. */
   #roomIcon(sid: string, icon: string): string | null {
     if (this.#iconSets.has(sid)) return T('renommage des fils de cette session déjà en cours', 'the threads of this session are already being renamed');
-    const r = sessionRooms(this.#dir()), mine = Object.hasOwn(r, sid) ? r[sid] : undefined;
+    // Seuls ses fils de groupe portent un emoji : un chat 1:1 ou un fil suivi ne se renomme pas.
+    const r = sessionRooms(this.#dir()), all = Object.hasOwn(r, sid) ? r[sid] : undefined, mine = all && all.chats.some((c) => !c.kind) ? { ...all, chats: all.chats.filter((c) => !c.kind) } : undefined;
     if (!mine) return T('aucun fil de groupe pour cette session', 'no group thread for this session');
     if (mine.icon === icon && mine.chats.every((c) => c.title.startsWith(`${icon} `))) return T('ses fils portent déjà cet emoji', 'its threads already carry this emoji');
     this.#iconSets.add(sid);

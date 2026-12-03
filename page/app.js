@@ -8628,6 +8628,7 @@ function renderDetail(force) {
   const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); const dt = deployTag(it); if (dt) pr.append(dt); hrow.append(pr); }
   { const more = otherPrLinks(it); if (more) hrow.append(more); }
   { const rq = ticketLink(it); if (rq) hrow.append(rq); }
+  { const rh = roomHead(it); if (rh) hrow.append(rh); }   // fil Teams de la session : ici, il se voit quel que soit l'onglet de la colonne
   const more = localStorage.getItem('cc.headmore') === '1'; head.classList.toggle('more', more);
   // Écran étroit : « détails » replie aussi la fiche (indicateurs, MCP, git, résumé, fichiers — voir app.css), d'où son nom.
   const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : NARROW.matches ? T('▸ fiche et détails', '▸ sheet and details') : T('▸ détails', '▸ details')); dt.href = '#';

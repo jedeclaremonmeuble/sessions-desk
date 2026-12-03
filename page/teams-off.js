@@ -21,6 +21,7 @@ async function chatLink() {}
 async function chatSend() {}
 // Fils dédiés : ni emoji sur la ligne d'une session, ni bloc « Fil Teams » dans sa fiche.
 function roomChip() {}
+function roomHead() {}
 function roomsBlock() {}
 // Carte des questions mises de côté : pas de bloc « Demander au métier ».
 function businessAskBox() {}

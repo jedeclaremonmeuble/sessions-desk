@@ -600,25 +600,44 @@ describe('les fils d’une session, pour la page', () => {
     expect(plainTitle('HD-111111 — Export')).toBe('HD-111111 — Export');
     expect(plainTitle('✅ HD-111111')).toBe('✅ HD-111111');
   });
-  test('par session : ses fils de groupe, le plus récent d’abord, et l’emoji du plus récent qui en porte un', () => {
-    const fox = ROOM_ICONS[33]!, bee = ROOM_ICONS[36]!;
+  test('par session : ses fils, le plus récent d’abord, et l’emoji du fil de groupe le plus récent qui en porte un', () => {
+    const fox = ROOM_ICONS[33]!, bee = ROOM_ICONS[36]!, ONE = '19:11111111-aaaa-4bbb-8ccc-222222222222_33333333-aaaa-4bbb-8ccc-444444444444@unq.gbl.spaces';
     expect(roomsBySession([
       room({ chatId: A, title: `${fox} HD-111111 — Export`, at: NOW }),
       room({ chatId: B, title: 'HD-111111 — Suite', at: NOW + 5, members: [ALEX] }),
-      room({ chatId: '19:11111111-aaaa-4bbb-8ccc-222222222222_33333333-aaaa-4bbb-8ccc-444444444444@unq.gbl.spaces', direct: true, at: NOW + 9 }),
+      room({ chatId: ONE, direct: true, at: NOW + 9 }),
       room({ chatId: C, sessionId: NEW, title: `${bee} HD-222222 — Relance` }),
       room({ chatId: 'pas un chat', sessionId: NEW }),
-    ])).toEqual({ [SID]: { icon: fox, chats: [{ chatId: B, title: 'HD-111111 — Suite' }, { chatId: A, title: `${fox} HD-111111 — Export` }] }, [NEW]: { icon: bee, chats: [{ chatId: C, title: `${bee} HD-222222 — Relance` }] } });
+    ])).toEqual({ [SID]: { icon: fox, chats: [{ chatId: ONE, title: 'chat 1:1', kind: 'direct' }, { chatId: B, title: 'HD-111111 — Suite' }, { chatId: A, title: `${fox} HD-111111 — Export` }] }, [NEW]: { icon: bee, chats: [{ chatId: C, title: `${bee} HD-222222 — Relance` }] } });
     expect(roomsBySession([room({})])).toEqual({ [SID]: { chats: [{ chatId: A, title: 'HD-111111 — Export' }] } });
     expect(roomsBySession([])).toEqual({});
     const many = Array.from({ length: ROOMS_SHOWN + 5 }, (_, i) => room({ chatId: `19:n${i}@thread.v2`, at: NOW + i }));
     expect(roomsBySession(many)[SID]!.chats.length).toBe(ROOMS_SHOWN);
     expect(roomsBySession(many)[SID]!.chats[0]!.chatId).toBe(`19:n${ROOMS_SHOWN + 4}@thread.v2`);
   });
+  test('une session sans fil de groupe montre le chat qui la lie : 1:1 reçu, fil suivi, réponse attendue', () => {
+    const ONE = '19:11111111-aaaa-4bbb-8ccc-222222222222_33333333-aaaa-4bbb-8ccc-444444444444@unq.gbl.spaces', fox = ROOM_ICONS[33]!;
+    // Chat 1:1 reçu de « room » : il porte le nom du chat, pas le titre demandé ; sans nom connu, « chat 1:1 ».
+    expect(roomsBySession([room({ chatId: ONE, direct: true })], { chats: { [ONE]: { label: 'Camille Martin' } } })).toEqual({ [SID]: { chats: [{ chatId: ONE, title: 'Camille Martin', kind: 'direct' }] } });
+    // Fil suivi (confié, demande entrante) et attente : sans registre de fils du tout.
+    expect(roomsBySession([], { links: { [B]: { sessionId: SID, at: NOW }, 'pas un chat': { sessionId: SID, at: NOW } }, chats: { [B]: { label: `${fox} Équipe export` } },
+      waits: { [NEW]: [{ chatId: C, chatLabel: 'Alex Durand', sentAt: NOW }, { chatId: 'AAMk-conversation', chatLabel: 'un email', channel: 'mail', sentAt: NOW }, { chatId: 'ticket:1', channel: 'ticket', sentAt: NOW }], 'pas/une session': [{ chatId: C, sentAt: NOW }] } }))
+      .toEqual({ [SID]: { chats: [{ chatId: B, title: `${fox} Équipe export`, kind: 'linked' }] }, [NEW]: { chats: [{ chatId: C, title: 'Alex Durand', kind: 'wait' }] } });
+  });
+  test('un même chat n’est listé qu’une fois par session, sous son lien le plus fort', () => {
+    // Le fil de groupe de la session est aussi suivi par elle, et elle y attend une réponse : une seule ligne, sans `kind`.
+    expect(roomsBySession([room({})], { links: { [A]: { sessionId: SID, at: NOW + 5 }, [B]: { sessionId: SID, at: NOW + 9 } }, waits: { [SID]: [{ chatId: A, sentAt: NOW + 7 }, { chatId: B, chatLabel: 'Suite', sentAt: NOW + 20 }] } }))
+      .toEqual({ [SID]: { chats: [{ chatId: B, title: 'chat Teams', kind: 'linked' }, { chatId: A, title: 'HD-111111 — Export' }] } });
+    // Le même chat suivi par une autre session reste listé chez elle.
+    expect(roomsBySession([room({})], { links: { [A]: { sessionId: NEW, at: NOW } } })[NEW]).toEqual({ chats: [{ chatId: A, title: 'chat Teams', kind: 'linked' }] });
+  });
   test('lus dans le registre du poste ; sans registre, rien', () => {
     expect(sessionRooms(dir)).toEqual({});
     saveRoom(dir, ask(), A, 'HD-111111 — Export des factures', NOW);
     expect(sessionRooms(dir)).toEqual({ [SID]: { chats: [{ chatId: A, title: 'HD-111111 — Export des factures' }] } });
+    // Les fils confiés du poste et les attentes du résumé s'y ajoutent.
+    writeFileSync(join(dir, '_links.json'), JSON.stringify({ v: 1, chats: { [B]: { sessionId: NEW, at: NOW, upTo: 0 } } }));
+    expect(sessionRooms(dir, { [NEW]: [{ chatId: C, chatLabel: 'Alex Durand', sentAt: NOW + 1 }] })[NEW]).toEqual({ chats: [{ chatId: C, title: 'Alex Durand', kind: 'wait' }, { chatId: B, title: 'chat Teams', kind: 'linked' }] });
   });
   test('changer l’emoji : chaque fil de groupe de la session est renommé, son titre gardé ; le 1:1 et les autres sessions sont laissés', async () => {
     const old = ROOM_ICONS[0]!, pick = ROOM_ICONS[7]!;
