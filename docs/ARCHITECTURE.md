@@ -108,6 +108,13 @@ refusals, and the page shows the conversation as started by that session), then 
 
 ## Where a session's status comes from
 
+**Request copies.** Since Claude Code 2.1.300 a transcript also holds a copy of each request sent to the API:
+`api-request`, `api-request-blob` (one message, `"role":"assistant"` without `"type":"assistant"`) and
+`api-request-shape` (system prompt and tools, about 100 KB each), a quarter of a long session's file. They repeat
+what the transcript already says, so every reader skips them by their first bytes (`isRequestCopy`, `requestCopyAt`
+in `util.ts`): `readTail`, the shared read (`ScheduleScan`, before its taps), the cited files, the consumption and
+the search index. A new reader of transcripts does the same.
+
 1. **Open sessions** are the files `~/.claude/sessions/<pid>.json` that Claude Code writes, kept only if a `claude`
    process with that pid is alive (driver op `procs`). The file gives `sessionId`, `cwd`, `status`
    (`busy`, `idle`, `shell`…), `statusUpdatedAt`, `waitingFor`.

@@ -9,7 +9,7 @@ import type { Dashboard, SessionTag } from './state.ts';
 import { setPhase } from './stall.ts';
 import { applyManual, cleanTags, ntfsSort } from './state.ts';
 import { absorbedOf, maybeAbsorbed } from './queued.ts';
-import { imatch, leaf, netTrim, nowMs, parent, readJson, setContent, stripBom } from './util.ts';
+import { imatch, isRequestCopy, leaf, netTrim, nowMs, parent, readJson, setContent, stripBom } from './util.ts';
 
 /** ConvertTo-SearchNorm */
 export function norm(s: string): string { return s.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'); }
@@ -285,7 +285,7 @@ export class Search {
       if (last < 0) continue;
       const o: string[] = []; const nn: string[] = [];
       for (const l of buf.toString('utf8', 0, last + 1).split('\n')) {
-        if (l.length < 20 || l.includes('"isSidechain":true') || l.includes('"isMeta":true')) continue;
+        if (l.length < 20 || isRequestCopy(l) || l.includes('"isSidechain":true') || l.includes('"isMeta":true')) continue;
         const taken = maybeAbsorbed(l);   // message pris en cours de tour : pas de ligne « user », une pièce
         if (!taken && !(l.includes('"type":"user"') || l.includes('"type":"assistant"'))) continue;
         try {

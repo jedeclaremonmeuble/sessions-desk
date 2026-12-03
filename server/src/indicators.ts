@@ -21,6 +21,7 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { pathKey } from './files.ts';
+import { requestCopyAt } from './util.ts';
 import { HOOK_NEEDLE, hooksView, newHooks, scanHooks, type HookScan, type HooksView } from './session-hooks.ts';
 import { CONTEXT_MIN, contextView, newContext, scanContext, type ContextScan, type ContextView } from './session-context.ts';
 import { DIAG_NEEDLE, diagnosticsView, newDiagnostics, scanDiagnostics, type DiagScan, type DiagnosticsView } from './session-diagnostics.ts';
@@ -193,7 +194,7 @@ export function scanCited(buf: Buffer, base: number, acc: CitedScan, whole = fal
       end = buf.length;
     }
     const lead = buf.toString('latin1', start, Math.min(at, start + 800));   // le rôle précède le texte
-    if (!lead.includes('"role":"assistant"') && !lead.includes('"type":"assistant"')) { i = Math.min(buf.length, end + 1); continue; }
+    if (requestCopyAt(buf, start) || !lead.includes('"role":"assistant"') && !lead.includes('"type":"assistant"')) { i = Math.min(buf.length, end + 1); continue; }
     const from = at + TEXT.length;
     let j = from;
     while (j < end && buf[j] !== 34) j += buf[j] === 92 ? 2 : 1;

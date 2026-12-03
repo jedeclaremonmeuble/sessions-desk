@@ -6,7 +6,7 @@
 // Sauf `durable`, ces tâches vivent dans le PROCESS de la session : la fermer ou la relancer les annule. On rejoue
 // donc tout le transcript (pas seulement sa fin : l'opération est souvent programmée des heures avant) pour savoir ce
 // qui est encore attendu, et la page le montre en clair. Lecture incrémentale : seules les lignes utiles sont gardées.
-import { readRange } from './util.ts';
+import { readRange, requestCopyAt } from './util.ts';
 
 export interface Scheduled {
   id: string;
@@ -170,7 +170,7 @@ export class ScheduleScan {
     let i = 0;
     while (i <= last) {
       const e = all.indexOf(10, i);
-      if (e - i > 20) { const l = all.toString('utf8', i, e); if (USEFUL.test(l)) c.lines.push(l); this.tap?.line(path, all, i, e); }
+      if (e - i > 20 && !requestCopyAt(all, i)) { const l = all.toString('utf8', i, e); if (USEFUL.test(l)) c.lines.push(l); this.tap?.line(path, all, i, e); }
       i = e + 1;
     }
     c.off += last + 1;
