@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, ROOM_ICONS, iconOf, roomAddBody, roomAsk, roomBody, roomFull, roomIcon, roomTitles, plainTitle, roomsBySession, sessionRooms, setRoomIcon, ROOMS_SHOWN, ROOM_GONE_MS, ROOM_HIDE_MAX, ROOM_SEEN_EVERY_MS, markRooms, roomVisAsk, roomsOwned, roomsToHide, runRoomHide, roomKey, roomLine, roomTitle, runLinks, saveWait,
+  ROOM_HOLD_MS, TOOL, lastSaidAt, loginRefusal, loadWaits, record, ROOM_MEMBERS_MAX, ROOM_QUIET_MS, ROOM_REUSE_MAX, ROOM_TITLE_MAX, reusableRooms, saveRoom, defaultConfig, directBody, directBusy, defaultInbound, followRoom, knownRoom, linkConversation, loginScope, moveSession, normRooms, openRoom, roomRefusal, ROOM_ICONS, iconOf, roomAddBody, roomAsk, roomBody, roomFull, roomIcon, roomTitles, plainTitle, roomsBySession, sessionRooms, setRoomIcon, ROOMS_SHOWN, ROOM_GONE_MS, ROOM_HIDE_MAX, ROOM_SEEN_EVERY_MS, markRooms, roomVisAsk, roomsOwned, roomsToHide, runRoomHide, roomKey, roomLine, roomTitle, runLinks, saveWait,
   type ConvMsg, type GraphSend, type LinkState, type Room, type RoomAnswer, type RoomReuse, type RoomAsk, type RoomState, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -159,6 +159,16 @@ describe('ouvrir le fil', () => {
     expect(await openRoom(dir, ask(), NOW, null, graph().post)).toContain('login');
     expect(knownRoom(dir, ask())).toBeNull();
   });
+  test('personne inconnue de Teams (404) : le refus la nomme et dit quoi donner à la place', async () => {
+    const gone = async () => { throw Object.assign(new Error('Graph 404 sur /chats'), { status: 404 }); };
+    const said = await openRoom(dir, ask(), NOW, ME, gone);
+    expect(said).toContain(CAMILLE);
+    expect(said).toContain('UPN');
+    expect(said).not.toContain('sur /chats');
+    expect(knownRoom(dir, ask())).toBeNull();
+    expect(roomRefusal(Object.assign(new Error('x'), { status: 404 }), ['a@example.com', 'b@example.com'])).toContain("l'une de ces personnes (a@example.com, b@example.com)");
+    expect(roomRefusal(Object.assign(new Error('Graph 403 sur /chats'), { status: 403 }), ['a@example.com'])).toBe('fil non créé : Graph 403 sur /chats');
+  });
   test('passation de contexte : la session neuve retrouve le fil de l’ancienne', async () => {
     const g = graph();
     await openRoom(dir, ask(), NOW, ME, g.post);
@@ -201,6 +211,19 @@ describe('le chat 1:1 d’abord, tant qu’il est libre', () => {
     expect(rooms()[roomKey(ask({ sessionId: NEW }))]!.direct).toBeUndefined();
     const third = 'cccccccc-1111-4222-8333-444444444444';
     expect(await openRoom(dir, ask({ sessionId: third }), NOW, ME, graph().post, { waits: [waiting(SID, 'injected'), { ...waiting(SID), channel: 'mail' } as Wait] })).toMatchObject({ chatId: ONE, direct: true });
+  });
+  test('1:1 refusé parce que la personne est inconnue de Teams (404) : dit tel quel, sans tenter de fil de groupe', async () => {
+    const kinds: string[] = [];
+    const post: GraphSend = async (_path, body) => { kinds.push((body as { chatType: string }).chatType); throw Object.assign(new Error('Graph 404 sur /chats'), { status: 404 }); };
+    const said = await openRoom(dir, ask(), NOW, ME, post, { waits: [] });
+    expect(typeof said === 'string' && said.startsWith(`fil non créé : ${CAMILLE} n'est pas un compte`)).toBe(true);
+    expect(kinds).toEqual(['oneOnOne']);
+  });
+  test('1:1 en panne pour une autre raison : le fil de groupe garde sa chance', async () => {
+    const kinds: string[] = [];
+    const post: GraphSend = async (_path, body) => { const k = (body as { chatType: string }).chatType; kinds.push(k); if (k === 'oneOnOne') throw Object.assign(new Error('Graph 503 sur /chats'), { status: 503 }); return { id: GROUP }; };
+    expect(await openRoom(dir, ask(), NOW, ME, post, { waits: [] })).toMatchObject({ chatId: GROUP, created: true });
+    expect(kinds).toEqual(['oneOnOne', 'group']);
   });
   test('1:1 tout juste rendu à une session : gardé dix minutes, une autre reçoit un fil de groupe', async () => {
     await openRoom(dir, ask(), NOW, ME, graph().post, { waits: [] });
