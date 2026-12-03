@@ -1254,7 +1254,7 @@ Chrome cell turns orange, "paired twice", and names the other machine. When a se
 each option that quotes a browser's identifier shows the machine paired with it. A pairing is not a proof of where a
 browser is, and a computer without this page stays "unknown machine".
 
-A tool that is signed in is checked every `everyMinutes`; one that is not, every minute, so that its cell turns green
+A tool that is signed in is checked every `everyMinutes`; one that is not, or that is signed in under another account than `expectAccount`, every minute, so that its cell turns green
 shortly after you signed in again. A tool that was signed in at the previous check and no longer is raises a
 notification (and the `connection` [event](#commands-on-events)); one that is already signed out when the server
 starts only colours its cell. The same goes for an entry with `expectAccount`: a check that finds another account
