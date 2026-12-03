@@ -41,6 +41,7 @@ import { Worktrees } from './worktrees.ts';
 import { isScope, isSha, relPathOk, Review, type ReviewOpt } from './review.ts';
 import { ownerRoot } from './review-turn.ts';
 import { sessionPlaces } from './review-places.ts';
+import { readPrFeedback } from './pr-feedback.ts';
 import { reloadConfig, type Config } from './config.ts';
 import { checkConfig, editFolders, folderEntries, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { startGitRefresh } from './gitpr.ts';
@@ -102,7 +103,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders']);
@@ -653,6 +654,7 @@ export class Server {
         }
         case '/api/review': case '/api/review/file': await this.#review(url, res, path === '/api/review/file'); return;
         case '/api/review/places': await this.#places(url, res); return;
+        case '/api/pr-feedback': await this.#prFeedback(url, res); return;
         // Lectures du lanceur par une commande externe (ticket, cartes, diff de livraison : 20 à 60 s au plus) : hors de
         // la file — un ticket lent à lire ne retient ni les actions ni la boucle d'état. Module éteint : la file répond
         // 404, comme pour toute route d'un module absent.
@@ -873,6 +875,20 @@ export class Server {
       if (r.outside) { await this.worktrees.freshen(); r = read(); }
       json(res, 200, r);
     } catch (e) { json(res, 500, { error: T(`lieux illisibles : ${(e as Error).message}`, `places unreadable: ${(e as Error).message}`) }); }
+  }
+
+  /** `/api/pr-feedback?id=…` : les checks en échec et les fils de revue non résolus de la pull request de la session
+   *  `id` (pr-feedback.ts). Lecture seule, hors de la file des actions : quelques appels `gh`, plusieurs secondes.
+   *  L'adresse lue est celle que le serveur tient pour la session, jamais une adresse donnée par la page. */
+  async #prFeedback(url: URL, res: ServerResponse): Promise<void> {
+    const id = (url.searchParams.get('id') ?? '').trim().toLowerCase();
+    if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
+    const pr = this.d.metaCache.get(id)?.prUrl ?? null;
+    if (!pr) { json(res, 404, { error: T('cette session n’a pas de pull request', 'this session has no pull request') }); return; }
+    try {
+      const fb = await readPrFeedback(pr);
+      if (fb) json(res, 200, fb); else json(res, 400, { error: T('seules les pull requests GitHub sont lues', 'only GitHub pull requests are read') });
+    } catch (e) { json(res, 500, { error: T(`retours illisibles : ${(e as Error).message}`, `feedback unreadable: ${(e as Error).message}`) }); }
   }
 
   /** Dossiers où chercher un fichier cité par la session `id` (files.ts) ; null si l'identifiant est invalide. */

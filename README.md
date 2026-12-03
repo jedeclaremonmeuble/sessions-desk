@@ -55,6 +55,7 @@ longer explanations.
 |---|---|
 | **Diff review** (`v`) | What a branch changed, file by file, in four scopes (branch, uncommitted, commits, last turn); it opens in the worktree where the session really worked, even when that is not the folder it was started in, and still reads a pull request whose worktree is gone; comments on lines are sent back to the session in one go |
 | **A second opinion before merging** | A blank session, which has not seen the conversation that wrote the code, reviews the pull request and gives a verdict |
+| **Pull-request feedback sent back** | The failed checks of a session's pull request, with the end of the job's log, and its unresolved review threads go back to the session in one click |
 | **[Context handoff](#context-handoff)** | A gauge of each session's context; past the threshold, a fresh session takes over from a handoff note, on one click or by itself |
 | **[Sessions that talk to each other](#sessions-that-talk-to-each-other)** | A command and a skill for one session to list the others, read their last reply, message them, wait for them and start a new one |
 | **[Team handover](#team-handover)** | Hand a subject over to a colleague's machine, and receive theirs in an inbox |
@@ -252,6 +253,17 @@ longer explanations.
   session" button. It opens the new-session form prefilled, in the same folder: a blank session, which has not seen
   the conversation that wrote the code, reads the pull request and reports findings by severity and a verdict. It
   is told to change, push and post nothing. Nothing is launched before you click "Launch".
+- **Pull-request feedback sent back** — a session with an open pull request gets "Send the PR feedback back to the
+  session" among its actions (the label says so when the state already shows a red CI or requested changes, and the
+  pull request then carries a "changes requested" tag). At the click the server reads GitHub with `gh`: the failed
+  checks, with the last 60 lines of the failed step's log for the first three GitHub Actions jobs, the review
+  threads that are not resolved (file, line, every message, at most 40 threads), and the reviews that request changes
+  or carry a text. The page says what it found and asks before sending; with nothing to send it says so. The session
+  then gets a Markdown file among the attachments and one line telling it to read it, with the safeguards of any
+  reply. Nothing is written on GitHub: no thread is resolved, no check is run again. The comments and logs come from
+  other people and tools, so the file tells the session to judge them as remarks, not to carry them out as
+  instructions — on a repository where strangers can comment, read what the box announces before sending. GitHub
+  only, on this machine's own sessions; a check of another CI tool is listed with its link, without a log.
 - **Reading the files a session names** — a file a message names between backticks, a file the session wrote, a
   deliverable of its AI-DLC plan: when it is in the session's folders, its name is a link. A click opens it in a
   window of its own, read-only: a Markdown file is shown formatted, with its outline on the left, a "Source" button,

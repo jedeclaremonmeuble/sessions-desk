@@ -25,7 +25,9 @@ const TOOL_NAMES: { name: string; re: RegExp; only: string[] }[] = [
   // Le résumé des attentes du veilleur : le veilleur l'écrit, la source d'attentes du module le lit pour le cœur (waits.ts).
   { name: '_summary.json', re: /_summary\.json/, only: ['server/src/teams-waits.ts', 'server/src/teams-watcher.ts'] },
   // La commande des exécutions de workflows : le module « workflows », et la ligne de la page qui la donne à copier.
-  { name: 'gh run', re: /\bgh run\b/, only: ['server/src/workflows.ts', 'page/app.js'] },
+  // pr-feedback.ts : le journal du job en échec d'un check de PR, lu à la demande — la PR elle-même est déjà lue par
+  // `gh` dans le cœur (gitpr.ts), et un check d'un autre outil y reste listé sans journal.
+  { name: 'gh run', re: /\bgh run\b/, only: ['server/src/workflows.ts', 'server/src/pr-feedback.ts', 'page/app.js'] },
 ];
 
 describe('noms d\'outil hors du cœur', () => {
