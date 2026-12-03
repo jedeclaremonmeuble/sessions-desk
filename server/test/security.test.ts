@@ -131,7 +131,8 @@ describe('éditeur embarqué (page/vendor/monaco)', () => {
   });
   test('éditeur de configuration : à distance pour le propriétaire (lecture par REMOTE_OK, écriture hors de REMOTE_NEVER)', () => {
     expect([...REMOTE_OK].some((p) => p.startsWith('/vendor'))).toBe(false);   // Monaco : admis à part (vendorFile)
-    for (const p of ['/api/config', '/config.schema.json']) expect(REMOTE_OK.has(p), p).toBe(true);
+    for (const p of ['/api/config', '/api/config/claude', '/config.schema.json']) expect(REMOTE_OK.has(p), p).toBe(true);
+    expect(CONFIG_ROUTES.has('/api/config/claude/set')).toBe(true);
     for (const p of CONFIG_ROUTES) { expect(REMOTE_NEVER.has(p), p).toBe(false); expect(ACTIONS.has(p), p).toBe(false); }
     expect(CONFIG_ROUTES.has('/api/config/folders')).toBe(true);
   });

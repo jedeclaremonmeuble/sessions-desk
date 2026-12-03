@@ -1099,6 +1099,18 @@ button.danger { color:var(--waiting); } button.danger:hover { border-color:var(-
 .cfgbtns { display:flex; gap:8px; justify-content:flex-end; }
 /* Dossiers de « Nouvelle session » (newSession.folders), en tête de la fenêtre de configuration. */
 .cfgfold { border:1px solid var(--line); border-radius:6px; padding:6px 8px; max-height:30vh; overflow:auto; flex:none; }
+/* Réglages de Claude Code (settings.json) : repliés par défaut, une ligne par réglage. */
+.cfgcc { border:1px solid var(--line); border-radius:6px; padding:6px 8px; flex:none; }
+.cfgcc > summary { cursor:pointer; font-weight:600; }
+.cfgcc[open] > div { max-height:42vh; overflow:auto; margin-top:6px; }
+.cfgccgrp { margin:8px 0 2px; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); }
+.cfgccrow { display:flex; align-items:center; gap:8px; padding:5px 0; border-top:1px solid var(--line); }
+.cfgcclab { flex:1; min-width:0; }
+.cfgcclab code { margin-left:6px; font:11px ui-monospace, Consolas, monospace; color:var(--mute); word-break:break-all; }
+.cfgccval { font-size:12px; }
+.cfgccval.set { font-weight:600; }
+.cfgccval.bad, .cfgcc .bad { color:var(--ask); }
+.cfgccrow input, .cfgccrow select { width:120px; flex:none; font:12px ui-monospace, Consolas, monospace; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:4px 6px; }
 .cfgflist { list-style:none; margin:4px 0; padding:0; }
 .cfgflist li { display:flex; align-items:center; gap:8px; padding:2px 0; font:12px/1.45 ui-monospace, Consolas, monospace; }
 .cfgfpath { flex:1; min-width:0; word-break:break-all; }

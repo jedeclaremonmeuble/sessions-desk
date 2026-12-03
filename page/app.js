@@ -6558,6 +6558,7 @@ async function openCfg(focusFolders) {
   $('cfgsave').disabled = !r.writable; $('cfgsave').title = r.writable ? '' : T('serveur en lecture seule', 'read-only server');
   out.textContent = ''; out.className = 'cfgout';
   cfgFolders(r.folders || [], !!r.writable);
+  cfgCcWritable = !!r.writable; void cfgClaudeLoad();
   if (!d.open) d.showModal();
   if (focusFolders) $('cfgfadd').focus(); else $('cfgtext').focus();
   void cfgMount();
@@ -6600,6 +6601,72 @@ async function cfgFolderOp(op, path) {
   if (op === 'add') $('cfgfadd').value = '';
   if (newMode && newFoldersChanged) newFoldersChanged();
   say(op === 'add' ? T('dossier ajouté', 'folder added') : T('dossier retiré', 'folder removed'));
+}
+// ───── Réglages de Claude Code (settings.json de l'utilisateur) ─────
+// Liste FERMÉE tenue par le serveur (claude-settings.ts) : les réglages de Claude Code qui pèsent sur ce que la page
+// montre (durée de garde des conversations, compaction, délais des commandes, mise à jour). Chaque ligne dit la valeur
+// réglée et la valeur par défaut ; « Enregistrer » sur un champ vide retire le réglage (retour au défaut). Le serveur
+// revérifie tout et n'écrit que la clé demandée, avec sauvegarde.
+// Ce qui s'applique pour un réglage, et d'où cela vient (PUR, testé).
+function ccsShown(it) {
+  const dur = ms => ms >= 3600000 && ms % 3600000 === 0 ? (ms / 3600000) + ' h' : ms >= 60000 && ms % 60000 === 0 ? (ms / 60000) + ' min' : ms >= 1000 && ms % 1000 === 0 ? (ms / 1000) + ' s' : '';
+  const one = v => typeof v === 'boolean' ? (v ? T('oui', 'yes') : T('non', 'no'))
+    : it.unit === 'days' ? v + T(' j', ' d') : it.unit === 'pct' ? v + ' %' : it.unit === 'tokens' ? v + T(' jetons', ' tokens')
+    : it.unit === 'ms' && typeof v === 'number' ? v + ' ms' + (dur(v) ? ' (' + dur(v) + ')' : '') : String(v);
+  const def = it.def === null || it.def === undefined ? T('défaut non documenté', 'default not documented') : T('défaut : ', 'default: ') + one(it.def);
+  if (!it.set) return { text: def, cls: '' };
+  if (it.invalid) return { text: T('valeur du fichier non reconnue : ', 'value of the file not recognised: ') + it.raw + ' — ' + def, cls: 'bad' };
+  return { text: T('réglé : ', 'set: ') + one(it.value) + ' — ' + def, cls: 'set' };
+}
+let cfgCcWritable = false;
+function cfgClaude(v) {
+  const box = $('cfgccbody'), items = v && Array.isArray(v.items) ? v.items : [], n = items.filter(it => it.set).length;
+  box.replaceChildren();
+  $('cfgccsum').textContent = T('Réglages de Claude Code', 'Claude Code settings') + ' — ' + (!v ? T('illisibles', 'unreadable') : n ? T(n + (n > 1 ? ' réglés' : ' réglé'), n + ' set') : T('tous par défaut', 'all at their default'));
+  if (!v) return;
+  box.append(el('div', 'cfgfile', v.file + T(' — réglages de l’utilisateur. Une session déjà lancée garde les siens jusqu’à sa relance ; un réglage de projet ou d’organisation passe devant. Champ vide : valeur par défaut.', ' — user settings. A session already started keeps its own until it restarts; a project or organisation setting takes precedence. Empty field: default value.')));
+  if (v.error) box.append(el('div', 'bad', v.error));
+  let group = null;
+  for (const it of items) {
+    if (it.group !== group) { group = it.group; box.append(el('div', 'cfgccgrp', group)); }
+    const row = el('div', 'cfgccrow'), lab = el('div', 'cfgcclab'), sh = ccsShown(it);
+    lab.append(el('b', null, it.label), el('code', null, it.key), el('div', 'cfgfile', it.help), el('div', 'cfgccval ' + sh.cls, sh.text));
+    let ctl;
+    if (it.kind === 'int') {
+      ctl = el('input'); ctl.type = 'number'; ctl.step = '1'; if (typeof it.min === 'number') ctl.min = String(it.min); if (typeof it.max === 'number') ctl.max = String(it.max);
+      ctl.placeholder = it.def === null || it.def === undefined ? '' : String(it.def); ctl.value = it.set && !it.invalid ? String(it.value) : '';
+    } else {
+      ctl = el('select');
+      const opt = (val, text) => { const o = el('option', null, text); o.value = val; ctl.append(o); };
+      opt('', T('(défaut)', '(default)'));
+      if (it.kind === 'bool') { opt('true', T('oui', 'yes')); opt('false', T('non', 'no')); }
+      else if (it.kind === 'flag') opt('true', T('oui', 'yes'));
+      else for (const x of it.values || []) opt(x, x);
+      ctl.value = it.set && !it.invalid ? String(it.value) : '';
+    }
+    ctl.disabled = !cfgCcWritable || !!v.error; ctl.setAttribute('aria-label', it.label);
+    const go = el('button', null, T('Enregistrer', 'Save')); go.type = 'button'; go.disabled = ctl.disabled;
+    go.onclick = () => {
+      const t = ctl.value.trim();
+      void cfgClaudeSet(it, t === '' ? null : it.kind === 'int' ? Number(t) : it.kind === 'bool' || it.kind === 'flag' ? t === 'true' : t);
+    };
+    row.append(lab, ctl, go); box.append(row);
+  }
+}
+async function cfgClaudeLoad() {
+  let v = null;
+  try { v = await (await fetch('/api/config/claude', { cache:'no-store' })).json(); } catch { v = null; }
+  cfgClaude(v && Array.isArray(v.items) ? v : null);
+}
+async function cfgClaudeSet(it, value) {
+  const out = $('cfgout'), line = (cls, t) => { out.textContent = ''; out.append(el('div', cls, t)); };
+  let r = null;
+  try { r = await (await fetch('/api/config/claude/set', { method:'POST', headers:{ 'content-type':'application/json' }, body: JSON.stringify({ id: it.id, value }) })).json(); } catch { r = null; }
+  if (!r) { line('bad', T('pas de réponse du serveur', 'no answer from the server')); return; }
+  if (r.view && Array.isArray(r.view.items)) cfgClaude(r.view);
+  if (!r.saved) { line('bad', it.key + T(' : ', ': ') + (r.error || T('non enregistré', 'not saved'))); return; }
+  line('ok', it.key + (value === null ? T(' retiré : valeur par défaut', ' removed: default value') : T(' enregistré', ' saved')) + T(' — pris par les sessions lancées ensuite', ' — picked up by sessions started afterwards') + (r.backup ? T('. Version précédente : ', '. Previous version: ') + r.backup : '.'));
+  say(T('réglage de Claude Code enregistré', 'Claude Code setting saved'));
 }
 // ÉDITEUR : Monaco (page/vendor/monaco, copié par server/scripts/vendor-monaco.mjs), chargé à la première ouverture
 // seulement — 5 Mo que la page n'a pas à lire tant qu'on ne touche pas à la configuration. Le textarea reste ce qui

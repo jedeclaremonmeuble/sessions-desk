@@ -692,6 +692,27 @@ previous version is kept as `config.json.bak-page-<date>` (the 5 latest).
 removes one folder at a time, on this machine or remotely. A folder added must exist on the machine (absolute path,
 no `;` or `"`); only the list is rewritten in the file, which keeps its layout. The "New session" form links to it.
 
+**Claude Code settings.** The same window has a folded block, "Claude Code settings", for the settings of Claude Code
+itself that change what this page shows — they live in the user's `~/.claude/settings.json`, not in `config.json`.
+Each line gives the value set in the file and the documented default; saving an empty field removes the setting
+(back to the default). The list is closed, and holds plain values only:
+
+| Setting | What it changes here |
+|---|---|
+| `cleanupPeriodDays` (default 30) | How long Claude Code keeps closed conversations, with their subagents, tool outputs and checkpoints. Past it they leave the closed sessions and the search. |
+| `env.CLAUDE_CODE_SKIP_PROMPT_HISTORY` | Sessions write no conversation at all: the page can read nothing of them. |
+| `autoCompactEnabled`, `autoCompactWindow`, `env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, `idleCompaction` | When a session's context is compacted. |
+| `promptCacheTtl`, `subagentPromptCacheTtl` | How long an idle session keeps its prompt cache (`5m` or `1h`). |
+| `autoContinueAtUsageLimit` | Whether a session stopped by the usage limit goes on by itself. |
+| `env.BASH_DEFAULT_TIMEOUT_MS`, `env.BASH_MAX_TIMEOUT_MS`, `env.MCP_TIMEOUT` | Timeouts of commands and of MCP server startup. |
+| `env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | How long a `claude -p` run waits for its background tasks before it exits. |
+| `autoMemoryEnabled`, `autoUpdatesChannel`, `env.DISABLE_AUTOUPDATER` | Project memory and automatic updates. |
+
+The server writes one key at a time, re-reads the file just before, keeps everything else in it, and keeps the
+previous version as `settings.json.bak-page-<date>` (the 5 latest). Permissions, hooks, MCP servers and any other key
+are neither shown nor touched; a file that is not readable JSON is never rewritten. A value takes effect in sessions
+started afterwards, and a project or organisation setting takes precedence over it. Types, bounds and defaults come
+from the Claude Code documentation; a default it does not give is shown as "not documented".
 That editor is [Monaco](https://microsoft.github.io/monaco-editor/), the editor of VS Code: it colours the JSON,
 completes the keys from the schema, shows their description on hover and underlines what does not match while you
 type; `Ctrl+S` saves. It is loaded when the ⚙ button is first clicked, from the copy kept in `page/vendor/monaco` —
