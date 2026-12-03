@@ -2926,6 +2926,7 @@ async function attentionAck(it, p, how) {
     const r = await fetch(sx(it, '/api/point'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: it.sessionId, point: p.id, state: how }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.error) { say(j.error || T('action refusée', 'action refused')); return; }
+    pointUndoOffer([{ who: it, id: p.id }], how === 'confirmed' ? T('Choix confirmé', 'Choice confirmed') : T('Point marqué vu', 'Point marked seen'));
     tick();
   } catch { say(T('action impossible', 'action failed')); }
 }
@@ -3276,6 +3277,18 @@ function pointPick(v, p) {
   if (!v || !v.trim()) return line;
   return v.split('\n').some(l => l.trim() === line) ? v : v.replace(/\s+$/, '') + '\n' + line;
 }
+// LE CURSEUR DU CLAVIER sur l'écran « Points à traiter » : `ptCur` nomme le point (« session:point »), `ptCurAt` son
+// rang dans les lignes visibles — quand le point quitte la liste (fait, vu…), le curseur reste à ce rang.
+let ptCur = null, ptCurAt = 0;
+// Le point sous le curseur après un déplacement (`move` : +1, -1, ou 0 pour le retrouver après un nouveau dessin).
+// `ids` : les lignes visibles, dans l'ordre. null : aucune ligne, ou pas encore de curseur. PURE (testée).
+function pointsStep(ids, cur, at, move) {
+  const n = (ids || []).length; if (!n || (cur == null && !move)) return null;
+  const i = cur == null ? -1 : ids.indexOf(cur);
+  if (cur == null) return ids[move > 0 ? 0 : n - 1];
+  if (i < 0) return ids[Math.max(0, Math.min(n - 1, (Number(at) || 0) + (move < 0 ? -1 : 0)))];
+  return ids[Math.max(0, Math.min(n - 1, i + move))];
+}
 // LA LIGNE D'UN POINT, la même dans le bloc du détail (pointsBlock) et sur l'écran « Points à traiter » (renderPoints) :
 // une pastille qui dit sa nature, le texte, dessous ce qu'il attend, son âge, puis ses gestes alignés à droite.
 // Ce que la pastille dit d'un point resté ouvert : `ready` quand ce qu'il attendait est arrivé, `wait` tant qu'il
@@ -3291,12 +3304,13 @@ function pointAge(ms) {
 // `o` : { tone, text, subs: [{ cls, text, tip }], since, acts: [{ txt, tip, fn, pri, ic }] }. Un geste `ic` est une
 // icône (✓, ✕) : son nom est dans son infobulle et son libellé accessible.
 function pointRowEl(o) {
-  const l = el('div', 'tw pt ptrow ' + o.tone.split(' ').map(t => 'pt-' + t).join(' ')), body = el('div', 'ptx', o.text), acts = el('span', 'twb ptacts');
+  const l = el('div', 'tw pt ptrow ' + o.tone.split(' ').map(t => 'pt-' + t).join(' ') + (o.pid && o.pid === ptCur ? ' cur' : '')), body = el('div', 'ptx', o.text), acts = el('span', 'twb ptacts');
   const subs = (o.subs || []).filter(x => x && x.text);
   if (subs.length) { const sub = el('span', 'ptsub'); subs.forEach((x, i) => { if (i) sub.append(' · '); const e = el(x.fn ? 'a' : 'span', x.cls || null, x.text); if (x.tip) e.title = x.tip; if (x.fn) { e.href = '#'; e.onclick = ev => { ev.preventDefault(); x.fn(); }; } sub.append(e); }); body.append(sub); }
   const a = o.since ? pointAge(data.now - o.since) : null, age = el('span', 'ptage' + (a && a.old ? ' old' : ''), a ? a.text : '');
   if (a) age.title = T('Noté il y a ' + ago(data.now - o.since), 'Noted ' + ago(data.now - o.since) + ' ago');
-  for (const g of o.acts || []) { const x = el('button', g.pri ? 'pri' : g.ic ? 'ic' : null, g.txt); x.type = 'button'; x.title = g.tip; if (g.ic) x.setAttribute('aria-label', g.name); x.onclick = g.fn; acts.append(x); }
+  for (const g of o.acts || []) { const x = el('button', g.pri ? 'pri' : g.ic ? 'ic' : null, g.txt); x.type = 'button'; x.title = g.tip; if (g.ic) x.setAttribute('aria-label', g.name); if (g.act) x.dataset.act = g.act; x.onclick = g.fn; acts.append(x); }
+  if (o.pid) l.dataset.pid = o.pid;
   l.append(el('span', 'ptdot'), body, age, acts);
   return l;
 }
@@ -3304,21 +3318,21 @@ function pointRowEl(o) {
 // et « Abandonner » sont offerts ; `extra` : un sous-texte de plus, en tête (la session, dans une liste à plat).
 function todoRowEl(who, p, resume, close, extra) {
   const acts = [];
-  if (resume) acts.push({ txt: T('Reprendre', 'Resume'), tip: resume.tip, fn: resume.fn, pri: true });
-  if (close) acts.push({ txt: '✓', ic: true, name: T('Fait', 'Done'), tip: T('Fait — ce point est réglé : il quitte la liste', 'Done — this point is settled: it leaves the list'), fn: () => pointSet(who, p, 'done') },
-    { txt: '✕', ic: true, name: T('Abandonner', 'Drop'), tip: T('Abandonner — ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'Drop — this point is not to be followed (or was not one): it leaves the list'), fn: () => pointSet(who, p, 'dropped') });
+  if (resume) acts.push({ txt: T('Reprendre', 'Resume'), tip: resume.tip, fn: resume.fn, pri: true, act: 'main' });
+  if (close) acts.push({ txt: '✓', ic: true, act: 'done', name: T('Fait', 'Done'), tip: T('Fait — ce point est réglé : il quitte la liste', 'Done — this point is settled: it leaves the list'), fn: () => pointSet(who, p, 'done') },
+    { txt: '✕', ic: true, act: 'drop', name: T('Abandonner', 'Drop'), tip: T('Abandonner — ce point n’est pas à suivre (ou n’en était pas un) : il quitte la liste', 'Drop — this point is not to be followed (or was not one): it leaves the list'), fn: () => pointSet(who, p, 'dropped') });
   const read = p.awaits && p.awaits.at ? T('État lu il y a ' + ago(data.now - p.awaits.at), 'Status read ' + ago(data.now - p.awaits.at) + ' ago') : '';
-  return pointRowEl({ tone: pointTone(p), text: p.text, since: p.since, acts,
+  return pointRowEl({ pid: who.sessionId + ':' + p.id, tone: pointTone(p), text: p.text, since: p.since, acts,
     subs: [extra, p.wait ? { text: T('attend : ', 'waits for: ') + p.wait } : null, ...pointAwaitParts(p).map(g => ({ cls: 'aw' + (g.done ? ' ok' : ''), text: g.text, tip: read }))] });
 }
 // Un point d'attention (une ligne d'attentionRows). `confirmTip` : où répondre pour changer le choix ; `ask` : ce que
 // fait « Demander à un collègue » (absent : pas offert).
 function caveatRowEl(who, r, confirmTip, ask, extra) {
   const acts = [];
-  if (r.acts.includes('seen')) acts.push({ txt: T('Vu', 'Seen'), pri: true, tip: T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the point no longer holds the session'), fn: () => attentionAck(who, r, 'seen') });
-  if (r.acts.includes('confirmed')) acts.push({ txt: T('Confirmer', 'Confirm'), pri: true, tip: confirmTip, fn: () => attentionAck(who, r, 'confirmed') });
+  if (r.acts.includes('seen')) acts.push({ txt: T('Vu', 'Seen'), pri: true, act: 'main', tip: T('J’en ai pris connaissance : le point ne retient plus la session', 'I have read it: the point no longer holds the session'), fn: () => attentionAck(who, r, 'seen') });
+  if (r.acts.includes('confirmed')) acts.push({ txt: T('Confirmer', 'Confirm'), pri: true, act: 'main', tip: confirmTip, fn: () => attentionAck(who, r, 'confirmed') });
   if (ask && r.acts.includes('ask')) acts.push({ txt: T('Demander à un collègue', 'Ask a colleague'), tip: T('Prépare dans ta réponse la consigne qui fait poser la question sur Teams — rien n’est envoyé tant que tu ne l’envoies pas', 'Prepares in your reply the instruction that has the question asked on Teams — nothing is sent until you send it'), fn: ask });
-  return pointRowEl({ tone: r.open ? 'read' + (r.def ? ' def' : '') : 'ack', text: r.text, since: r.since, acts,
+  return pointRowEl({ pid: who.sessionId + ':' + r.id, tone: r.open ? 'read' + (r.def ? ' def' : '') : 'ack', text: r.text, since: r.since, acts,
     subs: [extra, { cls: 'lb', text: r.label }, r.ticket ? { text: r.ticket } : null, r.state ? { text: '✓ ' + r.state } : null] });
 }
 // LE TRI DES POINTS, pour l'écran « Points à traiter » et le bloc du détail : d'abord ce qui peut se traiter maintenant.
@@ -3472,6 +3486,7 @@ function renderPoints(force) {
   tools.append(q, ord); bar.append(tools); main.append(bar);
   if (V.rows.some(r => r.kind !== 'closed')) { const sum = el('div', 'meta ptsum'), a = el('a', 'lnk', T('filtrer la liste sur ces sessions', 'filter the list on these sessions')); a.href = '#'; a.title = stateToken('points'); a.onclick = e => { e.preventDefault(); if (activeState() !== 'points') filterState('points'); };
     sum.append('📌 ' + plural(V.total, 'point', 'points') + T(' sur ' + plural(V.rows.length, 'session', 'sessions'), ' across ' + plural(V.rows.length, 'session', 'sessions')) + ' · ', a); main.append(sum); }
+  if (canWrite) { const keys = el('div', 'meta ptkeys'); for (const [k, t] of [['j', ''], ['k', T('se déplacer', 'move')], ['r', T('reprendre, vu, confirmer', 'resume, seen, confirm')], ['f', T('fait', 'done')], ['x', T('abandonner', 'drop')], ['z', T('annuler', 'undo')]]) { keys.append(el('kbd', null, k), t ? ' ' + t + '   ' : ' '); } main.append(keys); }
   const shown = rows.map(r => { const s = pointsShown(r, ptTab); return s ? { r, ...s } : null; }).filter(Boolean);
   if (!shown.length) {
     const other = ptTab === 'now' ? pointsMix([], rows.flatMap(r => r.points)) : '';
@@ -3495,6 +3510,9 @@ function renderPoints(force) {
     if (it) { const a = el('a', 'lnk', name); a.href = '#'; a.title = T('Ouvrir cette session', 'Open this session'); a.onclick = e => { e.preventDefault(); select(r.key); }; h.append(a); } else h.append(name);
     h.append(el('span', 'tx', ' — ' + (r.kind === 'closed' ? T('fermée', 'closed') : (LABEL[r.state] || r.state) + (r.machine ? ' · 🖧 ' + r.machine : ''))));
     h.append(el('span', 'ptn', pointsMix(r.caveats, r.points)));
+    if (s.points.length > 1) { const w = el('span', 'twb'), b = el('button', 'ptall', T('Tout fait', 'All done')); b.type = 'button';
+      b.title = T('Marque faits les ' + s.points.length + ' points à reprendre affichés pour cette session — annulable', 'Marks done the ' + s.points.length + ' points to resume shown for this session — can be undone');
+      b.onclick = () => pointSetMany(sess(r).who, s.points); w.append(b); h.append(w); }
     card.append(h);
     for (const c of s.caveats) card.append(cavEl(r, c));
     for (const p of pointsOrder(s.points)) card.append(ptEl(r, p));
@@ -3507,16 +3525,63 @@ function renderPoints(force) {
     main.append(card);
   }
   main.scrollTop = keepScroll;
+  if (ptCur != null) pointsCursor(0);
   if (typing) { q.focus(); q.setSelectionRange(typing[0], typing[1]); }
 }
-// Fait ou abandonné (serveur : /api/point). La liste revient avec l'état suivant.
+// Fait ou abandonné (serveur : /api/point). La liste revient avec l'état suivant, et le geste s'annule (pointUndoOffer).
 async function pointSet(it, p, state) {
   if (!canWrite) return;
-  try {
-    const r = await fetch(sx(it, '/api/point'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: it.sessionId, point: p.id, state }) });
-    if (!r.ok) say(T('ce point n’est plus dans la liste', 'this point is no longer in the list'));
-  } catch { say(T('échec de la demande', 'request failed')); }
+  const ko = await pointPost(it, p.id, state);
+  if (ko) say(ko); else pointUndoOffer([{ who: it, id: p.id }], state === 'done' ? T('Point marqué fait', 'Point marked done') : T('Point abandonné', 'Point dropped'));
   tick();
+}
+// Un geste sur un point ; '' : fait, sinon ce qu'il faut en dire.
+async function pointPost(who, id, state) {
+  try {
+    const r = await fetch(sx(who, '/api/point'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: who.sessionId, point: id, state }) });
+    return r.ok ? '' : T('ce point n’est plus dans la liste', 'this point is no longer in the list');
+  } catch { return T('échec de la demande', 'request failed'); }
+}
+// « Tout fait » d'une carte de l'écran : les points restés ouverts qu'elle montre, d'un seul geste, annulable d'un seul.
+async function pointSetMany(who, points) {
+  if (!canWrite) return;
+  const done = []; for (const p of points) if (!(await pointPost(who, p.id, 'done'))) done.push({ who, id: p.id });
+  if (done.length) pointUndoOffer(done, T(done.length + ' points marqués faits', done.length + ' points marked done')); else say(T('ces points ne sont plus dans la liste', 'these points are no longer in the list'));
+  tick();
+}
+// ANNULER le dernier geste sur des points (fait, abandonné, vu, confirmé) : proposé dans le message du bas de l'écran,
+// et par la touche z sur l'écran « Points à traiter ». Le serveur ne rouvre que ce que la personne a fermé.
+let ptUndo = null;
+function pointUndoOffer(items, text) {
+  ptUndo = { items };
+  toast(text); const b = $('toast'), a = el('button', 'ta', T('Annuler', 'Undo')); a.type = 'button'; a.onclick = () => { b.hidden = true; pointUndo(); };
+  b.lastChild.before(a); clearTimeout(toastTimer); toastTimer = setTimeout(() => { if (a.isConnected) b.hidden = true; }, 10000);
+}
+async function pointUndo() {
+  const u = ptUndo; if (!u || !canWrite) { say(T('rien à annuler', 'nothing to undo')); return; }
+  ptUndo = null; let ko = 0;
+  for (const x of u.items) if (await pointPost(x.who, x.id, 'open')) ko++;
+  say(ko ? T(ko === u.items.length ? 'annulation impossible : ce point ne peut plus être rouvert' : ko + ' points non rouverts', ko === u.items.length ? 'undo failed: this point can no longer be reopened' : ko + ' points not reopened') : T('geste annulé', 'undone'));
+  tick();
+}
+// CLAVIER de l'écran « Points à traiter » : j / k déplacent le curseur, r fait le geste principal de la ligne
+// (Reprendre, Vu, Confirmer), f la dit faite, x l'abandonne, z annule le dernier geste. Rend vrai si la touche est prise.
+function pointsRows() { return [...$('main').querySelectorAll('.ptrow[data-pid]')].filter(r => r.offsetParent !== null); }
+function pointsCursor(move) {
+  const rows = pointsRows(), id = pointsStep(rows.map(r => r.dataset.pid), ptCur, ptCurAt, move);
+  for (const r of rows) r.classList.toggle('cur', r.dataset.pid === id);
+  ptCur = id; const at = rows.findIndex(r => r.dataset.pid === id); if (at >= 0) ptCurAt = at;
+  if (move && at >= 0) rows[at].scrollIntoView({ block:'nearest' });
+  return at >= 0 ? rows[at] : null;
+}
+function pointsKey(e) {
+  if (e.key === 'j' || e.key === 'k') { e.preventDefault(); pointsCursor(e.key === 'j' ? 1 : -1); return true; }
+  if (e.key === 'z') { e.preventDefault(); pointUndo(); return true; }
+  const act = { r: 'main', f: 'done', x: 'drop' }[e.key]; if (!act) return false;
+  e.preventDefault();
+  const row = pointsCursor(0), b = row && row.querySelector('button[data-act="' + act + '"]');
+  if (!row) say(T('choisis d’abord un point : j ou k', 'pick a point first: j or k')); else if (!b || b.offsetParent === null) say(T('ce geste ne vaut pas pour ce point', 'this gesture does not apply to this point')); else b.click();
+  return true;
 }
 const schedOf = it => (it && Array.isArray(it.scheduled) ? it.scheduled : []);
 const schedFragile = it => schedOf(it).filter(j => !j.durable);
@@ -11079,6 +11144,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter') { let it = selected && flat.includes(selected) && byKey(selected); if (!it && inSearch && flat.length) { select(flat[0], true); it = byKey(flat[0]); } if (it) primary(it); return; }
   if (inSearch) return;
   if (reviewMode && rvKey(e)) return;
+  if (pointsMode && pointsKey(e)) return;
   if (e.key === '/') { e.preventDefault(); if (document.body.classList.contains('rail')) setPeek(true); $('q').focus(); $('q').select(); }
   else if (e.key === 'n') { const todo = allItems().filter(it => TODO.includes(it.state)).sort((a, b) => TODO.indexOf(a.state) - TODO.indexOf(b.state) || a.since - b.since);
     if (!todo.length) { say(T('rien à traiter', 'nothing to handle')); return; } const i = todo.findIndex(it => it.key === selected); const it = todo[(i + 1) % todo.length]; select(it.key, true); openTab(it); }

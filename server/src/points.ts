@@ -144,6 +144,13 @@ export function closes(kind: PointKind, state: string): state is PointClose {
 export function setPoint(points: readonly OpenPoint[], id: string, state: PointClose, now: number, by: 'user' | 'session' = 'user'): OpenPoint[] {
   return trimPoints(points.map((p) => (p.id === id && p.state === 'open' && closes(kindOf(p), state) ? { ...p, state, closedAt: now, by } : p)));
 }
+/** L'annulation d'un geste de la personne : le point qu'ELLE a fermé (fait, abandonné, vu, confirmé) redevient ouvert.
+ *  Un point que le modèle a dit fait, ou que la session a retiré, ne se rouvre pas ainsi. null : rien à rouvrir.
+ *  Pure : testée. */
+export function reopenPoint(points: readonly OpenPoint[], id: string): OpenPoint[] | null {
+  const p = points.find((x) => x.id === id && x.state !== 'open' && x.by === 'user'); if (!p) return null;
+  return points.map((x) => { if (x !== p) return x; const { closedAt: _closedAt, by: _by, ...rest } = x; return { ...rest, state: 'open' }; });
+}
 /** Un point que la session déclare : ajouté à la liste, ou le point ouvert de même texte s'il existe déjà. Un texte
  *  est un refus. Pure : testée. */
 export function declarePoint(points: readonly OpenPoint[], kind: unknown, text: unknown, ticket: unknown, now: number): { points: OpenPoint[]; point: OpenPoint } | string {
@@ -317,6 +324,14 @@ export class Points {
     const e = this.entries.get(sessionId), p = e?.points.find((x) => x.id === id && x.state === 'open');
     if (!e || !p || !closes(kindOf(p), state)) return false;
     e.points = setPoint(e.points, id, state, this.now(), by); e.at = this.now(); this.save(); return true;
+  }
+  /** « Annuler » sur la page : le point que la personne vient de fermer redevient ouvert (chez la session qui a repris
+   *  les points, après une passation). false : point inconnu, encore ouvert, ou fermé par quelqu'un d'autre. */
+  reopen(sessionId: string, id: string): boolean {
+    if (!this.ask) this.load();
+    const e = this.entries.get(this.heirOf(sessionId)), r = e ? reopenPoint(e.points, id) : null;
+    if (!e || !r) return false;
+    e.points = r; e.at = this.now(); this.save(); return true;
   }
   /** Un point que la session déclare (`sd caveat`). Un texte est un refus. */
   declare(sessionId: string, kind: unknown, text: unknown, ticket: unknown): OpenPoint | string {
