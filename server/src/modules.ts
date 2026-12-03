@@ -204,8 +204,10 @@ export const DEFAULT_MODELS: readonly ModelCost[] = Object.freeze([
   { match: 'mythos', label: 'Mythos', cost: 2, note: '8 $ / 40 $', offer: false },
 ]);
 export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null, mcpHidden: [], autoSubmitAnswers: false, accounts: [] };
-/** Ordre « Lancer maintenant » d'un automate : `python <cli> <args…>`. `confirm` non vide ⇒ la page demande avant. */
-export interface AutomationOrder { id: string; label: string; args: string[]; confirm: string }
+/** Ordre « Lancer maintenant » d'un automate : `python <cli> <args…>`, ou, avec `session`, une session Claude
+ *  INTERACTIVE ouverte dans `cwd` avec `prompt` pour premier message (un travail qu'on suit en direct). `confirm` non
+ *  vide ⇒ la page demande avant. */
+export interface AutomationOrder { id: string; label: string; args: string[]; session: { cwd: string; prompt: string } | null; confirm: string }
 /** Ce qu'un automate dit de ce qu'il surveille : `field` = clé de la ligne d'historique, les listes = ses valeurs. */
 export interface AutomationHealth { field: string; ok: string[]; warn: string[]; error: string[] }
 export interface AutomationDef {
@@ -272,6 +274,12 @@ function orderArgs(v: unknown): string[] | null {
   if (!Array.isArray(v) || v.length > 20) return null;
   return v.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 200 && !/[\r\n"]/.test(a)) ? v as string[] : null;
 }
+/** `session` d'un ordre : un dossier absolu et un premier message (4000 caractères, sauts de ligne gardés) ; sinon null. */
+function orderSession(v: unknown, env: PathEnv): { cwd: string; prompt: string } | null {
+  const o = obj(v); if (!o) return null;
+  const cwd = absPath(o.cwd, env); const prompt = typeof o.prompt === 'string' ? o.prompt.trim() : '';
+  return cwd && prompt && prompt.length <= 4000 ? { cwd, prompt } : null;
+}
 /** `health` d'un automate : une clé simple et au moins une valeur rangée (10 par liste, 40 caractères) ; sinon null. */
 export function parseHealth(v: unknown): AutomationHealth | null {
   const h = obj(v); if (!h || typeof h.field !== 'string' || !/^[A-Za-z_][\w-]{0,39}$/.test(h.field) || h.field === 'pass') return null;
@@ -290,11 +298,12 @@ export function parseAutomations(v: unknown, env: PathEnv): AutomationDef[] {
     seen.add(id);
     const cli = absPath(a.cli, env);
     const orders: AutomationOrder[] = []; const oseen = new Set<string>();
-    if (cli && Array.isArray(a.orders)) {
+    if (Array.isArray(a.orders)) {
       for (const y of a.orders.slice(0, 6)) {
-        const o = obj(y); const oid = typeof o?.id === 'string' ? o.id : ''; const ol = text(o?.label, 40); const args = orderArgs(o?.args);
+        const o = obj(y); const oid = typeof o?.id === 'string' ? o.id : ''; const ol = text(o?.label, 40);
+        const session = orderSession(o?.session, env); const args = session ? [] : cli ? orderArgs(o?.args) : null;
         if (!o || !ID.test(oid) || oseen.has(oid) || !ol || !args) continue;
-        oseen.add(oid); orders.push({ id: oid, label: ol, args, confirm: typeof o.confirm === 'string' ? o.confirm.trim().slice(0, 400) : '' });   // texte de confirm() : sauts de ligne gardés
+        oseen.add(oid); orders.push({ id: oid, label: ol, args, session, confirm: typeof o.confirm === 'string' ? o.confirm.trim().slice(0, 400) : '' });   // texte de confirm() : sauts de ligne gardés
       }
     }
     const every = typeof a.everyMinutes === 'number' && Number.isFinite(a.everyMinutes) && a.everyMinutes >= 1 && a.everyMinutes <= 7 * 24 * 60 ? a.everyMinutes : null;

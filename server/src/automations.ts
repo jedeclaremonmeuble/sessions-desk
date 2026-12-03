@@ -5,11 +5,14 @@
 // CONTRAT. Chaque ligne d'historique porte une clé `pass`, au même format pour tous les automates :
 //   {"pass": {"v": 1, "status": "ok", "level": "ok", "summary": "…", "startedAt": "2026-11-20T08:00:16Z",
 //             "minutes": 2.4, "runDir": "C:\\…\\runs\\20261120-080001", "sessionId": "…", "costUsd": 2.48,
-//             "files": ["recap.md"], "quiet": false, "dryRun": false}}
+//             "files": ["recap.md"], "quiet": false, "dryRun": false,
+//             "details": [{"title": "Supprimés", "items": ["…"], "open": true}]}}
 // - status : ok (la passe a agi), nothing (rien à faire), dry-run, conflict, rejected, failed ;
 // - level  : santé de la PASSE (ok, warn, error), pas celle de ce qu'elle surveille ; la page notifie sur error ;
 // - quiet  : passe sans effet ni problème, résumée dans l'en-tête du groupe au lieu d'une ligne ;
-// - files  : noms de fichiers présents dans runDir, les seuls que GET /api/automations/file accepte de servir.
+// - files  : noms de fichiers présents dans runDir, les seuls que GET /api/automations/file accepte de servir ;
+// - details: compte rendu de la passe en sections (titre, lignes, ouverte ou repliée), facultatif : le détail de la
+//            passe le montre, pour un script qui n'a ni conversation ni fichier. Lu par GET /api/automations/details.
 // Le reste de la ligne appartient à l'automate et n'est pas lu. Une ligne sans `pass` compte comme une passe
 // silencieuse « issue inconnue ».
 //
@@ -45,8 +48,11 @@ export interface Pass {
   minutes: number | null; costUsd: number | null; sessionId: string | null;
   files: string[]; quiet: boolean; dryRun: boolean;
   health: PassHealth | null;    // ce que la passe dit de ce qu'elle surveille (automate déclaré avec `health`)
+  details: PassSection[];       // compte rendu en sections ; la page ne reçoit que leur nombre et le demande à part
   runDir: string | null;        // gardé côté serveur (fichiers) ; jamais envoyé à la page
 }
+/** Une section du compte rendu d'une passe : un titre, des lignes, ouverte d'emblée ou repliée. */
+export interface PassSection { title: string; items: string[]; open: boolean }
 export interface PassHealth { level: 'ok' | 'warn' | 'error' | 'unknown'; label: string }
 export interface RunningPass { run: string; runDir: string; sessionId: string; pid: number; at: number }
 
@@ -62,6 +68,23 @@ export function healthOf(line: Record<string, unknown>, h: AutomationHealth | nu
   return { level: h.error.includes(label) ? 'error' : h.warn.includes(label) ? 'warn' : h.ok.includes(label) ? 'ok' : 'unknown', label };
 }
 
+/** `pass.details` → sections lisibles : 12 sections au plus, titre de 80 caractères, 200 lignes de 300 caractères
+ *  par section ; une section sans titre est ignorée, une ligne vide ou qui n'est pas du texte aussi. Pure. */
+export function detailsOf(v: unknown): PassSection[] {
+  if (!Array.isArray(v)) return [];
+  const out: PassSection[] = [];
+  for (const x of v) {
+    if (out.length >= 12) break;
+    if (!x || typeof x !== 'object' || Array.isArray(x)) continue;
+    const s = x as Record<string, unknown>;
+    const title = typeof s.title === 'string' ? s.title.trim().slice(0, 80) : '';
+    if (!title) continue;
+    const items = Array.isArray(s.items) ? s.items.filter((i): i is string => typeof i === 'string' && !!i.trim()).slice(0, 200).map((i) => i.trim().slice(0, 300)) : [];
+    out.push({ title, items, open: s.open === true });
+  }
+  return out;
+}
+
 /** Une ligne d'historique → passe ; null si elle n'est pas datée (illisible ou sans heure de début). Pure. */
 export function passOf(line: unknown, healthDef: AutomationHealth | null = null): Pass | null {
   if (!line || typeof line !== 'object' || Array.isArray(line)) return null;
@@ -71,7 +94,7 @@ export function passOf(line: unknown, healthDef: AutomationHealth | null = null)
   const at = started ? Date.parse(started) : NaN;
   if (!Number.isFinite(at)) return null;
   const health = healthOf(l, healthDef);
-  if (!p) return { run: started!, at, status: 'unknown', level: 'ok', summary: 'issue inconnue (ligne sans clé « pass »)', minutes: null, costUsd: null, sessionId: null, files: [], quiet: true, dryRun: false, health, runDir: null };
+  if (!p) return { run: started!, at, status: 'unknown', level: 'ok', summary: 'issue inconnue (ligne sans clé « pass »)', minutes: null, costUsd: null, sessionId: null, files: [], quiet: true, dryRun: false, health, details: [], runDir: null };
   const runDir = str(p.runDir);
   const status = typeof p.status === 'string' && STATUSES.has(p.status) ? p.status : 'unknown';
   const level = typeof p.level === 'string' && LEVELS.has(p.level) ? p.level : status === 'failed' || status === 'rejected' ? 'error' : 'ok';
@@ -81,7 +104,7 @@ export function passOf(line: unknown, healthDef: AutomationHealth | null = null)
     run: runDir ? basename(runDir) : started!, at, status, level,
     summary: typeof p.summary === 'string' && p.summary.trim() ? p.summary.trim().slice(0, 300) : status === 'unknown' ? 'issue inconnue' : status,
     minutes: num(p.minutes), costUsd: num(p.costUsd), sessionId: sessionId && SID.test(sessionId) ? sessionId.toLowerCase() : null,
-    files, quiet: p.quiet === true, dryRun: p.dryRun === true, health, runDir,
+    files, quiet: p.quiet === true, dryRun: p.dryRun === true, health, details: detailsOf(p.details), runDir,
   };
 }
 /** Un nom de fichier seul : ni séparateur, ni « . » / « .. », ni lecteur. */
@@ -204,9 +227,10 @@ export function passAlerts(passes: Pass[], after: number): Pass[] {
   return out;
 }
 
-/** Ce que la page reçoit d'une passe : jamais le chemin de son dossier. */
-const passView = (p: Pass): Omit<Pass, 'runDir'> & { hasDir: boolean } => {
-  const { runDir: dir, ...v } = p; return { ...v, hasDir: !!dir };
+/** Ce que la page reçoit d'une passe : jamais le chemin de son dossier ; de son compte rendu, le nombre de sections
+ *  (la page le demande à l'ouverture de la passe : la liste est relue toutes les quelques secondes). */
+export const passView = (p: Pass): Omit<Pass, 'runDir' | 'details'> & { hasDir: boolean; details: number } => {
+  const { runDir: dir, details, ...v } = p; return { ...v, hasDir: !!dir, details: details.length };
 };
 
 /**
@@ -238,7 +262,7 @@ export function automationView(d: AutomationDef, passes: Pass[], present: boolea
     // Ce que l'automate surveille, d'après sa dernière passe qui le dit (null : automate sans `health`, ou rien dit en 8 jours).
     health: seen ? { ...seen.health!, at: seen.at, run: seen.run, summary: seen.summary, dryRun: seen.dryRun } : null,
     id: d.id, label: d.label, icon: d.icon, everyMinutes: d.everyMinutes, present, files: !!d.runs,
-    orders: d.orders.map((o) => ({ id: o.id, label: o.label, confirm: o.confirm })),
+    orders: d.orders.map((o) => ({ id: o.id, label: o.label, confirm: o.confirm, session: !!o.session })),
     running: running ? { run: running.run, sessionId: running.sessionId, pid: running.pid, at: running.at } : null,
     passes: loud.slice(-MAX_PASSES).reverse().map(passView),
     quietToday: today.length - loud.length,
@@ -263,6 +287,8 @@ export class Automations {
   #tails = new Map<string, HistoryTail>();
   #cmd: { at: number; map: Map<number, string> } = { at: 0, map: new Map() };
   #alertFrom = new Map<string, number>();
+  /** Ouvre une session interactive (ordre `session`) : null si l'onglet s'ouvre, sinon la raison. Posé par le serveur. */
+  openSession: ((cwd: string, prompt: string, name: string) => Promise<string | null>) | null = null;
 
   constructor(d: Dashboard) {
     this.d = d; this.defs = d.cfg.modules.automations;
@@ -306,11 +332,23 @@ export class Automations {
     } catch { return { status: 404 }; }
   }
 
+  /** Compte rendu d'une passe (`details`), pour son détail dans la page. */
+  details(id: string, run: string): { status: number; body: { sections: PassSection[] } | Record<string, never> } {
+    if (!this.defs.some((x) => x.id === id)) return { status: 404, body: {} };
+    const p = this.#tail(id).passes.find((x) => x.run === run);
+    return p ? { status: 200, body: { sections: p.details } } : { status: 404, body: {} };
+  }
+
   /** « Lancer maintenant » : `python <cli> <args>` détaché, sortie dans un journal du dossier temporaire. Réponse
    *  après 1,5 s au plus : la commande tourne encore, a fini, ou s'est arrêtée en erreur (verrou d'une passe en cours…). */
   async order(id: string, orderId: string): Promise<{ status: number; body: Record<string, unknown> }> {
     const a = this.defs.find((x) => x.id === id); const o = a?.orders.find((x) => x.id === orderId);
     if (!a || !o) return { status: 400, body: { error: T('ordre inconnu', 'unknown order') } };
+    if (o.session) {
+      if (!this.openSession) return { status: 500, body: { error: T('ouverture de session indisponible', 'cannot open a session') } };
+      const err = await this.openSession(o.session.cwd, o.session.prompt, `${a.label} — ${o.label}`);
+      return err ? { status: 409, body: { error: err } } : { status: 200, body: { session: true } };
+    }
     const log = join(this.d.cfg.temp, `sessions-desk-automation-${a.id}-${new Date().toISOString().replace(/[:.]/g, '-')}.log`);
     let fd: number;
     try { fd = openSync(log, 'a'); } catch (e) { return { status: 500, body: { error: T(`journal impossible : ${(e as Error).message}`, `could not open the log: ${(e as Error).message}`) } }; }

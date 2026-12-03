@@ -137,6 +137,14 @@ describe('éditeur embarqué (page/vendor/monaco)', () => {
   });
 });
 
+describe('routes des automates (automations.ts)', () => {
+  test('passes, fichiers et compte rendu se lisent à distance ; un ordre est une action, jamais à distance', () => {
+    for (const p of ['/api/automations', '/api/automations/file', '/api/automations/details']) { expect(REMOTE_OK.has(p), p).toBe(true); expect(ACTIONS.has(p), p).toBe(false); }
+    expect(ACTIONS.has('/api/automations/order')).toBe(true);
+    expect(REMOTE_OK.has('/api/automations/order')).toBe(false);
+  });
+});
+
 describe('routes des worktrees (worktrees.ts)', () => {
   test('la liste se lit à distance ; supprimer est une action, jamais à distance', () => {
     expect(REMOTE_OK.has('/api/worktrees')).toBe(true);

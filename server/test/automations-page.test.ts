@@ -70,3 +70,13 @@ describe('automationCard', () => {
     expect(none.lines[0][0]).toBe('historique');
   });
 });
+
+describe('passSectionTitle', () => {
+  const T = (fr: string) => fr;
+  const passSectionTitle = new Function('T', `${/\nfunction passSectionTitle\(s\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return passSectionTitle;`)(T) as (s: unknown) => string;
+  test('titre suivi du nombre de lignes quand il y en a plusieurs, « aucun » quand il n’y en a pas', () => {
+    expect(passSectionTitle({ title: 'Supprimés', items: ['a'] })).toBe('Supprimés');
+    expect(passSectionTitle({ title: 'Gardés — pas mergé', items: ['a', 'b', 'c'] })).toBe('Gardés — pas mergé · 3');
+    expect(passSectionTitle({ title: 'Erreurs', items: [] })).toBe('Erreurs · aucun');
+  });
+});

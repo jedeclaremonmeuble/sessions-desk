@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { automationView, Automations, HistoryTail, nextPass, passAlerts, passOf, runningPasses, type Pass } from '../src/automations.ts';
+import { automationView, Automations, HistoryTail, nextPass, passAlerts, passOf, passView, runningPasses, type Pass } from '../src/automations.ts';
 import { modulesView, parseAutomations, parseModules, type AutomationDef } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -43,9 +43,19 @@ describe('configuration', () => {
     expect(list.map((a) => a.id)).toEqual(['rapport', 'sans-cli']);
     expect(list[0]).toEqual({ id: 'rapport', label: 'Rapport', icon: '📊', history: 'C:\\Users\\moi\\AppData\\Local\\s\\history.jsonl', runs: 'C:\\Users\\moi\\AppData\\Local\\s\\runs',
       cli: 'C:\\s\\run.py', python: 'python', everyMinutes: 60,
-      orders: [{ id: 'blanc', label: 'À blanc', args: ['run', '--dry-run'], confirm: '' }, { id: 'vrai', label: 'Publier', args: ['run'], confirm: 'Publier ?' }], health: null });
+      orders: [{ id: 'blanc', label: 'À blanc', args: ['run', '--dry-run'], session: null, confirm: '' }, { id: 'vrai', label: 'Publier', args: ['run'], session: null, confirm: 'Publier ?' }], health: null });
     expect(list[1]).toMatchObject({ runs: '', cli: '', orders: [], everyMinutes: null });     // sans commande : aucun ordre
     expect(modulesView(parseModules({ modules: { automations: list } }, env)).automations).toBe(true);
+  });
+  test('ordre « session » : dossier absolu et premier message, même sans commande ; sinon ignoré', () => {
+    const [a] = parseAutomations([{ id: 'purge', label: 'Purge', history: 'C:\\h.jsonl', orders: [
+      { id: 'guidee', label: 'Purge guidée', session: { cwd: '%LOCALAPPDATA%\\x', prompt: 'Ligne 1\nLigne 2' }, confirm: 'Ouvrir ?' },
+      { id: 'relatif', label: 'Relatif', session: { cwd: 'x', prompt: 'p' } },
+      { id: 'vide', label: 'Vide', session: { cwd: 'C:\\x', prompt: '  ' } },
+      { id: 'long', label: 'Long', session: { cwd: 'C:\\x', prompt: 'p'.repeat(4001) } },
+      { id: 'args', label: 'Sans commande', args: ['run'] },
+    ] }], env);
+    expect(a!.orders).toEqual([{ id: 'guidee', label: 'Purge guidée', args: [], session: { cwd: 'C:\\Users\\moi\\AppData\\Local\\x', prompt: 'Ligne 1\nLigne 2' }, confirm: 'Ouvrir ?' }]);
   });
 });
 
@@ -59,6 +69,21 @@ describe('ligne d\'historique', () => {
     expect(passOf({ pass: { startedAt: iso(NOW), status: 'rejected' } })).toMatchObject({ status: 'rejected', level: 'error', summary: 'rejected' });
     expect(passOf({ pass: { startedAt: iso(NOW), status: 'bizarre', level: 'pire' } })).toMatchObject({ status: 'unknown', level: 'ok' });
     for (const x of [null, 3, [], {}, { pass: { startedAt: 'pas une date' } }]) expect(passOf(x)).toBeNull();
+  });
+  test('compte rendu « details » : sections bornées ; la page n\'en reçoit que le nombre', () => {
+    const many = Array.from({ length: 250 }, (_, i) => 'l' + i);
+    const p = passOf(JSON.parse(line(NOW, { details: [
+      { title: ' Supprimés ', items: ['  C:/a  ', '', 3, 'x'.repeat(400)], open: true },
+      { title: '', items: ['sans titre'] }, 'pas un objet', [],
+      { title: 'Gardés — pas mergé', items: many, open: 'oui' },
+      { title: 'Erreurs' },
+    ] })))!;
+    expect(p.details.map((s) => [s.title, s.items.length, s.open])).toEqual([['Supprimés', 2, true], ['Gardés — pas mergé', 200, false], ['Erreurs', 0, false]]);
+    expect(p.details[0]!.items).toEqual(['C:/a', 'x'.repeat(300)]);
+    expect(passOf(JSON.parse(line(NOW, { details: Array.from({ length: 20 }, (_, i) => ({ title: 't' + i })) })))!.details).toHaveLength(12);
+    expect(passOf(JSON.parse(line(NOW, {})))!.details).toEqual([]);
+    expect(passView(p)).toMatchObject({ details: 3, hasDir: false });
+    expect(passView(p)).not.toHaveProperty('runDir');
   });
 });
 
@@ -135,7 +160,7 @@ describe('vue d\'un automate', () => {
 });
 
 describe('prochaine passe', () => {
-  const P = (at: number): Pass => ({ run: String(at), at, level: 'ok', status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, runDir: null });
+  const P = (at: number): Pass => ({ run: String(at), at, level: 'ok', status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, details: [], runDir: null });
   test('à l\'heure habituelle de la tâche, même après une passe lancée à la main', () => {
     const hourly = [0, 1, 2, 3].map((h) => P(MIDNIGHT + h * H + 15000)).concat(P(MIDNIGHT + 3 * H + 36 * 60000));
     expect(nextPass(hourly, 60, MIDNIGHT + 3 * H + 40 * 60000)).toBe(MIDNIGHT + 4 * H);
@@ -166,7 +191,7 @@ describe('passe en cours', () => {
 });
 
 describe('notifications : échecs seulement', () => {
-  const P = (at: number, level: string): Pass => ({ run: String(at), at, level, status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, runDir: null });
+  const P = (at: number, level: string): Pass => ({ run: String(at), at, level, status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, details: [], runDir: null });
   test('toute passe en erreur ; la 2e alerte d\'affilée une seule fois ; rien avant le point de départ', () => {
     const ps = [P(1, 'error'), P(2, 'warn'), P(3, 'warn'), P(4, 'warn'), P(5, 'ok'), P(6, 'warn'), P(7, 'error'), P(8, 'warn')];
     expect(passAlerts(ps, 0).map((p) => p.at)).toEqual([1, 3, 7]);
@@ -194,7 +219,7 @@ describe('fichiers et ordres (module complet)', () => {
     const m = process.argv[2];
     if (m === 'ko') { console.log('une passe tourne déjà (verrou)'); process.exit(3); }
     if (m === 'lent') setTimeout(() => {}, 2500); else console.log('fini : ' + process.argv.slice(2).join(' '));`),
-    orders: [{ id: 'ko', label: 'KO', args: ['ko'], confirm: '' }, { id: 'lent', label: 'Lent', args: ['lent'], confirm: '' }, { id: 'ok', label: 'OK', args: ['ok', '--dry-run'], confirm: '' }] });
+    orders: [{ id: 'ko', label: 'KO', args: ['ko'], session: null, confirm: '' }, { id: 'lent', label: 'Lent', args: ['lent'], session: null, confirm: '' }, { id: 'ok', label: 'OK', args: ['ok', '--dry-run'], session: null, confirm: '' }] });
 
   test('fichier annoncé, dans le dossier de SA passe ; tout le reste refusé', () => {
     const m = fake([a]);
@@ -218,6 +243,27 @@ describe('fichiers et ordres (module complet)', () => {
     expect(await m.order('auto', 'ko')).toEqual({ status: 409, body: { error: 'la commande s\'est arrêtée (code 3) : une passe tourne déjà (verrou)', code: 3 } });
     expect(await m.order('auto', 'ok')).toEqual({ status: 200, body: { done: true, output: 'fini : ok --dry-run' } });
     expect(await m.order('auto', 'lent')).toEqual({ status: 200, body: { started: true } });
+  });
+
+  test('compte rendu d\'une passe : celui de SA passe ; automate ou passe inconnus ⇒ 404', () => {
+    const h2 = join(root, 'details.jsonl'); const t = now - 10 * 60000;
+    writeFileSync(h2, line(t, { details: [{ title: 'Supprimés', items: ['C:/wt/a'], open: true }] }) + '\n');
+    const m = fake([def({ id: 'purge', history: h2, runs: '' })]);
+    expect(m.details('purge', iso(t))).toEqual({ status: 200, body: { sections: [{ title: 'Supprimés', items: ['C:/wt/a'], open: true }] } });
+    expect(m.details('purge', iso(t - 60000)).status).toBe(404);
+    expect(m.details('autre', iso(t)).status).toBe(404);
+  });
+
+  test('ordre « session » : ouvre une session interactive, sans lancer la commande ; refus relayé', async () => {
+    const m = fake([def({ id: 's', orders: [{ id: 'guidee', label: 'Purge guidée', args: [], session: { cwd: 'C:\\x', prompt: 'Lance le skill' }, confirm: '' }] })]);
+    expect(await m.order('s', 'guidee')).toEqual({ status: 500, body: { error: 'ouverture de session indisponible' } });
+    const seen: string[][] = [];
+    m.openSession = async (cwd, prompt, name) => { seen.push([cwd, prompt, name]); return null; };
+    expect(await m.order('s', 'guidee')).toEqual({ status: 200, body: { session: true } });
+    expect(seen).toEqual([['C:\\x', 'Lance le skill', 'Ménage — Purge guidée']]);
+    m.openSession = async () => 'dossier non proposé';
+    expect(await m.order('s', 'guidee')).toEqual({ status: 409, body: { error: 'dossier non proposé' } });
+    expect((await m.view(now - 24 * H) as { automations: { orders: unknown[] }[] }).automations[0]!.orders).toEqual([{ id: 'guidee', label: 'Purge guidée', confirm: '', session: true }]);
   });
 
   test('vue et notifications : le premier passage se cale, une nouvelle passe en erreur est signalée une fois', async () => {
