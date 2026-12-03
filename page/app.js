@@ -1465,7 +1465,7 @@ async function loadUse() {
   if (data && !selected) renderDetail();
 }
 function usePanel() {
-  const wrap = el('details', 'usebox'); wrap.open = useOpen;
+  const wrap = el('details', 'usebox ovfold'); wrap.open = useOpen;
   const sum = el('summary', null, T('Ce qui a pesé cette semaine, par compte', 'What weighed this week, per account'));
   sum.title = T('Estimation d’après les transcripts de ce poste', 'An estimate from the transcripts of this machine'); wrap.append(sum);
   wrap.ontoggle = () => { if (wrap.open === useOpen) return; useOpen = wrap.open; try { sessionStorage.setItem('cc.use', useOpen ? '1' : '0'); } catch {} if (useOpen) void loadUse(); else clearTimeout(useTimer); renderDetail(); };
@@ -4004,8 +4004,7 @@ function restartPanel() {
   if (!canWrite) return null;
   const all = allItems(), { go, skip } = restartPlan(all), late = laterPlan(all, data && data.relaunchLater), pend = laterPending(), former = formerItems(), old = lateItems();
   if (!go.length && !skip.length && !late.length && !pend.length) return null;
-  const wrap = el('div');
-  wrap.append(el('h2', null, T('Relancer les sessions — ', 'Restart sessions — ') + go.length));
+  const sec = ovSec('', T('Relancer les sessions', 'Restart sessions'), go.length), wrap = el('div', 'ovbody'); sec.append(wrap);
   const act = el('div', 'actions');
   const b = el('button', 'primary', restartRunning() ? restartBtnLabel(data.relaunching, T('Relance en cours…', 'Restarting…')) : T('Relancer les ' + plural(go.length, 'session', 'sessions') + '…', 'Restart ' + plural(go.length, 'session', 'sessions') + '…')); b.disabled = restartingMany || !go.length;
   b.title = T('Ferme (/exit) puis reprend (--resume) les sessions « À traiter », « ⏳ Attente Teams » et « Inactives » : à faire après un changement de compte, ou pour réinitialiser les serveurs MCP. Les sessions au travail ne sont pas touchées.', 'Closes (/exit) then resumes (--resume) the "To handle", "⏳ Waiting on Teams" and "Idle" sessions: do it after an account change, or to reset the MCP servers. Working sessions are not touched.');
@@ -4037,7 +4036,7 @@ function restartPanel() {
     row.append(el('span', null, '↻ ' + label(p.it) + T(' — relance à la fin de son tour', ' — restart at the end of its turn') + (p.why ? ' (' + p.why + ')' : '')), x); wrap.append(row);
   }
   wrap.append(el('div', 'empty', (restartCounts(go) || T('aucune session inactive', 'no idle session')) + (skip.length ? T(' — ' + skip.length + ' laissée' + (skip.length > 1 ? 's' : ''), ' — ' + skip.length + ' left alone') + ' (' + skip.map(s => label(s.it) + T(' : ', ': ') + s.why).join(' ; ').slice(0, 240) + ')' : '')));
-  return wrap;
+  return sec;
 }
 // ── Nouveautés de Claude Code : les notes de version que Claude Code garde sur le poste (serveur : claude-changelog.ts,
 // GET /api/claude-changelog). ccNewsRange et ccNewsSummary sont PURES (testées). ccNewsRange : (versions des sessions
@@ -4078,13 +4077,13 @@ async function ccNewsLoad(r, key) {
   } catch { if (ccNews.key === key) ccNews = { ...ccNews, loading: false, failed: true }; }
   renderDetail(true);
 }
+const ccNewsTitle = r => T('Nouveautés de Claude Code — ', 'Claude Code news — ') + (r.recent ? T('dernières versions', 'latest versions') : 'v' + r.from + ' → v' + r.to);
 function ccNewsPanel() {
   const r = ccNewsNow();
-  if (!r) return null;
+  if (!r) return el('div');
   const key = (r.from || '') + '>' + r.to;
   if (ccNews.key !== key && !ccNews.loading) void ccNewsLoad(r, key);
   const wrap = el('div', 'ccnews');
-  wrap.append(el('h2', null, T('Nouveautés de Claude Code — ', 'Claude Code news — ') + (r.recent ? T('dernières versions', 'latest versions') : 'v' + r.from + ' → v' + r.to)));
   const v = ccNews.key === key ? ccNews.view : null;
   if (!v) { wrap.append(ccNews.failed ? el('div', 'empty', T('lecture des notes de version impossible', 'could not read the release notes')) : loader(T('lecture des notes de version…', 'reading the release notes…'))); return wrap; }
   if (v.missing) { wrap.append(el('div', 'empty', T('Claude Code n’a pas encore gardé ses notes de version sur ce poste (~/.claude/cache/changelog.md).', 'Claude Code has not kept its release notes on this machine yet (~/.claude/cache/changelog.md).'))); return wrap; }
@@ -4094,7 +4093,7 @@ function ccNewsPanel() {
     + (r.recent ? T(' — toutes les sessions ouvertes sont à jour', ' — every open session is up to date') : T(' — ce que les sessions les plus anciennes n’ont pas encore', ' — what the oldest sessions do not have yet'))
     + (s.more ? T(' (' + s.more + ' versions plus anciennes non montrées)', ' (' + s.more + ' older versions not shown)') : '')));
   if (s.pistes.length) {
-    const box = el('div', 'notifs');
+    const box = el('div', 'ccpists');
     for (const p of s.pistes) { const d = el('div', 'ccpist');
       const tag = el('span', 'tag cl', ccThemeLabel(p.theme)); tag.title = T('Thème de Sessions Desk que touche cette nouveauté : une piste à regarder, pas une décision.', 'Sessions Desk theme this item touches: a lead to look at, not a decision.');
       d.append(el('span', 'when', 'v' + p.version), tag, el('span', 'nx', ' ' + p.text)); box.append(d); }
@@ -4132,32 +4131,27 @@ function idleRisk(it) {
 }
 function idlePanel() {
   const list = idleList(); if (!list.length) return null;
-  const wrap = el('div');
   const picked = list.filter(idleChecked);
-  wrap.append(el('h2', null, T('Inactives — ' + list.length + ' · ' + picked.length + ' cochée' + (picked.length > 1 ? 's' : ''), 'Idle — ' + list.length + ' · ' + picked.length + ' checked')));
-  const act = el('div', 'actions');
+  const act = el('div'), seg = el('span', 'seg');
   for (const [h, lbl] of IDLE_STEPS) {
-    const b = el('button', h === idleMinH ? 'primary' : null, lbl); b.title = h ? T('Cocher les sessions inactives depuis au moins ' + h + ' h', 'Check the sessions idle for at least ' + h + ' h') : T('Cocher toutes les sessions inactives', 'Check all idle sessions');
+    const b = el('button', h === idleMinH ? 'cur' : null, lbl); b.type = 'button'; b.title = h ? T('Cocher les sessions inactives depuis au moins ' + h + ' h', 'Check the sessions idle for at least ' + h + ' h') : T('Cocher toutes les sessions inactives', 'Check all idle sessions');
     b.onclick = () => { idleMinH = h; idlePick.clear(); try { localStorage.setItem('sd.idleMinH', String(h)); } catch {} renderDetail(true); };
-    act.append(b);
+    seg.append(b);
   }
-  const bc = el('button', 'primary', closeBtnLabel(data.closing, T('Fermer la sélection (' + picked.length + ')…', 'Close selection (' + picked.length + ')…'))); bc.disabled = closeRunning();
+  const bn = el('button', null, T('Décocher tout', 'Uncheck all')); bn.type = 'button'; bn.onclick = () => { list.forEach(it => idlePick.set(it.key, false)); renderDetail(true); };
+  const bc = el('button', 'primary', closeBtnLabel(data.closing, T('Fermer la sélection (' + picked.length + ')…', 'Close selection (' + picked.length + ')…'))); bc.type = 'button'; bc.disabled = closeRunning();
   bc.title = T('Ferme les sessions cochées (/exit, arrêt si elles ne sortent pas en 10 s) ; elles restent reprenables depuis « Fermées » ; les worktrees ne sont pas touchés', 'Closes the checked sessions (/exit, stopped if they do not exit within 10 s); they stay reopenable from "Closed"; worktrees are not touched');
   bc.onclick = () => closeMany(idleList().filter(idleChecked), 'idle');
-  const bn = el('button', null, T('Décocher tout', 'Uncheck all')); bn.onclick = () => { list.forEach(it => idlePick.set(it.key, false)); renderDetail(true); };
-  act.append(bc, bn); wrap.append(act);
-  const box = el('div', 'notifs');
+  act.append(seg, bn, bc);
+  const sec = ovSec('', T('Inactives', 'Idle'), list.length, act), box = el('div', 'ovlist');
+  sec.querySelector('.ovh').insertBefore(el('span', 'ovsub', T(picked.length + ' cochée' + (picked.length > 1 ? 's' : ''), picked.length + ' checked')), act);
   for (const it of list) {
-    const d = el('div', 'notif done pick');
-    const cb = el('input'); cb.type = 'checkbox'; cb.checked = idleChecked(it); cb.onclick = e => e.stopPropagation();
-    cb.onchange = () => { idlePick.set(it.key, cb.checked); renderDetail(true); };
     const risk = idleRisk(it);
-    const nx = el('span', 'nx', (risk.length ? '⚠ ' + risk.join(' · ') : (closable(it) ? closableText(it) : T('rien en cours d’isolable', 'no isolated work in progress'))));
-    d.append(cb, el('span', 'when', T('inactive ', 'idle ') + ago(data.now - it.since)), el('span', 'nt', label(it)), nx);
-    d.title = T('Sélectionner la session', 'Select the session'); d.onclick = () => select(it.key, true); box.append(d);
+    box.append(ovRow(it, { cb: ovCheck(idleChecked(it), v => { idlePick.set(it.key, v); renderDetail(true); }), kind: risk.length ? 'warn' : '', when: ago(data.now - it.since),
+      note: risk.length ? '⚠ ' + risk.join(' · ') : (closable(it) ? closableText(it) : T('rien en cours d’isolable', 'no isolated work in progress')) }));
   }
-  wrap.append(box);
-  return wrap;
+  sec.append(box);
+  return sec;
 }
 // ── Propositions en attente : lancer d'un clic la même proposition 💡 dans plusieurs sessions (« go merge #12 »,
 // « go merge #13 »…). Regroupées par texte, nombres ignorés ; le clic reste TON go : confirmation qui liste le texte
@@ -4194,30 +4188,63 @@ async function launchSuggestions(list) {
   say(plural(ok, T('proposition lancée', 'suggestion launched'), T('propositions lancées', 'suggestions launched')) + (failed.length ? T(' · non lancée(s) : ', ' · not launched: ') + failed.join(' · ').slice(0, 260) : ''));
   tick();
 }
+// ── Vue d'ensemble : briques communes. Une section est une carte : en-tête (titre, compte, actions à droite) puis une
+// liste de lignes d'UNE ligne chacune (titre de la session, précision grisée, âge), coupées par « … » et entières
+// dans l'infobulle. ──
+function ovSec(cls, title, n, acts) {
+  const s = el('section', 'ovsec' + (cls ? ' ' + cls : '')), h = el('div', 'ovh');
+  h.append(el('h2', null, title)); if (n != null) h.append(el('span', 'ovn', n));
+  if (acts) { acts.classList.add('actions'); h.append(acts); }
+  s.append(h); return s;
+}
+// Case à cocher d'une ligne : le clic ne sélectionne pas la session.
+function ovCheck(on, set) { const cb = el('input'); cb.type = 'checkbox'; cb.checked = on; cb.onclick = e => e.stopPropagation(); cb.onchange = () => set(cb.checked); return cb; }
+// Ligne d'une session — o : { cls, cb, note, kind (classe de la précision), when, act (bouton en bout de ligne) }.
+function ovRow(it, o) {
+  const d = el('div', 'ovrow ' + (it.state || '') + (o.cls ? ' ' + o.cls : ''));
+  if (o.cb) d.append(o.cb);
+  const t = el('span', 'ovt', label(it)); t.title = label(it) + T('\nClic : sélectionner la session', '\nClick: select the session');
+  d.append(el('span', 'dot'), t);
+  if (o.note) { const x = el('span', 'ovx' + (o.kind ? ' ' + o.kind : ''), o.note); x.title = o.note; d.append(x); }
+  if (o.when) d.append(el('span', 'ovw', o.when));
+  if (o.act) d.append(o.act);
+  d.onclick = () => select(it.key, true);
+  return d;
+}
+// Bloc replié de la vue d'ensemble (raccourcis, relances…) : l'état est retenu par ce navigateur, le contenu n'est
+// construit qu'ouvert.
+function ovFold(key, title, build) {
+  let open = false; try { open = localStorage.getItem('sd.ov.' + key) === '1'; } catch {}
+  const d = el('details', 'ovfold'); d.open = open; d.append(el('summary', null, title));
+  d.ontoggle = () => { if (d.open === open) return; try { localStorage.setItem('sd.ov.' + key, d.open ? '1' : '0'); } catch {} renderDetail(true); };
+  if (open) d.append(build());
+  return d;
+}
+const ovFoldSig = () => { try { return ['keys', 'restarts', 'ccnews'].map(k => localStorage.getItem('sd.ov.' + k) === '1' ? 1 : 0).join(''); } catch { return ''; } };
 function suggestPanel() {
   const groups = suggestGroups(allItems(), canWrite); if (!groups.length) return null;
   const n = groups.reduce((s, g) => s + g.items.length, 0);
-  const wrap = el('div');
-  wrap.append(el('h2', null, T('💡 Propositions en attente — ', '💡 Pending suggestions — ') + n));
-  for (const g of groups) {
-    const picked = g.items.filter(it => suggestPick.get(it.key) !== false);
-    const act = el('div', 'actions');
-    const b = el('button', 'primary', launchingMany ? T('Lancement en cours…', 'Launching…') : T('Lancer (' + picked.length + ')…', 'Launch (' + picked.length + ')…'));
-    b.disabled = launchingMany || !picked.length;
+  const sec = ovSec('sug', T('💡 Propositions en attente', '💡 Pending suggestions'), n), list = el('div', 'ovlist');
+  const go = (text, its) => {
+    const b = el('button', 'primary', text); b.type = 'button'; b.disabled = launchingMany || !its.length;
     b.title = T('Tape la proposition dans chaque session cochée et l’envoie (revérifiée à l’écran juste avant)', 'Types the suggestion into each checked session and sends it (checked again on screen just before)');
-    b.onclick = () => launchSuggestions(g.items.filter(it => suggestPick.get(it.key) !== false));
-    act.append(el('span', 'stx', '💡 ' + g.label + (g.items.length > 1 ? ' × ' + g.items.length : '')), b); wrap.append(act);
-    const box = el('div', 'notifs');
-    for (const it of g.items) {
-      const d = el('div', 'notif done pick');
-      const cb = el('input'); cb.type = 'checkbox'; cb.checked = suggestPick.get(it.key) !== false; cb.onclick = e => e.stopPropagation();
-      cb.onchange = () => { suggestPick.set(it.key, cb.checked); renderDetail(true); };
-      d.append(cb, el('span', 'when', ago(data.now - it.since)), el('span', 'nt', label(it)), el('span', 'nx', g.items.length > 1 ? it.suggestion : ''));
-      d.title = T('Sélectionner la session', 'Select the session'); d.onclick = () => select(it.key, true); box.append(d);
+    b.onclick = e => { e.stopPropagation(); void launchSuggestions(its); }; return b;
+  };
+  for (const g of groups) {
+    if (g.items.length === 1) {                            // une seule session : tout sur sa ligne, son bouton au bout
+      const it = g.items[0];
+      list.append(ovRow(it, { note: '💡 ' + it.suggestion, kind: 'sg', when: ago(data.now - it.since), act: go(launchingMany ? T('Lancement…', 'Launching…') : T('Lancer…', 'Launch…'), [it]) }));
+      continue;
     }
-    wrap.append(box);
+    const picked = g.items.filter(it => suggestPick.get(it.key) !== false);
+    const same = g.items.every(it => it.suggestion === g.items[0].suggestion), head = same ? g.items[0].suggestion : g.label;   // même texte partout : il n'est dit qu'une fois, en tête
+    const h = el('div', 'ovgrp'), gt = el('span', 'gt', '💡 ' + head); gt.title = head;
+    h.append(gt, el('span', 'ovn', '× ' + g.items.length), go(launchingMany ? T('Lancement en cours…', 'Launching…') : T('Lancer (' + picked.length + ')…', 'Launch (' + picked.length + ')…'), picked));
+    list.append(h);
+    for (const it of g.items) list.append(ovRow(it, { cls: 'sub', cb: ovCheck(suggestPick.get(it.key) !== false, v => { suggestPick.set(it.key, v); renderDetail(true); }), note: same ? '' : it.suggestion, kind: 'sg', when: ago(data.now - it.since) }));
   }
-  return wrap;
+  sec.append(list);
+  return sec;
 }
 function alertSkipped(sk) { console.log('[sessions] fermeture sautée :', sk); notice = null; setTimeout(() => say(sk.map(s => s.title + T(' : ', ': ') + s.why).join(' · ').slice(0, 300)), 5200); }
 
@@ -9035,67 +9062,88 @@ function renderOverview() {
   head.append(tiles);
   const cl = allItems().filter(closable);
   const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + ccNewsSig() + '/' + loginSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
-    + '/' + (quotaProbeOk() ? (quotaProbeBusy() ? 'p1' : 'p0') : '') + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + acctSig() + '/' + useSig() + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '');
+    + '/' + (quotaProbeOk() ? (quotaProbeBusy() ? 'p1' : 'p0') : '') + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + acctSig() + '/' + useSig() + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '') + '/' + ovFoldSig();
   if (body.dataset.sig === 'overview' && body.dataset.n === nsig) return;
   body.dataset.sig = 'overview'; body.dataset.n = nsig; body.replaceChildren();
-  const rp = rebootPanel(); if (rp) body.append(rp);
-  const qs = quotaSection(); if (qs) body.append(el('h2', null, T('Quota Claude de la semaine', 'Claude quota this week')), qs);
-  const ap = accountPanel(); if (ap) { if (!qs) body.append(el('h2', null, T('Compte Claude', 'Claude account'))); body.append(ap); }
-  body.append(usePanel());
-  const sg = suggestPanel(); if (sg) body.append(sg);
-  const sp = restartPanel(); if (sp) body.append(sp);
-  const cn = ccNewsPanel(); if (cn) body.append(cn);
-  const as = automationSection(); if (as) body.append(el('h2', null, T('Automates du poste', 'Automations on this machine')), as);
-  if (cl.length) {
-    body.append(el('h2', null, T('Peuvent se fermer — ', 'Can be closed — ') + cl.length));
-    const act = el('div', 'actions');
-    const bc = el('button', 'primary', closeBtnLabel(data.closing, T('Fermer la sélection…', 'Close the selection…'))); bc.disabled = closeRunning(); bc.title = T('Ferme les sessions cochées (/exit) ; elles restent reprenables depuis « Fermées »', 'Closes the checked sessions (/exit); they can still be reopened from "Closed"'); bc.onclick = () => closeMany(cl.filter(it => closePick.get(it.key) !== false));
-    const bt = el('button', null, T('Tout cocher / décocher', 'Check / uncheck all')); bt.onclick = () => { const all = cl.every(it => closePick.get(it.key) !== false); cl.forEach(it => closePick.set(it.key, !all)); renderDetail(true); };
-    act.append(bc, bt); body.append(act);
-    const box = el('div', 'notifs');
-    for (const it of cl) { const d = el('div', 'notif done pick');
-      const cb = el('input'); cb.type = 'checkbox'; cb.checked = closePick.get(it.key) !== false; cb.onclick = e => e.stopPropagation(); cb.onchange = () => closePick.set(it.key, cb.checked);
-      d.append(cb, el('span', 'when', it.git.worktree ? it.git.top.split('\\').pop() : T('sans worktree', 'no worktree')), el('span', 'nt', label(it)), el('span', 'nx', T((prMerged(it) ? 'PR #' + it.pr + ' mergée' : 'branche intégrée à master') + (it.git.worktree ? ', rien à commiter ni à pousser' : ''), (prMerged(it) ? 'PR #' + it.pr + ' merged' : 'branch merged into master') + (it.git.worktree ? ', nothing to commit or push' : '')))); d.title = T('Sélectionner la session', 'Select the session'); d.onclick = () => select(it.key, true); box.append(d); }
-    body.append(box);
+  // Deux colonnes quand la zone est large : à gauche ce qui se traite (propositions, fermetures, relances), à droite
+  // ce qui se lit (quota, compte, automates). En bas, sur toute la largeur, ce qu'on ouvre rarement, replié.
+  const ov = el('div', 'ov'), top = el('div', 'ovtop'), main = el('div', 'ovmain'), side = el('div', 'ovside'), foot = el('div', 'ovfoot');
+  const rp = rebootPanel(); if (rp) top.append(rp);
+  const sg = suggestPanel(); if (sg) main.append(sg);
+  if (cl.length) main.append(closablePanel(cl));
+  const sp = restartPanel(); if (sp) main.append(sp);
+  const ip = idlePanel(); if (ip) main.append(ip);
+  main.append(notifPanel());
+  const qs = quotaSection(), ap = accountPanel();
+  if (qs || ap) { const q = ovSec('bare', qs ? T('Quota Claude de la semaine', 'Claude quota this week') : T('Compte Claude', 'Claude account')); if (qs) q.append(qs); if (ap) q.append(ap); side.append(q); }
+  const as = automationSection(); if (as) { const a = ovSec('bare', T('Automates du poste', 'Automations on this machine')); a.append(as); side.append(a); }
+  foot.append(usePanel());
+  const cr = ccNewsNow(); if (cr) foot.append(ovFold('ccnews', ccNewsTitle(cr), ccNewsPanel));
+  foot.append(ovFold('restarts', T('Dernières relances', 'Recent restarts') + (data.restarts.length ? ' — ' + data.restarts.length : ''), restartsTable), ovFold('keys', T('Raccourcis clavier', 'Keyboard shortcuts'), keysHelp));
+  if (side.children.length) ov.classList.add('two');
+  ov.append(...[top, main, side, foot].filter(x => x.children.length));
+  body.append(ov);
+}
+function closablePanel(cl) {
+  const act = el('div');
+  const bt = el('button', null, T('Tout cocher / décocher', 'Check / uncheck all')); bt.type = 'button'; bt.onclick = () => { const all = cl.every(it => closePick.get(it.key) !== false); cl.forEach(it => closePick.set(it.key, !all)); renderDetail(true); };
+  const bc = el('button', 'primary', closeBtnLabel(data.closing, T('Fermer la sélection…', 'Close the selection…'))); bc.type = 'button'; bc.disabled = closeRunning(); bc.title = T('Ferme les sessions cochées (/exit) ; elles restent reprenables depuis « Fermées »', 'Closes the checked sessions (/exit); they can still be reopened from "Closed"'); bc.onclick = () => closeMany(cl.filter(it => closePick.get(it.key) !== false));
+  act.append(bt, bc);
+  const sec = ovSec('', T('Peuvent se fermer', 'Can be closed'), cl.length, act), box = el('div', 'ovlist');
+  for (const it of cl) box.append(ovRow(it, { cb: ovCheck(closePick.get(it.key) !== false, v => closePick.set(it.key, v)), when: it.git.worktree ? it.git.top.split('\\').pop() : T('sans worktree', 'no worktree'),
+    note: T((prMerged(it) ? 'PR #' + it.pr + ' mergée' : 'branche intégrée à master') + (it.git.worktree ? ', rien à commiter ni à pousser' : ''), (prMerged(it) ? 'PR #' + it.pr + ' merged' : 'branch merged into master') + (it.git.worktree ? ', nothing to commit or push' : '')) }));
+  sec.append(box);
+  return sec;
+}
+// Notifications récentes : les NOTIF_TOP dernières en vue, les plus anciennes repliées.
+const NOTIF_TOP = 8;
+function notifPanel() {
+  const all = data.notifs.slice().reverse().slice(0, 30), sec = ovSec('', T('Notifications récentes', 'Recent notifications'), all.length || null);
+  if (!all.length) { const b = el('div', 'ovbody'); b.append(el('div', 'empty', T('Aucune notification envoyée pour l\'instant.', 'No notification sent yet.'))); sec.append(b); return sec; }
+  const today = new Date(data.now).toDateString();
+  const row = nf => {
+    const d = el('div', 'ovrow ' + (nf.kind === 'waiting' || nf.kind === 'automation' || nf.kind === 'event' || nf.kind === 'connection' ? 'waiting' : nf.kind === 'launcher' ? 'ask' : 'done'));
+    const at = new Date(nf.at), t = el('span', 'ovt', (nf.kind === 'launcher' ? '🤖 ' : '') + nf.title), x = el('span', 'ovx', nf.text); x.title = nf.text;
+    const w = el('span', 'ovw', at.toDateString() === today ? at.toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : at.toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })); w.title = at.toLocaleString(LOCALE);
+    d.append(el('span', 'dot'), t, x, w);
+    const does = notifClick(nf, nf.sessionId ? byKey(nf.sessionId) : null, canWrite);
+    t.title = nf.title + ({ pass: T('\nOuvrir cette passe', '\nOpen this pass'), run: T('\nOuvrir le dernier run de ', '\nOpen the last run of ') + refOf(nf.hd), launcher: T('\nOuvrir la vue Lanceur', '\nOpen the Launcher view'), none: '',
+      select: T('\nSélectionner la session', '\nSelect the session'), reopen: T('\nSession fermée : la rouvrir dans un nouvel onglet et l’afficher', '\nClosed session: reopen it in a new tab and show it'), gone: T('\nCette session n’est plus listée', '\nThis session is no longer listed') }[does] || '');
+    if (does === 'none') d.classList.add('still');
+    d.onclick = () => {
+      const it = nf.sessionId ? byKey(nf.sessionId) : null, act = notifClick(nf, it, canWrite);   // relu au clic : la session a pu se fermer depuis le dessin
+      if (act === 'pass') openPass(nf.pass); else if (act === 'run') openRun(nf.hd); else if (act === 'launcher') openLauncher();
+      else if (act === 'select') select(nf.sessionId, true);
+      else if (act === 'reopen') { if (it) select(nf.sessionId, true); void reopen(it || { sessionId: nf.sessionId, title: nf.title }); }
+      else if (act === 'gone') say(T('cette session n\'est plus listée', 'this session is no longer listed'));
+    };
+    return d;
+  };
+  const box = el('div', 'ovlist'); for (const nf of all.slice(0, NOTIF_TOP)) box.append(row(nf));
+  sec.append(box);
+  if (all.length > NOTIF_TOP) {
+    let open = false; try { open = sessionStorage.getItem('cc.notifmore') === '1'; } catch {}
+    const more = el('details', 'ovmore'); more.open = open; more.ontoggle = () => { try { sessionStorage.setItem('cc.notifmore', more.open ? '1' : '0'); } catch {} };
+    more.append(el('summary', null, T((all.length - NOTIF_TOP) + ' plus anciennes', (all.length - NOTIF_TOP) + ' older')));
+    const rest = el('div', 'ovlist'); for (const nf of all.slice(NOTIF_TOP)) rest.append(row(nf)); more.append(rest); sec.append(more);
   }
-  const ip = idlePanel(); if (ip) body.append(ip);
-  body.append(el('h2', null, T('Notifications récentes', 'Recent notifications')));
-  if (!data.notifs.length) body.append(el('div', 'empty', T('Aucune notification envoyée pour l\'instant.', 'No notification sent yet.')));
-  else {
-    const box = el('div', 'notifs');
-    for (const nf of data.notifs.slice().reverse().slice(0, 30)) {
-      const d = el('div', 'notif ' + (nf.kind === 'waiting' || nf.kind === 'automation' || nf.kind === 'event' || nf.kind === 'connection' ? 'waiting' : nf.kind === 'launcher' ? 'ask' : 'done'));
-      d.append(el('span', 'dot'), el('span', 'when', new Date(nf.at).toLocaleString(LOCALE)), el('span', 'nt', (nf.kind === 'launcher' ? '🤖 ' : '') + nf.title), el('span', 'nx', nf.text));
-      const does = notifClick(nf, nf.sessionId ? byKey(nf.sessionId) : null, canWrite);
-      d.title = { pass: T('Ouvrir cette passe', 'Open this pass'), run: T('Ouvrir le dernier run de ', 'Open the last run of ') + refOf(nf.hd), launcher: T('Ouvrir la vue Lanceur', 'Open the Launcher view'), none: '',
-        select: T('Sélectionner la session', 'Select the session'), reopen: T('Session fermée : la rouvrir dans un nouvel onglet et l’afficher', 'Closed session: reopen it in a new tab and show it'), gone: T('Cette session n’est plus listée', 'This session is no longer listed') }[does];
-      d.onclick = () => {
-        const it = nf.sessionId ? byKey(nf.sessionId) : null, act = notifClick(nf, it, canWrite);   // relu au clic : la session a pu se fermer depuis le dessin
-        if (act === 'pass') openPass(nf.pass); else if (act === 'run') openRun(nf.hd); else if (act === 'launcher') openLauncher();
-        else if (act === 'select') select(nf.sessionId, true);
-        else if (act === 'reopen') { if (it) select(nf.sessionId, true); void reopen(it || { sessionId: nf.sessionId, title: nf.title }); }
-        else if (act === 'gone') say(T('cette session n\'est plus listée', 'this session is no longer listed'));
-      };
-      box.append(d);
-    }
-    body.append(box);
-  }
-  body.append(el('h2', null, T('Raccourcis clavier', 'Keyboard shortcuts')));
+  return sec;
+}
+function keysHelp() {
   const keys = el('div', 'keys');
   for (const [k, d] of [['/', T('rechercher (titre, prompt, numéro de PR, dossier, identifiant) — le début d’un filtre (« ta », « do », « et »…) propose les filtres tag:, domaine:, etat:…, puis leurs valeurs ; Tab complète', 'search (title, prompt, PR number, folder, id) — the start of a filter ("ta", "do", "st"…) suggests the filters tag:, domaine:, state:…, then their values; Tab completes')], ['↑ ↓', T('parcourir les sessions — menu ouvert dans le terminal (pavé de touches affiché) : les flèches, Entrée, Espace et ⌫ vont au menu', 'move through the sessions — menu open in the terminal (key pad shown): the arrows, Enter, Space and ⌫ go to the menu')], [T('Entrée', 'Enter'), T('afficher l\'onglet de la session (ou rouvrir une session fermée)', 'show the session tab (or reopen a closed session)')],
                         ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
                         [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
     const kk = el('span'); k.split(' ').forEach((x, i) => { if (i) kk.append(' '); kk.append(el('kbd', null, x)); }); keys.append(kk, el('span', null, d));
   }
-  body.append(keys);
-  body.append(el('h2', null, T('Dernières relances', 'Recent restarts')));
-  if (!data.restarts.length) body.append(el('div', 'empty', T('Aucune relance enregistrée.', 'No restart recorded.')));
-  else {
-    const w = el('div', 'tablewrap'), t = el('table'), hr = el('tr'); [T('Quand', 'When'), 'Session', T('Résultat', 'Result')].forEach(h => hr.append(el('th', null, h))); t.append(hr);
-    for (const r of data.restarts.slice().reverse()) { const tr = el('tr');
-      tr.append(el('td', null, new Date(r.at).toLocaleString(LOCALE)), el('td', null, r.name + ' (' + r.sessionId.slice(0, 8) + ')'), el('td', r.code === 0 ? 'ok' : 'ko', r.result)); t.append(tr); }
-    w.append(t); body.append(w);
-  }
+  return keys;
+}
+function restartsTable() {
+  if (!data.restarts.length) return el('div', 'empty', T('Aucune relance enregistrée.', 'No restart recorded.'));
+  const w = el('div', 'tablewrap'), t = el('table'), hr = el('tr'); [T('Quand', 'When'), 'Session', T('Résultat', 'Result')].forEach(h => hr.append(el('th', null, h))); t.append(hr);
+  for (const r of data.restarts.slice().reverse()) { const tr = el('tr');
+    tr.append(el('td', null, new Date(r.at).toLocaleString(LOCALE)), el('td', null, r.name + ' (' + r.sessionId.slice(0, 8) + ')'), el('td', r.code === 0 ? 'ok' : 'ko', r.result)); t.append(tr); }
+  w.append(t); return w;
 }
 
 // ── Dialogues ──
