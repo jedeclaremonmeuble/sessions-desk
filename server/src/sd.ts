@@ -7,7 +7,8 @@
 //   sd send <session> <message…> [--reopen]   lui taper un message
 //   sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <s>]
 //   sd ask  <session> <message…> [--timeout <s>] [--reopen]   envoyer, attendre la fin de son tour, afficher sa réponse
-//   sd new  <dossier> <message…> [--name <titre>] [--branch <nom>] [--model <m>]   ouvrir une session neuve sur ce premier message
+//   sd new  <dossier> <message…> [--name <titre>] [--branch <nom>] [--model <m>] [--report]   ouvrir une session neuve sur ce premier message
+//       --report : sa réponse est tapée dans la session qui l'a lancée à la fin de son tour (report-back.ts)
 //   sd caveat <texte…> [--default] [--ticket <réf>]   déclarer un point d'attention de CETTE session
 //   sd caveat --drop <id>                retirer un point qu'elle a déclaré
 //   sd caveats                           ses points déclarés
@@ -61,7 +62,7 @@ export interface Sess { pid: number; sessionId: string; title?: string | null; n
 /** Un autre poste, tel que l'état le donne. */
 export interface PeerState { name: string; ok: boolean; error?: string | null; sessions?: Sess[] }
 export type State = 'working' | 'blocked' | 'idle';
-export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'caveat' | 'caveats' | 'help'; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : identifiant du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'caveat' | 'caveats' | 'help'; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : identifiant du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; /** `new` : la réponse de la session lancée est tapée dans celle-ci à la fin de son tour. */ report: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
 export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
 
@@ -70,7 +71,7 @@ export const USAGE = `sd — work with the other Claude Code sessions of this ma
   sd send <session> <message…> [--reopen]   type a message into it
   sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <seconds>]
   sd ask  <session> <message…> [--timeout <seconds>] [--reopen]   send, wait for its turn to end, print its reply
-  sd new  <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]   start a new session on that first message
+  sd new  <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report]   start a new session on that first message; --report: its reply is typed into this session when its turn ends
   sd caveat <text…> [--default] [--ticket <ref>]   declare a caveat of THIS session; --drop <id> removes one
   sd caveats                            the caveats this session declared
 
@@ -92,13 +93,14 @@ Exit codes: 0 done · 1 refused or error · 2 bad command · 3 timed out · 4 th
 
 /** Ligne de commande → demande ; une erreur d'écriture est un texte. */
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = {}): Args | string {
-  const a: Args = { cmd: 'help', byDefault: false, ticket: '', drop: '', target: '', targets: [], all: false, text: '', branch: '', model: '', name: '', screen: false, json: false, reopen: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
+  const a: Args = { cmd: 'help', byDefault: false, ticket: '', drop: '', target: '', targets: [], all: false, text: '', branch: '', model: '', name: '', screen: false, json: false, reopen: false, report: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
     if (x === '--screen') a.screen = true;
     else if (x === '--json') a.json = true;
     else if (x === '--reopen') a.reopen = true;
+    else if (x === '--report') a.report = true;
     else if (x === '--all') a.all = true;
     else if (x === '--default') a.byDefault = true;
     else if (x === '--help' || x === '-h') return { ...a, cmd: 'help' };
@@ -118,6 +120,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new' && cmd !== 'caveat' && cmd !== 'caveats') return `unknown command ${cmd}`;
   a.cmd = cmd;
   if (a.reopen && cmd !== 'send' && cmd !== 'ask') return '--reopen: with send or ask only';
+  if (a.report && cmd !== 'new') return '--report: with new only';
   if ((a.branch || a.model || a.name) && cmd !== 'new') return `${a.branch ? '--branch' : a.model ? '--model' : '--name'}: with new only`;
   if (a.all && cmd !== 'wait') return '--all: with wait only';
   if ((a.byDefault || a.ticket || a.drop) && cmd !== 'caveat') return `${a.byDefault ? '--default' : a.ticket ? '--ticket' : '--drop'}: with caveat only`;
@@ -359,7 +362,9 @@ async function main(argv: string[]): Promise<number> {
   }
   if (a.cmd === 'new') {
     const cwd = resolve(a.target), id = randomUUID(), me = self ? sessions.find((s) => s.sessionId === self) ?? null : null;
-    const r = await api('/api/new', { cwd, prompt: wrap(me, a.text), sessionId: id, name: a.name.trim() || taskName(a.text), ...(a.branch ? { branch: a.branch } : {}), ...(a.model ? { model: a.model } : {}) });
+    // Le compte rendu est tapé dans CETTE session : il faut que le serveur la connaisse, ouverte, sur ce poste.
+    if (a.report && !me) { err('sd: --report needs this session to be listed by Sessions Desk (sd list shows no "this session"): start it without --report, then sd wait'); return 1; }
+    const r = await api('/api/new', { cwd, prompt: wrap(me, a.text), sessionId: id, name: a.name.trim() || taskName(a.text), ...(a.branch ? { branch: a.branch } : {}), ...(a.model ? { model: a.model } : {}), ...(a.report && me ? { reportTo: me.sessionId } : {}) });
     if (r.error) {
       // Dossier refusé : dire lesquels sont proposés, plutôt que de laisser deviner.
       const offered = ((((await api('/api/folders').catch(() => ({}))).folders ?? []) as { path?: string }[]).map((f) => String(f.path ?? '')).filter(Boolean));
@@ -370,7 +375,8 @@ Folders offered: ${offered.slice(0, 15).join(' · ')}${offered.length > 15 ? ' �
     }
     const seen = await waitListed(async () => (((await api('/api/state')).sessions ?? []) as Sess[]).find((s) => s.sessionId === id) ?? null, { timeoutMs: 90_000 });
     if (!seen) { err(`sd: a tab was opened for ${id.slice(0, 8)} but the session is not listed after 90 s — it may wait on a question in its tab (folder trust), which only the person can answer. Tell them; do not start it again (sd list)`); return 3; }
-    say(`started ${id.slice(0, 8)} in ${seen.cwd ?? cwd} — it works on your message; its reply: sd wait ${id.slice(0, 8)}, then sd read ${id.slice(0, 8)}`);
+    if (a.report) say(`started ${id.slice(0, 8)} in ${seen.cwd ?? cwd} — it works on your message. Its reply will be typed into this session, as a message from it, when its turn ends (also if it gets blocked or closes): end your turn now, do not wait for it or poll it`);
+    else say(`started ${id.slice(0, 8)} in ${seen.cwd ?? cwd} — it works on your message; its reply: sd wait ${id.slice(0, 8)}, then sd read ${id.slice(0, 8)}`);
     return 0;
   }
   const names = peers.map((p) => p.name);

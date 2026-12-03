@@ -443,7 +443,7 @@ npm run install-skill   # in server/: copies the skill and the command to ~/.cla
 | `sd send <session> <message…> [--reopen]` | Types a message into a session |
 | `sd wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working. With several sessions: until one of them is done, or all of them with `--all`; one line per session (id, state, title), and a session closed meanwhile counts as done |
 | `sd ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply |
-| `sd new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message, titled `--name` (default: the start of the message) |
+| `sd new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report]` | Starts a new session in a folder, on that first message, titled `--name` (default: the start of the message). With `--report`, its reply comes back to the session that started it (see below) |
 | `sd caveat <text…> [--default] [--ticket <ref>]` | Declares a caveat of the session that runs it (see [below](#caveats-a-session-declares)); `--drop <id>` removes one, `sd caveats` lists them |
 
 A closed session can still be read. `send` and `ask` name it and stop; with `--reopen` they reopen it in a new tab
@@ -468,6 +468,14 @@ session that works on the search endpoint whether it is merged" in any session s
   once the session is listed and prints its id; it does not wait for the reply. Nothing limits how many sessions a
   session starts: the skill tells it to start one only when you asked for it, several only when your request says
   so (a number, or one per item of a list you gave), and to check with you above five.
+- **A started session can report back.** With `sd new … --report`, the session that started another one does not
+  have to wait for it: the server types the new session's reply into it when that first turn ends (the first 1,500
+  characters, then `sd read` for the rest), as a message signed by the new session and marked `[automatic report]`.
+  Before that, it is told once if the new session gets blocked on a dialog — only you can answer one — and it is
+  told if that session closes without a reply or never shows up. One report per session started; a report that
+  cannot be typed yet (a dialog, a prompt already filled) is tried again, for 24 hours at most, and dropped if the
+  starting session closes. Each report delivered or dropped is a line of the page's recent notifications. The
+  request follows a context handoff on either side.
 - **The page's routes.** To reach another session, `sd` calls the routes the page uses (`/api/state`,
   `/api/transcript`, `/api/screen`, `/api/send`, `/api/new`), with their safeguards: a non-empty prompt is refused, a
   working session queues the message.

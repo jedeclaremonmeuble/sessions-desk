@@ -19,7 +19,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
 | `send <session> <message…> [--reopen]` | Types a message into a session and returns at once. |
 | `wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working; prints its state. With several sessions: returns once one of them is done (all of them with `--all`) and prints one line per session. |
 | `ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply. |
-| `new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>]` | Starts a new session in a folder, on that first message; prints its id once it is listed. |
+| `new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report]` | Starts a new session in a folder, on that first message; prints its id once it is listed. `--report`: its reply is typed into your session when its turn ends. |
 
 `<session>` is the start of its id (as `list` prints it), its pid, or a piece of its title when only one session
 matches. Sessions of the user's other machines are listed with `@machine`: write to them the same way, or name the
@@ -54,6 +54,12 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   when the session is listed, not when it has answered: `wait` on the id it prints, then `read` (several sessions the
   user asked for: one `wait <id> <id> --all`, then `read` each). If it says the
   session is not listed, the tab probably waits on a question only the person can answer: tell them, do not retry.
+- **Need its result back? Start it with `--report` and end your turn.** Sessions Desk then types the new session's
+  reply into your session when its first turn ends, as a message signed by it and marked `[automatic report]` (a
+  long reply is cut: `read` it). It also tells you once if that session gets blocked on a dialog — tell the user,
+  only they can answer — or closes without a reply. So do not `wait`, do not poll and do not keep your turn open:
+  say what you started and stop; the report wakes you. One report per session started: after it, talk to that
+  session with `send` or `ask` as usual. Without `--report`, nothing comes back by itself.
 - **A message to a working session is queued** by Claude Code and read when its turn allows. Prefer `wait` first
   when your message depends on what it is doing.
 - **A timeout does not prove nothing was sent.** After exit code `3`, `read` the session before sending again, or
