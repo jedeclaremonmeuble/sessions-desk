@@ -894,6 +894,26 @@ function investigateRun(f) {
       + (f.dir ? T('Dossier proposé : le dossier principal de ce dépôt sur ce poste.', 'Folder offered: the main folder of this repository on this machine.') : T('Aucun dossier de ce dépôt n’est connu sur ce poste : choisis-le.', 'No folder of this repository is known on this machine: choose it.'))
       + T(' Rien n’est lancé d’ici.', ' Nothing is launched from here.') };
 }
+// Cases « version » de la ligne de signaux : ce qui tourne sur CE poste, et depuis quand. versionCells est PURE (testée :
+// server/test/signals-page.test.ts) : ({ launcher: version du lanceur { at, number, sha, pending, pendingSince, since, sinceSure } }, maintenant) → cases.
+// Un commit du lanceur en attente depuis plus de 30 min passe la case à l'orange ; un relevé de plus de 20 min la grise.
+function versionCells(v, now) {
+  const cells = [], l = v && v.launcher;
+  const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
+  if (l && (l.number != null || l.sha)) {
+    const name = l.number != null ? T('n° ', 'no. ') + l.number : String(l.sha).slice(0, 7);
+    const late = l.pending > 0 && l.pendingSince != null && now - l.pendingSince > 30 * 60000, stale = l.at == null || now - l.at > 20 * 60000;
+    const tip = [T('Lanceur de ce poste : ', 'Launcher of this machine: ') + name + (l.number != null && l.sha ? ' · ' + l.sha : '') + (l.at != null ? ' — ' + T('relevé il y a ', 'read ') + since(now - l.at) + T('', ' ago') : '')];
+    if (l.since != null) tip.push(T('En service depuis ', 'Running for ') + (l.sinceSure ? '' : T('au moins ', 'at least ')) + since(now - l.since));
+    tip.push(l.pending == null ? T('Écart avec la branche principale inconnu', 'Gap with the main branch unknown') : l.pending === 0 ? T('À jour avec la branche principale', 'Up to date with the main branch')
+      : l.pending + T(' commit(s) en attente', ' pending commit(s)') + (l.pendingSince != null ? T(' depuis ', ' for ') + since(now - l.pendingSince) : ''));
+    if (stale) tip.push(T('Relevé ancien : le lanceur ne tourne plus ?', 'Old reading: is the launcher still running?'));
+    tip.push(T('Clic : ouvrir l’écran du lanceur', 'Click: open the launcher screen'));
+    cells.push({ key: 'launcher', icon: '🤖', label: T('Lanceur', 'Launcher'), stale, tip: tip.join('\n'), go: { view: 'launcher' },
+      big: name + (l.since != null ? ' · ' + (l.sinceSure ? '' : '≥ ') + since(now - l.since) : '') + (l.pending > 0 ? ' · ⏳' + l.pending : ''), level: late ? 'ask' : l.pending === 0 ? 'busy' : 'idle' });
+  }
+  return cells;
+}
 function signalsNow() {
   const D = !deploysOff() && deployData && deployData.present ? deployData : null;
   let dep = null;
@@ -905,10 +925,17 @@ function signalsNow() {
   }
   // La case « Chrome » apprend si un autre poste est apparié au même navigateur que celui d'ici (browserClash).
   const clash = browserClash(browserPairs()), conns = data && data.connections && clash.length ? { list: data.connections.list.map(c => c.kind === 'chrome' ? { ...c, clash } : c) } : data && data.connections;
-  return signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), conns,
+  const v = signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), conns,
     allItems().map(it => ({ it, nav: isLive(it) ? browserTag(it.browser, chromeOf(it), browserPlace(it.browser, it.machine, browserPairs())) : null })).filter(x => isLive(x.it) && ((Array.isArray(x.it.mcpDown) && x.it.mcpDown.length) || x.nav))
       .map(x => ({ key: x.it.key, label: label(x.it), down: x.it.mcpDown || [], ...(x.nav ? { browser: x.nav } : {}) })),
     ((data && data.peers) || []).filter(Boolean).map(p => ({ name: p.name, ok: p.ok, at: p.at, error: p.error, since: p.since, n: (p.sessions || []).length })), claudeNow());
+  // Les versions de ce poste se rangent après la santé et la production, avant la CI et les connexions.
+  const vers = versionCells({ launcher: launcherOff() ? null : data && data.launcherVersion }, Date.now() - skew);
+  if (!vers.length) return v;
+  const cells = v ? v.cells.slice() : []; let i = 0;
+  while (i < cells.length && /^(health:|deploy$)/.test(cells[i].key)) i++;
+  cells.splice(i, 0, ...vers);
+  return { cells };
 }
 // Terminal ouvert sur la commande de connexion d'un outil, sur CE poste (serveur : /api/connections/login).
 async function openLogin(id, cmd) {
@@ -933,7 +960,7 @@ function renderSignals() {
       b.onclick = e => { e.stopPropagation(); const open = pop.hidden; closeActionMenus(); pop.hidden = !open; b.setAttribute('aria-expanded', String(open)); };
       wrap.append(b, pop); box.append(wrap); continue;
     }
-    b.onclick = () => { if (c.go.pass) openPass(c.go.pass); else if (c.go.view === 'deploys') openDeploys(); else if (c.go.view === 'hosts') openHosts(); else if (c.go.url) window.open(c.go.url, '_blank', 'noopener');
+    b.onclick = () => { if (c.go.pass) openPass(c.go.pass); else if (c.go.view === 'deploys') openDeploys(); else if (c.go.view === 'hosts') openHosts(); else if (c.go.view === 'launcher') openLauncher(); else if (c.go.url) window.open(c.go.url, '_blank', 'noopener');
       else if (c.go.session) { if (byKey(c.go.session)) select(c.go.session, true); }
       else if (c.go.login && !REMOTE && canWrite) void openLogin(c.go.login, c.go.copy);
       else if (c.go.copy) navigator.clipboard.writeText(c.go.copy).then(() => say(T('commande copiée : ', 'command copied: ') + c.go.copy), () => say(T('copie refusée par le navigateur', 'copy refused by the browser'))); };

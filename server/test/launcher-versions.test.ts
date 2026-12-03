@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
 import type { Dashboard } from '../src/state.ts';
 import { Launcher } from '../src/launcher.ts';
-import { readVersions } from '../src/launcher-versions.ts';
+import { LauncherVersion, readVersions, seenStep } from '../src/launcher-versions.ts';
 import { pageSource } from './page-source.ts';
 
 const MIN = 60_000;
@@ -29,7 +29,7 @@ describe('readVersions', () => {
   test('convertit les heures en millisecondes et garde chaque composant', () => {
     const v = readVersions(file()) as any;
     expect(v.at).toBe(T0 * 1000);
-    expect(v.launcher).toEqual({ number: 166, sha: 'aaaaaaaaaa', committedAt: (T0 - 3600) * 1000, pending: 0, pendingSince: null });
+    expect(v.launcher).toEqual({ number: 166, sha: 'aaaaaaaaaa', committedAt: (T0 - 3600) * 1000, deployedAt: null, pending: 0, pendingSince: null });
     expect(v.master).toEqual({ sha: 'bbbbbbbbbb', committedAt: (T0 - 60) * 1000 });
     expect(v.prod.label).toBe('Produit');
     expect(v.prod.components).toEqual([
@@ -58,6 +58,39 @@ describe('readVersions', () => {
     const v = readVersions(file({ prod: undefined })) as any;
     expect(v.prod).toBeNull();
     expect(v.launcher.number).toBe(166);
+  });
+});
+
+describe('version du lanceur pour la ligne de signaux', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sd-version-lanceur-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const f = join(dir, 'versions.json'), state = join(dir, 'etat.json');
+  // Chaque écriture change la taille du fichier : il est relu sans attendre que sa date bouge.
+  let n = 0; const write = (over: Record<string, unknown>) => writeFileSync(f, JSON.stringify({ ...file(over), pad: 'x'.repeat(++n) }), 'utf8');
+  test('seenStep : même version, même objet ; version qui change, datée et sûre ; première vue, « au moins »', () => {
+    const s0 = seenStep(null, 'aaaaaaaaaa', 1000);
+    expect(s0).toEqual({ id: 'aaaaaaaaaa', at: 1000, sure: false });
+    expect(seenStep(s0, 'aaaaaaaaaa', 2000)).toBe(s0);
+    expect(seenStep(s0, 'bbbbbbbbbb', 2000)).toEqual({ id: 'bbbbbbbbbb', at: 2000, sure: true });
+  });
+  test('sans fichier ou sans lanceur dans le fichier : rien', () => {
+    const lv = new LauncherVersion(f, () => state);
+    expect(lv.view()).toBeNull();
+    write({ launcher: undefined });
+    expect(lv.view()).toBeNull();
+  });
+  test('depuis quand : observé par le serveur, gardé au redémarrage ; la date du lanceur l’emporte', () => {
+    const lv = new LauncherVersion(f, () => state);
+    write({});
+    expect(lv.view()).toEqual({ at: T0 * 1000, number: 166, sha: 'aaaaaaaaaa', pending: 0, pendingSince: null, since: T0 * 1000, sinceSure: false });
+    write({ at: T0 + 300, launcher: { number: 167, sha: 'dddddddddd', pending: 1, pendingSince: T0 + 240 } });
+    expect(lv.view()).toMatchObject({ number: 167, sha: 'dddddddddd', pending: 1, since: (T0 + 300) * 1000, sinceSure: true });
+    expect(JSON.parse(readFileSync(state, 'utf8'))).toEqual({ id: 'dddddddddd', at: (T0 + 300) * 1000, sure: true });
+    const again = new LauncherVersion(f, () => state);   // redémarrage du serveur
+    write({ at: T0 + 600, launcher: { number: 167, sha: 'dddddddddd', pending: 0 } });
+    expect(again.view()).toMatchObject({ at: (T0 + 600) * 1000, since: (T0 + 300) * 1000, sinceSure: true });
+    write({ at: T0 + 900, launcher: { number: 167, sha: 'dddddddddd', pending: 0, deployedAt: T0 + 120 } });
+    expect(again.view()).toMatchObject({ since: (T0 + 120) * 1000, sinceSure: true });
   });
 });
 

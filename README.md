@@ -1442,7 +1442,9 @@ gives a cell of the signals line (a value no list sorts is shown as written, unc
 
 Under the account usage and the machine vitals, one compact line says what is watched outside the sessions, one cell
 each: what an automation with `health` watches (🩺 by default, or its icon), the deployment state of the
-`deployments` module (🚀: up to date, commits pending, late), and one cell per repository of the `workflows` module
+`deployments` module (🚀: the commit in production, since when, commits pending or late), the version of this
+machine's launcher when the `launcher` module is on and the launcher publishes it (🤖: its number, since when it has
+been running, its commits pending; a click opens the launcher screen), and one cell per repository of the `workflows` module
 (⚙: `✓` when every workflow of the main branch last concluded green, `✗` with the workflow that failed, `⏳` with the
 number of runs in progress on any branch; for a failed workflow the tooltip names the job and the step that broke, and
 a click offers to open that job on GitHub or to investigate: the "New session" form opens prefilled with the run, what
