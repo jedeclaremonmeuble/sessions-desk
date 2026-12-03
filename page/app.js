@@ -423,19 +423,22 @@ function ctxGauge(tokens, compact) {
   return g;
 }
 // Passations d'une session (data.handoffs, handoff.ts) : la dernière partie d'elle, celle qui l'a ouverte, sa case « auto ».
+// `parts` : les sujets qu'elle a détachés (passations portant un `subject`, du plus récent au plus ancien) — elle reste
+// ouverte, ce ne sont donc jamais sa passation `out`.
 function handoffOf(sid, h) {
-  if (!sid || !h) return { out: null, in: null, auto: false };
+  if (!sid || !h) return { out: null, in: null, auto: false, parts: [] };
   const jobs = Array.isArray(h.jobs) ? h.jobs : [];
-  const out = jobs.filter(j => j.from === sid).sort((a, b) => b.at - a.at)[0] || null;
-  return { out, in: jobs.find(j => j.to === sid) || null, auto: Array.isArray(h.auto) && h.auto.includes(sid) };
+  const from = jobs.filter(j => j.from === sid).sort((a, b) => b.at - a.at);
+  return { out: from.find(j => !j.subject) || null, in: jobs.find(j => j.to === sid) || null, auto: Array.isArray(h.auto) && h.auto.includes(sid), parts: from.filter(j => j.subject) };
 }
 // La session qui continue `sid` après ses passations abouties (A → B → C rend C) ; null si elle n'a pas passé la main.
-// Une passation compte dès que la session neuve est apparue (fermeture en cours, ou faite). PURE (testée).
+// Une passation compte dès que la session neuve est apparue (fermeture en cours, ou faite). Un sujet détaché ne compte
+// pas : la session d'origine continue. PURE (testée).
 function handoffHeir(sid, h) {
   const jobs = h && Array.isArray(h.jobs) ? h.jobs : [];
   let cur = sid, heir = null;
   for (let i = 0; cur && i < 20; i++) {
-    const j = jobs.filter(x => x.from === cur && (x.stage === 'done' || x.stage === 'closing')).sort((a, b) => b.at - a.at)[0];
+    const j = jobs.filter(x => x.from === cur && !x.subject && (x.stage === 'done' || x.stage === 'closing')).sort((a, b) => b.at - a.at)[0];
     if (!j || !j.to || j.to === sid) break;
     heir = cur = j.to;
   }
@@ -6741,6 +6744,28 @@ async function handoff(it) {
   catch { handoffAsked = null; say(T('échec de la demande', 'request failed')); }
   renderDetail(true); tick();
 }
+// ── SUJET DÉTACHÉ (handoff.ts) : la session écrit la note d'UN de ses sujets, une session neuve s'ouvre dessus, celle-ci
+// reste ouverte avec les autres.
+async function detach(it) {
+  if (!it || it.kind !== 'open') return;
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const subject = await formDialog('teamdlg', (d, end) => {
+    d.append(el('div', 'askq', T('Détacher un sujet de « ' + label(it) + ' »', 'Detach a subject from "' + label(it) + '"')));
+    d.append(el('div', 'askbody', T('Pour une session qui porte plusieurs sujets. Elle écrit une note sur ce seul sujet (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend à partir de cette note. Cette session reste ouverte avec ses autres sujets, et apprend par une ligne que celui-ci ne la concerne plus. Les réponses attendues de collègues restent pour l’instant à cette session.',
+      'For a session that carries several subjects. It writes a note on that one subject (/handoff skill), a fresh session opens in the same folder and picks it up from that note. This session stays open with its other subjects, and is told in one line that this one is no longer its concern. Answers awaited from colleagues stay with this session for now.')));
+    const x = el('input'); x.type = 'text'; x.maxLength = 200; x.placeholder = T('Le sujet à détacher, tel que la session le reconnaîtra (ex. « l’écran des préférences »)', 'The subject to detach, as the session will recognise it (e.g. "the preferences screen")');
+    const no = el('button', '', T('Annuler', 'Cancel')), yes = el('button', 'primary', T('Détacher', 'Detach'));
+    const ok = () => { const v = x.value.replace(/["\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim(); if (v.length >= 3) end(v); else x.focus(); };
+    no.onclick = () => end(null); yes.onclick = ok;
+    x.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(x, btns);
+    setTimeout(() => x.focus(), 0);
+  });
+  if (!subject) return;
+  try { const r = await postJson('/api/detach?pid=' + it.pid, { subject }); say(r.error ? T('sujet non détaché : ', 'subject not detached: ') + r.error : T('détachement lancé — la session écrit la note de ce sujet', 'detaching — the session is writing the note of that subject')); }
+  catch { say(T('échec de la demande', 'request failed')); }
+  renderDetail(true); tick();
+}
 // Passation demandée depuis la page ({ sid, at }) : le bandeau la dit avant que le serveur publie sa première étape.
 let handoffAsked = null;
 // Vraie si une passation vient d'être demandée pour cette session et que le serveur n'en publie pas encore de plus
@@ -6765,7 +6790,8 @@ function handoffBlock(it) {
   const go = (sid, text) => { const a = el('a', null, text); a.href = '#'; a.onclick = e => { e.preventDefault(); if (byKey(sid)) select(sid, true); else say(T('session pas encore dans la liste', 'session not in the list yet')); }; return a; };
   const line = (cls, ...parts) => { const l = el('div', 'hl ' + cls); l.append(...parts); box.append(l); return l; };
   const when = at => new Date(at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
-  if (h.in) line('in', T('↩ Reprise de ', '↩ Takes over from '), go(h.in.from, '« ' + (h.in.title || h.in.from.slice(0, 8)) + ' »'),
+  if (h.in && h.in.subject) line('in', T('⑃ Sujet détaché de ', '⑃ Subject detached from '), go(h.in.from, '« ' + (h.in.title || h.in.from.slice(0, 8)) + ' »'), T(' le ' + when(h.in.at) + ' : « ' + h.in.subject + ' »', ' on ' + when(h.in.at) + ': "' + h.in.subject + '"'));
+  else if (h.in) line('in', T('↩ Reprise de ', '↩ Takes over from '), go(h.in.from, '« ' + (h.in.title || h.in.from.slice(0, 8)) + ' »'),
     T(' — passation ' + (h.in.auto ? 'automatique ' : '') + (h.in.tokens ? 'à ' + ktok(h.in.tokens) + ' ' : '') + 'le ' + when(h.in.at), ' — ' + (h.in.auto ? 'automatic ' : '') + 'handoff ' + (h.in.tokens ? 'at ' + ktok(h.in.tokens) + ' ' : '') + 'on ' + when(h.in.at)));
   const o = h.out, running = !!o && !!HANDOFF_STAGE[o.stage];
   const asked = !running && handoffAsk(it.sessionId, o, Date.now());
@@ -6773,6 +6799,13 @@ function handoffBlock(it) {
   else if (asked) line('run', T('⇢ Passation demandée : la session va écrire sa note…', '⇢ Handoff requested: the session is about to write its note…'));
   else if (o && o.stage === 'done') line('done', T('⇢ Suite dans une session neuve : ', '⇢ Continued in a fresh session: '), go(o.to, T('l’afficher', 'show it')), o.note ? ' — ' + o.note : '');
   else if (o && o.stage === 'failed') line('bad', T('✕ Passation ratée : ', '✕ Handoff failed: ') + (o.note || '?') + (o.auto ? T(' — pas de nouvel essai automatique ; « Passer la main » la relance', ' — no automatic retry; "Hand over" tries again') : ''));
+  // Sujets détachés de cette session : les trois derniers, chacun avec où il en est.
+  for (const p of h.parts.slice(0, 3)) {
+    const q = '« ' + p.subject + ' »';
+    if (HANDOFF_STAGE[p.stage]) line('run', T('⑃ Sujet ' + q + ' en cours de détachement : ', '⑃ Detaching subject ' + q + ': ') + (p.stage === 'writing' ? T('la session écrit la note de ce sujet…', 'the session is writing the note of that subject…') : T('note écrite ; ouverture de la session neuve…', 'note written; opening the fresh session…')));
+    else if (p.stage === 'done') line('done', T('⑃ Sujet ' + q + ' détaché le ' + when(p.at) + ' : ', '⑃ Subject ' + q + ' detached on ' + when(p.at) + ': '), go(p.to, T('afficher sa session', 'show its session')), p.note ? ' — ' + p.note : '');
+    else if (p.stage === 'failed') line('bad', T('✕ Sujet ' + q + ' non détaché : ', '✕ Subject ' + q + ' not detached: ') + (p.note || '?'));
+  }
   const lv = ctxLevels();
   if (h.auto && isLive(it) && !running && !handoffOffer(it)) line('auto', T('⟳ Passation automatique au-delà de ' + ktok(lv.alert) + ' de contexte', '⟳ Automatic handoff past ' + ktok(lv.alert) + ' of context'));
   return box.childNodes.length ? box : null;
@@ -7553,7 +7586,7 @@ async function sendPrFeedback(it) {
   } catch (e) { say(T('retours de la PR non envoyés : ', 'PR feedback not sent: ') + (e.message || T('échec de la demande', 'request failed'))); }
   finally { prFbBusy = false; }
 }
-const WRITE_ACTIONS = new Set(['prFeedback', 'focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
+const WRITE_ACTIONS = new Set(['prFeedback', 'focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'detach', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
@@ -7607,6 +7640,8 @@ function actionsFor(it, ctx) {
     else add('handoff', T('⇢ Passer la main à une session neuve', '⇢ Hand over to a fresh session'), T('La session écrit une note de passation (skill /handoff), une session neuve s’ouvre dans le même dossier et reprend à partir de cette note, puis celle-ci se ferme (reprenable depuis « Fermées »)', 'The session writes a handoff note (/handoff skill), a fresh session opens in the same folder and picks up from that note, then this one closes (reopenable from "Closed")'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
     add('handoffAuto', c.handoffAuto ? T('⟳ Passation auto : oui', '⟳ Auto handoff: on') : T('⟳ Passation auto : non', '⟳ Auto handoff: off'), T('Oui : au-delà du seuil rouge du contexte, la passation se fait seule dès que la session est au repos depuis 30 s, sans question en attente ; la case suit la session neuve', 'On: past the red context threshold, the handoff runs by itself once the session has been idle for 30 s with no pending question; the setting follows the fresh session'), { on: !!c.handoffAuto });
+    add('detach', T('⑃ Détacher un sujet dans une session neuve', '⑃ Detach a subject into a fresh session'), T('Pour une session qui porte plusieurs sujets : elle écrit une note sur UN sujet que tu nommes (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend. Cette session reste ouverte avec les autres', 'For a session that carries several subjects: it writes a note on ONE subject you name (/handoff skill), a fresh session opens in the same folder and picks it up. This session stays open with the others'),
+      idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
     if (c.team) add('transfer', T('📨 Transférer à un collègue', '📨 Hand over to a colleague'), T('La session écrit une note de passation (skill /handoff), envoyée au poste d’un collègue de l’équipe avec le dépôt, la branche et le commit — et la conversation complète si tu la joins ; il la lit puis ouvre une session dessus. Cette session reste ouverte', 'The session writes a handoff note (/handoff skill), sent to a team colleague’s machine with the repository, branch and commit — and the full conversation if you attach it; they read it, then open a session on it. This session stays open'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
     // Onglet introuvable : la relance devient le geste principal (si elle est possible), sinon on retente l'onglet.
@@ -7634,7 +7669,7 @@ const ACTION_RUN = {
   interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), unread: it => markUnread(it), later1h: it => snooze(it, '1h'), later3h: it => snooze(it, '3h'), laterDay: it => snooze(it, 'day'), laterOff: it => snooze(it, null), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   write: it => writeFrom(it),
-  handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), transfer: it => transfer(it),
+  handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), detach: it => detach(it), transfer: it => transfer(it),
   prFeedback: it => sendPrFeedback(it),
   freshReview: it => { const p = freshReview(it); if (p) openNew(null, p, (it.git && it.git.top) || it.cwd); else say(T('cette session n’a pas de PR ouverte', 'this session has no open PR')); },
   takeover: it => { const p = runTakeover(it); if (p) openNew(null, takeoverForm(p, it.run.hd)); else say(T('ce run est encore en cours', 'this run is still running')); },

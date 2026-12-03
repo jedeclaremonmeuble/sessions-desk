@@ -619,6 +619,14 @@ the handoff by itself once the session is past the red threshold and has been id
 and no question waiting for you (when the "waits for the user?" judge is on, its verdict is awaited). A failed
 automatic handoff is not retried by itself. The setting moves to the fresh session.
 
+**Detach a subject** ("⑃ Detach a subject into a fresh session", in the actions of an idle session) is for a
+session that ended up carrying several subjects. You name one; the session writes a note on that subject only —
+where it stands, what is left, and what belongs to it (tickets, pull requests, branches, people a question was put
+to) — and a fresh session opens on it in the same folder, named after the subject. The original session is **not**
+closed: it keeps its other subjects and is told in one line that this one is no longer its concern. Nothing stored
+under its id moves (tags, favourite, answers awaited from colleagues stay with it), and it is never started
+automatically. Both sessions show the link in their headers.
+
 The note is written by the `handoff` skill of [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), not by
 a prompt kept here. Install it once — `claude plugin install mattpocock-skills@claude-plugins-official`, updated
 with the plugin — or put any skill named `handoff` in `~/.claude/skills` or the project's `.claude/skills`. Without

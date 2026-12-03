@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, freshModel, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
+import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, detachedLine, detachPrompt, detachResumePrompt, detachSubject, freshModel, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
 import { pickTitle, type Session } from '../src/state.ts';
 
 const NOW = 1_800_000_000_000;
@@ -184,6 +184,48 @@ describe('Handoffs : déroulé complet', () => {
     expect(calls.filter((c) => c[0] === 'notify')).toEqual([['notify', 'failed']]);
     await h.tick([idle]);
     expect(calls.filter((c) => c[0] === 'send')).toHaveLength(1);
+  });
+
+  test('sujet détaché : note de ce sujet, session neuve à son nom, l’origine reste ouverte et l’apprend par une ligne', async () => {
+    const { h, calls } = make('s');
+    h.setAuto(A, true);
+    // Une tâche programmée n'empêche pas : la session d'origine n'est pas fermée.
+    const src = (o: Record<string, unknown> = {}) => sess({ tokens: 90_000, scheduled: [{ durable: false, kind: 'cron' }], ...o });
+    expect(cannotStart(src(), [])).toMatch(/tâche programmée/);
+    expect(await h.start(src(), false, 'les exports')).toBeNull();
+    const j = h.jobs[0]!;
+    expect(j.subject).toBe('les exports');
+    expect(calls[1]).toEqual(['send', 101, detachPrompt('/mattpocock-skills:handoff', j.file, 'les exports')]);
+    writeFileSync(j.file, '# Sujet\n' + 'x'.repeat(300));
+    await h.tick([src({ statusSince: Date.now() + 1 })]);
+    expect(calls.filter((c) => c[0] === 'launch')).toEqual([['launch', 'C:\\code\\depot', detachResumePrompt(j.file, A, 'les exports'), B, 'les exports', null]]);
+    await h.tick([src({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
+    await settle();
+    expect(calls.at(-2)).toEqual(['send', 101, detachedLine('les exports', B)]);
+    expect(calls.some((c) => c[0] === 'close' || c[0] === 'follow' || c[0] === 'tags')).toBe(false);
+    expect([j.stage, j.note]).toEqual(['done', null]);
+    expect(h.view().auto).toEqual([A]);   // la case « auto » reste à la session d'origine
+    // Elle peut encore passer la main seule plus tard : un sujet détaché n'est pas une passation.
+    expect(autoDue([sess({ statusSince: NOW - 60_000 })], new Set([A]), h.jobs, DEFAULT_CONTEXT, NOW)?.sessionId).toBe(A);
+  });
+
+  test('sujet détaché : la ligne à l’origine échoue ⇒ fait, avec la réserve', async () => {
+    const { h, calls } = make('t');
+    expect(await h.start(sess(), false, 'les exports')).toBeNull();
+    const j = h.jobs[0]!;
+    writeFileSync(j.file, '# Sujet\n' + 'x'.repeat(300));
+    await h.tick([sess({ statusSince: Date.now() + 1 })]);
+    h.deps.send = async () => 'invite occupée';
+    await h.tick([sess({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
+    expect(j.stage).toBe('done'); expect(j.note).toMatch(/invite occupée/);
+    expect(calls.some((c) => c[0] === 'close')).toBe(false);
+  });
+
+  test('sujet : une ligne de 3 à 200 caractères, sans guillemet double ni retour à la ligne', () => {
+    expect(detachSubject('  les "exports"\n du mois ')).toBe('les exports du mois');
+    for (const v of ['', 'ab', 'x'.repeat(201), null, 3]) expect(detachSubject(v)).toBeNull();
+    for (const p of [detachPrompt('/handoff', 'C:\\s\\a.md', 'les exports'), detachedLine('les exports', B)]) expect(p).not.toMatch(/[\r\n]/);
+    expect(detachResumePrompt('C:\\s\\a.md', A, 'les exports')).toContain(`claude --resume ${A} --fork-session`);
   });
 
   test('bouton refusé (session au travail) : rien d’envoyé, rien de noté', async () => {

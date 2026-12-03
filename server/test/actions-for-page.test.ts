@@ -19,7 +19,7 @@ const open = (status: string, more: object = {}) => ({ kind: 'open', key: 'k', s
 describe('actionsFor : session ouverte', () => {
   test('inactive : tout est jouable, l’onglet est le geste principal', () => {
     const l = actionsFor(open('idle'));
-    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'fork', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto']);
+    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'fork', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto', 'detach']);
     expect(main(l)).toEqual(['focus']);
     // Déjà remise à plus tard : un seul geste, l'annuler ; au travail : rien à remettre.
     expect(ids(actionsFor(open('idle'), { snoozed: true })).filter((i: string) => i.startsWith('later'))).toEqual(['laterOff']);
@@ -63,6 +63,8 @@ describe('actionsFor : session ouverte', () => {
   test('passation : grisée au travail ; la case « auto » dit son état ; lecture seule : grisées', () => {
     expect(get(actionsFor(open('busy')), 'handoff')).toMatchObject({ disabled: true, why: 'possible seulement quand la session est inactive' });
     expect(get(actionsFor(open('idle')), 'handoff').disabled).toBe(false);
+    // Détacher un sujet : même condition (la session doit pouvoir écrire sa note).
+    expect(get(actionsFor(open('busy')), 'detach').disabled).toBe(true); expect(get(actionsFor(open('idle')), 'detach').disabled).toBeFalsy();
     expect(get(actionsFor(open('idle')), 'handoffAuto').label).toBe('⟳ Passation auto : non');
     expect(get(actionsFor(open('idle'), { handoffAuto: true }), 'handoffAuto')).toMatchObject({ label: '⟳ Passation auto : oui', on: true });
     const ro = actionsFor(open('idle'), { remote: true, canWrite: false });

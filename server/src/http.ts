@@ -60,7 +60,7 @@ import { editorReady, fileHeaders, fileNameOk, MAX_NAMES, openInEditor, parseHin
 export { pget } from './util.ts';
 import { addContent, exists, GUID, ieq, isObjBody, nowMs, pget, psArray, psIntZero, psString, psTruthy, readJson, setContentAtomic, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
-import { active as handoffActive, Handoffs, sessionName, type Job } from './handoff.ts';
+import { active as handoffActive, detachSubject, Handoffs, sessionName, type Job } from './handoff.ts';
 import { acceptPrompt, fullPrompt, Inbox, installHistory, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
 import { versionReader } from './version.ts';
 import { perfNote, setPhase } from './stall.ts';
@@ -112,8 +112,8 @@ export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/ping', '/api/state
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders']);
-export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
-const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/team/send']);
+export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
+const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/order']);
@@ -366,6 +366,11 @@ export class Server {
   }
   #handoffNotify(j: Job): void {
     const label = j.title ?? j.from.slice(0, 8);
+    if (j.subject) {   // sujet détaché : la session d'origine reste ouverte
+      if (j.stage === 'done') this.watch.notify('handoff', { sessionId: j.to, pid: 0 }, T(`${label} : sujet détaché`, `${label}: subject detached`), T(`« ${j.subject} » continue dans une session neuve`, `"${j.subject}" goes on in a fresh session`) + (j.note ? ` — ${j.note}` : ''));
+      else this.watch.notify('handoff', { sessionId: j.from, pid: 0 }, T(`${label} : sujet non détaché`, `${label}: subject not detached`), j.note ?? '');
+      return;
+    }
     if (j.stage === 'done') this.watch.notify('handoff', { sessionId: j.to, pid: 0 }, T(`${label} : passation faite`, `${label}: handoff done`),
       (j.auto ? T('passation automatique — ', 'automatic handoff — ') : '') + (j.note ?? T('la session neuve a repris la suite, l’ancienne est fermée', 'the fresh session took over, the old one is closed')));
     else this.watch.notify('handoff', { sessionId: j.from, pid: 0 }, T(`${label} : passation ratée`, `${label}: handoff failed`), j.note ?? '');
@@ -1090,6 +1095,13 @@ export class Server {
           if (knownPid) body = JSON.stringify({ error: await this.handoffs.start((await this.d.openSessions()).find((s) => Number(s.pid) === target)) });
           else { status = 400; body = '{}'; }
           break;
+        case '/api/detach': {                            // un sujet de la session confié à une session neuve (handoff.ts)
+          const j = await payload(), subject = isObjBody(j) ? detachSubject(pget(j, 'subject')) : null;
+          if (!knownPid || !isObjBody(j)) { status = 400; body = '{}'; break; }
+          if (!subject) { body = JSON.stringify({ error: T('sujet à détacher : une ligne de 3 à 200 caractères', 'subject to detach: one line of 3 to 200 characters') }); break; }
+          body = JSON.stringify({ error: await this.handoffs.start((await this.d.openSessions()).find((s) => Number(s.pid) === target), false, subject) });
+          break;
+        }
         case '/api/team/send': {                         // transfert d'une session à un collègue (team.ts)
           const j = await payload();
           if (!knownPid || !isObjBody(j)) { status = 400; body = '{}'; break; }

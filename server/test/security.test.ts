@@ -49,6 +49,7 @@ describe('points d’une session (points.ts)', () => {
     expect(REMOTE_OK.has('/api/point')).toBe(false);
     // Remettre une session à plus tard : même règle.
     expect(ACTIONS.has('/api/snooze')).toBe(true);
+    expect(ACTIONS.has('/api/detach')).toBe(true); expect(REMOTE_OK.has('/api/detach')).toBe(false);   // ouvre une session : une action
     expect(REMOTE_OK.has('/api/snooze')).toBe(false);
   });
 });
