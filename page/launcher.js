@@ -205,7 +205,7 @@ function renderLauncher() {
   const main = $('main'); const L = launchData; detailKey = '__launch__';
   const keepScroll = main.scrollTop; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Demandes du lanceur', 'Launcher requests')));
-  if (!L) { main.append(el('div', 'meta', T('chargement…', 'loading…'))); return; }
+  if (!L) { main.append(loader(null, true)); return; }
   if (!L.present) { main.append(el('div', 'empty', T('Lanceur absent de ce poste.', 'No launcher on this machine.'))); return; }
   // D'abord les DEMANDES, rangées par qui a la main ; l'état du lanceur lui-même (santé, erreurs, runs) vient après.
   inboxSection(main);
@@ -302,6 +302,7 @@ function renderLauncher() {
     if (launchView && launchView.startsWith(r.dir + '/')) {
       const name = launchView.slice(r.dir.length + 1);
       if (name.endsWith('.png')) { const img = el('img', 'lview'); img.src = '/api/launcher/file?path=' + encodeURIComponent(r.dir + '\\' + name); row.append(img); }
+      else if (launchViewText === '…') row.append(loader(T('lecture…', 'loading…')));
       else row.append(el('pre', 'lview', launchViewText));
     }
     list.append(row);
@@ -1258,6 +1259,7 @@ function renderRunDetail(it, force) {
         const name = runFile.slice(r.dir.length + 1);
         if (name.endsWith('.png')) { const img = el('img', 'lview'); img.src = '/api/launcher/file?path=' + encodeURIComponent(r.dir + '\\' + name); body.append(img); }
         else if (name.endsWith('.html') && runFileText !== '…') body.append(noteFrame(runFileText || ''));
+        else if (runFileText === '…') body.append(loader(T('lecture…', 'loading…')));
         else body.append(el('pre', 'lview', runFileText));
       }
     }
@@ -1379,7 +1381,7 @@ function hdWant(hd) {
 const hdBlock = hd => hdBox(hd, hdWant(hd));
 function hdBox(hd, h) {
   const box = el('div', 'hdreq');
-  if (!h) { box.append(el('span', 'mute', T('📨 Demande ' + refOf(hd) + ' : lecture…', '📨 Request ' + refOf(hd) + ': loading…'))); return box; }
+  if (!h) { box.append(loader(T('📨 Demande ' + refOf(hd) + ' : lecture…', '📨 Request ' + refOf(hd) + ': loading…'))); return box; }
   if (h.error) { box.append(el('span', 'mute', T('📨 Demande ' + refOf(hd) + ' : ', '📨 Request ' + refOf(hd) + ': ') + h.error)); return box; }
   const line = el('div', 'hdl'); line.append(el('b', null, T('📨 Demande', '📨 Request')), ' · ' + hdParts(h).join(' · '));
   const link = (txt, url) => { const a = el('a', null, txt); a.href = url; a.target = '_blank'; a.rel = 'noopener'; return a; };
@@ -1472,7 +1474,7 @@ function fillDevRecap(it) {
   det.ontoggle = e => { if (e.target !== det) return; devxOpen = det.open; try { localStorage.setItem('sd-devx-open', devxOpen ? '1' : '0'); } catch {} };
   const when = new Date(d.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
   det.append(el('summary', null, T('🛠️ Développement — ce qui a été fait', '🛠️ Development — what was done') + ' · ' + (RUN_FR[d.phase] || d.phase) + T(' du ', ' of ') + when));
-  const part = n => got(n) == null ? el('div', 'mute', T('lecture…', 'loading…')) : got(n).trim() ? mdRender({ t: devDescText(n, got(n)) }) : el('div', 'mute', T('(illisible)', '(unreadable)'));
+  const part = n => got(n) == null ? loader(T('lecture…', 'loading…')) : got(n).trim() ? mdRender({ t: devDescText(n, got(n)) }) : el('div', 'mute', T('(illisible)', '(unreadable)'));
   det.append(part(d.desc));
   if (d.recap) {
     const r = el('details', 'devr');
@@ -1515,7 +1517,7 @@ function fillDiagRecap(it) {
   };
   const when = new Date(d.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
   det.append(el('summary', null, T('🔍 Diagnostic — ce qui a été trouvé', '🔍 Diagnosis — what was found') + ' · ' + (RUN_FR[d.phase] || d.phase) + T(' du ', ' of ') + when));
-  det.append(got == null ? el('div', 'mute', T('lecture…', 'loading…')) : got.trim() ? noteFrame(got) : el('div', 'mute', T('(illisible)', '(unreadable)')));
+  det.append(got == null ? loader(T('lecture…', 'loading…')) : got.trim() ? noteFrame(got) : el('div', 'mute', T('(illisible)', '(unreadable)')));
   box.append(det);
 }
 // Bandeau du détail d'un run : il ne parle de conversation (ni de « Reprendre ») que si le run en a une — une étape
@@ -2693,7 +2695,7 @@ async function toggleAdopt(it) {
 }
 function adoptForm(it, hd, pr) {
   const f = el('div', 'orderform confirm adopt'), d = orderUi.diff || {}, kind = it.wait && it.wait.refusalKind;
-  if (d.loading) { f.append(el('div', 'meta', T('Lecture du diff auprès du lanceur…', 'Reading the diff from the launcher…'))); return f; }
+  if (d.loading) { f.append(loader(T('Lecture du diff auprès du lanceur…', 'Reading the diff from the launcher…'))); return f; }
   f.append(el('div', null, diffHeadline(d, kind)));
   if (!d.error && d.changed) {
     const ul = el('ul', 'commits');

@@ -266,6 +266,12 @@ let collapsed = new Set(JSON.parse(localStorage.getItem('cc.collapsed') || '["cl
 if (!localStorage.getItem('cc.autoGroup')) { collapsed.add('auto'); localStorage.setItem('cc.autoGroup', '1'); localStorage.setItem('cc.collapsed', JSON.stringify([...collapsed])); }   // replié par défaut
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// Une lecture en cours : un anneau qui tourne et ce qu'on attend. fill : centré, à la place de tout le panneau (écran
+// entier, conversation, écran du terminal) ; sinon une ligne, là où le contenu viendra.
+function loader(text, fill) {
+  const b = el('div', 'loader' + (fill ? ' fill' : '')); b.setAttribute('role', 'status');
+  b.append(el('span', 'ring'), el('span', 'lt', text || T('chargement…', 'loading…'))); return b;
+}
 // Boîte de confirmation de la page, à la place de confirm() du navigateur (qui affiche l'adresse du serveur en titre,
 // ignore le thème et coupe le texte). Le premier paragraphe est la question, en gras ; la suite, l'explication.
 // Promesse : true sur le bouton d'action ou Entrée, false sur Annuler, Échap ou un clic hors de la boîte.
@@ -1349,7 +1355,7 @@ function usePanel() {
   wrap.ontoggle = () => { if (wrap.open === useOpen) return; useOpen = wrap.open; try { sessionStorage.setItem('cc.use', useOpen ? '1' : '0'); } catch {} if (useOpen) void loadUse(); else clearTimeout(useTimer); renderDetail(); };
   if (!useOpen) return wrap;
   if (!useBusy && Date.now() - useAt > 55000) void loadUse();
-  if (!useData) { wrap.append(el('div', 'empty', T('lecture des transcripts…', 'reading the transcripts…'))); return wrap; }
+  if (!useData) { wrap.append(loader(T('lecture des transcripts…', 'reading the transcripts…'))); return wrap; }
   if (useData.scanning) wrap.append(el('div', 'empty', T('lecture en cours : ' + useData.done + ' / ' + useData.total + ' transcripts — les chiffres se complètent', 'reading: ' + useData.done + ' / ' + useData.total + ' transcripts — the figures are filling in')));
   const vs = useView(useData, ui().accounts), items = allItems();
   if (!vs.length && !useData.scanning) wrap.append(el('div', 'empty', T('aucune consommation relevée sur les 7 derniers jours', 'no usage found over the last 7 days')));
@@ -1655,7 +1661,7 @@ function renderHosts(force) {
   detailKey = '__hosts__'; main.dataset.hosts = sig;
   const keepScroll = main.scrollTop; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Postes', 'Machines')));
-  if (!data) { main.append(el('div', 'meta', T('chargement…', 'loading…'))); return; }
+  if (!data) { main.append(loader(null, true)); return; }
   main.append(el('div', 'meta', T('Ce poste et tes autres postes (clé « peers » de la configuration), lus toutes les 2 s tant que la page est ouverte. Tout se lit d’ici, rien ne s’y commande.', 'This machine and your other ones ("peers" key of the configuration), read every 2 s while the page is open. Everything is read from here, nothing is commanded.')));
   const tiles = el('div', 'tiles'), t = V.total;
   for (const [lv, big, txt, tip] of [[t.up === t.machines ? 'busy' : 'ask', t.up + ' / ' + t.machines, T('postes joignables', 'machines reachable'), T('Ce poste compris', 'This machine included')],
@@ -3205,7 +3211,7 @@ function renderPoints(force) {
   detailKey = '__points__'; main.dataset.points = sig;
   const keepScroll = main.scrollTop; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Points à traiter', 'Points to handle')));
-  if (!data) { main.append(el('div', 'meta', T('chargement…', 'loading…'))); return; }
+  if (!data) { main.append(loader(null, true)); return; }
   main.append(el('div', 'meta', T('Les points de toutes tes sessions : ce qu’elles ont signalé en livrant et que tu n’as pas encore vu, et ce qu’elles ont remis à plus tard à la fin d’un message. Un point reste ici tant qu’il n’est ni vu, ni fait, ni abandonné.', 'The points of all your sessions: what they flagged when delivering and you have not seen yet, and what they put off at the end of a message. A point stays here until it is seen, done or dropped.')));
   if (!V.rows.length) { main.append(el('div', 'empty', T('Aucun point à traiter.', 'No point to handle.'))); return; }
   const sum = el('div', 'meta ptsum', '📌 ' + plural(V.total, 'point', 'points') + T(' sur ' + plural(V.rows.length, 'session', 'sessions'), ' across ' + plural(V.rows.length, 'session', 'sessions'))
@@ -3935,7 +3941,7 @@ function ccNewsPanel() {
   const wrap = el('div', 'ccnews');
   wrap.append(el('h2', null, T('Nouveautés de Claude Code — ', 'Claude Code news — ') + (r.recent ? T('dernières versions', 'latest versions') : 'v' + r.from + ' → v' + r.to)));
   const v = ccNews.key === key ? ccNews.view : null;
-  if (!v) { wrap.append(el('div', 'empty', ccNews.failed ? T('lecture des notes de version impossible', 'could not read the release notes') : T('lecture des notes de version…', 'reading the release notes…'))); return wrap; }
+  if (!v) { wrap.append(ccNews.failed ? el('div', 'empty', T('lecture des notes de version impossible', 'could not read the release notes')) : loader(T('lecture des notes de version…', 'reading the release notes…'))); return wrap; }
   if (v.missing) { wrap.append(el('div', 'empty', T('Claude Code n’a pas encore gardé ses notes de version sur ce poste (~/.claude/cache/changelog.md).', 'Claude Code has not kept its release notes on this machine yet (~/.claude/cache/changelog.md).'))); return wrap; }
   const s = ccNewsSummary(v);
   wrap.append(el('div', 'empty', plural(s.versions, 'version', 'versions') + ' · ' + plural(s.items, T('nouveauté', 'item'), T('nouveautés', 'items'))
@@ -4994,7 +5000,7 @@ function renderWorktrees() {
   const main = $('main'), V = wtData; detailKey = '__worktrees__';
   const keepScroll = main.scrollTop; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Worktrees du poste', 'Worktrees on this machine')));
-  if (!V) { main.append(el('div', 'meta', T('chargement…', 'loading…'))); return; }
+  if (!V) { main.append(loader(null, true)); return; }
   if (V.off) { main.append(el('div', 'empty', T('Relevé tenu par le serveur principal du poste seulement : ouvre sa page.', 'Read by the machine’s main server only: open its page.'))); return; }
   const now = V.now || Date.now() - skew;
   main.append(el('div', 'meta', (V.at ? T('Relevé il y a ', 'Read ') + ago(now - V.at) + T('', ' ago') : T('Premier relevé en cours (quelques minutes pour un gros dépôt)', 'First reading running (a few minutes for a large repository)'))
@@ -5014,7 +5020,7 @@ function renderWorktrees() {
     b.onclick = () => removeWorktrees(bulk); const bar = el('div', 'wtbulk'); bar.append(b); main.append(bar);
   }
   const removals = new Map((V.removals || []).map(x => [x.path.toLowerCase(), x]));
-  if (!repos.length) main.append(el('div', 'empty', V.at ? T('aucun worktree dans ce filtre', 'no worktree in this filter') : T('lecture en cours…', 'reading…')));
+  if (!repos.length) main.append(V.at ? el('div', 'empty', T('aucun worktree dans ce filtre', 'no worktree in this filter')) : loader(T('lecture en cours…', 'reading…'), true));
   for (const r of repos) {
     main.append(el('h2', null, r.name + ' (' + r.rows.length + ')'));
     const sub = [short(r.main) || r.main]; if (r.base) sub.push('base ' + r.base); if (!r.prsKnown) sub.push(T('PR inconnues (gh absent ou pas encore lues)', 'PRs unknown (no gh, or not read yet)'));
@@ -5418,7 +5424,7 @@ function renderReview() {
   }
   const re = el('button', null, T('Actualiser', 'Refresh')); re.type = 'button'; re.onclick = () => { rvList = null; renderDetail(true); loadReview(); const s = rvFrom && rvFrom.sel ? byKey(rvFrom.sel) : null; if (s && s.kind === 'open') loadPlaces(s, false); }; tabs.append(re);
   main.append(tabs);
-  if (!L) { main.append(el('div', 'meta', T('lecture du diff…', 'reading the diff…'))); return; }
+  if (!L) { main.append(loader(T('lecture du diff…', 'reading the diff…'), true)); return; }
   if (L.error) { main.append(el('div', 'empty', '⛔ ' + L.error)); return; }
   const sum = el('div', 'meta');
   sum.append(plural(L.files.length + (L.hidden || 0), T('fichier', 'file'), T('fichiers', 'files')) + ' · ', el('span', 'rvadd', '+' + L.add), ' ', el('span', 'rvdel', '−' + L.del));
@@ -5478,7 +5484,7 @@ function renderReview() {
   const diff = el('div', 'rvdiff'); diff.id = 'rvdiff';
   const cur = L.files.find(f => f.path === rvFile);
   if (cur) { const h = el('div', 'rvfh'); h.append((cur.old ? cur.old + ' → ' : '') + cur.path, el('span', 'tag', labels[cur.status] || cur.status)); diff.append(h); }
-  if (!rvDiff) diff.append(el('div', 'meta', T('lecture…', 'reading…')));
+  if (!rvDiff) diff.append(loader(T('lecture…', 'reading…'), true));
   else if (rvDiff.error) diff.append(el('div', 'empty', '⛔ ' + rvDiff.error));
   else if (!rvDiff.rows.length) diff.append(el('div', 'empty', T('aucune ligne changée (droits du fichier ou renommage seul)', 'no changed line (file mode or rename only)')));
   else {
@@ -7539,7 +7545,7 @@ function renderFind() {
   detailKey = '__find__'; const main = $('main'); main.replaceChildren();
   const r = findRes, byTags = !!(r && r.byTags);
   main.append(el('div', 'dtitle', byTags ? T('Sessions qui portent « ' + findQ + ' »', 'Sessions carrying "' + findQ + '"') : T('Dans les conversations — « ' + findQ + ' »', 'In conversations — "' + findQ + '"')));
-  if (!r) { main.append(el('div', 'meta', T('recherche…', 'searching…'))); return; }
+  if (!r) { main.append(loader(T('recherche…', 'searching…'), true)); return; }
   if (byTags) main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ', passées comprises · ' + r.ms + ' ms' + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' plus récentes affichées' : '') + ' · ajoute un mot pour chercher dans leurs conversations', (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ', past ones included · ' + r.ms + ' ms' + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' most recent shown' : '') + ' · add a word to search their conversations')));
   else main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexés' + (r.indexing ? ' — indexation en cours, résultats partiels' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' plus récentes affichées' : ''), (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexed' + (r.indexing ? ' — indexing in progress, partial results' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' most recent shown' : ''))));
   if (!r.hits.length) { main.append(el('h2', null, byTags ? T('Aucune session ne porte ces tags', 'No session carries these tags') : T('Aucun message ne contient tous ces mots', 'No message contains all these words'))); return; }
@@ -8286,7 +8292,7 @@ function renderDetail(force) {
     if (it.headless && it.reply) { body.append(el('h2', null, T('Dernier message', 'Last message')), mdBody('reply', it.reply, it)); }
     if (term) {
       const split = el('div', 'split'), ct = el('div', 'cterm'), cp = el('div', 'cprompts');
-      const pre = el('pre', null, '…'); pre.id = 'screen';
+      const pre = el('pre'); pre.id = 'screen'; pre.append(loader(T('lecture de l’écran…', 'reading the screen…'), true));
       if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (lastScreen != null && pre.clientWidth && +pre.dataset.w !== pre.clientWidth && !String(getSelection())) drawScreen(pre, lastScreen); }).observe(pre);
       // Deux vues du même panneau : l'écran (ce que le terminal affiche encore) ou la conversation complète (transcript).
       const vh = el('h2', 'viewtabs');
@@ -9320,7 +9326,7 @@ function convPane() {
   const end = el('button', 'quick', T('↓ fin', '↓ end')); end.title = T('Aller au dernier message', 'Go to the last message'); end.onclick = () => { const l = $('convlist'); if (l) { l.scrollTop = l.scrollHeight; revealPaneEnd(l); } };
   const st = el('span', 'meta'); st.id = 'convstat';
   bar.append(lb, end, st);
-  const list = el('div', 'convlist', '…'); list.id = 'convlist';
+  const list = el('div', 'convlist'); list.id = 'convlist'; list.append(loader(T('lecture de la conversation…', 'reading the conversation…'), true));
   let raf = 0; list.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; outlineMark(); }); }, { passive: true });
   // Le fil rempli jusqu'à la zone de réponse rétrécit quand elle grandit (proposition, texte sur plusieurs lignes, clavier
   // du téléphone) : lu jusqu'au bout, il reste sur son dernier message au lieu de le laisser passer dessous.
@@ -9350,6 +9356,7 @@ async function loadConv(it, mode) {
   if (mode === 'init' && c.end != null) { drawConv(true); return; }      // déjà chargée : on revient dessus
   if (mode === 'more' && c.end == null) mode = 'init';
   if (c.busy) return; c.busy = true;
+  if (mode === 'older') { const b = $('convlist').querySelector('.older'); if (b) { b.disabled = true; b.classList.add('sending'); } }   // le bouton tourne le temps de la lecture ; drawConv le refait
   try {
     const url = sx(it, '/api/transcript?id=' + encodeURIComponent(c.id)) + (mode === 'older' ? '&before=' + c.start : mode === 'more' ? '&after=' + c.end : '');
     const res = await fetch(url, { cache:'no-store' }); const r = await res.json();

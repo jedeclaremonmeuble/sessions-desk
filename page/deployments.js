@@ -100,7 +100,7 @@ function renderDeploys() {
   const main = $('main'), D = deployData; detailKey = '__deploys__';
   const keepScroll = main.scrollTop; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Déploiements', 'Deployments') + (D && D.label ? ' — ' + D.label : '')));
-  if (!D) { main.append(el('div', 'meta', T('chargement…', 'loading…'))); return; }
+  if (!D) { main.append(loader(null, true)); return; }
   if (!D.present) { main.append(el('div', 'empty', T('Relevé de déploiement absent ou illisible (modules.deployments.file).', 'Deployment reading missing or unreadable (modules.deployments.file).'))); return; }
   const vv = versionsView({ at: D.at, launcher: null, prod: { label: D.label, at: D.at, error: D.error, components: D.components } }, D.now).prod;
   const tiles = el('div', 'tiles');

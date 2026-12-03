@@ -290,7 +290,7 @@ function renderChats() {
   const D = chatsData, rows = D && D.rows;
   main.append(el('div', 'dtitle', T('Conversations Teams', 'Teams conversations')));
   if (teamsHub(data)) main.append(el('div', 'meta', T('Lues par « ' + teamsHub(data) + ' », qui lit Teams pour ce poste : une réponse ou un fil confié passe par lui.', 'Read by "' + teamsHub(data) + '", which reads Teams for this machine: a reply or a thread handed over goes through it.')));
-  if (!D) { main.append(el('div', 'meta', T('Chargement…', 'Loading…'))); return; }
+  if (!D) { main.append(loader(null, true)); return; }
   if (!rows) { main.append(el('div', 'meta', T('Vue éteinte : le veilleur n’a encore rien listé ({ "conversations": { "enabled": true } } dans modules.teams de config.json).', 'View off: the watcher has not listed anything yet ({ "conversations": { "enabled": true } } in modules.teams of config.json).'))); return; }
   const groups = chatGroups(rows), todo = groups[0].rows.length + groups[1].rows.length;
   const tb = teamsBoard(data), canSend = canWrite && !!(tb && tb.conversations && tb.conversations.send);
@@ -329,7 +329,7 @@ function renderChats() {
       if (chatThreads.has(r.chatId)) {
         // Fil déplié : les derniers messages, du plus ancien au plus récent (il remplace les messages à lire, qu'il contient).
         const x = el('div', 'cthread');
-        if (!th) x.append(el('div', 'tx', T('chargement…', 'loading…')));
+        if (!th) x.append(loader());
         else { if (!th.messages.length || !th.fresh) x.append(el('div', 'tx', th.messages.length ? T('fil pas encore relu depuis le dernier message (prochaine passe du veilleur, 2 min)', 'thread not re-read since the last message yet (next watcher pass, 2 min)') : T('fil pas encore lu par le veilleur (prochaine passe, 2 min)', 'thread not read by the watcher yet (next pass, 2 min)'))); for (const m of th.messages) x.append(chatMsg(m, true, r.chatId, !!r.link)); }
         row.append(x); if (th) requestAnimationFrame(() => { x.scrollTop = x.scrollHeight; });
       } else {
