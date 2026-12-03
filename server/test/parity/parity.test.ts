@@ -691,6 +691,13 @@ describe.each(KINDS)('serveur %s', (kind) => {
       await sleep(1500);
       expect((await call(s, '/api/state')).json().sessions.find((x: any) => x.sessionId === fx.ids.B).hookStop).toBe(0);
     });
+    test('tâches de fond du Stop, puis interruption : portées par la session au repos', async () => {
+      const bg = [{ id: 't1', type: 'shell', status: 'running', description: 'tests', command: 'npm test' }, { id: 't2', type: 'monitor', status: 'completed', description: 'fini' }];
+      await call(s, '/api/hook', { method: 'POST', body: JSON.stringify({ session_id: fx.ids.C, hook_event_name: 'Stop', background_tasks: bg }) });
+      expect(await waitState(s, (x) => x.sessions.find((y: any) => y.sessionId === fx.ids.C)?.bgTasks)).toEqual([{ type: 'shell', description: 'tests', command: 'npm test', status: 'running' }]);
+      await call(s, '/api/hook', { method: 'POST', body: JSON.stringify({ session_id: fx.ids.C, hook_event_name: 'Interrupt', source: 'session', reason: 'stop' }) });
+      expect(await waitState(s, (x) => x.sessions.find((y: any) => y.sessionId === fx.ids.C)?.interrupt)).toMatchObject({ source: 'session', reason: 'stop', via: null });
+    });
   });
 
   describe('accès distant', () => {

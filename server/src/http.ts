@@ -69,6 +69,7 @@ import { fileURLToPath } from 'node:url';
 import { TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
 import { TeamsWaits } from './teams-waits.ts';
 import { PAGE_MODULES, PAGE_SCRIPTS, servedFile, type ModulesOn } from './page-modules.ts';
+import { readHookEvent } from './hook-events.ts';
 
 /** Identifiant de CE démarrage du serveur : la page sait ainsi qu'il a redémarré, même entre deux lectures. */
 const BOOT = `${Date.now().toString(36)}-${process.pid}`;
@@ -905,9 +906,18 @@ export class Server {
   }
 
   async #hook(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const body = await readBody(req, 65536) ?? '';
-    const sid = /"session_id"\s*:\s*"([0-9a-f-]{36})"/.exec(body); const ev = /"hook_event_name"\s*:\s*"(\w+)"/.exec(body);
-    if (sid && ev && ev[1] === 'Stop' && !/"agent_id"\s*:\s*"[^"]+"/.test(body)) this.d.stops.set(sid[1]!, nowMs());
+    // Un Stop porte le dernier message de la session et ses tâches de fond (1000 caractères chacune au plus) : 256 Kio.
+    const body = await readBody(req, 262144) ?? '';
+    const e = readHookEvent(body), now = nowMs();
+    if (e?.event === 'Stop') {
+      this.d.stops.set(e.sessionId, now);
+      if (e.tasks) this.d.bgTasks.set(e.sessionId, { at: now, tasks: e.tasks }); else this.d.bgTasks.delete(e.sessionId);
+    } else if (e?.event === 'Interrupt') this.d.interrupts.set(e.sessionId, { at: now, ...e.interruption });
+    else if (!e) {   // corps illisible en JSON : la fin de tour se reconnaît encore comme avant
+      const sid = /"session_id"\s*:\s*"([0-9a-f-]{36})"/.exec(body); const ev = /"hook_event_name"\s*:\s*"(\w+)"/.exec(body);
+      if (sid && ev && ev[1] === 'Stop' && !/"agent_id"\s*:\s*"[^"]+"/.test(body)) this.d.stops.set(sid[1]!, now);
+    }
+    if (e) { this.#dirty = true; this.#wake?.(); }
     reply(res, 200, JSON_TYPE, '');   // corps vide : aucune décision pour Claude Code
   }
 

@@ -10,7 +10,7 @@ the publication rules.
  browser page (page/)  ──HTTP──▶  Node server (server/src/)  ──JSON lines on stdin/stdout──▶  driver (driver/, .NET)
    polls /api/state every 2 s        reads ~/.claude, serves the API                          attaches to consoles,
                                      ▲                                                         Windows Terminal, toasts
-              Claude Code Stop hook ─┘ POST /api/hook
+  Claude Code Stop, Interrupt hooks ─┘ POST /api/hook
 ```
 
 - **Server** — Node.js 22.18+, TypeScript run directly (type stripping, no build), **no runtime dependency**. Keep it
@@ -79,7 +79,7 @@ done" `Stop` hook to `~/.claude/settings.json`), `build-driver.ts` (`npm run bui
 .NET SDK the driver targets with winget when it is missing, then builds), `doctor.ts` (`npm run doctor`: read-only review of what the server
 depends on outside the repository — tools, config, server, driver, hook, skill, state folder, deployed copy and
 scheduled tasks, what the modules name; its decisions are pure functions fed by `collect`, and they call the code
-that does the work — `addStopHook`, the skill's `FILES`, `parseArgs`, `parseDeployed` — rather than restating it:
+that does the work — `addHooks`, the skill's `FILES`, `parseArgs`, `parseDeployed` — rather than restating it:
 **a new thing installed outside the repository gets its check there**), `guard.mjs` (CI guard), `focus-session.ps1`,
 `restart-idle-sessions.ps1`. `server/watchdog/`: install, deploy and auto-update scripts (PowerShell), with their own
 tests (`deploy-plan-tests.ps1`, `watchdog-tests.ps1`).
@@ -120,6 +120,14 @@ refusals, and the page shows the conversation as started by that session), then 
    hook arrived after the last status change, or the status is older than 30 s, the server reads the screen; no
    `esc to interrupt` / spinner line on it ⇒ the session is shown idle. Each fix is logged in
    `~/.claude/state/sessions-dashboard-stale.jsonl`.
+   The hooks (`hook-events.ts`, pure: `readHookEvent`; installed by `scripts/install-hook.ts`, `addHooks`) say more
+   than the turn end: a main-session `Stop` carries `background_tasks` (documented; finished ones dropped, kept in
+   `Dashboard.bgTasks`), an `Interrupt` (Claude Code 2.1.335+, not yet in the hooks reference: its values come from
+   Claude Code's own description of the event) carries `source` (user, session, system), `reason` and `via`, kept in
+   `Dashboard.interrupts`. A value outside those closed lists is null; a subagent's hook is ignored. A session of the
+   state carries `bgTasks` and `interrupt` only while it rests and they belong to its last turn of the current
+   process (`bgTasksNow`, `interruptionNow`); the page draws them in the detail (`bgTasksTag`, `interruptTag`, pure).
+   In memory only: a restart forgets them.
 4. **Spinner** (`screenSpin`) — the verb and token count of the turn, read from the same screen read.
 5. **Done / unread** — idle, and the last turn that counts (`quiet.ts` skips turns with nothing new) is newer than
    the "seen" mark. A process that has just started (restart after an account switch, reopening, manual resume)

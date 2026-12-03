@@ -12,6 +12,7 @@ import type { Config } from './config.ts';
 import type { Driver } from './driver.ts';
 import { modulesView } from './modules.ts';
 import { broadcastRows, isHistoryFromSession, lastNewsAt, lastReplyAt, turnEndOf } from './quiet.ts';
+import { bgTasksNow, interruptionNow, type BgTask, type Interruption } from './hook-events.ts';
 import { KeptSuggestions, lastTurn } from './kept-suggestion.ts';
 import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
@@ -291,6 +292,10 @@ export class Dashboard {
   readonly driver: Driver;
   /** Fins de tour du hook « Stop » (sessionId → ms) — Front.Stops. */
   readonly stops = new Map<string, number>();
+  /** Tâches de fond en cours au dernier hook « Stop » qui les a dites (hook-events.ts), par session. */
+  readonly bgTasks = new Map<string, { at: number; tasks: BgTask[] }>();
+  /** Dernière interruption d'un tour (hook « Interrupt ») : par qui, pourquoi, d'où. */
+  readonly interrupts = new Map<string, Interruption>();
   readonly metaCache = new Map<string, Meta>();
   /** Le cache gardé sur disque entre deux démarrages (meta-store.ts) : ce qui a changé depuis la dernière écriture. */
   #metaGen = 0; #metaSaved = 0; #metaSavedAt = 0; #metaSaving = false;
@@ -1029,6 +1034,9 @@ export class Dashboard {
         // dernier message demande quelque chose. Absent hors de ce cas.
         ...(ieq(status, 'shell') && turnEndOf(since, Number(s.startedAt) || 0, m.replyAt ?? 0) <= (this.seen.get(sid) ?? 0) ? { shellSeen: true } : {}),
         ...(m.quiet ? { quiet: m.quiet.why } : {}),   // absent hors de ce cas : l'état reste celui du .ps1
+        // Ce que les hooks ont dit de son dernier tour : interrompu (par qui), tâches de fond encore en cours. Absents sinon.
+        ...(() => { const st = this.stops.get(sid) ?? 0, from = Number(s.startedAt) || 0, i = interruptionNow(this.interrupts.get(sid), st, from, status), b = bgTasksNow(this.bgTasks.get(sid), st, from, status);
+          return { ...(i ? { interrupt: i } : {}), ...(b ? { bgTasks: b } : {}) }; })(),
         statusSince: since, startedAt: s.startedAt ?? null, createdAt: m.createdAt, cwd: s.cwd ?? null,
         sessionId: s.sessionId as string, version: s.version ?? null,
         // Mode de permission et niveau d'effort, lus du transcript : absents tant qu'il ne les dit pas.
