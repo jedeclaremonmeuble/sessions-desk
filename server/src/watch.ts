@@ -21,6 +21,7 @@ import { owedReminders } from './owed-remind.ts';
 import { waitAlertsGrouped, type Hold } from './waits.ts';
 import { Actions } from './actions.ts';
 import { laterKey, laterStep, type RelaunchLater } from './relaunch-later.ts';
+import { reportStep, reportText, type Reports } from './report-back.ts';
 import { T } from './i18n.ts';
 import { hostname } from 'node:os';
 import type { EventCommands, SdEvent } from './events.ts';
@@ -162,6 +163,39 @@ export class Watch {
   /** Relance d'une session (Actions.relaunchMany, jamais forcée) et demandes en attente, posées par le serveur HTTP. */
   relaunch: ((pid: number) => Promise<Record<string, unknown>>) | null = null;
   later: RelaunchLater | null = null;
+  /** Comptes rendus dus à la session qui a lancé (report-back.ts), posés par le serveur HTTP ; null : rien n'est rendu. */
+  reports: Reports | null = null;
+  /** Envoi d'un compte rendu (Actions.send, mis en file si la session travaille) : rend l'erreur, null si parti. */
+  report: ((pid: number, text: string) => Promise<string | null>) | null = null;
+  /** Dernier essai d'envoi par session lancée : un envoi refusé (dialogue, invite remplie) n'est retenté que 15 s plus tard. */
+  #reportTried = new Map<string, number>();
+  #reporting = false;
+
+  /** Sessions lancées par `sd new --report` : UN envoi à la fois, hors de la boucle (l'envoi relit l'écran). Remis,
+   *  ou abandonné avec une raison : noté dans la liste, sans toast. */
+  #reportBack(st: { now: number; sessions: Session[] }): void {
+    const store = this.reports, send = this.report; if (!store || !send) return;
+    for (const [child, ask] of store.entries()) {
+      const c = st.sessions.find((x) => x.sessionId === child), p = st.sessions.find((x) => x.sessionId === ask.parent);
+      const step = reportStep(ask, c, p, st.now), label = c ? psString(c.title ?? c.name) : child.slice(0, 8);
+      if (step.kind === 'wait') { if (step.seen) store.mark(child, { seen: true }); continue; }
+      if (step.kind === 'drop') {
+        store.drop(child); this.#reportTried.delete(child);
+        if (step.why) this.#keep({ at: nowMs(), kind: 'auto', sessionId: child, title: T(`${label} : pas de compte rendu`, `${label}: no report`), text: step.why });
+        continue;
+      }
+      if (this.#reporting || st.now - (this.#reportTried.get(child) ?? 0) < 15_000) continue;
+      this.#reporting = true; this.#reportTried.set(child, st.now);
+      const what = step.what, final = step.final, blockedAt = c ? Number(c.statusSince) : 0, to = psString(p!.title ?? p!.name);
+      void send(Number(p!.pid), reportText(what, child, c)).catch((e: Error) => e.message || 'erreur').then((err) => {
+        if (err) return;                                   // refusé : retenté au plus tôt dans 15 s, jusqu'au délai de la demande
+        if (final) { store.drop(child); this.#reportTried.delete(child); } else store.mark(child, { seen: true, blockedAt });
+        this.#keep({ at: nowMs(), kind: 'auto', sessionId: child, title: T(`${label} : compte rendu remis à « ${to} »`, `${label}: report delivered to “${to}”`),
+          text: what === 'reply' ? T('fin de son tour', 'end of its turn') : what === 'blocked' ? T('bloquée sur une question', 'blocked on a question') : what === 'closed' ? T('fermée sans réponse', 'closed without a reply') : T('jamais apparue', 'never listed') });
+      }).finally(() => { this.#reporting = false; });
+    }
+  }
+
   /** Relances refusées (laterKey → heure et raison) : pas retentées avant le tour suivant. */
   #laterRefused = new Map<string, { at: number; why: string }>();
   #relaunching = false;
@@ -301,6 +335,7 @@ export class Watch {
     try { this.#autoClose(st); } catch { /* idem */ }
     try { this.#autoReopen(st); } catch { /* idem */ }
     try { this.#relaunchLater(st); } catch { /* idem */ }
+    try { this.#reportBack(st); } catch { /* idem */ }
     for (const s of st.sessions) {
       if (s.headless) continue;
       const label = psString(s.title ?? s.name);

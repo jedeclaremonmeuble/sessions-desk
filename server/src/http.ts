@@ -30,6 +30,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { RelaunchLater } from './relaunch-later.ts';
+import { Reports } from './report-back.ts';
 import { Snoozes, snoozeUntil } from './snooze.ts';
 import { AccountLogin } from './account-login.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
@@ -272,6 +273,7 @@ export class Server {
   onStop: (() => void) | null = null;
   /** Sessions à relancer à la fin de leur tour (relaunch-later.ts). */
   readonly later: RelaunchLater;
+  readonly reports: Reports;
   /** Sessions remises à plus tard (snooze.ts). */
   readonly snoozes: Snoozes;
   readonly push: Push;
@@ -290,6 +292,8 @@ export class Server {
     this.snoozes = new Snoozes(d.sf('sessions-dashboard-snooze.json')); this.watch.snoozes = this.snoozes;
     this.push = new Push(d.sf('sessions-dashboard-push.json'), (label, why) => this.watch.note('event', T(`Notification poussée vers « ${label} » en échec`, `Push notification to “${label}” failed`), why));
     this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]);
+    this.reports = new Reports(d.sf('sessions-dashboard-reports.json'));
+    this.watch.reports = this.reports; this.watch.report = (pid, text) => this.actions.send(pid, text, false, true);
     this.handoffs = new Handoffs({
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
       launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model), close: (pid) => this.actions.close(pid, false),
@@ -352,6 +356,7 @@ export class Server {
     step('favori', () => { this.d.reloadFavs(); if (this.d.favs.has(from)) this.d.setFav(to, true); });
     step('pull request et worktree', () => { this.d.inheritPr(from, to); });
     step('relance différée', () => { this.later.drop(from); });
+    step('compte rendu', () => { this.reports.move(from, to); });
     step('points', () => { this.d.points.move(from, to); });
     if (this.cfg.modules.environments) step('environnement', () => {
       const dir = join(dirname(this.cfg.configFile), 'environments'), old = join(dir, `${from}.json`), next = join(dir, `${to}.json`);
@@ -1371,6 +1376,9 @@ export class Server {
             const error = await this.actions.newSession(psString(pget(j, 'cwd')), psString(pget(j, 'prompt')), psString(pget(j, 'model')), psString(pget(j, 'branch')), psString(pget(j, 'forkFrom')), pget(j, 'tags'), sessionId, psString(pget(j, 'name')));
             const draftId = psString(pget(j, 'draftId'));
             if (!error && draftId) this.d.drafts.remove(draftId);   // lancée depuis un brouillon : il a servi
+            // `sd new --report` : la session lancée rendra compte à celle qui l'a lancée (report-back.ts).
+            const reportTo = psString(pget(j, 'reportTo')).trim();
+            if (!error && reportTo) this.reports.set(sessionId, reportTo, nowMs());
             body = JSON.stringify(error ? { error } : { error, sessionId });
           }
           break;
