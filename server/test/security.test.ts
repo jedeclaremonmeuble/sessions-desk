@@ -174,7 +174,7 @@ describe('explication du statut (explain.ts)', () => {
 
 describe('relecture du diff (review.ts)', () => {
   test('lecture seule : lisible à distance comme les fichiers d’une session, jamais une action', () => {
-    for (const r of ['/api/review', '/api/review/file', '/api/review/places']) {
+    for (const r of ['/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback']) {
       expect(REMOTE_OK.has(r)).toBe(true);
       expect(ACTIONS.has(r)).toBe(false);
       expect(REMOTE_NEVER.has(r)).toBe(false);

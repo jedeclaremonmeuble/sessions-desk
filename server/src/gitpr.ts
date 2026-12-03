@@ -118,15 +118,17 @@ export async function refreshPrs(d: Dashboard, urls: string[], dated: ReadonlySe
   for (const u of urls) {
     if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(u)) continue;
     if (!prRefreshDue(out[u], dated.has(u))) continue;
-    const r = await run('gh', ['pr', 'view', u, '--json', 'state,isDraft,statusCheckRollup,mergedAt'], 60000);
+    const r = await run('gh', ['pr', 'view', u, '--json', 'state,isDraft,statusCheckRollup,mergedAt,reviewDecision'], 60000);
     if (r.code !== 0 || !r.out) continue;
-    let j: { state?: string; isDraft?: boolean; mergedAt?: string | null; statusCheckRollup?: { conclusion?: string; status?: string; state?: string }[] };
+    let j: { state?: string; isDraft?: boolean; mergedAt?: string | null; reviewDecision?: string | null; statusCheckRollup?: { conclusion?: string; status?: string; state?: string }[] };
     try { j = JSON.parse(r.out); } catch { continue; }
     const c = (j.statusCheckRollup ?? []).map((x) => x.conclusion || x.status || x.state || null).map((x) => String(x ?? '').toUpperCase());
     const checks = c.some((x) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(x)) ? 'ko'
       : c.some((x) => ['PENDING', 'IN_PROGRESS', 'QUEUED', 'EXPECTED', 'WAITING'].includes(x)) ? 'pending' : c.includes('SUCCESS') ? 'ok' : null;
     const merged = Date.parse(String(j.mergedAt ?? ''));
-    out[u] = { state: j.state ?? null, draft: Boolean(j.isDraft), checks, mergedAt: Number.isFinite(merged) ? merged : null };
+    out[u] = { state: j.state ?? null, draft: Boolean(j.isDraft), checks, mergedAt: Number.isFinite(merged) ? merged : null,
+      // Décision de revue : seule « modifications demandées » sert à la page (bouton des retours de la PR, pr-feedback.ts).
+      review: j.reviewDecision === 'CHANGES_REQUESTED' ? 'changes' : j.reviewDecision === 'APPROVED' ? 'approved' : null };
   }
   setContentAtomic(d.prFile, JSON.stringify(out));
 }
