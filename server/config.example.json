@@ -38,7 +38,8 @@
         "domains": [
           "example.com"
         ],
-        "replyTo": []
+        "replyTo": [],
+        "replyExcept": []
       },
       "conversations": {
         "enabled": true,

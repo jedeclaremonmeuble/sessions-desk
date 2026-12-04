@@ -384,6 +384,14 @@ describe('demandes entrantes', () => {
     expect(repliesAlone('camille.martin@example.com', [])).toBe(false);
     expect(repliesAlone('camille.martin@example.com', undefined)).toBe(false);
     expect(defaultInbound.replyTo).toEqual([]);
+    // Liste d'exclusion : « * » inscrit tout collègue interne, `replyExcept` l'emporte toujours.
+    expect(repliesAlone('camille.martin@example.com', ['*'])).toBe(true);
+    expect(repliesAlone('camille.martin@example.com', ['*'], ['Camille.Martin@example.com '])).toBe(false);
+    expect(repliesAlone('dominique.petit@example.com', ['*'], ['camille.martin@example.com'])).toBe(true);
+    expect(repliesAlone('camille.martin@example.com', ['camille.martin@example.com'], ['camille.martin@example.com'])).toBe(false);
+    expect(repliesAlone(null, ['*'])).toBe(false);
+    expect(repliesAlone('camille.martin@example.com', [], ['*'])).toBe(false);
+    expect(defaultInbound.replyExcept).toEqual([]);
     const v = judgeInbound(burst(), ME, 0, T0 + 3_600_000, IC), b = v.kind === 'request' ? v.burst : [];
     const p = inboundPrompt('19:a_b@unq.gbl.spaces', 'Camille MARTIN', b, undefined, undefined, true);
     expect(p).not.toContain('N\'ENVOIE RIEN');

@@ -927,8 +927,11 @@ export interface InboundConfig {
   /** Domaines de messagerie des collègues INTERNES : tout autre interlocuteur (externe, bot) est ignoré. */
   domains: string[];
   /** Adresses des collègues à qui la session ouverte RÉPOND SEULE dans le chat d'origine, sans la relecture de
-   *  l'utilisateur (vide : personne, tout reste un brouillon). Élargit ce qu'une session fait seule : réglage protégé. */
+   *  l'utilisateur (vide : personne, tout reste un brouillon). « * » : tout collègue interne (ceux de `domains`),
+   *  sauf `replyExcept`. Élargit ce qu'une session fait seule : réglage protégé. */
   replyTo: string[];
+  /** Adresses à qui la session ne répond JAMAIS seule, même inscrites ou couvertes par « * ». En retirer une élargit : protégé. */
+  replyExcept: string[];
   /** Une rafale n'est traitée qu'une fois calmée (« Hello » … puis la question 40 s plus tard). */
   settleMs: number;
   /** l'utilisateur (ou une session) a écrit dans ce chat depuis moins que ça : la conversation est en cours, on n'ouvre rien. */
@@ -937,7 +940,7 @@ export interface InboundConfig {
 }
 export const defaultInbound: InboundConfig = {
   enabled: false, cwd: '', model: '',   // cwd et domains : propres au poste (modules.teams de config.json), sans valeur par défaut
-  domains: [], replyTo: [], settleMs: 120_000, liveTalkMs: 30 * 60_000, maxPerHour: 6,
+  domains: [], replyTo: [], replyExcept: [], settleMs: 120_000, liveTalkMs: 30 * 60_000, maxPerHour: 6,
 };
 export interface InboundChat {
   /** Tout message du collègue jusqu'à cet instant est traité (session ouverte, politesse, conversation en cours). */
@@ -1014,10 +1017,12 @@ const severalSubjects = (): string => `Plusieurs sujets indépendants dans ses m
 /** Dans un fil où une session attend une réponse, tout ce qu'écrit le collègue lui est remis : aussi une demande sans
  *  rapport avec sa question. Elle doit le dire au lieu de la traiter. Une ligne, ajoutée aux textes injectés. */
 export const newSubject = (): string => ` Si un de ces messages ne répond pas à ta question et ouvre un AUTRE sujet (nouvelle demande, autre ticket), ne le traite pas dans la foulée : dis en tête de ta réponse à ${OWNER} que c'est un nouveau sujet, et ${DETACH_HINT}.`;
-/** Le collègue est-il de ceux à qui une session répond seule (`inbound.replyTo`) ? Adresse entière, sans casse. Pure. */
-export function repliesAlone(email: string | null | undefined, replyTo: readonly string[] | undefined): boolean {
+/** Le collègue est-il de ceux à qui une session répond seule ? Inscrit dans `inbound.replyTo` (adresse entière, sans
+ *  casse ; « * » : tout collègue interne) et absent de `inbound.replyExcept`, qui l'emporte toujours. Pure. */
+export function repliesAlone(email: string | null | undefined, replyTo: readonly string[] | undefined, replyExcept: readonly string[] | undefined = []): boolean {
   const e = (email ?? '').trim().toLowerCase();
-  return !!e && (replyTo ?? []).some((a) => typeof a === 'string' && a.trim().toLowerCase() === e);
+  const has = (l: readonly string[] | undefined, x: string) => (Array.isArray(l) ? l : []).some((a) => typeof a === 'string' && a.trim().toLowerCase() === x);
+  return !!e && !has(replyExcept, e) && (has(replyTo, e) || has(replyTo, '*'));
 }
 /** La règle d'envoi d'une demande entrante. Par défaut rien ne part sans le go. Pour un collègue de `inbound.replyTo`,
  *  la session poste elle-même une réponse qui INFORME, et garde en brouillon tout ce qui engage : un doute vaut brouillon. */
@@ -3944,7 +3949,7 @@ export async function runInbound(dir: string, cfg: WatcherConfig, meId: string, 
       if (open) {
         if (open.status !== 'idle' && open.status !== 'shell') { e.lastError = `session ${open.status}`; res.deferred++; continue; }
         saveEvidence(validationsDir(dir), open.sessionId, 'inbound', c.id, v.burst);
-        const err = await deps.send(open.pid, inboundFollowUp(who, v.burst, opts.selfCmd, open.sessionId, repliesAlone(e.email, ic.replyTo))).catch((x: Error) => x.message);
+        const err = await deps.send(open.pid, inboundFollowUp(who, v.burst, opts.selfCmd, open.sessionId, repliesAlone(e.email, ic.replyTo, ic.replyExcept))).catch((x: Error) => x.message);
         if (err) { e.lastError = err; res.deferred++; continue; }
         open.status = 'busy'; e.handledAt = v.upTo; e.sessionUpTo = v.upTo; e.lastError = null; res.followed++; res.read.push(c.id);
         continue;
@@ -3952,7 +3957,7 @@ export async function runInbound(dir: string, cfg: WatcherConfig, meId: string, 
       if (st.opened.length >= ic.maxPerHour) { e.lastError = 'plafond horaire atteint'; res.deferred++; continue; }
       const sid = deps.newId();
       saveEvidence(validationsDir(dir), sid, 'inbound', c.id, v.burst);
-      const err = await deps.open(sid, inboundPrompt(c.id, who, v.burst, opts.selfCmd, sid, repliesAlone(e.email, ic.replyTo))).catch((x: Error) => x.message);
+      const err = await deps.open(sid, inboundPrompt(c.id, who, v.burst, opts.selfCmd, sid, repliesAlone(e.email, ic.replyTo, ic.replyExcept))).catch((x: Error) => x.message);
       if (err) { e.lastError = `ouverture impossible : ${err}`; res.errors.push(`demande entrante : ${err}`); res.deferred++; continue; }
       Object.assign(e, { sessionId: sid, openedAt: now, from: v.burst[0]!.from, handledAt: v.upTo, sessionUpTo: v.upTo, lastError: null });
       st.opened.push(now); res.opened++; res.read.push(c.id);

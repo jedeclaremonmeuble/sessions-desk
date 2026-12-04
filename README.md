@@ -688,7 +688,7 @@ tailnet: remotely for the owner of the machine only, under the same rule as any 
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
 `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`,
-`modules.teams.export`, `modules.teams.inbound.cwd`, `domains` and `replyTo`, and the Microsoft sign-in settings of
+`modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo` and `replyExcept`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest). A text changed and not saved survives leaving
 the screen: it is still there when the screen is opened again, until it is saved or discarded.
@@ -1148,6 +1148,10 @@ is posted in the chat the request came from, and the session's report opens with
 commits to an action, touches production data, money, access rights or a customer, promises a date or rests on a
 guess stays a draft, and so does any doubt. Never an email, another chat or a channel. The list is empty by default
 and is a protected setting: it is changed in the file itself.
+
+To name who is left out instead of who is in, write `"replyTo": ["*"]`: every internal colleague (those of
+`inbound.domains`) is then answered that way, except the addresses of `inbound.replyExcept`. An address listed
+there always gets a draft, whatever `replyTo` says. `replyExcept` is protected too: removing a name widens.
 
 ### A mandate on a ticket
 
