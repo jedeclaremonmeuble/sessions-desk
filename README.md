@@ -140,8 +140,13 @@ longer explanations.
 - **Chain through what waits** — `⏭` beside "Send" in a session's reply box turns chaining on: a reply (or a
   launched suggestion) sent from the detail to a session that was waiting for you opens the next waiting session,
   in the sort order chosen in the mosaic (by kind counts as longest wait first), and starts again from the top at
-  the end of the order. An answer to a dialog chains too, once the dialog has closed: while another question shows
-  (the next of a series, the recap to confirm) the session stays open. A message queued for a working session, a
+  the end of the order. The page moves on at the click and the message is sent behind: if it is refused, the
+  session comes back in the order, its text goes back to its reply box as a draft, and the refusal stays written
+  above the reply box until you dismiss it. While chaining is on, a band above the reply box says so, names the
+  session that follows and counts those that wait, with a "Stop" button and "Seen, next" (key `s`), which marks
+  the session seen and opens the next one without sending anything. An answer to a dialog chains too, as
+  soon as the server took the key; in a series of questions the session stays open until the screen shows no
+  more question (the next one, the recap to confirm). A message queued for a working session, a
   key of the key pad and a ticked checkbox do not chain. Remembered by
   the browser, in all its windows; a sort changed in the mosaic of another window applies at once.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
@@ -2077,7 +2082,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 `Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `h` screen /
 conversation · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
-`c` copy the command that resumes it · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees · `o` machines ·
+`c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees · `o` machines ·
 `v` review the diff of the selected session.
 
 ## Phone access
