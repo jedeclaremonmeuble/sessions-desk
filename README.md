@@ -1136,6 +1136,28 @@ A question is an id **in a thread**, and each person has their own decision on i
   alone guarantees one note per event. A failure is tried again 10 minutes later, three times at most. Decisions
   older than 7 days are not copied, unless their ticket was named since.
 
+### A mandate on a ticket
+
+A business validation is not a go: a session that gets a colleague's "yes" still waits for yours. A **mandate** is
+your go given in advance, for one ticket. Under the session's business validations, each ticket its questions name
+carries a "Donner mandat" button; the header of the block then reads "⚖ mandat sur <ticket>" instead of "une
+validation n'est pas un go".
+
+- **What it covers.** On that ticket, a recorded validation lets the session go on with the same subject: code what
+  the reply asks for, answer in the thread of the question, and ship through the repository's own chain, up to merge
+  and production, skipping none of its checks.
+- **What it does not.** A refusal, a request to clarify or a reservation that opens a choice; a follow-up that writes
+  production data, runs a mass operation or a migration, writes to customers, touches money, access rights or a
+  setting; a request that leaves the ticket. The session then hands back and says why.
+- **Only you give it.** The page sets and withdraws a mandate (`POST /api/teams-mandate` `{ hd, on }`); a session
+  has no command for that. It reads it with `mandate status --hd <reference>` and writes down each thing done under
+  it with `mandate act --hd <reference> --what code|reply|merge|deploy|stop --text "…"`, refused when the ticket has
+  no mandate. Those lines are listed under the mandate on the page; `stop` is the session handing back.
+- **It ends by itself** 30 days after it was given. Withdrawing it takes effect at once.
+
+The mandate is a statement to the session, not a lock: what keeps a change safe is still the repository's checks and
+reviews. Give it on subjects that are narrow and well framed.
+
 ### Push notifications
 
 With `"modules": { "push": {} }`, a browser can subscribe to the server's notifications and get them with the

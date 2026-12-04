@@ -1,4 +1,4 @@
-// MODULE « teams », côté HTTP — ce que le serveur fait pour le module, hors du cœur : ses routes (boutons des attentes, ticket d'une décision métier,
+// MODULE « teams », côté HTTP — ce que le serveur fait pour le module, hors du cœur : ses routes (boutons des attentes, ticket d'une décision métier, mandat d'un ticket,
 // vue par conversation, réponse, récap groupé, fil confié, pointage « vu »), les lancements du veilleur
 // (teams-watcher.ts) et ce qui suit une session lors d'une passation. http.ts ne fait que l'assembler : il lui donne le
 // dossier d'état du veilleur et de quoi savoir si le module est allumé, et lui passe les requêtes de TEAMS_ROUTES.
@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, sessionChats, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -19,7 +19,7 @@ export const TEAMS_GRAPH = '/api/teams-graph';
 export const TEAMS_ROOM = '/api/teams-room';
 const GRAPH_MAX = 8 * 1024 * 1024;
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -202,6 +202,18 @@ export class TeamsHttp {
       const pat = conf?.modules?.teams?.export?.ticketPattern;
       const err = /^[\w-]{1,80}$/.test(sid) && vq.length <= 40 && hd.length > 0 && hd.length <= 40 && dec.length <= 80
         ? nameTicket(this.#dir(), sid, vq, hd, nowMs(), randomUUID(), typeof pat === 'string' && pat ? pat : null, 'owner', dec ? { evt: dec } : {}) : T('demande invalide', 'invalid request');
+      this.#c.changed();
+      body = JSON.stringify({ error: err });
+      break;
+    }
+    case '/api/teams-mandate': {                     // mandat d'UN ticket, posé ou retiré par l'utilisateur : une validation métier y vaut son go
+      const j = await payload();
+      if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+      const hd = psString(pget(j, 'hd')).trim(), on = pget(j, 'on');
+      const conf = readJson(this.#c.configFile) as { modules?: { teams?: { export?: { ticketPattern?: unknown } } } } | undefined;
+      const pat = conf?.modules?.teams?.export?.ticketPattern;
+      const err = hd.length > 0 && hd.length <= 40 && typeof on === 'boolean'
+        ? setMandate(this.#dir(), hd, on, nowMs(), typeof pat === 'string' && pat ? pat : null) : T('demande invalide', 'invalid request');
       this.#c.changed();
       body = JSON.stringify({ error: err });
       break;

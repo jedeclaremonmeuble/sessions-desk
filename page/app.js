@@ -2200,6 +2200,73 @@ function foldKeep(d, key, sig) {
   };
 }
 const validationsOf = it => { const t = hostOf(it, data).teams; return (t && t.validations && it.sessionId && t.validations[it.sessionId]) || null; };
+// ───── Mandat par ticket (teams-watcher.ts) : l'utilisateur dit d'avance, pour UN ticket, qu'une validation métier y
+// vaut son go. Posé et retiré d'ici seulement ; la session le lit et note ce qu'elle fait sous son couvert.
+// Un ticket se reconnaît sans casse ni accents (même règle que `mandateKey` du veilleur). Pure.
+function mandateKey(hd) {
+  return String(hd || '').trim().normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+}
+// Les tickets sur lesquels cette session peut recevoir un mandat : ceux que nomment ses questions (non retirées, les
+// plus récentes d'abord), puis son propre ticket (`ref`), puis ceux de `mandates` qu'elle a déjà servis (`sid` dans
+// leurs gestes). Chacun une fois, avec son mandat en vigueur ou null. Pure (testée : server/test/page-pure.test.ts).
+function mandateTickets(items, ref, mandates, sid) {
+  const m = mandates && typeof mandates === 'object' ? mandates : {}, out = [], seen = new Set();
+  const asked = (Array.isArray(items) ? items : []).filter(i => i && !i.withdrawn && i.hd).sort((a, b) => (b.at || 0) - (a.at || 0)).map(i => i.hd);
+  const served = Object.values(m).filter(x => x && sid && (x.acts || []).some(a => a && a.sessionId === sid)).map(x => x.hd);
+  for (const hd of [...asked, ref, ...served]) {
+    const k = mandateKey(hd); if (!k || seen.has(k)) continue;
+    seen.add(k); out.push({ hd: (m[k] && m[k].hd) || String(hd).trim(), mandate: m[k] || null });
+  }
+  return out;
+}
+// Ce que le bandeau des validations dit du go : sous mandat, lequel ; sinon la règle. Pure (testée : server/test/page-pure.test.ts).
+function mandateHead(tickets) {
+  const on = (Array.isArray(tickets) ? tickets : []).filter(t => t && t.mandate).map(t => t.hd);
+  return on.length ? T('⚖ mandat sur ' + on.join(', ') + ' : une validation y vaut go', '⚖ mandate on ' + on.join(', ') + ': a validation is a go there')
+    : T('une validation n’est pas un go', 'a validation is not a go');
+}
+const MANDATE_WHAT = { code:T('code', 'code'), reply:T('réponse au fil', 'reply in the thread'), merge:T('merge', 'merge'), deploy:T('mise en production', 'release'), stop:T('⚠ rend la main', '⚠ hands back'), off:T('mandat retiré', 'mandate withdrawn') };
+// Un geste du journal d'un mandat. Pure (testée : server/test/page-pure.test.ts).
+function mandateActLine(a) {
+  const at = new Date(a.at).toLocaleString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return at + ' · ' + (MANDATE_WHAT[a.what] || a.what) + (a.text ? T(' : ', ': ') + a.text : '');
+}
+const mandatesOf = it => { const t = hostOf(it, data).teams; return (t && t.mandates) || null; };
+async function setMandate(hd, on) {
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const ok = await formDialog('teamdlg', (d, end) => {
+    d.append(el('div', 'askq', on ? T('Donner mandat sur ' + hd + ' ?', 'Give a mandate on ' + hd + '?') : T('Retirer le mandat de ' + hd + ' ?', 'Withdraw the mandate on ' + hd + '?')));
+    d.append(el('div', 'askbody', on
+      ? T('Sur ce ticket, une validation métier enregistrée vaudra ton go : la session code ce que la réponse demande, répond dans le fil de la question et livre par la chaîne du dépôt, jusqu’au merge et à la production.', 'On this ticket, a recorded business validation will count as your go: the session codes what the reply asks for, answers in the thread of the question and ships through the repository’s chain, up to merge and production.')
+      : T('Une validation métier sur ce ticket ne vaudra plus go : la session te rendra la main.', 'A business validation on this ticket will no longer be a go: the session will hand back to you.')));
+    if (on) d.append(el('div', 'askbody', T('Elle te rend la main sur un refus, une réserve qui ouvre un choix, une suite qui touche aux données de production, aux clients, à l’argent, aux droits ou à un réglage, ou qui sort du ticket. Le mandat s’éteint seul au bout de 30 jours.', 'It hands back on a refusal, a reservation that opens a choice, a follow-up that touches production data, customers, money, access rights or a setting, or that leaves the ticket. The mandate ends by itself after 30 days.')));
+    const no = el('button', '', T('Annuler', 'Cancel')), yes = el('button', 'primary', on ? T('Donner mandat', 'Give the mandate') : T('Retirer le mandat', 'Withdraw the mandate'));
+    no.onclick = () => end(null); yes.onclick = () => end(true);
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(btns);
+  });
+  if (!ok) return;
+  const r = await postJson('/api/teams-mandate', { hd, on });
+  say(r && r.error ? r.error : on ? T('Mandat donné sur ' + hd, 'Mandate given on ' + hd) : T('Mandat retiré de ' + hd, 'Mandate withdrawn on ' + hd));
+}
+// Les lignes de mandat d'une session, sous ses validations : chaque ticket avec son bouton, et le journal de ce qui
+// est parti sous mandat. `far` : session d'un autre poste, on lit sans commander.
+function mandateRows(tickets, far) {
+  const out = [];
+  for (const t of tickets) {
+    const m = t.mandate, l = el('div', 'tw mdt' + (m ? ' on' : ''), m
+      ? T('⚖ Mandat sur ' + t.hd + ' depuis ' + atFr(m.at) + ' · jusqu’au ', '⚖ Mandate on ' + t.hd + ' since ' + atFr(m.at) + ' · until ') + new Date(m.until).toLocaleDateString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit' })
+      : T(t.hd + ' : pas de mandat, la suite attend ton go', t.hd + ': no mandate, what follows waits for your go'));
+    if (canWrite && !far) {
+      const b = el('button', 'vtk', m ? T('Retirer le mandat', 'Withdraw the mandate') : T('Donner mandat', 'Give a mandate'));
+      b.title = m ? T('Une validation métier sur ce ticket ne vaudra plus go', 'A business validation on this ticket will no longer be a go') : T('Sur ce ticket, une validation métier vaudra ton go : code, réponse dans le fil, livraison', 'On this ticket, a business validation will count as your go: code, reply in the thread, delivery');
+      b.onclick = e => { e.stopPropagation(); void setMandate(t.hd, !m); };
+      l.append(b);
+    }
+    for (const a of (m && m.acts) || []) l.append(el('div', 'tx' + (a.what === 'stop' ? ' alert' : ''), mandateActLine(a)));
+    out.push(l);
+  }
+  return out;
+}
 
 // ── Indicateurs d'une session : temps de travail et sous-agents (/api/indicators, serveur : indicators.ts) ──
 // Ce que le terminal de Claude Code est seul à montrer (« Worked for 5m 12s », « Done (8 tool uses · 91k tokens · 1m 4s) »).
@@ -9135,11 +9202,15 @@ function renderDetail(force) {
     wait.append(box);
   }
   const dvals = validationsOf(it);
+  // Mandat : proposé dès que la session a posé une question métier, montré tant qu'il est en vigueur sur un de ses tickets.
+  const dmand = mandateTickets(dvals && dvals.items, (() => { const id = sessionTicket(it, tk(), dvals && dvals.items); return id ? refOf(id) : null; })(), mandatesOf(it), it.sessionId)
+    .filter(t => t.mandate || (dvals && dvals.items.length));
   if (dvals && dvals.items.length) {
-    const box = valsBlock('s:' + it.sessionId, dvals.items, T('Validations métier — ' + (validationBadge(dvals) || 'aucune en cours') + ' · une validation n’est pas un go', 'Business validations — ' + (validationBadge(dvals) || 'none pending') + ' · a validation is not a go'),
+    const box = valsBlock('s:' + it.sessionId, dvals.items, T('Validations métier — ' + (validationBadge(dvals) || 'aucune en cours'), 'Business validations — ' + (validationBadge(dvals) || 'none pending')) + ' · ' + mandateHead(dmand),
       () => { const v = validationsOf(it); return v ? v.items : []; }, false, it.sessionId);
     wait.append(box);
   }
+  if (dmand.length) { const box = el('div', 'twaits mdts'); box.append(...mandateRows(dmand, !!it.machine)); wait.append(box); }
   // Les points de la session après les réponses de collègues et les validations : plus longs, moins urgents.
   { const pb = pointsBlock(it); if (pb) wait.append(pb); }
   { const n = $('ctxwn'), k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; ctxTab.todo = k; if (n) n.textContent = k ? ' · ' + k : ''; }

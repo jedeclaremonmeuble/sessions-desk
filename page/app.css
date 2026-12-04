@@ -108,6 +108,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 /* Validations métier (lot 5) : ✅ tranchées, refus et « à préciser » distingués, retirées barrées. */
 .tw.val { color:var(--done); } .tw.val.ref { color:var(--waiting); } .tw.val.pre { color:var(--ask); }
 .twaits.vals { border-left:2px solid var(--done); padding-left:8px; } .twaits.vals .vh { font-weight:600; }
+.twaits.mdts { border-left:2px solid var(--line); padding-left:8px; } .twaits .tw.mdt { color:var(--mute); } .twaits .tw.mdt.on { color:var(--done); font-weight:600; } .twaits .tw.mdt .tx { font-weight:400; }
 .twaits.vals > summary.vh { cursor:pointer; } .twaits.vals:not([open]) > summary.vh { color:var(--mute); }
 /* Une question dans la colonne : sa ligne d'état et la question sur deux lignes ; un clic montre le reste (.vx).
    ⤢ ouvre le fil en grand (.valsdlg), où tout est lisible et groupé par état. */
@@ -116,7 +117,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .twaits.vals .vexp { margin-left:8px; padding:0 6px; border:1px solid var(--line); border-radius:4px; background:none; color:var(--mute); font:inherit; cursor:pointer; } .twaits.vals .vexp:hover { color:var(--ink); }
 /* « Nommer le ticket » d'une décision sans note : sous la question, visible même repliée. */
 .tw.val .va { margin-top:4px; font-weight:600; }
-.tw.val .vtk { display:block; margin-top:3px; padding:0 6px; border:1px solid var(--line); border-radius:4px; background:none; color:var(--waiting); font:inherit; font-size:12px; cursor:pointer; } .tw.val .vtk:hover { color:var(--ink); }
+.tw.val .vtk, .tw.mdt .vtk { display:block; margin-top:3px; padding:0 6px; border:1px solid var(--line); border-radius:4px; background:none; color:var(--waiting); font:inherit; font-size:12px; cursor:pointer; } .tw.val .vtk:hover { color:var(--ink); }
 .teamdlg input[type=text] { width:100%; box-sizing:border-box; font:inherit; }
 .valsdlg .vbody { flex:1 1 auto; min-height:0; overflow-y:auto; margin-top:0; gap:10px; font-size:13px; padding-right:6px; } .valsdlg .vbody .tx { font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .valsdlg .vg { color:var(--mute); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; } .valsdlg .vg:not(:first-child) { margin-top:8px; }
