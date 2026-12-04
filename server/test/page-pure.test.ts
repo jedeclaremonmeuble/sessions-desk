@@ -1979,6 +1979,34 @@ describe('mandat par ticket (page)', () => {
   });
 });
 
+describe('suivi des mandats (page)', () => {
+  const { mandateLogCounts, mandateLogLines, mandateLogState, mandateDecisionLine } = load(grabConst('MANDATE_DEC') + grab('mandateLogCounts') + grab('mandateLogLines') + grab('mandateLogState') + grab('mandateDecisionLine'),
+    ['mandateLogCounts', 'mandateLogLines', 'mandateLogState', 'mandateDecisionLine']) as Record<string, Fn>;
+  const D = { at: 15, q: 'Q1', decision: 'valide', validator: 'Camille Martin', channel: 'teams' };
+  const P = { hd: 'HD-111111', at: 10, until: 99, ended: null, endAt: null, acts: [{ at: 20, what: 'code', text: 'champ' }, { at: 30, what: 'stop', text: 'réglage' }], decisions: [D] };
+  test('les compteurs : en vigueur et finis, décisions, gestes faits, mains rendues', () => {
+    expect(mandateLogCounts!([P, { ...P, ended: 'off', endAt: 40, acts: [{ at: 20, what: 'merge', text: '' }], decisions: [] }, null])).toEqual({ on: 1, ended: 1, decisions: 1, done: 2, stops: 1 });
+    expect(mandateLogCounts!(null)).toEqual({ on: 0, ended: 0, decisions: 0, done: 0, stops: 0 });
+  });
+  test('le fil d’un mandat : décisions et gestes dans l’ordre du temps', () => {
+    expect((mandateLogLines!(P) as { at: number; a?: unknown; d?: unknown }[]).map((x) => [x.at, x.d ? 'd' : 'a'])).toEqual([[15, 'd'], [20, 'a'], [30, 'a']]);
+    expect(mandateLogLines!({})).toEqual([]);
+    // Une décision d’avant le mandat est rangée à part : elle n’est pas dans le fil.
+    expect(mandateLogLines!({ decisions: [{ ...D, before: true }], acts: [] })).toEqual([]);
+  });
+  test('l’état : en vigueur jusqu’à sa date, retiré, ou éteint', () => {
+    const day = (n: number) => 'J' + n;
+    expect(mandateLogState!(P, day)).toBe('en vigueur jusqu’au J99');
+    expect(mandateLogState!({ ...P, ended: 'off', endAt: 40 }, day)).toBe('retiré le J40');
+    expect(mandateLogState!({ ...P, ended: 'expired', endAt: 99 }, day)).toBe('éteint le J99 (30 jours)');
+  });
+  test('une décision : quand, laquelle, par qui', () => {
+    const at = (n: number) => 'T' + n;
+    expect(mandateDecisionLine!(D, at)).toBe('T15 · Q1 ✅ validé par Camille Martin (teams)');
+    expect(mandateDecisionLine!({ ...D, decision: 'refuse', channel: null }, at)).toBe('T15 · Q1 ⛔ refusé par Camille Martin');
+  });
+});
+
 describe('réponse passée par le veilleur : une ligne par état', () => {
   const { replyLine } = load(grabConst('REPLY_LEVEL') + 'const LOCALE = "fr-FR";' + grab('replyLine'), ['replyLine']) as Record<string, Fn>;
   const NOW = Date.UTC(2026, 10, 20, 9, 0), r = { to: 'Camille MARTIN', level: 'lu', at: NOW, dueAt: NOW + 600_000 };

@@ -12,6 +12,7 @@
 let chatsMode = false, chatsData = null, chatsTimer = null;
 const chatsOff = () => { const b = teamsBoard(data); return !(b && b.conversations); };
 function chatsBadge() {
+  $('mandatesbtn').hidden = !(data && data.teams);   // le suivi des mandats : ceux de ce poste, dès que le module y est allumé
   const t = teamsBoard(data), c = t && t.conversations, b = $('chatsbtn'); b.hidden = !c; if (!c) return;
   const n = c.reply + c.unseen + digestsNow().length; $('chatsn').textContent = badgeText(n);
   if (chatsMode && chatsData && chatsData.at !== c.at) loadChats();   // le veilleur vient de refaire sa liste
@@ -558,3 +559,99 @@ function businessAskLive(c, asked, it, aside) {
     T('Le dialogue est mis de côté sans réponse. ', 'The dialog is set aside unanswered. ') + BASK_HINT(),
     msg => { baskPending = { key: it.key, id: asked.id, text: msg, at: Date.now() }; businessAskFill(msg); aside(); }));
 }
+
+// ── Suivi des mandats (« ⚖ Suivi des mandats » du menu ⋯, /api/teams-mandates) : la fiche d'une session ne montre que
+// ses mandats en vigueur. Ici, tous ceux du poste, le plus récent d'abord, finis compris : quand chacun a été donné,
+// les décisions métier enregistrées sur son ticket, ce que les sessions ont fait sous son couvert, où elles ont rendu
+// la main, et sa fin. Lu à l'ouverture de la boîte, relu par « Rafraîchir ».
+const MANDATE_DEC = { valide:T('✅ validé', '✅ approved'), 'valide-reserve':T('✅ validé sous réserve', '✅ approved with a reservation'), refuse:T('⛔ refusé', '⛔ refused'), 'a-preciser':T('à préciser', 'to clarify') };
+// Les compteurs en tête du suivi : mandats en vigueur et finis, décisions métier, gestes faits, mains rendues. Pure
+// (testée : server/test/page-pure.test.ts).
+function mandateLogCounts(periods) {
+  const c = { on: 0, ended: 0, decisions: 0, done: 0, stops: 0 };
+  for (const p of Array.isArray(periods) ? periods : []) {
+    if (!p) continue;
+    if (p.ended) c.ended++; else c.on++;
+    c.decisions += (p.decisions || []).length;
+    for (const a of p.acts || []) if (a.what === 'stop') c.stops++; else c.done++;
+  }
+  return c;
+}
+// Le fil d'un mandat dans l'ordre du temps : décisions métier (`d`) et gestes des sessions (`a`) mêlés. Les décisions
+// déjà enregistrées quand il a été donné (`before`) n'y sont pas : la boîte les range à part, repliées. Pure (testée).
+function mandateLogLines(p) {
+  const l = [...((p && p.decisions) || []).filter(d => !d.before).map(d => ({ at: d.at, d })), ...((p && p.acts) || []).map(a => ({ at: a.at, a }))];
+  return l.sort((x, y) => x.at - y.at);
+}
+// Où en est un mandat : en vigueur jusqu'à quand, ou comment et quand il a fini. `day` rend une date. Pure (testée).
+function mandateLogState(p, day) {
+  if (p.ended === 'off') return T('retiré le ' + day(p.endAt), 'withdrawn on ' + day(p.endAt));
+  if (p.ended === 'expired') return T('éteint le ' + day(p.endAt) + ' (30 jours)', 'ended on ' + day(p.endAt) + ' (30 days)');
+  return T('en vigueur jusqu’au ' + day(p.until), 'in force until ' + day(p.until));
+}
+// Une décision métier du suivi, en une ligne : quand, laquelle, par qui. Pure (testée).
+function mandateDecisionLine(d, at) {
+  return at(d.at) + ' · ' + d.q + ' ' + (MANDATE_DEC[d.decision] || d.decision) + T(' par ', ' by ') + d.validator + (d.channel ? ' (' + d.channel + ')' : '');
+}
+async function openMandates() {
+  let j = null;
+  const read = async () => { try { const r = await fetch('/api/teams-mandates', { cache:'no-store' }); j = r.ok ? await r.json() : null; } catch { j = null; } };
+  await read();
+  const at = ms => new Date(ms).toLocaleString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const day = ms => new Date(ms).toLocaleDateString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit' });
+  formDialog('teamdlg wide valsdlg mlogdlg', (d, end) => {
+    const title = el('div', 'askq', T('⚖ Suivi des mandats', '⚖ Mandates log')), sub = el('div', 'askbody'), read_ = el('span', 'askbody'), body = el('div', 'vbody twaits');
+    // Le nom d'une session encore connue de la page ouvre sa fiche ; sinon le début de son identifiant.
+    const sess = sid => {
+      const s = data && (data.sessions || []).find(x => x.sessionId === sid);
+      if (!s) return el('span', 'tx', String(sid || '?').slice(0, 8));
+      const b = el('button', 'vtk mls', label(s)); b.title = T('Ouvrir cette session', 'Open this session');
+      b.onclick = () => { end(null); select(s.key, true); };
+      return b;
+    };
+    const fill = () => {
+      body.replaceChildren(); read_.textContent = T('lu à ', 'read at ') + hhmm(Date.now());
+      const ps = (j && j.periods) || [], c = mandateLogCounts(ps);
+      sub.textContent = !j ? T('Suivi illisible.', 'Could not read the log.')
+        : T(c.on + ' en vigueur · ' + c.ended + ' fini' + (c.ended > 1 ? 's' : '') + ' · ' + c.decisions + ' décision' + (c.decisions > 1 ? 's' : '') + ' métier · ' + c.done + ' geste' + (c.done > 1 ? 's' : '') + ' fait' + (c.done > 1 ? 's' : '') + ' sous mandat · ' + c.stops + ' fois la main rendue',
+          c.on + ' in force · ' + c.ended + ' ended · ' + c.decisions + ' business decision' + (c.decisions > 1 ? 's' : '') + ' · ' + c.done + ' thing' + (c.done > 1 ? 's' : '') + ' done under mandate · handed back ' + c.stops + ' time' + (c.stops > 1 ? 's' : ''));
+      if (j && !ps.length) body.append(el('div', 'tx', T('Aucun mandat donné sur ce poste.', 'No mandate given on this machine.')));
+      for (const p of ps) {
+        const l = el('div', 'tw mdt' + (p.ended ? '' : ' on'));
+        const h = el('div', 'mlh', '⚖ ' + (p.hd || T('Session', 'Session')) + T(' · donné le ', ' · given on ') + at(p.at) + ' · ' + mandateLogState(p, day));
+        if (p.sessionId) { h.append(' · ', sess(p.sessionId)); h.append(el('span', 'tx', T(' (merge de sa PR)', ' (merging its PR)'))); }
+        l.append(h);
+        const decision = (to, x) => {
+          const r = el('div', 'tx mld', mandateDecisionLine(x, at));
+          r.append(' · ', sess(x.sessionId));
+          to.append(r);
+          if (x.question) to.append(el('div', 'tx mlq', x.question));
+          if (x.reserve) to.append(el('div', 'tx mlq', T('Réserve : ', 'Reservation: ') + x.reserve));
+          if (x.quote) to.append(el('div', 'tx mlq q', T('« ' + x.quote + ' »', '"' + x.quote + '"')));
+        };
+        // Ce que le ticket portait déjà quand le mandat a été donné : replié, pour laisser voir ce qui s'est passé depuis.
+        const before = (p.decisions || []).filter(x => x.before);
+        if (before.length) {
+          const f = el('details', 'mlb');
+          f.append(el('summary', 'tx', T(before.length + ' décision' + (before.length > 1 ? 's' : '') + ' métier déjà enregistrée' + (before.length > 1 ? 's' : '') + ' sur ce ticket quand le mandat a été donné', before.length + ' business decision' + (before.length > 1 ? 's' : '') + ' already recorded on this ticket when the mandate was given')));
+          for (const x of before) decision(f, x);
+          l.append(f);
+        }
+        const lines = mandateLogLines(p);
+        for (const x of lines) {
+          if (x.d) { decision(l, x.d); continue; }
+          const r = el('div', 'tx' + (x.a.what === 'stop' ? ' alert' : ''), mandateActLine(x.a));
+          if (x.a.sessionId && x.a.sessionId !== p.sessionId) r.append(' · ', sess(x.a.sessionId));
+          l.append(r);
+        }
+        if (!lines.length) l.append(el('div', 'tx', T('Rien n’a été noté depuis que ce mandat a été donné.', 'Nothing was written down since this mandate was given.')));
+        body.append(l);
+      }
+    };
+    const again = el('button', '', T('Rafraîchir', 'Refresh')), close = el('button', 'primary', T('Fermer', 'Close'));
+    again.onclick = async () => { await read(); fill(); }; close.onclick = () => end(null);
+    const btns = el('div', 'askbtns'); btns.append(read_, again, close);
+    fill(); d.append(title, sub, body, btns);
+  });
+}
+$('mandatesbtn').onclick = () => { void openMandates(); };

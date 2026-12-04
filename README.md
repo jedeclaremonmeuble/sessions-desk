@@ -1248,6 +1248,11 @@ down what it does with `mandate act --what merge|deploy|stop --text "…"`. The 
 merge de sa PR". Same 30 days, same withdrawal. It is kept in `_session-mandates.json`, so a tool that guards the
 merge can read it and compare the pull request's branch with the folder's.
 
+**The mandates log.** "⚖ Suivi des mandats" in the `⋯` menu lists every mandate given on this machine, most recent
+first, those withdrawn or ended included (`GET /api/teams-mandates`, read from the append-only journal): when it was
+given and how it ended, the business decisions recorded on its ticket (the ones already there when it was given are
+folded apart), what sessions did under it and where they handed back, each with its session. Read-only.
+
 The mandate is a statement to the session, not a lock: what keeps a change safe is still the repository's checks and
 reviews. Give it on subjects that are narrow and well framed.
 

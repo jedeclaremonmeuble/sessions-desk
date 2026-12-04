@@ -2736,6 +2736,78 @@ export function mandateCommand(dir: string, argv: string[], env: Record<string, 
   return [0, what === 'stop' ? `arrêt noté sur ${m.hd} : rends la main à ${OWNER}` : `noté sous mandat ${m.hd} : ${what}`];
 }
 
+// ─────────────── suivi des mandats ───────────────
+// Tout ce qui s'est passé sous mandat, relu du journal (`_mandate-acts.jsonl`, en ajout seul) : chaque mandat donné,
+// en vigueur ou fini, avec les décisions métier enregistrées sur son ticket et les gestes que les sessions ont notés.
+// Calculé à la demande (route /api/teams-mandates, boîte « Suivi des mandats » de la page), jamais dans le résumé.
+/** Une décision métier enregistrée sur le ticket d'un mandat. `before` : elle l'était déjà quand le mandat a été donné. */
+export interface MandateDecision { at: number; sessionId: string; q: string; question: string; decision: ValDecision; reserve: string | null; validator: string; channel: ValChannel | null; quote: string; before?: true }
+/** Un mandat donné, du jour où il l'a été à sa fin. `hd` : son ticket ; `sessionId` : mandat d'une session (l'un ou l'autre). */
+export interface MandatePeriod {
+  hd: string | null; sessionId: string | null; at: number; until: number;
+  /** null : en vigueur ; off : retiré par l'utilisateur ; expired : éteint par l'âge. */ ended: 'off' | 'expired' | null; endAt: number | null;
+  acts: Omit<MandateAct, 'v' | 'hd'>[]; decisions: MandateDecision[];
+}
+export interface MandateJournal { at: number; periods: MandatePeriod[] }
+const OWN_ACT = 'session:';
+const MANDATE_PERIODS_SHOWN = 200;
+/** Les mandats donnés, le plus récent d'abord, d'après le journal : `on` en ouvre un, `off` le ferme, l'âge aussi ; un
+ *  geste noté va au mandat alors en vigueur sur son ticket (ou sa session). Une décision va au mandat en vigueur quand
+ *  elle a été enregistrée ; enregistrée avant, au mandat suivant du même ticket (`before` : c'est elle qu'il a reprise). Pur. */
+export function mandatePeriods(acts: readonly MandateAct[], decisions: readonly (MandateDecision & { hd: string })[], now: number): MandatePeriod[] {
+  const out: MandatePeriod[] = [], open = new Map<string, MandatePeriod>();
+  const keyOf = (hd: string) => (hd.startsWith(OWN_ACT) ? hd : mandateKey(hd));
+  for (const a of [...acts].sort((x, y) => x.at - y.at)) {
+    const k = keyOf(a.hd);
+    let p = open.get(k);
+    if (p && a.at >= p.until) { p.ended = 'expired'; p.endAt = p.until; open.delete(k); p = undefined; }
+    if (a.what === 'on') {
+      if (p) continue;
+      const own = a.hd.startsWith(OWN_ACT);
+      p = { hd: own ? null : a.hd, sessionId: own ? a.hd.slice(OWN_ACT.length) : null, at: a.at, until: a.at + MANDATE_KEEP_MS, ended: null, endAt: null, acts: [], decisions: [] };
+      out.push(p); open.set(k, p);
+      continue;
+    }
+    if (!p) continue;
+    if (a.what === 'off') { p.ended = 'off'; p.endAt = a.at; open.delete(k); continue; }
+    p.acts.push({ at: a.at, what: a.what, text: a.text, ...(a.sessionId ? { sessionId: a.sessionId } : {}) });
+  }
+  for (const p of open.values()) if (now >= p.until) { p.ended = 'expired'; p.endAt = p.until; }
+  for (const { hd, ...d } of [...decisions].sort((x, y) => x.at - y.at)) {
+    const k = mandateKey(hd), mine = out.filter((p) => p.hd !== null && mandateKey(p.hd) === k);
+    const during = mine.find((p) => d.at >= p.at && d.at < (p.endAt ?? Infinity)), next = during ? undefined : mine.find((p) => p.at > d.at);
+    if (during) during.decisions.push(d); else if (next) next.decisions.push({ ...d, before: true });
+  }
+  return out.sort((a, b) => b.at - a.at).slice(0, MANDATE_PERIODS_SHOWN);
+}
+/** Les décisions en cours (non retirées) que les sessions ont enregistrées sur ces tickets, lues dans leurs journaux.
+ *  Un journal qui ne cite aucun de ces tickets n'est pas déplié. */
+function mandateDecisions(vdir: string, keys: ReadonlySet<string>, now: number): (MandateDecision & { hd: string })[] {
+  const out: (MandateDecision & { hd: string })[] = [];
+  if (!keys.size) return out;
+  let names: string[] = []; try { names = readdirSync(vdir); } catch { return out; }
+  for (const n of names) {
+    const sid = /^([\w-]{1,80})\.jsonl$/.exec(n)?.[1];
+    if (!sid) continue;
+    let raw = ''; try { raw = fold(readFileSync(join(vdir, n), 'utf8')); } catch { continue; }
+    if (![...keys].some((k) => raw.includes(k))) continue;
+    for (const x of foldQuestions(loadValEvents(vdir, sid), [], now).all) {
+      if (x.item.withdrawn) continue;
+      for (const a of x.by.values()) {
+        if (!a.hd || !keys.has(mandateKey(a.hd))) continue;
+        out.push({ hd: a.hd, at: a.at, sessionId: sid, q: x.item.q, question: clip(x.item.question, 300), decision: a.decision, reserve: a.reserve, validator: a.validator, channel: a.channel, quote: a.quote });
+      }
+    }
+  }
+  return out;
+}
+/** Le suivi des mandats de ce poste, pour la page. */
+export function mandateJournal(dir: string, now: number): MandateJournal {
+  const acts = loadMandateActs(dir);
+  const keys = new Set(acts.filter((a) => a.what === 'on' && !a.hd.startsWith(OWN_ACT)).map((a) => mandateKey(a.hd)));
+  return { at: now, periods: mandatePeriods(acts, mandateDecisions(validationsDir(dir), keys, now), now) };
+}
+
 // ─────────────── passation de contexte : la session neuve reprend ce qui tenait à l'ancienne ───────────────
 // Une session qui passe la main (handoff.ts du serveur) est fermée et une session neuve, d'un autre identifiant, la
 // continue. Tout ce qui est rattaché ici à l'ancien identifiant la suit : fils confiés, attentes (les remises aussi :

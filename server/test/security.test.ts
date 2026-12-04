@@ -86,6 +86,9 @@ describe('changer de compte Claude (claude auth login)', () => {
   test('poser ou retirer le mandat d’un ticket : une action (écriture), jamais une lecture', () => {
     expect(ACTIONS.has('/api/teams-mandate')).toBe(true);
     expect(REMOTE_OK.has('/api/teams-mandate')).toBe(false);
+    // Le suivi des mandats se lit, il ne commande rien.
+    expect(REMOTE_OK.has('/api/teams-mandates')).toBe(true);
+    expect(ACTIONS.has('/api/teams-mandates')).toBe(false);
     // Retenir ou envoyer une réponse en file : pareil.
     expect(ACTIONS.has('/api/teams-reply-queue')).toBe(true);
     expect(REMOTE_OK.has('/api/teams-reply-queue')).toBe(false);

@@ -72,7 +72,7 @@ function applyStaticText() {
   set('lb-wtbtn', '', 'Worktrees du poste', 'Worktrees on this machine'); set('lb-hostsbtn', '', 'Postes', 'Machines');
   set('pointsbtn', 'title', 'Points à traiter : ce que tes sessions ont signalé ou remis à plus tard, toutes sessions confondues  ( i )', 'Points to handle: what your sessions flagged or put off, across all sessions  ( i )');
   set('lb-palbtn', '', 'Aller à…', 'Go to…'); set('palbtn', 'title', 'Sauter à une session, une PR, un worktree ou un écran  ( Ctrl+K )', 'Jump to a session, a PR, a worktree or a screen  ( Ctrl+K )');
-  set('lb-deploybtn', '', 'Déploiements', 'Deployments'); set('lb-bcbtn', '', 'Message à plusieurs sessions', 'Message to several sessions');
+  set('lb-deploybtn', '', 'Déploiements', 'Deployments'); set('lb-mandatesbtn', '', 'Suivi des mandats', 'Mandates log'); set('mandatesbtn', 'title', 'Suivi des mandats : chaque mandat donné, les décisions métier de son ticket, ce que les sessions ont fait sous son couvert', 'Mandates log: every mandate given, the business decisions on its ticket, what sessions did under it'); set('lb-bcbtn', '', 'Message à plusieurs sessions', 'Message to several sessions');
   set('lb-dispbtn', '', 'Affichage', 'Display'); set('lb-cfgbtn', '', 'Configuration du poste', 'Configuration of this machine');
   set('cfgcheck', '', 'Vérifier', 'Check'); set('cfgsave', '', 'Enregistrer', 'Save');
   set('cfgtitle', '', 'Configuration du poste', 'Configuration of this machine');
