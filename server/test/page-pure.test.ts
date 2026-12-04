@@ -1979,6 +1979,20 @@ describe('mandat par ticket (page)', () => {
   });
 });
 
+describe('réponse passée par le veilleur : une ligne par état', () => {
+  const { replyLine } = load(grabConst('REPLY_LEVEL') + 'const LOCALE = "fr-FR";' + grab('replyLine'), ['replyLine']) as Record<string, Fn>;
+  const NOW = Date.UTC(2026, 10, 20, 9, 0), r = { to: 'Camille MARTIN', level: 'lu', at: NOW, dueAt: NOW + 600_000 };
+  test('en attente : l’heure de départ, le temps restant, le niveau', () => {
+    expect(replyLine!({ ...r, state: 'pending' }, NOW + 60_000)).toBe('⏳ Réponse à Camille MARTIN · part à 10:10 (dans 9 min) · lu, non vérifié sur le cas');
+    expect(replyLine!({ ...r, state: 'pending' }, NOW + 600_000)).toContain('(imminent)');
+  });
+  test('partie, retenue, refusée', () => {
+    expect(replyLine!({ ...r, level: 'constate', state: 'sent', doneAt: NOW }, NOW)).toBe('✉ Partie seule à 10:00 pour Camille MARTIN · constaté sur le cas');
+    expect(replyLine!({ ...r, state: 'held', doneAt: NOW }, NOW)).toBe('✋ Retenue à 10:00 : reste un brouillon pour Camille MARTIN');
+    expect(replyLine!({ ...r, state: 'failed', error: '403' }, NOW)).toBe('⚠ Envoi à Camille MARTIN refusé : 403');
+  });
+});
+
 describe('mandat proposé au lancement', () => {
   const { newMandateTicket } = load(grab('mandateKey') + grab('newMandateTicket'), ['newMandateTicket']) as Record<string, Fn>;
   const ok = { teams: true, far: false, write: true };

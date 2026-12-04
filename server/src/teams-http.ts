@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -19,7 +19,7 @@ export const TEAMS_GRAPH = '/api/teams-graph';
 export const TEAMS_ROOM = '/api/teams-room';
 const GRAPH_MAX = 8 * 1024 * 1024;
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -239,6 +239,16 @@ export class TeamsHttp {
       const chatId = psString(pget(j, 'chatId')), text = psString(pget(j, 'text'));
       const err = chatId.length <= 240 && /^[\w:@.-]+$/.test(chatId) && text.trim() && text.length <= 8000
         ? await this.#send(chatId, text) : T('demande invalide', 'invalid request');
+      this.#c.changed();
+      body = JSON.stringify({ error: err });
+      break;
+    }
+    case '/api/teams-reply-queue': {                 // réponse mise en file par « reply send » : la retenir (elle reste un brouillon), ou l'envoyer tout de suite
+      const j = await payload();
+      if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+      const id = psString(pget(j, 'id')), action = psString(pget(j, 'action'));
+      let err = /^[\w-]{1,80}$/.test(id) && (action === 'hold' || action === 'now') ? holdReply(this.#dir(), id, action, nowMs()) : T('demande invalide', 'invalid request');
+      if (!err && action === 'now') err = await this.#run(['reply', 'flush'], '');
       this.#c.changed();
       body = JSON.stringify({ error: err });
       break;

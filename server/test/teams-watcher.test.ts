@@ -395,7 +395,8 @@ describe('demandes entrantes', () => {
     const v = judgeInbound(burst(), ME, 0, T0 + 3_600_000, IC), b = v.kind === 'request' ? v.burst : [];
     const p = inboundPrompt('19:a_b@unq.gbl.spaces', 'Camille MARTIN', b, undefined, undefined, true);
     expect(p).not.toContain('N\'ENVOIE RIEN');
-    expect(p).toContain('RÉPONSE SANS RELECTURE'); expect(p).toContain('dans CE chat et nulle part ailleurs');
+    expect(p).toContain('RÉPONSE SELON LA PREUVE'); expect(p).toContain('Ne la poste pas toi-même');
+    expect(p).toContain('reply send --chat 19:a_b@unq.gbl.spaces --level constate|lu|deduit --evidence'); expect(p).toContain('la MOINS sûre');
     expect(p).toContain('« Envoyé à Camille MARTIN »');
     expect(p).toContain('RESTE UN BROUILLON'); expect(p).toContain('Un doute vaut brouillon'); expect(p).toContain('Jamais d\'email');
     expect(p).toContain('aucun message avant ta réponse finale');

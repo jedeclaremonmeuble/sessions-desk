@@ -693,7 +693,7 @@ tailnet: remotely for the owner of the machine only, under the same rule as any 
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
 `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`,
-`modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo` and `replyExcept`, and the Microsoft sign-in settings of
+`modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest). A text changed and not saved survives leaving
 the screen: it is still there when the screen is opened again, until it is saved or discarded.
@@ -1157,6 +1157,29 @@ and is a protected setting: it is changed in the file itself.
 To name who is left out instead of who is in, write `"replyTo": ["*"]`: every internal colleague (those of
 `inbound.domains`) is then answered that way, except the addresses of `inbound.replyExcept`. An address listed
 there always gets a draft, whatever `replyTo` says. `replyExcept` is protected too: removing a name widens.
+
+**Sent according to the evidence.** The session does not post that reply itself. It hands it to the watcher with
+the level of what it checked, and the watcher decides:
+
+```
+node teams-watcher.ts reply send --chat <chatId> --level constate|lu|deduit --evidence "<what was checked>" --file <file>
+```
+
+| Level | What the session did | What happens |
+|---|---|---|
+| `constate` | checked on the colleague's real case (their data read, or the case reproduced) | sent at once |
+| `lu` | read the code or the documentation, not checked on the case | sent after `inbound.replyDelayMs` (10 minutes), unless you hold it |
+| `deduit` | reasons without having checked | stays a draft |
+
+A colleague of `replyTo` is answered from `lu`. `inbound.replyMin` sets the lowest level for every other internal
+colleague: `"jamais"` (default: none), `"constate"` or `"lu"`; `replyExcept` still wins. The watcher adds one
+line to the message that tells the colleague what the reply rests on. While a reply waits, the session's detail
+shows it with its time of departure and two buttons, "Retenir" (it stays a draft) and "Envoyer maintenant"
+(`POST /api/teams-reply-queue` `{ id, action: "hold" | "now" }`); what left by itself in the last 48 hours stays
+listed there with its level and the evidence cited. Only the chat of the request that opened the session is
+accepted, and a machine that reads Teams through a hub keeps every reply a draft. The level is what the session
+declares: the command requires an evidence to be cited, it cannot check it. The delay and the list are there for
+that. Both settings are protected.
 
 ### A mandate on a ticket
 

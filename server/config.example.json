@@ -39,7 +39,9 @@
           "example.com"
         ],
         "replyTo": [],
-        "replyExcept": []
+        "replyExcept": [],
+        "replyMin": "jamais",
+        "replyDelayMs": 600000
       },
       "conversations": {
         "enabled": true,

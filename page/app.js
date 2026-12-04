@@ -3361,6 +3361,26 @@ const stateText = it => (it.state === 'teams' && waitsOnTicket(teamsWaitsOf(it))
 // propose une réponse ; l'envoi au collègue est un geste de l'utilisateur, en deux clics (le rendu repart toutes les 2 s :
 // l'armement vit ici, pas dans le bouton).
 const teamsInboundOf = it => { const t = hostOf(it, data).teams; return (t && t.inbound && it.sessionId && t.inbound[it.sessionId]) || null; };
+// Réponses que la session a remises au veilleur (« reply send ») : en attente d'envoi, parties seules, retenues.
+const teamsRepliesOf = it => { const t = hostOf(it, data).teams; return (t && t.replies && it.sessionId && t.replies[it.sessionId]) || []; };
+const REPLY_LEVEL = { constate:T('constaté sur le cas', 'checked on the case'), lu:T('lu, non vérifié sur le cas', 'read, not checked on the case'), deduit:T('déduit', 'deduced') };
+// Une réponse passée par le veilleur, en une ligne : quand elle part (ou est partie), pour qui, à quel niveau de preuve. Pure (testée).
+function replyLine(r, now) {
+  const hm = ms => new Date(ms).toLocaleTimeString(LOCALE, { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' });
+  const lv = REPLY_LEVEL[r.level] || r.level, done = r.doneAt || r.at;
+  if (r.state === 'pending') {
+    const m = Math.ceil((r.dueAt - now) / 60000);
+    return T('⏳ Réponse à ' + r.to + ' · part à ' + hm(r.dueAt) + (m > 0 ? ' (dans ' + m + ' min)' : ' (imminent)') + ' · ' + lv, '⏳ Reply to ' + r.to + ' · leaves at ' + hm(r.dueAt) + (m > 0 ? ' (in ' + m + ' min)' : ' (any moment)') + ' · ' + lv);
+  }
+  if (r.state === 'sent') return T('✉ Partie seule à ' + hm(done) + ' pour ' + r.to + ' · ' + lv, '✉ Sent by itself at ' + hm(done) + ' to ' + r.to + ' · ' + lv);
+  if (r.state === 'held') return T('✋ Retenue à ' + hm(done) + ' : reste un brouillon pour ' + r.to, '✋ Held at ' + hm(done) + ': stays a draft for ' + r.to);
+  return T('⚠ Envoi à ' + r.to + ' refusé : ', '⚠ Sending to ' + r.to + ' refused: ') + (r.error || '?');
+}
+async function replyQueueAct(r, action) {
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const j = await postJson('/api/teams-reply-queue', { id: r.id, action });
+  say(j && j.error ? j.error : action === 'hold' ? T('Réponse retenue : elle reste un brouillon', 'Reply held: it stays a draft') : T('Réponse envoyée à ' + r.to, 'Reply sent to ' + r.to)); tick();
+}
 let inboundArmed = { id: null, at: 0 };
 const inboundIsArmed = it => inboundArmed.id === it.sessionId && Date.now() - inboundArmed.at < 6000;
 function teamsInboundOrder(inb) {
@@ -9467,16 +9487,32 @@ function renderDetail(force) {
     if (schedFragile(it).length) box.append(el('div', 'tx warn', '⚠ ' + SCHED_WARN));
     wait.append(box);
   }
-  const dinb = teamsInboundOf(it);
+  const dinb = teamsInboundOf(it), dreps = teamsRepliesOf(it);
   if (dinb) {
     const box = el('div', 'twaits');
-    const l = el('div', 'tw inb', T('📥 Demande Teams de ', '📥 Teams request from ') + (dinb.chatLabel || dinb.from)); l.append(el('span', 'tx', T(' — session ouverte automatiquement ; rien n’est envoyé sans ton accord.', ' — session opened automatically; nothing is sent without your approval.')));
+    const l = el('div', 'tw inb', T('📥 Demande Teams de ', '📥 Teams request from ') + (dinb.chatLabel || dinb.from)); l.append(el('span', 'tx', dreps.length ? T(' — session ouverte automatiquement.', ' — session opened automatically.') : T(' — session ouverte automatiquement ; rien n’est envoyé sans ton accord.', ' — session opened automatically; nothing is sent without your approval.')));
     if (it.kind === 'open' && it.status === 'idle') {
       const bs = el('span', 'twb'); const x = el('button', null, inboundIsArmed(it) ? T('Confirmer l’envoi à ' + (dinb.chatLabel || dinb.from), 'Confirm sending to ' + (dinb.chatLabel || dinb.from)) : T('Envoyer la réponse proposée', 'Send the proposed reply'));
       x.title = T('Demande à la session de poster sa réponse proposée dans le chat Teams (deux clics). Pour la corriger d’abord, réponds à la session.', 'Asks the session to post its proposed reply in the Teams chat (two clicks). To correct it first, reply to the session.');
       x.onclick = () => teamsInboundSend(it, dinb); bs.append(x); l.append(bs);
     }
     box.append(l); wait.append(box);
+  }
+  // Réponses passées par le veilleur : celle qui attend peut être retenue ou envoyée tout de suite ; les autres se relisent.
+  if (dreps.length) {
+    const box = el('div', 'twaits');
+    for (const r of dreps) {
+      const l = el('div', 'tw rpl' + (r.state === 'pending' ? ' on' : ''), replyLine(r, Date.now()));
+      if (r.state === 'pending' && canWrite && !it.machine) {
+        const bs = el('span', 'twb'), h = el('button', null, T('Retenir', 'Hold')), s = el('button', null, T('Envoyer maintenant', 'Send now'));
+        h.title = T('La réponse ne part pas : elle reste un brouillon, à reprendre avec la session', 'The reply does not leave: it stays a draft, to take up with the session');
+        h.onclick = e => { e.stopPropagation(); void replyQueueAct(r, 'hold'); }; s.onclick = e => { e.stopPropagation(); void replyQueueAct(r, 'now'); };
+        bs.append(h, s); l.append(bs);
+      }
+      l.append(el('div', 'tx', r.text), el('div', 'tx', T('Preuve citée : ', 'Evidence cited: ') + r.evidence));
+      box.append(l);
+    }
+    wait.append(box);
   }
   const dtws = teamsWaitsOf(it);
   if (dtws.length) {
