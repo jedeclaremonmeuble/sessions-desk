@@ -375,7 +375,7 @@ main { container-type:inline-size; scrollbar-gutter:stable; }
 .oline .when { flex:0 0 auto; color:var(--mute); font-size:calc(11px * var(--subk, 1)); font-variant-numeric:tabular-nums; }
 .oline .ot { flex:1 1 auto; min-width:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
 .oline:hover { background:var(--card); } .oline.cur { border-left-color:var(--shell); background:var(--card); }
-.oline.relay .ot, .oline.ses .ot { color:var(--ask); } .oline.paste .ot { color:var(--mute); }
+.oline.relay .ot, .oline.ses .ot { color:var(--ask); } .oline.paste .ot, .oline.desk .ot { color:var(--mute); }
 /* Étapes : la liste numérotée de Claude dont un prompt ou la proposition cite un numéro. ✓ lancée, ▶ visée par la
    proposition en cours ; « → intitulé » à la suite d'une proposition ou d'un prompt du sommaire. */
 .twaits.steps .tw.st { display:flex; gap:6px; align-items:baseline; padding:1px 6px; border-left:3px solid transparent; border-radius:4px; color:var(--ink); }
@@ -792,6 +792,10 @@ body.filewin #app, body.filewin #offline { display:none; }
 .cm.ses .sctx { font-size:calc(12px * var(--subk, 1)); color:var(--mute); margin:2px 0 6px; }
 .cm.ses > .tx, .cm.ses .slist, .cm.ses .slab { max-width:100ch; line-height:1.5; } .cm.ses > .tx + .tx { margin-top:8px; } .cm.ses .slab { font-weight:600; margin:10px 0 2px; }
 .cm.ses .slist { margin:6px 0 2px; padding-left:26px; } .cm.ses .slist li { margin:4px 0; } .cm.ses .slist li::marker { color:var(--mute); font-variant-numeric:tabular-nums; }
+.cm.user.desk { border-left-color:var(--idle); } .cm.desk > .who { font-weight:600; } .cm.desk .dgist { font-weight:600; max-width:100ch; }
+.cm.desk .sctx { font-size:calc(12px * var(--subk, 1)); color:var(--mute); margin:2px 0 6px; max-width:100ch; }
+.cm.desk .dfact { font-size:calc(12px * var(--subk, 1)); margin:2px 0; } .cm.desk .dfact .dk { color:var(--mute); } .cm.desk .dfact .tx { display:inline; } .cm.desk .dfact a:hover { text-decoration:underline; }
+.cm.desk .rrest { margin-top:4px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); } .cm.desk .rrest summary { cursor:pointer; }
 .cm.user.shell .tx { font:13px/1.4 "Cascadia Mono", Consolas, ui-monospace, monospace; }
 .cm.shellout { margin:-4px 0 0 4px; } .cm.shellout pre { margin:0; padding:8px 10px; background:var(--card); border:1px solid var(--line); border-top:0; white-space:pre-wrap; max-height:40vh; overflow:auto; font:12px/1.35 "Cascadia Mono", Consolas, ui-monospace, monospace; color:var(--ink); }
 .cm.shellout pre.serr { color:var(--waiting); } .cm.shellout .snone { font-size:calc(12px * var(--subk, 1)); color:var(--mute); padding:2px 12px; }

@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { transcriptLine, type Item } from '../src/transcript.ts';
 import { reactionText, type Wait } from '../src/teams-watcher.ts';
+import { detachedLine, detachPrompt, detachResumePrompt, handoffPrompt, resumePrompt } from '../src/handoff.ts';
+import { acceptPrompt, fullPrompt, transferPrompt } from '../src/team.ts';
+import { withLang } from '../src/i18n.ts';
 import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');
@@ -12,10 +15,11 @@ const part = (re: RegExp): string => { const m = js.match(re); if (!m) throw new
 type Relay = { title: string; ctx: string; msgs: { at: string; from: string; text: string; files: string; mark: boolean }[]; rest: string };
 type Ses = { title: string; id: string; text: string; md: boolean; parts: { n: number; text: string; label?: string }[] };
 type Note = { kind: string; name: string; status: string; exit: number | null; id: string; file: string; result: string; tokens: number | null; tools: number | null; ms: number | null };
-type Origin = { cls: string; who: string; text?: string; err?: boolean; relay?: Relay; ses?: Ses; task?: Note };
+type Desk = { kind: string; title: string; gist: string; sub: string; facts: { k: string; v: string; sid?: string }[] };
+type Origin = { cls: string; who: string; text?: string; err?: boolean; relay?: Relay; ses?: Ses; task?: Note; desk?: Desk };
 const fn = (name: string): string => part(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n'));
-const { convOrigin, taskNote } = new Function(part(/\nconst AGENT_FR = \{[\s\S]*?\};\n/) + part(/\nconst AGENT_KIND = \{.*\};\n/)
-  + ['indicDur', 'relayMsg', 'sesMsg', 'taskNote', 'taskLine', 'convOrigin'].map(fn).join('') + '\nreturn { convOrigin, taskNote };')() as { convOrigin: (m: Partial<Item>, phase: string | null) => Origin; taskNote: (t: string) => Note };
+const { convOrigin, taskNote, deskMsg, deskBrief } = new Function(part(/\nconst AGENT_FR = \{[\s\S]*?\};\n/) + part(/\nconst AGENT_KIND = \{.*\};\n/)
+  + ['indicDur', 'relayMsg', 'sesMsg', 'deskMsg', 'deskBrief', 'taskNote', 'taskLine', 'convOrigin'].map(fn).join('') + '\nreturn { convOrigin, taskNote, deskMsg, deskBrief };')() as { convOrigin: (m: Partial<Item>, phase: string | null) => Origin; taskNote: (t: string) => Note; deskMsg: (t: string) => Desk | null; deskBrief: (t: string) => string };
 
 const line = (o: Record<string, unknown>): Item[] => { const out: Item[] = []; transcriptLine(JSON.stringify(o), out); return out; };
 const AGENT = '<task-notification>\n<task-id>a1b2c3</task-id>\n<tool-use-id>toolu_01</tool-use-id>\n<output-file>C:\\tmp\\tasks\\a1b2c3.output</output-file>\n<status>completed</status>\n'
@@ -346,5 +350,87 @@ describe('étapes courtes de Claude dans la conversation', () => {
   test('liste vide ou absente : aucune étape', () => {
     expect(steps([])).toEqual([]);
     expect([...convSteps(null as unknown as Partial<Item>[])]).toEqual([]);
+  });
+});
+
+// Les textes viennent des fonctions du serveur qui les écrivent : un gabarit qui change sans que la page suive casse ici.
+describe('page : consigne écrite par Sessions Desk (deskMsg)', () => {
+  const FILE = 'C:\\Users\\Alex Martin\\.claude\\state\\handoffs\\11111111-2222.md', FROM = '11111111-2222-4333-8444-555555555555', TO = '99999999-2222-4333-8444-555555555555';
+  const both = (make: () => string): string[] => [withLang('fr', make), withLang('en', make)];
+  const fact = (d: Desk | null, k: string): string | undefined => d?.facts.find(f => f.k === k)?.v;
+  test('passation de contexte : le compte de tokens et la note, dans les deux langues', () => {
+    for (const t of both(() => handoffPrompt('/outils:handoff', FILE, 336_406))) {
+      const d = deskMsg(t);
+      expect(d).toMatchObject({ kind: 'handoff', title: 'Passation de contexte', gist: 'contexte à 336k tokens' });
+      expect(fact(d, 'Note')).toBe(FILE);
+    }
+  });
+  test('détachement d’un sujet : le sujet en clair, la note, puis la ligne dite à la session d’origine', () => {
+    for (const t of both(() => detachPrompt('/handoff', FILE, 'l’export des factures (HD-111111)'))) {
+      const d = deskMsg(t);
+      expect(d).toMatchObject({ kind: 'detach', title: 'Détachement d’un sujet', gist: '« l’export des factures (HD-111111) »' });
+      expect(fact(d, 'Note')).toBe(FILE);
+    }
+    for (const t of both(() => detachedLine('l’export des factures', TO))) {
+      const d = deskMsg(t);
+      expect(d).toMatchObject({ kind: 'detached', gist: '« l’export des factures »' });
+      expect(d!.facts).toEqual([{ k: 'Reprise par', v: 'session 99999999', sid: '99999999' }]);
+    }
+    const withChats = deskMsg(detachedLine('l’export', TO, [{ id: 'c1', label: 'Alex Martin' }, { id: 'c2', label: 'Recette' }]));
+    expect(fact(withChats, 'Fils partis avec le sujet')).toBe('« Alex Martin », « Recette »');
+  });
+  test('premier message de la session neuve : la session d’origine et la note', () => {
+    for (const t of both(() => resumePrompt(FILE, FROM))) {
+      const d = deskMsg(t);
+      expect(d).toMatchObject({ kind: 'resume', title: 'Reprise après passation', gist: '' });
+      expect(d!.facts).toEqual([{ k: 'Session d’origine', v: '11111111', sid: FROM }, { k: 'Note', v: FILE }]);
+    }
+    for (const t of both(() => detachResumePrompt(FILE, FROM, 'l’export des factures', [{ id: 'c1', label: 'Alex Martin' }]))) {
+      const d = deskMsg(t);
+      expect(d).toMatchObject({ kind: 'detach-resume', gist: '« l’export des factures »' });
+      expect(fact(d, 'Note')).toBe(FILE);
+      expect(fact(d, 'Fils rattachés')).toBe('« Alex Martin »');
+    }
+    expect(deskMsg(detachResumePrompt(FILE, FROM, 'l’export'))!.facts.map(f => f.k)).toEqual(['Session d’origine', 'Note']);
+  });
+  test('transfert à un collègue : l’envoi, puis la reprise sur l’autre poste', () => {
+    const it = { from: 'Alex Martin', title: 'Export des factures', repo: 'acme/app', branch: 'feat/export', commit: 'abcdef0123456789', ahead: 0, dirty: 0, message: 'à finir avant vendredi', sessionId: FROM } as unknown as Parameters<typeof acceptPrompt>[0];
+    for (const t of both(() => transferPrompt('/handoff', FILE, 'Alex Martin'))) expect(deskMsg(t)).toMatchObject({ kind: 'transfer', gist: 'Alex Martin', facts: [{ k: 'Note', v: FILE }] });
+    for (const t of both(() => acceptPrompt(it, FILE))) {
+      const d = deskMsg(t);
+      expect(d).toMatchObject({ kind: 'accept', title: 'Sujet transféré par Alex Martin', gist: '« Export des factures »' });
+      expect(fact(d, 'Note')).toBe(FILE);
+      expect(fact(d, 'Son mot')).toBe('à finir avant vendredi');
+    }
+    for (const t of both(() => fullPrompt(it, FILE))) expect(deskMsg(t)).toMatchObject({ kind: 'accept', title: 'Sujet transféré par Alex Martin', gist: '' });
+  });
+  test('consignes écrites par la page : mandat, relecture du diff, retours de pull request', () => {
+    const page = (name: string): string => { const m = js.match(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n')); if (!m) throw new Error(name); return m[0]; };
+    const { mandateWake, ownMandateWake } = new Function(page('mandateWake') + page('ownMandateWake') + '\nreturn { mandateWake, ownMandateWake };')() as { mandateWake: (hd: string) => string; ownMandateWake: () => string };
+    expect(deskMsg(mandateWake('HD-111111'))).toMatchObject({ kind: 'mandate', title: 'Mandat', gist: 'posé sur HD-111111' });
+    expect(deskMsg(ownMandateWake())).toMatchObject({ kind: 'mandate', gist: 'posé sur cette session' });
+    expect(deskMsg('Relecture de ton diff (3 commentaires) : lis en entier le fichier "C:\\tmp\\up\\relecture-feat-x.md" et traite chaque commentaire.'))
+      .toMatchObject({ kind: 'review', gist: '3 commentaires', facts: [{ k: 'Note', v: 'C:\\tmp\\up\\relecture-feat-x.md' }] });
+    expect(deskMsg('Feedback on your pull request #12 (2 failed checks, 1 review thread (unresolved)): read the whole file "/tmp/up/retours-pr-12.md" and address each item.'))
+      .toMatchObject({ kind: 'pr-feedback', title: 'Retours de la PR #12', gist: '2 failed checks, 1 review thread (unresolved)', facts: [{ k: 'Note', v: '/tmp/up/retours-pr-12.md' }] });
+  });
+  test('la page écrit encore ces deux lignes telles que deskMsg les reconnaît', () => {
+    expect(js).toContain("T('Relecture de ton diff (' + plural(n, 'commentaire', 'commentaires') + ') : lis en entier le fichier \"' + uj.path + '\" et traite chaque commentaire.'");
+    expect(js).toContain("T('Retours sur ta pull request #' + fb.pr + ' (' + sum + ') : lis en entier le fichier \"' + uj.path + '\" et traite chaque point.'");
+  });
+  test('texte coupé (liste des sessions), collage de Claude Code, et ce qui n’est pas une consigne', () => {
+    const t = handoffPrompt('/handoff', FILE, 200_000);
+    expect(deskBrief(t.slice(0, 120))).toBe('🖥 Passation de contexte : contexte à 200k tokens');
+    expect(deskBrief(detachPrompt('/handoff', FILE, 'un sujet assez long pour être coupé').slice(0, 110) + '…')).toMatch(/^🖥 Détachement d’un sujet : « un sujet assez/);
+    expect(deskMsg(t.slice(0, 150) + '\n<pasted_content id="1">\n' + t.slice(150) + '\n</pasted_content>')).toMatchObject({ kind: 'handoff', facts: [{ k: 'Note', v: FILE }] });
+    expect(deskMsg('/handoff')).toBeNull();
+    expect(deskMsg('Une session neuve reprend ce même travail là où il en est (contexte à 3k tokens).')).toBeNull();   // sans la commande : tapé par la personne
+    expect(deskMsg('Le sujet est clos, on passe à la suite.')).toBeNull();
+    expect(deskBrief('bonjour')).toBe('bonjour');
+  });
+  test('convOrigin : une carte « Sessions Desk », plus « Toi »', () => {
+    const o = convOrigin({ r: 'user', t: handoffPrompt('/handoff', FILE, 200_000) }, null);
+    expect(o).toMatchObject({ cls: 'desk', who: '🖥 Sessions Desk · Passation de contexte', text: 'Passation de contexte : contexte à 200k tokens' });
+    expect(o.desk!.kind).toBe('handoff');
   });
 });
