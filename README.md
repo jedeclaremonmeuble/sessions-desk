@@ -1144,7 +1144,8 @@ A question is an id **in a thread**, and each person has their own decision on i
 A business validation is not a go: a session that gets a colleague's "yes" still waits for yours. A **mandate** is
 your go given in advance, for one ticket. Under the session's business validations, each ticket its questions name
 carries a "Donner mandat" button; the header of the block then reads "⚖ mandat sur <ticket>" instead of "une
-validation n'est pas un go".
+validation n'est pas un go". While a mandate is in force, a filled "⚖ Sous mandat · <ticket>" badge leads the
+session's title: at the top of its detail, on its row in the list and on its tile in the mosaic.
 
 - **What it covers.** On that ticket, a recorded validation lets the session go on with the same subject: code what
   the reply asks for, answer in the Teams thread or on the ticket where the question was asked (an email stays a

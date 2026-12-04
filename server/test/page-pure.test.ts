@@ -1924,9 +1924,9 @@ describe('refusalHelp : pourquoi la livraison est refusée, et quoi faire', () =
 });
 
 // ───── Mandat par ticket : quels tickets la session montre, et ce que dit le bandeau des validations ─────
-const mandatePage = load(grab('mandateKey') + grab('mandateTickets') + grab('mandateHead') + grabConst('MANDATE_WHAT') + 'const LOCALE = "fr-FR";' + grab('mandateActLine'), ['mandateKey', 'mandateTickets', 'mandateHead', 'mandateActLine']);
+const mandatePage = load(grab('mandateKey') + grab('mandateTickets') + grab('mandateHead') + grab('mandateTag') + grabConst('MANDATE_WHAT') + 'const LOCALE = "fr-FR";' + grab('mandateActLine'), ['mandateKey', 'mandateTickets', 'mandateHead', 'mandateActLine', 'mandateTag']);
 describe('mandat par ticket (page)', () => {
-  const { mandateKey, mandateTickets, mandateHead, mandateActLine } = mandatePage as Record<string, Fn>;
+  const { mandateKey, mandateTickets, mandateHead, mandateActLine, mandateTag } = mandatePage as Record<string, Fn>;
   const M = { 'hd-111111': { hd: 'HD-111111', at: 10, until: 99, acts: [{ at: 20, what: 'code', text: 'champ de page', sessionId: 's1' }] } };
   test('un ticket se reconnaît sans casse ni espaces', () => {
     expect(mandateKey!(' HD-111111 ')).toBe('hd-111111');
@@ -1945,6 +1945,12 @@ describe('mandat par ticket (page)', () => {
     expect(mandateHead!([{ hd: 'HD-222222', mandate: null }])).toBe('une validation n’est pas un go');
     expect(mandateHead!([{ hd: 'HD-111111', mandate: M['hd-111111'] }, { hd: 'HD-222222', mandate: null }])).toBe('⚖ mandat sur HD-111111 : une validation y vaut go');
     expect(mandateHead!(null)).toBe('une validation n’est pas un go');
+  });
+  test('en tête de session : le mandat en vigueur se nomme, rien sans mandat', () => {
+    expect(mandateTag!([{ hd: 'HD-111111', mandate: M['hd-111111'] }, { hd: 'HD-222222', mandate: null }])).toBe('⚖ Sous mandat · HD-111111');
+    expect(mandateTag!([{ hd: 'HD-111111', mandate: M['hd-111111'] }, { hd: 'HD-333333', mandate: { hd: 'HD-333333', at: 1 } }])).toBe('⚖ Sous mandat · HD-111111, HD-333333');
+    expect(mandateTag!([{ hd: 'HD-222222', mandate: null }])).toBe('');
+    expect(mandateTag!(null)).toBe('');
   });
   test('une ligne du journal : l’heure, le geste, son texte ; l’arrêt se voit', () => {
     expect(mandateActLine!({ at: NOW, what: 'merge', text: 'PR de la barre du lecteur' })).toBe('20/11 10:00 · merge : PR de la barre du lecteur');

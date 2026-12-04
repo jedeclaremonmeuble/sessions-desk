@@ -2351,6 +2351,23 @@ function newMandateTicket(refs, mandates, o) {
   return mandates && mandates[mandateKey(hd)] ? null : String(hd);
 }
 const mandatesOf = it => { const t = hostOf(it, data).teams; return (t && t.mandates) || null; };
+// Le mandat dit EN TÊTE de la session (titre de la fiche, ligne de la liste, tuile de la mosaïque) : « ⚖ Sous mandat ·
+// <tickets> », '' sans mandat en vigueur sur l'un de ses tickets. Pure (testée : server/test/page-pure.test.ts).
+function mandateTag(tickets) {
+  const on = (Array.isArray(tickets) ? tickets : []).filter(t => t && t.mandate).map(t => t.hd);
+  return on.length ? T('⚖ Sous mandat · ', '⚖ Under mandate · ') + on.join(', ') : '';
+}
+const mandateOn = it => {
+  const m = mandatesOf(it); if (!it || !it.sessionId || !m || !Object.keys(m).length) return '';
+  const v = validationsOf(it), items = v && v.items, id = sessionTicket(it, tk(), items);
+  return mandateTag(mandateTickets(items, id ? refOf(id) : null, m, it.sessionId));
+};
+function mandateTagEl(it, cls) {
+  const x = mandateOn(it); if (!x) return null;
+  const s = el('span', cls + ' mandate', x);
+  s.title = T('Mandat en vigueur : sur ce ticket, une validation métier vaut ton go (code, réponse dans le fil, merge). Il se retire sous les validations de la session.', 'Mandate in force: on this ticket, a business validation is your go (code, reply in the thread, merge). Withdraw it under the session’s business validations.');
+  return s;
+}
 async function setMandate(hd, on) {
   if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
   const ok = await formDialog('teamdlg', (d, end) => {
@@ -4964,6 +4981,7 @@ function mosaicTile(t) {
   } else {
     const it = t.it;
     if (it.fav) title.append(el('span', 'star', '★ '));
+    { const mt = mandateTagEl(it, 'tag'); if (mt) title.append(mt); }
     title.append(label(it));
     if (it.machine) title.append(' ', el('span', 'tag', '🖧 ' + it.machine));
     sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
@@ -5542,7 +5560,7 @@ function renderMosaic(force) {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
     const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + (t.it.keptSuggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + mosaicActsSig(t.it) + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
-    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + ((pointsPill(pointsOf(t.it), attentionOf(t.it)) || {}).text || '') + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
+    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + ((pointsPill(pointsOf(t.it), attentionOf(t.it)) || {}).text || '') + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : mandateOn(t.it)) : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
     c.node.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since));
@@ -6475,7 +6493,7 @@ function renderList() {
       if (!isCollapsed) for (const r of rec) {
         const it = all.get(r.k);
         const row = el('div', 'row-s ' + (it.look || it.state) + (it.key === selected ? ' sel' : ''));
-        const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); }
+        const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); { const mt = mandateTagEl(it, 'tag'); if (mt) tt.append(mt); } tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); }
         row.append(el('span', 'dot'), tt, el('span', 'age', T('vue il y a ' + ago(Math.max(0, Date.now() - skew - r.at)), 'viewed ' + ago(Math.max(0, Date.now() - skew - r.at)) + ' ago')));
         row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : stateText(it)) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')), it));
         row.title = label(it); row.onclick = () => select(it.key); row.ondblclick = () => primary(it);
@@ -6543,7 +6561,7 @@ function renderList() {
       flat.push(it.key);
       const r = el('div', 'row-s ' + (it.look || it.state) + (it.kind === 'run' || it.kind === 'pass' ? ' run' : '') + (it.key === selected ? ' sel' : '') + (closingOf(it) ? ' closing' : ''));
       r.dataset.key = it.key;
-      const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); }
+      const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); { const mt = mandateTagEl(it, 'tag'); if (mt) tt.append(mt); } tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); }
       { const d = driftTag(it); if (d) tt.append(d); }
       if (it.hidden) tt.append(el('span', 'tag hid', T('masquée', 'hidden')));
       if (closingOf(it)) tt.append(el('span', 'tag closing', T('fermeture…', 'closing…')));
@@ -9229,7 +9247,7 @@ function renderDetail(force) {
   const stick = $('dstick'); stick.className = it.state + ($('main').scrollTop > 0 ? ' stuck' : '');
   const sinfo = $('dsinfo'); sinfo.replaceChildren();
   const head = $('head'); head.replaceChildren(); head.className = it.state;
-  { const dt = el('div', 'dtitle', label(it)), d = driftTag(it, 90); dt.title = label(it); if (d) dt.append(d); sinfo.append(dt); }
+  { const dt = el('div', 'dtitle', label(it)), d = driftTag(it, 90), mt = mandateTagEl(it, 'tag'); dt.title = label(it); if (mt) dt.prepend(mt); if (d) dt.append(d); sinfo.append(dt); }
   const sline = el('div', 'sline'); sinfo.append(sline);
   // Session d'un autre poste : dit en tête de la ligne d'état, avec le lien vers la page de ce poste (ce qui ne se fait que là-bas est dans l'infobulle).
   if (it.kind === 'peer') {
