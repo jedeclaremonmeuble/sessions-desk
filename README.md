@@ -137,6 +137,11 @@ longer explanations.
   nothing as read: "Seen" on the tile or opening the session does. "Seen", "Launch", a reply sent from a tile
   and a dialog option take it out of the mosaic at the click, while the request is made; if it is refused, the tile
   comes back and the bar says why, and it comes back with the next question when the dialog has one.
+- **Chain through what waits** — `⏭` beside "Send" in a session's reply box turns chaining on: a reply (or a
+  launched suggestion) sent from the detail to a session that was waiting for you opens the next waiting session,
+  in the sort order chosen in the mosaic (by kind counts as longest wait first), and starts again from the top at
+  the end of the order. A message queued for a working session and a dialog option do not chain. Remembered by
+  the browser, in all its windows; a sort changed in the mosaic of another window applies at once.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
   In the conversation, the short sentences Claude writes before going on with its work ("Running the tests.") are
   drawn in small print between the full messages — those that end a turn, and the long or structured ones; untick

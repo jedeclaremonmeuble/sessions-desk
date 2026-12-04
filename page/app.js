@@ -4906,14 +4906,81 @@ function mosaicKindsToggle(kinds, kind, offered) {
   const cur = (kinds || []).filter(k => offered.includes(k)), next = cur.includes(kind) ? cur.filter(k => k !== kind) : cur.concat([kind]);
   return next.length >= offered.length ? [] : offered.filter(k => next.includes(k));
 }
-const MOSAIC_VIEW_KEY = 'sd.mosaicView', MOSAIC_SORTS = ['kind', 'old', 'new'];
+const MOSAIC_VIEW_KEY = 'sd.mosaicView';
+// Ce que le navigateur a retenu (texte de sd.mosaicView) → { kinds, sort } ; illisible ou absent : aucun filtre, par sorte.
+// PURE (testée par server/test/mosaic-page.test.ts).
+function mosaicViewOf(raw) {
+  const v = { kinds: [], sort: 'kind' };
+  try { const o = JSON.parse(raw || '{}'); if (o && Array.isArray(o.kinds)) v.kinds = o.kinds.filter(k => typeof k === 'string'); if (o && ['kind', 'old', 'new'].includes(o.sort)) v.sort = o.sort; } catch {}
+  return v;
+}
 let mosaicView = { kinds: [], sort: 'kind' };
-try { const o = JSON.parse(localStorage.getItem(MOSAIC_VIEW_KEY) || '{}'); if (o && Array.isArray(o.kinds)) mosaicView.kinds = o.kinds.filter(k => typeof k === 'string'); if (o && MOSAIC_SORTS.includes(o.sort)) mosaicView.sort = o.sort; } catch {}
+try { mosaicView = mosaicViewOf(localStorage.getItem(MOSAIC_VIEW_KEY)); } catch {}
 function mosaicViewSet(v) {
   mosaicView = { ...mosaicView, ...v };
   try { localStorage.setItem(MOSAIC_VIEW_KEY, JSON.stringify(mosaicView)); } catch {}
   if (mosaicMode && data) renderMosaic();
 }
+// ── ENCHAÎNER (« ⏭ » dans la zone de réponse du détail ; retenu dans ce navigateur, sd.chain). Une réponse envoyée
+// depuis le détail à une session qui ATTENDAIT (une tuile de la mosaïque : bloquée, décision, à relire) ouvre la
+// session suivante qui attend, dans l'ordre de tri choisi dans la mosaïque — « par sorte » vaut « la plus ancienne
+// d'abord », les seules tuiles suivies étant des sessions. Arrivé au bout de l'ordre, on reprend au début ; plus rien
+// n'attend : on reste où l'on est. Pas pour un message mis en file (session au travail), ni pour une option de dialogue
+// (la question suivante arrive sur le même écran).
+// Ouvrir une session la marque lue, et elle n'est alors plus une tuile : `chainCur` retient donc la tuile de la session
+// affichée, vue à son ouverture ou à un état reçu depuis, avec l'attente (`since`) qui donne sa place dans l'ordre.
+// chainNext est PURE (testée par server/test/mosaic-page.test.ts) : tuiles de mosaicTiles + tuile quittée + tri → clé
+// de la session à ouvrir, ou null.
+function chainNext(tiles, cur, sort) {
+  if (!cur || !cur.key) return null;
+  const list = (tiles || []).filter(t => t && t.kind === 'session' && t.key !== cur.key).concat([cur]);
+  const tie = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+  list.sort(sort === 'new' ? (a, b) => b.since - a.since || tie(a, b) : (a, b) => a.since - b.since || tie(a, b));
+  const i = list.indexOf(cur), rest = list.slice(i + 1).concat(list.slice(0, i));
+  return rest.length ? rest[0].key : null;
+}
+const CHAIN_KEY = 'sd.chain';
+let chainOn = false, chainCur = null;
+try { chainOn = localStorage.getItem(CHAIN_KEY) === '1'; } catch {}
+// Sessions auxquelles on vient de répondre (clé → la tuile au moment de l'envoi) : tant que l'état reçu les montre
+// encore telles quelles (15 s au plus, la règle de mosaicLeft), l'enchaînement ne revient pas dessus.
+const chainSent = new Map();
+const chainTiles = () => mosaicTiles(allItems().filter(it => !closingOf(it)), [], data.now);
+function chainNote() {
+  const t = selected && data ? chainTiles().find(x => x.key === selected) : null;
+  if (t) chainCur = { kind:'session', key: t.key, state: t.state, since: t.since, text: t.text };
+  else if (!selected || (chainCur && chainCur.key !== selected)) chainCur = null;
+}
+function chainBtn(node) {
+  const b = node || $('chainbtn'); if (!b) return;   // `node` : le bouton pas encore dans la page
+  b.classList.toggle('on', chainOn); b.setAttribute('aria-pressed', String(chainOn));
+  const order = mosaicView.sort === 'new' ? T('la plus récente d’abord', 'most recent first') : T('la plus ancienne attente d’abord', 'longest wait first');
+  b.title = T('Enchaîner : après une réponse à une session qui t’attend, ouvrir la suivante qui attend, dans l’ordre de tri de la mosaïque (', 'Chain: after a reply to a session that waits for you, open the next waiting one, in the sort order of the mosaic (') + order + ')' + (chainOn ? T(' — activé', ' — on') : '');
+}
+function chainSet(on) {
+  chainOn = !!on;
+  try { localStorage.setItem(CHAIN_KEY, chainOn ? '1' : '0'); } catch {}
+  chainBtn(); say(chainOn ? T('enchaînement activé : une réponse ouvre la session suivante qui attend', 'chaining on: a reply opens the next waiting session') : T('enchaînement désactivé', 'chaining off'));
+}
+// Après un envoi réussi à `it` (`cur` : chainCur relevé AVANT l'envoi ; `sent` : ce que la ligne d'état en dit).
+function chainGo(it, cur, sent) {
+  if (!chainOn || !cur || cur.key !== it.key || selected !== it.key) return false;
+  const now = Date.now();
+  for (const [k, l] of [...chainSent]) if (now - l.at >= 15000) chainSent.delete(k);
+  chainSent.set(cur.key, { state: cur.state, since: cur.since, text: cur.text, at: now, done: true });
+  const next = chainNext(mosaicLeft(chainTiles(), chainSent, now), cur, mosaicView.sort);
+  if (!next) { say(sent + T(' — plus aucune autre session ne t’attend', ' — no other session waits for you')); return false; }
+  const back = mosaicBack;
+  select(next, true); mosaicBack = back;   // ouverte depuis une tuile : « retour » ramène toujours à la mosaïque
+  say(sent + T(' — suivante : « ', ' — next: "') + label(byKey(next)) + T(' »', '"'));
+  const i = $('sendtext'); if (i && !i.disabled && !NARROW.matches) i.focus();   // pas sur téléphone : le clavier masquerait le message à lire
+  return true;
+}
+// Le tri ou l'enchaînement changés dans une autre fenêtre (la mosaïque est souvent sur un autre écran) valent ici aussi.
+addEventListener('storage', e => {
+  if (e.key === MOSAIC_VIEW_KEY) { mosaicView = mosaicViewOf(e.newValue); chainBtn(); if (mosaicMode && data) renderMosaic(); }
+  else if (e.key === CHAIN_KEY) { chainOn = e.newValue === '1'; chainBtn(); }
+});
 // La barre : un bouton par sorte (son compteur ; enfoncé = dans le filtre), les sessions au travail, le tri. Construite
 // une fois par ouverture, puis mise à jour en place : la refaire à chaque tour refermerait la liste du tri sous la souris.
 function mosaicBar(force) {
@@ -7071,6 +7138,7 @@ function select(key, scroll) {
   selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false;
   setPane(!!key);
   key ? sessionStorage.setItem('cc.sel', key) : sessionStorage.removeItem('cc.sel');
+  chainNote();
   renderList(); renderDetail(true);
   if (scroll) { const r = document.querySelector('.row-s.sel'); if (r) r.scrollIntoView({ block:'nearest' }); }
   const it = key && byKey(key);
@@ -8059,14 +8127,15 @@ async function sendReply(force = false) {
   const text = withAttachments(akey, inp.value);
   if (!text) { const sg = suggestShown(it, inp); if (sg) { if (suggestKept && sg.endsWith('…')) fillSuggestion(); else launchSuggestion(it, sg, suggestGuessed, suggestKept); } return; }
   if (!force && !await slashConfirm(text, cmdKey(it), '« ' + label(it) + ' »')) return;
-  const queued = it.status === 'busy';
+  const queued = it.status === 'busy', cur = queued ? null : chainCur;
+  let sent = '';
   sending = true; inp.disabled = $('sendbtn').disabled = true; say(T((queued ? 'mise en file pour « ' : 'envoi à « ') + label(it) + ' »…', (queued ? 'queueing for "' : 'sending to "') + label(it) + '"…'));
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text, force: true } : { text }) })).json();
     if (r.unknownCommand && !force && await unknownAsk(r.unknownCommand)) { sending = false; return sendReply(true); }
-    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"')); }
+    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); sent = T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"'); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : sent); }
   } catch { say(T('échec de la demande', 'request failed')); }
-  sending = false; tick();
+  sending = false; if (sent) chainGo(it, cur, sent); tick();
 }
 // PROPOSITION DE PROMPT : le texte grisé que Claude Code affiche dans l'invite vide après un tour (Tab dans le
 // terminal pour l'accepter). Lue par le serveur avec l'écran (/api/screen → suggestion). Comme dans le terminal, elle
@@ -8109,12 +8178,13 @@ function fillSuggestion() {
 }
 async function launchSuggestion(it, text, guessed, kept) {
   if (!text || sending) return false;
+  const cur = chainCur;
   let ok = false; sending = true; say(T('lancement de la proposition dans « ' + label(it) + ' »…', 'launching the suggestion in "' + label(it) + '"…'));
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(guessed ? { text, guessed: true } : kept ? { text, kept: true } : { text, suggestion: true }) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error); else { ok = true; say(T('proposition lancée dans « ' + label(it) + ' »', 'suggestion launched in "' + label(it) + '"')); }
   } catch { say(T('échec de la demande', 'request failed')); }
-  sending = false; tick(); return ok;
+  sending = false; if (ok) chainGo(it, cur, T('proposition lancée dans « ' + label(it) + ' »', 'suggestion launched in "' + label(it) + '"')); tick(); return ok;
 }
 // Ce que fait le clic sur une ligne des notifications. Une session FERMÉE depuis (fermeture automatique, le plus
 // souvent) est rouverte, puis affichée : la notification dit qu'elle attend quelque chose, et il fallait sinon la
@@ -9256,7 +9326,9 @@ function renderDetail(force) {
       // ✎ : recopie la proposition dans la zone (comme Tab), là où il n'y a pas de clavier ; visible seulement zone vide.
       const ed = el('button', 'quick', '✎'); ed.id = 'sugedit'; ed.hidden = true; ed.type = 'button'; ed.setAttribute('aria-label', T('Modifier la proposition', 'Edit the suggestion'));
       ed.title = T('Recopie la proposition dans la zone de réponse pour l’ajuster  ( Tab ou p )', 'Copies the suggestion into the reply box to adjust it  ( Tab or p )'); ed.onclick = () => fillSuggestion();
-      box.append(inp, btn, ed);
+      // ⏭ : enchaîner sur la session suivante qui attend après une réponse (chainGo).
+      const ch = el('button', 'quick chaintg', '⏭'); ch.id = 'chainbtn'; ch.type = 'button'; ch.setAttribute('aria-label', T('Enchaîner sur la session suivante qui attend', 'Chain to the next waiting session')); ch.onclick = () => chainSet(!chainOn);
+      box.append(inp, btn, ed, ch); chainBtn(ch);
       for (const q of ['go', T('oui', 'yes'), T('non', 'no'), 'continue']) { const b = el('button', 'quick', q); b.title = T('Pré-remplit la réponse (n\'envoie pas)', 'Prefills the reply (does not send)'); b.onclick = () => { inp.value = q; growArea(inp); syncSendBtn(live()); inp.focus(); }; box.append(b); }
       // Commandes « / » : menu sous la zone, et boutons de raccourci (une commande toute faite, en un clic).
       const live = () => byKey(inp.dataset.key) || it;
@@ -11554,7 +11626,7 @@ async function tick() {
     data = srv; skew = data.now ? Date.now() - data.now : 0; pushSync(); adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge();
     if (linkUp(data.server)) return;
     followClose(); followRestart(); followRunOpen(); followReopen(); soundTick(); accountTick();
-    renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
+    chainNote(); renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
     renderRelay(data.server && data.server.relay); renderVersion(data.server);
     if (pendingRoute) { const r = pendingRoute; pendingRoute = null; applyRoute(r); }      // ?view= : écran d'arrivée, une fois l'état connu
     if (pendingRun && runData) { const hd = pendingRun; pendingRun = null; openRun(hd); }   // ?run= : runs arrivés avant l'état

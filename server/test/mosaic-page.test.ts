@@ -26,6 +26,8 @@ const mosaicUnseen = new Function('runSeenSig', `${js.match(/\nfunction mosaicUn
 const mosaicCardRows = extract('mosaicCardRows', 'form');
 const mosaicArrange = extract('mosaicArrange', 'tiles, kinds, sort');
 const mosaicKindsToggle = extract('mosaicKindsToggle', 'kinds, kind, offered');
+const mosaicViewOf = extract('mosaicViewOf', 'raw');
+const chainNext = extract('chainNext', 'tiles, cur, sort');
 const mosbtnAction = extract('mosbtnAction', 'open, shift, inMosaicWin, narrow');
 
 const NOW = 100_000;
@@ -618,5 +620,45 @@ describe('mosaicLeftAsks : une option de dialogue cliquée, la tuile revient à 
   test('un départ sans dialogue (« Vu », « Lancer ») ne dépend pas de l’écran', () => {
     expect(mosaicLeftAsks({ dlg: '', done: true }, 'q2')).toBe(true);
     expect(mosaicLeftAsks(null, 'q2')).toBe(true);
+  });
+});
+
+describe('enchaîner sur la session suivante qui attend (chainNext, mosaicViewOf)', () => {
+  const tile = (key: string, since: number, kind = 'session') => ({ kind, key, since, state: 'done', text: '' });
+  test('la suivante dans l’ordre du tri ; « par sorte » vaut la plus ancienne attente d’abord', () => {
+    const tiles = [tile('a', 10), tile('b', 20), tile('c', 30)];
+    expect(chainNext(tiles, tile('a', 10), 'kind')).toBe('b');
+    expect(chainNext(tiles, tile('b', 20), 'old')).toBe('c');
+    expect(chainNext(tiles, tile('b', 20), 'new')).toBe('a');
+    expect(chainNext(tiles, tile('b', 20), undefined)).toBe('c');
+  });
+  test('au bout de l’ordre, on reprend au début', () => {
+    const tiles = [tile('a', 10), tile('b', 20), tile('c', 30)];
+    expect(chainNext(tiles, tile('c', 30), 'old')).toBe('a');
+    expect(chainNext(tiles, tile('a', 10), 'new')).toBe('c');
+  });
+  test('la session quittée n’est plus une tuile (lue à l’ouverture) : sa place vient de son attente', () => {
+    const tiles = [tile('a', 10), tile('c', 30)];
+    expect(chainNext(tiles, tile('b', 20), 'old')).toBe('c');
+    expect(chainNext(tiles, tile('b', 20), 'new')).toBe('a');
+    expect(chainNext(tiles, tile('z', 99), 'old')).toBe('a');
+  });
+  test('seules les sessions s’enchaînent ; rien d’autre n’attend : null', () => {
+    const tiles = [tile('run:1', 5, 'run'), tile('a', 10), tile('chat:x', 15, 'chat')];
+    expect(chainNext(tiles, tile('a', 10), 'old')).toBeNull();
+    expect(chainNext([], tile('a', 10), 'old')).toBeNull();
+    expect(chainNext(null, tile('a', 10), 'old')).toBeNull();
+    expect(chainNext(tiles, null, 'old')).toBeNull();
+  });
+  test('à attente égale, l’ordre des clés départage, dans les deux sens', () => {
+    const tiles = [tile('a', 10), tile('b', 10), tile('c', 10)];
+    expect(chainNext(tiles, tile('a', 10), 'old')).toBe('b');
+    expect(chainNext(tiles, tile('a', 10), 'new')).toBe('b');
+  });
+  test('mosaicViewOf : ce que le navigateur a retenu, ou les valeurs par défaut', () => {
+    expect(mosaicViewOf('{"kinds":["run",3],"sort":"new"}')).toEqual({ kinds: ['run'], sort: 'new' });
+    expect(mosaicViewOf('{"sort":"autre"}')).toEqual({ kinds: [], sort: 'kind' });
+    expect(mosaicViewOf('pas du json')).toEqual({ kinds: [], sort: 'kind' });
+    expect(mosaicViewOf(null)).toEqual({ kinds: [], sort: 'kind' });
   });
 });
