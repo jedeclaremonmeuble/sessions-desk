@@ -117,7 +117,7 @@ describe('message sortant différé (« say send »)', () => {
     expect(delayedTo(' Camille.Martin@example.com', { delayTo: [LISTED], except: [] }, [])).toBe(true);
     expect(delayedTo('dominique.petit@example.com', { delayTo: [LISTED], except: [] }, ['example.com'])).toBe(false);
     expect(delayedTo('dominique.petit@example.com', { delayTo: ['*'], except: [] }, ['example.com'])).toBe(true);
-    expect(delayedTo('quelquun@ailleurs.example', { delayTo: ['*'], except: [] }, ['example.com'])).toBe(false);
+    expect(delayedTo('quelquun@example.com', { delayTo: ['*'], except: [] }, ['interne.example.com'])).toBe(false);
     expect(delayedTo(LISTED, { delayTo: ['*', LISTED], except: [LISTED] }, ['example.com'])).toBe(false);
     expect(delayedTo(null, { delayTo: ['*'], except: [] }, ['example.com'])).toBe(false);
     expect(defaultOutbound).toEqual({ delayTo: [], except: [], delayMs: 600_000 });
