@@ -444,6 +444,19 @@ describe('teamsWaitLine', () => {
   });
 });
 
+describe('waitsOnTicket', () => {
+  const waitsOnTicket = load(grab('waitsOnTicket'), ['waitsOnTicket']).waitsOnTicket!;
+  test('toutes les attentes ouvertes sont des notes sur un ticket', () => {
+    expect(waitsOnTicket([{ status: 'open', channel: 'ticket' }, { status: 'answered' }])).toBe(true);
+  });
+  test('une attente dans une messagerie, un brouillon à envoyer, ou aucune attente : non', () => {
+    expect(waitsOnTicket([{ status: 'open', channel: 'ticket' }, { status: 'open' }])).toBe(false);
+    expect(waitsOnTicket([{ status: 'open', channel: 'mail', pendingSend: true }])).toBe(false);
+    expect(waitsOnTicket([{ status: 'replied', channel: 'ticket' }])).toBe(false);
+    expect(waitsOnTicket(null)).toBe(false);
+  });
+});
+
 describe('teamsHeld', () => {
   test('rangée dans « Attente Teams » : session au repos avec une attente ouverte', () => {
     for (const s of ['done', 'idle', 'closed']) expect(teamsHeld(s, [{ status: 'replied' }, { status: 'open' }])).toBe(true);

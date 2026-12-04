@@ -12,6 +12,24 @@ const suggestGroups = new Function(`${m[0]}; return suggestGroups;`)() as (items
 
 const it = (key: string, suggestion: unknown, o: Record<string, unknown> = {}) => ({ key, kind: 'open', status: 'idle', headless: false, suggestion, ...o });
 
+const ms = /\nfunction suggestSends\(rows\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!ms) throw new Error('suggestSends introuvable dans la page');
+const suggestSends = new Function(`${ms[0]}; return suggestSends;`)() as (rows: unknown) => { it: { key: string }; text: string; edited: boolean; body: Record<string, unknown> }[];
+
+describe('suggestSends', () => {
+  const a = it('a', 'go merge #12'), b = it('b', 'purge le worktree'), c = it('c', 'continue');
+  test('texte laissé tel quel : la proposition, revérifiée à l’écran par le serveur', () => {
+    expect(suggestSends([{ it: a, text: ' go merge #12 ', on: true }])).toEqual([{ it: a, text: 'go merge #12', edited: false, body: { text: 'go merge #12', suggestion: true } }]);
+  });
+  test('texte corrigé : tapé comme un message, sans la marque de proposition', () => {
+    expect(suggestSends([{ it: b, text: 'purge le worktree et la branche', on: true }])).toEqual([{ it: b, text: 'purge le worktree et la branche', edited: true, body: { text: 'purge le worktree et la branche' } }]);
+  });
+  test('décochée ou vidée : laissée de côté ; boîte annulée : rien', () => {
+    expect(suggestSends([{ it: a, text: 'go merge #12', on: false }, { it: b, text: '   ', on: true }, { it: c, text: 'continue', on: true }]).map((s) => s.it.key)).toEqual(['c']);
+    expect(suggestSends(null)).toEqual([]);
+  });
+});
+
 describe('suggestGroups', () => {
   test('même proposition aux numéros près : un seul groupe, le plus fourni d’abord', () => {
     const g = suggestGroups([it('a', 'go merge #12'), it('b', 'purge le worktree'), it('c', 'Go merge #13')], true);

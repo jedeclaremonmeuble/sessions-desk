@@ -687,6 +687,14 @@ cites must be in the stand-in, and nothing else; the scripts must compile togeth
 no name declared twice; and `index.html` must load exactly the table's scripts, in its order. **Giving a module page
 code of its own** is a line in the table, a `<script>` tag in `index.html` and a stand-in file.
 
+**Pending suggestions** (`suggestPanel`) launch in one go: every row has a checkbox, "Launch the selection" in the
+section header takes all checked sessions across groups, and the confirmation (`askSuggestions`) is one editable
+line per session. `suggestSends` (pure) turns those lines into sends: a text left as is goes as the suggestion, which
+the server checks again on screen; an edited text is typed as a message, and only if the session is still idle with
+the same suggestion. A row of "Can be closed" shows the session's suggestion too (`sugLine`): closing loses it.
+A wait made only of notes on a ticket is named as such, not as a chat wait: `Hold` `note` on the server
+(`teamsHolding`), `waitsOnTicket` and `stateText` in the page.
+
 **The overview** (`renderOverview`, nothing selected) is a grid of three zones: `ovmain`, what gets handled (pending
 suggestions, sessions that can be closed, restarts, idle sessions, recent notifications); `ovside`, what gets read
 (quota, account, automations), beside it when the zone is wide enough (`.ov.two`, a container query); `ovfoot`, what
