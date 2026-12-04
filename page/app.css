@@ -709,6 +709,7 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
 .convlist { max-height:var(--paneh); overflow:auto; display:flex; flex-direction:column; gap:6px; padding:10px; background:var(--side); border:1px solid var(--line); border-radius:8px; }
 .convagents { flex:none; margin-top:6px; padding:6px 10px; max-height:11em; overflow-y:auto; background:var(--side); border:1px solid var(--line); border-left:3px solid var(--busy); border-radius:8px; font-size:calc(12px * var(--subk, 1)); }
 .convagents.cards { max-height:min(24em, 45vh); }
+.convlive .cm.tool { padding:0 0 0 14px; margin-top:3px; } .cm.toolsum .cm.tool { padding:1px 0 1px 14px; }
 .convagents .cah { display:flex; align-items:center; gap:4px; } .convagents .cah .tx { flex:1; }
 .convagents .casw { margin-left:auto; font-size:inherit; padding:0 8px; background:none; border:1px solid var(--line); border-radius:6px; color:var(--mute); cursor:pointer; } .convagents .casw:hover { color:var(--ink); border-color:var(--busy); }
 .convagents .cagrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:6px; margin-top:6px; }

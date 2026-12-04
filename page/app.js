@@ -9784,6 +9784,7 @@ function renderDetail(force) {
   }
   actionBar($('dacts'), it, actionsFor({ ...it, resumeCmd: resumeCmd(it) }, actionCtx(it))); fitStick();
   if (it.kind === 'closed') head.append(el('div', 'banner', T('Session fermée : son terminal n’existe plus. Tu peux la rouvrir dans un nouvel onglet (la conversation reprend où elle s’était arrêtée)' + (it.hidden ? ', ou la ré-afficher dans la liste — elle est masquée.' : ', ou la masquer si tu n’en as plus besoin.'), 'Closed session: its terminal no longer exists. You can reopen it in a new tab (the conversation picks up where it left off)' + (it.hidden ? ', or show it in the list again — it is hidden.' : ', or hide it if you no longer need it.'))));
+  convLiveDraw(it);
   const inp = $('sendtext');
   if (inp) {
     // Au travail : l'invite de Claude Code reste vide et active — le message y est tapé et Claude Code le met EN FILE,
@@ -10630,7 +10631,7 @@ function convPane() {
   const lb = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = convTools();
   cb.onchange = () => { localStorage.setItem('cc.convtools', cb.checked ? '1' : '0'); drawConv(); };
   lb.append(cb, T(' outils et résultats', ' tools and results'));
-  const end = el('button', 'quick', T('↓ fin', '↓ end')); end.title = T('Aller au dernier message', 'Go to the last message'); end.onclick = () => { const l = $('convlist'); if (l) { l.scrollTop = l.scrollHeight; revealPaneEnd(l); } };
+  const end = el('button', 'quick', T('↓ fin', '↓ end')); end.title = T('Aller au dernier message', 'Go to the last message'); lb.title = T('Cochée : chaque appel d’outil et son résultat, entre les messages. Décochée : une ligne par suite d’appels (« 3 commandes · 1 modification »), à déplier.', 'Ticked: every tool call and its result, between the messages. Unticked: one line per series of calls ("3 commands · 1 edit"), to unfold.'); end.onclick = () => { const l = $('convlist'); if (l) { l.scrollTop = l.scrollHeight; revealPaneEnd(l); } };
   const st = el('span', 'meta'); st.id = 'convstat';
   const ls = el('label'), cs = el('input'); cs.type = 'checkbox'; cs.checked = convStepsOn();
   cs.onchange = () => { localStorage.setItem('cc.convsteps', cs.checked ? '1' : '0'); drawConv(); };
@@ -10644,7 +10645,8 @@ function convPane() {
   let pinned = true; list.addEventListener('scroll', () => { pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 60; }, { passive: true });
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (pinned) list.scrollTop = list.scrollHeight; }).observe(list);
   const ag = el('div', 'convagents'); ag.id = 'convagents'; ag.hidden = true;   // sous-agents au travail (convAgentsDraw)
-  w.append(bar, list, ag); return w;
+  const lv = el('div', 'convagents convlive'); lv.id = 'convlive'; lv.hidden = true;   // outils en cours (convLiveDraw)
+  w.append(bar, list, lv, ag); return w;
 }
 function setConvView(v) {
   localStorage.setItem('cc.view', v);
@@ -11648,6 +11650,59 @@ function convSteps(items) {
   });
   return out;
 }
+// Ce que Claude fait EN CE MOMENT, lu à la fin de la conversation chargée : les outils du dernier groupe d'appels
+// tant que tous leurs résultats ne sont pas écrits. Le terminal le dit (« Running 2 shell commands… »), le transcript
+// seulement en creux. PURE (testée : server/test/conv-origin.test.ts) : { tools, done } — les outils du groupe et le
+// nombre de résultats déjà arrivés (appels en parallèle : le transcript ne dit pas lesquels) ; tools vide quand rien
+// n'est en cours. Un message arrivé pendant le tour (le tien, une fin de tâche de fond) ne compte pas.
+function convPending(items) {
+  const L = items || [], tools = []; let done = 0, i = L.length - 1;
+  for (; i >= 0; i--) { const m = L[i]; if (!m || m.r === 'user') continue; if (m.r === 'result') done++; else break; }
+  for (; i >= 0; i--) { const m = L[i]; if (!m || m.r === 'user') continue; if (m.r === 'tool') tools.unshift(m); else break; }
+  return done < tools.length ? { tools, done } : { tools: [], done: 0 };
+}
+// Les outils d'une suite d'appels résumés en une ligne, comme le terminal replie un tour (« Made 1 edit, ran 3 shell
+// commands ») : les commandes, modifications, lectures, recherches et sous-agents comptés, puis les autres outils par
+// leur nom (un serveur MCP par le sien, une fois). PURE (testée) : les morceaux, { n, fr: [un, plusieurs], en: [...] }
+// pour un compte et { name } pour un outil nommé, dans l'ordre d'affichage.
+function toolsFold(tools) {
+  const K = [['cmd', /^(Bash|PowerShell)$/, ['commande', 'commandes'], ['command', 'commands']], ['edit', /^(Edit|Write|MultiEdit|NotebookEdit)$/, ['modification', 'modifications'], ['edit', 'edits']],
+    ['read', /^Read$/, ['lecture', 'lectures'], ['read', 'reads']], ['find', /^(Grep|Glob)$/, ['recherche', 'recherches'], ['search', 'searches']], ['agent', /^(Agent|Task)$/, ['sous-agent', 'sous-agents'], ['subagent', 'subagents']]];
+  const n = {}, names = [];
+  for (const m of tools || []) {
+    const name = String(m && m.n || ''), k = K.find(x => x[1].test(name));
+    if (k) { n[k[0]] = (n[k[0]] || 0) + 1; continue; }
+    const x = /^mcp__(.+?)__/.exec(name), lab = x ? x[1] : name || '?';
+    if (!names.includes(lab)) names.push(lab);
+  }
+  return K.filter(k => n[k[0]]).map(k => ({ n: n[k[0]], fr: k[2], en: k[3] })).concat(names.map(name => ({ name })));
+}
+const toolsFoldText = tools => toolsFold(tools).map(p => p.name || plural(p.n, T(p.fr[0], p.en[0]), T(p.fr[1], p.en[1]))).join(' · ');
+// Case « outils et résultats » décochée : les appels d'outils entre deux messages tiennent en une ligne dépliable
+// (toolsFold), au lieu de disparaître. Dépliée, elle le reste d'un dessin à l'autre (noté sur son premier outil).
+function convToolsItem(tools) {
+  const d = el('details', 'cm res toolsum'), first = tools[0];
+  d.append(el('summary', null, '⚙ ' + toolsFoldText(tools)));
+  const draw = () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = '1'; for (const m of tools) d.append(convItem(m)); } };
+  d.open = !!first.foldOpen; draw(); d.ontoggle = () => { first.foldOpen = d.open; draw(); };
+  return d;
+}
+// Sous la conversation (#convlive, créé par convPane) : les outils en cours (convPending) tant que la session
+// travaille. Le verbe et le chrono du tour sont juste dessous, au-dessus de la zone de réponse (#cbusy).
+// Redessiné seulement quand son texte change.
+function convLiveDraw(it) {
+  const box = $('convlive'); if (!box) return;
+  const c = conv && it && conv.key === it.key && conv.id === it.sessionId && conv.end != null ? conv : null;
+  const p = c && it.state === 'busy' ? convPending(c.items) : { tools: [], done: 0 };
+  const sig = p.done + '#' + p.tools.map(m => m.n + '|' + m.t).join('\n');
+  box.hidden = !p.tools.length;
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig; box.replaceChildren(); if (!p.tools.length) return;
+  const h = el('div', 'cah'); h.append(el('span', 'agspin'), T('En cours : ', 'Running: ') + toolsFoldText(p.tools));
+  if (p.done) h.append(el('span', 'tx', T(' · ' + p.done + ' sur ' + p.tools.length + ' déjà terminé' + (p.done > 1 ? 's' : ''), ' · ' + p.done + ' of ' + p.tools.length + ' already done')));
+  box.append(h);
+  for (const m of p.tools.slice(-6)) { const l = convItem(m); l.title = m.t; box.append(l); }
+}
 function convItem(m, step) {
   if (m.r === 'tool') {
     const d = el('div', 'cm tool'); const lines = m.t.split('\n');
@@ -11801,6 +11856,7 @@ function drawConv(toBottom, keepTop) {
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60, oldH = list.scrollHeight, oldTop = list.scrollTop;
   const tools = convTools(), stepsOn = convStepsOn(), steps = convSteps(c.items);
   const shown = c.items.filter((m, i) => (tools || (m.r !== 'tool' && m.r !== 'result')) && (stepsOn || !steps.has(i)));
+  const none = !shown.length && !c.items.some(m => m.r === 'tool');   // outils masqués : leur ligne repliée reste à lire
   c.waiting = false;
   const frag = document.createDocumentFragment();
   if (c.more) { const b = el('button', 'quick older', T('↑ charger plus ancien', '↑ load older')); b.onclick = () => { const it = byKey(c.key); if (it) loadConv(it, 'older'); }; frag.append(b); }
@@ -11808,15 +11864,22 @@ function drawConv(toBottom, keepTop) {
   if (c.err) frag.append(el('div', 'empty', c.err));
   // Session qui vient de partir (ou dont le dernier morceau ne montre rien encore) et qui travaille : l'attente, pas
   // « rien à afficher ». c.waiting : refreshConv redessine quand elle cesse de travailler, même sans message nouveau.
-  else if (c.end != null && !shown.length && (c.waiting = convWaiting(byKey(c.key)))) frag.append(loader(T('Claude travaille : ses messages s’afficheront ici…', 'Claude is working: its messages will show here…'), true));
-  else if (c.end != null && !shown.length) frag.append(el('div', 'empty', c.more ? T('Rien à afficher dans ce dernier morceau du transcript : charge plus ancien.', 'Nothing to show in this last part of the transcript: load older.') : T('Aucun message.', 'No message.')));
+  else if (c.end != null && none && (c.waiting = convWaiting(byKey(c.key)))) frag.append(loader(T('Claude travaille : ses messages s’afficheront ici…', 'Claude is working: its messages will show here…'), true));
+  else if (c.end != null && none) frag.append(el('div', 'empty', c.more ? T('Rien à afficher dans ce dernier morceau du transcript : charge plus ancien.', 'Nothing to show in this last part of the transcript: load older.') : T('Aucun message.', 'No message.')));
   // data-ci : rang du message dans la conversation chargée, pour que le sommaire des prompts y fasse défiler.
-  c.items.forEach((m, i) => { if ((!tools && (m.r === 'tool' || m.r === 'result')) || (!stepsOn && steps.has(i))) return; const e = convItem(m, steps.has(i)); if (m.r === 'user') e.dataset.ci = i; frag.append(e); });
+  let run = [];   // outils masqués depuis le dernier message dessiné : une ligne repliée (convToolsItem)
+  const flush = () => { if (run.length) { frag.append(convToolsItem(run)); run = []; } };
+  c.items.forEach((m, i) => {
+    if (!tools && (m.r === 'tool' || m.r === 'result')) { if (m.r === 'tool') run.push(m); return; }
+    if (!stepsOn && steps.has(i)) return;
+    flush(); const e = convItem(m, steps.has(i)); if (m.r === 'user') e.dataset.ci = i; frag.append(e);
+  });
+  flush();
   list.replaceChildren(frag);
   const st = $('convstat'); if (st) st.textContent = c.end == null ? '' : plural(shown.length, 'message', 'messages') + (!stepsOn && steps.size ? ' · ' + plural(steps.size, T('étape courte masquée', 'short step hidden'), T('étapes courtes masquées', 'short steps hidden')) : '') + (c.more ? T(' · transcript lu depuis ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' Ko de la fin', ' · transcript read from the last ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' KB') : T(' · conversation entière', ' · whole conversation'));
   if (toBottom || (atBottom && !keepTop)) list.scrollTop = list.scrollHeight;
   else if (keepTop) list.scrollTop = oldTop + (list.scrollHeight - oldH);
-  const cur = byKey(c.key); if (cur) renderPromptsOnly(cur);
+  const cur = byKey(c.key); if (cur) { renderPromptsOnly(cur); convLiveDraw(cur); }
   outlineMark();
 }
 function refreshConv() {

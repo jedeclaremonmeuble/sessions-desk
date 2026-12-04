@@ -353,6 +353,47 @@ describe('étapes courtes de Claude dans la conversation', () => {
   });
 });
 
+// Outils en cours sous la conversation (convPending) et ligne repliée des outils d'un tour (toolsFold).
+describe('outils en cours et outils repliés de la conversation', () => {
+  type Fold = { n?: number; fr?: string[]; en?: string[]; name?: string };
+  const { convPending, toolsFold } = new Function(fn('convPending') + fn('toolsFold') + '\nreturn { convPending, toolsFold };')() as
+    { convPending: (items: Partial<Item>[]) => { tools: Partial<Item>[]; done: number }; toolsFold: (tools: Partial<Item>[]) => Fold[] };
+  const you = { r: 'user', t: 'corrige le test' }, res = { r: 'result', t: 'ok' }, say = { r: 'assistant', t: 'Je lance les tests.' };
+  const tool = (n: string, t = 'x'): Partial<Item> => ({ r: 'tool', n, t });
+  test('un outil sans résultat à la fin est en cours ; son résultat arrivé, plus rien', () => {
+    const bash = tool('Bash', 'npm test');
+    expect(convPending([you, say, bash])).toEqual({ tools: [bash], done: 0 });
+    expect(convPending([you, say, bash, res])).toEqual({ tools: [], done: 0 });
+    expect(convPending([you, say, bash, res, say])).toEqual({ tools: [], done: 0 });
+    expect(convPending([you, tool('Read'), res, say, bash])).toEqual({ tools: [bash], done: 0 });
+  });
+  test('appels en parallèle : le groupe entier, et le nombre de résultats déjà écrits', () => {
+    const a = tool('Bash', 'a'), b = tool('Bash', 'b'), c = tool('Read', 'c');
+    expect(convPending([you, a, b, c])).toEqual({ tools: [a, b, c], done: 0 });
+    expect(convPending([you, a, b, c, res])).toEqual({ tools: [a, b, c], done: 1 });
+    expect(convPending([you, a, b, c, res, res, res])).toEqual({ tools: [], done: 0 });
+  });
+  test('un message arrivé pendant le tour ne masque pas l’outil en cours', () => {
+    const bash = tool('Bash', 'sleep 60'), note = { r: 'user', t: '<task-notification></task-notification>', o: 'task' as const };
+    expect(convPending([you, bash, note])).toEqual({ tools: [bash], done: 0 });
+    expect(convPending([you, bash, { r: 'user', t: 'et aussi ceci' }])).toEqual({ tools: [bash], done: 0 });
+    expect(convPending([you, bash, res, note])).toEqual({ tools: [], done: 0 });
+  });
+  test('liste vide ou absente : rien en cours', () => {
+    expect(convPending([])).toEqual({ tools: [], done: 0 });
+    expect(convPending(null as unknown as Partial<Item>[])).toEqual({ tools: [], done: 0 });
+    expect(convPending([you, say])).toEqual({ tools: [], done: 0 });
+  });
+  test('ligne repliée : les familles comptées dans un ordre fixe, puis les autres outils une fois chacun', () => {
+    const f = toolsFold([tool('Read'), tool('Bash'), tool('mcp__notes__create'), tool('PowerShell'), tool('Edit'), tool('Write'), tool('Grep'), tool('Agent'), tool('mcp__notes__update'), tool('WebSearch'), tool('Bash')]);
+    expect(f.map(p => p.name ?? p.n + ' ' + p.fr![p.n! > 1 ? 1 : 0])).toEqual(['3 commandes', '2 modifications', '1 lecture', '1 recherche', '1 sous-agent', 'notes', 'WebSearch']);
+    expect(f[0]!.en).toEqual(['command', 'commands']);
+    expect(toolsFold([])).toEqual([]);
+    expect(toolsFold(null as unknown as Partial<Item>[])).toEqual([]);
+    expect(toolsFold([{ r: 'tool', t: 'x' }])).toEqual([{ name: '?' }]);
+  });
+});
+
 // Les textes viennent des fonctions du serveur qui les écrivent : un gabarit qui change sans que la page suive casse ici.
 describe('page : consigne écrite par Sessions Desk (deskMsg)', () => {
   const FILE = 'C:\\Users\\Alex Martin\\.claude\\state\\handoffs\\11111111-2222.md', FROM = '11111111-2222-4333-8444-555555555555', TO = '99999999-2222-4333-8444-555555555555';
