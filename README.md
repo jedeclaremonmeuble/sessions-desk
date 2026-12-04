@@ -152,7 +152,9 @@ longer explanations.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
   In the conversation, the short sentences Claude writes before going on with its work ("Running the tests.") are
   drawn in small print between the full messages — those that end a turn, and the long or structured ones; untick
-  "short steps" to hide them.
+  "short steps" to hide them. With "tools and results" unticked, the tool calls between two messages fold into one
+  line ("3 commands · 1 edit") that unfolds; while the session works, the tools still running are listed under the
+  conversation.
 - **Why this status?** — a foldable block in the sheet of an open session says where its state comes from: what
   Claude Code's session file says, whether the turn-end hook or the last screen read corrected a stale "working"
   (with the screen line that settled it), why it is unread or not, and what the page rules and the small model say
