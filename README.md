@@ -1168,7 +1168,9 @@ session's title: at the top of its detail, on its row in the list and on its til
   diagnosis. Anything that commits to an action, and any doubt, stays a draft for you.
 - **What it does not.** A refusal, a request to clarify or a reservation that opens a choice; a follow-up that writes
   production data, runs a mass operation or a migration, writes to customers, touches money, access rights or a
-  setting; a request that leaves the ticket. The session then hands back and says why.
+  setting; working on a request that leaves the ticket. The session then hands back and says why. Opening the
+  ticket of a neighbouring subject the work brings up, and choosing how it is filed, stays allowed: that writes
+  the subject down, it does not work on it, and the new ticket is not under mandate.
 - **Only you give it.** The page sets and withdraws a mandate (`POST /api/teams-mandate` `{ hd, on }`); a session
   has no command for that. It reads it with `mandate status --hd <reference>` and writes down each thing done under
   it with `mandate act --hd <reference> --what code|reply|merge|deploy|stop --text "…"`, refused when the ticket has
