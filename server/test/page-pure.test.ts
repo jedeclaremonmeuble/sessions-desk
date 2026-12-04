@@ -1813,7 +1813,7 @@ describe('digestSettled : un récap envoyé en arrière-plan', () => {
 });
 
 // ───── Validations métier : la ligne dit sur quel ticket la décision est en note, ou qu'elle n'en a aucun ─────
-const valLine = load('const LOCALE = "fr-FR";\n' + grabConst('VAL_FR') + grabConst('VAL_CH') + grabConst('valAge') + grab('valCopyNote') + grab('valChanged') + grab('valMany') + grab('valAnswerLine') + grab('validationLine') + grab('valNeedsTicket'), ['validationLine', 'valNeedsTicket', 'valAnswerLine']);
+const valLine = load('const LOCALE = "fr-FR";\n' + grabConst('VAL_FR') + grabConst('VAL_CH') + grabConst('valAge') + grab('valCopyNote') + grab('valChanged') + grab('valMany') + grab('valAnswerLine') + grab('validationLine') + grab('valLineParts') + grab('valNeedsTicket'), ['validationLine', 'valNeedsTicket', 'valAnswerLine', 'valLineParts']);
 
 describe('validationLine : qui a vu la question', () => {
   const q = { q: 'Q1', state: 'attendue', to: 'Camille Martin', at: NOW, changes: 0, seenBy: [{ name: 'Camille Martin', at: NOW - 48 * MIN }] };
@@ -1822,6 +1822,20 @@ describe('validationLine : qui a vu la question', () => {
     expect(valLine.validationLine!({ ...q, state: 'sans-reponse' }, NOW)).toBe('Q1 · sans réponse de Camille Martin (attente expirée) · 👁 vue par Camille Martin (20/11 09:12)');
     expect(valLine.validationLine!({ ...q, seenBy: [] }, NOW)).toBe('Q1 · ⏳ attendue de Camille Martin');
     expect(valLine.validationLine!({ ...q, state: 'tranchee', decision: 'valide', validator: 'Camille Martin', channel: 'ticket' }, NOW)).not.toContain('👁');
+  });
+});
+
+describe('valLineParts : l’état d’un côté, le reste de l’autre', () => {
+  test('le numéro de la question est retiré, la coupe se fait au premier séparateur', () => {
+    expect(valLine.valLineParts!('Q1 · ⏳ attendue de Camille Martin · 👁 vue par Camille Martin (20/11 09:12)', 'Q1'))
+      .toEqual({ state: '⏳ attendue de Camille Martin', meta: '👁 vue par Camille Martin (20/11 09:12)' });
+    expect(valLine.valLineParts!('Q2 · validé · Camille Martin · 20/11 10:00 (Teams) · 📌 recopiée sur HD-111111', 'Q2'))
+      .toEqual({ state: 'validé', meta: 'Camille Martin · 20/11 10:00 (Teams) · 📌 recopiée sur HD-111111' });
+  });
+  test('une ligne sans reste, ou sans numéro reconnu, reste entière dans l’état', () => {
+    expect(valLine.valLineParts!('Q1 · ⏳ attendue de Camille Martin', 'Q1')).toEqual({ state: '⏳ attendue de Camille Martin', meta: '' });
+    expect(valLine.valLineParts!('retirée', 'Q9')).toEqual({ state: 'retirée', meta: '' });
+    expect(valLine.valLineParts!(null, 'Q1')).toEqual({ state: '', meta: '' });
   });
 });
 
