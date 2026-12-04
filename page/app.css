@@ -1054,6 +1054,7 @@ body.offline .actions, body.offline .sendbox button, body.offline .suggest, body
 .dlg.qcard .q { margin-bottom:8px; } .dlg.qcard .row { margin-top:6px; } .dlg.qcard .row textarea { resize:vertical; }
 /* Conversations Teams (💬) : une ligne par chat, « à toi de répondre » / « à voir » / « à jour ». */
 .chats { margin-top:14px; display:flex; flex-direction:column; gap:6px; max-width:1100px; }
+.chats > .lerr { color:var(--mute); font-size:calc(11px * var(--subk, 1)); } .chats > .cmore { align-self:flex-start; margin-top:6px; padding:0; border:0; background:none; color:var(--mute); font:inherit; cursor:pointer; }
 .chats .chead { margin-top:12px; font-weight:600; display:flex; gap:10px; align-items:baseline; } .chats .chead .tx { color:var(--mute); font-weight:400; font-size:calc(12px * var(--subk, 1)); }
 .crow { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--line); border-radius:6px; padding:7px 10px; display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:2px 12px; align-items:start; }
 .dgbox .dg { display:flex; flex-direction:column; gap:4px; margin-top:4px; }

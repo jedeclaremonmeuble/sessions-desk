@@ -2,7 +2,8 @@
 
 - **Sans ticket.** Origine : le veilleur Teams ne lit que les chats (1:1, groupes, réunions). Ce qui se dit dans les
   canaux d'équipe n'arrive ni dans la vue 💬 ni dans une session : il faut ouvrir Teams pour le voir.
-- Date : 04/12/2026. **Rien n'est codé.**
+- Date : 04/12/2026. **Le lot 1 est fait** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
+  `server/test/teams-channels.test.ts`). Les lots 2 à 6 ne sont pas codés.
 - Voisins : `docs/ARCHITECTURE.md` (lignes « Waiting on someone else », « Teams on several machines », « A thread per
   session », « A reply sent according to the evidence »), l'en-tête de `server/src/teams-watcher.ts` (sections
   « CONVERSATIONS », « FIL ET RÉPONSE », « FIL CONFIÉ », « DEMANDES ENTRANTES »), `page/teams.js`.
@@ -84,7 +85,7 @@ Prises ici, parce qu'elles ont un défaut évident :
 
 5. **L'unité est la conversation** (post d'origine et réponses), jamais le canal. Une ligne de la vue, un lien vers
    une session, un pointage « Vu », une réponse : tous portent sur une conversation.
-6. **Une clé de fil unique, lue en un seul endroit.** Un fil de canal se nomme `canal:<équipe>/<canal>/<post>` ; un
+6. **Une clé de fil unique, lue en un seul endroit.** Un fil de canal se nomme `canal:<équipe>:<canal>:<post>` ; un
    chat garde son id. Une fonction pure rend, pour une clé, sa nature et ses chemins Graph (lire, répondre, adresse
    dans Teams). Raison : `_links.json`, `_conv-seen.json`, `moveSession` et `sessionChats` marchent alors sans
    changer de forme, et aucun chemin de chat ne reçoit par erreur une clé de canal.
@@ -129,9 +130,10 @@ Apporte seul : les canaux choisis apparaissent dans la vue 💬, avec ce qui est
 - **Réglage** : `modules.teams.channels` — `enabled`, `list` (équipe, canal, niveau `tout` ou `moi`),
   `everyMinutes` (5), `days` (fenêtre, celle des chats par défaut). À écrire dans `modules.ts`,
   `config.schema.json`, `config.example.json` et le README. Éteint par défaut.
-- **À vérifier en ouvrant le lot** : le consentement d'administrateur au `login` ; la lecture la moins chère —
-  la liste des conversations avec leurs réponses en un appel, ou la lecture des seuls changements (`delta`) avec
-  un curseur gardé par canal. Mesurer sur trois canaux réels avant de choisir.
+- **Fait avec la lecture simple** : la liste des vingt conversations les plus récemment actives, réponses
+  comprises, en un appel par canal. **Reste à vérifier sur le poste**, au premier `login` avec le réglage allumé :
+  le consentement d'administrateur, et que cette lecture rend bien toutes les réponses d'une longue conversation.
+  La lecture des seuls changements (`delta`) n'est à faire que si la mesure la demande.
 - **Recette** : trois canaux tenus par des personnes, un en `tout`, deux en `moi`. Un post d'un collègue apparaît
   en moins de dix minutes ; « Vu » le fait passer « à jour » ; une réponse le fait revenir ; un canal d'alertes
   ajouté par erreur ne produit aucun « à voir ».

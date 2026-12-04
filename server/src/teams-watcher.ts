@@ -11,6 +11,7 @@
 //   node teams-watcher.ts --dry-run --since=24   aperçu des demandes entrantes des 24 dernières heures (rien d'ouvert ni d'écrit)
 //   node teams-watcher.ts act <dismiss|remind|snooze> <sessionId> <messageId>   boutons de la page
 //   node teams-watcher.ts conversations   la vue par conversation, en texte (ne lit que les fichiers d'état)
+//   node teams-watcher.ts channels        les équipes et les canaux de l'utilisateur, avec leurs ids (pour channels.list)
 //   node teams-watcher.ts follow <chatId> [sessionId]   la session s'abonne à un fil (sessionId = CLAUDE_CODE_SESSION_ID par défaut)
 //   node teams-watcher.ts unfollow <chatId>              détache le fil
 //   node teams-watcher.ts send <chatId>   envoie dans ce chat le texte lu sur stdin (bouton « Répondre » de la page)
@@ -57,6 +58,16 @@
 // dernier pointage « Vu » de l'utilisateur : message d'un collègue OU message envoyé par une session en son nom), « à jour ».
 // L'état lu de Teams ne sert pas (« fils lus » marque lu ce qu'une session a traité). Chat.Read suffit. Éteint tant que
 // modules.teams de config.json ne dit pas { "conversations": { "enabled": true } }.
+// CANAUX : un canal d'équipe n'est pas un chat — c'est une liste de CONVERSATIONS (un post et ses réponses), et Graph n'y
+// tient aucun état « lu ». Avec { "channels": { "enabled": true, "list": [{ "team", "channel", "level" }] } } dans
+// modules.teams, la passe lit les canaux choisis (un appel par canal, toutes les `everyMinutes`, 15 canaux au plus) et la
+// vue par conversation en montre chaque conversation : niveau « all », tout ce qu'un collègue y écrit est « à voir » ;
+// niveau « mine », seulement ce qui concerne l'utilisateur (mention de lui, du canal ou de l'équipe, réponse dans une
+// conversation où il a écrit). Une application n'est jamais « à voir » ; une carte sans texte n'est pas lue. La clé d'une
+// conversation est « canal:<équipe>:<canal>:<post> » (threadRef) : c'est elle que portent le pointage « Vu » et la
+// page. Lecture seule : rien ne s'y confie ni ne s'y envoie encore. « login » demande Team.ReadBasic.All,
+// Channel.ReadBasic.All et ChannelMessage.Read.All — ce dernier avec le consentement d'un administrateur. Demande la
+// vue par conversation allumée ; jamais sur un poste qui lit par un veilleur. Éteint par défaut.
 // FIL ET RÉPONSE : le dernier message seul ne suffit pas — une mention suivie d'un autre message, ou une question
 // sans mention dans un groupe, passaient à côté. La passe lit donc les derniers messages des chats qui ont bougé (un appel
 // par chat, seulement quand son dernier message change) : « à toi de répondre » se décide sur tout ce qui est arrivé depuis
@@ -115,6 +126,7 @@
 //   _summary.json                 résumé par session, SEUL fichier lu par les serveurs (.ps1 et Node)
 //   _conversations.json           chats actifs : nom, dernier message (auteur, heure, extrait court) — écrit par la passe
 //   _links.json                   fils confiés : chat → session, dernier message remis, consigne de l'utilisateur (jamais de texte de message)
+//   _channels.json                canaux suivis : leur nom, leurs conversations récentes (post et réponses) — écrit par la passe
 //   _conv-seen.json               pointages « Vu » de l'utilisateur par chat — écrit par les boutons de la page seulement
 //   _digests.json                 récaps groupés : proposés (un par fil) et envoyés (30 jours), avec le lien point → attente
 //   _rooms.json                   fils dédiés : session + personnes → chat créé pour elles (ids et titre, jamais de texte de message)
@@ -198,7 +210,10 @@ export interface MailRef {
 export interface GraphMessage {
   id: string; createdDateTime: string; messageType?: string; deletedDateTime?: string | null; lastEditedDateTime?: string | null;
   reactions?: { reactionType?: string | null; createdDateTime?: string | null; user?: { user?: { id?: string | null; displayName?: string | null } | null } | null }[] | null;
-  from?: { user?: { id?: string; displayName?: string } | null } | null;
+  from?: { user?: { id?: string; displayName?: string } | null; application?: { displayName?: string } | null } | null;
+  /** Canaux : qui le message nomme (une personne, ou le canal ou l'équipe en entier), l'objet du post, ses réponses. */
+  mentions?: { mentioned?: { user?: { id?: string | null } | null; conversation?: { id?: string | null } | null } | null }[] | null;
+  subject?: string | null; webUrl?: string | null; replies?: GraphMessage[] | null;
   body?: { contentType?: string; content?: string } | null; attachments?: { name?: string | null; contentUrl?: string | null; contentType?: string | null; content?: string | null }[] | null;
 }
 export interface SummaryWait {
@@ -1310,7 +1325,9 @@ export interface ConvLink {
 }
 export interface LinkState { v: 1; chats: Record<string, ConvLink> }
 export interface ConvRow {
-  chatId: string; label: string | null; type: ConvKind; webUrl: string | null;
+  chatId: string; label: string | null; type: ConvKind | 'channel'; webUrl: string | null;
+  /** Conversation d'un canal : « Équipe › Canal ». */
+  place?: string;
   lastAt: number; lastFrom: string | null;
   /** 'session' : écrit en son nom par une session (message connu d'une attente). */
   by: 'me' | 'session' | 'other' | 'app';
@@ -1542,17 +1559,22 @@ export function writeSummary(dir: string, now: number, reminders?: boolean, cal?
   const conv = readJson<ConvState>(join(dir, '_conversations.json'));
   const hub = readJson<HubState>(join(dir, '_hub.json'));
   const sum: Summary = { ...summarize(waits, hub ? hub.at > 0 : existsSync(join(dir, '_token.dpapi')), now, on, calendar, existsSync(digestsFile(dir)) ? readDigests(dir) : undefined), calendar, ...(hub ? { hub } : {}), inbound: inboundSummary(inbound, now), validations: validationSummaries(validationsDir(dir), waits, now), ...mandatesPart(dir, now), ...repliesPart(dir, now),
-    ...(conv ? { conversations: conversationCounts(conversationRows(conv, readJson<ConvSeen>(join(dir, '_conv-seen.json')), [...waits, ...foreignWaits(dir, now)], inbound, now, undefined, readJson<LinkState>(join(dir, '_links.json'))), conv.at, !!conv.reply) } : {}) };
+    ...(conv ? { conversations: conversationCounts([...conversationRows(conv, readJson<ConvSeen>(join(dir, '_conv-seen.json')), [...waits, ...foreignWaits(dir, now)], inbound, now, undefined, readJson<LinkState>(join(dir, '_links.json'))), ...channelRows(readChannels(dir), readJson<ConvSeen>(join(dir, '_conv-seen.json')), now)], conv.at, !!conv.reply) } : {}) };
   writeAtomic(join(dir, '_summary.json'), JSON.stringify(sum));
 }
 /** Vue par conversation pour la page : null tant que la passe n'a rien listé (vue éteinte). */
-export function conversationsView(dir: string, now: number): { at: number; since: number; rows: ConvRow[] } | null {
+export function conversationsView(dir: string, now: number): { at: number; since: number; rows: ConvRow[]; channels?: ChannelView[] } | null {
   const conv = readJson<ConvState>(join(dir, '_conversations.json'));
   if (!conv || conv.v !== 1) return null;
-  return { at: conv.at, since: conv.since, rows: conversationRows(conv, readJson<ConvSeen>(join(dir, '_conv-seen.json')), [...loadWaits(dir), ...foreignWaits(dir, now)], readJson<InboundState>(join(dir, '_inbound.json')), now, undefined, readJson<LinkState>(join(dir, '_links.json'))) };
+  const seen = readJson<ConvSeen>(join(dir, '_conv-seen.json')), chan = readChannels(dir);
+  return { at: conv.at, since: conv.since, rows: [...conversationRows(conv, seen, [...loadWaits(dir), ...foreignWaits(dir, now)], readJson<InboundState>(join(dir, '_inbound.json')), now, undefined, readJson<LinkState>(join(dir, '_links.json'))), ...channelRows(chan, seen, now)], ...(chan ? { channels: channelViews(chan) } : {}) };
 }
 /** Fil d'une conversation pour la page : les derniers messages lus par la passe, en entier. */
 export function conversationThread(dir: string, chatId: string): { fresh: boolean; messages: ConvShown[] } | null {
+  if (chatId.startsWith(CHANNEL_PREFIX)) {
+    const t = readChannels(dir)?.threads[chatId];
+    return t ? { fresh: true, messages: t.recent.map((m) => ({ id: m.id, at: m.at, from: m.from, by: m.who, text: m.text })) } : null;
+  }
   const c = readJson<ConvState>(join(dir, '_conversations.json'))?.chats[chatId];
   if (!c) return null;
   const sent = new Set([...loadWaits(dir).map((w) => w.messageId), ...foreignShares(dir).flatMap((f) => f.sent)]);
@@ -1630,6 +1652,195 @@ function noteOwnMessage(dir: string, chatId: string, sent: { id?: string; create
   }
   markConversationSeen(dir, chatId, 'seen', at, Math.max(now, at));
 }
+// ─────────────── canaux suivis ───────────────
+// Un canal est une liste de conversations (un post d'origine et ses réponses) : c'est la conversation qu'on montre, qu'on
+// pointe « Vu », et plus tard qu'on confie ou à laquelle on répond — jamais le canal entier.
+
+/** Ce qui remonte d'un canal : tout ce qu'un collègue y écrit, ou seulement ce qui concerne l'utilisateur. */
+export type ChannelLevel = 'all' | 'mine';
+export interface ChannelPick { team: string; channel: string; level: ChannelLevel }
+export interface ChannelsConfig {
+  enabled: boolean;
+  /** Canaux suivis (CHANNELS_MAX au plus), chacun avec son niveau. */
+  list: ChannelPick[];
+  /** Un canal n'est pas relu plus souvent. */
+  everyMinutes: number;
+  /** Fenêtre : conversations dont la dernière activité a moins de tant de jours. */
+  days: number;
+}
+export const CHANNELS_MAX = 15;
+export const defaultChannels: ChannelsConfig = { enabled: false, list: [], everyMinutes: 5, days: 14 };
+const TEAM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CHANNEL_ID = /^19:[\w-]+@thread\.[a-z0-9]+$/i;
+/** Réglage `channels` relu : seuls les canaux bien formés sont gardés, une fois chacun, CHANNELS_MAX au plus. Pur. */
+export function normChannels(raw: unknown): ChannelsConfig {
+  const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const num = (v: unknown, d: number, min: number, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : d);
+  const list: ChannelPick[] = [], known = new Set<string>();
+  for (const x of Array.isArray(o.list) ? o.list : []) {
+    const p = x && typeof x === 'object' ? x as Record<string, unknown> : {};
+    const team = typeof p.team === 'string' ? p.team.trim().toLowerCase() : '', channel = typeof p.channel === 'string' ? p.channel.trim() : '';
+    if (!TEAM_ID.test(team) || !CHANNEL_ID.test(channel) || known.has(channelKey(team, channel)) || list.length >= CHANNELS_MAX) continue;
+    known.add(channelKey(team, channel));
+    list.push({ team, channel, level: p.level === 'all' ? 'all' : 'mine' });
+  }
+  return { enabled: o.enabled === true, list, everyMinutes: num(o.everyMinutes, defaultChannels.everyMinutes, 2, 1440), days: num(o.days, defaultChannels.days, 1, 90) };
+}
+
+export const CHANNEL_PREFIX = 'canal:';
+export const channelKey = (team: string, channel: string): string => `${CHANNEL_PREFIX}${team}:${channel}`;
+export const channelThreadKey = (team: string, channel: string, root: string): string => `${channelKey(team, channel)}:${root}`;
+/** Ce que désigne une clé de fil : un chat, un canal, ou une conversation d'un canal (`root`). SEUL endroit qui lit
+ *  une clé de canal ; une clé mal formée ne désigne rien. Pur. */
+export function threadRef(key: string): { kind: 'chat'; chatId: string } | { kind: 'channel'; team: string; channel: string; root: string | null } | null {
+  if (!key.startsWith(CHANNEL_PREFIX)) return key ? { kind: 'chat', chatId: key } : null;
+  const m = /^canal:([0-9a-f-]{36}):(19:[\w-]+@thread\.[a-z0-9]+)(?::(\d+))?$/i.exec(key);
+  return m && TEAM_ID.test(m[1]!) ? { kind: 'channel', team: m[1]!, channel: m[2]!, root: m[3] ?? null } : null;
+}
+/** Lecture d'un canal : ses conversations dans l'ordre de leur dernière activité, chacune avec ses réponses. */
+export const channelMessagesPath = (team: string, channel: string): string => `/teams/${encodeURIComponent(team)}/channels/${encodeURIComponent(channel)}/messages?$top=20&$expand=replies`;
+
+/** Une conversation d'un canal, telle que la passe l'a lue. */
+export interface ChanThread {
+  team: string; channel: string;
+  /** Objet du post d'origine, s'il en a un. */
+  subject: string | null; webUrl: string | null;
+  lastId: string; lastAt: number; lastFrom: string | null; who: 'me' | 'other' | 'app'; excerpt: string;
+  /** Le post d'origine puis les dernières réponses, du plus ancien au plus récent. */
+  recent: ConvMsg[];
+  /** Messages qui nomment le canal ou l'équipe en entier. */
+  wide?: string[];
+}
+export interface ChanInfo {
+  team: string; channel: string; level: ChannelLevel;
+  /** Nom du canal et de son équipe (lus une fois). */
+  label: string | null; teamLabel: string | null;
+  /** Première lecture : ce qui la précède est réputé vu. */
+  since: number;
+  readAt: number; error?: string | null;
+}
+export interface ChannelState { v: 1; at: number; days: number; channels: Record<string, ChanInfo>; threads: Record<string, ChanThread> }
+/** Ce que la page sait d'un canal suivi. */
+export interface ChannelView { key: string; place: string; level: ChannelLevel; readAt: number; error: string | null; threads: number }
+
+const channelsFile = (dir: string) => join(dir, '_channels.json');
+export function readChannels(dir: string): ChannelState | undefined {
+  const st = readJson<ChannelState>(channelsFile(dir));
+  return st && st.v === 1 && st.channels && st.threads ? st : undefined;
+}
+const chanPlace = (i: Pick<ChanInfo, 'label' | 'teamLabel'>): string => [i.teamLabel, i.label].filter(Boolean).join(' › ') || T('canal sans nom', 'unnamed channel');
+
+/** Un post d'un canal et ses réponses → la conversation gardée (null : rien de lisible — carte sans texte, post supprimé). Pur. */
+export function chanThreadFrom(team: string, channel: string, root: GraphMessage, meId: string, mute: string[] = []): ChanThread | null {
+  const wide: string[] = [], msgs: ConvMsg[] = [];
+  for (const g of [root, ...(root.replies ?? [])]) {
+    const m = convMsgFrom(g, meId, mute);
+    if (!m) continue;
+    // Une application n'a pas de compte : son nom est celui de l'application.
+    if (m.who === 'app' && !m.from) m.from = g.from?.application?.displayName ?? null;
+    if (m.who === 'other') {
+      if ((g.mentions ?? []).some((x) => x.mentioned?.user?.id === meId)) m.mention = true;
+      if ((g.mentions ?? []).some((x) => !!x.mentioned?.conversation)) wide.push(m.id);
+    }
+    msgs.push(m);
+  }
+  msgs.sort((a, b) => a.at - b.at);
+  const last = msgs.at(-1);
+  // Sans le post d'origine (supprimé, ou carte), les réponses seules ne disent pas de quoi on parle.
+  if (!last || msgs[0]!.id !== root.id) return null;
+  const recent = msgs.length > 20 ? [msgs[0]!, ...msgs.slice(-19)] : msgs;
+  return {
+    team, channel, subject: root.subject?.trim() ? clip(root.subject.trim(), 80) : null, webUrl: root.webUrl ?? null,
+    lastId: last.id, lastAt: last.at, lastFrom: last.from, who: last.who, excerpt: last.text, recent,
+    ...(wide.length ? { wide: wide.filter((id) => recent.some((m) => m.id === id)) } : {}),
+  };
+}
+
+/** Les conversations des canaux suivis, en lignes de la vue par conversation. « À toi de répondre » : un collègue s'y
+ *  adresse à l'utilisateur depuis son dernier message. « À voir » : selon le niveau du canal. Pur. */
+export function channelRows(st: ChannelState | undefined, seen: ConvSeen | undefined, now: number): ConvRow[] {
+  if (!st) return [];
+  const rows: ConvRow[] = [];
+  for (const [key, t] of Object.entries(st.threads)) {
+    const info = st.channels[channelKey(t.team, t.channel)];
+    if (!info || now - t.lastAt > st.days * 86_400_000) continue;
+    const pointed = seen?.chats[key] ?? 0, seenAt = pointed || info.since;
+    const firstMineAt = t.recent.find((m) => m.who === 'me')?.at ?? 0, lastMineAt = t.recent.filter((m) => m.who === 'me').at(-1)?.at ?? 0;
+    const wide = new Set(t.wide ?? []);
+    // Ce qui concerne l'utilisateur : on le nomme (lui, le canal, l'équipe), ou on écrit dans une conversation où il a écrit.
+    const concerns = (m: ConvMsg) => m.mention || wide.has(m.id) || (firstMineAt > 0 && m.at > firstMineAt);
+    const fresh = t.recent.filter((m) => m.who === 'other' && m.at > Math.max(seenAt, lastMineAt) && (info.level === 'all' || concerns(m)));
+    const firstAfterMine = lastMineAt ? t.recent.find((m) => m.at > lastMineAt && m.who !== 'app') : undefined;
+    let ball: ConvRow['ball'] = null, why: ConvRow['why'] = null;
+    const asked: ConvMsg[] = [];
+    for (const m of t.recent) {
+      if (m.who !== 'other' || m.ack || m.at <= Math.max(lastMineAt, pointed, info.since)) continue;
+      const w: ConvRow['why'] = m.mention ? 'mention' : m.quotesMe ? 'quote' : m.named ? 'named' : m.question && m === firstAfterMine ? 'question' : null;
+      if (w) { ball = 'reply'; why = w; asked.push(m); }
+    }
+    const first = t.recent[0]!;
+    rows.push({
+      chatId: key, label: t.subject ?? clip(first.text.split('\n')[0] ?? '', 60), type: 'channel', place: chanPlace(info), webUrl: t.webUrl,
+      lastAt: t.lastAt, lastFrom: t.lastFrom, by: t.who, excerpt: t.excerpt, seenAt, unseen: fresh.length > 0, ball, why,
+      news: (ball === 'reply' ? asked : fresh).slice(-12).map((m) => ({ id: m.id, at: m.at, from: m.from, by: m.who, text: m.text })), sessions: [],
+    });
+  }
+  const rank = (r: ConvRow) => (r.ball === 'reply' ? 0 : r.unseen ? 1 : 2);
+  return rows.sort((a, b) => rank(a) - rank(b) || b.lastAt - a.lastAt);
+}
+export function channelViews(st: ChannelState): ChannelView[] {
+  const n = new Map<string, number>();
+  for (const t of Object.values(st.threads)) { const k = channelKey(t.team, t.channel); n.set(k, (n.get(k) ?? 0) + 1); }
+  return Object.entries(st.channels).map(([key, i]) => ({ key, place: chanPlace(i), level: i.level, readAt: i.readAt, error: i.error ?? null, threads: n.get(key) ?? 0 }));
+}
+/** Conversations qu'un pointage « Vu » vise : une seule (sa clé), celles d'un canal (la clé du canal), toutes (« * » ou « canal:* »). Pur. */
+export function channelSeenTargets(st: ChannelState | undefined, key: string): string[] {
+  if (!st) return [];
+  if (key === '*' || key === `${CHANNEL_PREFIX}*`) return Object.keys(st.threads);
+  const ref = threadRef(key);
+  if (!ref || ref.kind !== 'channel') return [];
+  if (ref.root) return st.threads[key] ? [key] : [];
+  return Object.entries(st.threads).filter(([, t]) => t.team === ref.team && t.channel === ref.channel).map(([id]) => id);
+}
+
+/** Passe des canaux suivis : un appel par canal dû (`everyMinutes`), ses conversations récentes avec leurs réponses.
+ *  L'erreur d'un canal (privé dont on n'est pas membre, supprimé) reste la sienne : ses conversations déjà lues sont
+ *  gardées, les autres canaux sont lus. Un canal retiré du réglage sort de l'état. */
+export async function runChannels(dir: string, cfg: Pick<WatcherConfig, 'channels' | 'conversations'>, meId: string, graphGet: <T>(path: string) => Promise<T>, opts: { dryRun: boolean; now: number }): Promise<{ read: number; threads: number; errors: string[] }> {
+  const { now } = opts, cc = cfg.channels, mute = cfg.conversations.mute ?? [];
+  const prev = readChannels(dir), floor = now - cc.days * 86_400_000;
+  const st: ChannelState = { v: 1, at: now, days: cc.days, channels: {}, threads: {} };
+  const out = { read: 0, threads: 0, errors: [] as string[] };
+  for (const p of cc.list.slice(0, CHANNELS_MAX)) {
+    const key = channelKey(p.team, p.channel), old = prev?.channels[key];
+    const info: ChanInfo = { team: p.team, channel: p.channel, level: p.level, label: old?.label ?? null, teamLabel: old?.teamLabel ?? null, since: old?.since ?? now, readAt: old?.readAt ?? 0, ...(old?.error ? { error: old.error } : {}) };
+    st.channels[key] = info;
+    // Ce qu'on savait du canal est gardé : une lecture ne rend que les conversations les plus récemment actives.
+    for (const [id, t] of Object.entries(prev?.threads ?? {})) if (t.team === p.team && t.channel === p.channel && t.lastAt >= floor) st.threads[id] = t;
+    if (now - info.readAt < cc.everyMinutes * 60_000 - 30_000) continue;
+    info.readAt = now;
+    try {
+      const r = await graphGet<{ value: GraphMessage[] }>(channelMessagesPath(p.team, p.channel));
+      for (const root of r.value ?? []) {
+        const id = channelThreadKey(p.team, p.channel, root.id);
+        const t = chanThreadFrom(p.team, p.channel, root, meId, mute);
+        if (t && t.lastAt >= floor) st.threads[id] = t; else delete st.threads[id];
+      }
+      delete info.error; out.read++;
+    } catch (e) {
+      info.error = clip(String((e as Error).message), 200);
+      out.errors.push(`canal ${chanPlace(info)} : ${info.error}`);
+      continue;
+    }
+    // Les noms ne servent qu'à l'affichage : lus une fois, et leur échec ne retire rien.
+    if (!info.label) { try { info.label = clip((await graphGet<{ displayName?: string | null }>(`/teams/${encodeURIComponent(p.team)}/channels/${encodeURIComponent(p.channel)}?$select=displayName`)).displayName ?? '', 60) || null; } catch { /* au prochain passage */ } }
+    if (!info.teamLabel) { try { info.teamLabel = clip((await graphGet<{ displayName?: string | null }>(`/teams/${encodeURIComponent(p.team)}?$select=displayName`)).displayName ?? '', 60) || null; } catch { /* au prochain passage */ } }
+  }
+  out.threads = Object.keys(st.threads).length;
+  if (!opts.dryRun) writeAtomic(channelsFile(dir), JSON.stringify(st));
+  return out;
+}
+
 // ─────────────── récap groupé ───────────────
 
 export interface DigestConfig { enabled: boolean; /** Attentes ouvertes d'un fil à partir desquelles le récap remplace les relances. */ min: number }
@@ -2151,16 +2362,23 @@ export function markConversationSeen(dir: string, chatId: string, action: string
   const file = join(dir, '_conv-seen.json');
   const seen: ConvSeen = readJson<ConvSeen>(file) ?? { v: 1, chats: {} };
   const shown = Number.isFinite(at) && at > 0 ? Math.min(at, now) : now;
+  const chan = readChannels(dir);
+  if (chatId === '*' || chatId.startsWith(CHANNEL_PREFIX)) {
+    // Canaux : une conversation, toutes celles d'un canal (sa clé), ou toutes (« canal:* ») ; « * » couvre aussi les chats.
+    const ids = channelSeenTargets(chan, chatId);
+    if (chatId !== '*' && !ids.length) return T('conversation introuvable', 'conversation not found');
+    if (action !== 'seen' && ids.length !== 1) return T('action inconnue', 'unknown action');
+    for (const id of ids) { const t = chan!.threads[id]!; seen.chats[id] = action === 'seen' ? Math.max(seen.chats[id] ?? 0, Math.min(t.lastAt, shown)) : t.lastAt - 1; }
+  }
   if (chatId === '*') {
-    if (action !== 'seen') return T('action inconnue', 'unknown action');
     for (const [id, c] of Object.entries(conv.chats)) seen.chats[id] = Math.max(seen.chats[id] ?? 0, Math.min(c.lastAt, shown));
-  } else {
+  } else if (!chatId.startsWith(CHANNEL_PREFIX)) {
     const c = conv.chats[chatId];
     if (!c) return T('conversation introuvable', 'conversation not found');
     seen.chats[chatId] = action === 'seen' ? Math.max(seen.chats[chatId] ?? 0, Math.min(c.lastAt, shown)) : c.lastAt - 1;
   }
   // Les pointages de chats sortis de la fenêtre ne servent plus.
-  for (const id of Object.keys(seen.chats)) if (!conv.chats[id]) delete seen.chats[id];
+  for (const id of Object.keys(seen.chats)) if (!conv.chats[id] && !chan?.threads[id]) delete seen.chats[id];
   writeAtomic(file, JSON.stringify(seen));
   writeSummary(dir, now);
   return null;
@@ -3287,6 +3505,8 @@ export interface WatcherConfig {
   markRead: boolean; readScope: string;
   /** vue par conversation (tous les chats actifs). Éteinte par défaut ; Chat.Read suffit. */
   conversations: ConversationsConfig;
+  /** canaux suivis, montrés dans la vue par conversation. Éteints par défaut ; allumés, ils demandent au « login » de quoi lire les canaux. */
+  channels: ChannelsConfig; channelScope: string;
   /** portée de la réponse depuis la page (demandée au « login » quand conversations.reply ou digest est allumé). */
   sendScope: string;
   /** récap groupé à la place des relances d'un fil chargé. Éteint par défaut ; allumé, il demande ChatMessage.Send au « login ». */
@@ -3309,11 +3529,12 @@ export const defaultConfig: WatcherConfig = {
   export: null, ticketWatch: null,
   markRead: false, readScope: 'Chat.ReadWrite User.Read offline_access',
   conversations: defaultConversations, sendScope: 'ChatMessage.Send User.Read offline_access',
+  channels: defaultChannels, channelScope: 'Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Read.All User.Read offline_access',
   digest: defaultDigest, rooms: { enabled: false }, roomScope: 'Chat.Create User.Read offline_access', hub: null, peers: [],
 };
 /** Portée demandée au « login » : celles des emails et des fils lus en plus quand ils sont allumés (le jeton de rafraîchissement les couvre alors toutes). */
-export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope'>>): string =>
-  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
+export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope' | 'channels' | 'channelScope'>>): string =>
+  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : '', cfg.channels?.enabled ? cfg.channelScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
 const pwsh = () => (process.platform === 'win32' ? 'pwsh.exe' : 'pwsh');
 function protect(secret: string): string {
   return execFileSync(pwsh(), ['-NoProfile', '-NonInteractive', '-Command', 'ConvertTo-SecureString $env:SD_SECRET -AsPlainText -Force | ConvertFrom-SecureString'],
@@ -4481,7 +4702,7 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
   }
 }
 
-export interface PassResult { /** Réponses corrigées ou supprimées après leur remise, redites à leur session. */ edited?: number; live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Réactions d'accord remises à une session. */ reacted?: number; /** Fils de sessions fermées masqués dans Teams. */ hidden?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number } }
+export interface PassResult { /** Canaux suivis lus pendant cette passe. */ channels?: number; /** Réponses corrigées ou supprimées après leur remise, redites à leur session. */ edited?: number; live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Réactions d'accord remises à une session. */ reacted?: number; /** Fils de sessions fermées masqués dans Teams. */ hidden?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number } }
 export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Masquage des fils (tests). */ roomHide?: (chatIds: string[]) => Promise<RoomsVisible>; /** Poste veilleur et autres postes (tests). */ hubAsk?: (items: GraphItem[]) => Promise<unknown>; shareAsk?: (machine: string) => Promise<{ status: number; body: unknown }>; selfName?: () => Promise<string | null>; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
 export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions): Promise<PassResult> {
   const now = opts.now ?? Date.now(), cal = cfg.calendar;
@@ -4737,6 +4958,14 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
   if (cfg.conversations.enabled) {
     const c = await runConversations(dir, cfg, me.id, (path) => graph(token, path), { dryRun: opts.dryRun, now, always: linked });
     res.conversations = c.listed; res.errors.push(...c.errors);
+    // Canaux suivis : un jeton à eux (le droit de lire les canaux se consent à part) ; sans lui, les chats continuent.
+    if (cfg.channels.enabled && cfg.channels.list.length) {
+      try {
+        const ct = await accessToken(cfg, dir, cfg.channelScope);
+        const ch = await runChannels(dir, cfg, me.id, (path) => graph(ct, path), { dryRun: opts.dryRun, now });
+        res.channels = ch.read; res.errors.push(...ch.errors);
+      } catch (e) { res.errors.push(`canaux : ${String((e as Error).message)} — relancer « login » pour accorder la lecture des canaux (ChannelMessage.Read.All, consentement d'un administrateur)`); }
+    }
     if (linked.size) {
       const l = await runLinks(dir, cfg, [...all, ...foreign], { sessions: getSessions, send: (pid, text) => send(cfg, pid, text), open: (sid, prompt, where) => newSession(cfg, sid, prompt, where), reopen: (sid) => reopen(cfg, sid), people: peopleOf }, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd });
       if (l.delivered || l.deferred) res.links = { delivered: l.delivered, deferred: l.deferred };
@@ -4837,11 +5066,11 @@ async function main(argv: string[]): Promise<number> {
     if (t && typeof t === 'object' && !Array.isArray(t)) file = t as Partial<WatcherConfig>;
     peers = normPeers(raw?.peers);
   }
-  const cfg: WatcherConfig = { ...defaultConfig, ...file, calendar: { ...defaultCalendar, ...(file.calendar ?? {}) }, inbound: { ...defaultInbound, ...(file.inbound ?? {}) }, outbound: { ...defaultOutbound, ...(file.outbound ?? {}) }, conversations: { ...defaultConversations, ...(file.conversations ?? {}) }, digest: normDigest(file.digest), rooms: normRooms(file.rooms) };
+  const cfg: WatcherConfig = { ...defaultConfig, ...file, calendar: { ...defaultCalendar, ...(file.calendar ?? {}) }, inbound: { ...defaultInbound, ...(file.inbound ?? {}) }, outbound: { ...defaultOutbound, ...(file.outbound ?? {}) }, conversations: { ...defaultConversations, ...(file.conversations ?? {}) }, digest: normDigest(file.digest), rooms: normRooms(file.rooms), channels: normChannels(file.channels) };
   cfg.ticketWatch = normTicketWatch(file.ticketWatch);
   cfg.hub = normMachine(file.hub); cfg.peers = cfg.hub ? [] : peers;
   // Un autre poste lit Teams pour celui-ci : ce qui porte sur tous les fils (entrantes, vue, récap) est à lui.
-  if (cfg.hub) { cfg.inbound = { ...cfg.inbound, enabled: false }; cfg.conversations = { ...cfg.conversations, enabled: false }; cfg.digest = { ...cfg.digest, enabled: false }; }
+  if (cfg.hub) { cfg.inbound = { ...cfg.inbound, enabled: false }; cfg.conversations = { ...cfg.conversations, enabled: false }; cfg.digest = { ...cfg.digest, enabled: false }; cfg.channels = { ...cfg.channels, enabled: false }; }
   if (file.ticketWatch && !cfg.ticketWatch) process.stderr.write('tickets non surveillés : ticketWatch.command et ticketWatch.ticketPattern (un motif valide) sont à renseigner dans modules.teams (config.json)\n');
   if (typeof cfg.ownerName === 'string') setOwner(cfg.ownerName);
   // Demandes entrantes allumées sans dossier de session ou sans domaine interne : rien ne peut s'ouvrir, on le dit.
@@ -5067,6 +5296,28 @@ async function main(argv: string[]): Promise<number> {
     });
     if ('error' in a) { console.error(a.error); return 1; }
     process.stdout.write(JSON.stringify(a)); return 0;
+  }
+  if (cmd === 'channels') {
+    // node teams-watcher.ts channels — les équipes et les canaux de l'utilisateur, avec ce qu'il faut recopier dans channels.list.
+    if (cfg.hub) { console.error(`« ${cfg.hub} » lit Teams pour ce poste : les canaux se règlent là-bas`); return 1; }
+    let token: string;
+    try { token = await accessToken({ ...cfg, channels: { ...cfg.channels, enabled: true } }, dir, cfg.channelScope); }
+    catch (e) { console.error(`${String((e as Error).message)} — { "channels": { "enabled": true } } dans modules.teams (config.json), puis « login » (consentement d'un administrateur pour ChannelMessage.Read.All)`); return 1; }
+    const followed = new Map(cfg.channels.list.map((p) => [channelKey(p.team, p.channel), p.level]));
+    const teams = (await graph<{ value: { id: string; displayName?: string | null }[] }>(token, '/me/joinedTeams?$select=id,displayName')).value;
+    for (const t of teams) {
+      let chans: { id: string; displayName?: string | null; membershipType?: string | null }[] = [];
+      try { chans = (await graph<{ value: typeof chans }>(token, `/teams/${encodeURIComponent(t.id)}/channels?$select=id,displayName,membershipType`)).value; }
+      catch (e) { console.log(`${t.displayName ?? t.id} — canaux illisibles : ${String((e as Error).message)}`); continue; }
+      console.log(t.displayName ?? t.id);
+      for (const c of chans) {
+        const lv = followed.get(channelKey(t.id, c.id));
+        console.log(`  ${lv ? '✓' : ' '} ${c.displayName ?? '(sans nom)'}${c.membershipType && c.membershipType !== 'standard' ? ` (${c.membershipType})` : ''}${lv ? ` — suivi, niveau ${lv}` : ''}`);
+        console.log(`      { "team": "${t.id}", "channel": "${c.id}", "level": "mine" }`);
+      }
+    }
+    console.log(`${followed.size} canal(aux) suivi(s) sur ${CHANNELS_MAX} au plus — channels.list dans modules.teams (config.json)`);
+    return 0;
   }
   if (cmd === 'login' && cfg.hub) { console.error(`« ${cfg.hub} » lit Teams pour ce poste (modules.teams.hub de config.json) : la connexion se fait là-bas`); return 1; }
   if (cmd === 'login') return login(cfg, dir, argv.includes('--switch'));
