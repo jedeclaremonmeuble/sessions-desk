@@ -249,7 +249,7 @@ body.ro .twaits .twb { display:none; }
 .sendbox input:focus, .sendbox textarea:focus { outline:2px solid var(--shell); outline-offset:-1px; } .sendbox input:disabled, .sendbox textarea:disabled, .sendbox button:disabled { opacity:.5; cursor:not-allowed; }
 .sendbox textarea.parea, .dlg .row textarea.parea { flex:1 1 100%; width:100%; min-width:0; }
 textarea.parea { resize:vertical; line-height:1.4; min-height:calc(4 * 1.4em + 16px); max-height:300px; overflow-y:auto; display:block; }
-.sendbox .quick { font-size:calc(12px * var(--subk, 1)); padding:3px 10px; } .sendbox .hint { flex-basis:100%; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+.sendbox .quick { font-size:calc(12px * var(--subk, 1)); padding:3px 10px; } .sendbox .quick.on { border-color:var(--shell); color:var(--shell); } .sendbox .hint { flex-basis:100%; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
 .suggest { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 8px; padding:8px 12px; background:var(--card); border:1px dashed var(--line); border-radius:6px; }
 .suggest[hidden] { display:none; } .suggest .slabel { color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .suggest .stext { flex:1; min-width:200px; font-style:italic; overflow-wrap:anywhere; }
 .suggest button { font-size:calc(12px * var(--subk, 1)); padding:3px 10px; } .suggest .hint { flex-basis:100%; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
