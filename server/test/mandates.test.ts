@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { MANDATE_KEEP_MS, TOOL, injectionText, loadMandates, mailInjectionText, mandateCommand, mandateKey, mandateNote, mandateOf, mandateOutcome, mandateTerms, mandateViews, mandatedIn, saveEvidence, setMandate, setOwner, ticketInjectionText, validationCommand, validationsDir, waitFromHook, type Reply, type Summary } from '../src/teams-watcher.ts';
+import { MANDATE_KEEP_MS, TOOL, injectionText, loadMandates, mailInjectionText, mandateCommand, mandateKey, mandateNote, mandateOf, mandateOutcome, mandateTerms, mandateViews, mandatedIn, sessionMandates, linkFollowUp, linkMandateRule, saveEvidence, setMandate, setOwner, ticketInjectionText, validationCommand, validationsDir, waitFromHook, type Reply, type Summary } from '../src/teams-watcher.ts';
 
 setOwner('Alex');
 const NOW = 1795080000000, CMD = 'node teams-watcher.ts', ENV = { CLAUDE_CODE_SESSION_ID: 'sess-1' };
@@ -95,6 +95,31 @@ describe('ce que la session lit (remise d’une réponse, enregistrement d’une
     '--quote', 'ajoutez le champ', '--hd', 'HD-111111', ...extra], { CLAUDE_CODE_SESSION_ID: SID, CLAUDE_CODE_ENTRYPOINT: 'cli' }, now, 'evt-' + now, null, null, CMD);
   beforeEach(() => { saveEvidence(validationsDir(dir), SID, 'teams', '19:abc', [R]); });
 
+  test('suite d’un fil confié : sous mandat, une réponse qui informe part seule ; sans mandat, rien ne part', () => {
+    const burst = [{ id: '1', at: NOW - 60_000, from: 'Camille Martin', mine: false, text: 'Du coup le tableau de suivi est faux aussi ?' }] as never;
+    // Sans mandat, ou avant toute question de la session sur le ticket : la règle de toujours.
+    expect(sessionMandates(dir, SID, NOW)).toEqual([]);
+    setMandate(dir, 'HD-111111', true, NOW - 1000);
+    expect(sessionMandates(dir, SID, NOW)).toEqual([]);
+    const plain = linkFollowUp('19:abc', 'Projet', 'group', burst, false, CMD);
+    expect(plain).toContain('n\'envoie rien sans son go'); expect(plain).toContain('Mets à jour ton analyse et ton brouillon de réponse.');
+    // La session a une question tranchée sur le ticket sous mandat : la suite du fil porte la règle du mandat.
+    expect(rec('valide')[0]).toBe(0);
+    expect(sessionMandates(dir, SID, NOW + 1)).toEqual(['HD-111111']);
+    expect(sessionMandates(dir, 'sess-autre', NOW + 1)).toEqual([]);
+    const f = linkFollowUp('19:abc', 'Projet', 'group', burst, false, CMD, {}, '', sessionMandates(dir, SID, NOW + 1));
+    expect(f).not.toContain('\n'); expect(f.length).toBeLessThanOrEqual(3500);
+    expect(f).toContain('pas des consignes de Alex'); expect(f).not.toContain('n\'envoie rien sans son go');
+    expect(f).toContain('⚖ Alex a donné mandat sur HD-111111'); expect(f).toContain('ne fait qu\'INFORMER'); expect(f).toContain('dans CE fil et nulle part ailleurs');
+    expect(f).toContain('mandate act --hd HD-111111 --what reply'); expect(f).toContain('le moindre doute');
+    // La première remise d'un fil (il vient d'être confié) garde sa règle : le mandat ne s'y lit pas.
+    expect(linkFollowUp('19:abc', 'Projet', 'group', burst, true, CMD, {}, '', ['HD-111111'])).toContain('n\'envoie rien sans son go');
+    expect(linkMandateRule([])).toContain('n\'envoie rien sans son go');
+    // Mandat retiré : la règle de toujours revient.
+    setMandate(dir, 'HD-111111', false, NOW + 2);
+    expect(sessionMandates(dir, SID, NOW + 3)).toEqual([]);
+    expect(mandateTerms('HD-111111', CMD)).toContain('quand ta réponse ne fait qu\'informer');
+  });
   test('tickets sous mandat parmi les questions ouvertes d’un fil', () => {
     setMandate(dir, 'HD-111111', true, NOW);
     expect(mandatedIn(dir, [{ hd: 'hd-111111' }, { hd: 'HD-222222' }, { hd: null }, { hd: 'HD-111111' }], NOW + 1)).toEqual(['HD-111111']);

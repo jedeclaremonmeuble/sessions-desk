@@ -2368,7 +2368,14 @@ function mandateTagEl(it, cls) {
   s.title = T('Mandat en vigueur : sur ce ticket, une validation métier vaut ton go (code, réponse dans le fil, merge). Il se retire sous les validations de la session.', 'Mandate in force: on this ticket, a business validation is your go (code, reply in the thread, merge). Withdraw it under the session’s business validations.');
   return s;
 }
-async function setMandate(hd, on) {
+// Ce que la page tape dans la session au moment où le mandat est donné : sans cela, elle ne l'apprenait qu'à son
+// prochain message et ce qui attendait restait en attente. Une ligne ; la session relit elle-même les limites auprès
+// du veilleur, la page ne les lui dicte pas. Pure (testée : server/test/page-pure.test.ts).
+function mandateWake(hd) {
+  return '⚖ Mandat posé à l’instant sur ' + hd + ', depuis Sessions Desk. Relis ses limites (node "$HOME/.claude/scripts/teams-watcher/teams-watcher.ts" mandate status --hd ' + hd
+    + '), puis reprends maintenant ce qui était en attente sur ce ticket, dans ces limites seulement. Ce qui en sort reste en attente, comme avant.';
+}
+async function setMandate(hd, on, it) {
   if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
   const ok = await formDialog('teamdlg', (d, end) => {
     d.append(el('div', 'askq', on ? T('Donner mandat sur ' + hd + ' ?', 'Give a mandate on ' + hd + '?') : T('Retirer le mandat de ' + hd + ' ?', 'Withdraw the mandate on ' + hd + '?')));
@@ -2382,11 +2389,19 @@ async function setMandate(hd, on) {
   });
   if (!ok) return;
   const r = await postJson('/api/teams-mandate', { hd, on });
-  say(r && r.error ? r.error : on ? T('Mandat donné sur ' + hd, 'Mandate given on ' + hd) : T('Mandat retiré de ' + hd, 'Mandate withdrawn on ' + hd));
+  if (r && r.error) return say(r.error);
+  if (!on) return say(T('Mandat retiré de ' + hd, 'Mandate withdrawn on ' + hd));
+  // La session sous les yeux repart tout de suite : le serveur garde ses garde-fous d'envoi (au travail : mis en file).
+  let woke = null;
+  if (it && it.kind === 'open' && it.pid) {
+    try { woke = (await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: mandateWake(hd) }) })).json()).error || ''; }
+    catch (e) { woke = String((e && e.message) || e); }
+  }
+  say(T('Mandat donné sur ' + hd, 'Mandate given on ' + hd) + (woke === null ? '' : woke ? T(' · session non prévenue : ', ' · session not told: ') + woke : T(' · la session est prévenue', ' · the session is told')));
 }
 // Les lignes de mandat d'une session, sous ses validations : chaque ticket avec son bouton, et le journal de ce qui
 // est parti sous mandat. `far` : session d'un autre poste, on lit sans commander.
-function mandateRows(tickets, far) {
+function mandateRows(tickets, far, it) {
   const out = [];
   for (const t of tickets) {
     const m = t.mandate, l = el('div', 'tw mdt' + (m ? ' on' : ''), m
@@ -2395,7 +2410,7 @@ function mandateRows(tickets, far) {
     if (canWrite && !far) {
       const b = el('button', 'vtk', m ? T('Retirer le mandat', 'Withdraw the mandate') : T('Donner mandat', 'Give a mandate'));
       b.title = m ? T('Une validation métier sur ce ticket ne vaudra plus go', 'A business validation on this ticket will no longer be a go') : T('Sur ce ticket, une validation métier vaudra ton go : code, réponse dans le fil, livraison', 'On this ticket, a business validation will count as your go: code, reply in the thread, delivery');
-      b.onclick = e => { e.stopPropagation(); void setMandate(t.hd, !m); };
+      b.onclick = e => { e.stopPropagation(); void setMandate(t.hd, !m, it); };
       l.append(b);
     }
     for (const a of (m && m.acts) || []) l.append(el('div', 'tx' + (a.what === 'stop' ? ' alert' : ''), mandateActLine(a)));
@@ -9370,7 +9385,7 @@ function renderDetail(force) {
       () => { const v = validationsOf(it); return v ? v.items : []; }, false, it.sessionId);
     wait.append(box);
   }
-  if (dmand.length) { const box = el('div', 'twaits mdts'); box.append(...mandateRows(dmand, !!it.machine)); wait.append(box); }
+  if (dmand.length) { const box = el('div', 'twaits mdts'); box.append(...mandateRows(dmand, !!it.machine, it)); wait.append(box); }
   // Les points de la session après les réponses de collègues et les validations : plus longs, moins urgents.
   { const pb = pointsBlock(it); if (pb) wait.append(pb); }
   { const n = $('ctxwn'), k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; ctxTab.todo = k; if (n) n.textContent = k ? ' · ' + k : ''; }
