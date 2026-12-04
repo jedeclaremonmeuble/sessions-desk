@@ -72,7 +72,9 @@
 // chaque nouveau post d'un collègue interne (`inbound.domains`, lu chez les membres du canal : ChannelMember.Read.All
 // au « login ») : la conversation lui est confiée comme par « Confier », `openMax` sessions au plus par canal sur 24 h —
 // au-delà le post reste « à voir » et la page dit pourquoi. Jamais pour un post de l'utilisateur ou d'une application,
-// ni pour une réponse, ni pour ce qui précède l'inscription du canal.
+// ni pour une réponse, ni pour ce qui précède l'inscription du canal. Une SESSION QUI ÉCRIT dans un canal suivi
+// (connecteur : teams_reply_channel_message, teams_send_channel_message) suit la conversation : le hook la lui confie
+// à partir de maintenant, et les réponses des collègues lui sont remises comme pour un fil confié — sans relance.
 // « login » demande Team.ReadBasic.All,
 // Channel.ReadBasic.All et ChannelMessage.Read.All — ce dernier avec le consentement d'un administrateur. Demande la
 // vue par conversation allumée ; jamais sur un poste qui lit par un veilleur. Éteint par défaut.
@@ -245,8 +247,10 @@ export const TOOL = 'mcp__claude_ai_Microsoft_365__teams_send_chat_message';
 const M365 = 'mcp__claude_ai_Microsoft_365__';
 /** Outils Outlook qui ouvrent une attente d'email. outlook_send_draft ne fait que confirmer un brouillon déjà suivi. */
 export const MAIL_TOOLS = ['outlook_create_draft', 'outlook_create_reply_draft', 'outlook_create_reply_all_draft', 'outlook_send_mail', 'outlook_send_draft'].map((t) => M365 + t);
-/** Matcher du hook PostToolUse : Teams + Outlook. */
-export const HOOK_MATCHER = `${M365}(teams_send_chat_message|outlook_create_draft|outlook_create_reply_draft|outlook_create_reply_all_draft|outlook_send_mail|outlook_send_draft)`;
+/** Outils du connecteur qui écrivent dans un canal : une réponse sous un post, ou un nouveau post. */
+export const CHANNEL_TOOLS = ['teams_reply_channel_message', 'teams_send_channel_message'].map((t) => M365 + t);
+/** Matcher du hook PostToolUse : Teams (chats et canaux) + Outlook. */
+export const HOOK_MATCHER = `${M365}(teams_send_chat_message|teams_reply_channel_message|teams_send_channel_message|outlook_create_draft|outlook_create_reply_draft|outlook_create_reply_all_draft|outlook_send_mail|outlook_send_draft)`;
 /** Une rafale de petits messages (« oui », « attends », « voilà ») n'est injectée qu'une fois calmée. */
 export const GROUP_MS = 60_000;
 const LIVE: ReadonlySet<WaitStatus> = new Set(['open', 'replied']);
@@ -366,6 +370,33 @@ export function sentMessageId(toolResponse: unknown): string | null {
   return m ? m[1]! : null;
 }
 
+/** Hook PostToolUse d'un outil qui écrit dans un canal → la conversation que la session vient de rejoindre (réponse :
+ *  celle du post visé ; nouveau post : la sienne) ; null : autre outil, envoi raté, identifiants illisibles. Pur. */
+export function channelPostFromHook(hook: unknown): { sessionId: string; key: string } | null {
+  const h = hook as { session_id?: unknown; tool_name?: unknown; tool_input?: unknown; tool_response?: unknown } | null;
+  if (!h || typeof h.tool_name !== 'string' || !CHANNEL_TOOLS.includes(h.tool_name) || typeof h.session_id !== 'string') return null;
+  const input = h.tool_input as { teamId?: unknown; channelId?: unknown; messageId?: unknown } | null;
+  const sent = sentMessageId(h.tool_response);
+  const root = h.tool_name.endsWith('teams_reply_channel_message') ? (typeof input?.messageId === 'string' ? input.messageId.trim() : '') : sent ?? '';
+  if (!sent || typeof input?.teamId !== 'string' || typeof input.channelId !== 'string' || !/^\d{6,24}$/.test(root)) return null;
+  const key = channelThreadKey(input.teamId.trim().toLowerCase(), input.channelId.trim(), root);
+  return threadRef(key)?.kind === 'channel' ? { sessionId: h.session_id, key } : null;
+}
+/** Une session vient d'écrire dans un canal : ce qu'elle doit en savoir (ajouté au résultat de l'outil). Pur. */
+export function channelFollowNote(key: string, err: string | null, cmd?: string): string {
+  return err === null
+    ? `Les réponses des collègues dans cette conversation de canal te seront remises automatiquement — sans relance de ta part ni du veilleur${cmd ? ` (pour arrêter : ${cmd} unfollow ${key})` : ''}.`
+    : `Les réponses à cette conversation de canal ne te seront PAS remises : ${err}. Relis-la toi-même si tu attends une réponse.`;
+}
+/** Hook : la conversation où la session vient d'écrire lui est confiée à partir de maintenant (null : ce n'était pas un
+ *  envoi dans un canal, ou les canaux ne sont pas suivis ici). Une conversation déjà confiée à une AUTRE session lui reste. */
+export function followChannelPost(dir: string, cfg: Pick<WatcherConfig, 'channels' | 'conversations'>, hook: unknown, now: number): { key: string; error: string | null } | null {
+  const p = channelPostFromHook(hook);
+  if (!p || !cfg.conversations.enabled || !cfg.channels.enabled) return null;
+  const cur = readJson<LinkState>(join(dir, '_links.json'))?.chats[p.key];
+  if (cur) return { key: p.key, error: cur.sessionId === p.sessionId ? null : 'elle est déjà confiée à une autre session' };
+  return { key: p.key, error: linkConversation(dir, p.key, p.sessionId, now, { fromNow: true }) };
+}
 /** Filet du hook : un message vient de partir dans un chat de groupe sans aucune mention. Ce que la session en lit
  *  (`people` : qui mentionner, si ce poste le sait) ; null : rien à dire (autre outil, envoi raté, 1:1, mention faite). Pur. */
 export function unmentionedNote(hook: unknown, people: RoomPerson[]): string | null {
@@ -2280,8 +2311,12 @@ const linksFile = (dir: string) => join(dir, '_links.json');
 export function linkConversation(dir: string, chatId: string, sessionId: string, now: number, o: { fresh?: boolean; fromNow?: boolean; unlisted?: boolean; anchors?: string[]; note?: string; once?: boolean; cwd?: string; model?: string; machine?: string } = {}): string | null {
   // Conversation de canal : celle que la passe des canaux a lue (sa clé) ; un canal entier ne se confie pas.
   const chan = chatId.startsWith(CHANNEL_PREFIX);
-  const c: { lastAt: number } | undefined = chan ? (threadRef(chatId) ? readChannels(dir)?.threads[chatId] : undefined) : readJson<ConvState>(join(dir, '_conversations.json'))?.chats[chatId];
-  if (!c && (chan || !o.unlisted)) return T('conversation introuvable (elle doit figurer dans la vue par conversation)', 'conversation not found (it must be in the conversations view)');
+  const cref = chan ? threadRef(chatId) : null, cst = cref?.kind === 'channel' && cref.root ? readChannels(dir) : undefined;
+  const c: { lastAt: number } | undefined = chan ? cst?.threads[chatId] : readJson<ConvState>(join(dir, '_conversations.json'))?.chats[chatId];
+  // Suivie « à partir de maintenant » (la session vient d'y écrire) : la passe n'a pas forcément lu la conversation, mais
+  // son canal doit être suivi — sinon personne ne la lirait.
+  if (chan && !c && o.fromNow && cref?.kind === 'channel' && cref.root && !cst?.channels[channelKey(cref.team, cref.channel)]) return T('ce canal n\'est pas suivi (channels.list dans modules.teams de config.json)', 'this channel is not followed (channels.list in modules.teams of config.json)');
+  if (!c && (chan ? !(o.fromNow && cst) : !o.unlisted)) return T('conversation introuvable (elle doit figurer dans la vue par conversation)', 'conversation not found (it must be in the conversations view)');
   if (!safeSid(sessionId)) return T('identifiant de session invalide', 'invalid session id');
   // Session d'un autre poste : il faut qu'il lise par celui-ci, sinon personne ne lui remettrait le fil.
   if (o.machine && (normMachine(o.machine) !== o.machine || !readShare(readJson(peerFile(dir, o.machine)))?.hub)) return T('ce poste ne lit pas Teams par celui-ci (modules.teams.hub là-bas)', 'that machine does not read Teams through this one (modules.teams.hub there)');
@@ -5263,7 +5298,11 @@ async function main(argv: string[]): Promise<number> {
       // Message de groupe parti sans mention : la session le lit (contexte ajouté au résultat de l'outil), l'envoi n'est pas touché.
       const chatId = (hook as { tool_input?: { chatId?: unknown } } | null)?.tool_input?.chatId;
       const note = unmentionedNote(hook, typeof chatId === 'string' ? keptPeople(dir, chatId) : []);
-      if (note) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: note } }));
+      // La session a écrit dans un canal : elle suit la conversation (lien tenu par le poste qui lit Teams).
+      const post = channelPostFromHook(hook);
+      const followed = !post ? null : cfg.hub ? { key: post.key, error: await followByHub(cfg, 'follow', post.key, post.sessionId) } : followChannelPost(dir, cfg, hook, Date.now());
+      const said = note ?? (followed ? channelFollowNote(followed.key, followed.error, `node "${self}"`) : null);
+      if (said) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: said } }));
       else if (w) console.log(`attente ${w.status} enregistrée`);
     }
     catch (e) { try { mkdirSync(dir, { recursive: true }); appendFileSync(join(dir, '_watcher.log'), JSON.stringify({ at: Date.now(), hookError: String((e as Error).message) }) + '\n'); } catch { /* rien */ } }

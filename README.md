@@ -890,6 +890,11 @@ you turn it on, reply to it.
   behalf, as it is. It never starts a new post, and a reply in a channel is public: every member of the channel
   reads it. It asks `ChannelMessage.Send` (run `login` once after turning it on). Off by default, and the page
   cannot change this setting.
+- A session that writes in a followed channel with the Microsoft 365 connector (a reply under a post, or a new post)
+  follows that conversation from then on: the hook hands it over to the session, which gets the colleagues' replies as
+  for any handed-over conversation, and is told so. There is no reminder in a channel. In a channel that is not
+  followed, the session is told that the replies will not come. Run `node teams-watcher.ts install-hook` once after
+  updating: the hook's matcher now names the two channel tools.
 - A channel listed in `"open": [{ "team", "channel", "cwd", "model" }]` opens a session by itself: each **new post**
   by an internal colleague (an address in `inbound.domains`) is handed over to a new session, as "Hand over" would.
   The session diagnoses and drafts; nothing is sent. Later replies under that post go to the same session. Never for

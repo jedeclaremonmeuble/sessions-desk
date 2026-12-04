@@ -1,13 +1,13 @@
 // Canaux suivis (teams-watcher.ts) : les conversations d'un canal d'équipe dans la vue par conversation — clé de fil,
 // réglage, lecture d'un canal, « à voir » selon le niveau, pointage « Vu », conversation confiée à une session,
-// réponse depuis la page, canal qui ouvre une session à chaque nouveau post.
+// réponse depuis la page, canal qui ouvre une session à chaque nouveau post, session qui écrit dans un canal.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { PROTECTED } from '../src/config-edit.ts';
 import {
-  CHANNELS_MAX, chanThreadFrom, channelKey, channelMembersPath, channelMessagesPath, channelRepliesPath, channelRows, sendChannelReply, channelSeenTargets, channelThreadKey, conversationsView, conversationThread, defaultChannels,
+  CHANNELS_MAX, chanThreadFrom, channelKey, CHANNEL_TOOLS, HOOK_MATCHER, channelFollowNote, channelPostFromHook, followChannelPost, channelMembersPath, channelMessagesPath, channelRepliesPath, channelRows, sendChannelReply, channelSeenTargets, channelThreadKey, conversationsView, conversationThread, defaultChannels,
   defaultConfig, defaultConversations, channelChats, channelFirstBurst, defaultInbound, linkConversation, loginScope, moveSession, runLinks, serveGraph, sessionChats, unlinkConversation, markConversationSeen, normChannels, readChannels, runChannels, setOwner, threadRef, writeSummary,
   type ChannelOpenDeps, type ChannelPick, type LinkDeps, type LinkState, type ChannelState, type ChanThread, type ConvState, type GraphMessage,
 } from '../src/teams-watcher.ts';
@@ -408,6 +408,69 @@ describe('passe et fichiers', () => {
         const r = await runLinks(dir, { inbound: defaultInbound }, [], { sessions: async () => [{ sessionId: SID, pid: 42, status: 'idle' }], send: async (_p, text) => { sent.push(text); return null; }, open: async () => null, reopen: async () => null }, { dryRun: false, now: NOW + 10 * MIN });
         expect(r).toMatchObject({ delivered: 0 });
         expect(sent).toEqual([]);
+      });
+    });
+
+    describe('une session écrit dans un canal', () => {
+      const SID = '33333333-3333-4333-8333-333333333333', OTHER_SID = '44444444-4444-4444-8444-444444444444';
+      const on = { conversations: { ...defaultConversations, enabled: true }, channels: { ...defaultChannels, enabled: true } };
+      const REPLY = 'mcp__claude_ai_Microsoft_365__teams_reply_channel_message', POST = 'mcp__claude_ai_Microsoft_365__teams_send_channel_message';
+      const hook = (tool: string, input: Record<string, unknown>, response: unknown = 'Reply posted. id: 1796400000500', sid = SID) => ({ session_id: sid, tool_name: tool, tool_input: { teamId: TEAM.toUpperCase(), channelId: CHAN, body: 'bonjour', ...input }, tool_response: response });
+      const links = () => (JSON.parse(readFileSync(join(dir, '_links.json'), 'utf8')) as LinkState).chats;
+
+      test('le hook reconnaît les deux outils : une réponse suit la conversation du post visé, un nouveau post la sienne ; un envoi raté, un autre outil ou des identifiants illisibles : rien', () => {
+        for (const t of CHANNEL_TOOLS) expect(new RegExp(`^(?:${HOOK_MATCHER})$`).test(t)).toBe(true);
+        expect(CHANNEL_TOOLS).toEqual([REPLY, POST]);
+        expect(channelPostFromHook(hook(REPLY, { messageId: '1796400000100' }))).toEqual({ sessionId: SID, key: key('1796400000100') });
+        expect(channelPostFromHook(hook(POST, {}, 'Message posted. id: 1796400000700'))).toEqual({ sessionId: SID, key: key('1796400000700') });
+        expect(channelPostFromHook(hook(REPLY, { messageId: '1796400000100' }, 'Error: forbidden'))).toBeNull();
+        expect(channelPostFromHook(hook(REPLY, {}))).toBeNull();
+        expect(channelPostFromHook(hook(REPLY, { messageId: '1796400000100', teamId: 'pas-une-equipe' }))).toBeNull();
+        expect(channelPostFromHook(hook(REPLY, { messageId: '1796400000100', channelId: '19:x/../y@thread.v2' }))).toBeNull();
+        expect(channelPostFromHook(hook('mcp__claude_ai_Microsoft_365__teams_send_chat_message', { chatId: 'c1' }))).toBeNull();
+        expect(channelPostFromHook({ ...hook(REPLY, { messageId: '1796400000100' }), session_id: undefined })).toBeNull();
+        expect(channelPostFromHook(null)).toBeNull();
+      });
+      test('réponse sous un post connu : la conversation est confiée à la session à partir de maintenant, et la réponse du collègue lui est remise', async () => {
+        expect(followChannelPost(dir, on, hook(REPLY, { messageId: '100' }), NOW)).toBeNull();   // id trop court pour être un message
+        const st = readChannels(dir)!; st.threads[key('1796400000100')] = thread(msg('1796400000100', T0, '<p>un</p>')); writeFileSync(join(dir, '_channels.json'), JSON.stringify(st));
+        expect(followChannelPost(dir, on, hook(REPLY, { messageId: '1796400000100' }), NOW)).toEqual({ key: key('1796400000100'), error: null });
+        expect(links()[key('1796400000100')]).toMatchObject({ sessionId: SID, upTo: T0, n: 1 });
+        expect(links()[key('1796400000100')]!.fresh).toBeUndefined();
+        const sent: string[] = [];
+        const deps: LinkDeps = { sessions: async () => [{ sessionId: SID, pid: 42, status: 'idle' }], send: async (_p, text) => { sent.push(text); return null; }, open: async () => 'jamais', reopen: async () => null };
+        const pass = (now: number) => runLinks(dir, { inbound: defaultInbound }, [], deps, { dryRun: false, now });
+        // Son propre message, relu par la passe, ne lui est pas remis ; la réponse du collègue, si.
+        const withMine = () => thread(msg('1796400000100', T0, '<p>un</p>', { replies: [mine('1796400000500', NOW, '<p>bonjour</p>')] }));
+        const st2 = readChannels(dir)!; st2.threads[key('1796400000100')] = withMine(); writeFileSync(join(dir, '_channels.json'), JSON.stringify(st2));
+        expect(await pass(NOW + 5 * MIN)).toMatchObject({ delivered: 0 });
+        const st3 = readChannels(dir)!; st3.threads[key('1796400000100')] = thread(msg('1796400000100', T0, '<p>un</p>', { replies: [mine('1796400000500', NOW, '<p>bonjour</p>'), msg('1796400000600', NOW + 6 * MIN, '<p>merci, c’est noté</p>')] })); writeFileSync(join(dir, '_channels.json'), JSON.stringify(st3));
+        expect(await pass(NOW + 10 * MIN)).toMatchObject({ delivered: 1 });
+        expect(sent[0]).toMatch(/^🔗 Suite de la conversation de canal/);
+        expect(sent[0]).toContain('« merci, c’est noté »');
+        // Un second envoi de la même session ne change rien ; une autre session ne prend pas la conversation.
+        expect(followChannelPost(dir, on, hook(REPLY, { messageId: '1796400000100' }), NOW + 11 * MIN)).toEqual({ key: key('1796400000100'), error: null });
+        expect(links()[key('1796400000100')]).toMatchObject({ sessionId: SID, n: 2 });
+        expect(followChannelPost(dir, on, hook(REPLY, { messageId: '1796400000100' }, undefined, OTHER_SID), NOW + 12 * MIN)!.error).toMatch(/autre session/);
+        expect(links()[key('1796400000100')]!.sessionId).toBe(SID);
+      });
+      test('nouveau post, ou conversation que la passe n’a pas encore lue : suivie quand même si le canal est suivi ; canal non suivi : refusé et dit à la session', () => {
+        expect(followChannelPost(dir, on, hook(POST, {}, 'Message posted. id: 1796400000700'), NOW)).toEqual({ key: key('1796400000700'), error: null });
+        expect(links()[key('1796400000700')]).toMatchObject({ sessionId: SID, upTo: NOW, n: 1 });
+        const r = followChannelPost(dir, on, hook(REPLY, { messageId: '1796400000100', channelId: '19:nonsuivi@thread.v2' }), NOW)!;
+        expect(r.error).toMatch(/pas suivi/);
+        expect(Object.keys(links())).toEqual([key('1796400000700')]);
+        expect(channelFollowNote(r.key, r.error)).toMatch(/ne te seront PAS remises : ce canal n'est pas suivi/);
+        expect(channelFollowNote(key('1796400000700'), null, 'node "w.ts"')).toBe(`Les réponses des collègues dans cette conversation de canal te seront remises automatiquement — sans relance de ta part ni du veilleur (pour arrêter : node "w.ts" unfollow ${key('1796400000700')}).`);
+        // Depuis la page, une conversation inconnue ne se confie toujours pas : seul « à partir de maintenant » l'admet.
+        expect(linkConversation(dir, key('1796400000800'), SID, NOW)).toMatch(/introuvable/);
+        expect(linkConversation(dir, channelKey(TEAM, CHAN), SID, NOW, { fromNow: true })).toMatch(/introuvable/);
+      });
+      test('canaux ou vue par conversation éteints : le hook ne fait rien et ne dit rien', () => {
+        const h = hook(REPLY, { messageId: '1796400000100' });
+        expect(followChannelPost(dir, { ...on, channels: defaultChannels }, h, NOW)).toBeNull();
+        expect(followChannelPost(dir, { ...on, conversations: defaultConversations }, h, NOW)).toBeNull();
+        expect(followChannelPost(dir, on, hook('mcp__claude_ai_Microsoft_365__teams_send_chat_message', { chatId: 'c1' }), NOW)).toBeNull();
       });
     });
 

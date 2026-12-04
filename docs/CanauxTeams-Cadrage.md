@@ -2,8 +2,8 @@
 
 - **Sans ticket.** Origine : le veilleur Teams ne lit que les chats (1:1, groupes, réunions). Ce qui se dit dans les
   canaux d'équipe n'arrive ni dans la vue 💬 ni dans une session : il faut ouvrir Teams pour le voir.
-- Date : 04/12/2026. **Les lots 1 à 4 sont faits** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
-  `server/test/teams-channels.test.ts`). Les lots 5 et 6 ne sont pas codés.
+- Date : 04/12/2026. **Les lots 1 à 5 sont faits** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
+  `server/test/teams-channels.test.ts`). Le lot 6 n'est pas codé.
 - Voisins : `docs/ARCHITECTURE.md` (lignes « Waiting on someone else », « Teams on several machines », « A thread per
   session », « A reply sent according to the evidence »), l'en-tête de `server/src/teams-watcher.ts` (sections
   « CONVERSATIONS », « FIL ET RÉPONSE », « FIL CONFIÉ », « DEMANDES ENTRANTES »), `page/teams.js`.
@@ -185,6 +185,10 @@ Apporte seul : les canaux choisis apparaissent dans la vue 💬, avec ce qui est
 - Le hook enregistre une attente quand une session répond dans un canal avec le connecteur ; la réponse d'un
   collègue dans la même conversation lui est remise, comme dans un chat. Relances autonomes : non (décision 12).
 - Recette : une session répond dans l'équipe de test, un collègue répond, la session est réveillée avec le texte.
+- **Fait.** Choix pris en codant : ce n'est pas une attente (pas de relance, pas de récap, rien dans la liste des
+  attentes) mais la conversation confiée à la session à partir de son envoi, par le chemin du lot 2 ; le canal doit
+  être suivi, sinon la session lit qu'elle ne recevra rien. Le hook est à reposer une fois (`install-hook`) pour
+  que son filtre nomme les deux outils de canal.
 
 ### Lot 6 — choisir les canaux dans la page
 
