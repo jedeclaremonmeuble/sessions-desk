@@ -268,6 +268,7 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
 #dstick #dacts { margin-left:auto; flex:0 0 auto; }
 #dstick #dacts .actions { margin:0; flex-wrap:nowrap; gap:6px; } #dstick #dacts button { padding:4px 11px; font-size:13px; white-space:nowrap; }
 .amenu { position:relative; display:inline-flex; } .amenu .amtg { font-weight:600; letter-spacing:1px; }
+.actions .favtg { padding-left:9px; padding-right:9px; font-size:15px; line-height:1; }   /* favori en vue : l'étoile seule */
 .ampop { position:absolute; right:0; top:calc(100% + 4px); z-index:30; display:flex; flex-direction:column; gap:2px; min-width:220px; padding:4px;
   background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); }
 .ampop[hidden] { display:none; } .ampop button { text-align:left; border-color:transparent; background:none; white-space:nowrap; }
