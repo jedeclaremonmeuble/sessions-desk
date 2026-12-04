@@ -2352,20 +2352,28 @@ function newMandateTicket(refs, mandates, o) {
 }
 const mandatesOf = it => { const t = hostOf(it, data).teams; return (t && t.mandates) || null; };
 // Le mandat dit EN TÊTE de la session (titre de la fiche, ligne de la liste, tuile de la mosaïque) : « ⚖ Sous mandat ·
-// <tickets> », '' sans mandat en vigueur sur l'un de ses tickets. Pure (testée : server/test/page-pure.test.ts).
-function mandateTag(tickets) {
+// <tickets> », '' sans mandat en vigueur sur l'un de ses tickets. `own` : la session a son propre mandat (le merge de
+// sa PR), dit après les tickets. Pure (testée : server/test/page-pure.test.ts).
+function mandateTag(tickets, own) {
   const on = (Array.isArray(tickets) ? tickets : []).filter(t => t && t.mandate).map(t => t.hd);
+  if (own) on.push(T('merge de sa PR', 'merging its PR'));
   return on.length ? T('⚖ Sous mandat · ', '⚖ Under mandate · ') + on.join(', ') : '';
 }
+// Le mandat de la session elle-même (posé depuis sa fiche), ou null.
+const ownMandateOf = it => { const t = hostOf(it, data).teams; return (it && it.sessionId && t && t.ownMandates && t.ownMandates[it.sessionId]) || null; };
 const mandateOn = it => {
-  const m = mandatesOf(it); if (!it || !it.sessionId || !m || !Object.keys(m).length) return '';
+  if (!it || !it.sessionId) return '';
+  const m = mandatesOf(it), own = !!ownMandateOf(it);
+  if (!m || !Object.keys(m).length) return mandateTag([], own);
   const v = validationsOf(it), items = v && v.items, id = sessionTicket(it, tk(), items);
-  return mandateTag(mandateTickets(items, id ? refOf(id) : null, m, it.sessionId));
+  return mandateTag(mandateTickets(items, id ? refOf(id) : null, m, it.sessionId), own);
 };
 function mandateTagEl(it, cls) {
   const x = mandateOn(it); if (!x) return null;
   const s = el('span', cls + ' mandate', x);
-  s.title = T('Mandat en vigueur : sur ce ticket, une validation métier vaut ton go (code, réponse dans le fil, merge). Il se retire sous les validations de la session.', 'Mandate in force: on this ticket, a business validation is your go (code, reply in the thread, merge). Withdraw it under the session’s business validations.');
+  s.title = ownMandateOf(it)
+    ? T('Mandat en vigueur sur cette session : elle merge la PR de sa branche sans ton go, contrôles verts. Sur un ticket nommé, une validation métier vaut aussi ton go. Il se retire dans la fiche de la session.', 'Mandate in force on this session: it merges the PR of its branch without your go, checks green. On a named ticket, a business validation is your go too. Withdraw it in the session’s detail.')
+    : T('Mandat en vigueur : sur ce ticket, une validation métier vaut ton go (code, réponse dans le fil, merge). Il se retire sous les validations de la session.', 'Mandate in force: on this ticket, a business validation is your go (code, reply in the thread, merge). Withdraw it under the session’s business validations.');
   return s;
 }
 // Ce que la page tape dans la session au moment où le mandat est donné : sans cela, elle ne l'apprenait qu'à son
@@ -2398,6 +2406,50 @@ async function setMandate(hd, on, it) {
     catch (e) { woke = String((e && e.message) || e); }
   }
   say(T('Mandat donné sur ' + hd, 'Mandate given on ' + hd) + (woke === null ? '' : woke ? T(' · session non prévenue : ', ' · session not told: ') + woke : T(' · la session est prévenue', ' · the session is told')));
+}
+// La ligne tapée dans la session quand son propre mandat est donné (même raison que `mandateWake`). Pure (testée).
+function ownMandateWake() {
+  return '⚖ Mandat posé à l’instant sur cette session, depuis Sessions Desk. Relis ses limites (node "$HOME/.claude/scripts/teams-watcher/teams-watcher.ts" mandate status), '
+    + 'puis reprends maintenant ce qui attendait dans ces limites seulement : le merge de la pull request de ta branche, contrôles verts. Le reste attend, comme avant.';
+}
+// Mandat de la session elle-même : pour celle qui n'a ni ticket ni question métier. Il ne couvre que le merge de la PR
+// de sa branche ; même dialogue de confirmation, même réveil immédiat que le mandat d'un ticket.
+async function setOwnMandate(on, it) {
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const ok = await formDialog('teamdlg', (d, end) => {
+    d.append(el('div', 'askq', on ? T('Donner mandat à cette session ?', 'Give a mandate to this session?') : T('Retirer le mandat de cette session ?', 'Withdraw this session’s mandate?')));
+    d.append(el('div', 'askbody', on
+      ? T('Elle mergera sans ton go la pull request de la branche de son dossier, une fois tous ses contrôles verts, et suivra sa livraison par la chaîne du dépôt.', 'It will merge the pull request of its folder’s branch without your go, once every check is green, and follow its release through the repository’s chain.')
+      : T('Le merge de sa pull request attendra de nouveau ton go.', 'Merging its pull request will wait for your go again.')));
+    if (on) d.append(el('div', 'askbody', T('Rien d’autre n’est couvert : une autre PR, un message à une personne, les données de production, une opération de masse, un flag, un réglage, l’argent ou les droits te sont rendus. Le mandat s’éteint seul au bout de 30 jours.', 'Nothing else is covered: another PR, a message to a person, production data, a mass operation, a flag, a setting, money or access rights come back to you. The mandate ends by itself after 30 days.')));
+    const no = el('button', '', T('Annuler', 'Cancel')), yes = el('button', 'primary', on ? T('Donner mandat', 'Give the mandate') : T('Retirer le mandat', 'Withdraw the mandate'));
+    no.onclick = () => end(null); yes.onclick = () => end(true);
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(btns);
+  });
+  if (!ok) return;
+  const r = await postJson('/api/teams-mandate', { sessionId: it.sessionId, on });
+  if (r && r.error) return say(r.error);
+  if (!on) return say(T('Mandat de la session retiré', 'Session mandate withdrawn'));
+  let woke = null;
+  if (it.kind === 'open' && it.pid) {
+    try { woke = (await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: ownMandateWake() }) })).json()).error || ''; }
+    catch (e) { woke = String((e && e.message) || e); }
+  }
+  say(T('Mandat donné à la session', 'Mandate given to the session') + (woke === null ? '' : woke ? T(' · session non prévenue : ', ' · session not told: ') + woke : T(' · la session est prévenue', ' · the session is told')));
+}
+// La ligne du mandat de la session, après celles de ses tickets : son bouton, et ce qui est parti sous ce mandat.
+function ownMandateRow(own, far, it) {
+  const l = el('div', 'tw mdt' + (own ? ' on' : ''), own
+    ? T('⚖ Mandat sur cette session depuis ' + atFr(own.at) + ' · jusqu’au ', '⚖ Mandate on this session since ' + atFr(own.at) + ' · until ') + new Date(own.until).toLocaleDateString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit' }) + T(' : merge de la PR de sa branche', ': merging the PR of its branch')
+    : T('Session : pas de mandat, le merge de sa PR attend ton go', 'Session: no mandate, merging its PR waits for your go'));
+  if (canWrite && !far) {
+    const b = el('button', 'vtk', own ? T('Retirer le mandat', 'Withdraw the mandate') : T('Donner mandat à cette session', 'Give this session a mandate'));
+    b.title = own ? T('Le merge de sa pull request attendra de nouveau ton go', 'Merging its pull request will wait for your go again') : T('Elle mergera la PR de sa branche sans ton go, contrôles verts. Rien d’autre.', 'It will merge the PR of its branch without your go, checks green. Nothing else.');
+    b.onclick = e => { e.stopPropagation(); void setOwnMandate(!own, it); };
+    l.append(b);
+  }
+  for (const a of (own && own.acts) || []) l.append(el('div', 'tx' + (a.what === 'stop' ? ' alert' : ''), mandateActLine(a)));
+  return l;
 }
 // Les lignes de mandat d'une session, sous ses validations : chaque ticket avec son bouton, et le journal de ce qui
 // est parti sous mandat. `far` : session d'un autre poste, on lit sans commander.
@@ -9385,7 +9437,9 @@ function renderDetail(force) {
       () => { const v = validationsOf(it); return v ? v.items : []; }, false, it.sessionId);
     wait.append(box);
   }
-  if (dmand.length) { const box = el('div', 'twaits mdts'); box.append(...mandateRows(dmand, !!it.machine, it)); wait.append(box); }
+  // Mandat de la session : proposé à toute session ouverte de ce poste (elle peut n'avoir ni ticket ni question), montré tant qu'il est en vigueur.
+  const down = ownMandateOf(it), ownRow = !!(hostOf(it, data).teams && it.sessionId && (down || (it.kind === 'open' && !it.machine && canWrite)));
+  if (dmand.length || ownRow) { const box = el('div', 'twaits mdts'); box.append(...mandateRows(dmand, !!it.machine, it)); if (ownRow) box.append(ownMandateRow(down, !!it.machine, it)); wait.append(box); }
   // Les points de la session après les réponses de collègues et les validations : plus longs, moins urgents.
   { const pb = pointsBlock(it); if (pb) wait.append(pb); }
   { const n = $('ctxwn'), k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; ctxTab.todo = k; if (n) n.textContent = k ? ' · ' + k : ''; }

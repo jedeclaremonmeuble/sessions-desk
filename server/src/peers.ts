@@ -135,7 +135,7 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   if (sv) out.server = { version: typeof sv.version === 'string' ? sv.version : null, commit: typeof sv.commit === 'string' ? sv.commit : null };
   const t = obj(st.teams);
   const chats = t ? chatCounts(t.conversations) : null;
-  if (t) out.teams = { enabled: t.enabled, reminders: t.reminders, ...(obj(t.hub) ? { hub: t.hub } : {}), ...(chats ? { conversations: chats } : {}), ...(Array.isArray(t.digests) ? { digests: t.digests } : {}), sessions: own(t.sessions, ids), inbound: own(t.inbound, ids), validations: own(t.validations, ids), ...(obj(t.mandates) ? { mandates: t.mandates } : {}), ...(obj(t.rooms) ? { rooms: own(t.rooms, ids) } : {}) };
+  if (t) out.teams = { enabled: t.enabled, reminders: t.reminders, ...(obj(t.hub) ? { hub: t.hub } : {}), ...(chats ? { conversations: chats } : {}), ...(Array.isArray(t.digests) ? { digests: t.digests } : {}), sessions: own(t.sessions, ids), inbound: own(t.inbound, ids), validations: own(t.validations, ids), ...(obj(t.mandates) ? { mandates: t.mandates } : {}), ...(obj(t.ownMandates) ? { ownMandates: own(t.ownMandates, ids) } : {}), ...(obj(t.rooms) ? { rooms: own(t.rooms, ids) } : {}) };
   out.autoClose = own(st.autoClose, ids);
   if (obj(st.relaunchLater)) out.relaunchLater = own(st.relaunchLater, ids);   // absent d'un pair plus ancien
   if (obj(st.snoozed)) out.snoozed = own(st.snoozed, ids);                      // idem
