@@ -1,15 +1,15 @@
 // Canaux suivis (teams-watcher.ts) : les conversations d'un canal d'équipe dans la vue par conversation — clé de fil,
 // réglage, lecture d'un canal, « à voir » selon le niveau, pointage « Vu », conversation confiée à une session,
-// réponse depuis la page.
+// réponse depuis la page, canal qui ouvre une session à chaque nouveau post.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { PROTECTED } from '../src/config-edit.ts';
 import {
-  CHANNELS_MAX, chanThreadFrom, channelKey, channelMessagesPath, channelRepliesPath, channelRows, sendChannelReply, channelSeenTargets, channelThreadKey, conversationsView, conversationThread, defaultChannels,
+  CHANNELS_MAX, chanThreadFrom, channelKey, channelMembersPath, channelMessagesPath, channelRepliesPath, channelRows, sendChannelReply, channelSeenTargets, channelThreadKey, conversationsView, conversationThread, defaultChannels,
   defaultConfig, defaultConversations, channelChats, channelFirstBurst, defaultInbound, linkConversation, loginScope, moveSession, runLinks, serveGraph, sessionChats, unlinkConversation, markConversationSeen, normChannels, readChannels, runChannels, setOwner, threadRef, writeSummary,
-  type ChannelPick, type LinkDeps, type LinkState, type ChannelState, type ChanThread, type ConvState, type GraphMessage,
+  type ChannelOpenDeps, type ChannelPick, type LinkDeps, type LinkState, type ChannelState, type ChanThread, type ConvState, type GraphMessage,
 } from '../src/teams-watcher.ts';
 
 const ME = 'me-id', OTHER = 'other-id';
@@ -46,7 +46,7 @@ describe('clé de fil et réglage', () => {
       { team: TEAM.toUpperCase(), channel: CHAN, level: 'all' }, { team: TEAM, channel: CHAN, level: 'mine' }, { team: TEAM, channel: CHAN2 },
       { team: 'x', channel: CHAN }, { team: TEAM, channel: '19:x/../y@thread.v2' }, 'n’importe quoi',
     ] });
-    expect(c).toEqual({ enabled: true, reply: false, everyMinutes: 2, days: 90, list: [{ team: TEAM, channel: CHAN, level: 'all' }, { team: TEAM, channel: CHAN2, level: 'mine' }] });
+    expect(c).toEqual({ enabled: true, reply: false, open: [], openMax: 5, everyMinutes: 2, days: 90, list: [{ team: TEAM, channel: CHAN, level: 'all' }, { team: TEAM, channel: CHAN2, level: 'mine' }] });
     const many = Array.from({ length: 20 }, (_, i) => ({ team: TEAM, channel: `19:canal${i}@thread.v2` }));
     expect(normChannels({ list: many }).list).toHaveLength(CHANNELS_MAX);
   });
@@ -54,6 +54,22 @@ describe('clé de fil et réglage', () => {
     expect(loginScope(defaultConfig)).not.toContain('ChannelMessage.Read.All');
     const on = loginScope({ ...defaultConfig, channels: { ...defaultChannels, enabled: true } });
     for (const s of ['Team.ReadBasic.All', 'Channel.ReadBasic.All', 'ChannelMessage.Read.All', 'Chat.Read']) expect(on.split(' ')).toContain(s);
+  });
+  test('canaux qui ouvrent une session : seulement des canaux suivis, une fois chacun, dossier et modèle bien formés ; plafond borné ; « login » ne demande les membres qu’alors ; réglages protégés', () => {
+    const c = normChannels({ enabled: true, openMax: 0, list: [{ team: TEAM, channel: CHAN }, { team: TEAM, channel: CHAN2 }], open: [
+      { team: TEAM.toUpperCase(), channel: CHAN, cwd: ' C:\\travail ', model: 'modele-1' }, { team: TEAM, channel: CHAN, cwd: 'ailleurs' },
+      { team: TEAM, channel: '19:inconnu@thread.v2' }, { team: TEAM, channel: CHAN2, model: 'pas un modèle !' }, 'rien',
+    ] });
+    expect(c.open).toEqual([{ team: TEAM, channel: CHAN, cwd: 'C:\\travail', model: 'modele-1' }]);
+    expect(c.openMax).toBe(1);
+    expect(normChannels({ openMax: 500 }).openMax).toBe(50);
+    expect(normChannels({ list: [{ team: TEAM, channel: CHAN2 }], open: [{ team: TEAM, channel: CHAN2 }] }).open).toEqual([{ team: TEAM, channel: CHAN2, cwd: '', model: '' }]);
+    const open = [{ team: TEAM, channel: CHAN, cwd: '', model: '' }];
+    expect(loginScope({ ...defaultConfig, channels: { ...defaultChannels, enabled: true } })).not.toContain('ChannelMember.Read.All');
+    expect(loginScope({ ...defaultConfig, channels: { ...defaultChannels, open } })).not.toContain('ChannelMember.Read.All');
+    expect(loginScope({ ...defaultConfig, channels: { ...defaultChannels, enabled: true, open } }).split(' ')).toContain('ChannelMember.Read.All');
+    for (const p of ['modules.teams.channels.open', 'modules.teams.channels.openMax']) expect(PROTECTED).toContain(p);
+    expect(channelMembersPath(TEAM, CHAN)).toBe(`/teams/${TEAM}/channels/19%3A0123456789abcdef%40thread.v2/members`);
   });
   test('répondre dans un canal : éteint par défaut, un vrai « true » l’allume, et « login » ne demande le droit d’écrire qu’alors ; la page ne change pas ce réglage', () => {
     expect(normChannels({ enabled: true, reply: 'oui' }).reply).toBe(false);
@@ -148,7 +164,7 @@ describe('passe et fichiers', () => {
   test('première lecture : conversations, noms du canal et de l’équipe ; rien n’est à voir (on part de maintenant)', async () => {
     const calls: string[] = [];
     const g = graph({ '/messages?': posts(msg('100', T0 - MIN, '<p>Bonjour à tous</p>'), msg('90', T0 - 20 * DAY, '<p>vieux</p>')), '/channels/': { displayName: 'Support' }, [`/teams/${TEAM}?`]: { displayName: 'Équipe' } }, calls);
-    expect(await runChannels(dir, cfg(), ME, g, { dryRun: false, now: T0 })).toEqual({ read: 1, threads: 1, errors: [] });
+    expect(await runChannels(dir, cfg(), ME, g, { dryRun: false, now: T0 })).toEqual({ read: 1, threads: 1, errors: [], opened: 0 });
     const st = readChannels(dir)!;
     expect(st.channels[channelKey(TEAM, CHAN)]).toMatchObject({ label: 'Support', teamLabel: 'Équipe', since: T0, readAt: T0, level: 'all' });
     expect(Object.keys(st.threads)).toEqual([key('100')]);
@@ -181,6 +197,105 @@ describe('passe et fichiers', () => {
     await runChannels(dir, cfg([{ team: TEAM, channel: CHAN2, level: 'mine' }]), ME, ok, { dryRun: false, now: T0 + 20 * MIN });
     expect(Object.keys(readChannels(dir)!.threads).sort()).toEqual([key('200', CHAN2), key('201', CHAN2)]);
     expect(Object.keys(readChannels(dir)!.channels)).toEqual([channelKey(TEAM, CHAN2)]);
+  });
+  describe('canal qui ouvre une session', () => {
+    const WORK = 'C:\\travail\\canal';
+    const ocfg = (o: { openMax?: number; cwd?: string; level?: 'all' | 'mine'; open?: boolean } = {}) => {
+      const c = cfg([{ team: TEAM, channel: CHAN, level: o.level ?? 'all' }]);
+      c.channels = { ...c.channels, openMax: o.openMax ?? 5, open: o.open === false ? [] : [{ team: TEAM, channel: CHAN, cwd: o.cwd ?? WORK, model: '' }] };
+      return c;
+    };
+    const INSIDE = [{ userId: OTHER, email: 'Camille.Martin@Example.com' }, { userId: ME, email: 'alex@example.com' }];
+    function deps(members: { userId?: string | null; email?: string | null }[] | Error = INSIDE, cwd = ''): ChannelOpenDeps & { asked: number } {
+      let n = 0;
+      const d: ChannelOpenDeps & { asked: number } = { asked: 0, domains: ['example.com'], cwd, model: '', newId: () => `${++n}1111111-1111-4111-8111-111111111111`,
+        members: async () => { d.asked++; if (members instanceof Error) throw members; return members; } };
+      return d;
+    }
+    const names = { '/channels/': { displayName: 'Support' }, [`/teams/${TEAM}?`]: { displayName: 'Équipe' } };
+    const read = (c: ReturnType<typeof ocfg>, now: number, d: ChannelOpenDeps | undefined, ...roots: GraphMessage[]) => runChannels(dir, c, ME, graph({ '/messages?': posts(...roots), ...names }), { dryRun: false, now, open: d });
+    const links = () => (JSON.parse(readFileSync(join(dir, '_links.json'), 'utf8')) as LinkState).chats;
+    const linked = () => { try { return Object.keys(links()); } catch { return []; } };
+    const auto = (root: string) => readChannels(dir)!.threads[key(root)]?.auto;
+    const old = msg('100', T0 - MIN, '<p>déjà là</p>');
+
+    test('un nouveau post d’un collègue interne ouvre une session, à qui la conversation est confiée ; ni ce qui était là, ni une réponse, ni l’utilisateur, ni une application', async () => {
+      const d = deps();
+      expect(await read(ocfg(), T0, d, old)).toMatchObject({ opened: 0 });
+      expect(d.asked).toBe(0);
+      const r = await read(ocfg(), T0 + 10 * MIN, d,
+        msg('100', T0 - MIN, '<p>déjà là</p>', { replies: [msg('101', T0 + 5 * MIN, '<p>une réponse</p>')] }),
+        msg('200', T0 + 6 * MIN, '<p>Le service est en panne</p>', { subject: 'Panne' }),
+        mine('300', T0 + 7 * MIN, '<p>mon post</p>'),
+        msg('400', T0 + 8 * MIN, '<p>Alerte</p>', { from: { application: { displayName: 'Robot' } } }));
+      expect(r).toMatchObject({ opened: 1, errors: [] });
+      expect(d.asked).toBe(1);
+      expect(linked()).toEqual([key('200')]);
+      expect(links()[key('200')]).toMatchObject({ sessionId: '11111111-1111-4111-8111-111111111111', fresh: true, cwd: WORK, upTo: 0, n: 0 });
+      expect([auto('100'), auto('200'), auto('300'), auto('400')]).toEqual([undefined, 'opened', undefined, undefined]);
+      expect(channelRows(readChannels(dir), undefined, T0 + 11 * MIN, { v: 1, chats: links() }).find((x) => x.chatId === key('200'))).toMatchObject({ auto: 'opened', ball: 'session', sessions: [{ role: 'linked' }] });
+      // La session s'ouvre par le chemin d'une conversation confiée : le post, le dossier du canal.
+      writeFileSync(join(dir, '_conversations.json'), JSON.stringify({ v: 1, since: T0 - DAY, at: T0, chats: {} } satisfies ConvState));
+      const opened: { prompt: string; where: { cwd: string; model: string } }[] = [];
+      await runLinks(dir, { inbound: defaultInbound }, [], { sessions: async () => [], send: async () => null, reopen: async () => null, open: async (_s, prompt, where) => { opened.push({ prompt, where }); return null; } }, { dryRun: false, now: T0 + 10 * MIN });
+      expect(opened).toHaveLength(1);
+      expect(opened[0]!.where.cwd).toBe(WORK);
+      expect(opened[0]!.prompt).toContain('« Équipe › Support — Panne »');
+      expect(opened[0]!.prompt).toContain('« Le service est en panne »');
+      // Une réponse sous ce post ne rouvre rien : elle ira à la même session.
+      expect(await read(ocfg(), T0 + 20 * MIN, d, msg('200', T0 + 6 * MIN, '<p>Le service est en panne</p>', { subject: 'Panne', replies: [msg('201', T0 + 15 * MIN, '<p>toujours en panne</p>')] }))).toMatchObject({ opened: 0 });
+      expect(linked()).toEqual([key('200')]);
+      expect(d.asked).toBe(1);
+    });
+    test('plafond : au-delà, le post reste à voir quel que soit le niveau et la ligne dit pourquoi ; 24 h plus tard le canal ouvre de nouveau, sans revenir sur le post retenu', async () => {
+      const c = ocfg({ openMax: 1, level: 'mine' }), d = deps();
+      await read(c, T0, d, old);
+      expect(await read(c, T0 + 10 * MIN, d, msg('200', T0 + 6 * MIN, '<p>premier</p>'), msg('201', T0 + 7 * MIN, '<p>second</p>'))).toMatchObject({ opened: 1, errors: [] });
+      expect([auto('200'), auto('201')].sort()).toEqual(['capped', 'opened']);
+      const capped = auto('200') === 'capped' ? '200' : '201';
+      expect(channelRows(readChannels(dir), undefined, T0 + 11 * MIN, { v: 1, chats: links() }).find((x) => x.chatId === key(capped))).toMatchObject({ auto: 'capped', unseen: true, ball: null, sessions: [] });
+      expect(readChannels(dir)!.opens).toEqual({ [channelKey(TEAM, CHAN)]: [T0 + 10 * MIN] });
+      expect(await read(c, T0 + 10 * MIN + DAY, d, msg('202', T0 + DAY, '<p>le lendemain</p>'))).toMatchObject({ opened: 1 });
+      expect(auto(capped)).toBe('capped');
+      expect(linked()).toHaveLength(2);
+      expect(readChannels(dir)!.opens).toEqual({ [channelKey(TEAM, CHAN)]: [T0 + 10 * MIN + DAY] });
+    });
+    test('auteur hors des domaines, ou inconnu des membres : rien ne s’ouvre, et on n’y revient pas', async () => {
+      const d = deps([{ userId: OTHER, email: 'camille@ailleurs.example.net' }]);
+      await read(ocfg(), T0, d, old);
+      expect(await read(ocfg(), T0 + 10 * MIN, d, msg('200', T0 + 6 * MIN, '<p>bonjour</p>'), msg('201', T0 + 7 * MIN, '<p>invité</p>', { from: { user: { id: 'invite', displayName: 'Invité' } } }))).toMatchObject({ opened: 0, errors: [] });
+      expect([auto('200'), auto('201')]).toEqual(['skipped', 'skipped']);
+      expect(linked()).toEqual([]);
+      expect(await read(ocfg(), T0 + 20 * MIN, deps(), msg('200', T0 + 6 * MIN, '<p>bonjour</p>'))).toMatchObject({ opened: 0 });
+    });
+    test('membres illisibles, ou aucun dossier : l’erreur est dite et le post attend ; il s’ouvre à la passe qui peut', async () => {
+      await read(ocfg(), T0, deps(), old);
+      const r = await read(ocfg(), T0 + 10 * MIN, deps(new Error('403 Forbidden')), msg('200', T0 + 6 * MIN, '<p>bonjour</p>'));
+      expect(r).toMatchObject({ opened: 0, errors: ['canal Équipe › Support : session non ouverte — 403 Forbidden'] });
+      expect(auto('200')).toBe('new');
+      const none = await read(ocfg({ cwd: '' }), T0 + 12 * MIN, deps(), msg('200', T0 + 6 * MIN, '<p>bonjour</p>'));
+      expect(none.opened).toBe(0);
+      expect(none.errors[0]).toMatch(/un dossier \(cwd\) est à donner/);
+      expect(auto('200')).toBe('new');
+      // Le dossier des demandes entrantes sert à défaut ; le canal n'a pas besoin d'être relu pour décider.
+      expect(await read(ocfg({ cwd: '' }), T0 + 13 * MIN, deps(INSIDE, 'C:\\travail'))).toMatchObject({ opened: 1, read: 0 });
+      expect(links()[key('200')]).toMatchObject({ fresh: true, cwd: 'C:\\travail' });
+    });
+    test('canal pas inscrit : rien ; inscrit ensuite : ses posts déjà connus n’ouvrent rien ; conversation déjà confiée à la main : laissée', async () => {
+      const d = deps();
+      await read(ocfg({ open: false }), T0, d, old);
+      expect(await read(ocfg({ open: false }), T0 + 10 * MIN, d, msg('200', T0 + 6 * MIN, '<p>bonjour</p>'))).toMatchObject({ opened: 0 });
+      expect(auto('200')).toBeUndefined();
+      expect(await read(ocfg(), T0 + 20 * MIN, d, msg('200', T0 + 6 * MIN, '<p>bonjour</p>'))).toMatchObject({ opened: 0 });
+      expect(d.asked).toBe(0);
+      // Sans les dépendances d'ouverture (essai à blanc d'une passe), le post attend ; confié entre-temps, il est laissé.
+      await read(ocfg(), T0 + 30 * MIN, undefined, msg('500', T0 + 25 * MIN, '<p>nouveau</p>'));
+      expect(auto('500')).toBe('new');
+      expect(linkConversation(dir, key('500'), '99999999-9999-4999-8999-999999999999', T0 + 31 * MIN)).toBeNull();
+      expect(await read(ocfg(), T0 + 32 * MIN, d)).toMatchObject({ opened: 0 });
+      expect(auto('500')).toBe('skipped');
+      expect(links()[key('500')]!.sessionId).toBe('99999999-9999-4999-8999-999999999999');
+    });
   });
   test('la passe dit à la vue si « Répondre » est offert', async () => {
     const g = graph({ '/messages?': posts(msg('100', T0 - MIN, '<p>Bonjour</p>')), '/channels/': { displayName: 'Support' }, [`/teams/${TEAM}?`]: { displayName: 'Équipe' } });

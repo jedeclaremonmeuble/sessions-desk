@@ -418,6 +418,8 @@ function renderChats() {
         row.append(m);
       }
       const s = el('div', 'cs');
+      if (r.auto === 'capped') { const x = el('span', 'lerr', T('aucune session ouverte : le plafond de ce canal est atteint (openMax, sur 24 h) — à toi de voir, ou « Confier »', 'no session opened: this channel’s cap is reached (openMax, over 24 h) — yours to look at, or "Hand over"')); s.append(x); }
+      else if (r.auto === 'opened') s.append(el('span', 'tag link', T('session ouverte par ce post', 'session opened by this post')));
       if (r.ball === 'reply') s.append(el('span', 'tag toreply', T('à toi de répondre', 'your turn to reply') + (r.why ? ' — ' + CHAT_WHY[r.why] : '')));
       else if (r.ball === 'session') s.append(el('span', 'tag ses', r.link ? (r.link.pending ? T('confié — remise à la session en cours', 'handed over — delivery to the session in progress') : T('confié — la session a reçu ce message', 'handed over — the session received this message')) : T('une session a reçu ce message', 'a session received this message')));
       if (r.link && r.ball !== 'session') s.append(el('span', 'tag link', T('🔗 fil confié', '🔗 thread handed over')));

@@ -26,6 +26,8 @@ export const PROTECTED = [
   'modules.teams.readScope', 'modules.teams.sendScope', 'modules.teams.roomScope', 'modules.teams.serverUrl',
   // Écrire dans un canal, c'est écrire en public : ce réglage ne se change pas depuis la page.
   'modules.teams.channels.reply',
+  // Un canal qui ouvre des sessions lance un programme, dans un dossier donné.
+  'modules.teams.channels.open', 'modules.teams.channels.openMax',
 ] as const;
 export const KEEP_BACKUPS = 5;
 
