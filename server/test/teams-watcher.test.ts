@@ -307,6 +307,8 @@ describe('relances (D6, D9)', () => {
     expect(t).not.toMatch(/[\r\n]/);
     expect(t).toContain('Relance Teams 1/2'); expect(t).toContain('« Camille »'); expect(t).toContain('envoi autonome · relance 1'); expect(t).toContain('act dismiss sess-1 1');
     expect(reminderText(openWait(), 3, 3, true, 'x')).toContain('Alex demande une relance');
+    // La date du message relancé est écrite même quand c'est la personne qui relance (pas de « depuis » alors).
+    expect(reminderText(openWait(), 3, 3, true, 'x')).toMatch(/à ton message du \d\d\/\d\d \d\d:\d\d « /);
   });
 });
 
