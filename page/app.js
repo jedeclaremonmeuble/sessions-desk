@@ -8235,8 +8235,11 @@ function actionBar(holder, it, list) {
   if (holder.dataset.sig === sig) return;
   holder.dataset.sig = sig;
   const key = it.key, box = el('div', 'actions');
-  const button = a => {
-    const b = el('button', a.primary ? 'primary' : a.busy ? 'sending' : null, a.label);
+  // Favori en vue : l'étoile seule (☆ / ★), son libellé complet en infobulle ; dans le menu « ⋯ », le libellé entier.
+  const button = (a, compact) => {
+    const star = compact && a.id === 'fav';
+    const b = el('button', a.primary ? 'primary' : a.busy ? 'sending' : null, star ? (a.on ? '★' : '☆') : a.label);
+    if (star) { b.classList.add('favtg'); b.setAttribute('aria-label', a.label.replace(/^\W+\s*/u, '')); b.setAttribute('aria-pressed', String(!!a.on)); }
     b.dataset.act = a.id; if (a.busy) b.setAttribute('aria-busy', 'true');
     b.title = a.disabled && a.why ? a.why : a.title;
     b.disabled = a.disabled;
@@ -8244,13 +8247,13 @@ function actionBar(holder, it, list) {
     b.onclick = () => { closeActionMenus(); const cur = byKey(key) || it; const f = ACTION_RUN[a.id]; if (f) f(cur.kind === 'run' && it.kind === 'run' ? pickRun(cur) : cur); };
     return b;
   };
-  // En vue : l'action principale et les gestes de tous les jours (onglet, fermer, rouvrir, reprendre) ; le reste
+  // En vue : l'action principale et les gestes de tous les jours (onglet, favori, fermer, rouvrir, reprendre) ; le reste
   // dans le menu « ⋯ », sauf s'il n'y en a qu'une (un menu pour un seul bouton ne fait rien gagner).
   // Écran étroit : seuls restent en vue « Interrompre » et l'action principale quand elle sert depuis un téléphone
   // (rouvrir, reprendre — pas « Afficher l'onglet », qui agit sur l'écran du poste) ; le reste est dans « ⋯ ».
   const inView = a => narrow ? a.id === 'interrupt' || (a.primary && a.id !== 'focus') : a.primary || ACTIONS_IN_VIEW.has(a.id);
   const inMenu = list.filter(a => !inView(a)), shown = inMenu.length > 1 ? list.filter(a => !inMenu.includes(a)) : list;
-  for (const a of shown) box.append(button(a));
+  for (const a of shown) box.append(button(a, shown !== list));
   if (shown !== list) {
     const wrap = el('span', 'amenu'), tg = el('button', 'amtg', '⋯'), pop = el('div', 'ampop');
     tg.title = T('Autres actions : ', 'More actions: ') + inMenu.map(a => a.label.replace(/^\W+\s*/u, '')).join(' · ');
@@ -8261,7 +8264,7 @@ function actionBar(holder, it, list) {
   }
   holder.replaceChildren(box);
 }
-const ACTIONS_IN_VIEW = new Set(['focus', 'interrupt', 'close', 'reopen', 'resume', 'takeover']);
+const ACTIONS_IN_VIEW = new Set(['focus', 'interrupt', 'fav', 'close', 'reopen', 'resume', 'takeover']);
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
