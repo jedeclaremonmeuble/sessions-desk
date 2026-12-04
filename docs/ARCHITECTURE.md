@@ -818,10 +818,18 @@ waiting session. Opening a session marks it read, so it is no longer a tile when
 `chainCur`, and `chainNext` (pure, `mosaic-page.test.ts`) puts it back at its place among the session tiles to
 find the one that follows, wrapping at the end. A session just answered is skipped while the state still shows it
 unchanged (`chainSent`, the rule of `mosaicLeft`). A `storage` listener applies a sort or a toggle changed in another
-window. An answer to a dialog given from the detail (`answerKeys`, the "all recommended" run) chains through
-`chainAfterDialog`: the screen is read again until it shows no dialog twice in a row (`chainDialogStep`, pure), and
-another question on screen, or another key sent to the session, stops it. Nothing chains from a queued message, a
-key of the key pad or a tile of the mosaic.
+window. **The page moves on before the send** (`chainAhead`): the next session is selected at the click and the
+request (`chainPost`) runs behind, one after the other on the mosaic's queue (`mosaicQueued`), without the `sending`
+flag — the next reply box stays usable. Until the request returns, the session is hidden from the order by a pending
+mark in `chainSent`; refused, the mark goes, the text returns as the session's draft (`chainDraftBack`) and the
+refusal is kept in `chainFails`. With no other session waiting, `chainAhead` does nothing and the ordinary send runs.
+The band above the reply box (`#chainbar`, `chainBar`, redrawn with the detail) shows that chaining is on, the
+session that follows and how many wait (`chainView`, pure), and the refusals of `chainFails`. Its "Seen, next"
+button (`chainSkip`, key `s`) acknowledges the session shown and selects the next one, nothing sent. An answer to a single
+dialog given from the detail (`answerKeys`) chains as soon as `/api/keys` accepted it. A series of questions (tabs)
+and the "all recommended" run go through `chainAfterDialog`: the screen is read again until it shows no dialog twice
+in a row (`chainDialogStep`, pure), and another question on screen, or another key sent to the session, stops it.
+Nothing chains from a queued message, a key of the key pad or a tile of the mosaic.
 
 The state carries only the end of a session's last reply (900 characters). "Whole message" on a tile reads
 `/api/transcript` once and keeps the last text that ends like the part shown (`mosaicWhole`).

@@ -691,6 +691,10 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
 #compose .sendbox { gap:6px; }
 /* Au travail : l'indicateur de l'en-tête (glyphe qui tourne, verbe, chrono) répété au-dessus de la zone de réponse. */
 #compose .cbusy { display:flex; align-items:center; gap:6px; margin:0 0 6px; font-size:calc(12px * var(--subk, 1)); } #compose .cbusy[hidden] { display:none; }
+#compose .chainbar { display:flex; flex-direction:column; gap:4px; margin:0 0 6px; font-size:calc(12px * var(--subk, 1)); } #compose .chainbar[hidden] { display:none; }
+.chainbar .crow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; } .chainbar .cbt { color:var(--mute); min-width:0; overflow-wrap:anywhere; }
+.chainbar .cbon { color:var(--shell); border:1px solid var(--shell); border-radius:999px; padding:1px 9px; font-weight:600; white-space:nowrap; }
+.chainbar .cfail .cbt { color:var(--waiting); } .chainbar .quick { font-size:calc(11px * var(--subk, 1)); padding:1px 8px; }
 /* Proposition de prompt dans la zone vide : une ligne, coupée par « … » comme dans le terminal. */
 #sendtext.sugph:placeholder-shown { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #compose textarea.parea { flex:1 1 320px; width:auto; min-height:calc(1.4em + 18px); }

@@ -4967,11 +4967,125 @@ try { chainOn = localStorage.getItem(CHAIN_KEY) === '1'; } catch {}
 // Sessions auxquelles on vient de répondre (clé → la tuile au moment de l'envoi) : tant que l'état reçu les montre
 // encore telles quelles (15 s au plus, la règle de mosaicLeft), l'enchaînement ne revient pas dessus.
 const chainSent = new Map();
+// Envois partis derrière l'enchaînement et REFUSÉS (clé → { name, error, draft, cur : la tuile quittée }) : dits dans la bande tant qu'on ne les a pas
+// écartés ou qu'un envoi à la même session n'a pas réussi — la ligne d'état, elle, s'efface en 5 s.
+const chainFails = new Map();
+const chainPrune = now => { for (const [k, l] of [...chainSent]) if (now - l.at >= (l.done ? 15000 : 90000)) chainSent.delete(k); };
+// Ce que la bande dit de l'enchaînement. PURE (testée par server/test/mosaic-page.test.ts). `tiles` : tuiles encore à
+// traiter ; `cur` : la tuile de la session affichée si elle attendait, sinon null ; `key` : la session affichée.
+// → { waits : y répondre enchaîne ; next : clé de la suivante ou null — la première de l'ordre quand la session
+// affichée n'attendait pas, pour « passer à la suivante » ; count : sessions qui attendent, hors celle-ci }.
+function chainView(tiles, cur, sort, key) {
+  const list = (tiles || []).filter(t => t && t.kind === 'session' && t.key !== key), here = cur && cur.key ? cur : null;
+  const tie = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0), all = here ? list.concat([here]) : list.slice();
+  all.sort(sort === 'new' ? (a, b) => b.since - a.since || tie(a, b) : (a, b) => a.since - b.since || tie(a, b));
+  const i = here ? all.indexOf(here) : -1, rest = all.slice(i + 1).concat(all.slice(0, Math.max(i, 0)));
+  return { waits: !!here, next: rest.length ? rest[0].key : null, count: list.length };
+}
+// ── « VU, SUIVANTE » (bouton de la bande, touche s) : passer la session affichée sans y répondre. Elle est marquée vue
+// (ouvrir le détail le fait déjà pour un tour fini ; une session bloquée sur un dialogue reste bloquée) et la page
+// ouvre la suivante de l'ordre. Passée, elle revient à sa place dans l'ordre si elle attend toujours (un dialogue).
+function chainSkip() {
+  const it = selected && byKey(selected); if (!chainOn || !it || !data || it.kind === 'run') return false;
+  const cur = chainCur && chainCur.key === it.key ? chainCur : null, now = Date.now();
+  chainPrune(now);
+  // 4 s seulement (le temps que l'état reçu la montre lue) : une session bloquée sur un dialogue attend toujours.
+  if (cur) chainSent.set(cur.key, { state: cur.state, since: cur.since, text: cur.text, at: now - 11000, done: true });
+  const v = chainView(mosaicLeft(chainTiles(), chainSent, now), cur, mosaicView.sort, it.key);
+  if (!v.next) { say(T('aucune autre session ne t’attend', 'no other session waits for you')); chainBar(); return false; }
+  if (it.sessionId && (it.state === 'done' || it.state === 'ask' || mosaicCanSeen(it, canWrite))) post(sx(it, '/api/ack?id=' + it.sessionId)).catch(() => {});
+  const back = mosaicBack, name = label(it);
+  select(v.next, true); mosaicBack = back;
+  say((cur ? T('« ' + name + ' » : vue — ', '"' + name + '": seen — ') : '') + T('suivante : « ', 'next: "') + label(byKey(v.next)) + T(' »', '"'));
+  const i = $('sendtext'); if (i && !i.disabled && !NARROW.matches) i.focus();
+  return true;
+}
+// ── LA BANDE (#chainbar, au-dessus de la zone de réponse) : visible tant que l'enchaînement est actif — on sait ainsi
+// pourquoi la page change de session après une réponse —, avec la session qui suit, combien attendent, et « Arrêter ».
+// Elle porte aussi les envois refusés (chainFails), enchaînement actif ou non.
+function chainBar() {
+  const b = $('chainbar'); if (!b || !data) return;
+  const v = chainOn ? chainView(mosaicLeft(chainTiles(), chainSent, Date.now()), chainCur && chainCur.key === selected ? chainCur : null, mosaicView.sort, selected) : null;
+  const nx = v && v.next && byKey(v.next), fails = [...chainFails];
+  const sig = JSON.stringify([!!v, v && v.waits, nx ? label(nx) : '', v ? v.count : 0, selected, fails.map(([k, f]) => [k, f.name, f.error])]);
+  if (b.dataset.sig === sig) return;
+  b.dataset.sig = sig; b.hidden = !v && !fails.length; b.replaceChildren();
+  if (v) {
+    const row = el('div', 'crow'), others = n => n ? T(' · ' + n + ' en attente', ' · ' + n + ' waiting') : '';
+    const txt = !v.waits ? T('cette session ne t’attendait pas : y répondre n’enchaîne pas', 'this session was not waiting for you: replying to it does not chain') + others(v.count)
+      : nx ? T('suivante : « ', 'next: "') + label(nx) + T(' »', '"') + (v.count > 1 ? others(v.count) : '')
+      : T('aucune autre session ne t’attend', 'no other session waits for you');
+    const on = el('span', 'cbon', T('⏭ Enchaînement activé', '⏭ Chaining on')), off = el('button', 'quick', T('Arrêter', 'Stop'));
+    on.title = T('Une réponse à une session qui t’attend ouvre aussitôt la suivante, dans l’ordre de tri de la mosaïque ; l’envoi se fait derrière.', 'A reply to a session that waits for you opens the next one at once, in the sort order of the mosaic; the sending is done behind.');
+    off.type = 'button'; off.title = T('Désactiver l’enchaînement  ( ou ⏭ )', 'Turn chaining off  ( or ⏭ )'); off.onclick = () => chainSet(false);
+    row.append(on, el('span', 'cbt', txt));
+    if (nx) {
+      const sk = el('button', 'quick cskip', v.waits ? T('Vu, suivante ▸', 'Seen, next ▸') : T('Suivante ▸', 'Next ▸')); sk.type = 'button'; sk.onclick = () => chainSkip();
+      sk.title = (v.waits ? T('Marquer cette session vue et ouvrir la suivante, sans rien lui envoyer', 'Mark this session seen and open the next one, without sending it anything') : T('Ouvrir la première session qui attend', 'Open the first waiting session')) + T(' : « ', ': "') + label(nx) + T(' »  ( s )', '"  ( s )');
+      row.append(sk);
+    }
+    row.append(off); b.append(row);
+  }
+  for (const [key, f] of fails) {
+    const row = el('div', 'crow cfail'), go = el('button', 'quick', T('Ouvrir', 'Open')), no = el('button', 'quick', '✕');
+    go.type = no.type = 'button'; no.setAttribute('aria-label', T('Écarter', 'Dismiss'));
+    go.onclick = () => { if (byKey(key)) select(key, true); else { chainFails.delete(key); chainBar(); } };   // le refus reste dit jusqu'à « ✕ » ou un envoi réussi
+    no.onclick = () => { chainFails.delete(key); chainBar(); };
+    row.append(el('span', 'cbt', T('⚠ Non envoyé à « ', '⚠ Not sent to "') + f.name + T(' » : ', '": ') + f.error + (f.draft ? T(' — le texte est revenu dans sa zone de réponse', ' — the text is back in its reply box') : '')));
+    if (key !== selected) row.append(go);
+    row.append(no); b.append(row);
+  }
+}
+// Un texte refusé revient en brouillon de sa session, devant ce qu'on y aurait tapé depuis.
+function chainDraftBack(key, text) {
+  const had = draftLoad(sessionStorage, key), v = had && had !== text ? text + '\n' + had : text;
+  draftSave(sessionStorage, key, v); draftTell(key, v);
+  const t = $('sendtext'); if (t && t.dataset.key === key) { t.value = v; growArea(t); syncSendBtn(byKey(key)); }
+}
+// ── ENCHAÎNER AU CLIC : la page passe à la session suivante TOUT DE SUITE, l'envoi (plusieurs secondes : file des
+// actions du serveur, frappe dans le terminal) se fait derrière, les envois l'un après l'autre (mosaicQueued). Refusé :
+// la session revient dans l'ordre, la bande le dit jusqu'à ce qu'on l'écarte, et le texte revient en brouillon.
+// false : rien n'est fait (enchaînement inactif, session qui n'attendait pas, aucune autre n'attend) — à l'appelant
+// d'envoyer comme d'habitude. `o.post()` fait la demande et rend la réponse du serveur ; `o.clear()` vide la zone
+// juste avant de la quitter ; `o.draft` : le texte à rendre si l'envoi échoue.
+function chainAhead(it, cur, o) {
+  if (!chainOn || !cur || cur.key !== it.key || selected !== it.key) return false;
+  const now = Date.now(), name = label(it), was = chainSent.get(cur.key);
+  chainPrune(now);
+  const mark = { state: cur.state, since: cur.since, text: cur.text, at: now, done: false };
+  chainSent.set(cur.key, mark);
+  const next = chainNext(mosaicLeft(chainTiles(), chainSent, now), cur, mosaicView.sort);
+  if (!next) { if (was) chainSent.set(cur.key, was); else chainSent.delete(cur.key); return false; }
+  if (o.clear) o.clear();
+  chainFails.delete(it.key);
+  const back = mosaicBack;
+  select(next, true); mosaicBack = back;
+  say(T('envoi à « ' + name + ' »… — suivante : « ', 'sending to "' + name + '"… — next: "') + label(byKey(next)) + T(' »', '"'));
+  const i = $('sendtext'); if (i && !i.disabled && !NARROW.matches) i.focus();
+  void mosaicQueued(async () => {
+    let err = '';
+    try { const r = await o.post(); err = r && r.error ? String(r.error) : ''; } catch { err = T('échec de la demande', 'request failed'); }
+    if (chainSent.get(it.key) === mark) { if (err) chainSent.delete(it.key); else { mark.done = true; mark.at = Date.now(); } }
+    if (err) { chainFails.set(it.key, { name, error: err, draft: !!o.draft, cur }); if (o.draft) chainDraftBack(it.key, o.draft); say(T('non envoyé à « ', 'not sent to "') + name + T(' » : ', '": ') + err); }
+    else say(T('envoyé à « ' + name + ' »', 'sent to "' + name + '"'));
+    chainBar(); tick();
+  });
+  return true;
+}
+// Les demandes de chainAhead : une réponse tapée (commande inconnue : la page demande s'il faut forcer), une proposition.
+function chainPost(it, body) {
+  const post = b => fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(b) }).then(x => x.json());
+  return async () => {
+    let a = await post(body);
+    if (a.unknownCommand && !body.force) { if (!await unknownAsk(a.unknownCommand)) return { error: T('commande inconnue, non envoyée', 'unknown command, not sent') }; a = await post({ ...body, force: true }); }
+    return a;
+  };
+}
 const chainTiles = () => mosaicTiles(allItems().filter(it => !closingOf(it)), [], data.now);
 function chainNote() {
   const t = selected && data ? chainTiles().find(x => x.key === selected) : null;
   if (t) chainCur = { kind:'session', key: t.key, state: t.state, since: t.since, text: t.text };
-  else if (!selected || (chainCur && chainCur.key !== selected)) chainCur = null;
+  else if (!selected || (chainCur && chainCur.key !== selected)) chainCur = (selected && chainFails.get(selected) || {}).cur || null;   // envoi refusé : y revenir pour renvoyer enchaîne encore
 }
 function chainBtn(node) {
   const b = node || $('chainbtn'); if (!b) return;   // `node` : le bouton pas encore dans la page
@@ -4982,13 +5096,13 @@ function chainBtn(node) {
 function chainSet(on) {
   chainOn = !!on;
   try { localStorage.setItem(CHAIN_KEY, chainOn ? '1' : '0'); } catch {}
-  chainBtn(); say(chainOn ? T('enchaînement activé : une réponse ouvre la session suivante qui attend', 'chaining on: a reply opens the next waiting session') : T('enchaînement désactivé', 'chaining off'));
+  chainBtn(); chainBar(); say(chainOn ? T('enchaînement activé : une réponse ouvre la session suivante qui attend', 'chaining on: a reply opens the next waiting session') : T('enchaînement désactivé', 'chaining off'));
 }
 // Après un envoi réussi à `it` (`cur` : chainCur relevé AVANT l'envoi ; `sent` : ce que la ligne d'état en dit).
 function chainGo(it, cur, sent) {
   if (!chainOn || !cur || cur.key !== it.key || selected !== it.key) return false;
   const now = Date.now();
-  for (const [k, l] of [...chainSent]) if (now - l.at >= 15000) chainSent.delete(k);
+  chainPrune(now);
   chainSent.set(cur.key, { state: cur.state, since: cur.since, text: cur.text, at: now, done: true });
   const next = chainNext(mosaicLeft(chainTiles(), chainSent, now), cur, mosaicView.sort);
   if (!next) { say(sent + T(' — plus aucune autre session ne t’attend', ' — no other session waits for you')); return false; }
@@ -5023,8 +5137,8 @@ async function chainAfterDialog(it, cur, was) {
 }
 // Le tri ou l'enchaînement changés dans une autre fenêtre (la mosaïque est souvent sur un autre écran) valent ici aussi.
 addEventListener('storage', e => {
-  if (e.key === MOSAIC_VIEW_KEY) { mosaicView = mosaicViewOf(e.newValue); chainBtn(); if (mosaicMode && data) renderMosaic(); }
-  else if (e.key === CHAIN_KEY) { chainOn = e.newValue === '1'; chainBtn(); }
+  if (e.key === MOSAIC_VIEW_KEY) { mosaicView = mosaicViewOf(e.newValue); chainBtn(); chainBar(); if (mosaicMode && data) renderMosaic(); }
+  else if (e.key === CHAIN_KEY) { chainOn = e.newValue === '1'; chainBtn(); chainBar(); }
 });
 // La barre : un bouton par sorte (son compteur ; enfoncé = dans le filtre), les sessions au travail, le tri. Construite
 // une fois par ouverture, puis mise à jour en place : la refaire à chaque tour refermerait la liste du tri sous la souris.
@@ -8170,15 +8284,24 @@ async function sendReply(force = false) {
   const akey = 'reply:' + it.key;
   if (attBusy(akey)) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   const text = withAttachments(akey, inp.value);
-  if (!text) { const sg = suggestShown(it, inp); if (sg) { if (suggestKept && sg.endsWith('…')) fillSuggestion(); else launchSuggestion(it, sg, suggestGuessed, suggestKept); } return; }
+  if (!text) {
+    const sg = suggestShown(it, inp);
+    if (sg) {
+      if (suggestKept && sg.endsWith('…')) fillSuggestion();
+      else if (!chainAhead(it, chainCur, { post: chainPost(it, suggestGuessed ? { text: sg, guessed: true } : suggestKept ? { text: sg, kept: true } : { text: sg, suggestion: true }) })) launchSuggestion(it, sg, suggestGuessed, suggestKept);
+    }
+    return;
+  }
   if (!force && !await slashConfirm(text, cmdKey(it), '« ' + label(it) + ' »')) return;
   const queued = it.status === 'busy', cur = queued ? null : chainCur;
+  // Enchaînement : la page passe à la suivante sans attendre l'envoi (chainAhead), qui se fait derrière.
+  if (!queued && chainAhead(it, cur, { post: chainPost(it, force ? { text, force: true } : { text }), draft: text, clear: () => { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; clearAttachments(akey); } })) return;
   let sent = '';
   sending = true; inp.disabled = $('sendbtn').disabled = true; say(T((queued ? 'mise en file pour « ' : 'envoi à « ') + label(it) + ' »…', (queued ? 'queueing for "' : 'sending to "') + label(it) + '"…'));
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text, force: true } : { text }) })).json();
     if (r.unknownCommand && !force && await unknownAsk(r.unknownCommand)) { sending = false; return sendReply(true); }
-    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); sent = T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"'); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : sent); }
+    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); chainFails.delete(it.key); sent = T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"'); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : sent); }
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; if (sent) chainGo(it, cur, sent); tick();
 }
@@ -9385,7 +9508,8 @@ function renderDetail(force) {
       Promise.resolve(shortcutBar(sc, cmdKey(it), c => sendShortcut(live(), c))).catch(() => {});
       const hint = el('div', 'hint'); hint.id = 'sendhint'; box.append(hint);
       // Au travail : le même indicateur que l'en-tête, juste au-dessus de la zone (comme la ligne qui tourne au-dessus de l'invite du terminal).
-      const bz = el('div', 'cbusy busy'); bz.id = 'cbusy'; bz.hidden = true; compose.append(bz, box);
+      const bz = el('div', 'cbusy busy'); bz.id = 'cbusy'; bz.hidden = true;
+      const cb = el('div', 'chainbar'); cb.id = 'chainbar'; cb.hidden = true; compose.append(cb, bz, box);
       if (inp.value) requestAnimationFrame(() => growArea(inp));   // brouillon repris : la zone reprend sa hauteur (une fois dans la page)
     }
     const pr = el('div', 'prompts'); pr.id = 'prompts';
@@ -9643,6 +9767,7 @@ function renderDetail(force) {
     // comme s'il avait été tapé dans le terminal pendant le tour.
     const queue = it.status === 'busy', can = it.status === 'idle' || it.status === 'shell' || queue;
     inp.disabled = $('sendbtn').disabled = !can || sending;
+    chainBar();
     const bz = $('cbusy'), sig = it.state === 'busy' ? [it.since, it.spin && it.spin.verb, it.spin && it.spin.tokens].join('|') : '';
     if (bz && bz.dataset.sig !== sig) { bz.dataset.sig = sig; bz.hidden = !sig; bz.replaceChildren(...(sig ? [el('span', 'dot'), spinLabel(it)] : [])); }
     $('compose').classList.toggle('dlgwait', it.status === 'waiting');   // téléphone : zone masquée, la réponse se donne dans le dialogue au-dessus
@@ -10179,6 +10304,9 @@ async function submitAfterAnswer(it, was, send) {
 async function answerKeys(it, d, keys, expect, what, also) {
   const cur = chainCur;
   if (!await sendKeys(it, keys, expect, what, also)) return;
+  // Dialogue SEUL (permission, une question) : on enchaîne dès la touche acceptée, sans attendre qu'il se referme.
+  // Série de questions (onglets) : on reste jusqu'à ce que l'écran n'en montre plus.
+  if (!d.tabs) { chainGo(it, cur, T('réponse envoyée à « ' + label(it) + ' »', 'answer sent to "' + label(it) + '"')); return; }
   await submitAfterAnswer(it, d, o => sendKeys(it, [{ t: String(o.num) }], o.expect, T('réponses envoyées', 'answers sent')));
   await chainAfterDialog(it, cur, d.q);
 }
@@ -11764,6 +11892,7 @@ document.addEventListener('keydown', e => {
   else if (/^[1-9]$/.test(e.key) && $('dialog') && $('dialog').querySelectorAll('button.opt:not(.pk)')[+e.key - 1]) { e.preventDefault(); $('dialog').querySelectorAll('button.opt:not(.pk)')[+e.key - 1].click(); }
   else if (e.key === 'p' && suggestion && suggestKey === selected) { if (fillSuggestion()) e.preventDefault(); }
   else if (e.key === 'r') { const i = $('sendtext'); if (i && !i.disabled) { e.preventDefault(); i.focus(); } }
+  else if (e.key === 's' && chainOn && selected) { e.preventDefault(); chainSkip(); }
   else if (e.key === 'c') { const it = selected && byKey(selected); if (it) copyCmd(it); }
   else if (e.key === 'b') back();
   else if (e.key === 'h') { const it = selected && byKey(selected); if (it && $('screen')) setConvView(convView() === 'conv' ? 'screen' : 'conv'); else if ($('conv')) $('conv').scrollIntoView({ block:'start' }); }

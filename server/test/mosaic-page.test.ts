@@ -29,6 +29,7 @@ const mosaicKindsToggle = extract('mosaicKindsToggle', 'kinds, kind, offered');
 const mosaicViewOf = extract('mosaicViewOf', 'raw');
 const chainNext = extract('chainNext', 'tiles, cur, sort');
 const chainDialogStep = extract('chainDialogStep', 'd, was, none');
+const chainView = extract('chainView', 'tiles, cur, sort, key');
 const mosbtnAction = extract('mosbtnAction', 'open, shift, inMosaicWin, narrow');
 
 const NOW = 100_000;
@@ -663,6 +664,21 @@ describe('enchaîner sur la session suivante qui attend (chainNext, mosaicViewOf
     expect(chainDialogStep(null, 'Question 1', false)).toBe('wait');                  // une seule lecture sans dialogue ne suffit pas
     expect(chainDialogStep(null, 'Question 1', true)).toBe('go');
     expect(chainDialogStep({ q: 'Autre' }, null, false)).toBe('stop');                // « tout recommandé » : tout dialogue restant arrête
+  });
+  test('la bande : la suivante et le nombre de sessions qui attendent, comme chainNext', () => {
+    const tiles = [tile('a', 10), tile('b', 20), tile('c', 30), tile('run:1', 5, 'run')];
+    expect(chainView(tiles, tile('b', 20), 'old', 'b')).toEqual({ waits: true, next: 'c', count: 2 });
+    expect(chainView(tiles, tile('b', 20), 'new', 'b')).toEqual({ waits: true, next: 'a', count: 2 });
+    expect(chainView(tiles, tile('c', 30), 'kind', 'c')).toEqual({ waits: true, next: 'a', count: 2 });
+    for (const [cur, sort] of [[tile('a', 10), 'old'], [tile('c', 30), 'new'], [tile('z', 25), 'old']] as const) expect(chainView(tiles, cur, sort, cur.key).next).toBe(chainNext(tiles, cur, sort));
+  });
+  test('la bande : session qui n’attendait pas (y répondre n’enchaîne pas), ou seule à attendre', () => {
+    const tiles = [tile('a', 10), tile('b', 20)];
+    expect(chainView(tiles, null, 'old', 'x')).toEqual({ waits: false, next: 'a', count: 2 });   // « Suivante » : la première de l'ordre
+    expect(chainView(tiles, null, 'new', 'x')).toEqual({ waits: false, next: 'b', count: 2 });
+    expect(chainView(tiles, null, 'old', 'a')).toEqual({ waits: false, next: 'b', count: 1 });
+    expect(chainView([tile('a', 10)], tile('a', 10), 'old', 'a')).toEqual({ waits: true, next: null, count: 0 });
+    expect(chainView(null, null, 'old', null)).toEqual({ waits: false, next: null, count: 0 });
   });
   test('mosaicViewOf : ce que le navigateur a retenu, ou les valeurs par défaut', () => {
     expect(mosaicViewOf('{"kinds":["run",3],"sort":"new"}')).toEqual({ kinds: ['run'], sort: 'new' });
