@@ -688,7 +688,7 @@ tailnet: remotely for the owner of the machine only, under the same rule as any 
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
 `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`,
-`modules.teams.export`, `modules.teams.inbound.cwd` and `domains`, and the Microsoft sign-in settings of
+`modules.teams.export`, `modules.teams.inbound.cwd`, `domains` and `replyTo`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest). A text changed and not saved survives leaving
 the screen: it is still there when the screen is opened again, until it is saved or discarded.
@@ -1138,6 +1138,16 @@ A question is an id **in a thread**, and each person has their own decision on i
 - **`command`** receives `<ticket id> <HTML file of the note> --evt <event id>` and prints `POSTED` or `ALREADY`: it
   alone guarantees one note per event. A failure is tried again 10 minutes later, three times at most. Decisions
   older than 7 days are not copied, unless their ticket was named since.
+
+### A request answered without your reading
+
+A session opened by a colleague's Teams message (`modules.teams.inbound`) ends on a draft and sends nothing until
+you say so. `inbound.replyTo` lists the addresses of the colleagues it may answer by itself: for them, a reply that
+only informs (explains a behaviour, says where to look or what to do in the tool) and rests on a checked diagnosis
+is posted in the chat the request came from, and the session's report opens with what it sent. Anything that
+commits to an action, touches production data, money, access rights or a customer, promises a date or rests on a
+guess stays a draft, and so does any doubt. Never an email, another chat or a channel. The list is empty by default
+and is a protected setting: it is changed in the file itself.
 
 ### A mandate on a ticket
 

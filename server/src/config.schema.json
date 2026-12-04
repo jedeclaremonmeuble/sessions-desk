@@ -268,6 +268,14 @@
                   },
                   "description": "Email domains of internal colleagues; anyone else is ignored."
                 },
+                "replyTo": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "description": "Addresses of the colleagues the opened session answers by itself, in the chat the request came from, when its reply only informs. Empty: every reply stays a draft."
+                },
                 "settleMs": {
                   "type": "integer",
                   "minimum": 0
