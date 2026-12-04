@@ -310,6 +310,31 @@
                 }
               }
             },
+            "outbound": {
+              "description": "Messages a session writes on its own to a colleague (a question, an information): sent after a delay instead of waiting for a typed go.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "delayTo": {
+                  "type": "array",
+                  "items": { "type": "string", "maxLength": 200 },
+                  "maxItems": 500,
+                  "description": "Addresses of the colleagues such a message is sent to after the delay. \"*\": every colleague of inbound.domains. Empty (default): off, every message waits for the go."
+                },
+                "except": {
+                  "type": "array",
+                  "items": { "type": "string", "maxLength": 200 },
+                  "maxItems": 500,
+                  "description": "Addresses a message always waits for the go for, even listed or covered by \"*\"."
+                },
+                "delayMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 86400000,
+                  "description": "How long the message waits before it is sent, so the owner can hold it from the page. Default 600000 (10 minutes)."
+                }
+              }
+            },
             "export": {
               "description": "Copy business decisions to their ticket.",
               "type": "object",

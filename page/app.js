@@ -3367,12 +3367,13 @@ const REPLY_LEVEL = { constate:T('constaté sur le cas', 'checked on the case'),
 // Une réponse passée par le veilleur, en une ligne : quand elle part (ou est partie), pour qui, à quel niveau de preuve. Pure (testée).
 function replyLine(r, now) {
   const hm = ms => new Date(ms).toLocaleTimeString(LOCALE, { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' });
-  const lv = REPLY_LEVEL[r.level] || r.level, done = r.doneAt || r.at;
+  // « out » : un message que la session écrit de son propre chef — ni niveau ni preuve.
+  const out = r.kind === 'out', lv = out ? '' : ' · ' + (REPLY_LEVEL[r.level] || r.level), done = r.doneAt || r.at;
   if (r.state === 'pending') {
     const m = Math.ceil((r.dueAt - now) / 60000);
-    return T('⏳ Réponse à ' + r.to + ' · part à ' + hm(r.dueAt) + (m > 0 ? ' (dans ' + m + ' min)' : ' (imminent)') + ' · ' + lv, '⏳ Reply to ' + r.to + ' · leaves at ' + hm(r.dueAt) + (m > 0 ? ' (in ' + m + ' min)' : ' (any moment)') + ' · ' + lv);
+    return T('⏳ ' + (out ? 'Message pour ' : 'Réponse à ') + r.to + ' · part à ' + hm(r.dueAt) + (m > 0 ? ' (dans ' + m + ' min)' : ' (imminent)') + lv, '⏳ ' + (out ? 'Message for ' : 'Reply to ') + r.to + ' · leaves at ' + hm(r.dueAt) + (m > 0 ? ' (in ' + m + ' min)' : ' (any moment)') + lv);
   }
-  if (r.state === 'sent') return T('✉ Partie seule à ' + hm(done) + ' pour ' + r.to + ' · ' + lv, '✉ Sent by itself at ' + hm(done) + ' to ' + r.to + ' · ' + lv);
+  if (r.state === 'sent') return T('✉ ' + (out ? 'Parti seul' : 'Partie seule') + ' à ' + hm(done) + ' pour ' + r.to + lv, '✉ Sent by itself at ' + hm(done) + ' to ' + r.to + lv);
   if (r.state === 'held') return T('✋ Retenue à ' + hm(done) + ' : reste un brouillon pour ' + r.to, '✋ Held at ' + hm(done) + ': stays a draft for ' + r.to);
   return T('⚠ Envoi à ' + r.to + ' refusé : ', '⚠ Sending to ' + r.to + ' refused: ') + (r.error || '?');
 }
@@ -9658,7 +9659,8 @@ function renderDetail(force) {
         h.onclick = e => { e.stopPropagation(); void replyQueueAct(r, 'hold'); }; s.onclick = e => { e.stopPropagation(); void replyQueueAct(r, 'now'); };
         bs.append(h, s); l.append(bs);
       }
-      l.append(el('div', 'tx', r.text), el('div', 'tx', T('Preuve citée : ', 'Evidence cited: ') + r.evidence));
+      l.append(el('div', 'tx', r.text));
+      if (r.evidence) l.append(el('div', 'tx', T('Preuve citée : ', 'Evidence cited: ') + r.evidence));
       box.append(l);
     }
     wait.append(box);

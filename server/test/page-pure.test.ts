@@ -1985,6 +1985,9 @@ describe('réponse passée par le veilleur : une ligne par état', () => {
   test('en attente : l’heure de départ, le temps restant, le niveau', () => {
     expect(replyLine!({ ...r, state: 'pending' }, NOW + 60_000)).toBe('⏳ Réponse à Camille MARTIN · part à 10:10 (dans 9 min) · lu, non vérifié sur le cas');
     expect(replyLine!({ ...r, state: 'pending' }, NOW + 600_000)).toContain('(imminent)');
+    // Un message que la session écrit de son propre chef : ni niveau ni preuve.
+    expect(replyLine!({ ...r, kind: 'out', state: 'pending' }, NOW + 60_000)).toBe('⏳ Message pour Camille MARTIN · part à 10:10 (dans 9 min)');
+    expect(replyLine!({ ...r, kind: 'out', state: 'sent', doneAt: NOW }, NOW)).toBe('✉ Parti seul à 10:00 pour Camille MARTIN');
   });
   test('partie, retenue, refusée', () => {
     expect(replyLine!({ ...r, level: 'constate', state: 'sent', doneAt: NOW }, NOW)).toBe('✉ Partie seule à 10:00 pour Camille MARTIN · constaté sur le cas');

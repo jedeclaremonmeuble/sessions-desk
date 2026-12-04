@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { defaultOutbound, delayedTo, loadWaits, outSend, type OutChat, type OutboundConfig } from '../src/teams-watcher.ts';
 import { defaultInbound, flushReplies, holdReply, loadReplies, replyFoot, replyRoute, replySend, replyThreshold, setOwner, type GraphSend, type InboundConfig, type Summary } from '../src/teams-watcher.ts';
 
 setOwner('Alex');
@@ -100,5 +101,68 @@ describe('reply send : la session remet, le veilleur décide', () => {
     await replySend(dir, { inbound: ic(), hub: null }, ask('lu'), NOW, 'r2', post);
     expect(await flushReplies(dir, NOW + 600_000, broken)).toBe(0);
     expect(loadReplies(dir, NOW + 600_001)[0]).toMatchObject({ state: 'failed', error: '403' });
+  });
+});
+
+describe('message sortant différé (« say send »)', () => {
+  const ME = '11111111-1111-4111-8111-111111111111', CAM = '22222222-2222-4222-8222-222222222222', DOM = '33333333-3333-4333-8333-333333333333';
+  const oc = (o: Partial<OutboundConfig> = {}) => ({ outbound: { ...defaultOutbound, delayTo: [LISTED], ...o }, inbound: { domains: ['example.com'] } });
+  const one: OutChat = { chatType: 'oneOnOne', members: [{ userId: ME, displayName: 'Alex', email: 'alex@example.com' }, { userId: CAM, displayName: 'Camille MARTIN', email: LISTED }] };
+  const group: OutChat = { chatType: 'group', members: [...one.members!, { userId: DOM, displayName: 'Dominique PETIT', email: 'dominique.petit@example.com' }] };
+  const chat = (c: OutChat) => async () => c;
+  const wrote = (sessionId = 'sess-1', chatId = CHAT) => writeFileSync(join(dir, `${sessionId}_1.json`), JSON.stringify({ v: 1, sessionId, chatId, messageId: '1795070000000', sentAt: NOW - 3_600_000, excerpt: 'Bonjour', cwd: null, status: 'open' }));
+  const say = (o: Partial<{ chatId: string; sessionId: string; text: string }> = {}) => ({ chatId: CHAT, sessionId: 'sess-1', text: 'Camille, une question sur l’export : faut-il garder la colonne ?', cwd: null, ...o });
+
+  test('qui reçoit après le délai : inscrit, ou « * » pour un domaine interne ; l’exclusion l’emporte (pur)', () => {
+    expect(delayedTo(' Camille.Martin@example.com', { delayTo: [LISTED], except: [] }, [])).toBe(true);
+    expect(delayedTo('dominique.petit@example.com', { delayTo: [LISTED], except: [] }, ['example.com'])).toBe(false);
+    expect(delayedTo('dominique.petit@example.com', { delayTo: ['*'], except: [] }, ['example.com'])).toBe(true);
+    expect(delayedTo('quelquun@ailleurs.example', { delayTo: ['*'], except: [] }, ['example.com'])).toBe(false);
+    expect(delayedTo(LISTED, { delayTo: ['*', LISTED], except: [LISTED] }, ['example.com'])).toBe(false);
+    expect(delayedTo(null, { delayTo: ['*'], except: [] }, ['example.com'])).toBe(false);
+    expect(defaultOutbound).toEqual({ delayTo: [], except: [], delayMs: 600_000 });
+  });
+  test('éteint par défaut, premier message, chat de réunion, poste sans envoi : brouillon, rien en file', async () => {
+    wrote();
+    expect((await outSend(dir, { ...oc({ delayTo: [] }) }, say(), NOW, 'm1', ME, chat(one)))[1]).toContain('éteint');
+    expect((await outSend(dir, { ...oc(), hub: 'autre-poste' }, say(), NOW, 'm1', ME, chat(one)))[1]).toContain('RESTE UN BROUILLON');
+    expect((await outSend(dir, oc(), say({ chatId: '19:meeting_abc@thread.v2' }), NOW, 'm1', ME, chat(one)))[1]).toContain('réunion');
+    expect((await outSend(dir, oc(), say({ sessionId: 'sess-2' }), NOW, 'm1', ME, chat(one)))[1]).toContain('premier message');
+    expect((await outSend(dir, oc(), say(), NOW, 'm1', ME, async () => { throw new Error('403'); }))[1]).toContain('illisibles');
+    expect((await outSend(dir, oc(), say({ text: ' ' }), NOW, 'm1', ME, chat(one)))[0]).toBe(1);
+    expect(loadReplies(dir, NOW)).toEqual([]);
+  });
+  test('un membre du chat non inscrit : brouillon, en le nommant', async () => {
+    wrote();
+    const [code, out] = await outSend(dir, oc(), say(), NOW, 'm1', ME, chat(group));
+    expect(code).toBe(0); expect(out).toContain('Dominique PETIT ne reçoit pas de message sans le go');
+    expect(loadReplies(dir, NOW)).toEqual([]);
+  });
+  test('mis en file, retenu depuis la page : rien ne part', async () => {
+    wrote();
+    const [code, out] = await outSend(dir, oc(), say(), NOW, 'm1', ME, chat(one));
+    expect(code).toBe(0); expect(out).toContain('MIS EN FILE'); expect(out).toContain('ne demande pas de go');
+    expect(summary().replies!['sess-1']![0]).toMatchObject({ id: 'm1', kind: 'out', state: 'pending', dueAt: NOW + 600_000, to: 'Camille MARTIN' });
+    expect(holdReply(dir, 'm1', 'hold', NOW + 1000)).toBeNull();
+    expect(await flushReplies(dir, NOW + 700_000, post)).toBe(0); expect(posted).toEqual([]);
+  });
+  test('le délai écoulé : il part tel quel, et l’attente de la session s’enregistre comme après un envoi par l’outil', async () => {
+    wrote();
+    await outSend(dir, oc({ delayTo: ['*'] }), say(), NOW, 'm1', ME, chat(group));
+    expect(await flushReplies(dir, NOW + 599_000, post)).toBe(0);
+    const sent: GraphSend = async (path, body) => { posted.push({ path, body }); return { id: String(NOW + 600_000), createdDateTime: new Date(NOW + 600_000).toISOString() }; };
+    expect(await flushReplies(dir, NOW + 600_000, sent)).toBe(1);
+    const body = posted[0]!.body as { body: { content: string }; mentions?: unknown[] };
+    expect(body.body.content).toContain('faut-il garder la colonne ?'); expect(body.body.content).not.toContain('Vérifié'); expect(body.body.content).not.toContain('D\'après le code');
+    expect(body.mentions).toHaveLength(2);   // fil de groupe : les deux collègues sont notifiés
+    expect(loadReplies(dir, NOW + 600_000)[0]).toMatchObject({ state: 'sent', kind: 'out' });
+    expect(loadWaits(dir).find((w) => w.messageId === String(NOW + 600_000))).toMatchObject({ sessionId: 'sess-1', chatId: CHAT, status: 'open' });
+  });
+  test('une nouvelle version remplace celle qui attendait ; la réponse d’une autre session dans ce chat reste', async () => {
+    wrote(); wrote('sess-3');
+    await outSend(dir, oc(), say({ sessionId: 'sess-3' }), NOW, 'autre', ME, chat(one));
+    await outSend(dir, oc(), say(), NOW, 'm1', ME, chat(one));
+    await outSend(dir, oc(), say({ text: 'Version corrigée' }), NOW + 1000, 'm2', ME, chat(one));
+    expect(loadReplies(dir, NOW + 1000).map((r) => r.id).sort()).toEqual(['autre', 'm2']);
   });
 });

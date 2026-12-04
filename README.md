@@ -700,7 +700,7 @@ tailnet: remotely for the owner of the machine only, under the same rule as any 
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
 `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`,
-`modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, and the Microsoft sign-in settings of
+`modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, `modules.teams.outbound`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest). A text changed and not saved survives leaving
 the screen: it is still there when the screen is opened again, until it is saved or discarded.
@@ -1187,6 +1187,22 @@ listed there with its level and the evidence cited. Only the chat of the request
 accepted, and a machine that reads Teams through a hub keeps every reply a draft. The level is what the session
 declares: the command requires an evidence to be cited, it cannot check it. The delay and the list are there for
 that. Both settings are protected.
+
+### A message that leaves after a delay
+
+A question or an information a session writes on its own to a colleague normally waits for your typed go. With
+`modules.teams.outbound.delayTo` filled, the session hands the message to the watcher instead:
+
+```
+node teams-watcher.ts say send --chat <chatId> --file <file>
+```
+
+The message waits `outbound.delayMs` (10 minutes) in the same queue as the replies above, shows in the session's
+detail with "Retenir" and "Envoyer maintenant", and leaves if you did not hold it. Once sent, the colleague's
+answer is handed to the session as after any message it posted. It stays a draft, on your go as before, when:
+the session never wrote in that chat (a first message), the chat is a meeting chat, a member of the chat is not in
+`delayTo` (`"*"`: every colleague of `inbound.domains`; `outbound.except` always wins), or the machine reads Teams
+through a hub. Off by default; the three settings are protected.
 
 ### A mandate on a ticket
 
