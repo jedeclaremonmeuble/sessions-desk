@@ -1648,7 +1648,7 @@ signed in, "sign in" in red, "not found" in orange). When an MCP server that a s
 more cell (🔌 MCP, orange) names it and counts the sessions it dropped from; hovering lists them per server. Green, orange and red mean the same as elsewhere; a reading that got old
 is dimmed. Hovering a cell gives the detail, a click opens it: the pass, the deployments view, the failed run or the
 repository's Actions page; on a tool, it opens a terminal on the sign-in command you declared; on 🔌 MCP, the first session concerned, whose
-detail offers to reconnect. A module that is off has no cell; with none, the line is not shown.
+detail offers to reconnect, or to sign in (see "MCP servers of the machine, without a session"). A module that is off has no cell; with none, the line is not shown.
 
 For the main branch of a repository, the state of a workflow comes from its latest *conclusive* run of the last 14
 days: a cancelled or skipped run says nothing, a run in progress neither. A failure on another branch never turns
@@ -1808,6 +1808,29 @@ A session running a background command waits for it, and so does **Restart sessi
 terminal such a command has no time limit (Claude Code puts one only on `-p`, SDK, CI and cloud sessions): a dev
 server or a `tail -f` started in the background never ends by itself. The request names the command, when the `Stop`
 hook told it, and after 2 hours says it may never end; restarting the session by hand stops it.
+
+### MCP servers of the machine, without a session
+
+Beside the account button of the overview, **🔌 MCP servers…** lists the MCP servers of the machine and signs in the
+ones that ask for it, with no session open:
+
+- **The state** is Claude Code's own, read by `claude mcp list` from the home folder: connected, needs sign-in,
+  failed, not configured, pending approval. The command contacts every server and takes a while (half a minute with
+  thirty servers): the server runs it in the background, when the box opens on a reading older than a minute or on
+  **Refresh**. The list holds the user's servers, the plugins' and the claude.ai connectors, not those a project
+  folder declares for itself (`.mcp.json`, local scope). Servers matching `ui.mcpHidden` are only counted.
+- **Sign in**, on a server that needs it, opens a terminal tab on `claude mcp login <name>`, Claude Code's own
+  sign-in: you confirm it in the browser. The credentials are the machine's, shared by all its sessions. **No token
+  is read, copied or kept**, and a server's address never reaches the page. On Windows the tab closes by itself once
+  the sign-in succeeded. The box then reads the list again, every 20 seconds for a few minutes, until the server
+  shows connected.
+- **Reconnect in N sessions**: a session already open keeps its old connection. For a server that dropped in open
+  sessions of this machine, the button sends them `/mcp reconnect <name>` (queued for a working session).
+- A session's sheet offers the same box (**Sign in…**) when one of its servers needs signing in again.
+- The sign-in opens a terminal and a browser on the machine: it is offered on the machine's own page only. Through
+  the relay the box shows the state, and its owner can refresh it and reconnect sessions.
+- A claude.ai connector can also be authorized on claude.ai, for every machine at once; a server declared in Claude
+  Code (user configuration, plugin) can only be signed in on the machine, here or with `/mcp` in a session.
 
 ### Tags
 
