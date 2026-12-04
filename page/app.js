@@ -2243,6 +2243,14 @@ function mandateActLine(a) {
   const at = new Date(a.at).toLocaleString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   return at + ' · ' + (MANDATE_WHAT[a.what] || a.what) + (a.text ? T(' : ', ': ') + a.text : '');
 }
+// Formulaire « Nouvelle session » : le ticket sur lequel proposer un mandat dès le lancement — le premier que cite le
+// premier message, s'il n'en a pas déjà un. null : rien à proposer (pas de ticket cité, module éteint, autre poste,
+// lecture seule). `refs` : les tickets cités, tels qu'on les écrit. Pure (testée : server/test/page-pure.test.ts).
+function newMandateTicket(refs, mandates, o) {
+  const hd = (Array.isArray(refs) ? refs : [])[0];
+  if (!hd || !o || !o.teams || o.far || !o.write) return null;
+  return mandates && mandates[mandateKey(hd)] ? null : String(hd);
+}
 const mandatesOf = it => { const t = hostOf(it, data).teams; return (t && t.mandates) || null; };
 async function setMandate(hd, on) {
   if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
@@ -8815,13 +8823,18 @@ function renderNew() {
   const acts = el('div', 'actions'); acts.append(go, save, cancel);
   if (draft) { const del = el('button', 'danger', T('Supprimer le brouillon', 'Delete the draft')); del.onclick = () => deleteDraft(); acts.append(del); }
   const trust = el('div', 'hint warn'); trust.id = 'nf-trust'; trust.hidden = true;
+  // Mandat dès le lancement : proposé quand le premier message cite un ticket, jamais coché d'office.
+  const mdt = el('label', 'hint nf-mandate'); mdt.id = 'nf-mandate'; mdt.hidden = true;
+  { const c = el('input'); c.type = 'checkbox'; c.id = 'nf-mandate-on'; mdt.append(c, el('span'));
+    mdt.title = T('Sur ce ticket, une validation métier vaudra ton go : la session code ce que la réponse demande, répond dans le fil et livre par la chaîne du dépôt. Elle te rend la main dès que la suite sort du cadre. Se retire à tout moment dans le détail de la session.', 'On this ticket, a business validation will count as your go: the session codes what the reply asks for, answers in the thread and ships through the repository’s chain. It hands back as soon as what follows leaves that frame. Can be withdrawn at any time in the session’s detail.'); }
+  pr.addEventListener('input', () => newMandateHint());
   const acctWarn = el('div', 'hint warn'); acctWarn.id = 'nf-acct'; acctWarn.hidden = true;
   br.addEventListener('input', () => trustHint());
   if (hosts.length) f.append(el('label', null, T('Poste', 'Machine')), host, hostHint);
   const fhint = el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json. ', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json. '));
   if (canWrite) { const fl = el('button', 'linkbtn', T('Modifier les dossiers déclarés de ce poste…', 'Edit the declared folders of this machine…')); fl.type = 'button'; fl.title = T('Dans un nouvel onglet du navigateur : ce formulaire reste tel quel', 'In a new browser tab: this form stays as it is'); fl.onclick = () => { window.open(location.pathname + routeUrl({ view: 'config', tab: 'folders' }), '_blank'); }; fhint.append(fl); }
   f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust, acctWarn, fhint,
-           el('label', null, T('Premier message', 'First message')), pr, startBox, optBox,
+           el('label', null, T('Premier message', 'First message')), pr, startBox, optBox, mdt,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
            el('label', null, 'Tags'), tbox, tdl,
@@ -8864,7 +8877,7 @@ function renderNew() {
     cwd.disabled = false; trustHint(); loadStarters();
   }).catch(() => { if (cwd.isConnected && newHost === h) cwd.replaceChildren(el('option', null, T('liste des dossiers indisponible', 'folder list unavailable'))); }); };
   host.onchange = () => {
-    newHost = host.value;
+    newHost = host.value; newMandateHint();
     cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders();
   };
   newFoldersChanged = () => { if (!newHost) loadFolders(); };   // liste des dossiers de ce poste modifiée (cfgFolderOp, dans un autre onglet du navigateur : événement « storage »)
@@ -8899,13 +8912,21 @@ function trustHint() {
   const text = trustHintText(!!(br && br.value.trim()), !!(o && o.dataset.untrusted), !!(o && o.dataset.branchUntrusted));
   h.hidden = !text; h.textContent = text;
 }
+// La case « mandat » du formulaire suit le premier message et le poste choisi ; décochée quand le ticket change.
+function newMandateHint() {
+  const box = $('nf-mandate'), c = $('nf-mandate-on'), pr = $('nf-prompt'); if (!box || !c || !pr) return null;
+  const hd = newMandateTicket(citedIds(pr.value).map(refOf), data.teams && data.teams.mandates, { teams: !!data.teams, far: !!newHost, write: canWrite });
+  if (box.dataset.hd !== (hd || '')) { c.checked = false; box.dataset.hd = hd || ''; }
+  box.hidden = !hd; box.lastChild.textContent = hd ? T(' Donner mandat sur ' + hd + ' : une validation métier y vaudra mon go', ' Give a mandate on ' + hd + ': a business validation there will count as my go') : '';
+  return hd && c.checked ? hd : null;
+}
 async function launchNew() {
   const cwd = $('nf-cwd'), pr = $('nf-prompt'), mo = $('nf-model'), br = $('nf-branch');
   if (!cwd || cwd.disabled || launching) return;
   if (attBusy('new')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   // Premier message : passé par fichier au lancement (pas tapé) — les retours à la ligne y sont gardés, pièces en fin.
   let refs = withAttachments('new', '');
-  const far = newHost, draft = newPrefill && newPrefill.draft, told = newPrefill && newPrefill.launched;
+  const far = newHost, draft = newPrefill && newPrefill.draft, told = newPrefill && newPrefill.launched, mandate = newMandateHint();
   if (!addNewTag()) return;          // un tag tapé mais pas encore validé part avec la session — ou bloque s'il est invalide
   // Amorce « branche neuve » sans branche : on propose un nom d'après le sujet, à relire avant de relancer.
   const needs = br && !br.value.trim() ? branchStarter(pr.value, newStarters) : null;
@@ -8932,6 +8953,8 @@ async function launchNew() {
     const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt, model: mo.value.trim(), branch: br.value.trim(), forkFrom: newFork ? newFork.sessionId : '', tags: newTags, draftId: draft ? draft.id : '' })) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error);
     else { clearAttachments('new'); sharedSet('cc.newcwd' + (far ? ':' + far : ''), cwd.value); sharedSet('cc.newmodel', mo.value.trim());
+      // Mandat coché : posé une fois la session partie, jamais pour un lancement refusé.
+      if (mandate) { const m = await postJson('/api/teams-mandate', { hd: mandate, on: true }); if (m && m.error) say(T('mandat non posé : ', 'mandate not set: ') + m.error); }
       // Brouillon lancé sur un autre poste : il a servi, mais c'est ce poste-ci qui le garde — retiré d'ici.
       if (far && draft) await fetch('/api/draft-delete', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: draft.id }) }).catch(() => {});
       if (draft) tick(); const wt = !!br.value.trim(); launching = false; closeNew();

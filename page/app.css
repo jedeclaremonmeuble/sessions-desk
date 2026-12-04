@@ -107,6 +107,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .tw.alert, .twaits .tw.alert { color:var(--waiting); font-weight:600; }
 /* Validations métier (lot 5) : ✅ tranchées, refus et « à préciser » distingués, retirées barrées. */
 .tw.val { color:var(--done); } .tw.val.ref { color:var(--waiting); } .tw.val.pre { color:var(--ask); }
+label.nf-mandate { display:flex; align-items:center; gap:6px; cursor:pointer; } label.nf-mandate input { width:auto; margin:0; }
 .twaits.mdts { border-left:2px solid var(--line); padding-left:8px; } .twaits .tw.mdt { color:var(--mute); } .twaits .tw.mdt.on { color:var(--done); font-weight:600; } .twaits .tw.mdt .tx { font-weight:400; }
 .twaits.vals > .tw.val { margin-top:8px; } .twaits.vals .vh { font-weight:600; }
 /* Une carte par question : liseré à la couleur de son état, numéro et texte en tête, état juste dessous. */

@@ -1160,6 +1160,9 @@ validation n'est pas un go".
 - **How the session learns it.** A reply delivered in a thread whose open question names a ticket under mandate
   says so, and `validation record` on such a ticket ends with the mandate: the go and its limits after an approval,
   the instruction to hand back after a refusal, a request to clarify or diverging answers.
+- **At launch.** When the first message of the "New session" form names a ticket, a box offers the mandate on it,
+  never ticked by default; it is set once the session has started. Not offered for a session started on another
+  machine.
 - **It ends by itself** 30 days after it was given. Withdrawing it takes effect at once.
 
 The mandate is a statement to the session, not a lock: what keeps a change safe is still the repository's checks and
