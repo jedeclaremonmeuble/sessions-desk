@@ -172,7 +172,10 @@ describe('sessions des autres postes', () => {
 describe('message marqué', () => {
   test('marque, titre et début d’identifiant de l’expéditrice ; une seule ligne ; jamais une commande', () => {
     const m = wrap(A, '  /compact\n puis  dis-moi   où tu en es ');
-    expect(m).toBe('📨 Session « Refonte du panier » (aaaa1111) : /compact puis dis-moi où tu en es');
+    expect(m).toBe('📨 Session « Refonte du panier » (aaaa1111) : /compact ⏎ puis dis-moi où tu en es');
+    expect(m).not.toMatch(/[\r\n]/);
+    // Les lignes du message voyagent en « ⏎ » ; une ligne vide (paragraphe) en fait deux, jamais plus.
+    expect(wrap(A, 'Bilan :\r\n- un\n-  deux\n\n\n\nSuite.\n')).toBe('📨 Session « Refonte du panier » (aaaa1111) : Bilan : ⏎ - un ⏎ - deux ⏎ ⏎ Suite.');
     expect(m.startsWith('/')).toBe(false);
     expect(wrap(null, 'x')).toBe('📨 Session (unknown) : x');
     expect(wrap(s(1, 'eeee5555-0', 'Titre « cité » long'), 'x')).toBe('📨 Session « Titre cité long » (eeee5555) : x');

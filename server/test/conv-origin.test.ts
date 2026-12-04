@@ -10,7 +10,7 @@ import { pageSource } from './page-source.ts';
 const js = pageSource().replace(/\r\n/g, '\n');
 const part = (re: RegExp): string => { const m = js.match(re); if (!m) throw new Error(re + ' introuvable dans la page'); return m[0]; };
 type Relay = { title: string; ctx: string; msgs: { at: string; from: string; text: string; files: string; mark: boolean }[]; rest: string };
-type Ses = { title: string; id: string; text: string; parts: { n: number; text: string }[] };
+type Ses = { title: string; id: string; text: string; md: boolean; parts: { n: number; text: string; label?: string }[] };
 type Note = { kind: string; name: string; status: string; exit: number | null; id: string; file: string; result: string; tokens: number | null; tools: number | null; ms: number | null };
 type Origin = { cls: string; who: string; text?: string; err?: boolean; relay?: Relay; ses?: Ses; task?: Note };
 const fn = (name: string): string => part(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n'));
@@ -129,7 +129,7 @@ describe('page : message tapé par une autre session (commande sd)', () => {
     expect(o.cls).toBe('ses');
     expect(o.who).toBe('📨 Session « Refonte du panier »');
     expect(o.text).toBe('où en es-tu ?');
-    expect(o.ses).toEqual({ title: 'Refonte du panier', id: 'aaaa1111', text: 'où en es-tu ?', parts: [{ n: 0, text: 'où en es-tu ?' }] });
+    expect(o.ses).toEqual({ title: 'Refonte du panier', id: 'aaaa1111', text: 'où en es-tu ?', md: false, parts: [{ n: 0, text: 'où en es-tu ?' }] });
   });
   test('coupé par Claude Code en deux blocs collés, au milieu d’un mot : recollé, balises retirées', () => {
     const t = '<pasted_content id="476a">\n' + HEAD + 'les options --le\n</pasted_content id="476a">\n\n\n<pasted_content id="476a">\narnings off et --review none.\n</pasted_content id="476a">';
@@ -148,6 +148,29 @@ describe('page : message tapé par une autre session (commande sd)', () => {
     // Un seul numéro, ou des numéros qui ne se suivent pas : pas une énumération.
     expect(convOrigin({ r: 'user', t: HEAD + 'il en reste 1. Rien d’autre' }, null).ses!.parts).toHaveLength(1);
     expect(convOrigin({ r: 'user', t: HEAD + 'le lot 3. puis le lot 7. terminé' }, null).ses!.parts).toHaveLength(1);
+  });
+  test('rubriques « Contexte : … » en début de phrase : un intitulé chacune ; pas au milieu d’une phrase ni d’une énumération', () => {
+    const o = convOrigin({ r: 'user', t: HEAD + 'Sujet détaché du ticket HD-111111. Contexte : la date affichée (table : journal) est fixe. À faire : 1. Lire le code. Attention : il y a deux écrans. 2. Proposer la règle. Règles : rien en production.' }, null);
+    expect(o.ses!.parts).toEqual([
+      { n: 0, text: 'Sujet détaché du ticket HD-111111.' },
+      { n: 0, text: 'la date affichée (table : journal) est fixe.', label: 'Contexte' },
+      { n: 0, text: '', label: 'À faire' },
+      { n: 1, text: 'Lire le code. Attention : il y a deux écrans.' },
+      { n: 2, text: 'Proposer la règle.' },
+      { n: 0, text: 'rien en production.', label: 'Règles' },
+    ]);
+    // Plus de trois mots avant « : » : une phrase, pas un intitulé.
+    expect(convOrigin({ r: 'user', t: HEAD + 'Vu. Le lot numéro deux attend : rien à faire.' }, null).ses!.parts).toHaveLength(1);
+  });
+  test('long bloc d’un seul tenant : des paragraphes coupés entre deux phrases, jamais après une abréviation', () => {
+    const a = 'Première phrase ' + 'a'.repeat(180) + '.', b = 'Vu avec M. Test, ex. Deux ' + 'b'.repeat(90) + '.', c = 'Troisième phrase ' + 'c'.repeat(150) + ' ?';
+    expect(convOrigin({ r: 'user', t: HEAD + [a, b, c].join(' ') }, null).ses!.parts).toEqual([{ n: 0, text: a + ' ' + b }, { n: 0, text: c }]);
+    expect(convOrigin({ r: 'user', t: HEAD + [a, b].join(' ') }, null).ses!.parts).toHaveLength(1);   // court : laissé entier
+  });
+  test('retours à la ligne « ⏎ » : le texte retrouve ses lignes, rendu comme une réponse (md), sans découpage', () => {
+    const o = convOrigin({ r: 'user', t: HEAD + 'Bilan : ⏎ - un ⏎ - deux ⏎ ⏎ Contexte : 1. a 2. b' }, null);
+    expect(o.ses).toMatchObject({ md: true, text: 'Bilan :\n- un\n- deux\n\nContexte : 1. a 2. b', parts: [{ n: 0, text: 'Bilan :\n- un\n- deux\n\nContexte : 1. a 2. b' }] });
+    expect(o.text).toBe(o.ses!.text);
   });
   test('expéditrice inconnue ; ce que la personne tape et une consigne de lancement n’en sont pas', () => {
     expect(convOrigin({ r: 'user', t: '📨 Session (unknown) : x' }, null)).toMatchObject({ cls: 'ses', who: '📨 Autre session', text: 'x' });
