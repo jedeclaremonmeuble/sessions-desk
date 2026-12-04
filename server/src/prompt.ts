@@ -2,7 +2,9 @@
 // L'invite de Claude Code est le dernier cadre « ─── / ❯ … / ─── » de l'écran. Un texte qui y reste (brouillon tapé
 // dans le terminal, message tapé mais jamais parti, menu « / » ouvert) fait refuser tout envoi suivant : la page doit
 // pouvoir le montrer et proposer de l'envoyer ou de le vider, au lieu d'un refus sans issue.
-const SEP = /^[─━═]{8,}$/;
+// Le trait du haut peut porter le nom de la session, à droite : « ──────── nom de la session ─ ». Sans cela l'invite
+// n'était plus reconnue dès qu'une session était nommée, et un texte resté n'était ni montré ni vidable depuis la page.
+const SEP = /^[─━═]{8,}(?:\s.*\s[─━═]+)?$/;
 
 /** null : aucune invite à l'écran (dialogue plein écran, écran illisible) · '' : invite vide, ou qui n'affiche que la
  *  proposition de prompt · sinon le texte resté dans l'invite, une ligne d'écran par ligne. */
