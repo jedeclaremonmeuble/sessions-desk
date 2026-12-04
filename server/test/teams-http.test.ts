@@ -94,6 +94,9 @@ describe('TeamsHttp : les routes du module teams', () => {
       ['/api/teams-validation-ticket', { sessionId: 'aaaa-1111', q: 'Q1', hd: '  ' }],
       ['/api/teams-mandate', { hd: '  ', on: true }],
       ['/api/teams-mandate', { hd: 'HD-111111', on: 'oui' }],
+      ['/api/teams-mandate', { sessionId: 'pas une session !', on: true }],
+      ['/api/teams-mandate', { sessionId: 'aaaa-1111', on: 'oui' }],
+      ['/api/teams-mandate', { sessionId: 'aaaa-1111', hd: 'HD-111111', on: true }],
     ];
     for (const [p, j] of cases) expect(await t.handle(p, none, body(j)), p + ' ' + JSON.stringify(j)).toEqual({ status: 200, body: JSON.stringify(INVALID) });
     expect(changed()).toBe(cases.length);

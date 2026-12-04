@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { MANDATE_KEEP_MS, TOOL, injectionText, loadMandates, mailInjectionText, mandateCommand, mandateKey, mandateNote, mandateOf, mandateOutcome, mandateTerms, mandateViews, mandatedIn, sessionMandates, linkFollowUp, linkMandateRule, saveEvidence, setMandate, setOwner, ticketInjectionText, validationCommand, validationsDir, waitFromHook, type Reply, type Summary } from '../src/teams-watcher.ts';
+import { MANDATE_KEEP_MS, TOOL, injectionText, loadMandates, mailInjectionText, mandateCommand, mandateKey, mandateNote, mandateOf, mandateOutcome, mandateTerms, mandateViews, mandatedIn, loadOwnMandates, ownMandateOf, ownMandateTerms, ownMandateViews, setOwnMandate, sessionMandates, linkFollowUp, linkMandateRule, saveEvidence, setMandate, setOwner, ticketInjectionText, validationCommand, validationsDir, waitFromHook, type Reply, type Summary } from '../src/teams-watcher.ts';
 
 setOwner('Alex');
 const NOW = 1795080000000, CMD = 'node teams-watcher.ts', ENV = { CLAUDE_CODE_SESSION_ID: 'sess-1' };
@@ -42,6 +42,42 @@ describe('poser et retirer (geste de l’utilisateur)', () => {
     expect(mandateOf(dir, 'HD-111111', NOW + MANDATE_KEEP_MS - 1)).not.toBeNull();
     expect(mandateOf(dir, 'HD-111111', NOW + MANDATE_KEEP_MS)).toBeNull();
     expect(mandateViews(dir, NOW + MANDATE_KEEP_MS)).toEqual({});
+  });
+});
+
+describe('mandat de session : le merge de sa pull request, rien d’autre', () => {
+  test('posé : en vigueur sur cette session seule, dans le résumé ; retiré : plus rien, le journal garde les deux gestes', () => {
+    expect(setOwnMandate(dir, 'sess-1', true, NOW)).toBeNull();
+    expect(ownMandateOf(dir, 'sess-1', NOW + 1)).toEqual({ sessionId: 'sess-1', at: NOW });
+    expect(ownMandateOf(dir, 'sess-2', NOW + 1)).toBeNull();
+    expect(summary().ownMandates).toEqual({ 'sess-1': { sessionId: 'sess-1', at: NOW, until: NOW + MANDATE_KEEP_MS, acts: [] } });
+    expect(summary().mandates).toBeUndefined();
+    expect(setOwnMandate(dir, 'sess-1', false, NOW + 5)).toBeNull();
+    expect(summary().ownMandates).toBeUndefined();
+    expect(readFileSync(join(dir, '_mandate-acts.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { hd: string; what: string }).map((a) => a.hd + ' ' + a.what)).toEqual(['session:sess-1 on', 'session:sess-1 off']);
+  });
+  test('id de session refusé ; il s’éteint seul après 30 jours ; un mandat de ticket n’y touche pas', () => {
+    expect(setOwnMandate(dir, 'pas une session !', true, NOW)).toContain('session');
+    setOwnMandate(dir, 'sess-1', true, NOW); setMandate(dir, 'HD-111111', true, NOW + 1); setMandate(dir, 'HD-111111', false, NOW + 2);
+    expect(Object.keys(loadOwnMandates(dir, NOW + MANDATE_KEEP_MS - 1))).toEqual(['sess-1']);
+    expect(ownMandateViews(dir, NOW + MANDATE_KEEP_MS)).toEqual({});
+  });
+  test('status sans ticket : la session sous mandat lit ses limites, une autre non', () => {
+    setOwnMandate(dir, 'sess-1', true, NOW);
+    const out = mandateCommand(dir, ['status'], ENV, NOW + 1, CMD)[1];
+    expect(out).toBe('Aucun ticket sous mandat.\n' + ownMandateTerms(CMD));
+    for (const w of ['Mandat de Alex sur cette session', 'UN geste', 'contrôles verts', 'une autre pull request', 'un message ou un email', 'opération de masse', 'mandate act --what merge|deploy|stop']) expect(out, w).toContain(w);
+    expect(mandateCommand(dir, ['status'], { CLAUDE_CODE_SESSION_ID: 'sess-2' }, NOW + 1, CMD)[1]).toBe('Aucun ticket sous mandat.');
+  });
+  test('act sans ticket : noté sous le mandat de la session, merge, livraison ou arrêt seulement ; refusé sans mandat', () => {
+    const run = (...a: string[]) => mandateCommand(dir, ['act', ...a], ENV, NOW + 1, CMD);
+    expect(run('--what', 'merge', '--text', 'PR de la bannière')[1]).toContain('--hd');
+    setOwnMandate(dir, 'sess-1', true, NOW);
+    expect(run('--what', 'code', '--text', 'x')).toEqual([1, expect.stringContaining('merge, deploy, stop')]);
+    expect(run('--what', 'merge')[1]).toContain('--text');
+    expect(run('--what', 'merge', '--text', 'PR de la bannière')).toEqual([0, 'noté sous le mandat de la session : merge']);
+    expect(mandateCommand(dir, ['act', '--what', 'merge', '--text', 'x'], { CLAUDE_CODE_SESSION_ID: 'sess-2' }, NOW + 1, CMD)[0]).toBe(1);
+    expect(summary().ownMandates!['sess-1']!.acts).toEqual([{ at: NOW + 1, what: 'merge', text: 'PR de la bannière', sessionId: 'sess-1' }]);
   });
 });
 

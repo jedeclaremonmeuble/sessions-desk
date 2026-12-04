@@ -106,7 +106,7 @@
 //
 //   node teams-watcher.ts ticket-wait <réf> [--excerpt "…"] [--session <id>]   la session attend une réponse sur ce ticket
 //
-//   node teams-watcher.ts mandate status [--hd <réf>]                          le mandat du ticket, ce qu'il couvre
+//   node teams-watcher.ts mandate status [--hd <réf>]                          le mandat du ticket, ce qu'il couvre ; sans --hd : aussi celui de la session
 //   node teams-watcher.ts mandate act --hd <réf> --what code|reply|merge|deploy|stop --text "…"   geste fait sous mandat
 //
 // Fichiers : ~/.claude/state/teams-waits/
@@ -121,6 +121,7 @@
 //   _read.json                    fils à marquer lus, rejoués 30 min après un échec (ids de chat seulement)
 //   _peer-<poste>.json            autres postes : envois et attentes Teams de leurs sessions (foreignShares), tels que lus la dernière fois
 //   _hub.json                     poste veilleur : dernière lecture réussie par lui, et son erreur en cours
+//   _session-mandates.json        sessions sous mandat (posés depuis la page) : le merge de la PR de leur branche
 //   _mandates.json                tickets sous mandat (posés depuis la page) ; _mandate-acts.jsonl : gestes faits sous mandat, en ajout seul
 //   _moved.json                   passations de contexte récentes (ancienne session → neuve), rejouées 10 min (moveSession) ;
 //                                 `chats` : sujet détaché, seuls ces fils ont suivi
@@ -215,7 +216,7 @@ export interface SummaryWait {
 /** Récap proposé, tel que la page le montre. */
 export interface SummaryDigest { chatId: string; label: string | null; at: number; intro: string; outro: string; items: DigestItem[] }
 export interface SummaryInbound { chatId: string; chatLabel: string | null; from: string; at: number; openedAt: number }
-export interface Summary { at: number; enabled: boolean; /** Poste veilleur qui lit pour celui-ci ; absent : ce poste lit lui-même. */ hub?: HubState; reminders: boolean; sessions: Record<string, SummaryWait[]>; inbound?: Record<string, SummaryInbound>; validations?: Record<string, ValSummary>; /** tickets sous mandat (clé : mandateKey) ; absent : aucun. */ mandates?: Record<string, MandateView>; /** compteurs de la vue par conversation (absents = vue éteinte). */ conversations?: { reply: number; unseen: number; total: number; at: number; /** Réponse depuis la page allumée. */ send: boolean }; /** récaps proposés (absent : aucun). */ digests?: SummaryDigest[]; /** calendrier des relances du poste, gardé comme `reminders` : les boutons de la page et le hook ne lisent pas la configuration. */ calendar?: Calendar }
+export interface Summary { at: number; enabled: boolean; /** Poste veilleur qui lit pour celui-ci ; absent : ce poste lit lui-même. */ hub?: HubState; reminders: boolean; sessions: Record<string, SummaryWait[]>; inbound?: Record<string, SummaryInbound>; validations?: Record<string, ValSummary>; /** tickets sous mandat (clé : mandateKey) ; absent : aucun. */ mandates?: Record<string, MandateView>; /** sessions sous mandat (clé : id de session) ; absent : aucune. */ ownMandates?: Record<string, OwnMandateView>; /** compteurs de la vue par conversation (absents = vue éteinte). */ conversations?: { reply: number; unseen: number; total: number; at: number; /** Réponse depuis la page allumée. */ send: boolean }; /** récaps proposés (absent : aucun). */ digests?: SummaryDigest[]; /** calendrier des relances du poste, gardé comme `reminders` : les boutons de la page et le hook ne lisent pas la configuration. */ calendar?: Calendar }
 
 export const TOOL = 'mcp__claude_ai_Microsoft_365__teams_send_chat_message';
 const M365 = 'mcp__claude_ai_Microsoft_365__';
@@ -1354,7 +1355,10 @@ export function keptCalendar(raw: unknown): Calendar {
   for (const k of Object.keys(out) as (keyof Calendar)[]) { const v = o[k]; if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[k] = v; }
   return out;
 }
-const mandatesPart = (dir: string, now: number): { mandates?: Record<string, MandateView> } => { const m = mandateViews(dir, now); return Object.keys(m).length ? { mandates: m } : {}; };
+const mandatesPart = (dir: string, now: number): { mandates?: Record<string, MandateView>; ownMandates?: Record<string, OwnMandateView> } => {
+  const m = mandateViews(dir, now), o = ownMandateViews(dir, now);
+  return { ...(Object.keys(m).length ? { mandates: m } : {}), ...(Object.keys(o).length ? { ownMandates: o } : {}) };
+};
 /** Interrupteur des relances autonomes, gardé dans le résumé pour que le hook (qui ne lit pas la configuration) le conserve. */
 export function writeSummary(dir: string, now: number, reminders?: boolean, cal?: Calendar) {
   const prev = readJson<Summary>(join(dir, '_summary.json'));
@@ -2475,11 +2479,65 @@ export function mandateOutcome(hd: string, decision: ValDecision, state: ValStat
   const why = state === 'divergente' ? 'des avis divergents' : decision === 'refuse' ? 'un refus' : 'une demande de précision';
   return `⚖ Mandat de ${OWNER} sur ${hd} : il ne couvre pas ${why} — rends-lui la main, et note-le : ${cmd} mandate act --hd ${hd} --what stop --text "<pourquoi>".`;
 }
+// ─────────────── mandat de session ───────────────
+// Une session sans ticket ni question métier n'a rien sur quoi poser un mandat de ticket. Le propriétaire peut alors
+// lui donner mandat à ELLE, pour UN geste : merger la pull request de la branche de son dossier de travail, une fois
+// ses contrôles verts. Posé et retiré depuis la page seulement (`setOwnMandate`, même route), gardé dans
+// `_session-mandates.json`, même durée ; ses gestes vont au même journal, sous « session:<id> ».
+export interface OwnMandate { sessionId: string; at: number }
+export interface OwnMandateView extends OwnMandate { until: number; acts: Omit<MandateAct, 'v' | 'hd'>[] }
+/** Gestes qu'une session note sous son propre mandat : il ne couvre ni code à la demande d'un collègue, ni réponse. */
+export const OWN_MANDATE_ACTS: readonly MandateWhat[] = ['merge', 'deploy', 'stop'];
+const ownMandatesFile = (dir: string) => join(dir, '_session-mandates.json');
+const ownActKey = (sessionId: string) => `session:${sessionId}`;
+/** Les mandats de session en vigueur (ni retirés, ni éteints par l'âge), par id de session. */
+export function loadOwnMandates(dir: string, now: number): Record<string, OwnMandate> {
+  const j = readJson<{ v?: unknown; sessions?: unknown }>(ownMandatesFile(dir));
+  const all = j && j.v === 1 && j.sessions && typeof j.sessions === 'object' && !Array.isArray(j.sessions) ? j.sessions as Record<string, { at?: unknown }> : {};
+  const out: Record<string, OwnMandate> = {};
+  for (const [k, m] of Object.entries(all)) if (safeSid(k) && m && typeof m.at === 'number' && now - m.at < MANDATE_KEEP_MS) out[k] = { sessionId: k, at: m.at };
+  return out;
+}
+/** Le mandat en vigueur sur cette session, ou null. */
+export const ownMandateOf = (dir: string, sessionId: string | null | undefined, now: number): OwnMandate | null => (sessionId && safeSid(sessionId) ? loadOwnMandates(dir, now)[sessionId] ?? null : null);
+/** Pose (`on`) ou retire le mandat d'une session — geste du propriétaire, depuis la page. Rend la raison du refus, ou null. */
+export function setOwnMandate(dir: string, sessionId: string, on: boolean, now: number): string | null {
+  if (!safeSid(sessionId)) return T('session inconnue', 'unknown session');
+  const all = loadOwnMandates(dir, now), had = !!all[sessionId];
+  if (on === had) return null;
+  if (on) all[sessionId] = { sessionId, at: now }; else delete all[sessionId];
+  mkdirSync(dir, { recursive: true });
+  writeAtomic(ownMandatesFile(dir), JSON.stringify({ v: 1, sessions: all }));
+  appendMandateAct(dir, { v: 1, hd: ownActKey(sessionId), at: now, what: on ? 'on' : 'off', text: '' });
+  writeSummary(dir, now);
+  return null;
+}
+/** Les mandats de session en vigueur avec leurs derniers gestes depuis la pose, pour la page (via _summary.json). */
+export function ownMandateViews(dir: string, now: number): Record<string, OwnMandateView> {
+  const all = loadOwnMandates(dir, now), out: Record<string, OwnMandateView> = {};
+  if (!Object.keys(all).length) return out;
+  const acts = loadMandateActs(dir);
+  for (const [k, m] of Object.entries(all)) {
+    out[k] = { ...m, until: m.at + MANDATE_KEEP_MS, acts: acts.filter((a) => a.hd === ownActKey(k) && a.at >= m.at && a.what !== 'on').slice(-MANDATE_ACTS_SHOWN)
+      .map((a) => ({ at: a.at, what: a.what, text: a.text, ...(a.sessionId ? { sessionId: a.sessionId } : {}) })) };
+  }
+  return out;
+}
+/** Ce qu'un mandat de session couvre et ce qui le fait tomber, tel que dit à la session. Pur. */
+export function ownMandateTerms(cmd: string): string {
+  return `Mandat de ${OWNER} sur cette session : il vaut son go pour UN geste — merger la pull request de la branche de ton dossier de travail, une fois tous ses contrôles verts, puis suivre sa livraison par la chaîne du dépôt, sans sauter aucun de ses contrôles.`
+    + ` Il ne couvre rien d'autre, et tu rends la main en disant pourquoi : une autre pull request ou une autre branche ; un message ou un email à une personne ;`
+    + ` une écriture de données en production, une opération de masse ou une migration ; un flag, un réglage, l'argent ou les droits d'accès ; un contrôle rouge qu'il faudrait contourner. Un seul doute : pas couvert.`
+    + ` Note chaque geste fait sous ce mandat, et l'arrêt quand tu rends la main : ${cmd} mandate act --what ${OWN_MANDATE_ACTS.join('|')} --text "<ce que tu fais, ou pourquoi tu t'arrêtes>" (sans --hd).`;
+}
 /** `mandate status [--hd <ticket>]` et `mandate act …` — appelés par la session. Elle ne pose ni ne retire un mandat. */
 export function mandateCommand(dir: string, argv: string[], env: Record<string, string | undefined>, now: number, cmd: string): [number, string] {
   const sub = argv[0] ?? '', f = parseFlags(argv.slice(1)), hd = (f.hd ?? '').trim();
   if (sub === 'status') {
-    if (!hd) { const l = Object.values(loadMandates(dir, now)).map((m) => m.hd); return [0, l.length ? `Tickets sous mandat : ${l.join(', ')}` : 'Aucun ticket sous mandat.']; }
+    if (!hd) {
+      const l = Object.values(loadMandates(dir, now)).map((m) => m.hd), own = ownMandateOf(dir, (f.session || env.CLAUDE_CODE_SESSION_ID || '').trim(), now);
+      return [0, (l.length ? `Tickets sous mandat : ${l.join(', ')}` : 'Aucun ticket sous mandat.') + (own ? '\n' + ownMandateTerms(cmd) : '')];
+    }
     const m = mandateOf(dir, hd, now);
     return [0, m ? mandateTerms(m.hd, cmd) : `Aucun mandat sur ${hd} : une validation métier n'est pas un go, la suite attend celui de ${OWNER}.`];
   }
@@ -2487,7 +2545,15 @@ export function mandateCommand(dir: string, argv: string[], env: Record<string, 
   const sid = (f.session || env.CLAUDE_CODE_SESSION_ID || '').trim();
   if (!safeSid(sid)) return [1, '--session : id de la session requis (ou CLAUDE_CODE_SESSION_ID)'];
   const what = (f.what ?? '').trim() as MandateWhat, text = (f.text ?? '').replace(/\s+/g, ' ').trim();
-  if (!hd) return [1, '--hd : le ticket du mandat'];
+  if (!hd) {
+    // Sans ticket : le geste se note sous le mandat de la session, si elle en a un.
+    if (!ownMandateOf(dir, sid, now)) return [1, '--hd : le ticket du mandat'];
+    if (!OWN_MANDATE_ACTS.includes(what)) return [1, `--what : ${OWN_MANDATE_ACTS.join(', ')} (le mandat de la session ne couvre que le merge de sa pull request)`];
+    if (!text) return [1, '--text : ce que tu fais sous mandat, ou pourquoi tu t\'arrêtes'];
+    appendMandateAct(dir, { v: 1, hd: ownActKey(sid), at: now, what, text: clip(text, 300), sessionId: sid });
+    writeSummary(dir, now);
+    return [0, what === 'stop' ? `arrêt noté : rends la main à ${OWNER}` : `noté sous le mandat de la session : ${what}`];
+  }
   if (!MANDATE_ACTS.includes(what)) return [1, `--what : ${MANDATE_ACTS.join(', ')}`];
   if (!text) return [1, '--text : ce que tu fais sous mandat, ou pourquoi tu t\'arrêtes'];
   const m = mandateOf(dir, hd, now);

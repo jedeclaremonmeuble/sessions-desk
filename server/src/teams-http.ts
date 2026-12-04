@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -206,13 +206,14 @@ export class TeamsHttp {
       body = JSON.stringify({ error: err });
       break;
     }
-    case '/api/teams-mandate': {                     // mandat d'UN ticket, posé ou retiré par l'utilisateur : une validation métier y vaut son go
+    case '/api/teams-mandate': {                     // mandat d'UN ticket (`hd`) ou d'UNE session (`sessionId`), posé ou retiré par l'utilisateur
       const j = await payload();
       if (!isObjBody(j)) { status = 400; body = '{}'; break; }
-      const hd = psString(pget(j, 'hd')).trim(), on = pget(j, 'on');
+      const hd = psString(pget(j, 'hd')).trim(), own = psString(pget(j, 'sessionId')).trim(), on = pget(j, 'on');
       const conf = readJson(this.#c.configFile) as { modules?: { teams?: { export?: { ticketPattern?: unknown } } } } | undefined;
       const pat = conf?.modules?.teams?.export?.ticketPattern;
-      const err = hd.length > 0 && hd.length <= 40 && typeof on === 'boolean'
+      const err = own ? (!hd && /^[\w-]{1,80}$/.test(own) && typeof on === 'boolean' ? setOwnMandate(this.#dir(), own, on, nowMs()) : T('demande invalide', 'invalid request'))
+        : hd.length > 0 && hd.length <= 40 && typeof on === 'boolean'
         ? setMandate(this.#dir(), hd, on, nowMs(), typeof pat === 'string' && pat ? pat : null) : T('demande invalide', 'invalid request');
       this.#c.changed();
       body = JSON.stringify({ error: err });
