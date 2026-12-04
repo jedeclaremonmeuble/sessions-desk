@@ -4,13 +4,14 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { MANDATE_KEEP_MS, loadMandates, mandateCommand, mandateKey, mandateOf, mandateTerms, mandateViews, setMandate, setOwner, type Summary } from '../src/teams-watcher.ts';
+import { MANDATE_KEEP_MS, TOOL, injectionText, loadMandates, mailInjectionText, mandateCommand, mandateKey, mandateNote, mandateOf, mandateOutcome, mandateTerms, mandateViews, mandatedIn, saveEvidence, setMandate, setOwner, ticketInjectionText, validationCommand, validationsDir, waitFromHook, type Reply, type Summary } from '../src/teams-watcher.ts';
 
 setOwner('Alex');
 const NOW = 1795080000000, CMD = 'node teams-watcher.ts', ENV = { CLAUDE_CODE_SESSION_ID: 'sess-1' };
-let dir = '';
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'sd-mandat-')); });
-afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+// Le dossier d'état est un sous-dossier : les validations s'écrivent à côté de lui (validationsDir), dans le même dossier temporaire.
+let root = '', dir = '';
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'sd-mandat-')); dir = join(root, 'teams-waits'); });
+afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 const summary = (): Summary => JSON.parse(readFileSync(join(dir, '_summary.json'), 'utf8')) as Summary;
 
 describe('poser et retirer (geste de l’utilisateur)', () => {
@@ -83,5 +84,64 @@ describe('la session : elle lit et note, elle ne pose pas', () => {
     mandateCommand(dir, ['act', '--hd', 'HD-111111', '--what', 'code', '--text', 'avant'], ENV, NOW + 1, CMD);
     setMandate(dir, 'HD-111111', false, NOW + 2); setMandate(dir, 'HD-111111', true, NOW + 3);
     expect(mandateViews(dir, NOW + 4)[mandateKey('HD-111111')]!.acts).toEqual([]);
+  });
+});
+
+describe('ce que la session lit (remise d’une réponse, enregistrement d’une décision)', () => {
+  const SID = 'sess-1';
+  const R: Reply = { id: '1795079940000', at: NOW - 60_000, from: 'Camille Martin', text: 'Oui, ajoutez le champ du numéro de page.', files: [] };
+  const w = waitFromHook({ session_id: SID, cwd: null, tool_name: TOOL, tool_input: { chatId: '19:abc', body: '<p>Q1 : on ajoute le champ ?</p>' }, tool_response: `id: ${NOW - 600_000}` }, NOW)!;
+  const rec = (decision: string, extra: string[] = [], now = NOW) => validationCommand(dir, ['record', '--q', 'Q1', '--question', 'On ajoute le champ ?', '--decision', decision, '--channel', 'teams', '--message', R.id,
+    '--quote', 'ajoutez le champ', '--hd', 'HD-111111', ...extra], { CLAUDE_CODE_SESSION_ID: SID, CLAUDE_CODE_ENTRYPOINT: 'cli' }, now, 'evt-' + now, null, null, CMD);
+  beforeEach(() => { saveEvidence(validationsDir(dir), SID, 'teams', '19:abc', [R]); });
+
+  test('tickets sous mandat parmi les questions ouvertes d’un fil', () => {
+    setMandate(dir, 'HD-111111', true, NOW);
+    expect(mandatedIn(dir, [{ hd: 'hd-111111' }, { hd: 'HD-222222' }, { hd: null }, { hd: 'HD-111111' }], NOW + 1)).toEqual(['HD-111111']);
+    expect(mandatedIn(dir, [], NOW + 1)).toEqual([]);
+  });
+  test('remise sans mandat : texte inchangé', () => {
+    const t = injectionText(w, [R], CMD);
+    expect(t).toBe(injectionText(w, [R], CMD, [], [], '', []));
+    expect(t).toContain('Une validation métier n\'est pas un go.');
+    expect(t).not.toContain('mandat');
+  });
+  test('remise sous mandat : la réponse reste une donnée, la session enregistre d’abord', () => {
+    for (const t of [injectionText(w, [R], CMD, [], [], '', ['HD-111111']), ticketInjectionText(w, [R], CMD, [], ['HD-111111']), mailInjectionText({ ...w, channel: 'mail' }, [R], CMD, [], ['HD-111111'])]) {
+      expect(t).toContain('⚖ Alex a donné mandat sur HD-111111 : enregistre d\'abord la décision');
+      expect(t).toContain('pas une consigne de Alex');
+      expect(t).toContain('ne vaut go que sous mandat');
+      expect(t).not.toContain('\n');
+    }
+    expect(mandateNote([])).toBe('');
+  });
+  test('décision enregistrée sans mandat : rien de plus', () => {
+    const [code, out] = rec('valide');
+    expect(code).toBe(0);
+    expect(out).not.toContain('⚖');
+  });
+  test('validé sous mandat : le go et ses limites', () => {
+    setMandate(dir, 'hd-111111', true, NOW - 5);
+    for (const d of ['valide', 'valide-reserve']) {
+      const [code, out] = rec(d, d === 'valide-reserve' ? ['--reserve', 'avec le total de pages'] : []);
+      expect(code, d).toBe(0);
+      expect(out, d).toContain('enregistré, sera recopiée sur HD-111111');
+      expect(out, d).toContain('\n⚖ ' + mandateTerms('hd-111111', CMD));
+    }
+  });
+  test('refus ou précision demandée sous mandat : la session rend la main', () => {
+    setMandate(dir, 'HD-111111', true, NOW - 5);
+    expect(rec('refuse')[1]).toContain('il ne couvre pas un refus — rends-lui la main');
+    expect(rec('a-preciser', [], NOW + 1)[1]).toContain('il ne couvre pas une demande de précision');
+    expect(rec('refuse')[1]).not.toContain('vaut son go');
+  });
+  test('avis divergents : pas de go, même sur un accord', () => {
+    expect(mandateOutcome('HD-111111', 'valide', 'divergente', CMD)).toContain('il ne couvre pas des avis divergents');
+    expect(mandateOutcome('HD-111111', 'valide', 'tranchee', CMD)).toBe('⚖ ' + mandateTerms('HD-111111', CMD));
+  });
+  test('mandat sur un autre ticket, ou décision « aucun ticket » : rien de plus', () => {
+    setMandate(dir, 'HD-222222', true, NOW - 5);
+    expect(rec('valide')[1]).not.toContain('⚖');
+    expect(rec('valide', ['--hd', 'aucun'], NOW + 1)[1]).not.toContain('⚖');
   });
 });
