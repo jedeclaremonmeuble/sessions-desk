@@ -1217,6 +1217,14 @@ details.diagx .lnote { margin-top:6px; } details.devx .md { margin-top:6px; } de
 .logindlg input { width:100%; box-sizing:border-box; padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:var(--bg, transparent); color:var(--ink); font:inherit; font-family:ui-monospace, monospace; }
 .logindlg a { align-self:flex-start; font-weight:600; }
 .askdlg::backdrop { background:rgba(0,0,0,.35); }
+/* Lancement groupé des propositions : une ligne par session, son texte modifiable. */
+.askdlg.sugdlg { width:min(860px, calc(94vw / var(--zoom, 1))); }
+.suglist { display:flex; flex-direction:column; gap:6px; overflow:auto; min-height:0; padding:2px; }
+.sugrow { display:flex; align-items:center; gap:8px; }
+.sugrow .sgt { flex:0 0 32%; min-width:0; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sugrow input[type=text] { flex:1 1 0; min-width:0; font:inherit; font-size:13px; padding:4px 8px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+.sugrow input[type=text]:focus { outline:2px solid var(--shell); outline-offset:-1px; }
+.sugrow.edited input[type=text] { border-color:var(--ask); }
 .askq { font-weight:600; font-size:15px; white-space:pre-line; overflow-wrap:anywhere; }
 .askbody { color:var(--mute); white-space:pre-line; overflow-wrap:anywhere; overflow:auto; min-height:0; }
 .askbtns { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }

@@ -11,9 +11,10 @@
 // Le cœur n'importe aucun module : celui qui assemble le serveur (http.ts) pose la source sur le tableau de bord
 // (`Dashboard.waits`). Sans source, ou module éteint : personne n'attend, rien à notifier, pas de résumé.
 
-/** Pourquoi une session est retenue : `open`, elle attend une réponse ; `replied`, une réponse est arrivée et ne lui a
- *  pas encore été remise — fermée entre-temps, elle serait rouverte quelques minutes plus tard. */
-export type Hold = 'open' | 'replied';
+/** Pourquoi une session est retenue : `open`, elle attend une réponse dans une messagerie ; `note`, toutes ses
+ *  attentes sont des notes posées sur un ticket ; `replied`, une réponse est arrivée et ne lui a pas encore été
+ *  remise — fermée entre-temps, elle serait rouverte quelques minutes plus tard. */
+export type Hold = 'open' | 'note' | 'replied';
 
 /** Une notification d'attente : la session qu'elle concerne (sessionId nul : aucune en particulier, le clic ouvre la
  *  page), son titre, son texte, et qui n'a pas répondu. */

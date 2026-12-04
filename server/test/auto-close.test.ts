@@ -21,7 +21,7 @@ const sess = (o: Partial<Session> & Record<string, unknown> = {}): Session => ({
   statusSince: NOW - 40 * MIN, reply: null, name: null, cwd: null, ...o,
 }) as Session;
 const rule = parseAutoClose({ autoClose: { afterMinutes: 30 } });
-const plan = (list: Session[], held = new Map<string, 'open' | 'replied'>(), failed = new Map<string, string>(), r = rule, seen = new Map<string, number>()) =>
+const plan = (list: Session[], held = new Map<string, 'open' | 'note' | 'replied'>(), failed = new Map<string, string>(), r = rule, seen = new Map<string, number>()) =>
   autoClosePlan(list, r, Actions.closable, held, failed, seen, NOW).map((p) => ({ id: p.session.sessionId, at: p.at, why: p.why, due: p.due }));
 
 describe('parseAutoClose', () => {
@@ -43,6 +43,11 @@ describe('parseAutoClose', () => {
 });
 
 describe('teamsHolding', () => {
+  test('toutes les attentes ouvertes sont des notes sur un ticket : « note », pas une attente Teams', () => {
+    const sum = { sessions: { [SID]: [{ status: 'open', channel: 'ticket' }, { status: 'answered' }], [SID2]: [{ status: 'open', channel: 'ticket' }, { status: 'open' }] } };
+    expect([...teamsHolding(sum)]).toEqual([[SID, 'note'], [SID2, 'open']]);
+    expect(plan([sess()], new Map([[SID, 'note']]))).toEqual([{ id: SID, at: null, why: 'attend une note sur un ticket', due: false }]);
+  });
   test('seules les sessions avec une attente ouverte', () => {
     const sum = { sessions: { [SID]: [{ status: 'answered' }, { status: 'open' }], [SID2]: [{ status: 'answered' }], x: 3 } };
     expect([...teamsHolding(sum)]).toEqual([[SID, 'open']]);

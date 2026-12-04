@@ -16,13 +16,16 @@ type AlertState = Parameters<WaitsSource['alerts']>[0];
 
 /** Sessions que Teams retient, d'après le résumé du veilleur : `replied`, une réponse est arrivée et le veilleur ne la
  *  leur a pas encore remise (il attend que la rafale se calme) — fermée entre-temps, elle serait rouverte quelques
- *  minutes plus tard ; sinon `open`, elles attendent une réponse. Pure. */
+ *  minutes plus tard ; sinon `open`, elles attendent une réponse — `note` quand chacune de leurs attentes ouvertes est
+ *  une note sur un ticket (`channel: 'ticket'`) : personne n'a rien reçu dans Teams, la page ne doit pas le dire. Pure. */
 export function teamsHolding(summary: unknown): Map<string, Hold> {
   const out = new Map<string, Hold>();
   const sessions = obj(obj(summary)?.sessions); if (!sessions) return out;
   for (const [sid, list] of Object.entries(sessions)) {
-    const st = (Array.isArray(list) ? list : [list]).map((w) => obj(w)?.status);
-    if (st.includes('replied')) out.set(sid, 'replied'); else if (st.includes('open')) out.set(sid, 'open');
+    const waits = (Array.isArray(list) ? list : [list]).map(obj);
+    const open = waits.filter((w) => w?.status === 'open');
+    if (waits.some((w) => w?.status === 'replied')) out.set(sid, 'replied');
+    else if (open.length) out.set(sid, open.every((w) => w?.channel === 'ticket') ? 'note' : 'open');
   }
   return out;
 }

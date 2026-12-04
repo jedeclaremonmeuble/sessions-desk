@@ -3074,6 +3074,14 @@ function draftOwed(state, waits) {
   return ['done', 'idle', 'closed'].includes(state) && (waits || []).some(w => w.status === 'open' && !!w.pendingSend);
 }
 const teamsWaitsOf = it => { const t = hostOf(it, data).teams; return (t && t.sessions && it.sessionId && t.sessions[it.sessionId]) || []; };
+// Chacune des attentes ouvertes de la session est une note posée sur un ticket (`channel: 'ticket'`) : personne n'a
+// rien reçu dans Teams, l'état ne doit pas dire « attend un retour Teams ». Pure (testée : server/test/page-pure.test.ts).
+function waitsOnTicket(waits) {
+  const open = (waits || []).filter(w => w && w.status === 'open' && !w.pendingSend);
+  return open.length > 0 && open.every(w => w.channel === 'ticket');
+}
+// L'état d'une session, en mots : celui de LABEL, sauf pour une attente qui n'est faite que de notes sur un ticket.
+const stateText = it => (it.state === 'teams' && waitsOnTicket(teamsWaitsOf(it)) ? T('attend une note sur un ticket', 'waiting for a note on a ticket') : LABEL[it.state]);
 // Demande Teams ENTRANTE : la session a été ouverte par le veilleur pour un message reçu en direct. Elle
 // propose une réponse ; l'envoi au collègue est un geste de l'utilisateur, en deux clics (le rendu repart toutes les 2 s :
 // l'armement vit ici, pas dans le bouton).
@@ -4356,7 +4364,9 @@ function idlePanel() {
 }
 // ── Propositions en attente : lancer d'un clic la même proposition 💡 dans plusieurs sessions (« go merge #12 »,
 // « go merge #13 »…). Regroupées par texte, nombres ignorés ; le clic reste TON go : confirmation qui liste le texte
-// exact de chaque session, puis un envoi par session, revérifié à l'écran par le serveur (/api/send, suggestion). ──
+// exact de chaque session, puis un envoi par session, revérifié à l'écran par le serveur (/api/send, suggestion).
+// « Lancer la sélection » en tête de section prend toutes les sessions cochées, tous groupes confondus. La boîte de
+// confirmation est aussi le lieu de la correction : une ligne par session, son texte modifiable, sa case. ──
 // Sessions de CE poste qui affichent une proposition et peuvent la recevoir, regroupées ; groupes les plus fournis
 // d'abord, puis par texte. Pure.
 function suggestGroups(items, write) {
@@ -4369,19 +4379,66 @@ function suggestGroups(items, write) {
   }
   return [...by.values()].map(g => ({ ...g, label: g.items.length > 1 ? g.key : g.items[0].suggestion })).sort((a, b) => b.items.length - a.items.length || a.key.localeCompare(b.key));
 }
+// Ce que le lot enverra, d'après les lignes de la boîte ({ it, text, on }) : une entrée par session cochée dont le
+// texte n'est pas vide. Texte laissé tel quel : la proposition elle-même, que le serveur revérifie à l'écran
+// (`suggestion`) ; texte corrigé (`edited`) : tapé comme un message. Pure (testée : suggest-groups-page.test.ts).
+function suggestSends(rows) {
+  const out = [];
+  for (const r of rows || []) {
+    const text = String(r.text == null ? '' : r.text).trim(), own = String(r.it.suggestion || '');
+    if (!r.on || !text) continue;
+    const edited = text !== own.trim();
+    out.push({ it: r.it, text: edited ? text : own, edited, body: edited ? { text } : { text: own, suggestion: true } });
+  }
+  return out;
+}
+// Boîte de confirmation du lancement groupé : une ligne par session — case, titre, texte modifiable. Promesse : les
+// lignes ({ it, text, on }) sur « Lancer », null sur Annuler, Échap ou un clic hors de la boîte. Entrée dans un champ
+// ne lance rien : il faut le bouton.
+function askSuggestions(list) {
+  return new Promise(resolve => {
+    const d = el('dialog', 'askdlg sugdlg'), rows = [];
+    d.append(el('div', 'askq', T('Lancer ' + plural(list.length, 'proposition', 'propositions') + ' ?', 'Launch ' + plural(list.length, 'suggestion', 'suggestions') + '?')));
+    d.append(el('div', 'askbody', T('Décoche une session pour la laisser de côté ; corrige un texte pour envoyer le tien à la place. Une proposition laissée telle quelle est relue à l’écran juste avant l’envoi : si elle a changé, la session est sautée.',
+      'Uncheck a session to leave it out; edit a text to send yours instead. A suggestion left as is is checked again on screen just before sending: if it changed, the session is skipped.')));
+    const box = el('div', 'suglist'), no = el('button', '', T('Annuler', 'Cancel')), yes = el('button', 'primary', '');
+    const count = () => { const n = suggestSends(rows.map(r => ({ it: r.it, text: r.inp.value, on: r.cb.checked }))).length; yes.textContent = T('Lancer (' + n + ')', 'Launch (' + n + ')'); yes.disabled = !n; };
+    for (const it of list) {
+      const row = el('div', 'sugrow'), cb = el('input'), t = el('span', 'sgt', label(it)), inp = el('input');
+      cb.type = 'checkbox'; cb.checked = true; cb.onchange = count; t.title = label(it);
+      inp.type = 'text'; inp.value = it.suggestion; inp.spellcheck = false; inp.oninput = () => { row.classList.toggle('edited', inp.value.trim() !== String(it.suggestion).trim()); count(); };
+      inp.title = T('Le texte envoyé à cette session', 'The text sent to this session');
+      row.append(cb, t, inp); box.append(row); rows.push({ it, cb, inp });
+    }
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(box, btns); count();
+    let done = false;
+    const end = v => { if (done) return; done = true; const out = v ? rows.map(r => ({ it: r.it, text: r.inp.value, on: r.cb.checked })) : null; if (d.open) d.close(); d.remove(); resolve(out); };
+    no.onclick = () => end(false); yes.onclick = () => end(true);
+    d.addEventListener('cancel', e => { e.preventDefault(); end(false); });
+    d.addEventListener('close', () => end(false));
+    d.addEventListener('click', e => { if (e.target === d) end(false); });
+    d.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') e.preventDefault(); });
+    document.body.append(d); d.showModal(); yes.focus();
+  });
+}
 const suggestPick = new Map();      // clé de session -> cochée ? (absent = cochée)
 let launchingMany = false;
 const suggestSig = () => (launchingMany ? '!' : '') + suggestGroups(allItems(), canWrite).map(g => g.key + ':' + g.items.map(it => it.key + (suggestPick.get(it.key) === false ? '-' : '')).join(',')).join('|');
 async function launchSuggestions(list) {
   if (launchingMany || !list.length) return;
-  if (!await ask(T('Lancer la proposition dans ' + plural(list.length, 'session', 'sessions') + ' ?\n\n', 'Launch the suggestion in ' + plural(list.length, 'session', 'sessions') + '?\n\n') + list.map(it => '• ' + label(it) + ' — 💡 ' + it.suggestion).join('\n')
-    + T('\n\nChaque proposition est relue à l’écran juste avant l’envoi : une session dont la proposition a changé est sautée.', '\n\nEach suggestion is checked again on screen just before sending: a session whose suggestion changed is skipped.'), T('Lancer', 'Launch'))) return;
+  const sends = suggestSends(await askSuggestions(list));
+  if (launchingMany || !sends.length) return;
   launchingMany = true; renderDetail(true);
   const failed = []; let ok = 0;
-  for (const it of list) {
-    say(T('lancement ' + (ok + failed.length + 1) + '/' + list.length + ' : « ' + label(it) + ' »…', 'launching ' + (ok + failed.length + 1) + '/' + list.length + ': "' + label(it) + '"…'));
+  for (const s of sends) {
+    const it = s.it;
+    say(T('lancement ' + (ok + failed.length + 1) + '/' + sends.length + ' : « ' + label(it) + ' »…', 'launching ' + (ok + failed.length + 1) + '/' + sends.length + ': "' + label(it) + '"…'));
+    // Un texte corrigé n'est pas revérifié par le serveur : il ne part que si la session est restée telle que la boîte
+    // l'a montrée (au repos, même proposition) — sinon il s'ajouterait à un tour qui a déjà repris.
+    const cur = byKey(it.key);
+    if (s.edited && !(cur && (cur.status === 'idle' || cur.status === 'shell') && cur.suggestion === it.suggestion)) { failed.push(label(it) + T(' : la session a bougé entre-temps', ': the session moved on meanwhile')); continue; }
     try {
-      const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: it.suggestion, suggestion: true }) })).json();
+      const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(s.body) })).json();
       if (r.error) failed.push(label(it) + T(' : ', ': ') + r.error); else ok++;
     } catch { failed.push(label(it) + T(' : échec de la demande', ': request failed')); }
   }
@@ -4400,13 +4457,15 @@ function ovSec(cls, title, n, acts) {
 }
 // Case à cocher d'une ligne : le clic ne sélectionne pas la session.
 function ovCheck(on, set) { const cb = el('input'); cb.type = 'checkbox'; cb.checked = on; cb.onclick = e => e.stopPropagation(); cb.onchange = () => set(cb.checked); return cb; }
-// Ligne d'une session — o : { cls, cb, note, kind (classe de la précision), when, act (bouton en bout de ligne) }.
+// Ligne d'une session — o : { cls, cb, note, kind (classe de la précision), sug (proposition, après la précision), when,
+// act (bouton en bout de ligne) }.
 function ovRow(it, o) {
   const d = el('div', 'ovrow ' + (it.state || '') + (o.cls ? ' ' + o.cls : ''));
   if (o.cb) d.append(o.cb);
   const t = el('span', 'ovt', label(it)); t.title = label(it) + T('\nClic : sélectionner la session', '\nClick: select the session');
   d.append(el('span', 'dot'), t);
   if (o.note) { const x = el('span', 'ovx' + (o.kind ? ' ' + o.kind : ''), o.note); x.title = o.note; d.append(x); }
+  if (o.sug) { const x = el('span', 'ovx sg', o.sug); x.title = o.sug; d.append(x); }
   if (o.when) d.append(el('span', 'ovw', o.when));
   if (o.act) d.append(o.act);
   d.onclick = () => select(it.key, true);
@@ -4425,16 +4484,24 @@ const ovFoldSig = () => { try { return ['keys', 'restarts', 'ccnews'].map(k => l
 function suggestPanel() {
   const groups = suggestGroups(allItems(), canWrite); if (!groups.length) return null;
   const n = groups.reduce((s, g) => s + g.items.length, 0);
-  const sec = ovSec('sug', T('💡 Propositions en attente', '💡 Pending suggestions'), n), list = el('div', 'ovlist');
+  const every = groups.flatMap(g => g.items), chosen = every.filter(it => suggestPick.get(it.key) !== false), act = el('div');
+  const bt = el('button', null, T('Tout cocher / décocher', 'Check / uncheck all')); bt.type = 'button';
+  bt.onclick = () => { const all = chosen.length === every.length; every.forEach(it => suggestPick.set(it.key, !all)); renderDetail(true); };
+  const ba = el('button', 'primary', launchingMany ? T('Lancement en cours…', 'Launching…') : T('Lancer la sélection (' + chosen.length + ')…', 'Launch the selection (' + chosen.length + ')…')); ba.type = 'button'; ba.disabled = launchingMany || !chosen.length;
+  ba.title = T('Ouvre la liste des propositions cochées, chacune modifiable, puis les envoie l’une après l’autre', 'Opens the list of checked suggestions, each one editable, then sends them one after the other');
+  ba.onclick = () => { void launchSuggestions(chosen); };
+  if (every.length > 1) act.append(bt, ba);
+  const pick = it => ovCheck(suggestPick.get(it.key) !== false, v => { suggestPick.set(it.key, v); renderDetail(true); });
+  const sec = ovSec('sug', T('💡 Propositions en attente', '💡 Pending suggestions'), n, every.length > 1 ? act : null), list = el('div', 'ovlist');
   const go = (text, its) => {
     const b = el('button', 'primary', text); b.type = 'button'; b.disabled = launchingMany || !its.length;
-    b.title = T('Tape la proposition dans chaque session cochée et l’envoie (revérifiée à l’écran juste avant)', 'Types the suggestion into each checked session and sends it (checked again on screen just before)');
+    b.title = T('Ouvre la confirmation, où le texte reste modifiable, puis tape la proposition dans chaque session cochée et l’envoie (revérifiée à l’écran juste avant)', 'Opens the confirmation, where the text can still be edited, then types the suggestion into each checked session and sends it (checked again on screen just before)');
     b.onclick = e => { e.stopPropagation(); void launchSuggestions(its); }; return b;
   };
   for (const g of groups) {
     if (g.items.length === 1) {                            // une seule session : tout sur sa ligne, son bouton au bout
       const it = g.items[0];
-      list.append(ovRow(it, { note: '💡 ' + it.suggestion, kind: 'sg', when: ago(data.now - it.since), act: go(launchingMany ? T('Lancement…', 'Launching…') : T('Lancer…', 'Launch…'), [it]) }));
+      list.append(ovRow(it, { cb: every.length > 1 ? pick(it) : null, note: '💡 ' + it.suggestion, kind: 'sg', when: ago(data.now - it.since), act: go(launchingMany ? T('Lancement…', 'Launching…') : T('Lancer…', 'Launch…'), [it]) }));
       continue;
     }
     const picked = g.items.filter(it => suggestPick.get(it.key) !== false);
@@ -4442,7 +4509,7 @@ function suggestPanel() {
     const h = el('div', 'ovgrp'), gt = el('span', 'gt', '💡 ' + head); gt.title = head;
     h.append(gt, el('span', 'ovn', '× ' + g.items.length), go(launchingMany ? T('Lancement en cours…', 'Launching…') : T('Lancer (' + picked.length + ')…', 'Launch (' + picked.length + ')…'), picked));
     list.append(h);
-    for (const it of g.items) list.append(ovRow(it, { cls: 'sub', cb: ovCheck(suggestPick.get(it.key) !== false, v => { suggestPick.set(it.key, v); renderDetail(true); }), note: same ? '' : it.suggestion, kind: 'sg', when: ago(data.now - it.since) }));
+    for (const it of g.items) list.append(ovRow(it, { cls: 'sub', cb: pick(it), note: same ? '' : it.suggestion, kind: 'sg', when: ago(data.now - it.since) }));
   }
   sec.append(list);
   return sec;
@@ -6219,7 +6286,7 @@ function renderList() {
         const row = el('div', 'row-s ' + (it.look || it.state) + (it.key === selected ? ' sel' : ''));
         const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); }
         row.append(el('span', 'dot'), tt, el('span', 'age', T('vue il y a ' + ago(Math.max(0, Date.now() - skew - r.at)), 'viewed ' + ago(Math.max(0, Date.now() - skew - r.at)) + ' ago')));
-        row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : LABEL[it.state]) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')), it));
+        row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : stateText(it)) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')), it));
         row.title = label(it); row.onclick = () => select(it.key); row.ondblclick = () => primary(it);
         list.append(row);
       }
@@ -6297,7 +6364,7 @@ function renderList() {
       { const g = it.tokens ? ctxGauge(it.tokens, true) : null; if (g && (!simple || !g.classList.contains('ok'))) age.append(g, ' · '); }
       age.append((sortMode === 'created' ? T('créée il y a ' + ago(data.now - createdOf(it)), 'created ' + ago(data.now - createdOf(it)) + ' ago') : ago(data.now - it.since)));
       const merged = (closable(it) ? closableText(it) + ' · ' : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
-      const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : (it.state === 'blocked' ? '⛔ ' + blockedLabel(blockedOf(it)) : it.state === 'later' ? '💤 ' + schedWhen({ at: snoozeOf(it) }, data.now) : LABEL[it.state]) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
+      const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : (it.state === 'blocked' ? '⛔ ' + blockedLabel(blockedOf(it)) : it.state === 'later' ? '💤 ' + schedWhen({ at: snoozeOf(it) }, data.now) : stateText(it)) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
       if (isLive(it) && it.state === 'busy') sub.replaceChildren(merged, spinVerb(it), it.lastPrompt ? ' · ' + it.lastPrompt : '');
       r.append(todoPill(sub, it));
       // Signaux et gestes de la ligne. Détaillée : chacun sur sa ligne. Épurée : tous sur UNE ligne (`sigs`) — les signaux
@@ -8962,7 +9029,7 @@ function renderDetail(force) {
     p.title = n.tip; sline.append(p);
   }
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'));
-  if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(LABEL[it.state] + ' · depuis ' + ago(data.now - it.since), LABEL[it.state] + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.state === 'blocked' ? ' · ' + blockedLabel(blockedOf(it)) : '') + (it.state === 'later' ? ' · ' + schedWhen({ at: snoozeOf(it) }, data.now) : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
+  if (it.state === 'busy') chip.append(spinLabel(it)); else chip.append(T(stateText(it) + ' · depuis ' + ago(data.now - it.since), stateText(it) + ' · for ' + ago(data.now - it.since)) + (it.waitingFor ? ' · ' + it.waitingFor : '') + (it.state === 'blocked' ? ' · ' + blockedLabel(blockedOf(it)) : '') + (it.state === 'later' ? ' · ' + schedWhen({ at: snoozeOf(it) }, data.now) : '') + (it.owed ? T(' · réponse attendue', ' · reply awaited') : ''));
   // Réponse attendue : la croix l'écarte sans rien envoyer ; écartée : le lien la rétablit.
   if (it.owed) chip.append(' ', owedOffBtn(it));
   else if (it.owedOff) {
@@ -9376,7 +9443,7 @@ function renderOverview() {
   }
   head.append(tiles);
   const cl = allItems().filter(closable);
-  const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + ccNewsSig() + '/' + loginSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key).join(',') + '/' + closeSig()
+  const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + ccNewsSig() + '/' + loginSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key + sugLine(it)).join(',') + '/' + closeSig()
     + '/' + (quotaProbeOk() ? (quotaProbeBusy() ? 'p1' : 'p0') : '') + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + acctSig() + '/' + useSig() + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '') + '/' + ovFoldSig();
   if (body.dataset.sig === 'overview' && body.dataset.n === nsig) return;
   body.dataset.sig = 'overview'; body.dataset.n = nsig; body.replaceChildren();
@@ -9399,13 +9466,16 @@ function renderOverview() {
   ov.append(...[top, main, side, foot].filter(x => x.children.length));
   body.append(ov);
 }
+// La proposition d'une session, telle que la fiche la montre (💡 celle de Claude Code, 💭 la réponse probable), en une
+// ligne : une session qui peut se fermer peut encore en porter une, et la fermer la fait perdre.
+const sugLine = it => { const sp = it.kind === 'open' && !it.headless ? suggestionOf(it, it.suggestion) : null; return sp ? (sp.guessed ? '💭 ' : '💡 ') + sp.text : ''; };
 function closablePanel(cl) {
   const act = el('div');
   const bt = el('button', null, T('Tout cocher / décocher', 'Check / uncheck all')); bt.type = 'button'; bt.onclick = () => { const all = cl.every(it => closePick.get(it.key) !== false); cl.forEach(it => closePick.set(it.key, !all)); renderDetail(true); };
   const bc = el('button', 'primary', closeBtnLabel(data.closing, T('Fermer la sélection…', 'Close the selection…'))); bc.type = 'button'; bc.disabled = closeRunning(); bc.title = T('Ferme les sessions cochées (/exit) ; elles restent reprenables depuis « Fermées »', 'Closes the checked sessions (/exit); they can still be reopened from "Closed"'); bc.onclick = () => closeMany(cl.filter(it => closePick.get(it.key) !== false));
   act.append(bt, bc);
   const sec = ovSec('', T('Peuvent se fermer', 'Can be closed'), cl.length, act), box = el('div', 'ovlist');
-  for (const it of cl) box.append(ovRow(it, { cb: ovCheck(closePick.get(it.key) !== false, v => closePick.set(it.key, v)), when: it.git.worktree ? it.git.top.split('\\').pop() : T('sans worktree', 'no worktree'),
+  for (const it of cl) box.append(ovRow(it, { sug: sugLine(it), cb: ovCheck(closePick.get(it.key) !== false, v => closePick.set(it.key, v)), when: it.git.worktree ? it.git.top.split('\\').pop() : T('sans worktree', 'no worktree'),
     note: T((prMerged(it) ? 'PR #' + it.pr + ' mergée' : 'branche intégrée à master') + (it.git.worktree ? ', rien à commiter ni à pousser' : ''), (prMerged(it) ? 'PR #' + it.pr + ' merged' : 'branch merged into master') + (it.git.worktree ? ', nothing to commit or push' : '')) }));
   sec.append(box);
   return sec;
