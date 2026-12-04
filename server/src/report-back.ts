@@ -66,12 +66,14 @@ export function reportText(what: 'reply' | 'blocked' | 'closed' | 'never', child
     `[automatic report] the session you started closed without giving a reply. Its conversation can still be read: sd read ${id}.`);
   if (what === 'blocked') return head + T(`[compte rendu automatique] la session que tu as lancée est bloquée sur une question ou une demande de permission : seule la personne peut y répondre. Dis-le-lui ; tu seras prévenue quand elle aura fini son tour.`,
     `[automatic report] the session you started is blocked on a question or a permission request: only the person can answer it. Tell them; you will be told when its turn is over.`);
-  const reply = psString(child?.reply).replace(/\s+/g, ' ').trim();
+  // Les retours à la ligne de la réponse voyagent en « ⏎ », comme ceux de `sd send` (sd.ts, `oneLine`).
+  const reply = psString(child?.reply).replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').trim().replace(/\n{3,}/g, '\n\n').replace(/\n/g, ' ⏎ ').replace(/⏎ {2}⏎/g, '⏎ ⏎');
   if (!reply) return head + T(`[compte rendu automatique] la session que tu as lancée a fini son tour sans réponse écrite. Son écran : sd read ${id} --screen.`,
     `[automatic report] the session you started ended its turn without a written reply. Its screen: sd read ${id} --screen.`);
   const cut = reply.length > REPORT_REPLY_MAX;
-  return head + T(`[compte rendu automatique, fin de son tour] ${cut ? reply.slice(0, REPORT_REPLY_MAX) + '…' : reply}${cut ? ` [coupé — réponse entière : sd read ${id}]` : ''}`,
-    `[automatic report, end of its turn] ${cut ? reply.slice(0, REPORT_REPLY_MAX) + '…' : reply}${cut ? ` [cut — whole reply: sd read ${id}]` : ''}`);
+  const sep = reply.includes(' ⏎ ') ? ' ⏎ ⏎ ' : ' ';   // réponse sur plusieurs lignes : l'en-tête à part, pour que son premier titre en reste un
+  return head + T(`[compte rendu automatique, fin de son tour]${sep}${cut ? reply.slice(0, REPORT_REPLY_MAX) + '…' : reply}${cut ? ` [coupé — réponse entière : sd read ${id}]` : ''}`,
+    `[automatic report, end of its turn]${sep}${cut ? reply.slice(0, REPORT_REPLY_MAX) + '…' : reply}${cut ? ` [cut — whole reply: sd read ${id}]` : ''}`);
 }
 
 /** Les demandes en attente, par identifiant de la session lancée, gardées dans `file`. */

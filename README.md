@@ -469,6 +469,9 @@ session that works on the search endpoint whether it is merged" in any session s
   receives it, and you when you read the conversation, know it does not come from you. It never starts with `/`, so
   no slash command can be launched in another session. Such a message does not mark the receiving session's unread
   reply as seen.
+  It is typed on one line: each line break travels as `⏎`. In the conversation, the card of such a message gets its
+  lines back and reads like a reply (lists, headings, code); a message written in one block is cut into its
+  labelled parts ("Context: …"), its numbered points and paragraphs.
 - **A dialog stays yours.** The command sends no keys: it cannot approve a permission prompt or answer a question in
   another session. Sending to a session that is blocked on a dialog is refused, and `ask` stops and says so.
 - **A new session is started the way the page starts one.** `sd new` posts `/api/new`, the route of the "New

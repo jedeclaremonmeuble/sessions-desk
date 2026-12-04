@@ -200,11 +200,16 @@ export function taskName(text: string): string {
   return (sp > 30 ? cut.slice(0, sp) : cut).replace(/[\s,;:]+$/, '') + '…';
 }
 
+/** Un texte sur la ligne unique d'un message : chaque retour à la ligne devient « ⏎ » (une ligne vide : deux), que la
+ *  page redessine (sesMsg). Même règle dans report-back.ts. Pure. */
+export const oneLine = (text: string): string =>
+  text.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').trim().replace(/\n{3,}/g, '\n\n').replace(/\n/g, ' ⏎ ').replace(/⏎ {2}⏎/g, '⏎ ⏎');
+
 /** Le message tel qu'il est tapé : marqué, signé de la session qui l'envoie, sur une ligne. `machine` : le poste d'où il
  *  part, quand il va sur un autre (« id@poste » : de quoi lui répondre). */
 export function wrap(from: Sess | null, text: string, machine: string | null = null): string {
   const who = from ? `« ${titleOf(from).replace(/[«»]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80)} » (${from.sessionId.slice(0, 8)}${machine ? `@${machine}` : ''})` : '(unknown)';
-  return `${SESSION_MARK}${who} : ${text.replace(/\s+/g, ' ').trim()}`;
+  return `${SESSION_MARK}${who} : ${oneLine(text)}`;
 }
 
 export interface Item { r?: string; t?: string; n?: string }

@@ -62,7 +62,8 @@ describe('reportStep', () => {
 describe('reportText', () => {
   test('marqué et signé de la session lancée, sur une ligne', () => {
     const t = reportText('reply', KID, done());
-    expect(t).toBe('📨 Session « Relecture PR 12 » (11111111) : [compte rendu automatique, fin de son tour] Deux constats. Prête à merger.');
+    expect(t).toBe('📨 Session « Relecture PR 12 » (11111111) : [compte rendu automatique, fin de son tour] ⏎ ⏎ Deux constats. ⏎ Prête à merger.');
+    expect(reportText('reply', KID, done({ reply: '  Rien à  signaler. ' }))).toContain('fin de son tour] Rien à signaler.');
     expect(isFromSession(t)).toBe(true);
     expect(t.startsWith('/')).toBe(false);
   });
@@ -126,7 +127,7 @@ describe('Watch : compte rendu', () => {
     await w.tick({ now: NOW + 20_000, sessions: [done(), mum()] }); await settle();
     expect(sent).toHaveLength(1);
     expect(sent[0]![0]).toBe(202);
-    expect(sent[0]![1]).toContain('Deux constats. Prête à merger.');
+    expect(sent[0]![1]).toContain('Deux constats. ⏎ Prête à merger.');
     expect(reports.entries()).toEqual([]);
     expect(d.notifs.filter((x) => x.kind === 'auto').map((x) => x.title)).toEqual(['Relecture PR 12 : compte rendu remis à « Chantier A »']);
   });

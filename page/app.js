@@ -10966,20 +10966,52 @@ function relayMsg(t) {
 }
 // Message tapé par une AUTRE SESSION (commande `sd`, sd.ts : « 📨 Session « titre » (début d'identifiant[@poste]) :
 // texte », le tout sur une ligne). Claude Code en range souvent une partie dans un bloc <pasted_content> (coupé au
-// milieu d'un mot) : on recolle. Une énumération « 1. … 2. … » écrite à la suite retrouve ses lignes. PURE (testée) :
-// renvoie { title, id, text, parts: [{ n, text }] } (n = 0 : texte courant, sinon le numéro du point) ou null.
+// milieu d'un mot) : on recolle. Les retours à la ligne voyagent en « ⏎ » : le texte retrouve ses lignes et se lit
+// comme une réponse de Claude (md). Un texte d'un seul tenant est découpé pour la lecture : une énumération
+// « 1. … 2. … » retrouve ses points, une rubrique « Contexte : … » en début de phrase son intitulé (label), un bloc
+// long ses paragraphes, coupés entre deux phrases. PURE (testée) : renvoie { title, id, text, md, parts: [{ n, text,
+// label? }] } (n = 0 : texte courant, sinon le numéro du point) ou null.
 function sesMsg(t) {
   t = String(t == null ? '' : t).replace(/\n*<\/?pasted_content\b[^>]*>\n*/g, '').trim();
   const x = /^📨 Session (?:« (.*?) » \(([^()\s@]{1,8})(?:@([a-z0-9-]{1,63}))?\)|\(unknown\)) : ([\s\S]*)$/u.exec(t); if (!x) return null;
-  const text = x[4].trim(), cuts = [];
-  for (const m of text.matchAll(/(?<=^|\s)(\d{1,2})\. (?=\S)/g)) if (+m[1] === cuts.length + 1) cuts.push([m.index, m.index + m[0].length]);
-  const parts = [];
-  if (cuts.length < 2) parts.push({ n: 0, text });
+  const text = x[4].replace(/ ?⏎ ?/g, '\n').trim(), md = text.includes('\n'), cuts = [], parts = [];
+  // Fins de phrase : un point après une abréviation d'une ou deux lettres (« M. », « ex. ») n'en est pas une.
+  const sents = s => {
+    const out = []; let a = 0;
+    for (const m of s.matchAll(/[.!?…][»)"”]* (?=\p{Lu})/gu)) {
+      if (s[m.index] === '.' && /(?:^|\s)\p{L}{1,2}$/u.test(s.slice(a, m.index))) continue;
+      const end = m.index + m[0].length - 1; out.push(s.slice(a, end)); a = end + 1;
+    }
+    out.push(s.slice(a)); return out;
+  };
+  const paras = s => {
+    if (s.length <= 360) return [s];
+    const out = []; let cur = '';
+    for (const y of sents(s)) { if (cur && cur.length + y.length > 320) { out.push(cur); cur = y; } else cur = cur ? cur + ' ' + y : y; }
+    out.push(cur); return out;
+  };
+  const free = (s, label) => {
+    s = s.trim(); if (!s && !label) return;
+    paras(s).forEach((p, i) => parts.push(i || !label ? { n: 0, text: p } : { n: 0, text: p, label }));
+  };
+  if (md) parts.push({ n: 0, text });
   else {
-    const intro = text.slice(0, cuts[0][0]).trim(); if (intro) parts.push({ n: 0, text: intro });
-    cuts.forEach((c, i) => parts.push({ n: i + 1, text: text.slice(c[1], i + 1 < cuts.length ? cuts[i + 1][0] : text.length).trim() }));
+    for (const m of text.matchAll(/(?<=^|\s)(\d{1,2})\. (?=\S)/g)) if (+m[1] === cuts.length + 1) cuts.push([m.index, m.index + m[0].length]);
+    if (cuts.length < 2) cuts.length = 0;
+    const marks = cuts.map((c, i) => ({ i: c[0], j: c[1], n: i + 1 }));
+    // Une rubrique au milieu d'une énumération reste dans son point ; après le dernier point, elle clôt la liste.
+    for (const m of text.matchAll(/(?:^|(?<=[.!?…»)] ))(\p{Lu}[\p{L}’' -]{1,27}) : (?=\S)/gu)) {
+      if (m[1].trim().split(/\s+/).length > 3 || (cuts.length && m.index > cuts[0][0] && m.index <= cuts[cuts.length - 1][1])) continue;
+      marks.push({ i: m.index, j: m.index + m[0].length, n: 0, label: m[1].trim() });
+    }
+    marks.sort((p, q) => p.i - q.i);
+    free(text.slice(0, marks.length ? marks[0].i : text.length));
+    marks.forEach((k, i) => {
+      const body = text.slice(k.j, i + 1 < marks.length ? marks[i + 1].i : text.length).trim();
+      if (k.n) parts.push({ n: k.n, text: body }); else free(body, k.label);
+    });
   }
-  return { title: x[1] || '', id: x[2] || '', ...(x[3] ? { machine: x[3] } : {}), text, parts };
+  return { title: x[1] || '', id: x[2] || '', ...(x[3] ? { machine: x[3] } : {}), text, md, parts };
 }
 // Fin d'une tâche de fond, telle que Claude Code l'injecte : <task-notification> avec <task-id>, <status>, <summary>,
 // <output-file> et, pour un sous-agent, son <result> (sa réponse) et son <usage> (tokens, appels d'outils, durée). Le
@@ -11147,7 +11179,8 @@ function relayDraw(d, og, when, raw) {
   const k = el('details', 'rrest'); k.append(el('summary', null, T('Texte brut', 'Raw text')), el('pre', null, raw)); d.append(k);
 }
 // Carte d'un message venu d'une autre session : la session qui écrit en titre (un clic l'affiche quand la page la
-// connaît), son texte sans les balises de collage, une énumération en liste ; le texte brut reste à un clic.
+// connaît), son texte sans les balises de collage : écrit sur plusieurs lignes, rendu comme une réponse de Claude ;
+// d'un seul tenant, ses rubriques, ses paragraphes et son énumération en liste. Le texte brut reste à un clic.
 function sesDraw(d, og, when, raw) {
   const s = og.ses, w = el('div', 'who'), from = s.id ? allItems().find(it => it.sessionId && it.sessionId.startsWith(s.id)) : null;
   if (from) {
@@ -11157,12 +11190,13 @@ function sesDraw(d, og, when, raw) {
   w.append(when); d.append(w, el('div', 'sctx', T('↪ écrit par une autre session, pas par toi', '↪ written by another session, not by you')));
   const sess = conv && { sessionId: conv.id, machine: conv.machine };
   let ol = null;
-  for (const p of s.parts) {
+  for (const p of s.md ? [] : s.parts) {
     const tx = withFiles(sess, s.text, () => attachText(p.text));
-    if (!p.n) { ol = null; d.append(tx); continue; }
+    if (!p.n) { ol = null; if (p.label) d.append(el('div', 'slab', p.label)); if (p.text) d.append(tx); continue; }
     if (!ol) { ol = el('ol', 'slist'); d.append(ol); }
     const li = el('li'); li.value = p.n; li.append(tx); ol.append(li);
   }
+  if (s.md) d.append(withFiles(sess, s.text, () => mdRender({ t: s.text })));
   const imgs = convImages(s.text); if (imgs) d.append(imgs);
   const k = el('details', 'rrest'); k.append(el('summary', null, T('Texte brut', 'Raw text')), el('pre', null, raw)); d.append(k);
 }
