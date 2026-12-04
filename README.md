@@ -1144,7 +1144,8 @@ carries a "Donner mandat" button; the header of the block then reads "⚖ mandat
 validation n'est pas un go".
 
 - **What it covers.** On that ticket, a recorded validation lets the session go on with the same subject: code what
-  the reply asks for, answer in the thread of the question, and ship through the repository's own chain, up to merge
+  the reply asks for, answer in the Teams thread or on the ticket where the question was asked (an email stays a
+  draft), and ship through the repository's own chain, up to merge
   and production, skipping none of its checks.
 - **What it does not.** A refusal, a request to clarify or a reservation that opens a choice; a follow-up that writes
   production data, runs a mass operation or a migration, writes to customers, touches money, access rights or a
@@ -1153,6 +1154,9 @@ validation n'est pas un go".
   has no command for that. It reads it with `mandate status --hd <reference>` and writes down each thing done under
   it with `mandate act --hd <reference> --what code|reply|merge|deploy|stop --text "…"`, refused when the ticket has
   no mandate. Those lines are listed under the mandate on the page; `stop` is the session handing back.
+- **How the session learns it.** A reply delivered in a thread whose open question names a ticket under mandate
+  says so, and `validation record` on such a ticket ends with the mandate: the go and its limits after an approval,
+  the instruction to hand back after a refusal, a request to clarify or diverging answers.
 - **It ends by itself** 30 days after it was given. Withdrawing it takes effect at once.
 
 The mandate is a statement to the session, not a lock: what keeps a change safe is still the repository's checks and
