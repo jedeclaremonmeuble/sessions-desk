@@ -37,7 +37,8 @@
         "cwd": "C:\\code\\my-repo",
         "domains": [
           "example.com"
-        ]
+        ],
+        "replyTo": []
       },
       "conversations": {
         "enabled": true,
