@@ -4925,8 +4925,10 @@ function mosaicViewSet(v) {
 // depuis le détail à une session qui ATTENDAIT (une tuile de la mosaïque : bloquée, décision, à relire) ouvre la
 // session suivante qui attend, dans l'ordre de tri choisi dans la mosaïque — « par sorte » vaut « la plus ancienne
 // d'abord », les seules tuiles suivies étant des sessions. Arrivé au bout de l'ordre, on reprend au début ; plus rien
-// n'attend : on reste où l'on est. Pas pour un message mis en file (session au travail), ni pour une option de dialogue
-// (la question suivante arrive sur le même écran).
+// n'attend : on reste où l'on est. Pas pour un message mis en file (session au travail).
+// Une RÉPONSE À UN DIALOGUE enchaîne de même, une fois le dialogue REFERMÉ (chainAfterDialog) : tant que l'écran montre
+// une autre question — la suivante d'une série, le récapitulatif à valider —, on reste sur la session. Pas pour une
+// touche du pavé ni une case cochée, qui ne sont pas encore une réponse.
 // Ouvrir une session la marque lue, et elle n'est alors plus une tuile : `chainCur` retient donc la tuile de la session
 // affichée, vue à son ouverture ou à un état reçu depuis, avec l'attente (`since`) qui donne sa place dans l'ordre.
 // chainNext est PURE (testée par server/test/mosaic-page.test.ts) : tuiles de mosaicTiles + tuile quittée + tri → clé
@@ -4975,6 +4977,29 @@ function chainGo(it, cur, sent) {
   say(sent + T(' — suivante : « ', ' — next: "') + label(byKey(next)) + T(' »', '"'));
   const i = $('sendtext'); if (i && !i.disabled && !NARROW.matches) i.focus();   // pas sur téléphone : le clavier masquerait le message à lire
   return true;
+}
+// Écran relu après une réponse à un dialogue → 'go' (plus de dialogue, deux lectures de suite : une seule peut tomber
+// entre deux questions), 'stop' (une autre question est à l'écran) ou 'wait'. PURE (testée par
+// server/test/mosaic-page.test.ts). `d` : dialogue lu (parseDialog) ou null ; `was` : l'énoncé auquel on a répondu ;
+// `none` : la lecture d'avant n'en montrait déjà plus.
+function chainDialogStep(d, was, none) {
+  if (!d) return none ? 'go' : 'wait';
+  return d.q !== was ? 'stop' : 'wait';
+}
+// `cur` : chainCur relevé AVANT la réponse. Une autre touche partie vers la session entre-temps : on s'arrête.
+async function chainAfterDialog(it, cur, was) {
+  if (!chainOn || !cur || cur.key !== it.key) return;
+  const run = submitRuns.get(it.key); let none = false;
+  for (const ms of [150, 250, 400, 600, 900, 1300, 1800]) {
+    await new Promise(ok => setTimeout(ok, ms));
+    if (!chainOn || selected !== it.key || submitRuns.get(it.key) !== run) return;
+    let d; try { d = parseDialog((await (await fetch(sx(it, '/api/screen?pid=' + it.pid), { cache:'no-store' })).json()).text || ''); } catch { continue; }
+    if (submitRuns.get(it.key) !== run) return;
+    const step = chainDialogStep(d, was, none);
+    if (step === 'stop') return;
+    if (step === 'go') { chainGo(it, cur, T('réponse envoyée à « ' + label(it) + ' »', 'answer sent to "' + label(it) + '"')); return; }
+    none = !d;
+  }
 }
 // Le tri ou l'enchaînement changés dans une autre fenêtre (la mosaïque est souvent sur un autre écran) valent ici aussi.
 addEventListener('storage', e => {
@@ -10116,7 +10141,10 @@ async function submitAfterAnswer(it, was, send) {
 }
 // Réponse donnée dans le détail : les touches, puis la validation du récapitulatif si le réglage le demande.
 async function answerKeys(it, d, keys, expect, what, also) {
-  if (await sendKeys(it, keys, expect, what, also)) await submitAfterAnswer(it, d, o => sendKeys(it, [{ t: String(o.num) }], o.expect, T('réponses envoyées', 'answers sent')));
+  const cur = chainCur;
+  if (!await sendKeys(it, keys, expect, what, also)) return;
+  await submitAfterAnswer(it, d, o => sendKeys(it, [{ t: String(o.num) }], o.expect, T('réponses envoyées', 'answers sent')));
+  await chainAfterDialog(it, cur, d.q);
 }
 // « TOUT RECOMMANDÉ » : plusieurs questions à la suite, répondues chacune par l'option que Claude marque « (Recommandé) ».
 // La question à l'écran est retrouvée dans celles du transcript (`asked`) par ses options : son rang dit quel onglet est
@@ -10315,7 +10343,7 @@ function renderDialog(it, text, draft, parked, asked) {
   // about this » à l'écran suffit à dire que le dialogue ouvert est bien cette question.
   { const chat = asked && (full || d.preview) ? asideKeys(d, text) : null;
     if (chat) businessAskLive(c, asked, it, () => sendKeys(it, chat.keys, chat.expect, T('questions mises de côté', 'questions set aside'), also)); }
-  if (plan.length > 1) recommendedBox(c, plan, () => answerRecommended(it, asked.id, (keys, expect, what, sig, also) => sendKeys(it, keys, expect, what, also), () => selected === it.key));
+  if (plan.length > 1) recommendedBox(c, plan, async () => { const cur = chainCur; await answerRecommended(it, asked.id, (keys, expect, what, sig, also) => sendKeys(it, keys, expect, what, also), () => selected === it.key); await chainAfterDialog(it, cur, null); });
   // Choix multiple : le chiffre coche / décoche ; « Submit » se valide à part. Avec plusieurs questions, → mène à
   // l'onglet Submit (récapitulatif) ; sinon on descend du curseur jusqu'à la ligne Submit puis Entrée.
   if (d.multi && d.submit) {
