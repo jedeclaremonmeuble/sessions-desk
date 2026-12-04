@@ -1154,13 +1154,18 @@ and is a protected setting: it is changed in the file itself.
 A business validation is not a go: a session that gets a colleague's "yes" still waits for yours. A **mandate** is
 your go given in advance, for one ticket. Under the session's business validations, each ticket its questions name
 carries a "Donner mandat" button; the header of the block then reads "⚖ mandat sur <ticket>" instead of "une
-validation n'est pas un go". While a mandate is in force, a filled "⚖ Sous mandat · <ticket>" badge leads the
+validation n'est pas un go". Giving it from a session's detail also tells that session at once, in one
+typed line that sends it back to the mandate's terms, so what was waiting starts again without a message from you.
+While a mandate is in force, a filled "⚖ Sous mandat · <ticket>" badge leads the
 session's title: at the top of its detail, on its row in the list and on its tile in the mosaic.
 
 - **What it covers.** On that ticket, a recorded validation lets the session go on with the same subject: code what
   the reply asks for, answer in the Teams thread or on the ticket where the question was asked (an email stays a
   draft), and ship through the repository's own chain, up to merge
   and production, skipping none of its checks.
+- **A question in the thread.** In a Teams thread you handed to a session whose ticket is under mandate, a
+  colleague's question on the same subject gets its reply at once when that reply only informs, on a checked
+  diagnosis. Anything that commits to an action, and any doubt, stays a draft for you.
 - **What it does not.** A refusal, a request to clarify or a reservation that opens a choice; a follow-up that writes
   production data, runs a mass operation or a migration, writes to customers, touches money, access rights or a
   setting; a request that leaves the ticket. The session then hands back and says why.
