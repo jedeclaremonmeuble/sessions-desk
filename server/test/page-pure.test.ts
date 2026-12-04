@@ -1952,3 +1952,18 @@ describe('mandat par ticket (page)', () => {
     expect(mandateActLine!({ at: NOW, what: 'off', text: '' })).toBe('20/11 10:00 · mandat retiré');
   });
 });
+
+describe('mandat proposé au lancement', () => {
+  const { newMandateTicket } = load(grab('mandateKey') + grab('newMandateTicket'), ['newMandateTicket']) as Record<string, Fn>;
+  const ok = { teams: true, far: false, write: true };
+  test('le premier ticket cité, s’il n’a pas déjà un mandat', () => {
+    expect(newMandateTicket!(['HD-111111', 'HD-222222'], {}, ok)).toBe('HD-111111');
+    expect(newMandateTicket!(['hd-111111'], { 'hd-111111': { hd: 'HD-111111', at: 1 } }, ok)).toBeNull();
+    expect(newMandateTicket!(['HD-111111'], null, ok)).toBe('HD-111111');
+  });
+  test('rien à proposer : aucun ticket, module éteint, autre poste, lecture seule', () => {
+    expect(newMandateTicket!([], {}, ok)).toBeNull();
+    expect(newMandateTicket!(null, {}, ok)).toBeNull();
+    for (const o of [{ ...ok, teams: false }, { ...ok, far: true }, { ...ok, write: false }, null]) expect(newMandateTicket!(['HD-111111'], {}, o)).toBeNull();
+  });
+});
