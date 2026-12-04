@@ -274,7 +274,15 @@
                     "type": "string",
                     "maxLength": 200
                   },
-                  "description": "Addresses of the colleagues the opened session answers by itself, in the chat the request came from, when its reply only informs. Empty: every reply stays a draft."
+                  "description": "Addresses of the colleagues the opened session answers by itself, in the chat the request came from, when its reply only informs. Empty: every reply stays a draft. \"*\": every internal colleague, except those of replyExcept."
+                },
+                "replyExcept": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "description": "Addresses the opened session never answers by itself, listed in replyTo or not: their replies stay drafts."
                 },
                 "settleMs": {
                   "type": "integer",
