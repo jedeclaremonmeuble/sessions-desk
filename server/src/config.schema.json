@@ -465,6 +465,28 @@
                   "type": "boolean",
                   "description": "Read the channels of the list."
                 },
+                "open": {
+                  "type": "array",
+                  "maxItems": 15,
+                  "description": "Channels of the list where a new post by an internal colleague (inbound.domains) opens a session, handed the conversation. It runs a program: cannot be changed from the page. Asks ChannelMember.Read.All.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["team", "channel"],
+                    "properties": {
+                      "team": { "type": "string", "description": "Id of the team." },
+                      "channel": { "type": "string", "description": "Id of the channel." },
+                      "cwd": { "type": "string", "maxLength": 400, "description": "Folder the session opens in. Empty: inbound.cwd." },
+                      "model": { "type": "string", "maxLength": 61, "description": "Model of the session. Empty: inbound.model." }
+                    }
+                  }
+                },
+                "openMax": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 50,
+                  "description": "Sessions a channel opens at most over 24 hours. Default 5. Beyond it the post stays to look at and the page says why."
+                },
                 "reply": {
                   "type": "boolean",
                   "description": "Reply to a channel conversation from the page, under its post and on the user's behalf: a public message (asks ChannelMessage.Send). Cannot be changed from the page."

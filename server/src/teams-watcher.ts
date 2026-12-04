@@ -68,7 +68,11 @@
 // page. Une conversation se CONFIE à une session comme un chat (FIL CONFIÉ) : le post et ses réponses, puis chaque
 // réponse suivante ; le texte remis dit qu'une réponse y est publique. Avec { "channels": { "reply": true } }, le bouton
 // « Répondre » de la page poste SOUS le post de la conversation, au nom de l'utilisateur (jamais un nouveau post) :
-// « login » demande alors aussi ChannelMessage.Send.
+// « login » demande alors aussi ChannelMessage.Send. Un canal inscrit dans `channels.open` OUVRE UNE SESSION pour
+// chaque nouveau post d'un collègue interne (`inbound.domains`, lu chez les membres du canal : ChannelMember.Read.All
+// au « login ») : la conversation lui est confiée comme par « Confier », `openMax` sessions au plus par canal sur 24 h —
+// au-delà le post reste « à voir » et la page dit pourquoi. Jamais pour un post de l'utilisateur ou d'une application,
+// ni pour une réponse, ni pour ce qui précède l'inscription du canal.
 // « login » demande Team.ReadBasic.All,
 // Channel.ReadBasic.All et ChannelMessage.Read.All — ce dernier avec le consentement d'un administrateur. Demande la
 // vue par conversation allumée ; jamais sur un poste qui lit par un veilleur. Éteint par défaut.
@@ -1332,6 +1336,8 @@ export interface ConvRow {
   chatId: string; label: string | null; type: ConvKind | 'channel'; webUrl: string | null;
   /** Conversation d'un canal : « Équipe › Canal ». */
   place?: string;
+  /** Canal qui ouvre des sessions : ce post en a ouvert une (« opened »), ou le plafond du canal l'a retenu (« capped »). */
+  auto?: 'opened' | 'capped';
   lastAt: number; lastFrom: string | null;
   /** 'session' : écrit en son nom par une session (message connu d'une attente). */
   by: 'me' | 'session' | 'other' | 'app';
@@ -1700,9 +1706,15 @@ export interface ChannelsConfig {
   days: number;
   /** Répondre à une conversation depuis la page (demande ChannelMessage.Send au « login »). */
   reply: boolean;
+  /** Canaux (parmi `list`) où un nouveau post d'un collègue interne ouvre une session ; elle lance un programme : protégé. */
+  open: ChannelOpen[];
+  /** Sessions ouvertes au plus par canal sur 24 h. */
+  openMax: number;
 }
+/** Un canal qui ouvre des sessions : le dossier et le modèle de ces sessions (vides : ceux des demandes entrantes). */
+export interface ChannelOpen { team: string; channel: string; cwd: string; model: string }
 export const CHANNELS_MAX = 15;
-export const defaultChannels: ChannelsConfig = { enabled: false, list: [], everyMinutes: 5, days: 14, reply: false };
+export const defaultChannels: ChannelsConfig = { enabled: false, list: [], everyMinutes: 5, days: 14, reply: false, open: [], openMax: 5 };
 const TEAM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANNEL_ID = /^19:[\w-]+@thread\.[a-z0-9]+$/i;
 /** Réglage `channels` relu : seuls les canaux bien formés sont gardés, une fois chacun, CHANNELS_MAX au plus. Pur. */
@@ -1717,7 +1729,16 @@ export function normChannels(raw: unknown): ChannelsConfig {
     known.add(channelKey(team, channel));
     list.push({ team, channel, level: p.level === 'all' ? 'all' : 'mine' });
   }
-  return { enabled: o.enabled === true, list, everyMinutes: num(o.everyMinutes, defaultChannels.everyMinutes, 2, 1440), days: num(o.days, defaultChannels.days, 1, 90), reply: o.reply === true };
+  // Canaux qui ouvrent des sessions : seulement des canaux suivis, une fois chacun ; un dossier ou un modèle mal formé l'écarte.
+  const open: ChannelOpen[] = [];
+  for (const x of Array.isArray(o.open) ? o.open : []) {
+    const p = x && typeof x === 'object' ? x as Record<string, unknown> : {};
+    const team = typeof p.team === 'string' ? p.team.trim().toLowerCase() : '', channel = typeof p.channel === 'string' ? p.channel.trim() : '';
+    const cwd = typeof p.cwd === 'string' ? p.cwd.trim() : '', model = typeof p.model === 'string' ? p.model.trim() : '';
+    if (!known.has(channelKey(team, channel)) || open.some((y) => y.team === team && y.channel === channel) || cwd.length > 400 || (model && !/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{0,60}$/.test(model))) continue;
+    open.push({ team, channel, cwd, model });
+  }
+  return { enabled: o.enabled === true, list, everyMinutes: num(o.everyMinutes, defaultChannels.everyMinutes, 2, 1440), days: num(o.days, defaultChannels.days, 1, 90), reply: o.reply === true, open, openMax: num(o.openMax, defaultChannels.openMax, 1, 50) };
 }
 
 export const CHANNEL_PREFIX = 'canal:';
@@ -1743,6 +1764,11 @@ export interface ChanThread {
   recent: ConvMsg[];
   /** Messages qui nomment le canal ou l'équipe en entier. */
   wide?: string[];
+  /** Auteur du post d'origine (un collègue) : c'est lui qu'on cherche parmi les membres avant d'ouvrir une session. */
+  rootUid?: string;
+  /** Canal qui ouvre des sessions — ce qu'il en est de ce post, décidé une fois : « new » à décider, « opened » session
+   *  ouverte, « capped » retenu par le plafond, « skipped » rien à ouvrir (auteur hors des domaines, déjà confiée). */
+  auto?: 'new' | 'opened' | 'capped' | 'skipped';
 }
 export interface ChanInfo {
   team: string; channel: string; level: ChannelLevel;
@@ -1751,8 +1777,10 @@ export interface ChanInfo {
   /** Première lecture : ce qui la précède est réputé vu. */
   since: number;
   readAt: number; error?: string | null;
+  /** Dernière lecture réussie : un post plus récent qu'elle est un NOUVEAU post. */
+  okAt?: number;
 }
-export interface ChannelState { v: 1; at: number; days: number; channels: Record<string, ChanInfo>; threads: Record<string, ChanThread>; /** Réponse depuis la page allumée (pour la vue, qui ne lit pas la configuration). */ reply?: boolean }
+export interface ChannelState { v: 1; at: number; days: number; channels: Record<string, ChanInfo>; threads: Record<string, ChanThread>; /** Réponse depuis la page allumée (pour la vue, qui ne lit pas la configuration). */ reply?: boolean; /** Sessions ouvertes par canal (instants, 24 h gardées) : le plafond `openMax`. */ opens?: Record<string, number[]> }
 /** Ce que la page sait d'un canal suivi. */
 export interface ChannelView { key: string; place: string; level: ChannelLevel; readAt: number; error: string | null; threads: number }
 
@@ -1786,6 +1814,7 @@ export function chanThreadFrom(team: string, channel: string, root: GraphMessage
     team, channel, subject: root.subject?.trim() ? clip(root.subject.trim(), 80) : null, webUrl: root.webUrl ?? null,
     lastId: last.id, lastAt: last.at, lastFrom: last.from, who: last.who, excerpt: last.text, recent,
     ...(wide.length ? { wide: wide.filter((id) => recent.some((m) => m.id === id)) } : {}),
+    ...(msgs[0]!.who === 'other' && root.from?.user?.id ? { rootUid: root.from.user.id } : {}),
   };
 }
 
@@ -1803,7 +1832,8 @@ export function channelRows(st: ChannelState | undefined, seen: ConvSeen | undef
     const wide = new Set(t.wide ?? []), link = links?.chats[key];
     // Ce qui concerne l'utilisateur : on le nomme (lui, le canal, l'équipe), on écrit dans une conversation où il a écrit,
     // ou dans une conversation qu'il a confiée à une session.
-    const concerns = (m: ConvMsg) => !!link || m.mention || wide.has(m.id) || (firstMineAt > 0 && m.at > firstMineAt);
+    // Un post que le plafond d'ouvertures a retenu le concerne aussi : personne d'autre ne s'en occupe.
+    const concerns = (m: ConvMsg) => !!link || t.auto === 'capped' || m.mention || wide.has(m.id) || (firstMineAt > 0 && m.at > firstMineAt);
     const fresh = t.recent.filter((m) => m.who === 'other' && m.at > Math.max(seenAt, lastMineAt) && (info.level === 'all' || concerns(m)));
     const firstAfterMine = lastMineAt ? t.recent.find((m) => m.at > lastMineAt && m.who !== 'app') : undefined;
     let ball: ConvRow['ball'] = null, why: ConvRow['why'] = null;
@@ -1821,6 +1851,7 @@ export function channelRows(st: ChannelState | undefined, seen: ConvSeen | undef
       lastAt: t.lastAt, lastFrom: t.lastFrom, by: t.who, excerpt: t.excerpt, seenAt, unseen: fresh.length > 0, ball, why,
       news: (ball === 'reply' ? asked : fresh).slice(-12).map((m) => ({ id: m.id, at: m.at, from: m.from, by: m.who, text: m.text })),
       sessions: link ? [{ sessionId: link.sessionId, role: 'linked', at: link.at }] : [],
+      ...(t.auto === 'capped' && !link ? { auto: 'capped' as const } : t.auto === 'opened' && link ? { auto: 'opened' as const } : {}),
       ...(link ? { link: { sessionId: link.sessionId, at: link.at, lastError: link.lastError ?? null, pending: t.who === 'other' && t.lastAt > link.upTo, ...(link.machine ? { machine: link.machine } : {}) } } : {}),
     });
   }
@@ -1856,15 +1887,23 @@ export function channelSeenTargets(st: ChannelState | undefined, key: string): s
 
 /** Passe des canaux suivis : un appel par canal dû (`everyMinutes`), ses conversations récentes avec leurs réponses.
  *  L'erreur d'un canal (privé dont on n'est pas membre, supprimé) reste la sienne : ses conversations déjà lues sont
- *  gardées, les autres canaux sont lus. Un canal retiré du réglage sort de l'état. */
-export async function runChannels(dir: string, cfg: Pick<WatcherConfig, 'channels' | 'conversations'>, meId: string, graphGet: <T>(path: string) => Promise<T>, opts: { dryRun: boolean; now: number }): Promise<{ read: number; threads: number; errors: string[] }> {
+ *  gardées, les autres canaux sont lus. Un canal retiré du réglage sort de l'état.
+ *  `open` (canaux de `channels.open`) : un NOUVEAU post d'un collègue — plus récent que la dernière lecture réussie du
+ *  canal — est noté « new », puis décidé une fois : auteur interne (son adresse, lue chez les membres du canal, dans
+ *  `domains`) et plafond non atteint ⇒ la conversation est confiée à une session à ouvrir (`linkConversation`, que
+ *  `runLinks` ouvre dans la même passe). Membres illisibles ou dossier manquant : l'erreur est dite, le post attend. */
+export interface ChannelOpenDeps { domains: readonly string[]; /** Dossier et modèle par défaut (ceux des demandes entrantes). */ cwd: string; model: string; members: (team: string, channel: string) => Promise<{ userId?: string | null; email?: string | null }[]>; newId: () => string }
+export const channelMembersPath = (team: string, channel: string): string => `/teams/${encodeURIComponent(team)}/channels/${encodeURIComponent(channel)}/members`;
+export async function runChannels(dir: string, cfg: Pick<WatcherConfig, 'channels' | 'conversations'>, meId: string, graphGet: <T>(path: string) => Promise<T>, opts: { dryRun: boolean; now: number; open?: ChannelOpenDeps | undefined }): Promise<{ read: number; threads: number; errors: string[]; /** Sessions à ouvrir posées par cette passe. */ opened: number }> {
   const { now } = opts, cc = cfg.channels, mute = cfg.conversations.mute ?? [];
   const prev = readChannels(dir), floor = now - cc.days * 86_400_000;
   const st: ChannelState = { v: 1, at: now, days: cc.days, channels: {}, threads: {}, ...(cc.reply ? { reply: true } : {}) };
-  const out = { read: 0, threads: 0, errors: [] as string[] };
+  const out = { read: 0, threads: 0, errors: [] as string[], opened: 0 };
+  const openOf = new Map(cc.open.map((o) => [channelKey(o.team, o.channel), o]));
+  for (const [k, list] of Object.entries(prev?.opens ?? {})) { const day = (Array.isArray(list) ? list : []).filter((x) => now - x < 86_400_000); if (day.length && openOf.has(k)) (st.opens ??= {})[k] = day; }
   for (const p of cc.list.slice(0, CHANNELS_MAX)) {
     const key = channelKey(p.team, p.channel), old = prev?.channels[key];
-    const info: ChanInfo = { team: p.team, channel: p.channel, level: p.level, label: old?.label ?? null, teamLabel: old?.teamLabel ?? null, since: old?.since ?? now, readAt: old?.readAt ?? 0, ...(old?.error ? { error: old.error } : {}) };
+    const info: ChanInfo = { team: p.team, channel: p.channel, level: p.level, label: old?.label ?? null, teamLabel: old?.teamLabel ?? null, since: old?.since ?? now, readAt: old?.readAt ?? 0, ...(old?.error ? { error: old.error } : {}), ...(old?.okAt ? { okAt: old.okAt } : {}) };
     st.channels[key] = info;
     // Ce qu'on savait du canal est gardé : une lecture ne rend que les conversations les plus récemment actives.
     for (const [id, t] of Object.entries(prev?.threads ?? {})) if (t.team === p.team && t.channel === p.channel && t.lastAt >= floor) st.threads[id] = t;
@@ -1874,10 +1913,15 @@ export async function runChannels(dir: string, cfg: Pick<WatcherConfig, 'channel
       const r = await graphGet<{ value: GraphMessage[] }>(channelMessagesPath(p.team, p.channel));
       for (const root of r.value ?? []) {
         const id = channelThreadKey(p.team, p.channel, root.id);
-        const t = chanThreadFrom(p.team, p.channel, root, meId, mute);
-        if (t && t.lastAt >= floor) st.threads[id] = t; else delete st.threads[id];
+        const t = chanThreadFrom(p.team, p.channel, root, meId, mute), was = prev?.threads[id];
+        if (t && t.lastAt >= floor) {
+          // Ce qui a été décidé pour ce post le reste ; un post inconnu, d'un collègue, paru depuis la dernière lecture réussie, est à décider.
+          if (was?.auto) t.auto = was.auto;
+          else if (!was && old && openOf.has(key) && t.rootUid && t.recent[0]!.at > (old.okAt ?? old.since)) t.auto = 'new';
+          st.threads[id] = t;
+        } else delete st.threads[id];
       }
-      delete info.error; out.read++;
+      delete info.error; info.okAt = now; out.read++;
     } catch (e) {
       info.error = clip(String((e as Error).message), 200);
       out.errors.push(`canal ${chanPlace(info)} : ${info.error}`);
@@ -1889,6 +1933,28 @@ export async function runChannels(dir: string, cfg: Pick<WatcherConfig, 'channel
   }
   out.threads = Object.keys(st.threads).length;
   if (!opts.dryRun) writeAtomic(channelsFile(dir), JSON.stringify(st));
+  const pending = Object.entries(st.threads).filter(([, t]) => t.auto === 'new');
+  if (opts.dryRun || !opts.open || !pending.length) return out;
+  // Décidé après l'écriture : `linkConversation` ne confie qu'une conversation que l'état connaît.
+  const links = readJson<LinkState>(linksFile(dir))?.chats ?? {};
+  const members = new Map<string, Promise<{ userId?: string | null; email?: string | null }[]>>();
+  for (const [id, t] of pending) {
+    const key = channelKey(t.team, t.channel), o = openOf.get(key), info = st.channels[key];
+    if (!o || !info || links[id]) { t.auto = 'skipped'; continue; }   // canal retiré de `open`, ou conversation déjà confiée
+    try {
+      if (!members.has(key)) members.set(key, opts.open.members(t.team, t.channel));
+      const email = ((await members.get(key)!).find((m) => !!m.userId && m.userId === t.rootUid)?.email ?? '').toLowerCase();
+      if (!email || !opts.open.domains.some((d) => !!d.trim() && email.endsWith('@' + d.trim().toLowerCase()))) { t.auto = 'skipped'; continue; }
+      const day = st.opens?.[key] ?? [];
+      if (day.length >= cc.openMax) { t.auto = 'capped'; continue; }
+      const cwd = o.cwd || opts.open.cwd, model = o.model || opts.open.model;
+      if (!cwd) { out.errors.push(`canal ${chanPlace(info)} : session non ouverte — un dossier (cwd) est à donner dans channels.open, ou inbound.cwd dans modules.teams (config.json)`); continue; }
+      const err = linkConversation(dir, id, opts.open.newId(), now, { fresh: true, cwd, ...(model ? { model } : {}) });
+      if (err) { out.errors.push(`canal ${chanPlace(info)} : session non ouverte — ${err}`); continue; }
+      t.auto = 'opened'; (st.opens ??= {})[key] = [...day, now]; out.opened++;
+    } catch (e) { members.delete(key); out.errors.push(`canal ${chanPlace(info)} : session non ouverte — ${clip(String((e as Error).message), 200)}`); }
+  }
+  writeAtomic(channelsFile(dir), JSON.stringify(st));
   return out;
 }
 
@@ -3605,6 +3671,8 @@ export interface WatcherConfig {
   channels: ChannelsConfig; channelScope: string;
   /** portée de la réponse à une conversation de canal (demandée au « login » quand channels.reply est allumé). */
   channelSendScope: string;
+  /** portée de la lecture des membres d'un canal (demandée au « login » quand channels.open n'est pas vide). */
+  channelOpenScope: string;
   /** portée de la réponse depuis la page (demandée au « login » quand conversations.reply ou digest est allumé). */
   sendScope: string;
   /** récap groupé à la place des relances d'un fil chargé. Éteint par défaut ; allumé, il demande ChatMessage.Send au « login ». */
@@ -3627,12 +3695,12 @@ export const defaultConfig: WatcherConfig = {
   export: null, ticketWatch: null,
   markRead: false, readScope: 'Chat.ReadWrite User.Read offline_access',
   conversations: defaultConversations, sendScope: 'ChatMessage.Send User.Read offline_access',
-  channels: defaultChannels, channelScope: 'Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Read.All User.Read offline_access', channelSendScope: 'ChannelMessage.Send User.Read offline_access',
+  channels: defaultChannels, channelScope: 'Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Read.All User.Read offline_access', channelSendScope: 'ChannelMessage.Send User.Read offline_access', channelOpenScope: 'ChannelMember.Read.All User.Read offline_access',
   digest: defaultDigest, rooms: { enabled: false }, roomScope: 'Chat.Create User.Read offline_access', hub: null, peers: [],
 };
 /** Portée demandée au « login » : celles des emails et des fils lus en plus quand ils sont allumés (le jeton de rafraîchissement les couvre alors toutes). */
-export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope' | 'channels' | 'channelScope' | 'channelSendScope'>>): string =>
-  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : '', cfg.channels?.enabled ? cfg.channelScope ?? '' : '', cfg.channels?.enabled && cfg.channels.reply ? cfg.channelSendScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
+export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope' | 'channels' | 'channelScope' | 'channelSendScope' | 'channelOpenScope'>>): string =>
+  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : '', cfg.channels?.enabled ? cfg.channelScope ?? '' : '', cfg.channels?.enabled && cfg.channels.reply ? cfg.channelSendScope ?? '' : '', cfg.channels?.enabled && cfg.channels.open?.length ? cfg.channelOpenScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
 const pwsh = () => (process.platform === 'win32' ? 'pwsh.exe' : 'pwsh');
 function protect(secret: string): string {
   return execFileSync(pwsh(), ['-NoProfile', '-NonInteractive', '-Command', 'ConvertTo-SecureString $env:SD_SECRET -AsPlainText -Force | ConvertFrom-SecureString'],
@@ -5057,14 +5125,20 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
     const c = await runConversations(dir, cfg, me.id, (path) => graph(token, path), { dryRun: opts.dryRun, now, always: linked });
     res.conversations = c.listed; res.errors.push(...c.errors);
     // Canaux suivis : un jeton à eux (le droit de lire les canaux se consent à part) ; sans lui, les chats continuent.
+    let chanOpened = 0;
     if (cfg.channels.enabled && cfg.channels.list.length) {
       try {
         const ct = await accessToken(cfg, dir, cfg.channelScope);
-        const ch = await runChannels(dir, cfg, me.id, (path) => graph(ct, path), { dryRun: opts.dryRun, now });
+        // Canaux qui ouvrent des sessions : les membres du canal se lisent avec un droit à eux, demandé seulement au besoin.
+        let mt: Promise<string> | undefined;
+        const open: ChannelOpenDeps | undefined = cfg.channels.open.length ? { domains: cfg.inbound.domains, cwd: cfg.inbound.cwd, model: cfg.inbound.model, newId: () => randomUUID(),
+          members: async (team, channel) => (await graph<{ value?: { userId?: string | null; email?: string | null }[] }>(await (mt ??= accessToken(cfg, dir, cfg.channelOpenScope).catch((e: Error) => { throw new Error(`${e.message} — relancer « login » pour accorder ChannelMember.Read.All`); })), channelMembersPath(team, channel))).value ?? [] } : undefined;
+        const ch = await runChannels(dir, cfg, me.id, (path) => graph(ct, path), { dryRun: opts.dryRun, now, open });
         res.channels = ch.read; res.errors.push(...ch.errors);
+        if (ch.opened) chanOpened = ch.opened;
       } catch (e) { res.errors.push(`canaux : ${String((e as Error).message)} — relancer « login » pour accorder la lecture des canaux (ChannelMessage.Read.All, consentement d'un administrateur)`); }
     }
-    if (linked.size) {
+    if (linked.size || chanOpened) {
       const l = await runLinks(dir, cfg, [...all, ...foreign], { sessions: getSessions, send: (pid, text) => send(cfg, pid, text), open: (sid, prompt, where) => newSession(cfg, sid, prompt, where), reopen: (sid) => reopen(cfg, sid), people: peopleOf }, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd });
       if (l.delivered || l.deferred) res.links = { delivered: l.delivered, deferred: l.deferred };
       res.errors.push(...l.errors);

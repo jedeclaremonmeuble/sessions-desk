@@ -2,8 +2,8 @@
 
 - **Sans ticket.** Origine : le veilleur Teams ne lit que les chats (1:1, groupes, réunions). Ce qui se dit dans les
   canaux d'équipe n'arrive ni dans la vue 💬 ni dans une session : il faut ouvrir Teams pour le voir.
-- Date : 04/12/2026. **Les lots 1 à 3 sont faits** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
-  `server/test/teams-channels.test.ts`). Les lots 4 à 6 ne sont pas codés.
+- Date : 04/12/2026. **Les lots 1 à 4 sont faits** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
+  `server/test/teams-channels.test.ts`). Les lots 5 et 6 ne sont pas codés.
 - Voisins : `docs/ARCHITECTURE.md` (lignes « Waiting on someone else », « Teams on several machines », « A thread per
   session », « A reply sent according to the evidence »), l'en-tête de `server/src/teams-watcher.ts` (sections
   « CONVERSATIONS », « FIL ET RÉPONSE », « FIL CONFIÉ », « DEMANDES ENTRANTES »), `page/teams.js`.
@@ -174,6 +174,11 @@ Apporte seul : les canaux choisis apparaissent dans la vue 💬, avec ce qui est
 - **Réglage** : `open` et `cwd` par canal, plafond `openMax` ; protégés (ils lancent un programme).
 - Recette : un post dans l'équipe de test ouvre une session, un second post une autre, une réponse sous le premier
   ne rouvre rien ; plafond à 1 : le second post n'ouvre rien.
+- **Fait.** Choix pris en codant : les canaux qui ouvrent sont une liste à part, `channels.open` (`team`, `channel`,
+  `cwd`, `model`), pour que `channels.list` reste modifiable depuis la page au lot 6 ; le dossier est celui du canal,
+  à défaut celui des demandes entrantes (la question ouverte est ainsi réglée par les deux) ; le plafond compte sur
+  24 heures glissantes ; l'adresse de l'auteur se lit chez les membres du canal, ce qui demande
+  `ChannelMember.Read.All` au `login` ; un post retenu par le plafond ne s'ouvre pas le lendemain.
 
 ### Lot 5 — une session qui écrit dans un canal attend sa réponse
 
