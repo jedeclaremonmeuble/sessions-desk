@@ -10880,6 +10880,7 @@ const AGENT_FR = { diagnostic:T('Agent de diagnostic', 'Diagnosis agent'), suite
   dev:T('Agent de développement', 'Development agent'), reprise:T('Agent de développement · reprise', 'Development agent · resume'), relecture:T('Agent de relecture', 'Review agent'), recette:T('Agent de recette', 'Testing agent') };
 const AGENT_KIND = { diagnostic:'diag', suite:'diag', relance:'diag', reveil:'diag', dev:'dev', reprise:'dev', relecture:'review', recette:'recette' };
 // Message remis à la session par une veille de messagerie (module teams : réponse Teams ou email, relance, fil confié).
+// Le message relancé porte sa date (« Ton message · jj/mm hh:mm ») : sans elle, on ne sait pas quand il a été posé.
 // Le texte est une seule ligne : en-tête, messages « [jj/mm hh:mm] Nom : « texte » » (retours à la ligne écrits « ⏎ »),
 // puis la consigne pour Claude (« ⚠ Fil partagé », « C'est une information de… »).
 // Claude Code le range souvent en partie dans un bloc <pasted_content> (coupé au milieu d'un mot) : on recolle. PURE
@@ -10921,20 +10922,21 @@ function relayMsg(t) {
     title = '📧 Email · ' + x[1] + (l.subj ? ' — « ' + l.subj + ' »' : '');
     ctx = T('en réponse à ton email du ', 'replying to your email of ') + x[3] + (l.to && l.to !== x[1] ? T(' (à ', ' (to ') + l.to + ')' : '') + ' : « ' + x[4] + ' »';
   }
-  else if ((x = /^🔔 Relance (Teams|email) (\d+\/\d+) — ([\s\S]*?), à ton (?:message|email) « ([\s\S]*) » \((?:chatId|conversationId) \S+\)\.?$/u.exec(head)))
+  else if ((x = /^🔔 Relance (Teams|email) (\d+\/\d+) — ([\s\S]*?), à ton (?:message|email)(?: du (\S+ \S+))? « ([\s\S]*) » \((?:chatId|conversationId) \S+\)\.?$/u.exec(head)))
   { // qui on relance : « Nom » (Teams) ou le libellé de l'email ; rien quand c'est la personne qui a demandé la relance
     const to = /^pas de réponse de (?:« (.+?) »|([\s\S]+?)) depuis (\S+ \S+)$/u.exec(x[3]), l = x[1] === 'email' && to && to[2] ? mailLbl(to[2]) : null;
     const name = to ? to[1] || (l ? l.to : to[2]) : '';   // « ton interlocuteur », « ton destinataire » : la veille n'avait pas de nom
     title = '🔔 ' + T('Relance ', 'Reminder ') + x[1] + ' ' + x[2] + (name && !/^ton (?:interlocuteur|destinataire)$/.test(name) ? ' · ' + name : ''); ctx = x[3];
     if (l) ctx = (l.subj ? T('objet « ', 'subject « ') + l.subj + ' » · ' : '') + T('pas de réponse depuis ', 'no reply since ') + to[3];
-    own = { at: '', from: T('Ton message', 'Your message'), text: x[4], files: '', mark: false, own: true };
+    // Date de ton message : écrite par la veille depuis décembre 2026 ; avant, seule l'attente (« depuis … ») la donnait.
+    own = { at: x[4] || (to ? to[3] : ''), from: T('Ton message', 'Your message'), text: x[5], files: '', mark: false, own: true };
   }
   // Note d'un ticket (veille des tickets) : « 🎫 Note de Nom sur le ticket HD-… « sujet », depuis ta question du … « … ». »
   else if ((x = /^🎫 Note de (.+?) sur le (.+?), depuis ta question du (\S+ \S+) « ([\s\S]*) »\.?$/u.exec(head)))
     { title = '🎫 Ticket · ' + x[1] + ' — ' + x[2].replace(/^ticket /, ''); ctx = T('en réponse à ta question du ', 'replying to your question of ') + x[3] + ' : « ' + x[4] + ' »'; }
   else if ((x = /^🔔 Relance sur le (.+?) — [\s\S]*?, à ta question du (\S+ \S+) « ([\s\S]*) »\.$/u.exec(head))) {
     title = '🔔 ' + T('Relance', 'Reminder') + ' · ' + x[1].replace(/^ticket /, ''); ctx = T('relance demandée sur ta question du ', 'reminder requested on your question of ') + x[2];
-    own = { at: '', from: T('Ta question', 'Your question'), text: x[3], files: '', mark: false, own: true };
+    own = { at: x[2], from: T('Ta question', 'Your question'), text: x[3], files: '', mark: false, own: true };
   }
   else if ((x = /^📥 Suite de (.+?) sur sa demande Teams :?$/u.exec(head))) { title = '📥 Teams · ' + x[1]; ctx = T('suite de sa demande', 'follow-up to their request'); sender = x[1]; }
   else if ((x = /^📥 Demande Teams de (.+?) — /u.exec(head))) { title = '📥 ' + T('Demande Teams · ', 'Teams request · ') + x[1]; ctx = T('reçue en direct, sans session qui l’attende', 'received directly, no session waiting for it'); sender = x[1]; }

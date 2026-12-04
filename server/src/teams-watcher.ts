@@ -499,7 +499,7 @@ export function injectionText(w: Wait, replies: Reply[], cmd?: string, open: Val
 export function reminderText(w: Wait, n: number, max: number, byOwner: boolean, dismissCmd: string): string {
   const who = w.chatLabel ? `« ${w.chatLabel} »` : 'ton interlocuteur';
   const why = byOwner ? `${OWNER} demande une relance maintenant` : `pas de réponse de ${who} depuis ${hhmm(w.firstSentAt ?? w.sentAt)}`;
-  return `🔔 Relance Teams ${n}/${max} — ${why}, à ton message « ${clip(w.excerpt, 160)} » (chatId ${w.chatId}).`
+  return `🔔 Relance Teams ${n}/${max} — ${why}, à ton message du ${hhmm(w.firstSentAt ?? w.sentAt)} « ${clip(w.excerpt, 160)} » (chatId ${w.chatId}).`
     + ` Si la réponse t'est encore utile, envoie dans CE chat une relance courte et polie (une ou deux phrases, sans recopier ton message), avec le pied de suivi « envoi autonome · relance ${n} ».`
     + ` Si tu n'en as plus besoin, n'envoie rien et ferme l'attente : ${dismissCmd}`;
 }
@@ -608,7 +608,7 @@ export function mailInjectionText(w: Wait, replies: Reply[], cmd?: string, open:
 export function mailReminderText(w: Wait, n: number, max: number, byOwner: boolean, dismissCmd: string, lastId: string | null): string {
   const who = w.chatLabel ?? 'ton destinataire';
   const why = byOwner ? `${OWNER} demande une relance maintenant` : `pas de réponse de ${who} depuis ${hhmm(w.firstSentAt ?? w.sentAt)}`;
-  return `🔔 Relance email ${n}/${max} — ${why}, à ton email « ${clip(w.excerpt, 160)} » (conversationId ${w.chatId}).`
+  return `🔔 Relance email ${n}/${max} — ${why}, à ton email du ${hhmm(w.firstSentAt ?? w.sentAt)} « ${clip(w.excerpt, 160)} » (conversationId ${w.chatId}).`
     + ` Si la réponse t'est encore utile, prépare un BROUILLON de relance courte et polie (outlook_create_reply_all_draft${lastId ? ` sur le message ${lastId}` : ''}), ne l'envoie pas, et dis à ${OWNER} qu'il est prêt.`
     + ` Si tu n'en as plus besoin, ne prépare rien et ferme l'attente : ${dismissCmd}`;
 }

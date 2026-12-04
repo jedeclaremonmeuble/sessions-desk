@@ -202,10 +202,14 @@ describe('page : message remis par la veille de messagerie', () => {
     const rel = convOrigin({ r: 'user', t: '🔔 Relance Teams 1/3 — pas de réponse de « Paul Test » depuis 22/11 10:00, à ton message « Tu as vu. Merci » (chatId 19:x@example.com). Si la réponse t’est encore utile, envoie une relance.' }, null);
     expect(rel.who).toBe('🔔 Relance Teams 1/3 · Paul Test');
     expect(rel.relay!.ctx).toBe('pas de réponse de « Paul Test » depuis 22/11 10:00');
-    expect(rel.relay!.msgs).toEqual([{ at: '', from: 'Ton message', text: 'Tu as vu. Merci', files: '', mark: false, own: true }]);
+    expect(rel.relay!.msgs).toEqual([{ at: '22/11 10:00', from: 'Ton message', text: 'Tu as vu. Merci', files: '', mark: false, own: true }]);
     expect(rel.relay!.rest).toBe('Si la réponse t’est encore utile, envoie une relance.');
     // Relance demandée par la personne, ou veille sans nom : personne à nommer dans le titre.
-    expect(convOrigin({ r: 'user', t: '🔔 Relance Teams 2/2 — Alex demande une relance maintenant, à ton message « Et donc ? » (chatId 19:x@example.com). Si besoin, relance.' }, null).who).toBe('🔔 Relance Teams 2/2');
+    const owner = convOrigin({ r: 'user', t: '🔔 Relance Teams 2/2 — Alex demande une relance maintenant, à ton message du 21/11 17:30 « Et donc ? » (chatId 19:x@example.com). Si besoin, relance.' }, null);
+    expect(owner.who).toBe('🔔 Relance Teams 2/2');
+    expect(owner.relay!.msgs[0]).toMatchObject({ at: '21/11 17:30', from: 'Ton message', text: 'Et donc ?' });
+    // Texte d'avant la date écrite par la veille, sans « depuis » : pas de date inventée.
+    expect(convOrigin({ r: 'user', t: '🔔 Relance Teams 2/2 — Alex demande une relance maintenant, à ton message « Et donc ? » (chatId 19:x@example.com). Relance.' }, null).relay!.msgs[0]!.at).toBe('');
     expect(convOrigin({ r: 'user', t: '🔔 Relance Teams 1/2 — pas de réponse de ton interlocuteur depuis 22/11 10:00, à ton message « Et donc ? » (chatId 19:x@example.com). Si besoin, relance.' }, null).who).toBe('🔔 Relance Teams 1/2');
   });
   test('réaction sans réponse écrite : la réaction et son auteur en titre, ton message puis la réaction, la consigne à part', () => {
@@ -244,7 +248,7 @@ describe('page : message remis par la veille de messagerie', () => {
     const mail = convOrigin({ r: 'user', t: '🔔 Relance email 1/2 — pas de réponse de Paul Test, Marie Exemple +1 (email « Devis ») depuis 20/11 07:33, à ton email « Bonjour à tous » (conversationId AAA). Si la réponse t’est encore utile, prépare un BROUILLON.' }, null);
     expect(mail.who).toBe('🔔 Relance email 1/2 · Paul Test, Marie Exemple +1');
     expect(mail.relay!.ctx).toBe('objet « Devis » · pas de réponse depuis 20/11 07:33');
-    expect(mail.relay!.msgs[0]!.text).toBe('Bonjour à tous');
+    expect(mail.relay!.msgs[0]).toMatchObject({ at: '20/11 07:33', text: 'Bonjour à tous' });
     expect(mail.relay!.rest).toBe('Si la réponse t’est encore utile, prépare un BROUILLON.');
     expect(convOrigin({ r: 'user', t: '🔔 Relance email 1/2 — pas de réponse de ton destinataire depuis 20/11 07:33, à ton email « Bonjour » (conversationId AAA). Relance.' }, null).who).toBe('🔔 Relance email 1/2');
   });
@@ -281,7 +285,7 @@ describe('page : message remis par la veille de messagerie', () => {
     const o = convOrigin({ r: 'user', t: '🔔 Relance sur le ticket HD-111111 « Onglet » — Alex demande une relance maintenant, à ta question du 30/11 13:37 « Tu valides Q1 ? ». Si la réponse t’est encore utile, ajoute une note de relance. Sinon ferme l’attente : node watcher.ts dismiss' }, null);
     expect(o.who).toBe('🔔 Relance · HD-111111 « Onglet »');
     expect(o.relay!.ctx).toBe('relance demandée sur ta question du 30/11 13:37');
-    expect(o.relay!.msgs).toEqual([{ at: '', from: 'Ta question', text: 'Tu valides Q1 ?', files: '', mark: false, own: true }]);
+    expect(o.relay!.msgs).toEqual([{ at: '30/11 13:37', from: 'Ta question', text: 'Tu valides Q1 ?', files: '', mark: false, own: true }]);
     expect(o.relay!.rest).toBe('Si la réponse t’est encore utile, ajoute une note de relance. Sinon ferme l’attente : node watcher.ts dismiss');
   });
   test('ce que la personne tape et la consigne d’un lancement ne sont pas des messages relayés', () => {
