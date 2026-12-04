@@ -2082,6 +2082,12 @@ function validationLine(i, now) {
   return i.q + ' · ' + (i.withdrawn ? T('retirée', 'withdrawn') : VAL_FR[i.decision] || i.decision) + ' · ' + (i.validator || '?') + ' · ' + at + ' (' + (VAL_CH[i.channel] || i.channel) + ')'
     + valChanged(i.changes) + valCopyNote(i);
 }
+// Une ligne de validation coupée pour l'affichage : l'état (« validé », « ⏳ attendue de … ») et le reste (qui,
+// quand, canal, recopie), sans le numéro de la question. Pure (testée : server/test/page-pure.test.ts).
+function valLineParts(line, q) {
+  const s = String(line || ''), body = q && s.startsWith(q + ' · ') ? s.slice(q.length + 3) : s, n = body.indexOf(' · ');
+  return n < 0 ? { state: body, meta: '' } : { state: body.slice(0, n), meta: body.slice(n + 3) };
+}
 // Une décision à laquelle on peut encore nommer un ticket : tranchée, pas en note quelque part (la recopie l'a écartée).
 // Pure (testée : server/test/page-pure.test.ts).
 function valNeedsTicket(i) {
@@ -2130,10 +2136,16 @@ function valGroups(items) {
 const valsOpen = new Set();
 function valRow(i, full, sess, sid) {
   const id = (i.sessionId || '') + ':' + (i.key || i.q), many = valMany(i);
-  const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.state === 'divergente' || (!many && i.decision === 'refuse') || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre') + (full ? '' : ' fold' + (valsOpen.has(id) ? ' open' : '')), validationLine(i, data.now));
+  const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.state === 'divergente' || (!many && i.decision === 'refuse') || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre') + (full ? '' : ' fold' + (valsOpen.has(id) ? ' open' : '')));
+  // Une carte par question : son numéro et son texte en tête, son état juste dessous, dans la couleur du liseré.
+  const p = valLineParts(validationLine(i, data.now), i.q), ico = i.withdrawn || many ? '' : i.decision === 'refuse' ? '⛔ ' : i.decision === 'valide' || i.decision === 'valide-reserve' ? '✅ ' : '';
+  const vt = el('div', 'vt'), vs = el('div', 'vs');
+  vt.append(el('span', 'vn', i.q), el('div', 'tx vq', i.question));
+  vs.append(el('span', 'vp', ico + p.state));
+  if (p.meta) vs.append(el('span', 'tx vm', ' · ' + p.meta));
   // Le fil de la question, ouvert sur le message de la réponse quand elle est venue de Teams.
-  if (!i.withdrawn && !many) { const a = teamsOpenLink(i.chatId, i.messageId); if (a) l.append(' · ', a); }
-  l.append(el('div', 'tx vq', i.question));
+  if (!i.withdrawn && !many) { const a = teamsOpenLink(i.chatId, i.messageId); if (a) vs.append(el('span', 'tx vm', ' · '), a); }
+  l.append(vt, vs);
   const tkBtn = d => {
     const b = el('button', 'vtk', d.hd || d.noTicket ? T('Changer le ticket', 'Change the ticket') : T('Nommer le ticket', 'Name the ticket'));
     b.title = T('Dire sur quel ticket cette décision doit être recopiée en note interne', 'Say which ticket this decision must be copied to as an internal note');
