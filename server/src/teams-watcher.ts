@@ -1055,7 +1055,10 @@ export function replyRoute(level: ReplyLevel, min: ReplyMin): ReplyRoute {
 }
 /** La ligne ajoutée au message : le collègue sait sur quoi repose la réponse. Pur. */
 export const replyFoot = (level: ReplyLevel): string => (level === 'constate' ? 'Vérifié sur ton cas.' : 'D\'après le code ou la documentation, sans vérification sur ton cas.');
-export interface QueuedReply { id: string; chatId: string; to: string; sessionId: string; text: string; level: ReplyLevel; evidence: string; at: number; dueAt: number; state: 'pending' | 'held' | 'sent' | 'failed'; doneAt?: number; error?: string }
+export interface QueuedReply { id: string; chatId: string; to: string; sessionId: string; text: string; level: ReplyLevel; evidence: string; at: number; dueAt: number; state: 'pending' | 'held' | 'sent' | 'failed'; doneAt?: number; error?: string;
+  /** « out » : un message que la session écrit de son propre chef (« say send »), pas la réponse à une demande entrante.
+   *  Ni niveau ni preuve (`level` et `evidence` ne servent pas), aucune ligne ajoutée ; `people` : qui mentionner dans un fil de groupe. */
+  kind?: 'out'; people?: RoomPerson[]; cwd?: string | null }
 const REPLY_KEEP_MS = 48 * 3_600_000;
 const repliesFile = (dir: string) => join(dir, '_reply-queue.json');
 /** Les réponses en attente, et celles parties, retenues ou refusées depuis moins de 48 h. */
@@ -1072,11 +1075,18 @@ function saveReplies(dir: string, items: QueuedReply[], now: number): void {
 const repliesPart = (dir: string, now: number): { replies?: Record<string, QueuedReply[]> } => {
   if (!existsSync(repliesFile(dir))) return {};
   const out: Record<string, QueuedReply[]> = {};
-  for (const r of loadReplies(dir, now)) (out[r.sessionId] ??= []).push({ ...r, text: clip(r.text, 1200) });
+  for (const r of loadReplies(dir, now)) { const { people, cwd, ...rest } = r; void people; void cwd; (out[r.sessionId] ??= []).push({ ...rest, text: clip(r.text, 1200) }); }
   return Object.keys(out).length ? { replies: out } : {};
 };
-async function postReply(post: GraphSend, r: QueuedReply): Promise<string | null> {
-  try { await postMentioned(post, r.chatId, replyHtml(`${r.text}\n\n— ${replyFoot(r.level)}`), []); return null; }
+async function postReply(post: GraphSend, r: QueuedReply, dir: string, now: number): Promise<string | null> {
+  try {
+    if (r.kind !== 'out') { await postMentioned(post, r.chatId, replyHtml(`${r.text}\n\n— ${replyFoot(r.level)}`), []); return null; }
+    const sent = await postMentioned(post, r.chatId, replyHtml(r.text), r.people ?? []);
+    // La session n'a pas appelé l'outil : c'est ici que son attente s'enregistre, comme le ferait le hook, pour que
+    // la réponse du collègue lui soit remise (et que ce message ne passe pas pour une reprise en main de l'utilisateur).
+    try { if (sent.id) record(dir, { session_id: r.sessionId, tool_name: TOOL, tool_input: { chatId: r.chatId, body: r.text }, tool_response: `id: ${sent.id}`, cwd: r.cwd ?? null }, now); } catch { /* le message est parti : l'attente manquera, pas l'envoi */ }
+    return null;
+  }
   catch (e) { return String((e as Error).message); }
 }
 /** « reply send » : la session remet sa réponse et son niveau de preuve ; le veilleur l'envoie, la met en file ou la
@@ -1099,7 +1109,7 @@ export async function replySend(dir: string, cfg: Pick<WatcherConfig, 'inbound'>
   const items = loadReplies(dir, now).filter((r) => !(r.state === 'pending' && r.chatId === a.chatId));
   const r: QueuedReply = { id, chatId: a.chatId, to, sessionId: a.sessionId, text, level, evidence: clip(evidence, 400), at: now, dueAt: route === 'now' ? now : now + Math.max(0, cfg.inbound.replyDelayMs), state: 'pending' };
   if (route === 'now') {
-    const err = await postReply(post, r);
+    const err = await postReply(post, r, dir, now);
     if (err) return [1, `envoi refusé (${err}) : rien n'est parti, la réponse reste un brouillon pour ${OWNER}`];
     saveReplies(dir, [...items, { ...r, state: 'sent', doneAt: now }], now);
     return [0, `PARTI : envoyé à ${to} dans son chat, avec la ligne « ${replyFoot(level)} ». Dis-le en tête de ton compte rendu : « Envoyé à ${to} », suivi du texte.`];
@@ -1111,7 +1121,7 @@ export async function replySend(dir: string, cfg: Pick<WatcherConfig, 'inbound'>
 export async function flushReplies(dir: string, now: number, post: GraphSend): Promise<number> {
   let n = 0;
   for (const due of loadReplies(dir, now).filter((r) => r.state === 'pending' && r.dueAt <= now)) {
-    const err = await postReply(post, due);
+    const err = await postReply(post, due, dir, now);
     // Relu après l'envoi : la page a pu retenir une autre réponse entre-temps.
     saveReplies(dir, loadReplies(dir, now).map((r) => (r.id === due.id ? { ...r, state: err ? 'failed' as const : 'sent' as const, doneAt: now, ...(err ? { error: clip(err, 200) } : {}) } : r)), now);
     if (!err) n++;
@@ -1124,6 +1134,61 @@ export function holdReply(dir: string, id: string, action: 'hold' | 'now', now: 
   if (!r || r.state !== 'pending') return T('cette réponse n\'attend plus : elle est déjà partie ou retenue', 'this reply is no longer waiting: already sent or held');
   saveReplies(dir, items.map((x) => (x.id !== id ? x : action === 'hold' ? { ...x, state: 'held' as const, doneAt: now } : { ...x, dueAt: now })), now);
   return null;
+}
+// ─────────────── message sortant différé ───────────────
+// Une question ou une information qu'une session écrit de son propre chef à un collègue n'attend plus un go tapé :
+// elle passe par « say send », attend `outbound.delayMs` dans la file des réponses, et part si l'utilisateur ne l'a
+// pas retenue depuis la page. Sinon elle reste un brouillon, sur go comme avant : envoi différé éteint, poste qui ne
+// poste pas, chat de réunion, premier message de la session dans ce chat, ou un membre du chat qui n'est pas inscrit.
+export interface OutboundConfig {
+  /** Adresses des collègues à qui un message de session part après le délai, sans go. « * » : tout collègue des
+   *  domaines internes (`inbound.domains`). Vide : éteint. Élargit ce qu'une session fait seule : réglage protégé. */
+  delayTo: string[];
+  /** Adresses pour qui un message attend TOUJOURS le go, même inscrites ou couvertes par « * ». Protégé. */
+  except: string[];
+  /** Délai avant le départ : le temps de retenir le message depuis la page. Protégé. */
+  delayMs: number;
+}
+export const defaultOutbound: OutboundConfig = { delayTo: [], except: [], delayMs: 600_000 };
+/** Ce collègue reçoit-il un message de session après le délai ? Inscrit (adresse entière, sans casse), ou couvert par
+ *  « * » s'il est d'un domaine interne ; `except` l'emporte toujours. Pure. */
+export function delayedTo(email: string | null | undefined, oc: Pick<OutboundConfig, 'delayTo' | 'except'>, domains: readonly string[] | undefined): boolean {
+  const e = (email ?? '').trim().toLowerCase();
+  if (!repliesAlone(e, oc.delayTo, oc.except)) return false;
+  if ((Array.isArray(oc.delayTo) ? oc.delayTo : []).some((a) => typeof a === 'string' && a.trim().toLowerCase() === e)) return true;
+  return (Array.isArray(domains) ? domains : []).some((d) => typeof d === 'string' && !!d.trim() && e.endsWith('@' + d.trim().toLowerCase()));
+}
+export interface OutChat { chatType?: string | null; members?: ({ userId?: string | null; displayName?: string | null; email?: string | null } | null)[] | null }
+/** « say send » : la session remet un message qu'elle écrit de son propre chef ; le veilleur le met en file ou le
+ *  laisse en brouillon. `chat` lit le type du chat et ses membres chez Teams. Rend [code, texte]. */
+export async function outSend(dir: string, cfg: { outbound: OutboundConfig; inbound: Pick<InboundConfig, 'domains'>; hub?: string | null | undefined }, a: { chatId: string; sessionId: string; text: string; cwd?: string | null }, now: number, id: string, meId: string | null, chat: (chatId: string) => Promise<OutChat>): Promise<[number, string]> {
+  const text = a.text.trim();
+  if (!safeSid(a.sessionId)) return [1, '--session : id de la session requis (ou CLAUDE_CODE_SESSION_ID)'];
+  if (!/^19:[\w@.:-]{1,200}$/.test(a.chatId)) return [1, '--chat : id du chat'];
+  if (!text) return [1, '--file ou --text : le message à envoyer'];
+  if (text.length > 8000) return [1, 'message trop long (8 000 caractères au plus)'];
+  const draft = (why: string): [number, string] => [0, `RESTE UN BROUILLON (${why}) : rien n'est parti. Montre ton message à ${OWNER} et attends son go, comme avant.`];
+  if (cfg.hub) return draft('ce poste ne poste pas lui-même dans Teams');
+  if (!cfg.outbound.delayTo.length) return draft('l\'envoi différé est éteint sur ce poste');
+  if (/^19:meeting_/i.test(a.chatId)) return draft('un chat de réunion attend le go');
+  const wrote = loadWaits(dir).some((w) => w.sessionId === a.sessionId && w.chatId === a.chatId && !w.channel)
+    || loadReplies(dir, now).some((r) => r.sessionId === a.sessionId && r.chatId === a.chatId && r.state === 'sent');
+  if (!wrote) return draft('ta session n\'a encore rien écrit dans ce chat, et un premier message attend le go');
+  let c: OutChat;
+  try { c = await chat(a.chatId); } catch (e) { return draft(`membres du chat illisibles : ${clip(String((e as Error).message), 120)}`); }
+  if (c.chatType === 'meeting') return draft('un chat de réunion attend le go');
+  const me = (meId ?? '').toLowerCase(), others = (c.members ?? []).filter((m): m is NonNullable<typeof m> => !!m && (m.userId ?? '').toLowerCase() !== me);
+  if (!me || !others.length) return draft('membres du chat inconnus');
+  const off = others.find((m) => !delayedTo(m.email, cfg.outbound, cfg.inbound.domains));
+  if (off) return draft(`${off.displayName ?? 'un membre du chat'} ne reçoit pas de message sans le go`);
+  const to = others.map((m) => m.displayName).filter(Boolean).join(', ') || 'un collègue';
+  // Fil de groupe : sans mention, personne n'est notifié. Un grand groupe n'est pas notifié en entier.
+  const people = c.chatType === 'group' && others.length <= MENTIONS_MAX ? roomPeople(others, meId) : [];
+  // Une nouvelle version remplace celle que cette session faisait encore attendre dans ce chat.
+  const items = loadReplies(dir, now).filter((r) => !(r.state === 'pending' && r.chatId === a.chatId && r.sessionId === a.sessionId));
+  const r: QueuedReply = { id, chatId: a.chatId, to, sessionId: a.sessionId, text, level: 'lu', evidence: '', kind: 'out', ...(people.length ? { people } : {}), cwd: a.cwd ?? null, at: now, dueAt: now + Math.max(0, cfg.outbound.delayMs), state: 'pending' };
+  saveReplies(dir, [...items, r], now);
+  return [0, `MIS EN FILE : part à ${hhmm(r.dueAt)} si ${OWNER} ne le retient pas depuis Sessions Desk. Ne l'envoie pas toi-même, et ne demande pas de go. La réponse de ${to} te sera remise comme pour un message que tu aurais posté. Dis-le en tête de ton compte rendu : « En attente d'envoi à ${to} (${hhmm(r.dueAt)}) », suivi du texte.`];
 }
 /** La règle d'envoi d'une demande entrante. Par défaut rien ne part sans le go. Pour un collègue de `inbound.replyTo`,
  *  la session poste elle-même une réponse qui INFORME, et garde en brouillon tout ce qui engage : un doute vaut brouillon. */
@@ -3136,6 +3201,8 @@ export interface WatcherConfig {
   reminders: boolean; calendar: Calendar;
   /** Demandes ENTRANTES : éteintes par défaut. */
   inbound: InboundConfig;
+  /** Messages SORTANTS d'une session qui partent après un délai, sans go : éteint par défaut. */
+  outbound: OutboundConfig;
   /** Nom du propriétaire du poste dans les invites envoyées aux sessions. */
   ownerName?: string;
   /** réponses aux EMAILS Outlook. Éteint par défaut ; allumé, il demande Mail.Read au « login ». */
@@ -3165,7 +3232,7 @@ export const defaultConfig: WatcherConfig = {
   clientId: '14d82eec-204b-4c2f-b7e8-296a70dab67e',
   scope: 'Chat.Read User.Read offline_access',
   serverUrl: 'http://localhost:8765',
-  reminders: false, calendar: defaultCalendar, inbound: defaultInbound,
+  reminders: false, calendar: defaultCalendar, inbound: defaultInbound, outbound: defaultOutbound,
   mail: false, mailScope: 'Mail.Read User.Read offline_access',
   export: null, ticketWatch: null,
   markRead: false, readScope: 'Chat.ReadWrite User.Read offline_access',
@@ -4698,7 +4765,7 @@ async function main(argv: string[]): Promise<number> {
     if (t && typeof t === 'object' && !Array.isArray(t)) file = t as Partial<WatcherConfig>;
     peers = normPeers(raw?.peers);
   }
-  const cfg: WatcherConfig = { ...defaultConfig, ...file, calendar: { ...defaultCalendar, ...(file.calendar ?? {}) }, inbound: { ...defaultInbound, ...(file.inbound ?? {}) }, conversations: { ...defaultConversations, ...(file.conversations ?? {}) }, digest: normDigest(file.digest), rooms: normRooms(file.rooms) };
+  const cfg: WatcherConfig = { ...defaultConfig, ...file, calendar: { ...defaultCalendar, ...(file.calendar ?? {}) }, inbound: { ...defaultInbound, ...(file.inbound ?? {}) }, outbound: { ...defaultOutbound, ...(file.outbound ?? {}) }, conversations: { ...defaultConversations, ...(file.conversations ?? {}) }, digest: normDigest(file.digest), rooms: normRooms(file.rooms) };
   cfg.ticketWatch = normTicketWatch(file.ticketWatch);
   cfg.hub = normMachine(file.hub); cfg.peers = cfg.hub ? [] : peers;
   // Un autre poste lit Teams pour celui-ci : ce qui porte sur tous les fils (entrantes, vue, récap) est à lui.
@@ -4891,6 +4958,17 @@ async function main(argv: string[]): Promise<number> {
     let text = f.text ?? '';
     if (f.file) { try { text = readFileSync(f.file, 'utf8'); } catch { console.error(`fichier illisible : ${f.file}`); return 1; } }
     const [code, out] = await replySend(dir, cfg, { chatId: (f.chat ?? '').trim(), sessionId: (f.session || process.env.CLAUDE_CODE_SESSION_ID || '').trim(), level: f.level ?? '', evidence: f.evidence ?? '', text }, Date.now(), randomUUID(), post);
+    (code ? console.error : console.log)(out); return code;
+  }
+  if (cmd === 'say') {
+    // node teams-watcher.ts say send --chat <chatId> --file <fichier> | --text "…" — la session remet un message qu'elle écrit de son propre chef.
+    if (argv[1] !== 'send') { console.error('sous-commande inconnue (send)'); return 1; }
+    const f = parseFlags(argv.slice(2));
+    let text = f.text ?? '';
+    if (f.file) { try { text = readFileSync(f.file, 'utf8'); } catch { console.error(`fichier illisible : ${f.file}`); return 1; } }
+    const me = readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null;
+    const chat = async (chatId: string): Promise<OutChat> => graph<OutChat>(await accessToken(cfg, dir), `/chats/${encodeURIComponent(chatId)}?$expand=members`);
+    const [code, out] = await outSend(dir, cfg, { chatId: (f.chat ?? '').trim(), sessionId: (f.session || process.env.CLAUDE_CODE_SESSION_ID || '').trim(), text, cwd: process.cwd() }, Date.now(), randomUUID(), me, chat);
     (code ? console.error : console.log)(out); return code;
   }
   if (cmd === 'digest') {

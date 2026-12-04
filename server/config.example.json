@@ -43,6 +43,11 @@
         "replyMin": "jamais",
         "replyDelayMs": 600000
       },
+      "outbound": {
+        "delayTo": [],
+        "except": [],
+        "delayMs": 600000
+      },
       "conversations": {
         "enabled": true,
         "reply": false,
