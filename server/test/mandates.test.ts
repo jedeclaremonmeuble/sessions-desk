@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { MANDATE_KEEP_MS, TOOL, injectionText, loadMandates, mailInjectionText, mandateCommand, mandateKey, mandateNote, mandateOf, mandateOutcome, mandateTerms, mandateViews, mandatedIn, loadOwnMandates, ownMandateOf, ownMandateTerms, ownMandateViews, setOwnMandate, sessionMandates, linkFollowUp, linkMandateRule, saveEvidence, setMandate, setOwner, ticketInjectionText, validationCommand, validationsDir, waitFromHook, type Reply, type Summary } from '../src/teams-watcher.ts';
+import { MANDATE_KEEP_MS, TOOL, injectionText, loadMandates, mailInjectionText, mandateCommand, mandateJournal, mandateKey, mandateNote, mandateOf, mandateOutcome, mandatePeriods, mandateTerms, mandateViews, mandatedIn, loadOwnMandates, ownMandateOf, ownMandateTerms, ownMandateViews, setOwnMandate, sessionMandates, linkFollowUp, linkMandateRule, saveEvidence, setMandate, setOwner, ticketInjectionText, validationCommand, validationsDir, waitFromHook, type MandateAct, type Reply, type Summary } from '../src/teams-watcher.ts';
 
 setOwner('Alex');
 const NOW = 1795080000000, CMD = 'node teams-watcher.ts', ENV = { CLAUDE_CODE_SESSION_ID: 'sess-1' };
@@ -206,5 +206,64 @@ describe('ce que la session lit (remise d’une réponse, enregistrement d’une
     setMandate(dir, 'HD-222222', true, NOW - 5);
     expect(rec('valide')[1]).not.toContain('⚖');
     expect(rec('valide', ['--hd', 'aucun'], NOW + 1)[1]).not.toContain('⚖');
+  });
+});
+
+describe('suivi des mandats : chaque mandat donné, relu du journal', () => {
+  const act = (hd: string, at: number, what: MandateAct['what'], text = '', sessionId?: string): MandateAct => ({ v: 1, hd, at, what, text, ...(sessionId ? { sessionId } : {}) });
+  const dec = (hd: string, at: number, q = 'Q1') => ({ hd, at, sessionId: 'sess-1', q, question: 'On ajoute le champ ?', decision: 'valide' as const, reserve: null, validator: 'Camille Martin', channel: 'teams' as const, quote: 'oui' });
+  test('posé, servi, retiré, reposé : deux mandats, le plus récent d’abord, chacun avec ses gestes', () => {
+    const p = mandatePeriods([
+      act('HD-111111', 10, 'on'), act('hd-111111', 20, 'code', 'champ de page', 'sess-1'), act('HD-111111', 30, 'stop', 'touche un réglage', 'sess-1'), act('HD-111111', 40, 'off'),
+      act('HD-111111', 45, 'merge', 'hors mandat', 'sess-1'), act('HD-111111', 50, 'on'), act('HD-111111', 55, 'on'),
+    ], [], 60);
+    expect(p.map((x) => [x.hd, x.at, x.ended, x.endAt, x.acts.map((a) => a.what)])).toEqual([
+      ['HD-111111', 50, null, null, []],
+      ['HD-111111', 10, 'off', 40, ['code', 'stop']],
+    ]);
+    expect(p[1]!.acts[0]).toEqual({ at: 20, what: 'code', text: 'champ de page', sessionId: 'sess-1' });
+    expect(p[0]!.until).toBe(50 + MANDATE_KEEP_MS);
+  });
+  test('éteint par l’âge : fini à sa date, et un mandat redonné ensuite en est un autre', () => {
+    const old = mandatePeriods([act('HD-111111', 10, 'on')], [], 10 + MANDATE_KEEP_MS);
+    expect(old[0]).toMatchObject({ ended: 'expired', endAt: 10 + MANDATE_KEEP_MS });
+    const again = mandatePeriods([act('HD-111111', 10, 'on'), act('HD-111111', 20 + MANDATE_KEEP_MS, 'on')], [], 30 + MANDATE_KEEP_MS);
+    expect(again.map((x) => [x.at, x.ended])).toEqual([[20 + MANDATE_KEEP_MS, null], [10, 'expired']]);
+  });
+  test('mandat d’une session : sans ticket, sous son identifiant', () => {
+    const p = mandatePeriods([act('session:sess-1', 10, 'on'), act('session:sess-1', 20, 'merge', 'PR mergée', 'sess-1')], [dec('session:sess-1', 15)], 30);
+    expect(p).toEqual([{ hd: null, sessionId: 'sess-1', at: 10, until: 10 + MANDATE_KEEP_MS, ended: null, endAt: null, acts: [{ at: 20, what: 'merge', text: 'PR mergée', sessionId: 'sess-1' }], decisions: [] }]);
+  });
+  test('une décision va au mandat en vigueur ; enregistrée avant, au suivant du même ticket ; après le dernier, à aucun', () => {
+    const p = mandatePeriods([act('HD-111111', 10, 'on'), act('HD-111111', 40, 'off'), act('HD-111111', 60, 'on'), act('HD-111111', 80, 'off'), act('HD-222222', 10, 'on')],
+      [dec('hd-111111', 5, 'Q0'), dec('HD-111111', 20, 'Q1'), dec('HD-111111', 50, 'Q2'), dec('HD-111111', 90, 'Q3'), dec('HD-333333', 20, 'Q4')], 100);
+    const of = (at: number, hd: string) => p.find((x) => x.at === at && x.hd === hd)!.decisions.map((d) => [d.q, d.before ?? false]);
+    expect(of(10, 'HD-111111')).toEqual([['Q0', true], ['Q1', false]]);
+    expect(of(60, 'HD-111111')).toEqual([['Q2', true]]);
+    expect(of(10, 'HD-222222')).toEqual([]);
+    expect(p.flatMap((x) => x.decisions).some((d) => 'hd' in d)).toBe(false);
+  });
+  test('sur disque : le mandat posé depuis la page, la décision de la session et son geste, dans un même fil', () => {
+    saveEvidence(validationsDir(dir), 'sess-1', 'teams', 'chat-A', [{ id: '1795000000001', from: 'Camille Martin', at: NOW - 60_000, text: 'Oui, ajoute le champ.', files: [] }]);
+    setMandate(dir, 'HD-111111', true, NOW);
+    const [code] = validationCommand(dir, ['record', '--q', 'Q1', '--question', 'On ajoute le champ ?', '--decision', 'valide', '--channel', 'teams', '--message', '1795000000001', '--validator', 'Camille Martin', '--quote', 'Oui, ajoute le champ.', '--hd', 'HD-111111'], { ...ENV, CLAUDE_CODE_ENTRYPOINT: 'cli' }, NOW + 10, 'e1', null, null, CMD);
+    expect(code).toBe(0);
+    mandateCommand(dir, ['act', '--hd', 'HD-111111', '--what', 'code', '--text', 'champ ajouté'], ENV, NOW + 20, CMD);
+    setMandate(dir, 'HD-222222', true, NOW + 30);
+    const j = mandateJournal(dir, NOW + 40);
+    expect(j.at).toBe(NOW + 40);
+    expect(j.periods.map((x) => x.hd)).toEqual(['HD-222222', 'HD-111111']);
+    expect(j.periods[1]).toMatchObject({ at: NOW, ended: null, acts: [{ at: NOW + 20, what: 'code', text: 'champ ajouté', sessionId: 'sess-1' }],
+      decisions: [{ at: NOW + 10, sessionId: 'sess-1', q: 'Q1', question: 'On ajoute le champ ?', decision: 'valide', validator: 'Camille Martin', channel: 'teams', quote: 'Oui, ajoute le champ.' }] });
+    expect(j.periods[0]!.decisions).toEqual([]);
+  });
+  test('décision retirée : elle sort du suivi ; aucun mandat donné : suivi vide', () => {
+    expect(mandateJournal(dir, NOW)).toEqual({ at: NOW, periods: [] });
+    saveEvidence(validationsDir(dir), 'sess-1', 'teams', 'chat-A', [{ id: '1795000000001', from: 'Camille Martin', at: NOW - 60_000, text: 'Oui.', files: [] }]);
+    setMandate(dir, 'HD-111111', true, NOW);
+    validationCommand(dir, ['record', '--q', 'Q1', '--question', 'On ajoute le champ ?', '--decision', 'valide', '--channel', 'teams', '--message', '1795000000001', '--validator', 'Camille Martin', '--quote', 'Oui.', '--hd', 'HD-111111'], { ...ENV, CLAUDE_CODE_ENTRYPOINT: 'cli' }, NOW + 10, 'e1', null, null, CMD);
+    expect(mandateJournal(dir, NOW + 20).periods[0]!.decisions).toHaveLength(1);
+    expect(validationCommand(dir, ['withdraw', '--q', 'Q1', '--note', 'erreur'], { ...ENV, CLAUDE_CODE_ENTRYPOINT: 'cli' }, NOW + 30, 'e2', null, null, CMD)[0]).toBe(0);
+    expect(mandateJournal(dir, NOW + 40).periods[0]!.decisions).toEqual([]);
   });
 });

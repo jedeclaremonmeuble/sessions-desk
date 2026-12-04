@@ -129,6 +129,9 @@ label.nf-mandate { display:flex; align-items:center; gap:6px; cursor:pointer; } 
 .teamdlg input[type=text] { width:100%; box-sizing:border-box; font:inherit; }
 .valsdlg .vbody { flex:1 1 auto; min-height:0; overflow-y:auto; margin-top:0; gap:10px; font-size:13px; padding-right:6px; } .valsdlg .vbody .tx { font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .valsdlg .vg { color:var(--mute); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; } .valsdlg .vg:not(:first-child) { margin-top:8px; }
+/* Suivi des mandats (.mlogdlg) : une carte par mandat donné, son fil dessous ; fini, il est en gris. */
+.mlogdlg > .askbody { flex:none; } .mlogdlg .tw.mdt { border-left:2px solid currentColor; padding-left:8px; } .mlogdlg .mlh { font-weight:600; } .mlogdlg .tw.mdt .tx { color:var(--ink); margin-top:3px; } .mlogdlg .tw.mdt .tx.alert { color:var(--waiting); }
+.mlogdlg .tw.mdt .mlq { color:var(--mute); padding-left:14px; margin-top:0; } .mlogdlg .tw.mdt .vtk.mls { display:inline; margin:0; color:var(--mute); } .mlogdlg .tw.mdt .vtk.mls:hover { color:var(--ink); } .mlogdlg .mlb > summary { cursor:pointer; color:var(--mute); }
 .valsdlg .askbtns { align-items:center; } .valsdlg .askbtns > .askbody { margin-right:auto; font-size:12px; }
 .twaits.indic { border-left:2px solid var(--line); padding-left:8px; } .twaits.indic > summary.vh { cursor:pointer; color:var(--mute); } .twaits.indic.none > summary.vh { cursor:default; list-style:none; } .twaits.indic.none > summary.vh::-webkit-details-marker { display:none; }
 .twaits.mcp > summary.vh.bad { color:var(--waiting); font-weight:600; } .twaits.mcp .tx.mg { margin-top:4px; font-weight:600; } .twaits.mcp .tx.mg > .ms { color:var(--ink); font-weight:400; overflow-wrap:anywhere; }

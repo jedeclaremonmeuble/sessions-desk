@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -19,7 +19,7 @@ export const TEAMS_GRAPH = '/api/teams-graph';
 export const TEAMS_ROOM = '/api/teams-room';
 const GRAPH_MAX = 8 * 1024 * 1024;
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -217,6 +217,10 @@ export class TeamsHttp {
         ? setMandate(this.#dir(), hd, on, nowMs(), typeof pat === 'string' && pat ? pat : null) : T('demande invalide', 'invalid request');
       this.#c.changed();
       body = JSON.stringify({ error: err });
+      break;
+    }
+    case '/api/teams-mandates': {                    // suivi des mandats : chaque mandat donné, ses décisions métier et ses gestes, relus du journal à la demande
+      body = JSON.stringify(mandateJournal(this.#dir(), nowMs()));
       break;
     }
     case '/api/teams-share': {                       // ce que ce poste dit aux autres de ses sessions : envois et attentes (poste veilleur)
