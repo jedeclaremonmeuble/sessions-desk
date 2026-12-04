@@ -2457,7 +2457,8 @@ export function mandateTerms(hd: string, cmd: string): string {
     + ` — coder ce que la réponse demande, répondre dans le fil Teams ou sur le ticket où la question a été posée, aux personnes qui y sont déjà (un email reste un brouillon), y répondre aussi à une question de leur part sur ce même sujet quand ta réponse ne fait qu'informer sur un diagnostic vérifié, livrer par la chaîne du dépôt jusqu'au merge et à la production, sans sauter aucun de ses contrôles.`
     + ` Le mandat ne couvre pas, et tu rends la main en disant pourquoi : un refus, une demande de précision, ou une réserve qui ouvre un choix entre des options ;`
     + ` une suite qui écrit des données en production, lance une opération de masse ou une migration, écrit à des clients, touche à l'argent, aux droits d'accès ou à un réglage ;`
-    + ` une demande qui sort du ticket, ou qui vient de quelqu'un d'étranger au fil.`
+    + ` traiter une demande qui sort du ticket, ou qui vient de quelqu'un d'étranger au fil.`
+    + ` Ouvrir le ticket d'un sujet voisin que ce travail fait apparaître, et choisir son classement (domaine, priorité, rattachement), reste permis : c'est noter le sujet, pas le traiter, et ce nouveau ticket n'est pas sous mandat.`
     + ` Note chaque geste fait sous mandat, et l'arrêt quand tu rends la main : ${cmd} mandate act --hd ${hd} --what ${MANDATE_ACTS.join('|')} --text "<ce que tu fais, ou pourquoi tu t'arrêtes>".`;
 }
 /** Tickets sous mandat parmi ceux que nomment les questions ouvertes d'un fil, tels que le mandat les écrit. */

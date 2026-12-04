@@ -155,6 +155,8 @@ describe('ce que la session lit (remise d’une réponse, enregistrement d’une
     setMandate(dir, 'HD-111111', false, NOW + 2);
     expect(sessionMandates(dir, SID, NOW + 3)).toEqual([]);
     expect(mandateTerms('HD-111111', CMD)).toContain('quand ta réponse ne fait qu\'informer');
+    // Noter un sujet voisin (ouvrir son ticket, le classer) ne rend pas la main ; le traiter, si.
+    for (const w of ['traiter une demande qui sort du ticket', 'Ouvrir le ticket d\'un sujet voisin', 'domaine', 'n\'est pas sous mandat']) expect(mandateTerms('HD-111111', CMD), w).toContain(w);
   });
   test('tickets sous mandat parmi les questions ouvertes d’un fil', () => {
     setMandate(dir, 'HD-111111', true, NOW);
