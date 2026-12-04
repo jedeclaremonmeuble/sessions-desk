@@ -459,11 +459,15 @@
             "channels": {
               "type": "object",
               "additionalProperties": false,
-              "description": "Team channels followed in the conversations view, read-only: each conversation of a channel (a post and its replies) is a line. Needs conversations.enabled; asks Team.ReadBasic.All, Channel.ReadBasic.All and ChannelMessage.Read.All (administrator consent) at login.",
+              "description": "Team channels followed in the conversations view: each conversation of a channel (a post and its replies) is a line. Needs conversations.enabled; asks Team.ReadBasic.All, Channel.ReadBasic.All and ChannelMessage.Read.All (administrator consent) at login.",
               "properties": {
                 "enabled": {
                   "type": "boolean",
                   "description": "Read the channels of the list."
+                },
+                "reply": {
+                  "type": "boolean",
+                  "description": "Reply to a channel conversation from the page, under its post and on the user's behalf: a public message (asks ChannelMessage.Send). Cannot be changed from the page."
                 },
                 "list": {
                   "type": "array",

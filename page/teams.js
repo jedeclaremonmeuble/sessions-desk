@@ -43,8 +43,8 @@ function chatGroups(rows) {
 }
 // ── Canaux suivis (réglage `channels` du module « teams ») : chaque conversation d'un canal (un post et ses réponses)
 // est une ligne de la vue, sous la clé « canal:<équipe>:<canal>:<post> ». On lit, on pointe « Vu », on ouvre dans
-// Teams, et on CONFIE une conversation à une session comme un chat (« Confier », « → session ») ; on n'y répond pas
-// encore depuis la page. Ce qui est « à voir » dépend du niveau du canal, décidé par le veilleur.
+// Teams, on CONFIE une conversation à une session comme un chat (« Confier », « → session »), et on y RÉPOND si le
+// réglage `channels.reply` est allumé (`channelReply` dans la vue) : la réponse part SOUS le post, visible de tout le canal. Ce qui est « à voir » dépend du niveau du canal, décidé par le veilleur.
 // channelGroup est PURE (testée par server/test/conversations-page.test.ts) : les conversations de canal où ce n'est
 // pas à toi de répondre — « à voir » d'abord, puis la plus récente ; `fresh` compte les premières.
 function channelGroup(rows) {
@@ -389,7 +389,8 @@ function renderChats() {
       const bs = el('div', 'cb');
       if (r.webUrl) { const l = withLogo(el('a', null, 'Teams ↗'), 'teams'); l.href = r.webUrl; l.target = '_blank'; l.rel = 'noopener'; l.title = T('Ouvrir la conversation dans Teams', 'Open the conversation in Teams'); bs.append(l); }
       { const b = el('button', null, chatThreads.has(r.chatId) ? T('Replier', 'Collapse') : T('Fil', 'Thread')); b.title = T('Les derniers messages de la conversation, en entier', 'The latest messages of the conversation, in full'); b.onclick = () => chatToggleThread(r.chatId); bs.append(b); }
-      if (canSend && !isChan) { const b = el('button', null, T('Répondre', 'Reply')); b.title = T('Écrire ta réponse ici : elle part dans Teams en ton nom, sans ouvrir Teams', 'Write your reply here: it goes to Teams on your behalf, without opening Teams'); b.onclick = () => { chatReplying.has(r.chatId) ? chatReplying.delete(r.chatId) : chatReplying.add(r.chatId); renderChats(); const ta = main.querySelector('.creply[data-chat="' + CSS.escape(r.chatId) + '"] textarea'); if (ta) ta.focus(); }; bs.append(b); }
+      const mayReply = isChan ? canWrite && !!(chatsData && chatsData.channelReply) : canSend;
+      if (mayReply) { const b = el('button', null, T('Répondre', 'Reply')); b.title = isChan ? T('Écrire ta réponse ici : elle part sous ce post, en ton nom — tout le canal la lit', 'Write your reply here: it goes under this post, on your behalf — the whole channel reads it') : T('Écrire ta réponse ici : elle part dans Teams en ton nom, sans ouvrir Teams', 'Write your reply here: it goes to Teams on your behalf, without opening Teams'); b.onclick = () => { chatReplying.has(r.chatId) ? chatReplying.delete(r.chatId) : chatReplying.add(r.chatId); renderChats(); const ta = main.querySelector('.creply[data-chat="' + CSS.escape(r.chatId) + '"] textarea'); if (ta) ta.focus(); }; bs.append(b); }
       if (canWrite && r.link) { const b = el('button', null, T('Détacher', 'Detach')); b.title = T('La session ne recevra plus les messages de ce fil', 'The session will no longer receive the messages of this thread'); b.onclick = () => chatLink(r.chatId, 'detach'); bs.append(b); }
       else if (canWrite) { const b = el('button', null, T('Confier', 'Hand over')); b.title = T(isChan ? 'Confier cette conversation à une session : elle reçoit le post et ses réponses puis toute la suite, jusqu’au détachement. Elle propose, rien ne part sans toi.' : 'Confier ce fil à une session : elle reçoit les messages à traiter puis toute la suite, jusqu’au détachement. Elle propose, rien ne part sans toi.', isChan ? 'Hand this conversation over to a session: it receives the post and its replies, then everything after, until you detach it. It suggests, nothing is sent without you.' : 'Hand this thread over to a session: it receives the messages to handle and everything after, until you detach it. It suggests, nothing is sent without you.'); b.onclick = () => chatPick(r.chatId, null); bs.append(b); }
       if (k === 'reply') { const b = el('button', null, T('Rien à répondre', 'Nothing to reply')); b.title = T('Tu as lu, il n’y a rien à répondre : la conversation passe « à jour » jusqu’au prochain message', 'You read it, there is nothing to reply: the conversation is "up to date" until the next message'); b.onclick = () => chatSeen(r.chatId, 'seen', r.lastAt); bs.append(b); }
@@ -452,14 +453,14 @@ function renderChats() {
           el('span', 'tx', picks.length ? T('elle reçoit ' + (picks.length > 1 ? 'ces messages' : 'ce message') + ', ce qui l’entoure et ta consigne · « + ajouter » sur d’autres messages (ou « Fil » pour les plus anciens) pour compléter', 'it gets ' + (picks.length > 1 ? 'these messages' : 'this message') + ', what surrounds them and your instruction · "+ add" on other messages (or "Thread" for older ones) to complete') : T('elle reçoit les messages à traiter et ta consigne · ou « → session » sur les messages à retenir', 'it gets the messages to handle and your instruction · or "→ session" on the messages to pick')));
         row.append(f);
       }
-      if (canSend && !isChan && chatReplying.has(r.chatId)) {
+      if (mayReply && chatReplying.has(r.chatId)) {
         const f = el('div', 'creply'); f.dataset.chat = r.chatId;
-        const ta = el('textarea'); ta.placeholder = T('Ta réponse à ' + (r.label || 'ce chat') + '…', 'Your reply to ' + (r.label || 'this chat') + '…'); ta.value = chatDrafts.get(r.chatId) || ''; ta.spellcheck = true;
+        const ta = el('textarea'); ta.placeholder = isChan ? T('Ta réponse sous ce post — publique : tout le canal la lit…', 'Your reply under this post — public: the whole channel reads it…') : T('Ta réponse à ' + (r.label || 'ce chat') + '…', 'Your reply to ' + (r.label || 'this chat') + '…'); ta.value = chatDrafts.get(r.chatId) || ''; ta.spellcheck = true;
         ta.oninput = () => chatDrafts.set(r.chatId, ta.value);
         const rb = el('div', 'rb'), busy = chatSending === r.chatId;
         const ok = el('button', null, busy ? T('Envoi…', 'Sending…') : T('Envoyer', 'Send')); ok.disabled = !!chatSending; ok.title = T('Poste ce message dans Teams, en ton nom  ( Ctrl+Entrée )', 'Posts this message in Teams, on your behalf  ( Ctrl+Enter )'); ok.onclick = () => chatSend(r.chatId);
         const no = el('button', null, T('Annuler', 'Cancel')); no.title = T('Referme sans envoyer (le brouillon est gardé)  ( Échap )', 'Closes without sending (the draft is kept)  ( Esc )'); no.onclick = () => { chatReplying.delete(r.chatId); renderChats(); };
-        rb.append(ok, no, el('span', 'tx', T('part dans Teams en ton nom, tel quel · Ctrl+Entrée pour envoyer', 'goes to Teams on your behalf, as is · Ctrl+Enter to send')));
+        rb.append(ok, no, el('span', 'tx', isChan ? T('part sous ce post, en ton nom, tel quel — visible de tout le canal · Ctrl+Entrée pour envoyer', 'goes under this post, on your behalf, as is — visible to the whole channel · Ctrl+Enter to send') : T('part dans Teams en ton nom, tel quel · Ctrl+Entrée pour envoyer', 'goes to Teams on your behalf, as is · Ctrl+Enter to send')));
         f.append(ta, rb); row.append(f);
       }
       box.append(row);

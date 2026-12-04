@@ -1,11 +1,13 @@
 // Canaux suivis (teams-watcher.ts) : les conversations d'un canal d'équipe dans la vue par conversation — clé de fil,
-// réglage, lecture d'un canal, « à voir » selon le niveau, pointage « Vu », conversation confiée à une session.
+// réglage, lecture d'un canal, « à voir » selon le niveau, pointage « Vu », conversation confiée à une session,
+// réponse depuis la page.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { PROTECTED } from '../src/config-edit.ts';
 import {
-  CHANNELS_MAX, chanThreadFrom, channelKey, channelMessagesPath, channelRows, channelSeenTargets, channelThreadKey, conversationsView, conversationThread, defaultChannels,
+  CHANNELS_MAX, chanThreadFrom, channelKey, channelMessagesPath, channelRepliesPath, channelRows, sendChannelReply, channelSeenTargets, channelThreadKey, conversationsView, conversationThread, defaultChannels,
   defaultConfig, defaultConversations, channelChats, channelFirstBurst, defaultInbound, linkConversation, loginScope, moveSession, runLinks, serveGraph, sessionChats, unlinkConversation, markConversationSeen, normChannels, readChannels, runChannels, setOwner, threadRef, writeSummary,
   type ChannelPick, type LinkDeps, type LinkState, type ChannelState, type ChanThread, type ConvState, type GraphMessage,
 } from '../src/teams-watcher.ts';
@@ -44,7 +46,7 @@ describe('clé de fil et réglage', () => {
       { team: TEAM.toUpperCase(), channel: CHAN, level: 'all' }, { team: TEAM, channel: CHAN, level: 'mine' }, { team: TEAM, channel: CHAN2 },
       { team: 'x', channel: CHAN }, { team: TEAM, channel: '19:x/../y@thread.v2' }, 'n’importe quoi',
     ] });
-    expect(c).toEqual({ enabled: true, everyMinutes: 2, days: 90, list: [{ team: TEAM, channel: CHAN, level: 'all' }, { team: TEAM, channel: CHAN2, level: 'mine' }] });
+    expect(c).toEqual({ enabled: true, reply: false, everyMinutes: 2, days: 90, list: [{ team: TEAM, channel: CHAN, level: 'all' }, { team: TEAM, channel: CHAN2, level: 'mine' }] });
     const many = Array.from({ length: 20 }, (_, i) => ({ team: TEAM, channel: `19:canal${i}@thread.v2` }));
     expect(normChannels({ list: many }).list).toHaveLength(CHANNELS_MAX);
   });
@@ -52,6 +54,15 @@ describe('clé de fil et réglage', () => {
     expect(loginScope(defaultConfig)).not.toContain('ChannelMessage.Read.All');
     const on = loginScope({ ...defaultConfig, channels: { ...defaultChannels, enabled: true } });
     for (const s of ['Team.ReadBasic.All', 'Channel.ReadBasic.All', 'ChannelMessage.Read.All', 'Chat.Read']) expect(on.split(' ')).toContain(s);
+  });
+  test('répondre dans un canal : éteint par défaut, un vrai « true » l’allume, et « login » ne demande le droit d’écrire qu’alors ; la page ne change pas ce réglage', () => {
+    expect(normChannels({ enabled: true, reply: 'oui' }).reply).toBe(false);
+    expect(normChannels({ reply: true }).reply).toBe(true);
+    expect(loginScope({ ...defaultConfig, channels: { ...defaultChannels, enabled: true } })).not.toContain('ChannelMessage.Send');
+    expect(loginScope({ ...defaultConfig, channels: { ...defaultChannels, reply: true } })).not.toContain('ChannelMessage.Send');
+    expect(loginScope({ ...defaultConfig, channels: { ...defaultChannels, enabled: true, reply: true } }).split(' ')).toContain('ChannelMessage.Send');
+    expect(PROTECTED).toContain('modules.teams.channels.reply');
+    expect(channelRepliesPath(TEAM, CHAN, '100')).toBe(`/teams/${TEAM}/channels/19%3A0123456789abcdef%40thread.v2/messages/100/replies`);
   });
 });
 
@@ -171,6 +182,14 @@ describe('passe et fichiers', () => {
     expect(Object.keys(readChannels(dir)!.threads).sort()).toEqual([key('200', CHAN2), key('201', CHAN2)]);
     expect(Object.keys(readChannels(dir)!.channels)).toEqual([channelKey(TEAM, CHAN2)]);
   });
+  test('la passe dit à la vue si « Répondre » est offert', async () => {
+    const g = graph({ '/messages?': posts(msg('100', T0 - MIN, '<p>Bonjour</p>')), '/channels/': { displayName: 'Support' }, [`/teams/${TEAM}?`]: { displayName: 'Équipe' } });
+    await runChannels(dir, cfg(), ME, g, { dryRun: false, now: T0 });
+    expect(readChannels(dir)!.reply).toBeUndefined();
+    const on = cfg(); on.channels.reply = true;
+    await runChannels(dir, on, ME, g, { dryRun: false, now: T0 + 10 * MIN });
+    expect(readChannels(dir)!.reply).toBe(true);
+  });
   test('sans écriture en `dryRun`', async () => {
     await runChannels(dir, cfg(), ME, graph({ '/messages?': posts(msg('100', T0, '<p>x</p>')) }), { dryRun: true, now: T0 });
     expect(readChannels(dir)).toBeUndefined();
@@ -214,6 +233,67 @@ describe('passe et fichiers', () => {
       expect(Object.keys(seenFile())).toHaveLength(4);
       expect(markConversationSeen(dir, key('999'), 'seen', NOW, NOW)).not.toBeNull();
       expect(markConversationSeen(dir, channelKey(TEAM, CHAN), 'unseen', NOW, NOW)).not.toBeNull();
+    });
+
+    describe('répondre depuis la page', () => {
+      const on = { conversations: { ...defaultConversations, enabled: true }, channels: { ...defaultChannels, enabled: true, reply: true } };
+      const poster = (answer: { id?: string; createdDateTime?: string } | Error = { id: '500', createdDateTime: iso(NOW) }) => {
+        const calls: { path: string; body: unknown }[] = [];
+        return { calls, post: async (path: string, body: unknown) => { calls.push({ path, body }); if (answer instanceof Error) throw answer; return answer; } };
+      };
+      test('éteint : rien ne part — ni sans le réglage, ni sans les canaux, ni sans la vue par conversation', async () => {
+        const p = poster();
+        expect(await sendChannelReply(dir, { ...on, channels: { ...on.channels, reply: false } }, key('100'), 'bonjour', NOW, p.post)).toMatch(/éteinte/);
+        expect(await sendChannelReply(dir, { ...on, channels: { ...on.channels, enabled: false } }, key('100'), 'bonjour', NOW, p.post)).toMatch(/éteinte/);
+        expect(await sendChannelReply(dir, { ...on, conversations: defaultConversations }, key('100'), 'bonjour', NOW, p.post)).toMatch(/éteinte/);
+        expect(p.calls).toEqual([]);
+        expect(conversationsView(dir, NOW)!.channelReply).toBeUndefined();
+      });
+      test('seule une conversation lue reçoit une réponse : ni un canal entier (ce serait un nouveau post), ni une clé inconnue, ni un chat ; ni vide ni trop long', async () => {
+        const p = poster();
+        for (const k of [channelKey(TEAM, CHAN), key('999'), 'c1', 'canal:*', '']) expect(await sendChannelReply(dir, on, k, 'bonjour', NOW, p.post)).toMatch(/introuvable/);
+        expect(await sendChannelReply(dir, on, key('100'), '  \n ', NOW, p.post)).toBe('message vide');
+        expect(await sendChannelReply(dir, on, key('100'), 'x'.repeat(8001), NOW, p.post)).toMatch(/trop long/);
+        expect(p.calls).toEqual([]);
+      });
+      test('la réponse part sous le post, en texte ; la vue est à jour tout de suite : dernier mot à l’utilisateur, conversation pointée', async () => {
+        const st0 = readChannels(dir)!; st0.reply = true; writeFileSync(join(dir, '_channels.json'), JSON.stringify(st0));
+        expect(conversationsView(dir, NOW)!.channelReply).toBe(true);
+        expect(conversationsView(dir, NOW)!.rows.find((r) => r.chatId === key('100'))).toMatchObject({ unseen: true, by: 'other' });
+        const p = poster();
+        expect(await sendChannelReply(dir, on, key('100'), ' Oui, <b>vu</b>\nmerci ', NOW, p.post)).toBeNull();
+        expect(p.calls).toEqual([{ path: channelRepliesPath(TEAM, CHAN, '100'), body: { body: { contentType: 'html', content: 'Oui, &lt;b&gt;vu&lt;/b&gt;<br>merci' } } }]);
+        const t = readChannels(dir)!.threads[key('100')]!;
+        expect(t).toMatchObject({ lastId: '500', lastAt: NOW, who: 'me', lastFrom: 'Alex Durand', excerpt: 'Oui, <b>vu</b>\nmerci' });
+        expect(t.recent.map((m) => [m.id, m.who])).toEqual([['100', 'other'], ['500', 'me']]);
+        expect(conversationsView(dir, NOW + MIN)!.rows.find((r) => r.chatId === key('100'))).toMatchObject({ unseen: false, ball: null, by: 'me' });
+        expect(seenFile()[key('100')]).toBe(NOW);
+        expect(conversationThread(dir, key('100'))!.messages.at(-1)).toMatchObject({ id: '500', by: 'me', text: 'Oui, <b>vu</b>\nmerci' });
+        // Les autres conversations ne bougent pas.
+        expect(readChannels(dir)!.threads[key('200')]).toMatchObject({ lastId: '200', who: 'other' });
+      });
+      test('Teams refuse : l’erreur est rendue et rien ne change ; longue conversation : le post d’origine reste en tête', async () => {
+        const before = readFileSync(join(dir, '_channels.json'), 'utf8');
+        expect(await sendChannelReply(dir, on, key('100'), 'bonjour', NOW, poster(new Error('403 Forbidden')).post)).toBe('envoi refusé : 403 Forbidden');
+        expect(readFileSync(join(dir, '_channels.json'), 'utf8')).toBe(before);
+        expect(conversationsView(dir, NOW)!.rows.find((r) => r.chatId === key('100'))).toMatchObject({ unseen: true });
+        const st = readChannels(dir)!;
+        st.threads[key('100')] = thread(msg('100', T0, '<p>Sujet</p>', { replies: Array.from({ length: 25 }, (_, i) => msg(String(200 + i), T0 + (i + 1) * MIN, `<p>réponse ${i}</p>`)) }));
+        writeFileSync(join(dir, '_channels.json'), JSON.stringify(st));
+        expect(await sendChannelReply(dir, on, key('100'), 'bonjour', NOW, poster().post)).toBeNull();
+        const r = readChannels(dir)!.threads[key('100')]!.recent;
+        expect(r).toHaveLength(20);
+        expect([r[0]!.id, r[1]!.id, r.at(-1)!.id]).toEqual(['100', '207', '500']);
+      });
+      test('conversation confiée : la réponse de l’utilisateur n’est pas remise à sa session', async () => {
+        const SID = '11111111-1111-4111-8111-111111111111';
+        linkConversation(dir, key('100'), SID, NOW, { fromNow: true });
+        expect(await sendChannelReply(dir, on, key('100'), 'je réponds moi-même', NOW + MIN, poster({ id: '500', createdDateTime: iso(NOW + MIN) }).post)).toBeNull();
+        const sent: string[] = [];
+        const r = await runLinks(dir, { inbound: defaultInbound }, [], { sessions: async () => [{ sessionId: SID, pid: 42, status: 'idle' }], send: async (_p, text) => { sent.push(text); return null; }, open: async () => null, reopen: async () => null }, { dryRun: false, now: NOW + 10 * MIN });
+        expect(r).toMatchObject({ delivered: 0 });
+        expect(sent).toEqual([]);
+      });
     });
 
     describe('conversation confiée à une session', () => {

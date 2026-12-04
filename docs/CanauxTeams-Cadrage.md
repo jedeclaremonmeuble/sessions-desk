@@ -2,8 +2,8 @@
 
 - **Sans ticket.** Origine : le veilleur Teams ne lit que les chats (1:1, groupes, réunions). Ce qui se dit dans les
   canaux d'équipe n'arrive ni dans la vue 💬 ni dans une session : il faut ouvrir Teams pour le voir.
-- Date : 04/12/2026. **Les lots 1 et 2 sont faits** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
-  `server/test/teams-channels.test.ts`). Les lots 3 à 6 ne sont pas codés.
+- Date : 04/12/2026. **Les lots 1 à 3 sont faits** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
+  `server/test/teams-channels.test.ts`). Les lots 4 à 6 ne sont pas codés.
 - Voisins : `docs/ARCHITECTURE.md` (lignes « Waiting on someone else », « Teams on several machines », « A thread per
   session », « A reply sent according to the evidence »), l'en-tête de `server/src/teams-watcher.ts` (sections
   « CONVERSATIONS », « FIL ET RÉPONSE », « FIL CONFIÉ », « DEMANDES ENTRANTES »), `page/teams.js`.
@@ -161,6 +161,8 @@ Apporte seul : les canaux choisis apparaissent dans la vue 💬, avec ce qui est
   `http.ts` et dans `security.test.ts`.
 - Recette : dans l'équipe de test, répondre à un post depuis la page ; la réponse est sous le bon post, signée de
   l'utilisateur.
+- **Fait.** La route et la commande sont celles d'un chat (`/api/teams-reply`, `send`). `conversations.reply` n'est
+  pas un réglage protégé ; `channels.reply` l'est, parce qu'une réponse dans un canal est publique.
 
 ### Lot 4 — ouvrir une session toute seule
 
