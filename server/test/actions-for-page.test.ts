@@ -33,6 +33,15 @@ describe('actionsFor : session ouverte', () => {
     expect(ids(actionsFor(open('shell', { shellSeen: true })))).toContain('unread');
     expect(get(actionsFor(open('idle'), { canWrite: false }), 'unread').disabled).toBe(true);
   });
+  test('« Vu » : tour fini pas lu, commande en arrière-plan pas vue, ou réponse attendue — sinon absent', () => {
+    expect(ids(actionsFor(open('idle', { done: true }))).slice(0, 2)).toEqual(['focus', 'seen']);
+    expect(ids(actionsFor(open('shell')))).toContain('seen');
+    expect(ids(actionsFor(open('idle', { owed: true })))).toContain('seen');
+    expect(get(actionsFor(open('idle', { owed: true })), 'seen').title).toContain('Rien à répondre');
+    expect(ids(actionsFor(open('idle')))).not.toContain('seen');
+    expect(ids(actionsFor(open('shell', { shellSeen: true })))).not.toContain('seen');
+    expect(get(actionsFor(open('idle', { done: true }), { canWrite: false }), 'seen').disabled).toBe(true);
+  });
   test('au travail : « Fermer et rouvrir » reste visible mais grisé, avec sa raison', () => {
     const r = get(actionsFor(open('busy')), 'relaunch');
     expect(r.disabled).toBe(true);

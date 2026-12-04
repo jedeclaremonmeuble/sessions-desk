@@ -7899,6 +7899,12 @@ function handoffInline(it) {
   return box;
 }
 // « Remettre en non lue » : l'inverse de « vu ». La session reste affichée ici ; elle n'est relue « vue » qu'au prochain clic sur elle.
+// « ✓ Vu » du détail : l'accusé de lecture du serveur pour un tour fini ou une commande en arrière-plan pas encore vue ;
+// pour une session déjà vue dont la réponse est attendue, la pastille écartée (owedOffToggle), comme son « ✕ ».
+async function markSeen(it) {
+  if (!it.done && !(it.status === 'shell' && !it.shellSeen)) { if (it.owed) owedOffToggle(it, true); return; }
+  try { const r = await post(sx(it, '/api/ack?id=' + it.sessionId)); if (r && r.error) say(T('non marquée vue : ', 'not marked seen: ') + r.error); else { say(T('session marquée vue', 'session marked seen')); tick(); } } catch { say(T('échec de la demande', 'request failed')); }
+}
 async function markUnread(it) {
   try { await post('/api/ack?id=' + it.sessionId + '&unseen=1'); say(T('session remise en non lue', 'session marked as unread')); tick(); } catch { say(T('échec de la demande', 'request failed')); }
 }
@@ -8559,7 +8565,7 @@ async function sendPrFeedback(it) {
   } catch (e) { say(T('retours de la PR non envoyés : ', 'PR feedback not sent: ') + (e.message || T('échec de la demande', 'request failed'))); }
   finally { prFbBusy = false; }
 }
-const WRITE_ACTIONS = new Set(['prFeedback', 'focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'detach', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
+const WRITE_ACTIONS = new Set(['prFeedback', 'seen', 'focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'detach', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
@@ -8589,6 +8595,12 @@ function actionsFor(it, ctx) {
     // Au travail seulement : Échap dans son terminal arrête le tour, la session reste ouverte et attend un message.
     if (it.status === 'busy' && c.interrupting) add('interrupt', T('Interruption…', 'Interrupting…'), '', { disabled: true, busy: true, why: T('Échap envoyé — la session s’arrête à la fin de l’action en cours', 'Esc sent — the session stops at the end of the current action') });
     else if (it.status === 'busy') add('interrupt', T('⏹ Interrompre', '⏹ Interrupt'), T('Arrête le tour en cours, comme Échap dans le terminal ; la session reste ouverte et attend ton message', 'Stops the current turn, like Esc in the terminal; the session stays open and waits for your message'));
+    // « Vu », comme sur la tuile de la mosaïque : tour fini pas encore lu (il s'est fini pendant qu'on lisait le détail),
+    // commande en arrière-plan pas encore vue, ou session déjà vue dont la réponse est encore attendue (la pastille
+    // « réponse attendue » est alors écartée). Ouvrir le détail ne marque pas vues les deux derniers cas.
+    if (it.done || (it.status === 'shell' && !it.shellSeen) || it.owed) add('seen', T('✓ Vu', '✓ Seen'), it.done || it.status === 'shell'
+      ? T('Marquer cette session comme lue : elle quitte « À traiter ». Rien ne lui est envoyé.', 'Mark this session as read: it leaves "To handle". Nothing is sent to it.')
+      : T('Rien à répondre : retire la pastille « réponse attendue » sans rien envoyer. Elle reviendra si la session redemande quelque chose.', 'Nothing to answer: removes the "reply awaited" pill without sending anything. It comes back if the session asks again.'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
     fav();
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
@@ -8639,7 +8651,7 @@ function actionsFor(it, ctx) {
 // l'objet qu'elle a vu à sa création peut être périmé.
 const ACTION_RUN = {
   focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), session: it => select(it.resumed, true), launcher: () => openLauncher(),
-  interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), unread: it => markUnread(it), later1h: it => snooze(it, '1h'), later3h: it => snooze(it, '3h'), laterDay: it => snooze(it, 'day'), laterOff: it => snooze(it, null), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
+  interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), unread: it => markUnread(it), seen: it => markSeen(it), later1h: it => snooze(it, '1h'), later3h: it => snooze(it, '3h'), laterDay: it => snooze(it, 'day'), laterOff: it => snooze(it, null), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   write: it => writeFrom(it),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), detach: it => detach(it), transfer: it => transfer(it),
@@ -8700,7 +8712,7 @@ function actionBar(holder, it, list) {
   }
   holder.replaceChildren(box);
 }
-const ACTIONS_IN_VIEW = new Set(['focus', 'interrupt', 'fav', 'close', 'reopen', 'resume', 'takeover']);
+const ACTIONS_IN_VIEW = new Set(['seen', 'focus', 'interrupt', 'fav', 'close', 'reopen', 'resume', 'takeover']);
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
