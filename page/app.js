@@ -843,8 +843,8 @@ function renderVitals() {
 // Un clic ouvre le détail : la passe, l'écran des déploiements, la page du dépôt ; quand la branche principale est
 // rouge, un menu — le job en échec sur GitHub, ou « Enquêter » (investigateRun) ; sur un outil, il ouvre un terminal
 // sur la commande de connexion déclarée (à distance ou en lecture seule : il la copie).
-// Dernière case : les serveurs MCP tombés en cours de session (`mcpDown` de chaque session ouverte), tous réunis — la
-// connexion d'un serveur MCP n'a pas de commande à interroger, seules les sessions la disent. Un clic ouvre la
+// Dernière case : les serveurs MCP tombés en cours de session (`mcpDown` de chaque session ouverte), tous réunis —
+// seules les sessions disent où un serveur est tombé (l'état du poste et la connexion : openMcpHost). Un clic ouvre la
 // première session touchée.
 // Les AUTRES POSTES du propriétaire (`peers`) ont chacun leur case : joignable, ou injoignable depuis quand et
 // pourquoi — ses sessions quittent alors la liste, et rien d'autre ne le dirait. Un clic ouvre l'écran « Postes ».
@@ -1403,6 +1403,100 @@ async function remoteLogin(email) {
     await new Promise(res => setTimeout(res, 1500));
   }
 }
+// ── Serveurs MCP du poste, sans session (serveur : mcp-host.ts, /api/mcp-host) ──
+// Claude Code dit l'état de ses serveurs MCP hors de toute session (`claude mcp list`, lent : le serveur le lance en
+// arrière-plan, la boîte relit son résultat) et refait la connexion d'un serveur au compte de son service
+// (`claude mcp login <nom>`, dans un onglet de terminal de CE poste : à valider dans le navigateur). Les jetons sont
+// ceux du poste : une session déjà ouverte reprend la connexion par « /mcp reconnect <nom> », proposé ici pour les
+// sessions de ce poste qui signalaient le serveur (it.mcpDown).
+// mcpHostRows est PURE (testée : server/test/mcp-host.test.ts) : (relevé du serveur, sessions ouvertes [{ down }]) →
+// { head, rows: [{ name, status, icon, text, tip, signIn, down }] } ; `down` : sessions où le serveur est tombé. Les
+// serveurs qui demandent un geste viennent d'abord.
+function mcpHostRows(v, sessions) {
+  const ORDER = ['needs-auth', 'failed', 'pending', 'connected', 'not-configured'];
+  const TXT = { connected: T('connecté', 'connected'), 'needs-auth': T('à authentifier', 'needs sign-in'), failed: T('échec', 'failed'), 'not-configured': T('non configuré', 'not configured'), pending: T('en attente d’approbation', 'pending approval') };
+  const ICON = { connected: '✔', 'needs-auth': '🔑', failed: '✘', 'not-configured': '◌', pending: '⏸' };
+  const down = name => (sessions || []).filter(s => (s.down || []).includes(name)).length;
+  const rows = ((v && v.servers) || []).map(s => ({ name: s.name, status: s.status, icon: ICON[s.status] || '·', text: TXT[s.status] || s.status, tip: s.error || '', signIn: s.status === 'needs-auth', down: down(s.name) }))
+    .sort((a, b) => (b.down > 0) - (a.down > 0) || ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.name.localeCompare(b.name));
+  const n = rows.filter(r => r.signIn).length, parts = [];
+  if (!v || v.at == null) parts.push(v && v.state === 'running' ? T('Lecture de l’état des serveurs (claude mcp list)…', 'Reading the servers’ state (claude mcp list)…') : T('État pas encore lu.', 'State not read yet.'));
+  else {
+    parts.push(n ? n + T(' à authentifier', n > 1 ? ' need sign-in' : ' needs sign-in') : T('Aucun serveur à authentifier', 'No server needs sign-in'));
+    if (v.state === 'running') parts.push(T('nouvelle lecture en cours…', 'reading again…'));
+  }
+  if (v && v.error && v.state !== 'running') parts.push(T('dernière lecture en échec : ', 'last read failed: ') + v.error);
+  if (v && v.hidden) parts.push(v.hidden + T(v.hidden > 1 ? ' masqués (ui.mcpHidden)' : ' masqué (ui.mcpHidden)', ' hidden (ui.mcpHidden)'));
+  return { head: parts.join(' · '), rows };
+}
+let mcpHostOpen = false;
+async function openMcpHost() {
+  if (mcpHostOpen) return; mcpHostOpen = true;
+  const d = el('dialog', 'askdlg mcpdlg'), q = el('div', 'askq', T('Serveurs MCP du poste', 'MCP servers of this machine')), head = el('div', 'askbody'), list = el('div', 'mcplist');
+  const note = el('div', 'askbody mcpnote', T('État lu par « claude mcp list » depuis le dossier personnel : serveurs de l’utilisateur, des plugins et de claude.ai — pas ceux qu’un dossier de projet déclare pour lui seul. « Se connecter » ouvre un terminal sur « claude mcp login » : la connexion se valide dans le navigateur, et vaut pour toutes les sessions du poste. Sessions Desk ne lit aucun jeton.',
+    'State read by "claude mcp list" from the home folder: the user’s servers, the plugins’ and claude.ai’s — not those a project folder declares for itself. "Sign in" opens a terminal on "claude mcp login": the sign-in is confirmed in the browser, and holds for every session of the machine. Sessions Desk reads no token.'));
+  const re = el('button', '', T('Actualiser', 'Refresh')), no = el('button', 'primary', T('Fermer', 'Close'));
+  const btns = el('div', 'askbtns'); btns.append(re, no); d.append(q, head, list, note, btns);
+  let open = true, last = '', asked = '', askedAt = 0, tries = 0, nextTry = 0;
+  const close = () => { if (!open) return; open = false; mcpHostOpen = false; if (d.open) d.close(); d.remove(); };
+  no.onclick = close; d.addEventListener('cancel', e => { e.preventDefault(); close(); });
+  const mine = name => allItems().filter(it => isLive(it) && !it.machine && Array.isArray(it.mcpDown) && it.mcpDown.includes(name));
+  const refresh = async () => { try { const v = await post('/api/mcp-host/refresh'); if (v.error && !v.servers) say(v.error); else if (open) show(v); } catch { say(T('échec de la demande', 'request failed')); } };
+  const signIn = async name => {
+    try {
+      const r = await post('/api/mcp-host/login?name=' + encodeURIComponent(name));
+      if (r.error) return say(r.error);
+      asked = name; askedAt = Date.now(); tries = 0; nextTry = askedAt + 15000; last = '';
+      say(T('terminal ouvert sur « claude mcp login ' + name + ' » : à valider dans le navigateur', 'terminal opened on "claude mcp login ' + name + '": confirm it in the browser'));
+    } catch { say(T('échec de la demande', 'request failed')); }
+  };
+  const reconnect = async name => { for (const it of mine(name)) await sendShortcut(it, '/mcp reconnect ' + name); };
+  const show = v => {
+    const m = mcpHostRows(v, allItems().filter(it => isLive(it) && !it.machine).map(it => ({ down: it.mcpDown || [] })));
+    const sig = JSON.stringify([m, v && v.state, v && v.at, asked]); if (sig === last) return; last = sig;
+    head.textContent = m.head + (v && v.at ? T(' · lu à ', ' · read at ') + new Date(v.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '');
+    re.disabled = !canWrite || !!(v && v.state === 'running');
+    list.replaceChildren(...m.rows.map(r => {
+      const row = el('div', 'mcprow ' + r.status), nm = el('span', 'nm', r.icon + ' ' + r.name), st = el('span', 'st', r.text + (r.name === asked ? T(' — connexion demandée, en attente…', ' — sign-in asked, waiting…') : ''));
+      if (r.tip) row.title = r.tip;
+      row.append(nm, st);
+      if (r.signIn && canWrite && !REMOTE) {
+        const b = el('button', null, T('Se connecter', 'Sign in')); b.type = 'button';
+        b.title = T('Ouvre un onglet de terminal sur « claude mcp login ' + r.name + ' », sur ce poste', 'Opens a terminal tab on "claude mcp login ' + r.name + '", on this machine');
+        b.onclick = () => void signIn(r.name); row.append(b);
+      } else if (r.signIn) st.title = T('La connexion ouvre un terminal et un navigateur sur le poste : à faire depuis sa page locale.', 'The sign-in opens a terminal and a browser on the machine: do it from its local page.');
+      if (r.down && !r.signIn && canWrite) {
+        const b = el('button', null, T('Reconnecter dans ' + r.down + (r.down > 1 ? ' sessions' : ' session'), 'Reconnect in ' + r.down + (r.down > 1 ? ' sessions' : ' session'))); b.type = 'button';
+        b.title = T('Envoie « /mcp reconnect ' + r.name + ' » aux sessions de ce poste où ce serveur est tombé (mis en file si elles travaillent)', 'Sends "/mcp reconnect ' + r.name + '" to the sessions of this machine where this server dropped (queued if they are working)');
+        b.onclick = () => void reconnect(r.name); row.append(b);
+      } else if (r.down) st.textContent += T(' · tombé dans ' + r.down + (r.down > 1 ? ' sessions' : ' session'), ' · dropped in ' + r.down + (r.down > 1 ? ' sessions' : ' session'));
+      return row;
+    }));
+  };
+  re.onclick = () => void refresh();
+  document.body.append(d); d.showModal(); show(null);
+  let first = true;
+  while (open) {
+    try {
+      const v = await (await fetch('/api/mcp-host', { cache:'no-store' })).json();
+      if (!open) break;
+      show(v);
+      // À l'ouverture : une lecture si le relevé manque ou date de plus d'une minute.
+      if (first) { first = false; if (canWrite && v.state === 'idle' && (!v.at || Date.now() - v.at > 60000)) void refresh(); }
+      // Après une connexion demandée : on relit (8 fois au plus, toutes les 20 s) jusqu'à voir le serveur connecté.
+      if (asked && v.state === 'idle') {
+        const s = (v.servers || []).find(x => x.name === asked);
+        if (s && s.status !== 'needs-auth' && v.at > askedAt) {
+          const n = mine(asked).length;
+          say(T(asked + ' : connecté' + (n ? ' — à reconnecter dans ' + n + (n > 1 ? ' sessions' : ' session') : ''), asked + ': signed in' + (n ? ' — reconnect it in ' + n + (n > 1 ? ' sessions' : ' session') : '')));
+          asked = ''; last = ''; show(v);
+        } else if (tries >= 8) { asked = ''; last = ''; show(v); }
+        else if (Date.now() >= nextTry) { tries++; nextTry = Date.now() + 20000; void refresh(); }
+      }
+    } catch { /* serveur injoignable : on réessaie */ }
+    await new Promise(res => setTimeout(res, 2000));
+  }
+}
 // Ligne « compte connecté » de la vue d'ensemble, sous les cartes de quota (ou seule, module « quota » éteint).
 // Ce qui change la ligne de connexion de la carte du compte : la connexion lue, et le jour (le compte à rebours).
 const loginSig = () => { const l = data && data.claudeCode && data.claudeCode.login; return l ? (l.loggedIn ? 1 : 0) + ':' + (l.expiresAt || 0) + ':' + Math.floor(data.now / 86400000) : ''; };
@@ -1412,6 +1506,11 @@ function accountPanel() {
   if (a && a.email && acctLook(a.email).color) wrap.append(acctDot(acctLook(a.email).color));
   const b = el('button', null, a ? T('Changer de compte…', 'Switch account…') : T('Se connecter…', 'Sign in…')); b.type = 'button';
   b.title = accountTip(''); b.onclick = () => void accountLogin(''); act.append(b);
+  { // Les serveurs MCP du poste, sans passer par une session : leur état, et la connexion de ceux qui la demandent.
+    const m = el('button', null, T('🔌 Serveurs MCP…', '🔌 MCP servers…')); m.type = 'button';
+    m.title = T('État des serveurs MCP du poste (claude mcp list) et connexion de ceux à authentifier (claude mcp login), sans session ouverte.', 'State of the machine’s MCP servers (claude mcp list) and sign-in of those that need it (claude mcp login), with no session open.');
+    m.onclick = () => void openMcpHost(); act.append(m);
+  }
   { // Jusqu'à quand la connexion vaut (claude auth status) : en couleur quand elle a expiré ou expire sous 7 jours.
     const lg = loginState(data && data.claudeCode && data.claudeCode.login, data.now), days = lg && lg.left !== null ? Math.max(0, Math.ceil(lg.left / 86400000)) : 0;
     if (lg && lg.level !== 'out') {
@@ -3050,8 +3149,13 @@ function mcpDraw(it) {
     b.onclick = e => { e.preventDefault(); sendShortcut(it, '/mcp reconnect all'); };
     const l = el('div'); l.append(el('span', 'twb')); l.firstChild.append(b); box.append(l);
   }
-  // Une reconnexion ne refait pas la connexion au compte du service : Claude Code demande /mcp, dans la session.
-  if (fix.signIn.length) box.append(el('div', 'tx', T('🔑 ' + fix.signIn.map(mcpShort).join(', ') + ' : à authentifier de nouveau — ouvrez la session et lancez /mcp.',
+  // Une reconnexion ne refait pas la connexion au compte du service : elle se fait hors de la session, par la boîte
+  // « Serveurs MCP du poste » (claude mcp login) — ou par /mcp dans la session, seul chemin à distance.
+  if (fix.signIn.length && canWrite && !REMOTE && !it.machine) {
+    const l = el('div', 'tx', T('🔑 ' + fix.signIn.map(mcpShort).join(', ') + ' : à authentifier de nouveau ', '🔑 ' + fix.signIn.map(mcpShort).join(', ') + ': sign in again ')), b = el('button', null, T('Se connecter…', 'Sign in…'));
+    b.title = T('Ouvre « Serveurs MCP du poste » : la connexion se fait hors de la session (claude mcp login), puis « /mcp reconnect » la reprend ici.', 'Opens "MCP servers of this machine": the sign-in is done outside the session (claude mcp login), then "/mcp reconnect" picks it up here.');
+    b.onclick = e => { e.preventDefault(); void openMcpHost(); }; l.append(b); box.append(l);
+  } else if (fix.signIn.length) box.append(el('div', 'tx', T('🔑 ' + fix.signIn.map(mcpShort).join(', ') + ' : à authentifier de nouveau — ouvrez la session et lancez /mcp.',
     '🔑 ' + fix.signIn.map(mcpShort).join(', ') + ': sign in again — open the session and run /mcp.')));
   for (const g of mcpGroups(servers)) {
     const h = el('div', 'tx mg', g.label);

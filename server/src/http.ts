@@ -33,6 +33,7 @@ import { RelaunchLater } from './relaunch-later.ts';
 import { Reports } from './report-back.ts';
 import { Snoozes, snoozeUntil } from './snooze.ts';
 import { AccountLogin } from './account-login.ts';
+import { McpHost, mcpLoginScript } from './mcp-host.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { BranchCommands } from './branch-commands.ts';
 import { Automations } from './automations.ts';
@@ -109,11 +110,11 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/config', '/config.schema.json']);
-export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-thread', '/api/teams-share', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
+export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/claude', '/api/config/claude/set']);
-export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']);
+export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -210,6 +211,9 @@ export class Server {
   readonly actions: Actions;
   /** Connexion de Claude Code menée depuis la page, à distance aussi (account-login.ts). */
   readonly accountLogin = new AccountLogin();
+  /** Serveurs MCP du poste, lus et connectés hors de toute session (mcp-host.ts). Créé à la première demande. */
+  #mcpHost: McpHost | null = null;
+  get mcpHost(): McpHost { return this.#mcpHost ??= new McpHost(this.cfg.home); }
   /** Commandes de projet présentes sur la branche de base d'un dossier (amorces « branche neuve »). */
   readonly branchCommands = new BranchCommands();
   readonly watch: Watch;
@@ -437,6 +441,7 @@ export class Server {
   close(): void {
     this.#stopping = true; this.#wake?.();
     this.accountLogin.cancel();   // une connexion en attente de code ne survit pas au serveur
+    this.#mcpHost?.cancel();
     this.d.saveMetaNow();   // le serveur suivant ne relira que les transcripts qui auront changé (meta-store.ts)
     for (const s of this.#servers) { try { s.close(); } catch { /* idem */ } }
     try { rmSync(join(this.cfg.temp, `sessions-dashboard-${this.cfg.port}.pid`), { force: true }); } catch { /* idem */ }
@@ -1198,6 +1203,16 @@ export class Server {
         case '/api/account/remote-code': { const j = await payload(); body = JSON.stringify({ error: this.accountLogin.code(isObjBody(j) ? pget(j, 'code') : null) }); break; }
         case '/api/account/remote-cancel': this.accountLogin.cancel(); body = '{"ok":true}'; break;
         case '/api/account/remote-state': body = JSON.stringify(this.accountLogin.view()); break;
+        // Serveurs MCP du poste, sans session (mcp-host.ts) : `claude mcp list` tourne en arrière-plan, hors de cette
+        // file ; la connexion d'un serveur ouvre un onglet sur `claude mcp login`, sur CE poste.
+        case '/api/mcp-host': body = JSON.stringify(this.mcpHost.view(this.cfg.ui.mcpHidden)); break;
+        case '/api/mcp-host/refresh': this.mcpHost.refresh(); body = JSON.stringify(this.mcpHost.view(this.cfg.ui.mcpHidden)); break;
+        case '/api/mcp-host/login': {
+          const script = mcpLoginScript(q.get('name') ?? '', this.actions.posix);
+          if (script === null) { status = 400; body = JSON.stringify({ error: T('nom de serveur refusé', 'server name refused') }); }
+          else body = JSON.stringify({ error: await this.actions.openCommand(script) });
+          break;
+        }
         case '/api/fav': this.d.setFav(q.get('id') ?? '', q.get('on') === '1'); body = '{"ok":true}'; break;
         case '/api/recent': if (this.d.touchRecent(q.get('k') ?? '')) body = '{"ok":true}'; else { status = 400; body = '{}'; } break;   // session consultée dans une page
         case '/api/page-doc': body = JSON.stringify(this.d.doc(q.get('k') ?? '')); break;   // le texte d'un document de la page, demandé quand sa date a bougé

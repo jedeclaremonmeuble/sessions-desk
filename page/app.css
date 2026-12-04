@@ -1222,6 +1222,16 @@ details.diagx .lnote { margin-top:6px; } details.devx .md { margin-top:6px; } de
 .logindlg [hidden] { display:none !important; }
 .logindlg input { width:100%; box-sizing:border-box; padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:var(--bg, transparent); color:var(--ink); font:inherit; font-family:ui-monospace, monospace; }
 .logindlg a { align-self:flex-start; font-weight:600; }
+.askdlg.mcpdlg { width:min(680px, calc(94vw / var(--zoom, 1))); }
+.mcpdlg > .askbody { flex:none; }
+.mcplist { display:flex; flex-direction:column; gap:4px; overflow:auto; flex:1 1 auto; min-height:60px; }
+.mcprow { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; flex:none; }
+.mcprow .nm { flex:1 1 220px; min-width:0; overflow-wrap:anywhere; }
+.mcprow .st { color:var(--mute); font-size:12px; }
+.mcprow.needs-auth .nm, .mcprow.failed .nm { font-weight:600; }
+.mcprow.not-configured .nm, .mcprow.pending .nm { color:var(--mute); }
+.mcprow button { flex:none; }
+.mcpnote { font-size:12px; }
 .askdlg::backdrop { background:rgba(0,0,0,.35); }
 /* Lancement groupé des propositions : une ligne par session, son texte modifiable. */
 .askdlg.sugdlg { width:min(860px, calc(94vw / var(--zoom, 1))); }
