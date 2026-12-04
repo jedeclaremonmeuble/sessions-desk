@@ -10019,7 +10019,7 @@ async function loadConv(it, mode) {
     c.err = null;
     if (r.reset) { c.items = []; c.start = c.end = null; return; }          // transcript réécrit ou trop de retard : rechargé à la passe suivante
     if (mode === 'older') { c.items = r.items.concat(c.items); c.start = r.start; c.more = r.start > 0; drawConv(false, true); }
-    else if (mode === 'more') { c.end = r.end; if (r.items.length) { c.items = c.items.concat(r.items); drawConv(); } }
+    else if (mode === 'more') { c.end = r.end; if (r.items.length) { c.items = c.items.concat(r.items); drawConv(); } else if (c.waiting && !convWaiting(byKey(c.key))) drawConv(); }
     else { c.items = r.items; c.start = r.start; c.end = r.end; c.more = r.start > 0; drawConv(true); }
   } catch { if (conv === c) { c.err = T('transcript illisible (serveur injoignable ?)', 'transcript unreadable (server unreachable?)'); drawConv(); } }
   finally { c.busy = false; }
@@ -11011,16 +11011,22 @@ function sesDraw(d, og, when, raw) {
   const imgs = convImages(s.text); if (imgs) d.append(imgs);
   const k = el('details', 'rrest'); k.append(el('summary', null, T('Texte brut', 'Raw text')), el('pre', null, raw)); d.append(k);
 }
+// La session de la conversation travaille : une conversation encore vide attend ses premiers messages.
+const convWaiting = it => !!it && it.state === 'busy';
 function drawConv(toBottom, keepTop) {
   const list = $('convlist'), c = conv; if (!list || !c) return;
   if (String(getSelection()) && list.contains(getSelection().anchorNode) && !toBottom && !keepTop) return;   // ne pas casser une sélection en cours
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60, oldH = list.scrollHeight, oldTop = list.scrollTop;
   const tools = convTools(), stepsOn = convStepsOn(), steps = convSteps(c.items);
   const shown = c.items.filter((m, i) => (tools || (m.r !== 'tool' && m.r !== 'result')) && (stepsOn || !steps.has(i)));
+  c.waiting = false;
   const frag = document.createDocumentFragment();
   if (c.more) { const b = el('button', 'quick older', T('↑ charger plus ancien', '↑ load older')); b.onclick = () => { const it = byKey(c.key); if (it) loadConv(it, 'older'); }; frag.append(b); }
   else if (c.end != null) frag.append(el('div', 'meta convtop', T('— début de la conversation —', '— start of the conversation —')));
   if (c.err) frag.append(el('div', 'empty', c.err));
+  // Session qui vient de partir (ou dont le dernier morceau ne montre rien encore) et qui travaille : l'attente, pas
+  // « rien à afficher ». c.waiting : refreshConv redessine quand elle cesse de travailler, même sans message nouveau.
+  else if (c.end != null && !shown.length && (c.waiting = convWaiting(byKey(c.key)))) frag.append(loader(T('Claude travaille : ses messages s’afficheront ici…', 'Claude is working: its messages will show here…'), true));
   else if (c.end != null && !shown.length) frag.append(el('div', 'empty', c.more ? T('Rien à afficher dans ce dernier morceau du transcript : charge plus ancien.', 'Nothing to show in this last part of the transcript: load older.') : T('Aucun message.', 'No message.')));
   // data-ci : rang du message dans la conversation chargée, pour que le sommaire des prompts y fasse défiler.
   c.items.forEach((m, i) => { if ((!tools && (m.r === 'tool' || m.r === 'result')) || (!stepsOn && steps.has(i))) return; const e = convItem(m, steps.has(i)); if (m.r === 'user') e.dataset.ci = i; frag.append(e); });
