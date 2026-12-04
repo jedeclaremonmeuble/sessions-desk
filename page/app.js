@@ -9243,11 +9243,14 @@ function renderNew() {
   tbox.onclick = e => { if (e.target === tbox) ti.focus(); };
   tbox.append(ti);                   // drawNewTags le retrouve par son id et place les puces devant
   const go = el('button', 'primary', T('Lancer', 'Launch')); go.id = 'nf-go'; go.onclick = () => launchNew();
+  // Mode asynchrone : la session part, la page revient à la vue d'ensemble sans attendre qu'elle apparaisse.
+  const bg = el('button', null, T('Lancer sans ouvrir', 'Launch in background')); bg.id = 'nf-bg'; bg.onclick = () => launchNew(true);
+  bg.title = T('Lance la session et revient à la vue d’ensemble, sans attendre qu’elle démarre : elle apparaîtra dans la liste  ( Ctrl+Maj+Entrée )', 'Starts the session and goes back to the overview without waiting for it: it will show up in the list  ( Ctrl+Shift+Enter )');
   const save = el('button', null, draft ? T('💾 Mettre à jour le brouillon', '💾 Update the draft') : T('💾 Enregistrer en brouillon', '💾 Save as draft')); save.id = 'nf-save';
   save.title = T('Garder ce formulaire sans lancer la session : il t’attend en tête de liste  ( Ctrl+S )', 'Keep this form without launching the session: it waits at the top of the list  ( Ctrl+S )');
   save.onclick = () => saveDraft();
   const cancel = el('button', null, draft ? T('Fermer', 'Close') : T('Annuler', 'Cancel')); cancel.onclick = () => closeNew();
-  const acts = el('div', 'actions'); acts.append(go, save, cancel);
+  const acts = el('div', 'actions'); acts.append(go, bg, save, cancel);
   if (draft) { const del = el('button', 'danger', T('Supprimer le brouillon', 'Delete the draft')); del.onclick = () => deleteDraft(); acts.append(del); }
   const trust = el('div', 'hint warn'); trust.id = 'nf-trust'; trust.hidden = true;
   // Mandat dès le lancement : proposé quand le premier message cite un ticket, jamais coché d'office.
@@ -9269,7 +9272,7 @@ function renderNew() {
            el('label', null, T('Modèle', 'Model')), mbox,
            el('label', null, T('Branche neuve', 'New branch')), br,
            el('div', 'hint', T('Remplie : l’onglet récupère la branche principale du dépôt (origin/master, sinon origin/main), crée la branche dans un worktree neuf (.claude\\worktrees\\<dernier segment>) et y lance la session, au même sous-dossier. Vide : session dans le dossier choisi.', 'Filled: the tab fetches the repository’s main branch (origin/master, else origin/main), creates the branch in a new worktree (.claude\\worktrees\\<last segment>) and starts the session there, in the same subfolder. Empty: session in the chosen folder.')),
-           acts, el('div', 'hint', T('Ctrl+Entrée lance · Ctrl+S enregistre en brouillon · Échap annule', 'Ctrl+Enter launches · Ctrl+S saves as draft · Esc cancels')));
+           acts, el('div', 'hint', T('Ctrl+Entrée lance · Ctrl+Maj+Entrée lance sans ouvrir · Ctrl+S enregistre en brouillon · Échap annule', 'Ctrl+Enter launches · Ctrl+Shift+Enter launches in background · Ctrl+S saves as draft · Esc cancels')));
   main.append(f); drawNewTags(); loadTagVocab(); pr.focus();
   // Dossiers du poste choisi : relus à chaque changement de poste ; une réponse arrivée après un autre choix est ignorée.
   const loadFolders = () => { const h = newHost; fetch(hx('/api/folders'), { cache:'no-store' }).then(r => r.json()).then(r => {
@@ -9347,7 +9350,8 @@ function newMandateHint() {
   box.hidden = !hd; box.lastChild.textContent = hd ? T(' Donner mandat sur ' + hd + ' : une validation métier y vaudra mon go', ' Give a mandate on ' + hd + ': a business validation there will count as my go') : '';
   return hd && c.checked ? hd : null;
 }
-async function launchNew() {
+// quiet (« Lancer sans ouvrir ») : une fois la session partie, retour à la vue d'ensemble, sans écran d'attente.
+async function launchNew(quiet = false) {
   const cwd = $('nf-cwd'), pr = $('nf-prompt'), mo = $('nf-model'), br = $('nf-branch');
   if (!cwd || cwd.disabled || launching) return;
   if (attBusy('new')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
@@ -9367,13 +9371,13 @@ async function launchNew() {
   { const m = newMismatch();                               // mauvais compte : on le dit avant, rien ne part sans un oui
     if (m.text && !await ask(T('Lancer sous un autre compte que celui attendu ?', 'Launch under another account than the expected one?') + '\n\n' + m.text.replace(/^⚠ /, '')
       + T('\nLa session consommera le quota du compte connecté.', '\nThe session will use the quota of the signed-in account.'), T('Lancer quand même', 'Launch anyway'))) return; }
-  launching = true; $('nf-go').disabled = true; say(T('lancement d’une nouvelle session…', 'starting a new session…'));
+  launching = true; $('nf-go').disabled = true; $('nf-bg').disabled = true; say(T('lancement d’une nouvelle session…', 'starting a new session…'));
   try {
     // Autre poste : les pièces jointes y sont d'abord recopiées par le serveur, et le message cite leur chemin là-bas.
     if (far && refs) {
       say(T('copie des pièces jointes vers « ' + far + ' »…', 'copying the attachments to "' + far + '"…'));
       const a = await (await fetch(hx('/api/attach'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ paths: attList('new').filter(x => x.path).map(x => x.path) }) })).json();
-      if (!Array.isArray(a.files)) { say(T('non lancée : ', 'not launched: ') + (a.error || T('pièces jointes non recopiées', 'attachments not copied'))); launching = false; $('nf-go').disabled = false; return; }
+      if (!Array.isArray(a.files)) { say(T('non lancée : ', 'not launched: ') + (a.error || T('pièces jointes non recopiées', 'attachments not copied'))); launching = false; $('nf-go').disabled = false; $('nf-bg').disabled = false; return; }
       refs = farRefs(refs, a.files);
     }
     const prompt = [pr.value.trim(), refs].filter(Boolean).join('\n\n');
@@ -9387,13 +9391,18 @@ async function launchNew() {
       if (draft) tick(); const wt = !!br.value.trim(); launching = false; closeNew();
       // La page va à la nouvelle session : sélectionnée tout de suite, gardée (pas « disparue ») le temps qu'elle apparaisse.
       const until = Date.now() + (wt ? 180000 : 90000);
+      if (quiet) {
+        if (r.sessionId && typeof told === 'function') told(r.sessionId, until);
+        return say(far ? T('lancée sur « ' + far + ' » — elle apparaîtra dans la liste', 'launched on "' + far + '" — it will show up in the list')
+          : T('session lancée en arrière-plan — elle apparaîtra dans la liste', 'session launched in the background — it will show up in the list'));
+      }
       if (r.sessionId) { relaunching = { key: r.sessionId, until, at: Date.now(), fresh: true, wt }; select(r.sessionId); }
       // La vue qui a prérempli le formulaire (`launched`) apprend quelle session est partie, et jusqu'à quand l'attendre.
       if (r.sessionId && typeof told === 'function') told(r.sessionId, until);
       say(far ? T('lancée sur « ' + far + ' » — la page affiche la session dès qu’elle apparaît', 'launched on "' + far + '" — the page shows the session as soon as it appears')
         : wt ? T('onglet ouvert : création du worktree puis lancement — la page l’affiche dès qu’elle apparaît', 'tab opened: creating the worktree then launching — the page shows it as soon as it appears') : T('nouvel onglet ouvert — la page affiche la session dès qu’elle apparaît', 'new tab opened — the page shows the session as soon as it appears')); return; }
   } catch { say(T('échec de la demande', 'request failed')); }
-  launching = false; if ($('nf-go')) $('nf-go').disabled = false;
+  launching = false; if ($('nf-go')) $('nf-go').disabled = false; if ($('nf-bg')) $('nf-bg').disabled = false;
 }
 
 // Largeur de la colonne « Derniers prompts » : glisser la poignée entre l'écran et la colonne, double-clic pour la
@@ -11850,7 +11859,7 @@ document.addEventListener('keydown', e => {
   // Ctrl+K : la palette, de partout sauf d'un champ de saisie (Ctrl+K y efface la fin de la ligne) ; la recherche compte comme « partout ».
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && (!typingField(document.activeElement) || document.activeElement === $('q'))) { e.preventDefault(); openPalette(); return; }
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#newform')) {   // dans le formulaire : Ctrl+Entrée / Échap seulement
-    if (e.key === 'Escape') { e.preventDefault(); closeNew(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); launchNew(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeNew(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); launchNew(e.shiftKey); }
     else if (e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); saveDraft(); }
     return;
   }

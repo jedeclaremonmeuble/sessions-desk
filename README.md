@@ -43,7 +43,7 @@ longer explanations.
 | **Slash commands** | The `/` menu of the session's own commands, with a warning on those that cannot be undone; ready-made buttons for the frequent ones |
 | **Model for one session** | Switch the model of a running session without touching the default |
 | **Interrupt** | Stop the current turn, like Esc in the terminal, only while the screen shows the turn running |
-| **Start, fork, reopen, close** | A new session in a folder or a fresh worktree, with starters and drafts of the first message; a fork; reopening a closed one; closing in one go those whose work is merged |
+| **Start, fork, reopen, close** | A new session in a folder or a fresh worktree, with starters and drafts of the first message, launched and opened or launched in the background; a fork; reopening a closed one; closing in one go those whose work is merged |
 | **Attach files** | Drag and drop, paste or pick; the session receives the path |
 | **Dictate** | A 🎤 button writes what you say into the message, if you turn it on in "Display" |
 | **Go to** (`Ctrl+K`) | One field to jump to a session, a pull request, a worktree or a screen by name |
