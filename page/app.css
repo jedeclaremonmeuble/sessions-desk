@@ -108,6 +108,9 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 /* Validations métier (lot 5) : ✅ tranchées, refus et « à préciser » distingués, retirées barrées. */
 .tw.val { color:var(--done); } .tw.val.ref { color:var(--waiting); } .tw.val.pre { color:var(--ask); }
 label.nf-mandate { display:flex; align-items:center; gap:6px; cursor:pointer; } label.nf-mandate input { width:auto; margin:0; }
+/* Mandat en tête de session : plein, pas un simple contour — c'est ce qui laisse la session agir sans go. */
+.tag.mandate { margin:0 6px 0 0; background:var(--done); border-color:var(--done); color:var(--bg); font-weight:700; font-style:normal; vertical-align:middle; }
+.dtitle .tag.mandate { font-size:12px; padding:1px 9px; }
 .twaits.mdts { border-left:2px solid var(--line); padding-left:8px; } .twaits .tw.mdt { color:var(--mute); } .twaits .tw.mdt.on { color:var(--done); font-weight:600; } .twaits .tw.mdt .tx { font-weight:400; }
 .twaits.vals > .tw.val { margin-top:8px; } .twaits.vals .vh { font-weight:600; }
 /* Une carte par question : liseré à la couleur de son état, numéro et texte en tête, état juste dessous. */
