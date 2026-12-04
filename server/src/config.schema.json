@@ -284,6 +284,17 @@
                   },
                   "description": "Addresses the opened session never answers by itself, listed in replyTo or not: their replies stay drafts."
                 },
+                "replyMin": {
+                  "type": "string",
+                  "enum": ["jamais", "constate", "lu"],
+                  "description": "Lowest level of evidence at which an internal colleague who is not in replyTo gets a reply without the owner's reading: \"jamais\" (default, none), \"constate\" (checked on the real case) or \"lu\" (code or documentation read). A colleague of replyTo gets one from \"lu\"."
+                },
+                "replyDelayMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 86400000,
+                  "description": "How long a reply of level \"lu\" waits before it is sent, so the owner can hold it from the page. Default 600000 (10 minutes)."
+                },
                 "settleMs": {
                   "type": "integer",
                   "minimum": 0

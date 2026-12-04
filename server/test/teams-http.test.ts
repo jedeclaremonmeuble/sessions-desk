@@ -23,7 +23,7 @@ const INVALID = { error: 'demande invalide' };
 
 describe('TeamsHttp : les routes du module teams', () => {
   test('les routes du module, et elles seules', () => {
-    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-conversations', '/api/teams-digest', '/api/teams-graph', '/api/teams-link', '/api/teams-mandate', '/api/teams-reply', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
+    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-conversations', '/api/teams-digest', '/api/teams-graph', '/api/teams-link', '/api/teams-mandate', '/api/teams-reply', '/api/teams-reply-queue', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
   });
 
   test('lectures sur un dossier d\'état vide : liste absente, fil inconnu', async () => {
@@ -70,7 +70,7 @@ describe('TeamsHttp : les routes du module teams', () => {
 
   test('corps illisible ⇒ 400, sans rien changer', async () => {
     const { t, changed } = make();
-    for (const p of ['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-seen', '/api/teams-room-icon']) {
+    for (const p of ['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply', '/api/teams-reply-queue', '/api/teams-digest', '/api/teams-link', '/api/teams-seen', '/api/teams-room-icon']) {
       expect(await t.handle(p, none, body(null)), p).toEqual({ status: 400, body: '{}' });
     }
     expect(changed()).toBe(0);
@@ -92,6 +92,8 @@ describe('TeamsHttp : les routes du module teams', () => {
       ['/api/teams-room-icon', { sessionId: 'pas une session !', icon: '🦊' }],
       ['/api/teams-validation-ticket', { sessionId: 'pas une session !', q: 'Q1', hd: 'HD-111111' }],
       ['/api/teams-validation-ticket', { sessionId: 'aaaa-1111', q: 'Q1', hd: '  ' }],
+      ['/api/teams-reply-queue', { id: 'pas un id !', action: 'hold' }],
+      ['/api/teams-reply-queue', { id: 'r1', action: 'effacer' }],
       ['/api/teams-mandate', { hd: '  ', on: true }],
       ['/api/teams-mandate', { hd: 'HD-111111', on: 'oui' }],
       ['/api/teams-mandate', { sessionId: 'pas une session !', on: true }],

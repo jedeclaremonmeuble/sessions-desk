@@ -86,6 +86,9 @@ describe('changer de compte Claude (claude auth login)', () => {
   test('poser ou retirer le mandat d’un ticket : une action (écriture), jamais une lecture', () => {
     expect(ACTIONS.has('/api/teams-mandate')).toBe(true);
     expect(REMOTE_OK.has('/api/teams-mandate')).toBe(false);
+    // Retenir ou envoyer une réponse en file : pareil.
+    expect(ACTIONS.has('/api/teams-reply-queue')).toBe(true);
+    expect(REMOTE_OK.has('/api/teams-reply-queue')).toBe(false);
   });
   test('la connexion menée depuis la page : des actions permises à distance (au propriétaire), son état lisible', () => {
     for (const p of ['/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']) {
