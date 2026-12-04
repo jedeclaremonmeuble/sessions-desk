@@ -134,3 +134,25 @@ describe('la vue tenue par un autre poste', () => {
     expect(fns.linkMachine('maison', 'bureau', 'portable')).toBe('maison');
   });
 });
+
+describe('canaux suivis', () => {
+  const channelGroup = extract('channelGroup', 'rows');
+  const channelOf = extract('channelOf', 'key');
+  const K = 'canal:00000000-0000-4000-8000-000000000001:19:0123456789abcdef@thread.v2';
+  test('les conversations de canal ont leur groupe, à voir d’abord ; celles où c’est à toi de répondre restent en tête de vue', () => {
+    const rows = [
+      row({ chatId: 'chat', unseen: true }), row({ chatId: 'jour', type: 'channel', lastAt: 3000 }), row({ chatId: 'vu', type: 'channel', unseen: true }),
+      row({ chatId: 'vu2', type: 'channel', unseen: true, lastAt: 2000 }), row({ chatId: 'rep', type: 'channel', ball: 'reply', unseen: true }),
+    ];
+    const g = channelGroup(rows);
+    expect([g.key, g.fresh, g.rows.map((r: any) => r.chatId)]).toEqual(['chan', 2, ['vu2', 'vu', 'jour']]);
+    expect(chatGroups(rows).map((x: any) => x.rows.map((r: any) => r.chatId))).toEqual([['rep'], ['chat'], []]);
+    expect(channelGroup(null)).toMatchObject({ rows: [], fresh: 0 });
+  });
+  test('le canal d’une conversation : sa clé sans le post', () => {
+    expect(channelOf(K + ':1796403684239')).toBe(K);
+    expect(channelOf(K)).toBeNull();
+    expect(channelOf('19:abc@thread.v2')).toBeNull();
+    expect(channelOf(null)).toBeNull();
+  });
+});

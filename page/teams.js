@@ -36,10 +36,26 @@ function chatGroups(rows) {
     { key:'unseen', title:T('À voir', 'To look at'), hint:T('du nouveau depuis ton dernier pointage : un collègue a écrit, ou une session a écrit en ton nom', 'something new since you last checked: a colleague wrote, or a session wrote on your behalf'), rows:[] },
     { key:'ok', title:T('À jour', 'Up to date'), hint:'', rows:[] },
   ];
-  for (const r of rows || []) (r.ball === 'reply' ? g[0] : r.unseen ? g[1] : g[2]).rows.push(r);
+  // Une conversation de canal n'entre ici que si c'est à toi d'y répondre : les autres ont leur groupe (channelGroup).
+  for (const r of rows || []) { if (r.type === 'channel' && r.ball !== 'reply') continue; (r.ball === 'reply' ? g[0] : r.unseen ? g[1] : g[2]).rows.push(r); }
   for (const x of g) x.rows.sort((a, b) => b.lastAt - a.lastAt);
   return g;
 }
+// ── Canaux suivis (réglage `channels` du module « teams ») : chaque conversation d'un canal (un post et ses réponses)
+// est une ligne de la vue, sous la clé « canal:<équipe>:<canal>:<post> ». Lecture seule : on lit, on pointe « Vu », on
+// ouvre dans Teams. Ce qui est « à voir » dépend du niveau du canal, décidé par le veilleur.
+// channelGroup est PURE (testée par server/test/conversations-page.test.ts) : les conversations de canal où ce n'est
+// pas à toi de répondre — « à voir » d'abord, puis la plus récente ; `fresh` compte les premières.
+function channelGroup(rows) {
+  const list = (rows || []).filter(r => r.type === 'channel' && r.ball !== 'reply').sort((a, b) => (b.unseen ? 1 : 0) - (a.unseen ? 1 : 0) || b.lastAt - a.lastAt);
+  return { key:'chan', title:T('Canaux', 'Channels'), hint:T('les conversations des canaux que tu suis — « à voir » selon le niveau de chaque canal', 'the conversations of the channels you follow — "to look at" according to each channel’s level'), rows:list, fresh:list.filter(r => r.unseen).length };
+}
+// Clé du canal d'une conversation de canal (sa clé sans le post) ; null si ce n'en est pas une. PURE (même test).
+function channelOf(key) {
+  const m = /^(canal:[0-9a-f-]{36}:19:[\w-]+@thread\.[a-z0-9]+):\d+$/i.exec(typeof key === 'string' ? key : '');
+  return m ? m[1] : null;
+}
+let chanAll = false;
 async function chatSeen(chatId, action, at) {
   if (!canWrite) return;
   try {
@@ -148,7 +164,7 @@ async function roomIconSet(it, icon) {
   } catch { say(T('action impossible', 'action failed')); }
   roomSetting = null; renderDetail(); tick();
 }
-const CHAT_ICON = { oneOnOne:'👤', group:'👥', meeting:'📅' };
+const CHAT_ICON = { oneOnOne:'👤', group:'👥', meeting:'📅', channel:'📣' };
 const CHAT_ROLE = { linked:T('suit ce fil', 'follows this thread'), wait:T('attend leur réponse', 'waiting for their reply'), replied:T('reçoit leur réponse', 'receives their reply'), inbound:T('ouverte pour cette demande', 'opened for this request'), past:T('y a écrit', 'wrote here') };
 const CHAT_WHY = { mention:T('tu es mentionné', 'you are mentioned'), quote:T('on répond à un de tes messages', 'someone replies to one of your messages'), named:T('on t’y nomme', 'you are named'), question:T('question qui suit ton message', 'question after your message') };
 // Fil : messages en entier, fil dépliable (/api/teams-thread), réponse depuis la page (/api/teams-reply — le veilleur
@@ -336,10 +352,11 @@ function renderChats() {
   if (teamsHub(data)) main.append(el('div', 'meta', T('Lues par « ' + teamsHub(data) + ' », qui lit Teams pour ce poste : une réponse ou un fil confié passe par lui.', 'Read by "' + teamsHub(data) + '", which reads Teams for this machine: a reply or a thread handed over goes through it.')));
   if (!D) { main.append(loader(null, true)); return; }
   if (!rows) { main.append(el('div', 'meta', T('Vue éteinte : le veilleur n’a encore rien listé ({ "conversations": { "enabled": true } } dans modules.teams de config.json).', 'View off: the watcher has not listed anything yet ({ "conversations": { "enabled": true } } in modules.teams of config.json).'))); return; }
-  const groups = chatGroups(rows), todo = groups[0].rows.length + groups[1].rows.length;
+  const groups = chatGroups(rows), chan = channelGroup(rows), todo = groups[0].rows.length + groups[1].rows.length + chan.fresh;
+  const chats = rows.filter(r => r.type !== 'channel').length, followed = D.channels || [];
   const tb = teamsBoard(data), canSend = canWrite && !!(tb && tb.conversations && tb.conversations.send);
-  const meta = el('div', 'meta', T(rows.length + ' chats actifs sur 14 jours (1:1, groupes, réunions), qu’une session les suive ou non · liste d’il y a ' + ago(data.now - D.at) + ' · '
-    + (todo ? todo + ' à traiter' : 'tu es à jour partout') + '. « Vu » pointe le dernier message affiché : ce qui arrive ensuite revient « à voir ».', rows.length + ' active chats over 14 days (1:1, groups, meetings), whether a session follows them or not · list from ' + ago(data.now - D.at) + ' ago · '
+  const meta = el('div', 'meta', T(chats + ' chats actifs sur 14 jours (1:1, groupes, réunions), qu’une session les suive ou non' + (followed.length ? ' · ' + followed.length + ' canaux suivis' : '') + ' · liste d’il y a ' + ago(data.now - D.at) + ' · '
+    + (todo ? todo + ' à traiter' : 'tu es à jour partout') + '. « Vu » pointe le dernier message affiché : ce qui arrive ensuite revient « à voir ».', chats + ' active chats over 14 days (1:1, groups, meetings), whether a session follows them or not' + (followed.length ? ' · ' + followed.length + ' channels followed' : '') + ' · list from ' + ago(data.now - D.at) + ' ago · '
     + (todo ? todo + ' to handle' : 'you are up to date everywhere') + '. "Seen" marks the last message shown: anything that arrives after comes back "to look at".'));
   main.append(meta);
   const box = el('div', 'chats'), items = allItems(), bySession = chatSessionIndex(items);
@@ -350,40 +367,51 @@ function renderChats() {
     box.append(h);
     for (const d of dgs) box.append(digestBox(d, bySession));
   }
-  for (const g of groups) {
-    if (!g.rows.length && g.key !== 'reply') continue;
-    const h = el('div', 'chead', g.title + ' · ' + g.rows.length); if (g.hint) h.append(el('span', 'tx', g.hint));
+  for (const g of followed.length || chan.rows.length ? [...groups, chan] : groups) {
+    if (!g.rows.length && g.key !== 'reply' && g.key !== 'chan') continue;
+    const h = el('div', 'chead', g.title + ' · ' + (g.key === 'chan' ? g.fresh + T(' à voir', ' to look at') : g.rows.length)); if (g.hint) h.append(el('span', 'tx', g.hint));
+    if (g.key === 'chan' && g.fresh > 1 && canWrite) { const b = el('button', null, T('Tout marquer vu', 'Mark all seen')); b.title = T('Pointe toutes les conversations de canal « à voir » d’un coup', 'Marks all "to look at" channel conversations at once'); b.onclick = () => chatSeen('canal:*', 'seen', data.now); h.append(b); }
     if (g.key === 'unseen' && g.rows.length > 1 && canWrite) { const b = el('button', null, T('Tout marquer vu', 'Mark all seen')); b.title = T('Pointe toutes les conversations « à voir » d’un coup (celles où c’est à toi de répondre restent)', 'Marks all "to look at" conversations at once (the ones waiting for your reply stay)'); b.onclick = () => chatSeen('*', 'seen', D.at); h.append(b); }
     box.append(h);
-    if (!g.rows.length) box.append(el('div', 'meta', T('Personne n’attend ta réponse.', 'Nobody is waiting for your reply.')));
-    for (const r of g.rows) {
-      const row = el('div', 'crow g-' + g.key + (chatPicking === r.chatId ? ' picking' : ''));
-      const t = el('div', 'ct', (CHAT_ICON[r.type] || '') + ' ' + (r.label || T('(chat sans nom)', '(unnamed chat)'))); t.append(el('span', 'when', T('il y a ' + ago(data.now - r.lastAt), ago(data.now - r.lastAt) + ' ago'))); row.append(t);
+    if (!g.rows.length && g.key === 'reply') box.append(el('div', 'meta', T('Personne n’attend ta réponse.', 'Nobody is waiting for your reply.')));
+    if (g.key === 'chan') {
+      // Un canal illisible (privé dont tu n'es pas membre, supprimé, droit non accordé) : dit ici, les autres sont lus.
+      for (const c of followed) if (c.error) box.append(el('div', 'lerr', c.place + T(' — illisible : ', ' — could not be read: ') + c.error));
+      if (!g.rows.length) box.append(el('div', 'meta', T('Rien dans les canaux suivis sur la période.', 'Nothing in the followed channels over the period.')));
+    }
+    // Canaux : les conversations « à jour » restent repliées derrière un bouton.
+    const quiet = g.key === 'chan' ? g.rows.length - g.fresh : 0;
+    for (const r of g.key === 'chan' && !chanAll ? g.rows.slice(0, g.fresh) : g.rows) {
+      const isChan = r.type === 'channel', k = g.key === 'chan' ? (r.unseen ? 'unseen' : 'ok') : g.key, cid = isChan ? null : r.chatId;
+      const row = el('div', 'crow g-' + k + (chatPicking === r.chatId ? ' picking' : ''));
+      const t = el('div', 'ct', (CHAT_ICON[r.type] || '') + ' ' + (isChan && r.place ? r.place + ' — ' : '') + (r.label || T('(chat sans nom)', '(unnamed chat)'))); t.append(el('span', 'when', T('il y a ' + ago(data.now - r.lastAt), ago(data.now - r.lastAt) + ' ago'))); row.append(t);
       const bs = el('div', 'cb');
       if (r.webUrl) { const l = withLogo(el('a', null, 'Teams ↗'), 'teams'); l.href = r.webUrl; l.target = '_blank'; l.rel = 'noopener'; l.title = T('Ouvrir la conversation dans Teams', 'Open the conversation in Teams'); bs.append(l); }
       { const b = el('button', null, chatThreads.has(r.chatId) ? T('Replier', 'Collapse') : T('Fil', 'Thread')); b.title = T('Les derniers messages de la conversation, en entier', 'The latest messages of the conversation, in full'); b.onclick = () => chatToggleThread(r.chatId); bs.append(b); }
-      if (canSend) { const b = el('button', null, T('Répondre', 'Reply')); b.title = T('Écrire ta réponse ici : elle part dans Teams en ton nom, sans ouvrir Teams', 'Write your reply here: it goes to Teams on your behalf, without opening Teams'); b.onclick = () => { chatReplying.has(r.chatId) ? chatReplying.delete(r.chatId) : chatReplying.add(r.chatId); renderChats(); const ta = main.querySelector('.creply[data-chat="' + CSS.escape(r.chatId) + '"] textarea'); if (ta) ta.focus(); }; bs.append(b); }
-      if (canWrite && r.link) { const b = el('button', null, T('Détacher', 'Detach')); b.title = T('La session ne recevra plus les messages de ce fil', 'The session will no longer receive the messages of this thread'); b.onclick = () => chatLink(r.chatId, 'detach'); bs.append(b); }
+      if (canSend && !isChan) { const b = el('button', null, T('Répondre', 'Reply')); b.title = T('Écrire ta réponse ici : elle part dans Teams en ton nom, sans ouvrir Teams', 'Write your reply here: it goes to Teams on your behalf, without opening Teams'); b.onclick = () => { chatReplying.has(r.chatId) ? chatReplying.delete(r.chatId) : chatReplying.add(r.chatId); renderChats(); const ta = main.querySelector('.creply[data-chat="' + CSS.escape(r.chatId) + '"] textarea'); if (ta) ta.focus(); }; bs.append(b); }
+      if (isChan) { /* lecture seule : ni confier, ni détacher */ }
+      else if (canWrite && r.link) { const b = el('button', null, T('Détacher', 'Detach')); b.title = T('La session ne recevra plus les messages de ce fil', 'The session will no longer receive the messages of this thread'); b.onclick = () => chatLink(r.chatId, 'detach'); bs.append(b); }
       else if (canWrite) { const b = el('button', null, T('Confier', 'Hand over')); b.title = T('Confier ce fil à une session : elle reçoit les messages à traiter puis toute la suite, jusqu’au détachement. Elle propose, rien ne part sans toi.', 'Hand this thread over to a session: it receives the messages to handle and everything after, until you detach it. It suggests, nothing is sent without you.'); b.onclick = () => chatPick(r.chatId, null); bs.append(b); }
-      if (g.key === 'reply') { const b = el('button', null, T('Rien à répondre', 'Nothing to reply')); b.title = T('Tu as lu, il n’y a rien à répondre : la conversation passe « à jour » jusqu’au prochain message', 'You read it, there is nothing to reply: the conversation is "up to date" until the next message'); b.onclick = () => chatSeen(r.chatId, 'seen', r.lastAt); bs.append(b); }
-      else if (g.key === 'unseen') { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Tu as vu ce qui s’est passé ici : la conversation passe « à jour » jusqu’au prochain message', 'You saw what happened here: the conversation is "up to date" until the next message'); b.onclick = () => chatSeen(r.chatId, 'seen', r.lastAt); bs.append(b); }
+      if (k === 'reply') { const b = el('button', null, T('Rien à répondre', 'Nothing to reply')); b.title = T('Tu as lu, il n’y a rien à répondre : la conversation passe « à jour » jusqu’au prochain message', 'You read it, there is nothing to reply: the conversation is "up to date" until the next message'); b.onclick = () => chatSeen(r.chatId, 'seen', r.lastAt); bs.append(b); }
+      else if (k === 'unseen') { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Tu as vu ce qui s’est passé ici : la conversation passe « à jour » jusqu’au prochain message', 'You saw what happened here: the conversation is "up to date" until the next message'); b.onclick = () => chatSeen(r.chatId, 'seen', r.lastAt); bs.append(b); }
       else if (r.by !== 'me' && r.by !== 'app') { const b = el('button', null, '↺'); b.title = T('Remettre à voir', 'Mark as to look at again'); b.onclick = () => chatSeen(r.chatId, 'unseen', r.lastAt); bs.append(b); }
+      if (isChan && k === 'unseen' && canWrite && channelOf(r.chatId)) { const b = el('button', null, T('Canal vu', 'Channel seen')); b.title = T('Pointe toutes les conversations de ce canal', 'Marks every conversation of this channel'); b.onclick = () => chatSeen(channelOf(r.chatId), 'seen', data.now); bs.append(b); }
       row.append(bs);
       const th = chatThreads.get(r.chatId);
       if (chatThreads.has(r.chatId)) {
         // Fil déplié : les derniers messages, du plus ancien au plus récent (il remplace les messages à lire, qu'il contient).
         const x = el('div', 'cthread');
         if (!th) x.append(loader());
-        else { if (!th.messages.length || !th.fresh) x.append(el('div', 'tx', th.messages.length ? T('fil pas encore relu depuis le dernier message (prochaine passe du veilleur, 2 min)', 'thread not re-read since the last message yet (next watcher pass, 2 min)') : T('fil pas encore lu par le veilleur (prochaine passe, 2 min)', 'thread not read by the watcher yet (next pass, 2 min)'))); for (const m of th.messages) x.append(chatMsg(m, true, r.chatId, !!r.link)); }
+        else { if (!th.messages.length || !th.fresh) x.append(el('div', 'tx', th.messages.length ? T('fil pas encore relu depuis le dernier message (prochaine passe du veilleur, 2 min)', 'thread not re-read since the last message yet (next watcher pass, 2 min)') : T('fil pas encore lu par le veilleur (prochaine passe, 2 min)', 'thread not read by the watcher yet (next pass, 2 min)'))); for (const m of th.messages) x.append(chatMsg(m, true, cid, !!r.link)); }
         row.append(x); if (th) requestAnimationFrame(() => { x.scrollTop = x.scrollHeight; });
       } else {
         const m = el('div', 'cm'), news = r.news || [];
         if (news.length > 1) m.append(el('div', 'cnt', T(news.length + ' messages à lire', news.length + ' messages to read')));
-        if (news.length) for (const x of news) m.append(chatMsg(x, news.length > 1, r.chatId, !!r.link));
+        if (news.length) for (const x of news) m.append(chatMsg(x, news.length > 1, cid, !!r.link));
         else {
           const last = chatMsg({ by: r.by, from: r.lastFrom, at: r.lastAt, text: r.excerpt }, false);
           // « À jour » : deux lignes suffisent, un clic donne le message entier.
-          if (g.key === 'ok' && !chatWide.has(r.chatId)) { last.classList.add('clamp'); last.title = T('Clic : afficher le message en entier', 'Click: show the whole message'); last.onclick = () => { chatWide.add(r.chatId); renderChats(); }; }
+          if (k === 'ok' && !chatWide.has(r.chatId)) { last.classList.add('clamp'); last.title = T('Clic : afficher le message en entier', 'Click: show the whole message'); last.onclick = () => { chatWide.add(r.chatId); renderChats(); }; }
           m.append(last);
         }
         row.append(m);
@@ -424,7 +452,7 @@ function renderChats() {
           el('span', 'tx', picks.length ? T('elle reçoit ' + (picks.length > 1 ? 'ces messages' : 'ce message') + ', ce qui l’entoure et ta consigne · « + ajouter » sur d’autres messages (ou « Fil » pour les plus anciens) pour compléter', 'it gets ' + (picks.length > 1 ? 'these messages' : 'this message') + ', what surrounds them and your instruction · "+ add" on other messages (or "Thread" for older ones) to complete') : T('elle reçoit les messages à traiter et ta consigne · ou « → session » sur les messages à retenir', 'it gets the messages to handle and your instruction · or "→ session" on the messages to pick')));
         row.append(f);
       }
-      if (canSend && chatReplying.has(r.chatId)) {
+      if (canSend && !isChan && chatReplying.has(r.chatId)) {
         const f = el('div', 'creply'); f.dataset.chat = r.chatId;
         const ta = el('textarea'); ta.placeholder = T('Ta réponse à ' + (r.label || 'ce chat') + '…', 'Your reply to ' + (r.label || 'this chat') + '…'); ta.value = chatDrafts.get(r.chatId) || ''; ta.spellcheck = true;
         ta.oninput = () => chatDrafts.set(r.chatId, ta.value);
@@ -436,6 +464,7 @@ function renderChats() {
       }
       box.append(row);
     }
+    if (quiet) { const b = el('button', 'cmore', chanAll ? T('Replier les ' + quiet + ' conversations à jour', 'Collapse the ' + quiet + ' up-to-date conversations') : T('Afficher les ' + quiet + ' conversations à jour', 'Show the ' + quiet + ' up-to-date conversations')); b.onclick = () => { chanAll = !chanAll; renderChats(); }; box.append(b); }
   }
   main.append(box); main.scrollTop = keep;
   if (focId) { const ta = main.querySelector('.creply[data-chat="' + CSS.escape(focId) + '"] textarea'); if (ta) refocus(ta, sel); }

@@ -52,6 +52,18 @@
         "enabled": true,
         "reply": false,
         "mute": []
+      },
+      "channels": {
+        "enabled": false,
+        "list": [
+          {
+            "team": "00000000-0000-4000-8000-000000000001",
+            "channel": "19:0123456789abcdef0123456789abcdef@thread.v2",
+            "level": "mine"
+          }
+        ],
+        "everyMinutes": 5,
+        "days": 14
       }
     },
     "tickets": {

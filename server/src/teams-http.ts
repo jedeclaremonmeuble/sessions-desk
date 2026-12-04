@@ -312,7 +312,7 @@ export class TeamsHttp {
       const j = await payload();
       if (!isObjBody(j)) { status = 400; body = '{}'; break; }
       const action = psString(pget(j, 'action')), chatId = psString(pget(j, 'chatId')), at = Number(pget(j, 'at'));
-      const err = ['seen', 'unseen'].includes(action) && chatId.length <= 240 && (chatId === '*' || /^[\w:@.-]+$/.test(chatId))
+      const err = ['seen', 'unseen'].includes(action) && chatId.length <= 240 && (chatId === '*' || chatId === 'canal:*' || /^[\w:@.-]+$/.test(chatId))
         ? markConversationSeen(this.#dir(), chatId, action, at, nowMs()) : T('demande invalide', 'invalid request');
       this.#c.changed();
       body = JSON.stringify({ error: err });

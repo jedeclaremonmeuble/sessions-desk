@@ -455,6 +455,61 @@
                   "description": "Reply from the page (asks ChatMessage.Send)."
                 }
               }
+            },
+            "channels": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Team channels followed in the conversations view, read-only: each conversation of a channel (a post and its replies) is a line. Needs conversations.enabled; asks Team.ReadBasic.All, Channel.ReadBasic.All and ChannelMessage.Read.All (administrator consent) at login.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Read the channels of the list."
+                },
+                "list": {
+                  "type": "array",
+                  "maxItems": 15,
+                  "description": "The channels to follow, 15 at most. The watcher's channels command prints the ids.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "team",
+                      "channel"
+                    ],
+                    "properties": {
+                      "team": {
+                        "type": "string",
+                        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                        "description": "Id of the team."
+                      },
+                      "channel": {
+                        "type": "string",
+                        "pattern": "^19:[A-Za-z0-9_-]+@thread\\.[a-z0-9]+$",
+                        "description": "Id of the channel."
+                      },
+                      "level": {
+                        "enum": [
+                          "all",
+                          "mine"
+                        ],
+                        "description": "What comes up as to look at: everything a colleague writes (all), or only what concerns you (mine, the default): a mention of you, of the channel or of the team, a reply in a conversation you wrote in."
+                      }
+                    }
+                  }
+                },
+                "everyMinutes": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 1440,
+                  "description": "A channel is not read more often than this (default 5)."
+                },
+                "days": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 90,
+                  "description": "Conversations whose last activity is younger than this are kept (default 14)."
+                }
+              }
             }
           }
         },
