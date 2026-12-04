@@ -20,6 +20,14 @@ describe('promptDraft', () => {
     expect(promptDraft([BAR, ' Question ?', '❯ 1. Oui', '  2. Non', '', 'Enter to select · Esc to cancel'].join('\n'), null)).toBeNull();
     expect(promptDraft(null, null)).toBeNull();
   });
+  test('trait du haut qui porte le nom de la session : l\'invite est reconnue, et son texte resté aussi', () => {
+    const named = (...box: string[]): string => ['● réponse', '', '─'.repeat(30) + ' HD-111111 export des factures ─', ...box, BAR, '  ⏵⏵ accept edits on'].join('\n');
+    expect(promptDraft(named('❯ te'), null)).toBe('te');
+    expect(promptDraft(named('❯ '), null)).toBe('');
+  });
+  test('une ligne de texte qui commence par un trait court n\'est pas un bord d\'invite', () => {
+    expect(promptDraft(['─── titre ───', '❯ 1. Oui', BAR].join('\n'), null)).toBeNull();
+  });
   test('un cadre plus haut dans l\'écran ne compte pas : la DERNIÈRE invite fait foi', () => {
     expect(promptDraft([BAR, '❯ ancien', BAR, 'suite', BAR, '❯ ', BAR].join('\n'), null)).toBe('');
   });
