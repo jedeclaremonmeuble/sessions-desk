@@ -2,8 +2,8 @@
 
 - **Sans ticket.** Origine : le veilleur Teams ne lit que les chats (1:1, groupes, réunions). Ce qui se dit dans les
   canaux d'équipe n'arrive ni dans la vue 💬 ni dans une session : il faut ouvrir Teams pour le voir.
-- Date : 04/12/2026. **Le lot 1 est fait** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
-  `server/test/teams-channels.test.ts`). Les lots 2 à 6 ne sont pas codés.
+- Date : 04/12/2026. **Les lots 1 et 2 sont faits** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
+  `server/test/teams-channels.test.ts`). Les lots 3 à 6 ne sont pas codés.
 - Voisins : `docs/ARCHITECTURE.md` (lignes « Waiting on someone else », « Teams on several machines », « A thread per
   session », « A reply sent according to the evidence »), l'en-tête de `server/src/teams-watcher.ts` (sections
   « CONVERSATIONS », « FIL ET RÉPONSE », « FIL CONFIÉ », « DEMANDES ENTRANTES »), `page/teams.js`.
@@ -148,6 +148,8 @@ Apporte seul : les canaux choisis apparaissent dans la vue 💬, avec ce qui est
   d'un autre poste par le même chemin (`machine`).
 - Pas de réglage nouveau. Recette : confier une conversation à une session ouverte, puis à une session neuve ;
   écrire une réponse dans Teams, la voir remise ; détacher.
+- **Fait.** Deux choix pris en codant : même sous mandat, la session ne poste jamais seule dans un canal (une réponse
+  y est publique) ; la conversation confiée ne figure pas encore dans la liste des fils de sa session.
 
 ### Lot 3 — répondre depuis la page
 

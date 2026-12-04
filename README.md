@@ -880,8 +880,15 @@ own folder layout and is unlikely to fit yours unchanged.
 
 The 💬 view lists your chats. With `"channels": { "enabled": true, "list": [...] }` in `modules.teams`, it also
 lists the conversations of the team channels you choose, in a "Channels" group. A channel is not a chat: it is a list
-of conversations, each one a post and its replies, and that is what a line is. Read-only for now: you read a
-conversation in full, mark it seen (one conversation, a whole channel, or all of them) and open it in Teams.
+of conversations, each one a post and its replies, and that is what a line is. You read a conversation in full, mark
+it seen (one conversation, a whole channel, or all of them), open it in Teams, and hand it over to a session. You
+cannot reply to it from the page yet.
+
+- "Hand over" and "→ session" work on a channel conversation as they do on a chat: the session (an open one, a new
+  one, or one of another machine that reads Teams through this one) gets the post and its latest replies, or the
+  messages you picked, then every later reply until you detach it. What it receives names the team, the channel and
+  the post, and says that a reply in a channel is public: the session drafts, it never posts by itself there, even
+  under a mandate. A handed-over conversation concerns you whatever the channel's level.
 
 - Each channel of the list has a `level`. `"all"`: whatever a colleague writes there is "to look at". `"mine"` (the
   default): only what concerns you — a mention of you, of the channel or of the team, or a reply in a conversation

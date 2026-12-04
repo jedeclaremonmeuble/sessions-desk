@@ -42,8 +42,9 @@ function chatGroups(rows) {
   return g;
 }
 // ── Canaux suivis (réglage `channels` du module « teams ») : chaque conversation d'un canal (un post et ses réponses)
-// est une ligne de la vue, sous la clé « canal:<équipe>:<canal>:<post> ». Lecture seule : on lit, on pointe « Vu », on
-// ouvre dans Teams. Ce qui est « à voir » dépend du niveau du canal, décidé par le veilleur.
+// est une ligne de la vue, sous la clé « canal:<équipe>:<canal>:<post> ». On lit, on pointe « Vu », on ouvre dans
+// Teams, et on CONFIE une conversation à une session comme un chat (« Confier », « → session ») ; on n'y répond pas
+// encore depuis la page. Ce qui est « à voir » dépend du niveau du canal, décidé par le veilleur.
 // channelGroup est PURE (testée par server/test/conversations-page.test.ts) : les conversations de canal où ce n'est
 // pas à toi de répondre — « à voir » d'abord, puis la plus récente ; `fresh` compte les premières.
 function channelGroup(rows) {
@@ -382,16 +383,15 @@ function renderChats() {
     // Canaux : les conversations « à jour » restent repliées derrière un bouton.
     const quiet = g.key === 'chan' ? g.rows.length - g.fresh : 0;
     for (const r of g.key === 'chan' && !chanAll ? g.rows.slice(0, g.fresh) : g.rows) {
-      const isChan = r.type === 'channel', k = g.key === 'chan' ? (r.unseen ? 'unseen' : 'ok') : g.key, cid = isChan ? null : r.chatId;
+      const isChan = r.type === 'channel', k = g.key === 'chan' ? (r.unseen ? 'unseen' : 'ok') : g.key, cid = r.chatId;
       const row = el('div', 'crow g-' + k + (chatPicking === r.chatId ? ' picking' : ''));
       const t = el('div', 'ct', (CHAT_ICON[r.type] || '') + ' ' + (isChan && r.place ? r.place + ' — ' : '') + (r.label || T('(chat sans nom)', '(unnamed chat)'))); t.append(el('span', 'when', T('il y a ' + ago(data.now - r.lastAt), ago(data.now - r.lastAt) + ' ago'))); row.append(t);
       const bs = el('div', 'cb');
       if (r.webUrl) { const l = withLogo(el('a', null, 'Teams ↗'), 'teams'); l.href = r.webUrl; l.target = '_blank'; l.rel = 'noopener'; l.title = T('Ouvrir la conversation dans Teams', 'Open the conversation in Teams'); bs.append(l); }
       { const b = el('button', null, chatThreads.has(r.chatId) ? T('Replier', 'Collapse') : T('Fil', 'Thread')); b.title = T('Les derniers messages de la conversation, en entier', 'The latest messages of the conversation, in full'); b.onclick = () => chatToggleThread(r.chatId); bs.append(b); }
       if (canSend && !isChan) { const b = el('button', null, T('Répondre', 'Reply')); b.title = T('Écrire ta réponse ici : elle part dans Teams en ton nom, sans ouvrir Teams', 'Write your reply here: it goes to Teams on your behalf, without opening Teams'); b.onclick = () => { chatReplying.has(r.chatId) ? chatReplying.delete(r.chatId) : chatReplying.add(r.chatId); renderChats(); const ta = main.querySelector('.creply[data-chat="' + CSS.escape(r.chatId) + '"] textarea'); if (ta) ta.focus(); }; bs.append(b); }
-      if (isChan) { /* lecture seule : ni confier, ni détacher */ }
-      else if (canWrite && r.link) { const b = el('button', null, T('Détacher', 'Detach')); b.title = T('La session ne recevra plus les messages de ce fil', 'The session will no longer receive the messages of this thread'); b.onclick = () => chatLink(r.chatId, 'detach'); bs.append(b); }
-      else if (canWrite) { const b = el('button', null, T('Confier', 'Hand over')); b.title = T('Confier ce fil à une session : elle reçoit les messages à traiter puis toute la suite, jusqu’au détachement. Elle propose, rien ne part sans toi.', 'Hand this thread over to a session: it receives the messages to handle and everything after, until you detach it. It suggests, nothing is sent without you.'); b.onclick = () => chatPick(r.chatId, null); bs.append(b); }
+      if (canWrite && r.link) { const b = el('button', null, T('Détacher', 'Detach')); b.title = T('La session ne recevra plus les messages de ce fil', 'The session will no longer receive the messages of this thread'); b.onclick = () => chatLink(r.chatId, 'detach'); bs.append(b); }
+      else if (canWrite) { const b = el('button', null, T('Confier', 'Hand over')); b.title = T(isChan ? 'Confier cette conversation à une session : elle reçoit le post et ses réponses puis toute la suite, jusqu’au détachement. Elle propose, rien ne part sans toi.' : 'Confier ce fil à une session : elle reçoit les messages à traiter puis toute la suite, jusqu’au détachement. Elle propose, rien ne part sans toi.', isChan ? 'Hand this conversation over to a session: it receives the post and its replies, then everything after, until you detach it. It suggests, nothing is sent without you.' : 'Hand this thread over to a session: it receives the messages to handle and everything after, until you detach it. It suggests, nothing is sent without you.'); b.onclick = () => chatPick(r.chatId, null); bs.append(b); }
       if (k === 'reply') { const b = el('button', null, T('Rien à répondre', 'Nothing to reply')); b.title = T('Tu as lu, il n’y a rien à répondre : la conversation passe « à jour » jusqu’au prochain message', 'You read it, there is nothing to reply: the conversation is "up to date" until the next message'); b.onclick = () => chatSeen(r.chatId, 'seen', r.lastAt); bs.append(b); }
       else if (k === 'unseen') { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Tu as vu ce qui s’est passé ici : la conversation passe « à jour » jusqu’au prochain message', 'You saw what happened here: the conversation is "up to date" until the next message'); b.onclick = () => chatSeen(r.chatId, 'seen', r.lastAt); bs.append(b); }
       else if (r.by !== 'me' && r.by !== 'app') { const b = el('button', null, '↺'); b.title = T('Remettre à voir', 'Mark as to look at again'); b.onclick = () => chatSeen(r.chatId, 'unseen', r.lastAt); bs.append(b); }

@@ -65,7 +65,9 @@
 // niveau « mine », seulement ce qui concerne l'utilisateur (mention de lui, du canal ou de l'équipe, réponse dans une
 // conversation où il a écrit). Une application n'est jamais « à voir » ; une carte sans texte n'est pas lue. La clé d'une
 // conversation est « canal:<équipe>:<canal>:<post> » (threadRef) : c'est elle que portent le pointage « Vu » et la
-// page. Lecture seule : rien ne s'y confie ni ne s'y envoie encore. « login » demande Team.ReadBasic.All,
+// page. Une conversation se CONFIE à une session comme un chat (FIL CONFIÉ) : le post et ses réponses, puis chaque
+// réponse suivante ; le texte remis dit qu'une réponse y est publique. Rien ne s'y envoie encore depuis la page.
+// « login » demande Team.ReadBasic.All,
 // Channel.ReadBasic.All et ChannelMessage.Read.All — ce dernier avec le consentement d'un administrateur. Demande la
 // vue par conversation allumée ; jamais sur un poste qui lit par un veilleur. Éteint par défaut.
 // FIL ET RÉPONSE : le dernier message seul ne suffit pas — une mention suivie d'un autre message, ou une question
@@ -1559,7 +1561,7 @@ export function writeSummary(dir: string, now: number, reminders?: boolean, cal?
   const conv = readJson<ConvState>(join(dir, '_conversations.json'));
   const hub = readJson<HubState>(join(dir, '_hub.json'));
   const sum: Summary = { ...summarize(waits, hub ? hub.at > 0 : existsSync(join(dir, '_token.dpapi')), now, on, calendar, existsSync(digestsFile(dir)) ? readDigests(dir) : undefined), calendar, ...(hub ? { hub } : {}), inbound: inboundSummary(inbound, now), validations: validationSummaries(validationsDir(dir), waits, now), ...mandatesPart(dir, now), ...repliesPart(dir, now),
-    ...(conv ? { conversations: conversationCounts([...conversationRows(conv, readJson<ConvSeen>(join(dir, '_conv-seen.json')), [...waits, ...foreignWaits(dir, now)], inbound, now, undefined, readJson<LinkState>(join(dir, '_links.json'))), ...channelRows(readChannels(dir), readJson<ConvSeen>(join(dir, '_conv-seen.json')), now)], conv.at, !!conv.reply) } : {}) };
+    ...(conv ? { conversations: conversationCounts([...conversationRows(conv, readJson<ConvSeen>(join(dir, '_conv-seen.json')), [...waits, ...foreignWaits(dir, now)], inbound, now, undefined, readJson<LinkState>(join(dir, '_links.json'))), ...channelRows(readChannels(dir), readJson<ConvSeen>(join(dir, '_conv-seen.json')), now, readJson<LinkState>(join(dir, '_links.json')))], conv.at, !!conv.reply) } : {}) };
   writeAtomic(join(dir, '_summary.json'), JSON.stringify(sum));
 }
 /** Vue par conversation pour la page : null tant que la passe n'a rien listé (vue éteinte). */
@@ -1567,7 +1569,7 @@ export function conversationsView(dir: string, now: number): { at: number; since
   const conv = readJson<ConvState>(join(dir, '_conversations.json'));
   if (!conv || conv.v !== 1) return null;
   const seen = readJson<ConvSeen>(join(dir, '_conv-seen.json')), chan = readChannels(dir);
-  return { at: conv.at, since: conv.since, rows: [...conversationRows(conv, seen, [...loadWaits(dir), ...foreignWaits(dir, now)], readJson<InboundState>(join(dir, '_inbound.json')), now, undefined, readJson<LinkState>(join(dir, '_links.json'))), ...channelRows(chan, seen, now)], ...(chan ? { channels: channelViews(chan) } : {}) };
+  return { at: conv.at, since: conv.since, rows: [...conversationRows(conv, seen, [...loadWaits(dir), ...foreignWaits(dir, now)], readJson<InboundState>(join(dir, '_inbound.json')), now, undefined, readJson<LinkState>(join(dir, '_links.json'))), ...channelRows(chan, seen, now, readJson<LinkState>(join(dir, '_links.json')))], ...(chan ? { channels: channelViews(chan) } : {}) };
 }
 /** Fil d'une conversation pour la page : les derniers messages lus par la passe, en entier. */
 export function conversationThread(dir: string, chatId: string): { fresh: boolean; messages: ConvShown[] } | null {
@@ -1757,8 +1759,9 @@ export function chanThreadFrom(team: string, channel: string, root: GraphMessage
 }
 
 /** Les conversations des canaux suivis, en lignes de la vue par conversation. « À toi de répondre » : un collègue s'y
- *  adresse à l'utilisateur depuis son dernier message. « À voir » : selon le niveau du canal. Pur. */
-export function channelRows(st: ChannelState | undefined, seen: ConvSeen | undefined, now: number): ConvRow[] {
+ *  adresse à l'utilisateur depuis son dernier message. « À voir » : selon le niveau du canal. Une conversation confiée à
+ *  une session (`links`) le concerne quel que soit le niveau, et ce qu'un collègue y écrit est pour la session. Pur. */
+export function channelRows(st: ChannelState | undefined, seen: ConvSeen | undefined, now: number, links?: LinkState): ConvRow[] {
   if (!st) return [];
   const rows: ConvRow[] = [];
   for (const [key, t] of Object.entries(st.threads)) {
@@ -1766,9 +1769,10 @@ export function channelRows(st: ChannelState | undefined, seen: ConvSeen | undef
     if (!info || now - t.lastAt > st.days * 86_400_000) continue;
     const pointed = seen?.chats[key] ?? 0, seenAt = pointed || info.since;
     const firstMineAt = t.recent.find((m) => m.who === 'me')?.at ?? 0, lastMineAt = t.recent.filter((m) => m.who === 'me').at(-1)?.at ?? 0;
-    const wide = new Set(t.wide ?? []);
-    // Ce qui concerne l'utilisateur : on le nomme (lui, le canal, l'équipe), ou on écrit dans une conversation où il a écrit.
-    const concerns = (m: ConvMsg) => m.mention || wide.has(m.id) || (firstMineAt > 0 && m.at > firstMineAt);
+    const wide = new Set(t.wide ?? []), link = links?.chats[key];
+    // Ce qui concerne l'utilisateur : on le nomme (lui, le canal, l'équipe), on écrit dans une conversation où il a écrit,
+    // ou dans une conversation qu'il a confiée à une session.
+    const concerns = (m: ConvMsg) => !!link || m.mention || wide.has(m.id) || (firstMineAt > 0 && m.at > firstMineAt);
     const fresh = t.recent.filter((m) => m.who === 'other' && m.at > Math.max(seenAt, lastMineAt) && (info.level === 'all' || concerns(m)));
     const firstAfterMine = lastMineAt ? t.recent.find((m) => m.at > lastMineAt && m.who !== 'app') : undefined;
     let ball: ConvRow['ball'] = null, why: ConvRow['why'] = null;
@@ -1778,11 +1782,15 @@ export function channelRows(st: ChannelState | undefined, seen: ConvSeen | undef
       const w: ConvRow['why'] = m.mention ? 'mention' : m.quotesMe ? 'quote' : m.named ? 'named' : m.question && m === firstAfterMine ? 'question' : null;
       if (w) { ball = 'reply'; why = w; asked.push(m); }
     }
+    // Conversation confiée : sa session reçoit ce message (au plus tard à la prochaine passe), ce n'est plus à lui de répondre.
+    if (link && t.who === 'other') { ball = 'session'; why = null; }
     const first = t.recent[0]!;
     rows.push({
       chatId: key, label: t.subject ?? clip(first.text.split('\n')[0] ?? '', 60), type: 'channel', place: chanPlace(info), webUrl: t.webUrl,
       lastAt: t.lastAt, lastFrom: t.lastFrom, by: t.who, excerpt: t.excerpt, seenAt, unseen: fresh.length > 0, ball, why,
-      news: (ball === 'reply' ? asked : fresh).slice(-12).map((m) => ({ id: m.id, at: m.at, from: m.from, by: m.who, text: m.text })), sessions: [],
+      news: (ball === 'reply' ? asked : fresh).slice(-12).map((m) => ({ id: m.id, at: m.at, from: m.from, by: m.who, text: m.text })),
+      sessions: link ? [{ sessionId: link.sessionId, role: 'linked', at: link.at }] : [],
+      ...(link ? { link: { sessionId: link.sessionId, at: link.at, lastError: link.lastError ?? null, pending: t.who === 'other' && t.lastAt > link.upTo, ...(link.machine ? { machine: link.machine } : {}) } } : {}),
     });
   }
   const rank = (r: ConvRow) => (r.ball === 'reply' ? 0 : r.unseen ? 1 : 2);
@@ -1792,6 +1800,18 @@ export function channelViews(st: ChannelState): ChannelView[] {
   const n = new Map<string, number>();
   for (const t of Object.values(st.threads)) { const k = channelKey(t.team, t.channel); n.set(k, (n.get(k) ?? 0) + 1); }
   return Object.entries(st.channels).map(([key, i]) => ({ key, place: chanPlace(i), level: i.level, readAt: i.readAt, error: i.error ?? null, threads: n.get(key) ?? 0 }));
+}
+/** Le nom d'une conversation de canal là où un chat a le sien : le canal, puis l'objet du post (à défaut son début). */
+const chanTitle = (i: Pick<ChanInfo, 'label' | 'teamLabel'> | undefined, t: ChanThread): string => `${i ? chanPlace(i) : T('canal', 'channel')} — ${t.subject ?? clip(t.recent[0]?.text.split('\n')[0] ?? '', 60)}`;
+/** Les conversations de canal sous la forme d'un chat, pour ce qui les traite comme un fil (fils confiés, sessions d'un
+ *  autre poste, fils d'une session) : le fil y est toujours celui du dernier message. Le `type` n'y dit rien : c'est la
+ *  clé (`threadRef`) qui dit « canal ». Pur. */
+export function channelChats(st: ChannelState | undefined): Record<string, ConvChat> {
+  const out: Record<string, ConvChat> = {};
+  for (const [key, t] of Object.entries(st?.threads ?? {})) {
+    out[key] = { label: chanTitle(st!.channels[channelKey(t.team, t.channel)], t), type: 'group', webUrl: t.webUrl, lastId: t.lastId, lastAt: t.lastAt, lastFrom: t.lastFrom, who: t.who, excerpt: t.excerpt, ack: false, mention: false, recent: t.recent, recentFor: t.lastId };
+  }
+  return out;
 }
 /** Conversations qu'un pointage « Vu » vise : une seule (sa clé), celles d'un canal (la clé du canal), toutes (« * » ou « canal:* »). Pur. */
 export function channelSeenTargets(st: ChannelState | undefined, key: string): string[] {
@@ -2161,8 +2181,10 @@ const linksFile = (dir: string) => join(dir, '_links.json');
  *  première remise. `fromNow` : la session connaît déjà le fil, seuls les messages à venir lui seront remis.
  *  `unlisted` : fil tout juste créé, que la vue par conversation n'a pas encore vu (fil dédié) — il part de maintenant. */
 export function linkConversation(dir: string, chatId: string, sessionId: string, now: number, o: { fresh?: boolean; fromNow?: boolean; unlisted?: boolean; anchors?: string[]; note?: string; once?: boolean; cwd?: string; model?: string; machine?: string } = {}): string | null {
-  const c = readJson<ConvState>(join(dir, '_conversations.json'))?.chats[chatId];
-  if (!c && !o.unlisted) return T('conversation introuvable (elle doit figurer dans la vue par conversation)', 'conversation not found (it must be in the conversations view)');
+  // Conversation de canal : celle que la passe des canaux a lue (sa clé) ; un canal entier ne se confie pas.
+  const chan = chatId.startsWith(CHANNEL_PREFIX);
+  const c: { lastAt: number } | undefined = chan ? (threadRef(chatId) ? readChannels(dir)?.threads[chatId] : undefined) : readJson<ConvState>(join(dir, '_conversations.json'))?.chats[chatId];
+  if (!c && (chan || !o.unlisted)) return T('conversation introuvable (elle doit figurer dans la vue par conversation)', 'conversation not found (it must be in the conversations view)');
   if (!safeSid(sessionId)) return T('identifiant de session invalide', 'invalid session id');
   // Session d'un autre poste : il faut qu'il lise par celui-ci, sinon personne ne lui remettrait le fil.
   if (o.machine && (normMachine(o.machine) !== o.machine || !readShare(readJson(peerFile(dir, o.machine)))?.hub)) return T('ce poste ne lit pas Teams par celui-ci (modules.teams.hub là-bas)', 'that machine does not read Teams through this one (modules.teams.hub there)');
@@ -2231,6 +2253,46 @@ export function linkPrompt(chatId: string, label: string | null, type: ConvKind,
       : `Les prochains messages de ce fil te seront remis automatiquement, jusqu'à ce que ${OWNER} le détache${cmd ? ` (ou toi : ${cmd} unfollow ${chatId})` : ''}.`,
   ].join('\n');
 }
+/** Conversation de canal confiée : où elle est, pour que la session y réponde SOUS le post et pas ailleurs. */
+const chanWhere = (key: string): string => { const r = threadRef(key); return r?.kind === 'channel' && r.root ? `équipe ${r.team}, canal ${r.channel}, post ${r.root}` : key; };
+const CHAN_PUBLIC = 'Une réponse dans un canal est PUBLIQUE : tous les membres du canal la lisent.';
+/** Premier message d'une session OUVERTE pour une conversation de canal confiée. */
+export function channelLinkPrompt(key: string, label: string | null, burst: ConvMsg[], cmd?: string, ask: LinkAsk = {}): string {
+  return [
+    `🔗 Conversation d'un canal Teams confiée par ${OWNER} — « ${label ?? 'sans nom'} » (${chanWhere(key)}).`,
+    '',
+    `Le post et ses dernières réponses : ${linkLines(burst, 6000, ask.anchors)}`,
+    '',
+    LINK_RULE(),
+    ...askLines(burst, ask),
+    '',
+    'À faire :',
+    '1. Relis la conversation pour le contexte (connecteur Microsoft 365 : les messages du canal, puis les réponses sous ce post), captures et liens compris.',
+    '2. Diagnostique en LECTURE SEULE : aucune écriture en production, aucun ticket créé ou modifié, aucun message envoyé.',
+    `3. Termine par ce qu'il y a à faire et, si une réponse est attendue, un BROUILLON court — précédé de ton diagnostic en quelques lignes (vérifié / supposé).`,
+    '',
+    `N'ENVOIE RIEN : ${OWNER} relit. ${CHAN_PUBLIC} À son « envoie », réponds SOUS ce post (réponse à un message de canal : l'équipe, le canal et le post ci-dessus), jamais par un nouveau post.`,
+    ask.once
+      ? `La suite de cette conversation ne te sera PAS remise : relis-la toi-même si tu en as besoin.`
+      : `Les prochaines réponses de cette conversation te seront remises automatiquement, jusqu'à ce que ${OWNER} la détache${cmd ? ` (ou toi : ${cmd} unfollow ${key})` : ''}.`,
+  ].join('\n');
+}
+/** Conversation de canal remise à une session déjà ouverte (une seule ligne). Jamais de réponse envoyée seule, même
+ *  sous mandat : elle serait publique. */
+export function channelLinkFollowUp(key: string, label: string | null, burst: ConvMsg[], first: boolean, cmd?: string, ask: LinkAsk = {}): string {
+  const head = first
+    ? `🔗 ${OWNER} te confie une conversation d'un canal Teams — « ${label ?? 'sans nom'} » (${chanWhere(key)}). Le post et ses dernières réponses :`
+    : `🔗 Suite de la conversation de canal « ${label ?? 'sans nom'} » (${chanWhere(key)}) :`;
+  const asked = first ? askLines(burst, ask).map((l) => ` ${l}`).join('') : '';
+  const tail = first
+    ? ` ${LINK_RULE()}${asked} ${CHAN_PUBLIC} Tiens-en compte dans ton travail et, si une réponse est attendue, propose un brouillon : elle se poste SOUS ce post, jamais par un nouveau post.`
+      + (ask.once ? ' La suite de cette conversation ne te sera pas remise.' : ` Les prochaines réponses te seront remises automatiquement${cmd ? ` (pour arrêter : ${cmd} unfollow ${key})` : ''}.`)
+    : ` ${LINK_RULE()} ${CHAN_PUBLIC} Mets à jour ton analyse et ton brouillon de réponse.`;
+  return `${head} ${linkLines(burst, MAX_INJECT - head.length - tail.length - 2, first ? ask.anchors : undefined)}${tail}`;
+}
+/** Première remise d'une conversation de canal, sans message choisi : le post d'origine (c'est lui qui pose le sujet,
+ *  application comprise) et ses onze dernières réponses. */
+export const channelFirstBurst = (thread: ConvMsg[]): ConvMsg[] => (thread.length ? [thread[0]!, ...thread.slice(1).slice(-11)] : []);
 /** Remise à une session déjà ouverte (une seule ligne : /api/send retire les sauts de ligne). `first` : le fil vient de lui être confié. */
 /** Suite d'un fil confié à une session dont un ticket est SOUS MANDAT : une réponse qui ne fait qu'informer part seule
  *  dans ce fil ; tout ce qui engage, et le moindre doute, reste un brouillon. Sans mandat : la règle de toujours. Pur. */
@@ -2288,26 +2350,28 @@ export async function runLinks(dir: string, cfg: Pick<WatcherConfig, 'inbound'>,
   const st = readJson<LinkState>(linksFile(dir));
   const conv = opts.far ?? readJson<ConvState>(join(dir, '_conversations.json'));
   if (!st || !conv || !Object.keys(st.chats).length) return res;
+  // Conversations de canal : lues par la passe des canaux (ici), ou rendues par le veilleur avec les chats (autre poste).
+  const chats: Record<string, ConvChat> = opts.far ? conv.chats : { ...conv.chats, ...channelChats(readChannels(dir)) };
   const done: Record<string, Partial<ConvLink>> = {};
   for (const [chatId, link] of Object.entries(st.chats)) {
     if (link.machine !== opts.far?.machine) continue;   // remis par le poste qui porte la session
     if (link.machine && link.once && (link.n ?? 0) > 0) continue;   // remise unique faite, pas encore relevée par le veilleur
-    const c = conv.chats[chatId];
+    const c = chats[chatId], chan = chatId.startsWith(CHANNEL_PREFIX);
     if (!c?.recent || c.recentFor !== c.lastId) continue;   // fil pas encore relu : à la passe suivante
     const mine = waits.filter((w) => w.chatId === chatId && w.channel !== 'mail');
     // Une session attend déjà une réponse dans ce fil : l'injection de l'attente s'en charge, on ne remet pas deux fois.
     if (mine.some((w) => LIVE.has(w.status))) continue;
     const handledUpTo = Math.max(0, ...mine.filter((w) => w.sessionId === link.sessionId && w.status === 'injected').flatMap((w) => (w.replies ?? []).map((r) => r.at)));
-    const burst = linkBurst(link, c.recent, handledUpTo);
-    if (!burst.length) continue;
     const first = !(link.n ?? 0);
+    const burst = chan && first && !link.upTo && !linkAnchors(link).length ? channelFirstBurst(c.recent) : linkBurst(link, c.recent, handledUpTo);
+    if (!burst.length) continue;
     if (!first && now - burst.at(-1)!.at < GROUP_MS) continue;
     if (opts.dryRun) continue;
     const fail = (e: string, extra: Partial<ConvLink> = {}) => { done[chatId] = { lastError: e, ...extra }; res.deferred++; };
-    const ok = () => { done[chatId] = { upTo: burst.at(-1)!.at, n: (link.n ?? 0) + 1, lastError: null, fresh: false }; res.delivered++; res.read.push(chatId); };
+    const ok = () => { done[chatId] = { upTo: burst.at(-1)!.at, n: (link.n ?? 0) + 1, lastError: null, fresh: false }; res.delivered++; if (!chan) res.read.push(chatId); };   // un canal n'a pas d'état « lu »
     const ask: LinkAsk = { anchors: linkAnchors(link), note: link.note, once: link.once };
     // Chat de groupe : à la première remise, la session apprend qui mentionner (elle n'est pas passée par « room »).
-    const mentions = first && c.type === 'group' && deps.people ? roomMentions(await deps.people(chatId).catch(() => [])) : '';
+    const mentions = first && !chan && c.type === 'group' && deps.people ? roomMentions(await deps.people(chatId).catch(() => [])) : '';
     const evidence = () => saveEvidence(validationsDir(dir), link.sessionId, 'inbound', chatId, burst.filter((m) => m.who === 'other').map((m) => ({ id: m.id, at: m.at, from: m.from ?? 'quelqu\'un', text: m.text, files: [] })));
     try {
       if (link.fresh) {
@@ -2315,7 +2379,7 @@ export async function runLinks(dir: string, cfg: Pick<WatcherConfig, 'inbound'>,
         const where = { cwd: link.cwd || cfg.inbound.cwd, model: link.model || cfg.inbound.model };
         if (!where.cwd) { fail('nouvelle session impossible : choisir un dossier en confiant le fil, ou renseigner inbound.cwd dans modules.teams (config.json)'); continue; }
         evidence();
-        const err = await deps.open(link.sessionId, linkPrompt(chatId, c.label, c.type, burst, opts.selfCmd, ask, mentions), where);
+        const err = await deps.open(link.sessionId, chan ? channelLinkPrompt(chatId, c.label, burst, opts.selfCmd, ask) : linkPrompt(chatId, c.label, c.type, burst, opts.selfCmd, ask, mentions), where);
         if (err) fail(`ouverture impossible : ${err}`); else ok();
         continue;
       }
@@ -2332,7 +2396,8 @@ export async function runLinks(dir: string, cfg: Pick<WatcherConfig, 'inbound'>,
       }
       if (s.status !== 'idle' && s.status !== 'shell') { fail(`session ${s.status}`); continue; }
       evidence();
-      const err = await deps.send(s.pid, linkFollowUp(chatId, c.label, c.type, burst, first, opts.selfCmd, ask, mentions, first ? [] : sessionMandates(dir, link.sessionId, now)));
+      const err = await deps.send(s.pid, chan ? channelLinkFollowUp(chatId, c.label, burst, first, opts.selfCmd, ask)
+        : linkFollowUp(chatId, c.label, c.type, burst, first, opts.selfCmd, ask, mentions, first ? [] : sessionMandates(dir, link.sessionId, now)));
       if (err) fail(err); else { s.status = 'busy'; ok(); }
     } catch (e) { fail(String((e as Error).message)); res.errors.push(`fil confié : ${String((e as Error).message)}`); }
   }
@@ -3186,7 +3251,7 @@ export interface SessionChat { chatId: string; label: string; what: SessionChatK
 export function sessionChats(dir: string, sid: string): SessionChat[] {
   if (!safeSid(sid) || !existsSync(dir)) return [];
   const out = new Map<string, SessionChat>();
-  const conv = readJson<ConvState>(join(dir, '_conversations.json'))?.chats ?? {};
+  const conv = { ...readJson<ConvState>(join(dir, '_conversations.json'))?.chats, ...channelChats(readChannels(dir)) };
   const add = (chatId: string | null | undefined, kind: SessionChatKind, label?: string | null, excerpt?: string): void => {
     if (!chatId || !CHAT_ID.test(chatId)) return;
     const c = out.get(chatId) ?? { chatId, label: '', what: [] };
@@ -3786,7 +3851,7 @@ export async function serveGraph(dir: string, cfg: Pick<WatcherConfig, 'hub' | '
     try { return { value: await read(kind, path, it.h === 'immutable' ? IMMUTABLE : it.h === 'text' ? TEXT_BODY : {}) }; }
     catch (e) { const st = (e as { status?: unknown }).status; return { error: String((e as Error).message), ...(typeof st === 'number' ? { status: st } : {}) }; }
   }));
-  const far = Object.entries(readJson<LinkState>(linksFile(dir))?.chats ?? {}).filter(([, l]) => l.machine), conv = far.length ? readJson<ConvState>(join(dir, '_conversations.json'))?.chats ?? {} : {};
+  const far = Object.entries(readJson<LinkState>(linksFile(dir))?.chats ?? {}).filter(([, l]) => l.machine), conv: Record<string, ConvChat> = far.length ? { ...readJson<ConvState>(join(dir, '_conversations.json'))?.chats, ...channelChats(readChannels(dir)) } : {};
   return { links: Object.fromEntries(far), chats: Object.fromEntries(far.filter(([k]) => conv[k]).map(([k]) => [k, conv[k]!])), v: 1, me: { id: me.id, displayName: me.displayName ?? '', mail: me.mail ?? null, upn: me.upn ?? null }, results, shares: [shareWaits(dir, now), ...foreignShares(dir)] };
 }
 type GraphGet = <T>(path: string, headers?: Record<string, string>) => Promise<T>;
