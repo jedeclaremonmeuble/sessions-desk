@@ -818,7 +818,10 @@ waiting session. Opening a session marks it read, so it is no longer a tile when
 `chainCur`, and `chainNext` (pure, `mosaic-page.test.ts`) puts it back at its place among the session tiles to
 find the one that follows, wrapping at the end. A session just answered is skipped while the state still shows it
 unchanged (`chainSent`, the rule of `mosaicLeft`). A `storage` listener applies a sort or a toggle changed in another
-window. Nothing chains from a queued message, a dialog option or a tile of the mosaic.
+window. An answer to a dialog given from the detail (`answerKeys`, the "all recommended" run) chains through
+`chainAfterDialog`: the screen is read again until it shows no dialog twice in a row (`chainDialogStep`, pure), and
+another question on screen, or another key sent to the session, stops it. Nothing chains from a queued message, a
+key of the key pad or a tile of the mosaic.
 
 The state carries only the end of a session's last reply (900 characters). "Whole message" on a tile reads
 `/api/transcript` once and keeps the last text that ends like the part shown (`mosaicWhole`).

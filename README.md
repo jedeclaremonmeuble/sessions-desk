@@ -140,7 +140,9 @@ longer explanations.
 - **Chain through what waits** — `⏭` beside "Send" in a session's reply box turns chaining on: a reply (or a
   launched suggestion) sent from the detail to a session that was waiting for you opens the next waiting session,
   in the sort order chosen in the mosaic (by kind counts as longest wait first), and starts again from the top at
-  the end of the order. A message queued for a working session and a dialog option do not chain. Remembered by
+  the end of the order. An answer to a dialog chains too, once the dialog has closed: while another question shows
+  (the next of a series, the recap to confirm) the session stays open. A message queued for a working session, a
+  key of the key pad and a ticked checkbox do not chain. Remembered by
   the browser, in all its windows; a sort changed in the mosaic of another window applies at once.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript.
   In the conversation, the short sentences Claude writes before going on with its work ("Running the tests.") are

@@ -28,6 +28,7 @@ const mosaicArrange = extract('mosaicArrange', 'tiles, kinds, sort');
 const mosaicKindsToggle = extract('mosaicKindsToggle', 'kinds, kind, offered');
 const mosaicViewOf = extract('mosaicViewOf', 'raw');
 const chainNext = extract('chainNext', 'tiles, cur, sort');
+const chainDialogStep = extract('chainDialogStep', 'd, was, none');
 const mosbtnAction = extract('mosbtnAction', 'open, shift, inMosaicWin, narrow');
 
 const NOW = 100_000;
@@ -654,6 +655,14 @@ describe('enchaîner sur la session suivante qui attend (chainNext, mosaicViewOf
     const tiles = [tile('a', 10), tile('b', 10), tile('c', 10)];
     expect(chainNext(tiles, tile('a', 10), 'old')).toBe('b');
     expect(chainNext(tiles, tile('a', 10), 'new')).toBe('b');
+  });
+  test('après une réponse à un dialogue : on enchaîne quand il est refermé, pas sur la question suivante', () => {
+    expect(chainDialogStep({ q: 'Question 1' }, 'Question 1', false)).toBe('wait');   // l'écran n'a pas encore bougé
+    expect(chainDialogStep({ q: 'Question 2' }, 'Question 1', false)).toBe('stop');
+    expect(chainDialogStep({ q: 'Review your answers' }, 'Question 1', true)).toBe('stop');
+    expect(chainDialogStep(null, 'Question 1', false)).toBe('wait');                  // une seule lecture sans dialogue ne suffit pas
+    expect(chainDialogStep(null, 'Question 1', true)).toBe('go');
+    expect(chainDialogStep({ q: 'Autre' }, null, false)).toBe('stop');                // « tout recommandé » : tout dialogue restant arrête
   });
   test('mosaicViewOf : ce que le navigateur a retenu, ou les valeurs par défaut', () => {
     expect(mosaicViewOf('{"kinds":["run",3],"sort":"new"}')).toEqual({ kinds: ['run'], sort: 'new' });
