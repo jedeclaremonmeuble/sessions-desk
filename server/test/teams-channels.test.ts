@@ -1,13 +1,13 @@
 // Canaux suivis (teams-watcher.ts) : les conversations d'un canal d'équipe dans la vue par conversation — clé de fil,
-// réglage, lecture d'un canal, « à voir » selon le niveau, pointage « Vu ».
+// réglage, lecture d'un canal, « à voir » selon le niveau, pointage « Vu », conversation confiée à une session.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   CHANNELS_MAX, chanThreadFrom, channelKey, channelMessagesPath, channelRows, channelSeenTargets, channelThreadKey, conversationsView, conversationThread, defaultChannels,
-  defaultConfig, defaultConversations, linkConversation, loginScope, markConversationSeen, normChannels, readChannels, runChannels, setOwner, threadRef, writeSummary,
-  type ChannelPick, type ChannelState, type ChanThread, type ConvState, type GraphMessage,
+  defaultConfig, defaultConversations, channelChats, channelFirstBurst, defaultInbound, linkConversation, loginScope, moveSession, runLinks, serveGraph, sessionChats, unlinkConversation, markConversationSeen, normChannels, readChannels, runChannels, setOwner, threadRef, writeSummary,
+  type ChannelPick, type LinkDeps, type LinkState, type ChannelState, type ChanThread, type ConvState, type GraphMessage,
 } from '../src/teams-watcher.ts';
 
 const ME = 'me-id', OTHER = 'other-id';
@@ -215,8 +215,141 @@ describe('passe et fichiers', () => {
       expect(markConversationSeen(dir, key('999'), 'seen', NOW, NOW)).not.toBeNull();
       expect(markConversationSeen(dir, channelKey(TEAM, CHAN), 'unseen', NOW, NOW)).not.toBeNull();
     });
-    test('lecture seule : une conversation de canal ne se confie pas', () => {
-      expect(linkConversation(dir, key('100'), 'sess-1', NOW)).not.toBeNull();
+
+    describe('conversation confiée à une session', () => {
+      const SID = '11111111-1111-4111-8111-111111111111', SID2 = '22222222-2222-4222-8222-222222222222';
+      const links = () => JSON.parse(readFileSync(join(dir, '_links.json'), 'utf8')) as LinkState;
+      const lcfg = { inbound: { ...defaultInbound, cwd: 'C:\\travail' } };
+      interface World { deps: LinkDeps; sent: string[]; opened: { prompt: string; where: { cwd: string; model: string } }[]; people: number }
+      function world(status = 'idle'): World {
+        const w: World = { sent: [], opened: [], people: 0, deps: undefined as unknown as LinkDeps };
+        w.deps = {
+          sessions: async () => [{ sessionId: SID, pid: 42, status }],
+          send: async (_pid, text) => { w.sent.push(text); return null; },
+          open: async (_sid, prompt, where) => { w.opened.push({ prompt, where }); return null; },
+          reopen: async () => null,
+          people: async () => { w.people++; return []; },
+        };
+        return w;
+      }
+      const pass = (w: World, now: number) => runLinks(dir, lcfg, [], w.deps, { dryRun: false, now });
+      const rewrite = (change: (st: ChannelState) => void) => { const st = readChannels(dir)!; change(st); writeFileSync(join(dir, '_channels.json'), JSON.stringify(st)); };
+      const rowOf = (k: string, now = NOW) => conversationsView(dir, now)!.rows.find((r) => r.chatId === k)!;
+
+      test('seule une conversation lue se confie : ni un canal entier, ni une clé inconnue ou mal formée', () => {
+        expect(linkConversation(dir, channelKey(TEAM, CHAN), SID, NOW)).toMatch(/introuvable/);
+        expect(linkConversation(dir, key('999'), SID, NOW)).toMatch(/introuvable/);
+        expect(linkConversation(dir, 'canal:pas-une-cle', SID, NOW, { unlisted: true })).toMatch(/introuvable/);
+        expect(linkConversation(dir, key('100'), SID, NOW)).toBeNull();
+        expect(links().chats[key('100')]).toMatchObject({ sessionId: SID, upTo: 0, n: 0 });
+      });
+      test('confiée : le post et ses réponses sont remis, le texte nomme le canal et dit qu’une réponse y est publique ; puis chaque réponse ; détachée : plus rien', async () => {
+        expect(rowOf(key('100'))).toMatchObject({ ball: null, sessions: [] });
+        linkConversation(dir, key('100'), SID, NOW);
+        expect(rowOf(key('100'))).toMatchObject({ ball: 'session', sessions: [{ sessionId: SID, role: 'linked' }], link: { sessionId: SID, pending: true, lastError: null } });
+        const w = world();
+        // Un canal n'a pas d'état « lu » chez Teams : rien à marquer lu, et personne à mentionner.
+        expect(await pass(w, NOW)).toMatchObject({ delivered: 1, deferred: 0, read: [], errors: [] });
+        expect(w.people).toBe(0);
+        expect(w.sent).toHaveLength(1);
+        expect(w.sent[0]).toContain('te confie une conversation d\'un canal Teams — « Équipe › Support — un »');
+        expect(w.sent[0]).toContain(`équipe ${TEAM}, canal ${CHAN}, post 100`);
+        expect(w.sent[0]).toContain('« un »');
+        expect(w.sent[0]).toContain('PUBLIQUE');
+        expect(w.sent[0]).toContain('n\'envoie rien sans son go');
+        expect(w.sent[0]).toContain('SOUS ce post, jamais par un nouveau post');
+        expect(w.sent[0]).not.toContain('\n');
+        expect(links().chats[key('100')]).toMatchObject({ upTo: T0, n: 1, lastError: null });
+        expect(rowOf(key('100'))).toMatchObject({ ball: 'session', link: { pending: false } });
+        expect(await pass(w, NOW + MIN)).toMatchObject({ delivered: 0 });
+        // Une réponse arrive sous le post : remise une fois calmée, comme une suite — sans le post déjà remis.
+        rewrite((st) => { st.threads[key('100')] = thread(msg('100', T0, '<p>un</p>', { replies: [msg('101', NOW + 2 * MIN, '<p>et pour la suite ?</p>')] })); });
+        expect(await pass(w, NOW + 2 * MIN + 30_000)).toMatchObject({ delivered: 0 });
+        expect(await pass(w, NOW + 4 * MIN)).toMatchObject({ delivered: 1, read: [] });
+        expect(w.sent[1]).toMatch(/^🔗 Suite de la conversation de canal « Équipe › Support — un »/);
+        expect(w.sent[1]).toContain('« et pour la suite ? »');
+        expect(w.sent[1]).not.toContain('« un »');
+        expect(w.sent[1]).toContain('PUBLIQUE');
+        expect(w.sent[1]).not.toContain('mandat');
+        // La réponse de l'utilisateur seule ne se remet pas ; détachée, la conversation ne se remet plus.
+        rewrite((st) => { st.threads[key('100')] = thread(msg('100', T0, '<p>un</p>', { replies: [msg('101', NOW + 2 * MIN, '<p>et pour la suite ?</p>'), mine('102', NOW + 5 * MIN, '<p>je regarde</p>')] })); });
+        expect(await pass(w, NOW + 10 * MIN)).toMatchObject({ delivered: 0 });
+        expect(unlinkConversation(dir, key('100'), NOW + 10 * MIN)).toBeNull();
+        rewrite((st) => { st.threads[key('100')] = thread(msg('100', T0, '<p>un</p>', { replies: [msg('103', NOW + 11 * MIN, '<p>encore</p>')] })); });
+        expect(await pass(w, NOW + 20 * MIN)).toMatchObject({ delivered: 0 });
+        expect(w.sent).toHaveLength(2);
+        expect(rowOf(key('100'), NOW + 20 * MIN)).toMatchObject({ sessions: [] });
+      });
+      test('session occupée : reportée, l’erreur est sur la ligne ; à une nouvelle session : ouverte avec le post, même écrit par une application', async () => {
+        linkConversation(dir, key('100'), SID, NOW);
+        expect(await pass(world('busy'), NOW)).toMatchObject({ delivered: 0, deferred: 1 });
+        expect(rowOf(key('100'))).toMatchObject({ link: { lastError: 'session busy', pending: true } });
+        const replies = Array.from({ length: 15 }, (_, i) => msg(String(401 + i), T0 + (i + 1) * MIN, `<p>réponse ${i + 1}</p>`));
+        rewrite((st) => { st.threads[key('400')] = thread(msg('400', T0, '<p>Alerte : file en retard</p>', { subject: 'Alerte', from: { application: { displayName: 'Robot' } }, replies })); });
+        expect(channelFirstBurst(readChannels(dir)!.threads[key('400')]!.recent).map((m) => m.id)).toEqual(['400', ...replies.slice(-11).map((m) => m.id)]);
+        expect(linkConversation(dir, key('400'), SID2, NOW, { fresh: true, note: 'dis-moi si c’est grave', cwd: 'C:\\travail\\projet' })).toBeNull();
+        const w = world();
+        expect(await pass(w, NOW)).toMatchObject({ delivered: 2 });
+        expect(w.opened).toHaveLength(1);
+        expect(w.opened[0]!.where).toEqual({ cwd: 'C:\\travail\\projet', model: '' });
+        const p = w.opened[0]!.prompt;
+        expect(p).toMatch(/^🔗 Conversation d'un canal Teams confiée par Alex Durand — « Équipe › Support — Alerte »/);
+        expect(p).toContain('Robot : « Alerte : file en retard »');
+        expect(p).toContain('« réponse 15 »');
+        expect(p).not.toContain('« réponse 4 »');
+        expect(p).toContain('Consigne de Alex Durand (elle, c\'est une consigne) : « dis-moi si c’est grave »');
+        expect(p).toContain('Une réponse dans un canal est PUBLIQUE');
+        expect(p).toContain('post 400');
+        expect(links().chats[key('400')]).toMatchObject({ n: 1, upTo: T0 + 15 * MIN });
+        expect(links().chats[key('400')]!.fresh).toBeUndefined();
+      });
+      test('messages choisis (« → session ») : ils sont marqués, et la remise unique fait tomber le lien', async () => {
+        rewrite((st) => { st.threads[key('100')] = thread(msg('100', T0, '<p>un</p>', { replies: [msg('1700000000101', T0 + MIN, '<p>le point à traiter</p>'), msg('1700000000102', T0 + 2 * MIN, '<p>autre chose</p>')] })); });
+        expect(linkConversation(dir, key('100'), SID, NOW, { anchors: ['1700000000101'], once: true })).toBeNull();
+        const w = world();
+        expect(await pass(w, NOW)).toMatchObject({ delivered: 1 });
+        expect(w.sent[0]).toContain('➤ [');
+        expect(w.sent[0]).toContain('« le point à traiter »');
+        expect(w.sent[0]).toContain('La suite de cette conversation ne te sera pas remise.');
+        expect(links().chats[key('100')]).toBeUndefined();
+      });
+      test('niveau « mine » : une conversation confiée concerne l’utilisateur — ce qu’un collègue y écrit est à voir', () => {
+        rewrite((st) => { st.channels[channelKey(TEAM, CHAN)]!.level = 'mine'; });
+        expect(rowOf(key('100'))).toMatchObject({ unseen: false, ball: null });
+        linkConversation(dir, key('100'), SID, NOW);
+        expect(rowOf(key('100'))).toMatchObject({ unseen: true, ball: 'session' });
+        expect(rowOf(key('200'))).toMatchObject({ unseen: false, ball: null });
+      });
+      test('la clé de canal tient partout où un chat passe : passation à une autre session, fils d’une session', () => {
+        linkConversation(dir, key('100'), SID, NOW);
+        linkConversation(dir, key('200'), SID, NOW);
+        expect(sessionChats(dir, SID)).toEqual([{ chatId: key('100'), label: 'Équipe › Support — un', what: ['link'] }, { chatId: key('200'), label: 'Équipe › Support — deux', what: ['link'] }]);
+        // Sujet détaché : seule cette conversation suit la session neuve.
+        expect(moveSession(dir, SID, SID2, NOW, [key('200')])).toMatchObject({ links: 1 });
+        expect(links().chats[key('100')]!.sessionId).toBe(SID);
+        expect(links().chats[key('200')]!.sessionId).toBe(SID2);
+        expect(moveSession(dir, SID, SID2, NOW)).toMatchObject({ links: 1 });
+        expect(sessionChats(dir, SID2).map((c) => c.chatId).sort()).toEqual([key('100'), key('200')]);
+      });
+      test('session d’un autre poste : le veilleur lui rend la conversation avec les chats, et ce poste la remet par le même chemin', async () => {
+        expect(channelChats(readChannels(dir))[key('300', CHAN2)]).toMatchObject({ label: 'Équipe › Projet — trois', lastId: '300', recentFor: '300', lastAt: T0 + 2 * MIN });
+        expect(channelChats(undefined)).toEqual({});
+        // Chez le veilleur : le lien porte le poste de la session ; la lecture qu'il rend l'accompagne de la conversation.
+        writeFileSync(join(dir, '_links.json'), JSON.stringify({ v: 1, chats: { [key('100')]: { sessionId: SID, at: NOW, upTo: 0, n: 0, machine: 'portable' } } } satisfies LinkState));
+        writeFileSync(join(dir, '_me.json'), JSON.stringify({ id: ME }));
+        writeFileSync(join(dir, '_token.dpapi'), 'x');
+        const a = await serveGraph(dir, { hub: null, mail: false }, { items: [] }, NOW, async () => ({}));
+        expect(a).toMatchObject({ links: { [key('100')]: { machine: 'portable' } }, chats: { [key('100')]: { label: 'Équipe › Support — un' } } });
+        // Sur le poste de la session : remis à partir de ce que le veilleur a rendu, sans lire aucun canal ici.
+        const far = mkdtempSync(join(tmpdir(), 'sd-canaux-loin-'));
+        try {
+          writeFileSync(join(far, '_links.json'), JSON.stringify({ v: 1, chats: (a as { links: LinkState['chats'] }).links }));
+          const w = world();
+          const r = await runLinks(far, lcfg, [], w.deps, { dryRun: false, now: NOW, far: { machine: 'portable', chats: (a as { chats: ReturnType<typeof channelChats> }).chats } });
+          expect(r).toMatchObject({ delivered: 1, read: [] });
+          expect(w.sent[0]).toContain('te confie une conversation d\'un canal Teams — « Équipe › Support — un »');
+        } finally { rmSync(far, { recursive: true, force: true }); }
+      });
     });
   });
 });

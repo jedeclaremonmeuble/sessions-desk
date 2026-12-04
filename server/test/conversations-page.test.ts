@@ -148,6 +148,10 @@ describe('canaux suivis', () => {
     expect([g.key, g.fresh, g.rows.map((r: any) => r.chatId)]).toEqual(['chan', 2, ['vu2', 'vu', 'jour']]);
     expect(chatGroups(rows).map((x: any) => x.rows.map((r: any) => r.chatId))).toEqual([['rep'], ['chat'], []]);
     expect(channelGroup(null)).toMatchObject({ rows: [], fresh: 0 });
+    // Confiée à une session : elle reste dans le groupe des canaux, « à voir » tant qu'elle n'est pas pointée.
+    const handed = [row({ chatId: 'conf', type: 'channel', ball: 'session', unseen: true }), row({ chatId: 'jour', type: 'channel' })];
+    expect(channelGroup(handed)).toMatchObject({ fresh: 1, rows: [{ chatId: 'conf' }, { chatId: 'jour' }] });
+    expect(chatGroups(handed).every((x: any) => !x.rows.length)).toBe(true);
   });
   test('le canal d’une conversation : sa clé sans le post', () => {
     expect(channelOf(K + ':1796403684239')).toBe(K);
