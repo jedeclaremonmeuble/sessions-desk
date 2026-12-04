@@ -1239,7 +1239,7 @@ session's title: at the top of its detail, on its row in the list and on its til
 - **It ends by itself** 30 days after it was given. Withdrawing it takes effect at once.
 
 **A mandate on a session.** A session with no ticket and no business question has nothing a ticket mandate could
-hang on. Its detail carries a "Donner mandat à cette session" button (`POST /api/teams-mandate`
+hang on. Its detail carries a "Donner le mandat de merge" button (`POST /api/teams-mandate`
 `{ sessionId, on }`): that mandate is your go for one thing, merging the pull request of the branch of the session's
 working folder once every check is green, then following its release through the repository's chain. Nothing else:
 another pull request, a message to a person, production data, a mass operation, a flag, a setting, money or access

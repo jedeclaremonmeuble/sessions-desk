@@ -2417,7 +2417,7 @@ function ownMandateWake() {
 async function setOwnMandate(on, it) {
   if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
   const ok = await formDialog('teamdlg', (d, end) => {
-    d.append(el('div', 'askq', on ? T('Donner mandat à cette session ?', 'Give a mandate to this session?') : T('Retirer le mandat de cette session ?', 'Withdraw this session’s mandate?')));
+    d.append(el('div', 'askq', on ? T('Donner le mandat de merge à cette session ?', 'Give this session the merge mandate?') : T('Retirer le mandat de merge de cette session ?', 'Withdraw this session’s merge mandate?')));
     d.append(el('div', 'askbody', on
       ? T('Elle mergera sans ton go la pull request de la branche de son dossier, une fois tous ses contrôles verts, et suivra sa livraison par la chaîne du dépôt.', 'It will merge the pull request of its folder’s branch without your go, once every check is green, and follow its release through the repository’s chain.')
       : T('Le merge de sa pull request attendra de nouveau ton go.', 'Merging its pull request will wait for your go again.')));
@@ -2440,10 +2440,10 @@ async function setOwnMandate(on, it) {
 // La ligne du mandat de la session, après celles de ses tickets : son bouton, et ce qui est parti sous ce mandat.
 function ownMandateRow(own, far, it) {
   const l = el('div', 'tw mdt' + (own ? ' on' : ''), own
-    ? T('⚖ Mandat sur cette session depuis ' + atFr(own.at) + ' · jusqu’au ', '⚖ Mandate on this session since ' + atFr(own.at) + ' · until ') + new Date(own.until).toLocaleDateString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit' }) + T(' : merge de la PR de sa branche', ': merging the PR of its branch')
-    : T('Session : pas de mandat, le merge de sa PR attend ton go', 'Session: no mandate, merging its PR waits for your go'));
+    ? T('⚖ Mandat de merge depuis ' + atFr(own.at) + ' · jusqu’au ', '⚖ Merge mandate since ' + atFr(own.at) + ' · until ') + new Date(own.until).toLocaleDateString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit' }) + T(' : merge de la PR de sa branche', ': merging the PR of its branch')
+    : T('Pas de mandat de merge : le merge de sa PR attend ton go', 'No merge mandate: merging its PR waits for your go'));
   if (canWrite && !far) {
-    const b = el('button', 'vtk', own ? T('Retirer le mandat', 'Withdraw the mandate') : T('Donner mandat à cette session', 'Give this session a mandate'));
+    const b = el('button', 'vtk', own ? T('Retirer le mandat de merge', 'Withdraw the merge mandate') : T('Donner le mandat de merge', 'Give the merge mandate'));
     b.title = own ? T('Le merge de sa pull request attendra de nouveau ton go', 'Merging its pull request will wait for your go again') : T('Elle mergera la PR de sa branche sans ton go, contrôles verts. Rien d’autre.', 'It will merge the PR of its branch without your go, checks green. Nothing else.');
     b.onclick = e => { e.stopPropagation(); void setOwnMandate(!own, it); };
     l.append(b);
