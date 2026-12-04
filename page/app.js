@@ -6788,7 +6788,7 @@ function renderList() {
         const row = el('div', 'row-s ' + (it.look || it.state) + (it.key === selected ? ' sel' : ''));
         const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); { const mt = mandateTagEl(it, 'tag'); if (mt) tt.append(mt); } tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); }
         row.append(el('span', 'dot'), tt, el('span', 'age', T('vue il y a ' + ago(Math.max(0, Date.now() - skew - r.at)), 'viewed ' + ago(Math.max(0, Date.now() - skew - r.at)) + ' ago')));
-        row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : stateText(it)) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')), it));
+        row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : stateText(it)) + (it.lastPrompt ? ' · ' + deskBrief(it.lastPrompt) : '')), it));
         row.title = label(it); row.onclick = () => select(it.key); row.ondblclick = () => primary(it);
         list.append(row);
       }
@@ -6866,8 +6866,8 @@ function renderList() {
       { const g = it.tokens ? ctxGauge(it.tokens, true) : null; if (g && (!simple || !g.classList.contains('ok'))) age.append(g, ' · '); }
       age.append((sortMode === 'created' ? T('créée il y a ' + ago(data.now - createdOf(it)), 'created ' + ago(data.now - createdOf(it)) + ' ago') : ago(data.now - it.since)));
       const merged = (closable(it) ? closableText(it) + ' · ' : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
-      const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (it.lastPrompt || it.name) : (it.state === 'blocked' ? '⛔ ' + blockedLabel(blockedOf(it)) : it.state === 'later' ? '💤 ' + schedWhen({ at: snoozeOf(it) }, data.now) : stateText(it)) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
-      if (isLive(it) && it.state === 'busy') sub.replaceChildren(merged, spinVerb(it), it.lastPrompt ? ' · ' + it.lastPrompt : '');
+      const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (deskBrief(it.lastPrompt) || it.name) : (it.state === 'blocked' ? '⛔ ' + blockedLabel(blockedOf(it)) : it.state === 'later' ? '💤 ' + schedWhen({ at: snoozeOf(it) }, data.now) : stateText(it)) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
+      if (isLive(it) && it.state === 'busy') sub.replaceChildren(merged, spinVerb(it), it.lastPrompt ? ' · ' + deskBrief(it.lastPrompt) : '');
       r.append(todoPill(sub, it));
       // Signaux et gestes de la ligne. Détaillée : chacun sur sa ligne. Épurée : tous sur UNE ligne (`sigs`) — les signaux
       // réduits par sigShort, puis ✕ Fermer et la proposition, qui prend la place restante. Les tags n'y sont pas.
@@ -9915,14 +9915,14 @@ function queuedBlock(queued) {
   return box;
 }
 // Sommaire de la conversation : une entrée par message que quelqu'un a écrit à la session (toi, un collage, un
-// message relayé, une autre session), dans l'ordre du fil. `origin` : la provenance d'un message (convOrigin). Pure (testée :
+// message relayé, une autre session, une consigne de Sessions Desk), dans l'ordre du fil. `origin` : la provenance d'un message (convOrigin). Pure (testée :
 // server/test/prompt-outline-page.test.ts).
 function promptOutline(items, origin) {
   const out = [];
   (items || []).forEach((m, i) => {
     if (!m || m.r !== 'user') return;
-    const og = origin(m) || {}; if (og.cls !== '' && og.cls !== 'paste' && og.cls !== 'relay' && og.cls !== 'ses' && og.cls !== 'shell') return;
-    const raw = og.cls === 'relay' ? og.who : og.cls === 'ses' ? og.who + ' : ' + (og.text || '') : og.text != null ? og.text : m.t;
+    const og = origin(m) || {}; if (og.cls !== '' && og.cls !== 'paste' && og.cls !== 'relay' && og.cls !== 'ses' && og.cls !== 'shell' && og.cls !== 'desk') return;
+    const raw = og.cls === 'relay' ? og.who : og.cls === 'desk' ? '🖥 ' + (og.text || '') : og.cls === 'ses' ? og.who + ' : ' + (og.text || '') : og.text != null ? og.text : m.t;
     const text = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim(); if (!text) return;
     out.push({ i, at: m.at || null, kind: og.cls || 'you', text: text.length > 160 ? text.slice(0, 160) + '…' : text });
   });
@@ -9984,7 +9984,7 @@ function renderPromptsOnly(it) {
       outlineMark(); return;
     }
     if (!ps.length && !queued.length) pr.append(el('div', 'empty', it.headless ? T('Un automate reçoit ses consignes par son lanceur : rien dans l’historique des prompts.', 'An automation gets its instructions from its launcher: nothing in the prompt history.') : T('Aucun prompt récent dans l\'historique.', 'No recent prompt in the history.')));
-    for (const p of ps) { const d = el('div', 'prompt'); d.append(el('div', 'when', new Date(p.at).toLocaleString(LOCALE)), el('div', null, p.text)); pr.append(d); }
+    for (const p of ps) { const d = el('div', 'prompt'), bt = deskBrief(p.text); if (bt !== p.text) d.title = p.text; d.append(el('div', 'when', new Date(p.at).toLocaleString(LOCALE)), el('div', null, bt)); pr.append(d); }
   }
 }
 
@@ -11494,6 +11494,73 @@ function sesMsg(t) {
   }
   return { title: x[1] || '', id: x[2] || '', ...(x[3] ? { machine: x[3] } : {}), text, md, parts };
 }
+// Consigne écrite par SESSIONS DESK lui-même et tapée dans la session comme le ferait la personne : passation de
+// contexte, détachement d'un sujet, transfert à un collègue (handoff.ts, team.ts), mandat, relecture du diff, retours
+// de pull request (cette page). Le transcript n'en dit rien : on les reconnaît à leur début, en français comme en
+// anglais (le texte suit la langue du serveur qui l'a écrit, pas celle de la page). La fin peut manquer (texte coupé
+// dans la liste). PURE (testée) : { kind, title, gist, sub, facts: [{ k, v, sid? }] } ou null — title : ce que c'est ;
+// gist : l'essentiel (sujet, personne, compte) ; sub : ce qui va se passer ; facts : la note, la session, les fils.
+function deskMsg(t) {
+  t = String(t == null ? '' : t).replace(/\n*<\/?pasted_content\b[^>]*>\n*/g, '').trim();
+  const cmd = (/^(\/[\w:.-]+) /.exec(t) || [])[1] || '', b = cmd ? t.slice(cmd.length + 1) : t;
+  const Q = '[«"] ?(.+?)', QE = '(?: ?[»"](?=[ .,)]|$)|…?$)', ID = '([0-9a-f][0-9a-f-]{7,35})';
+  const rx = (fr, en, tail) => new RegExp('^(?:' + fr + '|' + en + ')' + (tail || ''), 'u').exec(b);
+  const pick = re => { const x = re.exec(b); return x ? x[1].trim() : ''; };
+  const facts = [], fact = (k, v, sid) => { if (v) facts.push(sid ? { k, v, sid } : { k, v }); };
+  const note = () => fact(T('Note', 'Note'), pick(/(?:dans le fichier|to the file) (.+?), (?:à la place du dossier temporaire|instead of the temporary directory)/)
+    || pick(/(?:note(?: de passation)?|fichier|file) "?((?:[A-Za-z]:[\\/]|[\\/~])[^"\n]*?\.md)(?=[" .,]|$)/));
+  const from = id => fact(T('Session d’origine', 'Original session'), id.slice(0, 8), id);
+  const out = (kind, title, gist, sub) => ({ kind, title, gist: gist || '', sub: sub || '', facts });
+  let x;
+  if (cmd && (x = rx('Une session neuve reprend ce même travail là où il en est', 'A fresh session takes over this same work where it stands', ' \\((?:contexte à|context at) (\\S+) tokens\\)'))) {
+    note(); return out('handoff', T('Passation de contexte', 'Context handoff'), T('contexte à ' + x[1] + ' tokens', 'context at ' + x[1] + ' tokens'),
+      T('La session écrit sa note de passation ; une session neuve reprendra le travail à partir d’elle.', 'The session writes its handoff note; a fresh session will take the work over from it.'));
+  }
+  if (cmd && (x = rx('Une session neuve reprend UN SEUL des sujets de cette conversation :', 'A fresh session takes over ONE of the subjects of this conversation:', ' ' + Q + QE))) {
+    note(); return out('detach', T('Détachement d’un sujet', 'Detaching a subject'), '« ' + x[1] + ' »',
+      T('La session écrit la note de ce sujet seulement ; une session neuve le reprendra, celle-ci garde les autres.', 'The session writes the note for that subject only; a fresh session will take it over, this one keeps the others.'));
+  }
+  if (cmd && (x = rx('Ce travail est transféré à', 'This work is handed over to', ' (.+?), (?:qui|who) '))) {
+    note(); return out('transfer', T('Transfert à un collègue', 'Handover to a colleague'), x[1],
+      T('La session écrit une note pour une reprise sur un autre poste.', 'The session writes a note for a takeover on another machine.'));
+  }
+  if ((x = rx('Le sujet', 'The subject', ' ' + Q + ' ?[»"] (?:est détaché : la session|is detached: session) ' + ID))) {
+    fact(T('Reprise par', 'Taken over by'), 'session ' + x[2].slice(0, 8), x[2]);
+    fact(T('Fils partis avec le sujet', 'Threads gone with the subject'), pick(/(?:avec (?:les fils|le fil)|with the threads?) (.+?) — /));
+    return out('detached', T('Sujet détaché', 'Subject detached'), '« ' + x[1] + ' »', T('Cette session n’y travaille plus.', 'This session no longer works on it.'));
+  }
+  if ((x = rx('Reprise d\'une session dont le contexte était devenu trop gros', 'Taking over from a session whose context had grown too large', ' \\(' + ID + '\\)'))) {
+    from(x[1]); note(); return out('resume', T('Reprise après passation', 'Takeover after a handoff'), '',
+      T('Cette session reprend le travail d’une session dont le contexte était devenu trop gros.', 'This session takes over the work of a session whose context had grown too large.'));
+  }
+  if ((x = rx('Reprise d\'UN sujet détaché d\'une session qui en portait plusieurs', 'Taking over ONE subject detached from a session that carried several', ' \\(' + ID + '\\) ?: ' + Q + QE))) {
+    from(x[1]); note(); fact(T('Fils rattachés', 'Threads that come with it'), pick(/(?:te sont rattachés avec le sujet :|come with the subject:) (.+?) — /));
+    return out('detach-resume', T('Reprise d’un sujet détaché', 'Takeover of a detached subject'), '« ' + x[2] + ' »',
+      T('Les autres sujets restent à la session d’origine, toujours ouverte.', 'The other subjects stay with the original session, which is still open.'));
+  }
+  if ((x = /^([^.\n]{1,80}?) (?:te transfère un sujet sur lequel une de ses sessions travaillait|hands over a subject one of their sessions was working on)(?: \([«"] ?(.+?) ?[»"]\))?\./u.exec(b))
+    || (x = rx('Cette conversation vient d\'être transférée par', 'This conversation has just been handed over by', ' ([^.\\n]{1,80}?) ?: '))) {
+    note(); fact(T('Travail', 'Work'), pick(/(?:Le travail en est là :|The work stands at:) (.+?)\. /));
+    fact(T('Son mot', 'Their word'), pick(/(?:Son mot :|Their word:) [«"] ?(.+?) ?[»"] (?:Résume|Sum up)/));
+    return out('accept', T('Sujet transféré par ', 'Subject handed over by ') + x[1], x[2] ? '« ' + x[2] + ' »' : '',
+      T('La session lit la note, résume où en est le sujet, puis attend ton accord.', 'The session reads the note, sums up where the subject stands, then waits for your go-ahead.'));
+  }
+  if ((x = /^⚖ Mandat posé à l’instant sur (cette session|\S+), depuis Sessions Desk\./u.exec(b)))
+    return out('mandate', T('Mandat', 'Mandate'), x[1] === 'cette session' ? T('posé sur cette session', 'given to this session') : T('posé sur ', 'given on ') + x[1],
+      T('La session relit les limites du mandat, puis reprend ce qui attendait, dans ces limites seulement.', 'The session reads the limits of the mandate again, then resumes what was waiting, within those limits only.'));
+  if ((x = rx('Relecture de ton diff', 'Review of your diff', ' \\((.+?)\\) ?: '))) {
+    note(); return out('review', T('Relecture du diff', 'Diff review'), x[1], T('La session lit le fichier des commentaires et traite chacun.', 'The session reads the file of comments and addresses each one.'));
+  }
+  if ((x = rx('Retours sur ta pull request', 'Feedback on your pull request', ' #(\\d+)(?: \\((.+?)\\) ?: (?:lis|read) |)'))) {
+    note(); return out('pr-feedback', T('Retours de la PR #', 'Feedback on PR #') + x[1], x[2] || '', T('La session lit le fichier des retours et traite chaque point.', 'The session reads the feedback file and addresses each item.'));
+  }
+  return null;
+}
+// Une consigne de Sessions Desk dite en une ligne (liste des sessions, sommaire, derniers prompts) ; tout autre texte
+// revient tel quel. Pure (testée).
+function deskBrief(t) {
+  const x = deskMsg(t); return x ? '🖥 ' + x.title + (x.gist ? ' : ' + x.gist : '') : t;
+}
 // Fin d'une tâche de fond, telle que Claude Code l'injecte : <task-notification> avec <task-id>, <status>, <summary>,
 // <output-file> et, pour un sous-agent, son <result> (sa réponse) et son <usage> (tokens, appels d'outils, durée). Le
 // serveur coupe un texte trop long : une balise fermante peut manquer. PURE (testée) : { kind: 'agent' | 'cmd' |
@@ -11536,6 +11603,7 @@ function convOrigin(m, phase) {
   }
   if (m.n === '!') return { cls: 'shell', who: T('Toi · commande shell', 'You · shell command'), text: '! ' + t };
   if (m.o === 'sdk') return { cls: 'auto', who: phase ? T('🤖 Lanceur · consigne du run', '🤖 Launcher · run instructions') : T('🤖 Automate · consigne de lancement', '🤖 Automation · start instructions') };
+  if ((x = deskMsg(t))) return { cls: 'desk', who: '🖥 Sessions Desk · ' + x.title, text: x.title + (x.gist ? ' : ' + x.gist : ''), desk: x };
   if ((x = /^<pasted_content[^>]*>\n?([\s\S]*?)\n?<\/pasted_content[^>]*>$/.exec(t)) && !x[1].includes('<pasted_content')) return { cls: 'paste', who: T('📋 Collé dans la session', '📋 Pasted into the session'), text: x[1] };
   return { cls: '', who: T('Toi', 'You') };
 }
@@ -11595,9 +11663,10 @@ function convItem(m, step) {
     return d;
   }
   const d = el('div', 'cm ' + m.r + (og.cls ? ' ' + og.cls : ''));
-  const tx = og.ses ? og.ses.text : m.r === 'assistant' ? m.t : og.text != null ? og.text : m.t;
+  const tx = og.ses ? og.ses.text : m.r === 'assistant' || og.desk ? m.t : og.text != null ? og.text : m.t;
   if (og.relay) relayDraw(d, og, when, m.t);
   else if (og.ses) sesDraw(d, og, when, m.t);
+  else if (og.desk) deskDraw(d, og, when, m.t);
   else {
     const sess = conv && { sessionId: conv.id, machine: conv.machine };
     d.append(el('div', 'who', og.who + when), m.r === 'assistant' ? withFiles(sess, m.t, () => { mdTopicSrc = convTopicSrc(); try { return mdRender(m); } finally { mdTopicSrc = null; } }) : withFiles(sess, tx, () => attachText(tx)));
@@ -11658,6 +11727,26 @@ function relayDraw(d, og, when, raw) {
   const imgs = convImages(r.msgs.map(g => g.text).join(' ')); if (imgs) d.append(imgs);
   if (r.rest) { const k = el('details', 'rrest'); k.append(el('summary', null, T('Consigne transmise à Claude', 'Instructions passed to Claude')), el('pre', null, r.rest)); d.append(k); }
   const k = el('details', 'rrest'); k.append(el('summary', null, T('Texte brut', 'Raw text')), el('pre', null, raw)); d.append(k);
+}
+// Carte d'une consigne écrite par Sessions Desk (deskMsg) : ce que c'est en titre, l'essentiel en une ligne, ce qui va
+// se passer, puis la note et les sessions citées (un clic affiche celle que la page connaît). La consigne entière,
+// telle que tapée dans la session, reste à un clic.
+function deskDraw(d, og, when, raw) {
+  const x = og.desk, sess = conv && { sessionId: conv.id, machine: conv.machine };
+  d.append(el('div', 'who', og.who + when));
+  if (x.gist) d.append(el('div', 'dgist', x.gist));
+  if (x.sub) d.append(el('div', 'sctx', x.sub));
+  for (const f of x.facts) {
+    const r = el('div', 'dfact'); r.append(el('span', 'dk', f.k + T(' : ', ': ')));
+    const to = f.sid ? allItems().find(it => it.sessionId && it.sessionId.startsWith(f.sid)) : null;
+    if (to) {
+      const a = el('a', null, '« ' + label(to) + ' »'); a.href = routeUrl({ sel: to.key }); a.title = T('Afficher cette session', 'Show this session') + ' (' + f.v + ')';
+      a.onclick = e => { e.preventDefault(); select(to.key, true); }; r.append(a);
+    } else if (f.sid) r.append(f.v);
+    else r.append(withFiles(sess, f.v, () => attachText(f.v)));
+    d.append(r);
+  }
+  const k = el('details', 'rrest'); k.append(el('summary', null, T('Consigne tapée dans la session', 'Instructions typed into the session')), el('pre', null, raw)); d.append(k);
 }
 // Carte d'un message venu d'une autre session : la session qui écrit en titre (un clic l'affiche quand la page la
 // connaît), son texte sans les balises de collage : écrit sur plusieurs lignes, rendu comme une réponse de Claude ;
