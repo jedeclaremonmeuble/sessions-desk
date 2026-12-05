@@ -2794,6 +2794,7 @@ function whyLoad(it) {
 function whyDialog(it) {
   if (!lastScreen || selected !== it.key) return null;
   const one = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const b = parseBtw(lastScreen); if (b) return one('/btw ' + b.question);
   const d = parseDialog(lastScreen);
   if (d && (it.status === 'waiting' || d.foot)) return one(d.q) || one(d.opts.map(o => o.label).join(' / ')) || one(d.foot);
   const m = it.status === 'waiting' ? parseKeyMenu(lastScreen) : null;
@@ -10683,8 +10684,61 @@ function asideKeys(d, text) {
   if (!m || (!m[1] && at < 0)) return null;
   return { keys: (m[1] ? [] : Array.from({ length: d.opts.length - at }, () => ({ k: 'Down' }))).concat([{ k: 'Enter' }]), expect: 'Chat about this' };
 }
+// APARTÉ « /btw » : une question posée sans interrompre le tour. Claude Code n'en écrit rien dans le transcript — la
+// question et sa réponse ne vivent que dans un cadre en bas du terminal, jusqu'à Échap (relevé et forme du cadre :
+// server/src/btw.ts). Filet ▔, les apartés posés (le dernier est l'actuel ; une question longue se replie sur plusieurs
+// lignes), une ligne vide, la réponse en retrait — « ✶ Answering… » tant qu'elle s'écrit, une flèche ↑/↓ au bord droit
+// quand elle déborde —, et le pied « … Esc to close ». PURE (testée : server/test/btw-page.test.ts). null : pas d'aparté.
+function parseBtw(text) {
+  const L = String(text || '').split('\n').map(l => l.replace(/\s+$/, ''));
+  let f = L.length - 1; while (f >= 0 && !L[f]) f--;
+  if (f < 2 || !/(?:^|·)\s*Esc to close$/.test(L[f].trim())) return null;
+  let top = -1; for (let i = f - 1; i > 0; i--) if (/^▔{8,}$/.test(L[i].trim())) { top = i; break; }
+  if (top < 0 || !/^\s*\/btw(?:\s|$)/.test(L[top + 1])) return null;
+  const qs = []; let i = top + 1;
+  for (; i < f && L[i].trim(); i++) { const m = /^\s*\/btw(?:\s+(.*))?$/.exec(L[i]); if (m) qs.push((m[1] || '').trim()); else qs[qs.length - 1] += ' ' + L[i].trim(); }
+  let up = false, down = false;
+  const body = L.slice(i, f).map(l => l.replace(/\s{2,}([↑↓])$/, (x, a) => { if (a === '↑') up = true; else down = true; return ''; }));
+  while (body.length && !body[0].trim()) body.shift();
+  while (body.length && !body[body.length - 1].trim()) body.pop();
+  const ind = body.filter(l => l.trim()).reduce((n, l) => Math.min(n, /^ */.exec(l)[0].length), Infinity);
+  const answer = body.map(l => l.slice(Number.isFinite(ind) ? ind : 0).replace(/\s+$/, '')).join('\n');
+  const pending = !answer || /^\S?\s*Answering(?:…|\.\.\.)$/.test(answer);
+  const foot = L[f].trim();
+  return { question: qs[qs.length - 1], count: qs.length, answer: pending ? '' : answer, pending, scroll: foot.includes('to scroll'), up, down };
+}
+const BTW_CLOSE = 'Esc to close';   // revérifié à l'écran avant chaque touche (et, session au travail, le cadre entier)
+function renderBtw(it, box, b) {
+  box.append(el('h2', null, T('Aparté /btw — la réponse ne reste qu’à l’écran', 'Side question /btw — the answer only lives on screen')));
+  const c = el('div', 'dlg btw');
+  c.append(el('div', 'q', '/btw ' + b.question));
+  c.append(el('div', 'btwans' + (b.pending ? ' wait' : ''), b.pending ? T('Claude répond…', 'Claude is answering…') : b.answer));
+  const row = el('div', 'row keys');
+  const key = (k, n, t, h) => { const x = el('button', null, t); x.title = h; x.dataset.key = k; x.onclick = () => sendKeys(it, Array.from({ length: n }, () => ({ k })), BTW_CLOSE, t); row.append(x); };
+  if (b.scroll) {
+    // Une flèche du terminal fait défiler de 3 lignes : 4 font une page du cadre, à une ligne de recouvrement près.
+    key('Up', 4, '↑', T('Remonte d’une page dans la réponse', 'Scrolls the answer up by a page'));
+    key('Down', 4, '↓', T('Descend d’une page dans la réponse', 'Scrolls the answer down by a page'));
+  }
+  if (!b.pending) {
+    const cp = el('button', null, T('Copier', 'Copy')); cp.title = T('Copie la partie de la réponse affichée ici', 'Copies the part of the answer shown here');
+    cp.onclick = () => navigator.clipboard.writeText(b.answer).then(() => say(T('réponse de l’aparté copiée', 'side answer copied')), () => say(T('copie refusée par le navigateur', 'copy refused by the browser')));
+    row.append(cp);
+  }
+  key('Esc', 1, T('Fermer', 'Close'), T('Ferme l’aparté dans le terminal  ( touche Échap )', 'Closes the side question in the terminal  ( Esc key )'));
+  c.append(row);
+  c.append(el('div', 'hint', (b.down || b.up ? T('La réponse dépasse le cadre du terminal : ↑ et ↓ la font défiler. ', 'The answer is longer than the terminal frame: ↑ and ↓ scroll it. ') : '')
+    + T('Claude Code n’écrit pas l’aparté dans la conversation. Tant qu’il est ouvert, aucun message ne part vers la session : ferme-le une fois lu.', 'Claude Code does not write the side question into the conversation. While it is open, no message reaches the session: close it once read.')));
+  box.append(c);
+}
 function renderDialog(it, text, draft, parked, asked) {
   const box = $('dialog'); if (!box) return;
+  const bt = parseBtw(text);
+  if (bt) {
+    const sig = 'btw:' + JSON.stringify(bt);
+    if (sig === lastDialogSig && box.dataset.pid === String(it.pid)) return;
+    lastDialogSig = sig; box.dataset.pid = it.pid; box.replaceChildren(); renderBtw(it, box, bt); return;
+  }
   const free = it.status === 'idle' || it.status === 'shell';
   let d = it.status === 'waiting' ? parseDialog(text) : null;
   if (!d && free && draft == null) { const x = parseDialog(text); if (x && x.foot) d = x; }

@@ -13,6 +13,7 @@ import { isFromSession, isRelance } from './quiet.ts';
 import { checkTag, Dashboard, type Session } from './state.ts';
 import type { Scheduled } from './scheduled.ts';
 import { agentsOf } from './bg-agents.ts';
+import { BTW_EXPECT, BTW_KEYS, btwOpen } from './btw.ts';
 import { addContent, GUID, ieq, isDir, netTrim, nowMs, psArray, psIntZero, psString, sleep } from './util.ts';
 import { T } from './i18n.ts';
 import { commandOf, Commands, defaultStarters } from './commands.ts';
@@ -223,10 +224,13 @@ export class Actions {
     const sess = await this.session(pid);
     if (!sess) return T('session introuvable', 'session not found');
     const unblock = !!expect && (ieq(sess.status, 'idle') || ieq(sess.status, 'shell'));
-    if (!ieq(sess.status, 'waiting') && !unblock) return T(`la session n'attend plus de réponse (statut ${psString(sess.status)})`, `the session is no longer waiting for an answer (status ${psString(sess.status)})`);
+    // Aparté « /btw » ouvert par-dessus un tour en cours : le fermer ou faire défiler sa réponse, cadre revérifié à l'écran.
+    const aside = expect === BTW_EXPECT && ieq(sess.status, 'busy') && items.every((x) => BTW_KEYS.some((k) => x === '\u0001' + k));
+    if (!ieq(sess.status, 'waiting') && !unblock && !aside) return T(`la session n'attend plus de réponse (statut ${psString(sess.status)})`, `the session is no longer waiting for an answer (status ${psString(sess.status)})`);
     if (expect || lines.length) {
       let scr: unknown = null;
       try { scr = await this.d.driver.call('read', { pid }); } catch { /* idem */ }
+      if (aside && (typeof scr !== 'string' || !btwOpen(scr))) return T("l'aparté /btw n'est plus ouvert à l'écran", 'the /btw side question is no longer open on screen');
       if (expect && (typeof scr !== 'string' || !scr.includes(expect))) return T(`le dialogue a changé : « ${expect} » n'est plus à l'écran`, `the dialog changed: "${expect}" is no longer on screen`);
       if (typeof scr !== 'string' || lines.some((l) => !scr.includes(l))) return T("le dialogue a changé : la question affichée n'est plus celle à l'écran", 'the dialog changed: the question shown is no longer the one on screen');
     }

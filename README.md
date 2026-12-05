@@ -216,6 +216,10 @@ longer explanations.
 - **Terminal menus** — a menu left open in the terminal (`/mcp`, `/permissions`, `/config`…) is shown in the page
   with a key pad (arrows, Enter, Tab, Space, Backspace, Esc) and a text field, so it can be driven from a phone.
   While a dialog or menu is shown, the keyboard's Esc key goes to it instead of leaving the session's detail.
+- **Side questions** — `/btw <question>` sent from the reply box runs at once, even while the session works.
+  Claude Code shows the answer only in a frame of the terminal, never in the transcript: the page reads it there and
+  shows the question and the answer ("Claude is answering…" until it is written), with ↑/↓ to scroll a long answer,
+  Copy, and Close (Esc). While the frame is open no message reaches the session, so close it once read.
 - **Interrupt** — while a session works, **⏹ Interrupt** in its action bar stops the turn, like Esc in the terminal.
   The server types Esc only if the screen still shows the turn running (`esc to interrupt`), never into a dialog.
 - **Start, fork, reopen, close** — new session in a folder or in a fresh git worktree (created on the repository's
