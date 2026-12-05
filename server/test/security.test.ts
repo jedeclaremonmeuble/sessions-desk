@@ -363,3 +363,10 @@ describe('rappel des prompts (recall.ts)', () => {
     expect(REMOTE_NEVER.has('/api/prompt-history')).toBe(false);
   });
 });
+
+describe('mode de permission (Maj+Tab, perm-mode.ts)', () => {
+  test('taper Maj+Tab dans une session : une action, jamais lue à distance', () => {
+    expect(ACTIONS.has('/api/mode')).toBe(true);
+    expect(REMOTE_OK.has('/api/mode')).toBe(false);
+  });
+});
