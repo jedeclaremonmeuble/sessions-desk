@@ -47,6 +47,10 @@ export interface AgentRun {
   tokens: number | null;
   /** Son dernier appel d'outil (« Read src/app.ts »), tant que sa fin n'est pas notée : ce qu'il fait en ce moment. */
   doing: string | null;
+  /** L'appel `Agent` de la session qui l'a lancé (`toolUseId` du .meta.json) : la page le retrouve dans le fil. */
+  toolUseId: string | null;
+  /** Ses trois derniers appels d'outils, du plus ancien au plus récent, comme le terminal les montre sous l'appel. */
+  steps: string[];
 }
 /** Fichier écrit par un outil de la session. */
 export interface FileOut {
@@ -292,28 +296,49 @@ const when = (s: string | undefined): number | null => { const t = s ? Date.pars
 const str = (v: unknown, max: number): string | null => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null;
 
 const DOING_KEYS = ['description', 'command', 'file_path', 'pattern', 'path', 'url', 'query', 'skill', 'prompt'];
-/** Le dernier appel d'outil d'un transcript, en une ligne courte : le nom de l'outil et ce qu'il vise (un fichier par
- *  ses deux derniers segments). Le même texte cité dans un message (guillemets échappés) ne compte pas. PURE. */
+/** Un appel d'outil en une ligne courte : le nom de l'outil et ce qu'il vise (un fichier par ses deux derniers
+ *  segments). null sans nom. PURE. */
+function toolText(b: Record<string, unknown>): string | null {
+  const name = str(b.name, 60);
+  if (!name) return null;
+  const input = b.input && typeof b.input === 'object' ? b.input as Record<string, unknown> : {};
+  for (const k of DOING_KEYS) {
+    const v = str(input[k], 4000);
+    if (!v) continue;
+    const one = k === 'file_path' || k === 'path' ? v.split(/[\\/]/).filter(Boolean).slice(-2).join('/') : v.split(/\r?\n/)[0]!.trim();
+    return `${name} ${one.length > 100 ? one.slice(0, 100) + '…' : one}`;
+  }
+  return name;
+}
+/** Les `n` derniers appels d'outils d'un transcript, du plus ancien au plus récent, chacun en une ligne courte
+ *  (toolText). Un message écrit en plusieurs lignes (un bloc par ligne) ne compte qu'une fois par appel ; le même texte
+ *  cité dans un message (guillemets échappés) ne compte pas, une ligne illisible non plus. PURE. */
+export function lastTools(text: string, n: number): string[] {
+  const out: string[] = [], seen = new Set<string>();
+  let at = text.length;
+  for (let lines = 0; out.length < n && lines < 40 && at >= 0; lines++) {
+    const i = text.lastIndexOf('"type":"tool_use"', at);
+    if (i < 0) break;
+    const start = text.lastIndexOf('\n', i) + 1, nl = text.indexOf('\n', i), end = nl < 0 ? text.length : nl;
+    at = start - 1;
+    if (end - start > 2_000_000) continue;
+    try {
+      const j = JSON.parse(text.slice(start, end)) as { message?: { content?: unknown } };
+      const blocks = Array.isArray(j.message?.content) ? j.message.content as Array<Record<string, unknown>> : [];
+      for (const b of blocks.filter((x) => x && typeof x === 'object' && x.type === 'tool_use').reverse()) {
+        const id = typeof b.id === 'string' ? b.id : null;
+        if (id && seen.has(id)) continue;
+        if (id) seen.add(id);
+        const t = toolText(b);
+        if (t && out.length < n) out.unshift(t);
+      }
+    } catch { /* ligne coupée */ }
+  }
+  return out;
+}
+/** Le dernier appel d'outil d'un transcript (lastTools), ou null. PURE. */
 export function lastTool(text: string): string | null {
-  const at = text.lastIndexOf('"type":"tool_use"');
-  if (at < 0) return null;
-  const start = text.lastIndexOf('\n', at) + 1, nl = text.indexOf('\n', at), end = nl < 0 ? text.length : nl;
-  if (end - start > 2_000_000) return null;
-  try {
-    const j = JSON.parse(text.slice(start, end)) as { message?: { content?: unknown } };
-    const blocks = Array.isArray(j.message?.content) ? j.message.content as Array<Record<string, unknown>> : [];
-    const b = blocks.filter((x) => x && typeof x === 'object' && x.type === 'tool_use').pop();
-    const name = b ? str(b.name, 60) : null;
-    if (!b || !name) return null;
-    const input = b.input && typeof b.input === 'object' ? b.input as Record<string, unknown> : {};
-    for (const k of DOING_KEYS) {
-      const v = str(input[k], 4000);
-      if (!v) continue;
-      const one = k === 'file_path' || k === 'path' ? v.split(/[\\/]/).filter(Boolean).slice(-2).join('/') : v.split(/\r?\n/)[0]!.trim();
-      return `${name} ${one.length > 100 ? one.slice(0, 100) + '…' : one}`;
-    }
-    return name;
-  } catch { return null; }
+  return lastTools(text, 1)[0] ?? null;
 }
 
 /** Ce que le transcript d'un sous-agent dit de lui (`text`) complété par son .meta.json (`meta`, null s'il manque). PURE. */
@@ -333,6 +358,7 @@ export function agentRun(id: string, text: string, meta: unknown): AgentRun {
   return {
     id, type: str(m.agentType, 80), description: str(m.description, 200), model,
     background: m.requestShape === 'background', finished, doing: finished ? null : lastTool(text),
+    toolUseId: str(m.toolUseId, 100), steps: lastTools(text, 3),
     depth: typeof m.spawnDepth === 'number' && m.spawnDepth >= 1 && m.spawnDepth <= 9 ? Math.floor(m.spawnDepth) : 1,
     startedAt: when(first?.[1]), lastAt: when(last?.[1]), tools: tools.size, tokens: tokens || null,
   };

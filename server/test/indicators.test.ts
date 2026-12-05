@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { agentRun, lastTool, citedNames, IndicatorReader, MAX_FILES, MAX_RECAPS, mergeOutputs, newCited, newOuts, newRecaps, resolveCited, scanCited, scanOutputs, scanRecaps, scanTurns, type TurnScan } from '../src/indicators.ts';
+import { agentRun, lastTool, lastTools, citedNames, IndicatorReader, MAX_FILES, MAX_RECAPS, mergeOutputs, newCited, newOuts, newRecaps, resolveCited, scanCited, scanOutputs, scanRecaps, scanTurns, type TurnScan } from '../src/indicators.ts';
 import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
@@ -204,7 +204,9 @@ describe('un sous-agent', () => {
     expect(agentRun('a1', text, { agentType: 'Explore', description: 'Chercher les appels', requestShape: 'background', spawnDepth: 2, finished: true })).toEqual({
       id: 'a1', type: 'Explore', description: 'Chercher les appels', model: 'claude-haiku-5-5', background: true, finished: true, depth: 2,
       startedAt: Date.parse('2026-11-20T09:00:00.000Z'), lastAt: Date.parse('2026-11-20T09:01:04.000Z'), tools: 2, tokens: 91_000, doing: null,
+      toolUseId: null, steps: ['Read', 'Read'],
     });
+    expect(agentRun('a1', text, { toolUseId: 'toolu_01Z' }).toolUseId).toBe('toolu_01Z');
   });
   test('ce qu\'il fait : son dernier appel d\'outil, tant que sa fin n\'est pas notée', () => {
     const call = (name: string, input: unknown): string => line({ timestamp: '2026-11-20T09:02:00.000Z', type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'je lis' }, { type: 'tool_use', id: 'toolu_01C', name, input }] } });
@@ -219,6 +221,15 @@ describe('un sous-agent', () => {
     expect(lastTool(line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '{"type":"tool_use","name":"Bash"}' }] } }))).toBeNull();
     expect(lastTool('{"type":"tool_use" coupé')).toBeNull();
     expect(lastTool('')).toBeNull();
+  });
+  test('ses dernières étapes : les trois derniers appels, du plus ancien au plus récent, chacun une fois', () => {
+    const call = (id: string, name: string, input: unknown, more: unknown[] = []): string => line({ timestamp: '2026-11-20T09:02:00.000Z', type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }, ...more] } });
+    const t = call('t1', 'Read', { file_path: 'C:\\work\\a.ts' }) + call('t2', 'Grep', { pattern: 'foo' }) + call('t2', 'Grep', { pattern: 'foo' })
+      + call('t3', 'Bash', { command: 'npm test' }, [{ type: 'tool_use', id: 't4', name: 'Edit', input: { file_path: '/w/src/b.ts' } }]);
+    expect(lastTools(t, 3)).toEqual(['Grep foo', 'Bash npm test', 'Edit src/b.ts']);
+    expect(lastTools(t, 10)).toEqual(['Read work/a.ts', 'Grep foo', 'Bash npm test', 'Edit src/b.ts']);
+    expect(lastTools('', 3)).toEqual([]);
+    expect(lastTools('{"type":"tool_use" coupé', 3)).toEqual([]);
   });
   test('sans .meta.json, ou illisible : le transcript seul', () => {
     for (const meta of [null, 'x', [], { agentType: 3, spawnDepth: 'a' }])
