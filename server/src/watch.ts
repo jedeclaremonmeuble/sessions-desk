@@ -12,7 +12,7 @@ import type { Dashboard, Session } from './state.ts';
 import { addContent, ieq, leaf, netTrim, nowMs, psString } from './util.ts';
 import { roundHalfEven } from './usage.ts';
 import { probableCause } from './launch-watch.ts';
-import { autoLaunchDue, autoLaunchKey } from './auto-launch.ts';
+import { autoLaunchDue, autoLaunchKey, autoLaunchRepeatKey } from './auto-launch.ts';
 import { autoReopenPick } from './auto-reopen.ts';
 import { autoCloseKey, autoClosePlan, closedBecause } from './auto-close.ts';
 import { owedDismissed } from './owed-off.ts';
@@ -51,6 +51,8 @@ export class Watch {
   remoteOrigin: () => string | null = () => null;
   /** Propositions déjà lancées sans clic (autoLaunchKey → heure) : une fois par tour, réussie ou non. */
   #autoDone = new Map<string, number>();
+  /** Dernier lancement sans clic de chaque proposition par session (autoLaunchRepeatKey → heure), tous tours confondus. */
+  #autoLast = new Map<string, number>();
   /** Envoi d'une proposition (Actions.send, relue à l'écran juste avant) : rend l'erreur, null si partie. */
   readonly launch: ((pid: number, text: string) => Promise<string | null>) | null;
 
@@ -95,10 +97,12 @@ export class Watch {
    *  refusée : toast, et jamais retentée à ce tour. */
   async #autoLaunch(st: { now: number; sessions: Session[] }): Promise<void> {
     for (const [k, at] of this.#autoDone) if (st.now - at > 24 * 3600e3) this.#autoDone.delete(k);
+    for (const [k, at] of this.#autoLast) if (st.now - at > 24 * 3600e3) this.#autoLast.delete(k);
     if (!this.launch) return;
-    const due = autoLaunchDue(st.sessions, this.d.cfg.autoLaunch, new Set(this.#autoDone.keys()), st.now)[0];
+    const due = autoLaunchDue(st.sessions, this.d.cfg.autoLaunch, new Set(this.#autoDone.keys()), st.now, this.#autoLast)[0];
     if (!due) return;
     this.#autoDone.set(autoLaunchKey(due.session, due.text), st.now);
+    this.#autoLast.set(autoLaunchRepeatKey(due.session, due.text), st.now);
     const label = psString(due.session.title ?? due.session.name);
     const err = await this.launch(Number(due.session.pid), due.text);
     if (err) this.notify('waiting', due.session, T(`${label} : proposition non lancée`, `${label}: suggestion not launched`), `💡 ${due.text} — ${err}`);
