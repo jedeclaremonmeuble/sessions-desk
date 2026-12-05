@@ -1487,3 +1487,10 @@ select.modelpick.sending { cursor:progress; color:var(--shell); }
 .chanpick .cchan .n { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .chanpick select { flex:none; font:inherit; font-size:calc(12px * var(--subk, 1)); padding:2px 6px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
 .chanpick .tx, .chanpick .lerr { color:var(--mute); font-size:calc(11px * var(--subk, 1)); }
+/* Vue des conversations : onglets « Fils » / « Canaux », filtre, sections par canal (page/teams.js). */
+.ctabs { display:flex; gap:4px; align-items:flex-end; margin-top:10px; max-width:1100px; border-bottom:1px solid var(--line); }
+.ctabs button { padding:6px 14px; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--mute); font:inherit; cursor:pointer; margin-bottom:-1px; }
+.ctabs button.on { color:var(--ink); font-weight:600; border-bottom-color:var(--ink); }
+.ctabs button .n { margin-left:6px; padding:0 6px; border-radius:9px; background:var(--ask); color:var(--bg); font-size:calc(11px * var(--subk, 1)); font-weight:600; }
+.ctabs .cfilter { margin:0 0 5px auto; width:240px; max-width:50%; font:inherit; font-size:calc(12px * var(--subk, 1)); padding:3px 8px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+.chats .chead.csec { margin-top:16px; padding-top:8px; border-top:1px solid var(--line); align-items:center; } .chats .chead.csec button { font-size:calc(12px * var(--subk, 1)); padding:2px 8px; font-weight:400; }

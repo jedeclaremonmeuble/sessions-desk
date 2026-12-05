@@ -163,6 +163,37 @@ describe('canaux suivis', () => {
       lost: [{ team: T1, id: '19:parti@thread.v2', name: '19:parti@thread.v2', kind: '', level: 'mine' }] });
     expect(channelChoices(null, null)).toEqual({ teams: [], lost: [], count: 0 });
   });
+  test('onglets : « Fils » toujours, « Canaux » dès qu’un canal est suivi ; chacun compte ce qu’il reste à y traiter', () => {
+    const chatTabs = extract('chatTabs', 'rows, followed');
+    const R = [
+      { chatId: 'c1', type: 'oneOnOne', ball: 'reply', unseen: true }, { chatId: 'c2', type: 'group', ball: 'none', unseen: true }, { chatId: 'c3', type: 'meeting', ball: 'none', unseen: false },
+      { chatId: 'k1', type: 'channel', ball: 'reply', unseen: false }, { chatId: 'k2', type: 'channel', ball: 'none', unseen: true }, { chatId: 'k3', type: 'channel', ball: 'session', unseen: false },
+    ];
+    expect(chatTabs(R, 2)).toEqual([{ key: 'chats', count: 3, todo: 2 }, { key: 'chan', count: 3, todo: 2 }]);
+    expect(chatTabs(R.slice(0, 3), 0)).toEqual([{ key: 'chats', count: 3, todo: 2 }]);
+    expect(chatTabs(R.slice(0, 3), 1)).toEqual([{ key: 'chats', count: 3, todo: 2 }, { key: 'chan', count: 0, todo: 0 }]);
+    expect(chatTabs(null, 0)).toEqual([{ key: 'chats', count: 0, todo: 0 }]);
+  });
+  test('onglet « Canaux » : une section par canal, ceux qui ont du « à voir » d’abord, puis le plus récent', () => {
+    const channelSections = extract('channelSections', 'rows');
+    const A = 'canal:00000000-0000-4000-8000-000000000001:19:a@thread.v2', B = 'canal:00000000-0000-4000-8000-000000000001:19:b@thread.v2', C = 'canal:00000000-0000-4000-8000-000000000001:19:c@thread.v2';
+    const rows = [
+      { chatId: A + ':1796400000100', place: 'Produit › Support', unseen: true, lastAt: 50 }, { chatId: B + ':1796400000200', place: 'Produit › Projet', unseen: false, lastAt: 900 },
+      { chatId: A + ':1796400000300', place: 'Produit › Support', unseen: false, lastAt: 40 }, { chatId: C + ':1796400000400', place: 'Produit › Annonces', unseen: false, lastAt: 950 },
+    ];
+    const s = channelSections(rows);
+    expect(s.map((x: any) => [x.chan, x.title, x.fresh, x.lastAt, x.rows.map((r: any) => r.lastAt)])).toEqual([[A, 'Produit › Support', 1, 50, [50, 40]], [C, 'Produit › Annonces', 0, 950, [950]], [B, 'Produit › Projet', 0, 900, [900]]]);
+    expect(s.every((x: any) => x.key === 'chan')).toBe(true);
+    expect(channelSections(null)).toEqual([]);
+  });
+  test('filtre : chaque mot, dans le nom, le canal, l’auteur, l’extrait ou les messages à lire, sans casse ni accents', () => {
+    const chatMatches = extract('chatMatches', 'r, q');
+    const r = { label: 'Problème de facture', place: 'Produit › Support', lastFrom: 'Camille Durand', excerpt: 'Le relevé est arrivé', news: [{ from: 'Élodie Martin', text: 'voir la pièce jointe' }] };
+    for (const q of ['', '   ', 'probleme', 'FACTURE support', 'durand releve', 'elodie jointe']) expect(chatMatches(r, q), q).toBe(true);
+    for (const q of ['devis', 'facture devis']) expect(chatMatches(r, q), q).toBe(false);
+    expect(chatMatches({}, 'x')).toBe(false);
+    expect(chatMatches({}, '')).toBe(true);
+  });
   test('le canal d’une conversation : sa clé sans le post', () => {
     expect(channelOf(K + ':1796403684239')).toBe(K);
     expect(channelOf(K)).toBeNull();
