@@ -959,13 +959,14 @@ export class Dashboard {
     const c = this.screenChk.get(String(s.pid));
     return Boolean(c && c.mark === (Number(s.statusUpdatedAt) || 0) && c.btw);
   }
-  /** Get-BusyFix */
+  /** Get-BusyFix. Avant SCREEN_AFTER_MS (sans hook), l'écran est déjà lu toutes les 3 s, mais seulement pour le verbe du
+   *  tour et l'aparté « /btw » : un écran calme si tôt ne corrige pas le statut (le tour peut ne pas être encore dessiné). */
   async busyFix(s: Record<string, unknown>, now: number): Promise<{ since: number; via: string } | null> {
     const key = String(s.pid); const mark = Number(s.statusUpdatedAt) || 0;
     if (!ieq(psString(s.status), 'busy')) { this.screenChk.delete(key); return null; }
     const stop = this.stops.get(psString(s.sessionId)) ?? 0;
     const hooked = stop > mark && now - stop >= HOOK_SETTLE_MS;
-    if (!hooked && now - mark < SCREEN_AFTER_MS) { this.screenChk.delete(key); return null; }
+    const early = !hooked && now - mark < SCREEN_AFTER_MS;
     let c = this.screenChk.get(key);
     if (!c || c.mark !== mark) { c = { mark, at: 0, idleSince: 0, logged: false, hookRead: false }; this.screenChk.set(key, c); }
     if (now - c.at >= 3000 || (hooked && !c.hookRead)) {
@@ -974,11 +975,12 @@ export class Dashboard {
       try { t = await this.driver.call('read', { pid: Number(s.pid) }); } catch { /* console illisible */ }
       const idle = !t ? hooked : Dashboard.screenIdle(t);
       c.spin = idle ? null : Dashboard.screenSpin(t);
-      c.btw = !idle && Boolean(t) && btwOpen(t as string);
+      c.btw = Boolean(t) && btwOpen(t as string);
+      if (early) return null;
       c.read = t ? 'ok' : 'unreadable'; c.proof = idle ? null : Dashboard.busyProof(t);
       if (!idle) c.idleSince = 0; else if (!c.idleSince) c.idleSince = now;
     }
-    if (!c.idleSince || (!hooked && now - c.idleSince < IDLE_CONFIRM_MS)) return null;
+    if (early || !c.idleSince || (!hooked && now - c.idleSince < IDLE_CONFIRM_MS)) return null;
     const via = hooked ? 'hook' : 'screen';
     if (!c.logged) {
       c.logged = true;

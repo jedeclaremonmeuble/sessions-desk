@@ -234,7 +234,7 @@ longer explanations.
   shows the question and the answer ("Claude is answering…" until it is written), with ↑/↓ to scroll a long answer,
   Copy, and Close (Esc). While the frame is open no message reaches the session, so close it once read.
   The mosaic shows it on the session's tile too, with ↑/↓ to scroll a long answer, Copy and Close — also while the
-  session works, as soon as the server reads its screen (from 30 s into the turn).
+  session works, within a few seconds.
 - **Interrupt** — while a session works, **⏹ Interrupt** in its action bar stops the turn, like Esc in the terminal.
   The server types Esc only if the screen still shows the turn running (`esc to interrupt`), never into a dialog.
 - **Start, fork, reopen, close** — new session in a folder or in a fresh git worktree (created on the repository's
