@@ -115,7 +115,7 @@ export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
-export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -303,6 +303,7 @@ export class Server {
     this.handoffs = new Handoffs({
       sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
       launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model), close: (pid) => this.actions.close(pid, false),
+      copyFolder: (from, to) => { this.d.folders.copy(from, to, nowMs()); },
       copyTags: (from, to) => { for (const t of d.sessionTags(from) ?? []) d.setTag(to, t.axis, t.v, true); },
       follow: (from, to) => this.#handoffFollow(from, to),
       followPart: (from, to, chats) => this.teams.followPart(from, to, chats, nowMs()),
@@ -365,6 +366,7 @@ export class Server {
     step('relance différée', () => { this.later.drop(from); });
     step('compte rendu', () => { this.reports.move(from, to); });
     step('filiation', () => { this.d.lineage.move(from, to, nowMs()); });
+    step('dossier', () => { this.d.folders.copy(from, to, nowMs()); });
     step('mandat de délégation', () => { this.d.delegations.move(from, to, nowMs()); });
     step('points', () => { this.d.points.move(from, to); });
     if (this.cfg.modules.environments) step('environnement', () => {
@@ -1270,6 +1272,14 @@ export class Server {
           break;
         }
         case '/api/fav': this.d.setFav(q.get('id') ?? '', q.get('on') === '1'); body = '{"ok":true}'; break;
+        case '/api/session-folder': {                            // la session rangée dans un dossier (folders.ts)
+          const j = await payload();
+          const id = isObjBody(j) ? pget(j, 'id') : null, path = isObjBody(j) ? pget(j, 'path') : null;
+          if (typeof id !== 'string' || typeof path !== 'string') { status = 400; body = '{}'; break; }
+          const err = this.d.folders.set(id, path, nowMs());
+          body = JSON.stringify(err ? { error: err } : { ok: true, path: this.d.folders.get(id, nowMs()) });
+          break;
+        }
         case '/api/recent': if (this.d.touchRecent(q.get('k') ?? '')) body = '{"ok":true}'; else { status = 400; body = '{}'; } break;   // session consultée dans une page
         case '/api/page-doc': body = JSON.stringify(this.d.doc(q.get('k') ?? '')); break;   // le texte d'un document de la page, demandé quand sa date a bougé
         case '/api/page-doc/save': {                      // un texte long que la page veut retrouver sur un autre appareil (vide : effacé)
@@ -1514,6 +1524,7 @@ export class Server {
             // Filiation (lineage.ts) : la page range la fille sous sa mère.
             const parent = psString(pget(j, 'parent')).trim() || reportTo;
             if (!error && parent) this.d.lineage.set(sessionId, parent, nowMs());
+            if (!error && parent) this.d.folders.copy(parent, sessionId, nowMs());   // la fille naît dans le dossier de sa mère
             if (!error && delegated) this.d.delegations.use(mother, sessionId, nowMs());
             body = JSON.stringify(error ? { error } : { error, sessionId });
           }

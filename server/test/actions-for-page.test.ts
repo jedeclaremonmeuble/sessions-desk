@@ -19,7 +19,7 @@ const open = (status: string, more: object = {}) => ({ kind: 'open', key: 'k', s
 describe('actionsFor : session ouverte', () => {
   test('inactive : tout est jouable, l’onglet est le geste principal', () => {
     const l = actionsFor(open('idle'));
-    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'delegate', 'fork', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'delegation', 'handoffAuto', 'detach']);
+    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'folder', 'delegate', 'fork', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'delegation', 'handoffAuto', 'detach']);
     expect(main(l)).toEqual(['focus']);
     // Déjà remise à plus tard : un seul geste, l'annuler ; au travail : rien à remettre.
     expect(ids(actionsFor(open('idle'), { snoozed: true })).filter((i: string) => i.startsWith('later'))).toEqual(['laterOff']);
@@ -95,18 +95,18 @@ describe('actionsFor : fermeture en cours', () => {
 describe('actionsFor : autres cas', () => {
   test('fermée : rouvrir en principal, masquer / ré-afficher, ni fermer ni relancer', () => {
     const l = actionsFor({ kind: 'closed', key: 'k' });
-    expect(ids(l)).toEqual(['reopen', 'copy', 'fav', 'fork', 'write', 'hide']);
+    expect(ids(l)).toEqual(['reopen', 'copy', 'fav', 'folder', 'fork', 'write', 'hide']);
     expect(main(l)).toEqual(['reopen']);
     expect(get(actionsFor({ kind: 'closed', key: 'k', hidden: true }), 'hide').label).toBe('Ré-afficher dans la liste');
   });
   test('fermée, réouverture en cours : le bouton le dit, grisé, et ne se repropose pas', () => {
     const l = actionsFor({ kind: 'closed', key: 'k' }, { reopening: true });
     expect(get(l, 'reopen')).toMatchObject({ label: 'Réouverture en cours…', disabled: true, busy: true, primary: false });
-    expect(ids(l)).toEqual(['reopen', 'copy', 'fav', 'fork', 'write', 'hide']);
+    expect(ids(l)).toEqual(['reopen', 'copy', 'fav', 'folder', 'fork', 'write', 'hide']);
   });
-  test('automate sans terminal : seulement le favori, aucune principale', () => {
+  test('automate sans terminal : seulement le favori et le dossier, aucune principale', () => {
     const l = actionsFor(open('busy', { headless: true }));
-    expect(ids(l)).toEqual(['fav']);
+    expect(ids(l)).toEqual(['fav', 'folder']);
     expect(main(l)).toEqual([]);
   });
   test('run du lanceur : « Reprendre » seulement une fois terminé et s’il a une session', () => {

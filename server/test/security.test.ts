@@ -108,7 +108,7 @@ describe('changer de compte Claude (claude auth login)', () => {
     expect(ACTIONS.has('/api/account/remote-state')).toBe(false);
     // Session consultée : une écriture d'état, permise à distance au propriétaire comme le favori.
     expect(REMOTE_OK.has('/api/page-doc')).toBe(true); expect(ACTIONS.has('/api/page-doc')).toBe(false);   // lecture d'un document de la page
-    for (const p of ['/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save']) { expect(ACTIONS.has(p), p).toBe(true); expect(REMOTE_NEVER.has(p), p).toBe(false); expect(REMOTE_OK.has(p), p).toBe(false); }
+    for (const p of ['/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save']) { expect(ACTIONS.has(p), p).toBe(true); expect(REMOTE_NEVER.has(p), p).toBe(false); expect(REMOTE_OK.has(p), p).toBe(false); }
     // Consommation par compte : une lecture, comme la liste des sessions fermées.
     expect(REMOTE_OK.has('/api/consumption')).toBe(true);
     expect(ACTIONS.has('/api/consumption')).toBe(false);

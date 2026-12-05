@@ -214,6 +214,8 @@ export interface HandoffDeps {
   /** /exit, jamais forcé (Actions.close). */
   close(pid: number): Promise<Record<string, unknown>>;
   copyTags(from: string, to: string): void;
+  /** La session neuve naît dans le dossier de l'ancienne (folders.ts), passation comme sujet détaché. */
+  copyFolder?(from: string, to: string): void;
   /** La session neuve est apparue : ce qui tenait à l'identifiant de l'ancienne la suit (favori, environnement de test
    *  déclaré, fils Teams, réponses attendues, validations métier — voir Server.#handoffFollow). */
   follow(from: string, to: string): void;
@@ -275,6 +277,7 @@ export class Handoffs {
       if (step.kind === 'fail') this.#set(j, 'failed', step.note);
       else if (step.kind === 'launch') {
         if (!j.subject) try { this.deps.copyTags(j.from, j.to); } catch { /* tags seulement */ }
+        try { this.deps.copyFolder?.(j.from, j.to); } catch { /* dossier seulement */ }
         const err = j.subject ? await this.deps.launch(j.cwd, detachResumePrompt(j.file, j.from, j.subject, j.chats ?? []), j.to, sessionName(j.subject), j.model ?? null)
           : await this.deps.launch(j.cwd, resumePrompt(j.file, j.from), j.to, sessionName(j.title), j.model ?? null);
         if (err) this.#set(j, 'failed', err); else this.#set(j, 'starting');
