@@ -1114,6 +1114,9 @@ body.ro .crow .cb button { display:none; }
 #newform .nf-cost { margin-top:6px; font-size:calc(12px * var(--subk, 1)); color:var(--ask); }
 .cfgerr { margin:6px 0; padding:6px 10px; border:1px solid var(--waiting); border-radius:6px; color:var(--waiting); font-size:calc(12px * var(--subk, 1)); word-break:break-word; }
 /* Commandes « / » : menu sous la zone de saisie, notes d'avertissement, boutons de raccourci. */
+.rsearch { flex-basis:100%; width:100%; box-sizing:border-box; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; margin-top:6px; padding:6px 8px; background:var(--card); border:1px solid var(--line); border-radius:6px; font-size:13px; }
+.rsearch .rslab { color:var(--mute); white-space:nowrap; } .rsearch input { flex:1; min-width:160px; padding:4px 8px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:4px; }
+.rsearch .rshit { flex-basis:100%; white-space:pre-wrap; overflow-wrap:anywhere; max-height:120px; overflow:auto; font-family:ui-monospace, Consolas, monospace; font-size:calc(12px * var(--subk, 1)); } .rsearch .rshit.none { color:var(--mute); font-family:inherit; }
 .slashmenu { flex-basis:100%; width:100%; max-height:260px; overflow:auto; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:4px; font-size:13px; }
 .slashmenu .srow { display:flex; gap:10px; align-items:baseline; padding:3px 8px; border-radius:4px; cursor:pointer; }
 .slashmenu .srow.sel, .slashmenu .srow:hover { background:var(--line); } .slashmenu .srow.info { cursor:default; background:none; }
