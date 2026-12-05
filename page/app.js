@@ -5626,15 +5626,40 @@ async function mosaicRecommended(it, id, last) {
   }, () => mosaicMode);
   return sent;
 }
-// L'APARTÉ « /btw » dans la tuile : la question, la réponse lue à l'écran (renderBtw pour le détail), Copier, Fermer.
-// Fermer est une réponse comme une autre : la tuile part au clic, l'écran est relu avant la touche. Faire défiler une
-// réponse longue se fait dans le détail, au pavé ↑/↓.
+// Défilement de la réponse depuis la tuile : 4 flèches (une page du cadre), comme le pavé du détail. La tuile reste :
+// l'écran est relu avant (l'aparté est-il encore ouvert ?) puis après, pour montrer la partie de la réponse qui
+// s'affiche maintenant. Rend true si les touches sont parties.
+async function mosaicBtwScroll(it, k) {
+  if (mosaicSending) return false;
+  mosaicSending = true; let ok = false;
+  try {
+    const now = await mosaicScreen(it);
+    if (!now || !now.btw) { mosaicDlg.set(it.key, { dlg: now, sent: 0 }); mosaicNote(T('L’aparté n’est plus ouvert : rien n’a été envoyé — « ', 'The side question is no longer open: nothing was sent — "') + label(it) + T(' ».', '".')); return false; }
+    const r = await (await fetch(sx(it, '/api/keys?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ keys: Array.from({ length: 4 }, () => ({ k })), expect: BTW_CLOSE }) })).json();
+    if (r.error) { mosaicNote(T('Non envoyé : ', 'Not sent: ') + r.error); return false; }
+    ok = true;
+    await new Promise(res => setTimeout(res, 300));   // le terminal redessine le cadre
+    mosaicDlg.set(it.key, { dlg: await mosaicScreen(it), sent: 0 });
+  } catch { mosaicNote(T('Échec de la demande.', 'Request failed.')); }
+  finally { mosaicSending = false; mosaicNodes.delete(it.key); if (mosaicMode && data) renderMosaic(); }
+  return ok;
+}
+// L'APARTÉ « /btw » dans la tuile : la question, la réponse lue à l'écran (renderBtw pour le détail), ↑/↓ si elle
+// dépasse le cadre, Copier, Fermer. Fermer est une réponse comme une autre : la tuile part au clic, l'écran est relu
+// avant la touche. ↑/↓ laissent la tuile en place (mosaicBtwScroll).
 function mosaicBtwBox(it, dlg) {
   const b = dlg.btw, box = el('div', 'dlg mdlg btw');
   box.append(el('div', 'q', '/btw ' + b.question));
   box.append(el('div', 'btwans' + (b.pending ? ' wait' : ''), b.pending ? T('Claude répond…', 'Claude is answering…') : b.answer));
-  if (b.up || b.down) box.append(el('div', 'hint', T('La réponse dépasse le cadre du terminal : clic pour la faire défiler dans le détail.', 'The answer is longer than the terminal frame: click to scroll it in the detail.')));
+  if ((b.up || b.down) && !canWrite) box.append(el('div', 'hint', T('La réponse dépasse le cadre du terminal : la suite est dans le terminal.', 'The answer is longer than the terminal frame: the rest is in the terminal.')));
   const row = el('div', 'row keys');
+  if (canWrite && b.scroll) {
+    for (const [k, t, h] of [['Up', '↑', T('Remonte d’une page dans la réponse', 'Scrolls the answer up by a page')], ['Down', '↓', T('Descend d’une page dans la réponse', 'Scrolls the answer down by a page')]]) {
+      const x = el('button', null, t); x.title = h;
+      x.onclick = e => { e.stopPropagation(); x.disabled = true; void mosaicBtwScroll(it, k); };
+      row.append(x);
+    }
+  }
   if (!b.pending) {
     const cp = el('button', null, T('Copier', 'Copy')); cp.title = T('Copie la partie de la réponse affichée ici', 'Copies the part of the answer shown here');
     cp.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(b.answer).then(() => mosaicNote(T('Réponse de l’aparté copiée.', 'Side answer copied.')), () => mosaicNote(T('Copie refusée par le navigateur.', 'Copy refused by the browser.'))); };

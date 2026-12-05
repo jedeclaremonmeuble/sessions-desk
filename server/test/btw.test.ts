@@ -97,3 +97,30 @@ describe('mosaicScreen : l’aparté dans la tuile', () => {
   });
   test('pas d’aparté : la lecture ordinaire des dialogues', async () => { expect(await mosaicScreen(PROMPT)).toBeNull(); });
 });
+
+describe('mosaicBtwScroll : faire défiler la réponse depuis la tuile', () => {
+  const run = async (before: string, after: string, keysReply: any = {}) => {
+    const screens = [before, after], posts: any[] = [], dlg = new Map(), notes: string[] = [];
+    const mosaicScreen = async () => { const t = screens.shift()!; const b = parseBtw(t); return b ? { btw: b, sig: 'btw:' + JSON.stringify(b) } : null; };
+    const fetch = async (u: string, o: any) => { posts.push({ u, body: JSON.parse(o.body) }); return { json: async () => keysReply }; };
+    const f = new Function('mosaicScreen', 'fetch', 'sx', 'mosaicDlg', 'mosaicNote', 'mosaicNodes', 'renderMosaic', 'T', 'label', 'setTimeout',
+      `let mosaicSending = false; const mosaicMode = false, data = null, BTW_CLOSE = 'Esc to close';${cut(/\nasync function mosaicBtwScroll\(it, k\) \{[\s\S]*?\n\}\n/)}; return mosaicBtwScroll;`)(
+      mosaicScreen, fetch, (_it: unknown, u: string) => u, dlg, (n: string) => notes.push(n), new Map(), () => {}, (fr: string) => fr, () => 's', (fn: () => void) => fn());
+    const ok = await f({ key: 'k', pid: 7 }, 'Down');
+    return { ok, posts, entry: dlg.get('k'), notes };
+  };
+  test('aparté ouvert : 4 flèches, attendues sous « Esc to close », puis l’écran relu reste dans la tuile', async () => {
+    const r = await run(LONG, SHORT);
+    expect(r.ok).toBe(true);
+    expect(r.posts).toEqual([{ u: '/api/keys?pid=7', body: { keys: [{ k: 'Down' }, { k: 'Down' }, { k: 'Down' }, { k: 'Down' }], expect: 'Esc to close' } }]);
+    expect(r.entry).toMatchObject({ sent: 0, dlg: { btw: { question: 'combien font 17 fois 23 ?' } } });
+  });
+  test('aparté refermé entre-temps : rien ne part', async () => {
+    const r = await run(PROMPT, PROMPT);
+    expect(r.ok).toBe(false); expect(r.posts).toEqual([]); expect(r.notes[0]).toMatch(/plus ouvert/);
+  });
+  test('refus du serveur : dit, et la tuile n’est pas remplacée', async () => {
+    const r = await run(LONG, LONG, { error: 'non' });
+    expect(r.ok).toBe(false); expect(r.entry).toBeUndefined(); expect(r.notes[0]).toMatch(/non$/);
+  });
+});
