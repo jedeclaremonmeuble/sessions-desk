@@ -1046,7 +1046,8 @@ then accepts Esc, Up and Down with the expected text `Esc to close` only when `b
 frame at the bottom of the screen: the words alone can sit in a conversation, and an Esc there would stop the turn.
 The mosaic reads it the same way: `mosaicScreen` returns `{ btw, sig }` before any dialog with options, and
 `mosaicBtwBox` draws the tile (Copy; Close goes through `mosaicAnswerGo`, so the tile leaves and the screen is read
-again before the key). Only waiting sessions are read there, as for dialogs.
+again before the key). Its ↑/↓ go through `mosaicBtwScroll`: the tile stays, the screen is read before the keys (the
+frame still open) and after them (the part of the answer now shown). Only waiting sessions are read there, as for dialogs.
 
 After several questions, Claude Code shows a recap ("Submit answers" / "Cancel"). With `ui.autoSubmitAnswers`, an answer clicked in the page (detail or tile, never a key of the pad) is followed by
 `submitAfterAnswer`: it reads the screen until the recap shows and sends its first option by the ordinary path.
