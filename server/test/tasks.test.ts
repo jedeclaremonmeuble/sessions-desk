@@ -71,6 +71,17 @@ describe('état replié et vue', () => {
     const [id, line] = call('TaskCreate', { subject: 'Lot 1' }, { isSidechain: true });
     expect(tasksView(fold([line, result(id, { task: { id: '1', subject: 'Lot 1' } }), 'ligne cassée {']))).toBeNull();
   });
+  test('l’intitulé « en cours » (activeForm) est gardé quand il dit autre chose que l’intitulé', () => {
+    fresh();
+    const [c1, l1] = call('TaskCreate', { subject: 'Lot 1', activeForm: 'Lit le code' });
+    const [c2, l2] = call('TaskCreate', { subject: 'Lot 2', activeForm: 'Lot 2' });
+    const lines = [l1, result(c1, { task: { id: '1', subject: 'Lot 1' } }), l2, result(c2, { task: { id: '2', subject: 'Lot 2' } })];
+    expect(tasksView(fold(lines))!.items.map((t) => t.form)).toEqual(['Lit le code', undefined]);
+    const later = [...lines, ...update({ taskId: '2', activeForm: 'Écrit les tests' }), ...update({ taskId: '1', subject: 'Lit le code' })];
+    expect(tasksView(fold(later))!.items.map((t) => t.form)).toEqual([undefined, 'Écrit les tests']);
+    const [c3, l3] = call('TodoWrite', { todos: [{ content: 'Lot A', status: 'in_progress', activeForm: 'Avance le lot A' }] });
+    expect(tasksView(fold([l3, result(c3, {})]))!.items[0]!.form).toBe('Avance le lot A');
+  });
 });
 
 describe('TasksScan : dans la lecture partagée des transcripts', () => {

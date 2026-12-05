@@ -8,11 +8,12 @@ import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-const page = new Function(`${cut('stepHint')}${cut('stepsLaunched')}${cut('planRows')}${cut('taskRows')}; return { stepHint, stepsLaunched, planRows, taskRows };`)() as {
+const page = new Function(`${cut('stepHint')}${cut('stepsLaunched')}${cut('planRows')}${cut('taskRows')}${cut('taskSpinning')}; return { stepHint, stepsLaunched, planRows, taskRows, taskSpinning };`)() as {
   stepHint: (steps: unknown, text: string | null) => string;
   stepsLaunched: (steps: unknown, at: string | null) => { n: number; text: string }[];
   planRows: (steps: unknown) => { n: number; sub?: string; text: string; at: number | null; state: string }[];
-  taskRows: (tasks: unknown) => { id: string; text: string; at: number | null; state: string; own: boolean }[];
+  taskRows: (tasks: unknown) => { id: string; text: string; form?: string; at: number | null; state: string; own: boolean }[];
+  taskSpinning: (rows: unknown, verb: unknown) => string | null;
 };
 const split = { at: 1, items: [{ n: 1, text: 'Lecture', at: 5 }, { n: 2, sub: 'a', text: 'Reprise', at: 6 }, { n: 2, sub: 'b', text: 'Reprise' }, { n: 3, text: 'Tests' }], cur: ['2b'], for: 'enchaîne sur le lot 2b' };
 const AT = '2026-11-18T08:10:00.000Z';
@@ -83,5 +84,31 @@ describe('taskRows', () => {
     expect(page.taskRows(null)).toEqual([]);
     expect(page.taskRows({ items: 'x' })).toEqual([]);
     expect(page.taskRows({ items: [null, { id: '1' }, { id: '2', text: '' }] })).toEqual([]);
+  });
+});
+
+describe('taskSpinning : la tâche que la ligne d’activité du terminal anime', () => {
+  const rows = page.taskRows({ items: [
+    { id: '1', text: 'Lot 1 — lire et voir', state: 'done' },
+    { id: '2', text: 'Lot 2 — confier une conversation à une session', state: 'cur' },
+    { id: '3', text: 'Lot 3 — répondre depuis la page', state: 'cur', form: 'Écrit la réponse depuis la page' },
+    { id: '4', text: 'Lot 4 — ouvrir une session toute seule', state: '' },
+  ] });
+  test('l’intitulé de la tâche, ou son intitulé « en cours », parmi les tâches en cours', () => {
+    expect(page.taskRows({ items: [{ id: '3', text: 'Lot 3', state: 'cur', form: 'Écrit' }] })[0]!.form).toBe('Écrit');
+    expect(page.taskSpinning(rows, 'Lot 2 — confier une conversation à une session')).toBe('2');
+    expect(page.taskSpinning(rows, 'Écrit la réponse  depuis la page')).toBe('3');
+    expect(page.taskSpinning(rows, 'Lot 3 — répondre depuis la page')).toBe('3');
+  });
+  test('une ligne coupée à l’écran : son début suffit, s’il est assez long', () => {
+    expect(page.taskSpinning(rows, 'Lot 2 — confier une conv…')).toBe('2');
+    expect(page.taskSpinning(rows, 'Lot 2')).toBeNull();
+  });
+  test('rien pour un verbe du terminal, une tâche terminée ou à faire, ou sans liste', () => {
+    expect(page.taskSpinning(rows, 'Pondering')).toBeNull();
+    expect(page.taskSpinning(rows, 'Lot 1 — lire et voir')).toBeNull();
+    expect(page.taskSpinning(rows, 'Lot 4 — ouvrir une session toute seule')).toBeNull();
+    expect(page.taskSpinning([], 'Lot 2 — confier')).toBeNull();
+    expect(page.taskSpinning(rows, null)).toBeNull();
   });
 });

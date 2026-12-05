@@ -1663,7 +1663,18 @@ function planRows(steps) {
 // changement d'état. Pure (testée).
 function taskRows(tasks) {
   if (!tasks || !Array.isArray(tasks.items)) return [];
-  return tasks.items.filter(t => t && typeof t.text === 'string' && t.text).map(t => ({ id: String(t.id), text: t.text, at: t.at || null, state: t.state === 'done' || t.state === 'cur' ? t.state : '', own: true }));
+  return tasks.items.filter(t => t && typeof t.text === 'string' && t.text).map(t => ({ id: String(t.id), text: t.text, form: typeof t.form === 'string' && t.form ? t.form : undefined, at: t.at || null, state: t.state === 'done' || t.state === 'cur' ? t.state : '', own: true }));
+}
+// La tâche que nomme la ligne d'activité du terminal (`verb` de it.spin, « ✳ Lot 2 — … ») : Claude Code y écrit
+// l'intitulé « en cours » de sa tâche en cours. Rend son identifiant, que le bloc « Étapes » anime comme le terminal ;
+// null quand la ligne dit autre chose (« Pondering… »). Une ligne trop longue est coupée à l'écran : son début suffit.
+// Seules les tâches en cours comptent, l'intitulé exact avant un début. Pure (testée).
+function taskSpinning(rows, verb) {
+  const norm = v => String(v || '').replace(/\s+/g, ' ').replace(/…$/, '').trim().toLowerCase(), w = norm(verb);
+  if (w.length < 4 || !Array.isArray(rows)) return null;
+  const cur = rows.filter(r => r && r.own && r.state === 'cur'), names = r => [norm(r.form), norm(r.text)].filter(Boolean);
+  const hit = cur.find(r => names(r).includes(w)) || (w.length >= 12 ? cur.find(r => names(r).some(n => n.startsWith(w))) : null);
+  return hit ? hit.id : null;
 }
 // « → intitulé » à la suite d'une proposition ; null quand elle ne cite aucune étape.
 function stepRef(it, text) {
@@ -10466,7 +10477,8 @@ function stepsMsg(it) {
 function stepsDraw(it) {
   const box = $('steps'); if (!box) return;
   const own = taskRows(it.tasks), rows = own.length ? own : planRows(it.steps), col = box.tagName !== 'DETAILS', ci = col && rows.length && !own.length ? stepsMsg(it) : -1;
-  const sig = JSON.stringify([it.key, rows, ci]);
+  const spin = it.status === 'busy' && it.spin ? taskSpinning(own, it.spin.verb) : null;   // la tâche que le terminal anime
+  const sig = JSON.stringify([it.key, rows, ci, spin]);
   if (box.dataset.sig === sig) return;
   const slot = col ? $('ctxa-steps') : null, cnt = col ? $('ctxen') : null, nd = rows.filter(r => r.own ? r.state === 'done' : r.at).length, count = rows.length ? ' · ' + nd + '/' + rows.length : '';
   if (slot) slot.replaceChildren(); if (cnt) cnt.textContent = count;
@@ -10482,9 +10494,10 @@ function stepsDraw(it) {
   for (const r of rows) {
     const l = el('div', 'tw st ' + r.state);
     if (r.own) {
-      const when = r.at ? T(' depuis le ', ' since ') + new Date(r.at).toLocaleString(LOCALE) : '';
-      l.append(el('span', 'sn', r.state === 'cur' ? '▶' : r.state === 'done' ? '✓' : '·'), el('span', 'sx', r.text));
-      l.title = [r.text, (r.state === 'cur' ? T('En cours', 'In progress') : r.state === 'done' ? T('Terminée', 'Completed') : T('À faire', 'To do')) + when,
+      const when = r.at ? T(' depuis le ', ' since ') + new Date(r.at).toLocaleString(LOCALE) : '', live = r.id === spin;
+      if (live) { l.classList.add('live'); spinPhase(); }
+      l.append(el('span', 'sn', live ? '' : r.state === 'cur' ? '▶' : r.state === 'done' ? '✓' : '·'), el('span', live ? 'sx spinv' : 'sx', r.text));
+      l.title = [r.text, (live ? T('En cours, celle que le terminal anime en ce moment', 'In progress, the one the terminal is animating right now') : r.state === 'cur' ? T('En cours', 'In progress') : r.state === 'done' ? T('Terminée', 'Completed') : T('À faire', 'To do')) + when,
         T('Liste de tâches tenue par la session', 'Task list kept by the session')].join(' · ');
       box.append(l); continue;
     }
