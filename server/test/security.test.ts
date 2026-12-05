@@ -352,3 +352,11 @@ describe('passation : session neuve dans le dossier d’une session ouverte', ()
     expect(calls).toHaveLength(1);
   });
 });
+
+describe('rappel des prompts (recall.ts)', () => {
+  test('la liste que ↑ rappelle dans la zone de réponse : une lecture, permise à distance au propriétaire, jamais une action', () => {
+    expect(REMOTE_OK.has('/api/prompt-history')).toBe(true);
+    expect(ACTIONS.has('/api/prompt-history')).toBe(false);
+    expect(REMOTE_NEVER.has('/api/prompt-history')).toBe(false);
+  });
+});

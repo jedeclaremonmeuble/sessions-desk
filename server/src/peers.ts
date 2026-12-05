@@ -37,7 +37,7 @@ import { MAX_UPLOAD, uploadedName } from './upload.ts';
 export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MAX_PEERS = 8;
 /** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
-export const PEER_GET = new Set(['screen', 'transcript', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders', 'teams-share', 'teams-conversations', 'teams-thread']);
+export const PEER_GET = new Set(['screen', 'transcript', 'prompt-history', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders', 'teams-share', 'teams-conversations', 'teams-thread']);
 export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'point', 'teams-graph', 'teams-wait', 'teams-seen', 'teams-reply', 'teams-digest', 'teams-link', 'teams-room', 'teams-room-icon']);
 /** `/api/peer/<poste>/attach` : traitée ICI (recopie de pièces jointes vers le pair), jamais relayée telle quelle. */
 export const PEER_ATTACH = 'attach';
