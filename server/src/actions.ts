@@ -7,6 +7,7 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { run } from './gitpr.ts';
 import { quotaDialog } from './blocked.ts';
+import { screenMode } from './perm-mode.ts';
 import { draftHolds, promptDraft } from './prompt.ts';
 import { isFromSession, isRelance } from './quiet.ts';
 import { checkTag, Dashboard, type Session } from './state.ts';
@@ -252,6 +253,23 @@ export class Actions {
     try { code = await this.d.driver.call('sendKeys', { pid, items: ['Esc'] }); } catch { /* idem */ }
     addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, keys: ['#Esc'], interrupt: true }));
     return code === 0 ? null : T('console de la session inaccessible', 'session console unreachable');
+  }
+
+  /** CHANGER DE MODE DE PERMISSION : Maj+Tab, comme dans le terminal (normal → modifications acceptées → plan…). Session
+   *  inactive ou au travail seulement : dans un dialogue, Maj+Tab ferait autre chose. Rend le mode lu au pied de l'écran
+   *  juste après (perm-mode.ts), null s'il n'a pas pu être relu. */
+  async cycleMode(pid: number): Promise<{ error: string | null; mode: string | null }> {
+    const sess = await this.session(pid);
+    if (!sess) return { error: T('session introuvable', 'session not found'), mode: null };
+    if (!ieq(sess.status, 'idle') && !ieq(sess.status, 'busy')) return { error: ieq(sess.status, 'waiting') ? T('la session attend une réponse : réponds d’abord au dialogue', 'the session is waiting for an answer: answer the dialog first') : T(`pas de changement de mode dans cet état (statut ${psString(sess.status)})`, `no mode change in this state (status ${psString(sess.status)})`), mode: null };
+    let code = 2;
+    try { code = await this.d.driver.call('sendKeys', { pid, items: ['\u0001ShiftTab'] }); } catch { /* idem */ }
+    addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, keys: ['#ShiftTab'], mode: true }));
+    if (code !== 0) return { error: T('console de la session inaccessible', 'session console unreachable'), mode: null };
+    await sleep(Math.min(400, this.settleMs || 1));
+    let scr: unknown = null;
+    try { scr = await this.d.driver.call('read', { pid }); } catch { /* idem */ }
+    return { error: null, mode: typeof scr === 'string' ? screenMode(scr) : null };
   }
 
   /** FERMER LE DIALOGUE DE LIMITE D'USAGE d'une session qui attend dessus : Échap, qui y vaut « s'arrêter et

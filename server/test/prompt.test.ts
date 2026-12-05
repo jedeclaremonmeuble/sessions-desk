@@ -137,3 +137,21 @@ describe('touches sur une session inactive', () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe('Maj+Tab : mode de permission suivant (cycleMode)', () => {
+  test('session inactive ou au travail : Maj+Tab tapé, puis le mode relu au pied de l’écran', async () => {
+    onScreen = ['● réponse', BAR, '❯ ', BAR, '  ⏸ plan mode on (shift+tab to cycle)'].join('\n');
+    expect(await actions().cycleMode(PID)).toEqual({ error: null, mode: 'plan' });
+    expect(typed()).toEqual([{ op: 'sendKeys', args: { pid: PID, items: ['\u0001ShiftTab'] } }]);
+    status = 'busy'; calls = [];
+    onScreen = ['● réponse', BAR, '❯ ', BAR, '  ? for shortcuts'].join('\n');
+    expect(await actions().cycleMode(PID)).toEqual({ error: null, mode: 'default' });
+  });
+  test('dialogue ouvert ou terminal revenu à l’invite PowerShell : aucune touche', async () => {
+    status = 'waiting';
+    expect((await actions().cycleMode(PID)).error).toMatch(/attend une réponse/);
+    status = 'shell';
+    expect((await actions().cycleMode(PID)).error).toMatch(/pas de changement de mode/);
+    expect(typed()).toEqual([]);
+  });
+});
