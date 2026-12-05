@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoLaunchDue, autoLaunchKey, parseAutoLaunch } from '../src/auto-launch.ts';
+import { autoLaunchDue, autoLaunchKey, autoLaunchRepeatKey, parseAutoLaunch, REPEAT_GAP_MS } from '../src/auto-launch.ts';
 import type { Session } from '../src/state.ts';
 import { Watch } from '../src/watch.ts';
 
@@ -53,6 +53,15 @@ describe('autoLaunchDue', () => {
     expect(autoLaunchDue([s], rule, done, NOW)).toEqual([]);
     expect(autoLaunchDue([sess({ statusSince: NOW - 30_000 })], rule, done, NOW)).toHaveLength(1);
   });
+
+  test('la même proposition, sur la même session, pas de nouveau avant REPEAT_GAP_MS, même à un autre tour', () => {
+    const s = sess({ statusSince: NOW - 30_000 });
+    const last = new Map([[autoLaunchRepeatKey(s, 'purge le worktree wt-a'), NOW - 60_000]]);
+    expect(autoLaunchDue([s], rule, new Set(), NOW, last)).toEqual([]);
+    expect(autoLaunchDue([sess({ suggestion: 'purge les wt' })], rule, new Set(), NOW, last)).toHaveLength(1);
+    expect(autoLaunchDue([sess({ sessionId: '22222222-2222-2222-2222-222222222222' })], rule, new Set(), NOW, last)).toHaveLength(1);
+    expect(autoLaunchDue([s], rule, new Set(), NOW + REPEAT_GAP_MS, last)).toHaveLength(1);
+  });
 });
 
 describe('Watch : lancement sans clic', () => {
@@ -91,6 +100,16 @@ describe('Watch : lancement sans clic', () => {
     await w.tick(st); await w.tick(st);
     expect(n).toBe(1);
     expect(toasts).toHaveLength(1);
+  });
+
+  test('une session qui repropose la même ligne à chaque tour n’est pas relancée en boucle', async () => {
+    const { d } = fake();
+    const sent: string[] = [];
+    const w = new Watch(d as never, { enabled: false } as never, null, async (_pid, text) => { sent.push(text); return null; });
+    for (let i = 0; i < 5; i++) await w.tick({ now: NOW + i * 25_000, sessions: [sess({ statusSince: NOW + i * 25_000 - 21_000 })] });
+    expect(sent).toEqual(['purge le worktree wt-a']);
+    await w.tick({ now: NOW + REPEAT_GAP_MS + 30_000, sessions: [sess({ statusSince: NOW + REPEAT_GAP_MS })] });
+    expect(sent).toHaveLength(2);
   });
 
   test('instance à côté du principal : rien n’est lancé', async () => {

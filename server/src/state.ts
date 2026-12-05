@@ -13,6 +13,7 @@ import type { Config } from './config.ts';
 import type { Driver } from './driver.ts';
 import { modulesView } from './modules.ts';
 import { broadcastRows, isHistoryFromSession, lastNewsAt, lastReplyAt, turnEndOf } from './quiet.ts';
+import { expandPasted, recallList, type RecallRow } from './recall.ts';
 import { bgTasksNow, interruptionNow, type BgTask, type Interruption } from './hook-events.ts';
 import { KeptSuggestions, lastTurn } from './kept-suggestion.ts';
 import { modelSwitch } from './model-switch.ts';
@@ -322,6 +323,8 @@ export class Dashboard {
   /** Les messages tapés par une AUTRE session (commande `sd`) et les diffusions (même texte dans plusieurs sessions
    *  au même moment) : ils ne disent pas le sujet de celle qui les reçoit. */
   foreignPrompts = new WeakSet<Prompt>();
+  /** Lignes de `history.jsonl` pour ↑ / ↓ dans la zone de réponse (recall.ts) : texte entier, collages remis en place. */
+  recallRows: RecallRow[] = [];
   histLen = -1;
   seen = new Map<string, number>();
   favs = new Set<string>();
@@ -708,7 +711,7 @@ export class Dashboard {
     if (!read) return;                        // disque muet : les prompts connus restent, relu au tour suivant
     this.histLen = read.size >= 0 ? read.size : size;
     const p = new Map<string, Prompt[]>();
-    const rows: { sid: string; at: unknown; display: string }[] = [], made: Prompt[] = [];
+    const rows: { sid: string; at: unknown; display: string }[] = [], made: Prompt[] = [], recall: RecallRow[] = [];
     for (const l of read.lines) {
       let h: Record<string, unknown>;
       try { h = JSON.parse(l); } catch { continue; }
@@ -719,10 +722,14 @@ export class Dashboard {
       const pr: Prompt = { at: h.timestamp ?? null, text: d.slice(0, Math.min(400, d.length)) };
       if (isHistoryFromSession(d, h.pastedContents)) this.foreignPrompts.add(pr);
       list.push(pr); rows.push({ sid, at: h.timestamp, display: d }); made.push(pr);
+      recall.push({ sid, project: psString(h.project), text: expandPasted(d, h.pastedContents), foreign: false });
     }
     for (const i of broadcastRows(rows)) this.foreignPrompts.add(made[i]!);
-    this.prompts = p;
+    made.forEach((pr, i) => { if (this.foreignPrompts.has(pr)) recall[i]!.foreign = true; });
+    this.prompts = p; this.recallRows = recall;
   }
+  /** Prompts à rappeler par ↑ dans la zone de réponse de la session `id` (dossier `cwd`), du plus récent au plus ancien. */
+  recallPrompts(id: string, cwd: string): string[] { return recallList(this.recallRows, id, cwd); }
   getPrompts(id: string, count: number): Prompt[] { const l = this.prompts.get(id); return l ? l.slice(-count) : []; }
   /** Sujet ACTUEL d'une session : le dernier ticket (module « tickets », ex. HD-xxxxxx) cité dans SES prompts tapés (tous, pas seulement les 6 affichés),
    *  sauf s'il est déjà dans le premier message (pas de changement de sujet). Un message tapé par une autre session ne

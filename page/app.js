@@ -4393,9 +4393,15 @@ function laterPlan(items, pending) {
   return items.filter(it => it.kind === 'open' && !it.headless && !!it.sessionId && it.status !== 'idle' && !(pending && pending[it.sessionId]));
 }
 const laterPending = () => { const p = (data && data.relaunchLater) || {}; return allItems().filter(it => it.kind === 'open' && it.sessionId && p[it.sessionId]).map(it => ({ it, why: p[it.sessionId].why || '' })); };
+// ARRÊTÉES PAR LA LIMITE D'USAGE : les sessions d'ici, avec terminal, dont le dernier tour s'est fini sur la limite
+// (`apiError` rate_limit) — au repos, ou bloquées sur le dialogue de limite, que le serveur ferme lui-même avant de
+// relancer (relaunch-later.ts). Sans lien avec un changement de compte. Pure (testée).
+function quotaStopped(items) {
+  return items.filter(it => it.kind === 'open' && !it.headless && !!it.sessionId && it.apiError === 'rate_limit' && (it.status === 'idle' || it.status === 'waiting'));
+}
 const formerItems = () => allItems().filter(it => it.kind === 'open' && !it.headless && it.formerAccount);
 const restartSig = () => { const all = allItems(), p = restartPlan(all); return (canWrite ? 'w' : 'r') + (restartRunning() ? '!' + ((data && data.relaunching && data.relaunching.stage) || '') : '') + (reloadingAll ? '~' : '') + p.go.map(it => it.key + it.state).join(',') + '|' + p.skip.map(s => s.it.key).join(',')
-  + '|' + laterPlan(all, data && data.relaunchLater).map(it => it.key).join(',') + '|' + laterPending().map(x => x.it.key + x.why).join(',') + '|' + formerItems().map(it => it.key + it.status).join(',') + '|' + lateItems().map(it => it.key + it.status).join(','); };
+  + '|' + laterPlan(all, data && data.relaunchLater).map(it => it.key).join(',') + '|' + laterPending().map(x => x.it.key + x.why).join(',') + '|' + formerItems().map(it => it.key + it.status).join(',') + '|' + lateItems().map(it => it.key + it.status).join(',') + '|' + quotaStopped(all).map(it => it.key + it.status).join(','); };
 let restartingMany = false;         // demande en vol
 // La relance groupée tourne EN FOND sur le serveur (jusqu'à une minute) : la demande répond tout de suite, l'état publie
 // l'étape en cours (`relaunching`) et la page annonce le bilan quand il arrive. Une seule à la fois.
@@ -4437,6 +4443,7 @@ async function restartMany(o = {}) {
   const plan = restartPlan(items), go = plan.go, skip = plan.skip.filter(s => !lateKeys.has(s.it.key));
   if (!go.length && !late.length) return say(T('aucune session à relancer', 'no session to restart'));
   const lateText = late.length ? T('\n\nÀ la fin de leur tour (' + late.length + ') :\n', '\n\nAt the end of their turn (' + late.length + '):\n') + late.map(it => '• ' + label(it)).join('\n')
+    + (quotaStopped(late).length ? T('\nUn dialogue de limite d’usage ouvert est fermé par le serveur (Échap : « s’arrêter et attendre »), puis la session est relancée.', '\nAn open usage limit dialog is closed by the server (Esc: "stop and wait"), then the session is restarted.') : '')
     + T('\nLe serveur relance chacune dès qu’elle est au repos, sans autre question ; une demande est abandonnée après 12 h, et s’annule depuis la vue d’ensemble.', '\nThe server restarts each one as soon as it is idle, without asking again; a request is dropped after 12 h, and can be cancelled from the overview.') : '';
   if (!go.length) {
     if (!await ask((o.lead || '') + T('Relancer ' + plural(late.length, 'session', 'sessions') + ' à la fin de ' + (late.length > 1 ? 'leur' : 'son') + ' tour ?', 'Restart ' + plural(late.length, 'session', 'sessions') + ' at the end of ' + (late.length > 1 ? 'their' : 'its') + ' turn?') + lateText, T('Relancer en fin de tour', 'Restart at end of turn'))) return;
@@ -4507,7 +4514,7 @@ async function reloadPluginsAll() {
 }
 function restartPanel() {
   if (!canWrite) return null;
-  const all = allItems(), { go, skip } = restartPlan(all), late = laterPlan(all, data && data.relaunchLater), pend = laterPending(), former = formerItems(), old = lateItems();
+  const all = allItems(), { go, skip } = restartPlan(all), late = laterPlan(all, data && data.relaunchLater), pend = laterPending(), former = formerItems(), old = lateItems(), quota = quotaStopped(all).filter(it => !(data && data.relaunchLater && data.relaunchLater[it.sessionId]));
   if (!go.length && !skip.length && !late.length && !pend.length) return null;
   const sec = ovSec('', T('Relancer les sessions', 'Restart sessions'), go.length), wrap = el('div', 'ovbody'); sec.append(wrap);
   const act = el('div', 'actions');
@@ -4523,6 +4530,11 @@ function restartPanel() {
     const v = el('button', null, T('Sur une ancienne version de Claude Code : ' + old.length + '…', 'On an older Claude Code version: ' + old.length + '…')); v.type = 'button'; v.disabled = restartRunning();
     v.title = T('Ne relance que les sessions dont le process a démarré sur une version plus ancienne que celle installée (v' + installedFor(old[0]) + ') : les inactives tout de suite, les autres à la fin de leur tour.', 'Restarts only the sessions whose process started on an older version than the installed one (v' + installedFor(old[0]) + '): the idle ones now, the others at the end of their turn.');
     const keys = new Set(old.map(it => it.key)); v.onclick = () => void restartMany({ only: it => keys.has(it.key), later: true }); act.append(v);
+  }
+  if (quota.length) {                                      // arrêtées par la limite d'usage : celles-là seulement, dialogue ouvert ou non
+    const q = el('button', null, T('Arrêtées par la limite d’usage : ' + quota.length + '…', 'Stopped by the usage limit: ' + quota.length + '…')); q.type = 'button'; q.disabled = restartRunning();
+    q.title = T('Ne relance que les sessions dont le dernier tour s’est arrêté sur la limite d’usage : les inactives tout de suite ; celles qui affichent le dialogue de limite dès que le serveur l’a fermé (Échap : « s’arrêter et attendre », rien n’est dépensé). À faire quand du quota est revenu, avec ou sans changement de compte.', 'Restarts only the sessions whose last turn stopped on the usage limit: the idle ones now; those showing the limit dialog as soon as the server has closed it (Esc: "stop and wait", nothing is spent). Do it when quota is back, with or without an account switch.');
+    const keys = new Set(quota.map(it => it.key)); q.onclick = () => void restartMany({ only: it => keys.has(it.key), later: true }); act.append(q);
   }
   if (late.length) {
     const l = el('button', null, T('À la fin de leur tour : ' + late.length + '…', 'At the end of their turn: ' + late.length + '…')); l.type = 'button';
@@ -5751,7 +5763,7 @@ async function mosaicReply(it) {
     let a = await post(false);
     if (a.unknownCommand && await unknownAsk(a.unknownCommand)) a = await post(true);
     if (a.error) { mosaicNote(T('Non envoyé à « ', 'Not sent to "') + label(it) + T(' » : ', '": ') + a.error); return false; }
-    draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); mosaicReplying.delete(it.key); mosaicNote(T('Envoyé à « ', 'Sent to "') + label(it) + T(' ».', '".'));
+    recallCache.delete(it.key); draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); mosaicReplying.delete(it.key); mosaicNote(T('Envoyé à « ', 'Sent to "') + label(it) + T(' ».', '".'));
     tick(); return true;
   }));
 }
@@ -5764,6 +5776,7 @@ function mosaicReplyBox(it) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); mosaicReply(it); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); }
   });
+  recallAttach(ta, () => byKey(it.key) || it);
   const go = el('button', 'primary', T('Envoyer', 'Send')); go.onclick = e => { e.stopPropagation(); mosaicReply(it); };
   const no = el('button', null, T('Annuler', 'Cancel')); no.title = T('Refermer la zone de réponse sans rien envoyer (le brouillon est gardé)  ( Échap )', 'Close the reply box without sending anything (the draft is kept)  ( Esc )');
   no.onclick = e => { e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); };
@@ -7984,6 +7997,64 @@ function lineKeys(e) {
   const ok = r.insert ? document.execCommand('insertText', false, r.insert) : document.execCommand('delete');
   if (!ok) { t.setRangeText(r.insert, r.from, r.to, 'end'); t.dispatchEvent(new Event('input')); }
 }
+// ── Rappel des prompts déjà tapés : ↑ / ↓ dans la zone de réponse, comme dans le terminal de Claude Code ──
+// ↑ (curseur sur la première ligne) remonte au prompt précédent, ↓ (curseur sur la dernière ligne) redescend, et
+// au-delà du plus récent revient le texte qu'on était en train de taper. La liste vient du serveur
+// (/api/prompt-history, recall.ts) : les prompts de la session, puis ceux des autres sessions du même dossier.
+// Après ↑ le curseur est en tête du texte rappelé (un ↑ de plus continue de remonter), après ↓ en fin.
+// Une frappe dans la zone arrête le parcours : le prochain ↑ repart du plus récent.
+// Calcul PUR (testé) : st = { idx, draft } (idx -1 : pas de parcours) → nouvel état, texte et curseur, ou null.
+function recallStep(list, st, dir, value, s, e) {
+  if (s !== e) return null;
+  if (dir < 0) {
+    if (value.lastIndexOf('\n', s - 1) >= 0 || st.idx + 1 >= list.length) return null;
+    const idx = st.idx + 1;
+    return { idx, draft: st.idx < 0 ? value : st.draft, value: list[idx], caret: 0 };
+  }
+  if (st.idx < 0 || value.indexOf('\n', s) >= 0) return null;
+  const idx = st.idx - 1, v = idx < 0 ? st.draft : list[idx];
+  return { idx, draft: st.draft, value: v, caret: v.length };
+}
+const recallCache = new Map();   // clé de session → { at, list } : relu si plus vieux que quelques secondes au début d'un parcours
+async function recallLoad(it, fresh) {
+  const c = recallCache.get(it.key);
+  if (c && (!fresh || Date.now() - c.at < 5000)) return c.list;
+  try {
+    const r = await (await fetch(sx(it, '/api/prompt-history?id=' + encodeURIComponent(it.sessionId || '') + '&cwd=' + encodeURIComponent(it.cwd || '')))).json();
+    const list = Array.isArray(r.prompts) ? r.prompts.filter(x => typeof x === 'string') : [];
+    recallCache.set(it.key, { at: Date.now(), list }); return list;
+  } catch { return c ? c.list : []; }
+}
+function recallAttach(ta, live) {
+  const st = { idx: -1, draft: '' };
+  ta.addEventListener('input', e => { if (e.isTrusted) st.idx = -1; });
+  ta.addEventListener('focus', () => { const it = live(); if (it && it.sessionId) void recallLoad(it, true); });
+  ta.addEventListener('keydown', async e => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
+    const it = live(); if (!it || !it.sessionId || ta.disabled) return;
+    const dir = e.key === 'ArrowUp' ? -1 : 1, v = ta.value, s = ta.selectionStart, en = ta.selectionEnd;
+    const cached = recallCache.get(it.key);
+    if (cached && st.idx < 0 && Date.now() - cached.at > 5000) void recallLoad(it, true);   // relue pour le prochain parcours
+    // Premier ↑ sans liste en main : on la demande, puis on applique si rien n'a bougé entre-temps.
+    if (!cached && dir < 0 && st.idx < 0 && v.lastIndexOf('\n', s - 1) < 0 && s === en) {
+      e.preventDefault(); e.stopPropagation();
+      const list = await recallLoad(it, true);
+      if (document.activeElement !== ta || ta.value !== v || ta.selectionStart !== s) return;
+      const r = recallStep(list, st, dir, v, s, en);
+      if (r) recallApply(ta, st, r); else ta.setSelectionRange(0, 0);   // rien à rappeler : ce que ↑ aurait fait
+      return;
+    }
+    const r = recallStep(cached ? cached.list : [], st, dir, v, s, en); if (!r) return;
+    e.preventDefault(); e.stopPropagation(); recallApply(ta, st, r);
+  });
+}
+function recallApply(ta, st, r) {
+  st.idx = r.idx; st.draft = r.draft;
+  slashShut = r.value;                                    // texte rappelé qui commence par « / » : pas de menu par-dessus
+  ta.value = r.value; ta.setSelectionRange(r.caret, r.caret);
+  ta.dispatchEvent(new Event('input')); growArea(ta);    // brouillon gardé et bouton Envoyer à jour, comme une frappe
+  if (r.caret === 0) ta.scrollTop = 0;
+}
 // Zone vide mais texte collé joint : le message EST ce texte. Sans consigne, la session lisait le fichier puis demandait
 // quoi en faire ; on lui dit de le traiter comme s'il avait été tapé (commandes comprises).
 function withAttachments(key, text) {
@@ -8308,7 +8379,7 @@ async function sendReply(force = false) {
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text, force: true } : { text }) })).json();
     if (r.unknownCommand && !force && await unknownAsk(r.unknownCommand)) { sending = false; return sendReply(true); }
-    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); chainFails.delete(it.key); sent = T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"'); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : sent); }
+    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { recallCache.delete(it.key); draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); chainFails.delete(it.key); sent = T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"'); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : sent); }
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; if (sent) chainGo(it, cur, sent); tick();
 }
@@ -9523,6 +9594,7 @@ function renderDetail(force) {
       // Commandes « / » : menu sous la zone, et boutons de raccourci (une commande toute faite, en un clic).
       const live = () => byKey(inp.dataset.key) || it;
       slashAttach(inp, () => ({ pid: cmdKey(live()), busy: live().status === 'busy', many: false, it: live() }));
+      recallAttach(inp, live);
       const tg = el('button', 'quick moretg', '⋯'); tg.type = 'button'; tg.title = T('Afficher ou masquer les commandes raccourcies et le choix du modèle', 'Show or hide the shortcut commands and the model picker');
       tg.onclick = () => { const on = compose.classList.toggle('more'); localStorage.setItem('cc.composemore', on ? '1' : '0'); };
       const extra = el('div', 'cextra'), sc = el('span', 'shortcuts'); extra.append(sc, modelPicker(live));
@@ -10100,7 +10172,7 @@ function keysHelp() {
   const keys = el('div', 'keys');
   for (const [k, d] of [['/', T('rechercher (titre, prompt, numéro de PR, dossier, identifiant) — le début d’un filtre (« ta », « do », « et »…) propose les filtres tag:, domaine:, etat:…, puis leurs valeurs ; Tab complète', 'search (title, prompt, PR number, folder, id) — the start of a filter ("ta", "do", "st"…) suggests the filters tag:, domaine:, state:…, then their values; Tab completes')], ['↑ ↓', T('parcourir les sessions — menu ouvert dans le terminal (pavé de touches affiché) : les flèches, Entrée, Espace et ⌫ vont au menu', 'move through the sessions — menu open in the terminal (key pad shown): the arrows, Enter, Space and ⌫ go to the menu')], [T('Entrée', 'Enter'), T('afficher l\'onglet de la session (ou rouvrir une session fermée)', 'show the session tab (or reopen a closed session)')],
                         ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
-                        [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
+                        [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['↑ ↓', T('zone de réponse : rappeler les prompts déjà tapés (ceux de la session, puis ceux du même dossier), comme dans le terminal', 'reply box: recall the prompts already typed (the session’s, then those of the same folder), as in the terminal')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
     const kk = el('span'); k.split(' ').forEach((x, i) => { if (i) kk.append(' '); kk.append(el('kbd', null, x)); }); keys.append(kk, el('span', null, d));
   }
   return keys;

@@ -7,6 +7,12 @@
 // font refuser, et ce refus n'est pas retenté avant le tour suivant). « Au repos » ne suffit pas : tant qu'un
 // sous-agent d'arrière-plan travaille encore pour elle, la demande attend.
 //
+// Une exception à « rien n'est tapé dans un dialogue » : le dialogue de LIMITE D'USAGE (blocked.ts, quotaDialog). Il
+// ne se ferme jamais seul, et la session qui l'affiche ne redevient donc jamais inactive : la demande attendait
+// jusqu'à tomber. Le serveur le ferme lui-même (Échap, relu à l'écran juste avant : Actions.closeQuotaDialog), une
+// fois par tour ; la session repasse au repos et la relance suit. La relance demandée abandonnait ce dialogue de
+// toute façon.
+//
 // Une demande tombe d'elle-même quand la session s'est fermée, a déjà redémarré depuis (relancée à la main, passation),
 // ou au bout de 12 h. La liste est gardée sur disque : fusionner, c'est redéployer, et le serveur redémarre alors.
 import type { Session } from './state.ts';
@@ -33,6 +39,10 @@ export function shellWhy(s: Pick<Session, 'statusSince'> & { bgTasks?: unknown }
     + (Number(s.statusSince) > 0 && for_ >= SHELL_LONG_MS ? T(` — depuis ${h} h ; sans limite de temps dans un terminal, elle peut ne jamais finir (une relance à la main l'arrête)`, ` — for ${h} h; with no time limit in a terminal, it may never end (restarting by hand stops it)`) : '');
 }
 
+/** Session arrêtée par la limite d'usage et bloquée sur un dialogue : celui de la limite, sauf preuve du contraire à
+ *  l'écran (Actions.closeQuotaDialog le relit). Pure. */
+export const quotaBlocked = (s: Pick<Session, 'status'> & { apiError?: unknown }): boolean => ieq(s.status, 'waiting') && s.apiError === 'rate_limit';
+
 export type LaterStep = { kind: 'due' } | { kind: 'wait'; why: string } | { kind: 'drop'; why: string | null };
 
 /** Ce qui identifie « cette session, à ce tour » : une relance refusée n'est pas retentée avant le tour suivant. */
@@ -47,7 +57,7 @@ export function laterStep(at: number, s: Session | undefined, refused: string | 
   if (now - at > LATER_MAX_MS) return { kind: 'drop', why: T('toujours occupée après 12 h : demande abandonnée', 'still busy after 12 h: request dropped') };
   if (refused !== undefined) return { kind: 'wait', why: refused };
   if (!ieq(s.status, 'idle')) {
-    return { kind: 'wait', why: ieq(s.status, 'waiting') ? T('bloquée sur une question', 'waiting on a question') : ieq(s.status, 'shell') ? shellWhy(s, now) : T('au travail', 'working') };
+    return { kind: 'wait', why: quotaBlocked(s) ? T('bloquée sur le dialogue de limite d’usage', 'waiting on the usage limit dialog') : ieq(s.status, 'waiting') ? T('bloquée sur une question', 'waiting on a question') : ieq(s.status, 'shell') ? shellWhy(s, now) : T('au travail', 'working') };
   }
   // Tour fini, travail en cours : son sous-agent d'arrière-plan mourrait avec le process (bg-agents.ts).
   if (Array.isArray(s.scheduled) && (s.scheduled as { kind?: string }[]).some((j) => j.kind === 'agent')) return { kind: 'wait', why: T('sous-agent d’arrière-plan au travail', 'background subagent working') };

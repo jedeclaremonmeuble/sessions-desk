@@ -110,7 +110,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/prompt-history', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
@@ -296,7 +296,7 @@ export class Server {
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
     this.snoozes = new Snoozes(d.sf('sessions-dashboard-snooze.json')); this.watch.snoozes = this.snoozes;
     this.push = new Push(d.sf('sessions-dashboard-push.json'), (label, why) => this.watch.note('event', T(`Notification poussée vers « ${label} » en échec`, `Push notification to “${label}” failed`), why));
-    this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]);
+    this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]); this.watch.closeQuota = (pid) => this.actions.closeQuotaDialog(pid);
     this.reports = new Reports(d.sf('sessions-dashboard-reports.json'));
     this.watch.reports = this.reports; this.watch.report = (pid, text) => this.actions.send(pid, text, false, true);
     this.handoffs = new Handoffs({
@@ -645,6 +645,7 @@ export class Server {
         // les ouvertes et n'était pas encore parmi les fermées : elle disparaissait de la page, sélection comprise.
         case '/api/closed': { const limit = nowMs() + 3000; const b = await this.#wait(() => (this.#closedOld && nowMs() < limit ? null : this.#closed), 30); if (b) { reply(res, 200, JSON_TYPE, b); return; } break; }
         case '/api/transcript': this.#transcript(url, res); return;
+        case '/api/prompt-history': this.#promptHistory(url, res); return;
         case '/api/indicators': await this.#indicators(url, res); return;
         // Recherche plein texte : lectures asynchrones (search.ts), hors de la file — une recherche sur un disque lent
         // ne retient ni les actions ni la boucle d'état.
@@ -848,6 +849,14 @@ export class Server {
     const f = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
     if (!f || !exists(f)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
     json(res, 200, readTranscript(f, url.searchParams.get('before'), url.searchParams.get('after')));
+  }
+
+  /** `/api/prompt-history?id=…&cwd=…` : les prompts que ↑ rappelle dans la zone de réponse de la session (recall.ts),
+   *  lus dans ce que la boucle tient déjà de `history.jsonl` — rien n'est lu sur le disque ici. */
+  #promptHistory(url: URL, res: ServerResponse): void {
+    const id = (url.searchParams.get('id') ?? '').trim().toLowerCase();
+    if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
+    json(res, 200, { prompts: this.d.recallPrompts(id, (url.searchParams.get('cwd') ?? '').slice(0, 1000)) });
   }
 
   /** `/api/indicators?id=…` : temps de travail et sous-agents de la session (indicators.ts), lus hors de la boucle ;

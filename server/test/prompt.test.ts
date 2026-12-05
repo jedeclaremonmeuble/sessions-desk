@@ -101,6 +101,22 @@ describe('envoi vérifié', () => {
   });
 });
 
+describe('fermeture du dialogue de limite d’usage', () => {
+  const QUOTA = ['● réponse', '', '  What do you want to do?', '', '  ❯ 1. Stop and wait for limit to reset', '    2. Wait here, then continue automatically at Dec 9, 7pm', '    3. Switch to usage credits', '', '  Enter to confirm · Esc to cancel'].join('\n');
+  test('session en attente, dialogue de limite à l’écran : une Échap', async () => {
+    status = 'waiting'; onScreen = QUOTA;
+    expect(await actions().closeQuotaDialog(PID)).toBeNull();
+    expect(typed()).toEqual([{ op: 'sendKeys', args: { pid: PID, items: ['\u0001Esc'] } }]);
+  });
+  test('un autre dialogue à l’écran, ou une session qui n’attend pas : aucune touche', async () => {
+    status = 'waiting'; onScreen = ['  Do you want to proceed?', '  ❯ 1. Yes', '    2. No', '', '  Esc to cancel'].join('\n');
+    expect(await actions().closeQuotaDialog(PID)).toBe("le dialogue à l'écran n'est pas celui de la limite d'usage");
+    status = 'idle'; onScreen = QUOTA;
+    expect(await actions().closeQuotaDialog(PID)).toBe("la session n'attend plus de réponse (statut idle)");
+    expect(typed()).toEqual([]);
+  });
+});
+
 describe('touches sur une session inactive', () => {
   test('texte attendu encore à l\'écran : accepté (envoyer ou vider l\'invite occupée)', async () => {
     onScreen = STUCK;

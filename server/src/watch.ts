@@ -12,7 +12,7 @@ import type { Dashboard, Session } from './state.ts';
 import { addContent, ieq, leaf, netTrim, nowMs, psString } from './util.ts';
 import { roundHalfEven } from './usage.ts';
 import { probableCause } from './launch-watch.ts';
-import { autoLaunchDue, autoLaunchKey } from './auto-launch.ts';
+import { autoLaunchDue, autoLaunchKey, autoLaunchRepeatKey } from './auto-launch.ts';
 import { autoReopenPick } from './auto-reopen.ts';
 import { autoCloseKey, autoClosePlan, closedBecause } from './auto-close.ts';
 import { owedDismissed } from './owed-off.ts';
@@ -20,7 +20,7 @@ import { snoozePass, type Snoozes } from './snooze.ts';
 import { owedReminders } from './owed-remind.ts';
 import { waitAlertsGrouped, type Hold } from './waits.ts';
 import { Actions } from './actions.ts';
-import { laterKey, laterStep, type RelaunchLater } from './relaunch-later.ts';
+import { laterKey, laterStep, quotaBlocked, type RelaunchLater } from './relaunch-later.ts';
 import { reportStep, reportText, type Reports } from './report-back.ts';
 import { T } from './i18n.ts';
 import { hostname } from 'node:os';
@@ -51,6 +51,8 @@ export class Watch {
   remoteOrigin: () => string | null = () => null;
   /** Propositions déjà lancées sans clic (autoLaunchKey → heure) : une fois par tour, réussie ou non. */
   #autoDone = new Map<string, number>();
+  /** Dernier lancement sans clic de chaque proposition par session (autoLaunchRepeatKey → heure), tous tours confondus. */
+  #autoLast = new Map<string, number>();
   /** Envoi d'une proposition (Actions.send, relue à l'écran juste avant) : rend l'erreur, null si partie. */
   readonly launch: ((pid: number, text: string) => Promise<string | null>) | null;
 
@@ -95,10 +97,12 @@ export class Watch {
    *  refusée : toast, et jamais retentée à ce tour. */
   async #autoLaunch(st: { now: number; sessions: Session[] }): Promise<void> {
     for (const [k, at] of this.#autoDone) if (st.now - at > 24 * 3600e3) this.#autoDone.delete(k);
+    for (const [k, at] of this.#autoLast) if (st.now - at > 24 * 3600e3) this.#autoLast.delete(k);
     if (!this.launch) return;
-    const due = autoLaunchDue(st.sessions, this.d.cfg.autoLaunch, new Set(this.#autoDone.keys()), st.now)[0];
+    const due = autoLaunchDue(st.sessions, this.d.cfg.autoLaunch, new Set(this.#autoDone.keys()), st.now, this.#autoLast)[0];
     if (!due) return;
     this.#autoDone.set(autoLaunchKey(due.session, due.text), st.now);
+    this.#autoLast.set(autoLaunchRepeatKey(due.session, due.text), st.now);
     const label = psString(due.session.title ?? due.session.name);
     const err = await this.launch(Number(due.session.pid), due.text);
     if (err) this.notify('waiting', due.session, T(`${label} : proposition non lancée`, `${label}: suggestion not launched`), `💡 ${due.text} — ${err}`);
@@ -163,6 +167,9 @@ export class Watch {
   /** Relance d'une session (Actions.relaunchMany, jamais forcée) et demandes en attente, posées par le serveur HTTP. */
   relaunch: ((pid: number) => Promise<Record<string, unknown>>) | null = null;
   later: RelaunchLater | null = null;
+  /** Fermeture du dialogue de limite d'usage d'une session à relancer (Actions.closeQuotaDialog) : rend l'erreur, null
+   *  si fermé. null : le dialogue n'est jamais touché, la demande attend comme avant. */
+  closeQuota: ((pid: number) => Promise<string | null>) | null = null;
   /** Comptes rendus dus à la session qui a lancé (report-back.ts), posés par le serveur HTTP ; null : rien n'est rendu. */
   reports: Reports | null = null;
   /** Envoi d'un compte rendu (Actions.send, mis en file si la session travaille) : rend l'erreur, null si parti. */
@@ -199,21 +206,40 @@ export class Watch {
   /** Relances refusées (laterKey → heure et raison) : pas retentées avant le tour suivant. */
   #laterRefused = new Map<string, { at: number; why: string }>();
   #relaunching = false;
+  /** Dialogues de limite d'usage déjà tentés (laterKey → heure, et pourquoi il n'a pas été fermé) : un essai par tour. */
+  #quotaTried = new Map<string, { at: number; why: string | null }>();
+  #closingQuota = false;
 
   /** Sessions à relancer à la fin de leur tour (relaunch-later.ts) : UNE à la fois, hors de la boucle (/exit attend
    *  la sortie, puis la reprise). Relancée, refusée ou abandonnée : notée dans la liste, sans toast. */
   #relaunchLater(st: { now: number; sessions: Session[] }): void {
     const store = this.later, run = this.relaunch; if (!store || !run) return;
     for (const [k, v] of this.#laterRefused) if (st.now - v.at > 24 * 3600e3) this.#laterRefused.delete(k);
-    let due: Session | null = null;
+    for (const [k, v] of this.#quotaTried) if (st.now - v.at > 24 * 3600e3) this.#quotaTried.delete(k);
+    let due: Session | null = null, stuck: Session | null = null;
     for (const [id, at] of store.entries()) {
       const s = st.sessions.find((x) => x.sessionId === id);
       const step = laterStep(at, s, s ? this.#laterRefused.get(laterKey(s))?.why : undefined, st.now);
       if (step.kind === 'drop') {
         store.drop(id);
         if (step.why) this.#keep({ at: nowMs(), kind: 'auto', sessionId: id, title: T(`${s ? psString(s.title ?? s.name) : id.slice(0, 8)} : pas relancée`, `${s ? psString(s.title ?? s.name) : id.slice(0, 8)}: not restarted`), text: step.why });
-      } else if (step.kind === 'wait') store.why.set(id, step.why);
-      else { store.why.delete(id); due ??= s!; }
+      } else if (step.kind === 'wait') {
+        // Dialogue de limite d'usage : il ne se fermera pas seul. Le serveur le ferme, un essai par tour.
+        const quota = !!s && this.#laterRefused.get(laterKey(s)) === undefined && quotaBlocked(s), tried = quota ? this.#quotaTried.get(laterKey(s!)) : undefined;
+        store.why.set(id, tried?.why ? T(`${step.why} — non fermé : ${tried.why}`, `${step.why} — not closed: ${tried.why}`) : step.why);
+        if (quota && !tried) stuck ??= s!;
+      } else { store.why.delete(id); due ??= s!; }
+    }
+    if (stuck && this.closeQuota && !this.#closingQuota) {
+      this.#closingQuota = true;
+      const s = stuck, key = laterKey(s), label = psString(s.title ?? s.name);
+      this.#quotaTried.set(key, { at: st.now, why: null });
+      void this.closeQuota(Number(s.pid)).catch((e: Error) => e.message).then((err) => {
+        if (err) this.#quotaTried.set(key, { at: st.now, why: err });
+        this.#keep({ at: nowMs(), kind: 'auto', sessionId: s.sessionId,
+          title: err ? T(`${label} : dialogue de limite d’usage non fermé`, `${label}: usage limit dialog not closed`) : T(`${label} : dialogue de limite d’usage fermé`, `${label}: usage limit dialog closed`),
+          text: err ? T(`${err} — elle ne sera pas relancée tant qu’il est ouvert`, `${err} — it will not restart while it is open`) : T('pour la relancer comme demandé : Échap, « s’arrêter et attendre »', 'to restart it as asked: Esc, "stop and wait"') });
+      }).finally(() => { this.#closingQuota = false; });
     }
     if (!due || this.#relaunching) return;
     this.#relaunching = true;
