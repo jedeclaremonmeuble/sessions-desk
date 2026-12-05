@@ -153,6 +153,16 @@ describe('canaux suivis', () => {
     expect(channelGroup(handed)).toMatchObject({ fresh: 1, rows: [{ chatId: 'conf' }, { chatId: 'jour' }] });
     expect(chatGroups(handed).every((x: any) => !x.rows.length)).toBe(true);
   });
+  test('écran « Canaux suivis » : chaque canal de la liste avec son niveau ; un canal suivi absent de la liste est montré à part', () => {
+    const channelChoices = extract('channelChoices', 'catalog, list');
+    const T1 = '00000000-0000-4000-8000-000000000001';
+    const catalog = { teams: [{ id: T1, name: 'Produit', channels: [{ id: '19:a@thread.v2', name: 'Support', kind: 'private' }, { id: '19:b@thread.v2', name: 'Projet' }] }, { id: 't2', name: 'Achats', error: '403', channels: [] }] };
+    const list = [{ team: T1.toUpperCase(), channel: '19:a@thread.v2', level: 'all' }, { team: T1, channel: '19:parti@thread.v2', level: 'mine' }];
+    expect(channelChoices(catalog, list)).toEqual({ count: 2,
+      teams: [{ id: T1, name: 'Produit', error: null, channels: [{ id: '19:a@thread.v2', name: 'Support', kind: 'private', level: 'all' }, { id: '19:b@thread.v2', name: 'Projet', kind: '', level: '' }] }, { id: 't2', name: 'Achats', error: '403', channels: [] }],
+      lost: [{ team: T1, id: '19:parti@thread.v2', name: '19:parti@thread.v2', kind: '', level: 'mine' }] });
+    expect(channelChoices(null, null)).toEqual({ teams: [], lost: [], count: 0 });
+  });
   test('le canal d’une conversation : sa clé sans le post', () => {
     expect(channelOf(K + ':1796403684239')).toBe(K);
     expect(channelOf(K)).toBeNull();

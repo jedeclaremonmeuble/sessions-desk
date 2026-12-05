@@ -890,6 +890,11 @@ you turn it on, reply to it.
   behalf, as it is. It never starts a new post, and a reply in a channel is public: every member of the channel
   reads it. It asks `ChannelMessage.Send` (run `login` once after turning it on). Off by default, and the page
   cannot change this setting.
+- "Followed channels…" at the top of the 💬 view lists your teams and their channels: pick a level for a channel to
+  follow it, "do not follow" to drop it, without opening the configuration file. The watcher reads the list from
+  Teams the first time and on "Read the list again". Each choice rewrites `channels.list` only, with a backup like
+  the configuration editor; the first choice on a machine with no `channels` setting creates it turned on. On the
+  machine that reads Teams only. `reply`, `open` and `openMax` stay in the file: they are protected.
 - A session that writes in a followed channel with the Microsoft 365 connector (a reply under a post, or a new post)
   follows that conversation from then on: the hook hands it over to the session, which gets the colleagues' replies as
   for any handed-over conversation, and is told so. There is no reminder in a channel. In a channel that is not
@@ -915,7 +920,7 @@ you turn it on, reply to it.
   you wrote in. A conversation where a colleague addresses you since your last message is "your turn to reply",
   whatever the level. An application is never "to look at" (`conversations.mute` lists the service accounts to treat
   as one), and a card with no text is not read.
-- `node teams-watcher.ts channels` prints your teams and their channels, each with the line to copy into `list`
+- Without the page: `node teams-watcher.ts channels` prints your teams and their channels, each with the line to copy into `list`
   (15 channels at most). A channel is read every `everyMinutes` (5 by default), and conversations whose last
   activity is older than `days` (14) are dropped. What was written before a channel was first read counts as seen.
 - Reading channel messages needs `ChannelMessage.Read.All`, which only an administrator of the tenant can consent

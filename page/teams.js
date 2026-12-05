@@ -57,6 +57,82 @@ function channelOf(key) {
   return m ? m[1] : null;
 }
 let chanAll = false;
+// ── Écran « Canaux suivis » : choisir les canaux et leur niveau sans ouvrir le fichier de configuration. La liste des
+// équipes et des canaux vient du veilleur (/api/config/channels, « refresh » la fait relire) ; chaque choix écrit
+// `channels.list` du poste, un canal à la fois. Sur le poste qui lit Teams seulement.
+// channelChoices est PURE (testée par server/test/conversations-page.test.ts) : la liste du veilleur et les canaux du
+// réglage → ce que l'écran montre ; `lost` : suivis, mais absents de la liste (canal quitté ou supprimé).
+function channelChoices(catalog, list) {
+  const k = (t, c) => (t + ':' + c).toLowerCase(), lv = new Map((list || []).map(c => [k(c.team, c.channel), c.level])), seen = new Set();
+  const teams = ((catalog && catalog.teams) || []).map(t => ({ id: t.id, name: t.name, error: t.error || null, channels: (t.channels || []).map(c => { seen.add(k(t.id, c.id)); return { id: c.id, name: c.name, kind: c.kind || '', level: lv.get(k(t.id, c.id)) || '' }; }) }));
+  const lost = (list || []).filter(c => !seen.has(k(c.team, c.channel))).map(c => ({ team: c.team, id: c.channel, name: c.channel, kind: '', level: c.level }));
+  return { teams, lost, count: (list || []).length };
+}
+let chanPickOpen = false, chanPickData = null, chanPickWait = null, chanPickTimer = null;
+const chanPickPost = async body => (await fetch('/api/config/channels', { method:'POST', headers:{ 'content-type':'application/json' }, body: JSON.stringify(body) })).json();
+async function chanPickLoad(refresh) {
+  clearTimeout(chanPickTimer);
+  const before = chanPickData && chanPickData.catalog ? chanPickData.catalog.at : 0;
+  try {
+    if (refresh) { chanPickData = await chanPickPost({ op:'refresh' }); chanPickWait = { since: Date.now(), at: before }; }
+    else { const r = await fetch('/api/config/channels', { cache:'no-store' }); chanPickData = r.ok ? await r.json() : { error: T('liste illisible', 'could not read the list') }; }
+  } catch { chanPickData = { error: T('liste illisible', 'could not read the list') }; chanPickWait = null; }
+  // Liste demandée au veilleur : relue toutes les 3 s jusqu'à ce qu'elle arrive (une minute au plus).
+  const got = chanPickData && chanPickData.catalog ? chanPickData.catalog.at : 0;
+  if (chanPickWait && (got > chanPickWait.at || Date.now() - chanPickWait.since > 60000)) chanPickWait = null;
+  if (chanPickOpen && chanPickWait) chanPickTimer = setTimeout(() => chanPickLoad(false), 3000);
+  if (chatsMode) renderChats();
+}
+function chanPickToggle() {
+  chanPickOpen = !chanPickOpen; clearTimeout(chanPickTimer); chanPickWait = null;
+  if (!chanPickOpen) return renderChats();
+  // Jamais lue : demandée d'office.
+  chanPickLoad(false).then(() => { if (chanPickOpen && chanPickData && !chanPickData.error && !chanPickData.catalog && canWrite) chanPickLoad(true); });
+}
+async function chanPickSet(team, channel, level) {
+  if (!canWrite) return;
+  try {
+    const r = await chanPickPost(level ? { op:'set', team, channel, level } : { op:'remove', team, channel });
+    if (r.error) say(T('refusé : ', 'refused: ') + r.error);
+    else say(level ? T('canal suivi : lu à la prochaine passe du veilleur', 'channel followed: read at the watcher’s next pass') : T('canal retiré des canaux suivis', 'channel removed from the followed channels'));
+    if (r.list) chanPickData = { ...(chanPickData || {}), ...r, error: null };
+  } catch { say(T('échec de la demande', 'request failed')); }
+  loadChats(true);
+}
+function chanPickBox() {
+  const d = chanPickData, box = el('div', 'chanpick'), c = channelChoices(d && d.catalog, d && d.list);
+  const h = el('div', 'chead', T('Canaux suivis', 'Followed channels') + (d && d.max ? ' · ' + c.count + ' / ' + d.max : ''));
+  { const b = el('button', null, chanPickWait ? T('Lecture…', 'Reading…') : T('Relire la liste', 'Read the list again')); b.disabled = !!chanPickWait || !canWrite; b.title = T('Le veilleur relit tes équipes et leurs canaux dans Teams', 'The watcher reads your teams and their channels again from Teams'); b.onclick = () => chanPickLoad(true); h.append(b); }
+  { const b = el('button', null, T('Fermer', 'Close')); b.onclick = chanPickToggle; h.append(b); }
+  box.append(h);
+  if (!d) { box.append(loader()); return box; }
+  if (d.error) { box.append(el('div', 'lerr', d.error)); return box; }
+  if (!d.enabled) box.append(el('div', 'lerr', T('La lecture des canaux est éteinte sur ce poste : « channels »: { « enabled »: true } dans modules.teams de la configuration, puis « login » du veilleur.', 'Channel reading is off on this machine: "channels": { "enabled": true } in modules.teams of the configuration, then the watcher’s "login".')));
+  if (d.catalog && d.catalog.error) box.append(el('div', 'lerr', T('Liste illisible : ', 'Could not read the list: ') + d.catalog.error));
+  if (!d.catalog) box.append(el('div', 'tx', chanPickWait ? T('Le veilleur lit tes équipes et leurs canaux…', 'The watcher is reading your teams and their channels…') : T('Liste jamais lue : « Relire la liste ».', 'List never read: "Read the list again".')));
+  const line = (team, ch) => {
+    const r = el('label', 'cchan' + (ch.level ? ' on' : '')), s = el('select');
+    for (const [v, t] of [['', T('ne pas suivre', 'do not follow')], ['mine', T('ce qui me concerne', 'what concerns me')], ['all', T('tout', 'everything')]]) { const o = el('option', null, t); o.value = v; s.append(o); }
+    s.value = ch.level; s.disabled = !canWrite || !d.writable || (!ch.level && c.count >= d.max);
+    s.title = T('« ce qui me concerne » : une mention de toi, du canal ou de l’équipe, une réponse dans une conversation où tu as écrit. « tout » : tout ce qu’un collègue y écrit.', '"what concerns me": a mention of you, of the channel or of the team, a reply in a conversation you wrote in. "everything": whatever a colleague writes there.');
+    s.onchange = () => chanPickSet(team, ch.id, s.value);
+    r.append(el('span', 'n', ch.name + (ch.kind ? ' (' + ch.kind + ')' : '')), s); return r;
+  };
+  for (const t of c.teams) {
+    const g = el('div', 'cteam'); g.append(el('div', 'tn', t.name));
+    if (t.error) g.append(el('div', 'lerr', T('canaux illisibles : ', 'channels could not be read: ') + t.error));
+    for (const ch of t.channels) g.append(line(t.id, ch));
+    box.append(g);
+  }
+  if (c.lost.length) {
+    const g = el('div', 'cteam'); g.append(el('div', 'tn', T('Suivis, mais absents de la liste (canal quitté ou supprimé)', 'Followed, but missing from the list (channel left or deleted)')));
+    for (const ch of c.lost) g.append(line(ch.team, ch));
+    box.append(g);
+  }
+  box.append(el('div', 'tx', (d.catalog && d.catalog.at ? T('liste d’il y a ' + ago(data.now - d.catalog.at) + ' · ', 'list from ' + ago(data.now - d.catalog.at) + ' ago · ') : '')
+    + T('un canal ajouté est lu à la prochaine passe du veilleur ; ce qui y a été écrit avant est réputé vu. Répondre dans un canal et ouvrir une session à chaque post se règlent dans le fichier de configuration (réglages protégés).', 'a channel you add is read at the watcher’s next pass; what was written there before counts as seen. Replying in a channel and opening a session for each post are set in the configuration file (protected settings).')));
+  return box;
+}
 async function chatSeen(chatId, action, at) {
   if (!canWrite) return;
   try {
@@ -207,7 +283,7 @@ function chatPick(chatId, anchor) {
   renderChats();
   const i = $('main').querySelector('.cpick input[type=text]'); if (i && !anchor) i.focus();
 }
-const chatBusy = () => chatTyping() || digestTyping() || !!chatPicking;
+const chatBusy = () => chatTyping() || digestTyping() || !!chatPicking || chanPickOpen;
 // chatTargets est PURE (testée par server/test/conversations-page.test.ts) : les sessions à qui confier un fil — ouvertes,
 // avec terminal, la plus récemment active d'abord ; celles d'un autre poste s'il lit par le même veilleur (`machines`).
 function chatTargets(items, machines) {
@@ -359,7 +435,10 @@ function renderChats() {
   const meta = el('div', 'meta', T(chats + ' chats actifs sur 14 jours (1:1, groupes, réunions), qu’une session les suive ou non' + (followed.length ? ' · ' + followed.length + ' canaux suivis' : '') + ' · liste d’il y a ' + ago(data.now - D.at) + ' · '
     + (todo ? todo + ' à traiter' : 'tu es à jour partout') + '. « Vu » pointe le dernier message affiché : ce qui arrive ensuite revient « à voir ».', chats + ' active chats over 14 days (1:1, groups, meetings), whether a session follows them or not' + (followed.length ? ' · ' + followed.length + ' channels followed' : '') + ' · list from ' + ago(data.now - D.at) + ' ago · '
     + (todo ? todo + ' to handle' : 'you are up to date everywhere') + '. "Seen" marks the last message shown: anything that arrives after comes back "to look at".'));
+  // Choisir les canaux suivis : sur le poste qui lit Teams (ailleurs, c'est là-bas que le réglage vit).
+  if (canWrite && !teamsHub(data)) { const b = el('button', 'cmore', chanPickOpen ? T('Fermer « Canaux suivis »', 'Close "Followed channels"') : T('Canaux suivis…', 'Followed channels…')); b.title = T('Choisir les canaux d’équipe dont les conversations figurent ici, et leur niveau', 'Choose the team channels whose conversations are listed here, and their level'); b.onclick = chanPickToggle; meta.append(' ', b); }
   main.append(meta);
+  if (chanPickOpen) main.append(chanPickBox());
   const box = el('div', 'chats'), items = allItems(), bySession = chatSessionIndex(items);
   const dgs = digestsNow();
   if (dgs.length) {

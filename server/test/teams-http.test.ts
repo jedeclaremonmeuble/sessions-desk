@@ -159,3 +159,10 @@ describe('TeamsHttp : les routes du module teams', () => {
     expect(calls).toEqual([]);
   });
 });
+
+test('écran « Canaux suivis » : le veilleur relit les équipes et les canaux (commande « channels --save »)', () => {
+  const calls: string[][] = [];
+  const { t } = make(true, async (args) => { calls.push(args); return null; });
+  t.listChannels();
+  expect(calls).toEqual([['channels', '--save']]);
+});

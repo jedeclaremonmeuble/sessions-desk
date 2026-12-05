@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { changedPaths, checkConfig, editFolders, jsonValueSpan, KEEP_BACKUPS, openConfig, protectedChanges, saveConfig, textHash, withFolders } from '../src/config-edit.ts';
+import { CHANNELS_MAX, normChannels } from '../src/teams-watcher.ts';
+import { channelEntries, editChannelList, MAX_CHANNELS, withChannelList, changedPaths, checkConfig, editFolders, jsonValueSpan, KEEP_BACKUPS, openConfig, protectedChanges, saveConfig, textHash, withFolders } from '../src/config-edit.ts';
 import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
@@ -234,5 +235,58 @@ describe('page : la configuration est un écran, plus une fenêtre de dialogue',
   });
   test('un texte modifié et pas enregistré retient le rechargement à chaud de la page', () => {
     expect(js).toMatch(/\nfunction typing\(\) \{[\s\S]*?cfgDirty\(\)[\s\S]*?\n\}\n/);
+  });
+});
+
+describe('canaux Teams suivis : seule la liste est réécrite (withChannelList, editChannelList)', () => {
+  const TEAM = '00000000-0000-4000-8000-000000000001', A = '19:aaaa@thread.v2', B = '19:bbbb@thread.v2';
+  const at = new Date('2026-11-21T10:20:30Z');
+  const base = '{\n  "modules": {\n    "teams": {\n      "enabled": true,\n      "channels": {\n        "enabled": true,\n        "reply": true,\n        "list": []\n      }\n    }\n  }\n}\n';
+  test('suivre un canal : enregistré avec sauvegarde, le reste du fichier intact ; changer son niveau ; le retirer', () => {
+    const f = fresh(base);
+    const r = editChannelList(f, 'set', { team: TEAM.toUpperCase(), channel: A, level: 'mine' }, at);
+    expect(r).toMatchObject({ saved: true, error: null, enabled: true, list: [{ team: TEAM, channel: A, level: 'mine' }] });
+    expect(readFileSync(r.backup!, 'utf8')).toBe(base);
+    expect(readFileSync(f, 'utf8')).toBe(base.replace('"list": []', `"list": [\n          { "team": "${TEAM}", "channel": "${A}", "level": "mine" }\n        ]`));
+    expect(editChannelList(f, 'set', { team: TEAM, channel: B, level: 'all' }, at).list).toHaveLength(2);
+    expect(editChannelList(f, 'set', { team: TEAM, channel: A, level: 'all' }, at).list).toEqual([{ team: TEAM, channel: A, level: 'all' }, { team: TEAM, channel: B, level: 'all' }]);
+    expect(editChannelList(f, 'remove', { team: TEAM, channel: A }, at)).toMatchObject({ saved: true, list: [{ team: TEAM, channel: B, level: 'all' }] });
+    const end = JSON.parse(readFileSync(f, 'utf8'));
+    expect(end.modules.teams).toEqual({ enabled: true, channels: { enabled: true, reply: true, list: [{ team: TEAM, channel: B, level: 'all' }] } });
+    // Ce que le veilleur en lit est la même liste.
+    expect(normChannels(end.modules.teams.channels).list).toEqual(channelEntries(readFileSync(f, 'utf8')).list);
+  });
+  test('refusé sans rien écrire : canal ou niveau mal formé, déjà suivi à ce niveau, pas suivi, plafond, module absent, fichier illisible', () => {
+    const f = fresh(base);
+    for (const [op, pick, why] of [
+      ['set', { team: 'x', channel: A, level: 'mine' }, /invalide/], ['set', { team: TEAM, channel: '19:x/../y@thread.v2', level: 'mine' }, /invalide/],
+      ['set', { team: TEAM, channel: A, level: 'tout' }, /niveau/], ['set', { team: TEAM, channel: A }, /niveau/], ['remove', { team: TEAM, channel: A }, /pas suivi/],
+    ] as const) expect(editChannelList(f, op, pick, at)).toMatchObject({ saved: false, error: expect.stringMatching(why), backup: null });
+    expect(readFileSync(f, 'utf8')).toBe(base);
+    editChannelList(f, 'set', { team: TEAM, channel: A, level: 'mine' }, at);
+    expect(editChannelList(f, 'set', { team: TEAM, channel: A, level: 'mine' }, at).error).toMatch(/déjà suivi/);
+    expect(MAX_CHANNELS).toBe(CHANNELS_MAX);
+    const full = fresh(J({ modules: { teams: { channels: { enabled: true, list: Array.from({ length: MAX_CHANNELS }, (_, i) => ({ team: TEAM, channel: `19:canal${i}@thread.v2`, level: 'mine' })) } } } }));
+    expect(editChannelList(full, 'set', { team: TEAM, channel: A, level: 'mine' }, at).error).toMatch(/15 canaux suivis au plus/);
+    expect(editChannelList(full, 'set', { team: TEAM, channel: '19:canal3@thread.v2', level: 'all' }, at).saved).toBe(true);   // changer un niveau reste possible
+    expect(editChannelList(fresh('{ "modules": {} }'), 'set', { team: TEAM, channel: A, level: 'mine' }, at).error).toMatch(/module « teams » absent/);
+    expect(editChannelList(fresh(null), 'set', { team: TEAM, channel: A, level: 'mine' }, at).error).toMatch(/module « teams » absent/);
+    expect(editChannelList(fresh('{ oops'), 'set', { team: TEAM, channel: A, level: 'mine' }, at).error).toMatch(/illisible/);
+  });
+  test('sans réglage « channels » : créé allumé ; sans « list » : ajoutée ; les réglages protégés ne bougent pas', () => {
+    const f = fresh('{\n  "modules": {\n    "teams": {\n      "enabled": true\n    }\n  }\n}\n');
+    expect(editChannelList(f, 'set', { team: TEAM, channel: A, level: 'all' }, at)).toMatchObject({ saved: true, enabled: true });
+    expect(JSON.parse(readFileSync(f, 'utf8')).modules.teams).toEqual({ channels: { enabled: true, list: [{ team: TEAM, channel: A, level: 'all' }] }, enabled: true });
+    const open = [{ team: TEAM, channel: A, cwd: 'C:\\travail' }];
+    const g = fresh(J({ modules: { teams: { channels: { enabled: false, reply: true, open, openMax: 2 } } } }));
+    expect(editChannelList(g, 'set', { team: TEAM, channel: A, level: 'mine' }, at)).toMatchObject({ saved: true, enabled: false });
+    expect(JSON.parse(readFileSync(g, 'utf8')).modules.teams.channels).toEqual({ list: [{ team: TEAM, channel: A, level: 'mine' }], enabled: false, reply: true, open, openMax: 2 });
+    // Retirer un canal qui ouvre des sessions : sa ligne de « open » reste telle quelle (réglage protégé), le veilleur l'ignore.
+    expect(editChannelList(g, 'remove', { team: TEAM, channel: A }, at).saved).toBe(true);
+    expect(JSON.parse(readFileSync(g, 'utf8')).modules.teams.channels.open).toEqual(open);
+    expect(normChannels(JSON.parse(readFileSync(g, 'utf8')).modules.teams.channels).open).toEqual([]);
+    expect(() => withChannelList('{ "modules": { "teams": { "channels": 3 } } }', [])).toThrow(/absent|illisible/);
+    expect(channelEntries(null)).toEqual({ enabled: false, list: [] });
+    expect(channelEntries(J({ modules: { teams: { channels: { enabled: true, list: [{ team: TEAM, channel: A }, { team: TEAM, channel: A, level: 'all' }, { team: 'x', channel: A }, 'rien'] } } } }))).toEqual({ enabled: true, list: [{ team: TEAM, channel: A, level: 'mine' }] });
   });
 });

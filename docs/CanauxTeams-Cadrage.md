@@ -2,8 +2,8 @@
 
 - **Sans ticket.** Origine : le veilleur Teams ne lit que les chats (1:1, groupes, réunions). Ce qui se dit dans les
   canaux d'équipe n'arrive ni dans la vue 💬 ni dans une session : il faut ouvrir Teams pour le voir.
-- Date : 04/12/2026. **Les lots 1 à 5 sont faits** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
-  `server/test/teams-channels.test.ts`). Le lot 6 n'est pas codé.
+- Date : 04/12/2026. **Les six lots sont faits** (`server/src/teams-watcher.ts`, section « canaux suivis » ; `page/teams.js` ;
+  `server/test/teams-channels.test.ts`).
 - Voisins : `docs/ARCHITECTURE.md` (lignes « Waiting on someone else », « Teams on several machines », « A thread per
   session », « A reply sent according to the evidence »), l'en-tête de `server/src/teams-watcher.ts` (sections
   « CONVERSATIONS », « FIL ET RÉPONSE », « FIL CONFIÉ », « DEMANDES ENTRANTES »), `page/teams.js`.
@@ -195,6 +195,9 @@ Apporte seul : les canaux choisis apparaissent dans la vue 💬, avec ce qui est
 - Écran de choix : équipes et canaux de l'utilisateur, case à cocher, niveau ; écrit le réglage par le chemin des
   réglages modifiables depuis la page. Jusque-là, la liste se remplit dans le fichier de configuration à partir de
   la commande `channels`.
+- **Fait.** Choix pris en codant : une liste par niveau plutôt qu'une case à cocher (« ne pas suivre », « ce qui me
+  concerne », « tout ») ; l'écran n'existe que sur le poste qui lit Teams ; il ne règle ni la réponse dans un canal
+  ni les canaux qui ouvrent une session, qui restent des réglages protégés du fichier.
 
 ## 5. Risques, et ce qu'on ne fera pas
 

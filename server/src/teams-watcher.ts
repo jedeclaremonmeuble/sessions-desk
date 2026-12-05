@@ -75,6 +75,8 @@
 // ni pour une réponse, ni pour ce qui précède l'inscription du canal. Une SESSION QUI ÉCRIT dans un canal suivi
 // (connecteur : teams_reply_channel_message, teams_send_channel_message) suit la conversation : le hook la lui confie
 // à partir de maintenant, et les réponses des collègues lui sont remises comme pour un fil confié — sans relance.
+// La page choisit les canaux suivis (écran « Canaux suivis ») : « channels --save » écrit pour elle la liste des équipes
+// et des canaux de l'utilisateur (_channel-list.json) ; le réglage lui-même est écrit par le serveur (config-edit.ts).
 // « login » demande Team.ReadBasic.All,
 // Channel.ReadBasic.All et ChannelMessage.Read.All — ce dernier avec le consentement d'un administrateur. Demande la
 // vue par conversation allumée ; jamais sur un poste qui lit par un veilleur. Éteint par défaut.
@@ -1986,6 +1988,25 @@ export async function runChannels(dir: string, cfg: Pick<WatcherConfig, 'channel
     } catch (e) { members.delete(key); out.errors.push(`canal ${chanPlace(info)} : session non ouverte — ${clip(String((e as Error).message), 200)}`); }
   }
   writeAtomic(channelsFile(dir), JSON.stringify(st));
+  return out;
+}
+
+/** Les équipes et les canaux de l'utilisateur, pour choisir ceux qu'il suit (commande « channels », écran de la page). */
+export interface ChannelCatalog { v: 1; at: number; /** La liste n'a pas pu être lue (pas de jeton, droit non accordé…). */ error?: string; teams: { id: string; name: string; /** Canaux de cette équipe illisibles. */ error?: string; channels: { id: string; name: string; /** private, shared… ; absent : canal standard. */ kind?: string }[] }[] }
+/** Lit les équipes de l'utilisateur puis leurs canaux, par ordre de nom. Une équipe illisible garde sa ligne, avec
+ *  l'erreur ; l'échec de la liste des équipes est levé. */
+export async function channelCatalog(graphGet: <T>(path: string) => Promise<T>, now: number): Promise<ChannelCatalog> {
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'fr', { numeric: true });
+  const teams = (await graphGet<{ value?: { id: string; displayName?: string | null }[] }>('/me/joinedTeams?$select=id,displayName')).value ?? [];
+  const out: ChannelCatalog = { v: 1, at: now, teams: [] };
+  for (const t of teams) {
+    const id = String(t.id).toLowerCase(), name = clip((t.displayName ?? '').trim(), 80) || id;
+    try {
+      const chans = (await graphGet<{ value?: { id: string; displayName?: string | null; membershipType?: string | null }[] }>(`/teams/${encodeURIComponent(t.id)}/channels?$select=id,displayName,membershipType`)).value ?? [];
+      out.teams.push({ id, name, channels: chans.map((c) => ({ id: c.id, name: clip((c.displayName ?? '').trim(), 80) || T('(sans nom)', '(unnamed)'), ...(c.membershipType && c.membershipType !== 'standard' ? { kind: c.membershipType } : {}) })).sort(byName) });
+    } catch (e) { out.teams.push({ id, name, error: clip(String((e as Error).message), 200), channels: [] }); }
+  }
+  out.teams.sort(byName);
   return out;
 }
 
@@ -5514,20 +5535,27 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === 'channels') {
     // node teams-watcher.ts channels — les équipes et les canaux de l'utilisateur, avec ce qu'il faut recopier dans channels.list.
-    if (cfg.hub) { console.error(`« ${cfg.hub} » lit Teams pour ce poste : les canaux se règlent là-bas`); return 1; }
-    let token: string;
-    try { token = await accessToken({ ...cfg, channels: { ...cfg.channels, enabled: true } }, dir, cfg.channelScope); }
-    catch (e) { console.error(`${String((e as Error).message)} — { "channels": { "enabled": true } } dans modules.teams (config.json), puis « login » (consentement d'un administrateur pour ChannelMessage.Read.All)`); return 1; }
+    // node teams-watcher.ts channels --save — la même liste écrite dans _channel-list.json, pour l'écran « Canaux suivis » de la page.
+    const save = argv.includes('--save'), listFile = join(dir, '_channel-list.json');
+    const fail = (m: string): number => {
+      if (save) { mkdirSync(dir, { recursive: true }); writeAtomic(listFile, JSON.stringify({ v: 1, at: Date.now(), teams: [], error: m } satisfies ChannelCatalog)); }
+      console.error(m); return 1;
+    };
+    if (cfg.hub) return fail(`« ${cfg.hub} » lit Teams pour ce poste : les canaux se règlent là-bas`);
+    if (!existsSync(join(dir, '_token.dpapi'))) return fail('le veilleur n\'est pas connecté (login)');
+    let cat: ChannelCatalog;
+    try {
+      const token = await accessToken({ ...cfg, channels: { ...cfg.channels, enabled: true } }, dir, cfg.channelScope).catch((e: Error) => { throw new Error(`${e.message} — { "channels": { "enabled": true } } dans modules.teams (config.json), puis « login » (consentement d'un administrateur pour ChannelMessage.Read.All)`); });
+      cat = await channelCatalog((path) => graph(token, path), Date.now());
+    } catch (e) { return fail(String((e as Error).message)); }
+    if (save) { mkdirSync(dir, { recursive: true }); writeAtomic(listFile, JSON.stringify(cat)); console.log(`${cat.teams.length} équipe(s) écrite(s)`); return 0; }
     const followed = new Map(cfg.channels.list.map((p) => [channelKey(p.team, p.channel), p.level]));
-    const teams = (await graph<{ value: { id: string; displayName?: string | null }[] }>(token, '/me/joinedTeams?$select=id,displayName')).value;
-    for (const t of teams) {
-      let chans: { id: string; displayName?: string | null; membershipType?: string | null }[] = [];
-      try { chans = (await graph<{ value: typeof chans }>(token, `/teams/${encodeURIComponent(t.id)}/channels?$select=id,displayName,membershipType`)).value; }
-      catch (e) { console.log(`${t.displayName ?? t.id} — canaux illisibles : ${String((e as Error).message)}`); continue; }
-      console.log(t.displayName ?? t.id);
-      for (const c of chans) {
+    for (const t of cat.teams) {
+      if (t.error) { console.log(`${t.name} — canaux illisibles : ${t.error}`); continue; }
+      console.log(t.name);
+      for (const c of t.channels) {
         const lv = followed.get(channelKey(t.id, c.id));
-        console.log(`  ${lv ? '✓' : ' '} ${c.displayName ?? '(sans nom)'}${c.membershipType && c.membershipType !== 'standard' ? ` (${c.membershipType})` : ''}${lv ? ` — suivi, niveau ${lv}` : ''}`);
+        console.log(`  ${lv ? '✓' : ' '} ${c.name}${c.kind ? ` (${c.kind})` : ''}${lv ? ` — suivi, niveau ${lv}` : ''}`);
         console.log(`      { "team": "${t.id}", "channel": "${c.id}", "level": "mine" }`);
       }
     }
