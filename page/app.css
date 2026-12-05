@@ -89,6 +89,8 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .grp.sub { padding:5px 8px 2px; text-transform:none; letter-spacing:0; font-weight:600; color:var(--fg, inherit); opacity:.8; }
 .row-s.infold { box-shadow:inset 2px 0 0 var(--line, rgba(127,127,127,.25)); }
 .tag.fold { opacity:.75; }
+.foldmany { max-height:min(60vh, 520px); overflow:auto; margin:8px 0; }
+.foldmany .ovrow { cursor:pointer; }
 .row-s.kid { box-shadow:inset 2px 0 0 var(--line, rgba(127,127,127,.35)); } .row-s.kid.sel { box-shadow:inset 3px 0 0 var(--c); }
 .tag.kin { cursor:pointer; }
 .nf-src .nf-chk { display:block; margin-top:6px; cursor:pointer; }

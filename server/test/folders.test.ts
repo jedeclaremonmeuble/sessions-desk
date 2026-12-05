@@ -114,6 +114,22 @@ describe('folderCanon : une seule casse par dossier dans la liste', () => {
   });
 });
 
+describe('ranger plusieurs sessions : folderCandidates, folderChanges', () => {
+  const folderCandidates = extract('folderCandidates', 'items, path');
+  const folderChanges = extract('folderChanges', 'items, path, checked');
+  const s = (key: string, title: string, folder = '', kind = 'open', more = {}) => ({ key, sessionId: key, title, folder, kind, ...more });
+  test('ouvertes et fermées listées, celles du dossier d’abord, puis par titre ; ni runs ni masquées', () => {
+    const items = [s('1', 'b'), s('2', 'a'), s('3', 'z', 'X/y'), s('4', 'c', 'x/Y', 'closed'), s('5', 'r', '', 'run'), s('6', 'h', '', 'closed', { hidden: true })];
+    expect(folderCandidates(items, 'X/Y').map((i: any) => i.key)).toEqual(['4', '3', '2', '1']);
+  });
+  test('cochée hors du dossier : y entre ; décochée dedans : en sort ; le reste ne bouge pas', () => {
+    const items = [s('1', 'a', 'X'), s('2', 'b', 'x'), s('3', 'c', 'Y'), s('4', 'd')];
+    const ch = folderChanges(items, 'X', new Set(['1', '3', '4']));
+    expect(ch.map((c: any) => [c.it.key, c.path])).toEqual([['2', ''], ['3', 'X'], ['4', 'X']]);
+    expect(folderChanges(items, 'X', new Set(['1', '2']))).toEqual([]);
+  });
+});
+
 describe('folderNames : les dossiers proposés à la saisie', () => {
   test('chemins et parents, sans doublon de casse, triés', () => {
     expect(folderNames([{ folder: 'b/c' }, { folder: '' }, { folder: 'B' }, { folder: 'a' }, {}])).toEqual(['a', 'b', 'b/c']);

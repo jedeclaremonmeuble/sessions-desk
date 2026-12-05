@@ -8071,6 +8071,11 @@ function folderHead(gkey, part) {
   h.append(el('span', 'car', part.folded ? '▸' : '▾'), el('span', null, '📁 ' + part.name), el('span', 'n', part.n));
   h.title = part.path + T(' — clic : ' + (part.folded ? 'déplier' : 'replier'), ' — click: ' + (part.folded ? 'unfold' : 'fold'));
   h.onclick = () => { collapsed.has(key) ? collapsed.delete(key) : collapsed.add(key); localStorage.setItem('cc.collapsed', JSON.stringify([...collapsed])); renderList(); };
+  if (canWrite) {   // ranger d'autres sessions ici, sans passer par le détail d'une session
+    const a = el('a', 'lnk', '＋'); a.href = '#'; a.title = T('Ranger des sessions dans « ' + part.path + ' »', 'File sessions in "' + part.path + '"');
+    a.onclick = e => { e.preventDefault(); e.stopPropagation(); folderManyDialog(part.path); };
+    h.insertBefore(a, h.lastChild);
+  }
   return h;
 }
 // « 📁 Dossier… » du détail : ranger la session dans un dossier (chemin libre, « / » pour imbriquer ; vide : la sortir).
@@ -8088,16 +8093,81 @@ async function folderDialog(it) {
     const go = () => { const p = folderPath(inp.value); if (p === null) { err.textContent = T('3 niveaux au plus séparés par « / », 40 caractères par niveau, sans « \\ ».', '3 levels at most separated by "/", 40 characters per level, no "\\".'); return; } end(p); };
     no.onclick = () => end(null); yes.onclick = go;
     inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
-    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(inp, dl, err, btns);
+    // Lot de sessions : le dossier tapé (ou celui de la session), puis la liste à cocher.
+    const many = el('a', 'lnk', T('Ranger d’autres sessions dans ce dossier…', 'File other sessions in this folder…')); many.href = '#';
+    many.onclick = e => { e.preventDefault(); const p = folderPath(inp.value); if (!p) { err.textContent = T('Nomme d’abord le dossier.', 'Name the folder first.'); return; } end({ many: p }); };
+    const manyBox = el('div', 'hint'); manyBox.append(many);
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(inp, dl, err, manyBox, btns);
     setTimeout(() => { inp.focus(); inp.select(); }, 0);
   });
+  if (path && typeof path === 'object') return folderManyDialog(path.many, it.key);
   if (path === null || path === undefined || path === (it.folder || '')) return;
-  try {
-    const r = await postJson('/api/session-folder', { id: it.sessionId, path });
-    if (r.error) say(T('dossier non enregistré : ', 'folder not saved: ') + r.error);
-    else { if (!data.folders) data.folders = {}; if (r.path) data.folders[it.key] = r.path; else delete data.folders[it.key]; say(r.path ? T('rangée dans « ' + r.path + ' »', 'filed in "' + r.path + '"') : T('sortie de son dossier', 'taken out of its folder')); renderList(); renderDetail(); }
-  } catch { say(T('échec de la demande', 'request failed')); }
-  tick();
+  await folderSend([{ it, path }]);
+}
+// Envoie des changements de dossier, l'un après l'autre (quelques dizaines au plus : pas de route de masse), et met à
+// jour la page sans attendre le prochain état. changes : [{ it, path }].
+async function folderSend(changes) {
+  if (!changes.length) return;
+  let ok = 0; const bad = [];
+  for (const c of changes) {
+    try {
+      const r = await postJson('/api/session-folder', { id: c.it.sessionId, path: c.path });
+      if (r.error) { bad.push(label(c.it) + ' : ' + r.error); continue; }
+      if (!data.folders) data.folders = {};
+      if (r.path) data.folders[c.it.key] = r.path; else delete data.folders[c.it.key];
+      ok++;
+    } catch { bad.push(label(c.it) + T(' : échec de la demande', ': request failed')); }
+  }
+  const one = changes.length === 1 && !bad.length ? changes[0] : null;
+  say(bad.length ? T('dossier non enregistré pour ' + bad.length + ' session(s) — ', 'folder not saved for ' + bad.length + ' session(s) — ') + bad.join(' ; ')
+    : one ? (one.path ? T('rangée dans « ' + data.folders[one.it.key] + ' »', 'filed in "' + data.folders[one.it.key] + '"') : T('sortie de son dossier', 'taken out of its folder'))
+    : T(ok + ' sessions rangées', ok + ' sessions filed'));
+  renderList(); renderDetail(); tick();
+}
+// Les sessions qu'on peut ranger (ouvertes et fermées listées, pas les runs) : d'abord celles déjà dans `path`, puis par
+// titre. PURE (testée).
+function folderCandidates(items, path) {
+  const low = (path || '').toLowerCase(), inIt = it => !!it.folder && it.folder.toLowerCase() === low;
+  return (items || []).filter(it => it && (it.kind === 'open' || it.kind === 'closed') && !it.hidden && it.sessionId)
+    .sort((a, b) => (inIt(b) - inIt(a)) || String(a.title || a.name || '').localeCompare(String(b.title || b.name || '')));
+}
+// Ce que la liste cochée change : une session cochée hors de `path` y entre, une session décochée qui y était en sort.
+// `checked` : clés cochées. Rend [{ it, path }]. PURE (testée).
+function folderChanges(items, path, checked) {
+  const low = (path || '').toLowerCase(), out = [];
+  for (const it of items || []) {
+    const was = !!it.folder && it.folder.toLowerCase() === low, now = checked.has(it.key);
+    if (now && !was) out.push({ it, path });
+    else if (!now && was) out.push({ it, path: '' });
+  }
+  return out;
+}
+// Ranger plusieurs sessions dans `path` : une ligne à cocher par session, cochées celles qui y sont déjà.
+async function folderManyDialog(path, focusKey) {
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const items = folderCandidates(allItems(), path);
+  const low = path.toLowerCase(), checked = new Set(items.filter(it => it.folder && it.folder.toLowerCase() === low).map(it => it.key));
+  if (focusKey) checked.add(focusKey);
+  const go = await formDialog('teamdlg wide', (d, end) => {
+    d.append(el('div', 'askq', T('Ranger des sessions dans « ' + path + ' »', 'File sessions in "' + path + '"')));
+    d.append(el('div', 'askbody', T('Coche les sessions à ranger dans ce dossier ; décoche celles qui doivent en sortir. Une session cochée quitte son dossier actuel.', 'Tick the sessions to file in this folder; untick those that should leave it. A ticked session leaves its current folder.')));
+    const box = el('div', 'foldmany');
+    const yes = el('button', 'primary');
+    const count = () => { const n = folderChanges(items, path, checked).length; yes.textContent = n ? T('Ranger (' + n + ' changement' + (n > 1 ? 's' : '') + ')', 'File (' + n + ' change' + (n > 1 ? 's' : '') + ')') : T('Rien à changer', 'Nothing to change'); yes.disabled = !n; };
+    for (const it of items) {
+      const cb = ovCheck(checked.has(it.key), on => { on ? checked.add(it.key) : checked.delete(it.key); count(); });
+      const where = it.folder ? '📁 ' + it.folder : T('sans dossier', 'no folder');
+      const row = ovRow(it, { cb, note: (it.kind === 'closed' ? T('fermée · ', 'closed · ') : '') + where });
+      row.onclick = e => { if (e.target !== cb) cb.click(); };
+      box.append(row);
+    }
+    if (!items.length) box.append(el('div', 'hint', T('Aucune session à ranger.', 'No session to file.')));
+    const no = el('button', '', T('Annuler', 'Cancel'));
+    no.onclick = () => end(null); yes.onclick = () => end(true);
+    count();
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(box, btns);
+  });
+  if (go) await folderSend(folderChanges(items, path, checked));
 }
 // ── Pièces jointes : glisser-déposer n'importe où sur la page, coller une capture (Ctrl+V), bouton « Joindre » (téléphone).
 // Le fichier part au serveur dès qu'il est déposé (/api/upload, écrit sous ~/.claude/uploads) ; le message envoyé porte
