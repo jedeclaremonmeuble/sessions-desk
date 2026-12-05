@@ -6747,6 +6747,22 @@ function sigShort(text, n) {
   const k = n > 1 ? String(n) : m[2];
   return m[1] + (k ? ' ' + k : '');
 }
+// Étiquettes de filiation d'une ligne : « ↳ mère » quand la fille n'est pas rangée sous elle (autre groupe), et le
+// nombre de filles de la mère, avec leur état en infobulle. Un clic sur « ↳ » sélectionne la mère.
+function kinTags(it, nested, all) {
+  const kin = kinOf(it.key, data && data.lineage), box = el('span');
+  const name = x => x ? label(x) : '';
+  if (kin.parent && !nested && all.has(kin.parent)) {
+    const m = all.get(kin.parent), t = el('span', 'tag kin', '↳ ' + name(m)); t.title = T('Session fille de « ' + name(m) + ' » — clic : l’afficher', 'Child session of "' + name(m) + '" — click: show it');
+    t.onclick = e => { e.stopPropagation(); select(m.key); }; box.append(' ', t);
+  }
+  const kids = kin.kids.map(k => all.get(k)).filter(Boolean);
+  if (kids.length) {
+    const t = el('span', 'tag kins', '↘ ' + kids.length); t.title = T(kids.length > 1 ? kids.length + ' sessions filles' : '1 session fille', kids.length > 1 ? kids.length + ' child sessions' : '1 child session') + '\n' + kids.map(x => '· ' + name(x) + ' — ' + (x.kind === 'closed' ? T('fermée', 'closed') : stateText(x))).join('\n');
+    box.append(' ', t);
+  }
+  return box.childNodes.length ? box : null;
+}
 function renderList() {
   spinPhase();
   const simple = display.list === 'simple';
@@ -6780,7 +6796,7 @@ function renderList() {
     if (!isCollapsed) for (const d of drafts) {
       const row = el('div', 'row-s draft' + (newMode && newPrefill && newPrefill.draft && newPrefill.draft.id === d.id ? ' sel' : ''));
       row.append(el('span', 'dot'), el('span', 't', draftTitle(d)), el('span', 'age', ago(data.now - d.updatedAt)));
-      row.append(el('span', 'sub', [short(d.cwd) || T('dossier à choisir', 'folder to choose'), d.branch && '⎇ ' + d.branch, d.forkFrom && '⑂ ' + (d.forkTitle || d.forkFrom.slice(0, 8)), d.attachments.length && '📎 ' + d.attachments.length].filter(Boolean).join(' · ')));
+      row.append(el('span', 'sub', [short(d.cwd) || T('dossier à choisir', 'folder to choose'), d.branch && '⎇ ' + d.branch, d.forkFrom && (d.forkNote ? '↘ ' : '⑂ ') + (d.forkTitle || d.forkFrom.slice(0, 8)), d.attachments.length && '📎 ' + d.attachments.length].filter(Boolean).join(' · ')));
       row.title = d.prompt.slice(0, 600) || draftTitle(d); row.onclick = () => openDraft(d);
       list.append(row);
     }
@@ -6812,6 +6828,8 @@ function renderList() {
   // Mosaïque ouverte dans une autre fenêtre : elle montre déjà ce qui attend. « À traiter » passe sous « Inactives » et se
   // replie (son compteur reste) ; un clic sur son titre le déplie, jusqu'à ce que la mosaïque se ferme.
   const mosaicSeen = mosaicElsewhere(); if (!mosaicSeen) mosaicTodoOpen = false;
+  // Filiation : la table des sessions, faite une fois pour les étiquettes « ↳ mère » et « ↘ filles ».
+  const kinAll = data.lineage && Object.keys(data.lineage).length ? new Map(allItems().map(x => [x.key, x])) : null;
   for (const g of listGroups(groupList(), mosaicSeen)) {
     const mosaicFold = mosaicSeen && g.key === 'todo';
     // 🤖 et automates : « à toi » (runTodo) tout en haut, puis en cours (runs, passes et autres claude -p), puis du plus
@@ -6865,15 +6883,17 @@ function renderList() {
     if (isCollapsed && !urgent.length) continue;
     if (!rows.length && g.auto) continue;
     if (!rows.length) { const e = el('div', 'row-s empty'); e.append(el('span'), el('span', 'sub', T('rien à traiter', 'nothing to handle'))); e.style.cursor = 'default'; list.append(e); continue; }
-    for (const it of isCollapsed ? urgent : rows) {
+    const nest = nestChildren(isCollapsed ? urgent : rows, data.lineage);
+    for (const it of nest.rows) {
       flat.push(it.key);
-      const r = el('div', 'row-s ' + (it.look || it.state) + (it.kind === 'run' || it.kind === 'pass' ? ' run' : '') + (it.key === selected ? ' sel' : '') + (closingOf(it) ? ' closing' : ''));
+      const r = el('div', 'row-s ' + (it.look || it.state) + (it.kind === 'run' || it.kind === 'pass' ? ' run' : '') + (it.key === selected ? ' sel' : '') + (closingOf(it) ? ' closing' : '') + (nest.depth.get(it.key) ? ' kid kid' + nest.depth.get(it.key) : ''));
       r.dataset.key = it.key;
       const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); { const mt = mandateTagEl(it, 'tag'); if (mt) tt.append(mt); } tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); }
       { const d = driftTag(it); if (d) tt.append(d); }
       if (it.hidden) tt.append(el('span', 'tag hid', T('masquée', 'hidden')));
       if (closingOf(it)) tt.append(el('span', 'tag closing', T('fermeture…', 'closing…')));
       if (it.machine) tt.append(machineTag(it));
+      if (kinAll) { const k = kinTags(it, nest.depth.has(it.key), kinAll); if (k) tt.append(k); }
       const age = el('span', 'age'); r.append(el('span', 'dot'), tt, age);
       // Épurée : le modèle seulement s'il coûte plus que la référence (💰 et son multiplicateur, le nom dans l'infobulle),
       // le contexte seulement passé un seuil.
@@ -8734,6 +8754,7 @@ function actionsFor(it, ctx) {
       : T('Rien à répondre : retire la pastille « réponse attendue » sans rien envoyer. Elle reviendra si la session redemande quelque chose.', 'Nothing to answer: removes the "reply awaited" pill without sending anything. It comes back if the session asks again.'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
     fav();
+    add('delegate', T('↘ Déléguer à une session fille', '↘ Delegate to a child session'), T('Ouvre le formulaire « Nouvelle session » pour confier une tâche à une session fille : elle part de ton seul message (ou de toute cette conversation, au choix), et sa réponse est tapée dans cette session-ci à la fin de son premier tour. Dans la liste, elle se range sous celle-ci.', 'Opens the "New session" form to hand a task to a child session: it starts from your message alone (or from this whole conversation, if you choose), and its reply is typed into this session when its first turn ends. In the list, it sits under this one.'));
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
     // PR ouverte (ou d'état pas encore lu) : la faire relire par une session qui n'a pas écrit le code.
     if (it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
@@ -8784,6 +8805,7 @@ const ACTION_RUN = {
   focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), session: it => select(it.resumed, true), launcher: () => openLauncher(),
   interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), unread: it => markUnread(it), seen: it => markSeen(it), later1h: it => snooze(it, '1h'), later3h: it => snooze(it, '3h'), laterDay: it => snooze(it, 'day'), laterOff: it => snooze(it, null), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
+  delegate: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, note: true, report: true }),
   write: it => writeFrom(it),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), detach: it => detach(it), transfer: it => transfer(it),
   prFeedback: it => sendPrFeedback(it),
@@ -8940,7 +8962,7 @@ const draftHay = d => [d.prompt, d.cwd, d.branch, d.forkTitle, ...d.tags.map(t =
 function openDraft(d) {
   clearAttachments('new');
   attList('new').push(...d.attachments.map(a => ({ ...a, url: null })));
-  const fork = d.forkFrom ? { sessionId: d.forkFrom, title: d.forkTitle, cwd: d.cwd } : null;
+  const fork = d.forkFrom ? { sessionId: d.forkFrom, title: d.forkTitle, cwd: d.cwd, note: !!d.forkNote, report: !!d.forkReport } : null;
   openNew(fork, { title: draftTitle(d), prompt: d.prompt, tags: d.tags, draft: d });
 }
 async function saveDraft() {
@@ -8950,7 +8972,7 @@ async function saveDraft() {
   if (!addNewTag()) return;
   const draft = newPrefill && newPrefill.draft;
   const body = { id: draft ? draft.id : '', cwd: cwd && !cwd.disabled && !newHost ? cwd.value : draft ? draft.cwd : '', prompt: pr.value, model: mo.value.trim(), branch: br.value.trim(),
-    forkFrom: newFork ? newFork.sessionId : '', forkTitle: newFork ? newFork.title || '' : '', tags: newTags,
+    forkFrom: newFork ? newFork.sessionId : '', forkTitle: newFork ? newFork.title || '' : '', forkNote: !!(newFork && newFork.note), forkReport: !!(newFork && newFork.report), tags: newTags,
     attachments: attList('new').filter(a => a.path).map(a => ({ name: a.name, path: a.path, img: !!a.img, size: a.size || 0, pasted: a.pasted || 0 })) };
   launching = true; say(T('enregistrement du brouillon…', 'saving the draft…'));
   try {
@@ -9264,14 +9286,58 @@ function newTagOptions(dl) {
   dl.replaceChildren();
   for (const [a, x] of opts) { if (used.has(a + ':' + x)) continue; const o = el('option'); o.value = a + ':' + x; dl.append(o); }
 }
+// Ce qu'une nouvelle session reçoit de sa session source (« ⑂ » ou « ↘ Déléguer ») pour /api/new : toute sa conversation
+// (forkFrom) sauf « partir du message seul » (note), le lien de filiation (parent : la page la range sous sa mère), et
+// le compte rendu (reportTo) — seulement si la source est ouverte : une session fermée ne peut rien recevoir. PURE (testée).
+function newSource(fork, sessions) {
+  if (!fork || !fork.sessionId) return { forkFrom: '' };
+  const open = (sessions || []).some(s => s && s.sessionId === fork.sessionId);
+  return { forkFrom: fork.note ? '' : fork.sessionId, parent: fork.sessionId, ...(fork.report && open ? { reportTo: fork.sessionId } : {}) };
+}
+// Bandeau de la session source dans le formulaire : deux cases (toute la conversation, compte rendu) et ce qu'elles font.
+function sourceBox(fork) {
+  const box = el('div', 'banner nf-src'), txt = el('div');
+  const open = (data && data.sessions || []).some(s => s.sessionId === fork.sessionId);
+  const name = fork.title || fork.sessionId.slice(0, 8);
+  const say1 = () => txt.textContent = fork.note
+    ? T('La session fille part de ton seul message : elle ne voit rien de la conversation de « ' + name + ' ». Écris-y la tâche complète et ce que tu attends en retour.', 'The child session starts from your message alone: it sees nothing of the conversation of "' + name + '". Write the whole task in it and what you expect back.')
+    : T('La nouvelle session repart de TOUTE la conversation de « ' + name + ' » (claude --resume ' + fork.sessionId.slice(0, 8) + '… --fork-session) : elle a son propre identifiant, la session d’origine continue de son côté. Le contexte hérité compte dans la fenêtre de la nouvelle session.', 'The new session starts from the WHOLE conversation of "' + name + '" (claude --resume ' + fork.sessionId.slice(0, 8) + '… --fork-session): it has its own id, the original session goes on by itself. The inherited context counts in the context window of the new session.');
+  const tick = (label, tip, on, set, off) => {
+    const l = el('label', 'nf-chk'), c = el('input'); c.type = 'checkbox'; c.checked = on; c.disabled = !!off;
+    c.onchange = () => { set(c.checked); say1(); }; l.title = off || tip; l.append(c, ' ' + label); return l;
+  };
+  box.append(txt,
+    tick(T('Reprendre toute sa conversation', 'Carry over its whole conversation'), T('Décoché : la fille ne reçoit que ton message, contexte léger', 'Unchecked: the child only gets your message, light context'), !fork.note, v => { fork.note = !v; }),
+    tick(T('Lui rendre compte à la fin du premier tour', 'Report back to it when the first turn ends'), T('La réponse de la fille est tapée dans « ' + name + ' », signée par elle ; un blocage sur un dialogue y est signalé aussi', 'The child’s reply is typed into "' + name + '", signed by it; a dialog it waits on is reported there too'), open && !!fork.report, v => { fork.report = v; }, open ? '' : T('session fermée : elle ne peut rien recevoir', 'closed session: it cannot receive anything')));
+  say1();
+  return box;
+}
+// Filles rangées sous leur mère dans un groupe de la liste : `rows` déjà triées, `lineage` { fille: mère }. Une fille
+// dont la mère est dans le même groupe passe juste après elle (petites-filles comprises), dans l'ordre du tri ; les
+// autres gardent leur place. Rend { rows, depth: Map clé → profondeur (1 à 3) }. PURE (testée).
+function nestChildren(rows, lineage) {
+  const lin = lineage || {}, here = new Set(rows.map(it => it.key)), kids = new Map();
+  const up = k => { const p = lin[k]; return p && p !== k && here.has(p) ? p : null; };
+  for (const it of rows) { const p = up(it.key); if (p) { if (!kids.has(p)) kids.set(p, []); kids.get(p).push(it); } }
+  const out = [], depth = new Map(), seen = new Set();
+  const put = (it, d) => { if (seen.has(it.key)) return; seen.add(it.key); out.push(it); if (d) depth.set(it.key, Math.min(d, 3)); for (const c of kids.get(it.key) || []) put(c, d + 1); };
+  for (const it of rows) if (!up(it.key)) put(it, 0);
+  for (const it of rows) put(it, 0);   // boucle dans la filiation : ce qui reste, à sa place
+  return { rows: out, depth };
+}
+// Les filles d'une session et sa mère, d'après la filiation : pour les étiquettes de la ligne. PURE (testée).
+function kinOf(key, lineage) {
+  const lin = lineage || {};
+  return { parent: lin[key] && lin[key] !== key ? lin[key] : null, kids: Object.keys(lin).filter(k => lin[k] === key && k !== key) };
+}
 function renderNew() {
   detailKey = '__new__'; const main = $('main'); main.replaceChildren();
   const fork = newFork, draft = newPrefill && newPrefill.draft;
   if (draft) main.append(el('div', 'dtitle', T('Brouillon — ', 'Draft — ') + newPrefill.title),
                          el('div', 'meta', T('Enregistré il y a ' + ago(Date.now() - draft.updatedAt) + '. Rien n’est lancé tant que tu ne cliques pas « Lancer » : la session s’ouvre alors dans un nouvel onglet de Windows Terminal et le brouillon disparaît.', 'Saved ' + ago(Date.now() - draft.updatedAt) + ' ago. Nothing is launched until you click "Launch": the session then opens in a new Windows Terminal tab and the draft goes away.')));
-  else main.append(el('div', 'dtitle', T(fork ? 'Nouvelle session à partir de « ' + (fork.title || fork.sessionId.slice(0, 8)) + ' »' : newPrefill ? 'Nouvelle session — ' + newPrefill.title : 'Nouvelle session', fork ? 'New session from "' + (fork.title || fork.sessionId.slice(0, 8)) + '"' : newPrefill ? 'New session — ' + newPrefill.title : 'New session')),
+  else main.append(el('div', 'dtitle', T(fork && fork.note ? 'Session fille de « ' + (fork.title || fork.sessionId.slice(0, 8)) + ' »' : fork ? 'Nouvelle session à partir de « ' + (fork.title || fork.sessionId.slice(0, 8)) + ' »' : newPrefill ? 'Nouvelle session — ' + newPrefill.title : 'Nouvelle session', fork && fork.note ? 'Child session of "' + (fork.title || fork.sessionId.slice(0, 8)) + '"' : fork ? 'New session from "' + (fork.title || fork.sessionId.slice(0, 8)) + '"' : newPrefill ? 'New session — ' + newPrefill.title : 'New session')),
               el('div', 'meta', T('S’ouvre dans un nouvel onglet de la fenêtre Windows Terminal la plus récente, puis apparaît dans la liste.', 'Opens in a new tab of the most recent Windows Terminal window, then appears in the list.')));
-  if (fork) main.append(el('div', 'banner', T('La nouvelle session repart de TOUTE la conversation de « ' + (fork.title || fork.sessionId) + ' » (claude --resume ' + fork.sessionId.slice(0, 8) + '… --fork-session) : elle a son propre identifiant, la session d’origine continue de son côté sans rien voir de la suite. Le contexte hérité compte dans la fenêtre de la nouvelle session.', 'The new session starts from the WHOLE conversation of "' + (fork.title || fork.sessionId) + '" (claude --resume ' + fork.sessionId.slice(0, 8) + '… --fork-session): it has its own id, the original session goes on by itself without seeing what follows. The inherited context counts in the context window of the new session.')));
+  if (fork) main.append(sourceBox(fork));
   const f = el('div'); f.id = 'newform';
   const cwd = el('select'); cwd.id = 'nf-cwd'; cwd.append(el('option', null, T('chargement des dossiers…', 'loading folders…'))); cwd.disabled = true;
   // Poste où lancer : celui-ci, ou un autre poste du propriétaire qui répond (relais du serveur). Dossiers, amorces et
@@ -9290,6 +9356,7 @@ function renderNew() {
   if (newPrefill) { pr.value = newPrefill.prompt; pr.rows = 8; }
   if (draft && draft.attachments.length && Date.now() - draft.updatedAt > 25 * 864e5) say(T('brouillon de plus de 25 jours : ses pièces jointes sont purgées du poste au bout de 30', 'draft older than 25 days: its attachments are purged from the machine after 30'));
   pr.placeholder = T('Facultatif — ex. « /cadrage » ou « regarde pourquoi … »', 'Optional — e.g. "/code-review" or "look at why …"');
+  if (fork && fork.note) pr.placeholder = T('La tâche de la session fille, complète, et ce que tu attends en retour', 'The child session’s task, in full, and what you expect back');
   // Amorces : un bouton par commande présente sur le poste (/api/commands sans session : commandes + amorces).
   const startBox = el('div', 'hint nf-starters'); startBox.hidden = true;
   // Options de l'amorce dont la commande ouvre le message : un groupe de boutons par option, relu du message à
@@ -9525,7 +9592,8 @@ async function launchNew(quiet = false) {
       refs = farRefs(refs, a.files);
     }
     const prompt = [pr.value.trim(), refs].filter(Boolean).join('\n\n');
-    const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt, model: mo.value.trim(), branch: br.value.trim(), forkFrom: newFork ? newFork.sessionId : '', tags: newTags, draftId: draft ? draft.id : '' })) })).json();
+    if (newFork && newFork.note && !prompt) { say(T('une session fille sans la conversation part de ton message : écris la tâche', 'a child session without the conversation starts from your message: write the task')); launching = false; $('nf-go').disabled = false; $('nf-bg').disabled = false; pr.focus(); return; }
+    const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt, model: mo.value.trim(), branch: br.value.trim(), ...newSource(newFork, data && data.sessions), tags: newTags, draftId: draft ? draft.id : '' })) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error);
     else { clearAttachments('new'); sharedSet('cc.newcwd' + (far ? ':' + far : ''), cwd.value); sharedSet('cc.newmodel', mo.value.trim());
       // Mandat coché : posé une fois la session partie, jamais pour un lancement refusé.

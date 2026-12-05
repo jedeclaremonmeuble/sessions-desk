@@ -85,6 +85,10 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .grp a { margin-left:auto; } .grp a + .n { margin-left:8px; } .grp .n { margin-left:auto; font-variant-numeric:tabular-nums; } .grp .car { width:10px; display:inline-block; }
 .row-s { display:grid; grid-template-columns:14px minmax(0, 1fr) auto; column-gap:6px; padding:6px 8px; border-radius:6px; cursor:pointer; }
 .row-s:hover { background:var(--sel); } .row-s.sel { background:var(--sel); box-shadow:inset 3px 0 0 var(--c); }
+.row-s.kid1 { margin-left:14px; } .row-s.kid2 { margin-left:28px; } .row-s.kid3 { margin-left:42px; }
+.row-s.kid { box-shadow:inset 2px 0 0 var(--line, rgba(127,127,127,.35)); } .row-s.kid.sel { box-shadow:inset 3px 0 0 var(--c); }
+.tag.kin { cursor:pointer; }
+.nf-src .nf-chk { display:block; margin-top:6px; cursor:pointer; }
 .row-s .t { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .row-s .age { color:var(--mute); font-size:calc(11px * var(--subk, 1)); font-variant-numeric:tabular-nums; white-space:nowrap; align-self:center; }
 .row-s .sub { grid-column:2 / 4; color:var(--mute); font-size:calc(11px * var(--subk, 1)); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

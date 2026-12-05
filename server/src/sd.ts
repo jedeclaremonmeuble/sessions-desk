@@ -369,7 +369,7 @@ async function main(argv: string[]): Promise<number> {
     const cwd = resolve(a.target), id = randomUUID(), me = self ? sessions.find((s) => s.sessionId === self) ?? null : null;
     // Le compte rendu est tapé dans CETTE session : il faut que le serveur la connaisse, ouverte, sur ce poste.
     if (a.report && !me) { err('sd: --report needs this session to be listed by Sessions Desk (sd list shows no "this session"): start it without --report, then sd wait'); return 1; }
-    const r = await api('/api/new', { cwd, prompt: wrap(me, a.text), sessionId: id, name: a.name.trim() || taskName(a.text), ...(a.branch ? { branch: a.branch } : {}), ...(a.model ? { model: a.model } : {}), ...(a.report && me ? { reportTo: me.sessionId } : {}) });
+    const r = await api('/api/new', { cwd, prompt: wrap(me, a.text), sessionId: id, name: a.name.trim() || taskName(a.text), ...(a.branch ? { branch: a.branch } : {}), ...(a.model ? { model: a.model } : {}), ...(me ? { parent: me.sessionId } : {}), ...(a.report && me ? { reportTo: me.sessionId } : {}) });
     if (r.error) {
       // Dossier refusé : dire lesquels sont proposés, plutôt que de laisser deviner.
       const offered = ((((await api('/api/folders').catch(() => ({}))).folders ?? []) as { path?: string }[]).map((f) => String(f.path ?? '')).filter(Boolean));

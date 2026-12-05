@@ -363,6 +363,7 @@ export class Server {
     step('pull request et worktree', () => { this.d.inheritPr(from, to); });
     step('relance différée', () => { this.later.drop(from); });
     step('compte rendu', () => { this.reports.move(from, to); });
+    step('filiation', () => { this.d.lineage.move(from, to, nowMs()); });
     step('points', () => { this.d.points.move(from, to); });
     if (this.cfg.modules.environments) step('environnement', () => {
       const dir = join(dirname(this.cfg.configFile), 'environments'), old = join(dir, `${from}.json`), next = join(dir, `${to}.json`);
@@ -1486,6 +1487,9 @@ export class Server {
             // `sd new --report` : la session lancée rendra compte à celle qui l'a lancée (report-back.ts).
             const reportTo = psString(pget(j, 'reportTo')).trim();
             if (!error && reportTo) this.reports.set(sessionId, reportTo, nowMs());
+            // Filiation (lineage.ts) : la page range la fille sous sa mère.
+            const parent = psString(pget(j, 'parent')).trim() || reportTo;
+            if (!error && parent) this.d.lineage.set(sessionId, parent, nowMs());
             body = JSON.stringify(error ? { error } : { error, sessionId });
           }
           break;

@@ -32,6 +32,7 @@ import { T } from './i18n.ts';
 import type { WaitsSource } from './waits.ts';
 import { explainStatus, HOOK_SETTLE_MS, IDLE_CONFIRM_MS, SCREEN_AFTER_MS, type StatusExplain } from './explain.ts';
 import { Drafts } from './drafts.ts';
+import { Lineage } from './lineage.ts';
 import { ClaudeJson, claudeJsonPath, TrustReader } from './trust.ts';
 import { McpConfigReader, McpScan, mcpDown, mcpServers, projectRoot, type McpView } from './mcp.ts';
 import { StepsScan, stepsView } from './steps.ts';
@@ -365,6 +366,8 @@ export class Dashboard {
   pointTickets!: PointTickets;
   /** Brouillons de nouvelle session (drafts.ts) : enregistrés sans être lancés. */
   readonly drafts: Drafts;
+  /** Filiation : quelle session en a lancé une autre (lineage.ts). */
+  readonly lineage: Lineage;
   /** Tâches programmées par les sessions elles-mêmes (scheduled.ts) : lignes utiles de chaque transcript. */
   /** Serveurs MCP de chaque session (mcp.ts) : état replié pendant la lecture des tâches planifiées (une seule lecture). */
   /** Étapes proposées par Claude et déjà lancées (steps.ts), lues pendant la même lecture que les serveurs MCP. */
@@ -392,6 +395,7 @@ export class Dashboard {
     this.reloadSeen(true); this.reloadFavs(true); this.reloadHidden(true); this.reloadRecent(true); this.reloadMemory(true); this.reloadDocs(true); this.reloadTagsManual(true); this.reloadPrInherit(true);
     this.notifs = this.readNotifsFile();
     this.drafts = new Drafts(this.sf('sessions-new-drafts.json'));
+    this.lineage = new Lineage(this.sf('sessions-lineage.json'));
     this.launches = new LaunchWatch(this.sf('sessions-new-launches.json'));
     const claudeJson = new ClaudeJson(() => claudeJsonPath(cfg.claude, (f) => mtimeMs(f) > 0));   // lu une fois pour tous
     this.claudeJson = claudeJson;
@@ -1223,7 +1227,7 @@ export class Dashboard {
     // Compte Claude connecté, module « quota » ou non : la page y lit la bascule (« Changer de compte »).
     let account: (Account & { since: number }) | null = null;
     try { const a = this.accountNow(nowMs()); account = a.account ? { ...a.account, since: a.since } : null; } catch { /* idem */ }
-    return { now: nowMs(), sessions: sess, reboot: this.rebootInfo(sess), restarts: restarts.slice(-40), favs: [...this.favs], hidden: [...this.hidden], recent: this.recent, memory: this.memory, docs: docsStamps(this.docs), drafts: this.drafts.list(), notifs: this.notifs.slice(-60), launches: this.launches.view((p) => this.trusted(p)), quota, account, promptSuggestion: promptSuggestionSetting(this.cfg), teams: this.waits?.summary() ?? null, modules: modulesView(this.cfg.modules), logos: this.cfg.modules.logos, ui: this.cfg.ui, tickets: ticketsView(this.cfg.modules.tickets), configError: this.cfg.configError, configWarnings: this.cfg.configWarnings, configErrorKept: this.cfg.configErrorKept, configRestart: this.cfg.configRestart };
+    return { now: nowMs(), sessions: sess, reboot: this.rebootInfo(sess), restarts: restarts.slice(-40), favs: [...this.favs], hidden: [...this.hidden], recent: this.recent, memory: this.memory, docs: docsStamps(this.docs), drafts: this.drafts.list(), lineage: this.lineage.view(nowMs()), notifs: this.notifs.slice(-60), launches: this.launches.view((p) => this.trusted(p)), quota, account, promptSuggestion: promptSuggestionSetting(this.cfg), teams: this.waits?.summary() ?? null, modules: modulesView(this.cfg.modules), logos: this.cfg.modules.logos, ui: this.cfg.ui, tickets: ticketsView(this.cfg.modules.tickets), configError: this.cfg.configError, configWarnings: this.cfg.configWarnings, configErrorKept: this.cfg.configErrorKept, configRestart: this.cfg.configRestart };
   }
 
   /** Les attentes sur quelqu'un d'autre (waits.ts) : posée par le serveur HTTP quand un module en tient ; null : aucune.

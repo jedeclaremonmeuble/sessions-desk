@@ -220,7 +220,8 @@ longer explanations.
   The server types Esc only if the screen still shows the turn running (`esc to interrupt`), never into a dialog.
 - **Start, fork, reopen, close** — new session in a folder or in a fresh git worktree (created on the repository's
   main branch: `origin/master`, else `origin/main`), a fork of an existing
-  session, reopen a closed one, close the ones whose work is merged. The form offers **starters**: buttons that start the
+  session, a **child session** (**↘ Delegate** on an open session: the child starts from your message alone, or from
+  the whole conversation if you tick it, and its reply is typed into the parent when its first turn ends), reopen a closed one, close the ones whose work is merged. The form offers **starters**: buttons that start the
   first message with a skill's command, each shown only when its skill is installed (`newSession.starters`); a starter
   can also be tied to a workflow the chosen repository provides, and then starts the session on a new branch. The
   default one, **Scoping**, uses `grill-with-docs` (same plugin as `handoff`, see
@@ -503,6 +504,9 @@ session that works on the search endpoint whether it is merged" in any session s
   cannot be typed yet (a dialog, a prompt already filled) is tried again, for 24 hours at most, and dropped if the
   starting session closes. Each report delivered or dropped is a line of the page's recent notifications. The
   request follows a context handoff on either side.
+- **Children sit under their parent.** A session started from another one (`sd new`, **⑂** or **↘ Delegate** in the
+  page) is listed right under it when both are in the same group, indented; otherwise it carries a **↳ parent** tag,
+  and the parent a **↘ n** tag with its children's state. The link is kept 30 days and follows a handoff.
 - **The page's routes.** To reach another session, `sd` calls the routes the page uses (`/api/state`,
   `/api/transcript`, `/api/screen`, `/api/send`, `/api/new`), with their safeguards: a non-empty prompt is refused, a
   working session queues the message.
