@@ -51,7 +51,7 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   the start of your message. `<folder>` must be one Sessions Desk offers for a new
   session (`.` is your current folder); a refusal lists them. `--branch <name>` starts it in a fresh worktree on
   that new branch. The first message carries your title like any other: write the whole task in it. `new` returns
-  when the session is listed, not when it has answered: `wait` on the id it prints, then `read` (several sessions the
+  when the session is listed, not when it has answered (the page lists it under yours): `wait` on the id it prints, then `read` (several sessions the
   user asked for: one `wait <id> <id> --all`, then `read` each). If it says the
   session is not listed, the tab probably waits on a question only the person can answer: tell them, do not retry.
 - **Need its result back? Start it with `--report` and end your turn.** Sessions Desk then types the new session's

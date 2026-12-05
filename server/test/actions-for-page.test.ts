@@ -19,7 +19,7 @@ const open = (status: string, more: object = {}) => ({ kind: 'open', key: 'k', s
 describe('actionsFor : session ouverte', () => {
   test('inactive : tout est jouable, l’onglet est le geste principal', () => {
     const l = actionsFor(open('idle'));
-    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'fork', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto', 'detach']);
+    expect(ids(l)).toEqual(['focus', 'copy', 'fav', 'delegate', 'fork', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto', 'detach']);
     expect(main(l)).toEqual(['focus']);
     // Déjà remise à plus tard : un seul geste, l'annuler ; au travail : rien à remettre.
     expect(ids(actionsFor(open('idle'), { snoozed: true })).filter((i: string) => i.startsWith('later'))).toEqual(['laterOff']);

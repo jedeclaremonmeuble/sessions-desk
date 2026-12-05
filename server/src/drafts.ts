@@ -12,6 +12,10 @@ export interface DraftAttachment { name: string; path: string; img: boolean; siz
 export interface Draft {
   id: string; cwd: string; prompt: string; model: string; branch: string;
   forkFrom: string; forkTitle: string; tags: DraftTag[]; attachments: DraftAttachment[];
+  /** Session source sans sa conversation : la fille part du seul premier message (« ↘ Déléguer »). */
+  forkNote?: true;
+  /** La fille rendra compte à la session source à la fin de son premier tour (report-back.ts). */
+  forkReport?: true;
   createdAt: number; updatedAt: number;
 }
 
@@ -49,7 +53,7 @@ export function cleanDraft(raw: unknown): Omit<Draft, 'id' | 'createdAt' | 'upda
     attachments.push({ name, path, img: r.img === true, size: num(r.size), pasted: num(r.pasted) });
   }
   if (!cwd && !prompt.trim() && !attachments.length && !forkFrom) return T('brouillon vide', 'empty draft');
-  return { cwd, prompt, model, branch, forkFrom, forkTitle, tags, attachments };
+  return { cwd, prompt, model, branch, forkFrom, forkTitle, tags, attachments, ...(forkFrom && o.forkNote === true ? { forkNote: true as const } : {}), ...(forkFrom && o.forkReport === true ? { forkReport: true as const } : {}) };
 }
 
 /** Fichier des brouillons (liste, du plus récemment modifié au plus ancien). Relu s'il a changé (autre serveur du poste). */
