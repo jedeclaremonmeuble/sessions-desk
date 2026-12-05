@@ -897,16 +897,20 @@ own folder layout and is unlikely to fit yours unchanged.
 ### Following team channels
 
 The 💬 view lists your chats. With `"channels": { "enabled": true, "list": [...] }` in `modules.teams`, it also
-lists the conversations of the team channels you choose, in a "Channels" group. A channel is not a chat: it is a list
-of conversations, each one a post and its replies, and that is what a line is. You read a conversation in full, mark
-it seen (one conversation, a whole channel, or all of them), open it in Teams, hand it over to a session and, if
-you turn it on, reply to it.
+lists the conversations of the team channels you choose, in a tab of their own: the view then has two tabs, "Chats"
+and "Channels", each with the number of conversations left to handle, and remembers the one you were on. A channel
+is not a chat: it is a list of conversations, each one a post and its replies, and that is what a line is. The
+"Channels" tab shows what waits for your reply first, then one section per channel, the channels with something to
+look at first; the up-to-date conversations stay folded behind a button. You read a conversation in full, mark it
+seen (one conversation, a whole channel, or all of them), open it in Teams, hand it over to a session and, if you
+turn it on, reply to it. The filter next to the tabs keeps the lines that hold every word you type (name, channel,
+author, text), whatever the case or the accents; Esc clears it.
 
 - With `"reply": true` in `channels`, "Reply" on a channel conversation posts your text under its post, on your
   behalf, as it is. It never starts a new post, and a reply in a channel is public: every member of the channel
   reads it. It asks `ChannelMessage.Send` (run `login` once after turning it on). Off by default, and the page
   cannot change this setting.
-- "Followed channels…" at the top of the 💬 view lists your teams and their channels: pick a level for a channel to
+- "Followed channels…" at the top of the "Channels" tab lists your teams and their channels: pick a level for a channel to
   follow it, "do not follow" to drop it, without opening the configuration file. The watcher reads the list from
   Teams the first time and on "Read the list again". Each choice rewrites `channels.list` only, with a backup like
   the configuration editor; the first choice on a machine with no `channels` setting creates it turned on. On the
