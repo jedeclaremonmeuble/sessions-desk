@@ -391,6 +391,19 @@ describe('demande close : abandonnée par l’utilisateur, ou traitée hors du l
     // Une PR liée mergée reste « livrée hors du lanceur ».
     expect(view({ stage: 'dev-abandoned', waitingOn: 'recap', sessionHandled: true, outside: { pr: 4320 } }).band?.kind).toBe('merged-outside');
   });
+  test('« nouveau diagnostic » : offert là où rien n’est en route, jamais sur une demande close ni pendant un run', () => {
+    // Demande sans étape : aucun diagnostic n'a abouti, c'est le premier cas où on le redemande.
+    expect(view({ stage: null }).rediag).toBe(true);
+    for (const stage of ['diagnosis-held', 'diagnosis-skipped', 'diagnosis-failed', 'dev-failed', 'dev-abandoned', 'pr-closed'])
+      expect(view({ stage, waitingOn: 'actor' }).rediag, stage).toBe(true);
+    for (const stage of ['diagnosing', 'dev-queued', 'dev-running', 'pr-review', 'pr-awaiting-approval', 'delivering', 'deploying', 'in-production'])
+      expect(view({ stage, waitingOn: 'actor' }).rediag, stage).toBe(false);
+    // Diagnostic qui conclut « rien à corriger » : « abandonner » cède la place à « clore », le nouveau diagnostic reste.
+    expect(view({ stage: 'diagnosis-held', waitingOn: 'actor', conclusion: 'none' })).toMatchObject({ abandon: false, rediag: true });
+    expect(view({ stage: 'diagnosis-held', waitingOn: 'actor', running: true }).rediag).toBe(false);
+    expect(view({ stage: 'diagnosis-held', waitingOn: 'recap' }).rediag).toBe(false);
+    expect(view({ stage: 'diagnosis-held', waitingOn: 'actor', abandoned: true }).rediag).toBe(false);
+  });
   test('ni une demande ouverte, ni une demande livrée, ne sont « closes »', () => {
     for (const stage of [null, ...STAGES]) expect(view({ stage, waitingOn: 'actor' }).closed, String(stage)).toBeNull();
     expect(view({ stage: 'in-production', waitingOn: 'recap', phase: 'production' })).toMatchObject({ closed: null, ball: 'done' });
