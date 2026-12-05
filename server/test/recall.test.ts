@@ -78,3 +78,23 @@ describe('recallStep (page)', () => {
     expect(recallStep([], { idx: -1, draft: '' }, -1, '', 0, 0)).toBeNull();
   });
 });
+
+const mf = /\nfunction recallFind\(list, q, from\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!mf) throw new Error('recallFind introuvable dans la page');
+const recallFind = new Function(`${mf[0]}; return recallFind;`)() as (list: string[], q: string, from: number) => number;
+
+describe('recallFind (page, Ctrl+R)', () => {
+  const L = ['Corrige le test de la Mosaïque', 'lance les tests', 'déploie', 'mosaique encore'];
+  test('le plus récent qui contient le texte, sans casse ni accents ; puis le suivant à partir d’un rang', () => {
+    expect(recallFind(L, 'mosaique', 0)).toBe(0);
+    expect(recallFind(L, 'MOSAÏQUE', 1)).toBe(3);
+    expect(recallFind(L, 'test', 1)).toBe(1);
+    expect(recallFind(L, 'deploie', 0)).toBe(2);
+  });
+  test('rien ne correspond, ou plus rien après : -1 ; recherche vide : le prompt du rang demandé', () => {
+    expect(recallFind(L, 'introuvable', 0)).toBe(-1);
+    expect(recallFind(L, 'mosaique', 4)).toBe(-1);
+    expect(recallFind(L, '  ', 0)).toBe(0);
+    expect(recallFind([], '', 0)).toBe(-1);
+  });
+});

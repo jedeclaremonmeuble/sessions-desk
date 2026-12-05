@@ -8030,6 +8030,9 @@ function recallAttach(ta, live) {
   ta.addEventListener('input', e => { if (e.isTrusted) st.idx = -1; });
   ta.addEventListener('focus', () => { const it = live(); if (it && it.sessionId) void recallLoad(it, true); });
   ta.addEventListener('keydown', async e => {
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key.toLowerCase() === 'r') {   // Ctrl+R : chercher (et pas recharger la page)
+      e.preventDefault(); e.stopPropagation(); const it = live(); if (it && it.sessionId && !ta.disabled) recallSearch(ta, st, it); return;
+    }
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
     const it = live(); if (!it || !it.sessionId || ta.disabled) return;
     const dir = e.key === 'ArrowUp' ? -1 : 1, v = ta.value, s = ta.selectionStart, en = ta.selectionEnd;
@@ -8054,6 +8057,45 @@ function recallApply(ta, st, r) {
   ta.value = r.value; ta.setSelectionRange(r.caret, r.caret);
   ta.dispatchEvent(new Event('input')); growArea(ta);    // brouillon gardé et bouton Envoyer à jour, comme une frappe
   if (r.caret === 0) ta.scrollTop = 0;
+}
+// ── Ctrl+R : recherche dans les prompts déjà tapés, comme dans le terminal ──
+// Une ligne de recherche s'ouvre sous la zone : chaque lettre tapée montre le prompt le plus récent qui contient le
+// texte (sans casse ni accents) ; Ctrl+R de nouveau passe au suivant, plus ancien ; Entrée ou Tab le recopie dans la
+// zone (sans l'envoyer), Échap referme sans rien changer. Même liste que ↑ / ↓ (/api/prompt-history).
+// Calcul PUR (testé) : le rang du premier prompt, à partir de `from`, qui contient `q` ; -1 sinon.
+function recallFind(list, q, from) {
+  const fold = x => String(x).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const n = fold(q).trim(); if (!n) return list.length > from ? from : -1;
+  for (let i = Math.max(0, from); i < list.length; i++) if (fold(list[i]).includes(n)) return i;
+  return -1;
+}
+async function recallSearch(ta, st, it) {
+  const open = ta.parentNode.querySelector('.rsearch');
+  if (open) { open.querySelector('input').focus(); return; }
+  const bar = el('div', 'rsearch'), lab = el('span', 'rslab', T('🔍 prompts déjà tapés :', '🔍 prompts already typed:')), q = el('input'), hit = el('div', 'rshit');
+  q.type = 'text'; q.autocomplete = 'off'; q.spellcheck = false;
+  q.placeholder = T('texte à chercher — Ctrl+R : plus ancien · Entrée : reprendre · Échap : annuler', 'text to find — Ctrl+R: older · Enter: use it · Esc: cancel');
+  bar.append(lab, q, hit); ta.after(bar);
+  let list = await recallLoad(it, true), idx = -1;
+  const show = () => {
+    hit.classList.toggle('none', idx < 0);
+    hit.textContent = idx < 0 ? (list.length ? T('aucun prompt ne contient ce texte', 'no prompt contains this text') : T('aucun prompt dans l’historique', 'no prompt in the history'))
+      : (list[idx].length > 400 ? list[idx].slice(0, 400) + '…' : list[idx]);
+  };
+  const close = take => {
+    bar.remove();
+    if (take && idx >= 0) recallApply(ta, st, { idx: -1, draft: '', value: list[idx], caret: list[idx].length });
+    ta.focus();
+  };
+  q.addEventListener('input', () => { idx = recallFind(list, q.value, 0); show(); });
+  q.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'r') { e.preventDefault(); const n = recallFind(list, q.value, idx + 1); if (n >= 0) { idx = n; show(); } }
+    else if (e.key === 'Enter' || e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); close(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(false); }
+  });
+  q.addEventListener('blur', () => setTimeout(() => { if (document.contains(bar) && document.activeElement !== q) bar.remove(); }, 150));
+  idx = recallFind(list, '', 0); show(); q.focus();
 }
 // Zone vide mais texte collé joint : le message EST ce texte. Sans consigne, la session lisait le fichier puis demandait
 // quoi en faire ; on lui dit de le traiter comme s'il avait été tapé (commandes comprises).
@@ -10172,7 +10214,7 @@ function keysHelp() {
   const keys = el('div', 'keys');
   for (const [k, d] of [['/', T('rechercher (titre, prompt, numéro de PR, dossier, identifiant) — le début d’un filtre (« ta », « do », « et »…) propose les filtres tag:, domaine:, etat:…, puis leurs valeurs ; Tab complète', 'search (title, prompt, PR number, folder, id) — the start of a filter ("ta", "do", "st"…) suggests the filters tag:, domaine:, state:…, then their values; Tab completes')], ['↑ ↓', T('parcourir les sessions — menu ouvert dans le terminal (pavé de touches affiché) : les flèches, Entrée, Espace et ⌫ vont au menu', 'move through the sessions — menu open in the terminal (key pad shown): the arrows, Enter, Space and ⌫ go to the menu')], [T('Entrée', 'Enter'), T('afficher l\'onglet de la session (ou rouvrir une session fermée)', 'show the session tab (or reopen a closed session)')],
                         ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
-                        [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['↑ ↓', T('zone de réponse : rappeler les prompts déjà tapés (ceux de la session, puis ceux du même dossier), comme dans le terminal', 'reply box: recall the prompts already typed (the session’s, then those of the same folder), as in the terminal')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
+                        [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['Ctrl+R', T('zone de réponse : chercher dans les prompts déjà tapés — Ctrl+R de nouveau : plus ancien, Entrée : le reprendre', 'reply box: search the prompts already typed — Ctrl+R again: older, Enter: use it')], ['↑ ↓', T('zone de réponse : rappeler les prompts déjà tapés (ceux de la session, puis ceux du même dossier), comme dans le terminal', 'reply box: recall the prompts already typed (the session’s, then those of the same folder), as in the terminal')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
     const kk = el('span'); k.split(' ').forEach((x, i) => { if (i) kk.append(' '); kk.append(el('kbd', null, x)); }); keys.append(kk, el('span', null, d));
   }
   return keys;
