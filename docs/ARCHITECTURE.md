@@ -138,7 +138,8 @@ the search index. A new reader of transcripts does the same.
    run (`Dashboard.runTitle`, set by the `launcher` module from the session ids its view has read).
 3. **Stale "busy" fix** (`Dashboard.busyFix`): Claude Code sometimes leaves `busy` after a turn ended. If the Stop
    hook arrived after the last status change, or the status is older than 30 s, the server reads the screen; no
-   `esc to interrupt` / spinner line on it ⇒ the session is shown idle. Each fix is logged in
+   `esc to interrupt` / spinner line on it ⇒ the session is shown idle. Before those 30 s the screen is still read
+   every 3 s, but only for the spinner and the `/btw` frame: a calm screen that early fixes nothing. Each fix is logged in
    `~/.claude/state/sessions-dashboard-stale.jsonl`.
    The hooks (`hook-events.ts`, pure: `readHookEvent`; installed by `scripts/install-hook.ts`, `addHooks`) say more
    than the turn end: a main-session `Stop` carries `background_tasks` (documented; finished ones dropped, kept in
@@ -1049,7 +1050,7 @@ The mosaic reads it the same way: `mosaicScreen` returns `{ btw, sig }` before a
 `mosaicBtwBox` draws the tile (Copy; Close goes through `mosaicAnswerGo`, so the tile leaves and the screen is read
 again before the key). Its ↑/↓ go through `mosaicBtwScroll`: the tile stays, the screen is read before the keys (the
 frame still open) and after them (the part of the answer now shown). Waiting sessions are read there, as for dialogs,
-and busy ones that carry `btw`: the screen read of `busyFix` (every 3 s, from 30 s into the turn) also notes
+and busy ones that carry `btw`: the screen read of `busyFix` (every 3 s for the whole turn) also notes
 `btwOpen`, and the state carries `btw: true` while it holds for the current status (`btwOf`).
 
 After several questions, Claude Code shows a recap ("Submit answers" / "Cancel"). With `ui.autoSubmitAnswers`, an answer clicked in the page (detail or tile, never a key of the pad) is followed by
