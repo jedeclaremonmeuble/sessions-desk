@@ -9,6 +9,9 @@
 //   sd ask  <session> <message…> [--timeout <s>] [--reopen]   envoyer, attendre la fin de son tour, afficher sa réponse
 //   sd new  <dossier> <message…> [--name <titre>] [--branch <nom>] [--model <m>] [--report]   ouvrir une session neuve sur ce premier message
 //       --report : sa réponse est tapée dans la session qui l'a lancée à la fin de son tour (report-back.ts)
+//       --delegated : lancée de son propre chef, sous le mandat de délégation posé depuis la page (delegation.ts) ;
+//       implique --report
+//   sd delegation                        le mandat de délégation de CETTE session : places prises et restantes
 //   sd caveat <texte…> [--default] [--ticket <réf>]   déclarer un point d'attention de CETTE session
 //   sd caveat --drop <id>                retirer un point qu'elle a déclaré
 //   sd caveats                           ses points déclarés
@@ -62,7 +65,7 @@ export interface Sess { pid: number; sessionId: string; title?: string | null; n
 /** Un autre poste, tel que l'état le donne. */
 export interface PeerState { name: string; ok: boolean; error?: string | null; sessions?: Sess[] }
 export type State = 'working' | 'blocked' | 'idle';
-export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'caveat' | 'caveats' | 'help'; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : identifiant du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; /** `new` : la réponse de la session lancée est tapée dans celle-ci à la fin de son tour. */ report: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'caveat' | 'caveats' | 'delegation' | 'help'; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : identifiant du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; /** `new` : la réponse de la session lancée est tapée dans celle-ci à la fin de son tour. */ report: boolean; /** `new` : lancée sous le mandat de délégation (implique `report`). */ delegated: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
 export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
 
@@ -71,7 +74,8 @@ export const USAGE = `sd — work with the other Claude Code sessions of this ma
   sd send <session> <message…> [--reopen]   type a message into it
   sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <seconds>]
   sd ask  <session> <message…> [--timeout <seconds>] [--reopen]   send, wait for its turn to end, print its reply
-  sd new  <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report]   start a new session on that first message; --report: its reply is typed into this session when its turn ends
+  sd new  <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated]   start a new session on that first message; --report: its reply is typed into this session when its turn ends; --delegated: started on your own initiative, under this session's delegation mandate (implies --report)
+  sd delegation                         this session's delegation mandate: child sessions started and left
   sd caveat <text…> [--default] [--ticket <ref>]   declare a caveat of THIS session; --drop <id> removes one
   sd caveats                            the caveats this session declared
 
@@ -91,9 +95,18 @@ keeps it in front of the user until they mark it seen; it is not a message and s
 Options: --json (list, read, caveats), --port <n> (default: SD_PORT, else 8765). Default timeout: 600 s.
 Exit codes: 0 done · 1 refused or error · 2 bad command · 3 timed out · 4 the session is blocked.`;
 
+/** `sd delegation` : le mandat de la session, tel que l'état le donne ({ max, used }). Pure. */
+export function delegationLine(d: unknown): string {
+  const o = d && typeof d === 'object' ? d as Record<string, unknown> : null;
+  if (!o || typeof o.max !== 'number' || typeof o.used !== 'number') return 'No delegation mandate on this session: start a session only when the user asks for one.';
+  const left = Math.max(0, o.max - o.used);
+  return left ? `Delegation mandate: ${o.used} of ${o.max} child sessions started, ${left} left — sd new <folder> "<whole task>" --name "<title>" --delegated`
+    : `Delegation mandate used up: ${o.used} of ${o.max} child sessions started. Start another one only when the user asks for one.`;
+}
+
 /** Ligne de commande → demande ; une erreur d'écriture est un texte. */
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = {}): Args | string {
-  const a: Args = { cmd: 'help', byDefault: false, ticket: '', drop: '', target: '', targets: [], all: false, text: '', branch: '', model: '', name: '', screen: false, json: false, reopen: false, report: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
+  const a: Args = { cmd: 'help', byDefault: false, ticket: '', drop: '', target: '', targets: [], all: false, text: '', branch: '', model: '', name: '', screen: false, json: false, reopen: false, report: false, delegated: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
@@ -101,6 +114,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     else if (x === '--json') a.json = true;
     else if (x === '--reopen') a.reopen = true;
     else if (x === '--report') a.report = true;
+    else if (x === '--delegated') { a.delegated = true; a.report = true; }
     else if (x === '--all') a.all = true;
     else if (x === '--default') a.byDefault = true;
     else if (x === '--help' || x === '-h') return { ...a, cmd: 'help' };
@@ -117,14 +131,14 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   }
   const cmd = rest.shift();
   if (cmd === undefined || cmd === 'help') return a;
-  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new' && cmd !== 'caveat' && cmd !== 'caveats') return `unknown command ${cmd}`;
+  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new' && cmd !== 'caveat' && cmd !== 'caveats' && cmd !== 'delegation') return `unknown command ${cmd}`;
   a.cmd = cmd;
   if (a.reopen && cmd !== 'send' && cmd !== 'ask') return '--reopen: with send or ask only';
-  if (a.report && cmd !== 'new') return '--report: with new only';
+  if (a.report && cmd !== 'new') return `${a.delegated ? '--delegated' : '--report'}: with new only`;
   if ((a.branch || a.model || a.name) && cmd !== 'new') return `${a.branch ? '--branch' : a.model ? '--model' : '--name'}: with new only`;
   if (a.all && cmd !== 'wait') return '--all: with wait only';
   if ((a.byDefault || a.ticket || a.drop) && cmd !== 'caveat') return `${a.byDefault ? '--default' : a.ticket ? '--ticket' : '--drop'}: with caveat only`;
-  if (cmd === 'list' || cmd === 'caveats') return rest.length ? `${cmd} takes no argument` : a;
+  if (cmd === 'list' || cmd === 'caveats' || cmd === 'delegation') return rest.length ? `${cmd} takes no argument` : a;
   if (cmd === 'caveat') {
     a.text = rest.join(' ').trim();
     if (a.drop) return a.text || a.byDefault || a.ticket ? 'caveat --drop <id>: nothing else is expected' : /^[A-Za-z0-9-]{1,16}$/.test(a.drop) ? a : '--drop: the id of the caveat (sd caveats)';
@@ -325,6 +339,11 @@ async function main(argv: string[]): Promise<number> {
     if (!r.ok && !j.error) throw new Error(`${path.split('?')[0]}: HTTP ${r.status}`);
     return j;
   };
+  if (a.cmd === 'delegation') {
+    if (!self) { err('sd: this is not a Claude Code session (CLAUDE_CODE_SESSION_ID is not set)'); return 1; }
+    try { say(delegationLine(((await api('/api/state')).delegations ?? {})[self.toLowerCase()])); return 0; }
+    catch (e) { err(`sd: Sessions Desk does not answer on ${base} (${(e as Error).message})`); return 1; }
+  }
   if (a.cmd === 'caveat' || a.cmd === 'caveats') {
     if (!self) { err('sd: this is not a Claude Code session (CLAUDE_CODE_SESSION_ID is not set): a caveat belongs to the session that declares it'); return 1; }
     try {
@@ -369,7 +388,7 @@ async function main(argv: string[]): Promise<number> {
     const cwd = resolve(a.target), id = randomUUID(), me = self ? sessions.find((s) => s.sessionId === self) ?? null : null;
     // Le compte rendu est tapé dans CETTE session : il faut que le serveur la connaisse, ouverte, sur ce poste.
     if (a.report && !me) { err('sd: --report needs this session to be listed by Sessions Desk (sd list shows no "this session"): start it without --report, then sd wait'); return 1; }
-    const r = await api('/api/new', { cwd, prompt: wrap(me, a.text), sessionId: id, name: a.name.trim() || taskName(a.text), ...(a.branch ? { branch: a.branch } : {}), ...(a.model ? { model: a.model } : {}), ...(me ? { parent: me.sessionId } : {}), ...(a.report && me ? { reportTo: me.sessionId } : {}) });
+    const r = await api('/api/new', { cwd, prompt: wrap(me, a.text), sessionId: id, name: a.name.trim() || taskName(a.text), ...(a.branch ? { branch: a.branch } : {}), ...(a.model ? { model: a.model } : {}), ...(me ? { parent: me.sessionId } : {}), ...(a.report && me ? { reportTo: me.sessionId } : {}), ...(a.delegated ? { delegated: true } : {}) });
     if (r.error) {
       // Dossier refusé : dire lesquels sont proposés, plutôt que de laisser deviner.
       const offered = ((((await api('/api/folders').catch(() => ({}))).folders ?? []) as { path?: string }[]).map((f) => String(f.path ?? '')).filter(Boolean));

@@ -472,7 +472,8 @@ npm run install-skill   # in server/: copies the skill and the command to ~/.cla
 | `sd send <session> <message…> [--reopen]` | Types a message into a session |
 | `sd wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working. With several sessions: until one of them is done, or all of them with `--all`; one line per session (id, state, title), and a session closed meanwhile counts as done |
 | `sd ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply |
-| `sd new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report]` | Starts a new session in a folder, on that first message, titled `--name` (default: the start of the message). With `--report`, its reply comes back to the session that started it (see below) |
+| `sd new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated]` | Starts a new session in a folder, on that first message, titled `--name` (default: the start of the message). With `--report`, its reply comes back to the session that started it (see below); `--delegated`, under that session's delegation mandate (implies `--report`) |
+| `sd delegation` | The delegation mandate of the session that runs it: child sessions started and left |
 | `sd caveat <text…> [--default] [--ticket <ref>]` | Declares a caveat of the session that runs it (see [below](#caveats-a-session-declares)); `--drop <id>` removes one, `sd caveats` lists them |
 
 A closed session can still be read. `send` and `ask` name it and stop; with `--reopen` they reopen it in a new tab
@@ -508,6 +509,12 @@ session that works on the search endpoint whether it is merged" in any session s
   cannot be typed yet (a dialog, a prompt already filled) is tried again, for 24 hours at most, and dropped if the
   starting session closes. Each report delivered or dropped is a line of the page's recent notifications. The
   request follows a context handoff on either side.
+- **Delegation mandate.** **↘ Delegation mandate** in the action bar of an open session lets that session start up
+  to 3 child sessions on its own (`sd new … --delegated`), each one reporting back to it. Setting it types a short
+  message into the session so it knows (queued if it is working); the row shows `↘ used/3`. Without the mandate, or
+  once it is used up, the server refuses `--delegated`; removing it stops nothing already running. It expires after
+  7 days and follows a handoff. It is set from the page only: the route wants the browser's `Sec-Fetch-Site:
+  same-origin` (a guard against a slip, not a proof — the skill tells sessions never to set it).
 - **Children sit under their parent.** A session started from another one (`sd new`, **⑂** or **↘ Delegate** in the
   page) is listed right under it when both are in the same group, indented; otherwise it carries a **↳ parent** tag,
   and the parent a **↘ n** tag with its children's state. The link is kept 30 days and follows a handoff.
