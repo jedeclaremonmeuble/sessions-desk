@@ -2498,6 +2498,18 @@ function agentLine(a, now, live) {
     a.tools ? a.tools + (a.tools > 1 ? T(' outils', ' tool uses') : T(' outil', ' tool use')) : null, tok,
     a.model ? String(a.model).replace(/^claude-/, '') : null, a.background ? T('arrière-plan', 'background') : null].filter(Boolean).join(' · ');
 }
+// Ce qu'un sous-agent a coûté : sa part des tokens de la session (`share`, pondérés par sorte de token et par modèle,
+// comme la vue Consommation) et, quand la session a un relevé de coût (`usd`, au tarif de l'API), la même part de ce
+// relevé. Une estimation : « ≈ ». Rien tant que la part n'est pas connue. Pure (testée).
+function agentCost(a, usd) {
+  if (!a || !(a.share > 0)) return null;
+  const pct = a.share * 100, p = pct < 1 ? '< 1 %' : Math.round(pct) + ' %';
+  const money = v => v.toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $', v = a.share * usd;
+  const d = usd > 0 ? (v < 0.005 ? '< ' + money(0.01) : money(v)) + ' · ' : '';
+  return '≈ ' + d + p + T(' de la session', ' of the session');
+}
+const AGENT_COST_TIP = T('Part du sous-agent dans les tokens de la session (elle et tous ses sous-agents), pondérés comme dans la vue Consommation : sorte de token et coût relatif du modèle. Le montant applique cette part au coût de la session au tarif de l’API, tel que Claude Code l’a relevé : une estimation.',
+  'Share of the subagent in the tokens of the session (itself and all its subagents), weighted as in the Consumption view: kind of token and relative cost of the model. The amount applies this share to the cost of the session at API price, as Claude Code last recorded it: an estimate.');
 // La ligne d'un sous-agent dans la page : celui qui travaille fait tourner l'étoile animée à la place du ⏳ de agentLine.
 function agentLineEl(cls, line) {
   const l = el('div', cls);
@@ -2656,6 +2668,8 @@ function indicDraw(it) {
     const st = agentState(a, now, live), l = agentLineEl('tw ag ' + st, agentLine(a, now, live));
     if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
     if (a.startedAt) l.title = T('Lancé le ', 'Started ') + new Date(a.startedAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+    const cost = agentCost(a, ind.cost && ind.cost.usd);
+    if (cost) { const c = el('span', 'agcost', ' · ' + cost); c.title = AGENT_COST_TIP; l.append(c); }
     if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
     agvLink(l, it, a);
     box.append(l);
@@ -12103,7 +12117,7 @@ function agvOpen(it, id, name) {
   agvClose();
   const root = el('div', 'agview'); root.id = 'agview'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true');
   const panel = el('div', 'agvpanel'), bar = el('div', 'agvbar'), head = el('div', 'agvhead');
-  head.append(el('div', 'agvtitle'), el('div', 'agvmeta'));
+  head.append(el('div', 'agvtitle'), el('div', 'agvmeta'), el('div', 'agvfiles'));
   const opt = (key, on, fr, en, tip) => {
     const lb = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on();
     cb.onchange = () => { localStorage.setItem(key, cb.checked ? '1' : '0'); agvDraw(); drawConv(); };
@@ -12140,7 +12154,10 @@ function agvHeadDraw() {
   const a = ind && Array.isArray(ind.agents) ? ind.agents.find(g => g.id === agv.id) : null;
   const h = agvHead(agv.meta, a, agv.name, now, live);
   r.querySelector('.agvtitle').textContent = '🤖 ' + h.title;
-  r.querySelector('.agvmeta').replaceChildren(agentLineEl('agvline', h.line));
+  const meta = agentLineEl('agvline', h.line), cost = agentCost(a, ind && ind.cost && ind.cost.usd);
+  if (cost) { const c = el('span', 'agcost', ' · ' + cost); c.title = AGENT_COST_TIP; meta.append(c); }
+  r.querySelector('.agvmeta').replaceChildren(meta);
+  agvFilesDraw(r.querySelector('.agvfiles'), it, a);
 }
 async function agvLoad(mode) {
   const g = agv; if (!g || g.busy) return;
@@ -12196,27 +12213,53 @@ function agvDraw(toBottom, keepTop) {
   else if (keepTop) list.scrollTop = oldTop + (list.scrollHeight - oldH);
   else if (atBottom) list.scrollTop = list.scrollHeight;
 }
+// Les fichiers que le sous-agent a écrits, sous l'en-tête du lecteur : repliés (ouverts si on l'a demandé une fois),
+// chacun s'ouvre au clic comme dans la liste des fichiers de la session. Redessinés seulement quand la liste change.
+function agvFilesDraw(box, it, a) {
+  if (!box) return;
+  const files = a && Array.isArray(a.files) ? a.files : [], more = (a && a.filesHidden) || 0;
+  const sig = JSON.stringify([files, more]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig; box.replaceChildren(); if (!files.length) return;
+  const d = el('details'), n = files.length + more;
+  d.append(el('summary', null, '📄 ' + n + (n > 1 ? T(' fichiers écrits', ' files written') : T(' fichier écrit', ' file written'))));
+  d.open = localStorage.getItem('cc.agvfiles') === '1';
+  d.ontoggle = () => localStorage.setItem('cc.agvfiles', d.open ? '1' : '0');
+  const l = el('div', 'agvfl');
+  withFiles(it, '', () => {
+    for (const x of files) {
+      const r = el('div', 'agvf'); r.title = x.path;
+      const note = [outNote(x), x.at ? convWhen(x.at) : null].filter(Boolean).join(' · ');
+      r.append(fileCode(x.path, outName(x.path, it && it.cwd)));
+      if (note) r.append(el('span', 'tx', ' · ' + note));
+      l.append(r);
+    }
+  });
+  if (more) l.append(el('div', 'tx', T('… et ' + more + ' plus ancien(s)', '… and ' + more + ' older')));
+  d.append(l); box.append(d);
+}
 // La colonne du lecteur : les sous-agents de la session, ceux qui travaillent d'abord, puis du plus récent au plus
-// ancien. Pure (testée) : [{ id, title, line, state }].
-function agvNavRows(agents, now, live) {
+// ancien. Pure (testée) : [{ id, title, line, cost, state }] — cost : agentCost, sur sa ligne à lui (la colonne coupe).
+function agvNavRows(agents, now, live, usd) {
   const L = (Array.isArray(agents) ? agents : []).filter(a => a && /^[A-Za-z0-9]{1,64}$/.test(a.id || ''));
   const rank = a => agentState(a, now, live) === 'running' ? 0 : 1;
   return L.slice().sort((a, b) => rank(a) - rank(b) || (b.startedAt || 0) - (a.startedAt || 0))
-    .map(a => ({ id: a.id, title: a.description || a.type || T('sous-agent', 'subagent'), line: agentLine(a, now, live), state: agentState(a, now, live) }));
+    .map(a => ({ id: a.id, title: a.description || a.type || T('sous-agent', 'subagent'), line: agentLine(a, now, live), cost: agentCost(a, usd), state: agentState(a, now, live) }));
 }
 // Dessine la colonne (cachée avec un seul sous-agent) ; redessinée seulement quand son contenu change.
 function agvNavDraw() {
   const nav = document.querySelector('#agview .agvnav'); if (!nav || !agv) return;
   const it = byKey(agv.key), now = (data && data.now) || Date.now(), ind = indOf(it);
-  const rows = agvNavRows(ind && ind.agents, now, !!it && it.kind !== 'closed');
+  const rows = agvNavRows(ind && ind.agents, now, !!it && it.kind !== 'closed', ind && ind.cost && ind.cost.usd);
   nav.hidden = rows.length < 2;
-  const sig = agv.id + '#' + rows.map(r => r.id + '|' + r.title + '|' + r.line).join('\n');
+  const sig = agv.id + '#' + rows.map(r => r.id + '|' + r.title + '|' + r.line + '|' + r.cost).join('\n');
   if (nav.dataset.sig === sig) return;
   nav.dataset.sig = sig; nav.replaceChildren(el('div', 'agvnh', plural(rows.length, T('sous-agent', 'subagent'), T('sous-agents', 'subagents'))));
   for (const r of rows) {
     const b = el('button', 'agvni ' + r.state + (r.id === agv.id ? ' on' : '')); b.type = 'button'; b.title = r.title;
     if (r.id === agv.id) b.setAttribute('aria-current', 'true');
     b.append(el('div', 'agvnt', r.title), agentLineEl('agvnl', r.line));
+    if (r.cost) { const c = el('div', 'agvnl agcost', r.cost); c.title = AGENT_COST_TIP; b.append(c); }
     b.onclick = () => agvSwitch(r.id, r.title);
     nav.append(b);
   }
@@ -12238,9 +12281,9 @@ function agentOfCall(m, agents) {
 }
 // Ce que la ligne d'un appel montre, comme le terminal sous `Task(…)` : le titre (la consigne courte), le bilan, les
 // trois dernières étapes. Pure (testée) : { title, line, steps, state }.
-function agentCallView(a, m, now, live) {
-  const first = String(m && m.t || '').split('\n')[0].trim();
-  return { title: a.description || first || a.type || T('sous-agent', 'subagent'), line: agentLine(a, now, live),
+function agentCallView(a, m, now, live, usd) {
+  const first = String(m && m.t || '').split('\n')[0].trim(), c = agentCost(a, usd);
+  return { title: a.description || first || a.type || T('sous-agent', 'subagent'), line: agentLine(a, now, live) + (c ? ' · ' + c : ''),
     steps: (Array.isArray(a.steps) ? a.steps : []).slice(-3), state: agentState(a, now, live) };
 }
 // Dessine la ligne d'un appel `Agent` (d._m) ; sans les indicateurs, la ligne d'outil habituelle. Redessinée par
@@ -12248,7 +12291,7 @@ function agentCallView(a, m, now, live) {
 function agCallFill(d) {
   const m = d._m, it = conv && byKey(conv.key), now = (data && data.now) || Date.now(), live = !!it && it.kind !== 'closed';
   const ind = indOf(it), a = agentOfCall(m, ind && ind.agents), lines = String(m.t || '').split('\n');
-  const v = a ? agentCallView(a, m, now, live) : null;
+  const v = a ? agentCallView(a, m, now, live, ind && ind.cost && ind.cost.usd) : null;
   const sig = v ? JSON.stringify(v) : '-';
   if (d.dataset.sig === sig) return;
   d.dataset.sig = sig; d.replaceChildren(); d.onclick = d.onkeydown = null; d.removeAttribute('role'); d.removeAttribute('tabindex');

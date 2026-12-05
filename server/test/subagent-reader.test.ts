@@ -55,7 +55,7 @@ describe('transcript d\'un sous-agent', () => {
 describe('page : lecteur de sous-agent', () => {
   const js = pageSource().replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const names = ['indicDur', 'agentState', 'agentLine', 'agvHead', 'taskLong', 'agvNavRows', 'agentOfCall', 'agentCallView'];
+  const names = ['indicDur', 'agentState', 'agentLine', 'agvHead', 'taskLong', 'agvNavRows', 'agentOfCall', 'agentCallView', 'agentCost'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
   const NOW = Date.UTC(2026, 11, 5, 9, 0);
 
@@ -80,6 +80,17 @@ describe('page : lecteur de sous-agent', () => {
     expect(rows[0]).toMatchObject({ title: 'Chercher', state: 'running' });
     expect(rows[1]).toMatchObject({ title: 'Explore', state: 'done', line: '✓ Explore · 1 min · 3 outils' });
     expect(page.agvNavRows!(null, NOW, true)).toEqual([]);
+    // Avec sa part de la session et le coût relevé : le coût estimé suit la ligne.
+    expect(page.agvNavRows!([ag({ share: 0.25 })], NOW, true, 8)[0]).toMatchObject({ line: '✓ Explore · 1 min · 3 outils', cost: '≈ 2,00 $ · 25 % de la session' });
+    expect(page.agvNavRows!([ag()], NOW, true, 8)[0].cost).toBeNull();
+  });
+  test('coût estimé d\'un sous-agent : sa part de la session, et la même part du coût relevé', () => {
+    expect(page.agentCost!(ag({ share: 0.4213 }), 12.5)).toBe('≈ 5,27 $ · 42 % de la session');
+    expect(page.agentCost!(ag({ share: 0.4213 }), null)).toBe('≈ 42 % de la session');
+    expect(page.agentCost!(ag({ share: 0.004 }), 0)).toBe('≈ < 1 % de la session');
+    expect(page.agentCost!(ag({ share: 0.0004 }), 10)).toBe('≈ < 0,01 $ · < 1 % de la session');
+    for (const share of [0, null, undefined]) expect(page.agentCost!(ag({ share }), 10)).toBeNull();
+    expect(page.agentCost!(null, 10)).toBeNull();
   });
   test('un appel Agent retrouve son sous-agent ; sa ligne montre le bilan et les trois dernières étapes', () => {
     const call = { r: 'tool', n: 'Agent', t: 'Chercher les appels\nCherche foo partout', u: 'toolu_1' };
@@ -90,5 +101,6 @@ describe('page : lecteur de sous-agent', () => {
     const v = page.agentCallView!(ag({ description: null, steps: ['Read a.ts', 'Grep foo', 'Bash npm test', 'Edit b.ts'] }), call, NOW, true);
     expect(v).toEqual({ title: 'Chercher les appels', line: '✓ Explore · 1 min · 3 outils', steps: ['Grep foo', 'Bash npm test', 'Edit b.ts'], state: 'done' });
     expect(page.agentCallView!(ag({ finished: false, lastAt: NOW - 1000, steps: undefined }), call, NOW, true)).toMatchObject({ title: 'Chercher', steps: [], state: 'running' });
+    expect(page.agentCallView!(ag({ share: 0.5 }), call, NOW, true, 3).line).toBe('✓ Explore · 1 min · 3 outils · ≈ 1,50 $ · 50 % de la session');
   });
 });

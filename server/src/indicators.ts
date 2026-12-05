@@ -26,6 +26,8 @@ import { HOOK_NEEDLE, hooksView, newHooks, scanHooks, type HookScan, type HooksV
 import { CONTEXT_MIN, contextView, newContext, scanContext, type ContextScan, type ContextView } from './session-context.ts';
 import { DIAG_NEEDLE, diagnosticsView, newDiagnostics, scanDiagnostics, type DiagScan, type DiagnosticsView } from './session-diagnostics.ts';
 import { DENIAL_NEEDLE, denialsView, newDenials, scanDenials, type DenialScan, type DenialsView } from './session-denials.ts';
+import { RATE, foldChunk, modelRate, newUseFold, type UseFold } from './consumption.ts';
+import type { ModelCost } from './modules.ts';
 import { TOTALS_MIN, compactionsView, newTotals, scanTotals, type CompactionsView, type CostState, type TotalScan } from './session-totals.ts';
 
 export interface AgentRun {
@@ -51,6 +53,24 @@ export interface AgentRun {
   toolUseId: string | null;
   /** Ses trois derniers appels d'outils, du plus ancien au plus récent, comme le terminal les montre sous l'appel. */
   steps: string[];
+  /** Les fichiers que ses outils ont écrits, du plus récent au plus ancien (MAX_AGENT_FILES au plus). */
+  files: FileOut[];
+  filesHidden: number;
+  /** Sa part des tokens de la session (elle et tous ses sous-agents), pondérés comme la vue Consommation (sorte de
+   *  token, coût relatif du modèle) : de 0 à 1 ; null tant que rien n'est compté. */
+  share: number | null;
+}
+/** Fichiers écrits listés par sous-agent. */
+export const MAX_AGENT_FILES = 30;
+/** Poids d'un relevé de tokens (consumption.ts) : chaque sorte de token à son tarif relatif (RATE), fois le coût
+ *  relatif du modèle (`ui.models`). PURE. */
+export function useWeight(f: UseFold, models: readonly ModelCost[]): number {
+  let w = 0;
+  for (const [key, u] of f.cells) {
+    const model = key.slice(key.lastIndexOf('|') + 1), rate = modelRate(models, model);
+    for (let i = 0; i < 5; i++) w += u[i]! * RATE[i]! * rate;
+  }
+  return w;
 }
 /** Fichier écrit par un outil de la session. */
 export interface FileOut {
@@ -358,7 +378,7 @@ export function agentRun(id: string, text: string, meta: unknown): AgentRun {
   return {
     id, type: str(m.agentType, 80), description: str(m.description, 200), model,
     background: m.requestShape === 'background', finished, doing: finished ? null : lastTool(text),
-    toolUseId: str(m.toolUseId, 100), steps: lastTools(text, 3),
+    toolUseId: str(m.toolUseId, 100), steps: lastTools(text, 3), files: [], filesHidden: 0, share: null,
     depth: typeof m.spawnDepth === 'number' && m.spawnDepth >= 1 && m.spawnDepth <= 9 ? Math.floor(m.spawnDepth) : 1,
     startedAt: when(first?.[1]), lastAt: when(last?.[1]), tools: tools.size, tokens: tokens || null,
   };
@@ -373,11 +393,16 @@ interface TotalCache extends TotalScan { path: string }
 interface DenialCache extends DenialScan { path: string }
 interface DiagCache extends DiagScan { path: string }
 interface ContextCache extends ContextScan { path: string; statAt: number; mtimes: Map<string, number | null> }
-interface AgentCache { sig: string; run: AgentRun; outs: OutScan }
+interface AgentCache { sig: string; run: AgentRun; outs: OutScan; use: UseFold }
+interface UseCache { path: string; offset: number; fold: UseFold }
 
 /** Lecteur gardé par le serveur : une entrée par session demandée, les plus anciennes oubliées. */
 export class IndicatorReader {
+  /** `models` : le coût relatif de chaque modèle (`ui.models`), relu à chaque lecture (la configuration se recharge). */
+  readonly models: () => readonly ModelCost[];
+  constructor(models: () => readonly ModelCost[] = () => []) { this.models = models; }
   #turns = new Map<string, TurnCache>();
+  #uses = new Map<string, UseCache>();
   #agents = new Map<string, AgentCache>();
   #outs = new Map<string, OutCache>();
   #cited = new Map<string, CitedCache>();
@@ -422,7 +447,13 @@ export class IndicatorReader {
     const tot = await this.#totalsOf(id, transcript), compactions = compactionsView(tot);
     const denials = denialsView(await this.#denialsOf(id, transcript));
     const context = await this.#contextOf(id, transcript);
-    const { agents, hidden, outs } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
+    const { agents, hidden, outs, uses } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
+    // Part de chaque sous-agent : son poids sur celui de la session entière (elle, plus tous ses sous-agents).
+    const models = this.models(), weights = new Map([...uses].map(([k, u]) => [k, useWeight(u, models)] as const));
+    let total = useWeight(await this.#useOf(id, transcript), models);
+    for (const w of weights.values()) total += w;
+    // Posée sur le sous-agent gardé en cache (un sous-agent inchangé reste le même objet) : recalculée à chaque lecture.
+    for (const a of agents) a.share = total > 0 ? Math.round((weights.get(a.id) ?? 0) / total * 10000) / 10000 : null;
     const whole = mergeOutputs([o, ...outs], Infinity);
     const merged = { ...whole, files: whole.files.slice(0, MAX_FILES), filesHidden: Math.max(0, whole.files.length - MAX_FILES) };
     this.#written.delete(id); this.#written.set(id, whole.files);
@@ -578,11 +609,25 @@ export class IndicatorReader {
     } finally { await fd.close(); }
   }
 
-  async #agentsOf(dir: string): Promise<{ agents: AgentRun[]; hidden: number; outs: OutScan[] }> {
+  /** Les tokens de la session elle-même (sans ses sous-agents), relevés depuis l'octet déjà lu. */
+  async #useOf(id: string, path: string): Promise<UseFold> {
+    let c = this.#uses.get(id);
+    let size = 0;
+    try { size = (await stat(path)).size; } catch { return c?.fold ?? newUseFold(); }
+    if (!c || c.path !== path || size < c.offset) c = { path, offset: 0, fold: newUseFold() };
+    this.#uses.delete(id); this.#uses.set(id, c);
+    for (const k of [...this.#uses.keys()].slice(0, Math.max(0, this.#uses.size - 300))) this.#uses.delete(k);
+    if (size <= c.offset) return c.fold;
+    const acc = c;
+    await this.#scan(path, size, acc, (buf, base) => { const end = buf.lastIndexOf(10) + 1; if (end > 0) foldChunk(acc.fold, buf, end); return base + end; });
+    return c.fold;
+  }
+
+  async #agentsOf(dir: string): Promise<{ agents: AgentRun[]; hidden: number; outs: OutScan[]; uses: Map<string, UseFold> }> {
     const sub = join(dir, 'subagents');
     let names: string[];
-    try { names = await readdir(sub); } catch { return { agents: [], hidden: 0, outs: [] }; }
-    const out: AgentRun[] = [], outs: OutScan[] = [];
+    try { names = await readdir(sub); } catch { return { agents: [], hidden: 0, outs: [], uses: new Map() }; }
+    const out: AgentRun[] = [], outs: OutScan[] = [], uses = new Map<string, UseFold>();
     for (const n of names) {
       const m = /^agent-([A-Za-z0-9]+)\.jsonl$/.exec(n);
       if (!m) continue;
@@ -595,19 +640,22 @@ export class IndicatorReader {
         sig = `${st.size}.${Math.round(st.mtimeMs)}/${ms}`;
       } catch { continue; }
       const known = this.#agents.get(file);
-      if (known && known.sig === sig) { out.push(known.run); outs.push(known.outs); continue; }
+      if (known && known.sig === sig) { out.push(known.run); outs.push(known.outs); uses.set(known.run.id, known.use); continue; }
       try {
         let meta: unknown = null;
         try { meta = JSON.parse(await readFile(metaFile, 'utf8')); } catch { /* absent ou en cours d'écriture */ }
-        const raw = await readFile(file), run = agentRun(m[1]!, raw.toString('utf8'), meta), o = newOuts();
+        const raw = await readFile(file), run = agentRun(m[1]!, raw.toString('utf8'), meta), o = newOuts(), use = newUseFold();
         scanOutputs(raw, 0, o, true);
-        this.#agents.delete(file); this.#agents.set(file, { sig, run, outs: o });
-        out.push(run); outs.push(o);
+        const end = raw.lastIndexOf(10) + 1; if (end > 0) foldChunk(use, raw, end);
+        const files = [...o.files.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.path.localeCompare(b.path));
+        run.files = files.slice(0, MAX_AGENT_FILES); run.filesHidden = Math.max(0, files.length - MAX_AGENT_FILES);
+        this.#agents.delete(file); this.#agents.set(file, { sig, run, outs: o, use });
+        out.push(run); outs.push(o); uses.set(run.id, use);
       } catch { /* fichier retiré entre-temps */ }
     }
     for (const k of [...this.#agents.keys()].slice(0, Math.max(0, this.#agents.size - 3000))) this.#agents.delete(k);
     out.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0) || a.id.localeCompare(b.id));
     const hidden = Math.max(0, out.length - MAX_AGENTS);
-    return { agents: hidden ? out.slice(hidden) : out, hidden, outs };
+    return { agents: hidden ? out.slice(hidden) : out, hidden, outs, uses };
   }
 }

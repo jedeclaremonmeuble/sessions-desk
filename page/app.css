@@ -841,6 +841,10 @@ body.filewin #app, body.filewin #offline { display:none; }
 .cm.agcall.on.done { border-left-color:var(--done); } .cm.agcall.on.stopped { border-left-color:var(--idle); } .cm.agcall.on:hover, .cm.agcall.on:focus-visible { background:var(--sel); outline:none; }
 .cm.agcall .agct { font-weight:600; color:var(--ink); } .cm.agcall .agcm { color:var(--mute); }
 .cm.agcall .agcs { padding-left:14px; color:var(--mute); font:12px ui-monospace, Consolas, monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* Coût estimé d'un sous-agent, fichiers qu'il a écrits (en-tête du lecteur). */
+.agcost { color:var(--mute); }
+.agvfiles { font-size:calc(12px * var(--subk, 1)); } .agvfiles summary { cursor:pointer; color:var(--mute); } .agvfiles summary:hover { color:var(--ink); }
+.agvfl { max-height:30vh; overflow:auto; margin:4px 0 2px; padding-left:14px; } .agvf { overflow-wrap:anywhere; } .agvf .tx { color:var(--mute); }
 .agvprompt > summary { cursor:pointer; } .agvprompt[open] > summary { margin-bottom:6px; }
 .agvlink { cursor:pointer; border-radius:4px; } .agvlink:hover, .agvlink:focus-visible { background:var(--sel); outline:none; }
 .cm.res.task .rrest { margin-top:4px; } .cm.res.task .rrest summary { font-family:inherit; }

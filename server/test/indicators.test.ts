@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { agentRun, lastTool, lastTools, citedNames, IndicatorReader, MAX_FILES, MAX_RECAPS, mergeOutputs, newCited, newOuts, newRecaps, resolveCited, scanCited, scanOutputs, scanRecaps, scanTurns, type TurnScan } from '../src/indicators.ts';
+import { agentRun, lastTool, lastTools, useWeight, citedNames, IndicatorReader, MAX_FILES, MAX_RECAPS, mergeOutputs, newCited, newOuts, newRecaps, resolveCited, scanCited, scanOutputs, scanRecaps, scanTurns, type TurnScan } from '../src/indicators.ts';
 import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
@@ -204,7 +204,7 @@ describe('un sous-agent', () => {
     expect(agentRun('a1', text, { agentType: 'Explore', description: 'Chercher les appels', requestShape: 'background', spawnDepth: 2, finished: true })).toEqual({
       id: 'a1', type: 'Explore', description: 'Chercher les appels', model: 'claude-haiku-5-5', background: true, finished: true, depth: 2,
       startedAt: Date.parse('2026-11-20T09:00:00.000Z'), lastAt: Date.parse('2026-11-20T09:01:04.000Z'), tools: 2, tokens: 91_000, doing: null,
-      toolUseId: null, steps: ['Read', 'Read'],
+      toolUseId: null, steps: ['Read', 'Read'], files: [], filesHidden: 0, share: null,
     });
     expect(agentRun('a1', text, { toolUseId: 'toolu_01Z' }).toolUseId).toBe('toolu_01Z');
   });
@@ -241,6 +241,8 @@ describe('un sous-agent', () => {
   });
 });
 
+const round = (x: number): number => Math.round(x * 10000) / 10000;
+const mc = (match: string, cost: number) => ({ match, label: match, cost, note: '', offer: false });
 describe('lecture d\'une session', () => {
   const file = join(dir, SID + '.jsonl'), sub = join(dir, SID, 'subagents');
   const agentText = (at: string): string => `{"parentUuid":null,"isSidechain":true,"agentId":"a","timestamp":"${at}","type":"user","message":{"role":"user","content":"x"}}\n`;
@@ -288,6 +290,32 @@ describe('lecture d\'une session', () => {
     // `written` : les mêmes fichiers, sans le plafond de la page, par la même lecture.
     expect((await r.written(SID, file)).map((x) => [x.path, x.edits])).toEqual([[NOTE, 2], [APP, 2]]);
     expect((await r.read(SID, file)).files).toEqual(two.files);
+  });
+  test('chaque sous-agent : ses fichiers écrits, et sa part des tokens de la session pondérés par sorte et par modèle', async () => {
+    const reply = (id: string, model: string, usage: Record<string, number>, side = false): string => JSON.stringify({ parentUuid: 'p', ...(side ? { isSidechain: true } : {}), type: 'assistant', timestamp: T1,
+      message: { id, model, role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage } }) + '\n';
+    const d2 = join(dir, 'parts'), f2 = join(d2, SID + '.jsonl'), s2 = join(d2, SID, 'subagents');
+    mkdirSync(s2, { recursive: true });
+    // La session : 1000 tokens d'entrée sur opus (coût relatif 5) = 5000 ; puis la même réponse réécrite (même id) : comptée une fois.
+    writeFileSync(f2, reply('m1', 'claude-opus-5-5', { input_tokens: 1000 }) + reply('m1', 'claude-opus-5-5', { input_tokens: 1000 }));
+    // Un sous-agent : 1000 tokens de sortie sur haiku (coût relatif 1, sortie ×5) = 5000 ; il écrit deux fichiers.
+    writeFileSync(join(s2, 'agent-c3.jsonl'), reply('s1', 'claude-haiku-5-5', { output_tokens: 1000 }, true) + written(T1, NOTE) + edited(T2, APP));
+    writeFileSync(join(s2, 'agent-c3.meta.json'), JSON.stringify({ agentType: 'Explore', finished: true }));
+    const models = [mc('opus', 5), mc('haiku', 1)];
+    const r = new IndicatorReader(() => models);
+    const a = (await r.read(SID, f2)).agents[0]!;
+    expect(a.share).toBe(0.5);
+    expect(a.files.map((x) => [x.path, x.created])).toEqual([[APP, false], [NOTE, true]]);
+    expect(a.filesHidden).toBe(0);
+    // La session grandit : seule la suite est relue, la part suit.
+    appendFileSync(f2, reply('m2', 'claude-opus-5-5', { input_tokens: 2000 }));
+    expect((await r.read(SID, f2)).agents[0]!.share).toBe(0.25);
+    // Sans coût de modèle connu : chaque modèle compte 1.
+    expect((await new IndicatorReader().read(SID, f2)).agents[0]!.share).toBe(round(5000 / (3000 + 5000)));
+  });
+  test('poids d\'un relevé : sorte de token et modèle', () => {
+    const f = { org: '', recent: [], cells: new Map([['o|1|claude-opus-5-5', [100, 0, 0, 1000, 10] as [number, number, number, number, number]], ['o|1|autre', [10, 0, 0, 0, 0] as [number, number, number, number, number]]]) };
+    expect(useWeight(f, [mc('opus', 5)])).toBe((100 + 100 + 50) * 5 + 10);
   });
   test('chemins absolus écrits ou cités par la session : connus après lecture, pas les noms relatifs', async () => {
     const r = new IndicatorReader(), said2 = (text: string): string => JSON.stringify({ parentUuid: 'x', message: { role: 'assistant', content: [{ type: 'text', text }] }, type: 'assistant', timestamp: T1 }) + '\n';

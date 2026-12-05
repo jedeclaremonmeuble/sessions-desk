@@ -868,7 +868,7 @@ export class Server {
 
   /** `/api/indicators?id=…` : temps de travail et sous-agents de la session (indicators.ts), lus hors de la boucle ;
    *  ses serveurs MCP (mcp.ts), tels que la boucle les tient pour une session ouverte (null pour une fermée). */
-  #indicatorReader = new IndicatorReader();
+  #indicatorReader = new IndicatorReader(() => this.cfg.ui.models);
   #citedKnown = new Map<string, { path: string | null; at: number }>();
   async #indicators(url: URL, res: ServerResponse): Promise<void> {
     const id = (url.searchParams.get('id') ?? '').trim().toLowerCase();
