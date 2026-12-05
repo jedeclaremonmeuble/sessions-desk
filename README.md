@@ -111,7 +111,9 @@ longer explanations.
 - **Folders of your own** — "📁 Folder…" in a session's detail files it in a folder you name; a `/` nests
   (`Clients/Export`, three levels at most). In every group of the list but "To handle", filed sessions sit under
   nested folder headings, each with its count and folded on a click (remembered by the browser, per group); sessions
-  in no folder stay at the top of the group. "To handle" keeps its order of urgency and only shows a 📁 label. A folder
+  in no folder stay at the top of the group. "To handle" keeps its order of urgency and only shows a 📁 label. Several
+  sessions are filed at once from "File other sessions in this folder…" in that dialog, or from the ＋ of a folder
+  heading: a list to tick, open and closed sessions alike, where unticking takes a session out. A folder
   is only a path on its sessions: it goes away with the last one, and an empty path takes a session out. A session
   started from another one (⑂, ↘ Delegate, `sd new`) starts in its parent's folder, and a handoff or a detached
   subject keeps it. Kept by the machine that runs the session (`sessions-folders.json` in the state folder), forgotten
