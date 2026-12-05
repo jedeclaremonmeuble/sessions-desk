@@ -113,7 +113,10 @@ longer explanations.
   nested folder headings, each with its count and folded on a click (remembered by the browser, per group); sessions
   in no folder stay at the top of the group. "To handle" keeps its order of urgency and only shows a 📁 label. Several
   sessions are filed at once from "File other sessions in this folder…" in that dialog, or from the ＋ of a folder
-  heading: a list to tick, open and closed sessions alike, where unticking takes a session out. A folder
+  heading: a list to tick, open and closed sessions alike, where unticking takes a session out. The ✎ of a heading
+  renames or moves a folder (`Clients` → `Projects/Clients`): its sessions and those of its subfolders follow. Type
+  `dossier:` (`folder:` in English) in the search to filter on a folder and its subfolders. Sessions of your other
+  machines are filed the same way: the gesture goes to the machine that runs them. A folder
   is only a path on its sessions: it goes away with the last one, and an empty path takes a session out. A session
   started from another one (⑂, ↘ Delegate, `sd new`) starts in its parent's folder, and a handoff or a detached
   subject keeps it. Kept by the machine that runs the session (`sessions-folders.json` in the state folder), forgotten

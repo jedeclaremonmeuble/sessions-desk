@@ -12,7 +12,7 @@ const code = grab(/\nconst norm = [^\n]*\n/, 'norm') + grab(/\nconst tagSlug = [
   + grab(/\nfunction searchSuggest\(value, items, L\) \{[\s\S]*?\n\}\n/, 'searchSuggest');
 const searchSuggest = new Function(code + '\nreturn searchSuggest;')() as (v: string, items: unknown[], L: unknown) => any;
 
-type It = { tags?: { axis: string; v: string }[]; state?: string; machine?: string; hidden?: boolean; hay: string };
+type It = { tags?: { axis: string; v: string }[]; state?: string; machine?: string; folder?: string; hidden?: boolean; hay: string };
 const it = (o: Partial<It>): It => ({ hay: '', ...o });
 const ITEMS: It[] = [
   it({ state: 'waiting', hay: 'power dial relance', tags: [{ axis: 'domaine', v: 'Téléphonie' }, { axis: 'fonction', v: 'power-dial' }, { axis: 'origine', v: 'interactive' }] }),
@@ -21,8 +21,8 @@ const ITEMS: It[] = [
   it({ state: 'idle', hidden: true, hay: 'vieille', tags: [{ axis: 'domaine', v: 'Archives' }] }),
 ];
 const L = {
-  axes: ['domaine', 'outil', 'fonction', 'origine', 'hd', 'tag', 'etat', 'poste'].map(name => ({ name, desc: name + ' (desc)' })),
-  alias: { state: 'etat', machine: 'poste' },
+  axes: ['domaine', 'outil', 'fonction', 'origine', 'hd', 'tag', 'etat', 'poste', 'dossier'].map(name => ({ name, desc: name + ' (desc)' })),
+  alias: { state: 'etat', machine: 'poste', folder: 'dossier' },
   origine: { interactive: 'interactive (libellé)' }, state: { waiting: 'bloquée', idle: 'inactive' },
   // Prédicat simplifié de la liste : « axe:slug » exact sur les tags, sinon texte.
   match: (x: It, t: string) => /^[a-z]+:/.test(t) ? (x.tags || []).some(g => g.axis + ':' + g.v.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '') === t) : x.hay.includes(t),
@@ -93,5 +93,17 @@ describe('searchSuggest : les valeurs', () => {
     const items = [it({ machine: 'Atelier', hay: '' }), it({ machine: 'atelier', hay: '' }), it({ machine: 'Portable', hay: '' })];
     expect(searchSuggest('poste:', items, L).items.map((x: { insert: string; n: number }) => [x.insert, x.n])).toEqual([['poste:atelier', 2], ['poste:portable', 1]]);
     expect(searchSuggest('', items, L).items.map((x: { insert: string }) => x.insert)).toEqual(['poste:']);
+  });
+});
+
+describe('searchSuggest : dossier:', () => {
+  const items: It[] = [it({ folder: 'Clients/Export Q1', hay: 'a' }), it({ folder: 'Clients', hay: 'b' }), it({ hay: 'c' })];
+  test('les dossiers et leurs parents, avec leur nombre de sessions', () => {
+    const r = searchSuggest('dossier:', items, L);
+    expect(r.items.map((x: { insert: string; label: string; n: number }) => [x.insert, x.label, x.n])).toEqual([['dossier:clients', 'Clients', 2], ['dossier:clients/export-q1', 'Clients/Export Q1', 1]]);
+  });
+  test('l’axe est proposé seulement quand une session est rangée', () => {
+    expect((searchSuggest('do', items, L)?.items || []).map((x: { insert: string }) => x.insert)).toContain('dossier:');
+    expect((searchSuggest('do', [it({ hay: 'x' })], L)?.items || []).map((x: { insert: string }) => x.insert)).not.toContain('dossier:');
   });
 });

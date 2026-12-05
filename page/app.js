@@ -53,7 +53,7 @@ function applyStaticText() {
   document.querySelector('.sidehead h1').textContent = T('Sessions Claude Code', 'Claude Code sessions');
   set('resizer', 'title', 'Glisser pour redimensionner · double-clic : largeur par défaut', 'Drag to resize · double-click: default width');
   set('q', 'placeholder', 'Rechercher…  ( / )', 'Search…  ( / )');
-  set('q', 'title', 'Titre, prompt, numéro de PR, dossier, identifiant — et des filtres : tag:, domaine:, outil:, fonction:, demandeur:, responsable:, etat:… proposés en tapant', 'Title, prompt, PR number, folder, id — and filters: tag:, domaine:, outil:, fonction:, demandeur:, responsable:, state:… suggested as you type');
+  set('q', 'title', 'Titre, prompt, numéro de PR, dossier, identifiant — et des filtres : tag:, domaine:, outil:, fonction:, demandeur:, responsable:, etat:, dossier:… proposés en tapant', 'Title, prompt, PR number, folder, id — and filters: tag:, domaine:, outil:, fonction:, demandeur:, responsable:, state:, folder:… suggested as you type');
   set('favonly', 'title', "N'afficher que les favoris", 'Show favourites only');
   set('sortbtn', 'title', 'Ordre dans chaque groupe : dernière activité ou date de création', 'Order within each group: last activity or creation date');
   set('bell', 'title', 'Notifications récentes', 'Recent notifications');
@@ -1941,7 +1941,7 @@ function allItems() {
   const ids = new Set(data.sessions.map(s => s.sessionId));
   const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean));     // un run « ↻ repris » n'est pas aussi une fermée
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
-  return folderCanon(open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), folder: (it.kind === 'open' || it.kind === 'closed') && data.folders && typeof data.folders[it.key] === 'string' ? data.folders[it.key] : '', hidden: it.kind === 'closed' && hiddenSet.has(it.key),
+  return folderCanon(open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), folder: folderOf(it), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
     hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
     .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? (owedOffHas(off, it.key, it.reply) ? { ...it, owedOff: true } : { ...it, owed: true }) : it)
     .map(it => laterHeld(it.state, snoozeOf(it), data.now) ? { ...it, state: 'later', owed: false } : it)
@@ -2016,9 +2016,15 @@ const tagHay = it => (it.tags || []).map(t => tagToken(t) + ' tag:' + tagSlug(t.
 // il ne filtre que la liste et ne part jamais au serveur (voir scheduleFind).
 const STATE_TOKEN = /^(etat|state):([a-z]+)$/;
 const isStateToken = s => STATE_TOKEN.test(norm(s));
-const isBareFilter = s => /^(domaine|outil|fonction|origine|hd|demandeur|responsable|tag|etat|state|poste|machine):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
+const isBareFilter = s => /^(domaine|outil|fonction|origine|hd|demandeur|responsable|tag|etat|state|poste|machine|dossier|folder):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
 const stateToken = st => T('etat:', 'state:') + st;
-const tagMatch = (it, t) => isStateToken(t) ? stateHit(it, norm(t).match(STATE_TOKEN)[2]) :isTagToken(t) ? (' ' + tagHay(it) + ' ').includes(' ' + norm(t) + ' ') : undefined;
+// Filtre de dossier (« dossier:clients », « folder:clients » en anglais) : la session rangée dans ce dossier ou un de ses
+// sous-dossiers. Comme le filtre d'état, il ne filtre que la liste et ne part jamais au serveur (voir scheduleFind).
+const FOLDER_TOKEN = /^(dossier|folder):(.+)$/;
+const isFolderToken = s => FOLDER_TOKEN.test(norm(s));
+const folderSlug = p => String(p || '').split('/').map(tagSlug).join('/');
+const folderHit = (folder, slug) => { const f = folderSlug(folder); return !!f && (f === slug || f.startsWith(slug + '/')); };
+const tagMatch = (it, t) => isStateToken(t) ? stateHit(it, norm(t).match(STATE_TOKEN)[2]) : isFolderToken(t) ? folderHit(it.folder, norm(t).match(FOLDER_TOKEN)[2]) :isTagToken(t) ? (' ' + tagHay(it) + ' ').includes(' ' + norm(t) + ' ') : undefined;
 // Les responsables du domaine du ticket de la session (`people`, rôle `owner`, lus par l'étiqueteur) : noms non vides,
 // sans doublon, trois au plus. PURE (testée).
 function domainOwners(people) {
@@ -3446,6 +3452,11 @@ function searchSuggest(value, items, L) {
       const seen = new Set();
       if (axis === 'etat') { if (it.state) add(it.state, L.state[it.state] || it.state, '', seen); continue; }
       if (axis === 'poste') { if (it.machine) add(norm(it.machine), it.machine, '', seen); continue; }
+      if (axis === 'dossier') {   // le dossier et chacun de ses parents ; slug : chaque niveau en tagSlug, « / » gardé
+        const segs = it.folder ? String(it.folder).split('/') : [];
+        for (let i = 1; i <= segs.length; i++) add(segs.slice(0, i).map(tagSlug).join('/'), segs.slice(0, i).join('/'), '', seen);
+        continue;
+      }
       for (const t of it.tags || []) {
         if (!TAGS.includes(t.axis) || (axis !== 'tag' && t.axis !== axis)) continue;
         add(tagSlug(t.v), t.axis === 'origine' ? L.origine[t.v] || t.v : t.v, axis === 'tag' ? t.axis : '', seen);
@@ -3467,13 +3478,13 @@ function searchSuggest(value, items, L) {
   list.sort((a, b) => head(a) - head(b) || b.n - a.n || a.label.localeCompare(b.label));
   return list.length ? { start, token, mode: 'value', items: list } : null;
 }
-// Axes proposés, dans l'ordre affiché ; « etat »/« state » et « poste »/« machine » : deux mots pour le même filtre.
+// Axes proposés, dans l'ordre affiché ; « etat »/« state », « poste »/« machine » et « dossier »/« folder » : deux mots pour le même filtre.
 const SEARCH_AXES = () => [
   { name: 'domaine', desc: T('domaine métier', 'business domain') }, { name: 'outil', desc: T('outil, technologie', 'tool, technology') },
   { name: 'fonction', desc: T('fonctionnalité', 'feature') }, { name: 'origine', desc: T('lanceur, automate, interactive', 'launcher, automation, interactive') },
   { name: 'hd', desc: T('numéro de ticket', 'ticket number') }, { name: 'demandeur', desc: T('qui a ouvert le ticket', 'who opened the ticket') }, { name: 'responsable', desc: T('à qui le ticket est confié', 'who the ticket is assigned to') }, { name: 'tag', desc: T('tous les axes de tags', 'all tag axes') },
-  { name: T('etat', 'state'), desc: T('état de la session', 'session state') }, { name: 'poste', desc: T('machine qui porte la session', 'machine running the session') }];
-const SEARCH_ALIAS = { state: 'etat', machine: 'poste' };
+  { name: T('etat', 'state'), desc: T('état de la session', 'session state') }, { name: 'poste', desc: T('machine qui porte la session', 'machine running the session') }, { name: T('dossier', 'folder'), desc: T('dossier où la session est rangée', 'folder the session is filed in') }];
+const SEARCH_ALIAS = { state: 'etat', machine: 'poste', folder: 'dossier' };
 // Ligne surlignée (-1 : aucune — un début de mot n'est pas forcément un filtre, Entrée garde alors son sens : ouvrir la
 // 1re session ; les valeurs d'un axe, elles, partent surlignées) ; mode du dernier rendu ; texte fermé par Échap.
 let qSel = -1, qMode = null, qShut = null;
@@ -8057,6 +8068,13 @@ async function toggleFav(it) {
   const undo = why => { on ? favs.delete(it.key) : favs.add(it.key); renderList(); renderDetail(); say(T('favori non enregistré : ', 'favourite not saved: ') + why); };
   try { const r = await post('/api/fav?id=' + it.sessionId + '&on=' + (on ? 1 : 0)); if (r && r.error) undo(r.error); else say(on ? T('ajoutée aux favoris', 'added to favourites') : T('retirée des favoris', 'removed from favourites')); } catch { undo(T('échec de la demande', 'request failed')); }
 }
+// Le dossier d'une session : celui que garde son poste (ici, ou la table `folders` que le serveur garde d'un pair).
+// Ni run ni passe d'automate : ils ne se rangent pas.
+function folderOf(it) {
+  if (!it || !(it.kind === 'open' || it.kind === 'closed' || it.kind === 'peer')) return '';
+  const f = hostOf(it, data).folders;
+  return f && typeof f[it.key] === 'string' ? f[it.key] : '';
+}
 // ── Dossiers de sessions : le pli d'un sous-titre est gardé par ce navigateur, avec celui des groupes (`cc.collapsed`),
 // sous la clé « <groupe>/<chemin en minuscules> » : un même dossier se replie dans un groupe et reste ouvert dans un autre.
 function folderFolded(gkey) {
@@ -8071,12 +8089,56 @@ function folderHead(gkey, part) {
   h.append(el('span', 'car', part.folded ? '▸' : '▾'), el('span', null, '📁 ' + part.name), el('span', 'n', part.n));
   h.title = part.path + T(' — clic : ' + (part.folded ? 'déplier' : 'replier'), ' — click: ' + (part.folded ? 'unfold' : 'fold'));
   h.onclick = () => { collapsed.has(key) ? collapsed.delete(key) : collapsed.add(key); localStorage.setItem('cc.collapsed', JSON.stringify([...collapsed])); renderList(); };
-  if (canWrite) {   // ranger d'autres sessions ici, sans passer par le détail d'une session
+  if (canWrite) {   // ranger d'autres sessions ici, ou renommer le dossier, sans passer par le détail d'une session
     const a = el('a', 'lnk', '＋'); a.href = '#'; a.title = T('Ranger des sessions dans « ' + part.path + ' »', 'File sessions in "' + part.path + '"');
     a.onclick = e => { e.preventDefault(); e.stopPropagation(); folderManyDialog(part.path); };
-    h.insertBefore(a, h.lastChild);
+    const rn = el('a', 'lnk', '✎'); rn.href = '#'; rn.title = T('Renommer ou déplacer « ' + part.path + ' » (ses sous-dossiers suivent)', 'Rename or move "' + part.path + '" (its subfolders follow)');
+    rn.onclick = e => { e.preventDefault(); e.stopPropagation(); folderRenameDialog(part.path); };
+    h.insertBefore(rn, h.lastChild); h.insertBefore(a, h.lastChild);
   }
   return h;
+}
+// Renommer un dossier : chaque session de ce dossier et de ses sous-dossiers est rangée sous le nouveau chemin
+// (« Clients » → « Projets/Clients » : « Clients/Export » devient « Projets/Clients/Export »). Rend { changes: [{ it,
+// path }], bad } — bad : sessions dont le nouveau chemin serait refusé (trop profond, trop long) ; rien ne part alors.
+// La casse ne compte pas pour trouver les sessions. PURE (testée ; appelle folderPath).
+function folderRename(items, from, to) {
+  const low = (from || '').toLowerCase(), changes = [];
+  let bad = 0;
+  for (const it of items || []) {
+    const f = it && it.folder ? it.folder : '', fl = f.toLowerCase();
+    if (!low || !(fl === low || fl.startsWith(low + '/'))) continue;
+    const next = folderPath(to + f.slice(from.length));
+    if (!next) { bad++; continue; }
+    if (next !== f) changes.push({ it, path: next });
+  }
+  return { changes, bad };
+}
+async function folderRenameDialog(from) {
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const to = await formDialog('teamdlg', (d, end) => {
+    d.append(el('div', 'askq', T('Renommer le dossier « ' + from + ' »', 'Rename the folder "' + from + '"')));
+    d.append(el('div', 'askbody', T('Ses sessions et celles de ses sous-dossiers sont rangées sous le nouveau nom, sur tous les postes. « / » pour le déplacer dans un autre dossier.', 'Its sessions and those of its subfolders are filed under the new name, on every machine. "/" to move it into another folder.')));
+    const inp = el('input'); inp.type = 'text'; inp.value = from; inp.maxLength = 200;
+    const err = el('div', 'hint');
+    const no = el('button', '', T('Annuler', 'Cancel')), yes = el('button', 'primary', T('Renommer', 'Rename'));
+    const go = () => {
+      const p = folderPath(inp.value);
+      if (!p) { err.textContent = T('Un nom de 3 niveaux au plus séparés par « / », 40 caractères par niveau, sans « \\ ».', 'A name of 3 levels at most separated by "/", 40 characters per level, no "\\".'); return; }
+      const r = folderRename(allItems(), from, p);
+      if (r.bad) { err.textContent = T(r.bad + ' session(s) dépasseraient 3 niveaux ou 120 caractères sous ce nom.', r.bad + ' session(s) would go past 3 levels or 120 characters under this name.'); return; }
+      end(p);
+    };
+    no.onclick = () => end(null); yes.onclick = go;
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(inp, err, btns);
+    setTimeout(() => { inp.focus(); inp.select(); }, 0);
+  });
+  if (!to) return;
+  const r = folderRename(allItems(), from, to);
+  if (r.bad) return say(T('dossier non renommé : chemin trop long pour ' + r.bad + ' session(s)', 'folder not renamed: path too long for ' + r.bad + ' session(s)'));
+  if (!r.changes.length) return;
+  await folderSend(r.changes);
 }
 // « 📁 Dossier… » du détail : ranger la session dans un dossier (chemin libre, « / » pour imbriquer ; vide : la sortir).
 async function folderDialog(it) {
@@ -8111,24 +8173,24 @@ async function folderSend(changes) {
   let ok = 0; const bad = [];
   for (const c of changes) {
     try {
-      const r = await postJson('/api/session-folder', { id: c.it.sessionId, path: c.path });
+      const r = await postJson(sx(c.it, '/api/session-folder'), { id: c.it.sessionId, path: c.path });
       if (r.error) { bad.push(label(c.it) + ' : ' + r.error); continue; }
-      if (!data.folders) data.folders = {};
-      if (r.path) data.folders[c.it.key] = r.path; else delete data.folders[c.it.key];
+      const h = hostOf(c.it, data); if (!h.folders) h.folders = {};   // ici, ou ce que le serveur garde du poste de la session
+      if (r.path) h.folders[c.it.key] = r.path; else delete h.folders[c.it.key];
       ok++;
     } catch { bad.push(label(c.it) + T(' : échec de la demande', ': request failed')); }
   }
   const one = changes.length === 1 && !bad.length ? changes[0] : null;
   say(bad.length ? T('dossier non enregistré pour ' + bad.length + ' session(s) — ', 'folder not saved for ' + bad.length + ' session(s) — ') + bad.join(' ; ')
-    : one ? (one.path ? T('rangée dans « ' + data.folders[one.it.key] + ' »', 'filed in "' + data.folders[one.it.key] + '"') : T('sortie de son dossier', 'taken out of its folder'))
+    : one ? (one.path ? T('rangée dans « ' + one.path + ' »', 'filed in "' + one.path + '"') : T('sortie de son dossier', 'taken out of its folder'))
     : T(ok + ' sessions rangées', ok + ' sessions filed'));
   renderList(); renderDetail(); tick();
 }
-// Les sessions qu'on peut ranger (ouvertes et fermées listées, pas les runs) : d'abord celles déjà dans `path`, puis par
+// Les sessions qu'on peut ranger (ouvertes, d'ici ou d'un autre poste, et fermées listées ; pas les runs) : d'abord celles déjà dans `path`, puis par
 // titre. PURE (testée).
 function folderCandidates(items, path) {
   const low = (path || '').toLowerCase(), inIt = it => !!it.folder && it.folder.toLowerCase() === low;
-  return (items || []).filter(it => it && (it.kind === 'open' || it.kind === 'closed') && !it.hidden && it.sessionId)
+  return (items || []).filter(it => it && (it.kind === 'open' || it.kind === 'closed' || it.kind === 'peer') && !it.hidden && it.sessionId)
     .sort((a, b) => (inIt(b) - inIt(a)) || String(a.title || a.name || '').localeCompare(String(b.title || b.name || '')));
 }
 // Ce que la liste cochée change : une session cochée hors de `path` y entre, une session décochée qui y était en sort.
@@ -8988,7 +9050,7 @@ function actionsFor(it, ctx) {
   } else if (it.kind === 'peer') {
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');   // session d'un autre poste : ni onglet, ni fermeture, ni relance d'ici
     write();
-    fav();
+    fav(); folder();
   } else if (it.headless) {
     fav(); folder();                           // automate sans terminal : ni onglet, ni réponse, ni fermeture
   } else if (it.kind === 'open') {
@@ -9132,7 +9194,7 @@ function scheduleFind() {
   // Des filtres de tags seuls (« demandeur:martin-camille ») filtrent la liste et partent au serveur, qui rend les sessions
   // qui les portent, passées comprises ; avec des mots (« domaine:telephonie sms »), il ne cherche les mots que dans les
   // conversations portant ces tags.
-  clearTimeout(findTimer); const full = $('q').value.trim().split(/\s+/).filter(t => t && !isStateToken(t) && !isBareFilter(t)).join(' '), words = full.split(/\s+/).filter(t => !isTagToken(t)).join(' ');
+  clearTimeout(findTimer); const full = $('q').value.trim().split(/\s+/).filter(t => t && !isStateToken(t) && !isFolderToken(t) && !isBareFilter(t)).join(' '), words = full.split(/\s+/).filter(t => !isTagToken(t)).join(' ');
   const q = words.length >= 3 || (!words && full.split(/\s+/).some(isTagToken)) ? full : '';
   if (q.length < 3) { const was = findMode; findMode = false; findRes = null; findQ = ''; if (was) renderDetail(true); return; }
   findTimer = setTimeout(() => runFind(q), 350);
