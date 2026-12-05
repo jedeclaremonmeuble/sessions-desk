@@ -81,7 +81,8 @@ function resultText(content: J): string {
  *  sortie de cette commande, `t` la sortie standard, `se` la sortie d'erreur.
  *  `o` : provenance d'un message « user » qui ne vient PAS de la personne — 'task' (fin d'une tâche de fond, injectée par
  *  Claude Code) ou 'sdk' (consigne d'un lancement sans terminal, `claude -p`). Absent : tapé ou collé dans la session. */
-export interface Item { at: string; r: string; t: string; n?: string; e?: true; o?: 'task' | 'sdk'; se?: string }
+/** `u` : l'identifiant d'un appel `Agent` (ou `Task`), que la page relie au sous-agent qu'il a lancé. */
+export interface Item { at: string; r: string; t: string; n?: string; e?: true; o?: 'task' | 'sdk'; se?: string; u?: string }
 function item(out: Item[], at: string | null, role: string, text: string | null, name: string | null, err: boolean, origin: 'task' | 'sdk' | null = null): void {
   const it: Item = { at: at ?? '', r: role, t: text ?? '' };
   if (name !== null) it.n = name;
@@ -146,7 +147,12 @@ export function transcriptLine(line: string, out: Item[], sidechain = false): vo
     switch (prop(b, 'type')) {
       case 'text': { const s = prop(b, 'text'); if (!blank(s)) item(out, at, type, cut(s, 30000), null, false, origin); break; }
       case 'image': item(out, at, type, '[image jointe]', null, false); break;
-      case 'tool_use': item(out, at, 'tool', toolSummary(isObj(b) ? b.input : undefined), prop(b, 'name') ?? 'outil', false); break;
+      case 'tool_use': {
+        const name = prop(b, 'name') ?? 'outil', id = prop(b, 'id');
+        item(out, at, 'tool', toolSummary(isObj(b) ? b.input : undefined), name, false);
+        if ((name === 'Agent' || name === 'Task') && id && /^[A-Za-z0-9_-]{1,100}$/.test(id)) out[out.length - 1]!.u = id;
+        break;
+      }
       case 'tool_result': {
         const s = isObj(b) && 'content' in b ? resultText(b.content) : '';
         item(out, at, 'result', cut(netTrim(s), 1500), null, prop(b, 'is_error') === 'true'); break;

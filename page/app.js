@@ -2633,7 +2633,7 @@ function indicLoad(it) {
   const mine = indic; mine.busy = true; mine.since = it.since;
   fetch(sx(it, '/api/indicators?id=' + encodeURIComponent(it.sessionId)), { cache:'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
     mine.at = Date.now(); mine.busy = false;
-    if (d && !d.error) { mine.data = d; if (indic === mine) { indicDraw(it); convAgentsDraw(it); mcpDraw(it); outsDraw(it); recapDraw(it); ctxSync(); } }
+    if (d && !d.error) { mine.data = d; if (indic === mine) { indicDraw(it); convAgentsDraw(it); mcpDraw(it); outsDraw(it); recapDraw(it); ctxSync(); agCallsSync(); } }
   }).catch(() => { mine.at = Date.now(); mine.busy = false; });
 }
 // Remplit le bloc #indic de l'en-tête (créé par renderDetail) ; caché tant qu'il n'y a ni tour terminé ni sous-agent.
@@ -11836,6 +11836,9 @@ function convLiveDraw(it) {
   for (const m of p.tools.slice(-6)) { const l = convItem(m); l.title = m.t; box.append(l); }
 }
 function convItem(m, step) {
+  if (m.r === 'tool' && m.u && (m.n === 'Agent' || m.n === 'Task')) {   // un sous-agent lancé : sa ligne, comme le terminal
+    const d = el('div', 'cm agcall'); d.dataset.u = m.u; d._m = m; agCallFill(d); return d;
+  }
   if (m.r === 'tool') {
     const d = el('div', 'cm tool'); const lines = m.t.split('\n');
     d.append(el('span', 'tn', (m.n === 'Agent' || m.n === 'Task' ? '🤖 ' : '⚙ ') + m.n), el('span', 'tx', ' ' + lines[0])); if (lines.length > 1) d.title = m.t;
@@ -11992,11 +11995,12 @@ function agvOpen(it, id, name) {
     opt('cc.convsteps', convStepsOn, ' étapes courtes', ' short steps', T('Les phrases courtes que le sous-agent écrit entre deux outils.', 'The short sentences the subagent writes between two tools.')), end, st);
   bar.append(head, tools, close);
   const list = el('div', 'convlist agvlist'); list.id = 'agvlist'; list.append(loader(T('lecture du sous-agent…', 'reading the subagent…'), true));
-  panel.append(bar, list); root.append(panel);
+  const body = el('div', 'agvbody'), nav = el('nav', 'agvnav'); nav.hidden = true; nav.setAttribute('aria-label', T('Sous-agents de la session', 'Subagents of the session'));
+  body.append(nav, list); panel.append(bar, body); root.append(panel);
   root.onmousedown = e => { if (e.target === root) agvClose(); };
   document.body.append(root); close.focus();
   agv = { key: it.key, sid: it.sessionId, id, name: name || '', items: [], start: null, end: null, more: false, meta: {}, err: null, busy: false, timer: 0 };
-  agvHeadDraw(); void agvLoad('init');
+  agvHeadDraw(); agvNavDraw(); void agvLoad('init');
 }
 function agvClose() {
   if (!agv) return;
@@ -12005,10 +12009,12 @@ function agvClose() {
 }
 // Échap ferme le lecteur avant tout autre raccourci (la zone de réponse interromprait la session).
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && agv) { e.preventDefault(); e.stopImmediatePropagation(); agvClose(); } }, true);
+// Les indicateurs de la session `it`, s'ils sont ceux qui sont chargés ; null sinon.
+const indOf = it => it && indic.key === (it.machine || '') + '|' + it.sessionId ? indic.data : null;
 function agvHeadDraw() {
   const r = $('agview'); if (!r || !agv) return;
   const it = byKey(agv.key), live = !!it && it.kind !== 'closed', now = (data && data.now) || Date.now();
-  const ind = it && indic.key === (it.machine || '') + '|' + it.sessionId ? indic.data : null;
+  const ind = indOf(it);
   const a = ind && Array.isArray(ind.agents) ? ind.agents.find(g => g.id === agv.id) : null;
   const h = agvHead(agv.meta, a, agv.name, now, live);
   r.querySelector('.agvtitle').textContent = '🤖 ' + h.title;
@@ -12052,6 +12058,7 @@ function agvDraw(toBottom, keepTop) {
     let run = []; const flush = () => { if (run.length) { frag.append(convToolsItem(run)); run = []; } };
     g.items.forEach((m, i) => {
       if (i === first) { flush(); frag.append(agvPrompt(m)); return; }
+      if (!tools && m.r === 'tool' && m.u) { flush(); frag.append(convItem(m)); return; }   // un sous-agent lancé reste visible
       if (!tools && (m.r === 'tool' || m.r === 'result')) { if (m.r === 'tool') run.push(m); return; }
       if (!stepsOn && steps.has(i)) return;
       flush(); const e = convItem(m, steps.has(i));
@@ -12066,6 +12073,73 @@ function agvDraw(toBottom, keepTop) {
   if (toBottom) list.scrollTop = first >= 0 ? 0 : list.scrollHeight;
   else if (keepTop) list.scrollTop = oldTop + (list.scrollHeight - oldH);
   else if (atBottom) list.scrollTop = list.scrollHeight;
+}
+// La colonne du lecteur : les sous-agents de la session, ceux qui travaillent d'abord, puis du plus récent au plus
+// ancien. Pure (testée) : [{ id, title, line, state }].
+function agvNavRows(agents, now, live) {
+  const L = (Array.isArray(agents) ? agents : []).filter(a => a && /^[A-Za-z0-9]{1,64}$/.test(a.id || ''));
+  const rank = a => agentState(a, now, live) === 'running' ? 0 : 1;
+  return L.slice().sort((a, b) => rank(a) - rank(b) || (b.startedAt || 0) - (a.startedAt || 0))
+    .map(a => ({ id: a.id, title: a.description || a.type || T('sous-agent', 'subagent'), line: agentLine(a, now, live), state: agentState(a, now, live) }));
+}
+// Dessine la colonne (cachée avec un seul sous-agent) ; redessinée seulement quand son contenu change.
+function agvNavDraw() {
+  const nav = document.querySelector('#agview .agvnav'); if (!nav || !agv) return;
+  const it = byKey(agv.key), now = (data && data.now) || Date.now(), ind = indOf(it);
+  const rows = agvNavRows(ind && ind.agents, now, !!it && it.kind !== 'closed');
+  nav.hidden = rows.length < 2;
+  const sig = agv.id + '#' + rows.map(r => r.id + '|' + r.title + '|' + r.line).join('\n');
+  if (nav.dataset.sig === sig) return;
+  nav.dataset.sig = sig; nav.replaceChildren(el('div', 'agvnh', plural(rows.length, T('sous-agent', 'subagent'), T('sous-agents', 'subagents'))));
+  for (const r of rows) {
+    const b = el('button', 'agvni ' + r.state + (r.id === agv.id ? ' on' : '')); b.type = 'button'; b.title = r.title;
+    if (r.id === agv.id) b.setAttribute('aria-current', 'true');
+    b.append(el('div', 'agvnt', r.title), agentLineEl('agvnl', r.line));
+    b.onclick = () => agvSwitch(r.id, r.title);
+    nav.append(b);
+  }
+  const on = nav.querySelector('.on'); if (on && (on.offsetTop < nav.scrollTop || on.offsetTop + on.offsetHeight > nav.scrollTop + nav.clientHeight)) nav.scrollTop = on.offsetTop - 40;
+}
+// Passe à un autre sous-agent de la colonne, sans la faire défiler.
+function agvSwitch(id, name) {
+  if (!agv || id === agv.id) return;
+  const it = byKey(agv.key); if (!it) return;
+  const nav = document.querySelector('#agview .agvnav'), top = nav ? nav.scrollTop : 0;
+  agvOpen(it, id, name);
+  const n2 = document.querySelector('#agview .agvnav'); if (n2) n2.scrollTop = top;
+}
+// ── Un sous-agent à l'endroit de son appel ──
+// L'appel `Agent` (m.u : son identifiant) et le sous-agent qu'il a lancé, d'après les indicateurs. Pure (testée).
+function agentOfCall(m, agents) {
+  if (!m || m.r !== 'tool' || !m.u || !Array.isArray(agents)) return null;
+  return agents.find(a => a && a.toolUseId === m.u) || null;
+}
+// Ce que la ligne d'un appel montre, comme le terminal sous `Task(…)` : le titre (la consigne courte), le bilan, les
+// trois dernières étapes. Pure (testée) : { title, line, steps, state }.
+function agentCallView(a, m, now, live) {
+  const first = String(m && m.t || '').split('\n')[0].trim();
+  return { title: a.description || first || a.type || T('sous-agent', 'subagent'), line: agentLine(a, now, live),
+    steps: (Array.isArray(a.steps) ? a.steps : []).slice(-3), state: agentState(a, now, live) };
+}
+// Dessine la ligne d'un appel `Agent` (d._m) ; sans les indicateurs, la ligne d'outil habituelle. Redessinée par
+// agCallsSync quand les indicateurs changent, seulement si ce qu'elle montre a changé.
+function agCallFill(d) {
+  const m = d._m, it = conv && byKey(conv.key), now = (data && data.now) || Date.now(), live = !!it && it.kind !== 'closed';
+  const ind = indOf(it), a = agentOfCall(m, ind && ind.agents), lines = String(m.t || '').split('\n');
+  const v = a ? agentCallView(a, m, now, live) : null;
+  const sig = v ? JSON.stringify(v) : '-';
+  if (d.dataset.sig === sig) return;
+  d.dataset.sig = sig; d.replaceChildren(); d.onclick = d.onkeydown = null; d.removeAttribute('role'); d.removeAttribute('tabindex');
+  d.title = m.t;
+  if (!v) { d.className = 'cm tool agcall'; d.append(el('span', 'tn', '🤖 ' + m.n), el('span', 'tx', ' ' + lines[0])); return; }
+  d.className = 'cm agcall on ' + v.state;
+  d.append(el('div', 'agct', '🤖 ' + v.title), agentLineEl('agcm', v.line));
+  for (const s of v.steps) d.append(el('div', 'agcs', '↳ ' + s));
+  agvLink(d, it, a);
+}
+function agCallsSync() {
+  for (const id of ['convlist', 'agvlist']) { const l = $(id); if (l) l.querySelectorAll('.agcall[data-u]').forEach(agCallFill); }
+  if (agv) { agvHeadDraw(); agvNavDraw(); }
 }
 // La consigne du sous-agent (son premier message), en tête : dépliée si elle est courte.
 function agvPrompt(m) {
@@ -12157,6 +12231,7 @@ function drawConv(toBottom, keepTop) {
   let run = [];   // outils masqués depuis le dernier message dessiné : une ligne repliée (convToolsItem)
   const flush = () => { if (run.length) { frag.append(convToolsItem(run)); run = []; } };
   c.items.forEach((m, i) => {
+    if (!tools && m.r === 'tool' && m.u) { flush(); frag.append(convItem(m)); return; }   // un sous-agent lancé reste visible
     if (!tools && (m.r === 'tool' || m.r === 'result')) { if (m.r === 'tool') run.push(m); return; }
     if (!stepsOn && steps.has(i)) return;
     flush(); const e = convItem(m, steps.has(i)); if (m.r === 'user') e.dataset.ci = i; frag.append(e);

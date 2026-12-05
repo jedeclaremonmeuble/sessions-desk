@@ -25,6 +25,14 @@ describe('transcript d\'un sous-agent', () => {
     expect(a).toEqual([]);
     expect(b).toEqual([{ at: '2026-12-05T10:00:00Z', r: 'assistant', t: 'Fait.' }]);
   });
+  test('un appel Agent porte son identifiant, que la page relie au sous-agent ; les autres outils non', () => {
+    const out: Item[] = [];
+    transcriptLine(JSON.stringify({ type: 'assistant', timestamp: '2026-12-05T10:00:00Z', message: { content: [
+      { type: 'tool_use', id: 'toolu_01AB', name: 'Agent', input: { description: 'Chercher', prompt: 'Cherche foo' } },
+      { type: 'tool_use', id: 'toolu_01CD', name: 'Read', input: { file_path: 'a.ts' } },
+      { type: 'tool_use', id: 'mauvais id !', name: 'Task', input: { description: 'x' } }] } }), out);
+    expect(out.map(m => m.u)).toEqual(['toolu_01AB', undefined, undefined]);
+  });
   test('lecture : consigne, outil, résultat, réponse ; et ce que dit le .meta.json', () => {
     const sub = join(dir, SID, 'subagents'); mkdirSync(sub, { recursive: true });
     const f = join(sub, 'agent-abc123.jsonl'), at = '2026-12-05T10:00:00Z';
@@ -47,7 +55,7 @@ describe('transcript d\'un sous-agent', () => {
 describe('page : lecteur de sous-agent', () => {
   const js = pageSource().replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const names = ['indicDur', 'agentState', 'agentLine', 'agvHead', 'taskLong'];
+  const names = ['indicDur', 'agentState', 'agentLine', 'agvHead', 'taskLong', 'agvNavRows', 'agentOfCall', 'agentCallView'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
   const NOW = Date.UTC(2026, 11, 5, 9, 0);
 
@@ -64,5 +72,23 @@ describe('page : lecteur de sous-agent', () => {
       .toEqual({ title: 'Simulateur', line: '✓ general-purpose · opus-5-5 · arrière-plan' });
     expect(page.agvHead!({ finished: false }, null, 'Nom de la notification', NOW, true)).toEqual({ title: 'Nom de la notification', line: 'sous-agent · fin non notée' });
     expect(page.agvHead!(null, null, '', NOW, true)).toEqual({ title: 'sous-agent', line: 'sous-agent' });
+  });
+  const ag = (o: Record<string, unknown> = {}) => ({ id: 'a1', type: 'Explore', description: 'Chercher', model: null, background: false, finished: true, depth: 1, startedAt: NOW - 120_000, lastAt: NOW - 60_000, tools: 3, tokens: null, toolUseId: 'toolu_1', steps: [], ...o });
+  test('colonne du lecteur : ceux qui travaillent d\'abord, puis du plus récent au plus ancien', () => {
+    const rows = page.agvNavRows!([ag({ id: 'old', startedAt: NOW - 600_000 }), ag({ id: 'run', finished: false, lastAt: NOW - 1000 }), ag({ id: 'new', description: null }), ag({ id: '../x' })], NOW, true);
+    expect(rows.map((r: { id: string }) => r.id)).toEqual(['run', 'new', 'old']);
+    expect(rows[0]).toMatchObject({ title: 'Chercher', state: 'running' });
+    expect(rows[1]).toMatchObject({ title: 'Explore', state: 'done', line: '✓ Explore · 1 min · 3 outils' });
+    expect(page.agvNavRows!(null, NOW, true)).toEqual([]);
+  });
+  test('un appel Agent retrouve son sous-agent ; sa ligne montre le bilan et les trois dernières étapes', () => {
+    const call = { r: 'tool', n: 'Agent', t: 'Chercher les appels\nCherche foo partout', u: 'toolu_1' };
+    expect(page.agentOfCall!(call, [ag({ toolUseId: 'toolu_2' }), ag()])).toMatchObject({ toolUseId: 'toolu_1' });
+    expect(page.agentOfCall!(call, [ag({ toolUseId: 'toolu_2' })])).toBeNull();
+    expect(page.agentOfCall!({ ...call, u: undefined }, [ag()])).toBeNull();
+    expect(page.agentOfCall!(call, null)).toBeNull();
+    const v = page.agentCallView!(ag({ description: null, steps: ['Read a.ts', 'Grep foo', 'Bash npm test', 'Edit b.ts'] }), call, NOW, true);
+    expect(v).toEqual({ title: 'Chercher les appels', line: '✓ Explore · 1 min · 3 outils', steps: ['Grep foo', 'Bash npm test', 'Edit b.ts'], state: 'done' });
+    expect(page.agentCallView!(ag({ finished: false, lastAt: NOW - 1000, steps: undefined }), call, NOW, true)).toMatchObject({ title: 'Chercher', steps: [], state: 'running' });
   });
 });
