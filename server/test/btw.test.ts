@@ -13,6 +13,10 @@ import { pageSource } from './page-source.ts';
 const js = pageSource().replace(/\r\n/g, '\n');
 const cut = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0]; };
 const { parseBtw } = new Function(`${cut(/\nfunction parseBtw\(text\) \{[\s\S]*?\n\}\n/)}; return { parseBtw };`)() as { parseBtw: (t: string) => any };
+// La tuile de la mosaïque lit l’écran par mosaicScreen : l’aparté y passe avant les dialogues à options.
+const mosaicScreen = (screen: string): Promise<any> => new Function('sx', 'fetch', 'mosaicDialog', 'recommendedPlan', 'dialogAlso',
+  `${cut(/\nfunction parseBtw\(text\) \{[\s\S]*?\n\}\n/)}${cut(/\nasync function mosaicScreen\(it\) \{[\s\S]*?\n\}\n/)}; return mosaicScreen;`)(
+  (_it: unknown, u: string) => u, async () => ({ json: async () => ({ text: screen }) }), () => null, () => [], () => [])({ pid: 1 });
 
 const W = 96, pad = (l: string): string => l.padEnd(W);   // la console complète ses lignes d'espaces
 const TOP = ['● OK. La commande lancée en arrière-plan est terminée.', '', '✻ Baked for 1s · done 13:54', '▔'.repeat(W)];
@@ -82,4 +86,14 @@ describe('touches sur l’aparté d’une session au travail', () => {
     expect(await actions().keys(PID, [{ k: 'Esc' }], '')).toBe("la session n'attend plus de réponse (statut busy)");
     expect(calls).toEqual([]);
   });
+});
+
+describe('mosaicScreen : l’aparté dans la tuile', () => {
+  test('aparté ouvert : la réponse et une signature qui change avec elle', async () => {
+    const a = await mosaicScreen(SHORT), b = await mosaicScreen(ANSWERING);
+    expect(a.btw).toMatchObject({ question: 'combien font 17 fois 23 ?', pending: false });
+    expect(b.btw.pending).toBe(true);
+    expect(a.sig).toMatch(/^btw:/); expect(a.sig).not.toBe(b.sig);
+  });
+  test('pas d’aparté : la lecture ordinaire des dialogues', async () => { expect(await mosaicScreen(PROMPT)).toBeNull(); });
 });

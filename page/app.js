@@ -5555,6 +5555,8 @@ const mosaicDlg = new Map();   // clé de session → { dlg, sent } : dialogue l
 let mosaicReading = false, mosaicSending = false;
 async function mosaicScreen(it) {
   const r = await (await fetch(sx(it, '/api/screen?pid=' + it.pid), { cache:'no-store' })).json();
+  const btw = parseBtw(r.text);   // aparté « /btw » ouvert : sa réponse, qui ne vit qu'à l'écran
+  if (btw) return { btw, sig: 'btw:' + JSON.stringify(btw) };
   const dlg = mosaicDialog(r.text), plan = dlg ? recommendedPlan(JSON.parse(dlg.sig), r.asked) : [];
   if (plan.length > 1) dlg.rec = { id: r.asked.id, plan };
   if (dlg) dlg.also = dialogAlso(dlg, r.text);   // l'énoncé, que le serveur retrouve à l'écran avec l'option
@@ -5624,9 +5626,32 @@ async function mosaicRecommended(it, id, last) {
   }, () => mosaicMode);
   return sent;
 }
+// L'APARTÉ « /btw » dans la tuile : la question, la réponse lue à l'écran (renderBtw pour le détail), Copier, Fermer.
+// Fermer est une réponse comme une autre : la tuile part au clic, l'écran est relu avant la touche. Faire défiler une
+// réponse longue se fait dans le détail, au pavé ↑/↓.
+function mosaicBtwBox(it, dlg) {
+  const b = dlg.btw, box = el('div', 'dlg mdlg btw');
+  box.append(el('div', 'q', '/btw ' + b.question));
+  box.append(el('div', 'btwans' + (b.pending ? ' wait' : ''), b.pending ? T('Claude répond…', 'Claude is answering…') : b.answer));
+  if (b.up || b.down) box.append(el('div', 'hint', T('La réponse dépasse le cadre du terminal : clic pour la faire défiler dans le détail.', 'The answer is longer than the terminal frame: click to scroll it in the detail.')));
+  const row = el('div', 'row keys');
+  if (!b.pending) {
+    const cp = el('button', null, T('Copier', 'Copy')); cp.title = T('Copie la partie de la réponse affichée ici', 'Copies the part of the answer shown here');
+    cp.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(b.answer).then(() => mosaicNote(T('Réponse de l’aparté copiée.', 'Side answer copied.')), () => mosaicNote(T('Copie refusée par le navigateur.', 'Copy refused by the browser.'))); };
+    row.append(cp);
+  }
+  if (canWrite) {
+    const x = el('button', null, T('Fermer', 'Close')); x.title = T('Ferme l’aparté dans le terminal (Échap) — l’écran est relu juste avant', 'Closes the side question in the terminal (Esc) — the screen is read again just before');
+    x.onclick = e => { e.stopPropagation(); void mosaicAnswerGo(it, dlg, [{ k: 'Esc' }], BTW_CLOSE, T('Aparté fermé', 'Side question closed')); };
+    row.append(x);
+  }
+  if (row.firstChild) box.append(row);
+  return box;
+}
 function mosaicDialogBox(it, entry) {
   const dlg = entry && entry.dlg;
   if (entry && entry.sent) return el('div', 'mnote ok', T('Réponse envoyée au terminal…', 'Answer sent to the terminal…'));
+  if (dlg && dlg.btw) return mosaicBtwBox(it, dlg);
   if (!dlg) return el('div', 'mnote', entry ? T('Un menu ou un dialogue sans options est ouvert dans le terminal — clic pour le piloter dans le détail.', 'A menu or a dialog without options is open in the terminal — click to drive it in the detail.') : T('Un dialogue est ouvert dans le terminal — lecture…', 'A dialog is open in the terminal — reading…'));
   const box = el('div', 'dlg mdlg'), can = canWrite && dlg.simple;
   if (dlg.tabs) box.append(el('div', 'tabs', dlg.tabs));   // plusieurs questions : où on en est
