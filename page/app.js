@@ -4943,7 +4943,8 @@ function mosaicTiles(items, chats, now) {
   for (const it of items || []) {
     if (!it || it.hidden) continue;
     if (it.kind === 'run') { if (it.todo) out.push({ kind:'run', key: it.key, state: it.todo.kind === 'refused' ? 'waiting' : 'ask', since: it.since || (it.run && it.run.at) || now, pill: it.todo.text, text: '', it }); }
-    else if ((it.kind === 'open' || it.kind === 'peer') && todo.includes(it.state)) out.push({ kind:'session', key: it.key, state: it.state, since: it.since || now, pill: '', text: String(it.reply || '').trim(), it });
+    // Une session au travail entre aussi quand un aparté « /btw » est ouvert par-dessus son tour (it.btw, vu par le serveur).
+    else if ((it.kind === 'open' || it.kind === 'peer') && (todo.includes(it.state) || (it.state === 'busy' && it.btw))) out.push({ kind:'session', key: it.key, state: it.state, since: it.since || now, pill: '', text: String(it.reply || '').trim(), it });
   }
   for (const r of chats || []) if (r && r.ball === 'reply') out.push({ kind:'chat', key:'chat:' + r.chatId, state:'ask', since: r.lastAt || now, pill: '', text: String(r.excerpt || '').trim(), row: r });
   return out.sort((a, b) => rank[a.kind] - rank[b.kind] || a.since - b.since || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -5335,7 +5336,7 @@ function mosaicTile(t) {
     if (fu && fu.busy) node.append(el('div', 'mnote ok', T('Lecture du message entier…', 'Reading the whole message…')));
     if (fu && fu.err) node.append(el('div', 'mnote', T('Début du message introuvable dans la conversation — clic sur la tuile pour la lire dans le détail.', 'Start of the message not found in the conversation — click the tile to read it in the detail.')));
     if (t.text) node.append(more);
-    if (t.state === 'waiting') node.append(mosaicDialogBox(it, mosaicDlg.get(t.key)));
+    if (mosaicReadsScreen(it)) node.append(mosaicDialogBox(it, mosaicDlg.get(t.key)));
     if (mosaicCanReply(it, canWrite)) {
       const sug = suggestionOf(it, it.suggestion || null);
       if (sug) node.append(mosaicSuggestBox(it, sug));
@@ -5564,6 +5565,8 @@ function mosaicOptionKeys(dlg, num) {
 }
 const mosaicDlg = new Map();   // clé de session → { dlg, sent } : dialogue lu à l'écran ; sent : heure d'une réponse partie d'ici
 let mosaicReading = false, mosaicSending = false;
+// Les tuiles dont l'écran est lu : bloquées sur un dialogue, ou au travail avec un aparté « /btw » ouvert.
+function mosaicReadsScreen(it) { return it.state === 'waiting' || (it.state === 'busy' && !!it.btw); }
 async function mosaicScreen(it) {
   const r = await (await fetch(sx(it, '/api/screen?pid=' + it.pid), { cache:'no-store' })).json();
   const btw = parseBtw(r.text);   // aparté « /btw » ouvert : sa réponse, qui ne vit qu'à l'écran
@@ -5580,7 +5583,7 @@ async function mosaicScreens() {
   if (mosaicReading || mosaicSending || !mosaicMode || document.visibilityState === 'hidden' || link.down) return;
   mosaicReading = true; let changed = false;
   try {
-    const waiting = allItems().filter(it => isLive(it) && it.state === 'waiting');
+    const waiting = allItems().filter(it => isLive(it) && mosaicReadsScreen(it));
     for (const k of [...mosaicDlg.keys()]) if (!waiting.some(it => it.key === k)) { mosaicDlg.delete(k); changed = true; }
     for (const it of waiting) {                    // l'une après l'autre : le pilote ne lit qu'une console à la fois
       let dlg = null; try { dlg = await mosaicScreen(it); } catch { continue; }
@@ -5688,6 +5691,7 @@ function mosaicDialogBox(it, entry) {
   const dlg = entry && entry.dlg;
   if (entry && entry.sent) return el('div', 'mnote ok', T('Réponse envoyée au terminal…', 'Answer sent to the terminal…'));
   if (dlg && dlg.btw) return mosaicBtwBox(it, dlg);
+  if (it.state === 'busy') return el('div', 'mnote', T('Aparté /btw ouvert dans le terminal — lecture…', 'A /btw side question is open in the terminal — reading…'));
   if (!dlg) return el('div', 'mnote', entry ? T('Un menu ou un dialogue sans options est ouvert dans le terminal — clic pour le piloter dans le détail.', 'A menu or a dialog without options is open in the terminal — click to drive it in the detail.') : T('Un dialogue est ouvert dans le terminal — lecture…', 'A dialog is open in the terminal — reading…'));
   const box = el('div', 'dlg mdlg'), can = canWrite && dlg.simple;
   if (dlg.tabs) box.append(el('div', 'tabs', dlg.tabs));   // plusieurs questions : où on en est

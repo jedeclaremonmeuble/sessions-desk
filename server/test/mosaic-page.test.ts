@@ -44,6 +44,10 @@ describe('mosaicTiles', () => {
     expect(t.map((x: any) => [x.kind, x.key, x.state])).toEqual([['session', 'd', 'done'], ['session', 'a', 'ask'], ['session', 'w', 'waiting']]);
     expect(t[0].text).toBe('réponse de d');
   });
+  test('session au travail avec un aparté /btw ouvert : une tuile, à l’état « busy »', () => {
+    const t = mosaicTiles([ses('b', 'busy', 1, { btw: true }), ses('c', 'busy', 2), ses('i', 'idle', 3, { btw: true })], [], NOW);
+    expect(t.map((x: any) => [x.key, x.state])).toEqual([['b', 'busy']]);
+  });
   test('ni fermées, ni automates sans terminal, ni passes ; les sessions d’un autre poste entrent', () => {
     const t = mosaicTiles([
       { kind: 'closed', key: 'c', state: 'closed', since: 1 }, ses('h', 'auto', 2, { headless: true }), { kind: 'pass', key: 'p', state: 'auto:x', since: 3 },
