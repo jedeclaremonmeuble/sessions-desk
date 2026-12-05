@@ -1941,11 +1941,11 @@ function allItems() {
   const ids = new Set(data.sessions.map(s => s.sessionId));
   const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean));     // un run « ↻ repris » n'est pas aussi une fermée
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
-  return open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
+  return folderCanon(open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), folder: (it.kind === 'open' || it.kind === 'closed') && data.folders && typeof data.folders[it.key] === 'string' ? data.folders[it.key] : '', hidden: it.kind === 'closed' && hiddenSet.has(it.key),
     hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
     .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? (owedOffHas(off, it.key, it.reply) ? { ...it, owedOff: true } : { ...it, owed: true }) : it)
     .map(it => laterHeld(it.state, snoozeOf(it), data.now) ? { ...it, state: 'later', owed: false } : it)
-    .map(it => schedHeld(it.state, isLive(it) ? schedOf(it) : [], !!it.owed) ? { ...it, state: 'sched' } : it);
+    .map(it => schedHeld(it.state, isLive(it) ? schedOf(it) : [], !!it.owed) ? { ...it, state: 'sched' } : it));
 }
 // RÉPONSE ATTENDUE d'une session INACTIVE : son dernier message te demande quelque chose (`asking` : asksOf), mais tu
 // l'as déjà vue — elle a donc quitté « À traiter » sans que tu aies répondu. Elle reste « inactive » (rien d'autre ne
@@ -6950,12 +6950,22 @@ function renderList() {
     if (isCollapsed && !urgent.length) continue;
     if (!rows.length && g.auto) continue;
     if (!rows.length) { const e = el('div', 'row-s empty'); e.append(el('span'), el('span', 'sub', T('rien à traiter', 'nothing to handle'))); e.style.cursor = 'default'; list.append(e); continue; }
-    const nest = nestChildren(isCollapsed ? urgent : rows, data.lineage);
+    // Dossiers : sous-titres imbriqués dans le groupe, sauf « À traiter » (ordre d'urgence, à plat, une étiquette 📁) et
+    // les automates. Groupe replié : seulement ses lignes urgentes, à plat, comme avant.
+    const byFolder = !isCollapsed && g.key !== 'todo' && g.key !== 'auto' && !g.auto && rows.some(it => it.folder);
+    const parts = byFolder ? folderTree(rows, expandAll ? null : folderFolded(g.key)) : [{ kind: 'rows', depth: 0, rows: isCollapsed ? urgent : rows }];
+    for (const part of parts) {
+    if (part.kind === 'head') { list.append(folderHead(g.key, part)); continue; }
+    const nest = nestChildren(part.rows, data.lineage);
     for (const it of nest.rows) {
       flat.push(it.key);
       const r = el('div', 'row-s ' + (it.look || it.state) + (it.kind === 'run' || it.kind === 'pass' ? ' run' : '') + (it.key === selected ? ' sel' : '') + (closingOf(it) ? ' closing' : '') + (nest.depth.get(it.key) ? ' kid kid' + nest.depth.get(it.key) : ''));
       r.dataset.key = it.key;
+      if (part.depth) { r.style.marginLeft = (part.depth + (nest.depth.get(it.key) || 0)) * 14 + 'px'; r.classList.add('infold'); }
       const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); { const mt = mandateTagEl(it, 'tag'); if (mt) tt.append(mt); } tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); }
+      // Hors des sous-titres (« À traiter », groupe replié) : le dossier en tête de la ligne d'état, où le titre long ne le coupe pas.
+      const ftag = it.folder && !byFolder ? el('span', 'fold', '📁 ' + it.folder) : null;
+      if (ftag) ftag.title = T('Rangée dans le dossier « ' + it.folder + ' »', 'Filed in the folder "' + it.folder + '"');
       { const d = driftTag(it); if (d) tt.append(d); }
       if (it.hidden) tt.append(el('span', 'tag hid', T('masquée', 'hidden')));
       if (closingOf(it)) tt.append(el('span', 'tag closing', T('fermeture…', 'closing…')));
@@ -6970,6 +6980,7 @@ function renderList() {
       const merged = (closable(it) ? closableText(it) + ' · ' : it.prInfo && it.prInfo.state === 'MERGED' ? T('PR mergée · ', 'PR merged · ') : '') + (it.status === 'shell' && it.state !== 'shell' ? T('commande en arrière-plan · ', 'background command · ') : '');
       const sub = el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : isLive(it) ? merged + (it.state === 'idle' ? (deskBrief(it.lastPrompt) || it.name) : (it.state === 'blocked' ? '⛔ ' + blockedLabel(blockedOf(it)) : it.state === 'later' ? '💤 ' + schedWhen({ at: snoozeOf(it) }, data.now) : stateText(it)) + (it.lastPrompt ? ' · ' + it.lastPrompt : '')) : T('fermée · ', 'closed · ') + merged + (it.lastPrompt || short(it.cwd)));
       if (isLive(it) && it.state === 'busy') sub.replaceChildren(merged, spinVerb(it), it.lastPrompt ? ' · ' + deskBrief(it.lastPrompt) : '');
+      if (ftag) sub.prepend(ftag, ' · ');
       r.append(todoPill(sub, it));
       // Signaux et gestes de la ligne. Détaillée : chacun sur sa ligne. Épurée : tous sur UNE ligne (`sigs`) — les signaux
       // réduits par sigShort, puis ✕ Fermer et la proposition, qui prend la place restante. Les tags n'y sont pas.
@@ -7032,6 +7043,7 @@ function renderList() {
       r.onclick = () => select(it.key);
       r.ondblclick = () => primary(it);
       list.append(r);
+    }
     }
   }
   if (!flat.length && expandAll) list.append(el('div', 'grp', favOnly && !tokens.length ? T('Aucun favori — touche f sur une session', 'No favourites — press f on a session') : T('Aucun résultat', 'No results')));
@@ -8045,6 +8057,48 @@ async function toggleFav(it) {
   const undo = why => { on ? favs.delete(it.key) : favs.add(it.key); renderList(); renderDetail(); say(T('favori non enregistré : ', 'favourite not saved: ') + why); };
   try { const r = await post('/api/fav?id=' + it.sessionId + '&on=' + (on ? 1 : 0)); if (r && r.error) undo(r.error); else say(on ? T('ajoutée aux favoris', 'added to favourites') : T('retirée des favoris', 'removed from favourites')); } catch { undo(T('échec de la demande', 'request failed')); }
 }
+// ── Dossiers de sessions : le pli d'un sous-titre est gardé par ce navigateur, avec celui des groupes (`cc.collapsed`),
+// sous la clé « <groupe>/<chemin en minuscules> » : un même dossier se replie dans un groupe et reste ouvert dans un autre.
+function folderFolded(gkey) {
+  const pre = gkey + '/', out = new Set();
+  for (const k of collapsed) if (typeof k === 'string' && k.startsWith(pre)) out.add(k.slice(pre.length));
+  return out;
+}
+function folderHead(gkey, part) {
+  const key = gkey + '/' + part.path.toLowerCase();
+  const h = el('div', 'grp sub'); h.dataset.key = 'f:' + key;
+  if (part.depth) h.style.marginLeft = part.depth * 14 + 'px';
+  h.append(el('span', 'car', part.folded ? '▸' : '▾'), el('span', null, '📁 ' + part.name), el('span', 'n', part.n));
+  h.title = part.path + T(' — clic : ' + (part.folded ? 'déplier' : 'replier'), ' — click: ' + (part.folded ? 'unfold' : 'fold'));
+  h.onclick = () => { collapsed.has(key) ? collapsed.delete(key) : collapsed.add(key); localStorage.setItem('cc.collapsed', JSON.stringify([...collapsed])); renderList(); };
+  return h;
+}
+// « 📁 Dossier… » du détail : ranger la session dans un dossier (chemin libre, « / » pour imbriquer ; vide : la sortir).
+async function folderDialog(it) {
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const names = folderNames(allItems());
+  const path = await formDialog('teamdlg', (d, end) => {
+    d.append(el('div', 'askq', T('Ranger « ' + label(it) + ' » dans un dossier', 'File "' + label(it) + '" in a folder')));
+    d.append(el('div', 'askbody', T('Un nom, ou un chemin avec « / » pour imbriquer (« Clients/Export », 3 niveaux au plus). Dans chaque groupe de la liste, la session se range sous ce dossier ; dans « À traiter », elle en porte l’étiquette. Vide : la session sort de son dossier. Un dossier disparaît avec sa dernière session.',
+      'A name, or a path with "/" to nest ("Clients/Export", 3 levels at most). In each group of the list, the session sits under this folder; in "To handle", it carries its label. Empty: the session leaves its folder. A folder goes away with its last session.')));
+    const inp = el('input'); inp.type = 'text'; inp.value = it.folder || ''; inp.maxLength = 200; inp.placeholder = T('Dossier', 'Folder');
+    const dl = el('datalist'); dl.id = 'folder-names'; for (const n of names) { const o = el('option'); o.value = n; dl.append(o); } inp.setAttribute('list', dl.id);
+    const err = el('div', 'hint');
+    const no = el('button', '', T('Annuler', 'Cancel')), yes = el('button', 'primary', T('Ranger', 'File'));
+    const go = () => { const p = folderPath(inp.value); if (p === null) { err.textContent = T('3 niveaux au plus séparés par « / », 40 caractères par niveau, sans « \\ ».', '3 levels at most separated by "/", 40 characters per level, no "\\".'); return; } end(p); };
+    no.onclick = () => end(null); yes.onclick = go;
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(inp, dl, err, btns);
+    setTimeout(() => { inp.focus(); inp.select(); }, 0);
+  });
+  if (path === null || path === undefined || path === (it.folder || '')) return;
+  try {
+    const r = await postJson('/api/session-folder', { id: it.sessionId, path });
+    if (r.error) say(T('dossier non enregistré : ', 'folder not saved: ') + r.error);
+    else { if (!data.folders) data.folders = {}; if (r.path) data.folders[it.key] = r.path; else delete data.folders[it.key]; say(r.path ? T('rangée dans « ' + r.path + ' »', 'filed in "' + r.path + '"') : T('sortie de son dossier', 'taken out of its folder')); renderList(); renderDetail(); }
+  } catch { say(T('échec de la demande', 'request failed')); }
+  tick();
+}
 // ── Pièces jointes : glisser-déposer n'importe où sur la page, coller une capture (Ctrl+V), bouton « Joindre » (téléphone).
 // Le fichier part au serveur dès qu'il est déposé (/api/upload, écrit sous ~/.claude/uploads) ; le message envoyé porte
 // son CHEMIN (« Capture : "C:\…\x.png" »), que Claude Code lit avec son outil Read. Une seule zone visible à la fois
@@ -8842,11 +8896,12 @@ async function sendPrFeedback(it) {
   } catch (e) { say(T('retours de la PR non envoyés : ', 'PR feedback not sent: ') + (e.message || T('échec de la demande', 'request failed'))); }
   finally { prFbBusy = false; }
 }
-const WRITE_ACTIONS = new Set(['prFeedback', 'seen', 'focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'delegation', 'detach', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
+const WRITE_ACTIONS = new Set(['prFeedback', 'seen', 'focus', 'interrupt', 'reopen', 'fav', 'folder', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'delegation', 'detach', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
   const fav = () => add('fav', it.fav ? T('★ Favori', '★ Favourite') : T('☆ Favori', '☆ Favourite'), (it.fav ? T('Retirer des favoris', 'Remove from favourites') : T('Mettre en favori', 'Add to favourites')) + '  ( f )', { on: !!it.fav });
+  const folder = () => add('folder', it.folder ? '📁 ' + it.folder : T('📁 Dossier…', '📁 Folder…'), it.folder ? T('Rangée dans « ' + it.folder + ' » — clic : changer de dossier ou l’en sortir', 'Filed in "' + it.folder + '" — click: move it or take it out') : T('Ranger la session dans un dossier de la liste', 'File the session in a folder of the list'), { on: !!it.folder });
   // « Écrire à une autre session » : le formulaire du message groupé, ouvert depuis la session qu'on lit et qui y ramène.
   const write = () => add('write', T('✉ Écrire à une autre session', '✉ Write to another session'), T('Ouvre le formulaire de message avec un champ pour chercher la session destinataire ; le texte sélectionné dans la page y est repris. Fermer ou envoyer ramène ici. Rien n’est envoyé avant « Envoyer ».', 'Opens the message form with a field to find the receiving session; the text selected in the page is carried over. Closing or sending brings you back here. Nothing is sent before "Send".'));
   let main = null;
@@ -8865,7 +8920,7 @@ function actionsFor(it, ctx) {
     write();
     fav();
   } else if (it.headless) {
-    fav();                                     // automate sans terminal : ni onglet, ni réponse, ni fermeture
+    fav(); folder();                           // automate sans terminal : ni onglet, ni réponse, ni fermeture
   } else if (it.kind === 'open') {
     const idle = it.status === 'idle';
     if (!c.remote) add('focus', T('Afficher l\'onglet', 'Show the tab'), T('Met l’onglet de la session au premier plan  ( Entrée )', 'Brings the session tab to the front  ( Enter )'));
@@ -8879,7 +8934,7 @@ function actionsFor(it, ctx) {
       ? T('Marquer cette session comme lue : elle quitte « À traiter ». Rien ne lui est envoyé.', 'Mark this session as read: it leaves "To handle". Nothing is sent to it.')
       : T('Rien à répondre : retire la pastille « réponse attendue » sans rien envoyer. Elle reviendra si la session redemande quelque chose.', 'Nothing to answer: removes the "reply awaited" pill without sending anything. It comes back if the session asks again.'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
-    fav();
+    fav(); folder();
     add('delegate', T('↘ Déléguer à une session fille', '↘ Delegate to a child session'), T('Ouvre le formulaire « Nouvelle session » pour confier une tâche à une session fille : elle part de ton seul message (ou de toute cette conversation, au choix), et sa réponse est tapée dans cette session-ci à la fin de son premier tour. Dans la liste, elle se range sous celle-ci.', 'Opens the "New session" form to hand a task to a child session: it starts from your message alone (or from this whole conversation, if you choose), and its reply is typed into this session when its first turn ends. In the list, it sits under this one.'));
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
     // PR ouverte (ou d'état pas encore lu) : la faire relire par une session qui n'a pas écrit le code.
@@ -8916,7 +8971,7 @@ function actionsFor(it, ctx) {
     if (c.reopening) add('reopen', T('Réouverture en cours…', 'Reopening…'), '', { disabled: true, busy: true, why: T('nouvel onglet en cours d’ouverture — la session s’affiche ici dès qu’elle est listée', 'new tab opening — the session shows here as soon as it is listed') });
     else add('reopen', T('Rouvrir dans un nouvel onglet', 'Reopen in a new tab'), T('Reprend la conversation là où elle s’était arrêtée (claude --resume)  ( Entrée )', 'Picks the conversation up where it left off (claude --resume)  ( Enter )'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
-    fav();
+    fav(); folder();
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session)  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session)  ( d )'));
     write();
     add('hide', it.hidden ? T('Ré-afficher dans la liste', 'Show in the list again') : T('Masquer', 'Hide'), it.hidden ? T('La remet dans « Fermées, reprenables »  ( x )', 'Puts it back in "Closed, reopenable"  ( x )') : T('La retire de la liste ; la recherche la retrouve, le transcript est intact  ( x )', 'Removes it from the list; search still finds it, the transcript is intact  ( x )'));
@@ -8931,7 +8986,7 @@ function actionsFor(it, ctx) {
 // l'objet qu'elle a vu à sa création peut être périmé.
 const ACTION_RUN = {
   focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), session: it => select(it.resumed, true), launcher: () => openLauncher(),
-  interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), unread: it => markUnread(it), seen: it => markSeen(it), later1h: it => snooze(it, '1h'), later3h: it => snooze(it, '3h'), laterDay: it => snooze(it, 'day'), laterOff: it => snooze(it, null), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
+  interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), folder: it => folderDialog(it), unread: it => markUnread(it), seen: it => markSeen(it), later1h: it => snooze(it, '1h'), later3h: it => snooze(it, '3h'), laterDay: it => snooze(it, 'day'), laterOff: it => snooze(it, null), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   delegate: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, note: true, report: true }),
   write: it => writeFrom(it),
@@ -9457,6 +9512,68 @@ function nestChildren(rows, lineage) {
 function kinOf(key, lineage) {
   const lin = lineage || {};
   return { parent: lin[key] && lin[key] !== key ? lin[key] : null, kids: Object.keys(lin).filter(k => lin[k] === key && k !== key) };
+}
+// ── Dossiers de sessions (folders.ts côté serveur) : l'utilisateur range une session dans un dossier qu'il nomme
+// (« Clients/Export »). Un dossier n'est qu'un chemin posé sur des sessions : il disparaît avec la dernière. Dans chaque
+// groupe d'état (sauf « À traiter » et les automates), les sessions rangées se regroupent en sous-titres imbriqués,
+// repliables ; les sessions sans dossier restent en tête du groupe.
+// folderPath (copie de celle du serveur, gardée égale par folders.test.ts), folderTree et folderNames sont PURES (testées).
+function folderPath(raw) {
+  if (typeof raw !== 'string') return null;
+  if (/[\u0000-\u001f\u007f\\]/.test(raw)) return null;
+  const segs = raw.split('/').map(s => s.trim().replace(/\s+/g, ' ')).filter(Boolean);
+  if (segs.length > 3 || segs.some(s => s.length > 40)) return null;
+  const path = segs.join('/');
+  return path.length > 120 ? null : path;
+}
+// Les lignes d'un groupe rangées en arbre. `rows` est déjà trié ; `folded` : chemins repliés, en minuscules. Rend une
+// suite d'entrées : { kind: 'head', path, name, depth, n, folded } (n : sessions sous ce dossier, sous-dossiers compris)
+// et { kind: 'rows', depth, rows } (les sessions d'un même dossier, dans l'ordre reçu). Deux chemins qui ne diffèrent
+// que par la casse sont le même dossier : le premier écrit donne le nom affiché. Sous-dossiers par ordre alphabétique.
+function folderTree(rows, folded) {
+  const top = { kids: new Map(), rows: [] }, out = [];
+  for (const it of rows || []) {
+    const p = it && typeof it.folder === 'string' ? it.folder : '';
+    if (!p) { top.rows.push(it); continue; }
+    let node = top, at = '';
+    for (const seg of p.split('/')) {
+      at = at ? at + '/' + seg : seg;
+      const k = seg.toLowerCase();
+      if (!node.kids.has(k)) node.kids.set(k, { name: seg, path: at, kids: new Map(), rows: [], n: 0 });
+      node = node.kids.get(k); node.n++;
+    }
+    node.rows.push(it);
+  }
+  if (top.rows.length) out.push({ kind: 'rows', depth: 0, rows: top.rows });
+  const walk = (node, depth) => {
+    for (const k of [...node.kids.keys()].sort((a, b) => a.localeCompare(b))) {
+      const c = node.kids.get(k), low = c.path.toLowerCase(), isFolded = !!(folded && folded.has(low));
+      out.push({ kind: 'head', path: c.path, name: c.name, depth, n: c.n, folded: isFolded });
+      if (isFolded) continue;
+      if (c.rows.length) out.push({ kind: 'rows', depth: depth + 1, rows: c.rows });
+      walk(c, depth + 1);
+    }
+  };
+  walk(top, 0);
+  return out;
+}
+// Les dossiers déjà employés (chemins et leurs parents), sans doublon de casse, par ordre alphabétique : proposés à la
+// saisie du dossier d'une session.
+function folderNames(items) {
+  const seen = new Map();
+  for (const it of items || []) {
+    const p = it && typeof it.folder === 'string' ? it.folder : '';
+    if (!p) continue;
+    const segs = p.split('/');
+    for (let i = 1; i <= segs.length; i++) { const sub = segs.slice(0, i).join('/'); if (!seen.has(sub.toLowerCase())) seen.set(sub.toLowerCase(), sub); }
+  }
+  return [...seen.values()].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+}
+// Une seule casse par dossier dans toute la liste (« build » et « Build/CI » : « Build » partout), celle que donne
+// folderNames ; les sessions sans dossier sont rendues telles quelles.
+function folderCanon(items) {
+  const names = new Map(folderNames(items).map(n => [n.toLowerCase(), n]));
+  return (items || []).map(it => it && it.folder && names.get(it.folder.toLowerCase()) !== it.folder ? { ...it, folder: names.get(it.folder.toLowerCase()) } : it);
 }
 function renderNew() {
   detailKey = '__new__'; const main = $('main'); main.replaceChildren();

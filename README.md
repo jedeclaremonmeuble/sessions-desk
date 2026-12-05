@@ -108,6 +108,14 @@ longer explanations.
 
 - **One list for all sessions** — status (working, waiting for an answer, done and unread), title, folder, git
   branch, pull request, model, token count. Notifications when a session finishes or waits.
+- **Folders of your own** — "📁 Folder…" in a session's detail files it in a folder you name; a `/` nests
+  (`Clients/Export`, three levels at most). In every group of the list but "To handle", filed sessions sit under
+  nested folder headings, each with its count and folded on a click (remembered by the browser, per group); sessions
+  in no folder stay at the top of the group. "To handle" keeps its order of urgency and only shows a 📁 label. A folder
+  is only a path on its sessions: it goes away with the last one, and an empty path takes a session out. A session
+  started from another one (⑂, ↘ Delegate, `sd new`) starts in its parent's folder, and a handoff or a detached
+  subject keeps it. Kept by the machine that runs the session (`sessions-folders.json` in the state folder), forgotten
+  30 days after the session was last seen open.
 - **Mosaic** — everything that waits for you as tiles on a full window (`⊞`, key `g`, address `?view=mosaic`):
   sessions blocked on a question, waiting for a decision or done and unread, with the end of their last reply
   ("Whole message" unfolds the tile and shows the reply from its start);
