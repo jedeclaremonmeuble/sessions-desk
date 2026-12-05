@@ -45,7 +45,7 @@ describe('routes relayées', () => {
   });
   test('liste fermée : lire, répondre, changer le modèle d’une session, lancer une session neuve, agir sur un point d’une session — ni fermer, ni relancer, ni arrêter', () => {
     expect([...PEER_GET].sort()).toEqual(['commands', 'explain', 'file', 'files', 'folders', 'image', 'indicators', 'prompt-history', 'screen', 'teams-conversations', 'teams-share', 'teams-thread', 'transcript']);
-    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'model', 'new', 'point', 'send', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-room', 'teams-room-icon', 'teams-seen', 'teams-wait']);
+    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'model', 'new', 'point', 'send', 'session-folder', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-room', 'teams-room-icon', 'teams-seen', 'teams-wait']);
     for (const op of ['close', 'relaunch', 'handoff', 'close-many', 'stop', 'focus', 'upload', 'hook', 'state', 'peer']) { expect(PEER_GET.has(op), op).toBe(false); expect(PEER_POST.has(op), op).toBe(false); }
   });
 });
@@ -103,6 +103,8 @@ describe('le poste d’un pair', () => {
     // relances à la fin du tour : même règle ; un pair plus ancien n'en envoie pas
     expect(h).not.toHaveProperty('relaunchLater');
     expect(peerHost({ ...state, relaunchLater: { [A]: { at: 5 }, [Z]: { at: 6 } } }, new Set([A, B]), 10_000)!.relaunchLater).toEqual({ [A]: { at: 5 } });
+    expect(h).not.toHaveProperty('folders');
+    expect(peerHost({ ...state, folders: { [A]: 'Clients/Export', [Z]: 'X' } }, new Set([A, B]), 10_000)!.folders).toEqual({ [A]: 'Clients/Export' });
   });
   test('liste fermée : le reste de l’état d’un pair n’arrive pas à la page', () => {
     const h = peerHost(state, new Set([A]), 10_000)!;

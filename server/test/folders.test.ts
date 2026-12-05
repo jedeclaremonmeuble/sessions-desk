@@ -130,6 +130,44 @@ describe('ranger plusieurs sessions : folderCandidates, folderChanges', () => {
   });
 });
 
+describe('folderRename : renommer ou déplacer un dossier', () => {
+  const src = [/\nfunction folderPath\(raw\) \{[\s\S]*?\n\}\n/, /\nfunction folderRename\(items, from, to\) \{[\s\S]*?\n\}\n/].map((re) => re.exec(js)![0]).join('');
+  const folderRename = new Function(`${src}; return folderRename;`)() as (items: unknown[], from: string, to: string) => { changes: { it: { key: string }; path: string }[]; bad: number };
+  const s = (key: string, folder: string) => ({ key, folder });
+  const show = (r: ReturnType<typeof folderRename>) => [r.changes.map((c) => `${c.it.key}:${c.path}`), r.bad];
+  test('le dossier et ses sous-dossiers suivent ; un voisin au nom proche ne bouge pas', () => {
+    const items = [s('1', 'Clients'), s('2', 'clients/Export'), s('3', 'Clients-old'), s('4', ''), s('5', 'Autre')];
+    expect(show(folderRename(items, 'Clients', 'Projets/Clients'))).toEqual([['1:Projets/Clients', '2:Projets/Clients/Export'], 0]);
+  });
+  test('changer la casse seulement : un changement ; même nom : rien', () => {
+    expect(show(folderRename([s('1', 'build')], 'build', 'Build'))).toEqual([['1:Build'], 0]);
+    expect(show(folderRename([s('1', 'Build')], 'Build', 'Build'))).toEqual([[], 0]);
+  });
+  test('un chemin qui deviendrait trop profond est compté, sans changement pour lui', () => {
+    expect(show(folderRename([s('1', 'a'), s('2', 'a/b/c')], 'a', 'x/y'))).toEqual([['1:x/y'], 1]);
+  });
+});
+
+describe('filtre dossier: de la recherche', () => {
+  const grab = (re: RegExp) => re.exec(js)![0];
+  const code = grab(/\nconst norm = [^\n]*\n/) + grab(/\nconst tagSlug = [^\n]*\n/) + grab(/\nconst FOLDER_TOKEN = [^\n]*\n/) + grab(/\nconst isFolderToken = [^\n]*\n/)
+    + grab(/\nconst folderSlug = [^\n]*\n/) + grab(/\nconst folderHit = [^\n]*\n/);
+  const f = new Function(`${code}; return { isFolderToken, folderHit };`)() as { isFolderToken: (t: string) => boolean; folderHit: (folder: string, slug: string) => boolean };
+  test('le dossier et ses sous-dossiers, pas un voisin au nom proche', () => {
+    expect(f.folderHit('Clients', 'clients')).toBe(true);
+    expect(f.folderHit('Clients/Export Q1', 'clients')).toBe(true);
+    expect(f.folderHit('Clients/Export Q1', 'clients/export-q1')).toBe(true);
+    expect(f.folderHit('Clients-old', 'clients')).toBe(false);
+    expect(f.folderHit('', 'clients')).toBe(false);
+  });
+  test('dossier: et folder: sont des filtres ; « dossier: » seul n’en est pas encore un', () => {
+    expect(f.isFolderToken('dossier:clients')).toBe(true);
+    expect(f.isFolderToken('Folder:Clients')).toBe(true);
+    expect(f.isFolderToken('dossier:')).toBe(false);
+    expect(f.isFolderToken('clients')).toBe(false);
+  });
+});
+
 describe('folderNames : les dossiers proposés à la saisie', () => {
   test('chemins et parents, sans doublon de casse, triés', () => {
     expect(folderNames([{ folder: 'b/c' }, { folder: '' }, { folder: 'B' }, { folder: 'a' }, {}])).toEqual(['a', 'b', 'b/c']);

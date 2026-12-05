@@ -207,9 +207,9 @@ describe('gestes', () => {
     expect(page.isLive({ kind: 'open' })).toBe(true);
     for (const it of [{ kind: 'closed' }, { kind: 'run' }, { kind: 'pass' }, null, undefined]) expect(page.isLive(it)).toBe(false);
   });
-  test('barre d’actions : copier, écrire à une autre session et favori seulement — ni onglet, ni fermeture, ni relance, ni dérivation', () => {
+  test('barre d’actions : copier, écrire à une autre session, favori et dossier seulement — ni onglet, ni fermeture, ni relance, ni dérivation', () => {
     const l = page.actionsFor({ kind: 'peer', key: A, machine: 'portable', status: 'idle', state: 'idle' }, { canWrite: true });
-    expect(l.map((a) => a.id)).toEqual(['copy', 'write', 'fav']);
+    expect(l.map((a) => a.id)).toEqual(['copy', 'write', 'fav', 'folder']);
     expect(l.some((a) => a.primary)).toBe(false);
   });
   test('garde-fou : tout ce qui agit par pid sur le poste d’ici ne retient que le genre « open »', () => {

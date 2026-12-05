@@ -25,7 +25,8 @@
 // page) : le poste seul — quota, signes vitaux, version — et le nombre de ses sessions, sans aucune table par session.
 // Gardé dans le dossier d'état (`sessions-dashboard-peers-last.json`) pour survivre à un redémarrage du serveur.
 //
-// Rien d'autre n'est recopié : favoris, tags, transcripts restent sur le poste qui porte la session. Un pair injoignable
+// Rien d'autre n'est recopié : favoris, tags, transcripts restent sur le poste qui porte la session (ses dossiers aussi,
+// lus par `peerHost` et changés par la route relayée `session-folder`). Un pair injoignable
 // (éteint, en veille) est un état normal : il est dit, il ne ralentit rien (lectures en parallèle, hors de la boucle).
 import { readFile } from 'node:fs/promises';
 import { T } from './i18n.ts';
@@ -38,7 +39,7 @@ export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MAX_PEERS = 8;
 /** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
 export const PEER_GET = new Set(['screen', 'transcript', 'prompt-history', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders', 'teams-share', 'teams-conversations', 'teams-thread']);
-export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'point', 'teams-graph', 'teams-wait', 'teams-seen', 'teams-reply', 'teams-digest', 'teams-link', 'teams-room', 'teams-room-icon']);
+export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'point', 'teams-graph', 'teams-wait', 'teams-seen', 'teams-reply', 'teams-digest', 'teams-link', 'teams-room', 'teams-room-icon', 'session-folder']);
 /** `/api/peer/<poste>/attach` : traitée ICI (recopie de pièces jointes vers le pair), jamais relayée telle quelle. */
 export const PEER_ATTACH = 'attach';
 export const MAX_ATTACH = 10;
@@ -139,6 +140,7 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   out.autoClose = own(st.autoClose, ids);
   if (obj(st.relaunchLater)) out.relaunchLater = own(st.relaunchLater, ids);   // absent d'un pair plus ancien
   if (obj(st.snoozed)) out.snoozed = own(st.snoozed, ids);                      // idem
+  if (obj(st.folders)) out.folders = own(st.folders, ids);                      // dossiers de ses sessions (folders.ts) ; idem
   const h = obj(st.handoffs);
   if (h) out.handoffs = {
     auto: (Array.isArray(h.auto) ? h.auto : []).filter((x) => typeof x === 'string' && ids.has(x)),
