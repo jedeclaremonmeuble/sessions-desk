@@ -426,6 +426,9 @@ main { container-type:inline-size; scrollbar-gutter:stable; }
 .tablewrap { overflow-x:auto; } table { border-collapse:collapse; width:100%; background:var(--card); border:1px solid var(--line); }
 td, th { text-align:left; padding:6px 12px; border-bottom:1px solid var(--line); white-space:nowrap; } th { color:var(--mute); font-weight:500; font-size:calc(12px * var(--subk, 1)); }
 td.ok { color:var(--busy); } td.ko { color:var(--waiting); } .empty { color:var(--mute); }
+/* Cellule de texte (titre, détail, question) : revient à la ligne comme dans les tableaux d'une conversation, au lieu
+   d'élargir le tableau jusqu'à le faire défiler ; les cellules courtes (date, étape, bouton) restent sur une ligne. */
+.tablewrap td.w { white-space:normal; overflow-wrap:anywhere; min-width:14ch; } .tablewrap td { vertical-align:top; }
 /* Compteurs par état : une rangée de pastilles (chiffre, libellé), pas des cartes ; celles à zéro s'effacent. */
 .tiles { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; } .tile { display:inline-flex; align-items:baseline; gap:7px; background:var(--card); border:1px solid var(--line); border-left:3px solid var(--c); border-radius:8px; padding:5px 12px 5px 10px; }
 .tile b { font-size:16px; font-variant-numeric:tabular-nums; } .tile span { color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
