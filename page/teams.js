@@ -465,12 +465,14 @@ function renderChats() {
   const followed = D.channels || [], tabs = chatTabs(all, followed.length), tab = tabs.find(t => t.key === chatTab) || tabs[0], onChan = tab.key === 'chan';
   // L'onglet ne montre que ses lignes, et parmi elles celles que le filtre retient.
   const rows = all.filter(r => (r.type === 'channel') === onChan && chatMatches(r, chatFilter)), wide = chanAll || !!chatFilter.trim();
-  const groups = chatGroups(rows), chan = channelGroup(rows), todo = tab.todo, chats = tab.count;
+  // Les récaps à envoyer comptent dans « Fils » : la somme des deux onglets est la pastille du bouton 💬 (chatsBadge).
+  const due = t => t.todo + (t.key === 'chats' ? digestsNow().length : 0);
+  const groups = chatGroups(rows), chan = channelGroup(rows), todo = due(tab), chats = tab.count;
   {
     const bar = el('div', 'ctabs');
     if (tabs.length > 1) for (const t of tabs) {
       const b = el('button', t.key === tab.key ? 'on' : null, t.key === 'chan' ? T('Canaux', 'Channels') : T('Fils', 'Chats'));
-      if (t.todo) b.append(el('span', 'n', String(t.todo)));
+      if (due(t)) b.append(el('span', 'n', badgeText(due(t))));
       b.title = t.key === 'chan' ? T('Les conversations des canaux d’équipe que tu suis', 'The conversations of the team channels you follow') : T('Tes chats : 1:1, groupes, réunions', 'Your chats: 1:1, groups, meetings');
       b.onclick = () => { chatTab = t.key; localStorage.setItem('cc.chatTab', t.key); renderChats(); };
       bar.append(b);
