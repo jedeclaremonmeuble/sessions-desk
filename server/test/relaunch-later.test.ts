@@ -9,7 +9,7 @@ import { parseAutoClose } from '../src/auto-close.ts';
 import { ACTIONS, REMOTE_OK } from '../src/http.ts';
 import { applyMcpLine, newFold } from '../src/mcp.ts';
 import { quotaDialog } from '../src/blocked.ts';
-import { LATER_MAX_MS, laterKey, laterStep, quotaBlocked, RelaunchLater } from '../src/relaunch-later.ts';
+import { LATER_GONE_MS, LATER_MAX_MS, laterKey, laterStep, quotaBlocked, RelaunchLater } from '../src/relaunch-later.ts';
 import type { Session } from '../src/state.ts';
 import { accountSince, onFormerAccount, readAccountSince } from '../src/usage.ts';
 import { Watch } from '../src/watch.ts';
@@ -175,11 +175,28 @@ describe('Watch : relance à la fin du tour', () => {
     expect([closed, ran]).toEqual([[], []]);
   });
 
+  test('liste des sessions vide à une passe (pilote muet) : aucune demande ne tombe ; la session revenue, le délai repart', async () => {
+    const { d, w, later, ran } = make();
+    w.relaunch = async (pid) => { ran.push(pid); return { relaunched: [{}], skipped: [] }; };
+    later.set([SID, SID2], true, AT);
+    const two = (): Session[] => [sess(), sess({ pid: 102, sessionId: SID2, title: 'Chantier B' })];
+    await w.tick({ now: NOW, sessions: [] }); await settle();
+    await w.tick({ now: NOW + LATER_GONE_MS - 1000, sessions: [] }); await settle();
+    await w.tick({ now: NOW + LATER_GONE_MS, sessions: two() }); await settle();
+    await w.tick({ now: NOW + LATER_GONE_MS + 1000, sessions: [] }); await settle();
+    expect(Object.keys(later.view())).toEqual([SID, SID2]);
+    expect([ran, d.notifs]).toEqual([[], []]);
+  });
+
   test('session fermée entre-temps : la demande tombe et on le dit ; déjà redémarrée : elle tombe sans rien dire', async () => {
     const { d, w, later, ran } = make();
     w.relaunch = async (pid) => { ran.push(pid); return { relaunched: [{}], skipped: [] }; };
     later.set([SID, SID2], true, AT);
-    await w.tick({ now: NOW, sessions: [idle({ pid: 102, sessionId: SID2, title: 'Chantier B', startedAt: AT + MIN })] }); await settle();
+    const other = (): Session[] => [idle({ pid: 102, sessionId: SID2, title: 'Chantier B', startedAt: AT + MIN })];
+    await w.tick({ now: NOW, sessions: other() }); await settle();
+    expect(later.view()).toEqual({ [SID]: { at: AT } });          // absente à une passe : pas encore dite fermée
+    expect(d.notifs).toEqual([]);
+    await w.tick({ now: NOW + LATER_GONE_MS, sessions: other() }); await settle();
     expect(ran).toEqual([]);
     expect(later.view()).toEqual({});
     expect(d.notifs.map((x) => [x.title, x.text])).toEqual([[`${SID.slice(0, 8)} : pas relancée`, 'session fermée entre-temps']]);

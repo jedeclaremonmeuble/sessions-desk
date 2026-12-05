@@ -23,6 +23,10 @@ export const LATER_MAX_MS = 12 * 3600e3;
 /** Au repos depuis ce délai avant de relancer : le statut vient de changer, l'écran finit de s'écrire. */
 export const LATER_SETTLE_MS = 3000;
 export const LATER_MAX = 60;
+/** Absente de la liste des sessions depuis ce délai avant de la dire fermée. Une seule passe ne prouve rien : la liste
+ *  est vide quand le pilote n'a pas répondu (poste chargé), et une session en cours de relance en sort le temps de
+ *  revenir. Sans ce délai, une passe ratée faisait tomber toutes les demandes d'un coup. */
+export const LATER_GONE_MS = 2 * 60e3;
 
 /** Dans un terminal, une commande de fond n'a pas de limite de temps (Claude Code 2.1.288 : la limite, 30 min par défaut
  *  et 2 h au plus, ne vaut que pour -p, le SDK, la CI et le cloud). Au-delà de ce délai, la demande dit qu'elle peut

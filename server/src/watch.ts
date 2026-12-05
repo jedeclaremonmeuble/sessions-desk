@@ -20,7 +20,7 @@ import { snoozePass, type Snoozes } from './snooze.ts';
 import { owedReminders } from './owed-remind.ts';
 import { waitAlertsGrouped, type Hold } from './waits.ts';
 import { Actions } from './actions.ts';
-import { laterKey, laterStep, quotaBlocked, type RelaunchLater } from './relaunch-later.ts';
+import { LATER_GONE_MS, laterKey, laterStep, quotaBlocked, type RelaunchLater } from './relaunch-later.ts';
 import { reportStep, reportText, type Reports } from './report-back.ts';
 import { T } from './i18n.ts';
 import { hostname } from 'node:os';
@@ -209,6 +209,8 @@ export class Watch {
   /** Dialogues de limite d'usage déjà tentés (laterKey → heure, et pourquoi il n'a pas été fermé) : un essai par tour. */
   #quotaTried = new Map<string, { at: number; why: string | null }>();
   #closingQuota = false;
+  /** Demandes dont la session manque à la liste (identifiant → première passe sans elle) : dite fermée après LATER_GONE_MS. */
+  #laterGone = new Map<string, number>();
 
   /** Sessions à relancer à la fin de leur tour (relaunch-later.ts) : UNE à la fois, hors de la boucle (/exit attend
    *  la sortie, puis la reprise). Relancée, refusée ou abandonnée : notée dans la liste, sans toast. */
@@ -216,9 +218,13 @@ export class Watch {
     const store = this.later, run = this.relaunch; if (!store || !run) return;
     for (const [k, v] of this.#laterRefused) if (st.now - v.at > 24 * 3600e3) this.#laterRefused.delete(k);
     for (const [k, v] of this.#quotaTried) if (st.now - v.at > 24 * 3600e3) this.#quotaTried.delete(k);
+    for (const id of this.#laterGone.keys()) if (!store.entries().some(([x]) => x === id)) this.#laterGone.delete(id);
     let due: Session | null = null, stuck: Session | null = null;
     for (const [id, at] of store.entries()) {
       const s = st.sessions.find((x) => x.sessionId === id);
+      // Absente : fermée, ou liste incomplète à cette passe (pilote muet, relance en cours). On attend avant de conclure.
+      if (s) this.#laterGone.delete(id);
+      else { const since = this.#laterGone.get(id) ?? st.now; this.#laterGone.set(id, since); if (st.now - since < LATER_GONE_MS) continue; this.#laterGone.delete(id); }
       const step = laterStep(at, s, s ? this.#laterRefused.get(laterKey(s))?.why : undefined, st.now);
       if (step.kind === 'drop') {
         store.drop(id);
