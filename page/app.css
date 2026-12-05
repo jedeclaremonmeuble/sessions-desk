@@ -717,6 +717,8 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
 .convagents .cac > div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .convagents .cat { font-weight:600; } .convagents .cam { color:var(--mute); } .convagents .cac .cad { padding-left:0; }
 .convagents .cah { font-weight:600; color:var(--busy); } .convagents .cal { margin-top:3px; overflow-wrap:anywhere; } .convagents .tx, .convagents .cad { color:var(--mute); font-weight:400; } .convagents .cad { padding-left:14px; }
+/* Les éléments du fil gardent leur hauteur : une ligne d'outil (overflow:hidden) serait sinon écrasée à 0 quand le fil déborde. */
+.convlist > * { flex-shrink:0; }
 .convlist .older { align-self:center; } .convlist .convtop { text-align:center; margin:0 0 4px; }
 .cm { overflow-wrap:anywhere; } .cm .who { font-size:calc(11px * var(--subk, 1)); color:var(--mute); margin-bottom:2px; } .cm .tx { white-space:pre-wrap; }
 .cm.user, .cm.assistant { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
@@ -809,7 +811,19 @@ body.filewin #app, body.filewin #offline { display:none; }
 .cm.ag-recette { border-left-color:var(--fav); } .cm.ag-recette .who { color:var(--fav); } .cm.ag-other { border-left-color:var(--idle); }
 .cm.res.task summary { font-family:inherit; } .cm.res.task.sub summary { color:var(--ink); } .cm.res.task.sub.err summary { color:var(--waiting); }
 .cm.res.task .thead, .cm.res.task .tfile, .cm.res.task .tnone { margin:4px 0 2px; overflow-wrap:anywhere; } .cm.res.task .tfile { white-space:pre-wrap; }
-.cm.res.task .tres { margin:4px 0; padding:8px 10px; background:var(--card); border:1px solid var(--line); border-left:3px solid var(--busy); border-radius:6px; color:var(--ink); font-size:calc(13px * var(--subk, 1)); max-height:60vh; overflow:auto; }
+.cm.res.task .tres { margin:4px 0; padding:8px 10px; background:var(--card); border:1px solid var(--line); border-left:3px solid var(--busy); border-radius:6px; color:var(--ink); font-size:calc(13px * var(--subk, 1)); }
+.cm.res.task .tres.fold { max-height:22em; overflow:hidden; -webkit-mask-image:linear-gradient(#000 75%, transparent); mask-image:linear-gradient(#000 75%, transparent); }
+.cm.res.task .tmore, .cm.res.task .agvopen { font-family:inherit; font-size:calc(12px * var(--subk, 1)); padding:1px 8px; }
+.cm.res.task summary .agvopen { padding:0 6px; margin-right:2px; }
+/* Lecteur de sous-agent : sa conversation entière, en surcouche sur toute la largeur de la page. */
+.agview { position:fixed; inset:0; z-index:80; display:flex; justify-content:center; padding:2vh 2vw; background:color-mix(in srgb, var(--ink) 30%, transparent); }
+.agvpanel { flex:1; max-width:1400px; min-height:0; display:flex; flex-direction:column; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 40px rgba(0,0,0,.3); overflow:hidden; }
+.agvbar { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:8px 14px; background:var(--card); border-bottom:1px solid var(--line); border-left:4px solid var(--busy); }
+.agvhead { flex:1 1 320px; min-width:0; } .agvtitle { font-weight:600; overflow-wrap:anywhere; } .agvmeta { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+.agvopts { display:flex; align-items:center; gap:10px; font-size:calc(12px * var(--subk, 1)); } .agvopts .meta { color:var(--mute); }
+.agvlist { flex:1; min-height:0; max-height:none; border:0; border-radius:0; padding:14px max(14px, calc((100% - 1100px) / 2)); }
+.agvprompt > summary { cursor:pointer; } .agvprompt[open] > summary { margin-bottom:6px; }
+.agvlink { cursor:pointer; border-radius:4px; } .agvlink:hover, .agvlink:focus-visible { background:var(--sel); outline:none; }
 .cm.res.task .rrest { margin-top:4px; } .cm.res.task .rrest summary { font-family:inherit; }
 /* Étape courte de Claude (convSteps) : une ligne discrète entre les cartes, l'heure devant. */
 .cm.assistant.step { display:flex; gap:8px; align-items:baseline; background:none; border:none; border-radius:0; padding:0 12px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }

@@ -1,0 +1,68 @@
+// Lecteur de sous-agent : le serveur lit `subagents/agent-<id>.jsonl` à côté du transcript de la session
+// (/api/transcript?agent=), la page en dessine l'en-tête et replie les longues réponses dans le fil.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { readTranscript, subagentFile, subagentMeta, transcriptLine, type Item } from '../src/transcript.ts';
+import { pageSource } from './page-source.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'sd-agv-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const SID = '11111111-2222-3333-4444-555555555555';
+
+describe('transcript d\'un sous-agent', () => {
+  test('le fichier est à côté de celui de la session ; rien ne sort du dossier', () => {
+    const f = join(dir, SID + '.jsonl');
+    expect(subagentFile(f, 'a1488f64ca9d8911f')).toBe(join(dir, SID, 'subagents', 'agent-a1488f64ca9d8911f.jsonl'));
+    for (const bad of ['', '../x', 'a/b', 'a\\b', 'a.b', 'x'.repeat(65)]) expect(subagentFile(f, bad)).toBeNull();
+    expect(subagentFile(join(dir, 'session.txt'), 'abc')).toBeNull();
+  });
+  test('les lignes du sous-agent ne sont lues qu\'à sa demande', () => {
+    const l = JSON.stringify({ type: 'assistant', isSidechain: true, timestamp: '2026-12-05T10:00:00Z', message: { content: [{ type: 'text', text: 'Fait.' }] } });
+    const a: Item[] = [], b: Item[] = [];
+    transcriptLine(l, a); transcriptLine(l, b, true);
+    expect(a).toEqual([]);
+    expect(b).toEqual([{ at: '2026-12-05T10:00:00Z', r: 'assistant', t: 'Fait.' }]);
+  });
+  test('lecture : consigne, outil, résultat, réponse ; et ce que dit le .meta.json', () => {
+    const sub = join(dir, SID, 'subagents'); mkdirSync(sub, { recursive: true });
+    const f = join(sub, 'agent-abc123.jsonl'), at = '2026-12-05T10:00:00Z';
+    writeFileSync(f, [
+      { type: 'user', isSidechain: true, timestamp: at, message: { role: 'user', content: 'Cherche les appels à foo.' } },
+      { type: 'assistant', isSidechain: true, timestamp: at, message: { content: [{ type: 'tool_use', id: 't1', name: 'Grep', input: { pattern: 'foo' } }] } },
+      { type: 'user', isSidechain: true, timestamp: at, message: { content: [{ type: 'tool_use_id', tool_use_id: 't1' }, { type: 'tool_result', content: 'src/a.ts:3' }] } },
+      { type: 'assistant', isSidechain: true, timestamp: at, message: { content: [{ type: 'text', text: 'Un appel, dans src/a.ts.' }] } },
+    ].map(o => JSON.stringify(o)).join('\n') + '\n');
+    const r = readTranscript(f, null, null, true) as { items: Item[]; start: number };
+    expect(r.start).toBe(0);
+    expect(r.items.map(m => m.r)).toEqual(['user', 'tool', 'result', 'assistant']);
+    expect(r.items[0]!.t).toBe('Cherche les appels à foo.');
+    expect(subagentMeta(f)).toEqual({});
+    writeFileSync(join(sub, 'agent-abc123.meta.json'), JSON.stringify({ agentType: 'Explore', description: 'Appels à foo', model: 'claude-haiku-5-5', requestShape: 'background', finished: true }));
+    expect(subagentMeta(f)).toEqual({ type: 'Explore', description: 'Appels à foo', model: 'claude-haiku-5-5', background: true, finished: true });
+  });
+});
+
+describe('page : lecteur de sous-agent', () => {
+  const js = pageSource().replace(/\r\n/g, '\n');
+  const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
+  const names = ['indicDur', 'agentState', 'agentLine', 'agvHead', 'taskLong'];
+  const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
+  const NOW = Date.UTC(2026, 11, 5, 9, 0);
+
+  test('une longue réponse se replie dans le fil', () => {
+    expect(page.taskLong!('court')).toBe(false);
+    expect(page.taskLong!('x'.repeat(1801))).toBe(true);
+    expect(page.taskLong!(Array(25).fill('l').join('\n'))).toBe(true);
+    expect(page.taskLong!(null)).toBe(false);
+  });
+  test('en-tête : les chiffres des indicateurs, sinon le .meta.json', () => {
+    const a = { id: 'a1', type: 'Explore', description: 'Chercher', model: 'claude-haiku-5-5', background: false, finished: true, depth: 1, startedAt: NOW - 64_000, lastAt: NOW, tools: 8, tokens: 91_000 };
+    expect(page.agvHead!({}, a, 'autre', NOW, true)).toEqual({ title: 'Chercher', line: '✓ Explore · 1 min 04 · 8 outils · 91k tokens · haiku-5-5' });
+    expect(page.agvHead!({ type: 'general-purpose', description: 'Simulateur', model: 'claude-opus-5-5', background: true, finished: true }, null, '', NOW, true))
+      .toEqual({ title: 'Simulateur', line: '✓ general-purpose · opus-5-5 · arrière-plan' });
+    expect(page.agvHead!({ finished: false }, null, 'Nom de la notification', NOW, true)).toEqual({ title: 'Nom de la notification', line: 'sous-agent · fin non notée' });
+    expect(page.agvHead!(null, null, '', NOW, true)).toEqual({ title: 'sous-agent', line: 'sous-agent' });
+  });
+});
