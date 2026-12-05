@@ -45,7 +45,7 @@ import { ownerRoot } from './review-turn.ts';
 import { sessionPlaces } from './review-places.ts';
 import { readPrFeedback } from './pr-feedback.ts';
 import { reloadConfig, type Config } from './config.ts';
-import { checkConfig, editFolders, folderEntries, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
+import { channelEntries, checkConfig, editChannelList, editFolders, folderEntries, MAX_CHANNELS, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { readClaudeSettings, setClaudeSetting } from './claude-settings.ts';
 import { startGitRefresh } from './gitpr.ts';
 import { answerCard, lookupCards } from './cards.ts';
@@ -110,10 +110,10 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
-export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/claude', '/api/config/claude/set']);
+export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
 export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
@@ -712,7 +712,9 @@ export class Server {
   /** Édition de config.json depuis la page (config-edit.ts). À distance : le propriétaire du poste seulement, la règle
    *  des routes distantes l'a déjà vérifié (lecture par REMOTE_OK, écriture depuis la page servie par le relais). Les
    *  réglages qui font exécuter un programme ou élargissent l'accès restent hors d'atteinte (PROTECTED) ; les dossiers
-   *  de « Nouvelle session » ont leur geste à part, un dossier existant à la fois (/api/config/folders). */
+   *  de « Nouvelle session » ont leur geste à part, un dossier existant à la fois (/api/config/folders), et les canaux
+   *  Teams suivis le leur, un canal à la fois (/api/config/channels : la liste lue, `set`, `remove`, et `refresh` qui
+   *  demande au veilleur de relire les équipes et les canaux de l'utilisateur). */
   async #config(req: IncomingMessage, res: ServerResponse, path: string, method: string, origin: string | undefined, remote: boolean): Promise<void> {
     const file = this.cfg.configFile, env = { home: this.cfg.home, localAppData: this.cfg.localAppData, temp: this.cfg.temp };
     const fromPage = origin === this.cfg.origin || (remote && this.remoteOrigin !== null && origin === this.remoteOrigin);
@@ -724,6 +726,17 @@ export class Server {
     if (path === '/api/config/claude') {
       req.resume();
       if (method === 'GET' && (origin === undefined || fromPage)) json(res, 200, readClaudeSettings(join(this.cfg.claude, 'settings.json'))); else json(res, 403, '{}');
+      return;
+    }
+    // Écran « Canaux suivis » : les canaux du réglage, et la liste des équipes telle que le veilleur l'a écrite.
+    const channelChoice = (): Record<string, unknown> => {
+      let text: string | null = null; try { text = readFileSync(file, 'utf8'); } catch { /* absent */ }
+      let catalog: unknown = null; try { catalog = JSON.parse(readFileSync(join(this.d.sf('teams-waits'), '_channel-list.json'), 'utf8')); } catch { /* jamais lue */ }
+      return { ...channelEntries(text), max: MAX_CHANNELS, catalog, writable: this.cfg.allowWrite };
+    };
+    if (path === '/api/config/channels' && method === 'GET') {
+      req.resume();
+      if (!(origin === undefined || fromPage)) json(res, 403, '{}'); else if (!this.cfg.modules.teams) json(res, 404, '{}'); else json(res, 200, channelChoice());
       return;
     }
     if (path === '/api/config' || method !== 'POST' || !fromPage) { req.resume(); json(res, 403, '{}'); return; }
@@ -744,6 +757,17 @@ export class Server {
       if (!r.saved) { json(res, 200, r); return; }
       const line = reloadConfig(this.cfg); process.stdout.write(`${line} (page, dossiers)\n`);
       json(res, 200, { ...r, line, ...openConfig(file) }); return;
+    }
+    if (path === '/api/config/channels') {
+      if (!this.cfg.modules.teams) { json(res, 404, '{}'); return; }
+      const b = (j ?? {}) as { op?: unknown; team?: unknown; channel?: unknown; level?: unknown };
+      if (b.op === 'refresh') { this.teams.listChannels(); json(res, 200, { error: null, ...channelChoice() }); return; }
+      if (b.op !== 'set' && b.op !== 'remove') { json(res, 400, { error: T('op (set, remove ou refresh) attendu', 'op (set, remove or refresh) expected') }); return; }
+      let r: ReturnType<typeof editChannelList>;
+      try { r = editChannelList(file, b.op, b); } catch (e) { json(res, 500, { error: T(`enregistrement en échec : ${(e as Error).message}`, `save failed: ${(e as Error).message}`) }); return; }
+      if (!r.saved) { json(res, 200, r); return; }
+      const line = reloadConfig(this.cfg); process.stdout.write(`${line} (page, canaux)\n`);
+      json(res, 200, { ...channelChoice(), ...r, line }); return;
     }
     const text = (j as { text?: unknown })?.text, base = (j as { base?: unknown })?.base;
     if (typeof text !== 'string' || (path === '/api/config/save' && typeof base !== 'string')) { json(res, 400, { error: T('text (et base) attendus', 'text (and base) expected') }); return; }

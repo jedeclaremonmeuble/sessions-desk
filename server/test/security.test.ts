@@ -145,6 +145,9 @@ describe('éditeur embarqué (page/vendor/monaco)', () => {
     expect(CONFIG_ROUTES.has('/api/config/claude/set')).toBe(true);
     for (const p of CONFIG_ROUTES) { expect(REMOTE_NEVER.has(p), p).toBe(false); expect(ACTIONS.has(p), p).toBe(false); }
     expect(CONFIG_ROUTES.has('/api/config/folders')).toBe(true);
+    // Canaux Teams suivis : lus et choisis par le propriétaire, à distance aussi ; jamais une action de la file.
+    expect(CONFIG_ROUTES.has('/api/config/channels')).toBe(true);
+    expect(REMOTE_OK.has('/api/config/channels')).toBe(true);
   });
 });
 

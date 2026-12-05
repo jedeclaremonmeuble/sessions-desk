@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { PROTECTED } from '../src/config-edit.ts';
 import {
-  CHANNELS_MAX, chanThreadFrom, channelKey, CHANNEL_TOOLS, HOOK_MATCHER, channelFollowNote, channelPostFromHook, followChannelPost, channelMembersPath, channelMessagesPath, channelRepliesPath, channelRows, sendChannelReply, channelSeenTargets, channelThreadKey, conversationsView, conversationThread, defaultChannels,
+  CHANNELS_MAX, chanThreadFrom, channelKey, CHANNEL_TOOLS, HOOK_MATCHER, channelCatalog, channelFollowNote, channelPostFromHook, followChannelPost, channelMembersPath, channelMessagesPath, channelRepliesPath, channelRows, sendChannelReply, channelSeenTargets, channelThreadKey, conversationsView, conversationThread, defaultChannels,
   defaultConfig, defaultConversations, channelChats, channelFirstBurst, defaultInbound, linkConversation, loginScope, moveSession, runLinks, serveGraph, sessionChats, unlinkConversation, markConversationSeen, normChannels, readChannels, runChannels, setOwner, threadRef, writeSummary,
   type ChannelOpenDeps, type ChannelPick, type LinkDeps, type LinkState, type ChannelState, type ChanThread, type ConvState, type GraphMessage,
 } from '../src/teams-watcher.ts';
@@ -79,6 +79,24 @@ describe('clé de fil et réglage', () => {
     expect(loginScope({ ...defaultConfig, channels: { ...defaultChannels, enabled: true, reply: true } }).split(' ')).toContain('ChannelMessage.Send');
     expect(PROTECTED).toContain('modules.teams.channels.reply');
     expect(channelRepliesPath(TEAM, CHAN, '100')).toBe(`/teams/${TEAM}/channels/19%3A0123456789abcdef%40thread.v2/messages/100/replies`);
+  });
+});
+
+describe('équipes et canaux de l’utilisateur (écran « Canaux suivis »)', () => {
+  test('par ordre de nom, le type d’un canal qui n’est pas standard, une équipe illisible gardée avec son erreur ; la liste des équipes illisible : levé', async () => {
+    const g = async <T>(path: string): Promise<T> => {
+      if (path.startsWith('/me/joinedTeams')) return { value: [{ id: TEAM.toUpperCase(), displayName: 'Produit' }, { id: '00000000-0000-4000-8000-000000000002', displayName: 'Achats' }, { id: '00000000-0000-4000-8000-000000000003', displayName: null }] } as T;
+      if (path.includes('000000000002')) throw new Error('403 Forbidden');
+      if (path.includes('000000000003')) return {} as T;
+      expect(path).toBe(`/teams/${TEAM.toUpperCase()}/channels?$select=id,displayName,membershipType`);
+      return { value: [{ id: CHAN2, displayName: 'Support 10', membershipType: 'standard' }, { id: CHAN, displayName: 'Support 2', membershipType: 'private' }, { id: '19:sansnom@thread.v2', displayName: ' ' }] } as T;
+    };
+    expect(await channelCatalog(g, T0)).toEqual({ v: 1, at: T0, teams: [
+      { id: '00000000-0000-4000-8000-000000000003', name: '00000000-0000-4000-8000-000000000003', channels: [] },
+      { id: '00000000-0000-4000-8000-000000000002', name: 'Achats', error: '403 Forbidden', channels: [] },
+      { id: TEAM, name: 'Produit', channels: [{ id: '19:sansnom@thread.v2', name: '(sans nom)' }, { id: CHAN, name: 'Support 2', kind: 'private' }, { id: CHAN2, name: 'Support 10' }] },
+    ] });
+    await expect(channelCatalog(async () => { throw new Error('401'); }, T0)).rejects.toThrow('401');
   });
 });
 

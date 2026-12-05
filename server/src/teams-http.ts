@@ -88,6 +88,12 @@ export class TeamsHttp {
     spawn(process.execPath, [script], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, SD_CONFIG: this.#c.configFile, SD_TEAMS_WAITS_DIR: this.#dir() } }).unref();
   }
 
+  /** Écran « Canaux suivis » : le veilleur relit les équipes et les canaux de l'utilisateur, détaché ; il écrit
+   *  `_channel-list.json`, que la page relit. */
+  listChannels(): void {
+    if (this.#c.run) { void this.#c.run(['channels', '--save'], ''); return; }
+    spawn(process.execPath, [this.#script(), 'channels', '--save'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, SD_CONFIG: this.#c.configFile, SD_TEAMS_WAITS_DIR: this.#dir() } }).unref();
+  }
   /** Le veilleur INSTALLÉ sur le poste (~/.claude/scripts/teams-watcher : c'est lui qui a le jeton) ; à défaut la copie
    *  du serveur. Ses réglages : `modules.teams` du même fichier de configuration (SD_CONFIG). */
   #script(): string {

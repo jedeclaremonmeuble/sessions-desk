@@ -1437,3 +1437,12 @@ select.modelpick.sending { cursor:progress; color:var(--shell); }
   .ovrow .ovx { order:5; flex:1 1 100%; white-space:normal; padding-left:19px; } .ovrow:has(> input) .ovx { padding-left:44px; }
   .ovh .actions { margin-left:0; flex:1 1 100%; } .ovgrp .gt { flex:1 1 0; }
 }
+/* Écran « Canaux suivis » de la vue des conversations (page/teams.js). */
+.meta > .cmore { padding:0; border:0; background:none; color:var(--mute); font:inherit; cursor:pointer; text-decoration:underline; }
+.chanpick { display:flex; flex-direction:column; gap:10px; margin:8px 0 18px; padding:12px 14px; border:1px solid var(--line); border-radius:8px; font-size:calc(12px * var(--subk, 1)); }
+.chanpick .chead { display:flex; gap:8px; align-items:center; } .chanpick .chead button { font-size:calc(12px * var(--subk, 1)); padding:3px 10px; }
+.chanpick .cteam { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:4px 18px; } .chanpick .tn { grid-column:1 / -1; font-weight:600; }
+.chanpick .cchan { display:flex; gap:8px; align-items:center; justify-content:space-between; color:var(--mute); } .chanpick .cchan.on { color:var(--ink); }
+.chanpick .cchan .n { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chanpick select { flex:none; font:inherit; font-size:calc(12px * var(--subk, 1)); padding:2px 6px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+.chanpick .tx, .chanpick .lerr { color:var(--mute); font-size:calc(11px * var(--subk, 1)); }

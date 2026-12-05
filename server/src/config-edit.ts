@@ -233,3 +233,66 @@ export function editFolders(file: string, op: 'add' | 'remove', value: string, e
   if (c.error || c.problems.length || other.length) return fail(c.error ?? [...c.problems, ...other].join(' ; '));
   return { saved: true, error: null, backup: writeConfig(file, current, out, now), folders: folderEntries(out, env) };
 }
+
+// ── Canaux Teams suivis (modules.teams.channels.list) : le geste de l'écran « Canaux suivis » de la page, un canal à la
+// fois, comme les dossiers de « Nouvelle session ». Seule la liste est réécrite ; `channels.reply`, `channels.open` et
+// `channels.openMax` sont protégés et ne bougent pas.
+export interface ChannelEntry { team: string; channel: string; level: 'all' | 'mine' }
+export const MAX_CHANNELS = 15;
+const CH_TEAM = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, CH_ID = /^19:[\w-]+@thread\.[a-z0-9]+$/i;
+const chanSame = (a: { team: string; channel: string }, b: { team: string; channel: string }): boolean => a.team === b.team && a.channel === b.channel;
+function rawChannels(v: unknown): { teams: boolean; enabled: boolean; list: ChannelEntry[] } {
+  const m = isObj(v) ? v.modules : undefined, t = isObj(m) ? m.teams : undefined, c = isObj(t) ? t.channels : undefined, l = isObj(c) ? c.list : undefined;
+  const list: ChannelEntry[] = [];
+  for (const x of Array.isArray(l) ? l : []) {
+    if (!isObj(x) || typeof x.team !== 'string' || typeof x.channel !== 'string') continue;
+    const e: ChannelEntry = { team: x.team.trim().toLowerCase(), channel: x.channel.trim(), level: x.level === 'all' ? 'all' : 'mine' };
+    if (CH_TEAM.test(e.team) && CH_ID.test(e.channel) && !list.some((y) => chanSame(y, e))) list.push(e);
+  }
+  return { teams: isObj(t), enabled: isObj(c) && c.enabled === true, list };
+}
+/** Les canaux suivis du fichier, et si leur lecture est allumée. Texte illisible : aucun. */
+export function channelEntries(text: string | null): { enabled: boolean; list: ChannelEntry[] } {
+  let v: unknown = null; try { v = text === null ? null : parse(text); } catch { /* illisible */ }
+  const r = rawChannels(v);
+  return { enabled: r.enabled, list: r.list };
+}
+const chanListText = (L: ChannelEntry[], ind: string): string => (L.length ? '[\n' + L.map((c) => `${ind}  { "team": ${JSON.stringify(c.team)}, "channel": ${JSON.stringify(c.channel)}, "level": ${JSON.stringify(c.level)} }`).join(',\n') + `\n${ind}]` : '[]');
+/** Le texte avec `modules.teams.channels.list` remplacé par `list` (PUR) ; le reste du texte est gardé tel quel. Sans
+ *  réglage `channels`, il est créé allumé ; sans module `teams`, c'est une erreur. */
+export function withChannelList(text: string, list: ChannelEntry[]): string {
+  const at = jsonValueSpan(text, ['modules', 'teams', 'channels', 'list']);
+  if (at) return text.slice(0, at[0]) + chanListText(list, indentAt(text, at[0])) + text.slice(at[1]);
+  const ch = jsonValueSpan(text, ['modules', 'teams', 'channels']);
+  if (ch && text[ch[0]] === '{') return insertKey(text, ch[0], 'list', (ind) => chanListText(list, ind));
+  const tm = ch ? null : jsonValueSpan(text, ['modules', 'teams']);
+  if (tm && text[tm[0]] === '{') return insertKey(text, tm[0], 'channels', (ind) => `{\n${ind}  "enabled": true,\n${ind}  "list": ${chanListText(list, ind + '  ')}\n${ind}}`);
+  throw new Error(T('module « teams » absent de config.json (ou réglage channels illisible)', 'module "teams" missing from config.json (or unreadable channels setting)'));
+}
+export type ChannelEdit = { saved: boolean; error: string | null; backup: string | null; enabled: boolean; list: ChannelEntry[] };
+/** Suit un canal ou change son niveau (`set`), ou cesse de le suivre (`remove`), puis enregistre, avec sauvegarde comme
+ *  l'éditeur. Le résultat doit rester conforme au schéma, et aucun réglage protégé ne doit avoir bougé. */
+export function editChannelList(file: string, op: 'set' | 'remove', pick: { team?: unknown; channel?: unknown; level?: unknown }, now = new Date()): ChannelEdit {
+  const current = read(file), text = current ?? '{\n}\n';
+  const fail = (error: string): ChannelEdit => ({ saved: false, error, backup: null, ...channelEntries(current) });
+  let v: unknown; try { v = parse(text); } catch (e) { return fail(T('config.json illisible : ', 'config.json unreadable: ') + (e as Error).message); }
+  const cur = rawChannels(v);
+  if (!cur.teams) return fail(T('module « teams » absent de config.json', 'module "teams" missing from config.json'));
+  const team = typeof pick.team === 'string' ? pick.team.trim().toLowerCase() : '', channel = typeof pick.channel === 'string' ? pick.channel.trim() : '';
+  if (!CH_TEAM.test(team) || !CH_ID.test(channel)) return fail(T('équipe ou canal invalide', 'invalid team or channel'));
+  const i = cur.list.findIndex((c) => chanSame(c, { team, channel }));
+  let next: ChannelEntry[];
+  if (op === 'set') {
+    if (pick.level !== 'all' && pick.level !== 'mine') return fail(T('niveau attendu : all ou mine', 'level expected: all or mine'));
+    if (i >= 0 && cur.list[i]!.level === pick.level) return fail(T('ce canal est déjà suivi à ce niveau', 'this channel is already followed at this level'));
+    if (i < 0 && cur.list.length >= MAX_CHANNELS) return fail(T(`${MAX_CHANNELS} canaux suivis au plus`, `${MAX_CHANNELS} followed channels at most`));
+    next = i >= 0 ? cur.list.map((c, k) => (k === i ? { ...c, level: pick.level as ChannelEntry['level'] } : c)) : [...cur.list, { team, channel, level: pick.level }];
+  } else {
+    if (i < 0) return fail(T('ce canal n’est pas suivi', 'this channel is not followed'));
+    next = cur.list.filter((_, k) => k !== i);
+  }
+  let out: string; try { out = withChannelList(text, next); } catch (e) { return fail((e as Error).message); }
+  const c = checkConfig(current, out);
+  if (c.error || c.problems.length || c.protectedChanged.length) return fail(c.error ?? [...c.problems, ...c.protectedChanged].join(' ; '));
+  return { saved: true, error: null, backup: writeConfig(file, current, out, now), ...channelEntries(out) };
+}
