@@ -158,6 +158,8 @@ export function orderArgs(j: unknown): string[] | null {
   let a: string[] | null = null;
   switch (order) {
     case 'go': a = ['go', hd]; break;
+    // Nouveau diagnostic de la demande, aussi quand aucun n'a abouti : la consigne, facultative, oriente la session.
+    case 'rediag': a = ['rediag', hd]; break;
     case 'merge': {
       // « J'ai relu, livrer » (livraison refusée, commits ajoutés) : le sha relu, et lui seul, est adopté.
       const adopt = o.adoptHead === undefined || o.adoptHead === null ? '' : psString(o.adoptHead);
@@ -195,7 +197,7 @@ export function orderArgs(j: unknown): string[] | null {
       break;
     }
   }
-  if (a && text && (order === 'go' || order === 'verdict' || order === 'decide')) a.push('--', text);
+  if (a && text && (order === 'go' || order === 'rediag' || order === 'verdict' || order === 'decide')) a.push('--', text);
   return a;
 }
 

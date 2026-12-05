@@ -1628,7 +1628,7 @@ const abandonedOf = hd =>((runData && runData.abandoned) || []).find(x => String
 // le sujet » restait offert sous un en-tête qui disait déjà « Demande close ». PURE (testée :
 // server/test/page-timeline.test.ts) : vue du serveur, et ce que la page seule sait → chaîne.
 function ordersSig(vw, o) {
-  return [vw.stage, vw.run, vw.held, (vw.orders || []).join(','), !!vw.abandon, o.dropped, o.minute, o.cards, o.decided, o.standing, o.closed || '', o.abandonedAt || '', o.refusedAt || '', o.carried || '',
+  return [vw.stage, vw.run, vw.held, (vw.orders || []).join(','), !!vw.abandon, !!vw.rediag, o.dropped, o.minute, o.cards, o.decided, o.standing, o.closed || '', o.abandonedAt || '', o.refusedAt || '', o.carried || '',
     vw.same ? (vw.same.same || []).map(m => m.hd + ':' + m.state).join(',') + '/' + (vw.same.related || []).join(',') : ''].join('|');
 }
 // La demande est-elle CLOSE ? Un seul point de lecture pour toute la page : la vue du serveur (`closed` : `dropped`,
@@ -2144,7 +2144,7 @@ async function sendCard(it, card) {
   orderUi.result = res; renderOrders(it); setTimeout(loadRuns, 3000);
 }
 const DONE_BY_HAND = T('✔ Geste fait — clore la demande', '✔ Action done — close the request');
-const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
+const ORDER_FR = { go:T('▶ Feu vert (go)', '▶ Go-ahead (go)'), rediag:T('🩺 Nouveau diagnostic', '🩺 New diagnosis'), merge:T('🚀 Livrer la PR', '🚀 Ship the PR'), review:T('🔎 Relire la PR', '🔎 Review the PR'), 'recette-skip':T('⏭ Sauter la recette', '⏭ Skip testing'), rework:T('🔁 Reprendre la PR', '🔁 Rework the PR'),
   abandon:T('🗑️ Abandonner le sujet', '🗑️ Drop the subject'), delivered:T('✔ Clore — livré sans code', '✔ Close — delivered without code'), scope:T('📐 Démarrer une session de cadrage', '📐 Start a scoping session'), close:T('✔ Clore la demande', '✔ Close the request'),
   adopt:T('🔎 Relire les commits ajoutés, puis livrer', '🔎 Review the added commits, then ship'), retry:T('↻ Relancer la livraison', '↻ Restart the delivery'),
   resolved:T('🔎 Conflit résolu : relire, puis livrer', '🔎 Conflict resolved: review, then ship'), resolve:T('🔀 Relancer la résolution automatique', '🔀 Rerun the automatic resolution'), session:T('🧑‍💻 Reprendre en session', '🧑‍💻 Resume in a session'), delegate:T('🤝 Confier le geste à quelqu’un', '🤝 Hand the action to someone'),
@@ -2439,6 +2439,8 @@ function renderOrders(it) {
   // Rien n'est en route (l'abandon est offert) : la demande peut aussi avoir été satisfaite par un geste fait à la
   // main, sans code — réglage, donnée corrigée. « Abandonner » la clôt avec l'issue contraire ; « livré sans code »
   // la clôt pour ce qu'elle est. Avant, un dev abandonné puis réglé à la main n'avait aucune clôture juste.
+  // Rien en route non plus : un nouveau diagnostic peut être demandé, avec une consigne — aussi quand aucun n'a abouti.
+  if (view.rediag) list.push('rediag');
   if (view.abandon) list.push('delivered', 'abandon');
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
   if (!list.length && !dec && !cards.length && !noToken) return;
@@ -2505,7 +2507,7 @@ function renderOrders(it) {
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] }, hd))
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
       : o === 'close' ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && !orderUi.text.trim() ? CLOSE_WORD : orderUi.text, renderOrders(it))
-      : (o === 'go' || o === 'merge' || o === 'retry' || o === 'abandon' || o === 'delivered') ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && fill[o] && !orderUi.text.trim() ? fill[o] : orderUi.text, renderOrders(it)) : sendOrder(it, { order: o });
+      : (o === 'go' || o === 'rediag' || o === 'merge' || o === 'retry' || o === 'abandon' || o === 'delivered') ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && fill[o] && !orderUi.text.trim() ? fill[o] : orderUi.text, renderOrders(it)) : sendOrder(it, { order: o });
     row.append(b);
   }
   box.append(row);
@@ -2543,6 +2545,20 @@ function renderOrders(it) {
     const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { orderUi.open = null; renderOrders(it); };
     const a = el('div', 'actions'); a.append(go, cancel);
     f.append(ta, a, el('div', 'hint', v ? T('Ordre « verdict ' + hd + ' ' + v + ' » — noté à la prochaine passe.', 'Order "verdict ' + hd + ' ' + v + '" — recorded on the next pass.') : T('Ordre « go ' + hd + ' » — correctif en file, toujours en PR à relire (jamais de merge automatique).', 'Order "go ' + hd + '" — fix queued, always as a PR to review (never an automatic merge).')));
+    box.append(f);
+  } else if (open === 'rediag') {
+    // Nouveau diagnostic : la consigne est facultative, elle dit à la session ce qu'il faut regarder cette fois.
+    const f = el('div', 'orderform');
+    f.append(el('div', null, T('🩺 Nouveau diagnostic de ' + refOf(hd) + ' : le lanceur relit toute la demande et y pose une nouvelle note. Aucun correctif ne part.',
+      '🩺 New diagnosis of ' + refOf(hd) + ': the launcher reads the whole request again and posts a new note on it. No fix starts.')));
+    const ta = el('textarea'); ta.value = orderUi.text; ta.maxLength = 2000; ta.rows = 3;
+    ta.placeholder = T('Consigne pour la session de diagnostic (facultatif) — ex. « regarde plutôt du côté de l’envoi du lien par mail »', 'Instruction for the diagnosis session (optional) — e.g. "look rather at how the link is sent by email"');
+    ta.oninput = () => { orderUi.text = ta.value; };
+    const ok = el('button', 'primary', T('Demander le diagnostic', 'Ask for the diagnosis')); ok.disabled = orderUi.busy;
+    ok.onclick = () => sendOrder(it, { order: 'rediag', text: orderUi.text });
+    const cancel = el('button', null, T('Annuler', 'Cancel')); cancel.onclick = () => { orderUi.open = null; renderOrders(it); };
+    const a = el('div', 'actions'); a.append(ok, cancel);
+    f.append(ta, a, el('div', 'hint', T('Ordre « rediag ' + hd + ' » — le diagnostic part à la prochaine passe du lanceur.', 'Order "rediag ' + hd + '" — the diagnosis starts on the launcher’s next pass.')));
     box.append(f);
   } else if (open === 'abandon') {
     // Le mot est obligatoire : il prévient le demandeur (mention dans la note) et sert de motif à l'abandon.

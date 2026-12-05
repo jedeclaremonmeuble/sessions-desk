@@ -181,6 +181,8 @@ export type RequestView = {
   orders: Order[];
   /** « Abandonner le sujet » est proposé. */
   abandon: boolean;
+  /** « Nouveau diagnostic » est proposé : rien n'est en route et la demande n'est pas close. */
+  rediag: boolean;
   todo: Todo | null;
   look: Look;
   /** null : demande sans étape — pas de bandeau. */
@@ -347,11 +349,14 @@ export function requestView(i: ViewInput): RequestView {
   // Demande sans étape : rien n'est en route, l'abandon reste offert ; étape inconnue : aucun geste.
   // « Clore la demande » est la clôture qui convient : « abandonner le sujet » à côté dirait deux fois la même chose.
   const abandon = !held && !closable && !closed && (stage ? !!spec?.abandon : true);
+  // Nouveau diagnostic : là où rien n'est en route, comme l'abandon — y compris quand le diagnostic conclut « rien à
+  // corriger » (une consigne peut lui faire regarder autre chose) et sur une demande sans étape (aucun n'a abouti).
+  const rediag = !held && !closed && (stage ? !!spec?.abandon : true);
   // Qui est attendu d'après le lanceur : sur l'attente publiée d'abord (un ordre déposé y met le lanceur), sinon sur l'étape.
   const on = str(w?.waitingOn) || str(i.waitingOn);
   const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : closed || bandLook === 'prod' ? 'done'
     : bandLook === 'dark' ? 'other' : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : ask || (on && on !== 'actor') ? 'other' : 'none';
-  return { stage, known, run, held, orders, abandon, todo, look: runLook(i, run, spec), band: kind ? { look: bandLook!, kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}), ...(flagsOff.length ? { flagsOff } : {}), ...(flagsOn.length ? { flagsOn } : {}) } : null, conclusion, fixKinds, fixFlags, ask, scoping, ball,
+  return { stage, known, run, held, orders, abandon, rediag, todo, look: runLook(i, run, spec), band: kind ? { look: bandLook!, kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}), ...(flagsOff.length ? { flagsOff } : {}), ...(flagsOn.length ? { flagsOn } : {}) } : null, conclusion, fixKinds, fixFlags, ask, scoping, ball,
     standing: standingOffered(i.stage, w) && !closed && str(i.waitingOn) !== 'recap', closed };
 }
 
