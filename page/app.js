@@ -5306,6 +5306,13 @@ async function mosaicReadFull(t) {
   st.busy = false; st.err = st.text == null;
   if (mosaicFull.get(t.key) === st && mosaicMode) renderMosaic();
 }
+// Ce qui suit l'état dans l'en-tête d'une tuile, refait à chaque état : « depuis 3 min », ou, session au travail, la
+// durée du tour et ses tokens comme sous le verbe du détail. PURE (testée par server/test/mosaic-page.test.ts).
+function mosaicWhen(t, now) {
+  const d = now - t.since;
+  if (t.state === 'busy' && t.it) return '(' + spinDur(d) + (t.it.spin && t.it.spin.tokens ? ' · ' + t.it.spin.tokens + ' tokens' : '') + ')';
+  return T('depuis ' + ago(d), 'for ' + ago(d));
+}
 function mosaicTile(t) {
   const node = el('div', 'mtile ' + t.state + ' k-' + t.kind), head = el('div', 'mth'), title = el('div', 'mtt'), sub = el('div', 'mts'), bs = el('div', 'mtb');
   title.append(el('span', 'dot'), ' ');
@@ -5329,7 +5336,9 @@ function mosaicTile(t) {
     { const mt = mandateTagEl(it, 'tag'); if (mt) title.append(mt); }
     title.append(label(it));
     if (it.machine) title.append(' ', el('span', 'tag', '🖧 ' + it.machine));
-    sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
+    // Au travail (aparté ouvert par-dessus le tour) : le verbe du tour, comme dans le détail.
+    if (t.state === 'busy') sub.append(spinVerb(it), ' ', el('span', 'mwhen spinm'));
+    else sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
     if (mcpDownTag(it.mcpDown)) { const x = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); sub.append(' ', x); }
     { const x = browserTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = aidlcTagEl(it, 'tag'); if (x) sub.append(' ', x); }
@@ -5907,7 +5916,7 @@ function mosaicBrokenInfo(t, err) {
 const mosaicBad = new Map();   // clé → { why, node } : tuiles de repli, gardées tant que la même erreur dure
 function mosaicBroken(t, err) {
   const b = mosaicBrokenInfo(t, err), had = mosaicBad.get(b.key);
-  const when = n => { try { n.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since)); } catch { /* date illisible : sans durée */ } return n; };
+  const when = n => { try { n.querySelector('.mwhen').textContent = mosaicWhen(t, data.now); } catch { /* date illisible : sans durée */ } return n; };
   if (had && had.why === b.why) return when(had.node);
   console.error('[sessions] mosaïque : tuile non construite —', b.key, b.kind, err);
   const node = el('div', 'mtile broken ' + b.state + ' k-' + b.kind), head = el('div', 'mth'), title = el('div', 'mtt'), sub = el('div', 'mts');
@@ -5959,10 +5968,10 @@ function renderMosaic(force) {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
     const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + (t.it.keptSuggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + mosaicActsSig(t.it) + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
-    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + ((pointsPill(pointsOf(t.it), attentionOf(t.it)) || {}).text || '') + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : mandateOn(t.it)) : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
+    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + ((pointsPill(pointsOf(t.it), attentionOf(t.it)) || {}).text || '') + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : mandateOn(t.it)) + '|' + ((t.it.spin && t.it.spin.verb) || '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
-    c.node.querySelector('.mwhen').textContent = T('depuis ' + ago(data.now - t.since), 'for ' + ago(data.now - t.since));
+    c.node.querySelector('.mwhen').textContent = mosaicWhen(t, data.now);
     c.node.classList.toggle('open', t.kind !== 'chat' && openKeys.has(t.key));
     next.push(c.node); mosaicBad.delete(t.key);
    } catch (e) { mosaicNodes.delete(t.key); next.push(mosaicBroken(t, e)); }   // refaite au tour suivant : l'erreur peut tenir à un état passager
