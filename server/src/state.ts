@@ -40,6 +40,7 @@ import { McpConfigReader, McpScan, mcpDown, mcpServers, projectRoot, type McpVie
 import { StepsScan, stepsView } from './steps.ts';
 import { TasksScan, tasksView } from './tasks.ts';
 import { BrowserScan, browserView } from './browser.ts';
+import { btwOpen } from './btw.ts';
 import { LaunchWatch, type Observed } from './launch-watch.ts';
 import {
   addContent, fileStamp, GUID, ieq, imatch, isDir, isFile, leaf, mtimeMs, netTrim, nowMs, parent, psString, readJson, readTail,
@@ -344,7 +345,7 @@ export class Dashboard {
   prInherit = new Map<string, Inherited>();
   gitState: Record<string, GitInfo> = {};
   /** Dernière lecture d'écran d'un « busy » à vérifier. `read` et `proof` : ce que cette lecture a vu (explain.ts). */
-  screenChk = new Map<string, { mark: number; at: number; idleSince: number; logged: boolean; hookRead: boolean; spin?: Spin | null; read?: 'ok' | 'unreadable'; proof?: string | null }>();
+  screenChk = new Map<string, { mark: number; at: number; idleSince: number; logged: boolean; hookRead: boolean; spin?: Spin | null; btw?: boolean; read?: 'ok' | 'unreadable'; proof?: string | null }>();
   sugCache = new Map<string, { mark: number; at: number; text: string | null }>();
   kept = new KeptSuggestions();
   /** Un message est parti : la proposition gardée est périmée, avant même que son tour soit dans le transcript. */
@@ -953,6 +954,11 @@ export class Dashboard {
     const c = this.screenChk.get(String(s.pid));
     return c && c.mark === (Number(s.statusUpdatedAt) || 0) ? c.spin ?? null : null;
   }
+  /** Aparté « /btw » ouvert par-dessus le tour en cours, vu par la même lecture d'écran (la mosaïque en fait une tuile). */
+  btwOf(s: Record<string, unknown>): boolean {
+    const c = this.screenChk.get(String(s.pid));
+    return Boolean(c && c.mark === (Number(s.statusUpdatedAt) || 0) && c.btw);
+  }
   /** Get-BusyFix */
   async busyFix(s: Record<string, unknown>, now: number): Promise<{ since: number; via: string } | null> {
     const key = String(s.pid); const mark = Number(s.statusUpdatedAt) || 0;
@@ -968,6 +974,7 @@ export class Dashboard {
       try { t = await this.driver.call('read', { pid: Number(s.pid) }); } catch { /* console illisible */ }
       const idle = !t ? hooked : Dashboard.screenIdle(t);
       c.spin = idle ? null : Dashboard.screenSpin(t);
+      c.btw = !idle && Boolean(t) && btwOpen(t as string);
       c.read = t ? 'ok' : 'unreadable'; c.proof = idle ? null : Dashboard.busyProof(t);
       if (!idle) c.idleSince = 0; else if (!c.idleSince) c.idleSince = now;
     }
@@ -1086,7 +1093,7 @@ export class Dashboard {
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), ...this.#morePrs(m), reply: m.reply, tokens: m.tokens, model: m.model,
         wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), people: this.sessionPeople(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
-        status, stale, spin: ieq(status, 'busy') ? this.spinOf(s) : null, bg: null, headless, entrypoint: s.entrypoint ?? null, hookStop: this.stops.get(sid) ?? 0, waitingFor: s.waitingFor ?? null,
+        status, stale, spin: ieq(status, 'busy') ? this.spinOf(s) : null, ...(ieq(status, 'busy') && this.btwOf(s) ? { btw: true } : {}), bg: null, headless, entrypoint: s.entrypoint ?? null, hookStop: this.stops.get(sid) ?? 0, waitingFor: s.waitingFor ?? null,
         // « À relire » : fin de tour après le dernier « vu » — sauf tour sans nouveauté (réveil programmé à réponse
         // identique, relance du veilleur), où c'est la fin du dernier tour qui comptait qui fait foi. Un process relancé
         // qui n'a encore rien répondu n'a fini aucun tour : la dernière réponse du transcript fait foi (turnEndOf).

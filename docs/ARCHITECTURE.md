@@ -1048,7 +1048,9 @@ frame at the bottom of the screen: the words alone can sit in a conversation, an
 The mosaic reads it the same way: `mosaicScreen` returns `{ btw, sig }` before any dialog with options, and
 `mosaicBtwBox` draws the tile (Copy; Close goes through `mosaicAnswerGo`, so the tile leaves and the screen is read
 again before the key). Its ↑/↓ go through `mosaicBtwScroll`: the tile stays, the screen is read before the keys (the
-frame still open) and after them (the part of the answer now shown). Only waiting sessions are read there, as for dialogs.
+frame still open) and after them (the part of the answer now shown). Waiting sessions are read there, as for dialogs,
+and busy ones that carry `btw`: the screen read of `busyFix` (every 3 s, from 30 s into the turn) also notes
+`btwOpen`, and the state carries `btw: true` while it holds for the current status (`btwOf`).
 
 After several questions, Claude Code shows a recap ("Submit answers" / "Cancel"). With `ui.autoSubmitAnswers`, an answer clicked in the page (detail or tile, never a key of the pad) is followed by
 `submitAfterAnswer`: it reads the screen until the recap shows and sends its first option by the ordinary path.
