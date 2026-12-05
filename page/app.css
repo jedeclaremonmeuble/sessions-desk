@@ -411,6 +411,10 @@ main { container-type:inline-size; scrollbar-gutter:stable; }
 .twaits.deploy .tw.st.cur { border-left-color:var(--ask); background:var(--card); font-weight:600; } .twaits.deploy .tw.st.cur .sn { color:var(--ask); }
 .twaits.deploy > .tx { padding-left:9px; } .twaits.deploy > .tx.warn { color:var(--waiting); }
 .twaits.steps .tw.st.cur { border-left-color:var(--shell); background:var(--card); font-weight:600; } .twaits.steps .tw.st.cur .sn { color:var(--shell); }
+/* La tâche que la ligne d'activité du terminal nomme (taskSpinning) : le glyphe qui tourne et le reflet, comme l'en-tête. */
+.twaits.steps .tw.st.live { --c:var(--busy); border-left-color:var(--busy); }
+.twaits.steps .tw.st.live .sn::before { content:'✻'; display:inline-block; color:var(--busy); animation:sd-spin 1.2s linear infinite; animation-delay:var(--sd-ph, 0ms); }
+@media (prefers-reduced-motion: reduce) { .twaits.steps .tw.st.live .sn::before { animation:none; } }
 .sref { color:var(--mute); font-style:normal; overflow-wrap:anywhere; } .oline .ostep { color:var(--mute); }
 .prompts.outline .older { align-self:center; margin-top:6px; }
 .cm.flash { animation:cmflash 1.4s ease-out; } @keyframes cmflash { from { box-shadow:0 0 0 2px var(--shell); } to { box-shadow:0 0 0 2px transparent; } }

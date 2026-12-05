@@ -10,7 +10,9 @@
 import type { LineTap } from './scheduled.ts';
 
 export type TaskState = '' | 'cur' | 'done';
-export interface Task { id: string; text: string; state: TaskState; at: number }
+/** `form` : l'intitulé « en cours » (activeForm), celui que la ligne d'activité du terminal montre quand la tâche est en
+ *  cours ; absent quand la session n'en donne pas ou qu'il redit l'intitulé. */
+export interface Task { id: string; text: string; state: TaskState; at: number; form?: string }
 export interface TasksFold {
   tasks: Map<string, Task>;
   /** Appels TaskCreate / TaskUpdate dont le résultat n'est pas encore lu : identifiant de l'appel → sa demande. */
@@ -35,7 +37,7 @@ function settle(f: TasksFold, call: { name: string; input: J }, result: unknown,
   if (call.name === 'TaskCreate') {
     const id = idOf(isObj(r.task) ? r.task.id : undefined) || (/#(\d+)/.exec(text)?.[1] ?? '');
     const subject = oneLine(isObj(r.task) && typeof r.task.subject === 'string' ? r.task.subject : call.input.subject);
-    if (id && subject && f.tasks.size < TASKS_MAX) f.tasks.set(id, { id, text: subject, state: '', at });
+    if (id && subject && f.tasks.size < TASKS_MAX) f.tasks.set(id, withForm({ id, text: subject, state: '', at }, call.input.activeForm));
     return;
   }
   if (r.success === false) return;
@@ -45,6 +47,13 @@ function settle(f: TasksFold, call: { name: string; input: J }, result: unknown,
   const s = stateOf(i.status), subject = oneLine(i.subject);
   if (s !== null && s !== t.state) { t.state = s; t.at = at; }
   if (subject) t.text = subject;
+  if (oneLine(i.activeForm)) withForm(t, i.activeForm); else if (t.form === t.text) delete t.form;
+}
+/** Pose l'intitulé « en cours » d'une tâche, s'il dit autre chose que son intitulé. */
+function withForm(t: Task, v: unknown): Task {
+  const form = oneLine(v);
+  if (form && form !== t.text) t.form = form; else delete t.form;
+  return t;
 }
 
 /** Une ligne du transcript dans l'état replié. Les appels des sous-agents ne comptent pas : ils tiennent leur propre
@@ -65,7 +74,7 @@ export function applyTaskLine(f: TasksFold, line: string): void {
         for (const [k, todo] of b.input.todos.slice(0, TASKS_MAX).entries()) {
           if (!isObj(todo)) continue;
           const text = oneLine(todo.content), state = stateOf(todo.status) ?? '', old = [...f.tasks.values()].find((x) => x.text === text);
-          if (text) next.set(String(k + 1), { id: String(k + 1), text, state, at: old && old.state === state ? old.at : at });
+          if (text) next.set(String(k + 1), withForm({ id: String(k + 1), text, state, at: old && old.state === state ? old.at : at }, todo.activeForm));
         }
         f.tasks = next;
       }
