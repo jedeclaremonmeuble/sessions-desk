@@ -10703,7 +10703,7 @@ function restartsTable() {
   if (!data.restarts.length) return el('div', 'empty', T('Aucune relance enregistrée.', 'No restart recorded.'));
   const w = el('div', 'tablewrap'), t = el('table'), hr = el('tr'); [T('Quand', 'When'), 'Session', T('Résultat', 'Result')].forEach(h => hr.append(el('th', null, h))); t.append(hr);
   for (const r of data.restarts.slice().reverse()) { const tr = el('tr');
-    tr.append(el('td', null, new Date(r.at).toLocaleString(LOCALE)), el('td', null, r.name + ' (' + r.sessionId.slice(0, 8) + ')'), el('td', r.code === 0 ? 'ok' : 'ko', r.result)); t.append(tr); }
+    tr.append(el('td', null, new Date(r.at).toLocaleString(LOCALE)), el('td', null, r.name + ' (' + r.sessionId.slice(0, 8) + ')'), el('td', (r.code === 0 ? 'ok' : 'ko') + ' w', r.result)); t.append(tr); }
   w.append(t); return w;
 }
 
