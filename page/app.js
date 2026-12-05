@@ -8235,11 +8235,33 @@ function dictInsert(text, start, end, said) {
   return { text: before + lead + w + trail + after, caret: (before + lead + w).length };
 }
 const dictApi = () => window.SpeechRecognition || window.webkitSpeechRecognition || null;
+// dictSplit est PURE (testée par server/test/dictation-page.test.ts) : les résultats d'un événement de la
+// reconnaissance, à partir de `from`, séparés en ce qui est arrêté (à écrire) et ce qui s'entend encore (à montrer).
+function dictSplit(results, from) {
+  let final = '', interim = '';
+  const n = results ? Number(results.length) || 0 : 0;
+  for (let i = Math.max(0, Number(from) || 0); i < n; i++) {
+    const r = results[i], t = r && r[0] ? String(r[0].transcript || '') : '';
+    if (r && r.isFinal) final += ' ' + t; else interim += ' ' + t;
+  }
+  return { final: final.replace(/\s+/g, ' ').trim(), interim: interim.replace(/\s+/g, ' ').trim() };
+}
 // L'état de la dictée tient à la ZONE (clé de sa barre), pas au bouton : la barre se redessine (pièce jointe, nouveau
 // rendu de la zone) et le bouton affiché n'est alors plus celui du départ. Le nouveau bouton reprend l'état ; un clic
 // dessus arrête. Zone disparue (autre session, panneau fermé) : la dictée s'arrête, le micro ne reste pas ouvert.
-let dictRec = null, dictKey = null, dictWatch = 0;
+let dictRec = null, dictKey = null, dictWatch = 0, dictDone = 0;
 const dictBar = key => [...document.querySelectorAll('.attach')].find(x => x.dataset.key === key) || null;
+// Ce que la dictée entend, à côté du bouton : « à l'écoute » (micro ouvert, rien d'entendu), les mots en cours de
+// reconnaissance (ondes animées), puis « ✓ … » quand une phrase vient d'être écrite dans la zone (qui clignote).
+function dictShow(state, text) {
+  const bar = dictKey && dictBar(dictKey); if (!bar) return;
+  let live = bar.querySelector('.dlive');
+  if (!live) { live = el('span', 'dlive'); live.setAttribute('aria-live', 'polite'); const b = bar.querySelector('.quick.dict'); if (b) b.after(live); else bar.append(live); }
+  const w = el('span', 'dwave'); for (let i = 0; i < 3; i++) w.append(el('i'));
+  const t = String(text || ''), cut = t.length > 60 ? '…' + t.slice(-59) : t;
+  live.className = 'dlive ' + state;
+  live.replaceChildren(...(state === 'done' ? [el('span', 'dok', '✓ '), cut] : state === 'heard' ? [w, cut] : [w, T('à l’écoute…', 'listening…')]));
+}
 function dictMark(on) {
   for (const x of document.querySelectorAll('.quick.dict')) {
     const mine = on && x.closest('.attach') && x.closest('.attach').dataset.key === dictKey;
@@ -8247,7 +8269,8 @@ function dictMark(on) {
   }
 }
 function dictStop() {
-  const r = dictRec; dictRec = null; dictKey = null; clearInterval(dictWatch); dictWatch = 0; dictMark(false);
+  for (const x of document.querySelectorAll('.attach .dlive')) x.remove();
+  const r = dictRec; dictRec = null; dictKey = null; clearInterval(dictWatch); dictWatch = 0; clearTimeout(dictDone); dictMark(false);
   if (!r) return;
   try { r.stop(); } catch {}
   // stop() rend encore la dernière phrase ; s'il ne termine pas vite, abort() coupe le micro.
@@ -8264,15 +8287,18 @@ function dictButton(bar) {
     const area = () => { const z = dictBar(key); return z && z.parentElement && z.parentElement.querySelector('textarea'); };
     if (!area()) return say(T('pas de zone de message ici', 'no message box here'));
     const R = dictApi(), r = new R();
-    r.lang = T('fr-FR', 'en-US'); r.continuous = true; r.interimResults = false;
+    r.lang = T('fr-FR', 'en-US'); r.continuous = true; r.interimResults = true;   // les mots provisoires ne font que s'afficher
     r.onresult = ev => {
-      let said = '';
-      for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) said += ' ' + ev.results[i][0].transcript;
+      const { final: said, interim } = dictSplit(ev.results, ev.resultIndex);
+      if (dictRec !== r) return;
+      if (interim) { clearTimeout(dictDone); dictShow('heard', interim); }
       const tx = area();
-      if (!said.trim() || !tx) return;
+      if (!said || !tx) return;
       const o = dictInsert(tx.value, tx.selectionStart, tx.selectionEnd, said);
       tx.value = o.text; tx.setSelectionRange(o.caret, o.caret);
       tx.dispatchEvent(new Event('input', { bubbles: true }));   // brouillon, hauteur de la zone : comme une frappe
+      tx.classList.remove('dflash'); void tx.offsetWidth; tx.classList.add('dflash');   // relance l'animation à chaque phrase
+      if (!interim) { dictShow('done', said); clearTimeout(dictDone); dictDone = setTimeout(() => { if (dictRec === r) dictShow('idle'); }, 1800); }
     };
     r.onerror = ev => {
       if (ev.error === 'no-speech' || ev.error === 'aborted') return;
@@ -8281,7 +8307,7 @@ function dictButton(bar) {
     };
     r.onend = () => { if (dictRec === r) dictStop(); };
     try { r.start(); } catch (e) { return say(T('dictée : ', 'dictation: ') + (e.message || T('échec', 'failed'))); }
-    dictRec = r; dictKey = key; dictMark(true); area().focus();
+    dictRec = r; dictKey = key; dictMark(true); dictShow('idle'); area().focus();
     dictWatch = setInterval(() => { if (dictRec === r && !area()) dictStop(); }, 1000);
   };
   return b;

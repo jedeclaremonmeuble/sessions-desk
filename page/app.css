@@ -1248,7 +1248,21 @@ details.diagx .lnote { margin-top:6px; } details.devx .md { margin-top:6px; } de
 #disp .seg { display:flex; } #disp .seg button { flex:1 1 0; padding:3px 6px; border-radius:0; margin-left:-1px; white-space:nowrap; }
 #disp .seg button:first-child { border-radius:6px 0 0 6px; margin-left:0; } #disp .seg button:last-child { border-radius:0 6px 6px 0; }
 #disp .seg button.on { background:var(--ink); color:var(--bg); border-color:var(--ink); position:relative; }
-.quick.dict.rec { color:var(--waiting); border-color:var(--waiting); } #disp .dnote { color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin:-2px 0 2px 126px; } #disp .dreset { align-self:flex-end; padding:2px 10px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); }
+.quick.dict.rec { color:var(--waiting); border-color:var(--waiting); }
+/* Dictée en cours : le bouton pulse (micro ouvert) ; .dlive dit ce qui s'entend (ondes animées) puis « ✓ » quand la
+   phrase est écrite ; la zone de message clignote à chaque phrase ajoutée. */
+.quick.dict.rec { animation:sd-dictpulse 1.6s ease-out infinite; }
+@keyframes sd-dictpulse { 0% { box-shadow:0 0 0 0 color-mix(in srgb, var(--waiting) 55%, transparent); } 100% { box-shadow:0 0 0 7px transparent; } }
+.attach .dlive { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:min(42ch, 60vw); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--mute); font-style:italic; font-size:calc(12px * var(--subk, 1)); }
+.attach .dlive.heard { color:var(--ink); } .attach .dlive.done { color:var(--mute); font-style:normal; animation:sd-dictdone 1.8s ease-out forwards; }
+.attach .dlive .dok { color:var(--busy); font-weight:600; font-style:normal; }
+.dwave { display:inline-flex; align-items:flex-end; gap:2px; height:12px; flex:0 0 auto; }
+.dwave i { display:block; width:3px; height:4px; border-radius:2px; background:var(--waiting); opacity:.6; }
+.dlive.heard .dwave i { animation:sd-dictwave .9s ease-in-out infinite; opacity:1; } .dlive.heard .dwave i:nth-child(2) { animation-delay:.15s; } .dlive.heard .dwave i:nth-child(3) { animation-delay:.3s; }
+@keyframes sd-dictwave { 0%, 100% { height:4px; } 50% { height:12px; } }
+@keyframes sd-dictdone { 0%, 70% { opacity:1; } 100% { opacity:.55; } }
+textarea.dflash { animation:sd-dictflash 1s ease-out; } @keyframes sd-dictflash { from { box-shadow:0 0 0 2px var(--busy); } to { box-shadow:0 0 0 2px transparent; } }
+@media (prefers-reduced-motion: reduce) { .quick.dict.rec, .dlive.heard .dwave i, .attach .dlive.done, textarea.dflash { animation:none; } .dlive.heard .dwave i { height:9px; } } #disp .dnote { color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin:-2px 0 2px 126px; } #disp .dreset { align-self:flex-end; padding:2px 10px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); }
 :root[data-density=compact] .tools { --tbh:26px; }
 :root[data-density=compact] .row-s { padding:3px 8px; } :root[data-density=compact] .grp { padding:8px 8px 2px; }
 :root[data-density=compact] .sidehead { padding:10px 12px 6px; } :root[data-density=compact] main { --mp-t:12px; --mp-x:18px; }
