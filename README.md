@@ -1937,7 +1937,10 @@ theme, as leads to look at; every note follows, folded.
 **Restart at the end of the turn.** A working session cannot be restarted on the spot. The restart question asked
 after a switch lists them too, and **At the end of their turn: N…** in the overview asks for them alone: the main
 server then restarts each one (`/exit`, then `--resume`, in its own tab when possible) as soon as it is idle,
-one at a time. The session shows **↻ restart at end of turn** meanwhile, and the overview lists each request with
+one at a time. A session stopped on Claude Code's usage limit dialog never becomes idle by itself: when its
+restart was asked, the server closes that dialog (Esc, "stop and wait": nothing is spent), after reading it on the
+screen, then restarts the session; any other dialog is left alone. **Stopped by the usage limit: N…** in the
+overview asks for those sessions alone, dialog open or not, with or without an account switch. The session shows **↻ restart at end of turn** meanwhile, and the overview lists each request with
 what it waits for and a **Cancel** button. A restart that is refused (a draft in the prompt, a scheduled task
 waiting) is tried again at the end of the following turn; a request is dropped when the session closed, already
 restarted, or after 12 hours. Requests survive a restart of the server.

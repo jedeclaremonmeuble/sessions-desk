@@ -327,6 +327,16 @@ describe('laterPlan', () => {
   });
 });
 
+describe('quotaStopped', () => {
+  const { quotaStopped } = load(grab('quotaStopped'), ['quotaStopped']);
+  const it = (o: Record<string, unknown>) => ({ kind: 'open', sessionId: 's-' + o.key, status: 'waiting', apiError: 'rate_limit', ...o });
+  test('arrêtées par la limite, au repos ou sur son dialogue ; ni une autre erreur, ni une session au travail, ni un automate', () => {
+    const items = [it({ key: 'a' }), it({ key: 'b', status: 'idle' }), it({ key: 'c', status: 'busy' }), it({ key: 'd', apiError: 'server_error' }), it({ key: 'e', apiError: undefined }),
+      it({ key: 'f', headless: true }), it({ key: 'g', kind: 'peer' }), it({ key: 'h', sessionId: '' })];
+    expect(quotaStopped!(items).map((x: { key: string }) => x.key)).toEqual(['a', 'b']);
+  });
+});
+
 describe('reloadPlan', () => {
   const { reloadPlan } = load(grab('reloadPlan'), ['reloadPlan']);
   const it = (o: Record<string, unknown>) => ({ kind: 'open', status: 'idle', ...o });

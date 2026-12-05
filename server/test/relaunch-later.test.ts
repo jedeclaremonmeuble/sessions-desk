@@ -8,7 +8,8 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { parseAutoClose } from '../src/auto-close.ts';
 import { ACTIONS, REMOTE_OK } from '../src/http.ts';
 import { applyMcpLine, newFold } from '../src/mcp.ts';
-import { LATER_MAX_MS, laterKey, laterStep, RelaunchLater } from '../src/relaunch-later.ts';
+import { quotaDialog } from '../src/blocked.ts';
+import { LATER_MAX_MS, laterKey, laterStep, quotaBlocked, RelaunchLater } from '../src/relaunch-later.ts';
 import type { Session } from '../src/state.ts';
 import { accountSince, onFormerAccount, readAccountSince } from '../src/usage.ts';
 import { Watch } from '../src/watch.ts';
@@ -28,6 +29,11 @@ describe('laterStep', () => {
     expect(laterStep(AT, sess(), undefined, NOW)).toEqual({ kind: 'wait', why: 'au travail' });
     expect(laterStep(AT, sess({ status: 'waiting' }), undefined, NOW)).toEqual({ kind: 'wait', why: 'bloquée sur une question' });
     expect(laterStep(AT, sess({ status: 'shell' }), undefined, NOW)).toEqual({ kind: 'wait', why: 'commande en arrière-plan en cours' });
+  });
+  test('bloquée sur le dialogue de limite d’usage : dit comme tel', () => {
+    expect(laterStep(AT, sess({ status: 'waiting', apiError: 'rate_limit' }), undefined, NOW)).toEqual({ kind: 'wait', why: 'bloquée sur le dialogue de limite d’usage' });
+    expect(quotaBlocked(sess({ status: 'idle', apiError: 'rate_limit' }))).toBe(false);
+    expect(quotaBlocked(sess({ status: 'waiting', apiError: 'server_error' }))).toBe(false);
   });
   test('commande de fond : nommée si le hook « Stop » l’a dite ; passé 2 h, dite sans fin possible (pas de limite dans un terminal)', () => {
     const tasks = [{ type: 'agent', description: 'revue', command: null, status: 'running' }, { type: 'shell', description: '', command: 'npm run dev', status: 'running' }];
@@ -134,6 +140,41 @@ describe('Watch : relance à la fin du tour', () => {
     expect(laterKey(idle())).not.toBe(laterKey(idle({ statusSince: NOW })));
   });
 
+  const stuck = (o: Record<string, unknown> = {}): Session => sess({ status: 'waiting', apiError: 'rate_limit', ...o });
+  test('bloquée sur le dialogue de limite d’usage : le serveur le ferme, une fois, puis relance quand elle est au repos', async () => {
+    const { d, w, later, ran } = make(), closed: number[] = [];
+    w.relaunch = async (pid) => { ran.push(pid); return { relaunched: [{}], skipped: [] }; };
+    w.closeQuota = async (pid) => { closed.push(pid); return null; };
+    later.set([SID], true, AT);
+    await w.tick({ now: NOW, sessions: [stuck()] }); await settle(); await w.tick({ now: NOW, sessions: [stuck()] }); await settle();
+    expect(closed).toEqual([101]);
+    expect(ran).toEqual([]);
+    expect(d.notifs.map((x) => x.title)).toEqual(['Chantier A : dialogue de limite d’usage fermé']);
+    await w.tick({ now: NOW + MIN, sessions: [idle({ apiError: 'rate_limit', statusSince: NOW + MIN - 5000 })] }); await settle();
+    expect(ran).toEqual([101]);
+    expect(later.view()).toEqual({});
+  });
+  test('un autre dialogue à l’écran : refusé, dit dans la demande, pas retenté à ce tour ; une question ordinaire n’est jamais touchée', async () => {
+    const { d, w, later, ran } = make(), closed: number[] = [];
+    w.relaunch = async (pid) => { ran.push(pid); return { relaunched: [{}], skipped: [] }; };
+    w.closeQuota = async (pid) => { closed.push(pid); return 'autre dialogue'; };
+    later.set([SID, SID2], true, AT);
+    const two = (): Session[] => [stuck(), sess({ pid: 102, sessionId: SID2, title: 'Chantier B', status: 'waiting' })];
+    await w.tick({ now: NOW, sessions: two() }); await settle(); await w.tick({ now: NOW, sessions: two() }); await settle();
+    expect(closed).toEqual([101]);
+    expect(later.view()).toEqual({ [SID]: { at: AT, why: 'bloquée sur le dialogue de limite d’usage — non fermé : autre dialogue' }, [SID2]: { at: AT, why: 'bloquée sur une question' } });
+    expect(d.notifs.map((x) => x.title)).toEqual(['Chantier A : dialogue de limite d’usage non fermé']);
+  });
+  test('sans demande de relance, ou sans la fermeture branchée : rien n’est touché', async () => {
+    const { w, later, ran } = make(), closed: number[] = [];
+    w.relaunch = async (pid) => { ran.push(pid); return { relaunched: [{}], skipped: [] }; };
+    w.closeQuota = async (pid) => { closed.push(pid); return null; };
+    await w.tick({ now: NOW, sessions: [stuck()] }); await settle();
+    w.closeQuota = null; later.set([SID], true, AT);
+    await w.tick({ now: NOW, sessions: [stuck()] }); await settle();
+    expect([closed, ran]).toEqual([[], []]);
+  });
+
   test('session fermée entre-temps : la demande tombe et on le dit ; déjà redémarrée : elle tombe sans rien dire', async () => {
     const { d, w, later, ran } = make();
     w.relaunch = async (pid) => { ran.push(pid); return { relaunched: [{}], skipped: [] }; };
@@ -142,6 +183,21 @@ describe('Watch : relance à la fin du tour', () => {
     expect(ran).toEqual([]);
     expect(later.view()).toEqual({});
     expect(d.notifs.map((x) => [x.title, x.text])).toEqual([[`${SID.slice(0, 8)} : pas relancée`, 'session fermée entre-temps']]);
+  });
+});
+
+describe('quotaDialog : le dialogue de limite d’usage à l’écran', () => {
+  const DIALOG = ["  ⎿  You've hit your weekly limit · resets Dec 9, 7pm (Europe/Paris)", '     /usage-credits to finish what you’re working on.', '▔'.repeat(40), '  What do you want to do?', '',
+    '  ❯ 1. Stop and wait for limit to reset', '    2. Wait here, then continue automatically at Dec 9, 7pm', '    3. Switch to usage credits', '', '  Enter to confirm · Esc to cancel', ''];
+  test('reconnu, curseur sur une autre option aussi', () => {
+    expect(quotaDialog(DIALOG.join('\n'))).toBe(true);
+    expect(quotaDialog(DIALOG.join('\r\n').replace('❯ 1.', '  1.').replace('  2. Wait', '❯ 2. Wait'))).toBe(true);
+  });
+  test('un autre dialogue, une invite, le même texte cité plus haut dans la conversation, rien : non', () => {
+    expect(quotaDialog(['  Do you want to proceed?', '  ❯ 1. Yes', '    2. No', '', '  Esc to cancel'].join('\n'))).toBe(false);
+    expect(quotaDialog([...DIALOG, ...Array.from({ length: 9 }, (_, i) => `● suite ${i}`), '─'.repeat(40), '❯ ', '─'.repeat(40)].join('\n'))).toBe(false);
+    expect(quotaDialog(DIALOG.slice(0, 8).join('\n'))).toBe(false);
+    expect(quotaDialog(null)).toBe(false);
   });
 });
 

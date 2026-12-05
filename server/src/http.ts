@@ -296,7 +296,7 @@ export class Server {
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
     this.snoozes = new Snoozes(d.sf('sessions-dashboard-snooze.json')); this.watch.snoozes = this.snoozes;
     this.push = new Push(d.sf('sessions-dashboard-push.json'), (label, why) => this.watch.note('event', T(`Notification poussée vers « ${label} » en échec`, `Push notification to “${label}” failed`), why));
-    this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]);
+    this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]); this.watch.closeQuota = (pid) => this.actions.closeQuotaDialog(pid);
     this.reports = new Reports(d.sf('sessions-dashboard-reports.json'));
     this.watch.reports = this.reports; this.watch.report = (pid, text) => this.actions.send(pid, text, false, true);
     this.handoffs = new Handoffs({

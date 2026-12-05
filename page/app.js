@@ -4393,9 +4393,15 @@ function laterPlan(items, pending) {
   return items.filter(it => it.kind === 'open' && !it.headless && !!it.sessionId && it.status !== 'idle' && !(pending && pending[it.sessionId]));
 }
 const laterPending = () => { const p = (data && data.relaunchLater) || {}; return allItems().filter(it => it.kind === 'open' && it.sessionId && p[it.sessionId]).map(it => ({ it, why: p[it.sessionId].why || '' })); };
+// ARRÊTÉES PAR LA LIMITE D'USAGE : les sessions d'ici, avec terminal, dont le dernier tour s'est fini sur la limite
+// (`apiError` rate_limit) — au repos, ou bloquées sur le dialogue de limite, que le serveur ferme lui-même avant de
+// relancer (relaunch-later.ts). Sans lien avec un changement de compte. Pure (testée).
+function quotaStopped(items) {
+  return items.filter(it => it.kind === 'open' && !it.headless && !!it.sessionId && it.apiError === 'rate_limit' && (it.status === 'idle' || it.status === 'waiting'));
+}
 const formerItems = () => allItems().filter(it => it.kind === 'open' && !it.headless && it.formerAccount);
 const restartSig = () => { const all = allItems(), p = restartPlan(all); return (canWrite ? 'w' : 'r') + (restartRunning() ? '!' + ((data && data.relaunching && data.relaunching.stage) || '') : '') + (reloadingAll ? '~' : '') + p.go.map(it => it.key + it.state).join(',') + '|' + p.skip.map(s => s.it.key).join(',')
-  + '|' + laterPlan(all, data && data.relaunchLater).map(it => it.key).join(',') + '|' + laterPending().map(x => x.it.key + x.why).join(',') + '|' + formerItems().map(it => it.key + it.status).join(',') + '|' + lateItems().map(it => it.key + it.status).join(','); };
+  + '|' + laterPlan(all, data && data.relaunchLater).map(it => it.key).join(',') + '|' + laterPending().map(x => x.it.key + x.why).join(',') + '|' + formerItems().map(it => it.key + it.status).join(',') + '|' + lateItems().map(it => it.key + it.status).join(',') + '|' + quotaStopped(all).map(it => it.key + it.status).join(','); };
 let restartingMany = false;         // demande en vol
 // La relance groupée tourne EN FOND sur le serveur (jusqu'à une minute) : la demande répond tout de suite, l'état publie
 // l'étape en cours (`relaunching`) et la page annonce le bilan quand il arrive. Une seule à la fois.
@@ -4437,6 +4443,7 @@ async function restartMany(o = {}) {
   const plan = restartPlan(items), go = plan.go, skip = plan.skip.filter(s => !lateKeys.has(s.it.key));
   if (!go.length && !late.length) return say(T('aucune session à relancer', 'no session to restart'));
   const lateText = late.length ? T('\n\nÀ la fin de leur tour (' + late.length + ') :\n', '\n\nAt the end of their turn (' + late.length + '):\n') + late.map(it => '• ' + label(it)).join('\n')
+    + (quotaStopped(late).length ? T('\nUn dialogue de limite d’usage ouvert est fermé par le serveur (Échap : « s’arrêter et attendre »), puis la session est relancée.', '\nAn open usage limit dialog is closed by the server (Esc: "stop and wait"), then the session is restarted.') : '')
     + T('\nLe serveur relance chacune dès qu’elle est au repos, sans autre question ; une demande est abandonnée après 12 h, et s’annule depuis la vue d’ensemble.', '\nThe server restarts each one as soon as it is idle, without asking again; a request is dropped after 12 h, and can be cancelled from the overview.') : '';
   if (!go.length) {
     if (!await ask((o.lead || '') + T('Relancer ' + plural(late.length, 'session', 'sessions') + ' à la fin de ' + (late.length > 1 ? 'leur' : 'son') + ' tour ?', 'Restart ' + plural(late.length, 'session', 'sessions') + ' at the end of ' + (late.length > 1 ? 'their' : 'its') + ' turn?') + lateText, T('Relancer en fin de tour', 'Restart at end of turn'))) return;
@@ -4507,7 +4514,7 @@ async function reloadPluginsAll() {
 }
 function restartPanel() {
   if (!canWrite) return null;
-  const all = allItems(), { go, skip } = restartPlan(all), late = laterPlan(all, data && data.relaunchLater), pend = laterPending(), former = formerItems(), old = lateItems();
+  const all = allItems(), { go, skip } = restartPlan(all), late = laterPlan(all, data && data.relaunchLater), pend = laterPending(), former = formerItems(), old = lateItems(), quota = quotaStopped(all).filter(it => !(data && data.relaunchLater && data.relaunchLater[it.sessionId]));
   if (!go.length && !skip.length && !late.length && !pend.length) return null;
   const sec = ovSec('', T('Relancer les sessions', 'Restart sessions'), go.length), wrap = el('div', 'ovbody'); sec.append(wrap);
   const act = el('div', 'actions');
@@ -4523,6 +4530,11 @@ function restartPanel() {
     const v = el('button', null, T('Sur une ancienne version de Claude Code : ' + old.length + '…', 'On an older Claude Code version: ' + old.length + '…')); v.type = 'button'; v.disabled = restartRunning();
     v.title = T('Ne relance que les sessions dont le process a démarré sur une version plus ancienne que celle installée (v' + installedFor(old[0]) + ') : les inactives tout de suite, les autres à la fin de leur tour.', 'Restarts only the sessions whose process started on an older version than the installed one (v' + installedFor(old[0]) + '): the idle ones now, the others at the end of their turn.');
     const keys = new Set(old.map(it => it.key)); v.onclick = () => void restartMany({ only: it => keys.has(it.key), later: true }); act.append(v);
+  }
+  if (quota.length) {                                      // arrêtées par la limite d'usage : celles-là seulement, dialogue ouvert ou non
+    const q = el('button', null, T('Arrêtées par la limite d’usage : ' + quota.length + '…', 'Stopped by the usage limit: ' + quota.length + '…')); q.type = 'button'; q.disabled = restartRunning();
+    q.title = T('Ne relance que les sessions dont le dernier tour s’est arrêté sur la limite d’usage : les inactives tout de suite ; celles qui affichent le dialogue de limite dès que le serveur l’a fermé (Échap : « s’arrêter et attendre », rien n’est dépensé). À faire quand du quota est revenu, avec ou sans changement de compte.', 'Restarts only the sessions whose last turn stopped on the usage limit: the idle ones now; those showing the limit dialog as soon as the server has closed it (Esc: "stop and wait", nothing is spent). Do it when quota is back, with or without an account switch.');
+    const keys = new Set(quota.map(it => it.key)); q.onclick = () => void restartMany({ only: it => keys.has(it.key), later: true }); act.append(q);
   }
   if (late.length) {
     const l = el('button', null, T('À la fin de leur tour : ' + late.length + '…', 'At the end of their turn: ' + late.length + '…')); l.type = 'button';

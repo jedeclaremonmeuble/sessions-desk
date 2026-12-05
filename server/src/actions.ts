@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { run } from './gitpr.ts';
+import { quotaDialog } from './blocked.ts';
 import { draftHolds, promptDraft } from './prompt.ts';
 import { isFromSession, isRelance } from './quiet.ts';
 import { checkTag, Dashboard, type Session } from './state.ts';
@@ -250,6 +251,23 @@ export class Actions {
     let code = 2;
     try { code = await this.d.driver.call('sendKeys', { pid, items: ['Esc'] }); } catch { /* idem */ }
     addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, keys: ['#Esc'], interrupt: true }));
+    return code === 0 ? null : T('console de la session inaccessible', 'session console unreachable');
+  }
+
+  /** FERMER LE DIALOGUE DE LIMITE D'USAGE d'une session qui attend dessus : Échap, qui y vaut « s'arrêter et
+   *  attendre ». Pour la relance demandée à la fin du tour (relaunch-later.ts) : ce dialogue ne se ferme jamais seul.
+   *  L'écran est relu juste avant : tout autre dialogue (permission, question de l'agent) est refusé, jamais fermé. */
+  async closeQuotaDialog(pid: number): Promise<string | null> {
+    const sess = await this.session(pid);
+    if (!sess) return T('session introuvable', 'session not found');
+    if (!ieq(sess.status, 'waiting')) return T(`la session n'attend plus de réponse (statut ${psString(sess.status)})`, `the session is no longer waiting for an answer (status ${psString(sess.status)})`);
+    let scr: unknown = null;
+    try { scr = await this.d.driver.call('read', { pid }); } catch { /* idem */ }
+    if (typeof scr !== 'string') return T('console de la session inaccessible', 'session console unreachable');
+    if (!quotaDialog(scr)) return T("le dialogue à l'écran n'est pas celui de la limite d'usage", 'the dialog on screen is not the usage limit one');
+    let code = 2;
+    try { code = await this.d.driver.call('sendKeys', { pid, items: ['\u0001Esc'] }); } catch { /* idem */ }
+    addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, keys: ['#Esc'], quotaDialog: true }));
     return code === 0 ? null : T('console de la session inaccessible', 'session console unreachable');
   }
 

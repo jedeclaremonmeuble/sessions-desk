@@ -12,3 +12,17 @@ export function apiErrorOf(line: unknown): string | null {
   const e = (line as { error?: unknown }).error;
   return typeof e === 'string' && /^[a-z][a-z_]{0,39}$/.test(e) ? e : 'unknown';
 }
+
+/**
+ * L'écran montre-t-il le DIALOGUE DE LIMITE D'USAGE de Claude Code (« What do you want to do? » : s'arrêter et
+ * attendre, attendre ici puis continuer seule, passer aux crédits d'usage) ? Il ne se ferme jamais seul : une session
+ * qui l'affiche reste « en attente d'une réponse » tant que personne n'y touche. Reconnu à sa première option et à son
+ * pied (« Esc to cancel »), tous deux dans les dernières lignes de l'écran : le même texte cité plus haut dans la
+ * conversation ne compte pas. Échap y vaut « s'arrêter et attendre » : rien n'est dépensé, rien n'est repris. Pure.
+ */
+export function quotaDialog(screen: unknown): boolean {
+  if (typeof screen !== 'string') return false;
+  const tail = screen.split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim()).slice(-8);
+  const opt = tail.findIndex((l) => /^\s*(?:❯\s*)?1\.\s+Stop and wait for limit to reset$/.test(l));
+  return opt >= 0 && tail.slice(opt + 1).some((l) => /\bEsc to cancel\b/.test(l));
+}
