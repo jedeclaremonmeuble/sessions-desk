@@ -30,3 +30,20 @@ describe('dictInsert', () => {
     expect(dictInsert(null, undefined, undefined, 'x')).toEqual({ text: 'x', caret: 1 });
   });
 });
+
+const ms = /\nfunction dictSplit\(results, from\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!ms) throw new Error('dictSplit introuvable dans la page');
+const dictSplit = new Function(`${ms[0]}\nreturn dictSplit;`)() as (results: unknown, from: unknown) => { final: string; interim: string };
+const res = (isFinal: boolean, transcript: string) => Object.assign([{ transcript }], { isFinal });
+
+describe('dictSplit', () => {
+  test('sépare ce qui est arrêté de ce qui s’entend encore, à partir de `from`', () => {
+    const r = [res(true, 'déjà écrit'), res(true, ' relance  les'), res(false, 'tests '), res(false, 'vite')];
+    expect(dictSplit(r, 1)).toEqual({ final: 'relance les', interim: 'tests vite' });
+  });
+  test('rien, ou des résultats sans texte : deux chaînes vides', () => {
+    expect(dictSplit(null, 0)).toEqual({ final: '', interim: '' });
+    expect(dictSplit([res(false, '  ')], undefined)).toEqual({ final: '', interim: '' });
+    expect(dictSplit([{ isFinal: true }], -3)).toEqual({ final: '', interim: '' });
+  });
+});
