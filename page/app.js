@@ -8235,22 +8235,41 @@ function dictInsert(text, start, end, said) {
   return { text: before + lead + w + trail + after, caret: (before + lead + w).length };
 }
 const dictApi = () => window.SpeechRecognition || window.webkitSpeechRecognition || null;
-let dictRec = null, dictBtn = null;
-function dictStop() { const r = dictRec; dictRec = null; if (dictBtn) { dictBtn.classList.remove('rec'); dictBtn.setAttribute('aria-pressed', 'false'); dictBtn = null; } if (r) { try { r.stop(); } catch {} } }
+// L'état de la dictée tient à la ZONE (clé de sa barre), pas au bouton : la barre se redessine (pièce jointe, nouveau
+// rendu de la zone) et le bouton affiché n'est alors plus celui du départ. Le nouveau bouton reprend l'état ; un clic
+// dessus arrête. Zone disparue (autre session, panneau fermé) : la dictée s'arrête, le micro ne reste pas ouvert.
+let dictRec = null, dictKey = null, dictWatch = 0;
+const dictBar = key => [...document.querySelectorAll('.attach')].find(x => x.dataset.key === key) || null;
+function dictMark(on) {
+  for (const x of document.querySelectorAll('.quick.dict')) {
+    const mine = on && x.closest('.attach') && x.closest('.attach').dataset.key === dictKey;
+    x.classList.toggle('rec', !!mine); x.setAttribute('aria-pressed', mine ? 'true' : 'false');
+  }
+}
+function dictStop() {
+  const r = dictRec; dictRec = null; dictKey = null; clearInterval(dictWatch); dictWatch = 0; dictMark(false);
+  if (!r) return;
+  try { r.stop(); } catch {}
+  // stop() rend encore la dernière phrase ; s'il ne termine pas vite, abort() coupe le micro.
+  setTimeout(() => { try { r.abort(); } catch {} }, 1500);
+}
 function dictButton(bar) {
-  const b = el('button', 'quick dict', '🎤'); b.append(el('span', 'bl', T(' Dicter', ' Dictate'))); b.type = 'button'; b.setAttribute('aria-label', T('Dicter', 'Dictate')); b.setAttribute('aria-pressed', 'false');
+  const b = el('button', 'quick dict', '🎤'); b.append(el('span', 'bl', T(' Dicter', ' Dictate'))); b.type = 'button'; b.setAttribute('aria-label', T('Dicter', 'Dictate'));
+  const on = !!dictRec && dictKey === bar.dataset.key; b.classList.toggle('rec', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
   b.title = T('Dicter : ce que tu dis s’écrit dans le message. Un second clic arrête. Rien n’est envoyé.', 'Dictate: what you say is written into the message. A second click stops. Nothing is sent.');
   b.onclick = () => {
-    if (dictRec && dictBtn === b) return dictStop();
+    const key = bar.dataset.key;
+    if (dictRec && dictKey === key) return dictStop();
     dictStop();
-    const tx = bar.parentElement && bar.parentElement.querySelector('textarea');
-    if (!tx) return say(T('pas de zone de message ici', 'no message box here'));
+    const area = () => { const z = dictBar(key); return z && z.parentElement && z.parentElement.querySelector('textarea'); };
+    if (!area()) return say(T('pas de zone de message ici', 'no message box here'));
     const R = dictApi(), r = new R();
     r.lang = T('fr-FR', 'en-US'); r.continuous = true; r.interimResults = false;
     r.onresult = ev => {
       let said = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) said += ' ' + ev.results[i][0].transcript;
-      if (!said.trim() || !tx.isConnected) return;
+      const tx = area();
+      if (!said.trim() || !tx) return;
       const o = dictInsert(tx.value, tx.selectionStart, tx.selectionEnd, said);
       tx.value = o.text; tx.setSelectionRange(o.caret, o.caret);
       tx.dispatchEvent(new Event('input', { bubbles: true }));   // brouillon, hauteur de la zone : comme une frappe
@@ -8262,7 +8281,8 @@ function dictButton(bar) {
     };
     r.onend = () => { if (dictRec === r) dictStop(); };
     try { r.start(); } catch (e) { return say(T('dictée : ', 'dictation: ') + (e.message || T('échec', 'failed'))); }
-    dictRec = r; dictBtn = b; b.classList.add('rec'); b.setAttribute('aria-pressed', 'true'); tx.focus();
+    dictRec = r; dictKey = key; dictMark(true); area().focus();
+    dictWatch = setInterval(() => { if (dictRec === r && !area()) dictStop(); }, 1000);
   };
   return b;
 }
