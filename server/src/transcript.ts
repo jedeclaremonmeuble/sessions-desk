@@ -1,7 +1,9 @@
-// CONVERSATION COMPLÈTE (/api/transcript?id=<sessionId>[&before=<octet>|&after=<octet>]) — portage de Front.Transcript
-// et Front.TranscriptLine. Tranches d'1 Mo depuis la fin ; jamais la réflexion, ni les entrées techniques, ni les
-// sous-agents. Lecture à l'octet près : start/end sont des positions d'octets du fichier, comme dans la façade C#.
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+// CONVERSATION COMPLÈTE (/api/transcript?id=<sessionId>[&agent=<agentId>][&before=<octet>|&after=<octet>]) — portage
+// de Front.Transcript et Front.TranscriptLine. Tranches d'1 Mo depuis la fin ; jamais la réflexion, ni les entrées
+// techniques, ni les sous-agents — sauf avec `agent` : le transcript de CE sous-agent (lecteur de sous-agent de la page).
+// Lecture à l'octet près : start/end sont des positions d'octets du fichier, comme dans la façade C#.
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { join } from 'node:path';
 import { netTrim, netTrimEnd } from './util.ts';
 import { T } from './i18n.ts';
 import { absorbedOf } from './queued.ts';
@@ -18,6 +20,28 @@ const RX_BASH_OUT = /^<bash-stdout>([\s\S]*?)<\/bash-stdout>\s*<bash-stderr>([\s
 const NO_OUTPUT = '(Bash completed with no output)';
 const unxml = (v: string): string => v.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 const nf = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+
+/** Identifiant d'un sous-agent tel que Claude Code le donne (`agent-<id>.jsonl`, `<task-id>` d'une notification). */
+export const AGENT_ID = /^[A-Za-z0-9]{1,64}$/;
+/** Le transcript du sous-agent `agentId` de la session dont `transcript` est le fichier : `<transcript sans .jsonl>/
+ *  subagents/agent-<id>.jsonl`. null si l'identifiant n'a pas la forme attendue (rien ne sort du dossier). Pure. */
+export function subagentFile(transcript: string, agentId: string): string | null {
+  if (!AGENT_ID.test(agentId) || !/\.jsonl$/i.test(transcript)) return null;
+  return join(transcript.slice(0, -6), 'subagents', `agent-${agentId}.jsonl`);
+}
+/** Ce que `agent-<id>.meta.json` dit du sous-agent : type, consigne courte, modèle, fini. {} s'il manque ou est illisible. */
+export function subagentMeta(file: string): Record<string, string | boolean> {
+  const out: Record<string, string | boolean> = {};
+  try {
+    const m = JSON.parse(readFileSync(file.replace(/\.jsonl$/i, '.meta.json'), 'utf8')) as Record<string, unknown>;
+    if (typeof m.agentType === 'string') out.type = m.agentType;
+    if (typeof m.description === 'string') out.description = m.description;
+    if (typeof m.model === 'string') out.model = m.model;
+    if (m.requestShape === 'background') out.background = true;
+    if (typeof m.finished === 'boolean') out.finished = m.finished;
+  } catch { /* absent ou en cours d'écriture */ }
+  return out;
+}
 
 /** Cut : « […] (1 234 caractères de plus) », nombre au format N0 de la culture courante. */
 export function cut(s: string | null | undefined, max: number): string {
@@ -79,13 +103,14 @@ function absorbed(r: J, out: Item[]): void {
   for (let n = 0; n < a.images; n++) item(out, a.at, 'user', '[image jointe]', null, false);
 }
 
-/** Une ligne du transcript → 0..n éléments affichables. */
-export function transcriptLine(line: string, out: Item[]): void {
+/** Une ligne du transcript → 0..n éléments affichables. `sidechain` : le transcript d'un sous-agent
+ *  (`subagents/agent-<id>.jsonl`), dont toutes les lignes portent `isSidechain` ; ailleurs elles sont écartées. */
+export function transcriptLine(line: string, out: Item[], sidechain = false): void {
   let r: J;
   try { r = JSON.parse(line); } catch { return; }
   const type = prop(r, 'type');
   if (type === 'attachment') { absorbed(r, out); return; }
-  if ((type !== 'user' && type !== 'assistant') || prop(r, 'isSidechain') === 'true') return;
+  if ((type !== 'user' && type !== 'assistant') || (!sidechain && prop(r, 'isSidechain') === 'true')) return;
   const o = r as Record<string, J>;
   const msg = o.message;
   if (!isObj(msg) || !('content' in msg)) return;
@@ -133,7 +158,7 @@ export function transcriptLine(line: string, out: Item[]): void {
 /** long.TryParse */
 function tryLong(s: string | null): number | null { return s !== null && /^\s*[+-]?\d+\s*$/.test(s) ? Number(s.trim()) : null; }
 
-export function readTranscript(file: string, beforeQ: string | null, afterQ: string | null): Record<string, unknown> {
+export function readTranscript(file: string, beforeQ: string | null, afterQ: string | null, sidechain = false): Record<string, unknown> {
   const afterN = tryLong(afterQ); const forward = afterN !== null; const before = tryLong(beforeQ) ?? 0; const after = afterN ?? 0;
   const fd = openSync(file, 'r');
   let buf: Buffer; let from: number; let to: number; let size: number;
@@ -163,7 +188,7 @@ export function readTranscript(file: string, beforeQ: string | null, afterQ: str
   let i = s0;
   while (i < e0) {
     let j = buf.indexOf(10, i); if (j < 0 || j > e0) j = e0;
-    if (j > i) transcriptLine(buf.toString('utf8', i, j), items);
+    if (j > i) transcriptLine(buf.toString('utf8', i, j), items, sidechain);
     i = j + 1;
   }
   return { items, start: from + s0, end: from + e0, size };

@@ -2657,6 +2657,7 @@ function indicDraw(it) {
     if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
     if (a.startedAt) l.title = T('Lancé le ', 'Started ') + new Date(a.startedAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
     if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
+    agvLink(l, it, a);
     box.append(l);
   }
   for (const r of hk) { const l = el('div', 'tw hk' + (r.bad ? ' bad' : ''), r.text); if (r.tip) l.title = r.tip; box.append(l); }
@@ -2706,7 +2707,7 @@ function convAgentsDraw(it) {
       const t = el('div', 'cat'); t.append(el('span', 'agspin'), c.title); card.append(t, el('div', 'cam', c.meta));
       if (a.doing) card.append(el('div', 'cad', '↳ ' + a.doing));
       card.title = line.replace(/^⏳ /, '') + (a.description ? '\n' + a.description : '') + (a.doing ? '\n↳ ' + a.doing : '');
-      g.append(card);
+      g.append(agvLink(card, it, a));
     }
     box.append(g);
     return;
@@ -2716,7 +2717,7 @@ function convAgentsDraw(it) {
     if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
     if (a.description) l.append(el('span', 'tx', ' — ' + a.description));
     if (a.doing) l.append(el('div', 'cad', '↳ ' + a.doing));
-    box.append(l);
+    box.append(agvLink(l, it, a));
   }
 }
 
@@ -11860,7 +11861,9 @@ function convItem(m, step) {
   if (og.cls === 'task') {     // une ligne repliée, comme un résultat d'outil ; dépliée, elle le reste d'un dessin à l'autre
     const n = og.task, d = el('details', 'cm res task' + (n.kind === 'agent' ? ' sub' : '') + (og.err ? ' err' : ''));
     const a = n.kind === 'agent' && n.id && indic.data && Array.isArray(indic.data.agents) ? indic.data.agents.find(g => g.id === n.id) : null;   // son type, si les indicateurs le connaissent
-    d.append(el('summary', null, og.who + (a && a.type ? ' · ' + a.type : '') + when + ' — ' + (og.text.length > 160 ? og.text.slice(0, 160) + '…' : og.text)));
+    const sm = el('summary', null, og.who + (a && a.type ? ' · ' + a.type : '') + when + ' — ' + (og.text.length > 160 ? og.text.slice(0, 160) + '…' : og.text));
+    if (n.kind === 'agent' && AGV_ID.test(n.id)) sm.prepend(agvButton(n.id, n.name, T('ouvrir', 'open')), ' ');
+    d.append(sm);
     const draw = () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = '1'; taskDraw(d, n, m); } };
     d.open = !!m.open; draw(); d.ontoggle = () => { m.open = d.open; draw(); };
     return d;
@@ -11914,11 +11917,164 @@ function cardSend(d, card) {
 // sous-agent rendue comme une réponse de Claude, le fichier de sortie ; la notification brute reste à un clic.
 function taskDraw(d, n, m) {
   const sess = conv && { sessionId: conv.id, machine: conv.machine }, line = taskLine(n);
-  if (n.kind !== 'other') d.append(el('div', 'thead', n.name + (line ? ' — ' + line : '')));
-  if (n.result) { const r = m.res || (m.res = { t: n.result }); const b = withFiles(sess, n.result, () => mdRender(r)); b.classList.add('tres'); d.append(b); }
+  if (n.kind !== 'other') {
+    const h = el('div', 'thead', n.name + (line ? ' — ' + line : ''));
+    if (n.kind === 'agent' && AGV_ID.test(n.id)) h.append(' ', agvButton(n.id, n.name, T('Ouvrir le sous-agent', 'Open the subagent')));
+    d.append(h);
+  }
+  // La réponse s'affiche dans le fil, sans ascenseur à elle : longue, elle est repliée et « Tout afficher » la déplie.
+  if (n.result) {
+    const r = m.res || (m.res = { t: n.result }); const b = withFiles(sess, n.result, () => mdRender(r)); b.classList.add('tres'); d.append(b);
+    if (!m.unfold && taskLong(n.result)) {
+      b.classList.add('fold');
+      const more = el('button', 'quick tmore', T('Tout afficher', 'Show all'));
+      more.onclick = e => { e.stopPropagation(); m.unfold = true; b.classList.remove('fold'); more.remove(); };
+      d.append(more);
+    }
+  }
   else if (n.kind === 'agent') d.append(el('div', 'tnone', T('(pas de réponse dans la notification)', '(no answer in the notification)')));
   if (n.file) { const o = withFiles(sess, n.file, () => attachText(T('Sortie : ', 'Output: ') + n.file)); o.classList.add('tfile'); d.append(o); }
   const k = el('details', 'rrest'); k.append(el('summary', null, T('Notification brute', 'Raw notification')), el('pre', null, m.t)); d.append(k);
+}
+// Une réponse de sous-agent assez longue pour être repliée dans le fil (une vingtaine de lignes). Pure (testée).
+function taskLong(t) {
+  t = String(t == null ? '' : t);
+  return t.length > 1800 || t.split('\n').length > 24;
+}
+
+// ── Lecteur de sous-agent ──
+// La conversation entière d'un sous-agent (`subagents/agent-<id>.jsonl`, /api/transcript?agent=), sur toute la largeur
+// de la page : sa consigne, ses étapes et ses outils, sa réponse. Ouvert depuis sa notification de fin, la liste des
+// sous-agents des indicateurs ou les sous-agents au travail ; suivi toutes les 3 s tant qu'il travaille. Échap ferme.
+const AGV_ID = /^[A-Za-z0-9]{1,64}$/;
+let agv = null;   // { key, sid, id, name, items, start, end, more, meta, err, busy, timer }
+function agvButton(id, name, label) {
+  const b = el('button', 'quick agvopen', '⤢ ' + label); b.type = 'button';
+  b.title = T('Lire toute la conversation de ce sous-agent : sa consigne, ses étapes, ses outils et sa réponse', 'Read the whole conversation of this subagent: its instructions, steps, tools and answer');
+  b.onclick = e => { e.preventDefault(); e.stopPropagation(); const it = conv && byKey(conv.key); if (it) agvOpen(it, id, name); };
+  return b;
+}
+// Une ligne de sous-agent (indicateurs, sous-agents au travail) qui ouvre le lecteur au clic.
+function agvLink(node, it, a) {
+  if (!a || !AGV_ID.test(a.id || '')) return node;
+  node.classList.add('agvlink'); node.tabIndex = 0; node.setAttribute('role', 'button');
+  node.title = (node.title ? node.title + '\n' : '') + T('Clic : lire toute sa conversation', 'Click: read its whole conversation');
+  const go = e => { e.preventDefault(); e.stopPropagation(); agvOpen(it, a.id, a.description || a.type || ''); };
+  node.onclick = go; node.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') go(e); };
+  return node;
+}
+// L'en-tête du lecteur : le titre (la consigne courte, à défaut le type) et la ligne de chiffres — celle des
+// indicateurs quand ils connaissent le sous-agent (`a`), sinon ce que dit son .meta.json. Pure (testée).
+function agvHead(meta, a, name, now, live) {
+  meta = meta || {};
+  const title = (a && a.description) || meta.description || name || (a && a.type) || meta.type || T('sous-agent', 'subagent');
+  const line = a ? agentLine(a, now, live)
+    : [(meta.finished ? '✓ ' : '') + (meta.type || T('sous-agent', 'subagent')), meta.finished === false ? T('fin non notée', 'no end recorded') : null,
+      meta.model ? String(meta.model).replace(/^claude-/, '') : null, meta.background ? T('arrière-plan', 'background') : null].filter(Boolean).join(' · ');
+  return { title, line };
+}
+function agvOpen(it, id, name) {
+  if (!it || !it.sessionId || !AGV_ID.test(id)) return;
+  agvClose();
+  const root = el('div', 'agview'); root.id = 'agview'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true');
+  const panel = el('div', 'agvpanel'), bar = el('div', 'agvbar'), head = el('div', 'agvhead');
+  head.append(el('div', 'agvtitle'), el('div', 'agvmeta'));
+  const opt = (key, on, fr, en, tip) => {
+    const lb = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on();
+    cb.onchange = () => { localStorage.setItem(key, cb.checked ? '1' : '0'); agvDraw(); drawConv(); };
+    lb.append(cb, T(fr, en)); lb.title = tip; return lb;
+  };
+  const end = el('button', 'quick', T('↓ fin', '↓ end')); end.onclick = () => { const l = $('agvlist'); if (l) l.scrollTop = l.scrollHeight; };
+  const close = el('button', 'quick agvclose', T('✕ Fermer', '✕ Close')); close.title = T('Fermer (Échap)', 'Close (Esc)'); close.onclick = agvClose;
+  const st = el('span', 'meta'); st.id = 'agvstat';
+  const tools = el('div', 'agvopts');
+  tools.append(opt('cc.convtools', convTools, ' outils et résultats', ' tools and results', T('Chaque appel d’outil du sous-agent et son résultat ; décochée, une ligne par suite d’appels.', 'Every tool call of the subagent and its result; unticked, one line per series of calls.')),
+    opt('cc.convsteps', convStepsOn, ' étapes courtes', ' short steps', T('Les phrases courtes que le sous-agent écrit entre deux outils.', 'The short sentences the subagent writes between two tools.')), end, st);
+  bar.append(head, tools, close);
+  const list = el('div', 'convlist agvlist'); list.id = 'agvlist'; list.append(loader(T('lecture du sous-agent…', 'reading the subagent…'), true));
+  panel.append(bar, list); root.append(panel);
+  root.onmousedown = e => { if (e.target === root) agvClose(); };
+  document.body.append(root); close.focus();
+  agv = { key: it.key, sid: it.sessionId, id, name: name || '', items: [], start: null, end: null, more: false, meta: {}, err: null, busy: false, timer: 0 };
+  agvHeadDraw(); void agvLoad('init');
+}
+function agvClose() {
+  if (!agv) return;
+  clearTimeout(agv.timer); agv = null;
+  const r = $('agview'); if (r) r.remove();
+}
+// Échap ferme le lecteur avant tout autre raccourci (la zone de réponse interromprait la session).
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && agv) { e.preventDefault(); e.stopImmediatePropagation(); agvClose(); } }, true);
+function agvHeadDraw() {
+  const r = $('agview'); if (!r || !agv) return;
+  const it = byKey(agv.key), live = !!it && it.kind !== 'closed', now = (data && data.now) || Date.now();
+  const ind = it && indic.key === (it.machine || '') + '|' + it.sessionId ? indic.data : null;
+  const a = ind && Array.isArray(ind.agents) ? ind.agents.find(g => g.id === agv.id) : null;
+  const h = agvHead(agv.meta, a, agv.name, now, live);
+  r.querySelector('.agvtitle').textContent = '🤖 ' + h.title;
+  r.querySelector('.agvmeta').replaceChildren(agentLineEl('agvline', h.line));
+}
+async function agvLoad(mode) {
+  const g = agv; if (!g || g.busy) return;
+  const it = byKey(g.key); if (!it) return;
+  if (mode === 'more' && g.end == null) mode = 'init';
+  g.busy = true;
+  try {
+    const url = sx(it, '/api/transcript?id=' + encodeURIComponent(g.sid) + '&agent=' + encodeURIComponent(g.id)) + (mode === 'older' ? '&before=' + g.start : mode === 'more' ? '&after=' + g.end : '');
+    const res = await fetch(url, { cache:'no-store' }); const r = await res.json();
+    if (agv !== g) return;
+    if (!res.ok) { g.err = r.error || (T('erreur ', 'error ') + res.status); agvDraw(); return; }
+    g.err = null; if (r.agent) g.meta = r.agent;
+    if (r.reset) { g.items = []; g.start = g.end = null; }
+    else if (mode === 'older') { g.items = r.items.concat(g.items); g.start = r.start; g.more = r.start > 0; agvDraw(false, true); }
+    else if (mode === 'more') { g.end = r.end; if (r.items.length) { g.items = g.items.concat(r.items); agvDraw(); } }
+    else { g.items = r.items; g.start = r.start; g.end = r.end; g.more = r.start > 0; agvDraw(true); }
+    agvHeadDraw();
+  } catch { if (agv === g) { g.err = T('transcript du sous-agent illisible (serveur injoignable ?)', 'subagent transcript unreadable (server unreachable?)'); agvDraw(); } }
+  finally {
+    g.busy = false;
+    // Tant qu'il travaille (fin non notée), relu toutes les 3 s.
+    if (agv === g && g.meta.finished !== true) g.timer = setTimeout(() => { if (agv === g && document.visibilityState !== 'hidden') void agvLoad('more'); else if (agv === g) g.timer = setTimeout(() => agvLoad('more'), 3000); }, 3000);
+  }
+}
+function agvDraw(toBottom, keepTop) {
+  const list = $('agvlist'), g = agv; if (!list || !g) return;
+  if (String(getSelection()) && list.contains(getSelection().anchorNode) && !toBottom && !keepTop) return;
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60, oldH = list.scrollHeight, oldTop = list.scrollTop;
+  const tools = convTools(), stepsOn = convStepsOn(), steps = convSteps(g.items), first = g.start === 0 ? g.items.findIndex(m => m.r === 'user') : -1;
+  const frag = document.createDocumentFragment();
+  if (g.more) { const b = el('button', 'quick older', T('↑ charger plus ancien', '↑ load older')); b.onclick = () => void agvLoad('older'); frag.append(b); }
+  if (g.err) frag.append(el('div', 'empty', g.err));
+  else if (g.end != null && !g.items.length) frag.append(el('div', 'empty', T('Aucun message.', 'No message.')));
+  const label = '🤖 ' + (g.meta.type || T('Sous-agent', 'Subagent'));
+  const ph = conv ? conv.phase : null; if (conv) conv.phase = null;   // un sous-agent n'est pas un agent du lanceur
+  try {
+    let run = []; const flush = () => { if (run.length) { frag.append(convToolsItem(run)); run = []; } };
+    g.items.forEach((m, i) => {
+      if (i === first) { flush(); frag.append(agvPrompt(m)); return; }
+      if (!tools && (m.r === 'tool' || m.r === 'result')) { if (m.r === 'tool') run.push(m); return; }
+      if (!stepsOn && steps.has(i)) return;
+      flush(); const e = convItem(m, steps.has(i));
+      const who = m.r === 'assistant' && !steps.has(i) ? e.querySelector(':scope > .who') : null;
+      if (who) who.textContent = label + (m.at ? ' · ' + convWhen(m.at) : '');
+      frag.append(e);
+    });
+    flush();
+  } finally { if (conv) conv.phase = ph; }
+  list.replaceChildren(frag);
+  const st = $('agvstat'); if (st) st.textContent = g.end == null ? '' : plural(g.items.filter(m => m.r !== 'tool' && m.r !== 'result').length, 'message', 'messages') + ' · ' + plural(g.items.filter(m => m.r === 'tool').length, T('outil', 'tool'), T('outils', 'tools'));
+  if (toBottom) list.scrollTop = first >= 0 ? 0 : list.scrollHeight;
+  else if (keepTop) list.scrollTop = oldTop + (list.scrollHeight - oldH);
+  else if (atBottom) list.scrollTop = list.scrollHeight;
+}
+// La consigne du sous-agent (son premier message), en tête : dépliée si elle est courte.
+function agvPrompt(m) {
+  const d = el('details', 'cm user agvprompt'), t = String(m.t == null ? '' : m.t);
+  d.append(el('summary', 'who', T('📝 Consigne du sous-agent', '📝 Subagent instructions') + (m.at ? ' · ' + convWhen(m.at) : '') + ' — ' + plural(t.split('\n').length, T('ligne', 'line'), T('lignes', 'lines'))));
+  const sess = conv && { sessionId: conv.id, machine: conv.machine };
+  const draw = () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = '1'; d.append(withFiles(sess, t, () => mdRender(m))); } };
+  d.open = m.open != null ? m.open : !taskLong(t); draw(); d.ontoggle = () => { m.open = d.open; draw(); };
+  return d;
 }
 // Carte d'un message relayé : qui écrit en titre, le message auquel il répond, chaque message lisible, et la consigne
 // ajoutée pour Claude repliée (le texte brut, balises de collage comprises, reste à un clic).

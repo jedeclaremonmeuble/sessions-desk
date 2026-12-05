@@ -54,7 +54,7 @@ import { transcriptQuestions, type Both as Questions } from './parked.ts';
 import { promptDraft } from './prompt.ts';
 import { Search } from './search.ts';
 import type { Dashboard } from './state.ts';
-import { readTranscript } from './transcript.ts';
+import { readTranscript, subagentFile, subagentMeta } from './transcript.ts';
 import { IndicatorReader, resolveCited } from './indicators.ts';
 import { upload } from './upload.ts';
 import { readImage } from './image.ts';
@@ -848,7 +848,13 @@ export class Server {
     if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
     const f = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
     if (!f || !exists(f)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
-    json(res, 200, readTranscript(f, url.searchParams.get('before'), url.searchParams.get('after')));
+    const agent = url.searchParams.get('agent');
+    if (agent === null) { json(res, 200, readTranscript(f, url.searchParams.get('before'), url.searchParams.get('after'))); return; }
+    // Un sous-agent de cette session (lecteur de sous-agent) : son fichier, à côté de celui de la session.
+    const sf = subagentFile(f, agent.trim());
+    if (!sf) { json(res, 400, { error: T('identifiant de sous-agent invalide', 'invalid subagent id') }); return; }
+    if (!exists(sf)) { json(res, 404, { error: T('transcript du sous-agent introuvable', 'subagent transcript not found') }); return; }
+    json(res, 200, Object.assign(readTranscript(sf, url.searchParams.get('before'), url.searchParams.get('after'), true), { agent: subagentMeta(sf) }));
   }
 
   /** `/api/prompt-history?id=…&cwd=…` : les prompts que ↑ rappelle dans la zone de réponse de la session (recall.ts),
